@@ -1,3 +1,4 @@
+import { DebugLineMap } from "../build_common/debug_info.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BitsetNode from "../nodes/BitsetNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
@@ -11,6 +12,7 @@ import { create_status } from "./BuildStatus.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_library_queue } from "./library_queue.ts";
 import runtime, { type JsTarget } from "./runtime.ts";
+import { finalize_source_map } from "./source_map.ts";
 
 /**
  * The JavaScript backend.
@@ -37,20 +39,34 @@ export interface JsBuildOptions {
 	 *  emits a self-contained script with no imports whose Console output is
 	 *  handed to `globalThis.__nomen_write`. */
 	target?: JsTarget;
+	/** Emit a v3 source map back to the `.nm` sources (BuildResult
+	 *  `source_map`); `file` names the emitted module. */
+	debug?: { file?: string };
 }
 
 export default function build_js(root: BaseNode, options?: JsBuildOptions): BuildResult {
 	const status = create_status(root);
+	const source = (root as RootNode).source;
+	if (options?.debug && source !== undefined) {
+		status.debug_map = new DebugLineMap(source, (root as RootNode).file_paths?.[0] || undefined);
+	}
 	collect_types(root, status);
 	index_allocations(root, status);
 	build_root_node(root as RootNode, status);
 	// Library code referenced by the program is lowered on demand into its own
 	// top-level buffer (function declarations hoist, so it can precede `main()`).
 	emit_library_queue(status);
-	const code = `${runtime(options?.target ?? "node")}${status.library_code}${status.code}`;
+	let code = `${runtime(options?.target ?? "node")}${status.library_code}${status.code}`;
+	let source_map: string | undefined;
+	if (status.debug_map) {
+		const mapped = finalize_source_map(code, status.debug_map, options?.debug?.file);
+		code = mapped.code;
+		source_map = mapped.map;
+	}
 	return {
 		headers: "",
 		code,
+		source_map,
 		errors: status.errors.length ? status.errors : undefined,
 	};
 }

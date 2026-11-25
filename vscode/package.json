@@ -32,6 +32,48 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"contributes": {
+		"breakpoints": [
+			{
+				"language": "nomen"
+			}
+		],
+		"debuggers": [
+			{
+				"type": "lldb",
+				"configurationSnippets": [
+					{
+						"label": "Nomen: Debug (CodeLLDB)",
+						"description": "Debug a Nomen program built with debug info (native backends)",
+						"body": {
+							"name": "Debug Nomen (native)",
+							"type": "lldb",
+							"request": "launch",
+							"preLaunchTask": "nomen: build",
+							"program": "^\"\\${workspaceFolder}/build/${1:main}\"",
+							"args": [],
+							"cwd": "^\"\\${workspaceFolder}\""
+						}
+					}
+				]
+			},
+			{
+				"type": "node",
+				"configurationSnippets": [
+					{
+						"label": "Nomen: Debug (JS backend)",
+						"description": "Debug a Nomen program built with --arch js, via its source map",
+						"body": {
+							"name": "Debug Nomen (JS)",
+							"type": "node",
+							"request": "launch",
+							"preLaunchTask": "nomen: build js",
+							"program": "^\"\\${workspaceFolder}/build/${1:main}.mjs\"",
+							"sourceMaps": true
+						}
+					}
+				]
+			}
+		],
 		"languages": [
 			{
 				"id": "nomen",

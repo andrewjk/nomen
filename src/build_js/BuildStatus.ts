@@ -15,6 +15,12 @@ export default interface BuildStatus {
 	root: BaseNode;
 	/** Emitted JavaScript. */
 	code: string;
+	/** Debug builds: maps node offsets to `.nm` positions for the source map
+	 *  (docs/DEBUGGING.md). */
+	debug_map?: import("../build_common/debug_info.ts").DebugLineMap;
+	/** Debug builds: the statement whose first emitted line still needs its
+	 *  source-map marker. */
+	pending_loc?: number;
 	/** Current indentation depth (tabs). */
 	indent: number;
 	/** Per enclosing loop, the `for … of` update clause a `continue` must run

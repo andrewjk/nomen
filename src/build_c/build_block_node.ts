@@ -1,3 +1,4 @@
+import { c_line_directive } from "../build_common/debug_info.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
@@ -379,6 +380,7 @@ export default function build_block_node(
 					)
 				)
 					continue;
+				status.code += c_line_directive(status.debug, child.start);
 				emit_allocations(child, status);
 				// NIR-driven dispatch (canonical-IR stage 2, C backend): the root
 				// statement list has no published emission ctx, so this falls
@@ -422,6 +424,7 @@ export default function build_block_node(
 		const prologue = status.module_init_statements;
 		status.module_init_statements = undefined;
 		for (const stmt of prologue) {
+			status.code += c_line_directive(status.debug, stmt.start);
 			emit_allocations(stmt, status);
 			emit_stmt_from_nir(stmt, prologue.indexOf(stmt), prologue, status);
 		}
@@ -451,6 +454,7 @@ export default function build_block_node(
 			// while builder itself — it re-evaluates them inside the loop
 			// condition each iteration (a pre-loop evaluation would freeze any
 			// temp capturing a loop-mutated variable).
+			status.code += c_line_directive(status.debug, child.start);
 			if (child.node_type !== "while") {
 				emit_allocations(child, status);
 			}

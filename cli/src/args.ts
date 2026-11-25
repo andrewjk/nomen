@@ -13,6 +13,9 @@ export interface Args {
 	audit_runtime?: string;
 	check: boolean;
 	release: boolean;
+	/** Source-level debug info (docs/DEBUGGING.md). Undefined = the default:
+	 *  on for non-release builds, off for `--release`. */
+	debug?: boolean;
 	/** `nomen test` concurrency (max test files in flight); default = CPU count. */
 	jobs?: string;
 	/** Opt in to FP reassociation: float reductions vectorize under NEON
@@ -56,6 +59,8 @@ const BOOLEAN_OPTIONS: Map<string, string> = new Map([
 	["check", "check"],
 	["release", "release"],
 	["r", "release"],
+	["debug", "debug"],
+	["g", "debug"],
 	["fast-math", "fast_math"],
 	// `nomen lsp` always speaks over stdio; accept the flag editors append.
 	["stdio", "stdio"],
@@ -115,6 +120,9 @@ export function parse_args(argv: string[] = process.argv.slice(2)): Args {
 			} else if (BOOLEAN_OPTIONS.has(name)) {
 				const key = BOOLEAN_OPTIONS.get(name)!;
 				set(args, key, inline === undefined ? true : inline !== "false");
+			} else if (name.startsWith("no-") && BOOLEAN_OPTIONS.has(name.slice(3))) {
+				// `--no-<flag>` turns a boolean off (e.g. `--no-debug`).
+				set(args, BOOLEAN_OPTIONS.get(name.slice(3))!, false);
 			} else {
 				throw new Error(`Unknown option: --${name}`);
 			}
@@ -170,6 +178,7 @@ export function print_help(): void {
 			"                                    (args after a bare -- are forwarded to the program)",
 			"  nomen build --in [file/folder]    Parse, check and build (no run)",
 			"  nomen check --in [file/folder]    Parse and check only",
+			"  nomen debug --in [file/folder]    Build with debug info and launch lldb (node --inspect-brk for --arch js)",
 			"  nomen format [--in folder]        Reformat every .nm file",
 			"  nomen docs [--in file]            Generate markdown documentation",
 			"  nomen test [--in folder]          Discover and run *.test.nm files (binary CWD = --in folder)",
@@ -192,6 +201,7 @@ export function print_help(): void {
 			"  --audit-runtime <path>  Path to audit_runtime.c (default: auto-discovered — walk-up or the CLI-bundled copy)",
 			"  --jobs, -j <n>          For `nomen test`: max test files run in parallel (default: CPU count)",
 			"  --release, -r           Build with optimizations (clang -O3; aarch64 asm cleanup passes)",
+			"  --debug, -g             Emit source-level debug info (default: on unless --release; --no-debug turns it off)",
 			"  --fast-math             Allow FP reassociation (float loop reductions vectorize on aarch64)",
 			"  --check                 For `nomen format`: report files that would change",
 			"  --json                  For `nomen docs`: also write docs/api.json (the structured model)",

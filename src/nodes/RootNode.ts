@@ -70,6 +70,13 @@ export default class RootNode extends BaseNode implements BlockNode {
 	 */
 	raw_names?: Set<string>;
 
+	/**
+	 * The joined source text node `start` offsets index into (after the
+	 * System library is appended). Kept so the native backends can map
+	 * offsets back to `.nm` file/line for debug info (docs/DEBUGGING.md).
+	 */
+	source?: string;
+
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);
 		this.imports = imports || [];

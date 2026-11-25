@@ -131,6 +131,7 @@ import { ensure_weak_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
 import { reset_label_counter as reset_switch_label_counter } from "./build_aarch64/build_switch_node.ts";
 import { reset_string_counter as reset_value_string_counter } from "./build_aarch64/build_value_node.ts";
 import { reset_label_counter as reset_while_label_counter } from "./build_aarch64/build_while_loop_node.ts";
+import { add_aarch64_debug_info } from "./build_aarch64/debug_dwarf.ts";
 import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
 import type_buffer_accesses from "./build_aarch64/typed_buffer_access.ts";
@@ -152,6 +153,7 @@ import type BuildStatus from "./build_c/BuildStatus.ts";
 import { prune_unreachable_c_functions } from "./build_c/prune_c_functions.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
+import { create_debug_state, finalize_c_lines } from "./build_common/debug_info.ts";
 import { localize_moved_params } from "./build_common/localize_moved_params.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
 import { reorder_minmax_updates } from "./build_common/reorder_minmax_updates.ts";
@@ -231,6 +233,11 @@ type BuildOptions = {
 	/** User-TU builds only (set by build_split): whether the system TU
 	 *  emitted the WeakHandle registry definition. */
 	system_defines_weak_runtime?: boolean;
+	/** Source-level debug info (docs/DEBUGGING.md): `#line` directives
+	 *  (C), `.file`/`.loc` + CFI + DWARF records (aarch64), a source map
+	 *  (JS). `generated_file` names the emitted file, so generated
+	 *  runtime code maps back to it rather than to a `.nm` line. */
+	debug?: boolean | { generated_file?: string };
 };
 
 /**
@@ -253,8 +260,13 @@ const REQUIRED_ASM_PASSES = new Set([
  * or `all` for every pass that isn't required (REQUIRED_ASM_PASSES).
  * test/differential compares a program's output with and without them.
  */
-function asm_pass_skips(): ((name: string) => boolean) | undefined {
+function asm_pass_skips(debug_unoptimized = false): ((name: string) => boolean) | undefined {
 	const spec = process.env.NOMEN_ASM_SKIP;
+	// A debug build that isn't also --release keeps the emitted code as is
+	// (the -O0 of the aarch64 backend): the debug info's variable locations
+	// are recorded at emission, and the slot/register passes would move the
+	// variables out from under them (docs/DEBUGGING.md).
+	if (debug_unoptimized) return (name) => !REQUIRED_ASM_PASSES.has(name);
 	if (!spec) return undefined;
 	if (spec === "all") return (name) => !REQUIRED_ASM_PASSES.has(name);
 	const names = new Set(spec.split(",").map((s) => s.trim()));
@@ -302,7 +314,14 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				`"${options.arch ?? "c"}" — parse once per target`,
 		);
 	}
-	if (options.arch === "js") return build_js(root, { target: options.js_target });
+	if (options.arch === "js") {
+		return build_js(root, {
+			target: options.js_target,
+			debug: options.debug
+				? { file: typeof options.debug === "object" ? options.debug.generated_file : undefined }
+				: undefined,
+		});
+	}
 	if (options.emit_mode === "user" && options.system_struct_names) {
 		for (const node of (root as RootNode).statements) {
 			const func = node as FunctionNode;
@@ -338,6 +357,15 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		emitted_struct_header_bodies: new Set(),
 		vtable_data: "",
 	};
+	if (options.debug && (root as RootNode).source !== undefined) {
+		status.debug = create_debug_state(
+			(root as RootNode).source!,
+			(root as RootNode).file_paths?.[0] || undefined,
+		);
+	}
+	const debug_generated_file =
+		(typeof options.debug === "object" && options.debug.generated_file) ||
+		(options.arch === "aarch64" ? "main.s" : "main.c");
 
 	// Reset per build so the C-backend-only typedef-mangling flag never leaks
 	// across build() calls (e.g. a prior GUI C build leaving it on for a later
@@ -401,7 +429,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		set_split_library_globals(
 			options.emit_mode === "user" ? library_global_vars(root as RootNode) : undefined,
 		);
-		status.inline_functions = scan_inline_candidates(root);
+		// Debug builds keep every call a real call, so breakpoints inside a
+		// function hit and `bt` shows its frame (docs/DEBUGGING.md).
+		status.inline_functions = status.debug ? new Map() : scan_inline_candidates(root);
 		set_inline_method_registry(status.structs);
 		const untype_buffer_accesses = type_buffer_accesses(root);
 		build_aarch64_node(root, status);
@@ -895,7 +925,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// result is flattened (a pass may splice several lines into one
 		// entry, which the old text hand-off split apart).
 		let asm = split_lines(status.code);
-		const skip = asm_pass_skips();
+		const skip = asm_pass_skips(!!status.debug && !options.optimize);
 		const step = (pass: (lines: string[]) => string[]): void => {
 			ASM_PASS_NAMES.add(pass.name);
 			if (skip && skip(pass.name)) return;
@@ -1695,6 +1725,13 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		status.headers =
 			`#ifndef NOMEN_LOCAL\n#define NOMEN_LOCAL${companion ? "" : " static"}\n#endif\n` +
 			status.headers;
+	}
+	if (status.debug) {
+		if (options.arch === "aarch64") {
+			status.code = add_aarch64_debug_info(status.code, status.debug, debug_generated_file, status);
+		} else {
+			status.code = finalize_c_lines(status.code, debug_generated_file);
+		}
 	}
 	const skipped_reached = first_skipped_reference(status.skipped_labels, [
 		status.code,

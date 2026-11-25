@@ -49,10 +49,16 @@ import build_todo_node from "./build_todo_node.ts";
 import build_value_node from "./build_value_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { source_map_marker } from "./source_map.ts";
 
 /** Append a statement line at the current indentation. */
 export function emit(status: BuildStatus, text: string): void {
-	status.code += "\t".repeat(status.indent) + text + "\n";
+	let marker = "";
+	if (status.pending_loc !== undefined) {
+		marker = source_map_marker(status.pending_loc);
+		status.pending_loc = undefined;
+	}
+	status.code += "\t".repeat(status.indent) + marker + text + "\n";
 }
 
 /** A fresh generated temp name (`__match_0`, `__switch_1`, …). */
@@ -293,6 +299,10 @@ export function stmt(node: BaseNode, status: BuildStatus): void {
 	// statement that consumes them; the walk is recursive because temps nest
 	// (a builder's value, a branch's last expression, …).
 	// Hoisted temps are inlined at their reference sites (build_value_node).
+
+	// Debug builds: the statement's first emitted line maps back to its
+	// `.nm` position (finalized into a source map by build_js).
+	if (status.debug_map && node.start > 0) status.pending_loc = node.start;
 
 	switch (node.node_type) {
 		case "declare":

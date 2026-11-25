@@ -1,3 +1,4 @@
+import { c_line_directive, c_line_reset } from "../build_common/debug_info.ts";
 import {
 	is_trait_field_type,
 	owned_fixed_string_array_length,
@@ -1349,6 +1350,7 @@ function build_struct_functions(
 
 		// TODO: Only if top-level
 		const signature = end_code_scratch(status, saved_sig);
+		status.code += c_line_directive(status.debug, func.start);
 		status.code += signature;
 		status.headers += `${signature};\n`;
 
@@ -1422,6 +1424,7 @@ function build_struct_functions(
 		build_auto_free(status);
 		mark_unused_params(signature, body_start, status);
 		status.code += `}\n`;
+		status.code += c_line_reset(status.debug);
 		status.function_ref_params = old_ref_params;
 		status.class_vars = old_class_vars;
 		status.ref_class_params = old_ref_class_params;

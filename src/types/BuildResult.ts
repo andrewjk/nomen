@@ -23,6 +23,11 @@ export default interface BuildResult {
 	 */
 	companion?: string;
 	/**
+	 * JS backend, debug builds: a source map (v3 JSON) from the emitted
+	 * module back to the `.nm` sources (docs/DEBUGGING.md).
+	 */
+	source_map?: string;
+	/**
 	 * Build-phase errors (e.g. a function has raw blocks for other arches but
 	 * none matching the target architecture).
 	 */

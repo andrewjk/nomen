@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import array_struct_name from "../build_c/utils/array_struct.ts";
+import { enter_asm_function, leave_asm_function } from "../build_common/debug_info.ts";
 import { has_destroy, struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields } from "../build_common/has_string_fields.ts";
@@ -487,6 +488,13 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				status,
 			);
 	}
+	const debug_outer_function = enter_asm_function(
+		status.debug,
+		is_entry_main ? "_main" : label_name,
+		node.name || label_name,
+		node.start,
+		node.params,
+	);
 	emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
 
 	const is_main_with_init =
@@ -1530,6 +1538,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// Restore the ENCLOSING function's state (previously cleared to undefined,
 	// which dropped an outer function's claimed registers when a nested
 	// function was built mid-body — its prologue saves went missing).
+	leave_asm_function(status.debug, debug_outer_function);
 	status.callee_saved_regs_used = old_callee_saved_regs;
 	status.register_allocations = old_register_allocations;
 	status.nir_site_allocs = old_nir_site_allocs;

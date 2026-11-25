@@ -132,6 +132,7 @@ export default function parse(
 	root.file_paths = table.paths;
 	root.file_namespaces = table.namespaces;
 	root.package_namespaces = [...packages.installed.keys()];
+	root.source = source;
 
 	// Qualified references (`Controls::Button`) flatten to bare names during
 	// parsing; validate their namespace prefixes against the library index and

@@ -21,6 +21,7 @@ Without `--in`, `run`, `build` and `check` work out what to compile from the cur
 | `run`      | Build the program and run it.                                   |
 | `build`    | Build the program without running it.                           |
 | `check`    | Report errors and warnings without generating code.             |
+| `debug`    | Build with debug info and start `lldb` on the program.          |
 | `format`   | Reformat every `.nm` file under `--in` (or the current folder). |
 | `test`     | Run the tests in `*.test.nm` files.                             |
 | `docs`     | Generate Markdown documentation from doc comments.              |
@@ -54,6 +55,14 @@ nomen build --in app/main.nm --arch c
 ```
 
 Like `run`, but stops after linking. The executable goes in the build folder (see [Build Output](#build-output)), or wherever `--out` says, and a `Built <path> in <ms>` line is printed.
+
+### `debug`
+
+```bash
+nomen debug --in app/main.nm -- arg1 arg2
+```
+
+Builds like `build` (always with debug info), then starts `lldb -- <binary> [args]` with the terminal attached. Set `NOMEN_DEBUGGER=gdb` to use gdb instead. With `--arch js` it runs `node --inspect-brk --enable-source-maps` on the emitted module. See [DEBUGGING.md](DEBUGGING.md).
 
 ### `check`
 
@@ -163,6 +172,7 @@ Like `install`, but ignores the lock for every dependency, or just the one you n
 | `--arch <a>`      | `-a`  | `run`, `build`, `check`, `test` | `aarch64` (default), `c` or `js`.                                                       |
 | `--platform <p>`  | `-p`  | `run`, `build`, `check`         | `macos`, `ios`, `linux`, `android`, `windows` or `web`. Default: the machine you're on. |
 | `--release`       | `-r`  | `run`, `build`, `test`          | Optimize. Use it for meaningful benchmark numbers.                                      |
+| `--debug`         | `-g`  | `run`, `build`, `debug`         | Emit [debug info](DEBUGGING.md). On unless `--release`; `--no-debug` turns it off.      |
 | `--fast-math`     |       | `run`, `build`                  | Allow floating-point results to be reordered for speed.                                 |
 | `--watch`         | `-w`  | `run`, `build`, `check`         | Start again whenever the input changes.                                                 |
 | `--config <path>` | `-c`  | `run`, `build`, `check`         | A JSON [config file](#config-file).                                                     |

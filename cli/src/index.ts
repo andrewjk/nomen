@@ -30,7 +30,7 @@ const SUPPORTED_EXTENSION = ".nm";
 // a small program's library load is otherwise re-tokenizing it.
 enable_library_scan_cache_for(import.meta.url);
 
-type Mode = "check" | "build" | "run";
+type Mode = "check" | "build" | "run" | "debug";
 
 // Strip `//` line and `/* */` block comments so a .jsonc file parses as JSON.
 function parse_jsonc(text: string): any {
@@ -211,6 +211,7 @@ try {
 	if (command === "run") mode = "run";
 	else if (command === "build") mode = "build";
 	else if (command === "check") mode = "check";
+	else if (command === "debug") mode = "debug";
 
 	if (!mode) {
 		print_help();
@@ -242,6 +243,9 @@ try {
 		if (args.audit) config.audit = args.audit;
 		if (args.audit_runtime) config.audit_runtime = args.audit_runtime;
 		if (args.release) config.release = args.release;
+		if (args.debug !== undefined) config.debug = args.debug;
+		// `nomen debug` always builds with debug info.
+		if (mode === "debug") config.debug = true;
 		if (args.fast_math) config.fast_math = args.fast_math;
 		if (args.out) config.out = args.out;
 
@@ -484,6 +488,22 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		return;
 	}
 
+	const basename = path.basename(filename, ".nm");
+	// Output lives in the project's `build/` — `build/test` for *.test.nm —
+	// unless an explicit --out names the linked binary.
+	const buildDir = build_dir_for(resolved, filename.endsWith(".test.nm"));
+	const ext =
+		arch === "js"
+			? ".mjs"
+			: arch === "aarch64"
+				? ".s"
+				: platform === "macos" || platform === "ios"
+					? ".m"
+					: ".c";
+	const codefile = path.join(buildDir, basename + ext);
+
+	// Debug info (docs/DEBUGGING.md) is on by default for non-release builds.
+	const debug = config.debug ?? !config.release;
 	const built = build_program(parsed, input, library, resolved, parse_options, {
 		arch,
 		platform,
@@ -491,6 +511,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		optimize: config.release,
 		fast_math: config.fast_math,
 		local_labels: true,
+		debug: debug ? { generated_file: codefile } : undefined,
 	});
 	if (!built.result) {
 		console.error(render_errors(built.parsed.source, built.parsed.errors));
@@ -505,30 +526,39 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		return;
 	}
 
-	const basename = path.basename(filename, ".nm");
-	// Output lives in the project's `build/` — `build/test` for *.test.nm —
-	// unless an explicit --out names the linked binary.
-	const buildDir = build_dir_for(resolved, filename.endsWith(".test.nm"));
-
 	// The JS backend emits a self-contained ESM module; `run` executes it with
 	// Node instead of compiling and linking a native binary.
 	if (arch === "js") {
 		if (!fs.existsSync(buildDir)) fs.mkdirSync(buildDir, { recursive: true });
-		const jsfile = path.join(buildDir, basename + ".mjs");
-		fs.writeFileSync(jsfile, result.code);
+		const jsfile = codefile;
+		let js_code = result.code;
+		if (result.source_map) {
+			const map_file = jsfile + ".map";
+			fs.writeFileSync(map_file, result.source_map);
+			js_code += `\n//# sourceMappingURL=${path.basename(map_file)}\n`;
+		}
+		fs.writeFileSync(jsfile, js_code);
 		console.log(`Created ${jsfile} in ${(performance.now() - startTime).toFixed(2)}ms`);
 		if (mode === "run") {
 			if (!run_program(process.env.NODE ?? "node", [jsfile, ...program_args])) return;
 			console.log(`Completed in ${(performance.now() - startTime).toFixed(2)}ms`);
+		}
+		if (mode === "debug") {
+			// Pause on the first line; attach Chrome DevTools or VS Code to the
+			// printed inspector URL. The source map points back at the .nm files.
+			run_program(process.env.NODE ?? "node", [
+				"--inspect-brk",
+				"--enable-source-maps",
+				jsfile,
+				...program_args,
+			]);
 		}
 		return;
 	}
 	if (!fs.existsSync(buildDir)) {
 		fs.mkdirSync(buildDir, { recursive: true });
 	}
-	const ext = arch === "aarch64" ? ".s" : platform === "macos" || platform === "ios" ? ".m" : ".c";
 	const headerfile = path.join(buildDir, "main.h");
-	const codefile = path.join(buildDir, basename + ext);
 	const outfile = outfile_for(resolved, filename.endsWith(".test.nm"), config.out);
 	if (!fs.existsSync(path.dirname(outfile))) {
 		fs.mkdirSync(path.dirname(outfile), { recursive: true });
@@ -576,9 +606,33 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// .subsections_via_symbols, so it stays one atom and is kept whole.
 	const strip_flags = process.platform === "darwin" ? " -Wl,-dead_strip" : "";
 	try {
-		execSync(
-			`clang${C_SEMANTICS_FLAGS_STR}${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`,
-		);
+		if (debug) {
+			// Debug info (docs/DEBUGGING.md): compile each source to an object
+			// in the build folder with `-g`, then link. The objects stay put,
+			// so lldb/gdb read the DWARF straight from them (on macOS through
+			// the binary's debug map) — no per-build dsymutil pass. The
+			// aarch64 .s carries DWARF 4 records, so its line table must be
+			// DWARF 4 too.
+			const objects: string[] = [];
+			for (const source of [codefile, companionfile]) {
+				if (!source) continue;
+				const object = source.replace(/\.[^./]+$/, ".o");
+				const dwarf = source === codefile && arch === "aarch64" ? " -gdwarf-4" : "";
+				execSync(`clang${C_SEMANTICS_FLAGS_STR}${opt_flags} -g${dwarf} -c ${source} -o ${object}`);
+				objects.push(object);
+			}
+			if (audit_obj) objects.push(audit_obj);
+			// A stale bundle from an older one-step `-g` link would shadow the
+			// debug map with mismatched DWARF.
+			fs.rmSync(outfile + ".dSYM", { recursive: true, force: true });
+			execSync(
+				`clang${opt_flags}${strip_flags} -o ${outfile} ${objects.join(" ")}${framework_flags}`,
+			);
+		} else {
+			execSync(
+				`clang${C_SEMANTICS_FLAGS_STR}${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`,
+			);
+		}
 	} catch {
 		// clang has already printed its diagnostics to stderr.
 		console.error(`Failed to compile or link ${codefile}`);
@@ -596,6 +650,16 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// followed a bare `--` on the nomen command line. execFileSync runs the
 	// binary directly (no shell), so the args are passed as real argv without
 	// shell-escaping concerns.
+	// `debug` launches lldb on the linked binary, forwarding program args.
+	if (mode === "debug") {
+		const debugger_bin = process.env.NOMEN_DEBUGGER ?? "lldb";
+		console.log(`Debugging ${outfile} with ${debugger_bin}`);
+		// gdb spells "the rest is the program's argv" as `--args`.
+		const separator = path.basename(debugger_bin).startsWith("gdb") ? "--args" : "--";
+		run_program(debugger_bin, [separator, outfile, ...program_args]);
+		return;
+	}
+
 	if (mode === "run") {
 		if (!run_program(outfile, program_args)) return;
 

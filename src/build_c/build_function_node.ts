@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import { c_line_directive, c_line_reset } from "../build_common/debug_info.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields } from "../build_common/has_string_fields.ts";
@@ -196,6 +197,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// TODO: Only if top-level
 	status.headers += `// Func ${node.name}\n`;
 	status.code += `// Func ${node.name}\n`;
+	status.code += c_line_directive(status.debug, node.start);
 	if (process.env.NOMEN_FUNC_DEBUG)
 		fs.appendFileSync(
 			process.env.NOMEN_FUNC_DEBUG,
@@ -868,6 +870,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 
 	mark_unused_params(signature, body_start, status);
 	status.code += `}\n\n`;
+	status.code += c_line_reset(status.debug);
 
 	leave_c_scope(status);
 	status.scoped_declarations = old_scoped_declarations;

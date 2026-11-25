@@ -1,0 +1,26 @@
+// Copy into your project's .vscode/launch.json (docs/DEBUGGING.md).
+// Native backends need the CodeLLDB extension (vadimcn.vscode-lldb); the JS
+// backend uses VS Code's built-in Node debugger.
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Debug Nomen (native)",
+			"type": "lldb",
+			"request": "launch",
+			"preLaunchTask": "nomen: build",
+			"program": "${workspaceFolder}/build/main",
+			"args": [],
+			"cwd": "${workspaceFolder}"
+		},
+		{
+			"name": "Debug Nomen (JS)",
+			"type": "node",
+			"request": "launch",
+			"preLaunchTask": "nomen: build js",
+			"program": "${workspaceFolder}/build/main.mjs",
+			"sourceMaps": true,
+			"cwd": "${workspaceFolder}"
+		}
+	]
+}

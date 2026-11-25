@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { should_emit_definition } from "../build_c/utils/is_system_definition.ts";
+import { asm_statement_loc } from "../build_common/debug_info.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
@@ -23,6 +24,7 @@ import build_function_node from "./build_function_node.ts";
 import build_struct_node, { build_struct_user_specializations } from "./build_struct_node.ts";
 import { emit_stmt_from_nir } from "./emit_nir.ts";
 import { emit_destroy_for_scope, mark_heap_string } from "./utils/auto_destroy.ts";
+import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 
 export default function build_block_node(node: BlockNode, status: BuildStatus) {
@@ -227,6 +229,7 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 		status.module_init_statements = undefined;
 		for (const stmt of prologue) {
 			status.last_result_is_heap = false;
+			emit_debug_loc(stmt, status);
 			emit_allocations(stmt, status);
 			emit_stmt_from_nir(stmt, prologue.indexOf(stmt), prologue, status);
 		}
@@ -253,6 +256,7 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 			// A while statement's condition allocations are emitted by the
 			// while builder itself, at the loop head — a pre-loop evaluation
 			// would freeze any temp capturing a loop-mutated variable.
+			emit_debug_loc(child, status);
 			if (child.node_type !== "while") {
 				// An arm's nested `if`/`switch` value (`-> 1 + (if f(g()) -> a
 				// else -> b)`) has its condition's temporaries built here, in
@@ -365,4 +369,14 @@ function holds_branch(value: BaseNode): boolean {
 	if (["if", "match", "switch"].includes(value.node_type)) return true;
 	if (!["op", "grouped", "cast"].includes(value.node_type)) return false;
 	return child_nodes(value).some(holds_branch);
+}
+
+/** Debug builds: a `.loc` mapping the statement's instructions to its `.nm`
+ *  line (docs/DEBUGGING.md). */
+function emit_debug_loc(node: BaseNode, status: BuildStatus): void {
+	if (!status.debug) return;
+	const loc = asm_statement_loc(status.debug, node.start, status);
+	if (!loc) return;
+	ensure_newline(status);
+	emit_asm(status, loc);
 }

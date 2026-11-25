@@ -85,6 +85,7 @@ The `nomen` CLI creates, runs, checks, formats, tests and documents projects.
 | `run`         | runs the program that is in the current folder, or the `.nm` file specified with `--in`              |
 | `build`       | builds the program into an executable file                                                           |
 | `check`       | parses and compiles the program and reports warnings and errors                                      |
+| `debug`       | builds the program with debug info and launches `lldb` on it (see [DEBUGGING.md](docs/DEBUGGING.md)) |
 | `format`      | formats the code (defaults to tabs, 100 chars wide, sorted imports, implicit types, trailing commas) |
 | `test`        | runs any `.test.nm` files in the current folder                                                      |
 | `docs`        | generates a folder of documentation from code comments                                               |
@@ -106,6 +107,7 @@ Options:
 | `--audit`         |       | Enable memory auditing of the generated program.                                     |
 | `--audit-runtime` |       | Path to `audit_runtime.c` (used with `--audit`).                                     |
 | `--release`       | `-r`  | Build with optimizations (also affects `test` benchmark numbers).                    |
+| `--debug`         | `-g`  | Emit source-level debug info (on unless `--release`; `--no-debug` turns it off).     |
 | `--fast-math`     |       | Opt in to floating-point reassociation and FMA contraction (native backends).        |
 | `--check`         |       | `format` dry-run: report changes without writing.                                    |
 | `--filter <re>`   | `-f`  | `test`: only run files whose path matches.                                           |

@@ -1,3 +1,4 @@
+import { c_line_directive } from "../build_common/debug_info.ts";
 import { lower_function } from "../nir/from_ast.ts";
 import type { NirExpr, NirStmt } from "../nir/nir.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -240,6 +241,7 @@ export function emit_method_body_from_nir(func: FunctionNode, status: BuildStatu
 			child.node_type !== "enum" &&
 			child.node_type !== "bitset"
 		) {
+			status.code += c_line_directive(status.debug, child.start);
 			// A while statement re-evaluates its own condition temps inside
 			// the loop (see build_block_node): a pre-loop emission would
 			// freeze `while xs.at_or(start + n, …)` at its first value.
