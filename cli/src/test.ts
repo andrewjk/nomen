@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import build, { default_platform } from "../../src/build.ts";
 import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
+import { strip_jsonc_comments } from "../../src/packages.ts";
 import parse from "../../src/parse.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
 import { build_dir_for } from "./paths.ts";
@@ -107,7 +108,10 @@ export function collect_test_files(root: string): string[] {
 		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
 			const full = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
-				if (entry.name === "build" || entry.name === "node_modules") continue;
+				// `.nomen/` holds dependency checkouts — their tests are not ours.
+				if (entry.name === "build" || entry.name === "node_modules" || entry.name === ".nomen") {
+					continue;
+				}
 				walk(full);
 			} else if (entry.name.endsWith(".test.nm")) {
 				out.push(full);
@@ -811,10 +815,7 @@ function resolve_lib_for(root: string): string | undefined {
 		for (const c of candidates) {
 			if (fs.existsSync(c)) {
 				try {
-					const json = fs
-						.readFileSync(c, "utf8")
-						.replace(/\/\/.*$/gm, "")
-						.replace(/\/\*[\s\S]*?\*\//g, "");
+					const json = strip_jsonc_comments(fs.readFileSync(c, "utf8"));
 					const parsed = JSON.parse(json);
 					// Return the package directory (where this package.jsonc
 					// lives). `get_library` reads package.jsonc from here and

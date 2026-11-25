@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { package_containing, packages_for, type ProjectPackages } from "./packages.ts";
+
 // HACK: Just loading everything into a single big source file for now
 // TODO: Retain line numbers!!
 const DEFAULT_LIB_REL = "../../core/src";
@@ -35,6 +37,11 @@ export interface JoinOptions {
 // under it get their `main` stripped by `add_source`.
 let test_src_dir: string | undefined;
 
+// The project's installed dependencies for the current compile (see
+// packages.ts). `import <Dependency>` resolves against the package's module
+// root instead of the importing folder.
+let current_packages: ProjectPackages | undefined;
+
 export default function join(
 	entry_file_path: string,
 	lib_path?: string,
@@ -54,7 +61,9 @@ export default function join(
 	// and duplicating the entry's declarations.
 	const for_test = options?.for_test ?? file_path.endsWith(".test.nm");
 	const prev_test_src_dir = test_src_dir;
+	const prev_packages = current_packages;
 	test_src_dir = for_test ? resolve_src_module(folder_path) : undefined;
+	current_packages = packages_for(entry_file_path);
 	try {
 		add_source(folder_path, `./${file_path}`, inputs, resolved_lib_path, visited);
 		// A folder is a module: every sibling `.nm` file's `pub` declarations are
@@ -88,6 +97,7 @@ export default function join(
 		if (test_src_dir) gather_src_module(test_src_dir, inputs, resolved_lib_path, visited);
 	} finally {
 		test_src_dir = prev_test_src_dir;
+		current_packages = prev_packages;
 	}
 	return Array.from(inputs.values()).join("\n\n") + "\n";
 }
@@ -200,6 +210,20 @@ function has_main(source: string): boolean {
 	return /\bfunc\s+main\b/.test(source);
 }
 
+/**
+ * The `inputs` key for `file_path` imported from `folder_path`. Program files
+ * key by their entry-relative spelling (so `import x` dedupes against the
+ * gathered `./x.nm`); a dependency's files key by absolute path, so a
+ * package's `./types/x.nm` never collides with the program's own.
+ */
+function input_key(folder_path: string, file_path: string): string {
+	if (current_packages?.installed.size) {
+		const abs = path.resolve(folder_path, file_path);
+		if (package_containing(abs, current_packages)) return `pkg:${abs}`;
+	}
+	return file_path;
+}
+
 function add_source(
 	folder_path: string,
 	file_path: string,
@@ -208,6 +232,7 @@ function add_source(
 	visited: Set<string>,
 ) {
 	let source_path = path.resolve(folder_path, file_path);
+	const key = input_key(folder_path, file_path);
 
 	if (!fs.existsSync(source_path)) {
 		const lib_source_path = path.resolve(lib_path, file_path);
@@ -237,6 +262,11 @@ function add_source(
 	if (test_src_dir && is_within(source_path, test_src_dir)) {
 		source = strip_main_functions(source);
 	}
+	// A dependency is a library: its `main` (a package laid out as a program
+	// has one) would collide with the consumer's.
+	if (current_packages && package_containing(source_path, current_packages)) {
+		source = strip_main_functions(source);
+	}
 	source = `// file://${source_path}\n` + source;
 
 	source = source.replaceAll(/^import(.*)$/gm, (match, name) => {
@@ -251,12 +281,26 @@ function add_source(
 			.map((s: string) => s.trim())
 			.filter((s: string) => s.length > 0);
 		if (!segments.length) return "";
-		const rel = segments.join("/");
+		// `import <Dependency>` / `import <Dependency>::<folder>`: resolve
+		// against the package's module root. Its own files' imports then
+		// resolve there too (the package root becomes their folder_path).
+		let import_root = folder_path;
+		let rel_segments = segments;
+		const pkg = current_packages?.installed.get(segments[0]);
+		if (pkg) {
+			import_root = pkg.root;
+			rel_segments = segments.slice(1);
+		} else if (current_packages?.declared.has(segments[0])) {
+			throw new Error(
+				`joiner: dependency '${segments[0]}' is not installed — run \`nomen install\``,
+			);
+		}
+		const rel = rel_segments.join("/");
 		// The import LINE stays in the source: the parser records per-file
 		// imports and computes what each one grants for visibility gating
 		// (docs/SCOPING.md). Only the target's files are inlined here.
 		let is_dir = false;
-		const dir_path = path.resolve(folder_path, rel);
+		const dir_path = path.resolve(import_root, rel);
 		try {
 			is_dir = fs.statSync(dir_path).isDirectory();
 		} catch {
@@ -279,26 +323,26 @@ function add_source(
 			}
 			for (const name of names.sort()) {
 				if (!name.endsWith(".nm")) continue;
-				const import_file_path = `./${rel}/${name}`;
-				if (!inputs.has(import_file_path)) {
-					add_source(folder_path, import_file_path, inputs, lib_path, visited);
+				const import_file_path = rel ? `./${rel}/${name}` : `./${name}`;
+				if (!inputs.has(input_key(import_root, import_file_path))) {
+					add_source(import_root, import_file_path, inputs, lib_path, visited);
 				}
 			}
 			return match;
 		}
 		const import_file_path = `./${rel}.nm`;
-		const target = path.resolve(folder_path, import_file_path);
+		const target = path.resolve(import_root, import_file_path);
 		if (target === source_path) {
 			console.error(`[joiner] warning: ${source_path} imports itself — skipped`);
 			return "";
 		}
-		if (!inputs.has(import_file_path)) {
-			add_source(folder_path, import_file_path, inputs, lib_path, visited);
+		if (!inputs.has(input_key(import_root, import_file_path))) {
+			add_source(import_root, import_file_path, inputs, lib_path, visited);
 		}
 		return match;
 	});
 
-	inputs.set(file_path, source);
+	inputs.set(key, source);
 }
 
 function is_within(child: string, parent: string): boolean {

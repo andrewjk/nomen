@@ -17,15 +17,17 @@ When no `--in` is given, the CLI discovers what to compile from the current work
 
 ## Commands
 
-| Command  | Description                                                           |
-| -------- | --------------------------------------------------------------------- |
-| `run`    | Parse, check, build, link, **and execute** the program.               |
-| `build`  | Parse, check, build, **and link** the executable, but do not run it.  |
-| `check`  | **Parse and check only** — no code generation, linking, or execution. |
-| `format` | Reformat every `.nm` file under `--in` (or the current folder).       |
-| `init`   | Scaffold a new project under `./<name>` with a starter layout.        |
-| `test`   | Discover and run `*.test.nm` files with the `Tester` harness.         |
-| `docs`   | Generate markdown documentation into a `docs/` folder.                |
+| Command   | Description                                                                |
+| --------- | -------------------------------------------------------------------------- |
+| `run`     | Parse, check, build, link, **and execute** the program.                    |
+| `build`   | Parse, check, build, **and link** the executable, but do not run it.       |
+| `check`   | **Parse and check only** — no code generation, linking, or execution.      |
+| `format`  | Reformat every `.nm` file under `--in` (or the current folder).            |
+| `init`    | Scaffold a new project under `./<name>` with a starter layout.             |
+| `test`    | Discover and run `*.test.nm` files with the `Tester` harness.              |
+| `docs`    | Generate markdown documentation into a `docs/` folder.                     |
+| `install` | Fetch the project's [dependencies](#dependencies) at their locked commits. |
+| `update`  | Move every (or one named) dependency to its branch's latest commit.        |
 
 An unknown or missing command prints the help text and exits with code `1`.
 
@@ -95,7 +97,7 @@ Creates `./<name>` as a ready-to-run project:
 
 ```
 myapp/
-├── .gitignore       # ignores build/
+├── .gitignore       # ignores build/ and .nomen/
 ├── package.jsonc    # entry: src/main.nm
 ├── src/main.nm      # hello-world program
 ├── test/main.test.nm
@@ -129,6 +131,25 @@ pub func test_add = (ref Tester t) {
 	t.expect(add(1, 1) == 2, "1 + 1 should be 2")
 }
 ```
+
+### `install`
+
+```bash
+nomen install                      # fetch every dependency, write package.lock.jsonc
+```
+
+Resolves the `dependencies` of the nearest `package.jsonc` (and their dependencies, transitively), fetches each one with `git` into `.nomen/packages/`, and records the resolved commits in `package.lock.jsonc`. A dependency that is already locked stays at its locked commit — `install` never moves anything forward — so it is safe to run any time. See [Dependencies](#dependencies).
+
+You rarely need to run it by hand: `run`, `build`, `check` and `test` perform the same step first, fetching only what is missing.
+
+### `update`
+
+```bash
+nomen update                       # every dependency → latest commit of its branch
+nomen update Allmark               # just this one
+```
+
+Like `install`, but ignores the lock for every dependency (or just the named one), re-resolving branches to their current tip and rewriting `package.lock.jsonc`. Tag and commit pins resolve to the same commit as before.
 
 ## Options
 
@@ -282,6 +303,7 @@ Several behaviors key off a JSON-with-comments `package.jsonc` discovered by wal
 | `imports.System` | library resolution                       | Path to the `System` library folder.                                          |
 | `exports`        | `docs`, library detection                | Map of name → glob pattern; a package with `exports` is treated as a library. |
 | `format`         | `format` command                         | A [Format Options](#format-options) block.                                    |
+| `dependencies`   | `install`, `update`, and every compile   | Map of import name → package. See [Dependencies](#dependencies).              |
 
 ### Format Options
 
@@ -306,6 +328,50 @@ Example:
 	},
 }
 ```
+
+## Dependencies
+
+A project can depend on Nomen packages hosted in git repositories (typically on GitHub). Declare them in `package.jsonc`:
+
+```jsonc
+{
+	"name": "App",
+	"entry": "src/main.nm",
+	"dependencies": {
+		// Short form: a URL, or GitHub `owner/repo` shorthand.
+		"Greet": "someone/greet",
+		// Long form: `url` is required; the rest is optional.
+		"Allmark": {
+			"url": "https://github.com/andrewjk/allmark",
+			"folder": "nomen", // the package's folder within the repo (monorepos)
+			"branch": "main", // default: main, falling back to master
+		},
+		// Pin a tag or a commit instead of tracking a branch.
+		"Pinned": { "url": "https://github.com/someone/pinned", "tag": "v1.2.0" },
+		"Exact": { "url": "https://github.com/someone/exact", "commit": "4f2a9c1" },
+	},
+}
+```
+
+Give at most one of `branch`, `tag` or `commit`. With none, the `main` branch is used, falling back to `master` when the repository has no `main`.
+
+**Importing.** The key is the dependency's import name and root namespace, so it must be an identifier (`System` is reserved). `import Allmark` pulls in the `.nm` files at the root of the package's sources (namespace `Allmark`); `import Allmark::types` pulls in its `types/` folder (namespace `Allmark::types`), just like a program's own folders. Dependency code follows the usual [visibility rules](../SPEC.md#visibility-modifiers): only `pub` names are reachable, and only through an import. A package's own `func main` is dropped when it is compiled as a dependency.
+
+**Package layout.** A package's sources are the folder of its `package.jsonc` `entry` (e.g. `src/` for a `nomen init` project), else its `src/` folder, else the package folder itself. A package can declare its own `dependencies`; they are resolved transitively and are importable by it under their own names.
+
+**Fetching and the lock file.** Packages are fetched with `git` (a shallow fetch of the exact commit) into `.nomen/packages/<Name>-<commit>/` in the project root — add `.nomen/` to your `.gitignore` (`nomen init` does). The resolved commit of every dependency, direct and transitive, is recorded in `package.lock.jsonc`; commit it so that every checkout builds the same code. While a dependency's manifest entry is unchanged, its locked commit is used; editing the entry (a new URL, folder, branch, tag or commit) re-resolves it on the next install. `nomen update` moves branches forward. Checkouts no longer referenced by the lock are removed.
+
+**Automatic install.** `run`, `build`, `check` and `test` install missing dependencies before compiling (at their locked commits), so a fresh clone builds with no extra step. If a dependency is declared but not installed, a compile that imports it fails with `dependency '<Name>' is not installed — run \`nomen install\``.
+
+**Errors.** Resolution stops with a `Dependency error:` message (and exit code `1`) when:
+
+- the repository cannot be reached — it does not exist, it is private and git has no credentials for it (git is never allowed to prompt), or the network is down;
+- the requested branch, tag or commit does not exist, or the repository has neither `main` nor `master`;
+- the `folder` does not exist in the repository;
+- the dependency graph has a cycle (`dependency cycle: A -> B -> A`);
+- two packages require different versions (refs) of the same package, one name refers to two different packages, or one package is required under two names.
+
+**Private repositories.** Use a URL git can authenticate: an SSH URL (`git@github.com:owner/repo.git`) with a key loaded, or an HTTPS URL with a credential helper configured.
 
 ## Examples
 
@@ -354,9 +420,9 @@ nomen run
 
 ## Exit Codes
 
-| Code | Meaning                                                                             |
-| ---- | ----------------------------------------------------------------------------------- |
-| `0`  | Success (`docs`/`format` complete, pipeline ok, or all tests passed).               |
-| `1`  | Unknown/missing command, no input discovered, or (for `test`) a test/build failure. |
+| Code | Meaning                                                                                                 |
+| ---- | ------------------------------------------------------------------------------------------------------- |
+| `0`  | Success (`docs`/`format` complete, pipeline ok, or all tests passed).                                   |
+| `1`  | Unknown/missing command, no input discovered, a dependency error, or (for `test`) a test/build failure. |
 
 Compile/check errors do **not** set a non-zero exit code for `run`/`build`/`check` — they are rendered to the console and the file is skipped, but the process still exits `0`. Treat the presence of rendered errors in the output as the failure signal in CI. The `test` command is the exception: it exits `1` on any test failure or build error so it can gate CI.

@@ -8,6 +8,7 @@ import { ns_is_ancestor_or_self } from "./check/utils/namespaces.ts";
 import { attach_doc_comments } from "./doc_comments.ts";
 import { library_dir_prefixes, type Library } from "./lib.ts";
 import RootNode from "./nodes/RootNode.ts";
+import { package_containing, packages_for, type ProjectPackages } from "./packages.ts";
 import parse_statement from "./parse/parse_statement.ts";
 import type ParseStatus from "./parse/ParseStatus.ts";
 import lower_early_exits from "./parse/utils/lower_early_exits.ts";
@@ -49,7 +50,8 @@ export default function parse(
 	// The file table (docs/SCOPING.md): index 0 is the entry context; every
 	// `// file://` marker in the source opens the next file. Declarations are
 	// stamped with their file's id and namespace after parsing.
-	const table = build_file_table(tokens, library, file_path);
+	const packages = packages_for(file_path);
+	const table = build_file_table(tokens, library, file_path, packages);
 
 	const root = new RootNode();
 
@@ -92,7 +94,7 @@ export default function parse(
 	// Attribute every declaration to its file and namespace, and compute what
 	// each import grants — BEFORE validating qualified paths, whose coverage
 	// checks consult the stamped imports (docs/SCOPING.md).
-	const imports_by_file = stamp_file_namespaces(root, table, library, file_path);
+	const imports_by_file = stamp_file_namespaces(root, table, library, file_path, packages);
 	root.file_paths = table.paths;
 	root.file_namespaces = table.namespaces;
 
@@ -165,7 +167,16 @@ function derive_dir_namespace(
 	dir: string,
 	library: Library | undefined,
 	entry_dir?: string,
+	packages?: ProjectPackages,
 ): string {
+	// A dependency's files live in its own namespace tree, rooted at the
+	// dependency's import name (`Allmark`, `Allmark::types`, ...).
+	const pkg = packages?.installed.size ? package_containing(dir, packages) : undefined;
+	if (pkg) {
+		const rel = path.relative(pkg.root, dir);
+		const parts = rel === "" ? [] : rel.split(path.sep);
+		return [pkg.name, ...parts].join("::");
+	}
 	if (library) {
 		const system_root = path.resolve(library.dir, "System");
 		const rel = path.relative(system_root, dir);
@@ -185,18 +196,21 @@ function build_file_table(
 	tokens: Token[],
 	library: Library | undefined,
 	file_path?: string,
+	packages?: ProjectPackages,
 ): FileTable {
 	const entry_dir = file_path ? path.dirname(path.resolve(file_path)) : undefined;
 	const table: FileTable = {
 		paths: [file_path ? path.resolve(file_path) : ""],
-		namespaces: [entry_dir ? derive_dir_namespace(entry_dir, library, entry_dir) : ""],
+		namespaces: [entry_dir ? derive_dir_namespace(entry_dir, library, entry_dir, packages) : ""],
 		marker_starts: [],
 	};
 	for (const token of tokens) {
 		if (token.value !== "file_marker" || !token.file) continue;
 		const id = table.paths.length;
 		table.paths.push(token.file);
-		table.namespaces.push(derive_dir_namespace(path.dirname(token.file), library, entry_dir));
+		table.namespaces.push(
+			derive_dir_namespace(path.dirname(token.file), library, entry_dir, packages),
+		);
 		table.marker_starts.push({ start: token.i, id });
 	}
 	return table;
@@ -214,9 +228,31 @@ function import_granted_namespace(
 	owner_path: string,
 	library: Library | undefined,
 	entry_dir?: string,
+	packages?: ProjectPackages,
 ): string {
 	const segments = name.split("::").filter((s) => s.length > 0);
 	if (!segments.length) return "";
+	// `import <Dependency>[::folder]` grants the dependency's namespace; a
+	// dependency file's own plain imports resolve against its module root.
+	const dep = packages?.installed.get(segments[0]);
+	const owner_pkg =
+		packages?.installed.size && owner_path !== ""
+			? package_containing(owner_path, packages)
+			: undefined;
+	const pkg_base = dep
+		? path.resolve(dep.root, ...segments.slice(1))
+		: owner_pkg
+			? path.resolve(owner_pkg.root, ...segments)
+			: undefined;
+	if (pkg_base) {
+		if (fs.existsSync(pkg_base) && fs.statSync(pkg_base).isDirectory()) {
+			return derive_dir_namespace(pkg_base, library, entry_dir, packages);
+		}
+		if (fs.existsSync(`${pkg_base}.nm`)) {
+			return derive_dir_namespace(path.dirname(pkg_base), library, entry_dir, packages);
+		}
+		if (dep) return segments.join("::");
+	}
 	// `System`-rooted imports resolve against the library layout regardless
 	// of who imports them — there is exactly one library, and inline parses
 	// (no file path) still need the correct grant.
@@ -285,6 +321,7 @@ function stamp_file_namespaces(
 	table: FileTable,
 	library: Library | undefined,
 	file_path?: string,
+	packages?: ProjectPackages,
 ): Map<number, Set<string>> {
 	const entry_dir = file_path ? path.dirname(path.resolve(file_path)) : undefined;
 	function is_node(value: unknown): boolean {
@@ -331,6 +368,7 @@ function stamp_file_namespaces(
 			table.paths[id] ?? "",
 			library,
 			entry_dir,
+			packages,
 		);
 		let set = imports_by_file.get(id);
 		if (!set) {

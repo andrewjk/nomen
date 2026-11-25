@@ -10,11 +10,13 @@ import { format_source, type FormatOptions } from "../../src/format.ts";
 import { apply_ownership_spellings } from "../../src/format_ownership.ts";
 import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
+import { find_project_root, strip_jsonc_comments } from "../../src/packages.ts";
 import parse from "../../src/parse.ts";
 import { parse_args, print_help, type Args } from "./args.ts";
 import { run_docs } from "./docs.ts";
 import render_errors, { render_warnings } from "./format_errors.ts";
 import { find_bundled, find_bundled_audit_runtime, run_init } from "./init.ts";
+import { DependencyError, ensure_dependencies, install } from "./install.ts";
 import { build_dir_for, outfile_for } from "./paths.ts";
 import { runTests } from "./test.ts";
 import type Config from "./types/Config.ts";
@@ -25,7 +27,7 @@ type Mode = "check" | "build" | "run";
 
 // Strip `//` line and `/* */` block comments so a .jsonc file parses as JSON.
 function parse_jsonc(text: string): any {
-	return JSON.parse(text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""));
+	return JSON.parse(strip_jsonc_comments(text));
 }
 
 /** Read the `format` options from the nearest package.jsonc above `start`. */
@@ -62,8 +64,10 @@ function collect_nm_files(folder: string): string[] {
 	const out: string[] = [];
 	for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
 		const full = path.join(folder, entry.name);
-		if (entry.isDirectory()) out.push(...collect_nm_files(full));
-		else if (shouldProcessFile(entry.name)) out.push(full);
+		// Never reformat dependency checkouts (`.nomen/packages/`).
+		if (entry.isDirectory()) {
+			if (entry.name !== ".nomen") out.push(...collect_nm_files(full));
+		} else if (shouldProcessFile(entry.name)) out.push(full);
 	}
 	return out;
 }
@@ -100,6 +104,38 @@ try {
 		process.exit(1);
 	}
 
+	// `nomen install` fetches the project's dependencies at their locked
+	// commits (resolving and locking any new ones); `nomen update [name]`
+	// ignores the lock and moves every (or the named) dependency forward.
+	if (command === "install" || command === "update") {
+		const root = find_project_root(args.in ?? process.cwd());
+		if (!root) {
+			console.log("No package.jsonc found — run this inside a Nomen project.");
+			process.exit(1);
+		}
+		try {
+			const result = install(root, {
+				update: command === "update" ? (args.name ? [args.name] : true) : false,
+			});
+			const count = Object.keys(result.lock.packages).length;
+			for (const [name, entry] of Object.entries(result.lock.packages)) {
+				const at = entry.branch ? `${entry.branch} @ ` : "";
+				console.log(
+					`  ${name}  ${entry.url}${entry.folder ? ` (${entry.folder})` : ""}  ${at}${entry.commit.slice(0, 12)}`,
+				);
+			}
+			console.log(
+				`\n${count} dependenc${count === 1 ? "y" : "ies"} installed` +
+					(result.lock_changed ? "; package.lock.jsonc updated." : "."),
+			);
+			process.exit(0);
+		} catch (err) {
+			if (!(err instanceof DependencyError)) throw err;
+			console.log(`Dependency error: ${err.message}`);
+			process.exit(1);
+		}
+	}
+
 	// `nomen docs` generates markdown documentation instead of compiling.
 	if (command === "docs") {
 		run_docs(args.in, { json: args.json });
@@ -110,6 +146,7 @@ try {
 	// the cwd), compiling each into a Tester harness and reporting results.
 	if (command === "test") {
 		const root = args.in ?? process.cwd();
+		if (!ensure_dependencies(find_project_root(root))) process.exit(1);
 		const filter = args.filter ? new RegExp(args.filter) : undefined;
 		const arch = args.arch ?? "aarch64";
 		const ok = await runTests(root, {
@@ -178,6 +215,11 @@ try {
 	args.in = args.in ?? resolve_input();
 	if (!args.in) {
 		process.exit(0);
+	}
+
+	// Fetch any missing dependencies (at their locked commits) before compiling.
+	if (fs.existsSync(args.in) && !ensure_dependencies(find_project_root(args.in))) {
+		process.exit(1);
 	}
 
 	if (fs.existsSync(args.in)) {
@@ -252,7 +294,7 @@ function resolve_input(): string | undefined {
 	if (fs.existsSync(config_path)) {
 		try {
 			const raw = fs.readFileSync(config_path, "utf8");
-			const json = raw.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+			const json = strip_jsonc_comments(raw);
 			const parsed = JSON.parse(json);
 			if (parsed.entry) {
 				return path.resolve(cwd, parsed.entry);
@@ -293,7 +335,7 @@ function resolve_lib(file_path: string): string | undefined {
 		if (fs.existsSync(config_path)) {
 			try {
 				const raw = fs.readFileSync(config_path, "utf8");
-				const json = raw.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+				const json = strip_jsonc_comments(raw);
 				const parsed = JSON.parse(json);
 				if (parsed.imports?.System) {
 					return path.resolve(dir, parsed.imports.System);

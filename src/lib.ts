@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { strip_jsonc_comments } from "./packages.ts";
 import { embed_root_for } from "./parse.ts";
 import { escape_embedded_bytes } from "./parse/utils/parse_embed_file.ts";
 import tokenize from "./tokenize.ts";
@@ -45,7 +46,7 @@ export interface LibraryType {
 export function read_library_config(lib_dir: string): LibraryConfig {
 	const config_path = path.join(lib_dir, "package.jsonc");
 	const raw = fs.readFileSync(config_path, "utf8");
-	const json = raw.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+	const json = strip_jsonc_comments(raw);
 	return JSON.parse(json) as LibraryConfig;
 }
 

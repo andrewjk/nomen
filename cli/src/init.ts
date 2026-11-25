@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 const GITIGNORE = `build/
+.nomen/
 `;
 
 function package_jsonc(name: string): string {

@@ -11,6 +11,7 @@ import type ParameterNode from "../../src/nodes/ParameterNode.ts";
 import type StructNode from "../../src/nodes/StructNode.ts";
 import type TraitNode from "../../src/nodes/TraitNode.ts";
 import type Type from "../../src/nodes/Type.ts";
+import { strip_jsonc_comments } from "../../src/packages.ts";
 import parse from "../../src/parse.ts";
 
 /** A documented member of a type: a field, constructor, method or static function. */
@@ -134,7 +135,7 @@ function gather_doc_files(root: string): {
 	if (fs.existsSync(config_path)) {
 		try {
 			const raw = fs.readFileSync(config_path, "utf8");
-			const json = raw.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+			const json = strip_jsonc_comments(raw);
 			const parsed = JSON.parse(json);
 			if (parsed.exports) {
 				let files: string[] = [];
@@ -169,7 +170,7 @@ function resolve_library_for(dir: string): Library | undefined {
 		if (fs.existsSync(config_path)) {
 			try {
 				const raw = fs.readFileSync(config_path, "utf8");
-				const json = raw.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+				const json = strip_jsonc_comments(raw);
 				const parsed = JSON.parse(json);
 				if (parsed.exports) return get_library(d);
 				if (parsed.imports?.System) return get_library(path.resolve(d, parsed.imports.System));

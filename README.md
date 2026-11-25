@@ -77,7 +77,7 @@ pub func main = () {
 
 ## Command-Line Interface
 
-The `nomen` CLI has several commands: `init`, `run`, `build`, `check`, `format`, `test`, `docs` and `lib-path`.
+The `nomen` CLI has several commands: `init`, `run`, `build`, `check`, `format`, `test`, `docs`, `install`, `update` and `lib-path`.
 
 | Command       | Description                                                                                          |
 | ------------- | ---------------------------------------------------------------------------------------------------- |
@@ -88,6 +88,8 @@ The `nomen` CLI has several commands: `init`, `run`, `build`, `check`, `format`,
 | `format`      | formats the code (defaults to tabs, 100 chars wide, sorted imports, implicit types, trailing commas) |
 | `test`        | runs any `.test.nm` files in the current folder                                                      |
 | `docs`        | generates a folder of documentation from code comments                                               |
+| `install`     | fetches the project's dependencies at their locked commits                                           |
+| `update`      | moves dependencies to the latest commit of their branch                                              |
 | `lib-path`    | prints the path to the bundled `System` library                                                      |
 
 Options:
@@ -1010,6 +1012,22 @@ unmarked (only within its own namespace). `import System` grants `System`'s
 own names only — reaching `Controls` names requires `import System::Controls`.
 Struct members default to `pub`; see the [spec](SPEC.md#visibility-modifiers)
 for the full rules.
+
+### Dependencies
+
+A project can use Nomen packages from git repositories. Declare them in `package.jsonc` — the key is the name you import:
+
+```jsonc
+{
+	"name": "App",
+	"entry": "src/main.nm",
+	"dependencies": {
+		"Allmark": { "url": "https://github.com/andrewjk/allmark", "folder": "nomen" },
+	},
+}
+```
+
+Then `import Allmark` in your code. `folder` (for monorepos) is optional, as is `branch` (default `main`, falling back to `master`); `tag` or `commit` pin a version. `nomen run`/`build`/`check`/`test` fetch missing dependencies into `.nomen/packages/` and record their commits in `package.lock.jsonc`; `nomen update` moves them forward. See [CLI.md](docs/CLI.md#dependencies) for details.
 
 ### FFI
 

@@ -174,6 +174,8 @@ export function print_help(): void {
 			"  nomen docs [--in file]            Generate markdown documentation",
 			"  nomen test [--in folder]          Discover and run *.test.nm files (binary CWD = --in folder)",
 			"  nomen init <name>                 Scaffold a new project in ./<name>",
+			"  nomen install                     Fetch dependencies at their locked commits (writes package.lock.jsonc)",
+			"  nomen update [name]               Move every (or the named) dependency to its branch's latest commit",
 			"  nomen lib-path                    Print the bundled System library path",
 			"  nomen lsp                         Start the language server (LSP over stdio)",
 			"",
