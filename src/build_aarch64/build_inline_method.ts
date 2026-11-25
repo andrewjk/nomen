@@ -281,6 +281,13 @@ export default function build_inline_method(
 	// leaving later sites referencing a stack offset that isn't in their
 	// swapped stack_offsets map.
 	const old_emitted_allocations = status.emitted_allocations;
+	// An inlined body's `return` leaves the METHOD, not the caller's
+	// `async { }` block: start the nursery depth at the current stack so
+	// the return path joins none of the caller's nurseries (joining there
+	// waited on — and released — every task spawned so far, each time the
+	// method was called inside the block).
+	const old_function_nursery_depth = status.function_nursery_depth;
+	status.function_nursery_depth = status.nursery_stack?.length ?? 0;
 
 	const return_label = `.inline_ret_${inline_counter++}`;
 	status.function_return_label = return_label;
@@ -528,6 +535,7 @@ export default function build_inline_method(
 	status.return_assign = old_return_assign;
 	status.join_needs_owned_string = old_join_needs_owned_string;
 	status.emitted_allocations = old_emitted_allocations;
+	status.function_nursery_depth = old_function_nursery_depth;
 }
 
 let inline_fn_depth = 0;
@@ -598,6 +606,13 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	const old_return_assign = status.return_assign;
 	const old_join_needs_owned_string = status.join_needs_owned_string;
 	const old_emitted_allocations = status.emitted_allocations;
+	// An inlined body's `return` leaves the METHOD, not the caller's
+	// `async { }` block: start the nursery depth at the current stack so
+	// the return path joins none of the caller's nurseries (joining there
+	// waited on — and released — every task spawned so far, each time the
+	// method was called inside the block).
+	const old_function_nursery_depth = status.function_nursery_depth;
+	status.function_nursery_depth = status.nursery_stack?.length ?? 0;
 
 	const return_label = `.inline_fn_ret_${inline_counter++}`;
 	status.function_return_label = return_label;
@@ -789,6 +804,7 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.return_assign = old_return_assign;
 	status.join_needs_owned_string = old_join_needs_owned_string;
 	status.emitted_allocations = old_emitted_allocations;
+	status.function_nursery_depth = old_function_nursery_depth;
 
 	inline_fn_depth--;
 	return true;

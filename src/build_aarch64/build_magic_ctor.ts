@@ -9,6 +9,7 @@ import { has_destroy } from "../build_common/destroy_analysis.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
@@ -17,13 +18,15 @@ import { emit_struct_address_param } from "./build_declaration_node.ts";
 import build_node from "./build_node.ts";
 import { ensure_concurrency_runtime_a64, ensure_weak_runtime_a64 } from "./build_spawn_node.ts";
 import { emit_strdup } from "./utils/audit.ts";
-import { transfer_string_donor } from "./utils/auto_destroy.ts";
+import { mark_moved_if_struct, transfer_string_donor } from "./utils/auto_destroy.ts";
 import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_var_address } from "./utils/stack_var.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
 import { get_struct_size } from "./utils/struct_layout.ts";
 
+// Destroy symbols already exported for env destructors, per build.
+const exported_destroys = new WeakMap<BuildStatus, Set<string>>();
 /**
  * The `#spawn` construction (the deferred-call special form — the library
  * `Thread(fn(args))` / `Fiber(fn(args))`, or any class declaring its own
@@ -176,6 +179,28 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		}
 	}
 	const has_env_destroy = arg_classes.some((c) => c === "string" || c === "struct-copy");
+	// A `mv x` struct argument MOVES into the env: the bytes transfer as-is
+	// (no string-field dups — the buffers go with them) and the donor's
+	// scope-exit destroy is dropped, so a moved socket or file handle is
+	// released exactly once, by the env destructor.
+	// When the callee won't tear the moved struct down (its body passes the
+	// param on), the env is the last owner and destroys it — but only via an
+	// explicit `#destroy`: auto destroys are emitted on demand and may not
+	// exist (see the env-destroy note below).
+	const env_destroys_moved = call.params.map((_, i) => {
+		const st = status.structs.find((s) => s.name === struct_mono_names[i] && !s.is_simple_type);
+		return (
+			!!st &&
+			has_destroy(st) &&
+			spawn_env_destroys_moved_arg(call, i, st.name, status.structs, status.traits)
+		);
+	});
+	const moved_struct_arg = call.params.map(
+		(p, i) =>
+			arg_classes[i] === "struct-copy" &&
+			!!call.move_param_indices?.includes(i) &&
+			p.node_type === "value",
+	);
 
 	const return_type_name = node.function_return_type?.name;
 	const returns_value = !!(
@@ -228,6 +253,26 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// destroys + frees each env-owned struct copy. Borrowed/view args are
 	// skipped — the env aliases the donor and owns nothing.
 	if (has_env_destroy) {
+		// The aarch64-emitted destroys are plain AAPCS symbols; declare the
+		// ones the env calls (a compatible redeclaration is legal C).
+		for (let i = 0; i < arg_c_types.length; i++) {
+			if (moved_struct_arg[i] && env_destroys_moved[i]) {
+				const fn = `${struct_mono_names[i]}_destroy`;
+				c += `void ${fn}(struct ${struct_mono_names[i]} *);\n`;
+				// Mono struct methods are file-local asm labels: export an
+				// underscored global alias (once per program) so the
+				// companion's C call links.
+				let exported = exported_destroys.get(status);
+				if (!exported) {
+					exported = new Set();
+					exported_destroys.set(status, exported);
+				}
+				if (!exported.has(fn)) {
+					exported.add(fn);
+					emit_asm(status, `.globl _${fn}\n_${fn} = ${fn}\n`);
+				}
+			}
+		}
 		c += `static void __nomen_spawn_${id}_env_destroy(void *_p) {\n`;
 		c += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_p;\n`;
 		for (let i = 0; i < arg_c_types.length; i++) {
@@ -241,6 +286,9 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 				// unsound. (The checker routes mv structs to the
 				// region-checked borrow inside `async` and rejects them
 				// outside, so this arm only serves `mv`-param transfers.)
+				if (moved_struct_arg[i] && env_destroys_moved[i]) {
+					c += `\t${struct_mono_names[i]}_destroy(a->arg${i});\n`;
+				}
 				c += `\tfree(a->arg${i});\n`;
 			}
 		}
@@ -308,8 +356,10 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 				const st_name = struct_mono_names[i];
 				c += `\ta->arg${i} = (struct ${st_name} *)malloc(sizeof(struct ${st_name}));\n`;
 				c += `\t*a->arg${i} = *arg${i};\n`;
-				for (const f of struct_string_fieldss[i]) {
-					c += `\t{ nomen_string _t = nomen_str_dup(a->arg${i}->${f}); a->arg${i}->${f} = _t; }\n`;
+				if (!moved_struct_arg[i]) {
+					for (const f of struct_string_fieldss[i]) {
+						c += `\t{ nomen_string _t = nomen_str_dup(a->arg${i}->${f}); a->arg${i}->${f} = _t; }\n`;
+					}
 				}
 				break;
 			}
@@ -442,6 +492,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			if (arg_classes[i] === "string-transfer") {
 				transfer_string_donor(status, (call.params[i] as ValueNode).value);
 			}
+			if (moved_struct_arg[i]) mark_moved_if_struct(call.params[i], status);
 		}
 		// The nursery capture slots hold FRAME ADDRESSES of the enclosing
 		// async block's tracking slots (nursery_offsets) — built after the

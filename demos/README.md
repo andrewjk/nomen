@@ -108,3 +108,22 @@ via a spawned child's stdin, starts a shell in `/` with an extra environment
 variable, matches `ProcessError.not_found` for a missing program, and kills a
 `sleep 60` child (exit code 137). Run it with `nomen run` from
 `demos/process`; it behaves the same on the aarch64, C and JS backends.
+
+## HTTP Server
+
+A tiny HTTP/1.1 server (no GUI) on `System::Stream::Tcp`: static files from
+`public/` (Content-Type by extension, 404s, `..` traversal rejected with 403),
+a JSON endpoint (`GET /api/stats` — request count, in-flight connections,
+uptime — encoded by `json_encode` straight from a struct), and one log line per
+request. Each accepted socket is MOVED into its own fiber, which owns it and
+closes it at scope exit; the fibers share one `Server` value by checked borrow
+(its counters are `Atomic`s). `POST /api/shutdown` shuts it down cleanly: a
+race-mode `async` block cancels the accept loop, whose nursery drains the
+in-flight requests before `main` returns.
+
+```bash
+cd demos/http_server && npx tsx ../../cli/src/index.ts run --in src/main.nm -- 8080 public
+```
+
+The port (default 8080) and the folder (default `public`, relative to the
+working directory) are optional arguments.

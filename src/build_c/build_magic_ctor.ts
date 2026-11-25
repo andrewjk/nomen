@@ -1,6 +1,7 @@
 import { has_destroy, struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -18,6 +19,7 @@ import {
 } from "./build_spawn_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_function_name from "./utils/c_function_name.ts";
+import { splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { materialize_func_value } from "./utils/closure.ts";
 import { emit_closure_env_type } from "./utils/closure_env.ts";
@@ -192,7 +194,14 @@ export function emit_spawn_task_body(
 				// byte copy would alias the donor's buffers — rodata for a
 				// literal field — and <T>_destroy would free them
 				// invalidly).
-				const owns = has_destroy(st) || struct_needs_auto_destroy(st, status);
+				// A `mv x` argument: the env destroys it only when the
+				// callee's moved-param teardown won't (see
+				// spawn_env_destroys_moved_arg); otherwise it frees just
+				// the storage shell.
+				const moved = !!call.move_param_indices?.includes(i);
+				const owns =
+					(has_destroy(st) || struct_needs_auto_destroy(st, status)) &&
+					(!moved || spawn_env_destroys_moved_arg(call, i, st.name, status.structs, status.traits));
 				const string_fields = st.fields
 					.filter(
 						(f) =>
@@ -389,14 +398,33 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			// top-level string fields deep-copied; the env destructor
 			// destroys + frees it. A struct PARAMETER donor is itself a
 			// pointer, so dereference it.
+			//
+			// A `mv x` argument MOVES instead: the env takes the donor's bytes
+			// as-is (no string-field dups — the buffers transfer with it) and
+			// the donor's scope-exit destroy is dropped, so a moved socket or
+			// file handle is closed exactly once, by the env destructor.
 			const st = owned.struct_name;
+			const moved_donor =
+				call.move_param_indices?.includes(i) && call.params[i].node_type === "value"
+					? String((call.params[i] as ValueNode).value)
+					: undefined;
 			status.code += `\t_args->arg${i} = ({ struct ${st} *_v = (struct ${st} *)malloc(sizeof(struct ${st})); *_v = `;
 			build_node(call.params[i], status);
 			status.code += `;`;
-			for (const f of owned.string_fields ?? []) {
-				status.code += ` { nomen_string _t = nomen_str_dup(_v->${f}); _v->${f} = _t; }`;
+			if (moved_donor === undefined) {
+				for (const f of owned.string_fields ?? []) {
+					status.code += ` { nomen_string _t = nomen_str_dup(_v->${f}); _v->${f} = _t; }`;
+				}
 			}
 			status.code += ` _v; });\n`;
+			if (moved_donor !== undefined) {
+				const src_flag = status.c_mv_owns_flags?.get(moved_donor);
+				if (src_flag !== undefined) {
+					status.code += `\t${src_flag} = 1;\n`;
+				} else {
+					splice_decl_from_c_scopes(status, moved_donor);
+				}
+			}
 		} else if (owned?.kind === "borrowed") {
 			// N1a R1: a region-checked borrow — the env stores the donor's
 			// own address (no copy, no env-side destroy). `build_node` yields

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Nomen HTTP demo</title>
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<main>
+			<h1>Hello from Nomen</h1>
+			<p>
+				This page was served by a tiny HTTP/1.1 server written in Nomen: one fiber per connection, a
+				nursery that drains in-flight requests on shutdown, and no garbage collector.
+			</p>
+			<section>
+				<h2>Live stats</h2>
+				<dl>
+					<dt>Requests served</dt>
+					<dd id="requests">…</dd>
+					<dt>Uptime</dt>
+					<dd id="uptime">…</dd>
+				</dl>
+				<button id="refresh">Refresh</button>
+			</section>
+		</main>
+		<script>
+			async function refresh() {
+				const res = await fetch("/api/stats");
+				const stats = await res.json();
+				document.getElementById("requests").textContent = stats.requests;
+				document.getElementById("uptime").textContent = (stats.uptime_ms / 1000).toFixed(1) + " s";
+			}
+			document.getElementById("refresh").addEventListener("click", refresh);
+			refresh();
+			setInterval(refresh, 2000);
+		</script>
+	</body>
+</html>
