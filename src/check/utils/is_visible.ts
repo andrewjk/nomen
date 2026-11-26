@@ -24,6 +24,7 @@ export default function is_visible(
 	visibility: "pub" | "private" | "internal",
 	accessor_namespace: string | undefined,
 	accessor_imports?: Set<string>,
+	package_roots?: ReadonlySet<string>,
 ): boolean {
 	if (declaring_namespace === undefined || accessor_namespace === undefined) return true;
 	if (visibility === "private") {
@@ -32,11 +33,11 @@ export default function is_visible(
 	}
 	if (visibility === "internal") {
 		// Declaring namespace and its descendants only — imports don't help.
-		return ns_is_ancestor_or_self(declaring_namespace, accessor_namespace);
+		return ns_is_ancestor_or_self(declaring_namespace, accessor_namespace, package_roots);
 	}
 	// pub: the namespace reachability gate.
 	return (
-		ns_is_ancestor_or_self(declaring_namespace, accessor_namespace) ||
+		ns_is_ancestor_or_self(declaring_namespace, accessor_namespace, package_roots) ||
 		(accessor_imports?.has(declaring_namespace) ?? false)
 	);
 }

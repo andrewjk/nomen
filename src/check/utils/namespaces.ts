@@ -16,12 +16,14 @@ import built_in_types from "../../built_in_types.ts";
  * directory is the parent of the entry namespace, hence the trailing
  * `".."`. The library root `"System"` has no parent: the package boundary
  * sits above it, and user code (never inside the library's tree) reaches it
- * only through imports.
+ * only through imports. Dependency roots (`package_roots` — the import names
+ * of the project's packages, `"Allmark"`) are package boundaries too: a
+ * dependency's code never reaches the consuming program's namespaces.
  */
-export function ns_chain(ns: string): string[] {
+export function ns_chain(ns: string, package_roots?: ReadonlySet<string>): string[] {
 	const chain = [ns];
 	let cur = ns;
-	while (cur !== ".." && cur !== "System") {
+	while (cur !== ".." && cur !== "System" && !package_roots?.has(cur)) {
 		const idx = cur.lastIndexOf("::");
 		if (idx > 0) {
 			cur = cur.slice(0, idx);
@@ -37,8 +39,12 @@ export function ns_chain(ns: string): string[] {
 }
 
 /** Whether `ancestor` is `ns` itself or one of its ancestors. */
-export function ns_is_ancestor_or_self(ancestor: string, ns: string): boolean {
-	return ns_chain(ns).includes(ancestor);
+export function ns_is_ancestor_or_self(
+	ancestor: string,
+	ns: string,
+	package_roots?: ReadonlySet<string>,
+): boolean {
+	return ns_chain(ns, package_roots).includes(ancestor);
 }
 
 /**
@@ -100,7 +106,7 @@ export function decl_is_builtin_scoped(node: unknown): boolean {
  */
 export function accessor_context(
 	status: import("../CheckStatus.ts").default,
-): { ns: string; imports: Set<string>; file_id?: number } | undefined {
+): { ns: string; imports: Set<string>; file_id?: number; roots?: ReadonlySet<string> } | undefined {
 	const empty = new Set<string>();
 	const imports_of = (node: { file_id?: number } | undefined): Set<string> =>
 		(node?.file_id !== undefined ? status.namespace_imports?.get(node.file_id) : undefined) ??
@@ -116,16 +122,31 @@ export function accessor_context(
 		// otherwise shadow the enclosing library function's namespace.
 		if (node.node_type === "root") continue;
 		if (node.namespace !== undefined) {
-			return { ns: node.namespace, imports: imports_of(node), file_id: node.file_id };
+			return {
+				ns: node.namespace,
+				imports: imports_of(node),
+				file_id: node.file_id,
+				roots: status.package_roots,
+			};
 		}
 	}
 	const cf = status.current_function;
 	if (cf?.namespace !== undefined) {
-		return { ns: cf.namespace, imports: imports_of(cf), file_id: cf.file_id };
+		return {
+			ns: cf.namespace,
+			imports: imports_of(cf),
+			file_id: cf.file_id,
+			roots: status.package_roots,
+		};
 	}
 	const scope = status.current_scope_decl as { namespace?: string; file_id?: number } | undefined;
 	if (scope?.namespace !== undefined) {
-		return { ns: scope.namespace, imports: imports_of(scope), file_id: scope.file_id };
+		return {
+			ns: scope.namespace,
+			imports: imports_of(scope),
+			file_id: scope.file_id,
+			roots: status.package_roots,
+		};
 	}
 	return undefined;
 }

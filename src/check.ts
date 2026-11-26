@@ -76,6 +76,9 @@ export default function check(
 		}
 		status.namespace_imports = imports;
 	}
+	if (root_node.package_namespaces?.length) {
+		status.package_roots = new Set(root_node.package_namespaces);
+	}
 	status.reported_scope_errors = new Set();
 	if (root.node_type === "root") root_node.checked_arch = status.arch;
 

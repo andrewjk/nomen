@@ -840,11 +840,6 @@ Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
   will be right once the source includes the files. Left for the session turning
   the extension into an LSP client. The extension does not need to fetch: the
   CLI's implicit install (or `nomen install`) puts the checkouts on disk.
-- **Dependency namespaces chain to the program's root.** `ns_chain("Allmark")`
-  is `["Allmark", "", ".."]` (`src/check/utils/namespaces.ts`), so dependency code
-  can reach the consuming program's root-namespace `pub` names as an "ancestor".
-  `System` stops its chain at the package boundary; dependency roots should too
-  (needs the package names available to `ns_chain`).
 - **allmark does not compile with the current compiler.** The real-network check
   (`"Allmark": { "url": "https://github.com/andrewjk/allmark", "folder": "nomen" }`)
   fetches and locks fine, but allmark's Nomen port uses the old `switch { … } else { … }`

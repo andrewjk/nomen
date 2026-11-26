@@ -406,6 +406,13 @@ export default interface CheckStatus {
 	namespace_imports?: Map<number, Set<string>>;
 
 	/**
+	 * Root namespaces of the project's dependencies (RootNode
+	 * .package_namespaces): package boundaries the ancestor chain stops at,
+	 * like `System` (see ns_chain).
+	 */
+	package_roots?: ReadonlySet<string>;
+
+	/**
 	 * Scope-gate errors already reported (`name@namespace` keys), so the
 	 * same invisible name resolved through several paths (annotation,
 	 * constructor, generic re-check) reports once instead of cascading.

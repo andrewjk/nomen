@@ -435,6 +435,34 @@ describe("compiling against a dependency", () => {
 		expect(sub_ok.errors).toEqual([]);
 	});
 
+	test("a dependency is a package boundary: it cannot reach the program's names", () => {
+		const leaky = new Repo("boundary", {
+			"src/leak.nm": `pub func leak = (out int) => app_secret()\n`,
+		});
+		const app = project({ Leaky: leaky.url });
+		install(app, quiet);
+		const parsed = compile(
+			app,
+			`import System\nimport Leaky\n\npub func app_secret = (out int) => 42\n\npub func main = (Init init) {\n\tConsole.write("\\{leak()}")\n}\n`,
+		);
+		expect(parsed.errors.map((e) => e.message).join("\n")).toMatch(/app_secret/);
+	});
+
+	test("a dependency's subfolder still sees its own root namespace", () => {
+		const repo = new Repo("subroot", {
+			"src/base.nm": `pub func base = (out string) => "Hi"\n`,
+			"src/greet.nm": `import util\n\npub func greet = (out string) => shout()\n`,
+			"src/util/shout.nm": `pub func shout = (out string) => base()\n`,
+		});
+		const app = project({ Sub: repo.url });
+		install(app, quiet);
+		const parsed = compile(
+			app,
+			`import System\nimport Sub\n\npub func main = (Init init) {\n\tConsole.write(greet())\n}\n`,
+		);
+		expect(parsed.errors).toEqual([]);
+	});
+
 	test("a declared but uninstalled dependency asks for `nomen install`", () => {
 		const app = project({ Greet: "someone/greet" });
 		const entry = path.join(app, "src", "main.nm");

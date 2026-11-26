@@ -14,6 +14,8 @@ export default class RootNode extends BaseNode implements BlockNode {
 	 */
 	file_paths?: string[];
 	file_namespaces?: string[];
+	/** Root namespaces of the project's dependencies (package boundaries). */
+	package_namespaces?: string[];
 
 	/**
 	 * The target this tree was checked for. Checking is target-specific —

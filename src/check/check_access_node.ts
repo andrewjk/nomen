@@ -693,8 +693,8 @@ function check_access_field_node(
 				? accessor_context(status)
 				: undefined;
 		if (field_ctx && field_ns !== undefined) {
-			const { ns: accessor_ns, imports } = field_ctx;
-			if (!is_visible(field_ns, field_vis, accessor_ns, imports)) {
+			const { ns: accessor_ns, imports, roots } = field_ctx;
+			if (!is_visible(field_ns, field_vis, accessor_ns, imports, roots)) {
 				if (field_vis === "pub") {
 					// Name the owning type, never the field: a through-Box
 					// access resolves the compiler's `__value` slot.

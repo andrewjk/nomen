@@ -136,6 +136,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// reference — and gate-error dedupe is program-wide too.
 		file_namespaces: status.file_namespaces,
 		namespace_imports: status.namespace_imports,
+		package_roots: status.package_roots,
 		reported_scope_errors: status.reported_scope_errors,
 		// Memory-model context flags: a cloned function/block body must keep
 		// the same flow context (mono re-check / variadic-arg seeding) and

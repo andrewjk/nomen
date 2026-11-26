@@ -128,12 +128,12 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 				| "pub"
 				| "private"
 				| "internal";
-			const { ns: accessor_ns, imports } = ctx;
+			const { ns: accessor_ns, imports, roots } = ctx;
 			const key = `${type.name}@${accessor_ns}`;
 			if (
 				decl_ns !== undefined &&
 				!status.reported_scope_errors?.has(key) &&
-				!is_visible(decl_ns, vis, accessor_ns, imports)
+				!is_visible(decl_ns, vis, accessor_ns, imports, roots)
 			) {
 				if (vis === "pub") {
 					// Only the import is missing: report it once per file and

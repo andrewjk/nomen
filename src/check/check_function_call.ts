@@ -390,7 +390,7 @@ export default function check_function_call(
 		// site — the generated body itself is compiler glue.
 		const ctx = accessor_context(status);
 		if (ctx) {
-			const { ns: accessor_ns, imports } = ctx;
+			const { ns: accessor_ns, imports, roots } = ctx;
 			// Returns whether resolution may continue. A `pub` callee only
 			// lacks its import: reported once per file, then the call keeps
 			// resolving so later uses don't cascade.
@@ -416,7 +416,7 @@ export default function check_function_call(
 				if (
 					struct &&
 					struct_ns !== undefined &&
-					!is_visible(struct_ns, struct_vis, accessor_ns, imports) &&
+					!is_visible(struct_ns, struct_vis, accessor_ns, imports, roots) &&
 					!status.reported_scope_errors?.has(`${struct_name}@${accessor_ns}`)
 				) {
 					if (
@@ -441,7 +441,7 @@ export default function check_function_call(
 					func_ns !== undefined &&
 					!decl_is_builtin_scoped(func) &&
 					!receiver_builtin &&
-					!is_visible(func_ns, func_vis, accessor_ns, imports)
+					!is_visible(func_ns, func_vis, accessor_ns, imports, roots)
 				) {
 					const owner = (func.scope as { name?: string } | undefined)?.name ?? target_type?.name;
 					const shown =

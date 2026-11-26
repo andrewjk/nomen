@@ -1139,6 +1139,7 @@ export function monomorphize(
 			// Namespace scoping facts are program-wide (docs/SCOPING.md).
 			file_namespaces: status.file_namespaces,
 			namespace_imports: status.namespace_imports,
+			package_roots: status.package_roots,
 			reported_scope_errors: status.reported_scope_errors,
 			is_mono_body_recheck: true,
 			comptime_type_bindings: mono_type_bindings,
@@ -3889,6 +3890,7 @@ function specialize_function(
 		// Namespace scoping facts are program-wide (docs/SCOPING.md).
 		file_namespaces: status.file_namespaces,
 		namespace_imports: status.namespace_imports,
+		package_roots: status.package_roots,
 		reported_scope_errors: status.reported_scope_errors,
 		is_mono_body_recheck: true,
 		arch: status.arch,
@@ -4572,6 +4574,7 @@ export function specialize_method(
 		library_boundary: status.library_boundary,
 		file_namespaces: status.file_namespaces,
 		namespace_imports: status.namespace_imports,
+		package_roots: status.package_roots,
 		reported_scope_errors: status.reported_scope_errors,
 		is_mono_body_recheck: true,
 		arch: status.arch,
@@ -4615,6 +4618,7 @@ export function bind_and_check_trait_defaults(
 		// Namespace scoping facts are program-wide (docs/SCOPING.md).
 		file_namespaces: status.file_namespaces,
 		namespace_imports: status.namespace_imports,
+		package_roots: status.package_roots,
 		reported_scope_errors: status.reported_scope_errors,
 		is_mono_body_recheck: true,
 		comptime_type_bindings,

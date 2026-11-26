@@ -97,12 +97,19 @@ export default function parse(
 	const imports_by_file = stamp_file_namespaces(root, table, library, file_path, packages);
 	root.file_paths = table.paths;
 	root.file_namespaces = table.namespaces;
+	root.package_namespaces = [...packages.installed.keys()];
 
 	// Qualified references (`Controls::Button`) flatten to bare names during
 	// parsing; validate their namespace prefixes against the library index and
 	// against what the referencing file can see.
 	if (status.qualified_paths.length) {
-		validate_qualified_paths(status, library, table, imports_by_file);
+		validate_qualified_paths(
+			status,
+			library,
+			table,
+			imports_by_file,
+			new Set(packages.installed.keys()),
+		);
 	}
 
 	// No point type checking if the syntax is busted
@@ -393,6 +400,7 @@ function validate_qualified_paths(
 	library: Library | undefined,
 	table: FileTable,
 	imports_by_file: Map<number, Set<string>>,
+	package_roots?: ReadonlySet<string>,
 ): void {
 	if (!library) return;
 	const dir_prefixes = library_dir_prefixes(library);
@@ -409,7 +417,7 @@ function validate_qualified_paths(
 		if (ns === undefined) continue;
 		const file_id = file_id_at(table, ref.start);
 		const accessor_ns = table.namespaces[file_id] ?? "";
-		if (ns_is_ancestor_or_self(ns, accessor_ns)) continue;
+		if (ns_is_ancestor_or_self(ns, accessor_ns, package_roots)) continue;
 		if (imports_by_file.get(file_id)?.has(ns)) continue;
 		add_error(status, `Namespace ${ns} is not imported`, ref.start);
 	}
