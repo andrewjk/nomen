@@ -6,6 +6,8 @@ import * as vscode from "vscode";
 import { LanguageClient, State } from "vscode-languageclient/node";
 import type { LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 
+import { strip_jsonc_comments } from "../../src/packages.ts";
+
 // Every language feature (diagnostics, hover, definition, references,
 // completion, formatting, quick fixes, Run/Audit code lenses) comes from the
 // Nomen language server, `nomen lsp`, shipped with the CLI. This extension
@@ -212,10 +214,8 @@ function resolve_lib_dir(uri: vscode.Uri): string | undefined {
 		const config_path = path.join(dir, "package.jsonc");
 		if (fs.existsSync(config_path)) {
 			try {
-				const raw = fs
-					.readFileSync(config_path, "utf8")
-					.replace(/\/\/.*$/gm, "")
-					.replace(/\/\*[\s\S]*?\*\//g, "");
+				// Comment stripping must skip strings: `https://…` URLs.
+				const raw = strip_jsonc_comments(fs.readFileSync(config_path, "utf8"));
 				const parsed = JSON.parse(raw);
 				if (parsed.imports?.System) return path.resolve(dir, parsed.imports.System);
 			} catch {

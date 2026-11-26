@@ -2,10 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { FormatOptions } from "../../src/format.ts";
+import { strip_jsonc_comments } from "../../src/packages.ts";
 
-// Strip `//` line and `/* */` block comments so a .jsonc file parses as JSON.
+// Strip `//` line and `/* */` block comments (outside strings, so URLs such
+// as `https://…` survive) so a .jsonc file parses as JSON.
 export function parse_jsonc(text: string): any {
-	return JSON.parse(text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""));
+	return JSON.parse(strip_jsonc_comments(text));
 }
 
 /**

@@ -840,11 +840,6 @@ Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
   will be right once the source includes the files. Left for the session turning
   the extension into an LSP client. The extension does not need to fetch: the
   CLI's implicit install (or `nomen install`) puts the checkouts on disk.
-- **Extension JSONC readers truncate URLs.** `extension/src/library.ts` and
-  `extension/src/config.ts` strip comments with `/\/\/.*$/gm`, which also eats
-  everything after `https:` in a string, so a `package.jsonc` with a dependency
-  URL fails to parse there (the CLI and `src/lib.ts` now use
-  `strip_jsonc_comments` from `src/packages.ts`). Switch them over too.
 - **Dependency namespaces chain to the program's root.** `ns_chain("Allmark")`
   is `["Allmark", "", ".."]` (`src/check/utils/namespaces.ts`), so dependency code
   can reach the consuming program's root-namespace `pub` names as an "ancestor".

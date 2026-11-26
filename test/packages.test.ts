@@ -15,6 +15,7 @@ import {
 	packages_for,
 	parse_dependencies,
 	read_lock,
+	strip_jsonc_comments,
 } from "../src/packages";
 import parse from "../src/parse";
 
@@ -163,6 +164,20 @@ describe("manifest", () => {
 		expect(bad({ A: { url: "a/b", flavour: "x" } })).toThrow(/unknown field "flavour"/);
 		expect(bad({ A: { url: "a/b", folder: "../up" } })).toThrow(/relative path/);
 		expect(bad({ A: 42 })).toThrow(/expected a URL/);
+	});
+
+	test("JSONC comments are stripped, but not `//` inside strings", () => {
+		const text = `{
+	// a comment
+	"url": "https://github.com/a/b", /* block */
+	"x": "a /* not a comment */ b",
+	"list": [1, 2,],
+}`;
+		expect(JSON.parse(strip_jsonc_comments(text))).toEqual({
+			url: "https://github.com/a/b",
+			x: "a /* not a comment */ b",
+			list: [1, 2],
+		});
 	});
 
 	test("URL spellings of one GitHub repo normalize together", () => {
