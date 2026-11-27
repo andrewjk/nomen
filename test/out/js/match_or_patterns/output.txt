@@ -1,0 +1,7 @@
+4 5 0
+flat
+flat
+round
+small
+other
+true false false

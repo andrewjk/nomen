@@ -783,3 +783,49 @@ func describe = (Shape s, out string) {
 		expect(errors.some((e) => e.message.startsWith("Non-exhaustive match"))).toBe(true);
 	});
 });
+
+describe("spec: or-patterns", () => {
+	const SHAPE = `
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+    case dot
+}
+`;
+
+	test("alternatives share one arm", () => {
+		const input = `${SHAPE}
+func size = (Shape s, out int) {
+    return match s {
+        case .circle(n), .rect(n, _) -> n
+        case .dot -> 0
+    }
+}
+
+func small = (int n, out bool) {
+    return match n {
+        case 1, 2, 3 -> true
+        case _ -> false
+    }
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("alternatives must bind the same names", () => {
+		const input = `${SHAPE}
+func f = (Shape shape, out int) {
+    return match shape {
+        case .circle(n), .rect(w, h) -> 1
+        case .dot -> 0
+    }
+}
+`;
+		const errors = compile_module(input);
+		expect(
+			errors.some(
+				(e) => e.message === "Every alternative of an or-pattern must bind the same names",
+			),
+		).toBe(true);
+	});
+});

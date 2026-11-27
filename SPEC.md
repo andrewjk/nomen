@@ -2808,6 +2808,41 @@ A guarded arm does not count toward exhaustiveness: the cases it covers need
 an unguarded arm too (or `case _`), or the match is rejected as
 non-exhaustive.
 
+#### Or-Patterns
+
+An arm may list several patterns separated by `,`; it matches when any of them
+does. Every alternative must bind the same names, and a guard after the last
+alternative applies to whichever one matched:
+
+```
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+    case dot
+}
+
+func size = (Shape s, out int) {
+    return match s {
+        case .circle(n), .rect(n, _) -> n
+        case .dot -> 0
+    }
+}
+
+func small = (int n, out bool) {
+    return match n {
+        case 1, 2, 3 -> true
+        case _ -> false
+    }
+}
+```
+
+```
+match shape {
+    case .circle(n), .rect(w, h) -> 1    // Error: the alternatives bind different names
+    case .dot -> 0
+}
+```
+
 ### Switch Statement
 
 Switch evaluates independent boolean conditions:

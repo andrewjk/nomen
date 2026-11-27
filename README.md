@@ -515,6 +515,14 @@ const label = match shape {
 }
 ```
 
+Alternatives separated by `,` share one arm, as long as they bind the same names:
+
+```nomen
+const side = match shape {
+    case .circle(n), .rect(n, _) -> n
+}
+```
+
 ### Null Safety
 
 Any type can be nullable with `?`, and the compiler tracks null state —

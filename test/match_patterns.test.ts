@@ -117,3 +117,77 @@ func f = (int n, out int) {
 		expect(errors.some((m) => m.includes("must be a bool"))).toBe(true);
 	});
 });
+
+describe("or-patterns", () => {
+	test("alternatives share one arm on every backend", async () => {
+		const input = `${SHAPE}
+func size = (Shape s, out int) {
+    return match s {
+        case .circle(n), .rect(n, _) -> n
+        case .dot -> 0
+    }
+}
+
+func flat = (Shape s, out string) {
+    return match s {
+        case .rect, .dot -> "flat"
+        case .circle -> "round"
+    }
+}
+
+func small = (int n, out string) {
+    return match n {
+        case 1, 2, 3 -> "small"
+        case _ -> "other"
+    }
+}
+
+func even_side = (Shape s, out bool) {
+    return match s {
+        case .circle(n), .rect(n, _) && n % 2 == 0 -> true
+        case _ -> false
+    }
+}
+
+Console.write_line("\\{size(Shape.circle(4))} \\{size(Shape.rect(5, 6))} \\{size(Shape.dot)}")
+Console.write_line(flat(Shape.rect(1, 1)))
+Console.write_line(flat(Shape.dot))
+Console.write_line(flat(Shape.circle(1)))
+Console.write_line(small(2))
+Console.write_line(small(7))
+Console.write_line("\\{even_side(Shape.circle(4))} \\{even_side(Shape.rect(3, 4))} \\{even_side(Shape.dot)}")
+`;
+		await build_and_check_output(
+			input,
+			"match_or_patterns",
+			"4 5 0\nflat\nflat\nround\nsmall\nother\ntrue false false\n",
+			false,
+			{ js: true },
+		);
+	});
+
+	test("alternatives must bind the same names", () => {
+		expect(
+			messages(`${SHAPE}
+func f = (Shape s, out int) {
+    return match s {
+        case .circle(n), .rect(w, h) -> 1
+        case .dot -> 0
+    }
+}
+`),
+		).toContain("Every alternative of an or-pattern must bind the same names");
+	});
+
+	test("an or-pattern counts toward exhaustiveness", () => {
+		expect(
+			messages(`${SHAPE}
+func f = (Shape s, out int) {
+    return match s {
+        case .circle, .rect -> 1
+    }
+}
+`).length,
+		).toBeGreaterThan(0);
+	});
+});

@@ -35,6 +35,21 @@ const label = match shape {
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
+
+	test("alternatives share one arm", () => {
+		const input = `
+pub enum Shape {
+    case circle(int radius)
+    case rect(int width, int height)
+}
+
+const shape = Shape.rect(10, 20)
+const side = match shape {
+    case .circle(n), .rect(n, _) -> n
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
 });
 
 describe("readme: bitsets", () => {

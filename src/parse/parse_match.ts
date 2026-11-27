@@ -257,8 +257,8 @@ function parse_match_arm_pattern(status: ParseStatus): {
 	if (alts.length === 1 && !guard && alts[0].legacy) {
 		return alts[0].legacy;
 	}
-	// STAGING: only guards over plain patterns so far.
-	if (alts.length > 1 || (!alts[0].legacy && alts[0].pattern.kind !== "wild")) {
+	// STAGING: guards and or-patterns over plain patterns so far.
+	if (alts.some((a) => !a.legacy && a.pattern.kind !== "wild")) {
 		add_error(status, `This pattern form is not supported yet`, start);
 	}
 	const pattern: MatchPattern =
