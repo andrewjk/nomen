@@ -62,3 +62,28 @@ match p.pick(false) {
 `;
 	await build_and_check_output(input, "enum_payload_transfer", "kept:keptnone");
 });
+
+test("a payload may share the constructor local's old name (`r`)", async () => {
+	await build_and_check_output(
+		`
+mv enum Shape {
+	case circle(int r)
+	case named(string r)
+}
+const c = Shape.circle(3)
+const n = Shape.named("ring")
+match c {
+	case .circle(x) { Console.write_line("circle \\{x}") }
+	case .named(s) { Console.write_line(s) }
+}
+match n {
+	case .circle(x) { Console.write_line("circle \\{x}") }
+	case .named(s) { Console.write_line(s) }
+}
+`,
+		"enum_payload_named_r",
+		"circle 3\nring\n",
+		false,
+		{ js: true },
+	);
+});

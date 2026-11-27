@@ -7,6 +7,10 @@ import type Type from "../nodes/Type.ts";
 import { emit_struct_destroys } from "./build_auto_free.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_type, { c_typedef_name } from "./utils/c_type.ts";
+
+/** The case constructor's result local. Payload parameters keep their Nomen
+ *  names, so the local takes a name no Nomen identifier can spell. */
+const ENUM_CTOR_RESULT = "_nm_enum_result";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 
 export default function build_enum_node(node: EnumNode, status: BuildStatus) {
@@ -105,8 +109,8 @@ function build_tagged_union_enum(
 		const ctor = `${c_typedef_name(node.name)} ${node.name}_${c.name}_init(${ctor_params})`;
 		status.headers += `${ctor};\n`;
 		status.code += `${ctor}\n{\n`;
-		status.code += `${c_typedef_name(node.name)} r;\n`;
-		status.code += `r.tag = ${node.name}_${c.name};\n`;
+		status.code += `${c_typedef_name(node.name)} ${ENUM_CTOR_RESULT};\n`;
+		status.code += `${ENUM_CTOR_RESULT}.tag = ${node.name}_${c.name};\n`;
 		for (const p of c.params) {
 			if (p.type.name === "string" && !payload_is_reference(p.type, status)) {
 				// A string payload is an OWNED copy: strdup the argument so the
@@ -114,15 +118,15 @@ function build_tagged_union_enum(
 				// (which is freed at its own scope exit). Bitwise assignment
 				// would leave the payload dangling after that free.
 				// Length-based (nomen_str_dup): a payload may hold NUL bytes.
-				status.code += `r._data._${c.name}.${p.name} = nomen_str_dup(${p.name});\n`;
+				status.code += `${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = nomen_str_dup(${p.name});\n`;
 			} else {
 				// Scalars and value structs copy by value; a class/trait
 				// payload copies the mv pointer (construction transfers
 				// ownership — see the check-time borrow rejection).
-				status.code += `r._data._${c.name}.${p.name} = ${p.name};\n`;
+				status.code += `${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = ${p.name};\n`;
 			}
 		}
-		status.code += `return r;\n`;
+		status.code += `return ${ENUM_CTOR_RESULT};\n`;
 		status.code += `}\n`;
 	}
 
@@ -237,17 +241,17 @@ export function ensure_enum_case_take_c(
 	status.headers += `${c_typedef_name(enum_node.name)} ${take}(${ctor_params});\n`;
 	const out: string[] = [];
 	out.push(`${c_typedef_name(enum_node.name)} ${take}(${ctor_params})\n{\n`);
-	out.push(`${c_typedef_name(enum_node.name)} r;\n`);
-	out.push(`r.tag = ${enum_node.name}_${c.name};\n`);
+	out.push(`${c_typedef_name(enum_node.name)} ${ENUM_CTOR_RESULT};\n`);
+	out.push(`${ENUM_CTOR_RESULT}.tag = ${enum_node.name}_${c.name};\n`);
 	for (const p of c.params) {
 		// A string payload takes its argument's fresh heap buffer raw (the
 		// whole point of the variant); every other payload — scalar, value
 		// struct, class/trait handle — copies exactly like `_init`
 		// (construction transfers mv pointers — see
 		// enforce_case_payload_ownership).
-		out.push(`r._data._${c.name}.${p.name} = ${p.name};\n`);
+		out.push(`${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = ${p.name};\n`);
 	}
-	out.push(`return r;\n`);
+	out.push(`return ${ENUM_CTOR_RESULT};\n`);
 	out.push(`}\n`);
 	status.enum_case_take_definitions = (status.enum_case_take_definitions ?? "") + out.join("");
 }

@@ -914,10 +914,6 @@ a real return. The early-exit lowering avoids all three (guard + unchecked
 
 ## C backend bugs seen while adding match patterns
 
-- **An enum payload named `r` breaks the C constructor.** `case circle(int
-r)` emits `Shape Shape_circle_init(long r) { Shape r; ... }` — the
-  constructor's result local is also called `r` (redefinition error from
-  clang). Any payload name that collides with the generated local hits it.
 - **A string literal yielded through a value `if`/`match`/`switch` into a
   `const`, then returned, is freed twice on C.** `const label = if n == 0
 -> "zero" else -> "x"` then `return label` reports `AUDIT-STALE-FREE: 1`
