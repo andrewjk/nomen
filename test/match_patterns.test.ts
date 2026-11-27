@@ -227,6 +227,7 @@ func where = (Point p, out string) {
 Console.write_line(slot(Slot.full(Shape.circle(3))))
 Console.write_line(slot(Slot.full(Shape.rect(4, 0))))
 Console.write_line(slot(Slot.full(Shape.rect(4, 1))))
+Console.write_line(slot(Slot.full(Shape.dot)))
 Console.write_line(slot(Slot.empty))
 Console.write_line(where(Point(0, 0)))
 Console.write_line(where(Point(0, 5)))
@@ -237,7 +238,7 @@ Console.write_line(where(Point(2, 3)))
 		await build_and_check_output(
 			input,
 			"match_nested_patterns",
-			"circle 3\nflat 4\nother shape\nempty\norigin\ny axis 5\nx axis 6\ndiagonal 2\nelsewhere\n",
+			"circle 3\nflat 4\nother shape\nother shape\nempty\norigin\ny axis 5\nx axis 6\ndiagonal 2\nelsewhere\n",
 			false,
 			{ js: true },
 		);

@@ -554,6 +554,24 @@ export function emit_address_of(node: BaseNode, status: BuildStatus) {
 		}
 	} else if (node.node_type === "access") {
 		const access = node as AccessNode;
+		// `Shape.dot` — a payload-less case of an enum with associated data,
+		// spelled through the enum's name. Like the shorthand above it is a
+		// value, not a field of a variable named `Shape`: build it, which
+		// leaves the address of a tag+payload temp in x0.
+		if (access.access.node_type === "access_field" && access.target.node_type === "value") {
+			const enum_node = status.enums.find(
+				(e) => e.name === (access.target as ValueNode).value && e.has_associated_data,
+			);
+			const case_name = (access.access as AccessFieldNode).name;
+			if (
+				enum_node?.cases.some((c) => c.name === case_name) &&
+				!status.stack_offsets?.has(enum_node.name)
+			) {
+				build_node(node, status);
+				ensure_newline(status);
+				return;
+			}
+		}
 		if (access.access.node_type === "access_field") {
 			const access_field = access.access as AccessFieldNode;
 			const target_type = type_from_value_node(access.target);
