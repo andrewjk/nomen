@@ -9,6 +9,11 @@ export default class MatchNode extends BaseNode implements ReturningNode {
 	else_branch?: BranchNode;
 	return_type: Type;
 	has_return?: boolean;
+	/**
+	 * Lowered from `const v = r !! return` (parse/utils/lower_early_exits.ts):
+	 * the scrutinee must be a `T ! E` result with a success value.
+	 */
+	from_early_exit?: boolean;
 	value_type?: string;
 	/** Parsed from `try expr catch { arms }`: the arms address the RESULT's
 	 *  error side (flat error arms), and the checker synthesizes the success

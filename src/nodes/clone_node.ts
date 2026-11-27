@@ -295,6 +295,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 				n.return_type ? clone_type(n.return_type) : undefined,
 			);
 			c.has_return = n.has_return;
+			c.early_exit_binding = n.early_exit_binding;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}
@@ -320,6 +321,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			);
 			c.has_return = n.has_return;
 			c.from_try = n.from_try;
+			c.from_early_exit = n.from_early_exit;
 			c.is_statement = n.is_statement;
 			c.payload_moved_out = n.payload_moved_out ? [...n.payload_moved_out] : undefined;
 			c.allocations = n.allocations?.map(clone_node);
@@ -375,6 +377,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 				n.type ? clone_type(n.type) : undefined,
 			);
 			c.operator_func = n.operator_func ? { ...n.operator_func } : undefined;
+			c.unchecked_ok = n.unchecked_ok;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

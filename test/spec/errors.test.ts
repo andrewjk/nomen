@@ -347,3 +347,43 @@ func cleanup = (string path, out ! FetchError) {
 		expect(compile_module(body)).toEqual([]);
 	});
 });
+
+describe("spec: errors - early-exit coalesce", () => {
+	test("?? and !! take return / continue in place of the fallback", () => {
+		const input = `
+error FetchError {
+    case notfound
+}
+
+func fetch = (string url, out string ! FetchError) {
+    if url == "" {
+        return .notfound
+    }
+    return "content:" + url
+}
+
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func total = (string url, int id, out int) {
+    const body = fetch(url) !! return -1    // the ok value, or return -1
+    const n = find(id) ?? return -2         // non-null from here on
+    return body.length + n
+}
+
+func sum = (out int) {
+    var s = 0
+    for i of 0..4 {
+        const n = find(i) ?? continue       // skip the empty slots
+        s += n
+    }
+    return s
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});

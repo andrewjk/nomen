@@ -9,6 +9,15 @@ export default interface ParseStatus {
 	 */
 	tokens: Token[];
 	/**
+	 * The source text the tokens came from (token `i` offsets index it).
+	 */
+	source?: string;
+	/**
+	 * Set when an early-exit coalesce (`x ?? return`) was parsed, so the
+	 * post-parse lowering only walks trees that need it.
+	 */
+	saw_early_exit?: boolean;
+	/**
 	 * The current token index
 	 */
 	i: number;

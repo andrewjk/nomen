@@ -46,6 +46,12 @@ export default class OperationNode extends BaseNode {
 	 */
 	coalesce_ok_field?: string;
 	/**
+	 * `!!` whose ok case is already proven (the unwrap lowered from
+	 * `const v = r !! return`, after its fail-case guard): the right side is a
+	 * placeholder, never checked or built — the backends read the payload.
+	 */
+	unchecked_ok?: boolean;
+	/**
 	 * ERRORS_PLAN (postfix `!`): the fail-case payload's field name (`err`),
 	 * stamped by the checker for the early-return lowering.
 	 */

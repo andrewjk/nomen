@@ -11,6 +11,7 @@ import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { apply_negated_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
 import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
+import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name, { is_bool_condition } from "./utils/type_name.ts";
 
@@ -22,6 +23,22 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	// touches representation fields), so both are skipped here.
 	if (is_unchecked_constant_condition(if_else.condition, status)) {
 		return;
+	}
+
+	if (if_else.early_exit_binding !== undefined) {
+		const decl = status.values.findLast((v) => v.name === if_else.early_exit_binding);
+		const t = decl?.type;
+		const nullable = t ? (t.is_array ? !!t.is_nullable_array : !!t.is_nullable) : true;
+		if (t && !nullable) {
+			const display = result_display_name(t.name, status) ?? type_name(t);
+			const hint = find_result_enum(t.name, status) ? " (use '!!' for results)" : "";
+			add_error(
+				status,
+				`'??' needs a nullable left — '${display}' is not nullable; the exit could never run${hint}`,
+				if_else.start,
+			);
+			return;
+		}
 	}
 
 	check_node(if_else.condition, status);

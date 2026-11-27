@@ -1329,11 +1329,15 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		const have_label = `.Lrcoalesce_have_${coalesce_counter++}`;
 		const done_label = `.Lrcoalesce_done_${coalesce_counter++}`;
 		emit_asm(status, `b.eq ${have_label}\n`);
-		build_operand(node.right_value, "x0", status);
-		ensure_newline(status);
-		if (is_string && !right_is_producer) {
-			emit_strdup(status);
+		// The lowered `!! return` unwrap: the ok case is proven by the
+		// guard, so there is no fallback arm to build.
+		if (!node.unchecked_ok) {
+			build_operand(node.right_value, "x0", status);
 			ensure_newline(status);
+			if (is_string && !right_is_producer) {
+				emit_strdup(status);
+				ensure_newline(status);
+			}
 		}
 		emit_asm(status, `b ${done_label}\n`);
 		emit_asm(status, `${have_label}:\n`);

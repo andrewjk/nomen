@@ -9,6 +9,12 @@ export default class IfElseNode extends BaseNode implements ReturningNode {
 	if_branch?: BranchNode;
 	else_branch?: BranchNode;
 	has_return?: boolean;
+	/**
+	 * The guard lowered from `const v = x ?? return` (parse/utils/
+	 * lower_early_exits.ts): the binding it tests, so the checker can
+	 * report a non-nullable left in the coalesce's own terms.
+	 */
+	early_exit_binding?: string;
 
 	constructor(
 		start: number,

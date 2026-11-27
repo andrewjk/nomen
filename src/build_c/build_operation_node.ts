@@ -171,7 +171,14 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 			node.right_value.node_type === "func_call" ||
 			(node.right_value.node_type === "access" &&
 				(node as { access?: { node_type: string } }).access?.node_type === "access_func");
-		if (node.type?.name === "string") {
+		if (node.unchecked_ok) {
+			// The lowered `!! return` unwrap: the ok case is proven, so the
+			// payload is read directly (a string alias is still dup'd).
+			const dup = node.type?.name === "string" && !left_is_producer;
+			status.code += `({ struct ${mono} _rco_${id} = `;
+			build_node(node.left_value, status);
+			status.code += `; ${dup ? "nomen_str_dup(" : ""}_rco_${id}._data._ok.${field}${dup ? ")" : ""}; })`;
+		} else if (node.type?.name === "string") {
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);
 			status.code += `; _rco_${id}.tag == ${tag_const} ? ${left_is_producer ? "" : "nomen_str_dup("}_rco_${id}._data._ok.${field}${left_is_producer ? "" : ")"}`;

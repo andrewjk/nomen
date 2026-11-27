@@ -871,3 +871,43 @@ distinct element-view annotation. Seen while adding `for ... of` over views.
 Passing an element view to a `view string` parameter is now a type mismatch
 (check_type_and_value_match), so the garbage read can't happen; what's left is
 the spelling that would let a parameter accept one.
+
+## Early-exit coalesce: deferred shapes
+
+`const v = x ?? return` / `const v = r !! return` (also `break`/`continue`)
+landed as a post-parse lowering (`src/parse/utils/lower_early_exits.ts`).
+Not done:
+
+- **Assignments and nested positions.** `x = f() ?? return` and
+  `g(f() ?? return)` are rejected with the binding spelling named. An
+  assignment would need a hidden temp whose ownership transfers into the
+  target (`mv` for owning types), which the parse-time lowering can't
+  choose without types.
+- **`else return` on an `if`.** Not added: the `if` guard already narrows
+  the code after it (`if v == null { return }`), so it would be a second
+  spelling for the same thing.
+- **`panic`/`todo` as the exit.** Only `return`, `break` and `continue`.
+
+## `return` inside a statement-match arm over a call scrutinee leaks (C)
+
+Seen while lowering `!! return`. On the C backend, a `return` inside a
+statement `match` arm whose scrutinee is a call (a temp) leaks the result's
+payload:
+
+```
+match fetch(u) {
+    case .ok(v) { return v.length }    // LEAK: 1 allocation (C, --audit)
+    case .fail { return -1 }
+}
+```
+
+Binding the result first (`const r = fetch(u)` then `match r`) is clean,
+but a local declared in the arm and returned through still leaks one
+allocation on C (`case .ok(v) { const w = v + "!"; return w.length }`).
+aarch64 is clean for those, but `var w = mv p` out of a payload binding
+with a FALL-THROUGH arm (no return) prints garbage on aarch64. Also, a
+`return` inside a block arm of a VALUE match (`const v = match … { case .fail
+{ return -1 } }`) yields the arm's value instead of returning from the
+function — the legacy branch-`return` semantics; it should be an error or
+a real return. The early-exit lowering avoids all three (guard + unchecked
+`!!` unwrap).

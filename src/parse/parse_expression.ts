@@ -5,7 +5,11 @@ import AnonStructNode from "../nodes/AnonStructNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import BranchNode from "../nodes/BranchNode.ts";
+import BreakNode from "../nodes/BreakNode.ts";
 import CastNode from "../nodes/CastNode.ts";
+import { is_returning_node } from "../nodes/check_node_type.ts";
+import ContinueNode from "../nodes/ContinueNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import GroupedNode from "../nodes/GroupedNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
@@ -13,6 +17,8 @@ import { is_operation_node } from "../nodes/is_node_type.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode, { type Operator } from "../nodes/OperationNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
+import type ReturningNode from "../nodes/ReturningNode.ts";
+import ReturnNode from "../nodes/ReturnNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import parse_access from "./parse_access.ts";
@@ -520,6 +526,15 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 			case "!!": {
 				consume(status);
 
+				// Early exit in place of the fallback: `x ?? return`, `r !!
+				// return -1`, `x ?? break`, `x ?? continue`. Lowered to a
+				// guard after parsing (parse/utils/lower_early_exits.ts).
+				const exit_word = peek_current(status);
+				if (exit_word === "return" || exit_word === "break" || exit_word === "continue") {
+					node = new OperationNode(start, current_value, node, parse_early_exit(status));
+					break;
+				}
+
 				// TODO: Proper order of operations
 				// Like https://en.cppreference.com/w/c/language/operator_precedence
 				const expression = parse_expression(status, allow_assignment);
@@ -640,4 +655,43 @@ function operator_precedence(op: string) {
 			return 100;
 		}
 	}
+}
+
+/**
+ * The exit arm of `x ?? return [value]` / `x ?? break` / `x ?? continue`: a
+ * branch holding the one exit statement. A `return` value is read only from
+ * the same line (a bare `return` ends the binding).
+ */
+function parse_early_exit(status: ParseStatus): BranchNode {
+	status.saw_early_exit = true;
+	const branch = new BranchNode(get_index(status));
+	branch.is_early_exit = true;
+	const word = peek_current(status);
+	const start = get_index(status);
+	if (word === "return") {
+		const return_token = status.tokens[status.i];
+		accept("return", status);
+		const next = status.tokens[status.i];
+		const same_line =
+			!!next &&
+			(status.source === undefined || !status.source.slice(return_token.i, next.i).includes("\n"));
+		let value: BaseNode | null = null;
+		if (same_line && next.value !== "}" && next.value !== ";" && next.value !== ")") {
+			value = parse_expression(status);
+		}
+		branch.statements.push(new ReturnNode(start, value));
+		for (let i = status.stack.length - 1; i >= 0; i--) {
+			if (is_returning_node(status.stack[i])) {
+				(status.stack[i] as ReturningNode).has_return = true;
+				if (status.stack[i].node_type === "func") break;
+			}
+		}
+	} else if (word === "break") {
+		accept("break", status);
+		branch.statements.push(new BreakNode(start));
+	} else {
+		accept("continue", status);
+		branch.statements.push(new ContinueNode(start));
+	}
+	return branch;
 }

@@ -39,6 +39,29 @@ func score_or = (int id, out int) {
 	});
 });
 
+describe("readme: early-exit coalesce", () => {
+	test("?? return binds the value or exits", () => {
+		const input = `
+struct Profile {
+    var int score
+}
+
+func find = (int id, out Profile?) {
+    if id == 1 {
+        return Profile(7)
+    }
+    return null
+}
+
+func score_of = (int id, out int) {
+    const p = find(id) ?? return -1   // non-null from here on
+    return p.score
+}
+`;
+		expect(compile_module(input, { arch: "c", platform: "macos" })).toEqual([]);
+	});
+});
+
 describe("readme: error handling", () => {
 	test("error enums, T ! E results, and lifted bare returns", () => {
 		const input = `

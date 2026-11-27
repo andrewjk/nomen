@@ -542,6 +542,17 @@ func score_or = (int id, out int) {
 }
 ```
 
+Either coalesce can exit instead of falling back — `return`, `break` or
+`continue` in place of the value — so the rest of the scope sees the value
+directly:
+
+```nomen
+func score_of = (int id, out int) {
+    const p = find(id) ?? return -1   // non-null from here on
+    return p.score
+}
+```
+
 `== null` / `!= null` test the whole chain. The spellings mirror the error-side
 operators below — `?.` and `??` handle absent values, `!` and `!!` handle
 failures.

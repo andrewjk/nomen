@@ -10,6 +10,7 @@ import { library_dir_prefixes, type Library } from "./lib.ts";
 import RootNode from "./nodes/RootNode.ts";
 import parse_statement from "./parse/parse_statement.ts";
 import type ParseStatus from "./parse/ParseStatus.ts";
+import lower_early_exits from "./parse/utils/lower_early_exits.ts";
 import tokenize from "./tokenize.ts";
 import type CompileError from "./types/CompileError.ts";
 import type ParseResult from "./types/ParseResult.ts";
@@ -54,6 +55,7 @@ export default function parse(
 
 	const status: ParseStatus = {
 		tokens,
+		source,
 		i: 0,
 		stack: [root],
 		// TODO: Should be the base namespace, from module.config, folder structure, file name
@@ -72,6 +74,9 @@ export default function parse(
 	}
 
 	parse_statement(status);
+
+	// `const v = x ?? return` → the binding plus its guard.
+	if (status.saw_early_exit) lower_early_exits(root, status);
 
 	// Attach `/** ... **/` doc comments to the declarations they precede, so
 	// downstream tools (doc generation, editor hovers) can reach them.

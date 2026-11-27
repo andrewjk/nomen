@@ -1715,6 +1715,55 @@ Console.write("\{body}")
 
 A non-result left operand, or a fallback of the wrong type, is a compile error.
 
+### Early-Exit Coalesce (`?? return`, `!! return`)
+
+In place of a fallback value, `??` and `!!` take an exit: `return` (with an
+optional value, on the same line), `break` or `continue`. The binding gets
+the value; the exit runs when there is none — the `guard`/`let … else`
+shape, with no new keyword:
+
+```
+error FetchError {
+    case notfound
+}
+
+func fetch = (string url, out string ! FetchError) {
+    if url == "" {
+        return .notfound
+    }
+    return "content:" + url
+}
+
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func total = (string url, int id, out int) {
+    const body = fetch(url) !! return -1    // the ok value, or return -1
+    const n = find(id) ?? return -2         // non-null from here on
+    return body.length + n
+}
+
+func sum = (out int) {
+    var s = 0
+    for i of 0..4 {
+        const n = find(i) ?? continue       // skip the empty slots
+        s += n
+    }
+    return s
+}
+```
+
+The exit form is a binding's whole initializer (`const` or `var`, typed or
+inferred); anywhere else — an argument, an assignment — it is an error naming
+that spelling. The left follows the operator's usual rule: `??` needs a
+nullable, `!!` a `T ! E` result with a success value. A `??` binding stays
+the nullable type, narrowed non-null for the rest of the scope by the guard
+it stands for (`if v == null { return }`).
+
 ### Postfix `!` — Propagate
 
 `expr!` evaluates `expr` (a `Result<T, E>`); on the fail case the enclosing function returns the error — the same early return a `return` emits — and on the ok case the value is `T`:

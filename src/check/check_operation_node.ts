@@ -8,6 +8,7 @@ import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import type BranchNode from "../nodes/BranchNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -15,6 +16,7 @@ import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import { is_early_exit_op } from "../parse/utils/lower_early_exits.ts";
 import { expression_to_source, is_inside_core_method } from "./check_function_call.ts";
 import { monomorphize } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
@@ -42,6 +44,17 @@ import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
 export default function check_operation_node(op: OperationNode, status: CheckStatus): boolean {
+	// An early-exit coalesce the post-parse lowering did not claim: it only
+	// stands as a binding's whole initializer.
+	if (is_early_exit_op(op)) {
+		const exit = (op.right_value as BranchNode).statements[0]?.node_type ?? "return";
+		add_error(
+			status,
+			`'${op.op} ${exit}' must be a binding's whole initializer — write 'const v = x ${op.op} ${exit}'`,
+			op.start,
+		);
+		return false;
+	}
 	if (op.op === "!") {
 		if (!check_node(op.right_value, status)) {
 			return false;
@@ -271,6 +284,15 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	if (op.op === "!!") {
 		const result_enum = status.enums.findLast((e) => e.name === left_type.name);
 		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
+		// The lowered `!! return` unwrap over a non-result: its guard match
+		// already reported the coalesce's diagnostic. Type the binding as the
+		// left (no cascade of unknown-value errors downstream).
+		if (op.unchecked_ok && (result_enum?.template_name !== "Result" || !ok_case?.params[0])) {
+			op.type = clone_type(left_type);
+			op.type.is_nullable = false;
+			status.allow_null_value = old_allow_null;
+			return true;
+		}
 		if (result_enum?.template_name === "UnitResult") {
 			// `out ! E` results have no success VALUE — there is nothing to
 			// coalesce or fall back to.
@@ -302,23 +324,32 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			return false;
 		}
 		const success_type = ok_case.params[0].type;
-		const saved_expected = status.expected_type;
-		status.expected_type = success_type;
-		const right_ok = check_node(op.right_value, status);
-		status.expected_type = saved_expected;
-		if (!right_ok) {
+		// The lowered `!! return` unwrap: the guard proved the ok case, so
+		// the placeholder fallback is never checked (nor built).
+		const fallback_ok = op.unchecked_ok || check_fallback();
+		if (!fallback_ok) {
 			status.allow_null_value = old_allow_null;
 			return false;
 		}
-		const fallback_type = type_from_value_node(op.right_value, status);
-		if (mono_type_name(fallback_type) !== mono_type_name(success_type)) {
-			add_error(
-				status,
-				`the '!!' fallback must be the result's success type ('${success_type.name}') — got '${fallback_type.name || "value"}'`,
-				op.right_value.start,
-			);
-			status.allow_null_value = old_allow_null;
-			return false;
+		function check_fallback(): boolean {
+			const saved_expected = status.expected_type;
+			status.expected_type = success_type;
+			const right_ok = check_node(op.right_value, status);
+			status.expected_type = saved_expected;
+			if (!right_ok) {
+				status.allow_null_value = old_allow_null;
+				return false;
+			}
+			const fallback_type = type_from_value_node(op.right_value, status);
+			if (mono_type_name(fallback_type) !== mono_type_name(success_type)) {
+				add_error(
+					status,
+					`the '!!' fallback must be the result's success type ('${success_type.name}') — got '${fallback_type.name || "value"}'`,
+					op.right_value.start,
+				);
+				return false;
+			}
+			return true;
 		}
 		const coalesced = new Type(
 			success_type.name,

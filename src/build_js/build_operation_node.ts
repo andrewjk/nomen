@@ -32,6 +32,8 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// evaluation discipline).
 	if (op === "!!") {
 		const field = node.coalesce_ok_field || "value";
+		// The lowered `!! return` unwrap: the ok case is proven.
+		if (node.unchecked_ok) return `(${left}).${field}`;
 		return `((__rco => __rco.$tag === 0 ? __rco.${field} : ${right})(${left}))`;
 	}
 

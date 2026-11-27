@@ -17,9 +17,33 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
 
 export default function check_match_node(match_node: MatchNode, status: CheckStatus) {
+	// The lowered `!! return` guard reads its result temp; a nullable left
+	// is reported below as the coalesce's own error, not as a null read.
+	const saved_allow_null = status.allow_null_value;
+	if (match_node.from_early_exit) status.allow_null_value = true;
 	check_node(match_node.value, status);
+	status.allow_null_value = saved_allow_null;
 	const match_type = type_from_value_node(match_node.value, status);
 	match_node.value_type = match_type.name;
+
+	// `const v = r !! return` lowered to this match: the scrutinee must be a
+	// result with a success value (the coalesce's own diagnostics).
+	if (match_node.from_early_exit) {
+		const result_enum = status.enums.findLast((e) => e.name === match_type.name);
+		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
+		let message: string | undefined;
+		if (result_enum?.template_name === "UnitResult") {
+			message = `a '!' unit result has no success value — discard it with 'var _ =' or propagate with '!'`;
+		} else if (result_enum?.template_name !== "Result" || !ok_case?.params[0]) {
+			message = match_type.is_nullable
+				? `'!!' coalesces results — use '??' for a nullable ('${type_name(match_type)}')`
+				: `'!!' needs a 'T ! E' result on the left — '${match_type.name || "value"}' is not a result type`;
+		}
+		if (message) {
+			add_error(status, message, match_node.start);
+			return;
+		}
+	}
 
 	// `try expr catch { arms }` (ERRORS.md): the arms address the RESULT's
 	// error side. Gate the scrutinee, then synthesize the success arm — its
