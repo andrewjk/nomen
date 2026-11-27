@@ -1,4 +1,6 @@
 import type BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
+import { specialization_key } from "../nodes/FunctionNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RootNode from "../nodes/RootNode.ts";
 import { emit, stmt } from "./build_node.ts";
@@ -12,6 +14,7 @@ import type BuildStatus from "./BuildStatus.ts";
  * site.
  */
 export default function build_root_node(root: RootNode, status: BuildStatus): void {
+	collect_nested_specializations(root, status);
 	let main: FunctionNode | undefined;
 	for (const statement of root.statements) {
 		if (is_library(statement)) {
@@ -35,6 +38,7 @@ export default function build_root_node(root: RootNode, status: BuildStatus): vo
 			continue;
 		}
 		if (statement.node_type === "import") continue;
+		if (is_nested_specialization(statement, status)) continue;
 		if (statement.node_type === "func" && (statement as FunctionNode).name === "main") {
 			main = statement as FunctionNode;
 		}
@@ -47,4 +51,42 @@ export default function build_root_node(root: RootNode, status: BuildStatus): vo
 
 function is_library(node: BaseNode): boolean {
 	return (node as unknown as { is_library?: boolean }).is_library === true;
+}
+
+/**
+ * A user specialization of a generic declared INSIDE a function body (every
+ * generic in a script's implicit `main`) is appended to the root by the
+ * checker, but the generic's scope — the function's local structs and
+ * functions, nested in it on JS — is where its body resolves. Defer such
+ * clones to build_function_node, which emits them beside their generic.
+ */
+function collect_nested_specializations(root: RootNode, status: BuildStatus): void {
+	const nested = new Set<string>();
+	const visit = (node: BaseNode, depth: number): void => {
+		if (node.node_type === "func") {
+			const func = node as FunctionNode;
+			if (func.is_generic && depth > 0) nested.add(specialization_key(func));
+			for (const child of child_nodes(node)) visit(child, depth + 1);
+			return;
+		}
+		for (const child of child_nodes(node)) visit(child, depth);
+	};
+	for (const statement of root.statements) {
+		if (!is_library(statement)) visit(statement, 0);
+	}
+	if (nested.size === 0) return;
+	status.nested_specializations = new Map();
+	for (const statement of root.statements) {
+		if (statement.node_type !== "func" || is_library(statement)) continue;
+		const key = (statement as FunctionNode).specialization_of;
+		if (!key || !nested.has(key)) continue;
+		const list = status.nested_specializations.get(key) ?? [];
+		list.push(statement as FunctionNode);
+		status.nested_specializations.set(key, list);
+	}
+}
+
+function is_nested_specialization(node: BaseNode, status: BuildStatus): boolean {
+	const key = node.node_type === "func" ? (node as FunctionNode).specialization_of : undefined;
+	return !!key && !!status.nested_specializations?.get(key)?.includes(node as FunctionNode);
 }

@@ -888,15 +888,6 @@ Not done:
   spelling for the same thing.
 - **`panic`/`todo` as the exit.** Only `return`, `break` and `continue`.
 
-## JS: generic specializations can't reach methods of main-local structs
-
-The JS backend emits a program's structs (and their methods) inside the
-`main` wrapper, but a generic free function's specialization (`larger_Version`)
-at module scope. A specialization that calls a method of such a struct —
-`a.later(b)`, or `a > b` through `#op_cmp` — throws `ReferenceError:
-Version_later is not defined`. aarch64 and C are fine.
-`test/ordering_operators.test.ts` runs its generic case natively only.
-
 ## One parsed tree can't serve two backends once a generic library type is instantiated
 
 `test/module_init.test.ts` parsed a program once and built it for C and then

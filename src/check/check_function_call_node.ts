@@ -13,7 +13,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
-import FunctionNode from "../nodes/FunctionNode.ts";
+import FunctionNode, { specialization_key } from "../nodes/FunctionNode.ts";
 import GroupedNode from "../nodes/GroupedNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
@@ -3670,6 +3670,7 @@ function specialize_function(
 	// per-program code in the user TU, while `is_library` stays inherited so
 	// the checker's library trust still covers the body.
 	cloned.is_specialization = true;
+	cloned.specialization_of = specialization_key(generic_func);
 
 	// R4 erasure: `type` parameters have no runtime representation — the
 	// specialization's signature drops them, so every downstream consumer

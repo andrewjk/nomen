@@ -68,7 +68,9 @@ Console.write_line("\\{top.major}.\\{top.minor}")
 const n = larger(3, 9)
 Console.write_line("\\{n}")
 `;
-		await build_and_check_output(input, "ordering_operators_generic", "2.0\n9\n");
+		await build_and_check_output(input, "ordering_operators_generic", "2.0\n9\n", false, {
+			js: true,
+		});
 	});
 
 	test("a struct without #op_cmp has no ordering", () => {

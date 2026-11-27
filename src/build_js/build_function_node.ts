@@ -1,3 +1,4 @@
+import { specialization_key } from "../nodes/FunctionNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import { capture_body, emit, emit_function_statements } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -6,7 +7,14 @@ import { is_value_struct } from "./types.ts";
 
 /** Emit a free or nested function declaration. */
 export default function build_function_node(node: FunctionNode, status: BuildStatus): void {
-	if (!node.has_body || node.is_generic) return;
+	if (node.is_generic) {
+		// A nested generic's specializations take its place (and its scope).
+		for (const spec of status.nested_specializations?.get(specialization_key(node)) ?? []) {
+			build_function_node(spec, status);
+		}
+		return;
+	}
+	if (!node.has_body) return;
 	const old_ref_params = status.ref_params;
 	status.ref_params = new Set();
 	const params = node.params.map((param) => boxed_param_signature(param, status)).join(", ");

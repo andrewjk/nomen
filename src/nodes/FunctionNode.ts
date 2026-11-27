@@ -40,6 +40,12 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 * user TU even when the generic lives in the library.
 	 */
 	is_specialization?: boolean;
+	/**
+	 * For a specialization: its generic's `name@start`, so a backend can emit
+	 * the clone in the generic's own scope (the JS backend nests a function's
+	 * local structs and functions inside it).
+	 */
+	specialization_of?: string;
 	is_inline?: boolean;
 	/**
 	 * COMPTIME.md stage 5: how many raw statements were folded away from
@@ -215,4 +221,9 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 			}
 		}
 	}
+}
+
+/** The `specialization_of` key of a generic function (see FunctionNode). */
+export function specialization_key(func: { name: string; start: number }): string {
+	return `${func.name}@${func.start}`;
 }

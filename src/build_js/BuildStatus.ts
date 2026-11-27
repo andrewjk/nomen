@@ -56,6 +56,10 @@ export default interface BuildStatus {
 	copy_allocations?: Set<string>;
 	/** Recursion guard while inlining an allocation. */
 	inlining?: Set<string>;
+	/** User specializations of a generic declared inside a function body, by
+	 *  the generic's `specialization_of` key: emitted beside the generic so
+	 *  they share its scope (the function's local structs and functions). */
+	nested_specializations?: Map<string, FunctionNode[]>;
 	/** On-demand library lowering: emitted code, pending declarations, and the
 	 *  set of declarations already emitted. */
 	library_code: string;
