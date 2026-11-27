@@ -431,6 +431,12 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		return rewrite_array_operator(op, left_type, right_type, status);
 	}
 
+	// Ordering on a struct with `#op_cmp`: `a < b` is `a.cmp(b) < 0`.
+	if (op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=") {
+		const ordered = rewrite_ordering_operator(op, left_type, right_type, status);
+		if (ordered !== undefined) return ordered;
+	}
+
 	// Check for custom operator on struct (including arrays, which use the Array struct)
 	const custom_op = find_custom_operator(op, left_type, right_type, status);
 	if (custom_op) {
@@ -502,7 +508,14 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		status.structs.find((s) => s.name === struct_name && !s.is_simple_type) &&
 		!(left_type.is_ref || left_type.is_nullable || left_type.is_nullable_array)
 	) {
-		add_error(status, `No operator ${op.op as string} defined for type ${struct_name}`, op.start);
+		const ordering = op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=";
+		add_error(
+			status,
+			`No operator ${op.op as string} defined for type ${struct_name}${
+				ordering ? " — declare '#op_cmp' (a negative, zero or positive int) to order it" : ""
+			}`,
+			op.start,
+		);
 		return false;
 	}
 
@@ -754,6 +767,42 @@ function find_custom_operator(
 	}
 
 	return { func, mono_struct_name, invert };
+}
+
+/**
+ * `a < b` (and `<=`, `>`, `>=`) where `a`'s struct declares `#op_cmp` — a
+ * three-way compare returning a negative, zero or positive `int`. The
+ * operation is rewritten in place to `a.cmp(b) < 0` and re-checked, so the
+ * comparison is an ordinary method call compared with zero on every
+ * backend. Returns undefined when the operands have no `#op_cmp` (the
+ * caller then reports the missing operator), else the check's result.
+ */
+function rewrite_ordering_operator(
+	op: OperationNode,
+	left_type: Type,
+	right_type: Type,
+	status: CheckStatus,
+): boolean | undefined {
+	if (left_type.is_array || left_type.is_nullable || !left_type.name) return undefined;
+	let struct = status.structs.find((s) => s.name === left_type.name);
+	if (left_type.type_args?.length && struct?.is_generic) {
+		struct = monomorphize(struct, left_type.type_args, status) ?? undefined;
+	}
+	if (!struct || struct.is_simple_type) return undefined;
+	const cmp = find_function_by_params(struct.functions, "cmp", [right_type]);
+	if (!cmp) return undefined;
+	if (cmp.return_type.name !== "int") {
+		add_error(
+			status,
+			`'#op_cmp' must return int (negative, zero or positive) — '${struct.name}.#op_cmp' returns ${type_name(cmp.return_type) || "nothing"}`,
+			op.start,
+		);
+		return false;
+	}
+	const call = new AccessFunctionCallNode(op.start, "cmp", undefined, [op.right_value]);
+	op.left_value = new AccessNode(op.left_value.start, op.left_value, call);
+	op.right_value = new ValueNode(op.start, "0");
+	return check_operation_node(op, status);
 }
 
 /** Is either side of `op` the literal `null`? */

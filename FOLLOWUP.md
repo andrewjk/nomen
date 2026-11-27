@@ -969,3 +969,18 @@ uniform 8-byte-slot layout. It reads whatever sits past the value (often 0,
 so `false` prints by luck). Seen with `func odd = (..., out Pair<bool>)` and
 with generic methods returning `Pair<U>`; `test/generic_methods.test.ts`
 keeps `Pair` fields word-sized.
+
+## JS: generic specializations can't reach methods of main-local structs
+
+The JS backend emits a program's structs (and their methods) inside the
+`main` wrapper, but a generic free function's specialization (`larger_Version`)
+at module scope. A specialization that calls a method of such a struct —
+`a.later(b)`, or `a > b` through `#op_cmp` — throws `ReferenceError:
+Version_later is not defined`. aarch64 and C are fine.
+`test/ordering_operators.test.ts` runs its generic case natively only.
+
+## C: a method call on a generic-constructor rvalue
+
+`Pair<int>(7, 3).larger()` emits `&Pair_int_init(...)` on C — "cannot take
+the address of an rvalue of type 'struct Pair_int'". Binding the value to a
+local first works. aarch64 is fine.

@@ -316,6 +316,11 @@ function infer_const_expr_type(
 	}
 	if (node.node_type === "op") {
 		const op = node as unknown as { op: string; left_value: BaseNode };
+		// A comparison or logical operator yields bool, whatever its operands
+		// (`Version(1) < Version(2)` is not a Version).
+		if (["==", "!=", "<", "<=", ">", ">=", "&&", "||", "!"].includes(op.op)) {
+			return new Type("bool");
+		}
 		return infer_const_expr_type(op.left_value, known, status);
 	}
 	if (node.node_type === "func_call") {

@@ -18,6 +18,25 @@ const sum = Vec2(1, 2) + Vec2(3, 4)
 `;
 		expect(compile_main(input)).toEqual([]);
 	});
+
+	test("#op_cmp gives a struct the ordering operators", () => {
+		const input = `
+struct Version {
+    var int major
+    var int minor
+
+    func #op_cmp = (self, Version other, out int) {
+        if self.major != other.major {
+            return self.major - other.major
+        }
+        return self.minor - other.minor
+    }
+}
+
+const newer = Version(1, 10) > Version(1, 2)
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
 });
 
 describe("readme: generics", () => {

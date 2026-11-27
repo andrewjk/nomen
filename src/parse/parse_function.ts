@@ -90,6 +90,7 @@ export default function parse_function(
 		"#op_as": "as",
 		"#op_eq": "eq",
 		"#op_ne": "ne",
+		"#op_cmp": "cmp",
 	};
 	if (op_internal[name]) {
 		name = op_internal[name];

@@ -3275,7 +3275,7 @@ struct Vec2 {
 }
 ```
 
-Supported operator functions: `#op_add` (+), `#op_sub` (-), `#op_mul` (\*), `#op_div` (/), `#op_mod` (%), `#op_eq` (==), `#op_ne` (!=). The `as` cast has its own operator function, `#op_as` (see [Custom Struct Casting](#custom-struct-casting)).
+Supported operator functions: `#op_add` (+), `#op_sub` (-), `#op_mul` (\*), `#op_div` (/), `#op_mod` (%), `#op_eq` (==), `#op_ne` (!=), `#op_cmp` (`<`, `<=`, `>`, `>=`). The `as` cast has its own operator function, `#op_as` (see [Custom Struct Casting](#custom-struct-casting)).
 
 `#op_eq` and `#op_ne` are duals: defining either one gives you both `==` and
 `!=`. A struct with `#op_eq` but no `#op_ne` gets `!=` as the logical negation
@@ -3336,6 +3336,48 @@ const rem = a % b   // Vec2(0, 0)
 
 Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) routes to the same operator
 functions when the left operand is a struct with the matching `#op_*` defined.
+
+`#op_cmp` is a three-way comparison: it returns a negative `int` when `self`
+orders before `other`, zero when they are equal in order, and a positive
+`int` after. One definition gives all four ordering operators — `a < b` is
+`a.cmp(b) < 0`, and likewise for `<=`, `>` and `>=` — including inside generic
+code, so a generic `larger<T>` or a sort can order any struct that declares it:
+
+```
+struct Version {
+    var int major
+    var int minor
+
+    func #op_cmp = (self, Version other, out int) {
+        if self.major != other.major {
+            return self.major - other.major
+        }
+        return self.minor - other.minor
+    }
+}
+
+func larger<T> = (T a, T b, out T) {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+const a = Version(1, 2)
+const b = Version(1, 10)
+const older = a < b              // true
+const top = larger(a, b)         // Version(1, 10)
+```
+
+A struct without `#op_cmp` has no ordering:
+
+```
+struct Point {
+    var int x
+}
+
+const lt = Point(1) < Point(2)   // Error: No operator < defined for type Point — declare '#op_cmp' (a negative, zero or positive int) to order it
+```
 
 ### Division and Modulo by Zero
 

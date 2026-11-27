@@ -7,7 +7,8 @@ import { mono_type_name, type StructTable } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import type { NullableTypeTables } from "../build_common/nullable_scalar.ts";
 import { get_built_in_type } from "../built_in_types.ts";
-import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
+import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
+import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -1679,6 +1680,28 @@ function resolve_eq_ops_in_node(node: BaseNode | undefined | null, status: Check
 						invert,
 					};
 				}
+			}
+		}
+	}
+
+	if (node.node_type === "op") {
+		// Ordering on a struct-typed `T` (`self.first > self.second` in a
+		// mono body, never re-checked): the struct's `#op_cmp`, compared
+		// with zero — the same rewrite check_operation_node makes.
+		const op = node as OperationNode;
+		if (op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=") {
+			const struct = status.structs.find(
+				(s) => s.name === operand_type_name(op.left_value) && !s.is_simple_type,
+			);
+			const cmp = struct?.functions.find((f) => f.name === "cmp");
+			if (cmp && cmp.return_type.name === "int") {
+				const call = new AccessFunctionCallNode(op.start, "cmp", new Type("int"), [op.right_value]);
+				const access = new AccessNode(op.left_value.start, op.left_value, call);
+				(access as unknown as { type?: Type }).type = new Type("int");
+				op.left_value = access;
+				const zero = new ValueNode(op.start, "0");
+				zero.type = new Type("int");
+				op.right_value = zero;
 			}
 		}
 	}
