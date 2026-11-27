@@ -62,6 +62,22 @@ const v = unwrap(b)
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("a generic method binds its own type parameter", () => {
+		const input = `
+mv struct Pair<T> {
+    var T first
+    var T second
+
+    pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+        return Pair<U>(f(self.first), f(self.second))
+    }
+}
+
+const sizes = Pair<int>(3, 4).map((int n, out int) => n * 10)
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
 	test("type parameter: the argument is a bare type name, reflection composes", () => {
 		const input = `
 struct Point {

@@ -702,6 +702,22 @@ const b = Slot<int>(42)
 const v = unwrap(b)   // T inferred as int
 ```
 
+Methods can declare their own type parameters too — the call binds them,
+here from the lambda's return type:
+
+```nomen
+mv struct Pair<T> {
+    var T first
+    var T second
+
+    pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+        return Pair<U>(f(self.first), f(self.second))
+    }
+}
+
+const sizes = Pair<int>(3, 4).map((int n, out int) => n * 10)
+```
+
 Each concrete instantiation is monomorphized — the compiler emits one
 specialized copy (`Slot<int>` → `Slot_int`) — and every value occupies a
 uniform 8-byte slot on aarch64, so `T` exists only for compile-time checking.

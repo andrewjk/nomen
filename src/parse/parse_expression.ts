@@ -105,7 +105,11 @@ function restructure_op(
 // nothing: no snapshot, no journal entry, no error to trim.
 const WORD_TOKEN_RE = /^[A-Za-z_]\w*$/;
 
-function try_parse_generic_args(status: ParseStatus, base_name?: string): Type[] | null {
+export function try_parse_generic_args(
+	status: ParseStatus,
+	base_name?: string,
+	require_call = false,
+): Type[] | null {
 	const saved_i = status.i;
 	// Journal token-value peels instead of snapshotting every token's value:
 	// the only in-place mutation a type-arg attempt performs is
@@ -144,6 +148,7 @@ function try_parse_generic_args(status: ParseStatus, base_name?: string): Type[]
 		return restore();
 	}
 	const follow = peek_current(status);
+	if (require_call && follow !== "(") return restore();
 	if (follow === "(" || follow === ".") {
 		status.value_journal = saved_journal;
 		return type_args;

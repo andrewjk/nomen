@@ -6,6 +6,8 @@ export default class AccessFunctionCallNode extends BaseNode {
 	name: string;
 	type: Type;
 	params: BaseNode[];
+	/** Written type arguments of a generic method call (`v.map<string>(f)`). */
+	type_args?: Type[];
 
 	is_static?: boolean;
 	/**

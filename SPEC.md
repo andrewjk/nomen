@@ -953,6 +953,51 @@ func first_push<T> = (ref StableList<T> list, T seed) {
 }
 ```
 
+### Generic Methods
+
+A method may declare its own type parameters after its name, alongside the
+struct's. Each call binds them — from the written type arguments
+(`p.map<string>(f)`), else from the arguments (a lambda's parameter and return
+types count), else from the expected type — and the compiler specializes one
+copy of the method per binding (`map<U>` on `Pair<int>` called with
+`U = bool` becomes `Pair_int.map_bool`):
+
+```
+mv struct Pair<T> {
+    var T first
+    var T second
+
+    pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+        return Pair<U>(f(self.first), f(self.second))
+    }
+
+    pub func fold<A> = (self, A start, func (A, T, out A) f, out A) {
+        return f(f(start, self.first), self.second)
+    }
+}
+
+const p = Pair<int>(3, 4)
+const doubled = p.map((int x, out int) => x * 2)
+const total = p.fold(0, (int acc, int x, out int) => acc + x)
+const same = p.map<int>((int x, out int) => x)
+```
+
+A type parameter that nothing binds is an error that asks for the type
+arguments:
+
+```
+struct Maker {
+    var n = 0
+
+    pub func make<V> = (self, out V?) {
+        return null
+    }
+}
+
+const m = Maker()
+m.make()    // Error: Cannot infer 'V' for generic method Maker.make
+```
+
 ### Anonymous Structs
 
 An anonymous struct is an inline collection of named fields written `[ field = value, ... ]`. It has no declared name — the compiler generates one, and every literal with the same field names and types shares a single generated type, regardless of the order the fields are written in.
@@ -4543,9 +4588,9 @@ func name_of = (type T, out string) {
 const s = name_of(List<int>)
 ```
 
-`type` parameters are free-function only (methods cannot declare them —
-there are no generic methods), and take no declaration keyword, constraint,
-or default value.
+`type` parameters are free-function only (a generic method takes ordinary
+`<U>` type parameters instead — see [Generic Methods](#generic-methods)),
+and take no declaration keyword, constraint, or default value.
 
 ### Attributes
 

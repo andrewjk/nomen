@@ -29,6 +29,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import { array_row_type, heap_array_type_of, register_array_row } from "./utils/array_row_types.ts";
 import { maybe_record_capture } from "./utils/captures.ts";
 import { resolve_case_enum_type } from "./utils/case_enum.ts";
+import { arg_signature } from "./utils/check_func_argument_signature.ts";
 import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import {
 	expand_pragma_fors_in_list,
@@ -874,6 +875,13 @@ export function monomorphize(
 		// the annotations from the resolved method's signature and contracts.
 		rederive_access_func_annotations(retype_roots, status);
 		cloned.checked = true;
+		if (func.type_params.length > 0) {
+			// A generic METHOD stays a template on the mono struct: each call
+			// specializes it over its own parameters (specialize_method).
+			cloned.type_params = [...func.type_params];
+			cloned.is_generic = true;
+			cloned.method_template = { func, substitution };
+		}
 		cloned_methods.push(cloned);
 		mono_struct.functions.push(cloned);
 	}
@@ -4004,6 +4012,10 @@ function substitute_node_types(
 			const n = node as FunctionCallNode;
 			for (const p of n.params) substitute_node_types(p, substitution);
 			if (n.type) n.type = substitute_type(n.type, substitution);
+			// Written type arguments (`Pair<U>(...)`) bind through too.
+			if (n.type_args?.length) {
+				n.type_args = n.type_args.map((t) => substitute_type(t, substitution));
+			}
 			// Hoisted-argument temps attached to the call (n.allocations) are
 			// declarations too — substitute their types with the body.
 			if (Array.isArray(n.allocations)) {
@@ -4021,6 +4033,9 @@ function substitute_node_types(
 			const n = node as import("../nodes/AccessFunctionCallNode.ts").default;
 			for (const p of n.params) substitute_node_types(p, substitution);
 			if (n.type) n.type = substitute_type(n.type, substitution);
+			if (n.type_args?.length) {
+				n.type_args = n.type_args.map((t) => substitute_type(t, substitution));
+			}
 			break;
 		}
 		case "access_field": {
@@ -4147,4 +4162,220 @@ function restamp_resolve_type(node: BaseNode): Type | undefined {
 	if (node.node_type === "cast") return any_node.target_type;
 	if (node.node_type === "grouped") return restamp_resolve_type(any_node.value);
 	return undefined;
+}
+
+/**
+ * Bind a method's own type parameters by matching a parameter's declared
+ * type against an argument's type, structurally: a bare `U` binds the
+ * argument's type, a func type matches its parameter and return types, and
+ * a generic instantiation matches its type arguments.
+ */
+function unify_type_params(
+	declared: Type | undefined,
+	actual: Type | undefined,
+	type_params: string[],
+	substitution: Map<string, string>,
+	status: CheckStatus,
+) {
+	if (!declared || !actual) return;
+	if (type_params.includes(declared.name) && !declared.type_args?.length) {
+		if (
+			!substitution.has(declared.name) &&
+			actual.name &&
+			!type_contains_unresolved_param(actual, status)
+		) {
+			substitution.set(declared.name, flatten_nested_generic_arg(actual, status).name);
+		}
+		return;
+	}
+	if (declared.func_params || declared.func_return_type) {
+		unify_type_params(
+			declared.func_return_type,
+			actual.func_return_type,
+			type_params,
+			substitution,
+			status,
+		);
+		declared.func_params?.forEach((p, i) =>
+			unify_type_params(p.type, actual.func_params?.[i]?.type, type_params, substitution, status),
+		);
+		return;
+	}
+	if (declared.type_args?.length) {
+		const args = actual.type_args?.length
+			? actual.type_args
+			: status.structs.findLast((s) => s.name === actual.name)?.source_type_args;
+		declared.type_args.forEach((t, i) =>
+			unify_type_params(t, args?.[i], type_params, substitution, status),
+		);
+	}
+}
+
+/** A parameter's declared type, with a func-typed parameter's signature. */
+function param_signature_type(param: ParameterNode): Type {
+	if (!param.func_params && !param.func_return_type) return param.type;
+	const t = new Type(param.type.name || "func");
+	t.func_params = param.func_params;
+	t.func_return_type = param.func_return_type;
+	return t;
+}
+
+/** The type a method argument offers for type-parameter inference. */
+function method_arg_type(arg: BaseNode, status: CheckStatus): Type {
+	if (arg.node_type === "value") {
+		// A func-typed PARAMETER of the enclosing function: its signature
+		// lives on the parameter node (its stack value carries none).
+		const name = (arg as ValueNode).value;
+		const param = status.current_function?.params.find((p) => p.name === name);
+		if (param && (param.func_params || param.func_return_type)) {
+			return param_signature_type(param);
+		}
+	}
+	// A lambda (its written signature, `(int x, out string) => ...`) or a
+	// func-typed binding / named function.
+	const signature = arg_signature(arg, status);
+	if (signature) {
+		const t = new Type("func");
+		t.func_params = signature.params as unknown as ParameterNode[];
+		t.func_return_type = signature.return_type;
+		return t;
+	}
+	return infer_arg_type(arg, status);
+}
+
+/**
+ * A generic METHOD call (`p.map(f)` where `func map<U> = (self, ...)`):
+ * bind the method's own type parameters — written (`p.map<string>(f)`), or
+ * inferred from the arguments and then from the expected type — and
+ * specialize a clone of the method onto its struct (`map_string`), checked
+ * like any other method. The struct's own type parameters were already
+ * bound when the struct was monomorphized.
+ *
+ * Returns "defer" when a binding is itself still a type parameter (a call
+ * inside a generic body, which is never emitted).
+ */
+export function specialize_method(
+	generic_method: FunctionNode,
+	owner: StructNode,
+	call_node: FunctionCallNode,
+	status: CheckStatus,
+): FunctionNode | "defer" | null {
+	const type_params = generic_method.type_params;
+	const substitution = new Map<string, string>();
+	if (call_node.type_args?.length) {
+		if (call_node.type_args.length !== type_params.length) {
+			add_error(
+				status,
+				`'${generic_method.name}' takes ${type_params.length} type argument(s), got ${call_node.type_args.length}`,
+				call_node.start,
+			);
+			return null;
+		}
+		for (let i = 0; i < type_params.length; i++) {
+			const arg = call_node.type_args[i];
+			if (type_contains_unresolved_param(arg, status)) return "defer";
+			substitution.set(type_params[i], flatten_nested_generic_arg(arg, status).name);
+		}
+	} else {
+		const params = generic_method.params.filter((p) => !p.is_self_param);
+		for (let i = 0; i < params.length && i < call_node.params.length; i++) {
+			unify_type_params(
+				param_signature_type(params[i]),
+				method_arg_type(call_node.params[i], status),
+				type_params,
+				substitution,
+				status,
+			);
+		}
+		if (status.expected_type?.name) {
+			unify_type_params(
+				generic_method.return_type,
+				status.expected_type,
+				type_params,
+				substitution,
+				status,
+			);
+		}
+	}
+	const unbound = type_params.filter((tp) => !substitution.has(tp));
+	if (unbound.length) {
+		if (status.type_params.length > 0) return "defer";
+		add_error(
+			status,
+			`Cannot infer ${unbound.map((u) => `'${u}'`).join(", ")} for generic method ${owner.name}.${generic_method.name} — spell the type arguments, e.g. '.${generic_method.name}<${type_params.map(() => "...").join(", ")}>(...)'`,
+			call_node.start,
+		);
+		return null;
+	}
+
+	const specialized_name = `${generic_method.name}_${type_params.map((tp) => substitution.get(tp)).join("_")}`;
+	const existing = owner.functions.find((f) => f.name === specialized_name && !f.is_generic);
+	if (existing) return existing;
+
+	// Specialize the pristine template (a mono struct's copy was retyped
+	// with the method's own parameters still unbound), over the struct's
+	// bindings plus the method's.
+	const template = generic_method.method_template;
+	const full_substitution = new Map(template?.substitution ?? []);
+	for (const [k, v] of substitution) full_substitution.set(k, v);
+	const cloned = clone_node(template?.func ?? generic_method) as FunctionNode;
+	cloned.method_template = undefined;
+	cloned.name = specialized_name;
+	cloned.label_name = undefined;
+	cloned.is_generic = false;
+	cloned.checked = false;
+	cloned.type_params = [];
+	for (const param of cloned.params) {
+		if (param.is_self_param) {
+			// The template's `self` names the generic struct; the clone is a
+			// method of the concrete (mono) owner.
+			const self_type = new Type(owner.name);
+			self_type.is_ref = param.type.is_ref;
+			param.type = self_type;
+			continue;
+		}
+		substitute_param_signature(param, full_substitution);
+	}
+	if (cloned.return_type.name) {
+		cloned.return_type = substitute_type(cloned.return_type, full_substitution);
+		instantiate_generic_type(cloned.return_type, status);
+	}
+	substitute_body_types(cloned.statements, full_substitution);
+	materialize_mono_enum_types(cloned.statements, full_substitution, status);
+	substitute_pragma_iterables(cloned.statements, full_substitution);
+	substitute_generic_constructs(cloned.statements, full_substitution, status);
+	rewrite_meta_name_chains(cloned.statements, status, full_substitution);
+	cloned.scope = owner;
+	owner.functions.push(cloned);
+
+	const root = status.stack[0] as RootNode;
+	const method_type_bindings = new Map(status.comptime_type_bindings ?? []);
+	for (const [k, v] of full_substitution) method_type_bindings.set(k, v);
+	const root_status: CheckStatus = {
+		stack: [root],
+		scope_depth: status.scope_depth,
+		types: status.types.slice(),
+		values: [],
+		function_value_base: 0,
+		structs: status.structs,
+		traits: status.traits,
+		enums: status.enums,
+		bitsets: status.bitsets,
+		functions: status.functions,
+		allocations: [],
+		var_name_counter: status.var_name_counter,
+		type_params: [],
+		errors: status.errors,
+		function_emission_names: status.function_emission_names,
+		allow_internal: status.allow_internal,
+		library_boundary: status.library_boundary,
+		file_namespaces: status.file_namespaces,
+		namespace_imports: status.namespace_imports,
+		reported_scope_errors: status.reported_scope_errors,
+		is_mono_body_recheck: true,
+		arch: status.arch,
+		comptime_type_bindings: method_type_bindings,
+	};
+	check_function_node(cloned, root_status);
+	return cloned;
 }

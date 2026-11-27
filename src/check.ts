@@ -124,6 +124,14 @@ export default function check(
 	// carry already-expanded clones, and nothing downstream reads the node.
 	drop_pragma_for_placeholders(root);
 
+	// Generic METHOD templates (`func map<U> = (self, ...)`) are never built:
+	// each call specialized its own clone onto the struct.
+	for (const struct of status.structs) {
+		if (struct.functions.some((f) => f.type_params.length > 0)) {
+			struct.functions = struct.functions.filter((f) => f.type_params.length === 0);
+		}
+	}
+
 	// Only analyse for warnings on a clean check — a partially-checked,
 	// erroring tree would surface misleading or spurious warnings. Gate on
 	// USER-ADDRESSABLE errors: synthesized nodes (the auto-derived `copy`,

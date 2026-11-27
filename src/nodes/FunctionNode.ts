@@ -132,6 +132,13 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	is_synthesized_copy?: boolean;
 	type_params: string[] = [];
+	/**
+	 * A generic METHOD copied onto a monomorphized struct keeps its pristine
+	 * template and the struct's own bindings (`T -> int`), so each call can
+	 * specialize the template over both (check_function_call_node's
+	 * specialize_method).
+	 */
+	method_template?: { func: FunctionNode; substitution: Map<string, string> };
 	scope?: BaseNode;
 	/**
 	 * Unique backend label for a function declared NESTED inside another

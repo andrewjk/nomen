@@ -73,3 +73,48 @@ func first_push<T> = (ref StableList<T> list, T seed) {
 		expect(compile_module(input)).toEqual([]);
 	});
 });
+
+describe("spec: generic methods", () => {
+	test("a method binds its own type parameters per call", () => {
+		const input = `
+mv struct Pair<T> {
+    var T first
+    var T second
+
+    pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+        return Pair<U>(f(self.first), f(self.second))
+    }
+
+    pub func fold<A> = (self, A start, func (A, T, out A) f, out A) {
+        return f(f(start, self.first), self.second)
+    }
+}
+
+const p = Pair<int>(3, 4)
+const doubled = p.map((int x, out int) => x * 2)
+const total = p.fold(0, (int acc, int x, out int) => acc + x)
+const same = p.map<int>((int x, out int) => x)
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("an unbound type parameter asks for type arguments", () => {
+		const input = `
+struct Maker {
+    var n = 0
+
+    pub func make<V> = (self, out V?) {
+        return null
+    }
+}
+
+const m = Maker()
+m.make()
+`;
+		expect(
+			compile_module(input).some((e) =>
+				e.message.startsWith("Cannot infer 'V' for generic method Maker.make"),
+			),
+		).toBe(true);
+	});
+});

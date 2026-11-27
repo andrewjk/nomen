@@ -68,7 +68,7 @@ function comparable_name(type: Type | undefined, status: CheckStatus): string | 
  * be resolved (a func-typed field's value, a generic body, an arbitrary
  * expression) — in which case the comparison is skipped.
  */
-function arg_signature(arg: BaseNode, status: CheckStatus): FuncSignature | undefined {
+export function arg_signature(arg: BaseNode, status: CheckStatus): FuncSignature | undefined {
 	if (arg.node_type === "func") {
 		const fn = arg as FunctionNode;
 		return { params: fn.params, return_type: fn.return_type };

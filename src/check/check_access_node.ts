@@ -17,6 +17,7 @@ import check_function_call from "./check_function_call.ts";
 import check_function_call_node, {
 	instantiate_generic_type,
 	monomorphize,
+	specialize_method,
 } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
@@ -1330,9 +1331,36 @@ export function check_access_function_node(
 		func &&
 		!func.is_generic &&
 		func.return_type?.type_args?.length &&
-		status.enums.findLast((e) => e.name === func.return_type!.name)?.is_generic
+		status.enums.findLast((e) => e.name === func!.return_type!.name)?.is_generic
 	) {
 		instantiate_generic_type(func.return_type, status);
+	}
+
+	// A generic method (`func map<U> = (self, ...)`) specializes per call:
+	// its own type parameters bind from the call, and the clone is checked
+	// as an ordinary method of the struct.
+	if (func && func.type_params.length > 0 && struct) {
+		const specialized = specialize_method(func, struct, node, status);
+		if (!specialized) return false;
+		if (specialized === "defer") {
+			// Inside a generic body: check against the template, with the
+			// method's parameters standing in as unbound type parameters.
+			const before = status.type_params.length;
+			status.type_params.push(...func.type_params);
+			const ok = check_function_call(
+				node,
+				status,
+				func,
+				target_type,
+				value_from_value_node(target),
+				expr_to_string(target, status),
+				target,
+			);
+			status.type_params.length = before;
+			return ok;
+		}
+		func = specialized;
+		node.name = specialized.name;
 	}
 
 	const result = check_function_call(

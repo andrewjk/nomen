@@ -939,3 +939,33 @@ closed range is written with a guard. `MatchPattern`'s `range` kind already
 carries an `inclusive` flag and the lowering emits `<=` for it, so adding a
 `..=` token (tokenizer + parse_match.ts) is all an inclusive form would need —
 decide whether `..=` should also exist as an expression first.
+
+## aarch64: returning a generic struct with string fields segfaults
+
+```
+mv struct Pair<T> {
+    var T first
+    var T second
+}
+func words = (Pair<int> p, out Pair<string>) {
+    return Pair<string>("n\{p.first}", "n\{p.second}")
+}
+const w = words(Pair<int>(3, 4))
+Console.write_line(w.first + " " + w.second)
+```
+
+Segfaults on aarch64 (C is fine), with or without closures and with the
+strings bound to locals first. A NON-generic method on `Pair<T>` returning
+`Pair<string>` (`func words = (self, ..., out Pair<string>)`) fails to link
+instead. Seen while adding generic methods; `test/generic_methods.test.ts`
+maps to `bool`/`int` instead.
+
+## aarch64: generic struct field offsets disagree for sub-word fields
+
+For `mv struct Pair<T> { var T first; var T second }`, `Pair_bool_init`
+packs the fields at offsets 8 and 9, but a caller reading `w.second` from a
+`Pair<bool>` value (typed as `Pair` + type args) loads offset 16 — the
+uniform 8-byte-slot layout. It reads whatever sits past the value (often 0,
+so `false` prints by luck). Seen with `func odd = (..., out Pair<bool>)` and
+with generic methods returning `Pair<U>`; `test/generic_methods.test.ts`
+keeps `Pair` fields word-sized.
