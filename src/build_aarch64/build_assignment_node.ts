@@ -20,7 +20,11 @@ import {
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { claim_init_default_seed_reclaim } from "../build_common/init_computed_seeds.ts";
 import is_fresh_copy_call from "../build_common/is_fresh_copy_call.ts";
-import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
+import {
+	mono_type_name,
+	resolve_mono_type,
+	resolve_struct_type,
+} from "../build_common/mono_name.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_string_borrow } from "../build_common/string_return_analysis.ts";
@@ -789,7 +793,7 @@ function build_nullable_struct_assignment(
 	// Field assignment: `obj.field = rhs`
 	const access = node.left_value as AccessNode;
 	const field_access = access.access as AccessFieldNode;
-	const target_type = type_from_value_node(access.target);
+	const target_type = resolve_mono_type(type_from_value_node(access.target), status);
 	const field_name = field_access.name;
 	const type_name = field_access.type?.name || "";
 	const field_offset = get_field_offset(target_type.name, field_name, status);
@@ -1096,7 +1100,7 @@ function build_swap(node: AssignmentNode, status: BuildStatus, nir_swap?: NirExp
 	if (rhs.node_type === "access" && (rhs as AccessNode).access.node_type === "access_field") {
 		const rhs_access = rhs as AccessNode;
 		const rhs_field = (rhs_access.access as AccessFieldNode).name;
-		const rhs_target_type = type_from_value_node(rhs_access.target);
+		const rhs_target_type = resolve_mono_type(type_from_value_node(rhs_access.target), status);
 		const rhs_offset = get_field_offset(rhs_target_type.name, rhs_field, status);
 		// Resolve the field's type through the RECEIVER struct's own field list
 		// first: inside a monomorphized generic method the AccessFieldNode's
@@ -2957,6 +2961,9 @@ export default function build_assignment_node(
 					target_type = status.variable_types.get(name)!;
 				}
 			}
+			// A generic-with-args target (`Pair<string>`) lays out as its
+			// MONO: the bare generic sizes a `T` field as one word.
+			if (target_type) target_type = resolve_mono_type(target_type, status);
 
 			// A field assignment inside a GENERIC body (e.g. `dst.keys = …`
 			// in Map<TK,TV>.copy) reaches the monomorphized build with an

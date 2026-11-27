@@ -1,7 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import find_enum, { find_enum_for_case } from "../build_common/find_enum.ts";
-import { mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
+import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name } from "../build_common/nullable_struct.ts";
 import {
@@ -927,7 +927,10 @@ function compute_field_offset(node: AccessNode, status: BuildStatus): number {
 			if (resolved) target_type = resolved;
 		}
 		const field_name = (node.access as AccessFieldNode).name;
-		let offset = get_field_offset(target_type?.name || "", field_name, status);
+		// A generic-with-args target (`Pair<string>`, e.g. a call's `out`
+		// type) lays out as its MONO: the bare generic sizes `T` as one word.
+		const layout_name = target_type ? mono_struct_name(target_type, status) : "";
+		let offset = get_field_offset(layout_name, field_name, status);
 
 		if (node.target.node_type === "access") {
 			const inner_access = node.target as AccessNode;
