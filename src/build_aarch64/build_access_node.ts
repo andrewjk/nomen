@@ -4338,7 +4338,7 @@ function build_access_method(
 	}
 
 	// General `mv out string` mv-out accessors (Task<string>.result,
-	// Channel.receive_string, List<string>.pop): the callee relinquishes an
+	// Channel<string>.receive, List<string>.pop): the callee relinquishes an
 	// owned heap buffer to the caller (the checker stamps owned_return), so
 	// the receiving declaration must free it at scope exit. Generalizes the
 	// Buffer_string_move name-match above to the annotation-driven form.

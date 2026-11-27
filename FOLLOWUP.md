@@ -141,7 +141,7 @@ The lint is scoped to fiber-reachable code; the deadlock-design
 discussion settled its content:
 
 - Baseline: flag park-capable calls (`Task.result`/`result_uint64`/`wait`,
-  `Channel.receive`/`receive_string`, `Mutex.lock`, `wait_for_io`-backed
+  `Channel.receive`, `Mutex.lock`, `wait_for_io`-backed
   primitives) transitively reachable from a `Fiber(...).start()` — shows
   the wait edges without judging them.
 - Channel-end advisory (uses existing move/borrow tracking): when a
@@ -984,3 +984,22 @@ Version_later is not defined`. aarch64 and C are fine.
 `Pair<int>(7, 3).larger()` emits `&Pair_int_init(...)` on C — "cannot take
 the address of an rvalue of type 'struct Pair_int'". Binding the value to a
 local first works. aarch64 is fine.
+
+## One parsed tree can't serve two backends once a generic library type is instantiated
+
+`test/module_init.test.ts` parsed a program once and built it for C and then
+aarch64. With `Channel<uint64>` (a generic library struct whose methods hold
+`#if META.arch` arms), the instantiation `Channel_uint64` materializes during
+the first check with the C arms selected and is reused by the second build, so
+C source lands in the aarch64 `.s`. The test now parses per target (the CLI
+builds one target per run). If shared-tree multi-target builds matter, mono
+structs must be dropped (or re-cloned) between checks.
+
+## `Channel<T>` struct and float payloads
+
+`Channel<T>` accepts integer types, `bool`, `char`, payload-less enums and
+`string` (check error otherwise — `reject_unsupported_channel_element`). The
+raw queue moves a two-word payload through integer registers; floats (d0) and
+wider or resource-owning structs need per-type copy/destroy support. The
+unsupported-type error is reported at the library declaration, not the
+instantiation site (monomorphize has no call node).

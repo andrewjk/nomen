@@ -40,7 +40,6 @@
 	"RxProg",
 	"RxCaps",
 	"Mutex",
-	"Channel",
 	"Math",
 	"Ansi",
 	"BigInt",

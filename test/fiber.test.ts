@@ -16,7 +16,7 @@ describe("Fiber runtime", () => {
 		const input = `
 import System
 
-func step = (Channel ch, uint64 id) {
+func step = (Channel<uint64> ch, uint64 id) {
 	ch.send(id)
 	Fiber.yield()
 	ch.send(id)
@@ -24,7 +24,7 @@ func step = (Channel ch, uint64 id) {
 
 pub func main = () {
 	Fiber.set_cooperative(true)
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var f1 = Fiber(step(ch, 1)).start()
 		var f2 = Fiber(step(ch, 2)).start()
@@ -63,13 +63,13 @@ import System
 
 func compute = (uint64 n) => n + 1
 
-func waiter = (Channel ch, mv Task<uint64> handle) {
+func waiter = (Channel<uint64> ch, mv Task<uint64> handle) {
 	var uint64 r = handle.result_uint64()
 	ch.send(r)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var t = Thread(compute(41)).start()
 		var f = Fiber(waiter(ch, mv t)).start()
@@ -90,13 +90,13 @@ pub func main = () {
 		const input = `
 import System
 
-func probe = (Channel ch) {
+func probe = (Channel<uint64> ch) {
 	ch.send(Fiber.is_fiber() as uint64)
 }
 
 pub func main = () {
 	Fiber.set_cooperative(true)
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var f = Fiber(probe(ch)).start()
 		var uint64 r = f.result_uint64()
@@ -125,13 +125,13 @@ pub func main = () {
 		const input = `
 import System
 
-func work = (Channel ch, uint64 n) {
+func work = (Channel<uint64> ch, uint64 n) {
 	ch.send(n * 2)
 }
 
 pub func main = () {
 	Fiber.set_cooperative(true)
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	var uint64[2048] stack_buf
 	async {
 		var f = Fiber(work(ch, 21)).start_on(stack_buf)
@@ -150,12 +150,12 @@ pub func main = () {
 		const input = `
 import System
 
-func producer = (Channel ch) {
+func producer = (Channel<uint64> ch) {
 	ch.send(7)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		Fiber(producer(ch)).start()
 		// block does not exit until the fiber's future completes
@@ -193,12 +193,12 @@ pub func main = () {
 		const input = `
 import System
 
-func leaf = (Channel ch, uint64 n, out uint64) {
+func leaf = (Channel<uint64> ch, uint64 n, out uint64) {
 	ch.send(n)
 	return n
 }
 
-func branch = (Channel ch) {
+func branch = (Channel<uint64> ch) {
 	// The nested spawns borrow ch — itself a region borrow from main's
 	// nursery — so branch's body gets its own block: the join bounds the
 	// nested fibers before branch's frame (and ch's region) ends.
@@ -214,7 +214,7 @@ func branch = (Channel ch) {
 
 pub func main = () {
 	Fiber.set_cooperative(true)
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		// ch crosses both spawns as a checked region borrow; the nested
 		// fibers' region is bounded by this block's join (a borrowed capture

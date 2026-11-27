@@ -67,7 +67,7 @@ export default function build_block_node(
 
 	// Module-level runtime statements cannot live at C file scope: a bare
 	// compound statement (an `async { }` block) is a syntax error, and a `var`
-	// whose initializer is a call (`var Channel ch = Channel()`) is not a
+	// whose initializer is a call (`var ch = Channel<int>()`) is not a
 	// compile-time constant. Collect them — in source order — so
 	// build_function_node can splice them into main's body as a prologue;
 	// the hoist and tail loops below skip what was collected. Constant

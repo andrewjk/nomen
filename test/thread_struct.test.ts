@@ -63,11 +63,11 @@ pub func main = () {
 	test("a stored daemon detaches later", async () => {
 		const input = `import System
 
-func bump = (Channel report) {
+func bump = (Channel<uint64> report) {
 	report.send(1)
 }
 
-var Channel report = Channel() // app-lifetime: the daemon reports on it
+var report = Channel<uint64>() // app-lifetime: the daemon reports on it
 
 pub func main = () {
 	var d = Thread(bump(report))
@@ -209,12 +209,12 @@ pub func main = () {
 	test("a stored Thread starts inside a nursery and is joined", async () => {
 		const input = `import System
 
-func work = (Channel ch) {
+func work = (Channel<uint64> ch) {
 	ch.send(7)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var t = Thread(work(ch))
 		var h = t.start()

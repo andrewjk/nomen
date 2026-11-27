@@ -34,8 +34,9 @@ targets.
   instead of blocking its worker — unlock wakes the waiters. A cancelled
   waiter keeps waiting (returning without the lock would be unsound) and
   observes the cancel flag at its next checkpoint after acquiring.
-- **`Channel`** — blocking FIFO queue (`send` / `receive` for uint64 words,
-  `send_string` / `receive_string` for fat strings). An **mv struct**
+- **`Channel<T>`** — typed blocking FIFO queue (`send` / `receive`, checked
+  against `T`: an integer type, `bool`, `char`, a payload-less enum or
+  `string`; a string is copied in and moved out). An **mv struct**
   (Phase R tranche 3 — handle/counter fields, movable, `#destroy` drains).
   Fibers do not block on
   it: an empty `receive` parks the fiber on the channel's wait list
@@ -599,12 +600,11 @@ shipped; what remains, in rough value order:
 
 Open questions, intentionally not yet in scope:
 
-- **Typed `Channel<T>`.** `Channel` nodes carry a two-word `(value, len)`
-  payload: `send`/`receive` move uint64 words, and
-  `send_string`/`receive_string` marshal fat strings (copy-in on send,
-  move-out on receive — a message survives its sender's scope exit). A fully
-  typed wrapper (`Channel<T>` with native T payloads) remains a
-  straightforward stdlib addition.
+- **Struct payloads for `Channel<T>`.** Channel nodes carry a two-word
+  payload slot, so `T` is limited to one-word values and `string`. Wider
+  structs, floats (which ride floating-point registers in the raw bodies)
+  and payloads that own resources need per-type copy and destroy support in
+  the queue.
 - **Effect handlers.** A future effect system (a la Koka/OCaml 5) could give
   colorless concurrency without OS-thread-per-task — and `switch_context`
   quietly makes handlers a possible library/stdlib feature later, without

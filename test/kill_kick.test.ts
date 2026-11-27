@@ -14,7 +14,7 @@ describe("cancelled parked fibers are kicked at a timed-out join", () => {
 	test("receiver parked on a channel outlives its cancelled producer", async () => {
 		const input = `import System
 
-func never_sends = (Channel ch) {
+func never_sends = (Channel<uint64> ch) {
 	// A well-behaved task polls cancellation; the sleep slices keep the
 	// flag observable. (A task that ignores cancellation — one long
 	// unobservable sleep, a tight loop — hangs the join by design; that is
@@ -24,13 +24,13 @@ func never_sends = (Channel ch) {
 	}
 }
 
-func receiver = (Channel ch) {
+func receiver = (Channel<uint64> ch) {
 	var uint64 v = ch.receive() // parks here; returns the zero value once cancelled
 	Console.write_line("receiver done")
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async(timeout: 300) {
 		Thread(never_sends(ch)).start()
 		Thread(receiver(ch)).start()

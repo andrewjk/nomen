@@ -57,3 +57,22 @@ pub func main = () {
 		expect(compile_module(input)).toEqual([]);
 	});
 });
+
+describe("readme: concurrency — Channel", () => {
+	test("a typed channel carries strings between tasks", () => {
+		const input = `
+func produce = (Channel<string> ch) {
+    ch.send("ping")
+}
+
+pub func main = () {
+    var ch = Channel<string>()
+    async {
+        Thread(produce(ch)).start()
+    }
+    Console.write_line(ch.receive())   // "ping"
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});

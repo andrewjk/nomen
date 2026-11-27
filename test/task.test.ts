@@ -202,12 +202,12 @@ async(timeout: 50) {
 		const input = `
 import System
 
-func work = (Channel ch, uint64 n) {
+func work = (Channel<uint64> ch, uint64 n) {
 	ch.send(n)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 
 	async {
 		Thread(work(ch, 0)).start()
@@ -243,7 +243,7 @@ pub func main = () {
 		const input = `
 import System
 
-func producer = (Channel out_ch) {
+func producer = (Channel<uint64> out_ch) {
 	var int i = 0
 	while i < 5 {
 		out_ch.send(i as uint64)
@@ -251,7 +251,7 @@ func producer = (Channel out_ch) {
 	}
 }
 
-func filter = (Channel in_ch, Channel out_ch) {
+func filter = (Channel<uint64> in_ch, Channel<uint64> out_ch) {
 	var int i = 0
 	while i < 5 {
 		var uint64 v = in_ch.receive()
@@ -261,8 +261,8 @@ func filter = (Channel in_ch, Channel out_ch) {
 }
 
 pub func main = () {
-	var Channel a = Channel()
-	var Channel b = Channel()
+	var a = Channel<uint64>()
+	var b = Channel<uint64>()
 
 	async {
 		Thread(producer(a)).start()
@@ -292,14 +292,14 @@ pub func main = () {
 		const input = `
 import System
 
-func work = (Channel ch, uint64 n) {
+func work = (Channel<uint64> ch, uint64 n) {
 	ch.send(n)
 }
 
 pub func main = () {
 	var int ok = Task.set_pool_size(8)
 	if ok == 1 {
-		var Channel ch = Channel()
+		var ch = Channel<uint64>()
 
 		async {
 			Thread(work(ch, 0)).start()
@@ -337,11 +337,11 @@ pub func main = () {
 		const input = `
 import System
 
-func inner = (Channel ch, uint64 n) {
+func inner = (Channel<uint64> ch, uint64 n) {
 	ch.send(n)
 }
 
-func outer = (Channel ch, uint64 n) {
+func outer = (Channel<uint64> ch, uint64 n) {
 	var uint64 m = n + 10
 	async {
 		Thread(inner(ch, n)).start()
@@ -350,7 +350,7 @@ func outer = (Channel ch, uint64 n) {
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 
 	async {
 		Thread(outer(ch, 0)).start()
@@ -578,11 +578,11 @@ describe("async race mode", () => {
 		const input = `
 import System
 
-func quick = (Channel ch) {
+func quick = (Channel<uint64> ch) {
 	ch.send(1)
 }
 
-func slow = (Channel ch) {
+func slow = (Channel<uint64> ch) {
 	var int i = 0
 	while i < 100000000 {
 		if Task.current_cancelled() {
@@ -594,7 +594,7 @@ func slow = (Channel ch) {
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 
 	async(mode: race) {
 		Thread(slow(ch)).start()
@@ -616,7 +616,7 @@ pub func main = () {
 		const input = `
 import System
 
-func slow = (Channel ch) {
+func slow = (Channel<uint64> ch) {
 	var int i = 0
 	while i < 100000000 {
 		if Task.current_cancelled() {
@@ -628,7 +628,7 @@ func slow = (Channel ch) {
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 
 	async(mode: race, timeout: 50) {
 		Thread(slow(ch)).start()
@@ -692,12 +692,12 @@ Console.write_line("ok")
 describe("Channel", () => {
 	test("Channel passes values between tasks", async () => {
 		const input = `
-func producer = (Channel ch) {
+func producer = (Channel<uint64> ch) {
 	ch.send(101)
 	ch.send(202)
 }
 
-var Channel ch = Channel()
+var ch = Channel<uint64>()
 
 async {
 	Thread(producer(ch)).start()
@@ -805,19 +805,19 @@ if r == 42 {
 
 	test("Channel.send_string / receive_string carries the fat pair intact", async () => {
 		const input = `
-func producer = (Channel ch) {
-	ch.send_string("hello")
-	ch.send_string("wor" + "ld")
+func producer = (Channel<string> ch) {
+	ch.send("hello")
+	ch.send("wor" + "ld")
 }
 
-var Channel ch = Channel()
+var ch = Channel<string>()
 
 async {
 	Thread(producer(ch)).start()
 }
 
-var string a = ch.receive_string()
-var string b = ch.receive_string()
+var string a = ch.receive()
+var string b = ch.receive()
 if a.length == 5 {
 	Console.write_line("len ok")
 }
@@ -831,18 +831,18 @@ Console.write_line(b)
 		// send_string copies the payload into the node, so a heap string
 		// freed at the producer's scope exit is still fully alive on receipt.
 		const input = `
-func producer = (Channel ch) {
+func producer = (Channel<string> ch) {
 	var string temp = "temp " + "value"
-	ch.send_string(temp)
+	ch.send(temp)
 }
 
-var Channel ch = Channel()
+var ch = Channel<string>()
 
 async {
 	Thread(producer(ch)).start()
 }
 
-var string s = ch.receive_string()
+var string s = ch.receive()
 Console.write_line(s)
 `;
 		await build_and_check_output(input, "channel_outlive", "temp value\n", false);
@@ -850,11 +850,11 @@ Console.write_line(s)
 
 	test("unreceived string message is freed by Channel destroy (no leak)", async () => {
 		const input = `
-func producer = (Channel ch) {
-	ch.send_string("never received")
+func producer = (Channel<string> ch) {
+	ch.send("never received")
 }
 
-var Channel ch = Channel()
+var ch = Channel<string>()
 
 async {
 	Thread(producer(ch)).start()
@@ -869,11 +869,11 @@ Console.write_line("done")
 		// A queued send(uint64) stores the raw number in the node; #destroy's
 		// drain must only free owned-string payloads, not that value.
 		const input = `
-func producer = (Channel ch) {
+func producer = (Channel<uint64> ch) {
 	ch.send(42)
 }
 
-var Channel ch = Channel()
+var ch = Channel<uint64>()
 
 async {
 	Thread(producer(ch)).start()
@@ -884,21 +884,22 @@ Console.write_line("done")
 		await build_and_check_output(input, "channel_uint64_unreceived", "done\n", false);
 	});
 
-	test("Channel mixes uint64 and string messages", async () => {
+	test("Channels of different element types side by side", async () => {
 		const input = `
-func producer = (Channel ch) {
-	ch.send(7)
-	ch.send_string("seven")
+func producer = (Channel<uint64> nums, Channel<string> names) {
+	nums.send(7)
+	names.send("seven")
 }
 
-var Channel ch = Channel()
+var nums = Channel<uint64>()
+var names = Channel<string>()
 
 async {
-	Thread(producer(ch)).start()
+	Thread(producer(nums, names)).start()
 }
 
-var uint64 n = ch.receive()
-var string s = ch.receive_string()
+var n = nums.receive()
+var s = names.receive()
 if n == 7 {
 	Console.write_line("num ok")
 }

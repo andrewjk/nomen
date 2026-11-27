@@ -15,11 +15,11 @@ describe("park-aware Channel", () => {
 		const input = `
 import System
 
-func producer = (Channel ch) {
+func producer = (Channel<uint64> ch) {
 	ch.send(42)
 }
 
-func consumer = (Channel ch) {
+func consumer = (Channel<uint64> ch) {
 	var uint64 v = ch.receive()   // parks the fiber until the message arrives
 	if v == 42 {
 		Console.write_line("fiber received")
@@ -27,7 +27,7 @@ func consumer = (Channel ch) {
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		Thread(producer(ch)).start()
 		var f = Fiber(consumer(ch)).start()
@@ -50,17 +50,17 @@ pub func main = () {
 		const input = `
 import System
 
-func producer = (Channel ch) {
-	ch.send_string("ping")
+func producer = (Channel<string> ch) {
+	ch.send("ping")
 }
 
-func consumer = (Channel ch) {
-	var string v = ch.receive_string()   // parks the fiber until the message arrives
+func consumer = (Channel<string> ch) {
+	var string v = ch.receive()   // parks the fiber until the message arrives
 	Console.write_line("fiber got " + v)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<string>()
 	async {
 		Thread(producer(ch)).start()
 		var f = Fiber(consumer(ch)).start()
@@ -75,14 +75,14 @@ pub func main = () {
 		const input = `
 import System
 
-func relay = (Channel ca, Channel cb) {
+func relay = (Channel<uint64> ca, Channel<uint64> cb) {
 	var uint64 v = ca.receive()   // parked
 	cb.send(v + 1)
 }
 
 pub func main = () {
-	var Channel ca = Channel()
-	var Channel cb = Channel()
+	var ca = Channel<uint64>()
+	var cb = Channel<uint64>()
 	async {
 		var f = Fiber(relay(ca, cb)).start()
 		// Both channels cross as checked region borrows; the main thread's
@@ -105,7 +105,7 @@ pub func main = () {
 		const input = `
 import System
 
-func blocked = (Channel ch) {
+func blocked = (Channel<uint64> ch) {
 	var uint64 v = ch.receive()   // nobody will send
 	if Task.current_cancelled() {
 		Console.write_line("observed cancel")
@@ -113,7 +113,7 @@ func blocked = (Channel ch) {
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async(timeout: 50) {
 		// No wait here: the block's deadline is enforced at its join, and the
 		// join cancels the parked fiber (which then observes cancellation).
@@ -138,7 +138,7 @@ describe("park-aware Mutex", () => {
 		const input = `
 import System
 
-func worker = (Mutex m, Channel ch, uint64 id) {
+func worker = (Mutex m, Channel<uint64> ch, uint64 id) {
 	m.lock()
 	ch.send(id)
 	Fiber.yield()
@@ -149,7 +149,7 @@ func worker = (Mutex m, Channel ch, uint64 id) {
 pub func main = () {
 	Fiber.set_cooperative(true)
 	var Mutex m = Mutex()
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var a = Fiber(worker(m, ch, 1)).start()
 		var b = Fiber(worker(m, ch, 2)).start()
@@ -178,14 +178,14 @@ pub func main = () {
 		const input = `
 import System
 
-func holder = (Mutex m, Channel go, Channel ack) {
+func holder = (Mutex m, Channel<uint64> go, Channel<uint64> ack) {
 	m.lock()
 	go.send(1)
 	var uint64 x = ack.receive()
 	m.unlock()
 }
 
-func contender = (Mutex m, Channel done) {
+func contender = (Mutex m, Channel<uint64> done) {
 	m.lock()
 	m.unlock()
 	done.send(1)
@@ -193,9 +193,9 @@ func contender = (Mutex m, Channel done) {
 
 pub func main = () {
 	var Mutex m = Mutex()
-	var Channel go = Channel()
-	var Channel ack = Channel()
-	var Channel done = Channel()
+	var go = Channel<uint64>()
+	var ack = Channel<uint64>()
+	var done = Channel<uint64>()
 	async {
 		Thread(holder(m, go, ack)).start()
 		Thread(contender(m, done)).start()
@@ -228,13 +228,13 @@ func long_task = (uint64 n, out uint64) {
 	return 9
 }
 
-func waiter = (ref Task<uint64> handle, Channel ch) {
+func waiter = (ref Task<uint64> handle, Channel<uint64> ch) {
 	var uint64 r = handle.result_uint64()   // parks until t completes or is cancelled
 	ch.send(r)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var t = Thread(long_task(0)).start()
 		var f = Fiber(waiter(ref t, ch)).start()
@@ -252,11 +252,11 @@ pub func main = () {
 		const input = `
 import System
 
-func quick = (Channel ch) {
+func quick = (Channel<uint64> ch) {
 	ch.send(1)
 }
 
-func slow = (Channel ch) {
+func slow = (Channel<uint64> ch) {
 	var int i = 0
 	while i < 100000000 {
 		if Task.current_cancelled() {
@@ -268,7 +268,7 @@ func slow = (Channel ch) {
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async(mode: race) {
 		Fiber(slow(ch)).start()
 		Fiber(quick(ch)).start()

@@ -296,16 +296,8 @@ function __channel_send(channel, value) {
 	channel.values.push(value);
 }
 
-function __channel_send_string(channel, value) {
-	channel.strings.push(String(value));
-}
-
 function __channel_receive(channel) {
-	return channel.values.length ? channel.values.shift() : 0n;
-}
-
-function __channel_receive_string(channel) {
-	return channel.strings.length ? channel.strings.shift() : "";
+	return channel.values.length ? channel.values.shift() : channel.zero;
 }
 
 function __atomic_fetch_add(atomic, value) {

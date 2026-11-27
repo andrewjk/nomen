@@ -56,12 +56,12 @@ describe("split-build runtime sharing (C system_lib)", () => {
 		const input = `
 import System
 
-func producer = (Channel ch) {
+func producer = (Channel<uint64> ch) {
 	ch.send(42)
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var t = Thread(producer(ch)).start()
 	}

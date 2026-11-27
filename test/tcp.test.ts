@@ -106,7 +106,7 @@ func server_loop = (ref Tcp server, int n) {
 	}
 }
 
-func client = (int id, Channel done) {
+func client = (int id, Channel<uint64> done) {
 	var Tcp c = Tcp.connect("127.0.0.1", 18100)
 	if c.fd < 0 {
 		Console.write_line("client \\{id} connect err \\{c.last_error}")
@@ -126,7 +126,7 @@ func client = (int id, Channel done) {
 
 pub func main = () {
 	var int n = 64
-	var Channel done = Channel()
+	var done = Channel<uint64>()
 	var Tcp listener = Tcp.listen(18100, 1024)
 	if listener.fd < 0 {
 		Console.write_line("listen failed")

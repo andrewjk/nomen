@@ -4,10 +4,10 @@ import System::Controls
 // One spawned task: sleep a random 1-10 s, then report its letter by sending
 // it down the channel. Sends arrive in the order the tasks finish, so the
 // channel carries the results in completion order.
-func fetch_one = (Channel done, string letter) {
+func fetch_one = (Channel<string> done, string letter) {
 	var rng = Random()
 	Time.sleep_ms(rng.range(1000, 2000))
-	done.send_string(letter)
+	done.send(letter)
 }
 
 // The coordinator: spawns the five tasks into a nursery, waits for them to
@@ -15,7 +15,7 @@ func fetch_one = (Channel done, string letter) {
 // in — the fiber's frame outlives the tasks). Sends arrive in finish order,
 // so `letters` ends up ordered by completion, e.g. "B E D A C". Runs on a
 // fiber — it parks (and frees its worker) while the nursery joins.
-func run_fetch = (mv Channel done, out string) {
+func run_fetch = (mv Channel<string> done, out string) {
 	var letters = ""
 	async {
 		Thread(fetch_one(done, "A")).start()
@@ -28,7 +28,7 @@ func run_fetch = (mv Channel done, out string) {
 	// holds five messages in the order the tasks finished.
 	var i = 0
 	while i < 5 {
-		letters = letters + done.receive_string() + " "
+		letters = letters + done.receive() + " "
 		i += 1
 	}
 	return letters
@@ -57,7 +57,7 @@ pub func main = () {
 	// fiber's nursery join bounds the tasks' borrows, and `fetch.is_done()`
 	// guarantees main never races the drain); a fresh channel replaces it
 	// for the next fetch.
-	var done = Channel()
+	var done = Channel<string>()
 	var fetching = false
 	// The coordinator's handle. Main never blocks on it: the event loop
 	// polls is_done() each frame, so the window stays responsive while the
@@ -88,7 +88,7 @@ pub func main = () {
 				// tasks — the nursery joins before the fiber finishes); a
 				// fresh channel is bound for the next fetch.
 				fetch = Fiber(run_fetch(mv done)).start()
-				done = Channel()
+				done = Channel<string>()
 			}
 		}
 

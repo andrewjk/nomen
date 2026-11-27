@@ -4892,16 +4892,18 @@ binding.
 
 ### Channel
 
-Thread-safe unbounded FIFO queue for passing values between tasks. Blocking
-receive — `receive()` blocks the caller until a value is available. Inside a
-`Fiber` an empty `receive()` **parks** instead (freeing its worker); `send`
-wakes the parked receivers, and a receiver cancelled while waiting returns
-the zero value (the task observes `Task.current_cancelled()` itself).
+`Channel<T>` is a typed, thread-safe, unbounded FIFO queue for passing values
+between tasks. `send` and `receive` are checked against `T`, so a channel
+carries one kind of message. Receiving blocks: `receive()` blocks the caller
+until a value is available. Inside a `Fiber`, an empty `receive()` **parks**
+instead, freeing its worker. `send` wakes the parked receivers. A receiver
+cancelled while waiting returns `T`'s zero value; the task checks
+`Task.current_cancelled()` itself.
 
 ```
-var ch = Channel()
+var ch = Channel<int>()
 
-func producer = (Channel c) {
+func producer = (Channel<int> c) {
     c.send(101)
     c.send(202)
 }
@@ -4910,35 +4912,41 @@ async {
     Thread(producer(ch)).start()
 }
 
-var v = ch.receive()   // blocks until ready
+var v = ch.receive()   // blocks until ready; v is an int
 ```
 
-`Channel` is an **mv struct**:
-every field is an opaque handle/counter word, the value moves, and
-`#destroy` drains the queue and releases the mutex/condvar. Sharing one
-across tasks rides the checked region borrows — the example passes `ch` bare
-inside the `async` block (the join bounds the borrow; an app-lifetime
-channel is a global). A transfer (`mv ch`) hands the whole queue to the
-receiver.
+`Channel` is an **mv struct**. Every field is an opaque handle or counter
+word, the value moves, and `#destroy` drains the queue and releases the mutex
+and condition variable. Sharing a channel across tasks uses checked region
+borrows: the example passes `ch` bare inside the `async` block, and the join
+bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
+hands the whole queue to the receiver.
 
-`Channel` stores `uint64` values (Nomen values are pointer-sized on every
-target we care about). Fat strings ride through `send_string` /
-`receive_string`: the payload is copied into the queue node on send (the
-sender keeps its string) and moved out to the receiver as an owned value, so
-the message survives the sender's scope exit with its true length intact.
+`T` is an integer type, `bool`, `char`, a payload-less enum or `string`.
+Any other element type is a compile error; send an index or id and keep the
+value elsewhere. A `string` is copied into the queue node on send, so the
+sender keeps its own string. It is moved out to the receiver as an owned
+value, so the message survives the sender's scope exit with its true length
+intact. Messages that are never received are freed when the channel is
+destroyed.
 
 ```
-var ch = Channel()
+var ch = Channel<string>()
 
-func producer = (Channel c) {
-    c.send_string("hello")
+func producer = (Channel<string> c) {
+    c.send("hello")
 }
 
 async {
     Thread(producer(ch)).start()
 }
 
-var s = ch.receive_string()   // blocks until ready
+var s = ch.receive()   // blocks until ready; s is an owned string
+```
+
+```
+var ch = Channel<int>()
+ch.send("hello")   // error: type mismatch (expected int)
 ```
 
 ## Concurrency
@@ -5205,14 +5213,14 @@ pub func main = () {
 ```
 import System
 
-func step = (Channel ch, uint64 id) {
+func step = (Channel<uint64> ch, uint64 id) {
     ch.send(id)
     Fiber.yield()
     ch.send(id)
 }
 
 pub func main = () {
-    var ch = Channel()
+    var ch = Channel<uint64>()
     async {
         var a = Fiber(step(ch, 1)).start()
         var b = Fiber(step(ch, 2)).start()

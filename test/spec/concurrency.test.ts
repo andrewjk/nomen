@@ -127,9 +127,9 @@ describe("spec: concurrency - daemon tasks", () => {
 		// argument has no join to bound it, so the app-lifetime channel lives
 		// at the root scope (globals are exempt — process lifetime).
 		const input = `
-var sink = Channel()
+var sink = Channel<uint64>()
 
-func flusher = (Channel ch) {
+func flusher = (Channel<uint64> ch) {
 	ch.send(1)
 	while true { Time.sleep_ms(1000) }
 }
@@ -150,12 +150,12 @@ pub func main = () {
 		// lambda form moves them; the call form is the bare-mv shape
 		// rejected here.)
 		const input = `
-func producer = (Channel ch) {
+func producer = (Channel<uint64> ch) {
 	ch.send(1)
 }
 
 pub func main = () {
-	var c = Channel()
+	var c = Channel<uint64>()
 	Thread(producer(c)).detach()
 }
 `;
@@ -354,38 +354,64 @@ pub func main = () {
 });
 
 describe("spec: concurrency - Channel", () => {
-	test("Channel send/receive", () => {
+	test("Channel<int> send/receive", () => {
 		const input = `
-func producer = (Channel c) {
+func producer = (Channel<int> c) {
 	c.send(101)
+	c.send(202)
 }
 
 pub func main = () {
-	var c = Channel()
+	var ch = Channel<int>()
 	async {
-		Thread(producer(c)).start()
+		Thread(producer(ch)).start()
 	}
-	var uint64 v = c.receive()
+	var v = ch.receive()
 }
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("Channel send_string/receive_string", () => {
+	test("Channel<string> copies in and moves out", () => {
 		const input = `
-func producer = (Channel c) {
-	c.send_string("hello")
+func producer = (Channel<string> c) {
+	c.send("hello")
 }
 
 pub func main = () {
-	var c = Channel()
+	var ch = Channel<string>()
 	async {
-		Thread(producer(c)).start()
+		Thread(producer(ch)).start()
 	}
-	var string s = c.receive_string()
+	var s = ch.receive()
 }
 `;
 		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("sending the wrong element type is an error", () => {
+		const input = `
+pub func main = () {
+	var ch = Channel<int>()
+	ch.send("hello")
+}
+`;
+		const errors = compile_module(input);
+		expect(errors[0].message).toContain("Type mismatch in param: string (expected int)");
+	});
+
+	test("an unsupported element type is an error", () => {
+		const input = `
+struct Point {
+	var x = 0
+}
+
+pub func main = () {
+	var ch = Channel<Point>()
+}
+`;
+		const errors = compile_module(input);
+		expect(errors[0].message).toContain("Channel<Point> is not supported");
 	});
 });
 
@@ -490,14 +516,14 @@ pub func main = () {
 
 	test("yield and is_fiber", () => {
 		const input = `
-func step = (Channel ch, uint64 id) {
+func step = (Channel<uint64> ch, uint64 id) {
 	ch.send(id)
 	Fiber.yield()
 	ch.send(id)
 }
 
 pub func main = () {
-	var ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		var a = Fiber(step(ch, 1)).start()
 		var b = Fiber(step(ch, 2)).start()

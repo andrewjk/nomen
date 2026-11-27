@@ -1613,11 +1613,12 @@ Console.write("after\\n")
 		await js_output(
 			"js_channel_fifo",
 			`
-var ch = Channel()
+var ch = Channel<uint64>()
+var names = Channel<string>()
 ch.send(7)
 ch.send(8)
-ch.send_string("hello")
-Console.write("\\{ch.receive()} \\{ch.receive()} \\{ch.receive_string()} empty=\\{ch.receive()} \\{ch.receive_string()}\\n")
+names.send("hello")
+Console.write("\\{ch.receive()} \\{ch.receive()} \\{names.receive()} empty=\\{ch.receive()} \\{names.receive()}\\n")
 `,
 			"7 8 hello empty=0 \n",
 		);

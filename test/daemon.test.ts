@@ -19,12 +19,12 @@ describe("daemon tasks (Thread.detach)", () => {
 		const input = `
 import System
 
-func flusher = (Channel ch) {
+func flusher = (Channel<uint64> ch) {
 	ch.send(1)                         // report startup
 	while true { Time.sleep_ms(1000) } // process-lifetime service loop
 }
 
-var Channel sink = Channel()         // app-lifetime: the daemon shares it
+var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
 
 pub func main = () {
 	Thread(flusher(sink)).detach()
@@ -48,7 +48,7 @@ pub func main = () {
 		const input = `
 import System
 
-func spinner = (Channel ch) {
+func spinner = (Channel<uint64> ch) {
 	ch.send(1)
 	var uint64 spins = 0
 	while true {
@@ -56,7 +56,7 @@ func spinner = (Channel ch) {
 	}
 }
 
-var Channel sink = Channel()         // app-lifetime: the daemon shares it
+var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
 
 pub func main = () {
 	Thread(spinner(sink)).detach()
@@ -76,12 +76,12 @@ pub func main = () {
 		const input = `
 import System
 
-func heartbeat = (Channel ch) {
+func heartbeat = (Channel<uint64> ch) {
 	ch.send(1)
 	while true { Time.sleep_ms(1000) }
 }
 
-var Channel sink = Channel()         // app-lifetime: the daemon shares it
+var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
 
 func session = (out uint64) {
 	async {

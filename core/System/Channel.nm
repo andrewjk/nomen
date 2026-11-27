@@ -1,24 +1,25 @@
-// Channel — thread-safe single-direction queue for passing values between
-// tasks. Unbounded, FIFO, blocking receive.
+// Channel<T> — typed, thread-safe single-direction queue for passing values
+// between tasks. Unbounded, FIFO, blocking receive.
 //
-// The queue node's payload is three words wide: every message carries a
-// (value, len, kind) triple. `send`/`receive` mv uint64 values (len and
-// kind stay 0); `send_string`/`receive_string` mv fat strings (kind = 1)
-// without truncating the len half. `#destroy` frees only string payloads —
-// a raw uint64 payload is a value, not a pointer. A typed Channel<T>
-// wrapper can come later — the storage story is identical, only the
-// call-site types change.
+// The queue node carries a two-word payload slot: a one-word T (an integer,
+// bool, char or enum) fills the first word; a `string` fills both with its
+// fat (ptr, len) pair. Whether the payload is a string is a compile-time
+// fact of the instantiation (`T_NEEDS_STRDUP` / `T_FAT`), so there is no
+// per-message tag: `#destroy` frees undelivered payloads only for a string
+// channel.
 //
-// String payloads are copied in and moved out: `send_string` duplicates the
-// value into the node (the sender keeps its own string), and
-// `receive_string` moves that copy out to the receiver (zeroing the node's
-// payload). A message that is never received is freed by #destroy's drain.
-// This keeps literals (rodata), heap strings freed at the sender's scope
-// exit, and messages crossing task boundaries all sound.
+// String payloads are copied in and moved out: `send` duplicates a string
+// value into the node (the sender keeps its own string), and `receive`
+// moves that copy out to the receiver (zeroing the node's payload). A
+// message that is never received is freed by #destroy's drain. This keeps
+// literals (rodata), heap strings freed at the sender's scope exit, and
+// messages crossing task boundaries all sound.
 //
-// Default stance in Nomen is "no shared mutable state" — channels are the
-// preferred way for tasks to communicate. See ASYNC.md.
-
+// The raw bodies are shared by every instantiation, so the aarch64 arms use
+// numeric local labels (`1:` / `b 1f`) — a program holding both a
+// Channel<int> and a Channel<string> emits each body twice, and named
+// `.L` labels would collide.
+//
 // Channel is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
 // menu): every field is an opaque handle/counter word, so the value is
 // movable and its `#destroy` closes what the handles name. Sharing one
@@ -32,12 +33,12 @@
 // preferred way for tasks to communicate. See ASYNC.md.
 
 /**
- * A thread-safe queue for passing values between tasks: first in, first out, unbounded.
- * `send` / `receive` pass `uint64` values and `send_string` / `receive_string` pass strings.
+ * A typed, thread-safe queue for passing values between tasks: first in, first out, unbounded.
+ * `T` is an integer type, `bool`, `char`, a payload-less enum or `string`.
  * `receive` waits until a message arrives (inside a fiber it parks rather than blocking).
  * Channels are the preferred way for tasks to communicate.
  **/
-pub mv struct Channel {
+pub mv struct Channel<T> {
 	/**
 	 * Runtime handle (internal).
 	 **/
@@ -63,35 +64,42 @@ pub mv struct Channel {
 	/**
 	 * An empty channel.
 	 **/
+	// A generic struct's raw-only #init is never cloned for an instantiation
+	// (the monomorphizer synthesizes a field-default constructor in its
+	// place), so the constructor is Nomen and the runtime setup lives in a
+	// raw method.
 	pub func #init = (self) {
+		self.open()
+	}
+
+	// Allocate and initialize the mutex and condition variable.
+	internal func open = (ref self {}) {
 		#if META.arch == "c" {
 			#raw("file") {
-					#include <pthread.h>
+				#include <pthread.h>
+				#ifndef NOMEN_CHANNEL_NODE_DEFINED
+				#define NOMEN_CHANNEL_NODE_DEFINED
 				struct nomen_channel_node {
-					unsigned long long value;
-					unsigned long long len;
-					unsigned long long kind; // 0 = uint64 payload, 1 = owned string
+					unsigned long long value[2]; // the payload (a string's fat pair)
 					struct nomen_channel_node *next;
 				};
+				#endif
 			}
 		}
 		#if META.arch == "c" {
 			#raw {
-				// The constructor's `self` is the INLINE instance (a local value in
-				// the C lowering — methods take the pointer form, the ctor does not),
-				// so this body uses the `.` accessor; the aarch64 body writes through
-				// x19 = &instance as always.
-				self.mu = (unsigned long long)malloc(sizeof(pthread_mutex_t));
-				self.not_empty_cv = (unsigned long long)malloc(sizeof(pthread_cond_t));
-				pthread_mutex_init((pthread_mutex_t *)self.mu, NULL);
-				pthread_cond_init((pthread_cond_t *)self.not_empty_cv, NULL);
-				self.head = 0;
-				self.tail = 0;
-				self.waiters = 0;
+				self->mu = (unsigned long long)malloc(sizeof(pthread_mutex_t));
+				self->not_empty_cv = (unsigned long long)malloc(sizeof(pthread_cond_t));
+				pthread_mutex_init((pthread_mutex_t *)self->mu, NULL);
+				pthread_cond_init((pthread_cond_t *)self->not_empty_cv, NULL);
+				self->head = 0;
+				self->tail = 0;
+				self->waiters = 0;
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
+				// x19 = self (set by prologue)
 				mov x0, #64
 				bl _malloc
 				str x0, [x19, #8]
@@ -110,15 +118,22 @@ pub mv struct Channel {
 	}
 
 	/**
-	 * Add `value` to the end of the queue. Never blocks.
+	 * Add `value` to the end of the queue. Never blocks. A string is copied in (the sender
+	 * keeps its own string).
 	 **/
-	pub func send = (self, uint64 value) {
+	pub func send = (self, T value) {
 		#if META.arch == "c" {
 			#raw {
 				struct nomen_channel_node *n = (struct nomen_channel_node *)malloc(sizeof(struct nomen_channel_node));
-				n->value = value;
-				n->len = 0;
-				n->kind = 0;
+				n->value[0] = 0;
+				n->value[1] = 0;
+				T _v = value;
+				#if T_NEEDS_STRDUP
+				// Owned copy by length (strings may hold NUL bytes): the node owns
+				// its buffer, so the message survives the sender's scope exit.
+				if (_v.ptr) _v = nomen_str_dup(_v);
+				#endif
+				memcpy(n->value, &_v, sizeof(T));
 				n->next = NULL;
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
 				if (self->tail) {
@@ -134,75 +149,22 @@ pub mv struct Channel {
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self (set by prologue), x1 = value
-				str x1, [sp, #-16]!       // save value on stack
-				mov x0, #32               // node = { value, len, kind, next }
+				// x19 = self (set by prologue), x1 = value (a string: x1 = ptr,
+				// x2 = len). T_FAT folds to a constant branch per instantiation.
+				mov x9, #T_FAT
+				cmp x9, #0
+				b.ne 1f
+				mov x2, #0                // one-word payload: second word is zero
+				1:
+				stp x1, x2, [sp, #-32]!   // [sp]=word0 [sp+8]=word1 [sp+16]=node scratch
+				mov x0, #24               // node = { value[2], next }
 				bl _malloc                // x0 = node
-				ldr x1, [sp], #16         // restore value
-				str x1, [x0, #0]          // node->value = value
-				str xzr, [x0, #8]         // node->len = 0
-				str xzr, [x0, #16]        // node->kind = 0 (uint64 payload)
-				str xzr, [x0, #24]        // node->next = NULL
-				str x0, [sp, #-16]!       // save node on stack
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_lock
-				ldr x2, [sp], #16         // restore node
-				ldr x1, [x19, #32]        // tail
-				cbz x1, .Lchannel_send_empty
-				str x2, [x1, #24]         // tail->next = node
-				b .Lchannel_send_enqueued
-				.Lchannel_send_empty:
-				str x2, [x19, #24]        // head = node
-				.Lchannel_send_enqueued:
-				str x2, [x19, #32]        // tail = node
-				ldr x0, [x19, #16]        // not_empty_cv
-				bl _pthread_cond_signal
-				add x0, x19, #40          // &self->waiters
-				bl ___nomen_fiber_waitq_wake
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
-			}
-		}
-	}
-
-	/**
-	 * Add a copy of `value` to the end of the queue (the sender keeps its own string).
-	 * Receive it with `receive_string`.
-	 **/
-	// Pass a fat string through the channel. The value is DUPLICATED into the
-	// queue node — the sender keeps ownership of what it passed — so the
-	// message survives the sender's scope exit intact (true len, embedded
-	// NULs and all). Receive it with receive_string.
-	pub func send_string = (self, string value) {
-		#if META.arch == "c" {
-			#raw {
-				struct nomen_channel_node *n = (struct nomen_channel_node *)malloc(sizeof(struct nomen_channel_node));
-				nomen_string _v = value.ptr ? nomen_str_dup(value) : (nomen_string){0, 0};
-				n->value = (unsigned long long)_v.ptr;
-				n->len = (unsigned long long)_v.len;
-				n->kind = 1;
-				n->next = NULL;
-				pthread_mutex_lock((pthread_mutex_t *)self->mu);
-				if (self->tail) {
-					((struct nomen_channel_node *)self->tail)->next = n;
-				} else {
-					self->head = (unsigned long long)n;
-				}
-				self->tail = (unsigned long long)n;
-				pthread_cond_signal((pthread_cond_t *)self->not_empty_cv);
-				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
-				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue), x1 = value.ptr, x2 = value.len
-				stp x1, x2, [sp, #-32]!   // [sp]=ptr [sp+8]=len [sp+16]=node scratch
-				mov x0, #32               // node = { value, len, kind, next }
-				bl _malloc                // x0 = node
-				str x0, [sp, #16]         // save node across the strdup call
+				str x0, [sp, #16]         // save node across the copy call
+				mov x9, #T_FAT
+				cmp x9, #0
+				b.eq 2f
 				ldr x1, [sp, #0]          // value.ptr
-				cbz x1, .Lchannel_send_str_zero
+				cbz x1, 2f
 				// Owned copy by length (strings may hold NUL bytes):
 				// x0 = malloc(len + 1); memcpy(x0, ptr, len); x0[len] = 0
 				ldr x0, [sp, #8]          // value.len
@@ -213,27 +175,22 @@ pub mv struct Channel {
 				bl _memcpy                // x0 = owned copy (node owns its buffer)
 				ldr x2, [sp, #8]
 				strb wzr, [x0, x2]
-				b .Lchannel_send_str_have
-				.Lchannel_send_str_zero:
-				mov x0, #0
-				.Lchannel_send_str_have:
+				str x0, [sp, #0]          // the payload is the copy
+				2:
 				ldr x2, [sp, #16]         // node
-				str x0, [x2, #0]          // node->value = copied ptr
-				ldr x1, [sp, #8]          // value.len
-				str x1, [x2, #8]          // node->len = len
-				mov x1, #1
-				str x1, [x2, #16]         // node->kind = 1 (owned string payload)
-				str xzr, [x2, #24]        // node->next = NULL
+				ldp x0, x1, [sp, #0]      // payload words
+				stp x0, x1, [x2, #0]      // node->value = payload
+				str xzr, [x2, #16]        // node->next = NULL
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
 				ldr x2, [sp, #16]         // restore node
 				ldr x1, [x19, #32]        // tail
-				cbz x1, .Lchannel_send_str_empty
-				str x2, [x1, #24]         // tail->next = node
-				b .Lchannel_send_str_enqueued
-				.Lchannel_send_str_empty:
+				cbz x1, 3f
+				str x2, [x1, #16]         // tail->next = node
+				b 4f
+				3:
 				str x2, [x19, #24]        // head = node
-				.Lchannel_send_str_enqueued:
+				4:
 				str x2, [x19, #32]        // tail = node
 				ldr x0, [x19, #16]        // not_empty_cv
 				bl _pthread_cond_signal
@@ -247,9 +204,12 @@ pub mv struct Channel {
 	}
 
 	/**
-	 * Wait until a message is available, then remove and return it.
+	 * Wait until a message is available, then remove and return it. The receiver owns the
+	 * value (a string is moved out of the channel).
 	 **/
-	pub func receive = (self, out uint64) {
+	// A cancelled fiber waiting here returns the zero value rather than
+	// waiting forever (cooperative cancel).
+	pub func receive = (self, mv out T) {
 		#if META.arch == "c" {
 			#raw {
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
@@ -259,127 +219,56 @@ pub mv struct Channel {
 					if (!__nomen_fiber_waitq_park(
 							(struct nomen_fiber **)&self->waiters, (void *)self->mu, (void *)self->not_empty_cv)) {
 						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-						return 0;
+						T _z;
+						memset(&_z, 0, sizeof(T));
+						return _z;
 					}
 				}
 				struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
 				self->head = (unsigned long long)n->next;
 				if (!self->head) self->tail = 0;
-				unsigned long long v = n->value;
+				T _r;
+				memcpy(&_r, n->value, sizeof(T));
 				free(n);
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-				return v;
+				return _r;
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self (set by prologue)
+				// x19 = self (set by prologue); returns the payload in x0 (a
+				// string's fat pair in x0/x1)
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
-				.Lchannel_receive_wait:
+				1:
 				ldr x1, [x19, #24]        // head
-				cbnz x1, .Lchannel_receive_got
+				cbnz x1, 3f
 				add x0, x19, #40          // &self->waiters
 				ldr x1, [x19, #8]         // mu
 				ldr x2, [x19, #16]        // not_empty_cv
 				bl ___nomen_fiber_waitq_park
-				cbz x0, .Lchannel_receive_cancelled
-				b .Lchannel_receive_wait
-				.Lchannel_receive_cancelled:
+				cbnz x0, 1b
 				// Cancelled while waiting: return the zero value.
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_unlock
 				mov x0, #0
-				b .Lchannel_receive_end
-				.Lchannel_receive_got:
-				// x1 = node
-				ldr x2, [x1, #24]         // node->next
-				str x2, [x19, #24]        // head = node->next
-				cbnz x2, .Lchannel_receive_not_empty
-				str xzr, [x19, #32]       // tail = 0
-				.Lchannel_receive_not_empty:
-				ldr x0, [x1, #0]          // x0 = value
-				str x0, [sp, #-16]!       // push value
-				mov x0, x1                // x0 = node (for free)
-				bl _free
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
-				ldr x0, [sp], #16         // pop value → x0 (return)
-				.Lchannel_receive_end:
-			}
-		}
-	}
-
-	/**
-	 * Wait until a message is available, then remove and return it as a string. Pair with
-	 * `send_string`.
-	 **/
-	// Block until a message is available, then return it as an OWNED string
-	// (the node's copy is moved out — the payload leaves the channel, and a
-	// second receive of the same message is not possible). The fat (ptr, len)
-	// pair survives intact. Pair with send_string.
-	pub func receive_string = (self, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				pthread_mutex_lock((pthread_mutex_t *)self->mu);
-				while (!self->head) {
-					if (!__nomen_fiber_waitq_park(
-							(struct nomen_fiber **)&self->waiters, (void *)self->mu, (void *)self->not_empty_cv)) {
-						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-						return (nomen_string){ 0, 0 };
-					}
-				}
-				struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
-				self->head = (unsigned long long)n->next;
-				if (!self->head) self->tail = 0;
-				nomen_string v = { (char *)n->value, (long)n->len };
-				n->value = 0;
-				n->len = 0;
-				free(n);
-				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-				return v;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self (set by prologue); returns the fat pair in x0/x1
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_lock
-				.Lchannel_receive_str_wait:
-				ldr x1, [x19, #24]        // head
-				cbnz x1, .Lchannel_receive_str_got
-				add x0, x19, #40          // &self->waiters
-				ldr x1, [x19, #8]         // mu
-				ldr x2, [x19, #16]        // not_empty_cv
-				bl ___nomen_fiber_waitq_park
-				cbz x0, .Lchannel_receive_str_cancelled
-				b .Lchannel_receive_str_wait
-				.Lchannel_receive_str_cancelled:
-				// Cancelled while waiting: return the empty fat string (x0 = ptr,
-				// x1 = len).
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
-				mov x0, #0
 				mov x1, #0
-				b .Lchannel_receive_str_end
-				.Lchannel_receive_str_got:
+				b 4f
+				3:
 				// x1 = node
-				ldr x2, [x1, #24]         // node->next
+				ldr x2, [x1, #16]         // node->next
 				str x2, [x19, #24]        // head = node->next
-				cbnz x2, .Lchannel_receive_str_not_empty
+				cbnz x2, 5f
 				str xzr, [x19, #32]       // tail = 0
-				.Lchannel_receive_str_not_empty:
-				ldr x0, [x1, #0]          // value.ptr
-				ldr x2, [x1, #8]          // value.len
-				stp x0, x2, [sp, #-16]!   // push pair
-				str xzr, [x1, #0]         // payload moves out of the node
-				str xzr, [x1, #8]
-				mov x0, x1                // x0 = node (for free)
+				5:
+				ldp x0, x2, [x1, #0]      // payload words
+				stp x0, x2, [sp, #-16]!   // push payload
+				mov x0, x1                // x0 = node (for free) — the payload moved out
 				bl _free
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_unlock
-				ldp x0, x1, [sp], #16     // pop pair → x0/x1 (return)
-				.Lchannel_receive_str_end:
+				ldp x0, x1, [sp], #16     // pop payload → x0/x1 (return)
+				4:
 			}
 		}
 	}
@@ -392,13 +281,15 @@ pub mv struct Channel {
 		#if META.arch == "c" {
 			#raw {
 				if (self->mu) {
-					// Drain any pending nodes. A string payload (kind = 1) that was
-					// never received still owns its buffer — free it with the node.
-					// A uint64 payload (kind = 0) is a raw value, never a pointer.
+					// Drain any pending nodes. A string payload that was never
+					// received still owns its buffer — free it with the node. Any
+					// other payload is a plain value, never a pointer.
 					struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
 					while (n) {
 						struct nomen_channel_node *next = n->next;
-						if (n->kind == 1 && n->value) free((void *)n->value);
+						#if T_NEEDS_STRDUP
+						if (n->value[0]) free((void *)n->value[0]);
+						#endif
 						free(n);
 						n = next;
 					}
@@ -417,27 +308,27 @@ pub mv struct Channel {
 			#raw {
 				// x19 = self (set by prologue)
 				ldr x0, [x19, #8]         // self->mu
-				cbz x0, .Lchannel_destroy_done
-				// Drain nodes (freeing only owned-string payloads; a uint64
-				// payload is a raw value, never a pointer)
+				cbz x0, 9f
+				// Drain nodes (freeing string payloads only; any other payload
+				// is a plain value, never a pointer)
 				ldr x1, [x19, #24]        // head
-				.Lchannel_destroy_drain:
-				cbz x1, .Lchannel_destroy_drained
-				ldr x2, [x1, #24]         // next (before calls clobber x1)
+				1:
+				cbz x1, 3f
+				ldr x2, [x1, #16]         // next (before calls clobber x1)
 				stp x1, x2, [sp, #-16]!   // save node + next
-				ldr x3, [x1, #16]         // payload kind (1 = owned string)
+				mov x9, #T_FAT
+				cmp x9, #0
+				b.eq 2f
 				ldr x0, [x1, #0]          // payload ptr
-				cbz x0, .Lchannel_destroy_no_payload
-				cmp x3, #1
-				b.ne .Lchannel_destroy_no_payload
+				cbz x0, 2f
 				bl _free
-				.Lchannel_destroy_no_payload:
+				2:
 				ldr x0, [sp, #0]          // node
 				bl _free
 				ldr x1, [sp, #8]          // next
 				add sp, sp, #16
-				b .Lchannel_destroy_drain
-				.Lchannel_destroy_drained:
+				b 1b
+				3:
 				// Destroy mutex and condvar
 				ldr x0, [x19, #8]
 				bl _pthread_mutex_destroy
@@ -453,7 +344,7 @@ pub mv struct Channel {
 				str xzr, [x19, #16]
 				str xzr, [x19, #24]
 				str xzr, [x19, #32]
-				.Lchannel_destroy_done:
+				9:
 			}
 		}
 	}

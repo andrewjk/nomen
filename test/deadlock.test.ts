@@ -64,12 +64,12 @@ describe("deadlock detection", () => {
 		const input = `
 import System
 
-func waiter = (Channel ack) {
+func waiter = (Channel<uint64> ack) {
 	var uint64 v = ack.receive()   // parks: nobody sends before the join
 }
 
 pub func main = () {
-	var Channel ack = Channel()
+	var ack = Channel<uint64>()
 	async {
 		Fiber(waiter(ack)).start()
 	}
@@ -88,13 +88,13 @@ pub func main = () {
 		const input = `
 import System
 
-func a_side = (Mutex m, Channel ch) {
+func a_side = (Mutex m, Channel<uint64> ch) {
 	m.lock()
 	var uint64 v = ch.receive()   // parks holding m
 	m.unlock()
 }
 
-func b_side = (Mutex m, Channel ch) {
+func b_side = (Mutex m, Channel<uint64> ch) {
 	m.lock()      // parks on m — held by a_side, which parks on ch
 	ch.send(1)    // the only send, never reached
 	m.unlock()
@@ -102,7 +102,7 @@ func b_side = (Mutex m, Channel ch) {
 
 pub func main = () {
 	var Mutex m = Mutex()
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		Fiber(a_side(m, ch)).start()
 		Fiber(b_side(m, ch)).start()
@@ -127,17 +127,17 @@ pub func main = () {
 		const input = `
 import System
 
-func late_sender = (Channel ch) {
+func late_sender = (Channel<uint64> ch) {
 	Time.sleep_ms(100)
 	ch.send(42)
 }
 
-func waiter = (Channel ch, out uint64) {
+func waiter = (Channel<uint64> ch, out uint64) {
 	return ch.receive()
 }
 
 pub func main = () {
-	var Channel ch = Channel()
+	var ch = Channel<uint64>()
 	async {
 		Thread(late_sender(ch)).start()
 		var f = Fiber(waiter(ch)).start()

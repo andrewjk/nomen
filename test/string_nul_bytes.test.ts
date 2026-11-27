@@ -89,9 +89,9 @@ var Array<string> filled = Array.with(a.to_string(), 2)
 for x of filled {
 	show(x)
 }
-var ch = Channel()
-ch.send_string(a)
-show(ch.receive_string())
+var ch = Channel<string>()
+ch.send(a)
+show(ch.receive())
 `,
 			"120 \n" + "97 0 98 \n".repeat(4),
 		);

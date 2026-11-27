@@ -1,12 +1,11 @@
 # Channel
 
-## `class Channel`
+## `class Channel<T>`
 
-A thread-safe, blocking FIFO queue for passing values between tasks
+A typed, thread-safe, blocking FIFO queue for passing values between tasks. `T` is an
+integer type, `bool`, `char`, a payload-less enum or `string`.
 
 **Members:**
 
-- `send(uint64 value)`
-- `send_string(string value)`
-- `receive() -> uint64`
-- `receive_string() -> string`
+- `send(T value)` (a string is copied in — the sender keeps its own)
+- `receive() -> T` (waits for a message; the caller owns the value)

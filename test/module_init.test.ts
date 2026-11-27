@@ -19,7 +19,7 @@ describe("module-level statements", () => {
 		const input = `
 import System
 
-var Channel ch = Channel()
+var ch = Channel<uint64>()
 
 async {
 	ch.send(1)
@@ -30,8 +30,6 @@ pub func main = () {
 	Console.write_line("\\{v}")
 }
 `;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
 		const system_names = load_system_struct_names();
 		const system_fn_names = load_system_fn_names();
 		for (const arch of ["c", "aarch64"] as const) {
@@ -39,6 +37,11 @@ pub func main = () {
 			// rebuilt) is treated like a MISSING one: single TU — pairing a
 			// stale system.o with a fresh user TU is the struct-layout-crash
 			// hazard.
+			// Parse per target: a generic library instantiation (Channel<uint64>)
+			// materializes during check with its target's arms selected, so one
+			// parsed tree can't serve both backends.
+			const parsed = parse_raw(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const split = system_lib_fresh(arch, true);
 			const options = { arch, audit: true };
 			const result = split

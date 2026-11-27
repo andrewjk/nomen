@@ -70,7 +70,7 @@ func work = (uint64 n, out uint64) {
 	return n
 }
 
-func coord = (Channel done) {
+func coord = (Channel<uint64> done) {
 	async {
 		var t = Thread(work(5)).start()
 		done.send(t.result_uint64())
@@ -81,7 +81,7 @@ func coord = (Channel done) {
 }
 
 pub func main = () {
-	var Channel done = Channel()
+	var done = Channel<uint64>()
 	coord(done)
 	Console.write_line(done.receive().to_string())
 }

@@ -151,12 +151,12 @@ pub func main = () {
 	test("a lambda daemon detaches", async () => {
 		const input = `import System
 
-func bump = (Channel report) {
+func bump = (Channel<uint64> report) {
 	report.send(1)
 }
 
 pub func main = () {
-	var Channel report = Channel()
+	var report = Channel<uint64>()
 	var d = Thread(func () { bump(report) })
 	d.detach()
 	// The construction moved the channel into the daemon's closure — main

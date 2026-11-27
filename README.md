@@ -1108,8 +1108,22 @@ pub func main = () {
 
 Nurseries can take a `timeout` (milliseconds) and a `mode` — `async(mode: race)`
 exits as soon as the first task finishes. Tasks communicate by moving `Sendable`
-values, directly or through a `Channel`, and respond to cancellation by polling
-`Task.current_cancelled()`.
+values, directly or through a typed `Channel<T>`, and respond to cancellation by
+polling `Task.current_cancelled()`:
+
+```
+func produce = (Channel<string> ch) {
+    ch.send("ping")
+}
+
+pub func main = () {
+    var ch = Channel<string>()
+    async {
+        Thread(produce(ch)).start()
+    }
+    Console.write_line(ch.receive())   // "ping"
+}
+```
 
 See [ASYNC.md](docs/ASYNC.md) for the full design.
 

@@ -530,6 +530,34 @@ export default function check_function_call_node(
 	return check_function_call(node, status, func);
 }
 
+/**
+ * `Channel<T>`'s queue node carries a two-word payload slot that its raw
+ * bodies move as integer registers: a one-word value (an integer, bool,
+ * char or payload-less enum) or a `string`'s fat pair. Anything else (a
+ * float rides a floating-point register; a struct is wider or owns
+ * resources the raw drain can't destroy) is rejected at instantiation.
+ */
+function reject_unsupported_channel_element(
+	element: Type,
+	channel: StructNode,
+	status: CheckStatus,
+) {
+	const name = element.name ?? "";
+	const built_in = get_built_in_type(name);
+	const is_float = name.startsWith("float");
+	const is_plain_enum = status.enums.some((e) => e.name === name && !e.has_associated_data);
+	const supported =
+		!element.is_array &&
+		!element.is_nullable &&
+		(name === "string" || is_plain_enum || (!!built_in && !is_float));
+	if (supported) return;
+	add_error(
+		status,
+		`Channel<${name}> is not supported — a channel carries an integer type, bool, char, a payload-less enum or string; send an index or id and keep the value elsewhere`,
+		channel.start,
+	);
+}
+
 export function monomorphize(
 	generic_struct: StructNode,
 	type_args: Type[],
@@ -594,6 +622,10 @@ export function monomorphize(
 				);
 			}
 		}
+	}
+
+	if (generic_struct.is_library && generic_struct.name === "Channel") {
+		reject_unsupported_channel_element(flat_args[0], generic_struct, status);
 	}
 
 	const mono_fields = generic_struct.fields.map((field) => {

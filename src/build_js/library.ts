@@ -75,9 +75,18 @@ export function library_constructor(name: string, args: string[]): string | unde
 	if (name === "StringBuilder") return `({ s: "" })`;
 	if (name === "StableList" || name.startsWith("StableList_")) return "[]";
 	// Concurrency primitives are plain single-threaded values (see
-	// `concurrency_method`): a channel is two in-memory queues, a mutex/atomic
+	// `concurrency_method`): a channel is an in-memory queue, a mutex/atomic
 	// is just its state.
-	if (name === "Channel" || name.startsWith("Channel_")) return "({ values: [], strings: [] })";
+	if (name === "Channel" || name.startsWith("Channel_")) {
+		// One FIFO; `zero` is what a receive on an empty channel yields (the
+		// element type's zero value — the mono name carries T: `Channel_string`).
+		const element = name.startsWith("Channel_") ? name.slice("Channel_".length) : "";
+		let zero = "0n";
+		if (element === "string") zero = '""';
+		if (element === "bool") zero = "false";
+		if (element.startsWith("float")) zero = "0";
+		return `({ values: [], zero: ${zero} })`;
+	}
 	if (name === "Mutex" || name.startsWith("Mutex_")) return "({})";
 	if (name === "Atomic" || name.startsWith("Atomic_")) return "({ word: 0n })";
 	if (name === "Nursery" || name.startsWith("Nursery_")) return "({})";
@@ -298,7 +307,7 @@ export function stable_list_method(name: string, list: string, args: string[]): 
  *    `Task`; `detach` runs and discards it;
  *  - `Task.result`/`result_uint64`/`is_done` read that finished result,
  *    `wait` is a no-op, `cancel`/`current_cancelled` are inert;
- *  - `Channel` is two in-memory FIFOs (receive yields zero when empty);
+ *  - `Channel<T>` is an in-memory FIFO (receive yields T's zero when empty);
  *  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates.
  */
 export function concurrency_method(
@@ -342,12 +351,8 @@ export function concurrency_method(
 			switch (name) {
 				case "send":
 					return `__channel_send(${self}, ${args[0]})`;
-				case "send_string":
-					return `__channel_send_string(${self}, ${args[0]})`;
 				case "receive":
 					return `__channel_receive(${self})`;
-				case "receive_string":
-					return `__channel_receive_string(${self})`;
 			}
 			return undefined;
 		case "Mutex":
