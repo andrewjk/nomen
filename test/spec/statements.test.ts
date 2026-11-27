@@ -829,3 +829,43 @@ func f = (Shape shape, out int) {
 		).toBe(true);
 	});
 });
+
+describe("spec: nested and struct patterns", () => {
+	test("patterns nest through payloads and struct fields", () => {
+		const input = `
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+}
+
+enum Slot {
+    case empty
+    case full(Shape shape)
+}
+
+struct Point {
+    var int x
+    var int y
+}
+
+func slot = (Slot s, out string) {
+    return match s {
+        case .full(.circle(r)) -> "circle \\{r}"
+        case .full(.rect(w, 0)) -> "flat \\{w}"
+        case .full(_) -> "other shape"
+        case .empty -> "empty"
+    }
+}
+
+func where = (Point p, out string) {
+    return match p {
+        case [x = 0, y = 0] -> "origin"
+        case [x = 0, y] -> "on the y axis at \\{y}"
+        case [x, y] && x == y -> "diagonal"
+        case _ -> "elsewhere"
+    }
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});

@@ -91,6 +91,18 @@ export default function build_match_node(
 	const enum_node = enum_name ? status.enums.find((e) => e.name === enum_name) : undefined;
 	const has_associated_data = !!enum_node && enum_node.has_associated_data;
 
+	if (node.cases.length === 0 && node.else_branch) {
+		// A match whose arms were all lowered into its body (rich patterns,
+		// check/utils/match_patterns.ts): the body is the whole match. The
+		// scrutinee may be a struct, which a C `switch` rejects.
+		status.code += "{\n";
+		build_block_with_cursor(node.else_branch, nir?.otherwise ?? undefined, status);
+		build_auto_free(status);
+		status.code += "}\n";
+		status.scoped_declarations = old_scoped_declarations;
+		return;
+	}
+
 	if (!has_associated_data) {
 		// Simple (non-associated) enum: emit a C switch on the tag value.
 		status.code += "switch (";

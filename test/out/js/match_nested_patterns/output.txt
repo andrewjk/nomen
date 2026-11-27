@@ -1,0 +1,9 @@
+circle 3
+flat 4
+other shape
+empty
+origin
+y axis 5
+x axis 6
+diagonal 2
+elsewhere

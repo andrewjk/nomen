@@ -923,3 +923,11 @@ r)` emits `Shape Shape_circle_init(long r) { Shape r; ... }` — the
 -> "zero" else -> "x"` then `return label` reports `AUDIT-STALE-FREE: 1`
   under `--audit` (aarch64 is clean). Returning the expression directly is
   clean.
+
+## aarch64: payload-less enum case as a constructor argument
+
+`Slot.full(Shape.dot)` (an enum case whose payload is another enum, given a
+payload-less case directly) emits `adrp x0, Shape@PAGE` on aarch64 — a bare
+symbol for the enum type — and fails to link ("Undefined symbols: Shape").
+`Slot.full(Shape.circle(3))` works. Seen while adding nested match patterns;
+`test/match_patterns.test.ts` avoids the shape.

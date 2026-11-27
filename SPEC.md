@@ -2843,6 +2843,52 @@ match shape {
 }
 ```
 
+#### Nested and Struct Patterns
+
+A payload position may hold a pattern of its own instead of a name: another
+enum case, a literal, `_`, or a struct pattern. A struct pattern lists fields
+in brackets — `[x = 0, y]` tests the field `x` against `0` and binds the field
+`y` to the name `y`. Inside a nested position a bare lowercase name always
+binds:
+
+```
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+}
+
+enum Slot {
+    case empty
+    case full(Shape shape)
+}
+
+struct Point {
+    var int x
+    var int y
+}
+
+func slot = (Slot s, out string) {
+    return match s {
+        case .full(.circle(r)) -> "circle \{r}"
+        case .full(.rect(w, 0)) -> "flat \{w}"
+        case .full(_) -> "other shape"
+        case .empty -> "empty"
+    }
+}
+
+func where = (Point p, out string) {
+    return match p {
+        case [x = 0, y = 0] -> "origin"
+        case [x = 0, y] -> "on the y axis at \{y}"
+        case [x, y] && x == y -> "diagonal"
+        case _ -> "elsewhere"
+    }
+}
+```
+
+A refined payload (`.full(.circle(r))`) covers only part of its case, so it
+counts toward exhaustiveness only alongside an arm that covers the rest.
+
 ### Switch Statement
 
 Switch evaluates independent boolean conditions:

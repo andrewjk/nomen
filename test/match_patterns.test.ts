@@ -191,3 +191,91 @@ func f = (Shape s, out int) {
 		).toBeGreaterThan(0);
 	});
 });
+
+describe("nested and struct patterns", () => {
+	test("patterns nest through payloads and struct fields", async () => {
+		const input = `${SHAPE}
+enum Slot {
+    case empty
+    case full(Shape shape)
+}
+
+struct Point {
+    var int x
+    var int y
+}
+
+func slot = (Slot s, out string) {
+    return match s {
+        case .full(.circle(r)) -> "circle \\{r}"
+        case .full(.rect(w, 0)) -> "flat \\{w}"
+        case .full(_) -> "other shape"
+        case .empty -> "empty"
+    }
+}
+
+func where = (Point p, out string) {
+    return match p {
+        case [x = 0, y = 0] -> "origin"
+        case [x = 0, y] -> "y axis \\{y}"
+        case [x, y = 0] -> "x axis \\{x}"
+        case [x, y] && x == y -> "diagonal \\{x}"
+        case _ -> "elsewhere"
+    }
+}
+
+Console.write_line(slot(Slot.full(Shape.circle(3))))
+Console.write_line(slot(Slot.full(Shape.rect(4, 0))))
+Console.write_line(slot(Slot.full(Shape.rect(4, 1))))
+Console.write_line(slot(Slot.empty))
+Console.write_line(where(Point(0, 0)))
+Console.write_line(where(Point(0, 5)))
+Console.write_line(where(Point(6, 0)))
+Console.write_line(where(Point(2, 2)))
+Console.write_line(where(Point(2, 3)))
+`;
+		await build_and_check_output(
+			input,
+			"match_nested_patterns",
+			"circle 3\nflat 4\nother shape\nempty\norigin\ny axis 5\nx axis 6\ndiagonal 2\nelsewhere\n",
+			false,
+			{ js: true },
+		);
+	});
+
+	test("a nested refinement needs a fallback arm", () => {
+		expect(
+			messages(`${SHAPE}
+enum Slot {
+    case empty
+    case full(Shape shape)
+}
+
+func f = (Slot s, out int) {
+    return match s {
+        case .full(.circle(r)) -> r
+        case .empty -> 0
+    }
+}
+`).some((m) => m.startsWith("Non-exhaustive match")),
+		).toBe(true);
+	});
+
+	test("an unknown struct field is an error", () => {
+		expect(
+			messages(`
+struct Point {
+    var int x
+    var int y
+}
+
+func f = (Point p, out int) {
+    return match p {
+        case [z = 0] -> 0
+        case _ -> 1
+    }
+}
+`).length,
+		).toBeGreaterThan(0);
+	});
+});
