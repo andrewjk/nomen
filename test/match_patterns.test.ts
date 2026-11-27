@@ -279,3 +279,61 @@ func f = (Point p, out int) {
 		).toBeGreaterThan(0);
 	});
 });
+
+describe("range patterns", () => {
+	test("ranges test a half-open interval on every backend", async () => {
+		const input = `${SHAPE}
+func grade = (int score, out string) {
+    return match score {
+        case 90..101 -> "A"
+        case 80..90 -> "B"
+        case 0..80 -> "C"
+        case _ -> "invalid"
+    }
+}
+
+func size = (Shape s, out string) {
+    return match s {
+        case .circle(0..10) -> "small circle"
+        case .circle(r) -> "circle \\{r}"
+        case .rect(w, h) && w * h >= 100 -> "big rect"
+        case _ -> "rect"
+    }
+}
+
+func letter = (char c, out bool) {
+    return match c {
+        case 'a'..'{', 'A'..'[' -> true
+        case _ -> false
+    }
+}
+
+Console.write_line("\\{grade(95)} \\{grade(90)} \\{grade(89)} \\{grade(12)} \\{grade(-1)} \\{grade(101)}")
+Console.write_line(size(Shape.circle(9)))
+Console.write_line(size(Shape.circle(10)))
+Console.write_line(size(Shape.rect(10, 10)))
+Console.write_line(size(Shape.rect(2, 3)))
+Console.write_line("\\{letter('q')} \\{letter('Z')} \\{letter('1')}")
+`;
+		await build_and_check_output(
+			input,
+			"match_range_patterns",
+			"A A B C invalid invalid\nsmall circle\ncircle 10\nbig rect\nrect\ntrue true false\n",
+			false,
+			{ js: true },
+		);
+	});
+
+	test("a range over a non-numeric value is an error", () => {
+		expect(
+			messages(`
+func f = (string s, out int) {
+    return match s {
+        case 1..3 -> 1
+        case _ -> 0
+    }
+}
+`).length,
+		).toBeGreaterThan(0);
+	});
+});

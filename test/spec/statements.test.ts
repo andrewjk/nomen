@@ -869,3 +869,26 @@ func where = (Point p, out string) {
 		expect(compile_module(input)).toEqual([]);
 	});
 });
+
+describe("spec: range patterns", () => {
+	test("ranges match a half-open interval", () => {
+		const input = `
+func grade = (int score, out string) {
+    return match score {
+        case 90..101 -> "A"
+        case 80..90 -> "B"
+        case _ && score >= 0 -> "C"
+        case _ -> "invalid"
+    }
+}
+
+func is_letter = (char c, out bool) {
+    return match c {
+        case 'a'..'{', 'A'..'[' -> true
+        case _ -> false
+    }
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});

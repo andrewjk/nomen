@@ -2889,6 +2889,31 @@ func where = (Point p, out string) {
 A refined payload (`.full(.circle(r))`) covers only part of its case, so it
 counts toward exhaustiveness only alongside an arm that covers the rest.
 
+#### Range Patterns
+
+`lo..hi` matches a number (or `char`) in the half-open range `lo <= v < hi` —
+the same range `for i of lo..hi` walks. A range may appear at the top level,
+as an or-pattern alternative, or in a payload position. For a closed range or
+any other test, use a guard:
+
+```
+func grade = (int score, out string) {
+    return match score {
+        case 90..101 -> "A"
+        case 80..90 -> "B"
+        case _ && score >= 0 -> "C"
+        case _ -> "invalid"
+    }
+}
+
+func is_letter = (char c, out bool) {
+    return match c {
+        case 'a'..'{', 'A'..'[' -> true
+        case _ -> false
+    }
+}
+```
+
 ### Switch Statement
 
 Switch evaluates independent boolean conditions:

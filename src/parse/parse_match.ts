@@ -257,30 +257,11 @@ function parse_match_arm_pattern(status: ParseStatus): {
 	if (alts.length === 1 && !guard && alts[0].legacy) {
 		return alts[0].legacy;
 	}
-	// STAGING: range patterns are not lowered yet.
-	if (alts.some((a) => has_range(a.pattern))) {
-		add_error(status, `This pattern form is not supported yet`, start);
-	}
 	const pattern: MatchPattern =
 		alts.length === 1 ? alts[0].pattern : { kind: "or", alts: alts.map((a) => a.pattern), start };
 	const first = alts[0].pattern;
 	const value = first.kind === "case" ? first.case_node : new ValueNode(start, "_");
 	return { value, pattern, guard };
-}
-
-function has_range(p: MatchPattern): boolean {
-	switch (p.kind) {
-		case "range":
-			return true;
-		case "case":
-			return (p.args ?? []).some(has_range);
-		case "struct":
-			return p.fields.some((f) => has_range(f.pattern));
-		case "or":
-			return p.alts.some(has_range);
-		default:
-			return false;
-	}
 }
 
 interface TopAlt {

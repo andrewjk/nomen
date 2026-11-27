@@ -931,3 +931,11 @@ payload-less case directly) emits `adrp x0, Shape@PAGE` on aarch64 — a bare
 symbol for the enum type — and fails to link ("Undefined symbols: Shape").
 `Slot.full(Shape.circle(3))` works. Seen while adding nested match patterns;
 `test/match_patterns.test.ts` avoids the shape.
+
+## Inclusive range patterns (`..=`)
+
+Range patterns (`case 0..10`) are half-open, matching `for i of 0..10`; a
+closed range is written with a guard. `MatchPattern`'s `range` kind already
+carries an `inclusive` flag and the lowering emits `<=` for it, so adding a
+`..=` token (tokenizer + parse_match.ts) is all an inclusive form would need —
+decide whether `..=` should also exist as an expression first.
