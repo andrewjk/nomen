@@ -912,14 +912,6 @@ function — the legacy branch-`return` semantics; it should be an error or
 a real return. The early-exit lowering avoids all three (guard + unchecked
 `!!` unwrap).
 
-## C backend bugs seen while adding match patterns
-
-- **A string literal yielded through a value `if`/`match`/`switch` into a
-  `const`, then returned, is freed twice on C.** `const label = if n == 0
--> "zero" else -> "x"` then `return label` reports `AUDIT-STALE-FREE: 1`
-  under `--audit` (aarch64 is clean). Returning the expression directly is
-  clean.
-
 ## Inclusive range patterns (`..=`)
 
 Range patterns (`case 0..10`) are half-open, matching `for i of 0..10`; a

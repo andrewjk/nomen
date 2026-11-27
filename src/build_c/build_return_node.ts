@@ -646,6 +646,20 @@ export default function build_return_node(
 				!!status.string_borrow_vars?.has(var_name)
 			) {
 				returns_borrow_var = true;
+			} else if (
+				returned_value_decl.value &&
+				(returned_value_decl.value.node_type === "if" ||
+					returned_value_decl.value.node_type === "match" ||
+					returned_value_decl.value.node_type === "switch") &&
+				!status.string_join_owned_vars?.has(var_name) &&
+				!collect_expression_branch_values(returned_value_decl.value).some((v) =>
+					is_owned_string_branch_value(v, status),
+				)
+			) {
+				// A join whose every branch yields a non-owned value (`const
+				// label = if n == 0 -> "zero" else -> "x"`) was not normalized
+				// to an owned string, so it holds a literal or borrow.
+				returns_borrow_var = true;
 			}
 		}
 		// A `view string` value returned into an owned `string` return
