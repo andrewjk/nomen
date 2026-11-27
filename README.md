@@ -824,6 +824,10 @@ func first = (...int nums, out int) {
 }
 ```
 
+A guard's facts hold in both arms — the `else` sees the condition false,
+each `||` disjunct negated — and after an arm that always exits
+(`if a == null || n <= 0 { return }` leaves `a` non-null and `n > 0`).
+
 Indices no guard proves have runtime-checked forms — `nums.at_or(0, -1)`
 (the fallback), `nums.at_or_null(0)` (a nullable `T?`), and
 `nums.at_or_panic(0)` (trap). See the

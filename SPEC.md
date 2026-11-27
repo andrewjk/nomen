@@ -502,7 +502,13 @@ The provable fact set:
   negation for the code after it: `if n == 0 { return 0 }` makes `n != 0`
   a fact for everything that follows (and `if n != 0 { return }` pins `n`
   to `0`).
-- **Loop ranges.** `for i of 0..n` proves `i >= 0 && i < n` in the body.
+- **Both arms.** The `else` body knows the condition was false — each `||`
+  disjunct negated (De Morgan), and `!c` flips `c` — and when exactly one arm
+  falls through (the other always exits), that arm's facts hold for the code
+  after the whole `if`, with or without an explicit `else`.
+- **Loops.** A `while` condition holds in the loop body (each `&&` conjunct,
+  null checks included), and `for i of 0..n` proves `i >= 0 && i < n` in the
+  body.
 - **Length facts.** A value read from `.length`, `.count`, `.cap`, or
   `.size` is known `>= 0` — so a length snapshot compared against another
   length verifies a whole index contract:
@@ -514,6 +520,46 @@ func last = (string[] a, string[] b, out string) {
         return b.at(n)   // OK — n >= 0 (length fact), n < b.length (guard)
     }
     return ""
+}
+```
+
+The same walk narrows nullables: `x != null` is true in the arm where it
+holds, and `x == null` false. So a single guard can cover several bindings,
+and the facts flow through either arm:
+
+```
+func above_zero = (int x: x > 0) {
+    Console.write("\{x}")
+}
+
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func run = (int n) {
+    const a = find(n)
+    const b = find(n + 1)
+    if a == null || b == null || n <= 0 {
+        return
+    }
+    // a, b non-null and n > 0 — every disjunct is false here
+    above_zero(n)
+    Console.write("\{a + b}")
+
+    if n > 10 {
+        Console.write("big")
+    } else {
+        Console.write("small")   // n <= 10 here
+    }
+
+    var i = n
+    while !(i <= 0) {
+        above_zero(i)            // i > 0 in the loop body
+        i = i - 1
+    }
 }
 ```
 

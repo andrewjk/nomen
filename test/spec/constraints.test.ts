@@ -246,6 +246,51 @@ get(["a"], 0)
 	});
 });
 
+describe("spec: constraints - residual flow facts", () => {
+	test("guards narrow both arms, loops and the code after", () => {
+		const input = `
+func above_zero = (int x: x > 0) {
+    Console.write("\\{x}")
+}
+
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func run = (int n) {
+    const a = find(n)
+    const b = find(n + 1)
+    if a == null || b == null || n <= 0 {
+        return
+    }
+    // a, b non-null and n > 0 — every disjunct is false here
+    above_zero(n)
+    Console.write("\\{a + b}")
+
+    if n > 10 {
+        Console.write("big")
+    } else {
+        Console.write("small")   // n <= 10 here
+    }
+
+    var i = n
+    while !(i <= 0) {
+        above_zero(i)            // i > 0 in the loop body
+        i = i - 1
+    }
+}
+
+pub func main = () {
+    run(1)
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});
+
 describe("spec: constraints - variables", () => {
 	test("variable constraint checked on init and reassign", () => {
 		const input = `

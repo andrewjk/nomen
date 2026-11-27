@@ -21,21 +21,18 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import {
-	apply_bounds,
-	apply_negated_bounds,
-	expr_to_string,
-	restore_all_bounds,
-	snapshot_all_bounds,
-} from "./utils/flow_bounds.ts";
+import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
 import {
 	find_function_by_params,
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
-import get_null_check_var from "./utils/get_null_check_var.ts";
 import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
+import narrow_condition, {
+	restore_null_state,
+	snapshot_null_state,
+} from "./utils/narrow_condition.ts";
 import { is_owning_struct_type } from "./utils/ownership.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_scan.ts";
@@ -180,45 +177,18 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	if (op.op === ("&&" as const)) {
 		if (!check_node(op.left_value, status)) return false;
 
-		// Short-circuit: narrow is_null when left side is thing != null
-		const left_check = get_null_check_var(op.left_value, status);
-		let saved_null: boolean | undefined;
-		let saved_null_paths: Set<string> | undefined;
-		if (left_check && !left_check.is_null_check) {
-			const var_obj = status.values.findLast((v) => v.name === left_check.name);
-			if (var_obj && var_obj.is_null) {
-				saved_null = var_obj.is_null;
-				var_obj.is_null = false;
-			}
-			// Dotted bases (`o.inner != null && o.inner.value …`): the left
-			// guard proves the path non-null for the right operand; the
-			// narrowing is transient.
-			saved_null_paths = status.null_paths;
-			status.null_paths = new Set(status.null_paths ?? []);
-			status.null_paths.delete(left_check.name);
-		}
-
-		// Short-circuit bounds: when the right operand is evaluated, the left
-		// operand was TRUE, so its bounds hold for the right operand's check.
-		// This lets `.at(i)` verify inside a condition like
-		// `i < x_end && xs.at(i) == ys.at(j)` — the bounds from earlier `&&`
-		// operands are applied left-to-right while checking later ones. The
-		// facts are transient (they don't hold after the whole expression), so
-		// a snapshot of every value's flow bounds is restored afterwards.
+		// Short-circuit: when the right operand is evaluated, the left
+		// operand was TRUE, so its facts — null checks (`thing != null &&
+		// thing.x`) and bounds (`i < x_end && xs.at(i) == ys.at(j)`) — hold
+		// for the right operand's check. Transient: they don't hold after the
+		// whole expression, so the flow bounds and null state are restored.
 		const saved_bounds = snapshot_all_bounds(status);
-		apply_bounds(op.left_value, status);
+		const saved_null = snapshot_null_state(status);
+		narrow_condition(op.left_value, status, true);
 		const right_ok = check_node(op.right_value, status);
 		restore_all_bounds(status, saved_bounds);
+		restore_null_state(status, saved_null);
 		if (!right_ok) return false;
-
-		// Restore is_null after the condition (else branch shouldn't be narrowed)
-		if (saved_null !== undefined && left_check) {
-			const var_obj = status.values.findLast((v) => v.name === left_check.name);
-			if (var_obj) var_obj.is_null = saved_null;
-		}
-		if (saved_null_paths !== undefined) {
-			status.null_paths = saved_null_paths;
-		}
 
 		op.type = new Type("bool");
 		return true;
@@ -232,9 +202,11 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		// comparison — see apply_negated_bounds). Transient, like the `&&`
 		// case: restored after the right operand's check.
 		const saved_bounds = snapshot_all_bounds(status);
-		apply_negated_bounds(op.left_value, status);
+		const saved_null = snapshot_null_state(status);
+		narrow_condition(op.left_value, status, false, { refine: true });
 		const right_ok = check_node(op.right_value, status);
 		restore_all_bounds(status, saved_bounds);
+		restore_null_state(status, saved_null);
 		if (!right_ok) return false;
 
 		op.type = new Type("bool");

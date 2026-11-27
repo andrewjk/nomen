@@ -1,7 +1,6 @@
 import add_error from "../add_error.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import IfElseNode from "../nodes/IfElseNode.ts";
-import OperationNode from "../nodes/OperationNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_block_node from "./check_block_node.ts";
 import check_node from "./check_node.ts";
@@ -9,15 +8,9 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import {
-	apply_bounds,
-	apply_negated_bounds,
-	intersect_strs,
-	union_max,
-	union_min,
-} from "./utils/flow_bounds.ts";
-import get_null_check_var from "./utils/get_null_check_var.ts";
+import { apply_negated_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
 import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
+import narrow_condition from "./utils/narrow_condition.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name, { is_bool_condition } from "./utils/type_name.ts";
 
@@ -41,8 +34,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 		);
 	}
 
-	const null_check = get_null_check_var(if_else.condition, status);
-
 	status.stack.push(if_else);
 	// The enclosing scope's values length when the arm clones were taken:
 	// moved names whose innermost declaration sits at or beyond this index
@@ -59,43 +50,12 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	let if_status = clone_status(status);
 	let else_status = clone_status(status);
 
-	if (null_check) {
-		// findLast: the innermost declaration wins (mirrors the read path);
-		// first-match would narrow a same-named outer value instead.
-		if (!null_check.is_null_check) {
-			// `x != null` — the if body sees the path non-null (clear it);
-			// the else body sees it null.
-			const if_var = if_status.values.findLast((v) => v.name === null_check.name);
-			if (if_var) if_var.is_null = false;
-			if_status.null_paths?.delete(null_check.name);
-			else_status.null_paths = new Set(else_status.null_paths ?? []);
-			else_status.null_paths.add(null_check.name);
-		} else {
-			// `x == null` — the if body sees it null; the else body non-null.
-			const else_var = else_status.values.findLast((v) => v.name === null_check.name);
-			if (else_var) else_var.is_null = false;
-			if_status.null_paths = new Set(if_status.null_paths ?? []);
-			if_status.null_paths.add(null_check.name);
-			else_status.null_paths?.delete(null_check.name);
-		}
-	}
-
-	// For && conditions with null check on the left side (e.g. thing != null && ...),
-	// narrow is_null for the if body
-	if (if_else.condition.node_type === "op") {
-		const cond_op = if_else.condition as OperationNode;
-		if (cond_op.op === "&&") {
-			const left_check = get_null_check_var(cond_op.left_value, status);
-			if (left_check && !left_check.is_null_check) {
-				const if_var = if_status.values.findLast((v) => v.name === left_check.name);
-				if (if_var) if_var.is_null = false;
-				if_status.null_paths?.delete(left_check.name);
-			}
-		}
-	}
-
-	// Establish flow-sensitive bounds from condition (e.g. if j < list.length)
-	apply_bounds(if_else.condition, if_status);
+	// Narrow each arm by the condition's outcome: the if body sees it true
+	// (each `&&` conjunct, `x != null`), the else body sees it false (each
+	// `||` disjunct negated, `x == null` non-null) — the negation holds
+	// unconditionally inside the else body, so numeric ranges refine.
+	narrow_condition(if_else.condition, if_status, true);
+	narrow_condition(if_else.condition, else_status, false, { refine: true });
 
 	if (if_else.if_branch) {
 		check_block_node(if_else.if_branch, if_status);
@@ -307,7 +267,16 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	//   if s < 0 || s > text.length { return }
 	//   text.slice(s, ...)
 	if (!has_else && if_returns && else_reachable) {
-		apply_negated_bounds(if_else.condition, status, true);
+		narrow_condition(if_else.condition, status, false, { refine: true });
+	}
+	// The same with an explicit else: when exactly one arm falls through,
+	// the condition's outcome on that arm holds for the code after —
+	//   if n <= 0 { return } else { … }   → n > 0 afterwards
+	//   if n > 0 { … } else { return }    → n > 0 afterwards
+	if (has_else && if_falls_through && !else_falls_through) {
+		narrow_condition(if_else.condition, status, true);
+	} else if (has_else && else_falls_through && !if_falls_through) {
+		narrow_condition(if_else.condition, status, false, { refine: true });
 	}
 
 	if (if_else.if_branch && !if_else.else_branch) {

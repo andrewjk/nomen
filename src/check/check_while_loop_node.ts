@@ -5,9 +5,9 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
-import { apply_bounds, apply_negated_bounds } from "./utils/flow_bounds.ts";
-import get_null_check_var from "./utils/get_null_check_var.ts";
+import { apply_negated_bounds } from "./utils/flow_bounds.ts";
 import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
+import narrow_condition from "./utils/narrow_condition.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name, { is_bool_condition } from "./utils/type_name.ts";
 
@@ -28,19 +28,10 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 		);
 	}
 
-	// Narrow null state from condition into loop body (e.g. while thing != null)
-	const null_check = get_null_check_var(while_loop.condition, while_status);
-	if (null_check && !null_check.is_null_check) {
-		// condition is thing != null — inside the loop, thing is not null.
-		// findLast: the innermost declaration wins (mirrors the read path).
-		const loop_var = while_status.values.findLast((v) => v.name === null_check.name);
-		if (loop_var) loop_var.is_null = false;
-		// Dotted bases (`while box.next != null`) are tracked by path.
-		while_status.null_paths?.delete(null_check.name);
-	}
-
-	// Establish flow-sensitive bounds from condition (e.g. while j < list.length)
-	apply_bounds(while_loop.condition, while_status, true);
+	// Narrow the body by the condition holding: null checks (`while thing
+	// != null`, each `&&` conjunct, `!` negations) and flow-sensitive bounds
+	// (`while j < list.length`).
+	narrow_condition(while_loop.condition, while_status, true, { is_loop: true });
 
 	check_block_node(while_loop, while_status);
 
