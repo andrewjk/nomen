@@ -1,0 +1,9 @@
+square 2
+rect 2x3
+big circle
+other
+other
+0 -1 1
+empty circle
+circle 3
+not a circle

@@ -76,6 +76,12 @@ var age = 30`,
 }
 
 const shape = Shape.rect(10, 20)`,
+	"README.md|The Nomen Programming Language > Language Overview > Pattern Matching|1": `enum Shape {
+    case circle(int radius)
+    case rect(int width, int height)
+}
+
+const shape = Shape.rect(10, 20)`,
 	"SPEC.md|Nomen Language Specification > Errors > The `!!` Result Coalesce|0": `error FetchError {
     case notfound
 }

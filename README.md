@@ -505,6 +505,16 @@ const message = match shape {
 }
 ```
 
+A guard after `&&` refines an arm — when it fails, the next arm is tried:
+
+```nomen
+const label = match shape {
+    case .rect(w, h) && w == h -> "square"
+    case .rect(w, h) -> "\{w}x\{h}"
+    case .circle(r) -> "radius \{r}"
+}
+```
+
 ### Null Safety
 
 Any type can be nullable with `?`, and the compiler tracks null state —

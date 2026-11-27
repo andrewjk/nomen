@@ -2773,6 +2773,41 @@ const message = match result {
 }
 ```
 
+#### Match Guards
+
+An arm may add a guard after its pattern with `&&`: the arm matches only when
+the pattern matches AND the guard holds. The guard sees the arm's bindings
+(and narrows them, like an `if` condition); when it fails, matching continues
+with the next arm:
+
+```
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+}
+
+func describe = (Shape s, out string) {
+    return match s {
+        case .rect(w, h) && w == h -> "square \{w}"
+        case .rect(w, h) -> "rect \{w}x\{h}"
+        case .circle(radius) && radius > 10 -> "big circle"
+        case .circle(radius) -> "circle \{radius}"
+    }
+}
+
+func sign = (int n, out string) {
+    return match n {
+        case 0 -> "zero"
+        case _ && n < 0 -> "negative"
+        case _ -> "positive"
+    }
+}
+```
+
+A guarded arm does not count toward exhaustiveness: the cases it covers need
+an unguarded arm too (or `case _`), or the match is rejected as
+non-exhaustive.
+
 ### Switch Statement
 
 Switch evaluates independent boolean conditions:

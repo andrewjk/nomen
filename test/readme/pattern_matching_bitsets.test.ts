@@ -18,6 +18,23 @@ const message = match shape {
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
+
+	test("a guard refines an arm", () => {
+		const input = `
+pub enum Shape {
+    case circle(int radius)
+    case rect(int width, int height)
+}
+
+const shape = Shape.rect(10, 20)
+const label = match shape {
+    case .rect(w, h) && w == h -> "square"
+    case .rect(w, h) -> "\\{w}x\\{h}"
+    case .circle(r) -> "radius \\{r}"
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
 });
 
 describe("readme: bitsets", () => {

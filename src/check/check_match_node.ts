@@ -3,6 +3,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
+import { is_block_node } from "../nodes/check_node_type.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -12,7 +13,9 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
+import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
 import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
+import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -58,6 +61,26 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		// `try/catch`'s job. The report is the whole diagnostic — skip the
 		// cascading unknown-case arm checks.
 		return;
+	}
+
+	// Guards, or-patterns, nested/struct patterns and ranges lower into
+	// plain one-level matches and `if`s before the arms are checked.
+	if (!match_node.from_try && has_rich_patterns(match_node)) {
+		// Value position: under a binding or assignment, or every arm yields
+		// (a `->` arm, or a block ending in `let`) — `return match …` sits
+		// directly in its function's block on the stack.
+		const parent = status.stack.at(-1);
+		const arms_yield = [...match_node.cases.map((c) => c.branch), match_node.else_branch]
+			.filter((b): b is BranchNode => !!b)
+			.every((b) => b.statements.at(-1)?.node_type === "let");
+		const is_value = (!!parent && !is_block_node(parent)) || arms_yield;
+		lower_match_patterns(match_node, match_type, status, is_value);
+		if (has_rich_patterns(match_node)) {
+			// The lowering reported; type the match as its consumer expects so
+			// the report isn't followed by a cascade of mismatches.
+			if (status.expected_type?.name) match_node.return_type = clone_type(status.expected_type);
+			return;
+		}
 	}
 	// An arm whose branch yields its own case BINDING transfers the payload
 	// out as the match's value: `case .ok(v) -> v` (or `{ return v }`). The

@@ -736,3 +736,50 @@ const size = Control::Geometry::Size()
 		]);
 	});
 });
+
+describe("spec: match guards", () => {
+	test("guards refine arms and fall through to the next arm", () => {
+		const input = `
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+}
+
+func describe = (Shape s, out string) {
+    return match s {
+        case .rect(w, h) && w == h -> "square \\{w}"
+        case .rect(w, h) -> "rect \\{w}x\\{h}"
+        case .circle(radius) && radius > 10 -> "big circle"
+        case .circle(radius) -> "circle \\{radius}"
+    }
+}
+
+func sign = (int n, out string) {
+    return match n {
+        case 0 -> "zero"
+        case _ && n < 0 -> "negative"
+        case _ -> "positive"
+    }
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("a guarded arm does not count toward exhaustiveness", () => {
+		const input = `
+enum Shape {
+    case circle(int radius)
+    case rect(int w, int h)
+}
+
+func describe = (Shape s, out string) {
+    return match s {
+        case .rect(w, h) && w == h -> "square"
+        case .circle(radius) -> "circle"
+    }
+}
+`;
+		const errors = compile_module(input);
+		expect(errors.some((e) => e.message.startsWith("Non-exhaustive match"))).toBe(true);
+	});
+});

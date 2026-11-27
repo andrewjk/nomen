@@ -1,11 +1,26 @@
 import BaseNode from "./BaseNode.ts";
 import BranchNode from "./BranchNode.ts";
+import type { MatchPattern } from "./MatchPattern.ts";
 import type ReturningNode from "./ReturningNode.ts";
 import Type from "./Type.ts";
 
+export interface MatchCase {
+	match_value: BaseNode;
+	branch: BranchNode;
+	params?: string[];
+	/**
+	 * A pattern beyond the plain `case .x(a, b)` form (or-patterns, nested,
+	 * struct and range patterns). Lowered away by the checker
+	 * (check/utils/match_patterns.ts) before the arms are checked.
+	 */
+	pattern?: MatchPattern;
+	/** `case <pattern> && <guard>` — the arm matches only when it holds. */
+	guard?: BaseNode;
+}
+
 export default class MatchNode extends BaseNode implements ReturningNode {
 	value: BaseNode;
-	cases: { match_value: BaseNode; branch: BranchNode; params?: string[] }[];
+	cases: MatchCase[];
 	else_branch?: BranchNode;
 	return_type: Type;
 	has_return?: boolean;
@@ -37,7 +52,7 @@ export default class MatchNode extends BaseNode implements ReturningNode {
 	constructor(
 		start: number,
 		value: BaseNode,
-		cases: { match_value: BaseNode; branch: BranchNode; params?: string[] }[] = [],
+		cases: MatchCase[] = [],
 		else_branch?: BranchNode,
 		return_type?: Type,
 	) {

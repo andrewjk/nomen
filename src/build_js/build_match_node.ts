@@ -50,7 +50,9 @@ function emit_match(node: MatchNode, status: BuildStatus, value_mode: boolean): 
 		emit(status, "}");
 	});
 
-	emit(status, "else {");
+	// A match whose arms were all lowered into its catch-all (rich
+	// patterns, check/utils/match_patterns.ts) is just that body.
+	emit(status, node.cases.length === 0 ? "{" : "else {");
 	status.indent += 1;
 	if (node.else_branch) {
 		branch_body(node.else_branch.statements ?? [], status, value_mode);
