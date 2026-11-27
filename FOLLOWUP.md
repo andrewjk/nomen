@@ -888,30 +888,6 @@ Not done:
   spelling for the same thing.
 - **`panic`/`todo` as the exit.** Only `return`, `break` and `continue`.
 
-## `return` inside a statement-match arm over a call scrutinee leaks (C)
-
-Seen while lowering `!! return`. On the C backend, a `return` inside a
-statement `match` arm whose scrutinee is a call (a temp) leaks the result's
-payload:
-
-```
-match fetch(u) {
-    case .ok(v) { return v.length }    // LEAK: 1 allocation (C, --audit)
-    case .fail { return -1 }
-}
-```
-
-Binding the result first (`const r = fetch(u)` then `match r`) is clean,
-but a local declared in the arm and returned through still leaks one
-allocation on C (`case .ok(v) { const w = v + "!"; return w.length }`).
-aarch64 is clean for those, but `var w = mv p` out of a payload binding
-with a FALL-THROUGH arm (no return) prints garbage on aarch64. Also, a
-`return` inside a block arm of a VALUE match (`const v = match … { case .fail
-{ return -1 } }`) yields the arm's value instead of returning from the
-function — the legacy branch-`return` semantics; it should be an error or
-a real return. The early-exit lowering avoids all three (guard + unchecked
-`!!` unwrap).
-
 ## Inclusive range patterns (`..=`)
 
 Range patterns (`case 0..10`) are half-open, matching `for i of 0..10`; a

@@ -419,6 +419,11 @@ export function anchor_heap_pointer(
 }
 
 export function emit_heap_slots_cleanup_for_return(status: BuildStatus) {
+	// Owned match-scrutinee temps the return jumps past (see exit_reclaims):
+	// every return path calls this after saving its value.
+	for (const reclaim of status.exit_reclaims ?? []) {
+		if (reclaim.owner === status.function_return_label) reclaim.emit();
+	}
 	const moved = status.moved ?? new Set<string>();
 	// `for ref x of strings` items: a return inside the loop body skips the
 	// writeback, so an owned pair stored mid-iteration (owns-flag set) has no
@@ -2672,6 +2677,16 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 }
 
 export function emit_cleanup_to_loop_depth(status: BuildStatus) {
+	// Match-scrutinee temps opened inside this loop (loop_depth counts
+	// loop_labels on this backend) die with the jump out of it.
+	for (const reclaim of status.exit_reclaims ?? []) {
+		if (
+			reclaim.owner === status.function_return_label &&
+			reclaim.loop_depth >= (status.loop_labels?.length ?? 0)
+		) {
+			reclaim.emit();
+		}
+	}
 	const loop = status.loop_labels?.[status.loop_labels.length - 1];
 	if (!loop?.cleanup_depth || !status.heap_cleanup_stack) return;
 	const depth = loop.cleanup_depth;

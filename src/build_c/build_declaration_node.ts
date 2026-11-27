@@ -1434,7 +1434,9 @@ export default function build_declaration_node(
 				node.value.node_type === "match" ||
 				node.value.node_type === "switch"
 			) {
-				status.code += ";\n";
+				// Zero-initialized: a `return` inside a branch exits before the
+				// join is stored, and its cleanup frees this variable.
+				status.code += " = {0};\n";
 				const old_return_assign = status.return_assign;
 				status.return_assign = safe_name;
 				// Mixed string-join ownership normalization: when the join's

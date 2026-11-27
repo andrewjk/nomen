@@ -1,5 +1,5 @@
 import type FunctionNode from "../nodes/FunctionNode.ts";
-import { capture_body, emit, stmt } from "./build_node.ts";
+import { capture_body, emit, emit_function_statements } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { function_label, js_name } from "./names.ts";
 import { is_value_struct } from "./types.ts";
@@ -13,7 +13,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	emit(status, `function ${function_label(node)}(${params}) {`);
 	status.indent += 1;
 	for (const param of node.params) emit_ref_prologue(param, status);
-	for (const statement of node.statements) stmt(statement, status);
+	emit_function_statements(node.statements, status);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
@@ -54,7 +54,7 @@ export function param_signature(param: { is_self_param?: boolean; name: string }
 export function build_function_expression(node: FunctionNode, status: BuildStatus): string {
 	const params = node.params.map(param_signature).join(", ");
 	const body = capture_body(status, () => {
-		for (const statement of node.statements) stmt(statement, status);
+		emit_function_statements(node.statements, status);
 	});
 	const fn = `function (${params}) {\n${body}${"\t".repeat(status.indent)}}`;
 

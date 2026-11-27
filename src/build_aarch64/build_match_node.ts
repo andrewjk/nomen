@@ -144,6 +144,28 @@ export default function build_match_node(
 		emit_asm(status, `str x0, [x29, #${tag_slot}]\n`);
 	}
 
+	// A return/break/continue out of an arm skips the match-end reclaim:
+	// free the owned temp's payloads (tag-guarded, keeping a moved-out
+	// case's) on the way out.
+	const temp_name = `_match_scrutinee_${label}`;
+	const exit_reclaim =
+		scrutinee_is_temp && enum_with_data
+			? {
+					emit: () => {
+						status.stack_offsets!.set(temp_name, temp_blob_slot);
+						emit_enum_payload_frees(
+							status,
+							enum_with_data.name,
+							temp_name,
+							node.payload_moved_out ? new Set(node.payload_moved_out) : undefined,
+						);
+					},
+					loop_depth: status.loop_labels?.length ?? 0,
+					owner: status.function_return_label,
+				}
+			: undefined;
+	if (exit_reclaim) (status.exit_reclaims ??= []).push(exit_reclaim);
+
 	// Snapshot the Buffer data-pointer cache before the match so each case
 	// starts from the dominating (pre-match) state and a cache entry loaded in
 	// one case is dropped on restore (sound: not valid in a sibling case).
@@ -244,6 +266,7 @@ export default function build_match_node(
 	status.buffer_data_cache = pre_cache;
 	status.array_ptr_cache = pre_array_cache;
 
+	if (exit_reclaim) status.exit_reclaims!.pop();
 	emit_asm(status, `end_match_${label}:\n`);
 	status.join_needs_owned_string = old_join_owned;
 
@@ -253,7 +276,6 @@ export default function build_match_node(
 	// `payload_moved_out` (the `try/catch` success arm) transferred its
 	// payload OUT as the match's value — the result owns it now.
 	if (scrutinee_is_temp && enum_with_data) {
-		const temp_name = `_match_scrutinee_${label}`;
 		status.stack_offsets!.set(temp_name, temp_blob_slot);
 		emit_enum_payload_frees(
 			status,

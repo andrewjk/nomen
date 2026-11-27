@@ -184,11 +184,38 @@ function emit_return_value(
 	build_node(value, status);
 }
 
+/**
+ * A `return` always returns from the function, even inside a branch of an
+ * `if`/`match`/`switch` used as a value (`const n = match r { case .fail {
+ * return -1 } ... }`) — only `let` yields a branch's value. The join target
+ * (return_assign and its size/flag companions) belongs to the enclosing
+ * branch, so it is cleared while the return builds.
+ */
 export default function build_return_node(
 	node: ReturnNode,
 	status: BuildStatus,
 	nir_value?: NirExpr | null,
 ) {
+	const saved = {
+		return_assign: status.return_assign,
+		return_assign_size: status.return_assign_size,
+		return_assign_struct_size: status.return_assign_struct_size,
+		return_assign_flag: status.return_assign_flag,
+		return_assign_flag_offset: status.return_assign_flag_offset,
+	};
+	status.return_assign = undefined;
+	status.return_assign_size = undefined;
+	status.return_assign_struct_size = undefined;
+	status.return_assign_flag = undefined;
+	status.return_assign_flag_offset = undefined;
+	try {
+		build_function_return(node, status, nir_value);
+	} finally {
+		Object.assign(status, saved);
+	}
+}
+
+function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?: NirExpr | null) {
 	// Evaluate override values into temporaries before the base lands in the
 	// return slot (see hoist_field_overrides).
 	hoist_field_overrides(node.value, build_node, status);
@@ -903,11 +930,15 @@ export default function build_return_node(
 			// passes a null pointer to strdup and aborts). A var in
 			// heap_strings transfers ownership directly (mark_moved_if_struct
 			// below skips its scope-exit free).
+			// A binding the checker stamped `is_case_move` (`case .ok(v) {
+			// return v }` over an owned scrutinee temp) is the payload
+			// transferring out — the match skips its reclaim.
 			if (
 				!is_str_lit &&
 				!is_numeric &&
 				raw_value !== "null" &&
-				!status.heap_strings?.has(raw_value)
+				!status.heap_strings?.has(raw_value) &&
+				!(node.value as ValueNode).is_case_move
 			) {
 				needs_borrow_strdup = true;
 			}

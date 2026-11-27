@@ -105,6 +105,9 @@ export function reclaim_all_c_scopes(status: BuildStatus) {
 			status.code += `if (_owned_${item_name}) { free(${item_name}.ptr); }\n`;
 		}
 	}
+	for (const reclaim of status.exit_reclaims ?? []) {
+		if (reclaim.owner === status.current_function_name) reclaim.emit();
+	}
 	const stack = status.c_scope_stack;
 	if (!stack?.length) {
 		free_scoped_declarations(status, status.scoped_declarations, true);
@@ -138,6 +141,11 @@ export function reclaim_to_loop_body(status: BuildStatus): number | undefined {
 	const loopDepth = status.c_loop_frame_depth;
 	if (!stack?.length || !loopDepth?.length) return undefined;
 	const loopBodyIdx = loopDepth[loopDepth.length - 1];
+	for (const reclaim of status.exit_reclaims ?? []) {
+		if (reclaim.owner === status.current_function_name && reclaim.loop_depth >= loopDepth.length) {
+			reclaim.emit();
+		}
+	}
 	for (let i = stack.length - 1; i >= loopBodyIdx; i--) {
 		free_scoped_declarations(status, stack[i]);
 	}

@@ -5,7 +5,7 @@ import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.ts";
-import { emit, expr, stmt } from "./build_node.ts";
+import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { is_buffer_type, library_base_name } from "./library.ts";
 import { init_label, js_name, method_label } from "./names.ts";
@@ -163,7 +163,7 @@ function emit_library_method(struct: StructNode, func: FunctionNode, status: Bui
 	emit(status, `function ${label}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
-	for (const statement of func.statements) stmt(statement, status);
+	emit_function_statements(func.statements, status);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
@@ -182,7 +182,7 @@ function emit_library_function(func: FunctionNode, status: BuildStatus): void {
 	emit(status, `function ${label}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
-	for (const statement of func.statements) stmt(statement, status);
+	emit_function_statements(func.statements, status);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;

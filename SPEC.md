@@ -3102,7 +3102,19 @@ const grade = if score > 90 {
 
 `let` is not an implicit `return`: a function must use an explicit `return`
 to produce its value, and a `let` outside a branch (a plain function body or
-block) is a compile error.
+block) is a compile error. A `return` inside a value branch returns from the
+enclosing function, skipping the rest of the expression:
+
+```
+func size = (string text, out int) {
+    const n = if text == "" {
+        return -1
+    } else {
+        let text.length
+    }
+    return n * 10
+}
+```
 
 ### Panic
 

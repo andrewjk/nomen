@@ -4027,6 +4027,12 @@ export default function build_declaration_node(
 			if (status.function_return_label) {
 				const offset = declare_slot_offset(status, node.name, size);
 				status.stack_offsets!.set(node.name, offset);
+				// Zero the slot before the branches run: a `return` inside a
+				// branch exits before the join is stored, and its cleanup
+				// frees this variable (free(NULL) is the no-op it needs).
+				for (let off = 0; off < size; off += 8) {
+					emit_asm(status, `str xzr, [x29, #${offset + off}]\n`);
+				}
 			} else {
 				emit_data(status, `${node.name}: .space ${size}\n`);
 			}

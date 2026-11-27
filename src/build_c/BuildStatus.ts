@@ -175,6 +175,18 @@ export default interface BuildStatus {
 	 */
 	c_scope_stack?: DeclarationNode[][];
 	/**
+	 * Cleanups a jump out of the current position must run besides the scope
+	 * frames' declarations: a match over a call result owns a scrutinee temp
+	 * that is reclaimed at the match's end, so a `return` (or a `break`/
+	 * `continue` leaving the loop the match sits in) inside an arm frees the
+	 * arm's payload here. `loop_depth` is the c_loop_frame_depth length when
+	 * the entry was pushed — a break/continue runs only the entries pushed
+	 * inside its own loop. `owner` names the function body that pushed it
+	 * (C: current_function_name; aarch64: function_return_label) — an
+	 * inlined method or nested function built meanwhile never runs it.
+	 */
+	exit_reclaims?: { emit: () => void; loop_depth: number; owner?: string }[];
+	/**
 	 * Stack of frame indices (into c_scope_stack) marking each enclosing loop's
 	 * BODY frame. break/continue free frames from the top down to (and
 	 * including) the topmost entry here, then jump.

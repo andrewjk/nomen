@@ -17,6 +17,15 @@ export default interface BuildStatus {
 	code: string;
 	/** Current indentation depth (tabs). */
 	indent: number;
+	/** How many value-branch IIFEs (capture_expression) enclose the current
+	 *  position. */
+	value_iife_depth?: number;
+	/** value_iife_depth at the current function body's start: a `return`
+	 *  deeper than this sits in a value branch and must leave the function,
+	 *  not just the IIFE (see emit_function_statements). */
+	function_iife_base?: number;
+	/** Set when the current function body emitted such a return. */
+	nonlocal_return_used?: boolean;
 	/** User struct declarations (library types are handled by the runtime). */
 	structs: StructNode[];
 	/** System-library struct declarations: lowered on demand when a program

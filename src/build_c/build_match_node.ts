@@ -13,6 +13,7 @@ import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
 import c_function_name from "./utils/c_function_name.ts";
+import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 
 /**
@@ -96,8 +97,10 @@ export default function build_match_node(
 		// check/utils/match_patterns.ts): the body is the whole match. The
 		// scrutinee may be a struct, which a C `switch` rejects.
 		status.code += "{\n";
+		status.scoped_declarations = enter_c_scope(status);
 		build_block_with_cursor(node.else_branch, nir?.otherwise ?? undefined, status);
 		build_auto_free(status);
+		leave_c_scope(status);
 		status.code += "}\n";
 		status.scoped_declarations = old_scoped_declarations;
 		return;
@@ -110,22 +113,24 @@ export default function build_match_node(
 		status.code += ") {\n";
 
 		for (const [match_case_index, match_case] of node.cases.entries()) {
-			status.scoped_declarations = [];
+			status.scoped_declarations = enter_c_scope(status);
 			status.code += "case ";
 			build_node(match_case.match_value, status);
 			status.code += ":\n";
 			status.code += "{\n";
 			build_block_with_cursor(match_case.branch, nir?.arms[match_case_index]?.branch, status);
 			build_auto_free(status);
+			leave_c_scope(status);
 			status.code += "break;\n}\n";
 		}
 
 		if (node.else_branch) {
-			status.scoped_declarations = [];
+			status.scoped_declarations = enter_c_scope(status);
 			status.code += "default:\n";
 			status.code += "{\n";
 			build_block_with_cursor(node.else_branch, nir?.otherwise ?? undefined, status);
 			build_auto_free(status);
+			leave_c_scope(status);
 			status.code += "break;\n}\n";
 		}
 
@@ -207,16 +212,37 @@ export default function build_match_node(
 			}
 		}
 
-		status.scoped_declarations = [];
+		status.scoped_declarations = enter_c_scope(status);
+		// A jump out of this arm skips the match-end reclaim below: free the
+		// arm's own payload (the only one live under this tag) on the way
+		// out, unless the arm moves it out as its result.
+		const arm_reclaim =
+			match_scrutinee_temps.length && enum_case && !node.payload_moved_out?.includes(case_tag)
+				? {
+						emit: () => {
+							for (const temp of match_scrutinee_temps) {
+								for (const p of enum_case.params) {
+									emit_enum_payload_reclaim(temp, enum_node!, enum_case, p, status);
+								}
+							}
+						},
+						loop_depth: status.c_loop_frame_depth?.length ?? 0,
+						owner: status.current_function_name,
+					}
+				: undefined;
+		if (arm_reclaim) (status.exit_reclaims ??= []).push(arm_reclaim);
 		build_block_with_cursor(match_case.branch, nir?.arms[match_case_index]?.branch, status);
+		if (arm_reclaim) status.exit_reclaims!.pop();
 		build_auto_free(status);
+		leave_c_scope(status);
 	}
 
 	if (node.else_branch) {
 		status.code += first ? "{\n" : "} else {\n";
-		status.scoped_declarations = [];
+		status.scoped_declarations = enter_c_scope(status);
 		build_block_with_cursor(node.else_branch, nir?.otherwise ?? undefined, status);
 		build_auto_free(status);
+		leave_c_scope(status);
 	}
 	status.code += "}\n";
 	status.join_needs_owned_string = old_join_owned;

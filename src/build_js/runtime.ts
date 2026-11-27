@@ -292,6 +292,14 @@ function __task_result_uint64(task) {
 	return value === undefined ? 0n : BigInt(value);
 }
 
+// A \`return\` inside a value branch (compiled to an IIFE) returns from the
+// enclosing function: it throws this, and that function catches it.
+class __NomenReturn {
+	constructor(value) {
+		this.value = value;
+	}
+}
+
 function __channel_send(channel, value) {
 	channel.values.push(value);
 }

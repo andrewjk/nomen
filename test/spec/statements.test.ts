@@ -638,6 +638,20 @@ const b = if x > 0 {
 		const errors = compile_main(input);
 		expect(errors.some((e) => e.message.includes("'->' doesn't yield a block"))).toBe(true);
 	});
+
+	test("a return inside a value branch returns from the function", () => {
+		const input = `
+func size = (string text, out int) {
+    const n = if text == "" {
+        return -1
+    } else {
+        let text.length
+    }
+    return n * 10
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
 });
 
 describe("spec: panic", () => {

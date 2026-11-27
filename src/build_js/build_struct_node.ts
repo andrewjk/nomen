@@ -2,7 +2,7 @@ import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.ts";
-import { emit, expr, stmt } from "./build_node.ts";
+import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { init_body_label, init_label, js_name, method_label, type_label } from "./names.ts";
 import { copy_if_value_struct } from "./types.ts";
@@ -75,7 +75,7 @@ function emit_method(
 	emit(status, `function ${label ?? method_label(struct.name, func.name)}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
-	for (const statement of func.statements) stmt(statement, status);
+	emit_function_statements(func.statements, status);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;

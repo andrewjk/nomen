@@ -65,8 +65,37 @@ export function next_temp(status: BuildStatus, prefix: string): string {
  * indent level; the wrapper becomes a single JS expression.
  */
 export function capture_expression(status: BuildStatus, build: () => void): string {
-	const body = capture_body(status, build);
+	status.value_iife_depth = (status.value_iife_depth ?? 0) + 1;
+	let body: string;
+	try {
+		body = capture_body(status, build);
+	} finally {
+		status.value_iife_depth -= 1;
+	}
 	return `(() => {\n${body}${"\t".repeat(status.indent)}})()`;
+}
+
+/**
+ * Emit a function body's statements. A `return` inside a value branch (an
+ * IIFE) throws `__NomenReturn`; when the body emitted one, wrap it so the
+ * function returns that value.
+ */
+export function emit_function_statements(statements: BaseNode[], status: BuildStatus): void {
+	const saved_base = status.function_iife_base;
+	const saved_used = status.nonlocal_return_used;
+	status.function_iife_base = status.value_iife_depth ?? 0;
+	status.nonlocal_return_used = false;
+	const start = status.code.length;
+	for (const statement of statements) stmt(statement, status);
+	if (status.nonlocal_return_used) {
+		const pad = "\t".repeat(status.indent);
+		const body = status.code.slice(start);
+		status.code =
+			status.code.slice(0, start) +
+			`${pad}try {\n${body}${pad}} catch (__e) {\n${pad}\tif (__e instanceof __NomenReturn) return __e.value;\n${pad}\tthrow __e;\n${pad}}\n`;
+	}
+	status.function_iife_base = saved_base;
+	status.nonlocal_return_used = saved_used;
 }
 
 /** Emit statements into a scratch buffer at one extra indent level and return

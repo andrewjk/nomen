@@ -93,11 +93,38 @@ function emit_return_value(
 	status.current_nullable_call_flag = old_chain_flag;
 }
 
+/**
+ * A `return` always returns from the function, even inside a branch of an
+ * `if`/`match`/`switch` used as a value (`const n = match r { case .fail {
+ * return -1 } ... }`) — only `let` yields a branch's value. The join target
+ * (return_assign and its size/flag companions) belongs to the enclosing
+ * branch, so it is cleared while the return builds.
+ */
 export default function build_return_node(
 	node: ReturnNode,
 	status: BuildStatus,
 	nir_value?: NirExpr | null,
 ) {
+	const saved = {
+		return_assign: status.return_assign,
+		return_assign_size: status.return_assign_size,
+		return_assign_struct_size: status.return_assign_struct_size,
+		return_assign_flag: status.return_assign_flag,
+		return_assign_flag_offset: status.return_assign_flag_offset,
+	};
+	status.return_assign = undefined;
+	status.return_assign_size = undefined;
+	status.return_assign_struct_size = undefined;
+	status.return_assign_flag = undefined;
+	status.return_assign_flag_offset = undefined;
+	try {
+		build_function_return(node, status, nir_value);
+	} finally {
+		Object.assign(status, saved);
+	}
+}
+
+function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?: NirExpr | null) {
 	// Evaluate override values into temporaries before the base lands in the
 	// return slot (see hoist_field_overrides).
 	hoist_field_overrides(node.value, build_node, status, ";\n");
@@ -638,7 +665,11 @@ export default function build_return_node(
 			const var_name = (node.value as ValueNode).value;
 			// Use the decl captured before the scoped_declarations splice (the
 			// returned value is removed there so it isn't freed at scope exit).
-			if (!returned_value_decl) {
+			if ((node.value as ValueNode).is_case_move) {
+				// `case .ok(v) { return v }` over an owned scrutinee temp: the
+				// payload transfers out (the match skips its reclaim), so the
+				// binding is returned as-is.
+			} else if (!returned_value_decl) {
 				// Not a local declaration → a parameter (or otherwise non-local).
 				returns_borrow_var = true;
 			} else if (
