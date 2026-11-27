@@ -897,12 +897,6 @@ at module scope. A specialization that calls a method of such a struct —
 Version_later is not defined`. aarch64 and C are fine.
 `test/ordering_operators.test.ts` runs its generic case natively only.
 
-## C: a method call on a generic-constructor rvalue
-
-`Pair<int>(7, 3).larger()` emits `&Pair_int_init(...)` on C — "cannot take
-the address of an rvalue of type 'struct Pair_int'". Binding the value to a
-local first works. aarch64 is fine.
-
 ## One parsed tree can't serve two backends once a generic library type is instantiated
 
 `test/module_init.test.ts` parsed a program once and built it for C and then

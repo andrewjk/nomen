@@ -1875,6 +1875,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						// — they take the caller's slot by pointer below, and
 						// views are read-only.)
 						const method_self = target_method?.params?.find((p) => p.is_self_param);
+						let rvalue_receiver_built = false;
 						const view_receiver_alias =
 							!method_self_is_ref &&
 							!!method_type &&
@@ -1906,7 +1907,33 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							// A heap `Array<T>` receiver (an `Array<T>` FIELD, say)
 							// is already the `struct Array_<T>*` its methods take.
 							const target_expr_is_heap_array = !!target_expr_type?.is_array_heap;
-							if (!target_is_ref_param && !target_expr_is_class && !target_expr_is_heap_array) {
+							// A struct RVALUE receiver (`Point(2, 5).sum()`,
+							// `make().sum()`) has no address: materialize it as a
+							// one-element compound literal, a block-scoped lvalue
+							// that decays to the `struct T *` self expects.
+							const target_is_rvalue_struct =
+								(node.target.node_type === "func_call" ||
+									(node.target.node_type === "access" &&
+										(node.target as AccessNode).access.node_type === "access_func")) &&
+								!!target_expr_type?.name &&
+								!target_expr_type.is_array &&
+								!target_expr_type.is_nullable &&
+								!target_expr_type.is_ref &&
+								!!status.structs.find(
+									(s) =>
+										s.name === mono_type_name(target_expr_type) && !s.is_simple_type && !s.is_class,
+								);
+							if (target_is_rvalue_struct) {
+								status.code += `(struct ${mono_type_name(target_expr_type)}[1]){ `;
+								build_node(node.target, status);
+								status.code += ` }`;
+								status.suppress_dereference = false;
+								rvalue_receiver_built = true;
+							} else if (
+								!target_is_ref_param &&
+								!target_expr_is_class &&
+								!target_expr_is_heap_array
+							) {
 								status.code += "&";
 							} else if (target_is_ref_class_param) {
 								// A `ref` class param is a double pointer (`struct T **`),
@@ -1920,7 +1947,9 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 								status.suppress_dereference = true;
 							}
 						}
-						if (view_receiver_alias) {
+						if (rvalue_receiver_built) {
+							// Built above as a compound literal.
+						} else if (view_receiver_alias) {
 							const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 							const tmp = `_vra_${id}`;
 							status.code += `({ nomen_view ${tmp} = `;
