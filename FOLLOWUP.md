@@ -888,14 +888,6 @@ Not done:
   spelling for the same thing.
 - **`panic`/`todo` as the exit.** Only `return`, `break` and `continue`.
 
-## Inclusive range patterns (`..=`)
-
-Range patterns (`case 0..10`) are half-open, matching `for i of 0..10`; a
-closed range is written with a guard. `MatchPattern`'s `range` kind already
-carries an `inclusive` flag and the lowering emits `<=` for it, so adding a
-`..=` token (tokenizer + parse_match.ts) is all an inclusive form would need —
-decide whether `..=` should also exist as an expression first.
-
 ## aarch64: returning a generic struct with string fields segfaults
 
 ```

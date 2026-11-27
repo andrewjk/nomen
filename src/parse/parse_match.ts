@@ -318,11 +318,13 @@ function parse_top_alt(status: ParseStatus): TopAlt {
 	const saved = status.i;
 	const low = parse_literal_or_name(status);
 	if (low) {
-		if (accept("..", status)) {
+		const range_op = peek_current(status);
+		if (range_op === ".." || range_op === "..=") {
+			accept(range_op, status);
 			const high = parse_literal_or_name(status);
 			if (high && PATTERN_END.has(peek_current(status) ?? "")) {
 				return {
-					pattern: { kind: "range", low, high, inclusive: false, start },
+					pattern: { kind: "range", low, high, inclusive: range_op === "..=", start },
 				};
 			}
 		} else if (PATTERN_END.has(peek_current(status) ?? "")) {
@@ -443,9 +445,11 @@ function parse_sub_pattern(status: ParseStatus): MatchPattern {
 		consume(status);
 		return { kind: "wild", start };
 	}
-	if (accept("..", status)) {
+	const range_op = peek_current(status);
+	if (range_op === ".." || range_op === "..=") {
+		accept(range_op, status);
 		const high = parse_literal_or_name(status);
-		if (high) return { kind: "range", low, high, inclusive: false, start };
+		if (high) return { kind: "range", low, high, inclusive: range_op === "..=", start };
 		add_error(status, `Expected the end of the range pattern`, get_index(status));
 	}
 	return { kind: "value", node: low, start };

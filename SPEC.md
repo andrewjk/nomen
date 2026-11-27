@@ -2937,14 +2937,15 @@ counts toward exhaustiveness only alongside an arm that covers the rest.
 #### Range Patterns
 
 `lo..hi` matches a number (or `char`) in the half-open range `lo <= v < hi` —
-the same range `for i of lo..hi` walks. A range may appear at the top level,
-as an or-pattern alternative, or in a payload position. For a closed range or
+the same range `for i of lo..hi` walks. `lo..=hi` is the closed range
+`lo <= v <= hi`. The endpoints are literals or names. A range may appear at
+the top level, as an or-pattern alternative, or in a payload position. For
 any other test, use a guard:
 
 ```
 func grade = (int score, out string) {
     return match score {
-        case 90..101 -> "A"
+        case 90..=100 -> "A"
         case 80..90 -> "B"
         case _ && score >= 0 -> "C"
         case _ -> "invalid"
@@ -2953,11 +2954,14 @@ func grade = (int score, out string) {
 
 func is_letter = (char c, out bool) {
     return match c {
-        case 'a'..'{', 'A'..'[' -> true
+        case 'a'..='z', 'A'..='Z' -> true
         case _ -> false
     }
 }
 ```
+
+`..=` exists only in patterns; a `for` loop or slice range is always
+half-open.
 
 ### Switch Statement
 

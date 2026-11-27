@@ -32,7 +32,7 @@ const NO_SPACE_AFTER = new Set(["(", "[", ".", "#", "...", "::"]);
 // nested-generic closer (`List<List<int>>`) and a shift, and `..` is written
 // either `0..3` or `0 .. 3` — rather than guess, keep whatever was written.
 // (`!` left this set: its spacing is now role-decided — see `bang_spacing`.)
-const KEEP_SPACING = new Set(["<", ">", ">>", ".."]);
+const KEEP_SPACING = new Set(["<", ">", ">>", "..", "..="]);
 
 // After these, a `+` or `-` is a sign rather than a subtraction. Getting this
 // wrong changes the token stream (`a -1` is not `a - 1`), which the safety
@@ -67,6 +67,7 @@ const PREFIX_POSITIONS = new Set([
 	"->",
 	"=>",
 	"..",
+	"..=",
 	"&",
 	"|",
 	"^",

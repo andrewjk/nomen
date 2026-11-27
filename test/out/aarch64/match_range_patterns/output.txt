@@ -1,6 +1,6 @@
-A A B C invalid invalid
+A A A B C invalid invalid
 small circle
 circle 10
 big rect
 rect
-true true false
+true true true false

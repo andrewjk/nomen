@@ -517,7 +517,7 @@ const label = match shape {
 
 Alternatives separated by `,` share one arm, as long as they bind the same names
 (patterns also nest — `case .full(.circle(r))`, `case [x = 0, y]` — and
-`case 0..10` matches a half-open range):
+`case 0..10` and `case 1..=9` match half-open and closed ranges):
 
 ```nomen
 const side = match shape {

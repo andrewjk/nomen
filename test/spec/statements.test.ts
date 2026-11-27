@@ -885,11 +885,11 @@ func where = (Point p, out string) {
 });
 
 describe("spec: range patterns", () => {
-	test("ranges match a half-open interval", () => {
+	test("ranges match a half-open or closed interval", () => {
 		const input = `
 func grade = (int score, out string) {
     return match score {
-        case 90..101 -> "A"
+        case 90..=100 -> "A"
         case 80..90 -> "B"
         case _ && score >= 0 -> "C"
         case _ -> "invalid"
@@ -898,7 +898,7 @@ func grade = (int score, out string) {
 
 func is_letter = (char c, out bool) {
     return match c {
-        case 'a'..'{', 'A'..'[' -> true
+        case 'a'..='z', 'A'..='Z' -> true
         case _ -> false
     }
 }

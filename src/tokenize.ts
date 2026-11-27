@@ -38,6 +38,8 @@ export const COMPOUND_SYMBOLS = [
 export const LONG_COMPOUND_SYMBOLS = [
 	// Variadic
 	"...",
+	// Inclusive range (patterns only)
+	"..=",
 ];
 
 interface TokenizeStatus {

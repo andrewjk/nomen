@@ -282,11 +282,11 @@ func f = (Point p, out int) {
 });
 
 describe("range patterns", () => {
-	test("ranges test a half-open interval on every backend", async () => {
+	test("ranges test a half-open or closed interval on every backend", async () => {
 		const input = `${SHAPE}
 func grade = (int score, out string) {
     return match score {
-        case 90..101 -> "A"
+        case 90..=100 -> "A"
         case 80..90 -> "B"
         case 0..80 -> "C"
         case _ -> "invalid"
@@ -295,7 +295,7 @@ func grade = (int score, out string) {
 
 func size = (Shape s, out string) {
     return match s {
-        case .circle(0..10) -> "small circle"
+        case .circle(0..=9) -> "small circle"
         case .circle(r) -> "circle \\{r}"
         case .rect(w, h) && w * h >= 100 -> "big rect"
         case _ -> "rect"
@@ -304,22 +304,22 @@ func size = (Shape s, out string) {
 
 func letter = (char c, out bool) {
     return match c {
-        case 'a'..'{', 'A'..'[' -> true
+        case 'a'..='z', 'A'..'[' -> true
         case _ -> false
     }
 }
 
-Console.write_line("\\{grade(95)} \\{grade(90)} \\{grade(89)} \\{grade(12)} \\{grade(-1)} \\{grade(101)}")
+Console.write_line("\\{grade(95)} \\{grade(100)} \\{grade(90)} \\{grade(89)} \\{grade(12)} \\{grade(-1)} \\{grade(101)}")
 Console.write_line(size(Shape.circle(9)))
 Console.write_line(size(Shape.circle(10)))
 Console.write_line(size(Shape.rect(10, 10)))
 Console.write_line(size(Shape.rect(2, 3)))
-Console.write_line("\\{letter('q')} \\{letter('Z')} \\{letter('1')}")
+Console.write_line("\\{letter('q')} \\{letter('z')} \\{letter('Z')} \\{letter('1')}")
 `;
 		await build_and_check_output(
 			input,
 			"match_range_patterns",
-			"A A B C invalid invalid\nsmall circle\ncircle 10\nbig rect\nrect\ntrue true false\n",
+			"A A A B C invalid invalid\nsmall circle\ncircle 10\nbig rect\nrect\ntrue true true false\n",
 			false,
 			{ js: true },
 		);
