@@ -26,7 +26,7 @@ import Type from "../../nodes/Type.ts";
 import { emit_free, emit_strdup } from "./audit.ts";
 import { emit_asm } from "./code_buffer.ts";
 import { allocate_stack_space } from "./stack_var.ts";
-import { emit_var_address, emit_var_load } from "./stack_var.ts";
+import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts";
 import { emit_string_pair_load_at, emit_strdup_string, emit_pair_store_to } from "./string_pair.ts";
 import {
 	get_enum_payload_offset,
@@ -2839,13 +2839,17 @@ export function mark_moved_if_struct(
 		(!!status.function_param_regs?.has(var_name) && is_struct_type(var_type.name, status));
 	if (!is_local && !has_anchor && !is_class_param) return;
 	// An `Array<T>` buffer moved into a `mv` parameter (an owning struct's
-	// auto-init field): the new owner frees it, so the donor's scope-exit
-	// free is suppressed. (Returns keep their own heap-array path.)
+	// auto-init field): the new owner frees it. The move may sit on one
+	// branch only, so the donor's scope-exit free can't be dropped
+	// statically (the other path would leak): clear the donor's slot HERE,
+	// at runtime, and null-guard its walks like an `Array<T>?` local's — the
+	// moved path frees nothing, every other path frees the buffer. (This
+	// runs after the call consumed the argument; `xzr` keeps the call's
+	// result registers intact. Returns keep their own heap-array path.)
 	if (!opts?.for_return && is_local && status.heap_array_vars?.has(var_name)) {
-		const decl = all_scope_frames(status)
-			.flat()
-			.find((d) => d.name === var_name);
-		if (decl) decl.moved_to_owner = true;
+		emit_var_store(status, "xzr", var_name, 8);
+		if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();
+		status.nullable_heap_array_vars.add(var_name);
 		return;
 	}
 	const is_struct = is_struct_type(var_type.name, status);

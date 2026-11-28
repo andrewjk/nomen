@@ -425,3 +425,35 @@ pub func main = () {
 		);
 	});
 });
+
+describe("moving an Array<T> into an owner", () => {
+	test("a move on one branch still frees the array on the other", async () => {
+		await run(
+			"array_field_conditional_move",
+			`
+mv struct Holder {
+	var Array<int> xs
+}
+
+func big = (int x, out bool) {
+	return x > 2
+}
+
+func run = (int n) {
+	const a = Array.with(1, 3)
+	if big(n) {
+		const h = Holder(mv a)
+		Console.write_line("held \\{h.xs.length}")
+	}
+	Console.write_line("done")
+}
+
+pub func main = () {
+	run(1)
+	run(5)
+}
+`,
+			"done\nheld 3\ndone\n",
+		);
+	});
+});

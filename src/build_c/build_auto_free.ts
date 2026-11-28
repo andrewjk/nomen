@@ -688,8 +688,12 @@ export function free_scoped_declarations(
 				status.code += "\n// Auto-free\n";
 				commented = true;
 			}
-			// An `Array<T>?` local may hold null: guard the walk and free.
-			if (dec.type.is_nullable_array) status.code += `if (${cname}) {\n`;
+			// An `Array<T>?` local may hold null, and so may a donor moved
+			// into an owner on some path (c_moved_heap_arrays): guard the
+			// walk and free.
+			const null_guard =
+				!!dec.type.is_nullable_array || !!status.c_moved_heap_arrays?.has(dec.name);
+			if (null_guard) status.code += `if (${cname}) {\n`;
 			if (dec.type.elem) {
 				// NESTED array: the buffer's slots are row POINTERS owned by
 				// this outer buffer — walk the rows recursively (a string or
@@ -745,7 +749,7 @@ export function free_scoped_declarations(
 				}
 				status.code += `free(${cname});\n`;
 			}
-			if (dec.type.is_nullable_array) status.code += `}\n`;
+			if (null_guard) status.code += `}\n`;
 		}
 		// Stack (fixed-size) C arrays: the backing array is not malloc'd, but
 		// each element may own heap data (string / class / struct needing

@@ -840,12 +840,6 @@ frees the buffer, and so does a field reassignment
   teardown would free the buffer the field now holds. A real transfer
   needs the callee teardown to skip a param that was moved into a field,
   on both backends.
-- **Conditional moves are static on aarch64.** A heap-array donor moved
-  into an owning constructor (`Holder(mv a)`) is marked
-  `transferred_to_outer` (`mark_moved_if_struct`,
-  `src/build_aarch64/utils/auto_destroy.ts`). A move inside one branch
-  therefore also skips the free on the other path, which leaks; it never
-  double-frees.
 
 ## `view string` parameters can't hold a string array's view
 

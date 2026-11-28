@@ -608,6 +608,11 @@ export default interface BuildStatus {
 	 * free_scoped_declarations before the reclaim runs.
 	 */
 	pending_mv_owns_sets?: string[];
+	/** Heap `Array<T>` locals moved into an owner (a `mv` param) on some
+	 *  path: the move clears the local (`a = NULL;` at the statement
+	 *  boundary), so its scope-exit free is null-guarded instead of
+	 *  dropped. */
+	c_moved_heap_arrays?: Set<string>;
 	/**
 	 * C only. Self-report from build_assignment_node's string-FIELD store
 	 * path: its braced lowering (`{ …; field = temp; }`) is the statement's

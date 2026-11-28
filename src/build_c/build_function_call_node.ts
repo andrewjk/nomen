@@ -982,6 +982,24 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				// unset post-monomorphization); this gate covers generic
 				// bodies the check-time filter can't see into.
 				const tname = decl_hit?.frame[decl_hit.index].type?.name ?? (param as ValueNode).type?.name;
+				// A heap `Array<T>` local handed to a `mv` parameter (an
+				// owning struct's field): the new owner frees the buffer. The
+				// move may sit on one branch only, so the donor's free can't be
+				// dropped statically — clear the donor at the statement
+				// boundary instead, and its scope-exit free (null-guarded)
+				// reclaims the buffer only on the paths that kept it.
+				const hit_decl = decl_hit?.frame[decl_hit.index];
+				if (
+					hit_decl?.type?.storage_kind === "heap_array" &&
+					!hit_decl.type.is_ref &&
+					status.heap_array_vars?.has(vname)
+				) {
+					if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
+					status.pending_mv_owns_sets.push(`${c_function_name(vname)} = NULL;`);
+					if (!status.c_moved_heap_arrays) status.c_moved_heap_arrays = new Set();
+					status.c_moved_heap_arrays.add(vname);
+					continue;
+				}
 				if (tname === "string") {
 					// The convention's exceptions (`#init`, generic monos,
 					// nullable params) keep the copy convention: their callee

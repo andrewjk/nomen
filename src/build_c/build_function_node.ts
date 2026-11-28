@@ -142,6 +142,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.moved = new Set();
 	const old_pending_mv_owns = status.pending_mv_owns_sets;
 	status.pending_mv_owns_sets = undefined;
+	const old_moved_heap_arrays = status.c_moved_heap_arrays;
+	status.c_moved_heap_arrays = undefined;
 	const old_borrow_only = status.c_borrow_only_strings;
 	status.c_borrow_only_strings = scan_borrow_only_strings(node);
 	// Shared with the aarch64 backend: string vars that receive a heap value
@@ -797,6 +799,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.c_alias_owns_flags = old_alias_owns_flags;
 	status.c_mv_owns_flags = old_mv_owns_flags;
 	status.pending_mv_owns_sets = old_pending_mv_owns;
+	status.c_moved_heap_arrays = old_moved_heap_arrays;
 	status.alias_decl_frames = old_alias_decl_frames;
 	status.class_alias_vars = old_class_alias_vars;
 	status.class_alias_source_map = old_class_alias_source_map;
