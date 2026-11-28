@@ -86,5 +86,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus): 
 	const resolved = (node as unknown as { resolved_function?: Parameters<typeof function_label>[0] })
 		.resolved_function;
 	if (resolved) return function_label(resolved);
+	const slot = status.slot_aliases?.get(value);
+	if (slot) return slot.read;
 	return js_name(value);
 }

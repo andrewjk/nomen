@@ -45,6 +45,13 @@ export default interface BuildStatus {
 	/** The CURRENT function's `ref` parameter names (boxed in JS); the
 	 *  assignment builder writes through the box. */
 	ref_params?: Set<string>;
+	/** `ref` element borrows of a JS VALUE type (`ref string s = ss.at(i)`,
+	 *  lowered to `slot_ptr` / `get_ptr`), by name → how to read the slot
+	 *  (`__slot_0[__sloti_1]`, `__slot_0.get(__sloti_1)`) and, when it is
+	 *  not an lvalue, how to store into it. A JS string is a value, so a
+	 *  plain `let s = ss[i]` would rebind on store; reads and writes of the
+	 *  name go through the slot instead, like the native slot alias. */
+	slot_aliases?: Map<string, { read: string; write?: (value: string) => string }>;
 	/** Checker-hoisted temps by name (`_param_0` → its initializer). The JS
 	 *  backend INLINES these at each reference instead of hoisting a `const`
 	 *  to the statement boundary: evaluation order and loop-fresh values then

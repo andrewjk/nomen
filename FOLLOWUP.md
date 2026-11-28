@@ -581,41 +581,20 @@ synchronously rather than being skipped:
 These are semantic divergences, not crashes: a cross-compiled program runs
 deterministically, single-threaded.
 
-## JS backend: array assignment aliases, native deep-copies
+## Stack-array bindings alias on every backend
 
-Recorded 2026-11-25. `var ys = xs` on an array binds a second name for the
-SAME JS array on the js backend — `ys.set(0, 99)` is visible through `xs`.
-The C/aarch64 backends deep-copy the element storage, so the same program
-prints the original value natively and the mutated one on js. The SPEC's
-"Copies, Moves and Borrows" table documents the native contract ("copy");
-the js mapping needs a copy-on-bind (or an alias model with shared-ownership
-checks) to match.
-
-## JS backend: scalar closure capture sees later writes
-
-Recorded 2026-11-25. The SPEC (and the native backends) copy scalars into a
-closure at capture — a later write to the donating local is not seen. The js
-backend's closure environment reads the live variable, so `var a = 1; var
-func (out int) f = () => a; a = 2; f()` returns 2 on js and 1 natively.
-Verified against the native build (prints 1) and `run --arch js` (prints 2).
-The fix is to snapshot captured scalars into the closure object at creation,
-matching the "capture is taken once" contract.
-
-## JS backend: `ref string` element-borrow stores rebind the local
-
-Recorded 2026-11-26 (surfaced by the slot-store closure, a332f0c4). On the
-native backends a `ref string s = list.at(i)` alias names the container's
-own slot, so `s = "b"` writes through (`at_or(0, "?")` reads `"b"`). The js
-backend lowers the borrow to `let s = ss[idx]` — JS strings are VALUES — so
-`s = "b"` rebinds the local only and the container still reads `"a"`
-(verified: native prints `b b b`, js prints `a b a`). Struct element borrows
-on js DO alias (list elements are JS objects; `p.id = 9` reaches the list),
-so this is string-specific. Before the slot store landed the spelling was a
-compile error on every backend, so no js program could depend on it; it now
-compiles everywhere and silently loses the store on js. The fix family is
-the same as the array-assignment entry above: either reject the
-borrow-then-store shape on js, or model string slots as a cell (an object
-wrapper) so aliases can observe writes.
+Recorded 2026-11-25 as a JS-only gap; re-checked 2026-11-28. The heap
+`Array<T>` half is closed: a bare `var ys = xs` is now a compile error
+("would share its buffer --> transfer it with `mv xs`, or bind a copy"),
+so no backend aliases a heap array. A STACK array still aliases, and on
+all three backends: `var a = [1, 2, 3]; var b = a; b.set(1, 50)` prints
+`50 50` (C emits `long *b = a;`, aarch64 binds the same storage, JS the
+same array object). SPEC's "Copies, Moves and Borrows" table says arrays
+copy on binding. A fix copies the element storage when a `var` binds (or
+`=` assigns) a stack array from a place — `long b[N]; memcpy(...)` on C,
+a frame copy on aarch64, `.slice()` / `__copy` on JS — with string rows
+needing an ownership decision (rodata literals vs owned rows). Making only
+JS copy would just move the divergence.
 
 ## Use Fira Code in the bitmap share-card fallback
 

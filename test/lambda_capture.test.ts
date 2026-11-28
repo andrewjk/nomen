@@ -71,14 +71,18 @@ import System
 
 pub func main = () {
 	var int n = 5
+	var bool on = true
 	var func (out int) get = (out int) => n
+	var func (out bool) seen = (out bool) => on
 	n = 99
-	Console.write("\\{get()}")
+	on = false
+	Console.write("\\{get()} \\{seen()}")
 }
 `,
 			"lambda_capture_snapshot",
-			"5",
+			"5 true",
 			true,
+			{ audit: true, js: true },
 		);
 	});
 });

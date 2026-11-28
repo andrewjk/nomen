@@ -1,7 +1,9 @@
 import { get_built_in_type } from "../built_in_types.ts";
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
+import type AccessNode from "../nodes/AccessNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type Type from "../nodes/Type.ts";
-import { emit, expr } from "./build_node.ts";
+import { emit, expr, next_temp } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { js_name } from "./names.ts";
 import { copy_if_value_struct, wrap_for_type } from "./types.ts";
@@ -9,6 +11,9 @@ import { copy_if_value_struct, wrap_for_type } from "./types.ts";
 /** Emit a `var`/`const` declaration. Uninitialized locals get the type's
  *  zero value (JS `let x;` would be `undefined`, which no Nomen value is). */
 export default function build_declaration_node(node: DeclarationNode, status: BuildStatus): void {
+	// A redeclared name no longer aliases an earlier slot.
+	status.slot_aliases?.delete(node.name);
+	if (emit_value_slot_alias(node, status)) return;
 	const keyword = node.declaration === "const" ? "const" : "let";
 	const name = js_name(node.name);
 	const raw = node.value ? expr(node.value, status) : zero_value(node.type);
@@ -34,4 +39,40 @@ function zero_value(type: Type | undefined): string {
 		default:
 			return "null";
 	}
+}
+
+/**
+ * `ref string s = ss.at(i)` (the checker's `slot_ptr` element borrow, or a
+ * Map value's `get_ptr`) of a JS value type (strings and scalars): pin the
+ * container and the index/key in temps and make the name an alias for the
+ * slot, so a store through `s` lands in the container as it does natively.
+ * (A struct element is a JS object — the plain binding already aliases it.)
+ */
+function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): boolean {
+	const value = node.value;
+	if (!value || value.node_type !== "access") return false;
+	const access = value as AccessNode;
+	if (access.access.node_type !== "access_func") return false;
+	const call = access.access as AccessFunctionCallNode;
+	const is_list = call.name === "slot_ptr";
+	if ((!is_list && call.name !== "get_ptr") || call.params.length !== 1) return false;
+	if (!node.type || node.type.is_array || node.type.is_view || !get_built_in_type(node.type.name)) {
+		return false;
+	}
+	const container = next_temp(status, "slot");
+	const index = next_temp(status, "sloti");
+	emit(status, `const ${container} = ${expr(access.target, status)};`);
+	const key = expr(call.params[0], status);
+	emit(status, `const ${index} = ${is_list ? `Number(${key})` : key};`);
+	if (!status.slot_aliases) status.slot_aliases = new Map();
+	status.slot_aliases.set(
+		node.name,
+		is_list
+			? { read: `${container}[${index}]` }
+			: {
+					read: `${container}.get(${index})`,
+					write: (v) => `${container}.set(${index}, ${v})`,
+				},
+	);
+	return true;
 }

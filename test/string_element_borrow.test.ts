@@ -37,6 +37,7 @@ pub func main = (Init init) {
 			"string_elem_borrow_list_store",
 			"first second second",
 			true,
+			{ audit: true, js: true },
 		);
 	});
 
@@ -62,6 +63,7 @@ pub func main = (Init init) {
 			"string_elem_borrow_self_read",
 			"head-more-more head-more-more",
 			true,
+			{ audit: true, js: true },
 		);
 	});
 
@@ -85,6 +87,7 @@ pub func main = (Init init) {
 			"string_elem_borrow_loop_store",
 			"iter4 iter4",
 			true,
+			{ audit: true, js: true },
 		);
 	});
 
@@ -105,6 +108,7 @@ pub func main = (Init init) {
 			"string_elem_borrow_map_store",
 			"uno uno",
 			true,
+			{ audit: true, js: true },
 		);
 	});
 });

@@ -28,14 +28,21 @@ export default function build_assignment_node(node: AssignmentNode, status: Buil
 	}
 
 	const operator = node.operator ?? "=";
+	// A Map value borrow is not a JS lvalue: store through the map.
+	const slot =
+		node.left_value.node_type === "value"
+			? status.slot_aliases?.get((node.left_value as ValueNode).value)
+			: undefined;
+	const store = (target: string, v: string): string =>
+		slot?.write ? `${slot.write(v)};` : `${target} = ${v};`;
 	if (operator !== "=" && operator.endsWith("=")) {
 		// Compound assignment: the arithmetic wraps at the target's width.
 		const base_op = operator.slice(0, -1);
 		const target = stamped_type(node.left_value)?.name;
 		const combined = wrap_int_expression(`(${left} ${base_op} ${right})`, target);
-		emit(status, `${left} = ${combined};`);
+		emit(status, store(left, combined));
 	} else {
-		emit(status, `${left} = ${wrap_for_type(right, stamped_type(node.left_value))};`);
+		emit(status, store(left, wrap_for_type(right, stamped_type(node.left_value))));
 	}
 	write_back_ref_param(node, status);
 }

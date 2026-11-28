@@ -1,5 +1,7 @@
+import { get_built_in_type } from "../built_in_types.ts";
 import { specialization_key } from "../nodes/FunctionNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type Type from "../nodes/Type.ts";
 import { capture_body, emit, emit_function_statements } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { function_label, js_name } from "./names.ts";
@@ -16,7 +18,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	}
 	if (!node.has_body) return;
 	const old_ref_params = status.ref_params;
+	const old_slot_aliases = status.slot_aliases;
 	status.ref_params = new Set();
+	status.slot_aliases = undefined;
 	const params = node.params.map((param) => boxed_param_signature(param, status)).join(", ");
 	emit(status, `function ${function_label(node)}(${params}) {`);
 	status.indent += 1;
@@ -25,6 +29,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
+	status.slot_aliases = old_slot_aliases;
 }
 
 /** A `ref` non-self parameter is passed as a box (`{ v }`); the JS parameter
@@ -66,15 +71,26 @@ export function build_function_expression(node: FunctionNode, status: BuildStatu
 	});
 	const fn = `function (${params}) {\n${body}${"\t".repeat(status.indent)}}`;
 
-	// Nomen copies a captured value struct when the closure is created (a
-	// later write to the source is not seen). JS closures capture bindings,
-	// so shadow each such capture with a `__copy` via IIFE parameters.
-	const copied = (node.captures ?? []).filter(
-		(capture) => !capture.is_move && is_value_struct(capture.type?.name, status),
-	);
-	if (copied.length === 0) return fn;
-	const names = copied.map((capture) => js_name(capture.name));
-	return `((${names.join(", ")}) => ${fn})(${names.map((name) => `__copy(${name})`).join(", ")})`;
+	// Nomen takes a capture once, when the closure is created: a later write
+	// to the source is not seen (a value struct is copied; a scalar is just
+	// its value). JS closures capture bindings, so shadow each such capture
+	// with an IIFE parameter — `__copy` for a value struct.
+	const snapshots = (node.captures ?? []).flatMap((capture) => {
+		if (capture.is_move || capture.type?.is_ref) return [];
+		const name = js_name(capture.name);
+		if (is_value_struct(capture.type?.name, status)) return [{ name, value: `__copy(${name})` }];
+		if (is_scalar_capture(capture.type)) return [{ name, value: name }];
+		return [];
+	});
+	if (snapshots.length === 0) return fn;
+	const names = snapshots.map((s) => s.name).join(", ");
+	return `((${names}) => ${fn})(${snapshots.map((s) => s.value).join(", ")})`;
+}
+
+/** A built-in scalar (or `string`, an immutable JS value) captured by value. */
+function is_scalar_capture(type: Type | undefined): boolean {
+	if (!type || type.is_array || type.is_view) return false;
+	return !!get_built_in_type(type.name);
 }
 
 /** A `ref` parameter other than the `self` receiver. The parser records `ref`
