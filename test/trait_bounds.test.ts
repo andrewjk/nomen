@@ -115,9 +115,11 @@ struct Holder<T: Named> {
 var Holder<int> h = Holder<int>(0)
 `;
 		const parsed = parse(input);
-		expect(parsed.errors.some((e) => e.message.includes("does not conform to bound 'Named'"))).toBe(
-			true,
+		const error = parsed.errors.find((e) =>
+			e.message.includes("does not conform to bound 'Named'"),
 		);
+		// Reported at the type argument (the use site), not the declaration.
+		expect(error?.line).toBe(10);
 	});
 
 	test("unknown trait bound is rejected at the declaration", () => {

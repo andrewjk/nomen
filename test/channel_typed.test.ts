@@ -1,6 +1,7 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { compile_module } from "./spec/_helpers.ts";
 
 // Typed Channel<T>: the element type is checked at every send/receive, and
 // the payload rides one queue whatever T is (a string is copied in and
@@ -61,5 +62,16 @@ if flags.receive() {
 }
 `;
 		await build_and_check_output(input, "channel_typed_mixed", "ada 42\n", false, { js: true });
+	});
+
+	test("an unsupported element type is an error at the use site", () => {
+		const errors = compile_module(`
+pub func main = () {
+	var ch = Channel<float>()
+	ch.send(1.5)
+}
+`);
+		const error = errors.find((e) => e.message.startsWith("Channel<float> is not supported"));
+		expect(error?.line).toBe(4);
 	});
 });

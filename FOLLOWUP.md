@@ -893,6 +893,4 @@ Not done:
 `Channel<T>` accepts integer types, `bool`, `char`, payload-less enums and
 `string` (check error otherwise — `reject_unsupported_channel_element`). The
 raw queue moves a two-word payload through integer registers; floats (d0) and
-wider or resource-owning structs need per-type copy/destroy support. The
-unsupported-type error is reported at the library declaration, not the
-instantiation site (monomorphize has no call node).
+wider or resource-owning structs need per-type copy/destroy support.
