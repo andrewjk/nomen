@@ -16,7 +16,6 @@ import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_box_type } from "./box.ts";
-import { mangled_label } from "./function_overload.ts";
 import { destroy_releases, type_owns_heap } from "./ownership.ts";
 
 /** Whether `type` is an `Array<T>` field that `Array.copy()` can copy: its
@@ -454,9 +453,9 @@ export function synthesize_copy_method(struct: StructNode, status: CheckStatus):
  * custom logic with arguments the copy doesn't have): a private, bodyless
  * field-wise `#init` — the auto constructor's shape, which every backend
  * already lowers — stamped `is_copy_shell_init` so only the synthesized copy
- * may call it. Undefined when the struct already has a usable constructor
- * shape, or when the shell would share its parameter types with a written `#init`
- * (overload resolution could pick either).
+ * may call it (overload resolution skips it, and it has its own label, so
+ * its parameter types may match a written `#init`'s). Undefined when the
+ * struct already has a usable constructor shape.
  */
 function copy_shell_init(struct: StructNode): FunctionNode | undefined {
 	if (struct.is_class || struct.is_generic || struct.is_simple_type) return undefined;
@@ -477,9 +476,5 @@ function copy_shell_init(struct: StructNode): FunctionNode | undefined {
 		return param;
 	});
 	func.is_static = true;
-	// A written `#init` with the same parameter types would share the
-	// overload's label (and resolution could pick either).
-	const label = mangled_label(func, struct.name);
-	if (inits.some((f) => mangled_label(f, struct.name) === label)) return undefined;
 	return func;
 }

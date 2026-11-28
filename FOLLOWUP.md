@@ -821,13 +821,11 @@ frees the buffer, and so does a field reassignment
 
 - **`Array.copy()` rejects elements with no copy story.** Nested arrays,
   strings, data `mv enum`s, `Box<T>`s and structs with a `copy()` are
-  deep-copied (`test/array_enum_elements.test.ts`,
-  `test/array_box_elements.test.ts`, `test/copy_init_params.test.ts`). A
-  struct whose written `#init`s all take other parameters gets a private
-  field-wise constructor for its synthesized `copy()`, except when a written
-  `#init` has exactly the fields' parameter types (the two overloads would
-  share a label). That struct stays without a `copy()`; renaming its
-  overload's label scheme would close the gap.
+  deep-copied, including structs whose `#init` takes other parameters
+  (`test/array_enum_elements.test.ts`, `test/array_box_elements.test.ts`,
+  `test/copy_init_params.test.ts`). A struct with a `List<Box<T>>` field is
+  still rejected (`test/array_copy.test.ts`): `List.copy()` has no clone
+  story for `Box` elements, unlike `Array`.
 
 ## `view string` parameters can't hold a string array's view
 
@@ -856,3 +854,13 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
+
+## Override base call may miss an overloaded `#init`'s label (aarch64)
+
+A base-bearing override literal `[ .. Pair("x"), a = "override" ]` emitted
+`bl Pair_init` (the `mangled_name ?? <Struct>_init` fallback) while the
+struct's `#init` was built as `Pair_init__string`, because the synthesized
+copy shell had made it look overloaded. `is_overloaded` now ignores the shell,
+so that case links. But a struct with two WRITTEN `#init`s probably hits the
+same fallback if the override path never sets `mangled_name` on the base
+call. This is unverified; probe it with `test/override_ctor_displaced.test.ts`-style code.

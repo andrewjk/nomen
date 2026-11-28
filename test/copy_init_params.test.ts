@@ -101,6 +101,43 @@ test("+ and * copy the elements", async () => {
 	);
 });
 
+test("an #init with the fields' own parameter types", async () => {
+	await build_and_check_output(
+		`import System
+
+mv struct N {
+	mv string s
+
+	#init = (ref self, string name) {
+		self.s = name + "!"
+	}
+}
+
+func run = () {
+	var a = N("a" + "b")
+	const b = a.copy()
+	var xs = Array.with(N("c"), 2)
+	const ys = xs.copy()
+	xs.set(0, N("d"))
+	Console.write("\\{a.s} \\{b.s} ")
+	for y of ys {
+		Console.write("\\{y.s} ")
+	}
+	Console.write("\\{xs.at(0).s}")
+}
+
+pub func main = () {
+	run()
+	Console.write_line("")
+}
+`,
+		"copy_init_params_matching",
+		"ab! ab! c! c! d!\n",
+		true,
+		{ js: true, audit: true },
+	);
+});
+
 test("the field-wise constructor is not callable", () => {
 	const system = get_library(path.resolve("core"));
 	const errors = parse(

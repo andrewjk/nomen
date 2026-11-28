@@ -155,11 +155,7 @@ pub func main = () {
 		const errors = parse(
 			`import System
 mv struct S {
-	mv string s
-
-	#init = (ref self, string name) {
-		self.s = name + "!"
-	}
+	mv List<Box<int>> xs
 }
 
 func dup = (Array<S> a) {

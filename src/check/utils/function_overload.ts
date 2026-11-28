@@ -42,7 +42,10 @@ function types_match(param_type: Type, arg_type: Type): boolean {
 }
 
 export function is_overloaded(struct: StructNode, func_name: string): boolean {
-	return struct.functions.filter((f) => f.name === func_name).length > 1;
+	// The copy shell has its own label (mangled_label) and is never resolved
+	// by overloading, so it doesn't make a written `#init` overloaded: that
+	// `#init` keeps its plain `<Struct>_init` label wherever it's called from.
+	return struct.functions.filter((f) => f.name === func_name && !f.is_copy_shell_init).length > 1;
 }
 
 function sanitize_label(name: string): string {
@@ -50,6 +53,11 @@ function sanitize_label(name: string): string {
 }
 
 export function mangled_label(func: FunctionNode, struct_name: string): string {
+	// The private field-wise `#init` a synthesized `copy()` builds with
+	// (copy_synthesis) has its own label: its parameter types may match a
+	// written `#init`'s exactly. (`<Struct>__…` — a method label is
+	// `<Struct>_<name>`, and an `#init` overload's `<Struct>_init__<types>`.)
+	if (func.is_copy_shell_init) return `${struct_name}__copy_init`;
 	const non_self = func.params.filter((p) => !p.is_self_param);
 	const func_name = sanitize_label(func.name);
 	if (non_self.length === 0) return `${struct_name}_${func_name}`;
