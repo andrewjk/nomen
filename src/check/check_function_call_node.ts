@@ -544,9 +544,11 @@ function reject_unsupported_channel_element(element: Type, start: number, status
 	const built_in = get_built_in_type(name);
 	const is_plain_enum = status.enums.some((e) => e.name === name && !e.has_associated_data);
 	// A non-`mv` struct is bitwise-copyable (the checker rejects a Copyable
-	// struct whose fields own heap memory).
+	// struct whose fields own heap memory); a `mv` struct moves in (`send`
+	// takes `mv T`, zeroing the sender's storage) and an undrained node is
+	// destroyed through `T_drop`.
 	const is_value_struct = status.structs.some(
-		(s) => s.name === name && !s.is_simple_type && !s.is_generic && !s.is_class && !s.is_owning,
+		(s) => s.name === name && !s.is_simple_type && !s.is_generic && !s.is_class,
 	);
 	const supported =
 		!element.is_array &&
@@ -555,7 +557,7 @@ function reject_unsupported_channel_element(element: Type, start: number, status
 	if (supported) return;
 	add_error(
 		status,
-		`Channel<${name}> is not supported — a channel carries a number, bool, char, a payload-less enum, string or a non-mv struct; send an index or id and keep the value elsewhere`,
+		`Channel<${name}> is not supported — a channel carries a number, bool, char, a payload-less enum, string or a struct; send an index or id and keep the value elsewhere`,
 		start,
 	);
 }
@@ -3060,6 +3062,24 @@ function substitute_raw_in_node(
 			// Substitute T_destroy placeholder with the monomorphized element's
 			// destroy symbol (e.g. HandleBuffer<Animal>.#destroy calls Animal_destroy).
 			value = value.replace(new RegExp(`\\b${param}_destroy\\b`, "g"), `${type}_destroy`);
+			// T_TAKES_OWNERSHIP / T_drop: a value-struct element that owns
+			// resources (the Nomen-body flag of the same name, for raw bodies).
+			// `T_drop` is its destroy symbol; without one it names a symbol that
+			// always links, since an asm dead arm stays in place (Channel's
+			// drain of undelivered nodes).
+			const owning_struct =
+				!!struct_node &&
+				!struct_node.is_class &&
+				!struct_node.is_generic &&
+				struct_needs_destroy(struct_node, { structs, ...tables } as StructTable);
+			value = value.replace(
+				new RegExp(`\\b${param}_TAKES_OWNERSHIP\\b`, "g"),
+				owning_struct ? "1" : "0",
+			);
+			value = value.replace(
+				new RegExp(`\\b${param}_drop\\b`, "g"),
+				owning_struct ? `${type}_destroy` : pure_asm ? "_free" : "free",
+			);
 			// Delegated-callee tokens: raw bodies in chunked containers
 			// (StableList's directory chunks) reach the element buffer's mono'd
 			// methods through a stack view. The glued symbol

@@ -36,7 +36,8 @@ targets.
   observes the cancel flag at its next checkpoint after acquiring.
 - **`Channel<T>`** — typed blocking FIFO queue (`send` / `receive`, checked
   against `T`: a number type, `bool`, `char`, a payload-less enum, `string`
-  or a non-`mv` struct; a string or struct is copied in and moved out). An **mv struct**
+  or a struct; a string or plain struct is copied in and moved out, a `mv`
+  struct moves in and out). An **mv struct**
   (Phase R tranche 3 — handle/counter fields, movable, `#destroy` drains).
   Fibers do not block on
   it: an empty `receive` parks the fiber on the channel's wait list

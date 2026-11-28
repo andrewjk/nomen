@@ -422,18 +422,36 @@ var r = readings.receive()   // a copy: r.sensor, r.value
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("a mv struct channel moves the value", () => {
+		const input = `
+mv struct Job {
+    mv string label
+    var int cost
+}
+
+var jobs = Channel<Job>()
+var job = Job("resize", 3)
+jobs.send(mv job)              // job is moved; using it now is an error
+jobs.send(Job("crop", 1))      // a temporary needs no \`mv\`
+
+var next = jobs.receive()      // the receiver owns next.label
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("an unsupported element type is an error", () => {
 		const input = `
-mv struct Named {
-	mv string name
+enum Shape {
+	case circle(int radius)
+	case dot
 }
 
 pub func main = () {
-	var ch = Channel<Named>()
+	var ch = Channel<Shape>()
 }
 `;
 		const errors = compile_module(input);
-		expect(errors[0].message).toContain("Channel<Named> is not supported");
+		expect(errors[0].message).toContain("Channel<Shape> is not supported");
 	});
 });
 

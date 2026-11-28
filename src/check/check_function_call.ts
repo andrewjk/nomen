@@ -1081,7 +1081,17 @@ export default function check_function_call(
 		// still governs, so their `mv T` params don't demand the keyword
 		// for value-struct args.
 		const param_transfers = !!(node as FunctionCallNode).move_owned_param_indices?.includes(i);
+		// `Channel<string>.send` copies the string into its queue node (the
+		// sender keeps its own), so a bare string argument needs no `mv`; its
+		// `mv T` parameter exists for a `mv` struct element, which moves in.
+		const scope_struct = func.scope as StructNode | undefined;
+		const channel_copies_string =
+			func.name === "send" &&
+			func_param.type.name === "string" &&
+			scope_struct?.name === "Channel" &&
+			!!scope_struct.is_library;
 		const param_is_owning_struct =
+			!channel_copies_string &&
 			func_param.is_moved &&
 			!func_param.type.is_nullable &&
 			!!func_param.type.name &&

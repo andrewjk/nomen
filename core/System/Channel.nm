@@ -6,10 +6,11 @@
 // first word, a `string` fills two with its fat (ptr, len) pair, and a value
 // struct is byte-copied whole. What the payload is, is a compile-time fact
 // of the instantiation (`T_NEEDS_STRDUP` / `T_FAT` / `T_IS_VALUE_STRUCT` /
-// `T_IS_FLOAT`), so there is no per-message tag: `#destroy` frees
-// undelivered payloads only for a string channel. Only non-`mv` structs are
-// accepted (the checker's rule): they own nothing, so a byte copy is a
-// full copy.
+// `T_IS_FLOAT` / `T_TAKES_OWNERSHIP`), so there is no per-message tag:
+// `#destroy` frees an undelivered string and destroys an undelivered `mv`
+// struct (`T_drop`). A non-`mv` struct owns nothing, so a byte copy is a
+// full copy; a `mv` struct MOVES in — `send` takes `mv T` and zeroes the
+// sender's storage once the node holds the bytes.
 //
 // String payloads are copied in and moved out: `send` duplicates a string
 // value into the node (the sender keeps its own string), and `receive`
@@ -37,7 +38,7 @@
 
 /**
  * A typed, thread-safe queue for passing values between tasks: first in, first out, unbounded.
- * `T` is a number type, `bool`, `char`, a payload-less enum, `string` or a non-`mv` struct.
+ * `T` is a number type, `bool`, `char`, a payload-less enum, `string` or a struct.
  * `receive` waits until a message arrives (inside a fiber it parks rather than blocking).
  * Channels are the preferred way for tasks to communicate.
  **/
@@ -124,7 +125,7 @@ pub mv struct Channel<T> {
 	 * Add `value` to the end of the queue. Never blocks. A string is copied in (the sender
 	 * keeps its own string).
 	 **/
-	pub func send = (self, T value) {
+	pub func send = (self, mv T value) {
 		#if META.arch == "c" {
 			#raw {
 				// The payload area is sized for T (at least the two-word default).
@@ -139,6 +140,11 @@ pub mv struct Channel<T> {
 				if (_v.ptr) _v = nomen_str_dup(_v);
 				#endif
 				memcpy(n->value, &_v, sizeof(T));
+				#if T_TAKES_OWNERSHIP
+				// A `mv` struct moved in: the node owns its resources now, so zero
+				// the sender's storage (its scope-exit destroy becomes a no-op).
+				memset((void *)&(*value), 0, sizeof(T));
+				#endif
 				n->next = NULL;
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
 				if (self->tail) {
@@ -203,6 +209,14 @@ pub mv struct Channel<T> {
 				ldr x1, [sp, #0]
 				mov x2, #T_SIZE
 				bl _memcpy
+				mov x9, #T_TAKES_OWNERSHIP
+				cmp x9, #0
+				b.eq 6f
+				// A `mv` struct moved in: zero the sender's storage.
+				ldr x0, [sp, #0]
+				mov x1, #0
+				mov x2, #T_SIZE
+				bl _memset
 				6:
 				ldr x2, [sp, #16]         // node
 				str xzr, [x2, #0]         // node->next = NULL
@@ -352,6 +366,9 @@ pub mv struct Channel<T> {
 						#if T_NEEDS_STRDUP
 						if (n->value[0]) free((void *)n->value[0]);
 						#endif
+						#if T_TAKES_OWNERSHIP
+						T_drop((T *)n->value);
+						#endif
 						free(n);
 						n = next;
 					}
@@ -385,6 +402,13 @@ pub mv struct Channel<T> {
 				cbz x0, 2f
 				bl _free
 				2:
+				mov x9, #T_TAKES_OWNERSHIP
+				cmp x9, #0
+				b.eq 10f
+				ldr x0, [sp, #0]          // node
+				add x0, x0, #8            // &node->value: a `mv` struct's destroy
+				bl T_drop
+				10:
 				ldr x0, [sp, #0]          // node
 				bl _free
 				ldr x1, [sp, #8]          // next

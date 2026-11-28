@@ -149,18 +149,125 @@ Console.write_line("\\{stamps} \\{sum}")
 		});
 	});
 
-	test("an unsupported element type is an error at the use site", () => {
-		const errors = compile_module(`
+	test("a mv struct channel moves the value in and out", async () => {
+		const input = `
 mv struct Named {
 	mv string name
+	var int id
+}
+
+var ch = Channel<Named>()
+var first = Named("ad" + "a", 1)
+ch.send(mv first)
+ch.send(Named("bob", 2))
+ch.send(Named("never received", 3))
+const a = ch.receive()
+const b = ch.receive()
+Console.write_line("\\{a.name} \\{a.id} \\{b.name} \\{b.id}")
+`;
+		await build_and_check_output(input, "channel_typed_mv_struct", "ada 1 bob 2\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("a mv struct owning a list moves through a channel", async () => {
+		const input = `
+mv struct Batch {
+	mv List<int> items
+	var int id
+}
+
+func make = (int id, int n, out Batch) {
+	var items = List<int>()
+	for i of 0..n {
+		items.push(i + id)
+	}
+	return Batch(mv items, id)
+}
+
+var ch = Channel<Batch>()
+ch.send(make(10, 3))
+ch.send(make(20, 2))
+ch.send(make(30, 5))
+const b = ch.receive()
+var sum = 0
+for v of b.items {
+	sum += v
+}
+Console.write_line("\\{b.id} \\{b.items.length} \\{sum}")
+`;
+		await build_and_check_output(input, "channel_typed_mv_struct_list", "10 3 33\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("a mv struct channel across a thread", async () => {
+		const input = `
+mv struct Job {
+	mv string label
+	var int cost
+}
+
+func producer = (Channel<Job> ch) {
+	for i of 0..4 {
+		ch.send(Job("job " + i.to_string(), i * 10))
+	}
+}
+
+var ch = Channel<Job>()
+async {
+	var t = Thread(producer(ch)).start()
+	t.wait()
+}
+var total = 0
+var chars = 0
+for i of 0..4 {
+	const j = ch.receive()
+	total += j.cost
+	chars += j.label.length
+}
+Console.write_line("\\{chars} \\{total}")
+`;
+		await build_and_check_output(input, "channel_typed_mv_struct_thread", "20 60\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("a mv struct send needs mv and gives the value up", () => {
+		const prelude = `
+mv struct Job {
+	mv string label
+	var int cost
 }
 
 pub func main = () {
-	var ch = Channel<Named>()
-	ch.send(Named("a"))
+	var jobs = Channel<Job>()
+	var job = Job("resize", 3)
+`;
+		const bare = compile_module(`${prelude}	jobs.send(job)\n}\n`);
+		expect(bare.map((e) => e.message)).toContain("Missing 'mv' keyword for mv parameter 'value'");
+		const reuse = compile_module(
+			`${prelude}	jobs.send(mv job)\n	Console.write_line(job.label)\n}\n`,
+		);
+		expect(reuse.length).toBeGreaterThan(0);
+		expect(compile_module(`${prelude}	jobs.send(mv job)\n}\n`)).toEqual([]);
+	});
+
+	test("an unsupported element type is an error at the use site", () => {
+		const errors = compile_module(`
+enum Shape {
+	case circle(int radius)
+	case dot
+}
+
+pub func main = () {
+	var ch = Channel<Shape>()
 }
 `);
-		const error = errors.find((e) => e.message.startsWith("Channel<Named> is not supported"));
-		expect(error?.line).toBe(8);
+		const error = errors.find((e) => e.message.startsWith("Channel<Shape> is not supported"));
+		expect(error?.line).toBe(9);
 	});
 });

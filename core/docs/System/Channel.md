@@ -3,7 +3,8 @@
 ## `class Channel<T>`
 
 A typed, thread-safe, blocking FIFO queue for passing values between tasks. `T` is a
-number type, `bool`, `char`, a payload-less enum, `string` or a non-`mv` struct.
+number type, `bool`, `char`, a payload-less enum, `string` or a struct
+(a `mv` struct moves in with `send(mv value)`).
 
 **Members:**
 

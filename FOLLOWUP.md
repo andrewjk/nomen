@@ -886,11 +886,3 @@ Not done:
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
-
-## `Channel<T>` of `mv` structs
-
-`Channel<T>` accepts number types, `bool`, `char`, payload-less enums, `string`
-and non-`mv` structs (copied whole into the node). `mv` / resource-owning
-structs, enums with payloads, arrays and nullables are still a check error
-(`reject_unsupported_channel_element`): they need a per-type move-in and a
-destroy hook for undrained nodes.

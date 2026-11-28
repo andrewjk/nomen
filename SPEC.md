@@ -4956,10 +4956,9 @@ bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
 hands the whole queue to the receiver.
 
 `T` is a number type, `bool`, `char`, a payload-less enum, `string` or a
-non-`mv` struct. A struct is copied into the queue whole, so the sender keeps
-its own value. Any other element type (a `mv` struct, an enum with a payload,
-an array, a nullable) is a compile error; send an index or id and keep the
-value elsewhere.
+struct. A struct is copied into the queue whole, so the sender keeps its own
+value. Any other element type (an enum with a payload, an array, a nullable)
+is a compile error; send an index or id and keep the value elsewhere.
 
 ```
 struct Reading {
@@ -4978,6 +4977,24 @@ async {
 }
 
 var r = readings.receive()   // a copy: r.sensor, r.value
+```
+
+A `mv` struct moves through the channel instead: `send` takes it with `mv`
+(the sender gives it up), `receive` hands the receiver ownership, and a
+message that is never received is destroyed with the channel.
+
+```
+mv struct Job {
+    mv string label
+    var int cost
+}
+
+var jobs = Channel<Job>()
+var job = Job("resize", 3)
+jobs.send(mv job)              // job is moved; using it now is an error
+jobs.send(Job("crop", 1))      // a temporary needs no `mv`
+
+var next = jobs.receive()      // the receiver owns next.label
 ```
 
 A `string` is copied into the queue node on send, so the
