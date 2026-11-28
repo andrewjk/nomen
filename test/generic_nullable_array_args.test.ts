@@ -278,6 +278,32 @@ Console.write_line("\\{b?.x ?? -1} \\{c?.x ?? -1}")
 	"-1 7\n",
 );
 
+// A string element read is an owned copy, not a borrow: it outlives the
+// element's removal (the audit runtime would flag a shared buffer as a
+// double free), so it needs no invalidation.
+run(
+	"string_read_outlives_removal",
+	`
+func run = () {
+	var names = List<string>()
+	names.push("x".copy())
+	const a = names.at_or_panic(0)
+	names.remove_at_or_panic(0)
+	var tags = List<string?>()
+	tags.push("y".copy())
+	const b = tags.at_or_panic(0)
+	tags.remove_at_or_panic(0)
+	var m = Map<int, string>()
+	m.set(1, "z".copy())
+	const c = m.get_or_panic(1)
+	m.remove(1)
+	Console.write_line("\\{a} \\{b ?? ""} \\{c}")
+}
+run()
+`,
+	"x y z\n",
+);
+
 // An element read out of a wrapped list is a borrow of the list exactly as
 // it is for a plain `List<W>` whose `W` holds an array: holding it past a
 // mutation of the list is rejected, re-fetching after is fine.
