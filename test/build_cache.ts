@@ -19,6 +19,12 @@ import { current_lib_source_hash } from "./system_lib";
  * - `fresh` records whether the precompiled system object the split decision
  *   depends on is usable, so a missing/stale `system.o` cannot replay a
  *   split-TU build.
+ *
+ * Pruning: every edit above starts a new GENERATION, and an entry from an
+ * older generation can never hit again. Entry files are named
+ * `<generation>.<key>.build.json`, and each save deletes its folder's entries
+ * (and leftover temp files) from other generations — so a folder holds only
+ * current entries instead of one dead copy per compiler edit.
  */
 
 /**
@@ -69,9 +75,42 @@ export interface CachedBuild {
 
 const CACHE_FILE = ".build.json";
 
+let generation: string | null = null;
+
+/** The current cache generation: harness version + compiler + library. */
+function cache_generation(): string {
+	if (generation !== null) return generation;
+	const h = crypto.createHash("sha256");
+	h.update(CACHE_VERSION);
+	h.update(compiler_source_hash());
+	h.update(current_lib_source_hash());
+	const current: string = h.digest("hex").slice(0, 12);
+	generation = current;
+	return current;
+}
+
 /** Per-key cache filename (folders can be shared by many programs). */
 function cache_file_for(folder: string, key: string): string {
-	return path.join(folder, `${key}${CACHE_FILE}`);
+	return path.join(folder, `${cache_generation()}.${key}${CACHE_FILE}`);
+}
+
+/** Delete `folder`'s cache entries and temp files from other generations. */
+function prune_stale_entries(folder: string): void {
+	const current = `${cache_generation()}.`;
+	let names: string[];
+	try {
+		names = fs.readdirSync(folder);
+	} catch {
+		return;
+	}
+	for (const name of names) {
+		if (!name.includes(CACHE_FILE) || name.startsWith(current)) continue;
+		try {
+			fs.unlinkSync(path.join(folder, name));
+		} catch {
+			// Already gone (a concurrent save pruned it) — nothing to do.
+		}
+	}
 }
 
 /** Compute the cache key for one (program, flags) combination. */
@@ -126,6 +165,7 @@ export function save_build(folder: string, key: string, build: CachedBuild): voi
 	const tmp = `${target}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
 	fs.writeFileSync(tmp, JSON.stringify({ key, build }));
 	fs.renameSync(tmp, target);
+	prune_stale_entries(folder);
 }
 
 /**
