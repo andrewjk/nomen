@@ -63,3 +63,29 @@ export function is_array_with_call(node: BaseNode | undefined): boolean {
 		call.resolved_function?.return_type?.storage_kind === "heap_array"
 	);
 }
+
+/**
+ * True for a data-enum binding read out of an array slot
+ * (`const t = xs.at(i)`, a `for t of xs` iterator): the slot keeps owning
+ * the payloads, so the binding is a borrow — its scope exit frees nothing.
+ */
+export function is_enum_element_read(
+	decl: { type?: { name?: string; is_array?: boolean }; value?: BaseNode },
+	enums: { name: string; has_associated_data?: boolean }[],
+): boolean {
+	if (!decl.type?.name || decl.type.is_array) return false;
+	if (!enums.some((e) => e.name === decl.type!.name && e.has_associated_data)) return false;
+	return is_array_element_read_value(decl.value);
+}
+
+/** Whether `value` reads an element of an array in place (`arr.at(i)`,
+ *  `arr.first()`, …): the result borrows the array's slot. */
+export function is_array_element_read_value(value: BaseNode | undefined): boolean {
+	if (!value || value.node_type !== "access") return false;
+	const af = (value as AccessNode).access;
+	if (af.node_type !== "access_func") return false;
+	const call = af as AccessFunctionCallNode;
+	if (!["at", "at_or_panic", "first", "last"].includes(call.name)) return false;
+	const target_type = ((value as AccessNode).target as { type?: { is_array?: boolean } }).type;
+	return !!target_type?.is_array;
+}

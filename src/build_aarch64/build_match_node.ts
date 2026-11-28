@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { is_array_element_read_value } from "../build_common/element_copy.ts";
 import { match_arms_alias_payload_yields } from "../build_common/string_return_analysis.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -148,8 +149,11 @@ export default function build_match_node(
 	// free the owned temp's payloads (tag-guarded, keeping a moved-out
 	// case's) on the way out.
 	const temp_name = `_match_scrutinee_${label}`;
+	// An array element read (`arr.at(i)`) borrows the slot: the array still
+	// owns those payloads, so the temp copy must not free them.
+	const scrutinee_borrowed = is_array_element_read_value(node.value);
 	const exit_reclaim =
-		scrutinee_is_temp && enum_with_data
+		scrutinee_is_temp && enum_with_data && !scrutinee_borrowed
 			? {
 					emit: () => {
 						status.stack_offsets!.set(temp_name, temp_blob_slot);
@@ -275,7 +279,7 @@ export default function build_match_node(
 	// owner outlives the match and keeps ownership. A case listed in
 	// `payload_moved_out` (the `try/catch` success arm) transferred its
 	// payload OUT as the match's value — the result owns it now.
-	if (scrutinee_is_temp && enum_with_data) {
+	if (scrutinee_is_temp && enum_with_data && !scrutinee_borrowed) {
 		status.stack_offsets!.set(temp_name, temp_blob_slot);
 		emit_enum_payload_frees(
 			status,

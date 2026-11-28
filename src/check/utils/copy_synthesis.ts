@@ -49,6 +49,10 @@ export function array_elements_copyable(
 	elem.type_args = type.type_args;
 	if (!type_owns_heap(elem, status)) return true;
 	if (is_box_type(name, status.structs)) return false;
+	// A `mv enum` with payloads deep-copies them (the enum copy convention:
+	// `<E>_copy` / `nomen_enum_copy_<E>`).
+	const en = status.enums.find((e) => e.name === name && e.has_associated_data);
+	if (en) return !!(en as { is_owning?: boolean }).is_owning;
 	const st = status.structs.find((s) => s.name === name);
 	if (!st || st.is_class || st.is_generic || st.is_simple_type) return false;
 	if (element_copy_struct(name, status.structs)) return true;

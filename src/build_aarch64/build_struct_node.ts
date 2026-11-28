@@ -984,7 +984,9 @@ function build_init_function(node: StructNode, status: BuildStatus) {
 			}
 		} else if (
 			!field.type.is_ref &&
-			status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
+			(field.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === field.type.name && e.has_associated_data))
 		) {
 			// Enum-with-data field: the argument arrives BY ADDRESS (the
 			// case-construction temp's blob — build_constructor_params passes
@@ -1525,7 +1527,9 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 			const spilled_is_structish =
 				!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
 				!!status.traits.find((t) => t.name === param.type.name) ||
-				!!status.enums.find((e) => e.name === param.type.name && e.has_associated_data);
+				!!(param.type.is_array
+					? undefined
+					: status.enums.find((e) => e.name === param.type.name && e.has_associated_data));
 			if (spilled_is_structish) {
 				status.function_struct_param_slots!.add(param.name);
 			}
@@ -2209,7 +2213,9 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			const is_struct_type =
 				!param.type.is_array_heap &&
 				(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
-					!!status.enums.find((e) => e.name === param.type.name && e.has_associated_data) ||
+					!!(param.type.is_array
+						? undefined
+						: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
 					!!status.traits.find((t) => t.name === param.type.name));
 			if (is_struct_type && callee_idx < callee_saved.length) {
 				const saved_reg = callee_saved[callee_idx++];
@@ -2421,7 +2427,9 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			const is_struct_type =
 				!param.type.is_array_heap &&
 				(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
-					!!status.enums.find((e) => e.name === param.type.name && e.has_associated_data) ||
+					!!(param.type.is_array
+						? undefined
+						: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
 					!!status.traits.find((t) => t.name === param.type.name));
 			if (!is_struct_type) {
 				// A `ref T` param receives an 8-byte pointer to the caller's
@@ -3094,7 +3102,9 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 					}
 					const is_structish =
 						!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
-						!!status.enums.find((e) => e.name === param.type.name && e.has_associated_data) ||
+						!!(param.type.is_array
+							? undefined
+							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
 						!!status.traits.find((t) => t.name === param.type.name);
 					if (is_structish || is_ref) {
 						status.function_struct_param_slots!.add(param.name);

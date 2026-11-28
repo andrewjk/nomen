@@ -2000,7 +2000,16 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				// An enum-with-data `mv` arg also keeps caller ownership: an
 				// mv Buffer/List store_T deep-copies its string payloads,
 				// so the caller's temp must still be reclaimed at scope exit.
-				if (tname && status.enums.find((e) => e.name === tname && e.has_associated_data)) continue;
+				// (An `Array<E>` is named by its element: it is a buffer move.)
+				const t_is_array = !!(
+					decl?.type?.is_array || (param as { type?: { is_array?: boolean } }).type?.is_array
+				);
+				if (
+					tname &&
+					!t_is_array &&
+					status.enums.find((e) => e.name === tname && e.has_associated_data)
+				)
+					continue;
 				// A TRANSFER param (a `mv T` parameter of a pass-by-value
 				// mv struct — see move_owned_param_indices): the callee's
 				// seeded records own the strings now, so the donor's records

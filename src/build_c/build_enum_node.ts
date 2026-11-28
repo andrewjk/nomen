@@ -168,7 +168,9 @@ function build_tagged_union_enum(
 					// walk it recursively through its free_payloads helper (the
 					// blob lives inline in the union).
 					const p_enum = p.type.name
-						? status.enums.find((e) => e.name === p.type.name && e.has_associated_data)
+						? p.type.is_array
+							? undefined
+							: status.enums.find((e) => e.name === p.type.name && e.has_associated_data)
 						: undefined;
 					if (p_enum) {
 						stmts.push(`${p_enum.name}_free_payloads(&v->_data._${c.name}.${p.name});`);

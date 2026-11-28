@@ -484,9 +484,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			// register like a struct param — trait-typed dispatch reads the
 			// receiver pointer from there.
 			const is_trait_type = !!status.traits.find((t) => t.name === param.type.name);
-			const is_enum_with_data = !!status.enums.find(
-				(e) => e.name === param.type.name && e.has_associated_data,
-			);
+			const is_enum_with_data = !!(param.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === param.type.name && e.has_associated_data));
 			if (
 				(is_struct_type || is_trait_type || is_enum_with_data) &&
 				callee_idx < callee_saved.length
@@ -987,7 +987,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 					const spilled_is_structish =
 						!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
 						!!status.traits.find((t) => t.name === param.type.name) ||
-						!!status.enums.find((e) => e.name === param.type.name && e.has_associated_data);
+						!!(param.type.is_array
+							? undefined
+							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data));
 					if (spilled_is_structish) {
 						status.function_struct_param_slots!.add(param.name);
 					}

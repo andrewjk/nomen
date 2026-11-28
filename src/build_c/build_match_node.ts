@@ -1,4 +1,5 @@
 import { enum_payload_destroy_struct } from "../build_common/destroy_analysis.ts";
+import { is_array_element_read_value } from "../build_common/element_copy.ts";
 import { match_arms_alias_payload_yields } from "../build_common/string_return_analysis.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -40,7 +41,9 @@ function owning_payload_cases(enum_node: EnumNode, status: BuildStatus) {
 				// A nested enum-with-data payload owns its own payloads — the
 				// reclaim walks it through its `<T>_free_payloads` helper (the
 				// same condition the enum-local auto-free uses).
-				!!status.enums.find((e) => e.name === p.type.name && e.has_associated_data),
+				!!(p.type.is_array
+					? undefined
+					: status.enums.find((e) => e.name === p.type.name && e.has_associated_data)),
 		),
 	);
 }
@@ -171,7 +174,12 @@ export default function build_match_node(
 		const temp = `_match_val_${match_temp_counter++}`;
 		status.code += `${c_type(enum_name)} ${temp} = ${value_expr_raw};\n`;
 		value_expr = temp;
-		if (owning_payload_cases(enum_node!, status).length) {
+		// An array element read (`arr.at(i)`) borrows the slot: the array
+		// still owns those payloads, so the temp must not free them.
+		if (
+			owning_payload_cases(enum_node!, status).length &&
+			!is_array_element_read_value(match_type)
+		) {
 			match_scrutinee_temps.push(temp);
 		}
 	}

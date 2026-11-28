@@ -186,9 +186,9 @@ function emit_load_deep_copy_fields(elem: StructNode, dst: string, status: Build
 		// Enum-with-data field whose payloads are all deep-copyable (no
 		// class/trait references): `<E>_copy` takes the enum BY VALUE and
 		// strdups the active case's string payloads.
-		const field_enum = status.enums.find(
-			(e) => e.name === field.type.name && e.has_associated_data,
-		);
+		const field_enum = field.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 		if (field_enum && enum_copy_is_deep(field_enum, status)) {
 			status.code += `${dst}.${field.name} = ${field_enum.name}_copy(${dst}.${field.name});\n`;
 		}
@@ -227,9 +227,9 @@ export function emit_load_owned_copies_destroy(
 			status.code += `${field_struct.name}_destroy(&${var_expr}.${field.name});\n`;
 			continue;
 		}
-		const field_enum = status.enums.find(
-			(e) => e.name === field.type.name && e.has_associated_data,
-		);
+		const field_enum = field.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 		if (field_enum && enum_copy_is_deep(field_enum, status)) {
 			status.code += `${field_enum.name}_free_payloads(&${var_expr}.${field.name});\n`;
 		}
@@ -767,9 +767,9 @@ function emit_reclaim_displaced_owned(
 			status.code += `}\n`;
 			continue;
 		}
-		const field_enum = status.enums.find(
-			(e) => e.name === field.type.name && e.has_associated_data,
-		);
+		const field_enum = field.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 		if (field_enum) {
 			emit_displaced_enum_reclaim(field_enum, slot_f, val_f, status);
 			continue;

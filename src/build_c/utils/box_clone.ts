@@ -110,9 +110,9 @@ function emit_pointee_owned_copies(
 			out.push(`${flv} = ${field_struct.name}_copy(&${flv});\n`);
 			continue;
 		}
-		const nested_enum = status.enums.find(
-			(e) => e.name === field.type.name && e.has_associated_data,
-		);
+		const nested_enum = field.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 		if (nested_enum && enum_copy_is_deep(nested_enum, status)) {
 			out.push(`${flv} = ${nested_enum.name}_copy(${flv});\n`);
 			continue;

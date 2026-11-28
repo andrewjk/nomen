@@ -820,9 +820,12 @@ frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
 - **`Array.copy()` rejects elements with no copy story.** Nested arrays,
-  strings and structs with a `copy()` are deep-copied; anything else that
-  owns heap memory (a `Box<T>`, a struct whose fields can't be copied) is
-  rejected, because the copy would share it.
+  strings, data `mv enum`s and structs with a `copy()` are deep-copied
+  (`test/array_enum_elements.test.ts` covers the enums). Two kinds are
+  still rejected, because the copy would share their heap memory: a
+  `Box<T>` element (or a struct with a `Box<T>` field), and a struct
+  whose `#init` takes parameters other than its fields (the synthesized
+  `copy()` can't call it).
 
 ## `view string` parameters can't hold a string array's view
 

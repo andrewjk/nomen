@@ -10,6 +10,7 @@ import {
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../../build_common/destroy_analysis.ts";
+import { is_enum_element_read } from "../../build_common/element_copy.ts";
 import {
 	direct_string_fields,
 	owns_strings_uniformly,
@@ -30,6 +31,7 @@ import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts"
 import { emit_string_pair_load_at, emit_strdup_string, emit_pair_store_to } from "./string_pair.ts";
 import {
 	get_enum_payload_offset,
+	get_enum_size,
 	get_field_has_offset,
 	get_field_offset,
 	get_field_offset_of_fields,
@@ -129,9 +131,9 @@ export function emit_borrow_carrier_owned_free(
 			}
 			// The enum payloads the load strdup'd: free them with the same
 			// tag-guarded walk the struct destroy uses for enum fields.
-			const field_enum = status.enums.find(
-				(e) => e.name === field.type.name && e.has_associated_data,
-			);
+			const field_enum = field.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 			if (field_enum && enum_copy_is_deep(field_enum, status)) {
 				emit_var_address(status, "x0", decl_name);
 				emit_asm(status, `add x0, x0, #${offset}\n`);
@@ -675,6 +677,29 @@ export function emit_heap_array_buffer_free(status: BuildStatus, type: Type): vo
 		emit_asm(status, `ldr x0, [sp], #16\n`);
 		emit_asm(status, `ldp x19, x20, [sp], #16\n`);
 	}
+	// Data-enum elements (an owning `mv enum`): free each slot's active-case
+	// payloads in place before the buffer goes.
+	const elem_enum = type.elem
+		? undefined
+		: status.enums.find((e) => e.name === type.name && e.has_associated_data);
+	if (elem_enum) {
+		const elem_size = get_enum_size(elem_enum.name, status);
+		const loop = `.Lhaf_eloop_${id}`;
+		const done = `.Lhaf_edone_${id}`;
+		emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
+		emit_asm(status, `str x0, [sp, #-16]!\n`);
+		emit_asm(status, `ldr x20, [x0]\n`);
+		emit_asm(status, `add x19, x0, #8\n`);
+		emit_asm(status, `${loop}:\n`);
+		emit_asm(status, `cbz x20, ${done}\n`);
+		emit_enum_payload_frees_at(status, elem_enum.name, "x19");
+		emit_asm(status, `add x19, x19, #${elem_size}\n`);
+		emit_asm(status, `sub x20, x20, #1\n`);
+		emit_asm(status, `b ${loop}\n`);
+		emit_asm(status, `${done}:\n`);
+		emit_asm(status, `ldr x0, [sp], #16\n`);
+		emit_asm(status, `ldp x19, x20, [sp], #16\n`);
+	}
 	// A nested array's slots are row buffers, each freed recursively.
 	const elem_row = type.elem as Type | undefined;
 	if (elem_is_string || elem_is_class || elem_row) {
@@ -908,7 +933,9 @@ export function emit_enum_payload_frees_at(
 		!p.type.is_array &&
 		!p.type.is_ref &&
 		!p.type.is_view &&
-		!!status.enums.find((e) => e.name === p.type.name && e.has_associated_data);
+		!!(p.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === p.type.name && e.has_associated_data));
 	const owning_cases = enum_node.cases.filter(
 		(c) =>
 			!skip_cases?.has(c.name) &&
@@ -1414,21 +1441,59 @@ function open_nullable_array_guard(status: BuildStatus, decl_name: string): () =
 	return () => emit_asm(status, `${skip}:\n`);
 }
 
-function emit_heap_array_decl_destroy(status: BuildStatus, decl_name: string): boolean {
+function emit_heap_array_decl_destroy(
+	status: BuildStatus,
+	decl_name: string,
+	elem_name?: string,
+): boolean {
 	if (!status.nullable_heap_array_vars?.has(decl_name)) {
-		return emit_heap_array_decl_destroy_body(status, decl_name);
+		return emit_heap_array_decl_destroy_body(status, decl_name, elem_name);
 	}
 	// An `Array<T>?` local may hold null: skip the walk and free.
 	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 	const skip = `.Lnha_skip_${id}`;
 	emit_var_load(status, "x0", decl_name, 8);
 	emit_asm(status, `cbz x0, ${skip}\n`);
-	const handled = emit_heap_array_decl_destroy_body(status, decl_name);
+	const handled = emit_heap_array_decl_destroy_body(status, decl_name, elem_name);
 	emit_asm(status, `${skip}:\n`);
 	return handled;
 }
 
-function emit_heap_array_decl_destroy_body(status: BuildStatus, decl_name: string): boolean {
+/** Free the active-case payloads of every slot of the heap `Array<E>` local
+ *  `decl_name` (E a data enum) — the buffer owns each element. Saves/uses
+ *  x19/x20 itself. */
+function emit_heap_enum_array_elems_free(
+	status: BuildStatus,
+	decl_name: string,
+	elem_name: string | undefined,
+): void {
+	const en = elem_name
+		? status.enums.find((e) => e.name === elem_name && e.has_associated_data)
+		: undefined;
+	if (!en) return;
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const loop = `.Lhea_${id}`;
+	const done = `.Lhea_done_${id}`;
+	emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
+	emit_var_load(status, "x0", decl_name, 8);
+	emit_asm(status, `cbz x0, ${done}\n`);
+	emit_asm(status, `ldr x20, [x0]\n`);
+	emit_asm(status, `add x19, x0, #8\n`);
+	emit_asm(status, `${loop}:\n`);
+	emit_asm(status, `cbz x20, ${done}\n`);
+	emit_enum_payload_frees_at(status, en.name, "x19");
+	emit_asm(status, `add x19, x19, #${get_enum_size(en.name, status)}\n`);
+	emit_asm(status, `sub x20, x20, #1\n`);
+	emit_asm(status, `b ${loop}\n`);
+	emit_asm(status, `${done}:\n`);
+	emit_asm(status, `ldp x19, x20, [sp], #16\n`);
+}
+
+function emit_heap_array_decl_destroy_body(
+	status: BuildStatus,
+	decl_name: string,
+	elem_name?: string,
+): boolean {
 	// An owned `mv Array<T>` param has no initializer to register its
 	// element kind from: free it by its type (the walk null-checks).
 	const param_type = status.owned_array_params?.get(decl_name);
@@ -1503,6 +1568,7 @@ function emit_heap_array_decl_destroy_body(status: BuildStatus, decl_name: strin
 		return true;
 	}
 	if (status.heap_array_vars?.has(decl_name)) {
+		emit_heap_enum_array_elems_free(status, decl_name, elem_name);
 		emit_asm(status, `str x19, [sp, #-16]!\n`);
 		emit_asm(status, `str x20, [sp, #-16]!\n`);
 		if (status.heap_struct_arrays?.has(decl_name)) {
@@ -1668,7 +1734,10 @@ export function emit_destroy_for_decl(
 	) {
 		return;
 	}
-	if (addr_offset === undefined && emit_heap_array_decl_destroy(status, decl_name)) {
+	if (
+		addr_offset === undefined &&
+		emit_heap_array_decl_destroy(status, decl_name, decl_type_name)
+	) {
 		return;
 	}
 
@@ -1771,7 +1840,11 @@ export function emit_destroy_for_decl(
 		// return-path cleanup, where the payload must still be reclaimed (the
 		// blob was not transferred — field stores took their own copies).
 		const decl_enum = status.enums.find((e) => e.name === decl_type_name && e.has_associated_data);
-		if (decl_enum && !is_nullable) {
+		// (An array element read borrows the slot — the array owns it.)
+		const borrowed = all_scope_frames(status).some((frame) =>
+			frame.some((d) => d.name === decl_name && is_enum_element_read(d, status.enums)),
+		);
+		if (decl_enum && !is_nullable && !borrowed) {
 			emit_var_address(status, "x0", decl_name);
 			emit_enum_payload_frees_at(status, decl_enum.name, "x0");
 		}
@@ -1932,7 +2005,9 @@ export function emit_field_destroys(
 		// `free_strings` — unlike plain string fields, enum payloads are
 		// always heap.
 		const field_enum = !field.type.is_ref
-			? status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
+			? field.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
 			: undefined;
 		if (field_enum) {
 			const actual_offset = base_offset !== undefined ? base_offset + offset : offset;
@@ -2315,11 +2390,14 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			// construction strdups string args) — free them, tag-guarded.
 			// RETURN-path cleanup never reaches here, so an enum local that
 			// was returned keeps its payload (ownership transferred).
-			const scope_enum = status.enums.find(
-				(e) => e.name === decl.type.name && e.has_associated_data,
-			);
+			const scope_enum = decl.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === decl.type.name && e.has_associated_data);
+			// (An array element read borrows the slot — the array owns it.)
 			if (scope_enum && !decl.type.is_array) {
-				emit_enum_payload_frees(status, scope_enum.name, decl.name);
+				if (!is_enum_element_read(decl, status.enums)) {
+					emit_enum_payload_frees(status, scope_enum.name, decl.name);
+				}
 				continue;
 			}
 			if (status.heap_string_arrays?.has(decl.name)) {
@@ -2380,6 +2458,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 					close_guard();
 					continue;
 				}
+				emit_heap_enum_array_elems_free(status, decl.name, decl.type.name);
 				if (status.heap_struct_arrays?.has(decl.name)) {
 					// Literal-built Array<owning struct>: destroy each element's
 					// fields, then fall through to the buffer free below.
@@ -2499,9 +2578,13 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 		}
 		// An enum-with-data local owns its string payloads (see the
 		// heap_slots branch above for the ownership contract).
-		const scope_enum = status.enums.find((e) => e.name === decl.type.name && e.has_associated_data);
+		const scope_enum = decl.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === decl.type.name && e.has_associated_data);
 		if (scope_enum && !decl.type.is_array) {
-			emit_enum_payload_frees(status, scope_enum.name, decl.name);
+			if (!is_enum_element_read(decl, status.enums)) {
+				emit_enum_payload_frees(status, scope_enum.name, decl.name);
+			}
 			continue;
 		}
 		if (status.heap_string_arrays?.has(decl.name)) {
@@ -2604,6 +2687,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 				close_guard();
 				continue;
 			}
+			emit_heap_enum_array_elems_free(status, decl.name, decl.type.name);
 			if (status.heap_struct_arrays?.has(decl.name)) {
 				// Literal-built Array<owning struct>: destroy each element's
 				// fields, then fall through to the buffer free below.

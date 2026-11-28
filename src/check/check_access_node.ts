@@ -514,7 +514,9 @@ function check_access_field_node(
 		}
 	}
 	// HACK:
-	if (!field) {
+	// (An array of enums is named by its element: `xs.length` on an
+	// `Array<Tag>` is the array's, not a case of `Tag`.)
+	if (!field && !target_type.is_array) {
 		// Are we accessing an enum case?
 		let enum_node = status.enums.find((e) => e.name === target_type.name);
 		if (enum_node?.is_generic) {
@@ -870,6 +872,16 @@ export function check_access_function_node(
 				if (!arg_type.name && first.node_type === "func_call") {
 					const declared = resolve_declared_struct((first as FunctionCallNode).name, status);
 					if (declared) arg_type = new Type(declared.name);
+				}
+				// An enum case (`Tag.none`, `Tag.name(s)`) is the enum's value.
+				if (
+					!arg_type.name &&
+					first.node_type === "access" &&
+					(first as AccessNode).target.node_type === "value"
+				) {
+					const enum_name = ((first as AccessNode).target as ValueNode).value;
+					const en = status.enums.find((e) => e.name === enum_name && !e.is_generic);
+					if (en) arg_type = new Type(en.name);
 				}
 				if (arg_type.name && !arg_type.is_array) {
 					const mono = monomorphize(array_struct, [arg_type], status);

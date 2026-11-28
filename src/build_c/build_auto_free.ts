@@ -5,7 +5,11 @@ import {
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
-import { is_array_copy_call, is_array_with_call } from "../build_common/element_copy.ts";
+import {
+	is_array_copy_call,
+	is_array_with_call,
+	is_enum_element_read,
+} from "../build_common/element_copy.ts";
 import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
@@ -70,7 +74,9 @@ export function emit_enum_payload_reclaim(
 		// A nested ENUM-with-data payload: walk it through its own
 		// free_payloads helper (the blob lives inline in the union).
 		const p_enum = p.type.name
-			? status.enums.find((e) => e.name === p.type.name && e.has_associated_data)
+			? p.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === p.type.name && e.has_associated_data)
 			: undefined;
 		if (!p_enum) return;
 		status.code += `${guard} { ${p_enum.name}_free_payloads(&${cname}._data._${c.name}.${p.name}); }\n`;
@@ -529,7 +535,11 @@ export function free_scoped_declarations(
 		// transfer their pointer, and a mv-struct payload's heap state is
 		// transferred). Reclaim the payload of the case actually stored,
 		// guarded by the tag.
-		if (!is_destructured_field_access && !dec.type.is_array) {
+		if (
+			!is_destructured_field_access &&
+			!dec.type.is_array &&
+			!is_enum_element_read(dec, status.enums)
+		) {
 			const enum_node = status.enums.find((e) => e.name === dec.type.name);
 			if (enum_node?.has_associated_data) {
 				const payload_cases = enum_node.cases.filter((c) =>
@@ -539,7 +549,9 @@ export function free_scoped_declarations(
 							payload_is_reference(p.type, status) ||
 							!!enum_payload_destroy_struct(p, status) ||
 							// A nested enum-with-data payload owns its own payloads.
-							!!status.enums.find((e) => e.name === p.type.name && e.has_associated_data),
+							!!(p.type.is_array
+								? undefined
+								: status.enums.find((e) => e.name === p.type.name && e.has_associated_data)),
 					),
 				);
 				if (payload_cases.length) {
@@ -733,6 +745,12 @@ export function free_scoped_declarations(
 					status.code += `for (long _i = 0; _i < ${cname}->length; _i++) {\n`;
 					status.code += `\t${elem_c_type}* _data = (${elem_c_type}*)((char*)${cname} + sizeof(struct Array_${elem_name}));\n`;
 					status.code += `\t${elem_name}_destroy(_data[_i]); free(_data[_i]);\n`;
+					status.code += `}\n`;
+				} else if (status.enums.some((e) => e.name === elem_name && e.has_associated_data)) {
+					// Data-enum elements own their payloads (the enum copy
+					// convention: every store deep-copies), like string slots.
+					status.code += `for (long _i = 0; _i < ${cname}->length; _i++) {\n`;
+					status.code += `\t${elem_name}_free_payloads(&((${elem_name}*)((char*)${cname} + sizeof(struct Array_${elem_name})))[_i]);\n`;
 					status.code += `}\n`;
 				} else if (elem_is_string) {
 					// Function-returned string arrays own each element (the fat
@@ -956,7 +974,9 @@ function emit_struct_destroys_inner(
 		// and every enum-field store takes mv copies via <Enum>_copy).
 		const field_enum =
 			!field.type.is_array && !field.type.is_view
-				? status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
+				? field.type.is_array
+					? undefined
+					: status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
 				: undefined;
 		if (field_enum) {
 			status.code += `${field_enum.name}_free_payloads(&${var_expr}.${field.name});\n`;
@@ -1156,6 +1176,10 @@ export function emit_heap_array_field_free(
 		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		status.code += `\tstruct ${elem_name}** _data = (struct ${elem_name}**)((char*)${owner_expr} + sizeof(struct Array_${elem_name}));\n`;
 		status.code += `\t${elem_name}_destroy(_data[${i}]); free(_data[${i}]);\n`;
+		status.code += `}\n`;
+	} else if (status.enums.some((e) => e.name === elem_name && e.has_associated_data)) {
+		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
+		status.code += `\t${elem_name}_free_payloads(&((${elem_name}*)((char*)${owner_expr} + sizeof(struct Array_${elem_name})))[${i}]);\n`;
 		status.code += `}\n`;
 	} else if (elem_name === "string") {
 		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;

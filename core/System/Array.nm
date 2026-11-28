@@ -74,6 +74,10 @@ pub struct Array<T>: Viewable {
 			self.set_owned(index, value)
 			return
 		}
+		if T_ENUM_OWNS {
+			self.set_enum(index, value)
+			return
+		}
 		unsafe {
 			if T_NEEDS_STRDUP {
 				// T is string: a fat value whose backing bytes must be
@@ -125,6 +129,36 @@ pub struct Array<T>: Viewable {
 				mov x2, x3
 				bl _memcpy
 				.Larray_set_owned_end:
+			}
+		}
+	}
+
+	// `set` for a `mv enum` element (T_ENUM_OWNS): the enum copy convention
+	// — the slot frees the payloads it held and keeps its own deep copy of
+	// `value`'s (the caller frees its own).
+	internal func set_enum = (ref self {}, int index, T value) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_ENUM_OWNS
+					T* _slot = &((T*)((char*)self + sizeof(*self)))[index];
+					T_enum_free(_slot);
+					*_slot = T_enum_copy(value);
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self (first elem), x1 = index, x2 = &value.
+				mov x3, #T_SIZE
+				mul x4, x1, x3
+				add x0, x19, x4             // x0 = &slot
+				stp x0, x2, [sp, #-16]!
+				bl T_enum_free              // free the displaced payloads
+				ldp x0, x1, [sp]
+				mov x2, #T_SIZE
+				bl _memcpy
+				ldp x0, x1, [sp], #16
+				bl T_enum_copy              // the slot's own payloads, in place
 			}
 		}
 	}
@@ -226,6 +260,8 @@ pub struct Array<T>: Viewable {
 						// An owning struct: every slot gets its own copy (the
 						// caller still owns, and destroys, the seed).
 						_data[i] = T_copy(&(value));
+					#elif T_ENUM_OWNS
+						_data[i] = T_enum_copy(value);
 					#else
 						_data[i] = value;
 					#endif
@@ -360,6 +396,26 @@ pub struct Array<T>: Viewable {
 			ldp x21, x22, [sp], #16
 
 			.Larray_with_end:
+			// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
+			// after the byte copy — give each slot its own, in place.
+			mov x7, #T_ENUM_OWNS
+			cmp x7, #1
+			b.ne .Larray_with_enum_done
+			stp x21, x22, [sp, #-16]!
+			mov x21, #0
+			.Larray_with_enum_loop:
+			cmp x21, x19
+			b.ge .Larray_with_enum_popped
+			mov x2, #T_SIZE
+			mul x0, x21, x2
+			add x0, x0, x20
+			add x0, x0, #8              // &slot[i]
+			bl T_enum_copy
+			add x21, x21, #1
+			b .Larray_with_enum_loop
+			.Larray_with_enum_popped:
+			ldp x21, x22, [sp], #16
+			.Larray_with_enum_done:
 			mov x0, x20                 // return heap pointer
 			add sp, sp, #16             // pop the parked value pair
 			ldp x19, x20, [sp], #16
@@ -386,6 +442,8 @@ pub struct Array<T>: Viewable {
 				for (long i = 0; i < _len; i++) {
 					#if T_HAS_COPY
 						_data[i] = T_copy(&_src[i]);
+					#elif T_ENUM_OWNS
+						_data[i] = T_enum_copy(_src[i]);
 					#elif T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(_src[i]);
 					#else
@@ -465,6 +523,23 @@ pub struct Array<T>: Viewable {
 				b .Larray_copy_struct_loop
 
 				.Larray_copy_end:
+				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
+				// after the byte copy — give each slot its own, in place.
+				mov x7, #T_ENUM_OWNS
+				cmp x7, #1
+				b.ne .Larray_copy_enum_done
+				mov x22, #0
+				.Larray_copy_enum_loop:
+				cmp x22, x21
+				b.ge .Larray_copy_enum_done
+				mov x2, #T_SIZE
+				mul x0, x22, x2
+				add x0, x0, x20
+				add x0, x0, #8              // &slot[i]
+				bl T_enum_copy
+				add x22, x22, #1
+				b .Larray_copy_enum_loop
+				.Larray_copy_enum_done:
 				mov x0, x20                 // return heap pointer
 				ldp x22, x23, [sp], #16
 				ldp x20, x21, [sp], #16
@@ -494,6 +569,8 @@ pub struct Array<T>: Viewable {
 					T* _src = i < _self_len ? &_a[i] : &_b[i - _self_len];
 					#if T_HAS_COPY
 						_data[i] = T_copy(_src);
+					#elif T_ENUM_OWNS
+						_data[i] = T_enum_copy(*_src);
 					#elif T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(*_src);
 					#else
@@ -592,6 +669,23 @@ pub struct Array<T>: Viewable {
 				b .Larray_add_struct_loop
 
 				.Larray_add_end:
+				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
+				// after the byte copy — give each slot its own, in place.
+				mov x7, #T_ENUM_OWNS
+				cmp x7, #1
+				b.ne .Larray_add_enum_done
+				mov x25, #0
+				.Larray_add_enum_loop:
+				cmp x25, x23
+				b.ge .Larray_add_enum_done
+				mov x2, #T_SIZE
+				mul x0, x25, x2
+				add x0, x0, x24
+				add x0, x0, #8              // &slot[i]
+				bl T_enum_copy
+				add x25, x25, #1
+				b .Larray_add_enum_loop
+				.Larray_add_enum_done:
 				mov x0, x24
 				ldp x26, x27, [sp], #16
 				ldp x24, x25, [sp], #16
@@ -621,6 +715,8 @@ pub struct Array<T>: Viewable {
 					T* _src = &_a[i % _self_len];
 					#if T_HAS_COPY
 						_data[i] = T_copy(_src);
+					#elif T_ENUM_OWNS
+						_data[i] = T_enum_copy(*_src);
 					#elif T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(*_src);
 					#else
@@ -713,6 +809,23 @@ pub struct Array<T>: Viewable {
 				b .Larray_mul_struct_loop
 
 				.Larray_mul_end:
+				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the source's
+				// after the byte copy — give each slot its own, in place.
+				mov x7, #T_ENUM_OWNS
+				cmp x7, #1
+				b.ne .Larray_mul_enum_done
+				mov x25, #0
+				.Larray_mul_enum_loop:
+				cmp x25, x23
+				b.ge .Larray_mul_enum_done
+				mov x2, #T_SIZE
+				mul x0, x25, x2
+				add x0, x0, x24
+				add x0, x0, #8              // &slot[i]
+				bl T_enum_copy
+				add x25, x25, #1
+				b .Larray_mul_enum_loop
+				.Larray_mul_enum_done:
 				mov x0, x24
 				ldp x25, x26, [sp], #16
 				ldp x23, x24, [sp], #16

@@ -403,9 +403,9 @@ function emit_load_deep_copy_fields(
 			// loaded copy owns them and its scope-exit destroy (which frees
 			// enum field payloads) reclaims its own, never the slot's. Mirrors
 			// the C backend's `<E>_copy` arm in emit_load_deep_copy_fields.
-			const field_enum = status.enums.find(
-				(e) => e.name === field.type.name && e.has_associated_data,
-			);
+			const field_enum = field.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 			if (field_enum && enum_copy_is_deep(field_enum, status)) {
 				emit_enum_payload_strdups_at(status, field_enum.name, sret, offset);
 			}
@@ -1495,9 +1495,9 @@ function collect_displaced_leaves_a64(
 				offset += size;
 				continue;
 			}
-			const field_enum = status.enums.find(
-				(e) => e.name === field.type.name && e.has_associated_data,
-			);
+			const field_enum = field.type.is_array
+				? undefined
+				: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 			if (field_enum) {
 				leaves.push({ offset: base + offset, kind: "enum", enum_node: field_enum, identities: [] });
 				offset += size;

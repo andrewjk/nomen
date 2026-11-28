@@ -3001,6 +3001,14 @@ function substitute_raw_in_node(
 			// legal bare argument to a `mv T` parameter — no `mv` keyword is
 			// demanded — so taking it would silently zero the caller's copy;
 			// those keep the copying store.
+			// T_ENUM_OWNS: true when the element is a `mv enum` with payloads
+			// (the enum copy convention: copies deep-copy, slots free their own).
+			if (vn.value === `${param}_ENUM_OWNS`) {
+				const en = tables.enums.find((e) => e.name === type && e.has_associated_data);
+				vn.value = en && (en as { is_owning?: boolean }).is_owning ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
 			if (vn.value === `${param}_TAKES_OWNERSHIP`) {
 				const st = structs.find((s) => s.name === type);
 				const takes =

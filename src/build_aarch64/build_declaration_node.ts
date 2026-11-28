@@ -2152,8 +2152,13 @@ export default function build_declaration_node(
 		);
 	}
 
-	// Check if type is an enum with associated data
-	const enum_type = status.enums.find((e) => e.name === node.type.name && e.has_associated_data);
+	// Check if type is an enum with associated data (an `Array<E>` is named
+	// by its element — it is the array, not an enum value)
+	const enum_type = node.type.is_array
+		? undefined
+		: node.type.is_array
+			? undefined
+			: status.enums.find((e) => e.name === node.type.name && e.has_associated_data);
 
 	if (enum_type) {
 		const enum_size = get_enum_size(node.type.name, status);
@@ -2204,7 +2209,9 @@ export default function build_declaration_node(
 				(node.value.node_type === "cast" && !!(node.value as CastNode).enum_case_conversion) ||
 				(node.value.node_type === "value" &&
 					(node.value as ValueNode).is_enum_shorthand &&
-					status.enums.find((e) => e.name === node.type.name && e.has_associated_data)) ||
+					(node.type.is_array
+						? undefined
+						: status.enums.find((e) => e.name === node.type.name && e.has_associated_data))) ||
 				// A `??` over a nullable enum-with-data call yields the chosen
 				// blob's ADDRESS in x0 (the struct-rvalue convention) — same
 				// blob copy.

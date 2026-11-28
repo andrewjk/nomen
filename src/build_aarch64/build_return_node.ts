@@ -1193,9 +1193,9 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			} else if (ret_struct && ret_src_is_field_read) {
 				for (const field of ret_struct.fields) {
 					if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
-					const field_enum = status.enums.find(
-						(e) => e.name === field.type.name && e.has_associated_data,
-					);
+					const field_enum = field.type.is_array
+						? undefined
+						: status.enums.find((e) => e.name === field.type.name && e.has_associated_data);
 					if (!field_enum) continue;
 					const field_off = get_field_offset(ret_struct.name, field.name, status);
 					emit_enum_payload_strdups_at(status, field_enum.name, "x8", field_off);

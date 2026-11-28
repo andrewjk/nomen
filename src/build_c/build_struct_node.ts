@@ -508,7 +508,10 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			} else if (
 				!field.type.is_ref &&
 				!field.type.is_view &&
-				status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
+				!field.type.is_array &&
+				(field.type.is_array
+					? undefined
+					: status.enums.find((e) => e.name === field.type.name && e.has_associated_data))
 			) {
 				// Enum-with-data field: take an OWNING copy of the incoming
 				// blob (the helper strdups the active case's string payloads)
@@ -1454,7 +1457,9 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 		// and every enum-field store takes mv copies via <Enum>_copy).
 		const field_enum =
 			!field.type.is_array && !field.type.is_view
-				? status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
+				? field.type.is_array
+					? undefined
+					: status.enums.find((e) => e.name === field.type.name && e.has_associated_data)
 				: undefined;
 		if (field_enum) {
 			status.code += `${field_enum.name}_free_payloads(&self->${field.name});\n`;

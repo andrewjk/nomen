@@ -1,7 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type Type from "../../nodes/Type.ts";
 import { emit_asm } from "./code_buffer.ts";
-import { get_struct_size } from "./struct_layout.ts";
+import { get_enum_size, get_struct_size } from "./struct_layout.ts";
 
 /**
  * Byte width of one element behind a `ptr T` — the same layout table the
@@ -16,6 +16,8 @@ export function pointer_element_size(elem: Type, status: BuildStatus): number {
 	if (name === "string") return 16;
 	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
 	if (struct && !struct.is_class) return get_struct_size(name, status);
+	// A data enum is a tag+payload blob.
+	if (is_data_enum(name, status)) return get_enum_size(name, status);
 	// Scalars and classes are one machine word; sub-word scalars (int8/16/32,
 	// bool, char) are handled by aarch64_size through their name.
 	return aarch64_scalar_size(name);
@@ -72,9 +74,9 @@ export function emit_index_load(elem: Type, status: BuildStatus) {
 		emit_asm(status, `ldp x0, x1, [x9]\n`);
 		return;
 	}
-	const is_struct = !!status.structs.find(
-		(s) => s.name === name && !s.is_simple_type && !s.is_class,
-	);
+	const is_struct =
+		!!status.structs.find((s) => s.name === name && !s.is_simple_type && !s.is_class) ||
+		is_data_enum(name, status);
 	if (is_struct && size > 8) {
 		emit_asm(status, `mov x0, x8\n`);
 		emit_asm(status, `mov x1, x9\n`);
@@ -100,9 +102,9 @@ export function emit_index_store(elem: Type, status: BuildStatus) {
 		emit_asm(status, `stp x0, x1, [x9]\n`);
 		return;
 	}
-	const is_struct = !!status.structs.find(
-		(s) => s.name === name && !s.is_simple_type && !s.is_class,
-	);
+	const is_struct =
+		!!status.structs.find((s) => s.name === name && !s.is_simple_type && !s.is_class) ||
+		is_data_enum(name, status);
 	if (is_struct && size > 8) {
 		emit_asm(status, `mov x1, x0\n`);
 		emit_asm(status, `mov x0, x9\n`);
@@ -159,4 +161,8 @@ export function scaled_load_instr(name: string, size: number): string | null {
 	if (size === 2) return signed ? `ldrsh x0, [x0, x1, lsl #1]` : `ldrh w0, [x0, x1, lsl #1]`;
 	if (size === 4) return signed ? `ldrsw x0, [x0, x1, lsl #2]` : `ldr w0, [x0, x1, lsl #2]`;
 	return `ldr x0, [x0, x1, lsl #3]`;
+}
+
+function is_data_enum(name: string | undefined, status: BuildStatus): boolean {
+	return !!name && status.enums.some((e) => e.name === name && e.has_associated_data);
 }

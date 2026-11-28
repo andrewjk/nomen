@@ -2061,6 +2061,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	const field_is_enum_with_data =
 		!!resolved_field_type &&
 		!field_type_obj?.is_ref &&
+		!field_type_obj?.is_array &&
 		!!status.enums.find((e) => e.name === resolved_field_type && e.has_associated_data);
 	const field_is_struct =
 		(!!resolved_field_type &&
@@ -2321,8 +2322,14 @@ function build_access_method(
 			!elem_struct.is_generic &&
 			target_type.storage_kind === "heap_array" &&
 			struct_needs_destroy(elem_struct, status);
+		// A data-enum element is a multi-word tag+payload blob: the library
+		// `at`/`set` (T_SIZE, the aggregate convention, T_ENUM_OWNS) handle it.
+		const data_enum_elem =
+			!target_type.elem &&
+			!!status.enums.find((e) => e.name === elem_type_name && e.has_associated_data);
 		const can_inline =
 			!set_owned_elem &&
+			!data_enum_elem &&
 			(!elem_struct?.is_class || target_type.elem) &&
 			(node.target.node_type === "value" || is_fixed_size_field || chained_receiver);
 		if (can_inline && nested_access && access_func.name === "set" && target_type.elem) {
