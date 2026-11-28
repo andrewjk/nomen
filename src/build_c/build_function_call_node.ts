@@ -741,8 +741,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			status.code += `_own; })`;
 			continue;
 		}
+		// A heap `Array<T>` param (a ctor's `Array<Leaf>` field) is the buffer
+		// pointer itself; its type name keys the ELEMENT struct.
 		const wants_address =
 			(!param_is_class &&
+				param_type.storage_kind !== "heap_array" &&
 				!!status.structs.find((s) => s.name === param_type.name && !s.is_simple_type)) ||
 			!!status.traits.find((t) => t.name === param_type.name) ||
 			is_ref_param;

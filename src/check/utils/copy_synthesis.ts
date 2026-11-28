@@ -118,7 +118,7 @@ export function struct_is_copyable(
 	// pre-pass runs BEFORE that detector) would otherwise recurse forever.
 	const seen = visited ?? new Set<string>();
 	if (struct_owns_resource(struct, status, seen)) return false;
-	if (!struct_needs_copy(struct, status)) return false;
+	if (!struct_needs_copy(struct, status, seen)) return false;
 	return struct_copy_ctor_args(struct) !== null;
 }
 
@@ -126,10 +126,15 @@ export function struct_is_copyable(
  *  a direct string field, a deep-copyable `List<T>` field, or a nested
  *  copyable struct field. A struct of flat values byte-copies soundly
  *  without a method. */
-function struct_needs_copy(struct: StructNode, status: CheckStatus): boolean {
+function struct_needs_copy(
+	struct: StructNode,
+	status: CheckStatus,
+	visited: Set<string> = new Set(),
+): boolean {
 	if (direct_string_fields(struct).length > 0) return true;
 	for (const field of struct.fields) {
-		if (heap_array_copyable(field.type, status)) return true;
+		// The visited set breaks an `Array<Self>` field's cycle.
+		if (heap_array_copyable(field.type, status, visited)) return true;
 		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 		if (field_copy_call(field.type, status)) return true;
 	}

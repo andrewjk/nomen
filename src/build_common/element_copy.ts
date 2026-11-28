@@ -48,3 +48,18 @@ export function is_array_copy_call(node: BaseNode | undefined): boolean {
 		!!call.resolved_function?.return_type?.is_array
 	);
 }
+
+/** True for `Array.with(v, n)`: every slot holds its own copy of the seed
+ *  (Array.with copies an owning element through its `copy()` — the checker
+ *  rejects one without), so its cleanup destroys them like `copy()`'s. */
+export function is_array_with_call(node: BaseNode | undefined): boolean {
+	if (!node || node.node_type !== "access") return false;
+	const af = (node as AccessNode).access;
+	if (af.node_type !== "access_func") return false;
+	const call = af as AccessFunctionCallNode;
+	return (
+		call.name === "with" &&
+		call.params.length === 2 &&
+		call.resolved_function?.return_type?.storage_kind === "heap_array"
+	);
+}

@@ -148,6 +148,10 @@ function owns_strings_via_destroy(struct: StructNode): boolean {
 export function has_struct_fields_with_destroy(struct: StructNode, table: StructTable): boolean {
 	for (const field of struct.fields) {
 		if (field.type.is_ref) continue;
+		// A heap-array field is the owner's own buffer (counted by
+		// struct_has_owned_heap_array_field), not an embedded struct — and
+		// recursing into its ELEMENT would loop on `Array<Self>`.
+		if (field.type.storage_kind === "heap_array") continue;
 		const field_struct = resolve_struct_type(field.type, table);
 		if (!field_struct) continue;
 		if (field_struct.is_class) return true;

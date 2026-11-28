@@ -201,6 +201,25 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			check_for_loop_node(for_loop, for_status);
 			return;
 		}
+		// A heap `Array<T>` reached through a field chain (`self.kids`): the
+		// pre-check gate above can't see a field's type, and the raw-array
+		// fallthrough has no compile-time length to bound the loop (the C
+		// build iterated zero times). Same index-loop desugar as a local.
+		if (
+			list_type.storage_kind === "heap_array" &&
+			!is_enumerable &&
+			!for_loop.item_is_ref &&
+			for_loop.list.node_type === "access" &&
+			chain_is_call_free(for_loop.list) &&
+			!!list_type.name &&
+			for_status.structs.some(
+				(s) => s.name === "Array_" + list_type.name && s.functions.some((f) => f.name === "at"),
+			)
+		) {
+			desugar_array_for_loop(for_loop, list_type, list_type.elem, for_status);
+			check_for_loop_node(for_loop, for_status);
+			return;
+		}
 		const chained_list_elem = list_element_type(list_type, for_status);
 		if (chained_list_elem && !is_enumerable && chain_is_call_free(for_loop.list)) {
 			if (for_loop.item_is_ref) {

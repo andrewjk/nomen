@@ -844,10 +844,18 @@ frees the buffer, and so does a field reassignment
   strings and structs with a `copy()` are deep-copied; anything else that
   owns heap memory (a `Box<T>`, a struct whose fields can't be copied) is
   rejected, because the copy would share it.
-- **`Array<Self>` fields crash the compiler.** `mv struct Node { var
-Array<Node> kids }` overflows the stack in `layout_type_alignment` /
-  `layout_struct_size` (`src/build_common/layout.ts`), with or without a
-  `copy()`. Seen while adding nested `Array.copy()`.
+- **`Array.set` on owning value-struct elements.** `set` byte-copies the
+  value into the slot (`core/System/Array.nm`): the displaced element is
+  never destroyed (leak), and when the element has no direct string fields
+  the caller still destroys its argument temp, so the slot dangles (seen
+  with `kids.set(1, Node(5, Array<Node>()))` on C: stale frees at exit).
+  Strings and flat structs are fine. Needs `set` to destroy the displaced
+  slot and take ownership of (or copy) the value, on both backends.
+- **`Array<Self>` with a user `#destroy` (C).** The C element destroy for
+  an `Array<Self>` field calls the generated `<T>_destroy` to break the
+  recursion (`DESTROYS_IN_PROGRESS`, `src/build_c/build_auto_free.ts`). A
+  struct with its own `#destroy` has no generated walk, so its nested
+  elements' fields would be skipped.
 - **`mv Array<T>` parameters don't transfer into fields.** Storing one
   (`self.items = mv other`) is rejected, because the callee's moved-param
   teardown would free the buffer the field now holds. A real transfer

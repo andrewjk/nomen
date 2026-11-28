@@ -175,7 +175,7 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	for (const st of struct_nodes) {
 		const d = new Set<string>();
 		for (const f of st.fields) {
-			if (f.type.is_view) continue;
+			if (f.type.is_view || f.type.storage_kind === "heap_array") continue;
 			// A generic field type keys its registered mono (`List<int>` →
 			// `List_int`) — the same name the member type lowers to (the bare
 			// generic is not in struct_nodes, so the dep would be dropped and
@@ -310,6 +310,23 @@ function generate_enum_definition(node: EnumNode, status: BuildStatus): string {
 	return out;
 }
 
+/**
+ * A struct member's companion C type. A `view T` field is the universal
+ * (ptr, len) slice value — every view lowers to nomen_view regardless of its
+ * element type. A dynamic `Array<T>` field is one buffer-pointer word (the
+ * aarch64 layout's 8 bytes) — never the element by value, which would both
+ * mis-size the member and, for `Array<Self>`, name the incomplete typedef.
+ * A generic field type with concrete args (`List<ClickBinding> clicks`) keys
+ * the registered mono (`List_ClickBinding`) — the bare generic would lower
+ * to `void *` and every member access in a raw body would mis-type (mirrors
+ * the C backend's mono rewrite).
+ */
+function member_c_type(type: Type, status: BuildStatus): string {
+	if (type.is_view) return "nomen_view";
+	if (type.storage_kind === "heap_array") return "void *";
+	return payload_type(mono_struct_name(type, status), status);
+}
+
 function generate_struct_definition(struct: StructNode, status: BuildStatus): string {
 	let out = `typedef struct ${struct.name}\n{\n`;
 	out += `void *_vt;\n`;
@@ -317,22 +334,10 @@ function generate_struct_definition(struct: StructNode, status: BuildStatus): st
 	// fields through C's naturally-aligned layout of THIS typedef, so the
 	// member order must match the aarch64 offset walk (`layout_fields`).
 	for (const field of packed_own_fields(struct)) {
-		// A `view T` field is the universal (ptr, len) slice value — every
-		// view lowers to nomen_view regardless of its element type. A generic
-		// field type with concrete args (`List<ClickBinding> clicks`) keys the
-		// registered mono (`List_ClickBinding`) — the bare generic would
-		// lower to `void *` and every member access in a raw body would
-		// mis-type (mirrors the C backend's mono rewrite).
-		const member_type = field.type.is_view
-			? "nomen_view"
-			: payload_type(mono_struct_name(field.type, status), status);
-		out += `${member_type} ${field.name};\n`;
+		out += `${member_c_type(field.type, status)} ${field.name};\n`;
 	}
 	for (const field of packed_trait_extra_fields(struct, status.traits)) {
-		const member_type = field.type.is_view
-			? "nomen_view"
-			: payload_type(mono_struct_name(field.type, status), status);
-		out += `${member_type} ${field.name};\n`;
+		out += `${member_c_type(field.type, status)} ${field.name};\n`;
 	}
 	out += `} ${nm(struct.name)};\n`;
 	return out;

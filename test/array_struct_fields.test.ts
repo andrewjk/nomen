@@ -312,3 +312,116 @@ mv struct Names {
 		);
 	});
 });
+
+describe("struct-element Array<T> fields", () => {
+	test("are constructed, iterated and reassigned", async () => {
+		await run(
+			"array_field_struct_elems",
+			`
+struct Leaf {
+	var int v
+}
+
+mv struct Node {
+	var int v
+	var Array<Leaf> kids
+
+	func total = (self, out int) {
+		var t = self.v
+		for k of self.kids {
+			t += k.v
+		}
+		return t
+	}
+}
+
+pub func main = () {
+	var n = Node(1, Array<Leaf>())
+	n.kids = Array.with(Leaf(2), 2)
+	if n.kids.length > 1 {
+		n.kids.set(1, Leaf(5))
+	}
+	Console.write_line("\\{n.kids.length} \\{n.total()}")
+}
+`,
+			"2 8\n",
+		);
+	});
+
+	test("an Array<Self> field builds a tree", async () => {
+		await run(
+			"array_field_self",
+			`
+mv struct Node {
+	var int v
+	var Array<Node> kids
+
+	func total = (self, out int) {
+		var t = self.v
+		for k of self.kids {
+			t += k.total()
+		}
+		return t
+	}
+
+	func copy = (self, out Node) {
+		return Node(self.v, self.kids.copy())
+	}
+}
+
+pub func main = () {
+	var n = Node(1, Array<Node>())
+	n.kids = Array.with(Node(2, Array.with(Node(3, Array<Node>()), 2)), 2)
+	Console.write_line("\\{n.kids.length} \\{n.total()}")
+}
+`,
+			"2 17\n",
+		);
+	});
+});
+
+describe("Array.with of owning elements", () => {
+	test("every slot gets its own copy", async () => {
+		await run(
+			"array_with_owning_elems",
+			`
+mv struct Leaf {
+	var int v
+	mv string s
+}
+
+func total = (Array<Leaf> kids, out int) {
+	var t = 0
+	for k of kids {
+		t += k.v + k.s.length
+	}
+	return t
+}
+
+pub func main = () {
+	const kids = Array.with(Leaf(2, "ab"), 3)
+	Console.write_line("\\{kids.length} \\{total(kids)}")
+}
+`,
+			"3 12\n",
+		);
+	});
+
+	test("an element with no copy() is rejected", () => {
+		expect(
+			errors(`
+mv struct Node {
+	var int v
+	var Array<Node> kids
+}
+
+pub func main = () {
+	const kids = Array.with(Node(2, Array<Node>()), 2)
+	Console.write_line("\\{kids.length}")
+}
+`),
+		).toContain(
+			"Array.with() would share the seed's heap memory between slots --> give 'Node' a copy(), or fill the slots with set()",
+		);
+	});
+});

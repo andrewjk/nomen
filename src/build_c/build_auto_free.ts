@@ -5,7 +5,7 @@ import {
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
-import { is_array_copy_call } from "../build_common/element_copy.ts";
+import { is_array_copy_call, is_array_with_call } from "../build_common/element_copy.ts";
 import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
@@ -706,14 +706,15 @@ export function free_scoped_declarations(
 				// slot was constructed fresh (the ctor strdup'd its owned
 				// strings), so the destructor must reclaim each element's
 				// fields before the buffer goes. Restricted to literal
-				// initializers — a call-produced array's element ownership is
-				// the callee's business (e.g. `Array.with` byte-copies one
-				// seed into every slot, which must not be freed n times).
+				// initializers, `copy()` and `Array.with` (each copies every
+				// slot) — another call-produced array's element ownership is
+				// the callee's business.
 				const elem_struct_type =
 					!elem_is_class &&
 					!elem_is_string &&
 					(dec.value?.node_type === "array" ||
 						is_array_copy_call(dec.value) ||
+						is_array_with_call(dec.value) ||
 						dec.type.is_nullable_array)
 						? status.structs.find((s) => s.name === elem_name && !s.is_simple_type && !s.is_generic)
 						: undefined;
@@ -884,6 +885,27 @@ export function emit_row_free(status: BuildStatus, row: Type, expr: string): voi
  * `emit_destroy_for_decl` + `emit_field_destroys`.
  */
 export function emit_struct_destroys(
+	status: BuildStatus,
+	struct: StructNode,
+	var_expr: string,
+): void {
+	const outermost = !DESTROYS_IN_PROGRESS.has(struct.name);
+	DESTROYS_IN_PROGRESS.add(struct.name);
+	try {
+		emit_struct_destroys_inner(status, struct, var_expr);
+	} finally {
+		if (outermost) DESTROYS_IN_PROGRESS.delete(struct.name);
+	}
+}
+
+/**
+ * Structs whose field walk is being emitted right now (inline, or as their
+ * generated `<Struct>_destroy`). An `Array<T>` element whose struct is on
+ * this list calls `<T>_destroy` rather than inlining its walk again.
+ */
+export const DESTROYS_IN_PROGRESS = new Set<string>();
+
+function emit_struct_destroys_inner(
 	status: BuildStatus,
 	struct: StructNode,
 	var_expr: string,
@@ -1115,15 +1137,19 @@ export function emit_heap_array_field_free(
 	}
 	const elem_name = type.name;
 	const elem_struct = status.structs.find((s) => s.name === elem_name);
+	// A unique index per loop: an element's inlined walk can free ITS
+	// array field inside an enclosing element loop, and a shared `_i` would
+	// make the inner loop's bound read the inner index.
+	const i = `_hi${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 	if (elem_struct?.is_class) {
-		status.code += `for (long _i = 0; _i < ${owner_expr}->length; _i++) {\n`;
+		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		status.code += `\tstruct ${elem_name}** _data = (struct ${elem_name}**)((char*)${owner_expr} + sizeof(struct Array_${elem_name}));\n`;
-		status.code += `\t${elem_name}_destroy(_data[_i]); free(_data[_i]);\n`;
+		status.code += `\t${elem_name}_destroy(_data[${i}]); free(_data[${i}]);\n`;
 		status.code += `}\n`;
 	} else if (elem_name === "string") {
-		status.code += `for (long _i = 0; _i < ${owner_expr}->length; _i++) {\n`;
+		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		status.code += `\tnomen_string* _data = (nomen_string*)((char*)${owner_expr} + sizeof(struct Array_string));\n`;
-		status.code += `\tfree(_data[_i].ptr);\n`;
+		status.code += `\tfree(_data[${i}].ptr);\n`;
 		status.code += `}\n`;
 	} else if (
 		elem_struct &&
@@ -1132,12 +1158,16 @@ export function emit_heap_array_field_free(
 		struct_needs_destroy(elem_struct, status)
 	) {
 		// Owning value-struct elements: destroy each in place.
-		status.code += `for (long _i = 0; _i < ${owner_expr}->length; _i++) {\n`;
-		emit_struct_destroys(
-			status,
-			elem_struct,
-			`((${elem_name}*)((char*)${owner_expr} + sizeof(struct Array_${elem_name})))[_i]`,
-		);
+		const slot = `((${elem_name}*)((char*)${owner_expr} + sizeof(struct Array_${elem_name})))[${i}]`;
+		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
+		if (DESTROYS_IN_PROGRESS.has(elem_name)) {
+			// `Array<Self>` (directly or through another struct): inlining
+			// the element's field walk would recurse forever. Call its
+			// generated destroy instead — the same walk, as a function.
+			status.code += `${elem_name}_destroy(&${slot});\n`;
+		} else {
+			emit_struct_destroys(status, elem_struct, slot);
+		}
 		status.code += `}\n`;
 	}
 	status.code += `free(${owner_expr});\n`;

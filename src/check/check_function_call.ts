@@ -358,6 +358,19 @@ export default function check_function_call(
 			node.start,
 		);
 	}
+	// `Array.with(v, n)` fills every slot from one seed the same way: each
+	// slot gets its own copy, so the element needs the same copy story.
+	if (
+		func.name === "with" &&
+		func.return_type?.storage_kind === "heap_array" &&
+		!array_elements_copyable(func.return_type, status)
+	) {
+		add_error(
+			status,
+			`Array.with() would share the seed's heap memory between slots --> give '${func.return_type.name}' a copy(), or fill the slots with set()`,
+			node.start,
+		);
+	}
 
 	// Scope gate (docs/SCOPING.md): the calling file must reach the callee's
 	// namespace — its own, an ancestor (parent namespaces are accessible), or

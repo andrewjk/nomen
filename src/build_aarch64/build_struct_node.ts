@@ -1003,6 +1003,9 @@ function build_init_function(node: StructNode, status: BuildStatus) {
 			emit_enum_payload_strdups_at(status, enum_name, "x19", offset);
 		} else if (
 			!field.type.is_ref &&
+			// A heap `Array<T>` field holds the buffer pointer; its type name
+			// keys the ELEMENT struct, which it must not be copied as.
+			field.type.storage_kind !== "heap_array" &&
 			status.structs.find((s) => s.name === field.type.name && !s.is_simple_type && !s.is_class)
 		) {
 			// Struct/tuple field: copy word-by-word from the param register

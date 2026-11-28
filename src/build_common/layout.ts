@@ -177,6 +177,16 @@ export function layout_struct_size(
 	return size;
 }
 
+/** A fixed-length array (`T[N]`): inline storage, sized by its length. */
+function is_fixed_array(type: Type): boolean {
+	return !!(type.is_array && !type.elem && type.length && (type.length.start ?? -1) >= 0);
+}
+
+/** Any other array: a single pointer word to heap (or outer-row) storage. */
+function is_dynamic_array(type: Type): boolean {
+	return !!type.is_array && !is_fixed_array(type);
+}
+
 export function layout_type_size(
 	type: Type,
 	tables: LayoutTables,
@@ -186,6 +196,11 @@ export function layout_type_size(
 	// A `view T` is the universal (ptr, len) pair — 16 bytes regardless of
 	// the element type (a view of a struct is a slice, NOT the struct value).
 	if (type.is_view) return 16;
+	// A dynamic array (`Array<T>`, `T[]`) is one buffer-pointer word whatever
+	// its element is — checked before the struct lookup, which keys on the
+	// ELEMENT name: an `Array<Node>` field inside `Node` would otherwise
+	// recurse into Node's own size forever.
+	if (is_dynamic_array(type)) return 8;
 	const struct = tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
 	if (struct) {
 		if (struct.is_class) return 8;
@@ -205,7 +220,7 @@ export function layout_type_size(
 	// annotation spells. A fixed-size stack-array field carries a length
 	// header word on aarch64; the C target's typedef field is an inline C
 	// array (`T name[N];`) with no header.
-	if (type.is_array && !type.elem && type.length && (type.length.start ?? -1) >= 0) {
+	if (is_fixed_array(type)) {
 		const length = parseInt((type.length as unknown as { value: string }).value || "0");
 		return (target === "c" ? 0 : 8) + element_size * length;
 	}

@@ -178,6 +178,10 @@ pub struct Array<T>: Viewable {
 					// T it is 0 and the plain assignment runs.
 					#if T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(value);
+					#elif T_HAS_COPY
+						// An owning struct: every slot gets its own copy (the
+						// caller still owns, and destroys, the seed).
+						_data[i] = T_copy(&(value));
 					#else
 						_data[i] = value;
 					#endif
@@ -284,6 +288,32 @@ pub struct Array<T>: Viewable {
 			add x2, x2, #1
 			cmp x2, x19
 			blt .Larray_with_loop
+
+			// T_HAS_COPY (an owning struct with its own copy()): the byte
+			// copies above all share the seed's heap state. Rebuild every
+			// slot through T_copy(x0 = &seed, x8 = &slot[i]) — the aarch64
+			// caller still owns (and destroys) the seed after the call.
+			mov x7, #T_HAS_COPY
+			cmp x7, #1
+			b.ne .Larray_with_end
+			mov x3, #T_SIZE
+			cmp x3, #8
+			b.le .Larray_with_end
+			stp x21, x22, [sp, #-16]!
+			mov x22, #0
+			.Larray_with_struct_copy:
+			cmp x22, x19
+			b.ge .Larray_with_struct_done
+			ldr x0, [sp, #24]           // the parked seed pointer
+			mov x2, #T_SIZE
+			mul x8, x22, x2
+			add x8, x8, x20
+			add x8, x8, #8              // &slot[i]
+			bl T_copy
+			add x22, x22, #1
+			b .Larray_with_struct_copy
+			.Larray_with_struct_done:
+			ldp x21, x22, [sp], #16
 
 			.Larray_with_end:
 			mov x0, x20                 // return heap pointer

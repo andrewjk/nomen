@@ -23,7 +23,10 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import build_auto_free, { emit_heap_array_field_free } from "./build_auto_free.ts";
+import build_auto_free, {
+	DESTROYS_IN_PROGRESS,
+	emit_heap_array_field_free,
+} from "./build_auto_free.ts";
 import build_foreign from "./build_foreign.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
 import build_node from "./build_node.ts";
@@ -577,7 +580,11 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 							(s) => s.name === mono_struct_name(field.type, status) && !s.is_simple_type,
 						);
 						const field_trait = status.traits.find((t) => t.name === field.type.name);
-						if ((field_struct && !field_struct.is_class) || field_trait) {
+						// A heap `Array<T>` param is already the buffer pointer
+						// the field holds — never the element struct by pointer
+						// (the type name keys the ELEMENT).
+						const is_heap_array = field.type.storage_kind === "heap_array";
+						if (!is_heap_array && ((field_struct && !field_struct.is_class) || field_trait)) {
 							status.code += `*`;
 						}
 						status.code += field.name;
@@ -1358,6 +1365,18 @@ function class_destroy_fields(node: StructNode, status: BuildStatus): Declaratio
 }
 
 function build_auto_destroy(node: StructNode, status: BuildStatus) {
+	// While this walk is emitted, an `Array<Self>` element calls back into
+	// it instead of inlining it again (emit_heap_array_field_free).
+	const outermost = !DESTROYS_IN_PROGRESS.has(node.name);
+	DESTROYS_IN_PROGRESS.add(node.name);
+	try {
+		build_auto_destroy_body(node, status);
+	} finally {
+		if (outermost) DESTROYS_IN_PROGRESS.delete(node.name);
+	}
+}
+
+function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 	const func_label = `${node.name}_destroy`;
 	const sig = `void ${func_label}(struct ${node.name} *self)`;
 	status.headers += `${sig};\n`;
