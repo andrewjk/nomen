@@ -245,7 +245,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		const decl = status.scoped_declarations.find((d) => d.name === return_array_var);
 		if (decl?.value?.node_type === "array") {
 			return_array_len = (decl.value as ArrayValuesNode).values.length;
-		} else if (decl?.type?.length) {
+		} else if (decl?.type?.length && decl.type.storage_kind !== "heap_array") {
+			// (A heap `Array<T>` — an owned `mv` param — is returned as is.)
 			try {
 				return_array_len = parseInt((decl.type.length as unknown as ValueNode).value || "0");
 			} catch {

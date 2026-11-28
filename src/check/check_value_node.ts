@@ -89,6 +89,24 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		);
 		return false;
 	}
+	// `mv p` of a borrowed `Array<T>` parameter: the buffer is still the
+	// caller's (it frees it), so a new owner here would double-free it. A
+	// `mv Array<T>` parameter is the callee's to transfer.
+	if (
+		node.is_moved &&
+		decl_value?.is_param &&
+		!decl_value.is_moved &&
+		decl_value.type?.storage_kind === "heap_array" &&
+		!decl_value.type.is_ref &&
+		!decl_value.type.is_view
+	) {
+		add_error(
+			status,
+			`'${node.value}' is borrowed from the caller and cannot be moved --> declare the parameter \`mv\``,
+			node.start,
+		);
+		return false;
+	}
 	if (decl_value?.borrow_invalidated && !status.is_assignment_target) {
 		const owner = decl_value.borrowed_from ? ` of '${decl_value.borrowed_from}'` : "";
 		add_error(

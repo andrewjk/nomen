@@ -1219,13 +1219,7 @@ export default function build_assignment_node(
 	if (node.heap_array_local_store) {
 		const name = (node.left_value as ValueNode).value;
 		const lhs_type = type_from_value_node(node.left_value);
-		if (node.right_value.node_type === "value" && (node.right_value as ValueNode).is_moved) {
-			const donor = (node.right_value as ValueNode).value;
-			const decl = all_scope_frames(status)
-				.flat()
-				.find((d) => d.name === donor);
-			if (decl) decl.moved_to_owner = true;
-		}
+		const cleared = release_moved_heap_array(node.right_value, status);
 		emit_rhs_value(node.right_value, nir_rhs, status);
 		ensure_newline(status);
 		emit_asm(status, `str x0, [sp, #-16]!\n`);
@@ -1233,6 +1227,7 @@ export default function build_assignment_node(
 		if (lhs_type) emit_heap_array_buffer_free(status, lhs_type);
 		emit_asm(status, `ldr x0, [sp], #16\n`);
 		emit_var_store(status, "x0", name, 8);
+		if (cleared) emit_var_store(status, "xzr", cleared, 8);
 		return;
 	}
 	// Evaluate override values into temporaries before the base lands in the
@@ -3026,13 +3021,7 @@ export default function build_assignment_node(
 					access.target.node_type === "value" ? (access.target as ValueNode).value : "";
 				const first_init_write = is_first_init_field_write(target_var, field_name, status);
 				mark_init_field_write(target_var, field_name, status);
-				if (node.right_value.node_type === "value" && (node.right_value as ValueNode).is_moved) {
-					const donor = (node.right_value as ValueNode).value;
-					const decl = all_scope_frames(status)
-						.flat()
-						.find((d) => d.name === donor);
-					if (decl) decl.moved_to_owner = true;
-				}
+				const cleared = release_moved_heap_array(node.right_value, status);
 				emit_rhs_value(node.right_value, nir_rhs, status);
 				ensure_newline(status);
 				emit_asm(status, `str x0, [sp, #-16]!\n`);
@@ -3045,6 +3034,7 @@ export default function build_assignment_node(
 				emit_asm(status, `ldr x9, [sp], #16\n`);
 				emit_asm(status, `ldr x0, [sp], #16\n`);
 				emit_asm(status, `str x0, [x9, #${offset}]\n`);
+				if (cleared) emit_var_store(status, "xzr", cleared, 8);
 			} else if (field_type?.is_view && !node.operator) {
 				// A `view T` field store (`line.text = doc.slice(0, 5)`): the
 				// field is a non-mv (ptr, len) pair — store both halves
@@ -3985,4 +3975,33 @@ function build_index_store(node: AssignmentNode, status: BuildStatus, nir_rhs?: 
 		return;
 	}
 	emit_index_store(elem, status);
+}
+
+/**
+ * The donor of a `= mv xs` heap-array store. A named owned buffer (a local,
+ * or a `mv Array<T>` param) is cleared after the store rather than losing
+ * its scope-exit free: the move may sit on one branch only, and the
+ * null-guarded free still reclaims the buffer on the paths that kept it.
+ * Anything else keeps the static `moved_to_owner` skip. Returns the name to
+ * clear.
+ */
+function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | undefined {
+	if (rhs.node_type !== "value" || !(rhs as ValueNode).is_moved) return undefined;
+	const donor = (rhs as ValueNode).value;
+	const decl = all_scope_frames(status)
+		.flat()
+		.find((d) => d.name === donor);
+	if (!decl) return undefined;
+	if (
+		decl.type?.storage_kind === "heap_array" &&
+		!decl.type.is_ref &&
+		!decl.transferred_to_outer &&
+		status.heap_array_vars?.has(donor)
+	) {
+		if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();
+		status.nullable_heap_array_vars.add(donor);
+		return donor;
+	}
+	decl.moved_to_owner = true;
+	return undefined;
 }

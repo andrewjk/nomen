@@ -144,6 +144,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.pending_mv_owns_sets = undefined;
 	const old_moved_heap_arrays = status.c_moved_heap_arrays;
 	status.c_moved_heap_arrays = undefined;
+	const old_owned_array_params = status.owned_array_params;
+	status.owned_array_params = undefined;
 	const old_borrow_only = status.c_borrow_only_strings;
 	status.c_borrow_only_strings = scan_borrow_only_strings(node);
 	// Shared with the aarch64 backend: string vars that receive a heap value
@@ -464,6 +466,25 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				if (!status.variable_types) status.variable_types = new Map();
 				status.variable_types.set(pname, param.type);
 			}
+			// A `mv Array<T>` param: the caller handed its buffer over (and
+			// cleared its own slot), so the callee owns it like a local — the
+			// scope-exit free reclaims it unless a move out (a field store, a
+			// forwarded `mv`) cleared the param first.
+			if (
+				param.is_moved &&
+				!param.is_self_param &&
+				!param.type.is_ref &&
+				!param.type.is_view &&
+				param.type.storage_kind === "heap_array" &&
+				!is_entry_main
+			) {
+				status.heap_array_vars.add(param.name);
+				status.scoped_declarations.push(
+					new DeclarationNode(param.start, "private", "var", param.name, param.type),
+				);
+				if (!status.owned_array_params) status.owned_array_params = new Map();
+				status.owned_array_params.set(param.name, param.type);
+			}
 		}
 		// A `view T` param is a by-value (ptr, len) nomen_view whatever its
 		// element type is — never a struct/trait pointer.
@@ -552,7 +573,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			// ownership transfer of a heap instance; its declaration carries
 			// `trait_class_trait` so auto_free reclaims through the trait's
 			// `<Trait>_destroy` shim (the concrete type varies).
-			const moved_owning_param = param_struct?.is_class || !!param_trait;
+			// (An `Array<T>` param's element type is not the param's own: its
+			// teardown is the owned-array registration above.)
+			const moved_owning_param = !param.type.is_array && (param_struct?.is_class || !!param_trait);
 			if (
 				param.is_moved &&
 				moved_owning_param &&
@@ -580,6 +603,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			if (
 				param.is_moved &&
 				!moved_owning_param &&
+				!param.type.is_array &&
 				param_struct &&
 				!param_struct.is_class &&
 				!param_struct.is_generic &&
@@ -800,6 +824,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.c_mv_owns_flags = old_mv_owns_flags;
 	status.pending_mv_owns_sets = old_pending_mv_owns;
 	status.c_moved_heap_arrays = old_moved_heap_arrays;
+	status.owned_array_params = old_owned_array_params;
 	status.alias_decl_frames = old_alias_decl_frames;
 	status.class_alias_vars = old_class_alias_vars;
 	status.class_alias_source_map = old_class_alias_source_map;

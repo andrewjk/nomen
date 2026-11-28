@@ -2231,6 +2231,22 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						const decl_hit = find_decl_in_c_scopes(status, vname);
 						const tname =
 							decl_hit?.frame[decl_hit.index].type?.name ?? (param as ValueNode).type?.name;
+						// A heap `Array<T>` donor (a local or an owned `mv` param):
+						// clear it at the statement boundary — the move may sit on
+						// one branch only, and its null-guarded scope-exit free
+						// still reclaims the buffer on the paths that kept it.
+						const hit_decl = decl_hit?.frame[decl_hit.index];
+						if (
+							hit_decl?.type?.storage_kind === "heap_array" &&
+							!hit_decl.type.is_ref &&
+							status.heap_array_vars?.has(vname)
+						) {
+							if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
+							status.pending_mv_owns_sets.push(`${c_function_name(vname)} = NULL;`);
+							if (!status.c_moved_heap_arrays) status.c_moved_heap_arrays = new Set();
+							status.c_moved_heap_arrays.add(vname);
+							continue;
+						}
 						if (tname === "string") {
 							const callee_params = string_transfer_callee?.params?.filter((p) => !p.is_self_param);
 							if (!param_is_string_transfer(string_transfer_callee, callee_params?.[idx])) {

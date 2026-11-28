@@ -1164,6 +1164,25 @@ export default function check_function_call(
 		// invalidated when the parameter type is a class, a mv value struct,
 		// or a `mv string` (the D3 transfer — see the branch below); for the
 		// remaining non-mv types (int, plain struct, etc.), mv is a no-op.
+		// `f(mv p)` of a borrowed `Array<T>` parameter: the caller still owns
+		// (and frees) the buffer, so the callee taking it would double-free.
+		if (has_mov_keyword && param_value && func_param.is_moved) {
+			const donor_param = enclosing_function_param(status, param_value);
+			if (
+				donor_param &&
+				!donor_param.is_moved &&
+				!donor_param.is_self_param &&
+				donor_param.type.storage_kind === "heap_array" &&
+				!donor_param.type.is_ref &&
+				!donor_param.type.is_view
+			) {
+				add_error(
+					status,
+					`'${param_value}' is borrowed from the caller and cannot be moved --> declare the parameter \`mv\``,
+					param.start,
+				);
+			}
+		}
 		if (has_mov_keyword && param_value && !node.swap_params?.has(i)) {
 			if (
 				// D3 argument transfer: `f(mv s)` into a `mv string` parameter

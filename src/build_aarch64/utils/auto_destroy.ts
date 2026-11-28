@@ -1429,6 +1429,14 @@ function emit_heap_array_decl_destroy(status: BuildStatus, decl_name: string): b
 }
 
 function emit_heap_array_decl_destroy_body(status: BuildStatus, decl_name: string): boolean {
+	// An owned `mv Array<T>` param has no initializer to register its
+	// element kind from: free it by its type (the walk null-checks).
+	const param_type = status.owned_array_params?.get(decl_name);
+	if (param_type) {
+		emit_var_load(status, "x0", decl_name, 8);
+		emit_heap_array_buffer_free(status, param_type);
+		return true;
+	}
 	const label_id = (status.label_counter = (status.label_counter ?? 0) + 1);
 	if (status.heap_nested_array_types?.has(decl_name)) {
 		// NESTED array: free every row's owned contents, each row buffer,
@@ -2352,6 +2360,13 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			// with ANY class anchor slot takes THIS walk, and a heap array
 			// temp in the same scope used to leak here (the arm only existed
 			// in the no-slots walk).
+			// An owned `mv Array<T>` param: freed by its type (null-checked).
+			const owned_param_type = status.owned_array_params?.get(decl.name);
+			if (owned_param_type && status.heap_array_vars?.has(decl.name)) {
+				emit_var_load(status, "x0", decl.name, 8);
+				emit_heap_array_buffer_free(status, owned_param_type);
+				continue;
+			}
 			if (
 				status.heap_array_vars?.has(decl.name) &&
 				!decl.transferred_to_outer &&
@@ -2569,6 +2584,13 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 		// the variable holds a malloc'd buffer pointer ([ptr]=length, data
 		// follows). Free the buffer. Class/string element arrays are handled
 		// by heap_class_arrays/heap_string_arrays above (which `continue`).
+		// An owned `mv Array<T>` param: freed by its type (null-checked).
+		const owned_param_type = status.owned_array_params?.get(decl.name);
+		if (owned_param_type && status.heap_array_vars?.has(decl.name)) {
+			emit_var_load(status, "x0", decl.name, 8);
+			emit_heap_array_buffer_free(status, owned_param_type);
+			continue;
+		}
 		if (
 			status.heap_array_vars?.has(decl.name) &&
 			!decl.transferred_to_outer &&

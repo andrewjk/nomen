@@ -4276,7 +4276,10 @@ function build_access_method(
 				const decl = all_scope_frames(status)
 					.flat()
 					.find((d) => d.name === vname);
-				const tname = decl?.type?.name ?? (param as { type?: { name?: string } }).type?.name;
+				// (An `Array<string>` is named by its element: not a string.)
+				const tname = decl?.type?.is_array
+					? undefined
+					: (decl?.type?.name ?? (param as { type?: { name?: string } }).type?.name);
 				if (tname === "string") {
 					if (param_is_string_transfer(access_callee_method, access_callee_params?.[idx])) {
 						transfer_string_donor(status, vname);

@@ -225,6 +225,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.heap_class_arrays = undefined;
 	const old_heap_array_vars = status.heap_array_vars;
 	status.heap_array_vars = undefined;
+	const old_owned_array_params = status.owned_array_params;
+	status.owned_array_params = undefined;
 	// heap_string_fields ("var.field" records) is name-keyed like the sets
 	// above: a record a callee added for its `ref` param would leak into a
 	// LATER function's build — a same-named local of an unrelated struct
@@ -1161,6 +1163,23 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				if (arr_struct) {
 					if (!status.heap_array_vars) status.heap_array_vars = new Set();
 					status.heap_array_vars.add(param.name);
+					// A `mv Array<T>` param: the caller handed its buffer over
+					// (and cleared its own slot), so the callee owns it like a
+					// local — the scope-exit free reclaims it unless a move out
+					// (a field store, a forwarded `mv`) cleared the param first.
+					if (
+						param.is_moved &&
+						!param.type.is_ref &&
+						!param.type.is_view &&
+						param.type.storage_kind === "heap_array" &&
+						!is_entry_main
+					) {
+						status.scoped_declarations.push(
+							new DeclarationNode(param.start, "private", "var", param.name, param.type),
+						);
+						if (!status.owned_array_params) status.owned_array_params = new Map();
+						status.owned_array_params.set(param.name, param.type);
+					}
 					// A NESTED param is a BORROW of the caller's heap outer
 					// buffer — steer dispatch only. It must NOT join
 					// `heap_nested_array_types`: the recursive row walk is a
@@ -1587,6 +1606,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.heap_owned_string_arrays = old_heap_owned_string_arrays;
 	status.heap_class_arrays = old_heap_class_arrays;
 	status.heap_array_vars = old_heap_array_vars;
+	status.owned_array_params = old_owned_array_params;
 	status.heap_cleanup_stack = old_heap_cleanup_stack;
 	status.trait_class_frames = old_trait_class_frames;
 	status.current_function_name = old_function_name;

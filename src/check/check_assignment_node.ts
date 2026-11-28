@@ -301,20 +301,6 @@ export default function check_assignment_node(
 				/^[A-Za-z_]\w*$/.test((rhs as ValueNode).value) &&
 				!["null", "true", "false"].includes((rhs as ValueNode).value)) ||
 			(rhs.node_type === "access" && (rhs as AccessNode).access.node_type === "access_field");
-		// A moved PARAMETER does not transfer: an `mv Array<T>` parameter
-		// keeps the caller's copy convention (FOLLOWUP.md), so storing it
-		// would share the caller's buffer.
-		const rhs_is_moved_param =
-			rhs.node_type === "value" &&
-			(rhs as ValueNode).is_moved &&
-			!!status.values.findLast((v) => v.name === (rhs as ValueNode).value)?.is_param;
-		if (rhs_is_moved_param && type_from_value_node(rhs, status)?.storage_kind === "heap_array") {
-			add_error(
-				status,
-				`'${(rhs as ValueNode).value}' is a parameter — an Array<T> parameter cannot be moved into a field yet --> pass the array to the struct's constructor instead`,
-				rhs.start,
-			);
-		}
 		if (rhs_is_named && type_from_value_node(rhs, status)?.storage_kind === "heap_array") {
 			const path_text = (n: BaseNode): string =>
 				n.node_type === "access" && (n as AccessNode).access.node_type === "access_field"

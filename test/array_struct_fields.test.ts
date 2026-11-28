@@ -296,20 +296,105 @@ pub func main = () {
 		);
 	});
 
-	test("an Array<T> parameter cannot be moved into a field", () => {
-		expect(
-			errors(`
+	test("a mv Array<T> parameter is owned by the callee", async () => {
+		await run(
+			"array_mv_param_owned",
+			`
+
+mv struct Leaf {
+	var int v
+	mv string s
+}
+
+mv struct Holder {
+	var Array<string> items
+
+	func take = (ref self, mv Array<string> other) {
+		self.items = mv other
+	}
+
+	func maybe = (ref self, bool b, mv Array<string> other) {
+		if b {
+			self.items = mv other
+		}
+	}
+
+	func fwd = (ref self, mv Array<string> other) {
+		self.take(mv other)
+	}
+}
+
+func eat = (mv Array<string> other) {
+	Console.write("\\{other.length} ")
+}
+
+func eat_ints = (mv Array<int> xs) {
+	Console.write("\\{xs.length} ")
+}
+
+func eat_leaves = (mv Array<Leaf> ls) {
+	Console.write("\\{ls.length} ")
+}
+
+func pass = (mv Array<int> xs, out Array<int>) {
+	return xs
+}
+
+func run = () {
+	var h = Holder(Array.with("x", 1))
+	const a = Array.with("a" + "b", 4)
+	h.take(mv a)
+	Console.write("\\{h.items.length} ")
+	const b = Array.with("c" + "d", 2)
+	h.maybe(false, mv b)
+	const c = Array.with("e" + "f", 3)
+	h.maybe(true, mv c)
+	Console.write("\\{h.items.length} ")
+	const d = Array.with("g" + "h", 5)
+	h.fwd(mv d)
+	Console.write("\\{h.items.length} ")
+	eat(Array.with("i" + "j", 2))
+	const e = Array.with(1, 6)
+	eat_ints(mv e)
+	const f = Array.with(Leaf(1, "k" + "l"), 2)
+	eat_leaves(mv f)
+	const g = pass(Array.with(2, 7))
+	Console.write("\\{g.length} ")
+}
+
+pub func main = () {
+	run()
+	Console.write_line("")
+}
+`,
+			"4 3 5 2 6 2 7 \n",
+		);
+	});
+
+	test("a borrowed Array<T> parameter cannot be moved", () => {
+		const errs = errors(`
 mv struct Names {
 	var Array<string> items = Array.with("x", 2)
 
-	func swap_in = (ref self { items }, mv Array<string> other) {
+	func swap_in = (ref self { items }, Array<string> other) {
+		self.items = mv other
+	}
+
+	func keep = (ref self, Array<string> other) {
+		const x = mv other
+		Console.write("\\{x.length}")
+	}
+
+	func pass_on = (ref self { items }, Array<string> other) {
+		self.take(mv other)
+	}
+
+	func take = (ref self { items }, mv Array<string> other) {
 		self.items = mv other
 	}
 }
-`),
-		).toContain(
-			"'other' is a parameter — an Array<T> parameter cannot be moved into a field yet --> pass the array to the struct's constructor instead",
-		);
+`);
+		expect(errs.filter((e) => e.startsWith("'other' is borrowed from the caller")).length).toBe(3);
 	});
 });
 

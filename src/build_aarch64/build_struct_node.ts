@@ -1989,6 +1989,8 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.heap_class_arrays = undefined;
 		const old_heap_array_vars = status.heap_array_vars;
 		status.heap_array_vars = undefined;
+		const old_owned_array_params = status.owned_array_params;
+		status.owned_array_params = undefined;
 		const old_stack_size = status.stack_size;
 		const old_stack_offsets = status.stack_offsets;
 		const old_param_regs = status.function_param_regs;
@@ -2253,6 +2255,26 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 				status.class_vars.add(param.name);
 			}
 			slot_idx++;
+		}
+		// A `mv Array<T>` param: the callee owns the buffer like a local
+		// (see build_function_node) — freed at exit unless moved out.
+		for (const param of func.params) {
+			if (
+				param.is_self_param ||
+				!param.is_moved ||
+				param.type.storage_kind !== "heap_array" ||
+				param.type.is_ref ||
+				param.type.is_view
+			) {
+				continue;
+			}
+			if (!status.heap_array_vars) status.heap_array_vars = new Set();
+			status.heap_array_vars.add(param.name);
+			if (!status.owned_array_params) status.owned_array_params = new Map();
+			status.owned_array_params.set(param.name, param.type);
+			status.scoped_declarations.push(
+				new DeclarationNode(param.start, "private", "var", param.name, param.type),
+			);
 		}
 
 		emit_asm(status, `sub sp, sp, #${stack_placeholder}\n`);
@@ -2796,6 +2818,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.function_return_type = old_function_return_type;
 		status.heap_string_arrays = old_heap_string_arrays;
 		status.heap_class_arrays = old_heap_class_arrays;
+		status.owned_array_params = old_owned_array_params;
 		status.heap_array_vars = old_heap_array_vars;
 		status.function_param_regs = old_param_regs;
 		status.function_param_vars = old_param_vars;

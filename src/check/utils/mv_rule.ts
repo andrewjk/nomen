@@ -25,6 +25,8 @@ export function mv_type_error(type: Type, status: CheckStatus): string | undefin
 	// The built-in `string` is an owner (the fat pair owns its bytes) even
 	// outside the appended System library — see check_function_parameter_node.
 	if (type.name === "string") return undefined;
+	// A dynamic `Array<T>` owns its heap buffer whatever its elements are.
+	if (type.storage_kind === "heap_array" && !type.is_ref && !type.is_view) return undefined;
 	if (is_class_type(type.name, status)) return undefined;
 	if (is_trait_type(type.name, status)) return undefined;
 	if (is_owning_struct_type_requiring_move(type, status)) return undefined;

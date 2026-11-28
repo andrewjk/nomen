@@ -100,9 +100,7 @@ export default function build_assignment_node(
 	if (node.heap_array_local_store) {
 		const lhs_name = (node.left_value as ValueNode).value;
 		const lhs_type = type_from_value_node(node.left_value);
-		if (node.right_value.node_type === "value" && (node.right_value as ValueNode).is_moved) {
-			splice_decl_from_c_scopes(status, (node.right_value as ValueNode).value);
-		}
+		const cleared = release_moved_heap_array(node.right_value, status);
 		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 		const temp = `_hal_${id}`;
 		status.code += `{ __typeof__(${lhs_name}) ${temp} = `;
@@ -110,6 +108,7 @@ export default function build_assignment_node(
 		status.code += `;\n`;
 		if (lhs_type) emit_heap_array_field_free(status, lhs_type, lhs_name);
 		status.code += `${lhs_name} = ${temp};\n}\n`;
+		if (cleared) status.code += `${cleared} = NULL;\n`;
 		if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 		return;
 	}
@@ -604,9 +603,7 @@ export default function build_assignment_node(
 				if (!status.init_assigned_fields) status.init_assigned_fields = new Set();
 				status.init_assigned_fields.add(field_key);
 			}
-			if (node.right_value.node_type === "value" && (node.right_value as ValueNode).is_moved) {
-				splice_decl_from_c_scopes(status, (node.right_value as ValueNode).value);
-			}
+			const cleared = release_moved_heap_array(node.right_value, status);
 			const saved_len = begin_code_scratch(status);
 			build_node(node.left_value, status);
 			const field_access = end_code_scratch(status, saved_len);
@@ -617,6 +614,7 @@ export default function build_assignment_node(
 			status.code += `;\n`;
 			if (!first_init_write) emit_heap_array_field_free(status, field.type, field_access);
 			status.code += `${field_access} = ${temp};\n}\n`;
+			if (cleared) status.code += `${cleared} = NULL;\n`;
 			if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 			return;
 		}
@@ -2528,4 +2526,30 @@ export function string_var_owns_heap(status: BuildStatus, name: string): boolean
 		return false;
 	}
 	return value.node_type === "access" || value.node_type === "func_call";
+}
+
+/**
+ * The donor of a `= mv xs` heap-array store. A named owned buffer (a local,
+ * or a `mv Array<T>` param) is cleared after the store instead of dropping
+ * its scope-exit free: the move may sit on one branch only, and the
+ * null-guarded free still reclaims the buffer on the paths that kept it.
+ * Anything else keeps the static splice. Returns the C name to clear.
+ */
+function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | undefined {
+	if (rhs.node_type !== "value" || !(rhs as ValueNode).is_moved) return undefined;
+	const name = (rhs as ValueNode).value;
+	const hit = find_decl_in_c_scopes(status, name);
+	const decl = hit?.frame[hit.index];
+	if (
+		decl?.type?.storage_kind === "heap_array" &&
+		!decl.type.is_ref &&
+		!decl.transferred_to_outer &&
+		status.heap_array_vars?.has(name)
+	) {
+		if (!status.c_moved_heap_arrays) status.c_moved_heap_arrays = new Set();
+		status.c_moved_heap_arrays.add(name);
+		return c_function_name(name);
+	}
+	splice_decl_from_c_scopes(status, name);
+	return undefined;
 }

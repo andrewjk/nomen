@@ -855,6 +855,10 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		const old_force_heap = status.force_heap_strings;
 		const old_heap_array_vars = status.heap_array_vars;
 		status.heap_array_vars = undefined;
+		const old_owned_array_params = status.owned_array_params;
+		status.owned_array_params = undefined;
+		const old_moved_heap_arrays = status.c_moved_heap_arrays;
+		status.c_moved_heap_arrays = undefined;
 		const old_stack_array_lengths = status.stack_array_lengths;
 		status.stack_array_lengths = undefined;
 		const old_return_type = status.function_return_type;
@@ -1009,8 +1013,22 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		// `(*param)` (never a free — the storage is the caller's).
 		for (const param of func.params) {
 			if (param.is_self_param) continue;
-			const param_struct = status.structs.find((s) => s.name === param.type.name);
 			if (!param.is_moved) continue;
+			// A `mv Array<T>` param: the callee owns the buffer like a local
+			// (see build_function_node) — freed at exit unless moved out.
+			if (param.type.is_array) {
+				if (param.type.storage_kind === "heap_array" && !param.type.is_ref && !param.type.is_view) {
+					if (!status.heap_array_vars) status.heap_array_vars = new Set();
+					status.heap_array_vars.add(param.name);
+					if (!status.owned_array_params) status.owned_array_params = new Map();
+					status.owned_array_params.set(param.name, param.type);
+					status.scoped_declarations.push(
+						new DeclarationNode(param.start, "private", "var", param.name, param.type),
+					);
+				}
+				continue;
+			}
+			const param_struct = status.structs.find((s) => s.name === param.type.name);
 			// D3 transfer: a `mv string` param owns its buffer — register it
 			// like a heap `var string` local so the scope-exit auto-free
 			// reclaims it (guarded on the `_mv_owns_` flag declared after the
@@ -1263,6 +1281,8 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		status.c_borrow_only_strings = old_borrow_only;
 		status.force_heap_strings = old_force_heap;
 		status.heap_array_vars = old_heap_array_vars;
+		status.owned_array_params = old_owned_array_params;
+		status.c_moved_heap_arrays = old_moved_heap_arrays;
 		status.stack_array_lengths = old_stack_array_lengths;
 		status.function_return_type = old_return_type;
 		status.nullable_ret_has_param = old_nullable_ret_has;

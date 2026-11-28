@@ -613,6 +613,9 @@ export default interface BuildStatus {
 	 *  boundary), so its scope-exit free is null-guarded instead of
 	 *  dropped. */
 	c_moved_heap_arrays?: Set<string>;
+	/** aarch64: `mv Array<T>` params the callee owns (name → type), freed
+	 *  at scope exit through the type-driven buffer walk. */
+	owned_array_params?: Map<string, Type>;
 	/**
 	 * C only. Self-report from build_assignment_node's string-FIELD store
 	 * path: its braced lowering (`{ …; field = temp; }`) is the statement's

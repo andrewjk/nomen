@@ -688,6 +688,13 @@ export function free_scoped_declarations(
 				status.code += "\n// Auto-free\n";
 				commented = true;
 			}
+			// An owned `mv Array<T>` param has no initializer to read its
+			// element ownership from: free it by its type (null-checked).
+			const owned_param_type = status.owned_array_params?.get(dec.name);
+			if (owned_param_type) {
+				emit_heap_array_field_free(status, owned_param_type, cname);
+				continue;
+			}
 			// An `Array<T>?` local may hold null, and so may a donor moved
 			// into an owner on some path (c_moved_heap_arrays): guard the
 			// walk and free.

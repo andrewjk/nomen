@@ -823,11 +823,6 @@ frees the buffer, and so does a field reassignment
   strings and structs with a `copy()` are deep-copied; anything else that
   owns heap memory (a `Box<T>`, a struct whose fields can't be copied) is
   rejected, because the copy would share it.
-- **`mv Array<T>` parameters don't transfer into fields.** Storing one
-  (`self.items = mv other`) is rejected, because the callee's moved-param
-  teardown would free the buffer the field now holds. A real transfer
-  needs the callee teardown to skip a param that was moved into a field,
-  on both backends.
 
 ## `view string` parameters can't hold a string array's view
 
