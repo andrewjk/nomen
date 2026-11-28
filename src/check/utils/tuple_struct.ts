@@ -18,7 +18,18 @@ export function tuple_struct_name(tuple_types: Type[]): string {
 
 export function sanitize_type_name(t: Type): string {
 	if (t.is_array) {
-		return "Arr_" + sanitize_type_name(new Type(t.name));
+		// The element: a nested array's row (`elem`), or the base type with
+		// its args and nullability (`int?[]` → `Arr_int_opt`). A nullable
+		// ARRAY (`int[]?`) is marked after it.
+		let element: Type;
+		if (t.elem) {
+			element = t.elem;
+		} else {
+			element = new Type(t.name);
+			element.type_args = t.type_args;
+			element.is_nullable = t.is_nullable;
+		}
+		return "Arr_" + sanitize_type_name(element) + (t.is_nullable_array ? "_optarr" : "");
 	}
 	if (t.tuple_types?.length) {
 		return "Tup_" + t.tuple_types.map(sanitize_type_name).join("_");

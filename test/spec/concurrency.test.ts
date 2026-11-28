@@ -459,11 +459,11 @@ var first = events.receive()   // the receiver owns its own "hello"
 	test("an unsupported element type is an error", () => {
 		const input = `
 pub func main = () {
-	var ch = Channel<int?>()
+	var ch = Channel<Box<int>>()
 }
 `;
 		const errors = compile_module(input);
-		expect(errors[0].message).toContain("Channel<int?> is not supported");
+		expect(errors[0].message).toContain("Channel<Box_int> is not supported");
 	});
 });
 

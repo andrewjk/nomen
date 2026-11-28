@@ -177,6 +177,37 @@ The steps, for `List<int>`:
 parameter/return types, so nested generics and generic function-pointers
 substitute correctly.
 
+### Nullable and array type arguments
+
+Substitution is by NAME, so a `?` or `[]` on a type argument would be
+dropped, and a nullable scalar or struct is not even one value in the
+backends (it travels with a `_has` flag). So a nullable or array argument
+instantiates the generic on a generated wrapper struct instead
+(`src/check/utils/generic_arg_wrap.ts`): `int?` → `_Wrap_int_opt { var int?
+value }`, `int[]` → `_Wrap_Arr_int { var Array<int> value }` (an owning
+element makes the wrapper `mv`). Every generic body, Nomen or raw, sees an
+ordinary struct. `Array<T>` itself is never wrapped.
+
+The user never sees the wrapper. The checker:
+
+- binds the wrapper in `monomorphize`, `monomorphize_enum` and free-function
+  inference (`wrap_type_arg`), and in `mono_type_name`
+  (`List<int?>` → `List__Wrap_int_opt`);
+- wraps each argument bound to a wrapper-typed parameter or enum payload
+  (`push(null)` → `push(_Wrap_int_opt(null))`);
+- unwraps each result: a method result or field read becomes `<x>.value`
+  (a call is hoisted to a `_unwrap_N` temp first: the backends read a
+  nullable's value and flag as two loads), a `T?` result becomes
+  `<x>?.value`, a free function's result is rewritten the same way, a
+  `for x of` over a `List` binds the element type, and a match binding
+  (`case .some(v)`) is renamed to a hidden `_wrapped_N` with
+  `const v = _wrapped_N.value` prepended to the arm.
+
+The unwrapped `.value` read is stamped `generic_unwrap`, which exempts it
+from the copy-out-of-a-field rules: it is a borrow, exactly like
+`List<string>.at(0)`. A wrapper does not conform to any trait, so a
+`Set<int?>` or a `Map<int?, V>` key is a bound error (reported as `int?`).
+
 ## Generic free functions
 
 Generic functions take a separate path (`specialize_function` in

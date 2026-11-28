@@ -305,6 +305,17 @@ export function element_load_aliases_destroy_state(
 	if (struct_has_owned_func_field(struct)) return true;
 	if (struct_has_trait_declared_destroy_fields(struct, table as EnumAwareTable)) return true;
 	for (const field of struct.fields) {
+		// An owned heap `Array<T>` field: the load byte-copies the buffer
+		// POINTER (only struct fields with a `copy` are deep-copied), so the
+		// binding shares the slot's buffer and both deaths would free it.
+		if (
+			field.type.storage_kind === "heap_array" &&
+			!field.type.is_ref &&
+			!field.type.is_view &&
+			(struct.is_owning || struct.is_class)
+		) {
+			return true;
+		}
 		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 		const field_enum = (table as EnumAwareTable).enums?.find(
 			(e) => e.name === field.type.name && e.has_associated_data,

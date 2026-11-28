@@ -13,6 +13,7 @@ import { flatten_nested_generic_arg } from "../check_function_call_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { materialize_anon_enum_type } from "./anon_enum.ts";
 import { borrow_depth_of } from "./borrow.ts";
+import { wrap_type_arg } from "./generic_arg_wrap.ts";
 import { type_owns_heap } from "./ownership.ts";
 import { clone_type, materialize_tuple_type } from "./tuple_struct.ts";
 
@@ -40,7 +41,11 @@ export function monomorphize_enum(
 		return null;
 	}
 
-	const flat_args = type_args.map((t) => flatten_nested_generic_arg(t, status));
+	// A nullable/array argument instantiates the enum on its wrapper struct
+	// (generic_arg_wrap): enum payloads carry structs, not `_has` flags.
+	const flat_args = type_args.map((t) =>
+		flatten_nested_generic_arg(wrap_type_arg(generic_enum.name, t, status), status),
+	);
 	const mono_name = mono_type_name(generic_enum.name, flat_args);
 
 	const existing =

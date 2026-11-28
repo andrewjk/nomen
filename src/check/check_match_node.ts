@@ -13,6 +13,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
+import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
 import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
@@ -167,6 +168,10 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 						is_set: true,
 					});
 				}
+				// A wrapped payload (`Option<int?>.some(v)`, generic_arg_wrap)
+				// binds the wrapper under a hidden name; the arm sees the
+				// unwrapped value.
+				unwrap_case_bindings(match_case.params!, enum_case.params, match_case.branch, case_status);
 			}
 		}
 

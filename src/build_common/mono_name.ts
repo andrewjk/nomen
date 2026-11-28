@@ -1,5 +1,28 @@
+import { sanitize_type_name } from "../check/utils/tuple_struct.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
+
+/**
+ * Whether a generic type argument is a nullable or an array, which a generic
+ * cannot take by name: a `T` substituted by name alone drops the `?` / `[]`,
+ * and a nullable scalar or struct is not even one value (it travels with a
+ * `_has` flag). Such an argument instantiates the generic on a one-element
+ * struct wrapping it (`int?` → `_Wrap_int_opt { var int? value }`), which
+ * every body — Nomen or raw — handles as an ordinary struct; the checker
+ * wraps and unwraps at the user-facing boundary (`generic_arg_wrap.ts`).
+ * `Array<T>` keeps its own element handling (nested rows, nullable
+ * elements), so its arguments are never wrapped.
+ */
+export function type_arg_needs_wrapper(generic_name: string, arg: Type): boolean {
+	if (generic_name === "Array") return false;
+	if (arg.name === "tuple" || arg.name === "null" || !arg.name) return false;
+	return !!(arg.is_nullable || arg.is_array || arg.is_nullable_array);
+}
+
+/** The wrapper struct's name for a type argument that needs one. */
+export function type_arg_wrapper_name(arg: Type): string {
+	return "_Wrap_" + sanitize_type_name(arg);
+}
 
 /**
  * Minimal structural view of a build status: everything the shared build
@@ -58,7 +81,13 @@ export function mono_type_name(type_or_name: Type | string, type_args?: Type[]):
 	// Recurse into the args so a NESTED instantiation
 	// (`Wrapper<List<int>>`) flattens all the way down (`Wrapper_List_int`)
 	// — a name-only `t.name` join would drop the inner args (`Wrapper_List`).
-	return args?.length ? `${name}_${args.map((t) => mono_type_name(t)).join("_")}` : name;
+	return args?.length
+		? `${name}_${args
+				.map((t) =>
+					type_arg_needs_wrapper(name, t) ? type_arg_wrapper_name(t) : mono_type_name(t),
+				)
+				.join("_")}`
+		: name;
 }
 
 /**

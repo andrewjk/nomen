@@ -1,0 +1,278 @@
+import { test } from "vite-plus/test";
+
+import build_and_check_output from "./build_and_check_output";
+
+// Nullable and array type arguments (`List<int?>`, `Channel<string[]>`,
+// `Option<int?>`): every generic keeps the `?`/`[]` (generic_arg_wrap.ts),
+// on every backend, leak- and double-free-clean under the audit runtime.
+const run = (name: string, src: string, out: string) =>
+	test(name.replaceAll("_", " "), async () => {
+		await build_and_check_output(src, "generic_wrap_" + name, out, false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+run(
+	"option_opt",
+	`
+const Option<int?> a = .some(null)
+const Option<int?> b = .some(5)
+match a {
+	case .some(v) -> Console.write_line("a \\{v ?? -1}")
+	case .none -> Console.write_line("a none")
+}
+match b {
+	case .some(v) -> Console.write_line("b \\{v ?? -1}")
+	case .none -> Console.write_line("b none")
+}
+`,
+	"a -1\nb 5\n",
+);
+
+run(
+	"result_arr",
+	`
+func mk = (bool ok, out Result<int[], string>) {
+	if ok {
+		return .ok([1, 2, 3])
+	}
+	return .fail("bad")
+}
+const r = mk(true)
+match r {
+	case .ok(xs) -> Console.write_line("ok \\{xs.length}")
+	case .fail(m) -> Console.write_line("fail \\{m}")
+}
+`,
+	"ok 3\n",
+);
+
+run(
+	"pair_opt_fields",
+	`
+mv struct Pair<A, B> {
+	var A first
+	var B second
+}
+var p = Pair<int?, string>(null, "s")
+p.first = 3
+const f = p.first
+Console.write_line("\\{f ?? -1} \\{p.second}")
+`,
+	"3 s\n",
+);
+
+run(
+	"list_int_opt",
+	`
+var l = List<int?>()
+l.push(1)
+l.push(null)
+const a = l.at_or_panic(0)
+const b = l.at_or_panic(1)
+Console.write_line("\\{a ?? -1} \\{b ?? -1} \\{l.length}")
+`,
+	"1 -1 2\n",
+);
+
+run(
+	"channel_int_opt",
+	`
+var ch = Channel<int?>()
+ch.send(7)
+ch.send(null)
+const a = ch.receive()
+const b = ch.receive()
+Console.write_line("\\{a ?? -1} \\{b ?? -1}")
+`,
+	"7 -1\n",
+);
+
+run(
+	"list_string_opt",
+	`
+var l = List<string?>()
+l.push("hi")
+l.push(null)
+const a = l.at_or_panic(0)
+const b = l.at_or_panic(1)
+Console.write_line("\\{a ?? "n"} \\{b ?? "n"}")
+`,
+	"hi n\n",
+);
+
+run(
+	"at_or_null",
+	`
+var l = List<int?>()
+l.push(3)
+l.push(null)
+const a = l.at_or_null(0)
+const b = l.at_or_null(1)
+const c = l.at_or_null(9)
+Console.write_line("\\{a ?? -1} \\{b ?? -1} \\{c ?? -1}")
+`,
+	"3 -1 -1\n",
+);
+
+run(
+	"free_func",
+	`
+func pick<T> = (T a, T b, bool first, out T) {
+	if first {
+		return a
+	}
+	return b
+}
+var int? x = 4
+var int? y = null
+const p = pick<int?>(x, y, true)
+const q = pick<int?>(x, y, false)
+Console.write_line("\\{p ?? -1} \\{q ?? -1}")
+`,
+	"4 -1\n",
+);
+
+run(
+	"user_struct_arr",
+	`
+mv struct Slot<T> {
+	var T value
+}
+var s = Slot<int[]>([1, 2])
+const n = s.value.length
+Console.write_line("\\{n}")
+`,
+	"2\n",
+);
+
+run(
+	"map_get_or_null",
+	`
+var m = Map<string, string?>()
+m.set("a", "x")
+m.set("b", null)
+const a = m.get_or("a", "d")
+const b = m.get_or("b", "d")
+Console.write_line("\\{a ?? "n"} \\{b ?? "n"}")
+`,
+	"x n\n",
+);
+
+run(
+	"list_struct_opt",
+	`
+struct P {
+	var int x
+}
+var l = List<P?>()
+l.push(P(4))
+l.push(null)
+const a = l.at_or_panic(0)
+const b = l.at_or_panic(1)
+Console.write_line("\\{a?.x ?? -1} \\{b?.x ?? -1}")
+`,
+	"4 -1\n",
+);
+
+run(
+	"for_of",
+	`
+var l = List<int?>()
+l.push(1)
+l.push(null)
+l.push(5)
+var sum = 0
+var nulls = 0
+for v of l {
+	if v == null {
+		nulls += 1
+	} else {
+		sum += v
+	}
+}
+Console.write_line("\\{sum} \\{nulls}")
+`,
+	"6 1\n",
+);
+
+run(
+	"map_value_opt",
+	`
+var m = Map<string, int?>()
+m.set("a", 1)
+m.set("b", null)
+const a = m.get_or("a", 0)
+const b = m.get_or("b", 0)
+Console.write_line("\\{a ?? -1} \\{b ?? -1} \\{m.length}")
+`,
+	"1 -1 2\n",
+);
+
+run(
+	"list_array",
+	`
+var l = List<int[]>()
+var xs = [1, 2, 3]
+l.push(mv xs)
+l.push([4, 5])
+const a = l.at_or_panic(0)
+const b = l.at_or_panic(1)
+const a2 = a.at_or_panic(2)
+Console.write_line("\\{a.length} \\{a2} \\{b.length} \\{l.length}")
+`,
+	"3 3 2 2\n",
+);
+
+run(
+	"channel_array",
+	`
+var ch = Channel<string[]>()
+ch.send(["a", "b"])
+ch.send(["c"])
+ch.send(["never"])
+const a = ch.receive()
+const b = ch.receive()
+const a1 = a.at_or_panic(1)
+const b0 = b.at_or_panic(0)
+Console.write_line("\\{a.length} \\{a1} \\{b0}")
+`,
+	"2 b c\n",
+);
+
+// The plain shapes the wrappers lower through: a borrowed `Array<T>` field
+// read and a `T?` struct field read.
+run(
+	"array_field_borrow",
+	`
+mv struct W {
+	var Array<int> value
+}
+var l = List<W>()
+l.push(W([1, 2, 3]))
+const w = l.at(0)
+const a = w.value
+const a2 = a.at_or_panic(2)
+Console.write_line("\\{a.length} \\{a2}")
+`,
+	"3 3\n",
+);
+
+run(
+	"nullable_struct_field_read",
+	`
+struct P {
+	var int x
+}
+struct H {
+	var P? value
+}
+const h = H(null)
+const g = H(P(7))
+const b = h.value
+const c = g.value
+Console.write_line("\\{b?.x ?? -1} \\{c?.x ?? -1}")
+`,
+	"-1 7\n",
+);

@@ -291,6 +291,22 @@ const top = numbers.pop()
 `;
 		expect(compile_main(input)).toEqual([]);
 	});
+
+	test("nullable and array type arguments", () => {
+		const input = `
+var scores = List<int?>()
+scores.push(90)
+scores.push(null)                    // no score yet
+const second = scores.at_or_panic(1) // an int?, null here
+Console.write_line("\\{second ?? 0}")
+
+var batches = Channel<int[]>()
+batches.send([1, 2, 3])
+const batch = batches.receive()      // an int[]
+Console.write_line("\\{batch.length}")
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
 });
 
 describe("spec: construction overrides", () => {

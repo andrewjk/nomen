@@ -56,6 +56,12 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import {
+	unwrap_generic_call,
+	wrap_args_for_params,
+	wrap_type_arg,
+	wrapped_type_arg,
+} from "./utils/generic_arg_wrap.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import {
 	is_class_type,
@@ -69,6 +75,7 @@ import { bind_trait_defaults } from "./utils/trait_defaults.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import type_name from "./utils/type_name.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
 
 /**
@@ -94,6 +101,12 @@ export default function check_function_call_node(
 	node: FunctionCallNode,
 	status: CheckStatus,
 ): boolean {
+	const ok = check_function_call_node_inner(node, status);
+	if (ok) unwrap_generic_call(node, status);
+	return ok;
+}
+
+function check_function_call_node_inner(node: FunctionCallNode, status: CheckStatus): boolean {
 	// `Thread(fn(args))` / `Fiber(fn(args))` — the compiler-special spawn
 	// constructors (see ASYNC.md, CLOSURE.md Phase 3b). A
 	// user-declared function shadows either; a USER struct named `Thread`
@@ -480,6 +493,7 @@ export default function check_function_call_node(
 				);
 				return false;
 			}
+			wrap_args_for_params(enum_case.params, node);
 			for (const param of node.params) {
 				const old_expected = status.expected_type;
 				// Bind each call arg against the corresponding case param type
@@ -535,10 +549,11 @@ export default function check_function_call_node(
  * `Channel<T>`'s queue node carries a `T`-sized payload that its raw bodies
  * byte-copy in and out: a scalar (an integer, float, bool, char or
  * payload-less enum), a `string` (copied in, moved out) or a plain value
- * struct. A type that owns resources the raw drain can't destroy — a `mv`
- * struct, an enum with a payload, an array, a nullable — is rejected at
- * instantiation, reported at the type argument (the use site) when it
- * carries a position.
+ * struct, a `mv` struct (destroyed through `T_drop`) or an enum. An array
+ * or nullable argument arrives here as its wrapper struct (generic_arg_wrap),
+ * so it takes the struct path. A type whose resources the raw drain can't
+ * destroy is rejected at instantiation, reported at the type argument (the
+ * use site) when it carries a position.
  */
 function reject_unsupported_channel_element(element: Type, start: number, status: CheckStatus) {
 	const name = element.name ?? "";
@@ -574,7 +589,7 @@ function reject_unsupported_channel_element(element: Type, start: number, status
 	if (supported) return;
 	add_error(
 		status,
-		`Channel<${name}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}> is not supported — a channel carries a number, bool, char, an enum, string or a struct; send an index or id and keep the value elsewhere`,
+		`Channel<${name}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}> is not supported — a channel carries a number, bool, char, an enum, string, a struct, an array or a nullable; send an index or id and keep the value elsewhere`,
 		start,
 	);
 }
@@ -609,7 +624,11 @@ export function monomorphize(
 	// argument, so the name-only substitution below resolves every use of
 	// the type param to a real, emitted struct — never the bare generic
 	// (which has no emitted body and previously hung the checker).
-	const flat_args = type_args.map((t) => flatten_nested_generic_arg(t, status));
+	// A nullable or array argument instantiates on its wrapper struct
+	// (generic_arg_wrap.ts); anything else flattens a nested instantiation.
+	const flat_args = type_args.map((t) =>
+		flatten_nested_generic_arg(wrap_type_arg(generic_struct.name, t, status), status),
+	);
 
 	const mono_name = mono_type_name(generic_struct.name, flat_args);
 
@@ -636,9 +655,12 @@ export function monomorphize(
 		for (const bound of bounds) {
 			const conforms = !!arg_struct && arg_struct.traits.includes(bound);
 			if (!conforms) {
+				// A wrapped argument reports as written (`int?`, not its wrapper).
+				const wrapped = wrapped_type_arg(arg_name);
+				const shown = wrapped ? type_name(wrapped) : arg_name;
 				add_error(
 					status,
-					`Type argument '${arg_name}' does not conform to bound '${bound}' for type parameter '${generic_struct.type_params[i]}' of ${generic_struct.name}`,
+					`Type argument '${shown}' does not conform to bound '${bound}' for type parameter '${generic_struct.type_params[i]}' of ${generic_struct.name}`,
 					type_args[i].start ?? generic_struct.start,
 				);
 			}
@@ -3618,7 +3640,13 @@ function specialize_function(
 					// (`StableList<Item>` -> `StableList_Item`): a bare `T`
 					// bound to the generic spelling can't be constructed
 					// (`T()` would become `StableList()` — no type args).
-					const flat = flatten_nested_generic_arg(arg_type, status);
+					// A nullable/array argument binds T to its wrapper struct
+					// (generic_arg_wrap) — the name-only substitution would
+					// drop the `?`/`[]`.
+					const flat = flatten_nested_generic_arg(
+						wrap_type_arg(generic_func.name, arg_type, status),
+						status,
+					);
 					substitution.set(param.type.name, flat.name);
 					suffix_parts.push(flat.name);
 				}

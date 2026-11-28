@@ -18,7 +18,9 @@ import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
 import { expr_to_string } from "./utils/flow_bounds.ts";
+import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
+import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
@@ -44,13 +46,23 @@ function list_element_type(t: Type, status: CheckStatus): Type | undefined {
 	if (t.name === "List" || t.name === "StableList") {
 		const generic = status.structs.find((s) => s.name === t.name);
 		if (!generic || !generic.functions.some((f) => f.name === "at")) return undefined;
-		return t.type_args?.[0];
+		return unwrap_element(t.type_args?.[0]);
 	}
 	const struct = t.name ? status.structs.find((s) => s.name === t.name) : undefined;
 	if (!struct || !(struct.name.startsWith("List_") || struct.name.startsWith("StableList_")))
 		return undefined;
 	if (!struct.functions.some((f) => f.name === "at")) return undefined;
-	return struct.source_type_args?.[0];
+	return unwrap_element(struct.source_type_args?.[0]);
+}
+
+/**
+ * A nullable/array element instantiates the list on its wrapper struct
+ * (generic_arg_wrap): the loop binds the element itself (`int?`), and the
+ * `.at` read unwraps to it.
+ */
+function unwrap_element(elem: Type | undefined): Type | undefined {
+	const wrapped = wrapped_type_arg(elem?.name);
+	return wrapped && !elem?.is_nullable && !elem?.is_array ? clone_type(wrapped) : elem;
 }
 
 // Display name for the `'ref' iteration` diagnostic: spell the container the

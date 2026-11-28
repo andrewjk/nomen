@@ -886,3 +886,21 @@ Not done:
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
+
+## Nullable/array type arguments: remaining gaps
+
+The wrapper lowering (`src/check/utils/generic_arg_wrap.ts`, docs/GENERICS.md
+"Nullable and array type arguments") covers generic structs, free functions
+and enums. Not covered yet:
+
+- **Hashed keys.** The wrapper conforms to no trait, so `Set<int?>`,
+  `Map<int?, V>` and any other bounded parameter reject a nullable or array
+  argument. The wrapper could forward `Hashable`/`Equatable` from its inner
+  type (null hashing to a fixed value).
+- **Enum payloads outside generics.** A non-generic `case some(int? value)`
+  is still a parse error; only the generic form (`Option<int?>`) works,
+  through the wrapper.
+- **Element loads that byte-copy owned arrays.** `List<W>.at(i)` on an `mv
+struct W` with an `Array<T>` field is now a pure borrow
+  (`element_load_aliases_destroy_state`), so the binding is not destroyed.
+  Holding it past a `push` that reallocates the buffer is not policed.

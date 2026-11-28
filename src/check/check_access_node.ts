@@ -44,6 +44,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import { unwrap_generic_access, wrap_args_for_params } from "./utils/generic_arg_wrap.ts";
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import is_visible from "./utils/is_visible.ts";
@@ -65,6 +66,14 @@ import value_from_value_node from "./utils/value_from_value_node.ts";
 import { view_fields_invalidated } from "./utils/view_fields.ts";
 
 export default function check_access_node(node: AccessNode, status: CheckStatus): boolean {
+	const ok = check_access_node_inner(node, status);
+	// A `T` read out of a nullable or array type argument's instantiation is
+	// its wrapper struct: unwrap it to the real type (generic_arg_wrap.ts).
+	if (ok) unwrap_generic_access(node, status);
+	return ok;
+}
+
+function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean {
 	if (!check_node(node.target, status)) {
 		return false;
 	}
@@ -366,7 +375,7 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 					node.target,
 					new AccessFieldNode(node.target.start, "__value"),
 				);
-				return check_access_node(node, status);
+				return check_access_node_inner(node, status);
 			}
 			// `make().length`, `(xs + ys).at(0)`: read off a named temp, which
 			// gives the backends a home for the array and frees it after use.
@@ -992,6 +1001,7 @@ export function check_access_function_node(
 				}
 				node.is_static = true;
 
+				wrap_args_for_params(enum_case.params, node);
 				for (let param of node.params) {
 					check_node(param, status);
 				}

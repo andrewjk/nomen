@@ -3132,6 +3132,34 @@ export default function build_declaration_node(
 				emit_asm(status, `str x0, [x1]\n`);
 			}
 			check_heap();
+		} else if (
+			node.type.storage_kind === "heap_array" &&
+			!node.type.elem &&
+			node.value?.node_type === "access" &&
+			(node.value as AccessNode).access.node_type === "access_field"
+		) {
+			// A borrowed `Array<T>` field read (`const a = w.value`, a
+			// generic's unwrapped `T` of an array type argument): an 8-byte
+			// slot holding the field's heap buffer pointer. It joins
+			// `heap_array_vars` (Array<T> method dispatch loads the pointer
+			// from the slot), but the owner frees the buffer, so the scope-
+			// exit free is skipped (moved_to_owner).
+			if (!status.heap_array_vars) status.heap_array_vars = new Set();
+			status.heap_array_vars.add(node.name);
+			node.moved_to_owner = true;
+			if (status.function_return_label) {
+				const offset = allocate_stack_space(status, 8);
+				status.stack_offsets!.set(node.name, offset);
+				emit_init_value(node.value, nir_init, status);
+				ensure_newline(status);
+				emit_asm(status, `str x0, [x29, #${offset}]\n`);
+			} else {
+				emit_data(status, `${node.name}: .space 8\n.p2align 2\n`);
+				emit_init_value(node.value, nir_init, status);
+				ensure_newline(status);
+				emit_asm(status, `adr x1, ${node.name}\n`);
+				emit_asm(status, `str x0, [x1]\n`);
+			}
 		} else {
 			// A NESTED array with no (or a non-call) initializer: an 8-byte
 			// pointer slot holding the heap outer-buffer pointer (null when
@@ -3428,7 +3456,18 @@ export default function build_declaration_node(
 					emit_asm(status, `str xzr, [x29, #${flag_off}]\n`);
 					// Skip the hardcoded `1` for nullable-call initializers — the
 					// callee writes the real flag through the sret buffer.
-					if (!is_null_init && !value_is_nullable_call) {
+					const value_is_nullable_field =
+						!!node.value &&
+						node.value.node_type === "access" &&
+						(node.value as AccessNode).access.node_type === "access_field" &&
+						is_nullable_struct_type(type_from_value_node(node.value), status);
+					if (value_is_nullable_field) {
+						// A nullable struct FIELD read (`const b = h.value`):
+						// the flag is the field's own `_has` word, not `1`.
+						load_nullable_has(node.value!, "x9", status);
+						ensure_newline(status);
+						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);
+					} else if (!is_null_init && !value_is_nullable_call) {
 						emit_asm(status, `mov x9, #1\n`);
 						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);
 					}

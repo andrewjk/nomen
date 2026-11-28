@@ -923,6 +923,23 @@ numbers.push(42)
 const top = numbers.pop()
 ```
 
+A type argument may be nullable or an array, and the generic keeps the `?` or
+`[]`: a `List<int?>` takes `null`, and its elements read back as `int?`. This
+works for every generic: structs, functions and enums (`Option<int?>`).
+
+```
+var scores = List<int?>()
+scores.push(90)
+scores.push(null)                    // no score yet
+const second = scores.at_or_panic(1) // an int?, null here
+Console.write_line("\{second ?? 0}")
+
+var batches = Channel<int[]>()
+batches.send([1, 2, 3])
+const batch = batches.receive()      // an int[]
+Console.write_line("\{batch.length}")
+```
+
 Type parameters can be used in:
 
 - Field types
@@ -4955,10 +4972,10 @@ borrows: the example passes `ch` bare inside the `async` block, and the join
 bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
 hands the whole queue to the receiver.
 
-`T` is a number type, `bool`, `char`, an enum, `string` or a struct. A struct
-or an enum is copied into the queue whole, so the sender keeps its own value.
-Any other element type (an array, a nullable) is a compile error; send an
-index or id and keep the value elsewhere.
+`T` is a number type, `bool`, `char`, an enum, `string`, a struct, an array or
+a nullable. A struct or an enum is copied into the queue whole, so the sender
+keeps its own value. Any other element type (a `Box<T>`, say) is a compile
+error; send an index or id and keep the value elsewhere.
 
 ```
 struct Reading {

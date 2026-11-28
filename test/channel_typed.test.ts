@@ -371,10 +371,10 @@ Console.write_line("\\{chars} \\{ticks}")
 	test("an unsupported element type is an error at the use site", () => {
 		const errors = compile_module(`
 pub func main = () {
-	var ch = Channel<int?>()
+	var ch = Channel<Box<int>>()
 }
 `);
-		const error = errors.find((e) => e.message.startsWith("Channel<int?> is not supported"));
+		const error = errors.find((e) => e.message.startsWith("Channel<Box_int> is not supported"));
 		expect(error?.line).toBe(4);
 	});
 });

@@ -64,6 +64,7 @@ import {
 	is_list_type_name,
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
+import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
 import {
 	build_interp_name,
 	interp_arg_rewrite,
@@ -337,6 +338,9 @@ export default function check_function_call(
 	// design (see set_resolved_function).
 	set_resolved_function(node, func);
 	lint_regex_entry_pattern(node, func, status);
+	// A nullable or array type argument's instantiation binds `T` to a wrapper
+	// struct: wrap the arguments that feed one (generic_arg_wrap.ts).
+	wrap_generic_call_args(node, func);
 
 	// `Array.copy()` deep-copies strings, nested rows, and struct elements
 	// through their own `copy()`. Any other element that owns heap memory
@@ -434,7 +438,9 @@ export default function check_function_call(
 			owner.type_params.length === target_type.type_args.length
 		) {
 			const rebind = new Map<string, string>();
-			owner.type_params.forEach((tp, i) => rebind.set(tp, target_type.type_args![i].name));
+			owner.type_params.forEach((tp, i) =>
+				rebind.set(tp, wrap_type_arg(owner.name, target_type.type_args![i], status).name),
+			);
 			node.type = substitute_type(node.type, rebind);
 		}
 	}

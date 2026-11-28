@@ -21,6 +21,10 @@ export default class AccessFieldNode extends BaseNode {
 	 *  field resolves, so the build reuses the plain
 	 *  `mv field swap <replacement>` pipeline unchanged. */
 	destructure_move?: boolean;
+	/** The `.value` read that unwraps a nullable or array type argument's
+	 *  wrapper struct (check/utils/generic_arg_wrap.ts): a borrow of the
+	 *  instantiation's `T`, read exactly as the unwrapped `T` would be. */
+	generic_unwrap?: boolean;
 
 	constructor(start: number, name: string, type?: Type) {
 		super("access_field", start);

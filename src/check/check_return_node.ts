@@ -203,7 +203,8 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		// `xs.at(i).text`).
 		const base_name = base_target.node_type === "value" ? (base_target as ValueNode).value : "";
 		const base_is_binding = !!base_name && status.values.some((v) => v.name === base_name);
-		if (base_type.name && base_is_binding) {
+		// An unwrapped wrapper `T` (generic_arg_wrap.ts) reads as the `T`.
+		if (base_type.name && base_is_binding && !af.generic_unwrap) {
 			const owner_struct = status.structs.findLast(
 				(s) => s.name === mono_type_name(base_type) && !s.is_generic,
 			);

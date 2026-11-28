@@ -924,9 +924,13 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		// A struct whose ONLY ownership is `string` fields is a BORROW when
 		// copied (string-only struct locals aren't auto-destroyed), so it may be
 		// read out of a field by value.
+		// The unwrapped `T` of a nullable/array type argument's wrapper
+		// (`list.at(0)` on a `List<string?>`) reads as the `T` itself — a
+		// borrow, exactly like `List<string>.at(0)`.
 		if (
 			decl.value?.node_type === "access" &&
-			(decl.value as AccessNode).access.node_type === "access_field"
+			(decl.value as AccessNode).access.node_type === "access_field" &&
+			!((decl.value as AccessNode).access as AccessFieldNode).generic_unwrap
 		) {
 			const field_type = type_from_value_node(decl.value, status);
 			if (field_type.name && is_owning_struct_type_requiring_move(field_type, status)) {

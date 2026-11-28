@@ -1116,6 +1116,7 @@ export default function check_assignment_node(
 			}
 		} else if (
 			!assign.synthesized_copy_store &&
+			!((assign.right_value as AccessNode).access as AccessFieldNode).generic_unwrap &&
 			is_owning_struct_type_requiring_move(rhs_type, status)
 		) {
 			// A mv struct field cannot be byte-copied out (double-free); mv
