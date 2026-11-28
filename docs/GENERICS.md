@@ -205,7 +205,10 @@ The user never sees the wrapper. The checker:
 
 The unwrapped `.value` read is stamped `generic_unwrap`, which exempts it
 from the copy-out-of-a-field rules: it is a borrow, exactly like
-`List<string>.at(0)`.
+`List<string>.at(0)`. A declaration bound to it registers its borrow
+against the hoisted call (`ValueNode.unwrap_source`), so `const a =
+l.at_or_panic(0)` on a `List<int[]>` roots at `l` exactly as a plain
+`List<W>` element does: a mutation of `l` invalidates `a`.
 
 A wrapper over a non-array inner type that conforms to both `Hashable` and
 `Equatable` (`int`, `string`, a deriving struct) conforms too, so a

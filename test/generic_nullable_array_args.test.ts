@@ -1,6 +1,7 @@
-import { test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { compile_module } from "./spec/_helpers.ts";
 
 // Nullable and array type arguments (`List<int?>`, `Channel<string[]>`,
 // `Option<int?>`): every generic keeps the `?`/`[]` (generic_arg_wrap.ts),
@@ -276,3 +277,35 @@ Console.write_line("\\{b?.x ?? -1} \\{c?.x ?? -1}")
 `,
 	"-1 7\n",
 );
+
+// An element read out of a wrapped list is a borrow of the list exactly as
+// it is for a plain `List<W>` whose `W` holds an array: holding it past a
+// mutation of the list is rejected, re-fetching after is fine.
+describe("borrows of wrapped elements", () => {
+	const borrow_errors = (body: string) =>
+		compile_module(`
+pub func main = () {
+	var l = List<int[]>()
+	l.push([1, 2])
+${body}
+}
+`).filter((e) => e.message.includes("invalidated"));
+
+	test("held across a push is rejected", () => {
+		const errs = borrow_errors(`
+	const a = l.at_or_panic(0)
+	l.push([4])
+	Console.write_line("\\{a.length}")`);
+		expect(errs.map((e) => e.message)).toEqual([
+			"Borrow 'a' was invalidated by a mutation of its owner of 'l'; re-fetch it after the mutation",
+		]);
+	});
+
+	test("re-fetched after the push is fine", () => {
+		const errs = borrow_errors(`
+	l.push([4])
+	const a = l.at_or_panic(0)
+	Console.write_line("\\{a.length}")`);
+		expect(errs).toEqual([]);
+	});
+});

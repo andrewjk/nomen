@@ -3,6 +3,9 @@ import BaseNode from "./BaseNode.ts";
 import Type from "./Type.ts";
 
 export default class ValueNode extends BaseNode {
+	/** A generic-unwrap temp (`_unwrap_N`, generic_arg_wrap): the call it
+	 *  holds, so borrow tracking roots `<temp>.value` at the call's receiver. */
+	unwrap_source?: BaseNode;
 	value: string;
 	type: Type;
 	is_enum_shorthand?: boolean;

@@ -1206,7 +1206,10 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		// borrow_depth, so the existing escape checks (return / outer-scope
 		// assignment, which gate on borrow_depth) fire for view-carrying
 		// struct values too.
-		let pushed_borrow_depth = decl.value ? borrow_depth_of(decl.value, status) : undefined;
+		// A generic-unwrap read (`_unwrap_N.value` of `list.at(0)`) borrows
+		// wherever its hoisted call does.
+		const borrow_src = decl.value ? generic_unwrap_source(decl.value) : undefined;
+		let pushed_borrow_depth = borrow_src ? borrow_depth_of(borrow_src, status) : undefined;
 		if (view_borrows?.size) {
 			for (const [, info] of view_borrows) {
 				const depth = info.depth ?? status.scope_depth;
@@ -1225,11 +1228,11 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			constraint: decl.constraint,
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,
-			borrowed_from: decl.value ? borrow_owner_of(decl.value, status) : undefined,
-			borrowed_via: decl.value
-				? (element_borrow_place_via(decl.value, status) ?? borrowed_via_of(decl.value, status))
+			borrowed_from: borrow_src ? borrow_owner_of(borrow_src, status) : undefined,
+			borrowed_via: borrow_src
+				? (element_borrow_place_via(borrow_src, status) ?? borrowed_via_of(borrow_src, status))
 				: undefined,
-			is_element_borrow: is_element_borrow_value(decl.value, status) || undefined,
+			is_element_borrow: is_element_borrow_value(borrow_src, status) || undefined,
 			has_view_borrows: !!view_borrows?.size || undefined,
 			view_field_owners:
 				view_borrows && view_borrows.size ? new Set(view_borrows.keys()) : undefined,
@@ -1649,4 +1652,17 @@ function check_heap_array_binding(decl: DeclarationNode, status: CheckStatus): b
 		value.start,
 	);
 	return false;
+}
+
+/**
+ * The expression a declaration's value borrows through: the value itself, or,
+ * for a generic-unwrap read of a hoisted call (`_unwrap_N.value`,
+ * generic_arg_wrap), the call the temp holds.
+ */
+function generic_unwrap_source(value: BaseNode): BaseNode {
+	if (value.node_type !== "access") return value;
+	const access = value as AccessNode;
+	if (access.access.node_type !== "access_field") return value;
+	if (!(access.access as AccessFieldNode).generic_unwrap) return value;
+	return (access.target as ValueNode).unwrap_source ?? value;
 }

@@ -201,6 +201,9 @@ export function unwrap_generic_access(node: AccessNode, status: CheckStatus): vo
 		);
 		status.allocations.push(decl);
 		const temp = new ValueNode(node.start, decl.name, clone_type(type));
+		// Borrow tracking follows the unwrap back to the call, so an element
+		// borrow (`const a = list.at(0)`) still roots at `list`.
+		temp.unwrap_source = read;
 		target = temp;
 	}
 	node.target = target;

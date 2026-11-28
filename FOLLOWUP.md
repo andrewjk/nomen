@@ -886,19 +886,3 @@ Not done:
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
-
-## Nullable/array type arguments: remaining gaps
-
-The wrapper lowering (`src/check/utils/generic_arg_wrap.ts`, docs/GENERICS.md
-"Nullable and array type arguments") covers generic structs, free functions,
-enums and hashed keys. Not covered yet:
-
-- **Borrows of unwrapped elements across a mutation.** For a plain
-  `List<W>`, `const w = l.at_or_panic(0)` then `l.push(...)` then using `w`
-  is an error ("Borrow 'w' was invalidated..."). For a wrapped argument
-  (`List<int[]>`, `List<string?>`) the call is hoisted into an `_unwrap_N`
-  temp and the binding reads `_unwrap_N.value`. The borrow tracker
-  (`borrow_owner_of` / `borrow_depth_of` in `src/check/utils/borrow.ts`)
-  never roots that read at the list, so holding it past a reallocating
-  `push` is not policed. It needs the declaration's borrow registration to
-  see through the hoisted temp to the accessor call.
