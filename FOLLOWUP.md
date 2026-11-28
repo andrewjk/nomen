@@ -890,17 +890,15 @@ Not done:
 ## Nullable/array type arguments: remaining gaps
 
 The wrapper lowering (`src/check/utils/generic_arg_wrap.ts`, docs/GENERICS.md
-"Nullable and array type arguments") covers generic structs, free functions
-and enums. Not covered yet:
+"Nullable and array type arguments") covers generic structs, free functions,
+enums and hashed keys. Not covered yet:
 
-- **Hashed keys.** The wrapper conforms to no trait, so `Set<int?>`,
-  `Map<int?, V>` and any other bounded parameter reject a nullable or array
-  argument. The wrapper could forward `Hashable`/`Equatable` from its inner
-  type (null hashing to a fixed value).
-- **Enum payloads outside generics.** A non-generic `case some(int? value)`
-  is still a parse error; only the generic form (`Option<int?>`) works,
-  through the wrapper.
-- **Element loads that byte-copy owned arrays.** `List<W>.at(i)` on an `mv
-struct W` with an `Array<T>` field is now a pure borrow
-  (`element_load_aliases_destroy_state`), so the binding is not destroyed.
-  Holding it past a `push` that reallocates the buffer is not policed.
+- **Borrows of unwrapped elements across a mutation.** For a plain
+  `List<W>`, `const w = l.at_or_panic(0)` then `l.push(...)` then using `w`
+  is an error ("Borrow 'w' was invalidated..."). For a wrapped argument
+  (`List<int[]>`, `List<string?>`) the call is hoisted into an `_unwrap_N`
+  temp and the binding reads `_unwrap_N.value`. The borrow tracker
+  (`borrow_owner_of` / `borrow_depth_of` in `src/check/utils/borrow.ts`)
+  never roots that read at the list, so holding it past a reallocating
+  `push` is not policed. It needs the declaration's borrow registration to
+  see through the hoisted temp to the accessor call.

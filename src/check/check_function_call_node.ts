@@ -1166,37 +1166,7 @@ export function monomorphize(
 	// bodies now, since no later struct check will. Without this, the mono's
 	// vtable would point at a trait-level default that is deliberately never
 	// emitted (see build_trait_node / build_trait_functions).
-	const bound_defaults = bind_trait_defaults(mono_struct, status);
-	const bound_status: CheckStatus = {
-		stack: status.stack,
-		scope_depth: status.scope_depth,
-		types: status.types,
-		values: [],
-		function_value_base: 0,
-		structs: status.structs,
-		traits: status.traits,
-		enums: status.enums,
-		bitsets: status.bitsets,
-		functions: status.functions,
-		allocations: [],
-		var_name_counter: status.var_name_counter,
-		type_params: [],
-		errors: status.errors,
-		function_emission_names: status.function_emission_names,
-		allow_internal: status.allow_internal,
-		library_boundary: status.library_boundary,
-		arch: status.arch,
-		// Namespace scoping facts are program-wide (docs/SCOPING.md).
-		file_namespaces: status.file_namespaces,
-		namespace_imports: status.namespace_imports,
-		reported_scope_errors: status.reported_scope_errors,
-		is_mono_body_recheck: true,
-		comptime_type_bindings: mono_type_bindings,
-	};
-	for (const bound of bound_defaults) {
-		bound.scope = mono_struct;
-		check_function_node(bound, bound_status);
-	}
+	bind_and_check_trait_defaults(mono_struct, status, mono_type_bindings);
 
 	// A mono struct materializes mid-check, after the block-level derive
 	// pre-pass ran — synthesize its `copy` method here (same eligibility:
@@ -4542,4 +4512,48 @@ export function specialize_method(
 	};
 	check_function_node(cloned, root_status);
 	return cloned;
+}
+
+/**
+ * Bind a struct's trait reflection defaults (Stringable/Equatable/Hashable)
+ * and check the bound bodies NOW — for a struct that materializes mid-check
+ * (a mono, a generic-argument wrapper), after the block-level derive
+ * pre-pass ran, so no later struct check will.
+ */
+export function bind_and_check_trait_defaults(
+	struct: StructNode,
+	status: CheckStatus,
+	comptime_type_bindings?: CheckStatus["comptime_type_bindings"],
+): void {
+	const bound_defaults = bind_trait_defaults(struct, status);
+	const bound_status: CheckStatus = {
+		stack: status.stack,
+		scope_depth: status.scope_depth,
+		types: status.types,
+		values: [],
+		function_value_base: 0,
+		structs: status.structs,
+		traits: status.traits,
+		enums: status.enums,
+		bitsets: status.bitsets,
+		functions: status.functions,
+		allocations: [],
+		var_name_counter: status.var_name_counter,
+		type_params: [],
+		errors: status.errors,
+		function_emission_names: status.function_emission_names,
+		allow_internal: status.allow_internal,
+		library_boundary: status.library_boundary,
+		arch: status.arch,
+		// Namespace scoping facts are program-wide (docs/SCOPING.md).
+		file_namespaces: status.file_namespaces,
+		namespace_imports: status.namespace_imports,
+		reported_scope_errors: status.reported_scope_errors,
+		is_mono_body_recheck: true,
+		comptime_type_bindings,
+	};
+	for (const bound of bound_defaults) {
+		bound.scope = struct;
+		check_function_node(bound, bound_status);
+	}
 }

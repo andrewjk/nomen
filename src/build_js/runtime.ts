@@ -372,6 +372,8 @@ function __sb_take_since(sb, mark) {
 // wrap those transfers in this deep clone.
 function __copy(value) {
 	if (Array.isArray(value)) return value.map(__copy);
+	if (value instanceof __VMap) return new __VMap([...value].map(([k, v]) => [__copy(k), __copy(v)]));
+	if (value instanceof __VSet) return new __VSet([...value].map(__copy));
 	if (value instanceof Map) return new Map([...value].map(([k, v]) => [__copy(k), __copy(v)]));
 	if (value instanceof Set) return new Set([...value].map(__copy));
 	if (value && typeof value === "object") {
@@ -387,6 +389,109 @@ function __enum_to_case(value, tag, name) {
 		__panic("base to case conversion: the value carries a different variant (" + name + ")");
 	}
 	return value;
+}
+
+// Nomen \`Set<T>\` / \`Map<K, V>\` compare keys by VALUE (the key type's
+// \`hash\` + \`eq\`); a JS Set/Map compares objects by identity. Scalar and
+// string keys keep the native path; a struct or enum key is bucketed by its
+// hash and matched with its eq, and the native container holds the stored
+// key (so iteration order and \`size\` stay native).
+function __key_hash(v) {
+	if (v && typeof v === "object") return v.$type && v.$type.hash ? "h" + v.$type.hash(v) : "o";
+	return undefined;
+}
+function __key_eq(a, b) {
+	if (a === b) return true;
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+	if (a.$type && a.$type.eq) return a.$type.eq(a, b);
+	return __enum_eq(a, b);
+}
+function __key_find(buckets, v) {
+	const h = __key_hash(v);
+	if (h === undefined) return v;
+	const bucket = buckets.get(h);
+	if (bucket) {
+		for (const stored of bucket) if (__key_eq(stored, v)) return stored;
+	}
+	return undefined;
+}
+function __key_add(buckets, v) {
+	const h = __key_hash(v);
+	if (h === undefined) return;
+	const bucket = buckets.get(h);
+	if (bucket) bucket.push(v);
+	else buckets.set(h, [v]);
+}
+function __key_drop(buckets, stored) {
+	const h = __key_hash(stored);
+	if (h === undefined) return;
+	const bucket = buckets.get(h);
+	if (!bucket) return;
+	const i = bucket.indexOf(stored);
+	if (i >= 0) bucket.splice(i, 1);
+	if (!bucket.length) buckets.delete(h);
+}
+class __VSet extends Set {
+	constructor(values) {
+		super();
+		this.$buckets = new Map();
+		if (values) for (const v of values) this.add(v);
+	}
+	add(v) {
+		const stored = __key_find(this.$buckets, v);
+		if (stored !== undefined && super.has(stored)) return this;
+		__key_add(this.$buckets, v);
+		return super.add(v);
+	}
+	has(v) {
+		const stored = __key_find(this.$buckets, v);
+		return stored !== undefined && super.has(stored);
+	}
+	get(v) {
+		const stored = __key_find(this.$buckets, v);
+		return stored !== undefined && super.has(stored) ? stored : undefined;
+	}
+	delete(v) {
+		const stored = __key_find(this.$buckets, v);
+		if (stored === undefined || !super.has(stored)) return false;
+		__key_drop(this.$buckets, stored);
+		return super.delete(stored);
+	}
+	clear() {
+		this.$buckets.clear();
+		super.clear();
+	}
+}
+class __VMap extends Map {
+	constructor(entries) {
+		super();
+		this.$buckets = new Map();
+		if (entries) for (const [k, v] of entries) this.set(k, v);
+	}
+	set(k, v) {
+		const stored = __key_find(this.$buckets, k);
+		if (stored !== undefined && super.has(stored)) return super.set(stored, v);
+		__key_add(this.$buckets, k);
+		return super.set(k, v);
+	}
+	has(k) {
+		const stored = __key_find(this.$buckets, k);
+		return stored !== undefined && super.has(stored);
+	}
+	get(k) {
+		const stored = __key_find(this.$buckets, k);
+		return stored !== undefined ? super.get(stored) : undefined;
+	}
+	delete(k) {
+		const stored = __key_find(this.$buckets, k);
+		if (stored === undefined || !super.has(stored)) return false;
+		__key_drop(this.$buckets, stored);
+		return super.delete(stored);
+	}
+	clear() {
+		this.$buckets.clear();
+		super.clear();
+	}
 }
 
 function __enum_eq(a, b) {

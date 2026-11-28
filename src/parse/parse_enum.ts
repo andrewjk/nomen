@@ -83,13 +83,13 @@ export default function parse_enum(
 				if (accept("(", status)) {
 					if (peek_current(status) !== ")") {
 						const param_start = get_index(status);
-						const param_type = new Type(consume(status));
+						const param_type = parse_payload_type(status);
 						const param_name = consume_name(status);
 						params.push(new ParameterNode(param_start, param_name, param_type));
 
 						while (accept(",", status)) {
 							const p_start = get_index(status);
-							const p_type = new Type(consume(status));
+							const p_type = parse_payload_type(status);
 							const p_name = consume_name(status);
 							params.push(new ParameterNode(p_start, p_name, p_type));
 						}
@@ -118,4 +118,25 @@ export default function parse_enum(
 
 		add_to_parent(node, "Enum", status);
 	}
+}
+
+/**
+ * A case payload's type: one type token (a name, or a comptime `#{...}`
+ * splice in a generated case) with an optional array `[]` and nullable `?`
+ * suffix (`int? code`, `string[] lines`, `int[]? xs`). A nullable or array
+ * payload lowers through a wrapper struct (check_enum_node), like a generic
+ * enum's `Option<int?>`.
+ */
+function parse_payload_type(status: ParseStatus): Type {
+	const type = new Type(consume(status));
+	if (peek_current(status) === "[") {
+		accept("[", status);
+		expect("]", status);
+		type.is_array = true;
+	}
+	if (accept("?", status)) {
+		if (type.is_array) type.is_nullable_array = true;
+		else type.is_nullable = true;
+	}
+	return type;
 }

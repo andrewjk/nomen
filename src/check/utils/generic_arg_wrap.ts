@@ -12,6 +12,7 @@ import type RootNode from "../../nodes/RootNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
+import { bind_and_check_trait_defaults } from "../check_function_call_node.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { declares_mv_shallow, slot_requires_mv } from "./mv_rule.ts";
@@ -94,7 +95,17 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	status.structs.push(struct);
 	status.types.push(name);
 	const root = status.stack[0] as RootNode | undefined;
-	if (root) root.statements.push(struct);
+	if (root) place_wrapper(root, struct, inner, status);
+	// A nullable key (`Set<int?>`, `Map<string?, V>`) needs the wrapper to
+	// hash and compare: it conforms to Hashable/Equatable exactly when the
+	// inner type does, and the derived bodies (null-aware for a nullable
+	// field) bind now — the wrapper materializes mid-check.
+	const DERIVES = ["Hashable", "Equatable"];
+	const inner_struct = status.structs.find((s) => s.name === inner.name && !s.is_generic);
+	if (!inner.is_array && DERIVES.every((t) => inner_struct?.traits.includes(t))) {
+		struct.traits.push(...DERIVES);
+		bind_and_check_trait_defaults(struct, status);
+	}
 	return struct;
 }
 
@@ -189,7 +200,8 @@ export function unwrap_generic_access(node: AccessNode, status: CheckStatus): vo
 			read,
 		);
 		status.allocations.push(decl);
-		target = new ValueNode(node.start, decl.name, clone_type(type));
+		const temp = new ValueNode(node.start, decl.name, clone_type(type));
+		target = temp;
 	}
 	node.target = target;
 	const field = new AccessFieldNode(access.start, "value", clone_type(inner));
@@ -313,4 +325,33 @@ export function unwrap_case_bindings(
 			new DeclarationNode(branch.start, "private", "const", name, undefined, read),
 		);
 	}
+}
+
+/**
+ * Declare the wrapper beside its inner struct (`_Wrap_P_opt` right after
+ * `struct P`), so it shares P's scope — a script's structs live in its
+ * implicit `main`, where the JS backend nests them and the wrapper's derived
+ * `hash`/`eq` must reach `P_hash`/`P_eq`. A scalar/string wrapper (or one
+ * whose inner struct is not found) is a root declaration.
+ */
+function place_wrapper(
+	root: RootNode,
+	wrapper: StructNode,
+	inner: Type,
+	status: CheckStatus,
+): void {
+	const target = status.structs.find((s) => s.name === inner.name && !s.is_library);
+	const visit = (list: BaseNode[]): boolean => {
+		const i = target ? list.indexOf(target) : -1;
+		if (i >= 0) {
+			list.splice(i + 1, 0, wrapper);
+			return true;
+		}
+		for (const node of list) {
+			const body = (node as { statements?: BaseNode[] }).statements;
+			if (node.node_type === "func" && Array.isArray(body) && visit(body)) return true;
+		}
+		return false;
+	};
+	if (!target || !visit(root.statements)) root.statements.push(wrapper);
 }

@@ -318,6 +318,10 @@ function walk_expr(e: NirExpr | null | undefined, out: FactWalk): void {
 			return;
 		}
 		case "wrap":
+			// A null chain with a method-call hop (`s?.hash()`) emits a real
+			// `bl` on its non-null path: the wrap carries only the target, so
+			// flag the call here (a caller-saved local must not span it).
+			if (null_chain_has_call(e.node)) out.has_call = true;
 			walk_expr(e.inner, out);
 			return;
 		case "call":
@@ -895,4 +899,14 @@ class CfgBuilder {
 /** Flatten a lowered function into a control-flow graph. */
 export function build_cfg(fn: NirFunction): FunctionCfg {
 	return new CfgBuilder(fn.unknown_kinds).build(fn);
+}
+
+/** Whether a `?.` chain (`a?.b?.m()`) has a method-call hop anywhere. */
+function null_chain_has_call(node: unknown): boolean {
+	let n = node as { node_type?: string; access?: { node_type?: string }; target?: unknown };
+	while (n && n.node_type === "null_access") {
+		if (n.access?.node_type === "access_func") return true;
+		n = n.target as typeof n;
+	}
+	return false;
 }

@@ -38,8 +38,8 @@ pub mv struct Set<T: Hashable + Equatable> {
 	internal mv hashes = Buffer<int>()
 
 	/**
-	 * Add `value` to the set. Does nothing when an equal value is already present. The
-	 * value moves into the set.
+	 * Add `value` to the set. When an equal value is already present the set keeps one
+	 * of the two (the length is unchanged). The value moves into the set.
 	 **/
 	pub func add = (ref self { hashes, slots, used }, mv T value) {
 		var int cap = self.slots.cap
@@ -54,6 +54,14 @@ pub mv struct Set<T: Hashable + Equatable> {
 		}
 		var uint32 h = value.hash() as uint32
 		var int idx = self.find_slot(value, h, cap)
+		// An equal value is already present: an owning duplicate is still
+		// ours to free (it arrived `mv`), so it takes the slot and the old
+		// equal value is reclaimed — a non-owning one just drops.
+		if self.used.load_u32(idx) != 0 && T_TAKES_OWNERSHIP {
+			self.slots.destroy_at(idx)
+			self.slots.store_take(idx, value)
+			return
+		}
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, 1)
 			// The value arrives owned (`mv T value`): a value-struct element

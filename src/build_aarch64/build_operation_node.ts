@@ -149,6 +149,15 @@ export function tree_is_call_free(
 	// through the operation builder. The deferred ==/!= marker counts too:
 	// it may resolve to a custom `eq`/`ne` call at emit time.
 	if (n.node_type === "op" && (n as { operator_func?: unknown }).operator_func) return false;
+	// A null chain's method-call hop (`s?.hash()`) is a real `bl` on the
+	// non-null path (the hop is an access_func directly under the chain,
+	// not an `access` node, so the arm below never sees it).
+	if (
+		n.node_type === "null_access" &&
+		(n as { access?: { node_type?: string } }).access?.node_type === "access_func"
+	) {
+		return false;
+	}
 	if (n.node_type === "access") {
 		const acc = (n as { access?: { node_type?: string; name?: string; mangled_name?: string } })
 			.access;
@@ -1792,6 +1801,42 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		return;
 	}
 
+	// `a == b` with a nullable scalar side (a variable or field read) compares
+	// the null flags too: two nulls are equal, null never equals a value, and
+	// the values count only when both are present (a null slot's value is 0).
+	if ((node.op === "==" || node.op === "!=") && nullable_scalar_compare(node, status)) {
+		const flag = (side: BaseNode, reg: string) => {
+			if (is_nullable_scalar_type(type_from_value_node(side), status)) {
+				load_nullable_has(side, reg, status);
+			} else {
+				emit_asm(status, `mov ${reg}, #1\n`);
+			}
+			ensure_newline(status);
+		};
+		build_operand(node.right_value, "x0", status);
+		ensure_newline(status);
+		emit_asm(status, `str x0, [sp, #-16]!\n`);
+		flag(node.right_value, "x1");
+		emit_asm(status, `str x1, [sp, #-16]!\n`);
+		flag(node.left_value, "x1");
+		emit_asm(status, `str x1, [sp, #-16]!\n`);
+		build_operand(node.left_value, "x0", status);
+		ensure_newline(status);
+		emit_asm(status, `ldr x1, [sp], #16\n`); // left flag
+		emit_asm(status, `ldr x2, [sp], #16\n`); // right flag
+		emit_asm(status, `ldr x3, [sp], #16\n`); // right value
+		emit_asm(status, `cmp x0, x3\n`);
+		emit_asm(status, `cset x4, eq\n`); // values equal
+		emit_asm(status, `cmp x1, #0\n`);
+		emit_asm(status, `cset x5, eq\n`); // left is null
+		emit_asm(status, `orr x4, x4, x5\n`);
+		emit_asm(status, `cmp x1, x2\n`);
+		emit_asm(status, `cset x5, eq\n`); // same nullness
+		emit_asm(status, `and x0, x4, x5\n`);
+		if (node.op === "!=") emit_asm(status, `eor x0, x0, #1\n`);
+		return;
+	}
+
 	// A string comparison (`a == b`) with a VIEW operand must not dispatch to
 	// string_eq/strcmp: a view into the middle of a buffer is not
 	// NUL-terminated. Compare as slices: equal lengths, then equal bytes
@@ -2659,4 +2704,31 @@ export function load_nullable_has(node: BaseNode, target_reg: string, status: Bu
 	}
 	// Fallback: build the value (shouldn't happen for valid nullable lvalues).
 	build_operand(node, target_reg, status);
+}
+
+/**
+ * Whether `l == r` compares a nullable integer-like SCALAR (an lvalue: a
+ * variable or a field read — a call result keeps its own lowering) against
+ * another one or a plain value. A `null` literal side is the null test.
+ */
+function nullable_scalar_compare(node: OperationNode, status: BuildStatus): boolean {
+	const l = node.left_value;
+	const r = node.right_value;
+	if (is_null_literal(l) || is_null_literal(r)) return false;
+	const is_lvalue = (n: BaseNode) =>
+		n.node_type === "value" ||
+		(n.node_type === "access" && (n as AccessNode).access?.node_type === "access_field");
+	const nullable = (n: BaseNode) => {
+		const t = type_from_value_node(n);
+		return (
+			!!t?.is_nullable &&
+			t.name !== "string" &&
+			!t.name.startsWith("float") &&
+			is_nullable_scalar_type(t, status)
+		);
+	};
+	const ln = nullable(l);
+	const rn = nullable(r);
+	if (!ln && !rn) return false;
+	return (!ln || is_lvalue(l)) && (!rn || is_lvalue(r));
 }

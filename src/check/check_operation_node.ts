@@ -35,7 +35,7 @@ import narrow_condition, {
 	restore_null_state,
 	snapshot_null_state,
 } from "./utils/narrow_condition.ts";
-import { is_owning_struct_type } from "./utils/ownership.ts";
+import { is_owning_struct_type, type_owns_heap } from "./utils/ownership.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_scan.ts";
 import { clone_type, get_or_create_tuple_struct, tuple_struct_name } from "./utils/tuple_struct.ts";
@@ -476,6 +476,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 					: undefined,
 			invert: custom_op.invert,
 		};
+		hoist_owning_operator_operands(op, status);
 
 		// USER-DECLARED OPERATOR CONTRACTS: a constraint on the operator
 		// function's parameter (`#op_mod = (self, int other: other != 0, out
@@ -1315,4 +1316,27 @@ function rewrite_flagged_nullable_field_coalesce(op: OperationNode, status: Chec
 	chain_t.is_nullable = true;
 	na.type = chain_t;
 	op.left_value = value;
+}
+
+/**
+ * A custom operator borrows its operands, so an owning struct RVALUE operand
+ * (`a == K("a")`, `a == make()`) would never be freed: bind it to a
+ * `_param_N` temp first — an ordinary owning local the scope exit destroys.
+ */
+function hoist_owning_operator_operands(op: OperationNode, status: CheckStatus): void {
+	for (const side of ["left_value", "right_value"] as const) {
+		const operand = op[side];
+		const is_call =
+			operand.node_type === "func_call" ||
+			(operand.node_type === "access" &&
+				(operand as AccessNode).access?.node_type === "access_func");
+		if (!is_call) continue;
+		const type = type_from_value_node(operand, status);
+		if (!type.name || type.is_array || type.is_nullable || type.name === "string") continue;
+		const struct = status.structs.find((s) => s.name === type.name);
+		if (!struct || struct.is_class || !type_owns_heap(type, status)) continue;
+		const name = `_param_${status.var_name_counter.value++}`;
+		status.allocations.push(new DeclarationNode(op.start, "private", "const", name, type, operand));
+		op[side] = new ValueNode(operand.start, name, type);
+	}
 }

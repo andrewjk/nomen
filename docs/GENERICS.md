@@ -205,8 +205,16 @@ The user never sees the wrapper. The checker:
 
 The unwrapped `.value` read is stamped `generic_unwrap`, which exempts it
 from the copy-out-of-a-field rules: it is a borrow, exactly like
-`List<string>.at(0)`. A wrapper does not conform to any trait, so a
-`Set<int?>` or a `Map<int?, V>` key is a bound error (reported as `int?`).
+`List<string>.at(0)`.
+
+A wrapper over a non-array inner type that conforms to both `Hashable` and
+`Equatable` (`int`, `string`, a deriving struct) conforms too, so a
+`Set<int?>` or a `Map<string?, V>` key works. It derives both traits by the
+same reflection defaults as a user struct, binding them as it is created
+(`bind_and_check_trait_defaults`). Those defaults treat a nullable field's
+`null` as its own value (`field.is_nullable`), and `==` on two nullable
+scalars compares the flags as well as the values. An array wrapper conforms
+to nothing, so `Set<int[]>` is a bound error (reported as `Array<int>`).
 
 ## Generic free functions
 

@@ -1440,6 +1440,13 @@ function rewrite_binding_access(
 		literal.type = new Type("bool", true);
 		return literal;
 	}
+	if (field_name === "is_nullable") {
+		// comptime bool: the field's type is nullable (`int? n`, `string? s`)
+		// — the `Hashable` default hashes the null case apart from any value.
+		const literal = new ValueNode(node.start, field.type_value?.is_nullable ? "true" : "false");
+		literal.type = new Type("bool", true);
+		return literal;
+	}
 	if (field_name === "type") {
 		add_error(
 			status,
@@ -1450,7 +1457,7 @@ function rewrite_binding_access(
 	}
 	add_error(
 		status,
-		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .get(obj) and .set(obj, value) — not '.${field_name}'`,
+		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .get(obj) and .set(obj, value) — not '.${field_name}'`,
 		access.access.start,
 	);
 	return node;

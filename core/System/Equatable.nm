@@ -14,7 +14,18 @@ pub trait Equatable {
 	func eq = (self, #self other, out bool) {
 		var result = true
 		#for field of META.info(#self).fields {
-			result = result && field.get(self) == field.get(other)
+			if !field.is_nullable || field.is_scalar {
+				result = result && field.get(self) == field.get(other)
+			}
+			if field.is_nullable && !field.is_scalar {
+				// Two nulls are equal and null never equals a value; the
+				// values compare only when both are present.
+				if field.get(self) == null || field.get(other) == null {
+					result = result && field.get(self) == null && field.get(other) == null
+				} else {
+					result = result && field.get(self) == field.get(other)
+				}
+			}
 		}
 		return result
 	}

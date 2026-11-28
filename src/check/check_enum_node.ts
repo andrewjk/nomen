@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { expand_enum_member_pragmas } from "./utils/comptime.ts";
+import { wrap_type_arg } from "./utils/generic_arg_wrap.ts";
 import { type_owns_heap } from "./utils/ownership.ts";
 import { struct_has_view_fields } from "./utils/view_fields.ts";
 
@@ -12,6 +13,20 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 	expand_enum_member_pragmas(node, status);
 
 	node.is_generic = node.type_params.length > 0;
+
+	// A nullable or array payload (`case code(int? value)`) is carried as its
+	// generic-argument wrapper struct (generic_arg_wrap): an enum payload is
+	// one value, and a nullable scalar/struct travels as value + `_has`
+	// flag. Construction wraps the argument and a match binding unwraps it,
+	// exactly as for `Option<int?>`. A generic template keeps its `T` spellings
+	// (its instantiations wrap the arguments).
+	if (!node.is_generic) {
+		for (const c of node.cases) {
+			for (const p of c.params) {
+				p.type = wrap_type_arg(node.name, p.type, status);
+			}
+		}
+	}
 
 	// ERRORS_PLAN: an `error` enum is always `checked` — no opt-out. Stamping
 	// the existing flag here means the entire discard machinery (statement

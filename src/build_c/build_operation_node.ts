@@ -453,6 +453,30 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		}
 	} else if (
 		(node.op === "==" || node.op === "!=") &&
+		nullable_scalar_compare(node.left_value, node.right_value, status)
+	) {
+		// `a == b` with a nullable scalar side compares the null flags too:
+		// two nulls are equal, null never equals a value, and the values
+		// count only when both are present (a null slot's value is junk/0).
+		const flag = (side: BaseNode): string | undefined =>
+			is_nullable_scalar_type(type_from_value_node(side), status)
+				? build_nullable_has(side, status)
+				: undefined;
+		const value = (side: BaseNode): string => {
+			const saved = begin_code_scratch(status);
+			build_node(side, status);
+			return end_code_scratch(status, saved);
+		};
+		const lh = flag(node.left_value);
+		const rh = flag(node.right_value);
+		const lv = value(node.left_value);
+		const rv = value(node.right_value);
+		let eq: string;
+		if (lh && rh) eq = `(${lh} == ${rh} && (!${lh} || ${lv} == ${rv}))`;
+		else eq = `(${(lh ?? rh)!} && ${lv} == ${rv})`;
+		status.code += node.op === "==" ? eq : `(!${eq})`;
+	} else if (
+		(node.op === "==" || node.op === "!=") &&
 		enum_with_data_side(node.left_value, node.right_value, status)
 	) {
 		// `==`/`!=` on an enum with associated data compares the TAG only:
@@ -701,6 +725,28 @@ function is_nullable_struct_side(node: any, status: BuildStatus): boolean {
 }
 
 /**
+ * Whether `l == r` compares a nullable SCALAR (an lvalue: a variable or a
+ * field read — a call result keeps its own one-evaluation lowering) against
+ * another nullable scalar or a plain value of the same kind. A `null`
+ * literal side is the null test above, not this.
+ */
+function nullable_scalar_compare(l: BaseNode, r: BaseNode, status: BuildStatus): boolean {
+	const is_null = (n: BaseNode) => n.node_type === "value" && (n as ValueNode).value === "null";
+	if (is_null(l) || is_null(r)) return false;
+	const is_lvalue = (n: BaseNode) =>
+		n.node_type === "value" ||
+		(n.node_type === "access" && (n as AccessNode).access?.node_type === "access_field");
+	const nullable = (n: BaseNode) => {
+		const t = type_from_value_node(n);
+		return !!t?.is_nullable && t.name !== "string" && is_nullable_scalar_type(t, status);
+	};
+	const ln = nullable(l);
+	const rn = nullable(r);
+	if (!ln && !rn) return false;
+	return (!ln || is_lvalue(l)) && (!rn || is_lvalue(r));
+}
+
+/**
  * Build the companion `_has` flag expression for a nullable-struct or
  * nullable-scalar lvalue by building the lvalue's C expression and appending
  * `_has`. This works because every such lvalue (a bare variable or a
@@ -749,9 +795,13 @@ function build_operand(node: any, status: BuildStatus) {
 	// be addressed directly: a variable or a FIELD access. A method-call result
 	// (`self.slots.load(idx)`, a heap `Array<T>` mono `.at(i)`) is an RVALUE
 	// struct in C — `&<call>` is invalid ("cannot take the address of an
-	// rvalue"), so materialize it into a temporary first via a GCC
-	// statement-expression. (Only the C backend needs this: the aarch64 struct
-	// value convention hands a call result back as its address already.)
+	// rvalue"), so materialize it into a temporary first: a one-element
+	// compound-literal array, which decays to a pointer and lives until the
+	// end of the enclosing block. (A statement-expression's `&tmp` would
+	// dangle: the temp dies with the `({ })`, and an optimized `==` operand
+	// read a reused stack slot — a `Set<K>` of value structs kept duplicates.)
+	// Only the C backend needs this: the aarch64 struct value convention
+	// hands a call result back as its address already.
 	// Everything else — a fresh constructor, an arithmetic result, a cast, or
 	// any method call — is likewise materialized.
 	const is_field_access =
@@ -763,9 +813,9 @@ function build_operand(node: any, status: BuildStatus) {
 		build_node(node, status);
 	} else {
 		const tag = param_type.name;
-		status.code += `({ ${tag} _op_tmp = `;
+		status.code += `(${tag}[1]){ `;
 		build_node(node, status);
-		status.code += `; &_op_tmp; })`;
+		status.code += ` }`;
 	}
 }
 

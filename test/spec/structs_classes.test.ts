@@ -304,8 +304,22 @@ var batches = Channel<int[]>()
 batches.send([1, 2, 3])
 const batch = batches.receive()      // an int[]
 Console.write_line("\\{batch.length}")
+
+var seen = Set<int?>()
+seen.add(0)
+seen.add(null)                       // a second key, not a duplicate of 0
+Console.write_line("\\{seen.length}") // 2
 `;
 		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("an array type argument is not a hashed key", () => {
+		const errors = compile_module(`
+var seen = Set<int[]>()
+`);
+		expect(
+			errors.some((e) => e.message.includes("'Array<int>' does not conform to bound 'Hashable'")),
+		).toBe(true);
 	});
 });
 

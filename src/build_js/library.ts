@@ -4,8 +4,8 @@
  * containers map onto JS representations:
  *
  *   List<T>        → a JS array
- *   Set<T>         → a JS Set
- *   Map<K, V>      → a JS Map
+ *   Set<T>         → a value-keyed JS Set (`__VSet`, runtime.ts)
+ *   Map<K, V>      → a value-keyed JS Map (`__VMap`)
  *   Box<T>         → `{ __value }` (the checker rewrites transparent access
  *                    `box.f` to `box.__value.f`)
  *   StringBuilder  → `{ s }`
@@ -64,10 +64,10 @@ export function library_constructor(name: string, args: string[]): string | unde
 		return args.length ? `[${args.join(", ")}]` : "[]";
 	}
 	if (name === "Set" || name.startsWith("Set_")) {
-		return "new Set()";
+		return "new __VSet()";
 	}
 	if (name === "Map" || name.startsWith("Map_")) {
-		return args.length ? `new Map(${args[0]})` : "new Map()";
+		return args.length ? `new __VMap(${args[0]})` : "new __VMap()";
 	}
 	if (name === "Box" || name.startsWith("Box_")) {
 		return `({ __value: ${args[0] ?? "null"} })`;
@@ -131,7 +131,7 @@ export function list_method(name: string, list: string, args: string[]): string 
 	return undefined;
 }
 
-/** A method call on a `Set<T>` receiver (a JS Set). */
+/** A method call on a `Set<T>` receiver (a `__VSet`). */
 export function set_method(name: string, set: string, args: string[]): string | undefined {
 	switch (name) {
 		case "add":
@@ -146,14 +146,14 @@ export function set_method(name: string, set: string, args: string[]): string | 
 		case "remove":
 			return `${set}.delete(${args[0]})`;
 		case "copy":
-			return `new Set(${set})`;
+			return `new __VSet(${set})`;
 		case "length":
 			return `BigInt(${set}.size)`;
 	}
 	return undefined;
 }
 
-/** A method call on a `Map<K, V>` receiver (a JS Map). */
+/** A method call on a `Map<K, V>` receiver (a `__VMap`). */
 export function map_method(name: string, map: string, args: string[]): string | undefined {
 	switch (name) {
 		case "set":
@@ -168,7 +168,7 @@ export function map_method(name: string, map: string, args: string[]): string | 
 		case "remove":
 			return `${map}.delete(${args[0]})`;
 		case "copy":
-			return `new Map(${map})`;
+			return `new __VMap(${map})`;
 		case "length":
 			return `BigInt(${map}.size)`;
 	}

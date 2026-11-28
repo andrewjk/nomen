@@ -72,6 +72,19 @@ const shape = Shape.rect(10, 20)
 `;
 		expect(compile_main(input)).toEqual([]);
 	});
+
+	test("nullable and array payloads", () => {
+		const input = `
+pub mv enum Reading {
+    case value(int? celsius)
+    case batch(int[] samples)
+}
+
+const missing = Reading.value(null)
+const many = Reading.batch([20, 21, 19])
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
 });
 
 describe("spec: checked enums", () => {

@@ -4,7 +4,8 @@
  * bound from the reflection default below (`#self` becomes the struct's name,
  * the `#for` walk unrolls over `META.info(#self).fields`, combining each field
  * into `acc * 31 + value`): scalar fields (int/bool/char) cast to `uint`, and
- * `Hashable` struct fields call their own `hash`. A field with neither shape
+ * `Hashable` struct fields call their own `hash`, and a nullable field hashes
+ * null apart from every value. A field with neither shape
  * (a `float`, say) is a per-field compile error in the generated body; a
  * hand-written method always wins.
  *
@@ -21,11 +22,23 @@ pub trait Hashable {
 	func hash = (self, out uint) {
 		var uint acc = 0
 		#for field of META.info(#self).fields {
-			if !field.has_attr("hash_ignore") {
+			if !field.has_attr("hash_ignore") && !field.is_nullable {
 				if field.is_scalar {
 					acc = acc * 31 + (field.get(self) as uint)
 				} else {
 					acc = acc * 31 + field.get(self).hash()
+				}
+			}
+			if !field.has_attr("hash_ignore") && field.is_nullable {
+				// A null field mixes in 0; a value mixes in its hash + 1, so
+				// null and a zero-hashing value differ.
+				acc = acc * 31
+				if field.get(self) != null {
+					if field.is_scalar {
+						acc = acc + ((field.get(self) ?? 0) as uint) + 1
+					} else {
+						acc = acc + (field.get(self)?.hash() ?? 0) + 1
+					}
 				}
 			}
 		}

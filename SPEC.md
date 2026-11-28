@@ -926,6 +926,8 @@ const top = numbers.pop()
 A type argument may be nullable or an array, and the generic keeps the `?` or
 `[]`: a `List<int?>` takes `null`, and its elements read back as `int?`. This
 works for every generic: structs, functions and enums (`Option<int?>`).
+A nullable key hashes too: in a `Set<int?>` or a `Map<string?, V>`, `null` is
+one more key, distinct from `0` or `""`.
 
 ```
 var scores = List<int?>()
@@ -938,6 +940,11 @@ var batches = Channel<int[]>()
 batches.send([1, 2, 3])
 const batch = batches.receive()      // an int[]
 Console.write_line("\{batch.length}")
+
+var seen = Set<int?>()
+seen.add(0)
+seen.add(null)                       // a second key, not a duplicate of 0
+Console.write_line("\{seen.length}") // 2
 ```
 
 Type parameters can be used in:
@@ -1597,6 +1604,18 @@ pub enum Shape {
 }
 
 const shape = Shape.rect(10, 20)
+```
+
+A payload may be nullable or an array (an array owns heap memory, so its enum is `mv`):
+
+```
+pub mv enum Reading {
+    case value(int? celsius)
+    case batch(int[] samples)
+}
+
+const missing = Reading.value(null)
+const many = Reading.batch([20, 21, 19])
 ```
 
 ### Generic Enums
@@ -2744,7 +2763,8 @@ const s = a.to_string()              // "Point(x=1, y=2)" — derived to_string
 `Equatable` derives `#op_eq` (and `!=` as its negation) by comparing fields with
 `==`. `Hashable` derives a `hash` method (returning `uint`) by combining field
 values — scalar fields (int/bool/char) cast to `uint`, other conforming fields
-call their own `hash`. Nested structs participate as long as they conform to
+call their own `hash`. A nullable field compares and hashes `null` as its own
+value: `K(null) != K(0)`. Nested structs participate as long as they conform to
 the same trait; recursion is ordinary method dispatch on the field's type.
 
 The derivation is library code and attribute-configured: the `Hashable`
