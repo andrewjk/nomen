@@ -886,7 +886,6 @@ Not done:
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
-- **`panic`/`todo` as the exit.** Only `return`, `break` and `continue`.
 
 ## `Channel<T>` struct and float payloads
 

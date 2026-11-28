@@ -1763,9 +1763,9 @@ A non-result left operand, or a fallback of the wrong type, is a compile error.
 ### Early-Exit Coalesce (`?? return`, `!! return`)
 
 In place of a fallback value, `??` and `!!` take an exit: `return` (with an
-optional value, on the same line), `break` or `continue`. The binding gets
-the value; the exit runs when there is none — the `guard`/`let … else`
-shape, with no new keyword:
+optional value, on the same line), `break`, `continue`, or `panic("…")` /
+`todo("…")`. The binding gets the value; the exit runs when there is none —
+the `guard`/`let … else` shape, with no new keyword:
 
 ```
 error FetchError {
@@ -1808,6 +1808,23 @@ that spelling. The left follows the operator's usual rule: `??` needs a
 nullable, `!!` a `T ! E` result with a success value. A `??` binding stays
 the nullable type, narrowed non-null for the rest of the scope by the guard
 it stands for (`if v == null { return }`).
+
+A `panic` or `todo` exit stops the program instead of leaving the scope —
+for a value that must be there:
+
+```
+func lookup = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func required = (int id, out int) {
+    const n = lookup(id) ?? panic("missing id")
+    return n * 2
+}
+```
 
 ### Postfix `!` — Propagate
 

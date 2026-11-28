@@ -89,6 +89,44 @@ say(2)
 			js: true,
 		});
 	});
+
+	test("panic and todo exits narrow like return", async () => {
+		const input = `
+error FetchError {
+    case notfound
+}
+
+func fetch = (string url, out string ! FetchError) {
+    if url == "" {
+        return .notfound
+    }
+    return "got \\{url}"
+}
+
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func need = (int id, out int) {
+    const n = find(id) ?? panic("no slot")
+    return n + 1
+}
+
+func later = (string url, out int) {
+    const body = fetch(url) !! todo("handle a missing page")
+    return body.length
+}
+
+Console.write_line("\\{need(1)} \\{later("a")}")
+`;
+		await build_and_check_output(input, "early_exit_panic", "11 5\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });
 
 function messages(body: string): string[] {

@@ -27,6 +27,7 @@ import { parse_anonymous_function } from "./parse_declaration.ts";
 import parse_function_call_parameter from "./parse_function_call_parameter.ts";
 import parse_if_else from "./parse_if_else.ts";
 import parse_match, { parse_try } from "./parse_match.ts";
+import parse_panic_or_todo from "./parse_panic_or_todo.ts";
 import parse_string_interpolation from "./parse_string_interpolation.ts";
 import parse_switch from "./parse_switch.ts";
 import parse_type from "./parse_type.ts";
@@ -532,10 +533,17 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				consume(status);
 
 				// Early exit in place of the fallback: `x ?? return`, `r !!
-				// return -1`, `x ?? break`, `x ?? continue`. Lowered to a
-				// guard after parsing (parse/utils/lower_early_exits.ts).
+				// return -1`, `x ?? break`, `x ?? continue`, `x ?? panic("…")`
+				// (or `todo`). Lowered to a guard after parsing
+				// (parse/utils/lower_early_exits.ts).
 				const exit_word = peek_current(status);
-				if (exit_word === "return" || exit_word === "break" || exit_word === "continue") {
+				if (
+					exit_word === "return" ||
+					exit_word === "break" ||
+					exit_word === "continue" ||
+					exit_word === "panic" ||
+					exit_word === "todo"
+				) {
 					node = new OperationNode(start, current_value, node, parse_early_exit(status));
 					break;
 				}
@@ -663,9 +671,10 @@ function operator_precedence(op: string) {
 }
 
 /**
- * The exit arm of `x ?? return [value]` / `x ?? break` / `x ?? continue`: a
- * branch holding the one exit statement. A `return` value is read only from
- * the same line (a bare `return` ends the binding).
+ * The exit arm of `x ?? return [value]` / `x ?? break` / `x ?? continue` /
+ * `x ?? panic("…")` / `x ?? todo("…")`: a branch holding the one exit
+ * statement. A `return` value is read only from the same line (a bare
+ * `return` ends the binding).
  */
 function parse_early_exit(status: ParseStatus): BranchNode {
 	status.saw_early_exit = true;
@@ -694,6 +703,11 @@ function parse_early_exit(status: ParseStatus): BranchNode {
 	} else if (word === "break") {
 		accept("break", status);
 		branch.statements.push(new BreakNode(start));
+	} else if (word === "panic" || word === "todo") {
+		// The statement parser adds the node to the top of the stack.
+		status.stack.push(branch);
+		parse_panic_or_todo(word, status);
+		status.stack.pop();
 	} else {
 		accept("continue", status);
 		branch.statements.push(new ContinueNode(start));

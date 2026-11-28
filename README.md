@@ -562,9 +562,9 @@ func score_or = (int id, out int) {
 }
 ```
 
-Either coalesce can exit instead of falling back — `return`, `break` or
-`continue` in place of the value — so the rest of the scope sees the value
-directly:
+Either coalesce can exit instead of falling back — `return`, `break`,
+`continue` or `panic("…")` in place of the value — so the rest of the scope
+sees the value directly:
 
 ```nomen
 func score_of = (int id, out int) {

@@ -386,4 +386,21 @@ func sum = (out int) {
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
+
+	test("a panic or todo exit stops the program", () => {
+		const input = `
+func lookup = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func required = (int id, out int) {
+    const n = lookup(id) ?? panic("missing id")
+    return n * 2
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
 });
