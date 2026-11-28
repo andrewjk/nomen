@@ -408,8 +408,14 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		status.current_struct = undefined;
 	} else {
 		status.current_struct = node;
+		// The private field-wise `#init` a synthesized `copy()` builds with
+		// when the written ones take other parameters (copy_synthesis): the
+		// auto constructor under the overload's label.
+		const copy_shell = node.functions.find((f) => f.is_copy_shell_init);
 		if (!custom_init) {
 			build_init_function(node, status);
+		} else if (copy_shell) {
+			build_init_function(node, status, mangled_label(copy_shell, node.name));
 		}
 		build_struct_functions(node, status);
 		build_trait_functions(node, status);
@@ -737,8 +743,8 @@ function with_live_arg_regs_spilled(
 	}
 }
 
-function build_init_function(node: StructNode, status: BuildStatus) {
-	const func_name = `${node.name}_init`;
+function build_init_function(node: StructNode, status: BuildStatus, label?: string) {
+	const func_name = label ?? `${node.name}_init`;
 	const required_fields = node.fields.filter((f) => f.value == null);
 
 	const old_stack_size = status.stack_size;

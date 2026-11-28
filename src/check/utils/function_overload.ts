@@ -7,7 +7,10 @@ export function find_function_by_params(
 	name: string,
 	arg_types: Type[],
 ): FunctionNode | undefined {
-	const candidates = functions.filter((f) => f.name === name);
+	// The private field-wise `#init` a synthesized `copy()` builds with is
+	// bound by that call directly (check_function_call_node), never by
+	// overload resolution.
+	const candidates = functions.filter((f) => f.name === name && !f.is_copy_shell_init);
 	if (candidates.length === 0) return undefined;
 	if (candidates.length === 1) return candidates[0];
 

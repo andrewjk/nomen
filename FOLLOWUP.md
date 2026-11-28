@@ -822,9 +822,12 @@ frees the buffer, and so does a field reassignment
 - **`Array.copy()` rejects elements with no copy story.** Nested arrays,
   strings, data `mv enum`s, `Box<T>`s and structs with a `copy()` are
   deep-copied (`test/array_enum_elements.test.ts`,
-  `test/array_box_elements.test.ts`). A struct whose `#init` takes
-  parameters other than its fields is still rejected: the synthesized
-  `copy()` can't call it, so the copy would share its heap memory.
+  `test/array_box_elements.test.ts`, `test/copy_init_params.test.ts`). A
+  struct whose written `#init`s all take other parameters gets a private
+  field-wise constructor for its synthesized `copy()`, except when a written
+  `#init` has exactly the fields' parameter types (the two overloads would
+  share a label). That struct stays without a `copy()`; renaming its
+  overload's label scheme would close the gap.
 
 ## `view string` parameters can't hold a string array's view
 

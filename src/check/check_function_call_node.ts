@@ -349,6 +349,17 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		}
 	}
 
+	// The private field-wise `#init` a synthesized `copy()` builds with
+	// (copy_synthesis): only that call binds it (overload resolution skips it).
+	if (node.synthesized_copy_ctor) {
+		const owner = status.structs.findLast((s) => s.name === node.name);
+		const shell = owner?.functions.find((f) => f.is_copy_shell_init);
+		if (owner && shell) {
+			func = shell;
+			node.mangled_name = mangled_label(shell, owner.name);
+		}
+	}
+
 	// `T(args) + [ field = value, ... ]` (retired) and a base-bearing
 	// `[ .. T(args), ... ]` literal both arrive as `field_overrides` on the
 	// call. Validate them against the struct's fields: each must name a real

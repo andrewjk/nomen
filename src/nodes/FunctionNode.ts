@@ -130,6 +130,12 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	is_synthesized_init?: boolean;
 	/**
+	 * Stamped on the private field-wise `#init` a synthesized `copy()` builds
+	 * its value with when every written `#init` takes other parameters
+	 * (copy_synthesis). Only that copy may call it.
+	 */
+	is_copy_shell_init?: boolean;
+	/**
 	 * True for the auto-synthesized deep-copy method (`struct_is_copyable` →
 	 * `build_copy` in check/utils/copy_synthesis.ts). A user-written `copy`
 	 * method never carries the marker, so build-time passes can tell "a

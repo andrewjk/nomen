@@ -157,8 +157,8 @@ pub func main = () {
 mv struct S {
 	mv string s
 
-	#init = (ref self, int n) {
-		self.s = "x"
+	#init = (ref self, string name) {
+		self.s = name + "!"
 	}
 }
 

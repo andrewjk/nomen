@@ -404,14 +404,22 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 
 		// Build all other struct functions (skip #init — handled above)
 		build_struct_functions(node, status, true);
-	} else {
+	}
+	// The private field-wise `#init` a synthesized `copy()` builds with when
+	// the written ones take other parameters (copy_synthesis): the auto
+	// constructor's body, under the overload's label.
+	const copy_shell = node.functions.find((f) => f.is_copy_shell_init);
+	if (!custom_init || copy_shell) {
+		const auto_label =
+			custom_init && copy_shell ? mangled_label(copy_shell, node.name) : `${node.name}_init`;
+		if (custom_init) status.headers += `${ctor_return} ${auto_label}(${field_params});\n`;
 		// Auto-generated init. The local instance variable must not collide
 		// with any field parameter (params are derived from field names), or
 		// the local shadows the param and the field self-assigns garbage
 		// (e.g. `struct Big { var int b }` → `Big b; … b.b = b;`). `_self`
 		// matches the convention used by the method-build path above.
 		const object_name = "_self";
-		status.code += `${ctor_return} ${node.name}_init(${field_params})\n{\n`;
+		status.code += `${ctor_return} ${auto_label}(${field_params})\n{\n`;
 		if (is_class) {
 			status.code += `struct ${node.name}* ${object_name} = malloc(sizeof(struct ${node.name}));\n`;
 		} else {
@@ -633,7 +641,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		status.code += `return ${object_name};\n`;
 		status.code += `}\n`;
 
-		build_struct_functions(node, status);
+		if (!custom_init) build_struct_functions(node, status);
 	}
 
 	// Classes without a custom #destroy need an auto-generated X_destroy

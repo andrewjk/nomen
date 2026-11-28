@@ -71,6 +71,14 @@ export default function build_function_call_node(
 	const struct = status.structs.find((s) => s.name === name);
 	if (struct) {
 		const args = node.params.map((p) => expr(p, status));
+		// The field-wise `#init` a synthesized `copy()` builds with
+		// (copy_synthesis): the defaulted object with the given fields set.
+		if (node.resolved_function?.is_copy_shell_init) {
+			const sets = node.resolved_function.params
+				.map((p, i) => `__self.${p.name} = ${args[i]};`)
+				.join(" ");
+			return `(() => { const __self = ${struct_zero_object(struct, status)}; ${sets} return __self; })()`;
+		}
 		// A user `#init` constructor: build the zeroed object and run the
 		// resolved init body (the field-based factory skips the body).
 		if (node.resolved_function?.name === "#init" && init_has_self(node.resolved_function)) {

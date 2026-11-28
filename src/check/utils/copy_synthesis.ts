@@ -16,6 +16,7 @@ import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_box_type } from "./box.ts";
+import { mangled_label } from "./function_overload.ts";
 import { destroy_releases, type_owns_heap } from "./ownership.ts";
 
 /** Whether `type` is an `Array<T>` field that `Array.copy()` can copy: its
@@ -438,6 +439,47 @@ function build_copy(struct: StructNode, status: CheckStatus): FunctionNode {
  */
 export function synthesize_copy_method(struct: StructNode, status: CheckStatus): void {
 	if (struct_has_function(struct, "copy")) return;
-	if (!struct_is_copyable(struct, status)) return;
+	const shell = copy_shell_init(struct);
+	if (shell) struct.functions.push(shell);
+	if (!struct_is_copyable(struct, status)) {
+		if (shell) struct.functions.splice(struct.functions.indexOf(shell), 1);
+		return;
+	}
 	struct.functions.push(build_copy(struct, status));
+}
+
+/**
+ * The constructor a synthesized `copy` builds its fresh value with when the
+ * struct's own `#init`s all take other parameters (running them would re-run
+ * custom logic with arguments the copy doesn't have): a private, bodyless
+ * field-wise `#init` — the auto constructor's shape, which every backend
+ * already lowers — stamped `is_copy_shell_init` so only the synthesized copy
+ * may call it. Undefined when the struct already has a usable constructor
+ * shape, or when the shell would share its parameter types with a written `#init`
+ * (overload resolution could pick either).
+ */
+function copy_shell_init(struct: StructNode): FunctionNode | undefined {
+	if (struct.is_class || struct.is_generic || struct.is_simple_type) return undefined;
+	if (struct.name.startsWith("_Tuple_") || struct.name.startsWith("_Anon_")) return undefined;
+	const inits = struct.functions.filter((f) => f.name === "#init");
+	if (!inits.length || struct_copy_ctor_args(struct) !== null) return undefined;
+	// The backends' auto constructor takes every field without a default.
+	const fields = struct.fields.filter((f) => !f.value);
+	if (fields.some((f) => f.visibility === "private")) return undefined;
+	if (fields.some((f) => f.func_params || f.type.is_ref || f.type.is_view)) return undefined;
+	const func = new FunctionNode(-1, "private", "#init", new Type(struct.name));
+	func.is_copy_shell_init = true;
+	func.namespace = struct.namespace;
+	func.file_id = struct.file_id;
+	func.params = fields.map((f) => {
+		const param = new ParameterNode(-1, f.name, f.type);
+		if (f.declaration === "mv") param.is_moved = true;
+		return param;
+	});
+	func.is_static = true;
+	// A written `#init` with the same parameter types would share the
+	// overload's label (and resolution could pick either).
+	const label = mangled_label(func, struct.name);
+	if (inits.some((f) => mangled_label(f, struct.name) === label)) return undefined;
+	return func;
 }
