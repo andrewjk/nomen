@@ -387,6 +387,24 @@ func sum = (out int) {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("an exit inside a statement hoists ahead of it", () => {
+		const input = `
+func label = (int id, out string?) {
+    if id == 1 {
+        return "one"
+    }
+    return null
+}
+
+func describe = (int id, out string) {
+    var name = "?"
+    name = label(id) ?? return "none"              // an assignment
+    return (label(id) ?? return "none") + "!"       // an operand
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("a panic or todo exit stops the program", () => {
 		const input = `
 func lookup = (int id, out int?) {

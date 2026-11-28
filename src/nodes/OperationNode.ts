@@ -52,6 +52,12 @@ export default class OperationNode extends BaseNode {
 	 */
 	unchecked_ok?: boolean;
 	/**
+	 * Why the post-parse lowering left this early-exit coalesce in place
+	 * (lower_early_exits.ts), for the checker's error: hoisting it ahead of
+	 * its statement would change what runs.
+	 */
+	early_exit_refusal?: string;
+	/**
 	 * ERRORS_PLAN (postfix `!`): the fail-case payload's field name (`err`),
 	 * stamped by the checker for the early-return lowering.
 	 */

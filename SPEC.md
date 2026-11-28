@@ -1838,12 +1838,34 @@ func sum = (out int) {
 }
 ```
 
-The exit form is a binding's whole initializer (`const` or `var`, typed or
-inferred); anywhere else — an argument, an assignment — it is an error naming
-that spelling. The left follows the operator's usual rule: `??` needs a
-nullable, `!!` a `T ! E` result with a success value. A `??` binding stays
-the nullable type, narrowed non-null for the rest of the scope by the guard
-it stands for (`if v == null { return }`).
+The exit form may also sit inside a statement: an assignment, an argument,
+a return value, an operand. It runs first, as if bound just before the
+statement, and the statement reads the value (an owning value transfers into
+an assignment's target):
+
+```
+func label = (int id, out string?) {
+    if id == 1 {
+        return "one"
+    }
+    return null
+}
+
+func describe = (int id, out string) {
+    var name = "?"
+    name = label(id) ?? return "none"              // an assignment
+    return (label(id) ?? return "none") + "!"       // an operand
+}
+```
+
+Hoisting it must not change what runs, so it stays an error, naming the
+binding spelling, after another call in the same statement (a string
+interpolation counts), in a position
+evaluated only conditionally (the right of `&&`, `||` or another `??`, after
+`?.`), and in a loop header. The left follows the operator's usual rule:
+`??` needs a nullable, `!!` a `T ! E` result with a success value. A `??`
+binding stays the nullable type, narrowed non-null for the rest of the scope
+by the guard it stands for (`if v == null { return }`).
 
 A `panic` or `todo` exit stops the program instead of leaving the scope —
 for a value that must be there:

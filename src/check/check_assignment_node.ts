@@ -79,6 +79,17 @@ export default function check_assignment_node(
 	assign: AssignmentNode,
 	status: CheckStatus,
 ): boolean {
+	// `x = f() ?? return` reads the hidden binding the exit was hoisted into
+	// (lower_early_exits.ts): an owner transfers out of it, as the original
+	// rvalue would have, instead of tripping the copy rule.
+	if (
+		assign.right_value.node_type === "value" &&
+		(assign.right_value as ValueNode).early_exit_transfer
+	) {
+		const name = (assign.right_value as ValueNode).value;
+		const t = status.values.findLast((v) => v.name === name)?.type;
+		if (t?.name && !mv_type_error(t, status)) assign.right_value.is_moved = true;
+	}
 	// For compound assignment (x += 1), the left value is read, so check is_set.
 	// For regular assignment (x = 5), the left value is only written.
 	const is_compound = !!assign.operator;

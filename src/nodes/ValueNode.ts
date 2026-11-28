@@ -6,6 +6,10 @@ export default class ValueNode extends BaseNode {
 	/** A generic-unwrap temp (`_unwrap_N`, generic_arg_wrap): the call it
 	 *  holds, so borrow tracking roots `<temp>.value` at the call's receiver. */
 	unwrap_source?: BaseNode;
+	/** The hidden `__e_N` read that replaced `x = f() ?? return`'s right side
+	 *  (parse/utils/lower_early_exits.ts): an owning value transfers out of it
+	 *  into the target, as the original rvalue would have. */
+	early_exit_transfer?: boolean;
 	value: string;
 	type: Type;
 	is_enum_shorthand?: boolean;

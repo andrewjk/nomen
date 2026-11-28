@@ -7,6 +7,86 @@ import { compile_module } from "./spec/_helpers.ts";
 // (plus `break` / `continue`) bind the value or leave the scope.
 
 describe("early-exit coalesce", () => {
+	test("exits in assignments, arguments and operands hoist", async () => {
+		const input = `
+error E {
+    case bad
+}
+
+func parse = (int id, out int ! E) {
+    if id == 1 {
+        return 10
+    }
+    return .bad
+}
+
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+func name = (int id, out string?) {
+    if id == 1 {
+        return "ann".copy()
+    }
+    return null
+}
+
+mv struct Cfg {
+    mv string label
+}
+
+func cfg = (int id, out Cfg?) {
+    if id == 1 {
+        return Cfg("c".copy())
+    }
+    return null
+}
+
+func take = (int x, out int) {
+    return x + 1
+}
+
+func show = (string s, out string) {
+    return "[" + s + "]"
+}
+
+func assign = (int id, out string) {
+    var x = 0
+    x = find(id) ?? return "-"
+    var s = "none".copy()
+    s = name(id) ?? return "-"
+    var c = Cfg("z".copy())
+    c = cfg(id) ?? return "-"
+    return "\\{x} \\{s} \\{c.label}"
+}
+
+func args = (int id, out string) {
+    const n = take(find(id) ?? return "-")
+    const r = take(parse(id) !! return "-")
+    return show(name(id) ?? return "-") + " \\{n} \\{r}"
+}
+
+var total = 0
+for i of 0..4 {
+    total = total + (find(i) ?? continue) * 2
+}
+Console.write_line("\\{assign(1)} | \\{assign(2)} | \\{args(1)} | \\{args(2)} | \\{total}")
+`;
+		await build_and_check_output(
+			input,
+			"early_exit_nested",
+			"10 ann c | - | [ann] 11 11 | - | 20\n",
+			false,
+			{
+				audit: true,
+				js: true,
+			},
+		);
+	});
+
 	test("?? and !! exits run on every backend", async () => {
 		const input = `
 error FetchError {
@@ -151,25 +231,38 @@ pub func main = () {
 }
 
 describe("early-exit coalesce errors", () => {
-	test("only a binding's whole initializer", () => {
+	test("after another call in the statement", () => {
 		expect(
 			messages(`func run = (int id, out int) {
-    return take(count(id) ?? return 0)
+    return take(take(1) + (count(id) ?? return 0))
 }`),
 		).toContain(
-			"'?? return' must be a binding's whole initializer — write 'const v = x ?? return'",
+			"'?? return' can't be hoisted here (another call in the statement runs before it) — bind it first: 'const v = x ?? return'",
 		);
 	});
 
-	test("an assignment is not a binding", () => {
+	test("in a conditionally evaluated position", () => {
 		expect(
 			messages(`func run = (int id, out int) {
-    var x = 0
-    x = count(id) ?? return 0
-    return x
+    const ok = id > 0 && (count(id) ?? return 0) > 1
+    return 1
 }`),
 		).toContain(
-			"'?? return' must be a binding's whole initializer — write 'const v = x ?? return'",
+			"'?? return' can't be hoisted here (it is evaluated only conditionally) — bind it first: 'const v = x ?? return'",
+		);
+	});
+
+	test("in a loop header", () => {
+		expect(
+			messages(`func run = (int id, out int) {
+    var n = 0
+    while n < (count(id) ?? return 0) {
+        n += 1
+    }
+    return n
+}`),
+		).toContain(
+			"'?? return' can't be hoisted here (a loop header runs per iteration) — bind it first: 'const v = x ?? return'",
 		);
 	});
 

@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import { clone_type } from "../../check/utils/tuple_struct.ts";
+import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import BranchNode from "../../nodes/BranchNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
@@ -59,9 +60,13 @@ export default function lower_early_exits(root: BaseNode, status: ParseStatus) {
 function lower_statements(statements: BaseNode[], status: ParseStatus) {
 	for (let i = 0; i < statements.length; i++) {
 		const stmt = statements[i];
-		if (stmt.node_type !== "declare") continue;
+		const whole_init =
+			stmt.node_type === "declare" && is_early_exit_op((stmt as DeclarationNode).value);
+		if (!whole_init) {
+			i += hoist_nested_exits(statements, i, status);
+			continue;
+		}
 		const decl = stmt as DeclarationNode;
-		if (!is_early_exit_op(decl.value)) continue;
 		const op = decl.value as OperationNode;
 		const exit = op.right_value as BranchNode;
 		if (!decl.name) {
@@ -115,4 +120,206 @@ function lower_statements(statements: BaseNode[], status: ParseStatus) {
 
 function exit_keyword(exit: BranchNode): string {
 	return exit.statements[0]?.node_type ?? "return";
+}
+
+/**
+ * Hoist each early-exit coalesce nested inside statement `statements[i]`
+ * (an assignment `x = f() ?? return`, an argument `g(f() ?? return)`, a
+ * return value, an operand) into a hidden binding and its guard just before
+ * the statement, and read the binding in its place:
+ *
+ *   x = f() ?? return R       →   const __e_N = f()
+ *                                 if __e_N == null { return R }
+ *                                 x = __e_N        (a transfer for owners)
+ *
+ * `!!` binds the result and guards its fail case, as the binding form does.
+ * Hoisting moves the left side's evaluation ahead of the rest of the
+ * statement, so it is refused (the exit stays, and the checker names the
+ * binding spelling) wherever that could change what runs: after another
+ * call in the same statement, in a conditionally evaluated position (`&&`,
+ * `||`, a `??` fallback, `?.`), in a loop header, or inside a closure.
+ * Returns how many statements were inserted before `i`.
+ */
+function hoist_nested_exits(statements: BaseNode[], i: number, status: ParseStatus): number {
+	const stmt = statements[i];
+	if (!HOIST_ROOTS.has(stmt.node_type)) {
+		if (stmt.node_type === "for" || stmt.node_type === "while") {
+			const header = (n: BaseNode) => {
+				if (is_early_exit_op(n))
+					(n as OperationNode).early_exit_refusal = "a loop header runs per iteration";
+				if (n.node_type === "branch" || n.node_type === "func") return;
+				for (const kid of child_nodes(n)) header(kid);
+			};
+			for (const kid of child_nodes(stmt)) header(kid);
+		}
+		return 0;
+	}
+	let inserted = 0;
+	for (;;) {
+		const found = find_hoistable_exit(stmt);
+		if (!found) return inserted;
+		const { op, parent } = found;
+		const exit = op.right_value as BranchNode;
+		let replacement: BaseNode;
+		const hoisted: BaseNode[] = [];
+		if (op.op === "??") {
+			const temp = `__e_${exit_counter++}`;
+			const temp_decl = new DeclarationNode(op.start, "private", "const", temp);
+			temp_decl.value = op.left_value;
+			const cond = new OperationNode(
+				op.start,
+				"==",
+				new ValueNode(op.start, temp),
+				new ValueNode(op.start, "null"),
+			);
+			const guard = new IfElseNode(op.start, cond, exit);
+			guard.early_exit_binding = temp;
+			hoisted.push(temp_decl, guard);
+			const read = new ValueNode(op.start, temp);
+			// The whole right side of a plain assignment takes the value as
+			// the rvalue it was: an owner transfers out of the hidden binding.
+			read.early_exit_transfer =
+				stmt.node_type === "assign" &&
+				(stmt as AssignmentNode).right_value === op &&
+				!(stmt as AssignmentNode).operator;
+			replacement = read;
+		} else {
+			const temp = `__r_${exit_counter++}`;
+			const temp_decl = new DeclarationNode(op.start, "private", "const", temp);
+			temp_decl.value = op.left_value;
+			const match = new MatchNode(op.start, new ValueNode(op.start, temp), [
+				{ match_value: new ValueNode(op.start, ".fail"), branch: exit, params: [] },
+			]);
+			match.else_branch = new BranchNode(op.start);
+			match.from_early_exit = true;
+			const unwrap = new OperationNode(
+				op.start,
+				"!!",
+				new ValueNode(op.start, temp),
+				new ValueNode(op.start, "0"),
+			);
+			unwrap.unchecked_ok = true;
+			hoisted.push(temp_decl, match);
+			replacement = unwrap;
+		}
+		replacement.is_moved = op.is_moved;
+		if (!replace_child(parent, op, replacement)) return inserted;
+		statements.splice(i + inserted, 0, ...hoisted);
+		inserted += hoisted.length;
+	}
+}
+
+/**
+ * Statements whose expressions run once, in order, before anything else in
+ * them: an exit nested in one hoists ahead of it. Loops (whose headers run
+ * per iteration) and declarations of functions or types are not among them.
+ */
+const HOIST_ROOTS = new Set([
+	"assign",
+	"declare",
+	"return",
+	"access",
+	"func_call",
+	"if",
+	"switch",
+	"match",
+]);
+
+/**
+ * The first early-exit op inside `stmt` (in source order) that can be
+ * hoisted ahead of it, with its parent. Undefined when there is none or the
+ * first one cannot be (see hoist_nested_exits); a refused exit is left for
+ * the checker's error.
+ */
+function find_hoistable_exit(stmt: BaseNode): { op: OperationNode; parent: BaseNode } | undefined {
+	let found: { op: OperationNode; parent: BaseNode; path: BaseNode[] } | undefined;
+	let refused = false;
+	const walk = (node: BaseNode, parent: BaseNode | undefined, path: BaseNode[]) => {
+		if (found || refused) return;
+		if (is_early_exit_op(node)) {
+			const lazy = path.find((p, k) => is_conditional_edge(p, path[k + 1] ?? node));
+			if (!parent || lazy) {
+				(node as OperationNode).early_exit_refusal = !parent
+					? "its value is discarded"
+					: "it is evaluated only conditionally";
+				refused = true;
+				return;
+			}
+			found = { op: node as OperationNode, parent, path };
+			return;
+		}
+		// Nested statement lists are lowered on their own; closures and
+		// spawned bodies run elsewhere.
+		if (
+			node !== stmt &&
+			(node.node_type === "branch" ||
+				node.node_type === "block" ||
+				node.node_type === "func" ||
+				node.node_type === "spawn" ||
+				node.node_type === "async_block")
+		) {
+			return;
+		}
+		const kids = child_nodes(node).sort((a, b) => a.start - b.start);
+		for (const kid of kids) walk(kid, node, [...path, node]);
+	};
+	walk(stmt, undefined, []);
+	if (!found) return undefined;
+	const { op, parent, path } = found as { op: OperationNode; parent: BaseNode; path: BaseNode[] };
+	// Anything that runs before the exit's left side in the statement would
+	// run after it once hoisted: refuse when such a call exists.
+	const ancestors = new Set(path);
+	let earlier_call = false;
+	const scan = (node: BaseNode) => {
+		if (earlier_call || node === op) return;
+		if (
+			!ancestors.has(node) &&
+			node.start < op.start &&
+			(node.node_type === "func_call" || node.node_type === "access_func")
+		) {
+			earlier_call = true;
+			return;
+		}
+		if (node !== stmt && (node.node_type === "func" || node.node_type === "branch")) return;
+		for (const kid of child_nodes(node)) scan(kid);
+	};
+	scan(stmt);
+	if (earlier_call) {
+		op.early_exit_refusal = "another call in the statement runs before it";
+		return undefined;
+	}
+	return { op, parent };
+}
+
+/** Whether `child` is evaluated only conditionally under `node`. */
+function is_conditional_edge(node: BaseNode, child: BaseNode): boolean {
+	if (node.node_type === "op") {
+		const o = node as OperationNode;
+		const lazy = o.op === "&&" || o.op === "||" || o.op === "??" || o.op === "!!";
+		return lazy && o.right_value === child;
+	}
+	if (node.node_type === "null_access") return true;
+	if (node.node_type === "for" || node.node_type === "while") return true;
+	return false;
+}
+
+/** Replace `old` with `next` among `parent`'s direct node fields. */
+function replace_child(parent: BaseNode, old: BaseNode, next: BaseNode): boolean {
+	const fields = parent as unknown as Record<string, unknown>;
+	for (const key in fields) {
+		if (key === "parent" || key === "scope") continue;
+		const value = fields[key];
+		if (value === old) {
+			fields[key] = next;
+			return true;
+		}
+		if (Array.isArray(value)) {
+			const k = value.indexOf(old);
+			if (k >= 0) {
+				value[k] = next;
+				return true;
+			}
+		}
+	}
+	return false;
 }

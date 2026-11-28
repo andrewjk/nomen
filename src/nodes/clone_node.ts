@@ -98,6 +98,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// literal-element move stops transferring and the synthesized
 			// zeroed-slot swap value is misread as an int literal.
 			c.literal_last_use_move = n.literal_last_use_move;
+			c.early_exit_transfer = n.early_exit_transfer;
 			c.is_struct_zero = n.is_struct_zero;
 			c.is_moved = n.is_moved;
 			c.is_case_move = n.is_case_move;
@@ -379,6 +380,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			);
 			c.operator_func = n.operator_func ? { ...n.operator_func } : undefined;
 			c.unchecked_ok = n.unchecked_ok;
+			c.early_exit_refusal = n.early_exit_refusal;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

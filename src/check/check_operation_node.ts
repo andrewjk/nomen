@@ -44,13 +44,14 @@ import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
 export default function check_operation_node(op: OperationNode, status: CheckStatus): boolean {
-	// An early-exit coalesce the post-parse lowering did not claim: it only
-	// stands as a binding's whole initializer.
+	// An early-exit coalesce the post-parse lowering could not hoist ahead
+	// of its statement (lower_early_exits.ts): it needs a binding of its own.
 	if (is_early_exit_op(op)) {
 		const exit = (op.right_value as BranchNode).statements[0]?.node_type ?? "return";
+		const why = op.early_exit_refusal ? ` (${op.early_exit_refusal})` : "";
 		add_error(
 			status,
-			`'${op.op} ${exit}' must be a binding's whole initializer — write 'const v = x ${op.op} ${exit}'`,
+			`'${op.op} ${exit}' can't be hoisted here${why} — bind it first: 'const v = x ${op.op} ${exit}'`,
 			op.start,
 		);
 		return false;

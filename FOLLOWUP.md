@@ -874,15 +874,16 @@ the spelling that would let a parameter accept one.
 
 ## Early-exit coalesce: deferred shapes
 
-`const v = x ?? return` / `const v = r !! return` (also `break`/`continue`)
-landed as a post-parse lowering (`src/parse/utils/lower_early_exits.ts`).
-Not done:
+`x ?? return` / `r !! return` (also `break`/`continue`) is a post-parse
+lowering (`src/parse/utils/lower_early_exits.ts`): a binding's whole
+initializer, or an exit hoisted ahead of its statement (assignments,
+arguments, operands). Not done:
 
-- **Assignments and nested positions.** `x = f() ?? return` and
-  `g(f() ?? return)` are rejected with the binding spelling named. An
-  assignment would need a hidden temp whose ownership transfers into the
-  target (`mv` for owning types), which the parse-time lowering can't
-  choose without types.
+- **Exits after an earlier call in the same statement.** `g(h(), f() ??
+return)` is refused: hoisting would run `f()` before `h()`. Lowering it
+  would mean hoisting every earlier operand into its own temp, in order.
+  Conditional positions (`a && (f() ?? return)`, `?.`) and loop headers
+  are refused for the same reason.
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
