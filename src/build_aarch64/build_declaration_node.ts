@@ -2083,6 +2083,8 @@ export default function build_declaration_node(
 		!!call_in_set(status.borrow_returning_functions, node.value as FunctionCallNode);
 	const is_borrowed_class_ref = !!(
 		node.type?.name &&
+		// (An `Array<Box<T>>` is named by its element: it is not a class ref.)
+		!node.type.is_array &&
 		struct_type &&
 		struct_type.is_class &&
 		(value_is_field_borrow ||

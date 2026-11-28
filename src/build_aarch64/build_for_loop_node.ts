@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { mono_type_name } from "../build_common/mono_name.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
@@ -38,6 +39,16 @@ export default function build_for_loop_node(
 
 	const label = label_counter++;
 	const item_name = node.item.value;
+	// A class (`Box<T>`) element is already a handle: a `ref` item is the
+	// slot's pointer itself, so field writes land in the pointee (the
+	// element-address borrow would make a field write miss it).
+	const item_ty = node.item.type;
+	const item_is_class =
+		!!item_ty?.name &&
+		!!status.structs.find(
+			(s) => (s.name === item_ty.name || s.name === mono_type_name(item_ty)) && s.is_class,
+		);
+	const ref_slot = !!node.item_is_ref && !item_is_class;
 	const start_label = `.for_${label}`;
 	const end_label = `.end_${label}`;
 	const increment_label = `.for_inc_${label}`;
@@ -73,7 +84,7 @@ export default function build_for_loop_node(
 	let saved_item_alloc: string | undefined;
 	let saved_item_param_type: import("../nodes/Type.ts").default | undefined;
 	let saved_in_borrow_set = false;
-	if (node.item_is_ref) {
+	if (ref_slot) {
 		if (!status.function_ref_params) status.function_ref_params = new Set();
 		saved_was_ref_param = status.function_ref_params.has(item_name);
 		status.function_ref_params.add(item_name);
@@ -120,7 +131,7 @@ export default function build_for_loop_node(
 					// A `for ref` item is a slot borrow (its "value" is the
 					// element's ADDRESS, re-stored every iteration): promoting
 					// it into a register breaks write-through semantics.
-					exclude: node.item_is_ref ? new Set([item_name]) : undefined,
+					exclude: ref_slot ? new Set([item_name]) : undefined,
 				},
 			),
 		);
@@ -249,7 +260,7 @@ export default function build_for_loop_node(
 		const is_fat_string_elem = type.name === "string" && !type.is_view && element_size === 16;
 		const idx_name = `_idx_${item_name}`;
 
-		if (node.item_is_ref) {
+		if (ref_slot) {
 			// TRUE ELEMENT BORROW: the early 8-byte item slot holds the
 			// element's ADDRESS (re-stored every iteration below). Register
 			// the element type so a body reassignment resolves its width
@@ -363,7 +374,7 @@ export default function build_for_loop_node(
 		// copied with a PAIR load — a single `ldr` would drop the length half
 		// (the loop index leaked into it: `for w of string_array` yielded only
 		// the last element's bytes).
-		if (node.item_is_ref) {
+		if (ref_slot) {
 			// x0 holds the element's address — store it as the item (the
 			// pointer borrow), re-done every iteration so each iteration
 			// borrows its own slot. A RAW store, not emit_var_store: the item
@@ -412,7 +423,7 @@ export default function build_for_loop_node(
 		// read the slot the body just kept in sync.)
 		status.loop_writebacks![status.loop_writebacks.length - 1]?.();
 
-		if (node.item_is_ref) {
+		if (ref_slot) {
 			// Restore the borrow registrations (a nested same-name loop must
 			// not drop an enclosing loop's entry).
 			if (saved_item_param_type === undefined) {
@@ -469,7 +480,7 @@ export default function build_for_loop_node(
 	// The borrow registrations die with the loop body (a later build must not
 	// treat an out-of-scope name as a borrowed slot). An enclosing loop's
 	// registration stays (the nested flags).
-	if (node.item_is_ref) {
+	if (ref_slot) {
 		if (!saved_was_ref_param) {
 			status.function_ref_params?.delete(item_name);
 		}

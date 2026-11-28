@@ -19,7 +19,8 @@ export default function type_from_value(value: string, status: CheckStatus): Typ
 			value === `${tp}_FAT` ||
 			value === `${tp}_IS_VALUE_STRUCT` ||
 			value === `${tp}_TAKES_OWNERSHIP` ||
-			value === `${tp}_ENUM_OWNS`
+			value === `${tp}_ENUM_OWNS` ||
+			value === `${tp}_BOX_OWNS`
 		) {
 			const in_library = status.stack.some(
 				(n) => n.node_type === "func" && (n as { is_library?: boolean }).is_library,

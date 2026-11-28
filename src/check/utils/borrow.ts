@@ -146,6 +146,9 @@ export function borrow_owner_of(node: BaseNode, status: CheckStatus): string | u
 function is_borrowed_return(t: Type | undefined, status: CheckStatus): boolean {
 	if (!t) return false;
 	if (t.is_view) return true;
+	// A heap `Array<Box<T>>` result (`xs.copy()`) is a fresh buffer: the
+	// array is named by its element, which is not what it is.
+	if (t.storage_kind === "heap_array" && !t.is_ref) return false;
 	return !!t.name && is_owning_ref_type(t.name, status);
 }
 

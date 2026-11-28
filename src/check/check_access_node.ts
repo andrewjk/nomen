@@ -872,6 +872,9 @@ export function check_access_function_node(
 				if (!arg_type.name && first.node_type === "func_call") {
 					const declared = resolve_declared_struct((first as FunctionCallNode).name, status);
 					if (declared) arg_type = new Type(declared.name);
+					// A generic constructor (`Box<P>(…)`) carries its arguments.
+					const call_args = (first as FunctionCallNode).type_args;
+					if (declared && call_args?.length) arg_type.type_args = call_args;
 				}
 				// An enum case (`Tag.none`, `Tag.name(s)`) is the enum's value.
 				if (

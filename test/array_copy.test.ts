@@ -154,10 +154,20 @@ pub func main = () {
 		const system = get_library(path.resolve("core"));
 		const errors = parse(
 			`import System
-pub func main = () {
-	const nodes = [Box<int>(3)]
-	const c = nodes.copy()
+mv struct S {
+	mv string s
+
+	#init = (ref self, int n) {
+		self.s = "x"
+	}
+}
+
+func dup = (Array<S> a) {
+	const c = a.copy()
 	Console.write_line("\\{c.length}")
+}
+
+pub func main = () {
 }
 `,
 			system,

@@ -29,6 +29,7 @@ import check_function_node from "./check_function_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { array_row_type, heap_array_type_of, register_array_row } from "./utils/array_row_types.ts";
+import { is_box_type } from "./utils/box.ts";
 import { maybe_record_capture } from "./utils/captures.ts";
 import { resolve_case_enum_type } from "./utils/case_enum.ts";
 import { arg_signature } from "./utils/check_func_argument_signature.ts";
@@ -3009,6 +3010,13 @@ function substitute_raw_in_node(
 				vn.type = new Type("bool", true);
 				return;
 			}
+			// T_BOX_OWNS: true when the element is a `Box<T>` (each slot owns
+			// its wrapper: copies clone it, slots destroy and free their own).
+			if (vn.value === `${param}_BOX_OWNS`) {
+				vn.value = is_box_type(type, structs) ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
 			if (vn.value === `${param}_TAKES_OWNERSHIP`) {
 				const st = structs.find((s) => s.name === type);
 				const takes =
@@ -3122,6 +3130,20 @@ function substitute_raw_in_node(
 						? `nomen_enum_free_${type}`
 						: `${type}_free_payloads`
 					: dead_symbol,
+			);
+			// T_BOX_OWNS / T_box_clone / T_box_destroy: a `Box<T>` element — a
+			// copy clones the wrapper (`<Box_T>_box_clone`, x0 in/out on
+			// aarch64; emitted for the instantiations that reference it), and a
+			// displaced slot is destroyed and freed.
+			const box_elem = is_box_type(type, structs);
+			value = value.replace(new RegExp(`\\b${param}_BOX_OWNS\\b`, "g"), box_elem ? "1" : "0");
+			value = value.replace(
+				new RegExp(`\\b${param}_box_clone\\b`, "g"),
+				box_elem ? `${type}_box_clone` : dead_symbol,
+			);
+			value = value.replace(
+				new RegExp(`\\b${param}_box_destroy\\b`, "g"),
+				box_elem ? `${type}_destroy` : dead_symbol,
 			);
 			value = value.replace(
 				new RegExp(`\\b${param}_drop\\b`, "g"),

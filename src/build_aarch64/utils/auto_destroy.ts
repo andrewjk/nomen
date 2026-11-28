@@ -626,6 +626,35 @@ function emit_field_destroys_from_slot(
 	emit_field_destroys_at(status, struct_type, base_offset, 0, !!struct_type.is_class);
 }
 
+/** Free the class instance whose pointer is in x0 (an `Array<Class>` slot —
+ *  a `Box<T>`, say): run `<Class>_destroy` for its owned fields, then free
+ *  the instance. A null slot is skipped. */
+function emit_class_element_free(status: BuildStatus, class_name: string | undefined): void {
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const skip = `.Lcef_skip_${id}`;
+	emit_asm(status, `cbz x0, ${skip}\n`);
+	if (class_name) {
+		emit_asm(status, `str x0, [sp, #-16]!\n`);
+		emit_asm(status, `bl ${class_name}_destroy\n`);
+		emit_asm(status, `ldr x0, [sp], #16\n`);
+	}
+	emit_free(status);
+	emit_asm(status, `${skip}:\n`);
+}
+
+/** The class mono an array's element type names, if the element is a class. */
+function class_element_name(
+	type: { name?: string; type_args?: Type[] } | undefined,
+	status: BuildStatus,
+): string | undefined {
+	if (!type?.name) return undefined;
+	const resolved = resolve_struct_name(type.name, type.type_args, status);
+	const st =
+		status.structs.find((x) => x.name === resolved && x.is_class) ??
+		status.structs.find((x) => x.name === type.name && x.is_class);
+	return st?.name;
+}
+
 /**
  * Free the heap `Array<T>` buffer whose pointer is in x0 (a class / OWNING
  * struct field — the sole owner; a plain struct cannot hold one). Owned
@@ -714,6 +743,7 @@ export function emit_heap_array_buffer_free(status: BuildStatus, type: Type): vo
 		emit_asm(status, `cbz x20, ${done}\n`);
 		emit_asm(status, `ldr x0, [x19]\n`);
 		if (elem_row) emit_heap_array_buffer_free(status, elem_row);
+		else if (elem_is_class) emit_class_element_free(status, class_element_name(type, status));
 		else emit_free(status);
 		emit_asm(status, `add x19, x19, #${stride}\n`);
 		emit_asm(status, `sub x20, x20, #1\n`);
@@ -1555,7 +1585,7 @@ function emit_heap_array_decl_destroy_body(
 		emit_asm(status, `${label}:\n`);
 		emit_asm(status, `cbz x20, ${skip}\n`);
 		emit_asm(status, `ldr x0, [x19]\n`);
-		emit_free(status);
+		emit_class_element_free(status, class_element_name({ name: elem_name }, status));
 		emit_asm(status, `add x19, x19, #8\n`);
 		emit_asm(status, `sub x20, x20, #1\n`);
 		emit_asm(status, `cbnz x20, ${label}\n`);
@@ -2410,6 +2440,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 				continue;
 			}
 			if (status.heap_class_arrays?.has(decl.name)) {
+				const close_guard = open_nullable_array_guard(status, decl.name);
 				emit_asm(status, `str x19, [sp, #-16]!\n`);
 				emit_asm(status, `str x20, [sp, #-16]!\n`);
 				emit_var_load(status, "x0", decl.name, 8);
@@ -2420,7 +2451,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 				const label = `.Lcls_${decl.name}`;
 				emit_asm(status, `${label}:\n`);
 				emit_asm(status, `ldr x0, [x19]\n`);
-				emit_free(status);
+				emit_class_element_free(status, class_element_name(decl.type, status));
 				emit_asm(status, `add x19, x19, #8\n`);
 				emit_asm(status, `sub x20, x20, #1\n`);
 				emit_asm(status, `cbnz x20, ${label}\n`);
@@ -2430,6 +2461,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 				emit_free(status);
 				emit_asm(status, `ldr x20, [sp], #16\n`);
 				emit_asm(status, `ldr x19, [sp], #16\n`);
+				close_guard();
 				continue;
 			}
 			// Heap-allocated arrays (call results, hoisted literals): free the
@@ -2633,6 +2665,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			continue;
 		}
 		if (status.heap_class_arrays?.has(decl.name)) {
+			const close_guard = open_nullable_array_guard(status, decl.name);
 			emit_asm(status, `str x19, [sp, #-16]!\n`);
 			emit_asm(status, `str x20, [sp, #-16]!\n`);
 			emit_var_load(status, "x0", decl.name, 8);
@@ -2643,7 +2676,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			const label = `.Lcls_${decl.name}`;
 			emit_asm(status, `${label}:\n`);
 			emit_asm(status, `ldr x0, [x19]\n`);
-			emit_free(status);
+			emit_class_element_free(status, class_element_name(decl.type, status));
 			emit_asm(status, `add x19, x19, #8\n`);
 			emit_asm(status, `sub x20, x20, #1\n`);
 			emit_asm(status, `cbnz x20, ${label}\n`);
@@ -2653,6 +2686,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			emit_free(status);
 			emit_asm(status, `ldr x20, [sp], #16\n`);
 			emit_asm(status, `ldr x19, [sp], #16\n`);
+			close_guard();
 			continue;
 		}
 		// A func-typed local holding a capturing closure owns a heap env +

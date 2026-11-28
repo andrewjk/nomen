@@ -9,6 +9,7 @@ import { direct_string_fields, owns_strings_uniformly } from "../build_common/ha
 import { resolve_struct_type } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import { box_clone_refs } from "../build_common/raw_refs.ts";
 import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts";
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
@@ -35,6 +36,7 @@ import {
 	emit_field_destroys,
 	release_heap_string_fields,
 } from "./utils/auto_destroy.ts";
+import { ensure_box_clone_aarch64 } from "./utils/box_clone.ts";
 import {
 	emit_descriptor_address,
 	materialize_func_value_a64,
@@ -431,6 +433,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			build_auto_destroy_function(node, status);
 		}
 		emit_enum_payload_helpers_for(node, status);
+		for (const box of box_clone_refs(node, status.structs)) ensure_box_clone_aarch64(box, status);
 		status.current_struct = undefined;
 	}
 

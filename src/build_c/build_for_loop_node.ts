@@ -150,7 +150,10 @@ export default function build_for_loop_node(
 			// instead of `T item` (which would be a by-value struct).
 			const elem_struct = status.structs.find((s) => s.name === element_type && !s.is_simple_type);
 			const elem_is_class = !!elem_struct?.is_class;
-			if (node.item_is_ref) {
+			// A class (`Box<T>`) element is already a handle: a `ref` item is
+			// the slot's pointer itself, so field writes land in the pointee.
+			const ref_slot = node.item_is_ref && !elem_is_class;
+			if (ref_slot) {
 				// TRUE ELEMENT BORROW (the `ref`-param shape): the item is a
 				// POINTER to its array slot — reads and writes go through it,
 				// so a store lands in the array immediately (visible to
@@ -190,7 +193,7 @@ export default function build_for_loop_node(
 			} else {
 				status.code += `${c_type(element_type)} ${node.item.value} = `;
 			}
-			if (!node.item_is_ref) {
+			if (!ref_slot) {
 				if (is_heap) {
 					// Data lives just past the Array_<T> header: index into it.
 					// Class elements are stored as pointers (struct T **); struct

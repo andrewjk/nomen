@@ -11,6 +11,7 @@ import {
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
 import { classify_param } from "../build_common/param_classify.ts";
+import { box_clone_refs } from "../build_common/raw_refs.ts";
 import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts";
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
@@ -38,6 +39,7 @@ import { ensure_runtime_for_method } from "./build_spawn_node.ts";
 import { build_struct_body_to_header } from "./build_struct_body.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_method_body_from_nir } from "./emit_nir.ts";
+import { ensure_box_clone } from "./utils/box_clone.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
@@ -658,6 +660,8 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 	if (needs_full_drop(node, status)) {
 		build_full_drop(node, status);
 	}
+	// `<Box_T>_box_clone` helpers the raw bodies call (Array<Box<T>> copies).
+	for (const box of box_clone_refs(node, status.structs)) ensure_box_clone(box, status);
 
 	status.headers += "\n";
 	status.code += "\n";

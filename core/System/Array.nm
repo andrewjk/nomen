@@ -78,6 +78,10 @@ pub struct Array<T>: Viewable {
 			self.set_enum(index, value)
 			return
 		}
+		if T_BOX_OWNS {
+			self.set_box(index, value)
+			return
+		}
 		unsafe {
 			if T_NEEDS_STRDUP {
 				// T is string: a fat value whose backing bytes must be
@@ -159,6 +163,42 @@ pub struct Array<T>: Viewable {
 				bl _memcpy
 				ldp x0, x1, [sp], #16
 				bl T_enum_copy              // the slot's own payloads, in place
+			}
+		}
+	}
+
+	// `set` for a `Box<T>` element (T_BOX_OWNS): the slot destroys and frees
+	// the wrapper it held and keeps its own clone of `value` (the caller
+	// frees its own).
+	internal func set_box = (ref self {}, int index, T value) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_BOX_OWNS
+					T* _slot = &((T*)((char*)self + sizeof(*self)))[index];
+					if (*_slot) {
+						T_box_destroy(*_slot);
+						free(*_slot);
+					}
+					*_slot = T_box_clone(value);
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self (first elem), x1 = index, x2 = value (the wrapper).
+				add x9, x19, x1, lsl #3     // x9 = &slot
+				stp x9, x2, [sp, #-16]!
+				ldr x0, [x9]
+				cbz x0, .Larray_set_box_new
+				str x0, [sp, #-16]!
+				bl T_box_destroy            // the displaced wrapper's fields
+				ldr x0, [sp], #16
+				bl _free
+				.Larray_set_box_new:
+				ldr x0, [sp, #8]
+				bl T_box_clone
+				ldp x9, x2, [sp], #16
+				str x0, [x9]
 			}
 		}
 	}
@@ -262,6 +302,9 @@ pub struct Array<T>: Viewable {
 						_data[i] = T_copy(&(value));
 					#elif T_ENUM_OWNS
 						_data[i] = T_enum_copy(value);
+					#elif T_BOX_OWNS
+						// A Box: every slot owns its own wrapper (a clone).
+						_data[i] = T_box_clone(value);
 					#else
 						_data[i] = value;
 					#endif
@@ -416,6 +459,26 @@ pub struct Array<T>: Viewable {
 			.Larray_with_enum_popped:
 			ldp x21, x22, [sp], #16
 			.Larray_with_enum_done:
+			// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
+			// the byte copy — give each slot its own clone.
+			mov x7, #T_BOX_OWNS
+			cmp x7, #1
+			b.ne .Larray_with_box_done
+			stp x21, x22, [sp, #-16]!
+			mov x21, #0
+			.Larray_with_box_loop:
+			cmp x21, x19
+			b.ge .Larray_with_box_end
+			add x9, x20, #8
+			ldr x0, [x9, x21, lsl #3]
+			bl T_box_clone
+			add x9, x20, #8
+			str x0, [x9, x21, lsl #3]
+			add x21, x21, #1
+			b .Larray_with_box_loop
+			.Larray_with_box_end:
+			ldp x21, x22, [sp], #16
+			.Larray_with_box_done:
 			mov x0, x20                 // return heap pointer
 			add sp, sp, #16             // pop the parked value pair
 			ldp x19, x20, [sp], #16
@@ -444,6 +507,8 @@ pub struct Array<T>: Viewable {
 						_data[i] = T_copy(&_src[i]);
 					#elif T_ENUM_OWNS
 						_data[i] = T_enum_copy(_src[i]);
+					#elif T_BOX_OWNS
+						_data[i] = T_box_clone(_src[i]);
 					#elif T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(_src[i]);
 					#else
@@ -540,6 +605,24 @@ pub struct Array<T>: Viewable {
 				add x22, x22, #1
 				b .Larray_copy_enum_loop
 				.Larray_copy_enum_done:
+				// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
+				// the byte copy — give each slot its own clone.
+				mov x7, #T_BOX_OWNS
+				cmp x7, #1
+				b.ne .Larray_copy_box_done
+				mov x22, #0
+				.Larray_copy_box_loop:
+				cmp x22, x21
+				b.ge .Larray_copy_box_end
+				add x9, x20, #8
+				ldr x0, [x9, x22, lsl #3]
+				bl T_box_clone
+				add x9, x20, #8
+				str x0, [x9, x22, lsl #3]
+				add x22, x22, #1
+				b .Larray_copy_box_loop
+				.Larray_copy_box_end:
+				.Larray_copy_box_done:
 				mov x0, x20                 // return heap pointer
 				ldp x22, x23, [sp], #16
 				ldp x20, x21, [sp], #16
@@ -571,6 +654,8 @@ pub struct Array<T>: Viewable {
 						_data[i] = T_copy(_src);
 					#elif T_ENUM_OWNS
 						_data[i] = T_enum_copy(*_src);
+					#elif T_BOX_OWNS
+						_data[i] = T_box_clone(*_src);
 					#elif T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(*_src);
 					#else
@@ -686,6 +771,24 @@ pub struct Array<T>: Viewable {
 				add x25, x25, #1
 				b .Larray_add_enum_loop
 				.Larray_add_enum_done:
+				// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
+				// the byte copy — give each slot its own clone.
+				mov x7, #T_BOX_OWNS
+				cmp x7, #1
+				b.ne .Larray_add_box_done
+				mov x25, #0
+				.Larray_add_box_loop:
+				cmp x25, x23
+				b.ge .Larray_add_box_end
+				add x9, x24, #8
+				ldr x0, [x9, x25, lsl #3]
+				bl T_box_clone
+				add x9, x24, #8
+				str x0, [x9, x25, lsl #3]
+				add x25, x25, #1
+				b .Larray_add_box_loop
+				.Larray_add_box_end:
+				.Larray_add_box_done:
 				mov x0, x24
 				ldp x26, x27, [sp], #16
 				ldp x24, x25, [sp], #16
@@ -717,6 +820,8 @@ pub struct Array<T>: Viewable {
 						_data[i] = T_copy(_src);
 					#elif T_ENUM_OWNS
 						_data[i] = T_enum_copy(*_src);
+					#elif T_BOX_OWNS
+						_data[i] = T_box_clone(*_src);
 					#elif T_NEEDS_STRDUP
 						_data[i] = nomen_str_dup(*_src);
 					#else
@@ -826,6 +931,24 @@ pub struct Array<T>: Viewable {
 				add x25, x25, #1
 				b .Larray_mul_enum_loop
 				.Larray_mul_enum_done:
+				// T_BOX_OWNS (a Box): every slot holds the source's wrapper after
+				// the byte copy — give each slot its own clone.
+				mov x7, #T_BOX_OWNS
+				cmp x7, #1
+				b.ne .Larray_mul_box_done
+				mov x25, #0
+				.Larray_mul_box_loop:
+				cmp x25, x23
+				b.ge .Larray_mul_box_end
+				add x9, x24, #8
+				ldr x0, [x9, x25, lsl #3]
+				bl T_box_clone
+				add x9, x24, #8
+				str x0, [x9, x25, lsl #3]
+				add x25, x25, #1
+				b .Larray_mul_box_loop
+				.Larray_mul_box_end:
+				.Larray_mul_box_done:
 				mov x0, x24
 				ldp x25, x26, [sp], #16
 				ldp x23, x24, [sp], #16

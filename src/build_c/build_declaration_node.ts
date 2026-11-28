@@ -401,7 +401,11 @@ export default function build_declaration_node(
 		const mono_struct = node.type.is_view
 			? undefined
 			: status.structs.find((s) => s.name === mono_name && !s.is_simple_type && !s.is_generic);
-		const is_class_type = !!mono_struct?.is_class;
+		// (A heap `Array<Box<T>>` is named by its element: it is not a class.
+		// A fixed-length stack array of class handles keeps the class path.)
+		const is_class_type =
+			!!mono_struct?.is_class &&
+			!(node.type.is_array && (node.type.storage_kind === "heap_array" || !node.type.length));
 		// A trait-typed local holds a concrete struct value (the initializer's
 		// actual type). Declare it with the concrete struct's C type so the
 		// by-value storage has the correct layout for vtable dispatch and the
@@ -1172,6 +1176,17 @@ export default function build_declaration_node(
 			// `heap_array_vars` registration here — the moved-stamp gates the
 			// heap walk below.
 			status.code += `struct Array_${node.type.name}* ${safe_name}`;
+		} else if (
+			node.type.storage_kind === "heap_array" &&
+			node.value?.node_type === "access" &&
+			(node.value as AccessNode).access.node_type === "access_field"
+		) {
+			// A borrowed `Array<T>` field read (`const a = w.value`, a
+			// generic's unwrapped `T` of an array type argument): the field
+			// holds the heap `struct Array_<T>*` buffer, and the binding
+			// borrows it (the owner frees it) — no `heap_array_vars` entry.
+			// (Ahead of the struct arms: the array is named by its element.)
+			status.code += `struct Array_${node.type.name}* ${safe_name}`;
 		} else if (is_class_type) {
 			if (node.is_module_init) {
 				// A root-scope class global: the DEFINITION lives at file scope
@@ -1207,16 +1222,6 @@ export default function build_declaration_node(
 			// A `view T` local is a non-mv (ptr, len) slice on the stack.
 			// It borrows from its source and is never auto-freed.
 			status.code += `nomen_view ${safe_name}`;
-		} else if (
-			node.type.storage_kind === "heap_array" &&
-			node.value?.node_type === "access" &&
-			(node.value as AccessNode).access.node_type === "access_field"
-		) {
-			// A borrowed `Array<T>` field read (`const a = w.value`, a
-			// generic's unwrapped `T` of an array type argument): the field
-			// holds the heap `struct Array_<T>*` buffer, and the binding
-			// borrows it (the owner frees it) — no `heap_array_vars` entry.
-			status.code += `struct Array_${node.type.name}* ${safe_name}`;
 		} else if (node.type.is_array && !is_stack_array) {
 			status.code += `${array_elem_c_type(node.type)} *${safe_name}`;
 			// A heap array emitted as a plain `T*` pointer (e.g. from

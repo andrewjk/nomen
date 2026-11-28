@@ -177,9 +177,10 @@ const strs = Array<string>.with("x", 2)  // Array<string> of ["x", "x"]
 
 `copy()` returns a new heap array with its own storage, so changing the copy
 never touches the source. The copy is deep: string elements get their own
-bytes, nested arrays copy every row, and struct elements are copied with their
-own `copy()`. Elements that can't be copied (a `Box<T>`, say) are a compile
-error:
+bytes, nested arrays copy every row, struct elements are copied with their
+own `copy()`, a `mv enum` copies its payloads, and a `Box<T>` clones its
+pointee. Elements that can't be copied (a struct whose `#init` takes other
+parameters, say) are a compile error:
 
 ```
 const Array<string> names = Array.with("x", 2)

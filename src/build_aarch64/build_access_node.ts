@@ -1035,7 +1035,8 @@ export function access_chain_crosses_class(node: AccessNode, status: BuildStatus
 			resolve_access_target_type(acc.target, status)?.name,
 			status,
 		);
-		if (ft?.name && status.structs.find((s) => s.name === ft.name && s.is_class)) return true;
+		if (ft?.name && !ft.is_array && status.structs.find((s) => s.name === ft.name && s.is_class))
+			return true;
 		cursor = acc.target;
 	}
 	return false;
@@ -1748,6 +1749,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		: undefined;
 	const target_is_class_access =
 		!!target_class_field_type?.name &&
+		!target_class_field_type.is_array &&
 		!!status.structs.find((s) => s.name === target_class_field_type.name && s.is_class);
 
 	// When target is a method call (e.g., points.at(0).x), build the method call
@@ -1942,6 +1944,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 
 	const target_is_class_var =
 		node.target.node_type === "value" &&
+		!target_type?.is_array &&
 		!!status.structs.find((s) => s.name === target_type?.name && s.is_class);
 
 	if (target_is_class_var) {
