@@ -400,18 +400,40 @@ pub func main = () {
 		expect(errors[0].message).toContain("Type mismatch in param: string (expected int)");
 	});
 
+	test("a non-mv struct channel copies the value", () => {
+		const input = `
+struct Reading {
+    var int sensor
+    var float value
+}
+
+var readings = Channel<Reading>()
+
+func sample = (Channel<Reading> c) {
+    c.send(Reading(1, 0.5))
+}
+
+async {
+    Thread(sample(readings)).start()
+}
+
+var r = readings.receive()   // a copy: r.sensor, r.value
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("an unsupported element type is an error", () => {
 		const input = `
-struct Point {
-	var x = 0
+mv struct Named {
+	mv string name
 }
 
 pub func main = () {
-	var ch = Channel<Point>()
+	var ch = Channel<Named>()
 }
 `;
 		const errors = compile_module(input);
-		expect(errors[0].message).toContain("Channel<Point> is not supported");
+		expect(errors[0].message).toContain("Channel<Named> is not supported");
 	});
 });
 

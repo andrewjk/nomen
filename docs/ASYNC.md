@@ -35,8 +35,8 @@ targets.
   waiter keeps waiting (returning without the lock would be unsound) and
   observes the cancel flag at its next checkpoint after acquiring.
 - **`Channel<T>`** — typed blocking FIFO queue (`send` / `receive`, checked
-  against `T`: an integer type, `bool`, `char`, a payload-less enum or
-  `string`; a string is copied in and moved out). An **mv struct**
+  against `T`: a number type, `bool`, `char`, a payload-less enum, `string`
+  or a non-`mv` struct; a string or struct is copied in and moved out). An **mv struct**
   (Phase R tranche 3 — handle/counter fields, movable, `#destroy` drains).
   Fibers do not block on
   it: an empty `receive` parks the fiber on the channel's wait list

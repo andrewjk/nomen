@@ -531,26 +531,31 @@ export default function check_function_call_node(
 }
 
 /**
- * `Channel<T>`'s queue node carries a two-word payload slot that its raw
- * bodies move as integer registers: a one-word value (an integer, bool,
- * char or payload-less enum) or a `string`'s fat pair. Anything else (a
- * float rides a floating-point register; a struct is wider or owns
- * resources the raw drain can't destroy) is rejected at instantiation,
- * reported at the type argument (the use site) when it carries a position.
+ * `Channel<T>`'s queue node carries a `T`-sized payload that its raw bodies
+ * byte-copy in and out: a scalar (an integer, float, bool, char or
+ * payload-less enum), a `string` (copied in, moved out) or a plain value
+ * struct. A type that owns resources the raw drain can't destroy — a `mv`
+ * struct, an enum with a payload, an array, a nullable — is rejected at
+ * instantiation, reported at the type argument (the use site) when it
+ * carries a position.
  */
 function reject_unsupported_channel_element(element: Type, start: number, status: CheckStatus) {
 	const name = element.name ?? "";
 	const built_in = get_built_in_type(name);
-	const is_float = name.startsWith("float");
 	const is_plain_enum = status.enums.some((e) => e.name === name && !e.has_associated_data);
+	// A non-`mv` struct is bitwise-copyable (the checker rejects a Copyable
+	// struct whose fields own heap memory).
+	const is_value_struct = status.structs.some(
+		(s) => s.name === name && !s.is_simple_type && !s.is_generic && !s.is_class && !s.is_owning,
+	);
 	const supported =
 		!element.is_array &&
 		!element.is_nullable &&
-		(name === "string" || is_plain_enum || (!!built_in && !is_float));
+		(name === "string" || is_plain_enum || is_value_struct || !!built_in);
 	if (supported) return;
 	add_error(
 		status,
-		`Channel<${name}> is not supported — a channel carries an integer type, bool, char, a payload-less enum or string; send an index or id and keep the value elsewhere`,
+		`Channel<${name}> is not supported — a channel carries a number, bool, char, a payload-less enum, string or a non-mv struct; send an index or id and keep the value elsewhere`,
 		start,
 	);
 }
@@ -3096,6 +3101,13 @@ function substitute_raw_in_node(
 			// blocks via a `mov xN, #T_FAT / cmp / b.cond` dispatch that
 			// fold_asm_constants folds to a constant branch after substitution.
 			value = value.replace(new RegExp(`\\b${param}_FAT\\b`, "g"), type === "string" ? "1" : "0");
+			// T_IS_FLOAT: 1 when T is a floating-point type. A raw aarch64
+			// body receives a float's bits in an integer register but must
+			// return it in d0.
+			value = value.replace(
+				new RegExp(`\\b${param}_IS_FLOAT\\b`, "g"),
+				type.startsWith("float") ? "1" : "0",
+			);
 			// T_HAS_COPY / T_copy: an element struct with its own `copy()`
 			// (element_copy_struct) — `Array.copy()` calls `T_copy` per
 			// element so the copy owns its own heap state.

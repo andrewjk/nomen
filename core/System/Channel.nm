@@ -1,12 +1,15 @@
 // Channel<T> — typed, thread-safe single-direction queue for passing values
 // between tasks. Unbounded, FIFO, blocking receive.
 //
-// The queue node carries a two-word payload slot: a one-word T (an integer,
-// bool, char or enum) fills the first word; a `string` fills both with its
-// fat (ptr, len) pair. Whether the payload is a string is a compile-time
-// fact of the instantiation (`T_NEEDS_STRDUP` / `T_FAT`), so there is no
-// per-message tag: `#destroy` frees undelivered payloads only for a string
-// channel.
+// The queue node is `{ next, payload }` with a T-sized payload (at least
+// two words): a scalar T (an integer, float, bool, char or enum) fills the
+// first word, a `string` fills two with its fat (ptr, len) pair, and a value
+// struct is byte-copied whole. What the payload is, is a compile-time fact
+// of the instantiation (`T_NEEDS_STRDUP` / `T_FAT` / `T_IS_VALUE_STRUCT` /
+// `T_IS_FLOAT`), so there is no per-message tag: `#destroy` frees
+// undelivered payloads only for a string channel. Only non-`mv` structs are
+// accepted (the checker's rule): they own nothing, so a byte copy is a
+// full copy.
 //
 // String payloads are copied in and moved out: `send` duplicates a string
 // value into the node (the sender keeps its own string), and `receive`
@@ -34,7 +37,7 @@
 
 /**
  * A typed, thread-safe queue for passing values between tasks: first in, first out, unbounded.
- * `T` is an integer type, `bool`, `char`, a payload-less enum or `string`.
+ * `T` is a number type, `bool`, `char`, a payload-less enum, `string` or a non-`mv` struct.
  * `receive` waits until a message arrives (inside a fiber it parks rather than blocking).
  * Channels are the preferred way for tasks to communicate.
  **/
@@ -80,8 +83,8 @@ pub mv struct Channel<T> {
 				#ifndef NOMEN_CHANNEL_NODE_DEFINED
 				#define NOMEN_CHANNEL_NODE_DEFINED
 				struct nomen_channel_node {
-					unsigned long long value[2]; // the payload (a string's fat pair)
 					struct nomen_channel_node *next;
+					unsigned long long value[2]; // the payload: T-sized (a string's fat pair)
 				};
 				#endif
 			}
@@ -124,9 +127,11 @@ pub mv struct Channel<T> {
 	pub func send = (self, T value) {
 		#if META.arch == "c" {
 			#raw {
-				struct nomen_channel_node *n = (struct nomen_channel_node *)malloc(sizeof(struct nomen_channel_node));
-				n->value[0] = 0;
-				n->value[1] = 0;
+				// The payload area is sized for T (at least the two-word default).
+				size_t _bytes = sizeof(T) > sizeof(unsigned long long[2]) ? sizeof(T) : sizeof(unsigned long long[2]);
+				struct nomen_channel_node *n = (struct nomen_channel_node *)malloc(
+					sizeof(struct nomen_channel_node *) + _bytes);
+				memset(n->value, 0, _bytes);
 				T _v = value;
 				#if T_NEEDS_STRDUP
 				// Owned copy by length (strings may hold NUL bytes): the node owns
@@ -149,16 +154,22 @@ pub mv struct Channel<T> {
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self (set by prologue), x1 = value (a string: x1 = ptr,
-				// x2 = len). T_FAT folds to a constant branch per instantiation.
+				// x19 = self (set by prologue), x1 = value: a scalar's bits (a
+				// float's too), a string's ptr (x2 = len), or a value struct's
+				// ADDRESS. The T_* flags fold to constant branches per
+				// instantiation. Node = { next, payload }, payload >= 2 words.
+				sub sp, sp, #32           // [sp]=word0 [sp+8]=word1 [sp+16]=node
+				mov x9, #T_IS_VALUE_STRUCT
+				cmp x9, #0
+				b.ne 5f
 				mov x9, #T_FAT
 				cmp x9, #0
 				b.ne 1f
 				mov x2, #0                // one-word payload: second word is zero
 				1:
-				stp x1, x2, [sp, #-32]!   // [sp]=word0 [sp+8]=word1 [sp+16]=node scratch
-				mov x0, #24               // node = { value[2], next }
-				bl _malloc                // x0 = node
+				stp x1, x2, [sp, #0]
+				mov x0, #24               // node = { next, value[2] }
+				bl _malloc
 				str x0, [sp, #16]         // save node across the copy call
 				mov x9, #T_FAT
 				cmp x9, #0
@@ -179,14 +190,28 @@ pub mv struct Channel<T> {
 				2:
 				ldr x2, [sp, #16]         // node
 				ldp x0, x1, [sp, #0]      // payload words
-				stp x0, x1, [x2, #0]      // node->value = payload
-				str xzr, [x2, #16]        // node->next = NULL
+				stp x0, x1, [x2, #8]      // node->value = payload
+				b 6f
+				5:
+				// Value struct: byte-copy T_SIZE bytes from its address.
+				str x1, [sp, #0]          // source address
+				mov x0, #T_SIZE
+				add x0, x0, #8            // next + payload
+				bl _malloc
+				str x0, [sp, #16]
+				add x0, x0, #8            // dest = node->value
+				ldr x1, [sp, #0]
+				mov x2, #T_SIZE
+				bl _memcpy
+				6:
+				ldr x2, [sp, #16]         // node
+				str xzr, [x2, #0]         // node->next = NULL
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
 				ldr x2, [sp, #16]         // restore node
 				ldr x1, [x19, #32]        // tail
 				cbz x1, 3f
-				str x2, [x1, #16]         // tail->next = node
+				str x2, [x1, #0]          // tail->next = node
 				b 4f
 				3:
 				str x2, [x19, #24]        // head = node
@@ -236,8 +261,11 @@ pub mv struct Channel<T> {
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self (set by prologue); returns the payload in x0 (a
-				// string's fat pair in x0/x1)
+				// x19 = self (set by prologue). Returns the payload: a scalar in
+				// x0 (a float in d0), a string's fat pair in x0/x1, or a value
+				// struct copied into the caller's buffer at x8 (saved first —
+				// the lock call clobbers it).
+				str x8, [sp, #-16]!
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
 				1:
@@ -251,17 +279,40 @@ pub mv struct Channel<T> {
 				// Cancelled while waiting: return the zero value.
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_unlock
+				mov x9, #T_IS_VALUE_STRUCT
+				cmp x9, #0
+				b.eq 7f
+				ldr x0, [sp, #0]          // the result buffer
+				mov x1, #0
+				mov x2, #T_SIZE
+				bl _memset
+				7:
 				mov x0, #0
 				mov x1, #0
 				b 4f
 				3:
 				// x1 = node
-				ldr x2, [x1, #16]         // node->next
+				ldr x2, [x1, #0]          // node->next
 				str x2, [x19, #24]        // head = node->next
 				cbnz x2, 5f
 				str xzr, [x19, #32]       // tail = 0
 				5:
-				ldp x0, x2, [x1, #0]      // payload words
+				mov x9, #T_IS_VALUE_STRUCT
+				cmp x9, #0
+				b.eq 6f
+				// Value struct: copy the payload into the result buffer.
+				str x1, [sp, #8]          // node
+				ldr x0, [sp, #0]          // dest = result buffer
+				add x1, x1, #8            // src = node->value
+				mov x2, #T_SIZE
+				bl _memcpy
+				ldr x1, [sp, #8]          // node
+				mov x0, #0
+				mov x2, #0
+				b 10f
+				6:
+				ldp x0, x2, [x1, #8]      // payload words
+				10:
 				stp x0, x2, [sp, #-16]!   // push payload
 				mov x0, x1                // x0 = node (for free) — the payload moved out
 				bl _free
@@ -269,6 +320,17 @@ pub mv struct Channel<T> {
 				bl _pthread_mutex_unlock
 				ldp x0, x1, [sp], #16     // pop payload → x0/x1 (return)
 				4:
+				ldr x8, [sp], #16         // restore the result buffer
+				mov x9, #T_IS_VALUE_STRUCT
+				cmp x9, #0
+				b.eq 8f
+				mov x0, x8                // a struct result: x0 = its buffer
+				8:
+				mov x9, #T_IS_FLOAT
+				cmp x9, #0
+				b.eq 9f
+				fmov d0, x0               // a float result rides d0
+				9:
 			}
 		}
 	}
@@ -314,12 +376,12 @@ pub mv struct Channel<T> {
 				ldr x1, [x19, #24]        // head
 				1:
 				cbz x1, 3f
-				ldr x2, [x1, #16]         // next (before calls clobber x1)
+				ldr x2, [x1, #0]          // next (before calls clobber x1)
 				stp x1, x2, [sp, #-16]!   // save node + next
 				mov x9, #T_FAT
 				cmp x9, #0
 				b.eq 2f
-				ldr x0, [x1, #0]          // payload ptr
+				ldr x0, [x1, #8]          // payload ptr
 				cbz x0, 2f
 				bl _free
 				2:

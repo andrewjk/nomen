@@ -4955,9 +4955,32 @@ borrows: the example passes `ch` bare inside the `async` block, and the join
 bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
 hands the whole queue to the receiver.
 
-`T` is an integer type, `bool`, `char`, a payload-less enum or `string`.
-Any other element type is a compile error; send an index or id and keep the
-value elsewhere. A `string` is copied into the queue node on send, so the
+`T` is a number type, `bool`, `char`, a payload-less enum, `string` or a
+non-`mv` struct. A struct is copied into the queue whole, so the sender keeps
+its own value. Any other element type (a `mv` struct, an enum with a payload,
+an array, a nullable) is a compile error; send an index or id and keep the
+value elsewhere.
+
+```
+struct Reading {
+    var int sensor
+    var float value
+}
+
+var readings = Channel<Reading>()
+
+func sample = (Channel<Reading> c) {
+    c.send(Reading(1, 0.5))
+}
+
+async {
+    Thread(sample(readings)).start()
+}
+
+var r = readings.receive()   // a copy: r.sensor, r.value
+```
+
+A `string` is copied into the queue node on send, so the
 sender keeps its own string. It is moved out to the receiver as an owned
 value, so the message survives the sender's scope exit with its true length
 intact. Messages that are never received are freed when the channel is

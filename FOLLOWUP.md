@@ -887,9 +887,10 @@ Not done:
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
 
-## `Channel<T>` struct and float payloads
+## `Channel<T>` of `mv` structs
 
-`Channel<T>` accepts integer types, `bool`, `char`, payload-less enums and
-`string` (check error otherwise — `reject_unsupported_channel_element`). The
-raw queue moves a two-word payload through integer registers; floats (d0) and
-wider or resource-owning structs need per-type copy/destroy support.
+`Channel<T>` accepts number types, `bool`, `char`, payload-less enums, `string`
+and non-`mv` structs (copied whole into the node). `mv` / resource-owning
+structs, enums with payloads, arrays and nullables are still a check error
+(`reject_unsupported_channel_element`): they need a per-type move-in and a
+destroy hook for undrained nodes.

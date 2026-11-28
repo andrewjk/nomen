@@ -350,7 +350,8 @@ export function concurrency_method(
 		case "Channel":
 			switch (name) {
 				case "send":
-					return `__channel_send(${self}, ${args[0]})`;
+					// A value copy: a struct payload must not alias the sender's.
+					return `__channel_send(${self}, __copy(${args[0]}))`;
 				case "receive":
 					return `__channel_receive(${self})`;
 			}
