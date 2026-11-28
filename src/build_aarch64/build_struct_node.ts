@@ -42,6 +42,7 @@ import {
 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
+import { emit_enum_payload_helpers_for } from "./utils/enum_payload_helpers.ts";
 import { nir_regalloc_enabled, seed_function_allocations } from "./utils/nir_regalloc.ts";
 import { owns_specialized_primitive_for } from "./utils/owning_buffer_specialize.ts";
 import {
@@ -429,6 +430,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			// destroy through the vtable when boxed into HandleBuffer<Trait>.
 			build_auto_destroy_function(node, status);
 		}
+		emit_enum_payload_helpers_for(node, status);
 		status.current_struct = undefined;
 	}
 

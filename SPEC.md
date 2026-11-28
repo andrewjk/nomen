@@ -4955,10 +4955,10 @@ borrows: the example passes `ch` bare inside the `async` block, and the join
 bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
 hands the whole queue to the receiver.
 
-`T` is a number type, `bool`, `char`, a payload-less enum, `string` or a
-struct. A struct is copied into the queue whole, so the sender keeps its own
-value. Any other element type (an enum with a payload, an array, a nullable)
-is a compile error; send an index or id and keep the value elsewhere.
+`T` is a number type, `bool`, `char`, an enum, `string` or a struct. A struct
+or an enum is copied into the queue whole, so the sender keeps its own value.
+Any other element type (an array, a nullable) is a compile error; send an
+index or id and keep the value elsewhere.
 
 ```
 struct Reading {
@@ -4995,6 +4995,25 @@ jobs.send(mv job)              // job is moved; using it now is an error
 jobs.send(Job("crop", 1))      // a temporary needs no `mv`
 
 var next = jobs.receive()      // the receiver owns next.label
+```
+
+A `mv enum` keeps the enum copy convention: `send` deep-copies its payloads
+into the queue (the sender keeps its own value) and `receive` hands the copy
+to the receiver. Its payloads must be copyable — a `mv` struct payload needs a
+`copy` — or the channel is a compile error.
+
+```
+mv enum Event {
+    case log(string line)
+    case tick(int n)
+}
+
+var events = Channel<Event>()
+var hello = Event.log("hello")
+events.send(hello)             // a copy goes in; hello is still usable
+events.send(Event.tick(1))
+
+var first = events.receive()   // the receiver owns its own "hello"
 ```
 
 A `string` is copied into the queue node on send, so the

@@ -256,18 +256,125 @@ pub func main = () {
 		expect(compile_module(`${prelude}	jobs.send(mv job)\n}\n`)).toEqual([]);
 	});
 
-	test("an unsupported element type is an error at the use site", () => {
-		const errors = compile_module(`
+	test("a payload enum channel copies the value", async () => {
+		const input = `
 enum Shape {
 	case circle(int radius)
+	case rect(int w, int h)
 	case dot
 }
 
+func area = (Shape s, out int) {
+	return match s {
+		case .circle(r) -> 3 * r * r
+		case .rect(w, h) -> w * h
+		case .dot -> 0
+	}
+}
+
+var ch = Channel<Shape>()
+var big = Shape.rect(3, 4)
+ch.send(Shape.circle(2))
+ch.send(big)
+ch.send(Shape.dot)
+ch.send(Shape.rect(9, 9))
+const a = ch.receive()
+const b = ch.receive()
+const c = ch.receive()
+Console.write_line("\\{area(a)} \\{area(b)} \\{area(c)} \\{area(big)}")
+`;
+		await build_and_check_output(input, "channel_typed_enum", "12 12 0 12\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("a mv enum channel deep-copies the payloads", async () => {
+		const input = `
+mv struct Tag {
+	mv string name
+	var int weight
+}
+
+mv enum Msg {
+	case text(string body)
+	case tagged(Tag tag)
+	case count(int n)
+}
+
+func show = (Msg m, out string) {
+	return match m {
+		case .text(b) -> "text \\{b}"
+		case .tagged(t) -> "tag \\{t.name} \\{t.weight}"
+		case .count(n) -> "count \\{n}"
+	}
+}
+
+var ch = Channel<Msg>()
+var hello = Msg.text("hel" + "lo")
+ch.send(hello)
+ch.send(Msg.tagged(Tag("ur" + "gent", 9)))
+ch.send(Msg.count(3))
+ch.send(Msg.text("never received"))
+ch.send(Msg.tagged(Tag("never" + " either", 1)))
+Console.write_line(show(hello))
+const a = ch.receive()
+const b = ch.receive()
+const c = ch.receive()
+Console.write_line("\\{show(a)}, \\{show(b)}, \\{show(c)}")
+`;
+		await build_and_check_output(
+			input,
+			"channel_typed_mv_enum",
+			"text hello\ntext hello, tag urgent 9, count 3\n",
+			false,
+			{ audit: true, js: true },
+		);
+	});
+
+	test("a mv enum channel across a thread", async () => {
+		const input = `
+mv enum Event {
+	case log(string line)
+	case tick(int n)
+}
+
+func producer = (Channel<Event> ch) {
+	for i of 0..3 {
+		ch.send(Event.log("line " + i.to_string()))
+		ch.send(Event.tick(i))
+	}
+}
+
+var ch = Channel<Event>()
+async {
+	var t = Thread(producer(ch)).start()
+	t.wait()
+}
+var chars = 0
+var ticks = 0
+for i of 0..6 {
+	const e = ch.receive()
+	match e {
+		case .log(l) -> chars += l.length
+		case .tick(n) -> ticks += n
+	}
+}
+Console.write_line("\\{chars} \\{ticks}")
+`;
+		await build_and_check_output(input, "channel_typed_mv_enum_thread", "18 3\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("an unsupported element type is an error at the use site", () => {
+		const errors = compile_module(`
 pub func main = () {
-	var ch = Channel<Shape>()
+	var ch = Channel<int?>()
 }
 `);
-		const error = errors.find((e) => e.message.startsWith("Channel<Shape> is not supported"));
-		expect(error?.line).toBe(9);
+		const error = errors.find((e) => e.message.startsWith("Channel<int?> is not supported"));
+		expect(error?.line).toBe(4);
 	});
 });

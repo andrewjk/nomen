@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { enum_copy_is_deep } from "../build_common/box_clone.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { element_copy_struct } from "../build_common/element_copy.ts";
 import { fold_asm_constants } from "../build_common/fold_asm_constants.ts";
@@ -542,7 +543,23 @@ export default function check_function_call_node(
 function reject_unsupported_channel_element(element: Type, start: number, status: CheckStatus) {
 	const name = element.name ?? "";
 	const built_in = get_built_in_type(name);
-	const is_plain_enum = status.enums.some((e) => e.name === name && !e.has_associated_data);
+	// An enum with payloads copies by bytes too; a `mv enum` keeps the enum
+	// copy convention (the node deep-copies its payloads, the sender keeps its
+	// own), so its payloads must have a deep copy (no reference payloads, a
+	// `mv` struct payload needs `copy`) and no nested owning enum.
+	const enum_node = status.enums.find((e) => e.name === name);
+	const is_enum =
+		!!enum_node &&
+		(!enum_node.has_associated_data ||
+			!enum_node.is_owning ||
+			(enum_copy_is_deep(enum_node, status) &&
+				!enum_node.cases.some((c) =>
+					c.params.some((p) =>
+						status.enums.some(
+							(e) => e.name === p.type.name && e.has_associated_data && e.is_owning,
+						),
+					),
+				)));
 	// A non-`mv` struct is bitwise-copyable (the checker rejects a Copyable
 	// struct whose fields own heap memory); a `mv` struct moves in (`send`
 	// takes `mv T`, zeroing the sender's storage) and an undrained node is
@@ -553,11 +570,11 @@ function reject_unsupported_channel_element(element: Type, start: number, status
 	const supported =
 		!element.is_array &&
 		!element.is_nullable &&
-		(name === "string" || is_plain_enum || is_value_struct || !!built_in);
+		(name === "string" || is_enum || is_value_struct || !!built_in);
 	if (supported) return;
 	add_error(
 		status,
-		`Channel<${name}> is not supported — a channel carries a number, bool, char, a payload-less enum, string or a struct; send an index or id and keep the value elsewhere`,
+		`Channel<${name}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}> is not supported — a channel carries a number, bool, char, an enum, string or a struct; send an index or id and keep the value elsewhere`,
 		start,
 	);
 }
@@ -3062,6 +3079,14 @@ function substitute_raw_in_node(
 			// Substitute T_destroy placeholder with the monomorphized element's
 			// destroy symbol (e.g. HandleBuffer<Animal>.#destroy calls Animal_destroy).
 			value = value.replace(new RegExp(`\\b${param}_destroy\\b`, "g"), `${type}_destroy`);
+			// T_IS_AGGREGATE: 1 for a concrete non-class struct OR an enum with
+			// payloads — the element kinds that travel by address (an aarch64
+			// `x1` source / `x8` result buffer) and copy by bytes (Channel).
+			const data_enum = tables.enums.find((e) => e.name === type && e.has_associated_data);
+			value = value.replace(
+				new RegExp(`\\b${param}_IS_AGGREGATE\\b`, "g"),
+				(struct_node && !struct_node.is_class) || data_enum ? "1" : "0",
+			);
 			// T_TAKES_OWNERSHIP / T_drop: a value-struct element that owns
 			// resources (the Nomen-body flag of the same name, for raw bodies).
 			// `T_drop` is its destroy symbol; without one it names a symbol that
@@ -3075,6 +3100,28 @@ function substitute_raw_in_node(
 			value = value.replace(
 				new RegExp(`\\b${param}_TAKES_OWNERSHIP\\b`, "g"),
 				owning_struct ? "1" : "0",
+			);
+			// T_ENUM_OWNS / T_enum_copy / T_enum_free: a `mv enum` with payloads
+			// keeps the enum copy convention (the callee deep-copies; the caller
+			// frees its own), so a raw body deep-copies its payloads in and frees
+			// them on teardown. C has `<E>_copy` / `<E>_free_payloads`; aarch64
+			// emits `nomen_enum_copy_<E>` / `nomen_enum_free_<E>` (in place, x0 =
+			// the enum's address) for the instantiations that reference them.
+			// Without one the symbols name one that always links.
+			const owning_enum = !!data_enum && !!(data_enum as { is_owning?: boolean }).is_owning;
+			value = value.replace(new RegExp(`\\b${param}_ENUM_OWNS\\b`, "g"), owning_enum ? "1" : "0");
+			const dead_symbol = pure_asm ? "_free" : "free";
+			value = value.replace(
+				new RegExp(`\\b${param}_enum_copy\\b`, "g"),
+				owning_enum ? (pure_asm ? `nomen_enum_copy_${type}` : `${type}_copy`) : dead_symbol,
+			);
+			value = value.replace(
+				new RegExp(`\\b${param}_enum_free\\b`, "g"),
+				owning_enum
+					? pure_asm
+						? `nomen_enum_free_${type}`
+						: `${type}_free_payloads`
+					: dead_symbol,
 			);
 			value = value.replace(
 				new RegExp(`\\b${param}_drop\\b`, "g"),

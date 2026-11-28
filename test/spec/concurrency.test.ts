@@ -439,19 +439,31 @@ var next = jobs.receive()      // the receiver owns next.label
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("an unsupported element type is an error", () => {
+	test("a mv enum channel copies the value", () => {
 		const input = `
-enum Shape {
-	case circle(int radius)
-	case dot
+mv enum Event {
+    case log(string line)
+    case tick(int n)
 }
 
+var events = Channel<Event>()
+var hello = Event.log("hello")
+events.send(hello)             // a copy goes in; hello is still usable
+events.send(Event.tick(1))
+
+var first = events.receive()   // the receiver owns its own "hello"
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("an unsupported element type is an error", () => {
+		const input = `
 pub func main = () {
-	var ch = Channel<Shape>()
+	var ch = Channel<int?>()
 }
 `;
 		const errors = compile_module(input);
-		expect(errors[0].message).toContain("Channel<Shape> is not supported");
+		expect(errors[0].message).toContain("Channel<int?> is not supported");
 	});
 });
 

@@ -1278,6 +1278,8 @@ export default interface BuildStatus {
 	nir_emit_ctx?: import("../nir/emit_ctx.ts").NirEmitCtx;
 	platform: string;
 	label_counter?: number;
+	/** aarch64: the `nomen_enum_free_<E>` / `nomen_enum_copy_<E>` helpers already emitted. */
+	enum_payload_helpers?: Set<string>;
 	/**
 	 * Counter for generating unique spawn-site IDs (struct + trampoline names).
 	 */
