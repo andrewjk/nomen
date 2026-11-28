@@ -1,5 +1,6 @@
 import { is_interp_name, parse_interp_name } from "../check/utils/interp_arg_kinds.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import { expr } from "./build_node.ts";
 import { struct_init_expression, struct_zero_object } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -69,27 +70,7 @@ export default function build_function_call_node(
 	}
 
 	const struct = status.structs.find((s) => s.name === name);
-	if (struct) {
-		const args = node.params.map((p) => expr(p, status));
-		// The field-wise `#init` a synthesized `copy()` builds with
-		// (copy_synthesis): the defaulted object with the given fields set.
-		if (node.resolved_function?.is_copy_shell_init) {
-			const sets = node.resolved_function.params
-				.map((p, i) => `__self.${p.name} = ${args[i]};`)
-				.join(" ");
-			return `(() => { const __self = ${struct_zero_object(struct, status)}; ${sets} return __self; })()`;
-		}
-		// A user `#init` constructor: build the zeroed object and run the
-		// resolved init body (the field-based factory skips the body).
-		if (node.resolved_function?.name === "#init" && init_has_self(node.resolved_function)) {
-			const inits = struct.functions.filter(
-				(func) => func.name === "#init" && func.has_body && !func.is_generic && init_has_self(func),
-			);
-			const index = inits.indexOf(node.resolved_function);
-			if (index !== -1) return struct_init_expression(struct, index, args, status);
-		}
-		return `${node.mangled_name ?? init_label(name)}(${args.join(", ")})`;
-	}
+	if (struct) return with_field_overrides(node, struct_constructor(node, struct, status), status);
 
 	// Library containers (List/Map/Box/StringBuilder) map onto JS values.
 	const args = node.params.map((p) => expr(p, status));
@@ -103,20 +84,11 @@ export default function build_function_call_node(
 		(s) => s.name === name && !is_native_library_type(s.name),
 	);
 	if (library_struct) {
-		// A user-declared `#init` body runs from a construction IIFE. A
-		// synthesized positional `#init` (no `self`) is the field factory.
-		if (node.resolved_function?.name === "#init" && init_has_self(node.resolved_function)) {
-			queue_library_method(library_struct, node.resolved_function, status);
-			const label = library_method_label(library_struct, node.resolved_function);
-			const args_text = args.length ? `, ${args.join(", ")}` : "";
-			return `(() => { const __self = ${struct_zero_object(
-				library_struct,
-				status,
-				false,
-			)}; ${label}(__self${args_text}); return __self; })()`;
-		}
-		queue_library_init(library_struct, status);
-		return `${init_label(name)}(${args.join(", ")})`;
+		return with_field_overrides(
+			node,
+			library_struct_constructor(node, library_struct, args, status),
+			status,
+		);
 	}
 
 	// The C library's decimal parser is a trivial native helper.
@@ -141,4 +113,68 @@ export default function build_function_call_node(
  *  it. */
 function init_has_self(func: { params?: { is_self_param?: boolean }[] }): boolean {
 	return func.params?.[0]?.is_self_param === true;
+}
+
+/** A user struct's constructor expression. */
+function struct_constructor(
+	node: FunctionCallNode,
+	struct: StructNode,
+	status: BuildStatus,
+): string {
+	const args = node.params.map((p) => expr(p, status));
+	// The field-wise `#init` a synthesized `copy()` builds with
+	// (copy_synthesis): the defaulted object with the given fields set.
+	if (node.resolved_function?.is_copy_shell_init) {
+		const sets = node.resolved_function.params
+			.map((p, i) => `__self.${p.name} = ${args[i]};`)
+			.join(" ");
+		return `(() => { const __self = ${struct_zero_object(struct, status)}; ${sets} return __self; })()`;
+	}
+	// A user `#init` constructor: build the zeroed object and run the
+	// resolved init body (the field-based factory skips the body).
+	if (node.resolved_function?.name === "#init" && init_has_self(node.resolved_function)) {
+		const inits = struct.functions.filter(
+			(func) => func.name === "#init" && func.has_body && !func.is_generic && init_has_self(func),
+		);
+		const index = inits.indexOf(node.resolved_function);
+		if (index !== -1) return struct_init_expression(struct, index, args, status);
+	}
+	return `${node.mangled_name ?? init_label(node.name)}(${args.join(", ")})`;
+}
+
+/** A System-library struct's constructor expression (lowered on demand). */
+function library_struct_constructor(
+	node: FunctionCallNode,
+	library_struct: StructNode,
+	args: string[],
+	status: BuildStatus,
+): string {
+	// A user-declared `#init` body runs from a construction IIFE. A
+	// synthesized positional `#init` (no `self`) is the field factory.
+	if (node.resolved_function?.name === "#init" && init_has_self(node.resolved_function)) {
+		queue_library_method(library_struct, node.resolved_function, status);
+		const label = library_method_label(library_struct, node.resolved_function);
+		const args_text = args.length ? `, ${args.join(", ")}` : "";
+		return `(() => { const __self = ${struct_zero_object(
+			library_struct,
+			status,
+			false,
+		)}; ${label}(__self${args_text}); return __self; })()`;
+	}
+	queue_library_init(library_struct, status);
+	return `${init_label(node.name)}(${args.join(", ")})`;
+}
+
+/** `[ .. T(args), f = v ]`: the constructed object with the validated
+ *  overrides written over its defaults (after `#init`, as natively). */
+function with_field_overrides(
+	node: FunctionCallNode,
+	constructed: string,
+	status: BuildStatus,
+): string {
+	if (!node.field_overrides?.length) return constructed;
+	const sets = node.field_overrides
+		.map((o) => `__o.${o.name} = ${expr(o.value, status)};`)
+		.join(" ");
+	return `(() => { const __o = ${constructed}; ${sets} return __o; })()`;
 }

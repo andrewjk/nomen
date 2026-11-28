@@ -854,13 +854,3 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
-
-## Override base call may miss an overloaded `#init`'s label (aarch64)
-
-A base-bearing override literal `[ .. Pair("x"), a = "override" ]` emitted
-`bl Pair_init` (the `mangled_name ?? <Struct>_init` fallback) while the
-struct's `#init` was built as `Pair_init__string`, because the synthesized
-copy shell had made it look overloaded. `is_overloaded` now ignores the shell,
-so that case links. But a struct with two WRITTEN `#init`s probably hits the
-same fallback if the override path never sets `mangled_name` on the base
-call. This is unverified; probe it with `test/override_ctor_displaced.test.ts`-style code.

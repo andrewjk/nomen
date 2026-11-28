@@ -2,10 +2,12 @@ import add_error from "../add_error.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { get_or_create_anon_struct } from "./utils/anon_struct.ts";
+import { mangled_label } from "./utils/function_overload.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import { is_owning_struct_type } from "./utils/ownership.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -188,7 +190,14 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	) {
 		// `T(a, b) + [ a = 1 ]` was rejected as a likely typo — keep that rule:
 		// an #init parameter is set positionally by the base, not overridden.
-		const init_params = struct.functions.find((f) => f.name === "#init")?.params ?? [];
+		// With several `#init`s, the rule follows the one the base resolved to
+		// (its `mangled_name`), not whichever is declared first.
+		const inits = struct.functions.filter((f) => f.name === "#init" && !f.is_copy_shell_init);
+		const base_init =
+			(base_call.mangled_name &&
+				inits.find((f) => mangled_label(f, base_call.name) === base_call.mangled_name)) ||
+			inits[0];
+		const init_params = base_init?.params ?? [];
 		for (const field of node.fields) {
 			if (init_params.some((p) => p.name === field.name)) {
 				add_error(
@@ -205,22 +214,24 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 			type: f.type,
 		}));
 		replace_in_place(node, base_call);
-		// replace_in_place mirrors a fixed set of properties — carry the
-		// validated overrides over too, or the build sites won't see them.
-		(node as unknown as FunctionCallNode).field_overrides = base_call.field_overrides;
 	}
 	return result;
 }
 
 /**
- * Rewrite `target`'s own properties so any parent reference held onto the
- * `AnonStructNode` observes a `func_call` constructor instead. Mirrors the
- * tuple rewrite in `check_array_values_node.replace_in_place`.
+ * Turn `target` into the checked base `source` call in place (every field,
+ * like check_operation_node's `replace_node`), so any parent reference held
+ * onto the `AnonStructNode` observes a `func_call` constructor instead. A
+ * hand-picked subset would drop the checker's call stamps — `mangled_name`
+ * (an overloaded `#init`'s label), the ref/move/owned param indices, the
+ * validated `field_overrides` — and the build would call the wrong symbol.
  */
 function replace_in_place(target: AnonStructNode, source: FunctionCallNode) {
-	(target as any).node_type = source.node_type;
-	(target as any).name = source.name;
-	(target as any).type = source.type;
-	(target as any).params = source.params;
-	(target as any).is_static = source.is_static;
+	for (const key of Object.keys(target)) delete (target as any)[key];
+	Object.assign(target, source);
+	Object.setPrototypeOf(target, Object.getPrototypeOf(source));
+	// Non-enumerable (set_resolved_function), so Object.assign skips it.
+	if (source.resolved_function) {
+		set_resolved_function(target as unknown as FunctionCallNode, source.resolved_function);
+	}
 }
