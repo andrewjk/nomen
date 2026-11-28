@@ -175,7 +175,9 @@ export default async function build_and_check_output(
 				{ arch: "js", audit: false, provideStdin: check_options.provideStdin },
 			);
 		} else {
-			const parsed = raw ? parse_raw(input) : parse_with_imports(input);
+			const parsed = raw
+				? parse_raw(input, { arch: "js" })
+				: parse_with_imports(input, { arch: "js" });
 			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch: "js" });
 			expect(result.errors ?? []).toEqual([]);

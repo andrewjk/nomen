@@ -26,7 +26,7 @@ pub func main = () {
 	b.alloc_direct(4)
 }
 `;
-	const parsed = parse(input, trait_lib);
+	const parsed = parse(input, trait_lib, undefined, { arch: "aarch64" });
 	expect(parsed.errors).toEqual([]);
 	const result = build(parsed.root, { arch: "aarch64" });
 	expect(result.errors ?? []).toEqual([]);

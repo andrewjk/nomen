@@ -71,9 +71,9 @@ var int i = 0
 i += 2
 Console.write("\\{xs.at_or_panic(i)}")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_with_imports(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("index out of range");
 		}
@@ -123,9 +123,9 @@ i += 5
 xs.set_or_panic(i, 0)
 Console.write("unreachable")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_with_imports(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("index out of range");
 		}
@@ -197,9 +197,9 @@ var int i = 0
 i += 5
 Console.write("\\{arr.at_or_panic(i)}")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_with_imports(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("index out of range");
 		}
@@ -230,9 +230,9 @@ var int i = 0
 i += 4
 Console.write("\\{s.at_or_panic(i)}")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_with_imports(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("index out of range");
 		}
@@ -285,9 +285,9 @@ var Map<int, int> m = Map<int, int>()
 m.set(3, 30)
 Console.write("\\{m.get_or_panic(4)}")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_with_imports(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("key not found");
 		}
@@ -319,9 +319,9 @@ var Set<int> s = Set<int>()
 s.add(11)
 Console.write("\\{s.get_or_panic(12)}")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_with_imports(input, { arch });
+			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("value not found in set");
 		}

@@ -75,7 +75,9 @@ describe("writer-form interpolation", () => {
 		const parsed = parse_with_imports(KINDS_PROGRAM, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
 		const a64 = build(parsed.root, { arch: "aarch64", audit: false }).code;
-		const c = build(parsed.root, { arch: "c", audit: false }).code;
+		const parsed_c = parse_with_imports(KINDS_PROGRAM, { arch: "c" });
+		expect(parsed_c.errors).toEqual([]);
+		const c = build(parsed_c.root, { arch: "c", audit: false }).code;
 		// Mixed helpers exist on both backends...
 		expect(a64).toContain("_string_interpolate_1_i:");
 		expect(a64).toContain("_string_interpolate_3_iii:");

@@ -215,7 +215,8 @@ pub func main = (Init init) {
 		// The emission receipt: the set_text body stores the parameter's
 		// pair directly — no nomen_str_dup / no strdup, no copy call.
 		for (const arch of ["c", "aarch64"] as const) {
-			const parsed = parse_program(`
+			const parsed = parse_program(
+				`
 import System
 pub func main = (Init init) {
 	var JsonTree tree = JsonTree()
@@ -223,7 +224,9 @@ pub func main = (Init init) {
 	var string s = "x"
 	tree.set_text(n, mv s)
 }
-`);
+`,
+				{ arch },
+			);
 			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			const code: string = (result as any).code ?? "";

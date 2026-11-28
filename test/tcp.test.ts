@@ -171,7 +171,7 @@ pub func main = () {
 	}
 }
 `;
-		const parsed = parse_raw(input);
+		const parsed = parse_raw(input, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
 		const { load_system_struct_names, load_system_fn_names } = await import("./system_lib");
 		const result = build(parsed.root, {

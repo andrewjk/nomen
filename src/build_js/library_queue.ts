@@ -241,6 +241,12 @@ export function zero_js_value(type: Type | undefined): string {
  *  (raw asm/C, unsafe pointer work, foreign functions, threads)? */
 export function needs_raw_memory(node: BaseNode): boolean {
 	if (UNSUPPORTED_NODE_TYPES.has(node.node_type)) return true;
+	// A raw-only body whose every arm targets a native backend: the arms fold
+	// away for JS (folded_away_raws) and leave nothing to lower.
+	if (node.node_type === "func") {
+		const func = node as unknown as { folded_away_raws?: number; statements?: BaseNode[] };
+		if (func.folded_away_raws && !func.statements?.length) return true;
+	}
 	// A foreign call: the callee is a body-less `foreign func` declaration
 	// (and the emitter would call the `foreign_*` C adapter, which JS lacks).
 	if (node.node_type === "func_call") {

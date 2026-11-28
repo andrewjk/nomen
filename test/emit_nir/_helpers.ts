@@ -32,10 +32,10 @@ import parse_with_imports, { parse_raw } from "../parse_with_imports";
 
 export function compile_aarch64(source: string, raw = false, raw_statements = false): string {
 	const parsed = raw
-		? parse_raw(source)
+		? parse_raw(source, { arch: "aarch64" })
 		: raw_statements
-			? parse_with_imports(source, { allow_user_raw: true })
-			: parse_with_imports(source);
+			? parse_with_imports(source, { allow_user_raw: true, arch: "aarch64" })
+			: parse_with_imports(source, { arch: "aarch64" });
 	expect(parsed.errors).toEqual([]);
 	const result = build(parsed.root, { arch: "aarch64" });
 	return result.code;

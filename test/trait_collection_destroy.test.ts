@@ -29,7 +29,7 @@ if true {
 		// monomorphize fix that recognises trait-T as class-like, the field
 		// rewrites to HandleBuffer_Speaker (not Buffer_Speaker).
 		for (const arch of ["c", "aarch64"] as const) {
-			const parsed = parse_with_imports(input);
+			const parsed = parse_with_imports(input, { arch });
 			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch, audit: false });
 			expect(result.code).toContain("HandleBuffer_Speaker");

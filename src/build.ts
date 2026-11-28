@@ -61,6 +61,7 @@ import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
 import RawNode from "./nodes/RawNode.ts";
+import type RootNode from "./nodes/RootNode.ts";
 import type BuildResult from "./types/BuildResult.ts";
 
 export default function build(
@@ -90,6 +91,13 @@ export default function build(
 		system_defines_weak_runtime?: boolean;
 	} = {},
 ): BuildResult {
+	const checked_arch = (root as RootNode).checked_arch;
+	if (checked_arch && checked_arch !== (options.arch ?? "c")) {
+		throw new Error(
+			`build(): this tree was checked for "${checked_arch}" but is being built for ` +
+				`"${options.arch ?? "c"}" — parse once per target`,
+		);
+	}
 	if (options.arch === "js") return build_js(root, { target: options.js_target });
 	let status: BuildStatus = {
 		root,

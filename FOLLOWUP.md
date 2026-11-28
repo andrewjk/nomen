@@ -888,16 +888,6 @@ Not done:
   spelling for the same thing.
 - **`panic`/`todo` as the exit.** Only `return`, `break` and `continue`.
 
-## One parsed tree can't serve two backends once a generic library type is instantiated
-
-`test/module_init.test.ts` parsed a program once and built it for C and then
-aarch64. With `Channel<uint64>` (a generic library struct whose methods hold
-`#if META.arch` arms), the instantiation `Channel_uint64` materializes during
-the first check with the C arms selected and is reused by the second build, so
-C source lands in the aarch64 `.s`. The test now parses per target (the CLI
-builds one target per run). If shared-tree multi-target builds matter, mono
-structs must be dropped (or re-cloned) between checks.
-
 ## `Channel<T>` struct and float payloads
 
 `Channel<T>` accepts integer types, `bool`, `char`, payload-less enums and

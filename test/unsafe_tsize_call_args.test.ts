@@ -29,7 +29,7 @@ pub func main = () {
 	b.wipe(4)
 }
 `;
-	const parsed = parse(input, tsize_lib);
+	const parsed = parse(input, tsize_lib, undefined, { arch });
 	expect(parsed.errors).toEqual([]);
 	const result = build(parsed.root, { arch });
 	expect(result.errors ?? []).toEqual([]);

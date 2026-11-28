@@ -77,6 +77,7 @@ export default function check(
 		status.namespace_imports = imports;
 	}
 	status.reported_scope_errors = new Set();
+	if (root.node_type === "root") root_node.checked_arch = status.arch;
 
 	// Compile-time conditionals first (docs/COMPTIME.md stage 1):
 	// splice every `#if` into its target-selected statements so every pass

@@ -116,7 +116,7 @@ describe("residual Buffer holes", () => {
 	});
 
 	test("specialized alloc + displaced reclaim emit on aarch64", () => {
-		const parsed = parse_with_imports(HOLDER_PROGRAM);
+		const parsed = parse_with_imports(HOLDER_PROGRAM, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, {
 			arch: "aarch64",

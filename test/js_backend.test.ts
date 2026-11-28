@@ -29,7 +29,7 @@ async function js_output(
 	expected: string,
 	stdin?: string,
 ): Promise<void> {
-	const parsed = parse_with_imports(source);
+	const parsed = parse_with_imports(source, { arch: "js" });
 	expect(parsed.errors).toEqual([]);
 	const result = build(parsed.root, { arch: "js" });
 	expect(result.errors ?? []).toEqual([]);
@@ -1369,7 +1369,8 @@ Console.write("\\n")
 	});
 
 	test("browser runtime: no imports and host-captured Console output", () => {
-		const parsed = parse_with_imports(`
+		const parsed = parse_with_imports(
+			`
 Console.write("hi ")
 var int x = 1
 while x < 3 {
@@ -1377,7 +1378,9 @@ while x < 3 {
 	x += 1
 }
 Console.write("\\n")
-`);
+`,
+			{ arch: "js" },
+		);
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "js", js_target: "browser" });
 		expect(result.errors ?? []).toEqual([]);
@@ -1390,7 +1393,9 @@ Console.write("\\n")
 	});
 
 	test("browser runtime: panic writes then exits by throwing", () => {
-		const parsed = parse_with_imports('Console.write("before")\npanic("boom")');
+		const parsed = parse_with_imports('Console.write("before")\npanic("boom")', {
+			arch: "js",
+		});
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "js", js_target: "browser" });
 		const out: string[] = [];
@@ -1416,7 +1421,7 @@ pub func main = () {
 `,
 			system,
 			undefined,
-			{ allow_internal: true },
+			{ allow_internal: true, arch: "js" },
 		);
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "js" });

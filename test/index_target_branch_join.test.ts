@@ -17,7 +17,7 @@ import check_output from "./check_output";
 const index_join_lib = get_library(path.resolve(import.meta.dirname, "fixtures/index_join_lib"));
 
 function compile(input: string, arch: "aarch64" | "c") {
-	const parsed = parse(input, index_join_lib);
+	const parsed = parse(input, index_join_lib, undefined, { arch });
 	expect(parsed.errors).toEqual([]);
 	const result = build(parsed.root, { arch });
 	expect(result.errors ?? []).toEqual([]);

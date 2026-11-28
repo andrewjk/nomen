@@ -15,6 +15,14 @@ export default class RootNode extends BaseNode implements BlockNode {
 	file_paths?: string[];
 	file_namespaces?: string[];
 
+	/**
+	 * The target this tree was checked for. Checking is target-specific —
+	 * `#if META.arch` arms are spliced in and generic library types
+	 * materialize with their target's raw arms — so build() refuses a tree
+	 * checked for a different target (parse once per target instead).
+	 */
+	checked_arch?: string;
+
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);
 		this.imports = imports || [];

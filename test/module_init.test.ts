@@ -37,9 +37,8 @@ pub func main = () {
 			// rebuilt) is treated like a MISSING one: single TU — pairing a
 			// stale system.o with a fresh user TU is the struct-layout-crash
 			// hazard.
-			// Parse per target: a generic library instantiation (Channel<uint64>)
-			// materializes during check with its target's arms selected, so one
-			// parsed tree can't serve both backends.
+			// Parse per target: checking is target-specific (build() refuses a
+			// tree checked for another target — see the test below).
 			const parsed = parse_raw(input, { arch });
 			expect(parsed.errors).toEqual([]);
 			const split = system_lib_fresh(arch, true);
@@ -53,5 +52,13 @@ pub func main = () {
 				system_fn_names,
 			});
 		}
+	});
+
+	test("a tree checked for one target can't be built for another", () => {
+		const parsed = parse_raw(`import System\nConsole.write_line("hi")\n`, { arch: "c" });
+		expect(parsed.errors).toEqual([]);
+		expect(() => build(parsed.root, { arch: "aarch64" })).toThrow(
+			/checked for "c" but is being built for "aarch64"/,
+		);
 	});
 });
