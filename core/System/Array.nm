@@ -70,6 +70,10 @@ pub struct Array<T>: Viewable {
 	// monomorphizer substitutes (true for string, false otherwise) and folds,
 	// so each mono body keeps only its arm.
 	pub func set = (ref self {}, int index: index >= 0 && index < self.length, T value) {
+		if T_TAKES_OWNERSHIP {
+			self.set_owned(index, value)
+			return
+		}
 		unsafe {
 			if T_NEEDS_STRDUP {
 				// T is string: a fat value whose backing bytes must be
@@ -81,6 +85,46 @@ pub struct Array<T>: Viewable {
 				self[index] = value.copy()
 			} else {
 				self[index] = value
+			}
+		}
+	}
+
+	// `set` for an element that OWNS resources (T_TAKES_OWNERSHIP): `value`
+	// is a borrow the caller still owns and destroys, so the slot takes its
+	// own copy (T_copy), after the element it replaces is destroyed
+	// (T_drop). An owning element without a copy() keeps the plain byte
+	// store.
+	internal func set_owned = (ref self {}, int index, T value) {
+		#if META.arch == "c" {
+			#raw {
+				T* _slot = &((T*)((char*)self + sizeof(*self)))[index];
+				#if T_HAS_COPY
+					T_drop(_slot);
+					*_slot = T_copy(&(value));
+				#else
+					*_slot = value;
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self (first elem), x1 = index, x2 = &value (a struct).
+				mov x3, #T_SIZE
+				mul x4, x1, x3
+				add x0, x19, x4             // x0 = &slot
+				mov x7, #T_HAS_COPY
+				cmp x7, #1
+				b.ne .Larray_set_owned_bytes
+				stp x0, x2, [sp, #-16]!
+				bl T_drop                   // destroy the displaced element
+				ldp x8, x0, [sp], #16       // x8 = &slot, x0 = &value
+				bl T_copy
+				b .Larray_set_owned_end
+				.Larray_set_owned_bytes:
+				mov x1, x2
+				mov x2, x3
+				bl _memcpy
+				.Larray_set_owned_end:
 			}
 		}
 	}

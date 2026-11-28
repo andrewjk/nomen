@@ -456,4 +456,153 @@ pub func main = () {
 			"done\nheld 3\ndone\n",
 		);
 	});
+	test("set() on owning elements frees the old slot and copies the value", async () => {
+		await run(
+			"array_set_owning_elems",
+			`
+mv struct Node {
+	var int v
+	var Array<int> xs
+
+	func copy = (self, out Node) {
+		return Node(self.v, self.xs.copy())
+	}
+}
+
+mv struct Leaf {
+	var int v
+	mv string s
+}
+
+mv struct Tree {
+	var Array<Node> kids
+	var Array<Leaf> leaves
+}
+
+pub func main = () {
+	var t = Tree(Array.with(Node(2, Array.with(0, 2)), 2), Array.with(Leaf(1, "a"), 2))
+	if t.kids.length > 1 {
+		t.kids.set(1, Node(5, Array.with(0, 3)))
+	}
+	if t.leaves.length > 1 {
+		t.leaves.set(1, Leaf(4, "x" + "yz"))
+	}
+	var kids = Array.with(Node(2, Array.with(0, 2)), 2)
+	const n = Node(5, Array.with(0, 3))
+	if kids.length > 1 {
+		kids.set(1, n)
+		kids.set(0, n.copy())
+	}
+	var ls = Array.with(Leaf(1, "a"), 2)
+	const l = Leaf(4, "x" + "yz")
+	if ls.length > 1 {
+		ls.set(1, l)
+	}
+	var total = 0
+	for k of t.kids {
+		total += k.xs.length
+	}
+	for x of t.leaves {
+		total += x.s.length
+	}
+	for k of kids {
+		total += k.xs.length
+	}
+	for x of ls {
+		total += x.s.length
+	}
+	Console.write_line("\\{t.kids.length} \\{t.leaves.length} \\{total} \\{n.xs.length}")
+}
+`,
+			"2 2 19 3\n",
+		);
+	});
+
+	// `#destroy` output is native-only (JS has no destructors).
+	test("Array<Self> elements run the user #destroy and the field walk", async () => {
+		await build_and_check_output(
+			`import System
+mv struct Node {
+	var int v
+	mv string tag
+	var Array<Node> kids
+
+	func total = (self, out int) {
+		var t = self.v
+		for k of self.kids {
+			t += k.total()
+		}
+		return t
+	}
+
+	func copy = (self, out Node) {
+		return Node(self.v, self.tag.copy(), self.kids.copy())
+	}
+
+	#destroy = (self) {
+		Console.write("~\\{self.v}")
+	}
+}
+func run = () {
+	var n = Node(1, "a" + "b", Array<Node>())
+	n.kids = Array.with(Node(2, "c" + "d", Array<Node>()), 2)
+	Console.write("\\{n.total()} ")
+}
+
+pub func main = () {
+	run()
+	Console.write_line("")
+}
+`,
+			"array_self_user_destroy",
+			"5 ~1~2~2~2\n",
+			true,
+			{ js: false, audit: true },
+		);
+	});
+
+	test("set() on a user-#destroy element destroys the displaced slot", async () => {
+		await build_and_check_output(
+			`import System
+mv struct Leaf {
+	var int v
+	mv string s
+
+	func copy = (self, out Leaf) {
+		return Leaf(self.v, self.s.copy())
+	}
+
+	#destroy = (self) {
+		Console.write("~\\{self.v}")
+	}
+}
+
+mv struct Box {
+	var Array<Leaf> ls
+}
+
+func run = () {
+	var b = Box(Array<Leaf>())
+	b.ls = Array.with(Leaf(1, "a" + "b"), 2)
+	const l = Leaf(4, "x" + "yz")
+	if b.ls.length > 1 {
+		b.ls.set(1, l)
+	}
+	for x of b.ls {
+		Console.write("\\{x.v}\\{x.s} ")
+	}
+	Console.write("\\{b.ls.length}| ")
+}
+
+pub func main = () {
+	run()
+	Console.write_line("")
+}
+`,
+			"array_set_user_destroy",
+			"~11ab 4xyz 2| ~1~4~1~4\n",
+			true,
+			{ js: false, audit: true },
+		);
+	});
 });

@@ -3117,7 +3117,14 @@ function substitute_raw_in_node(
 			);
 			value = value.replace(
 				new RegExp(`\\b${param}_drop\\b`, "g"),
-				owning_struct ? `${type}_destroy` : pure_asm ? "_free" : "free",
+				owning_struct
+					? // C: a user `#destroy` is the body alone; `_drop` adds the walk.
+						arch === "c" && struct_node.functions.some((f) => f.name === "#destroy")
+						? `${type}_drop`
+						: `${type}_destroy`
+					: pure_asm
+						? "_free"
+						: "free",
 			);
 			// Delegated-callee tokens: raw bodies in chunked containers
 			// (StableList's directory chunks) reach the element buffer's mono'd

@@ -1167,8 +1167,11 @@ export function emit_heap_array_field_free(
 		if (DESTROYS_IN_PROGRESS.has(elem_name)) {
 			// `Array<Self>` (directly or through another struct): inlining
 			// the element's field walk would recurse forever. Call its
-			// generated destroy instead — the same walk, as a function.
-			status.code += `${elem_name}_destroy(&${slot});\n`;
+			// generated destroy instead — the same walk, as a function. With a
+			// user `#destroy`, `<T>_destroy` is that body alone; `<T>_drop`
+			// is the body plus the walk.
+			const fn = has_destroy(elem_struct) ? "drop" : "destroy";
+			status.code += `${elem_name}_${fn}(&${slot});\n`;
 		} else {
 			emit_struct_destroys(status, elem_struct, slot);
 		}

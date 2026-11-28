@@ -26,6 +26,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import build_auto_free, {
 	DESTROYS_IN_PROGRESS,
 	emit_heap_array_field_free,
+	emit_struct_destroys,
 } from "./build_auto_free.ts";
 import build_foreign from "./build_foreign.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
@@ -650,6 +651,9 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		// this, mv value struct elements in containers would leak their
 		// string/class fields.
 		build_auto_destroy(node, status);
+	}
+	if (needs_full_drop(node, status)) {
+		build_full_drop(node, status);
 	}
 
 	status.headers += "\n";
@@ -1362,6 +1366,30 @@ function class_destroy_fields(node: StructNode, status: BuildStatus): Declaratio
 		}
 	}
 	return extra.length ? [...node.fields, ...extra] : node.fields;
+}
+
+/**
+ * An owning value struct with a user `#destroy` gets `<Struct>_drop`: the
+ * user body, then the field walk. `<Struct>_destroy` is the user body only
+ * (scope exits inline the walk after it), so a caller that must destroy a
+ * whole element by symbol (an `Array<Self>` slot, Array.set's `T_drop`)
+ * calls this.
+ */
+export function needs_full_drop(node: StructNode, status: BuildStatus): boolean {
+	return (
+		!node.is_class &&
+		!node.is_generic &&
+		!!node.functions.find((f) => f.name === "#destroy") &&
+		struct_needs_destroy(node, status)
+	);
+}
+
+function build_full_drop(node: StructNode, status: BuildStatus) {
+	const sig = `void ${node.name}_drop(struct ${node.name} *self)`;
+	status.headers += `${sig};\n`;
+	status.code += `${sig}\n{\n`;
+	emit_struct_destroys(status, node, "(*self)");
+	status.code += `}\n`;
 }
 
 function build_auto_destroy(node: StructNode, status: BuildStatus) {

@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import find_enum, { find_enum_for_case } from "../build_common/find_enum.ts";
 import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
@@ -448,7 +449,9 @@ function emit_direct_field_chain(
 				return false;
 			}
 		} else {
-			if (!field_struct || field_struct.is_class) return false;
+			// An `Array<Struct>` field is a heap pointer, not an inline struct:
+			// `b.ls.length` must load through it (the generic path).
+			if (!field_struct || field_struct.is_class || field!.is_array) return false;
 			hop_type = field!;
 		}
 	}
@@ -2307,7 +2310,19 @@ function build_access_method(
 		// pointer slot instead.
 		const nested_access = access_func.inline_nested_access === true;
 		const chained_receiver = nested_access && node.target.node_type !== "value";
+		// `set` of an element that OWNS resources goes through the library
+		// call (Array.set_owned): it destroys the displaced element and stores
+		// a copy — the inline byte store would leak one and share the other.
+		const set_owned_elem =
+			access_func.name === "set" &&
+			!target_type.elem &&
+			!!elem_struct &&
+			!elem_struct.is_class &&
+			!elem_struct.is_generic &&
+			target_type.storage_kind === "heap_array" &&
+			struct_needs_destroy(elem_struct, status);
 		const can_inline =
+			!set_owned_elem &&
 			(!elem_struct?.is_class || target_type.elem) &&
 			(node.target.node_type === "value" || is_fixed_size_field || chained_receiver);
 		if (can_inline && nested_access && access_func.name === "set" && target_type.elem) {
