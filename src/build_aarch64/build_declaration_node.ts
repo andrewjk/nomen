@@ -141,11 +141,26 @@ export function mark_moved_array_element(value: BaseNode, status: BuildStatus): 
  * we emit the variable's address; for inline struct constructors we build
  * them and rely on the constructor leaving the address in x0.
  */
+/** The 64-bit pattern of a decimal float literal (`1.5`, `-2.0`, `3e8`), as
+ *  an unsigned decimal string; null for anything else (an int literal, hex). */
+function float_literal_bits(raw: string): string | null {
+	const text = raw.replace(/_/g, "");
+	if (!/^[+-]?(\d+\.\d*|\.\d+|\d+(\.\d*)?[eE][+-]?\d+)$/.test(text)) return null;
+	const view = new DataView(new ArrayBuffer(8));
+	view.setFloat64(0, Number(text));
+	return view.getBigUint64(0).toString();
+}
+
 // Load an integer literal into x0. aarch64 `mov` (movz) only encodes unsigned
 // 16-bit immediates (and movn for small negatives), so larger magnitudes must
 // use a `ldr =imm` literal pool load. Accepts any base (hex/oct/bin/decimal)
 // via `to_decimal_string`, since the assembler rejects `#0x..`/`#0o..`/`#0b..`.
 function emit_int_immediate(status: BuildStatus, raw: string) {
+	// A float literal (an element of a float array literal) loads its IEEE
+	// bit pattern: every float family is a 64-bit double in a slot. Its text
+	// (`1.5`) is not an immediate the assembler accepts.
+	const bits = float_literal_bits(raw);
+	if (bits !== null) raw = bits;
 	const dec = to_decimal_string(raw);
 	const n = parse_int_literal_bigint(raw);
 	if (n !== null && n >= 0n && n <= 65535n) {

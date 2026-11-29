@@ -419,17 +419,21 @@ export default function build(
 			}
 			const int_index_of = new Map<number, number>(); // arg index → numeric spill ordinal
 			let float_count = 0;
-			let int_count = 0;
 			kinds.forEach((k, i) => {
 				if (k === "i" || k === "u" || k === "f") {
 					if (k === "f") float_count++;
-					else int_count++;
 					int_index_of.set(i, int_index_of.size);
 				}
 			});
+			// Every numeric argument (int or float) has an 8-byte home and a
+			// 32-byte render scratch slot, indexed by its numeric ordinal; the
+			// float render scratches follow. (Sizing these by the INT count
+			// alone put the first float scratch over the numeric homes, so a
+			// second numeric argument was read back from rendered text.)
+			const numeric_count = int_index_of.size;
 			const int_home = (i: number) => total_off + 32 + int_index_of.get(i)! * 8;
-			const itmp = (i: number) => total_off + 32 + int_count * 8 + int_index_of.get(i)! * 32;
-			const fscratch_base = total_off + 32 + int_count * 40;
+			const itmp = (i: number) => total_off + 32 + numeric_count * 8 + int_index_of.get(i)! * 32;
+			const fscratch_base = total_off + 32 + numeric_count * 40;
 			const fscratch = (ordinal: number) => fscratch_base + ordinal * 368;
 			const frame = Math.ceil((fscratch_base + float_count * 368) / 16) * 16;
 			const incoming = (slot: number): string =>

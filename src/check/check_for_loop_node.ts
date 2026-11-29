@@ -4,9 +4,11 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type BlockNode from "../nodes/BlockNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
+import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -71,7 +73,36 @@ function iterated_container_name(t: Type): string {
 	return t.name === "StableList" || t.name?.startsWith("StableList_") ? "StableList<T>" : "List<T>";
 }
 
+/**
+ * `for v of [1.5, 2.5]` iterates an inline array literal: bind it to a
+ * hidden stack array first (`{ const _list_N = [...]; for v of _list_N }`),
+ * so the literal builds through the declaration's stack-literal path on
+ * every backend instead of being materialized as a call result.
+ */
+function hoist_literal_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
+	if (for_loop.list?.node_type !== "array") return false;
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	if (!parent || !Array.isArray(parent.statements)) return false;
+	const index = parent.statements.indexOf(for_loop);
+	if (index === -1) return false;
+	const start = for_loop.list.start;
+	const decl = new DeclarationNode(
+		start,
+		"private",
+		"const",
+		`_list_${status.var_name_counter.value++}`,
+		undefined,
+		for_loop.list,
+	);
+	for_loop.list = new ValueNode(start, decl.name);
+	const block = new NestedBlockNode(for_loop.start, [decl, for_loop]);
+	parent.statements[index] = block;
+	check_node(block, status);
+	return true;
+}
+
 export default function check_for_loop_node(for_loop: ForLoopNode, status: CheckStatus) {
+	if (hoist_literal_list(for_loop, status)) return;
 	// Desugar array value-iteration:
 	//   for x of arr        (arr is an Array<T>)
 	// becomes
