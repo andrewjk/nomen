@@ -216,14 +216,51 @@ pub mv struct List<T>: Viewable {
 	// rejects class/trait element types (the copy would share the stored instances). The element
 	// is bound to a local before push — the monomorphized body is never re-checked, so it can't
 	// rely on check-time call-arg hoisting for struct element types.
+	// A `Box<T>` element (T_BOX_OWNS) is a handle each list frees on destroy, so the copy pushes
+	// a clone of every wrapper instead (`box_clone_at`).
 	pub func copy = (self, out List<T>) {
 		var dst = List<T>()
 		var i = 0
 		while i < self.length {
-			var T v = self.at(i)
-			dst.push(v)
+			if T_BOX_OWNS {
+				var T c = self.box_clone_at(i)
+				dst.push(mv c)
+			} else {
+				var T v = self.at(i)
+				dst.push(v)
+			}
 			i += 1
 		}
 		return dst
+	}
+
+	// An independent clone of the `Box<T>` wrapper in slot `i` (T_BOX_OWNS only): a fresh
+	// wrapper with its own copies of the pointee's owned fields (`<Box_T>_box_clone`, the
+	// helper `Array.copy()` uses). Offsets mirror the mono layout (items.data @24).
+	internal func box_clone_at = (self, int i: i >= 0 && i < self.length, out T) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_BOX_OWNS
+					return T_box_clone(((T*)(unsigned long long)self->items.data)[i]);
+				#else
+					// Never called (copy() folds the call away), and `T` doesn't
+					// always spell the return type (a trait's is a pointer), so
+					// name no type here.
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i. Returns x0 = the clone (the slot itself
+				// for a non-Box element, whose clone symbol is dead).
+				ldr x9, [x19, #24]
+				ldr x0, [x9, x1, lsl #3]
+				mov x7, #T_BOX_OWNS
+				cbz x7, .Llist_box_clone_at_done
+				bl T_box_clone
+				.Llist_box_clone_at_done:
+			}
+		}
 	}
 }

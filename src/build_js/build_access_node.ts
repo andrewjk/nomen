@@ -1,8 +1,10 @@
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { get_built_in_type } from "../built_in_types.ts";
+import { is_box_type } from "../check/utils/box.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type Type from "../nodes/Type.ts";
 import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import call_with_refs from "./call_with_refs.ts";
@@ -268,6 +270,12 @@ function build_method_call(
 	// This must precede the generic `to_string` fallback: StringBuilder's
 	// `to_string` is a take, not a rendering.
 	if (native_type === "List") {
+		// A `Box<T>` element aliases on read (unlike value elements, which
+		// copy on every store and read), so `.slice()` would share the boxes:
+		// clone them, as the native `List.copy()` does.
+		if (name === "copy" && list_elements_are_boxes(target_stamp, status)) {
+			return `__copy(${expr(target, status)})`;
+		}
 		const mapped = list_method(name, expr(target, status), stored_args(access.params, status));
 		if (mapped !== undefined) return mapped;
 	}
@@ -432,4 +440,15 @@ function unsupported(what: string): string {
 	// A valid program reached a library/raw feature the JS backend does not
 	// model: warn and continue rather than aborting the whole run.
 	return `__skip(${JSON.stringify(what)})`;
+}
+
+/** Whether a `List<T>` receiver's elements are `Box<T>`s (the stamped
+ *  type args, or the List mono's source args). */
+function list_elements_are_boxes(list_type: Type | undefined, status: BuildStatus): boolean {
+	const structs = [...status.structs, ...status.library_structs];
+	const mono = list_type?.type_args?.length
+		? undefined
+		: structs.find((s) => s.name === list_type?.name);
+	const elem = list_type?.type_args?.[0] ?? mono?.source_type_args?.[0];
+	return is_box_type(elem?.name, structs);
 }

@@ -155,7 +155,7 @@ pub func main = () {
 		const errors = parse(
 			`import System
 mv struct S {
-	mv List<Box<int>> xs
+	mv Map<string, Box<int>> m
 }
 
 func dup = (Array<S> a) {

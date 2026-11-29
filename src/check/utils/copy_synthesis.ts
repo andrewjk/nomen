@@ -224,6 +224,24 @@ function container_element_args(type: Type, status: CheckStatus): Type[] | undef
 	return undefined;
 }
 
+/**
+ * Whether a mv-container `type` (List/Buffer/Set/Map, either spelling) has a
+ * deep-copy story; undefined for any other type. The library `copy`
+ * deep-copies via the per-element contract (Map gates BOTH its key and value
+ * args; class/trait elements are rejected — their stored instances would be
+ * shared). A `List`'s `Box<T>` elements are the exception: `List.copy()`
+ * clones each wrapper (`List.box_clone_at`).
+ */
+function container_copyable(type: Type, status: CheckStatus): boolean | undefined {
+	const elem_args = container_element_args(type, status);
+	if (!elem_args) return undefined;
+	const is_list = type.name === "List" || type.name!.startsWith("List_");
+	if (is_list && elem_args.length === 1 && is_box_type(elem_args[0].name, status.structs)) {
+		return true;
+	}
+	return elem_args.every((arg) => element_copyable(arg, status));
+}
+
 /** Whether `type` has (or will get) a deep-copy story: a struct with a
  *  synthesized `copy`, a `List<T>` whose element is deep-copyable (the
  *  library `List.copy` deep-copies slots via the mv store contract), or
@@ -242,16 +260,8 @@ function field_copyable(type: Type, status: CheckStatus, visited?: Set<string>):
 	// (for a self-referential Box field — the whole reason Box exists) never
 	// terminate.
 	if (is_box_type(type.name, status.structs)) return false;
-	// `List<T>`: deep-copyable iff the element is (the library copy rejects
-	// class/trait elements — their stored instances would be shared).
-	if (type.name === "List" && type.type_args?.length === 1) {
-		return element_copyable(type.type_args[0], status);
-	}
-	// The other mv containers (Buffer/Set/Map, either spelling): the library
-	// `copy` deep-copies via the same per-element contract (Map gates BOTH
-	// its key and value args).
-	const elem_args = container_element_args(type, status);
-	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status));
+	const container = container_copyable(type, status);
+	if (container !== undefined) return container;
 	const nested_struct = status.structs.find((s) => s.name === type.name);
 	if (nested_struct) {
 		// A simple type (int/float/bool/char-sized) is a flat value.
@@ -298,13 +308,9 @@ function element_copyable(type: Type, status: CheckStatus): boolean {
  *  path, primitives/plain enums are flat values). */
 function field_copy_call(type: Type, status: CheckStatus): boolean {
 	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
-	if (type.name === "List" && type.type_args?.length === 1) {
-		return element_copyable(type.type_args[0], status);
-	}
-	// Buffer/Set/Map fields route the synthesized body through their library
-	// `copy` (either spelling — see container_element_args).
-	const elem_args = container_element_args(type, status);
-	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status));
+	// Container fields route the synthesized body through their library `copy`.
+	const container = container_copyable(type, status);
+	if (container !== undefined) return container;
 	const nested_struct = status.structs.find((s) => s.name === type.name);
 	return (
 		!!nested_struct && !nested_struct.is_simple_type && struct_is_copyable(nested_struct, status)

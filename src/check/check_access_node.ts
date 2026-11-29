@@ -1180,6 +1180,7 @@ export function check_access_function_node(
 	// Nomen has no auto-clone (single ownership), so reject the call too.
 	// An OWNING-STRUCT element is the same hazard post-R: the byte-copy
 	// shares the instance's heap resources (its Box/List/string fields).
+	// A `Box<T>` element is the exception: the body clones each wrapper.
 	if (node.name === "copy" && node.params.length === 0) {
 		const elem_arg = target_type.name === "List" ? target_type.type_args?.[0] : undefined;
 		const elem_name =
@@ -1191,7 +1192,14 @@ export function check_access_function_node(
 					status,
 				)
 			: false;
-		if (elem_name && (is_owning_ref_type(elem_name, status) || elem_is_owning_value)) {
+		// A `Box<T>` element is cloned per slot (`List.box_clone_at`), so the
+		// copy owns its own wrappers.
+		const elem_is_box = is_box_type(elem_name, status.structs);
+		if (
+			elem_name &&
+			!elem_is_box &&
+			(is_owning_ref_type(elem_name, status) || elem_is_owning_value)
+		) {
 			add_error(
 				status,
 				`List<${elem_name}>.copy() would share the stored ${elem_name} instances between ` +

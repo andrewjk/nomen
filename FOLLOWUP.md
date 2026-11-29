@@ -823,9 +823,10 @@ frees the buffer, and so does a field reassignment
   strings, data `mv enum`s, `Box<T>`s and structs with a `copy()` are
   deep-copied, including structs whose `#init` takes other parameters
   (`test/array_enum_elements.test.ts`, `test/array_box_elements.test.ts`,
-  `test/copy_init_params.test.ts`). A struct with a `List<Box<T>>` field is
-  still rejected (`test/array_copy.test.ts`): `List.copy()` has no clone
-  story for `Box` elements, unlike `Array`.
+  `test/copy_init_params.test.ts`), and `List<Box<T>>` fields
+  (`test/list_box_elements.test.ts`). A struct with a `Map`/`Set` of `Box`
+  elements is still rejected (`test/array_copy.test.ts`): their `copy()` has
+  no clone story for `Box` elements, unlike `List` and `Array`.
 
 ## `view string` parameters can't hold a string array's view
 
@@ -854,3 +855,12 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
+
+## `Box(…)` can't infer its type argument from a container's element type
+
+`List<Box<int>>().push(Box(1))` fails with "Cannot infer type arguments for
+Box — spell them". The expected type at the argument is the mono `Box_int`,
+and the inference in `check_function_call_node.ts` (the bodyless-auto-`#init`
+generic branch) only matches an expected type named `Box` with type args.
+`Box<int>(1)` works. Matching a mono expected type (via its
+`source_type_args`) would close it.
