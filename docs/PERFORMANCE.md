@@ -1,0 +1,1017 @@
+# PERFORMANCE.md — Nomen vs Go, Rust and Zig
+
+_Snapshot: 2026-11-29, compiler at `e8cef402`, Apple M2 (4 performance + 4
+efficiency cores, 16 GB), macOS 27.2._
+
+**Goal:** on every benchmark in `bench/`, Nomen beats at least two of Go, Rust
+and Zig.
+
+This document re-measures the whole suite on both native backends, explains
+each remaining gap from the generated assembly/C and from profiles, and ranks
+the improvements that would close the gaps. It doesn't repeat the history in
+[bench/IMPROVEMENTS.md](../bench/IMPROVEMENTS.md) (53 landed items), the
+landed record in [PERF.md](PERF.md), the runtime/library plan in
+[PERF_PLAN.md](PERF_PLAN.md) or the open aarch64 list in
+[ASM_TODO.md](ASM_TODO.md). Before reviving an idea, check PERF_PLAN's
+"Already rejected" list and PERF.md's Rejected table.
+
+## 1. Scoreboard
+
+Wall time in milliseconds, lower is better: the best per-round minimum across
+two full interleaved runs (method in §2). **A** = the aarch64 backend, **C** =
+the C backend (clang `-O2`). A "beat" needs a margin of more than 2%; results
+within ±2% are ties (≈), and ties don't count.
+
+| Benchmark        | Size                  | Nomen/A | Nomen/C |    Go |   Zig |  Rust | A beats           | C beats           |
+| ---------------- | --------------------- | ------: | ------: | ----: | ----: | ----: | ----------------- | ----------------- |
+| pidigits         | small (1000)          |    28.0 |    15.8 |  9.82 |  31.2 |  18.2 | ✗ Zig             | **✓** Zig+Rust    |
+| pidigits         | large (4000)          |     479 |     279 |   128 |   556 |   300 | ✗ Zig             | **✓** Zig+Rust    |
+| helloworld       | —                     |    1.53 |    1.43 |  2.03 |  1.82 |  1.65 | **✓** Go+Zig+Rust | **✓** Go+Zig+Rust |
+| fannkuch-redux   | small (10)            |     166 |     103 |  31.9 |   201 |   123 | ✗ Zig             | **✓** Zig+Rust    |
+| fannkuch-redux   | large (11)            |   2,041 |   1,229 |   343 | 2,405 | 1,452 | ✗ Zig             | **✓** Zig+Rust    |
+| binarytrees      | small (15)            |     168 |     132 |   143 |   128 |   123 | ✗ none            | ✗ Go              |
+| binarytrees      | large (18)            |   1,773 |   1,379 | 1,785 | 1,339 | 1,300 | ✗ none (≈Go)      | ✗ Go              |
+| merkletrees      | small (15)            |     208 |     147 |   270 |   139 |   135 | ✗ Go              | ✗ Go              |
+| merkletrees      | large (17)            |     973 |     688 | 1,361 |   647 |   627 | ✗ Go              | ✗ Go              |
+| nsieve           | small (10)            |    38.8 |    33.8 |     — |  39.0 |  40.8 | ✗ Rust (≈Zig)     | **✓** Zig+Rust    |
+| nsieve           | large (12)            |     151 |     131 |     — |   270 |   274 | **✓** Zig+Rust    | **✓** Zig+Rust    |
+| lru              | small (100 1000000)   |    78.1 |    34.7 |  71.7 |  22.8 |  55.0 | ✗ none            | **✓** Go+Rust     |
+| lru              | large (1000 20000000) |   1,708 |     881 | 1,773 |   460 | 1,084 | ✗ Go              | **✓** Go+Rust     |
+| knucleotide      | —                     |    4.67 |    3.59 |  16.3 |  5.55 |  6.64 | **✓** Go+Zig+Rust | **✓** Go+Zig+Rust |
+| json-serde       | small (1000)          |    9.89 |    4.58 |  17.2 |  8.39 |  7.38 | ✗ Go              | **✓** Go+Zig+Rust |
+| json-serde       | large (25000)         |     204 |    74.7 |   414 |   168 |   158 | ✗ Go              | **✓** Go+Zig+Rust |
+| json-serde-typed | small (1000)          |    5.71 |    3.75 |  12.7 |  5.90 |  4.57 | **✓** Go+Zig      | **✓** Go+Zig+Rust |
+| json-serde-typed | large (25000)         |     101 |    54.5 |   287 |   101 |  72.6 | ✗ Go (≈Zig)       | **✓** Go+Zig+Rust |
+| regex-redux      | —                     |    13.3 |    5.73 |  14.3 |  17.2 |  2.97 | **✓** Go+Zig      | **✓** Go+Zig      |
+| nbody            | small (500000)        |    22.8 |    22.7 |  34.8 |  19.4 |  14.0 | ✗ Go              | ✗ Go              |
+| nbody            | large (5000000)       |     213 |     215 |   328 |   177 |   125 | ✗ Go              | ✗ Go              |
+| spectral-norm    | small (500)           |    10.2 |    9.82 |  10.7 |  10.3 |  8.04 | ✗ Go (≈Zig)       | **✓** Go+Zig      |
+| spectral-norm    | large (1500)          |    81.1 |    80.2 |  81.1 |  81.1 |  58.5 | ✗ none (≈Go,Zig)  | ✗ none (≈Go,Zig)  |
+| mandelbrot       | small (1000)          |    18.1 |    24.9 |  96.5 |  13.4 |  13.1 | ✗ Go              | ✗ Go              |
+| mandelbrot       | large (2000)          |    66.0 |    93.4 |   372 |  47.1 |  46.0 | ✗ Go              | ✗ Go              |
+| edigits          | small (20000)         |    10.7 |    6.60 |  4.28 |  17.7 |  4.16 | ✗ Zig             | ✗ Zig             |
+| edigits          | large (50000)         |    39.5 |    24.1 |  9.53 |  88.1 |  10.9 | ✗ Zig             | ✗ Zig             |
+
+Notes on the table:
+
+- **fannkuch-redux, Go:** the Go source calls `runtime.GOMAXPROCS(4)`,
+  overriding the harness's `GOMAXPROCS=1`, so its wall time uses 4 cores. In
+  run 2 its CPU time (1,355 ms user at size 11) was a little higher than
+  Nomen/C's (1,274 ms). On a CPU-time basis, Nomen/C beats all three
+  references here.
+- **nsieve, Go:** no Go number. `bench/go/nsieve.go` imports
+  `github.com/bits-and-blooms/bitset`, which isn't in the local module cache,
+  and nothing was downloaded for this run. The verdict there is against Zig
+  and Rust only.
+- **Not like-for-like:** four rows compare different work: nsieve,
+  knucleotide, json-serde and json-serde-typed (Nomen does less), plus
+  pidigits (Go does less). Some wins and losses there aren't real. See §6.
+
+**Bottom line**
+
+- **C backend:** meets the goal at both sizes on 9 of 15 benchmarks:
+  pidigits, helloworld, fannkuch-redux, nsieve, lru, knucleotide,
+  json-serde, json-serde-typed and regex-redux. spectral-norm passes small
+  but is a three-way tie with Go and Zig at large. It fails binarytrees,
+  merkletrees, nbody, mandelbrot and edigits.
+- **aarch64 backend:** meets the goal at both sizes on 3 of 15: helloworld,
+  knucleotide and regex-redux. It passes at one size only on nsieve (large;
+  small ties Zig) and json-serde-typed (small; large ties Zig). It fails
+  pidigits, fannkuch-redux, binarytrees, merkletrees, lru, json-serde,
+  nbody, spectral-norm (ties), mandelbrot and edigits.
+- **The aarch64 backend is the biggest lever.** On the same Nomen program it
+  is 1.3–2.7× slower than the C backend in 9 benchmarks: json-serde 2.7×,
+  regex-redux 2.3×, lru 1.95×, json-serde-typed 1.85×, pidigits 1.7×,
+  fannkuch-redux 1.65×, edigits 1.65×, merkletrees 1.4×, binarytrees 1.3×.
+  clang compiling the C backend's output proves those gaps are code
+  generation, not language semantics or the runtime. Bringing aarch64 to the
+  C backend's level would make pidigits, fannkuch-redux, lru and json-serde
+  pass on aarch64 as well.
+- **Five benchmarks fail on the C backend too,** for reasons a better
+  aarch64 code generator alone won't fix:
+  - binarytrees and merkletrees: object layout and per-node
+    constructor/destructor work (§5);
+  - nbody and mandelbrot: the fixed 5-body and 8-lane kernels stay rolled,
+    and their state stays in memory. Rust unrolls and vectorizes the nbody
+    pairs, and keeps its 8 mandelbrot lanes in registers;
+  - edigits: BigInt algorithms and limb loops against Go's math/big (with
+    assembly kernels) and Rust's ibig.
+
+## 2. How the numbers were taken
+
+- **Builds.**
+  - Nomen: `bench/compile_nomen.ts` in release mode, the same path as
+    `bench/benchmark.sh`. aarch64 = the always-on codegen passes plus the
+    release cleanup passes; the `.s` file is assembled as-is. C = one
+    translation unit through `clang -O2`.
+  - The binaries were rebuilt from a clean `git archive` of `e8cef402` and
+    are byte-identical (`.s` and `.m`) to the ones measured.
+  - Go 1.26.3: `go build`. Zig 0.16.0-dev.3061: `-O ReleaseFast`, native CPU.
+    Rust 1.93.0: `cargo build --release` with `lto = true` and
+    `codegen-units = 1` (opt-level 3). Apple clang 21.0.0.
+  - Thread settings match `bench/benchmark.sh`: `GOMAXPROCS=1` and
+    `RAYON_NUM_THREADS=1`.
+- **Sizes** are `bench/benchmark.sh`'s small and large rows.
+- **Harness.** A small script, so that runs could be interleaved and gated on
+  machine load:
+  - all five implementations run round-robin, after one untimed warm-up
+    each;
+  - 5 rounds, or 3 when a run takes more than 1.5 s;
+  - wall time comes from `posix_spawn` plus `wait4`, which also gives user/sys
+    CPU time and peak RSS;
+  - the reported value is the minimum per implementation, and the
+    median/minimum spread was below 2% on almost every row.
+  - All outputs were checked against each other: the Nomen backends agree
+    with each other and with the references, apart from formatting (Nomen
+    prints checksums where the references print MD5 hashes or formatted
+    tables).
+- **Load.** This machine is shared with other agent sessions that run the
+  full test suite.
+  - The harness never takes the suite lock. It waits until no
+    `nomen-full-test.lock` exists and the CPU is at least 70% idle before each
+    row, and it retries a row if the lock appears mid-row.
+  - Run 1 overlapped a full suite and was discarded.
+  - Run 2 (18:35–18:41) started just after another session's full suite
+    (18:27–18:35). Instant idle was 71–93% at every row start, but the
+    1-minute load average was still decaying from 39, and a few small rows
+    were noisy (json-serde small: median 1.3–1.5× the minimum).
+  - Run 3 (18:50–18:54) started just after a second full suite
+    (18:41–18:49). Instant idle was 84–93% at every row start, and the
+    median was within 2% of the minimum on every row except helloworld.
+  - The two runs agree on every verdict. Run 3 was 0–4% faster across all
+    five implementations (the quieter machine), so the scoreboard's best-of
+    values are mostly run 3's.
+- **Caveat.** Absolute numbers taken in agent shells are context-dependent
+  (PERF_PLAN's "Measurement context" note): allocation-heavy code can read
+  slower here than in an interactive terminal. Compare ratios, not absolute
+  times, against your own runs.
+
+## 3. The benchmarks
+
+Each entry gives what the benchmark stresses, how each backend stands at the
+large size, why it is slower where it is, and what would fix it. Numbers in
+§7 refer to the prioritised list.
+
+### pidigits — BigInt spigot
+
+- **What it measures:** Gibbons' unbounded spigot for π. BigInt
+  multiplication by small and medium operands, big-by-big division with
+  single-limb quotients, and add/sub.
+- **Same work?** Nomen mirrors the Rust reference statement for statement
+  (n1/n2/d, two divisions per step). Go uses the Benchmarks Game "#2"
+  formulation (accum/numer/denom, which divides only after a term passes
+  the `accum > numer` test) on math/big, whose inner loops are hand-written
+  assembly. Go's 2.3× lead over Rust is algorithm plus assembly; don't chase
+  it.
+- **Result (large):** A 479, C 279, Go 128, Zig 556, Rust 300.
+  - C passes (beats Rust by 7% and Zig by 2×).
+  - A beats only Zig. To pass, A must get under Rust: 1.6× faster.
+- **Why A is slower.** Nearly all the time is in BigInt limb loops (methods
+  of `core/System/BigInt.nm`). The single-limb multiply loop
+  (`BigInt.mul_to`) is about 40 instructions per limb on aarch64 and about
+  15 under clang, and its carry chain is three dependent instructions per
+  limb instead of one:
+
+  ```
+  .while_51:                        ; aarch64 (BigInt_mul_to, abridged)
+  mov x2, x26                       ; dead staging moves
+  mov x1, x23
+  cmp x23, x26
+  b.lt .Lcb_3
+  mov x2, #0                        ; literal staged through a register
+  mov x1, x24
+  cmp x24, x2
+  cset x0, ne                       ; unfused cset/cmp/beq (method body)
+  cmp x0, #0
+  beq .end_while_51
+  .Lcb_3:
+  ...
+  ldr x1, [x29, #120]               ; loop-invariant pointer reloaded each limb
+  ldr x0, [x1, x23, lsl #3]
+  ...
+  umulh x0, x25, x12
+  adds x12, x13, x24
+  mov x0, #0
+  cset x0, hs                       ; carry: adds -> cset -> add (3-cycle chain)
+  add x24, x15, x0
+  str x0, [x29, #160]               ; dead spill of c1
+  str x12, [x28, x23, lsl #3]
+  mov x2, #0
+  mov x1, x12
+  cmp x12, x2                       ; `result != 0` again via cset/cmp/beq
+  cset x0, ne
+  cmp x0, #0
+  beq end_136
+  ...
+
+  ; clang -O2 on the C backend's output for the same loop:
+  ldr x12, [x10, x13, lsl #3]
+  mul x14, x12, x20
+  umulh x12, x12, x20
+  adds x11, x14, x11
+  str x11, [x8, x13, lsl #3]
+  cinc x11, x12, hs                 ; carry: adds -> cinc (1-cycle chain)
+  add x12, x13, #0x1
+  csinc x9, x9, x13, eq             ; last_nonzero without a branch
+  cmp x12, x21
+  b.lt ...
+  cbnz x11, ...
+  ```
+
+  Each line maps to a root cause in §4:
+  - BigInt's methods skip the per-function peephole (§4.1).
+  - The loop body contains an `if`, so none of the loop passes run (§4.2).
+  - Literal operands go through registers (§4.3).
+  - The invariant pointer has no register (§4.4).
+
+- **Fixes:** §7 items 1, 4, 5, 11 and 12 for the code generator. Item 7 is
+  a cheap library-side step: make the BigInt limb loops branch-free so the
+  existing single-block passes fire.
+
+### fannkuch-redux — permutation flipping
+
+- **What it measures:** generates permutations and reverses prefixes. A
+  tight integer loop over a small stack array.
+- **Result (large):** A 2,041, C 1,229, Go 343 (4 threads), Zig 2,405,
+  Rust 1,452.
+  - C passes (beats Zig and Rust).
+  - A beats only Zig. To beat Rust, A must cut its time by 30%.
+- **Why A is slower.** The inner flip loop is 22 instructions; the same loop
+  under clang is about 8.
+
+  ```
+  .while_17:
+  ldr x2, [x29, #656]          ; `hi` lives in a frame slot
+  cmp x27, x2
+  b.ge .end_while_17
+  add x9, x29, #328            ; stack-array base, recomputed per access (x4)
+  ldr x0, [x9, x27, lsl #3]
+  ldr x1, [x29, #656]          ; hi reloaded
+  mov x16, x0
+  add x9, x29, #328
+  ldr x0, [x9, x1, lsl #3]
+  mov x17, x0
+  add x9, x29, #328
+  str x17, [x9, x27, lsl #3]
+  add x9, x29, #328
+  ldr x1, [x29, #656]          ; hi reloaded
+  str x16, [x9, x1, lsl #3]
+  add x27, x27, #1
+  add x1, x29, #656            ; dead address of `hi` (emit_var_address)
+  ldr x1, [x29, #656]
+  mov x0, #1                   ; `hi -= 1` without an immediate form
+  sub x0, x1, x0
+  add x1, x29, #656            ; dead again
+  str x0, [x29, #656]          ; loop-carried store -> next iteration's load
+  b .while_17
+  ```
+
+  This loop is a valid single-block cycle, but loop-slot promotion
+  (`asm_loop_promote.ts`) still can't move `hi` into a register, for two
+  reasons:
+  - The dead `add x1, x29, #656` that compound assignment emits (through
+    `emit_var_address`, `utils/stack_var.ts:68`) counts as an address
+    escape, and any escape disqualifies the slot.
+  - The pass only has `x16`/`x17` to work with, and both already hold `tmp`
+    and the swap value.
+
+  The result is four loads and a store per iteration on the loop-carried
+  value, so every iteration waits on store-to-load forwarding.
+
+- **Fixes:** §7 items 5 and 8 (immediate operands; no dead address
+  materialization for scalar compound assignment, more promotion registers,
+  invariant frame addresses hoisted). Expected: the flip loop goes from
+  22 to about 9 instructions, which would put A near C and past Rust.
+
+### binarytrees — allocate, walk and free binary trees
+
+- **What it measures:** builds, checks and frees complete binary trees
+  (depth 4 to n), plus one long-lived tree. malloc/free, pointer chasing and
+  recursion.
+- **Result (large):** A 1,773, C 1,379, Go 1,785, Zig 1,339, Rust 1,300.
+  - A ties Go and beats nobody.
+  - C beats only Go. It is 3% behind Zig and 6% behind Rust.
+- **Per-node work is the gap.**
+  - **Node size matters less than it looks.** Each node is a
+    `Box<TreeNode>` of 32 bytes: the Box's own `_vt` word plus
+    `TreeNode { _vt, left, right }`. Rust's node is 16 bytes (two
+    niche-optimized `Option<Box<_>>`, 17.8 MB peak RSS against Nomen's
+    33.9 MB). But Zig's node is also 32 bytes (it carries a 16-byte
+    `Allocator` handle) and Zig is within 3% of Rust. So the C backend's
+    3–6% deficit is per-node instructions, not bytes.
+  - **Profile.** malloc/free costs the same on both backends: about
+    770–800 samples (1 ms each), which is 75% of the C build's run. What
+    differs is Nomen's own code: about 200 samples on C against about 580
+    on A. On A, `check_node`, `create_tree`, `TreeNode_destroy`,
+    `TreeNode_init` and `__nomen_weak_invalidate` are all out-of-line
+    calls; the last returns at once and still takes 4.1%.
+  - **Out-of-line constructors (A).** Each node calls `TreeNode_init` and
+    `Box_TreeNode_init`. `TreeNode_init` is a 13-instruction leaf that saves
+    an unused `x19`, stores the header word twice (`str xzr, [x0]`, then
+    `mov x9, #1; str x9, [x0]`) and zeroes each field through `x1`.
+  - **Dead drop paths.** `create_tree` has 18 `bl Box_TreeNode_destroy` and
+    20 `bl _free` call sites: "destroy the previous value" and drop-flag
+    paths for fields that a fresh `TreeNode()` has just set to null.
+  - **Stack spills in the destructor.** `TreeNode_destroy` pushes each child
+    pointer to the stack around its calls instead of keeping it in a
+    callee-saved register.
+  - The allocator itself was already tried and is not the problem (PERF_PLAN
+    item 1: reverted, neutral on P-cores).
+- **Fixes:** §7 item 10: inline leaf constructors, build boxes in place,
+  elide known-null drop paths. Known-null elision removes per-node branches
+  on both backends, so it is the item that can cover C's 3–6%.
+  Building C at `-O3` (item 2) measured −3% to −4%, which brings C level
+  with Zig: a tie, not yet a win. On A, item 6 also removes the
+  `__nomen_weak_invalidate` call per Box destroy. Header elision (item 17)
+  is secondary here.
+
+### merkletrees — trees plus hashing
+
+- **What it measures:** builds a tree like binarytrees, then hashes it
+  recursively and checks it.
+- **Result (large):** A 973, C 688, Go 1,361, Zig 647, Rust 627.
+  - Both backends beat only Go. C is 6% behind Zig and 10% behind Rust.
+- **Why:** the same per-node costs as binarytrees, on a bigger node.
+  `MerkleNode` is 48 bytes (header word, hash, value, two flags padded to a
+  word, two children) and its Box adds another header word: 56 bytes, which
+  lands in malloc's 64-byte class. Rust's node is 48 bytes. Peak RSS is
+  58 MB for Nomen against 34 MB for Zig and 26 MB for Rust.
+- **Fixes:** §7 items 10 and 17. Item 17 is worth more here than in
+  binarytrees, because it moves each node down a malloc size class.
+
+### nsieve — sieve of Eratosthenes
+
+- **What it measures:** sieve counts at three sizes.
+- **Result (large):** A 151, C 131, Zig 270, Rust 274 (no Go). Both
+  backends pass by about 2×. At the small size, A ties Zig (38.8 against
+  39.0).
+- **Not the same work.** The Nomen source bit-packs its flags, sieves odd
+  numbers only and starts crossing off at i·i (IMPROVEMENTS.md, source
+  item). The Zig and Rust references use one flag per number, all numbers.
+  The 2× is mostly algorithm (§6).
+
+### lru — LRU cache over a hash map
+
+- **What it measures:** a fixed-size LRU cache (a hash map plus an
+  index-linked list) driven by a pseudo-random get/put stream.
+- **Result (large):** A 1,708, C 881, Go 1,773, Zig 460, Rust 1,084.
+  - C passes (beats Go and Rust).
+  - A beats only Go, by 4%. To beat Rust, A must cut its time by 38%.
+- **Why A is slower than C.** Every hot instruction is in a method:
+  `LRU.get`/`put`/`unlink`/`link_tail` and
+  `Map.get_or`/`set`/`remove`/`find_slot`. So:
+  - every guard in them pays the unfused `cset/cmp/beq` (§4.1);
+  - the probe loops contain branches, so no loop pass applies (§4.2);
+  - inlined method calls bind their parameters through `x19`/`x20`
+    push/pop pairs.
+
+- **Profile** (A: 1,340 samples; C: 655).
+  - `Map.find_slot` alone is 46.5% on A, as many samples as the C build's
+    whole run. On C it is inlined into `LRU.get`/`put`.
+  - `Map.remove` (backward-shift deletion) is 27%, and `int_hash` (2.8%) is
+    another out-of-line call on A.
+  - The probe loop is about 45 instructions per probed slot:
+    - it reloads `key` and `cap` from the frame (§4.7);
+    - it reloads each buffer's data pointer through `self` on every probe;
+    - it contains a dead `bl _memcpy`, the unfolded arm of the inlined
+      generic `Buffer.load` (§4.8). That dead call makes the loop
+      non-call-free, which shuts off the loop passes and the caller-saved
+      pool.
+- **Why Zig is 2× faster than everyone** (not profiled). Its LRU is an
+  intrusive doubly linked list keyed through `std.HashMap`. That map checks
+  a one-byte fingerprint per slot before touching any key, and keeps
+  metadata, keys and values in one allocation. A Nomen `Map` keeps four
+  separately allocated parallel buffers (`keys`, `values`, `used`,
+  `hashes`), so a probe can touch four cache lines.
+- **Fixes:** §7 items 1, 3, 4, 5 and 6 for A. Item 14 (Map layout) helps
+  both backends.
+
+### knucleotide — k-mer counting
+
+- **What it measures:** reads a FASTA sequence and reports nucleotide and
+  k-mer frequencies.
+- **Result:** A 4.7, C 3.6, Go 16.3, Zig 5.6, Rust 6.6. Both backends pass.
+- **Not the same work.** The input is small enough that process start-up is
+  a large share. Also, Nomen counts each requested k-mer directly, while the
+  references build a full hash map for each k (§6).
+
+### json-serde — parse and serialize a JSON document
+
+- **What it measures:** parses `sample.json` into a DOM n times and
+  serializes it.
+- **Result (large):** A 204, C 75, Go 414, Zig 168, Rust 158.
+  - C beats all three.
+  - A beats only Go.
+- **Not the same work.** The references keep all n parsed documents alive,
+  serialize them and hash the result: their peak RSS is 155–281 MB, with
+  18–27 ms of page-fault system time. Nomen resets one tree per iteration
+  (1.8 MB peak RSS) and checks only the output length. Both A's loss and
+  C's win are against different work (§6).
+- **Why A is slower than C on identical work (2.7×).** The profiles: A
+  1,091 samples, C 392.
+  - `json_skip_ws` is the top function on A (14.7%) and isn't visible on C,
+    where clang inlines it. On A it is a call (from 9 sites), and its loop
+    spends about 30 instructions and 12 memory operations per whitespace
+    character:
+    - its parameters stay in frame slots and are reloaded every iteration
+      (§4.7);
+    - each literal compare takes three instructions
+      (`mov x2, #32; mov x1, x0; cmp x0, x2`; §4.3);
+    - `pos = i + 1` stores through the reloaded `ref` pointer.
+  - `json_parse_number` is 12% on A.
+  - Two out-of-line slot accessors (`StableList_JsonNode_slot_ptr`,
+    `Buffer_JsonNode_slot_ptr`) are about 10% on A. On C they are inlined.
+  - malloc/free/memset are about 10% on A, and about the same absolute
+    time on C.
+- **Fixes:** §7 items 3–6, plus the fairness correction (item 18).
+
+### json-serde-typed — JSON into typed structs
+
+- **What it measures:** like json-serde, but parses into typed structs.
+- **Result (large):** A 101, C 54.5, Go 287, Zig 101, Rust 72.6.
+  - C beats all three.
+  - A beats Go and ties Zig (101.1 against 101.5), so it fails at the large
+    size.
+- **Not the same work:** the same retain-everything difference as json-serde
+  (references peak at 41–71 MB, Nomen at 2.1 MB).
+- **Why A is slower:** the same code-generation costs as json-serde. On A,
+  `json_read_float` is 21%, `json_skip_ws` 17.6% and `json_append_float`
+  13%. All three are per-character loops of the shape shown above.
+- **Fixes:** as for json-serde.
+
+### regex-redux — regex matching and substitution
+
+- **What it measures:** reads a 25,000-line FASTA input, counts matches for
+  nine regex variants and applies five substitutions, using Nomen's own
+  regex engine.
+- **Result:** A 13.3, C 5.7, Go 14.3, Zig 17.2, Rust 3.0. Both backends pass
+  (they beat Go and Zig).
+- Rust's `regex` crate (literal prefilters plus a lazy DFA) is in a
+  different class.
+- The 2.3× between A and C wasn't profiled in detail. The engine's hot code
+  is methods with branchy loops (§4.2), and the method peephole alone
+  (§4.1) measured flat here.
+
+### nbody — 5-body simulation
+
+- **What it measures:** double-precision n-body integration: 10 pair
+  interactions per step, each with a `sqrt` and a divide.
+- **Result (large):** A 213, C 215, Go 328, Zig 177, Rust 125. Both backends
+  beat only Go.
+- **Unrolling is the gap.**
+  - Rust fully unrolls `advance` (inlined into `main`) and SLP-vectorizes
+    the 10 pair interactions: 4 `fsqrt.2d` plus 2 scalar `fsqrt`, and the
+    same split for `fdiv`.
+  - Zig unrolls only the inner pair loop: 4 scalar `fsqrt`/`fdiv` in its
+    inlined `advance`.
+  - Nomen keeps both loops rolled on both backends: clang `-O2` leaves the C
+    version's `for (j = i + 1; j < 5; j++)` as a loop (1 `fsqrt` in
+    `advance`).
+  - Rust's source also computes `bj.mass * mag` once per pair; Nomen and Zig
+    compute `dx * bj_mass * mag` per component. That is 4 extra
+    multiplications per pair, a smaller effect.
+- **Fixes:**
+  - §7 item 2 (C backend at `-O3`), measured in an A/B run: 214 → 184 ms
+    (−14%). At
+    `-O3` clang unrolls the inner pair loop the way Zig does (4 `fsqrt` in
+    `advance`), which leaves C 4% behind Zig.
+  - §7 item 16 for aarch64: fully unroll small constant-trip loop nests.
+  - §7 item 9 (source): mirror Rust's `bj_mass_mag` factoring.
+
+### spectral-norm — eigenvalue by power iteration
+
+- **What it measures:** repeated multiplication by an implicit matrix with
+  entries `1/((i+j)(i+j+1)/2+i+1)`. Bound by floating-point divide latency.
+- **Result (large):** A 81.1, C 80.2, Go 81.1, Zig 81.1, Rust 58.5. Nomen
+  ties Go and Zig (within 1%) on both backends, so the goal isn't met.
+- **Why Rust is faster:** `spectral-norm1.rs` blocks 4 rows at a time with
+  `F64x4`, so four independent divides are in flight. Everyone else does one
+  row at a time.
+- **Fix:** §7 item 9 (source): block 4 rows like the Rust reference. That
+  is fair, because it is the reference's own formulation, and it would turn
+  the tie into a clear win on both backends.
+
+### mandelbrot — 8-lane escape-time kernel
+
+- **What it measures:** a Mandelbrot bitmap, 8 pixels per group, 50
+  iterations with an escape check every 5.
+- **Result (large):** A 66.0, C 93.4, Go 372, Zig 47.1, Rust 46.0. Both
+  backends beat only Go. aarch64 beats C here, thanks to the resident NEON
+  lane allocator (IMPROVEMENTS items 45 and 52).
+- **Why C is slow.**
+  - The lane state lives in four heap `Buffer<float>`s passed by `ref`.
+    clang can't prove they don't alias, so it vectorizes behind runtime
+    alias checks (`tbnz` chains), two lanes at a time, and loads and stores
+    every lane array on every iteration (`ldr q`/`str q` around each
+    `fmul.2d`).
+  - Zig's and Rust's `[8]f64` locals stay in registers.
+- **What's left on A** is the scalar escape-check reduction and the
+  per-block resync (IMPROVEMENTS, mandelbrot "Remaining gap").
+- **Fixes:** §7 item 15 (C arm of the source: keep the lanes in local
+  fixed-size `float[8]` arrays rather than `ref Buffer<float>`, so clang can
+  promote them to registers), plus the escape-check `fmin` reduction already
+  scoped in IMPROVEMENTS.
+
+### edigits — digits of e
+
+- **What it measures:** e to n digits by binary splitting, then radix
+  conversion and printing. Large BigInt multiplies and divides.
+- **Result (large):** A 39.5, C 24.1, Go 9.5, Zig 88.1, Rust 10.9. Both
+  backends beat only Zig. Passing means getting under Rust: 2.25× faster
+  for C, 3.7× for A.
+- **Why: division.** `BigInt.div_to` is 80% of A's profile and 91% of C's.
+  - Multiplication is already Karatsuba/Toom-3 (`mul_toom3`), but division
+    is Knuth's Algorithm D throughout. That includes the divide-and-conquer
+    radix conversion's "balanced Knuth-D divmods" (`append_digits` in
+    `bench/nomen/edigits.nm`) and the final
+    `answer.div_to(numerator, q)`, so the division work stays O(n²).
+  - Go's math/big switches to recursive (Burnikel–Ziegler) division above
+    about 100 limbs, and ibig also divides recursively. Both make division
+    cost a small multiple of a multiplication.
+  - On A, the Knuth-D inner loop also pays the limb-loop costs shown under
+    pidigits.
+- **Fixes:** §7 item 13 (subquadratic division, built on the existing
+  Toom-3 multiply), plus items 7, 11 and 12 for the limb loops on A.
+
+### helloworld
+
+Process start-up and one write. Everyone is between 1.4 and 2.1 ms, and
+Nomen is the fastest. Nothing to do.
+
+## 4. Root causes in the aarch64 backend
+
+The aarch64 backend is a statement-at-a-time template emitter.
+
+- Each expression lands in `x0`, and operands are staged through `x1` and
+  `x2`.
+- NIR (`src/nir/`) chooses which locals live in callee-saved registers.
+- A stack of text-level passes then cleans up the result: copy coalescing,
+  cset lowering, loop-slot promotion, cycle dead-move removal, ×2
+  unrolling, pointer walks and NEON planning (`src/build.ts`, around
+  lines 606–700).
+
+That design has delivered most of the 53 landed items. The limits below
+explain nearly every remaining gap between A and C.
+
+### 4.1 Struct methods never get the per-function peephole
+
+`peephole_optimize` (`src/build_aarch64/build_function_node.ts:65`) does two
+things:
+
+- it fuses `cset x0, cc` / `cmp x0, #0` / `b.eq|b.ne` into one `b.cc`;
+- it deletes adjacent `str xN, [sp, #-16]!` / `ldr xN, [sp], #16` pairs.
+
+It is called only at the end of `build_function_node`. Methods, trait
+methods and destroy functions are emitted by `build_struct_node.ts` into the
+shared code buffer and never go through it. Yet the hottest code in lru,
+json-serde, regex-redux, pidigits and edigits is methods, of `Map`,
+`JsonTree`, `Regex`, `BigInt` and `StringBuilder`. Running the same pass over
+method bodies cuts the unfused `cset x0` sites from 182 to 24 in lru, from
+319 to 36 in pidigits and from 169 to 26 in json-serde, and removes 2–4% of
+each program's assembly.
+
+**Measured.** An experiment build ran `peephole_optimize` over each method
+body; it was interleaved A/B against the baseline at 7 rounds, and the
+movers were re-run at 11.
+
+- pidigits: −4.4% (small) and −4.8% (large).
+- lru: −5.9% and −4.0%.
+- edigits: −4.1% and −4.3%.
+- Flat within ±1.5%: fannkuch-redux, binarytrees, merkletrees, nsieve,
+  knucleotide, json-serde, json-serde-typed, regex-redux, nbody and
+  mandelbrot.
+- spectral-norm: +1.2% at large, in the one 7-round run. Its hot loop is a
+  free function the change doesn't touch, so this is code-layout shift.
+
+Program output was identical on all 15 benchmarks. The patch:
+
+1. Export `peephole_optimize`.
+2. In `build_struct_node.ts`, record the code length just before a method's
+   `.p2align 2` (around line 2050).
+3. After its epilogue `ret` (around line 2826), replace the method's text
+   with `peephole_optimize` of that text.
+
+Trait methods and destroy functions need the same treatment; the
+experiment didn't cover them. Landing it needs the full suite (under the
+lock), because expected-output tests may encode the unfused form.
+
+### 4.2 Loop passes only fire on single-block loops
+
+Every loop pass validates the same shape: a `[label … b label]` cycle with
+no inner label and no call. Those passes are loop-slot promotion
+(`asm_loop_promote.ts`), the cycle dead-move pass
+(`asm_cycle_dead_moves.ts`), ×2 unrolling (`asm_unroll2.ts`) and the
+carry-increment `cset → cinc` collapse that rides on promotion.
+
+Any loop whose body has an `if` gets none of them. That covers most loops in
+real code: BigInt's `while i < len || carry != 0` with
+`if i < len { ov = … }`, Map probe loops, bounds-guarded `Buffer` accesses
+and JSON scanners.
+
+The liveness that `asm_cycle_dead_moves` uses is already a function-level
+CFG with a backward fixpoint, so it is exact across branches. The
+restriction lives in cycle _validation_, not in the analysis.
+
+The function-wide dead-move pass is off by default for a measured reason: a
+1.3–1.5% regression on nbody from layout perturbation (the header of
+`asm_cycle_dead_moves.ts`; PERF_PLAN "Already rejected"). The extension
+proposed here is narrower: multi-block natural loops (one header,
+back-edges from inside), priced per loop, keeping the existing kill-switch
+discipline.
+
+### 4.3 Staging moves and literal operands
+
+Comparisons stage both operands into `x1`/`x2`
+(`mov x2, x26; mov x1, x23; cmp x23, x26`), even when the coalescer has
+rewritten the `cmp` to read the sources directly. Comparisons against a
+literal take the slow path in `emit_cond_branch`
+(`build_operation_node.ts:575`): the direct-branch fast path requires both
+operands to be non-literal. So `x != 0` becomes
+`mov x2, #0; cmp x12, x2; cset x0, ne; cmp x0, #0; beq`, five instructions
+where `cbz x12` is one. Arithmetic with a constant stages it as well
+(`mov x0, #1; sub x0, x1, x0`). PERF_PLAN item 15 folded the common
+64-bit cases; frame-slot operands (fannkuch's `hi -= 1`) still miss.
+
+### 4.4 Too few registers for loop-carried values
+
+- **Whole-function pools.** The NIR allocator (`utils/nir_regalloc.ts`)
+  assigns from `CALLEE_SAVED_X = x23–x28` (6 registers), an extension pool
+  `x12–x15` for call-free ranges, and at most 4 of `d8–d15`
+  (`MAX_D_REGS = 4`). `x19`–`x22` carry `self` and incoming parameters under
+  the method ABI, and `x9`–`x11` are emitter scratch.
+- **Loop promotion.** `asm_loop_promote.ts` has exactly two registers,
+  `PROMO_REGS = ["x16", "x17"]`.
+- **Effect.** In functions with many locals (fannkuch's `run`, BigInt's
+  `div_to`), innermost-loop values spill even when the loop calls nothing
+  and has a dozen caller-saved registers free. Fannkuch's `hi` is the
+  example (§3).
+
+### 4.5 Carry chains go through `cset`
+
+`r = a + b; if r < a { c = 1 }; carry = hi + c` lowers to
+`adds; cset; add`: three dependent ALU operations per limb. The `cinc`
+collapse exists, but only inside promoted single-block cycles (§4.2).
+Turning the pattern into `adds` + `cinc` (or `adcs` chains for multi-limb
+adds) in every context cuts the BigInt carry chain from 3 cycles to 1 per
+limb.
+
+### 4.6 Calls for tiny constructors and destructors
+
+Struct `_init`, `Box_T_init` and `T_destroy` are always out-of-line `bl`s,
+even when the body is five stores (`TreeNode_init`). The callee pays a full
+frame: an unused callee-saved register saved with its own 16-byte push, and
+`x29` set up. Destroy functions push child pointers to the stack around
+their calls. On the C backend clang inlines all of this. On A it is a call
+per node in binarytrees, merkletrees and every JSON node.
+
+### 4.7 Parameters stay in memory unless read 4 times in the source
+
+The allocator admits a parameter only with at least `MIN_READS = 4`
+_textual_ reads (`nir_regalloc.ts`, the parameter loop at about line
+1056). That holds whether the function makes calls or not, and however deep
+the loop. A call-free leaf such as `json_skip_ws` reads each parameter only
+once or twice in the source, so all of them stay in frame slots. Every
+iteration reloads `len`, `s.ptr` and the `pos` pointer (twice), and each use
+of the `ref` parameter `pos` costs a load of the pointer plus a load or
+store through it:
+
+```
+.while_29:                      ; json_skip_ws (abridged)
+ldr x2, [x29, #24]              ; len
+ldr x0, [x29, #16]              ; &pos
+ldr x0, [x0]                    ; pos
+cmp x0, x2
+b.ge .end_while_29
+ldr x0, [x29, #16]              ; &pos again
+ldr x0, [x0]
+str x0, [x29, #32]              ; i
+ldr x0, [x29, #0]               ; s.ptr
+ldrb w0, [x0, x1]
+mov x2, #32                     ; each literal compare: mov + mov + cmp
+mov x1, x0
+cmp x0, x2
+b.eq .Lcb_12
+...                             ; three more compares like it
+.Lcb_12:
+mov x2, #1
+ldr x1, [x29, #32]
+add x0, x1, x2
+ldr x2, [x29, #16]
+str x0, [x2]                    ; pos = i + 1
+b end_104
+```
+
+The comment on `MIN_READS` says caller-saved assignments "need only one
+root-body read", but the parameter path applies the 4-read bar regardless.
+`Map.find_slot` shows the same thing: it reloads `key` and `cap` from the
+frame on every probe.
+
+### 4.8 Generic width dispatch leaves dead calls inside loops
+
+Library bodies such as `Buffer<T>.load` (`core/System/Buffer.nm:412`)
+dispatch on `T_SIZE` at run time in their aarch64 `#raw` arm.
+`fold_asm_constants.ts` folds the compares once `T_SIZE` is a literal, but
+by its own comment it leaves the dead arms in place ("removing it would
+require a full reachability pass"), and here it also leaves one dead
+`cmp x3, #4; b.eq` behind. So every inlined generic load keeps several
+labels and a `bl _memcpy` inside the loop that contains it.
+
+To the loop passes, that loop now "contains a call" and has inner labels.
+Promotion, cycle dead-move removal and unrolling refuse it, the
+caller-saved pool is off for the range, and buffer data-pointer caches
+don't survive. In lru, `Map.find_slot` reloads each buffer's data pointer
+through `self` (`add x9, x19, #64; ldr x9, [x9, #8]`) on every probe. The C
+backend is unaffected: clang deletes the dead arms.
+
+### 4.9 Small functions aren't inlined on A
+
+On C, clang inlines every small function in the single translation unit.
+On A, these all remain calls, and they appear by name in the profiles:
+
+- `json_skip_ws`: 14.7% of json-serde, called from 9 sites;
+- `StableList_JsonNode_slot_ptr` and `Buffer_JsonNode_slot_ptr`: about 10%
+  of json-serde;
+- `Map.find_slot`: 46.5% of lru;
+- `int_hash`: 2.8% of lru;
+- `TreeNode_init`: 3.8% of binarytrees;
+- `__nomen_weak_invalidate`: 4.1% of binarytrees.
+
+The A backend does inline some leaves (IMPROVEMENTS item 11, `mbrot`), but
+under limits these functions don't meet.
+
+## 5. Object layout and ownership costs (both backends)
+
+- **The `_vt` header word.** Every struct starts with an 8-byte `_vt` word
+  (MEMORY.md, struct layout; `META.size_of` counts it, per SPEC). It
+  doubles as the trait vtable and the "constructed" stamp. A `Box<T>` is
+  heap `{ _vt, T }`, so a boxed struct carries two header words.
+  - For tree nodes that is 16 of 32 bytes (binarytrees) and 16 of 56
+    (merkletrees, pushing it into malloc's 64-byte class).
+  - Rust's nodes carry no header. (Zig's binarytrees node spends the same
+    16 bytes on an allocator handle, which is why the header costs little
+    in that benchmark.)
+  - Elision: structs that are never used as trait objects and never have
+    their constructed stamp observed could drop the word; a Box could share
+    its payload's word. This is a layout/ABI change: it touches SPEC
+    (`META.size_of`), MEMORY.md, both backends' struct emitters (`VT_SIZE`
+    users in `src/build_aarch64/` and `src/build_c/`) and the drop/weak
+    machinery that reads the stamp.
+- **Drop flags and "destroy previous value".** Assigning to a `mv` field
+  emits a destroy of the old value guarded by a runtime flag. When the
+  struct was just constructed with that field null, the path is dead, but
+  it is still emitted and still branches on every node (18 destroy sites in
+  `create_tree`). Tracking known-null fields from the constructor to the
+  first assignment removes them statically.
+- **Weak-handle invalidation.** Every `Box` destroy calls
+  `__nomen_weak_invalidate`.
+  - With no weak handles in the program it returns at once, so the cost is
+    one call on A (clang inlines the check on C).
+  - Once any weak handle exists, it takes a mutex and scans every weak slot,
+    O(handles) per free.
+  - No benchmark uses weak handles, but a per-object slot index would make
+    it O(1). This is outside the benchmark goal and listed for
+    completeness.
+
+## 6. Benchmark fairness
+
+Like-for-like comparisons are the precondition for the goal meaning
+anything. These rows compare different work today:
+
+| Benchmark                    | Difference                                                                                                                                                     | Effect on the score                                         | Suggested correction                                                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| nsieve                       | Nomen bit-packs its flags, sieves odd numbers only and starts at i·i; Zig and Rust use one flag per number, all numbers                                        | Nomen's ~2× win is mostly algorithm                         | Port the references to the same algorithm (Go's already uses a bitset), or keep a naive Nomen variant for the scoreboard        |
+| knucleotide                  | Nomen counts each requested k-mer by scanning; the references build a hash map per k                                                                           | Win partly algorithmic; input too small to matter much      | Build the per-k frequency maps like the references                                                                              |
+| json-serde, json-serde-typed | The references keep all n documents alive, serialize them and hash the output (155–281 MB RSS); Nomen resets one tree per iteration and checks only the length | C's win and A's loss are both against different work        | Make Nomen keep the n documents and hash the output (the references' work), or change all four languages to reset per iteration |
+| pidigits                     | Go uses the cheaper "#2" formulation on assembly-backed math/big                                                                                               | Go's 2.3× lead isn't reachable by matching Rust's algorithm | Use the same formulation everywhere, or score pidigits against Rust and Zig                                                     |
+| fannkuch-redux               | Go hard-codes `GOMAXPROCS(4)`                                                                                                                                  | Go's wall time is 4-core                                    | Patch it to 1 like the other Go programs (its CPU time already loses to Nomen/C)                                                |
+
+Mirroring a reference's formulation is fair and recommended where Nomen
+currently does _more_ work: Rust's nbody `bj_mass_mag` factoring and its
+spectral-norm 4-row blocking.
+
+## 7. Prioritised improvements
+
+Ordered by expected improvement per unit of effort, counting how many
+failing rows each one flips. "Flips" names rows expected to move from ✗ to ✓
+on that backend. Gains are estimates from the evidence above unless marked
+measured.
+
+| #   | Change                                                     | Backend | What it flips (with the items noted)                  | Effort |
+| --- | ---------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
+| 1   | Peephole on method bodies                                  | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
+| 2   | C backend at `-O3`                                         | C       | none alone (measured: nbody −14%)                     | XS     |
+| 3   | Finish the width fold (drop dead arms)                     | A       | lets items 4, 5, 11 reach container loops             | S–M    |
+| 4   | Promote params/locals by loop-weighted reads               | A       | json-serde-typed (A); json-serde (A) with 3, 5, 6     | S–M    |
+| 5   | Literal operands in compares and branches                  | A       | contributes everywhere                                | S      |
+| 6   | Inline small leaf functions on A                           | A       | json-serde, lru (A) with 1, 3–5                       | M      |
+| 7   | Branch-free BigInt limb loops                              | library | pidigits (A) with 1, 5, 12                            | S      |
+| 8   | Registers for loop-carried values; no dead frame addresses | A       | fannkuch-redux (A) with 5                             | S–M    |
+| 9   | Mirror the references' nbody/spectral-norm formulations    | source  | spectral-norm (A, C); maybe nbody (C) with 2          | S      |
+| 10  | Cheaper construction and destruction                       | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 11  | Loop passes on multi-block loops                           | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
+| 12  | Carry chains as `adds` + `cinc`/`adcs`                     | A       | pidigits (A) with 7                                   | M      |
+| 13  | Subquadratic BigInt division                               | library | edigits (C); edigits (A) with 7, 11, 12               | M–L    |
+| 14  | Map layout                                                 | library | lru (A) with 1, 3–6                                   | M–L    |
+| 15  | mandelbrot: local lane arrays on the C arm                 | source  | none expected (toward Zig/Rust)                       | S      |
+| 16  | Full unrolling + SLP of small constant loop nests          | A       | nbody (A)                                             | L      |
+| 17  | Header (`_vt`) elision                                     | A, C    | merkletrees (C) with 10                               | L      |
+| 18  | Benchmark fairness corrections                             | bench   | (makes the scoreboard honest)                         | S–M    |
+| 19  | `L`-prefixed local labels                                  | A       | (profiling only)                                      | S–M    |
+
+S/M/L = small/medium/large. Details:
+
+1. **Run `peephole_optimize` on method bodies** (§4.1).
+   - Where: `build_function_node.ts:65` (export the function) and
+     `build_struct_node.ts` (methods around lines 2050–2826; trait methods;
+     destroy functions around lines 468 and 620).
+   - Gain: measured, see §4.1.
+   - Risk: low. It is the same pass every free function already gets.
+2. **Build the C backend at `-O3`.** That is Rust's opt-level 3 and roughly
+   Zig's ReleaseFast.
+   - Where: `bench/compile_nomen.ts:99` and `:123`, the release flags in
+     `cli/src/index.ts:486`, and `cli/src/test.ts:455`.
+   - Gain, measured (interleaved A/B, 7 rounds): nbody −14%;
+     binarytrees −3% to −4% (confirmed in a second 9-round run); lru −2%,
+     json-serde −3%; merkletrees −0.5%. The rest are flat within
+     ±1% (mandelbrot +1%).
+3. **Finish the width fold.**
+   - Where: `src/build_common/fold_asm_constants.ts`. After folding, delete
+     code between an unconditional branch and the next label that is still
+     referenced, then drop labels nothing references, within the spliced
+     body.
+   - Why: §4.8.
+   - Gain: not measured. Its value is as a prerequisite: it makes generic
+     container loops call-free and label-free, so items 4, 5 and 11 can
+     reach them (Map probes, JSON node walks, regex).
+4. **Promote parameters and locals by loop-weighted reads.**
+   - Where: `src/build_aarch64/utils/nir_regalloc.ts`, the parameter loop
+     (about line 1056) and `MIN_READS`.
+   - Change: admit a candidate with fewer textual reads when a read sits in
+     a loop and a caller-saved register is free (no prologue cost). In
+     call-free leaves, keep parameters in their incoming registers.
+   - Why: §4.7.
+   - Gain: estimated 10–20% on the JSON benchmarks (A). `json_skip_ws`'s
+     loop would go from about 30 instructions to about 10.
+5. **Literal operands in compares and branches** (§4.3).
+   - Where: `emit_cond_branch` (`build_operation_node.ts:575`) and the
+     literal staging in comparisons and arithmetic.
+   - Emit:
+     - `cmp xN, #imm` (or `cmn` for small negatives);
+     - `cbz`/`cbnz` for `== 0` and `!= 0`;
+     - `tbz`/`tbnz` on bit 63 for `< 0` and `>= 0`;
+     - `add`/`sub` with an immediate.
+   - Gain: 2–4 instructions per guard. Estimated 3–8% across lru,
+     pidigits, fannkuch-redux and JSON (A).
+6. **Inline small leaf functions on A** (§4.9).
+   - Where: the leaf inliner behind IMPROVEMENTS item 11, and
+     `build_inline_method.ts`.
+   - Change: raise its limits so the functions in §4.9 qualify. For
+     `__nomen_weak_invalidate`, inline its "no weak handles" guard at each
+     call site (a global load and a `cbz`), or omit the call when the
+     program never creates a weak handle.
+   - Gain, from the profiles: about 10% of json-serde, 4% of binarytrees,
+     plus the call per lookup in lru.
+7. **Branch-free BigInt limb loops** (library).
+   - Where: `core/System/BigInt.nm`: `mul_to` and its schoolbook loop,
+     `div_to`, `mag_add_to` and `mag_sub_to`.
+   - Change: split `while i < len || carry != 0` into a main loop over
+     `len` plus a carry tail. Find `last_nonzero` with a downward scan
+     after the loop instead of a branch per limb.
+   - Why: the bodies become single-block cycles, so promotion, the
+     `cset → cinc` collapse, cycle dead-move removal and ×2 unrolling all
+     fire with no compiler change (§4.2, §4.5).
+   - Gain: estimated 15–30% on pidigits and edigits (A), small on C.
+8. **Registers for loop-carried values; no dead frame addresses** (§4.4,
+   fannkuch-redux in §3).
+   - Change:
+     - let `PROMO_REGS` (`asm_loop_promote.ts:72`) use any caller-saved
+       register the cycle doesn't reference, and raise `MAX_D_REGS`;
+     - stop compound assignment emitting the unused `add xN, x29, #off`
+       (`emit_var_address`, `utils/stack_var.ts:68`, called from
+       `build_assignment_node.ts`), which disqualifies the slot from
+       promotion;
+     - hoist stack-array base addresses out of loops.
+   - Gain: the flip loop goes from 22 to about 9 instructions. Estimated
+     −20–30% on fannkuch-redux (A).
+9. **Mirror the references' own formulations** (`bench/nomen/`).
+   - nbody: compute `bj_mass * mag` and `mass_i * mag` once per pair, as
+     Rust does.
+   - spectral-norm: process 4 rows per step, so four independent divides
+     are in flight, as Rust's `F64x4` blocking does.
+   - Gain: spectral-norm up to Rust's 1.4× margin, a clear win on both
+     backends. nbody a few percent, which with item 2 may bring C past Zig.
+   - Fair: each is the reference's own algorithm (§6).
+10. **Cheaper construction and destruction** (§3 binarytrees, §5).
+    - Change:
+      - inline leaf `_init` and `Box_T_init`, and build Box payloads in
+        place;
+      - store the header word once;
+      - track `mv` fields known to be null from construction to first
+        assignment, and skip the "destroy previous value" and drop-flag
+        path for them;
+      - keep child pointers in callee-saved registers in `T_destroy`.
+    - Where: `build_struct_node.ts` (init and destroy emission),
+      `utils/auto_destroy.ts`, the field-assignment destroy path in
+      `build_assignment_node.ts`, and the matching C emitters in
+      `src/build_c/` for the known-null part.
+    - Gain: estimated −10–20% (A) and −3–6% (C) on binarytrees and
+      merkletrees.
+11. **Loop passes on multi-block natural loops** (§4.2).
+    - Where: cycle validation in `asm_loop_promote.ts`,
+      `asm_cycle_dead_moves.ts` and `asm_unroll2.ts`, with the shared
+      liveness in `asm_liveness.ts`.
+    - Requirements per pass:
+      - promotion needs a sync store on every exit edge and a register
+        free across the whole loop;
+      - dead-move removal already has exact CFG liveness;
+      - unrolling must rename duplicated inner labels.
+    - Gain: the largest single codegen lever for A, estimated 10–25% on
+      pidigits, edigits, lru and the JSON benchmarks. Together with items
+      1–8 it is what brings A to C's level. Keep each pass's kill-switch and
+      the lift validation.
+12. **Carry chains as `adds` + `cinc`/`adcs` in every context** (§4.5).
+    - Where: the flag-form lowering (`flag_form.ts`, `cset_lower.ts`).
+    - Gain: the carry chain drops from 3 cycles per limb to 1. Estimated
+      10–20% on the multiply-bound parts of pidigits and edigits (A).
+13. **Subquadratic division.**
+    - Where: `BigInt.div_to`. Use Burnikel–Ziegler recursive division above
+      roughly 60–100 limbs, built on `mul_toom3`, as math/big does.
+    - Gain: estimated 2–3× on edigits (both backends). It is the only item
+      that can make edigits pass.
+14. **Map layout.**
+    - Where: `core/System/Map.nm` (`set`, `get_or`, `remove`, `find_slot`,
+      `rehash`) and Set.
+    - Change: keep fingerprint, key and value per slot in one allocation,
+      with control bytes in the style of Swiss tables. PERF_PLAN item 9r
+      (hash tag packed into `used`) is the first step.
+    - Gain: estimated −15–30% on lru (both backends). Cost: every Map/Set
+      API, including the borrow-returning `get_ptr`.
+15. **mandelbrot's C arm.**
+    - Change: keep the four lane arrays in local fixed-size `float[8]`
+      arrays, not `ref Buffer<float>`, so clang keeps them in registers.
+      The compiler-side alternative is to emit `restrict` when distinct
+      `ref Buffer` parameters provably don't alias.
+    - Gain: estimated C from 93 to about 50–60 ms.
+16. **Full unrolling + SLP for small constant-trip loop nests (A).**
+    - Where: a NIR pass before emission, feeding the NEON planner
+      (`neon_emit.ts`).
+    - Gain: nbody's 10 pair interactions become straight-line code and get
+      paired into `.2d` operations (Rust's shape). Estimated −25–40% on
+      nbody (A).
+17. **Header elision** (§5).
+    - Where: SPEC (`META.size_of`), MEMORY.md, both struct emitters
+      (`VT_SIZE` users), and the drop/weak code that reads the stamp.
+    - Gain: estimated −5–10% on merkletrees, less on binarytrees, and less
+      memory everywhere.
+18. **Fairness corrections** (§6).
+    - No speed-up. Do these before declaring the goal met.
+19. **`L`-prefixed local labels.**
+    - Where: the label emitters (`.while_N`, `end_N`, `else_N`, `.Lcb_N`),
+      or one rename pass at the end of `build.ts`.
+    - Gain: none at run time. Profilers then attribute samples to functions
+      rather than loop labels.
+
+### What flips each failing row
+
+Targets are the reference to beat plus the 2% margin.
+
+| Row              | Backend | Gap                          | Items expected to close it                                                                                      |
+| ---------------- | ------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| pidigits         | A       | 479 → < 294 (Rust), −39%     | 1 (−4.8% measured), 7, 12, 5, then 11                                                                           |
+| fannkuch-redux   | A       | 2,041 → < 1,423 (Rust), −30% | 8, 5                                                                                                            |
+| binarytrees      | C       | 1,379 → < 1,312 (Zig), −5%   | 2 (−3–4% measured: a tie), then 10                                                                              |
+| binarytrees      | A       | 1,773 → < 1,312 (Zig), −26%  | 6, 10, then 11                                                                                                  |
+| merkletrees      | C       | 688 → < 634 (Zig), −8%       | 10, 17                                                                                                          |
+| merkletrees      | A       | 973 → < 634 (Zig), −35%      | 6, 10, 17, 11                                                                                                   |
+| lru              | A       | 1,708 → < 1,062 (Rust), −38% | 1 (−4% measured), 3–6, 14                                                                                       |
+| json-serde       | A       | 204 → < 155 (Rust), −24%     | 3–6 (and 18)                                                                                                    |
+| json-serde-typed | A       | 101 → < 99 (Zig), −2%        | 4 or 5 alone should do it                                                                                       |
+| nsieve small     | A       | tie with Zig                 | any of 4–5 (row also needs item 18)                                                                             |
+| nbody            | C       | 215 → < 173 (Zig), −20%      | 2 (−14% measured), 9                                                                                            |
+| nbody            | A       | 213 → < 173 (Zig), −19%      | 16, 9                                                                                                           |
+| spectral-norm    | A, C    | tie → < 79                   | 9                                                                                                               |
+| mandelbrot       | C       | 93 → < 46 (Zig), −51%        | 15; may not be enough                                                                                           |
+| mandelbrot       | A       | 66 → < 46 (Zig), −30%        | the escape-check `fmin` reduction and resync work recorded in IMPROVEMENTS; nothing here is expected to flip it |
+| edigits          | C       | 24 → < 10.7 (Rust), −56%     | 13                                                                                                              |
+| edigits          | A       | 39.5 → < 10.7 (Rust), −73%   | 13, 7, 12, 11                                                                                                   |
+
+## 8. Reproducing
+
+```bash
+bench/benchmark.sh            # official best-of-3 table (bench/README.md)
+```
+
+The interleaved, load-gated runs behind §1 used small throwaway scripts
+(round-robin over the five binaries; a wait for no `nomen-full-test.lock`
+and ≥70% idle CPU). Re-create them from §2's description, or use
+`bench/benchmark.sh` and compare ratios. To profile an aarch64 binary:
+
+```bash
+sample <pid> 30 1 -mayDie -file out.txt
+```
+
+The aarch64 backend's local labels (`.while_N`, `end_N`) are not
+`L`-prefixed, so profilers attribute samples to them rather than to the
+enclosing function: aggregate by the nearest preceding function label in
+the `.s` file. Emitting `L`-prefixed local labels would fix attribution for
+everyone (§7, last item).
