@@ -834,17 +834,12 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **An owning element read of a `mv` struct shallow-copies it.** `const s =
-a.at(0)` (and a chained `a.at(0).m.get_or(...)`, via its `_recv_N` temp)
-  on an array of `mv struct S { mv Map<string, int> m }` binds a bitwise
-  copy of the element, then destroys it at scope exit, so the element's Map
-  is freed twice (AUDIT-STALE-FREE on C and aarch64). `List.at` is safe only
-  while its element borrow holds (`element_slot_load` → `slot_ptr`); a later
-  mutation (`a.push(...)` after the read) reverts it to the same shallow
-  owning copy (`revert_element_borrow_decl` says the build deep-copies, but
-  nothing calls `S_copy`). `Array` has no `slot_ptr`, so it never borrows.
-  Fix: give an owning element read of a type with `copy()` a real deep copy
-  (or an `Array.slot_ptr` borrow for the unmutated case).
+- **A `List` element bound on JS aliases the list's object.** Native
+  `List.at` copies an owning element through `Buffer.load`, so `var s =
+  l.at(0); s.m.set(...)` leaves the list alone there; the JS build binds the
+  same object. Array reads deep-copy on every target
+  (`element_read_copy.ts`, `test/mv_element_read_copy.test.ts`). Not
+  verified on JS for `List`; found while fixing the Array case.
 
 ## `view string` parameters can't hold a string array's view
 

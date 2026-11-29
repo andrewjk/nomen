@@ -17,6 +17,7 @@ import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { hoist_element_read_copy } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
 	hoist_case_string_arg_temp,
@@ -188,6 +189,10 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	status.allow_null_value = old_allow_null;
 
 	ret.type = type_from_value_node(ret.value, status);
+	// `return xs.at(0)` of a `mv` struct array element: the read aliases the
+	// slot, so the caller gets a deep copy instead.
+	const element_copy = hoist_element_read_copy(ret.value, ret.type, status);
+	if (element_copy) ret.value = element_copy;
 
 	// A bare field read of an OWNING-typed field (`return h.c`) is a COPY of
 	// the field's value — the returned instance would share the field's owned

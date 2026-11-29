@@ -30,6 +30,7 @@ import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
+import { element_read_needs_copy } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
 	find_mono_enum,
@@ -184,7 +185,13 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		const borrow_owner = slot_call
 			? receiver_owner_of((node.target as AccessNode).target, status)
 			: undefined;
+		// An element read of a `mv` struct hoisted as an OWNING temp takes a
+		// deep copy (the read aliases the slot, whose heap state the temp's
+		// scope-exit destroy would free a second time). A slot borrow needs
+		// none — unless a mutation reverts it to the owning form.
+		const needs_copy = element_read_needs_copy(node.target, target_type, status);
 		if (borrow_owner && slot_call) {
+			decl.copy_on_revert = needs_copy;
 			decl.is_ref_binding = true;
 			// The rewrite check_declaration_node's ref branch would perform
 			// (hoisted temps are never checked): the read becomes the slot
@@ -195,6 +202,8 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			slot_call.is_element_slot_load = true;
 			if (!status.hoisted_element_borrows) status.hoisted_element_borrows = new Map();
 			status.hoisted_element_borrows.set(decl.name, { decl, owner: borrow_owner });
+		} else if (needs_copy) {
+			decl.copy_on_bind = true;
 		}
 		status.allocations.push(decl);
 		node.target = new ValueNode(node.target.start, decl.name, target_type);

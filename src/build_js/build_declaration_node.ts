@@ -17,7 +17,13 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	const keyword = node.declaration === "const" ? "const" : "let";
 	const name = js_name(node.name);
 	const raw = node.value ? expr(node.value, status) : zero_value(node.type);
-	const copied = node.value ? copy_if_value_struct(raw, node.type?.name, status) : raw;
+	// An owning binding of a `mv` struct array element (checker-stamped
+	// `copy_on_bind`) is a deep copy here too: a JS read aliases the object.
+	const copied = !node.value
+		? raw
+		: node.copy_on_bind && !node.is_ref_binding
+			? `__copy(${raw})`
+			: copy_if_value_struct(raw, node.type?.name, status);
 	const value = node.value ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
 }

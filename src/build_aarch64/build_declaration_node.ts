@@ -1182,6 +1182,25 @@ export default function build_declaration_node(
 	nir_init?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	build_declaration(node, status, nir_init, nir_swap);
+	// An owning binding of an element read (`const s = a.at(0)` over `mv`
+	// structs, checker-stamped): the slot holds a bitwise image of the
+	// element, which the binding must not own — deep-copy it in place
+	// (`<T>_copy` reads each field before writing its result).
+	const offset = node.copy_on_bind && !node.is_ref_binding && status.stack_offsets?.get(node.name);
+	if (offset !== undefined && offset !== false) {
+		emit_asm(status, `add x0, x29, #${offset}\n`);
+		emit_asm(status, `mov x8, x0\n`);
+		emit_asm(status, `bl ${mono_type_name(node.type)}_copy\n`);
+	}
+}
+
+function build_declaration(
+	node: DeclarationNode,
+	status: BuildStatus,
+	nir_init?: NirExpr | null,
+	nir_swap?: NirExpr | null,
+) {
 	// Any `Array<T>?` local may hold null: its scope-exit walk is guarded.
 	if (node.type?.is_nullable_array) {
 		if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();
