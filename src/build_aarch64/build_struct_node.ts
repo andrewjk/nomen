@@ -23,7 +23,7 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_foreign from "./build_foreign.ts";
-import build_function_node from "./build_function_node.ts";
+import build_function_node, { peephole_function_body } from "./build_function_node.ts";
 import build_node from "./build_node.ts";
 import { check_c_fallback } from "./build_raw_node.ts";
 import { ensure_runtime_for_method_a64, ensure_weak_runtime_a64 } from "./build_spawn_node.ts";
@@ -589,6 +589,7 @@ function build_destroy_function(node: StructNode, func: FunctionNode, status: Bu
 		`sub sp, sp, #${stack_placeholder}`,
 		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
 	);
+	status.code = peephole_function_body(status.code, func_label);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -691,6 +692,7 @@ function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
 		`sub sp, sp, #${stack_placeholder}`,
 		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
 	);
+	status.code = peephole_function_body(status.code, func_label);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -1306,6 +1308,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 	// between `stp x29, x30` and `sub sp, sp, #STACK_SIZE` is the x19 push, so
 	// callee_saved_pushes = 1.
 	status.code = patch_overflow_placeholders(status.code, func_name, 1, total_stack);
+	status.code = peephole_function_body(status.code, func_name);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -1887,6 +1890,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 		1 + init_loop_regs.length,
 		total_stack,
 	);
+	status.code = peephole_function_body(status.code, func_name);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -2803,6 +2807,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			callee_idx + loop_regs_used.length,
 			total_stack,
 		);
+		status.code = peephole_function_body(status.code, func_label);
 		if (total_stack > 0) {
 			emit_asm(status, `add sp, sp, #${total_stack}\n`);
 		}
@@ -3193,6 +3198,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 				(needs_x19 ? 1 : 0) + trait_loop_regs.length,
 				total_stack,
 			);
+			status.code = peephole_function_body(status.code, trait_func_label);
 			if (total_stack > 0) {
 				emit_asm(status, `add sp, sp, #${total_stack}\n`);
 			}

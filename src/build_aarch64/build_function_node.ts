@@ -192,6 +192,22 @@ function peephole_optimize(code: string): string {
 	return lines.join("\n");
 }
 
+/**
+ * `peephole_optimize` for a function that was emitted straight into the
+ * shared code buffer (struct methods, trait methods, constructors and
+ * destructors in build_struct_node), unlike a free function, which builds
+ * into its own buffer and runs the pass on that. Only the text from the
+ * function's `label:` line to the end is rewritten. Call it on the result
+ * of the function's last whole-buffer patch, before its epilogue: the code
+ * is already materialized there, so this adds no extra join of the chunk
+ * buffer.
+ */
+export function peephole_function_body(code: string, label: string): string {
+	const start = code.lastIndexOf(`\n${label}:\n`);
+	if (start < 0) return code;
+	return code.slice(0, start + 1) + peephole_optimize(code.slice(start + 1));
+}
+
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {
 	if (node.is_generic) return;
 	if (node.is_foreign) {
