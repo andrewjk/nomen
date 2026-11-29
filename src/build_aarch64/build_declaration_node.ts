@@ -440,6 +440,7 @@ function emit_class_constructor_to_slot(
 	emit_asm(status, `ldr x0, [x29, #${slot_offset}]\n`);
 	emit_asm(status, `bl ${fc.mangled_name ?? `${fc.name}_init`}\n`);
 	if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
+	mark_moved_ctor_args(fc, status);
 }
 
 function emit_struct_constructor_to_slot(
@@ -452,6 +453,14 @@ function emit_struct_constructor_to_slot(
 	emit_asm(status, slot_addr);
 	emit_asm(status, `bl ${fc.mangled_name ?? `${fc.name}_init`}\n`);
 	if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
+	mark_moved_ctor_args(fc, status);
+}
+
+/** A literal element's constructor takes its `mv` args (a hoisted
+ *  `m.copy()` temp): their scope-exit destroy must skip what the element
+ *  now owns. */
+function mark_moved_ctor_args(fc: FunctionCallNode, status: BuildStatus) {
+	for (const idx of fc.move_param_indices ?? []) mark_moved_if_struct(fc.params[idx], status);
 }
 
 /**

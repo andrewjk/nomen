@@ -822,13 +822,17 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **An array literal of a `mv` struct with a `Map` field double-frees on
-  aarch64.** `const a = [S(m.copy())]` (`mv struct S { mv Map<string, int> m
-}`) prints the right output, then the audit reports "AUDIT-STALE-FREE: 4
-  pointer(s) freed that were not live audit allocations". A plain
-  `const s = S(m.copy())` is clean. Not checked on C (the test stops at the
-  first failing backend). Seen while adding `Map` of `Box` copies
-  (`test/map_box_copy.test.ts`).
+- **An owning element read of a `mv` struct shallow-copies it.** `const s =
+a.at(0)` (and a chained `a.at(0).m.get_or(...)`, via its `_recv_N` temp)
+  on an array of `mv struct S { mv Map<string, int> m }` binds a bitwise
+  copy of the element, then destroys it at scope exit, so the element's Map
+  is freed twice (AUDIT-STALE-FREE on C and aarch64). `List.at` is safe only
+  while its element borrow holds (`element_slot_load` → `slot_ptr`); a later
+  mutation (`a.push(...)` after the read) reverts it to the same shallow
+  owning copy (`revert_element_borrow_decl` says the build deep-copies, but
+  nothing calls `S_copy`). `Array` has no `slot_ptr`, so it never borrows.
+  Fix: give an owning element read of a type with `copy()` a real deep copy
+  (or an `Array.slot_ptr` borrow for the unmutated case).
 
 ## `view string` parameters can't hold a string array's view
 
