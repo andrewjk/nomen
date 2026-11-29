@@ -589,11 +589,6 @@ the checker rewrites `var b = a` to `a.copy()` (a field source to a literal
 of element reads), and `b = a` / `b = [1, 2, 3]` to a block of `b.set(i, …)`
 stores. Still open:
 
-- **An unused function that loops over a raw array parameter crashes the
-  C build.** `func sum = (int[] xs, out int) { for v of xs { … } }` with no
-  caller fails in `build_for_loop_node.ts` ("Cannot read properties of
-  undefined (reading 'allocations')"). Once something calls it, it builds.
-  This happens for int and float element types alike.
 - **`.copy()` on a fixed-size array FIELD crashes on aarch64.** The field
   is stored inline with no length word ahead of it, and the receiver is
   loaded as if it were a pointer (`ldr x0, [x0, #8]`), so `h.xs.copy()`

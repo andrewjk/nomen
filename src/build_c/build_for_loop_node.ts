@@ -142,8 +142,13 @@ export default function build_for_loop_node(
 			if (is_heap) {
 				emit_list_ref();
 				status.code += `->length`;
+			} else if (list_type.length) {
+				build_node(list_type.length, status);
 			} else {
-				build_node(list_type.length!, status);
+				// A raw `T[]` param takes its length from its callers' stamps
+				// (check_function_call); a function nobody calls has none, and
+				// its loop can never run.
+				status.code += "0";
 			}
 			status.code += `; ${idx_var}++)\n{\n`;
 			// Class-typed elements are pointers — emit `struct T *item`
