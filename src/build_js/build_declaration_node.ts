@@ -6,7 +6,7 @@ import type Type from "../nodes/Type.ts";
 import { emit, expr, next_temp } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { js_name } from "./names.ts";
-import { copy_if_value_struct, wrap_for_type } from "./types.ts";
+import { copy_for_owner, wrap_for_type } from "./types.ts";
 
 /** Emit a `var`/`const` declaration. Uninitialized locals get the type's
  *  zero value (JS `let x;` would be `undefined`, which no Nomen value is). */
@@ -23,7 +23,7 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 		? raw
 		: node.copy_on_bind && !node.is_ref_binding
 			? `__copy(${raw})`
-			: copy_if_value_struct(raw, node.type?.name, status);
+			: copy_for_owner(raw, node.value, node.type?.name, status);
 	const value = node.value ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
 }

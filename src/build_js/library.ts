@@ -160,6 +160,9 @@ export function map_method(name: string, map: string, args: string[]): string | 
 			return `${map}.set(${args[0]}, ${args[1]})`;
 		case "get":
 		case "get_or_panic":
+		// The checker's element borrow (`m.get_or_panic(k).field` and `ref v =
+		// m.get_or_panic(k)` lower to `get_ptr`): the value object is the alias.
+		case "get_ptr":
 			return `__map_get(${map}, ${args[0]})`;
 		case "get_or":
 			return `(${map}.has(${args[0]}) ? ${map}.get(${args[0]}) : ${args[1]})`;

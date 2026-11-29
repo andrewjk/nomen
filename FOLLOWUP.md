@@ -834,12 +834,12 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **A `List` element bound on JS aliases the list's object.** Native
-  `List.at` copies an owning element through `Buffer.load`, so `var s =
-  l.at(0); s.m.set(...)` leaves the list alone there; the JS build binds the
-  same object. Array reads deep-copy on every target
-  (`element_read_copy.ts`, `test/mv_element_read_copy.test.ts`). Not
-  verified on JS for `List`; found while fixing the Array case.
+- **`Map.copy()` on JS shares its values.** The JS lowering is `new
+  __VMap(m)`, a shallow copy: a `Map<string, S>` copy holds the same `S`
+  objects, so a write through a `ref` element borrow of one map shows in
+  the other. Plain element reads copy (`copy_for_owner` in
+  `src/build_js/types.ts`), so only the borrow forms can see it. Not
+  reproduced; seen while fixing JS `List` element reads.
 
 ## `view string` parameters can't hold a string array's view
 
