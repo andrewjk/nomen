@@ -90,9 +90,6 @@ pub func main = (Init init) {
 `;
 
 // A struct field, scalar elements, and a method call's ref array argument.
-// Checked as C text only: on aarch64 a write through a `ref int[N]` param
-// is lost, and `ref h.bodies` writes past element 0 land elsewhere
-// (FOLLOWUP.md).
 const REF_ARRAY_FIELDS_AND_SCALARS = `
 import System
 
@@ -333,6 +330,15 @@ describe("C backend output is clang -Wall clean", () => {
 describe("output of the fixed shapes is unchanged", () => {
 	test("ref fixed-size struct arrays write through to the caller", async () => {
 		await build_and_check_output(REF_STRUCT_ARRAYS, "cwall_ref_struct_arrays", "11 23", true);
+	});
+
+	test("ref array fields, scalar elements, and method arguments", async () => {
+		await build_and_check_output(
+			REF_ARRAY_FIELDS_AND_SCALARS,
+			"cwall_ref_array_fields",
+			"4 12 33",
+			true,
+		);
 	});
 
 	test("uint64 constants above INT64_MAX", async () => {

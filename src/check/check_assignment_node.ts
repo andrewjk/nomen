@@ -164,6 +164,59 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 	return check_node(block, status);
 }
 
+/**
+ * `xs.at(i) = v` (or `xs.at(i) += v`) where `xs` is a fixed-size array —
+ * including a `ref T[N]` parameter. Arrays are modified via `.set()` (SPEC,
+ * Arrays); the call-shaped target has no store lowering on aarch64, which
+ * dropped the write. The statement becomes `xs.set(i, v)` (compound:
+ * `xs.set(i, xs.at(i) op v)`), which every backend builds. A compound form
+ * whose index is not a plain name or literal keeps the ordinary path, since
+ * the rewrite would evaluate the index twice. Element-member stores
+ * (`xs.at(i).x = v`) are a different shape and are not touched.
+ */
+function element_set_assignment(assign: AssignmentNode, status: CheckStatus): boolean {
+	if (assign.swap) return false;
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	if (!parent || !Array.isArray(parent.statements)) return false;
+	const index = parent.statements.indexOf(assign);
+	if (index === -1) return false;
+	const left = assign.left_value;
+	if (left.node_type !== "access") return false;
+	const access = (left as AccessNode).access;
+	if (access.node_type !== "access_func") return false;
+	const call = access as AccessFunctionCallNode;
+	if (call.name !== "at" || call.params.length !== 1) return false;
+	const target = (left as AccessNode).target;
+	const target_type = type_from_value_node(target, status);
+	if (
+		!target_type?.is_array ||
+		target_type.storage_kind !== "stack_array" ||
+		target_type.elem ||
+		target_type.is_view ||
+		target_type.is_nullable_array
+	) {
+		return false;
+	}
+	const elem_index = call.params[0];
+	let value = assign.right_value;
+	if (assign.operator) {
+		if (elem_index.node_type !== "value") return false;
+		value = new OperationNode(
+			left.start,
+			assign.operator.slice(0, -1) as Operator,
+			clone_node(left),
+			value,
+		);
+	}
+	const store = new AccessNode(
+		left.start,
+		clone_node(target),
+		new AccessFunctionCallNode(left.start, "set", undefined, [clone_node(elem_index), value]),
+	);
+	parent.statements[index] = store;
+	return check_node(store, status);
+}
+
 function is_fixed_array(t: Type | undefined): t is Type {
 	return (
 		!!t?.is_array &&
@@ -218,6 +271,7 @@ export default function check_assignment_node(
 	status.is_assignment_target = false;
 
 	if (!is_compound && copy_fixed_array_assignment(assign, status)) return true;
+	if (element_set_assignment(assign, status)) return true;
 
 	// Declared field effects (FIELD_EFFECTS.md) rule 1: a write through a
 	// clause-bound `ref` parameter (`item.name = …`) must target a declared

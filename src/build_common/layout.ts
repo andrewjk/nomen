@@ -202,6 +202,18 @@ export function layout_type_size(
 	// recurse into Node's own size forever.
 	if (is_dynamic_array(type)) return 8;
 	const struct = tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
+	// A fixed-size array of structs or enums (`Body[3]`): the lookups below
+	// key on the ELEMENT name and would size the field as ONE element, so the
+	// next field (and a local's frame slot) overlapped elements 1..N-1.
+	if (is_fixed_array(type) && (struct || tables.enums.some((e) => e.name === type.name))) {
+		const length = parseInt((type.length as unknown as { value: string }).value || "0");
+		const element_size = struct
+			? struct.is_class
+				? 8
+				: layout_struct_size(type.name, tables, target)
+			: layout_enum_size(type.name, tables);
+		return (target === "c" ? 0 : 8) + element_size * length;
+	}
 	if (struct) {
 		if (struct.is_class) return 8;
 		return layout_struct_size(type.name, tables, target);
