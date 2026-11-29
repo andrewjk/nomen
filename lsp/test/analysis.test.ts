@@ -390,4 +390,55 @@ bitset Perm {
 		expect(analysis.types.get("Perm")?.cases.get("read")?.doc).toEqual("May read");
 		expect(analysis.types.get("Perm")?.cases.get("write")?.doc).toBeUndefined();
 	});
+
+	test("resolves match bindings to the names in their patterns", () => {
+		const source = `
+enum Shape {
+	case circle(int radius)
+	case rect(int w, int h)
+}
+
+struct Point {
+	var int x
+	var int y
+}
+
+func plain = (Shape s, out int) {
+	return match s {
+		case .circle(pr) -> pr
+		case .rect(pw, ph) -> pw * ph
+	}
+}
+
+func guarded = (Shape s, int limit, out int) {
+	return match s {
+		case .circle(gr) && gr < limit -> gr * gr
+		case .circle(other) -> other
+		case .rect(gw, gh) -> gw * gh
+	}
+}
+
+func fields = (Point p, out int) {
+	return match p {
+		case [x = 0, y] -> y
+		case _ -> 0
+	}
+}
+`;
+		const { analysis } = index(source);
+		const points_at = (name: string, use: number) =>
+			ref_at(analysis, at(source, name, use))?.def.start;
+		// A plain arm (left as written by the checker).
+		expect(points_at("pr", 2)).toEqual(at(source, "pr"));
+		expect(points_at("ph", 2)).toEqual(at(source, "ph"));
+		// A guarded arm: the guard and the body both see the binding, and
+		// the guard still sees the function's own parameters.
+		expect(points_at("gr", 2)).toEqual(at(source, "gr"));
+		expect(points_at("gr", 3)).toEqual(at(source, "gr"));
+		expect(points_at("limit", 2)).toEqual(at(source, "limit"));
+		expect(points_at("other", 2)).toEqual(at(source, "other"));
+		expect(points_at("gh", 2)).toEqual(at(source, "gh"));
+		// A struct pattern's shorthand field binding.
+		expect(ref_at(analysis, at(source, "-> y") + 3)?.def.start).toEqual(at(source, "y]"));
+	});
 });

@@ -9,6 +9,12 @@ export interface MatchCase {
 	branch: BranchNode;
 	params?: string[];
 	/**
+	 * Where each `params` name is written in the source (-1 when it has no
+	 * one: a hidden name the pattern lowering made up). The editor index
+	 * (lsp/) defines the bindings there; nothing else reads them.
+	 */
+	param_starts?: number[];
+	/**
 	 * A pattern beyond the plain `case .x(a, b)` form (or-patterns, nested,
 	 * struct and range patterns). Lowered away by the checker
 	 * (check/utils/match_patterns.ts) before the arms are checked.

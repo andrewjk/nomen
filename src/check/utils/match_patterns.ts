@@ -32,8 +32,9 @@ interface Row {
 	pats: MatchPattern[];
 	guard?: BaseNode;
 	body: BranchNode;
-	/** Bound names → a fresh read of the occurrence they bind. */
-	binds: [string, () => BaseNode][];
+	/** Bound names → a fresh read of the occurrence they bind, and where
+	 *  the name is written in the pattern. */
+	binds: [string, () => BaseNode, number][];
 }
 
 interface Ctx {
@@ -174,8 +175,10 @@ function legacy_pattern(arm: MatchCase): MatchPattern {
 		case_name = ((mv as AccessNode).access as AccessFieldNode).name;
 	}
 	if (case_name !== undefined) {
-		const args: MatchPattern[] | undefined = arm.params?.map((p) =>
-			p === "_" ? { kind: "wild", start } : { kind: "bind", name: p, start },
+		const args: MatchPattern[] | undefined = arm.params?.map((p, j) =>
+			p === "_"
+				? { kind: "wild", start }
+				: { kind: "bind", name: p, start: arm.param_starts?.[j] ?? start },
 		);
 		return { kind: "case", case_node: mv, name: case_name, args, start };
 	}
@@ -229,7 +232,7 @@ function is_settled(p: MatchPattern): boolean {
 function expand(row: Row, i: number, cols: MatchPattern[], occ: Occ): Row {
 	const p = row.pats[i];
 	const binds = row.binds.slice();
-	if (p.kind === "bind") binds.push([p.name, occ.make]);
+	if (p.kind === "bind") binds.push([p.name, occ.make, p.start]);
 	const pats = [...row.pats.slice(0, i), ...cols, ...row.pats.slice(i + 1)];
 	return { pats, guard: row.guard, body: row.body, binds };
 }
@@ -323,6 +326,7 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 		// One payload binding per position: the arms' own name when every
 		// arm binds the same one there, else a hidden name they read.
 		const params: string[] = [];
+		const param_starts: number[] = [];
 		for (let j = 0; j < arity; j++) {
 			const at_j = group.map((r) => {
 				const q = r.pats[col];
@@ -333,6 +337,7 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 				first_bind?.kind === "bind" &&
 				at_j.every((q) => q?.kind === "bind" && q.name === first_bind.name);
 			params.push(shared ? first_bind.name : `__mp_${ctx.status.var_name_counter.value++}`);
+			param_starts.push(shared ? first_bind.start : -1);
 		}
 		const sub_occs: Occ[] = params.map((param, j) => ({
 			make: () => new ValueNode(ctx.start, param),
@@ -367,7 +372,12 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 			[...occs.slice(0, col), ...sub_occs, ...occs.slice(col + 1)],
 			ctx,
 		);
-		match.cases.push({ match_value: new ValueNode(ctx.start, `.${name}`), branch, params });
+		match.cases.push({
+			match_value: new ValueNode(ctx.start, `.${name}`),
+			branch,
+			params,
+			param_starts,
+		});
 	}
 	if (names.length < enum_node.cases.length) {
 		const rest = rows.filter((r) => is_settled(r.pats[col])).map((r) => expand(r, col, [], occ));
@@ -505,7 +515,11 @@ function test_condition(
 }
 
 /** A clone of `node` with every bound name replaced by its occurrence read. */
-function instantiate(node: BaseNode, binds: [string, () => BaseNode][], ctx: Ctx): BaseNode {
+function instantiate(
+	node: BaseNode,
+	binds: [string, () => BaseNode, number][],
+	ctx: Ctx,
+): BaseNode {
 	// The first use of an arm's body (or guard) takes the original node —
 	// the common case of an arm reached on one path is checked and built
 	// exactly as written. Later uses clone a pristine copy taken before the
@@ -518,7 +532,7 @@ function instantiate(node: BaseNode, binds: [string, () => BaseNode][], ctx: Ctx
 		ctx.pristine.set(node, clone_node(node));
 		copy = node;
 	}
-	for (const [name, make] of binds) {
+	for (const [name, make, bind_start] of binds) {
 		const read = make();
 		if (read.node_type === "value" && (read as ValueNode).value === name) continue;
 		if (redeclares(copy, name)) {
@@ -530,27 +544,34 @@ function instantiate(node: BaseNode, binds: [string, () => BaseNode][], ctx: Ctx
 			ctx.failed = true;
 			continue;
 		}
-		substitute(copy, name, make);
+		substitute(copy, name, make, bind_start);
 	}
 	return copy;
 }
 
 const SKIP = new Set(["parent", "scope", "type", "resolved_function"]);
 
-function substitute(node: BaseNode, name: string, make: () => BaseNode) {
+function substitute(node: BaseNode, name: string, make: () => BaseNode, bind_start: number) {
 	const is_ref = (v: unknown) =>
 		is_ast_node(v) && v.node_type === "value" && (v as ValueNode).value === name;
+	// The read takes the reference's place; the editor index (lsp/) still
+	// shows the name there, pointing at the binding.
+	const read_for = (v: unknown): BaseNode => {
+		const read = make();
+		read.source_binding = { name, def_start: bind_start, ref_start: (v as BaseNode).start };
+		return read;
+	};
 	const visit_object = (obj: Record<string, unknown>) => {
 		for (const key in obj) {
 			if (SKIP.has(key)) continue;
 			const v = obj[key];
 			if (Array.isArray(v)) {
 				for (let i = 0; i < v.length; i++) {
-					if (is_ref(v[i])) v[i] = make();
+					if (is_ref(v[i])) v[i] = read_for(v[i]);
 					else if (v[i] && typeof v[i] === "object") visit_object(v[i] as Record<string, unknown>);
 				}
 			} else if (is_ref(v)) {
-				obj[key] = make();
+				obj[key] = read_for(v);
 			} else if (v && typeof v === "object") {
 				visit_object(v as Record<string, unknown>);
 			}

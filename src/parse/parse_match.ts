@@ -56,6 +56,7 @@ export default function parse_match(status: ParseStatus): MatchNode {
 				match_value: arm.value,
 				branch,
 				params: arm.params,
+				param_starts: arm.param_starts,
 				pattern: arm.pattern,
 				guard: arm.guard,
 			});
@@ -121,6 +122,7 @@ export function parse_try(status: ParseStatus): MatchNode {
 				match_value: pattern.value,
 				branch,
 				params: pattern.params,
+				param_starts: pattern.param_starts,
 			});
 		}
 	}
@@ -135,7 +137,11 @@ export function parse_try(status: ParseStatus): MatchNode {
 // Parse a match case pattern: an enum case reference (`.caseName`, `Enum.caseName`,
 // or bare `caseName`) optionally followed by `(binding, binding, ...)` that binds
 // the case's associated data to local names inside the branch.
-function parse_match_case_pattern(status: ParseStatus): { value: BaseNode; params: string[] } {
+function parse_match_case_pattern(status: ParseStatus): {
+	value: BaseNode;
+	params: string[];
+	param_starts: number[];
+} {
 	const start = get_index(status);
 	let value: BaseNode;
 
@@ -166,17 +172,20 @@ function parse_match_case_pattern(status: ParseStatus): { value: BaseNode; param
 	}
 
 	const params: string[] = [];
+	const param_starts: number[] = [];
 	if (accept("(", status)) {
 		if (peek_current(status) !== ")") {
+			param_starts.push(get_index(status));
 			params.push(consume_name(status));
 			while (accept(",", status)) {
+				param_starts.push(get_index(status));
 				params.push(consume_name(status));
 			}
 		}
 		expect(")", status);
 	}
 
-	return { value, params };
+	return { value, params, param_starts };
 }
 
 function parse_match_branch(status: ParseStatus): BranchNode | null {
@@ -242,6 +251,7 @@ function parse_match_branch(status: ParseStatus): BranchNode | null {
 function parse_match_arm_pattern(status: ParseStatus): {
 	value: BaseNode;
 	params?: string[];
+	param_starts?: number[];
 	pattern?: MatchPattern;
 	guard?: BaseNode;
 } {
@@ -267,7 +277,7 @@ function parse_match_arm_pattern(status: ParseStatus): {
 interface TopAlt {
 	pattern: MatchPattern;
 	/** The legacy arm shape, when this alternative is a plain one-level arm. */
-	legacy?: { value: BaseNode; params: string[] };
+	legacy?: { value: BaseNode; params: string[]; param_starts?: number[] };
 }
 
 const PATTERN_END = new Set([",", "&&", "->", "{", "=>", "let", ")", "]"]);
@@ -297,6 +307,7 @@ function parse_top_alt(status: ParseStatus): TopAlt {
 			? {
 					value: pattern.case_node,
 					params: (args ?? []).map((a) => (a.kind === "bind" ? a.name : "_")),
+					param_starts: (args ?? []).map((a) => a.start),
 				}
 			: undefined;
 		return { pattern, legacy };

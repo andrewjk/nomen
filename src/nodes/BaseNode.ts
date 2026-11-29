@@ -30,6 +30,15 @@ export default class BaseNode {
 	spawn_of?: number;
 
 	/**
+	 * Set on the read a match-pattern lowering put in place of a binding's
+	 * use (check/utils/match_patterns.ts): the binding's name, where the
+	 * pattern writes it, and where this use was written. The editor index
+	 * (lsp/) shows the use as a reference to the binding; nothing else
+	 * reads it.
+	 */
+	source_binding?: { name: string; def_start: number; ref_start: number };
+
+	/**
 	 * Attributes attached to this declaration — `@Name("user_name")` lines
 	 * directly above it (stage 3, docs/COMPTIME.md D1). Present on
 	 * struct, field and function declarations; pure metadata surfaced

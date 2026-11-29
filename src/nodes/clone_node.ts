@@ -23,6 +23,7 @@ import ImportNode from "./ImportNode.ts";
 import IndexNode from "./IndexNode.ts";
 import LetNode from "./LetNode.ts";
 import MatchNode from "./MatchNode.ts";
+import type { MatchPattern } from "./MatchPattern.ts";
 import NestedBlockNode from "./NestedBlockNode.ts";
 import OperationNode from "./OperationNode.ts";
 import PanicNode from "./PanicNode.ts";
@@ -85,6 +86,28 @@ function copy_namespace_stamps(
 ): void {
 	c.namespace = n.namespace;
 	c.file_id = n.file_id;
+}
+
+/** A match arm pattern, with its literal/range/case nodes cloned. */
+function clone_pattern(p: MatchPattern): MatchPattern {
+	switch (p.kind) {
+		case "wild":
+		case "bind":
+			return { ...p };
+		case "value":
+			return { ...p, node: clone_node(p.node) };
+		case "range":
+			return { ...p, low: clone_node(p.low), high: clone_node(p.high) };
+		case "case":
+			return { ...p, case_node: clone_node(p.case_node), args: p.args?.map(clone_pattern) };
+		case "struct":
+			return {
+				...p,
+				fields: p.fields.map((f) => ({ name: f.name, pattern: clone_pattern(f.pattern) })),
+			};
+		case "or":
+			return { ...p, alts: p.alts.map(clone_pattern) };
+	}
 }
 
 export default function clone_node(node: BaseNode): BaseNode {
@@ -313,6 +336,9 @@ export default function clone_node(node: BaseNode): BaseNode {
 				match_value: clone_node(mc.match_value),
 				branch: clone_node(mc.branch) as BranchNode,
 				params: mc.params ? [...mc.params] : undefined,
+				param_starts: mc.param_starts ? [...mc.param_starts] : undefined,
+				pattern: mc.pattern ? clone_pattern(mc.pattern) : undefined,
+				guard: mc.guard ? clone_node(mc.guard) : undefined,
 			}));
 			const c = new MatchNode(
 				n.start,

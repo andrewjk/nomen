@@ -240,7 +240,25 @@ func greet = (string name) {                  // block body; out void omitted
 pub func main = (Init init) { ... }           // program entry point
 ```
 
-Special function names: `#init` (constructor), `#destroy` (auto-raii destructor).
+Special function names: `#init` (constructor), `#destroy` (auto-raii destructor),
+and the operator functions `#op_add` (`+`), `#op_sub`, `#op_mul`, `#op_div`,
+`#op_mod`, `#op_eq` (`==`), `#op_ne` and `#op_cmp` — a three-way compare
+returning a negative, zero or positive `int`, which gives a struct all of `<`,
+`<=`, `>` and `>=` (in generic code too).
+
+A method can take its own type parameters, bound per call from the
+arguments, the expected type, or written ones (`p.map<string>(f)`):
+
+```nomen
+mv struct Pair<T> {
+	var T first
+	var T second
+
+	pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+		return Pair<U>(f(self.first), f(self.second))
+	}
+}
+```
 
 ### Control flow
 
@@ -249,12 +267,72 @@ if cond { ... }
 switch {
 	case x == 0 { ... }
 	case x == 1 { ... }
-	else { ... }
+	case _ { ... }              // catch-all (there is no `else` arm)
 }
 for i of 0 .. 10 { ... }       // exclusive range
 for item of array { ... }
 while cond { ... }
 while cond; update { ... }     // post-statement (e.g. while i < n; i += 1)
+```
+
+`match` compares one value against patterns, top to bottom. `->` gives a
+one-line arm's value; `{ }` is a block arm. A match on an enum or `bool` must
+cover every case; on anything else, a `case _` arm is needed when the match
+is a value.
+
+```nomen
+enum Shape {
+	case circle(int radius)
+	case rect(int w, int h)
+	case dot
+}
+
+struct Point {
+	var int x
+	var int y
+}
+
+func describe = (Shape s, out string) {
+	return match s {
+		case .rect(w, h) && w == h -> "square"    // guard: the arm needs it to hold
+		case .circle(r), .rect(r, _) -> "size \{r}"  // or-pattern: same names in each
+		case .dot -> "dot"
+	}
+}
+
+func grade = (int score, out string) {
+	return match score {
+		case 90..=100 -> "A"                     // `..=` includes the end (patterns only)
+		case 80..90 -> "B"                       // `..` excludes it
+		case _ -> "C"
+	}
+}
+
+func where = (Point p, out string) {
+	return match p {
+		case [x = 0, y = 0] -> "origin"          // struct pattern: test fields by name
+		case [x = 0, y] -> "on the y axis at \{y}"  // a bare field name binds it
+		case _ -> "elsewhere"
+	}
+}
+```
+
+`??` (nullable) and `!!` (a `T ! E` result) can take an exit instead of a
+fallback value — `return`, `break`, `continue`, `panic("…")` or
+`todo("…")`. The binding gets the value; the exit runs when there is none:
+
+```nomen
+func find = (int id, out int?) {
+	if id == 1 {
+		return 10
+	}
+	return null
+}
+
+func doubled = (int id, out int) {
+	const n = find(id) ?? return -1     // n is non-null from here on
+	return n * 2
+}
 ```
 
 ### Structs
@@ -325,6 +403,27 @@ nums.at(0)                     // 1
 nums.set(0, 99)
 const typed = Array<int>(1, 2, 3)
 for n of nums { Console.write("\{n}\n") }
+```
+
+### Channels
+
+`Channel<T>` is a typed, thread-safe FIFO queue for passing values between
+tasks: `send` and `receive` are checked against `T`, and `receive()` blocks
+until a value arrives (inside a `Fiber` it parks instead). `T` is a number,
+`bool`, `char`, enum, `string`, struct, array or nullable.
+
+```nomen
+var ch = Channel<int>()
+
+func producer = (Channel<int> c) {
+	c.send(101)
+}
+
+async {
+	Thread(producer(ch)).start()
+}
+
+const v = ch.receive()   // an int
 ```
 
 ### Compile-time embedding

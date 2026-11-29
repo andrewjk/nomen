@@ -19,6 +19,8 @@ import type GroupedNode from "../../src/nodes/GroupedNode.ts";
 import type IfElseNode from "../../src/nodes/IfElseNode.ts";
 import type LetNode from "../../src/nodes/LetNode.ts";
 import type MatchNode from "../../src/nodes/MatchNode.ts";
+import type { MatchCase } from "../../src/nodes/MatchNode.ts";
+import type { MatchPattern } from "../../src/nodes/MatchPattern.ts";
 import type OperationNode from "../../src/nodes/OperationNode.ts";
 import type ParameterNode from "../../src/nodes/ParameterNode.ts";
 import type RangeNode from "../../src/nodes/RangeNode.ts";
@@ -532,6 +534,9 @@ class Builder {
 		// string) into synthesized declarations, which still hold the original
 		// nodes — and so the original offsets.
 		for (const allocation of node.allocations || []) this.walk(allocation);
+		// A match binding's use that the checker's pattern lowering replaced
+		// with a read of the matched value: the name is still written here.
+		if (node.source_binding) return this.add_binding_ref(node.source_binding, node);
 		switch (node.node_type) {
 			case "struct":
 			case "trait": {
@@ -628,7 +633,11 @@ class Builder {
 				this.walk(match.value);
 				for (const branch of match.cases) {
 					this.walk(branch.match_value);
+					this.scopes.push(new Map());
+					this.define_match_bindings(branch);
+					this.walk(branch.guard);
 					this.walk_branch(branch.branch);
+					this.scopes.pop();
 				}
 				this.walk_branch(match.else_branch);
 				return;
@@ -779,6 +788,69 @@ class Builder {
 			this.add_type_ref({ name: trait } as Type, trait_start);
 			search_from = trait_start + trait.length;
 		}
+	}
+
+	/**
+	 * A match arm's bindings — `case .rect(w, h)`, `case [x = 0, y]`,
+	 * `case .some(.circle(r))` — at the names' own offsets. A lowered arm
+	 * (check/utils/match_patterns.ts) keeps the written names it shares in
+	 * `params`/`param_starts` (made-up ones are -1); an arm the checker
+	 * left alone (a generic body) still holds its `pattern`.
+	 */
+	private define_match_bindings(branch: MatchCase): void {
+		const names: [string, number][] = [];
+		(branch.params ?? []).forEach((name, i) => {
+			const start = branch.param_starts?.[i] ?? -1;
+			if (start >= 0 && name !== "_") names.push([name, start]);
+		});
+		const visit = (p: MatchPattern | undefined): void => {
+			if (!p) return;
+			switch (p.kind) {
+				case "bind":
+					names.push([p.name, p.start]);
+					return;
+				case "case":
+					for (const arg of p.args ?? []) visit(arg);
+					return;
+				case "struct":
+					for (const field of p.fields) visit(field.pattern);
+					return;
+				case "or":
+					for (const alt of p.alts) visit(alt);
+					return;
+			}
+		};
+		visit(branch.pattern);
+		for (const [name, start] of names) {
+			if (this.word_at(start) !== name) continue;
+			this.scopes.at(-1)?.set(name, this.binding_def(name, start));
+		}
+	}
+
+	private binding_def(name: string, start: number, type?: Type): Def {
+		return this.add_def({
+			name,
+			kind: "variable",
+			start,
+			length: name.length,
+			signature: type?.name ? `const ${this.type_text(type)} ${name}` : `const ${name}`,
+			type: type?.name ? type : undefined,
+			func_start: this.func_start,
+		});
+	}
+
+	private add_binding_ref(
+		binding: { name: string; def_start: number; ref_start: number },
+		read: BaseNode,
+	): void {
+		if (this.word_at(binding.def_start) !== binding.name) return;
+		if (this.word_at(binding.ref_start) !== binding.name) return;
+		const def = this.binding_def(binding.name, binding.def_start, this.type_of(read));
+		if (!def.type && this.type_of(read)?.name) {
+			def.type = this.type_of(read);
+			def.signature = `const ${this.type_text(def.type!)} ${binding.name}`;
+		}
+		this.add_ref(binding.ref_start, binding.name.length, def);
 	}
 
 	private define_binding(node: ValueNode | undefined, type?: Type): void {
