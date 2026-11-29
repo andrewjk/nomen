@@ -596,8 +596,10 @@ the checker rewrites `var b = a` (or `= h.xs`) to `a.copy()`, and `b = a` /
   known length, so `b.at(2)` fails "Parameter constraint cannot be verified"
   even though `copy`'s contract says `out.length == self.length`. Declaring
   `var int[3] b = a.copy()` works around it.
-- **JS doesn't build an array from a range.** `var a = 0 .. 3` lowers to
-  `__skip("expression range")`, so any read of `a` throws.
+- **A range with runtime bounds can't be an array value on aarch64.**
+  `func span = (int lo, int hi, out Array<int>) { return lo .. hi }` fails
+  with "asm: unparseable instruction — /* dynamic range */". Constant-bound
+  ranges build everywhere (`test/range_array.test.ts`).
 
 ## Use Fira Code in the bitmap share-card fallback
 

@@ -163,6 +163,14 @@ function __set_get(set, value) {
 	return set.get(value);
 }
 
+// An array built from a range (var a = 0 .. 3): the half-open run of
+// integers from start up to (not including) end.
+function __range(start, end) {
+	const out = [];
+	for (let i = start; i < end; i++) out.push(i);
+	return out;
+}
+
 function __array_with(value, count) {
 	const n = Number(count);
 	const out = [];

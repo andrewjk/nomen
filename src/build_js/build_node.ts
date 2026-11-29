@@ -13,6 +13,7 @@ import type GroupedNode from "../nodes/GroupedNode.ts";
 import type IfElseNode from "../nodes/IfElseNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type PanicNode from "../nodes/PanicNode.ts";
+import type RangeNode from "../nodes/RangeNode.ts";
 import type ReturnNode from "../nodes/ReturnNode.ts";
 import type SpawnNode from "../nodes/SpawnNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
@@ -181,6 +182,10 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 			return build_function_call_node(node as FunctionCallNode, status);
 		case "array":
 			return build_array_values_node(node as ArrayValuesNode, status);
+		case "range": {
+			const range = node as RangeNode;
+			return `__range(${expr(range.left_value, status)}, ${expr(range.right_value, status)})`;
+		}
 		case "async_block":
 			return build_async_block_expression(node as AsyncBlockNode, status);
 		case "spawn":

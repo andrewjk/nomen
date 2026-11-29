@@ -3069,7 +3069,25 @@ export default function build_declaration_node(
 		} else if (node.value && node.value.node_type === "range") {
 			// The length word ahead of the elements ([symbol - 8]), as below.
 			const range_len = compute_range_length(node.value as RangeNode);
-			if (status.function_return_label) {
+			const range_values = range_to_values(node.value as RangeNode);
+			if (status.function_return_label && node.declaration === "var" && range_values) {
+				// A `var` is written (`b.set(…)`), so it lives in the frame like
+				// a `var` literal — function data sits in read-only __TEXT.
+				const offset = alloc_array_with_prefix(status, range_values.length, size);
+				status.stack_offsets!.set(node.name, offset);
+				range_values.forEach((value, i) => {
+					emit_int_immediate(status, value);
+					if (size === 1) {
+						emit_asm(status, `strb w0, [x29, #${offset + i}]\n`);
+					} else if (size === 2) {
+						emit_asm(status, `strh w0, [x29, #${offset + i * 2}]\n`);
+					} else if (size === 4) {
+						emit_asm(status, `str w0, [x29, #${offset + i * 4}]\n`);
+					} else {
+						emit_asm(status, `str x0, [x29, #${offset + i * size}]\n`);
+					}
+				});
+			} else if (status.function_return_label) {
 				const range_str = evaluate_range_static(node.value as RangeNode);
 				if (range_str !== null) {
 					emit_data(status, `.quad ${range_len}\n`);
