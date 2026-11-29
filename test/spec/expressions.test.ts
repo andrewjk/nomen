@@ -445,6 +445,22 @@ if str.length == 11 {
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("view string[] is a view of string elements", () => {
+		const input = `
+func total_length = (view string[] words, out int) {
+    var t = 0
+    for w of words {
+        t = t + w.length
+    }
+    return t
+}
+
+const words = ["a", "bb", "ccc"]
+const n = total_length(words.slice(0, 2))
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("array and list slices return a view of elements", () => {
 		const input = `
 const nums = [10, 20, 30, 40, 50]

@@ -58,13 +58,30 @@ export default function check_type_and_value_match(
 		) {
 			// A view of string ELEMENTS (`words.slice(0, 2)`) into a `view
 			// string` (a view of one string's chars): the elements would be
-			// read as chars. A parameter can't spell an element view yet.
+			// read as chars (spell the parameter `view string[]`).
 			add_error_message(
 				status,
 				i,
 				node_type,
 				`a view of ${value_type.name} elements`,
 				`a view of a string's chars`,
+			);
+		} else if (
+			effective_target.is_view &&
+			effective_target.name === "string" &&
+			effective_target.view_of_elements &&
+			value_type.name === "string" &&
+			!value_type.is_array &&
+			!(value_type.is_view && value_type.view_of_elements)
+		) {
+			// A string (or a view of its chars) into a `view string[]` (a view
+			// of string ELEMENTS): its chars would be read as strings.
+			add_error_message(
+				status,
+				i,
+				node_type,
+				value_type.is_view ? `a view of a string's chars` : "a string",
+				`a view of string elements`,
 			);
 		} else if (
 			effective_target.is_view &&

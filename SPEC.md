@@ -3772,6 +3772,25 @@ A `view T` is always a slice of `T` elements, even when `T` is a struct: a
 its fields are read through an element (`ps.at(i).x`). To borrow one struct,
 take a plain `Point` parameter.
 
+A `view string` is a view of one string's chars. A view of string
+_elements_ — what slicing a `string[]` gives — is spelled `view string[]`
+(or `view Array<string>`); passing one where the other is expected is a type
+mismatch. For other element types the array spelling means the same as the
+plain one (`view int[]` is `view int`), and `view int[][]` views rows:
+
+```
+func total_length = (view string[] words, out int) {
+    var t = 0
+    for w of words {
+        t = t + w.length
+    }
+    return t
+}
+
+const words = ["a", "bb", "ccc"]
+const n = total_length(words.slice(0, 2))   // 3
+```
+
 A view binding must be declared with the `view` keyword so the borrow
 semantics are visible at the declaration site. `view` alone is an immutable
 (const) view; `var view` is a mutable view you can re-point at another slice.

@@ -847,18 +847,6 @@ frees the buffer, and so does a field reassignment
   references the parameter name as a symbol. Seen while fixing the
   `Map.copy()` leak, which was fixed another way.
 
-## `view string` parameters can't hold a string array's view
-
-A `view string` parameter always means a view of a string's chars, so
-`func f = (view string v)` called with `words.slice(0, 2)` (a `string[]`)
-would read its elements as chars. Local views know which they are
-(`Type.view_of_elements`, set by `slice` on an array), but a parameter
-annotation has no spelling for "a view of strings". Needs syntax, e.g. a
-distinct element-view annotation. Seen while adding `for ... of` over views.
-Passing an element view to a `view string` parameter is now a type mismatch
-(check_type_and_value_match), so the garbage read can't happen; what's left is
-the spelling that would let a parameter accept one.
-
 ## Early-exit coalesce: deferred shapes
 
 `x ?? return` / `r !! return` (also `break`/`continue`) is a post-parse
