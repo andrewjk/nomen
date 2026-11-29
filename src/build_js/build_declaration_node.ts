@@ -19,11 +19,13 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	const raw = node.value ? expr(node.value, status) : zero_value(node.type);
 	// An owning binding of a `mv` struct array element (checker-stamped
 	// `copy_on_bind`) is a deep copy here too: a JS read aliases the object.
-	const copied = !node.value
-		? raw
-		: node.copy_on_bind && !node.is_ref_binding
-			? `__copy(${raw})`
-			: copy_for_owner(raw, node.value, node.type?.name, status);
+	// A `ref` binding (`ref v = map.get_or_panic(k)`) is the element itself.
+	const copied =
+		!node.value || node.is_ref_binding
+			? raw
+			: node.copy_on_bind
+				? `__copy(${raw})`
+				: copy_for_owner(raw, node.value, node.type?.name, status);
 	const value = node.value ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
 }

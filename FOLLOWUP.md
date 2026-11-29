@@ -834,12 +834,12 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **`Map.copy()` on JS shares its values.** The JS lowering is `new
-  __VMap(m)`, a shallow copy: a `Map<string, S>` copy holds the same `S`
-  objects, so a write through a `ref` element borrow of one map shows in
-  the other. Plain element reads copy (`copy_for_owner` in
-  `src/build_js/types.ts`), so only the borrow forms can see it. Not
-  reproduced; seen while fixing JS `List` element reads.
+- **`Map.copy()` of `mv` struct values leaks on aarch64.** `var c =
+  mm.copy()` (`Map<string, S>`, `mv struct S { mv Map<string, int> m; var
+  int n }`) reports "LEAK: 14 allocation(s)": the copy's values are freed
+  with `Buffer_S_destroy`, which doesn't destroy each element's inner map.
+  Already the case before this session's commits (7893fd72). C wasn't
+  checked. Seen while fixing JS `Map.copy`.
 
 ## `view string` parameters can't hold a string array's view
 

@@ -146,7 +146,7 @@ export function set_method(name: string, set: string, args: string[]): string | 
 		case "remove":
 			return `${set}.delete(${args[0]})`;
 		case "copy":
-			return `new __VSet(${set})`;
+			return `__copy(${set})`;
 		case "length":
 			return `BigInt(${set}.size)`;
 	}
@@ -170,8 +170,10 @@ export function map_method(name: string, map: string, args: string[]): string | 
 			return `${map}.has(${args[0]})`;
 		case "remove":
 			return `${map}.delete(${args[0]})`;
+		// A deep copy: the copy owns its own values (a struct value is a JS
+		// object, which `new __VMap(map)` would share).
 		case "copy":
-			return `new __VMap(${map})`;
+			return `__copy(${map})`;
 		case "length":
 			return `BigInt(${map}.size)`;
 	}
