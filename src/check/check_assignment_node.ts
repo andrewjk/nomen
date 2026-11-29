@@ -123,6 +123,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		return true;
 	};
 	let elements: BaseNode[];
+	let unproven_source: string | undefined;
 	if (right.node_type === "array") {
 		elements = (right as ArrayValuesNode).values;
 		if (elements.length !== length) return wrong_length(elements.length);
@@ -130,10 +131,23 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		const probe = clone_node(right);
 		if (!check_node(probe, status)) return false;
 		const rt = type_from_value_node(probe, status);
-		if (!is_fixed_array(rt) || rt.name !== lt.name) return false;
-		const right_length = static_length(rt);
+		if (
+			!rt?.is_array ||
+			rt.elem ||
+			rt.is_view ||
+			rt.is_ref ||
+			rt.is_nullable_array ||
+			rt.name !== lt.name
+		) {
+			return false;
+		}
+		// A fixed-size source of a known length must match. A source whose
+		// length isn't static (an `int[]` param, an `Array<int>`) is copied
+		// too: its `.at(i)` reads must then be provable, which is reported
+		// as one error below.
+		const right_length = is_fixed_array(rt) ? static_length(rt) : NaN;
 		if (!isNaN(right_length) && right_length !== length) return wrong_length(right_length);
-		if (right_length !== length) return false;
+		unproven_source = isNaN(right_length) ? expr_to_string(right, status) : undefined;
 		elements = [];
 		for (let i = 0; i < length; i++) {
 			elements.push(
@@ -161,7 +175,25 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 	);
 	const block = new NestedBlockNode(start, stores);
 	parent.statements[index] = block;
-	return check_node(block, status);
+	const errors_before = status.errors.length;
+	const ok = check_node(block, status);
+	if (unproven_source !== undefined) {
+		const added = status.errors.splice(errors_before);
+		const unproven = added.filter((e) =>
+			e.message.startsWith("Parameter constraint cannot be verified"),
+		);
+		status.errors.push(...added.filter((e) => !unproven.includes(e)));
+		if (unproven.length > 0) {
+			add_error(
+				status,
+				`Assigning to ${lt.name}[${length}] copies ${length} elements, but '${unproven_source}' ` +
+					`isn't known to hold ${length} --> constrain its length (\`${unproven_source}.length == ${length}\`)`,
+				right.start,
+			);
+			return false;
+		}
+	}
+	return ok;
 }
 
 function is_fixed_array(t: Type | undefined): t is Type {
