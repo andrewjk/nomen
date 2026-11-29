@@ -67,7 +67,7 @@ import build_value_node from "./build_value_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import build_lambda_value from "./utils/build_lambda_value.ts";
-import { statement_ends_with_block } from "./utils/statement_tail.ts";
+import { discard_use_suffix, statement_ends_with_block } from "./utils/statement_tail.ts";
 
 export default function build_node(node: BaseNode, status: BuildStatus, with_semicolon = false) {
 	// Build any associated declarations first, e.g. for function call params that
@@ -324,5 +324,6 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			status.code += status.pending_mv_owns_sets.join("\n") + "\n";
 			status.pending_mv_owns_sets.length = 0;
 		}
+		status.code += discard_use_suffix(node);
 	}
 }

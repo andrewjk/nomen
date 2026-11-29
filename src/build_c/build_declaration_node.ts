@@ -72,6 +72,7 @@ import c_type from "./utils/c_type.ts";
 import { ensure_closure_runtime, materialize_func_value } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
+import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, is_view_value } from "./utils/view_value.ts";
 
@@ -943,7 +944,7 @@ export default function build_declaration_node(
 				// have no return path.
 				if (!node.is_module_init) {
 					const flag = `_mv_owns_${safe_name}`;
-					status.code += `unsigned char ${flag} = 0;\n`;
+					status.code += mv_owns_flag_decl(flag);
 					if (!status.c_mv_owns_flags) status.c_mv_owns_flags = new Map();
 					status.c_mv_owns_flags.set(node.name, flag);
 				}
@@ -968,7 +969,7 @@ export default function build_declaration_node(
 				struct_needs_destroy_by_name(mv_decl_struct.name, status)
 			) {
 				const flag = `_mv_owns_${safe_name}`;
-				status.code += `unsigned char ${flag} = 0;\n`;
+				status.code += mv_owns_flag_decl(flag);
 				if (!status.c_mv_owns_flags) status.c_mv_owns_flags = new Map();
 				status.c_mv_owns_flags.set(node.name, flag);
 			}

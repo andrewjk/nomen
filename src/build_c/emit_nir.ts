@@ -30,7 +30,7 @@ import build_switch_node from "./build_switch_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
-import { statement_ends_with_block } from "./utils/statement_tail.ts";
+import { discard_use_suffix, statement_ends_with_block } from "./utils/statement_tail.ts";
 
 /**
  * NIR-driven emission — C BACKEND (ASM_PLAN phase 4, canonical-IR stage 2+).
@@ -274,6 +274,7 @@ function with_semicolon_tail(status: BuildStatus, node?: BaseNode): void {
 		status.code += status.pending_mv_owns_sets.join("\n") + "\n";
 		status.pending_mv_owns_sets.length = 0;
 	}
+	status.code += discard_use_suffix(node);
 }
 
 /**

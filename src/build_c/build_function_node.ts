@@ -42,6 +42,7 @@ import c_type from "./utils/c_type.ts";
 import { emit_closure_env_type } from "./utils/closure_env.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_enum_in_order, { emit_enum_deps_for_struct } from "./utils/emit_enum_in_order.ts";
+import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 
 /**
@@ -342,7 +343,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// heap_strings seed) runs in the param walk below.
 	for (const p of node.params) {
 		if (param_is_string_transfer(node, p)) {
-			status.code += `unsigned char _mv_owns_${c_function_name(p.name)} = 0;\n`;
+			status.code += mv_owns_flag_decl(`_mv_owns_${c_function_name(p.name)}`);
 		}
 	}
 

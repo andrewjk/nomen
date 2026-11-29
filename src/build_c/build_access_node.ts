@@ -51,6 +51,7 @@ import {
 	next_lambda_ret_temp,
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import is_decaying_array_arg from "./utils/decaying_array_arg.ts";
 import deep_array_copy_c from "./utils/deep_array_copy.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -192,9 +193,8 @@ function nursery_pointer_expr(target: BaseNode, status: BuildStatus): string {
  * Build a node for use as a vtable dispatch target. The vtable lives at offset
  * 0 of the struct (`_vt`), so `_get_trait_func` needs a POINTER to the struct
  * (not the by-value struct). When the target is the implicit `self` parameter,
- * the build normally renames it to `_self` (the local by-value copy made at
- * function entry) — but for vtable dispatch we need the original `self` pointer
- * param, so emit it directly. A ref/trait/class param is already a pointer; any
+ * it is already that pointer, so emit it directly (a value use would
+ * dereference it). A ref/trait/class param is already a pointer; any
  * other lvalue (local variable) gets its address taken. `&*x` is valid C and
  * simplifies to `x`, so a ref param that slipped through still lands on its
  * pointer.
@@ -2099,7 +2099,9 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						// function call path (build_function_call_node). An
 						// argument that is itself a `ref` param or a class var
 						// (already a pointer) is forwarded as-is; suppress the
-						// dereference build_value_node would emit.
+						// dereference build_value_node would emit. A fixed-size
+						// array passes as itself: it decays to the callee's
+						// element pointer (`&a` would be a `T (*)[N]`).
 						if (access_func.ref_param_indices?.includes(i)) {
 							if (
 								access_func.params[i].node_type === "value" &&
@@ -2107,7 +2109,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 									status.class_vars?.has((access_func.params[i] as ValueNode).value))
 							) {
 								status.suppress_dereference = true;
-							} else {
+							} else if (!is_decaying_array_arg(access_func.params[i], param_type, status)) {
 								status.code += "&";
 							}
 						}

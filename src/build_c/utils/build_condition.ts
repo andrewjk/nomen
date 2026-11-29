@@ -30,30 +30,38 @@ export default function build_condition(node: BaseNode, status: BuildStatus) {
  * Strip outer paren layers that wrap the ENTIRE expression (the opening paren
  * matches only the final character). A layer is removed only when the inner
  * text does not start with `{` — a GCC/clang statement-expression
- * `({ ... })` must keep its wrapper to stay a valid expression. Parens
- * inside string/char literals can only make the scan conservative (they
- * unbalance the depth count, so nothing is stripped), never incorrect.
+ * `({ ... })` must keep its wrapper to stay a valid expression.
  */
 export function strip_outer_parens(expr: string): string {
 	let code = expr.trim();
 	while (code.length > 1 && code.startsWith("(") && code.endsWith(")")) {
-		let depth = 0;
-		let wraps_whole = true;
-		for (let i = 0; i < code.length; i++) {
-			const ch = code[i];
-			if (ch === "(") depth++;
-			else if (ch === ")") {
-				depth--;
-				if (depth === 0 && i < code.length - 1) {
-					wraps_whole = false;
-					break;
-				}
-			}
-		}
-		if (!wraps_whole || depth !== 0) break;
+		if (!opening_paren_wraps_whole(code)) break;
 		const inner = code.slice(1, -1).trim();
 		if (inner.startsWith("{")) break;
 		code = inner;
 	}
 	return code;
+}
+
+/**
+ * True when the `(` at index 0 is closed by the final character. Parens
+ * inside C string and char literals don't count — the condition
+ * `(c == '(')` is fully wrapped (counting the literal's paren left the depth
+ * unbalanced, so `if ((c == '('))` kept its extraneous parens).
+ */
+function opening_paren_wraps_whole(code: string): boolean {
+	let depth = 0;
+	for (let i = 0; i < code.length; i++) {
+		const ch = code[i];
+		if (ch === '"' || ch === "'") {
+			// Skip to the closing quote, stepping over backslash escapes.
+			for (i++; i < code.length && code[i] !== ch; i++) {
+				if (code[i] === "\\") i++;
+			}
+			continue;
+		}
+		if (ch === "(") depth++;
+		else if (ch === ")" && --depth === 0) return i === code.length - 1;
+	}
+	return false;
 }

@@ -864,3 +864,30 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
+
+## Fixed-array refs and returned locals: bugs found during the C `-Wall` cleanup
+
+Found while making the C backend's bench output `-Wall` clean; not fixed there.
+
+- **aarch64: write through a `ref int[N]` param is lost.** `func bump(ref
+  int[3] ns) { ns.at(0) = ns.at(0) + 10 }` on `[1, 2, 3]` leaves `1`
+  (expected `11`). Struct-element arrays (`ref Body[5]`) work.
+- **aarch64: `ref h.bodies` (a struct's fixed-array field) writes garbage**
+  for elements past index 0 (`advance(ref h.bodies, 1)`).
+- **C + aarch64: differently named returned locals.** A function returning
+  `var node = Tree(); ...; return node` in one branch and `var leaf =
+  Tree(); return leaf` in another renames one local to `_return_val`,
+  leaving `use of undeclared identifier 'node'` (C) / an undefined symbol
+  (aarch64). Same-name locals (binarytrees) are fine.
+- **C: `var int[3] copy = row` from a by-value array param** becomes a heap
+  `struct Array_int*`; `bump_row(ref copy)` then passes `&copy`
+  (`struct Array_int **` → `long *`) and crashes. aarch64 prints 3 instead
+  of 103.
+- **C: passing a struct field array by value** (`sum_ps(h.ps)`) hoists
+  `struct P _param_4 = h.ps;`, a compile error.
+- **C: trait arrays** (`var Shape[2] shapes`) fail to compile
+  (`Array_Shape` element type errors).
+- **Checker: `ns.at(0).v = ...` on an `mv struct` element array** reports
+  "Unknown variable: _recv_0".
+- **`-Wextra` noise remains** in bench C output: 135 `-Wunused-parameter`
+  and 3 `-Wsign-compare` (`-Wall` is clean).
