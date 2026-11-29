@@ -154,8 +154,12 @@ pub func main = () {
 		const system = get_library(path.resolve("core"));
 		const errors = parse(
 			`import System
+trait Animal {
+	pub func speak = (self, out string)
+}
+
 mv struct S {
-	mv Map<string, Box<int>> m
+	mv Map<string, Animal> m
 }
 
 func dup = (Array<S> a) {

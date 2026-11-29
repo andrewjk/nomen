@@ -229,17 +229,17 @@ function container_element_args(type: Type, status: CheckStatus): Type[] | undef
  * deep-copy story; undefined for any other type. The library `copy`
  * deep-copies via the per-element contract (Map gates BOTH its key and value
  * args; class/trait elements are rejected — their stored instances would be
- * shared). A `List`'s `Box<T>` elements are the exception: `List.copy()`
- * clones each wrapper (`List.box_clone_at`).
+ * shared). `Box<T>` elements are the exception: `List.copy()` and
+ * `Buffer.copy()` (which `Map` and `Set` copy through) clone each wrapper
+ * (`box_clone_at`).
  */
 function container_copyable(type: Type, status: CheckStatus): boolean | undefined {
 	const elem_args = container_element_args(type, status);
 	if (!elem_args) return undefined;
-	const is_list = type.name === "List" || type.name!.startsWith("List_");
-	if (is_list && elem_args.length === 1 && is_box_type(elem_args[0].name, status.structs)) {
-		return true;
-	}
-	return elem_args.every((arg) => element_copyable(arg, status));
+	return elem_args.every(
+		(arg) =>
+			arg.name === "Box" || is_box_type(arg.name, status.structs) || element_copyable(arg, status),
+	);
 }
 
 /** Whether `type` has (or will get) a deep-copy story: a struct with a

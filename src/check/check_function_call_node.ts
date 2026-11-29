@@ -852,7 +852,10 @@ export function monomorphize(
 		flat_args.some(
 			(arg) =>
 				status.traits.some((tr) => tr.name === arg.name) ||
-				status.structs.some((s) => s.name === arg.name && s.is_class),
+				// A `Box<T>` member copies (`HandleBuffer.copy` clones each wrapper).
+				status.structs.some(
+					(s) => s.name === arg.name && s.is_class && !is_box_type(s.name, status.structs),
+				),
 		);
 	for (const func of generic_struct.functions) {
 		if (func.name === "#init") continue;

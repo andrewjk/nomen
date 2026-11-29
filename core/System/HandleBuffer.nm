@@ -398,6 +398,54 @@ pub mv struct HandleBuffer<T> {
 	}
 
 	/**
+	 * A new buffer of the same capacity, holding a clone of every `Box<T>` in this one
+	 * (empty slots stay empty). Only `Box<T>` elements can be copied: other class and
+	 * trait instances have no clone, and the checker rejects the call.
+	 **/
+	// `Map.copy()` / `Set.copy()` copy their members through here when a key,
+	// value or element is a `Box<T>`. Each slot gets a fresh wrapper with its
+	// own copies of the pointee's owned fields (`<Box_T>_box_clone`), so each
+	// buffer frees only its own wrappers.
+	pub func copy = (self, out HandleBuffer<T>: out.cap == self.cap) {
+		var dst = HandleBuffer<T>()
+		dst.alloc_int(self.cap)
+		var i = 0
+		while i < self.cap; i += 1 {
+			const int h = self.box_clone_int(i)
+			if h != 0 {
+				dst.store_int(i, h)
+			}
+		}
+		return dst
+	}
+
+	// The handle of a clone of the `Box<T>` wrapper in slot `i`, or 0 for an
+	// empty slot (T_BOX_OWNS only; `copy` is the one caller).
+	internal func box_clone_int = (self, int i: i >= 0 && i < self.cap, out int) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_BOX_OWNS
+					return (long)T_box_clone(((T*)(unsigned long long)self->data)[i]);
+				#else
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i. Returns x0 = the clone's handle (the
+				// clone helper passes null through).
+				ldr x9, [x19, #8]
+				ldr x0, [x9, x1, lsl #3]
+				mov x7, #T_BOX_OWNS
+				cbz x7, .Lhandle_box_clone_int_done
+				bl T_box_clone
+				.Lhandle_box_clone_int_done:
+			}
+		}
+	}
+
+	/**
 	 * Store `val` in slot `i`, destroying the object it replaces.
 	 **/
 	// T-typed alias of replace_int: free the outgoing class pointer (destroy +

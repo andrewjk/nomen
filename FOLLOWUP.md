@@ -824,14 +824,13 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **`Array.copy()` rejects elements with no copy story.** Nested arrays,
-  strings, data `mv enum`s, `Box<T>`s and structs with a `copy()` are
-  deep-copied, including structs whose `#init` takes other parameters
-  (`test/array_enum_elements.test.ts`, `test/array_box_elements.test.ts`,
-  `test/copy_init_params.test.ts`), and `List<Box<T>>` fields
-  (`test/list_box_elements.test.ts`). A struct with a `Map`/`Set` of `Box`
-  elements is still rejected (`test/array_copy.test.ts`): their `copy()` has
-  no clone story for `Box` elements, unlike `List` and `Array`.
+- **An array literal of a `mv` struct with a `Map` field double-frees on
+  aarch64.** `const a = [S(m.copy())]` (`mv struct S { mv Map<string, int> m
+}`) prints the right output, then the audit reports "AUDIT-STALE-FREE: 4
+  pointer(s) freed that were not live audit allocations". A plain
+  `const s = S(m.copy())` is clean. Not checked on C (the test stops at the
+  first failing backend). Seen while adding `Map` of `Box` copies
+  (`test/map_box_copy.test.ts`).
 
 ## `view string` parameters can't hold a string array's view
 
