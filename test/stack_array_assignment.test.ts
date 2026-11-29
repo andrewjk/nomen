@@ -1,0 +1,105 @@
+import path from "node:path";
+
+import { expect, test } from "vite-plus/test";
+
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
+import build_and_check_output from "./build_and_check_output";
+
+// Assigning to a fixed-size array copies the elements (SPEC, "Copies, Moves
+// and Borrows"), on aarch64, C (audit leak-checked) and JS. It used to leave
+// the target unchanged on aarch64, fail to build in C for a field source,
+// store garbage into a field target, fail to assemble a literal source on
+// aarch64, and lose the target's index proofs.
+
+const prelude = `import System
+
+struct P {
+	var int k
+}
+
+struct H {
+	var int[2] xs = [1, 2]
+}
+`;
+
+async function run(name: string, body: string, expected: string): Promise<void> {
+	await build_and_check_output(
+		`${prelude}
+pub func main = () {
+	${body}
+	Console.write_line("")
+}
+`,
+		name,
+		expected,
+		true,
+		{ js: true, audit: true },
+	);
+}
+
+test("assigning an array copies it", async () => {
+	await run(
+		"stack_array_assign_var",
+		`var a = [1, 2, 3]
+	var b = [7, 8, 9]
+	b = a
+	b.set(1, 50)
+	a.set(2, 60)
+	Console.write("\\{a.at(1)} \\{a.at(2)} \\{b.at(1)} \\{b.at(2)}")`,
+		"2 60 50 3\n",
+	);
+});
+
+test("fields, struct elements and literals", async () => {
+	await run(
+		"stack_array_assign_sources",
+		`var h = H()
+	var b = [7, 8]
+	b = h.xs
+	h.xs.set(0, 50)
+	var a = [5, 6]
+	var g = H()
+	g.xs = a
+	a.set(0, 70)
+	var ps = [P(1), P(2)]
+	var qs = [P(7), P(8)]
+	qs = ps
+	qs.set(0, P(9))
+	var c = [7, 8, 9]
+	c = [1, 2, 3]
+	Console.write("\\{b.at(0)} \\{g.xs.at(0)} \\{ps.at(0).k} \\{qs.at(0).k} \\{qs.at(1).k} \\{c.at(1)}")`,
+		"1 5 1 9 2 2\n",
+	);
+});
+
+test("an assignment in a loop copies each time", async () => {
+	await run(
+		"stack_array_assign_loop",
+		`var a = [1, 2]
+	var b = [0, 0]
+	for i of 0 .. 3 {
+		b = a
+		a.set(0, i + 10)
+		Console.write("\\{b.at(0)} ")
+	}`,
+		"1 10 11 \n",
+	);
+});
+
+test("the lengths must match, and a const array can't be assigned", () => {
+	const system = get_library(path.resolve("core"));
+	const errors = (body: string) =>
+		parse(`import System\npub func main = () {\n\t${body}\n}\n`, system).errors.map(
+			(e) => e.message,
+		);
+	expect(errors("var b = [7, 8, 9]\n\tconst a = [1, 2]\n\tb = a")).toEqual([
+		"Type mismatch in assignment: int[2] (expected int[3])",
+	]);
+	expect(errors("var b = [7, 8, 9]\n\tb = [1, 2]")).toEqual([
+		"Type mismatch in assignment: int[2] (expected int[3])",
+	]);
+	expect(errors("const b = [7, 8, 9]\n\tconst a = [1, 2, 3]\n\tb = a")).toEqual([
+		"Assignment to const: b",
+	]);
+});

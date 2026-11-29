@@ -42,6 +42,7 @@ import {
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
 import in_function from "./utils/in_function.ts";
+import is_place from "./utils/is_place.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import {
@@ -1680,14 +1681,6 @@ function copy_stack_array_binding(decl: DeclarationNode, status: CheckStatus): v
 	if (!check_node(copy, status)) return;
 	decl.value = copy;
 	if (!decl.type.name) decl.type = clone_type(t);
-}
-
-/** A variable or a field read (`a`, `h.xs`, `h.inner.xs`). */
-function is_place(node: BaseNode): boolean {
-	if (node.node_type === "value") return /^[A-Za-z_]\w*$/.test((node as ValueNode).value);
-	if (node.node_type !== "access") return false;
-	const access = node as AccessNode;
-	return access.access.node_type === "access_field" && is_place(access.target);
 }
 
 /**

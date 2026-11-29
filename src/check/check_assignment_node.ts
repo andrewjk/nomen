@@ -2,11 +2,16 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { ALL_FLOAT_TYPES, ALL_INT_TYPES } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
+import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
+import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type BlockNode from "../nodes/BlockNode.ts";
+import clone_node from "../nodes/clone_node.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type { Operator } from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
@@ -43,6 +48,7 @@ import {
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
 import { hoist_heap_array_literal, is_owned_array_call } from "./utils/hoist_array_temp.ts";
+import is_place from "./utils/is_place.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import {
 	borrowed_param_transfer_error,
@@ -74,6 +80,104 @@ import {
 	view_fields_invalidated,
 	view_source_borrow_info,
 } from "./utils/view_fields.ts";
+
+/** The most elements a fixed-size array assignment copies one by one. */
+const MAX_ELEMENTWISE = 256;
+
+/**
+ * `b = a` (or `b = [1, 2, 3]`, `h.xs = a`) where `b` is a fixed-size array:
+ * the backends can't assign one array's storage to another (aarch64 left
+ * `b` unchanged, C rejects `b = h.xs`, and an inline field took garbage), so
+ * the statement becomes a block of element stores — `b.set(i, a.at(i))`, or
+ * `b.set(i, <literal element i>)` — which every backend builds, and which
+ * leaves `b`'s length (and its index proofs) as they were. Returns false
+ * (the ordinary assignment) for any other shape: strings and nested arrays
+ * keep their own rules, and a source of a different length is left to the
+ * type check.
+ */
+function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus): boolean {
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	if (!parent || !Array.isArray(parent.statements)) return false;
+	const index = parent.statements.indexOf(assign);
+	if (index === -1) return false;
+	const left = assign.left_value;
+	const right = assign.right_value;
+	if (!is_place(left) || right.is_moved) return false;
+	// A `const` target keeps the ordinary assignment's one error.
+	let root = left;
+	while (root.node_type === "access") root = (root as AccessNode).target;
+	const root_name = (root as ValueNode).value;
+	if (status.values.findLast((v) => v.name === root_name)?.declaration === "const") return false;
+	const lt = type_from_value_node(left, status);
+	if (!is_fixed_array(lt) || lt.name === "string") return false;
+	const length = static_length(lt);
+	if (!(length > 0 && length <= MAX_ELEMENTWISE)) return false;
+
+	const start = assign.start;
+	const wrong_length = (got: number): true => {
+		add_error(
+			status,
+			`Type mismatch in assignment: ${lt.name}[${got}] (expected ${lt.name}[${length}])`,
+			right.start,
+		);
+		return true;
+	};
+	let elements: BaseNode[];
+	if (right.node_type === "array") {
+		elements = (right as ArrayValuesNode).values;
+		if (elements.length !== length) return wrong_length(elements.length);
+	} else if (is_place(right)) {
+		const probe = clone_node(right);
+		if (!check_node(probe, status)) return false;
+		const rt = type_from_value_node(probe, status);
+		if (!is_fixed_array(rt) || rt.name !== lt.name) return false;
+		const right_length = static_length(rt);
+		if (!isNaN(right_length) && right_length !== length) return wrong_length(right_length);
+		if (right_length !== length) return false;
+		elements = [];
+		for (let i = 0; i < length; i++) {
+			elements.push(
+				new AccessNode(
+					start,
+					clone_node(right),
+					new AccessFunctionCallNode(start, "at", undefined, [new ValueNode(start, `${i}`)]),
+				),
+			);
+		}
+	} else {
+		return false;
+	}
+
+	const stores = elements.map(
+		(element, i) =>
+			new AccessNode(
+				start,
+				clone_node(left),
+				new AccessFunctionCallNode(start, "set", undefined, [
+					new ValueNode(start, `${i}`),
+					element,
+				]),
+			),
+	);
+	const block = new NestedBlockNode(start, stores);
+	parent.statements[index] = block;
+	return check_node(block, status);
+}
+
+function is_fixed_array(t: Type | undefined): t is Type {
+	return (
+		!!t?.is_array &&
+		t.storage_kind === "stack_array" &&
+		!t.elem &&
+		!t.is_view &&
+		!t.is_ref &&
+		!t.is_nullable_array
+	);
+}
+
+function static_length(t: Type): number {
+	return t.length?.node_type === "value" ? parseInt((t.length as ValueNode).value) : NaN;
+}
 
 export default function check_assignment_node(
 	assign: AssignmentNode,
@@ -112,6 +216,8 @@ export default function check_assignment_node(
 		return false;
 	}
 	status.is_assignment_target = false;
+
+	if (!is_compound && copy_fixed_array_assignment(assign, status)) return true;
 
 	// Declared field effects (FIELD_EFFECTS.md) rule 1: a write through a
 	// clause-bound `ref` parameter (`item.name = …`) must target a declared
