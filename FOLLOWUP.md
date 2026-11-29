@@ -585,16 +585,17 @@ deterministically, single-threaded.
 
 Binding and assigning a fixed-size array copy it on every backend
 (`test/stack_array_binding.test.ts`, `test/stack_array_assignment.test.ts`):
-the checker rewrites `var b = a` to `a.copy()` (a field source to a literal
-of element reads), and `b = a` / `b = [1, 2, 3]` to a block of `b.set(i, …)`
-stores. Still open:
+the checker rewrites `var b = a` (or `= h.xs`) to `a.copy()`, and `b = a` /
+`b = [1, 2, 3]` to a block of `b.set(i, …)` stores. Still open:
 
-- **`.copy()` on a fixed-size array FIELD crashes on aarch64.** The field
-  is stored inline with no length word ahead of it, and the receiver is
-  loaded as if it were a pointer (`ldr x0, [x0, #8]`), so `h.xs.copy()`
-  crashes. That's why a field binding copies element by element; a field
-  longer than 64 elements (or an assignment longer than 256) still shares
-  storage.
+- **An assignment longer than 256 elements still shares storage.** `b = a`
+  lowers to one `b.set(i, …)` per element (`MAX_ELEMENTWISE` in
+  `check_assignment_node.ts`); a longer one takes the plain assignment.
+- **`.copy()` of a fixed-size array forgets its length.** `var b = a.copy()`
+  (`a = [1, 2, 3]`, a local or a field) types `b` as an `Array<int>` with no
+  known length, so `b.at(2)` fails "Parameter constraint cannot be verified"
+  even though `copy`'s contract says `out.length == self.length`. Declaring
+  `var int[3] b = a.copy()` works around it.
 - **A source whose length isn't known statically** (`b = xs`, `xs` an
   `int[]` parameter) still takes the plain assignment.
 - **JS doesn't build an array from a range.** `var a = 0 .. 3` lowers to

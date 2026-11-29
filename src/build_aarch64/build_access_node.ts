@@ -96,6 +96,7 @@ import { get_enum_sret_size } from "./utils/struct_layout.ts";
 import {
 	emit_struct_copy,
 	get_enum_payload_offset,
+	get_field,
 	get_field_offset,
 	get_struct_size,
 	get_type_size,
@@ -901,6 +902,91 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 			break;
 		}
 	}
+}
+
+/**
+ * The compile-time length of a fixed-size array stored INLINE in a struct
+ * field (`struct Holder { var int[3] xs }` → `h.xs`), reached through a
+ * pure field chain that doesn't cross a class pointer. Undefined for every
+ * other receiver.
+ */
+function inline_array_field_length(
+	target: BaseNode,
+	target_type: Type,
+	status: BuildStatus,
+): number | undefined {
+	if (
+		!target_type.is_array ||
+		target_type.is_array_heap ||
+		target_type.elem ||
+		target_type.is_view ||
+		target_type.is_ref ||
+		target.node_type !== "access" ||
+		(target as AccessNode).access.node_type !== "access_field" ||
+		!chain_is_pure_fields(target) ||
+		access_chain_crosses_class(target as AccessNode, status) ||
+		target_type.length?.node_type !== "value"
+	) {
+		return undefined;
+	}
+	// The DECLARED field must be fixed-size (the struct layout's rule: a
+	// written length has a source position). An unsized `T[]` field holds a
+	// pointer; its type may only carry a length stamped from a call.
+	const access = target as AccessNode;
+	const owner = type_from_value_node(access.target);
+	const field = get_field(owner?.name || "", (access.access as AccessFieldNode).name, status);
+	if (field?.type.length?.node_type !== "value" || (field.type.length.start ?? -1) < 0) {
+		return undefined;
+	}
+	const length = Number((target_type.length as ValueNode).value);
+	return Number.isInteger(length) && length > 0 ? length : undefined;
+}
+
+/**
+ * Load an inline fixed-array field as an `Array_<T>` method receiver (x0 =
+ * the first element). Stack and data-section arrays carry their length in
+ * the word at [ptr-8], which the methods read; an inline field has no such
+ * word. So the field's elements are copied into a frame temp laid out
+ * like a stack array (length word, then data), and the temp is passed.
+ * The methods that take this path read `self` without writing it (the only
+ * writer, `set`, is lowered inline). `slice` and `first` never read the
+ * length: they take the field itself, so a view still aliases the field.
+ */
+function emit_inline_array_field_receiver(
+	target: AccessNode,
+	target_type: Type,
+	method_name: string,
+	status: BuildStatus,
+) {
+	const base = get_base_target(target);
+	if (base.node_type === "value") {
+		const name = (base as ValueNode).value;
+		const paramReg = get_param_reg(name, status);
+		if (paramReg) {
+			if (paramReg !== "x0") emit_asm(status, `mov x0, ${paramReg}\n`);
+		} else if (is_local_ref_var(name, status)) {
+			emit_deref_var_address(status, "x0", name);
+		} else {
+			emit_var_address(status, "x0", name);
+		}
+	} else {
+		build_node(base, status);
+		ensure_newline(status);
+	}
+	const offset = compute_field_offset(target, status);
+	if (offset > 0) emit_asm(status, `add x0, x0, #${offset}\n`);
+	if (method_name === "slice" || method_name === "first") return;
+
+	const length = inline_array_field_length(target, target_type, status)!;
+	const bytes = length * pointer_element_size(new Type(target_type.name), status);
+	const slot = allocate_stack_space(status, 8 + bytes, 16);
+	emit_asm(status, `mov x1, x0\n`);
+	emit_asm(status, `add x0, x29, #${slot + 8}\n`);
+	emit_asm(status, `mov x2, #${bytes}\n`);
+	emit_asm(status, `bl _memcpy\n`);
+	emit_asm(status, `mov x9, #${length}\n`);
+	emit_asm(status, `str x9, [x29, #${slot}]\n`);
+	emit_asm(status, `add x0, x29, #${slot + 8}\n`);
 }
 
 function compute_field_offset(node: AccessNode, status: BuildStatus): number {
@@ -3439,6 +3525,13 @@ function build_access_method(
 					}
 				}
 			}
+		} else if (inline_array_field_length(node.target, target_type, status) !== undefined) {
+			emit_inline_array_field_receiver(
+				node.target as AccessNode,
+				target_type,
+				access_func.name,
+				status,
+			);
 		} else if (
 			// A heap `Array<T>` field takes the address path too: its element
 			// name can be simple (`Array<string>`), and a value load of the

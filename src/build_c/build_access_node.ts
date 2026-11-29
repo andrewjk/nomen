@@ -261,6 +261,14 @@ export function build_vtable_target(node: BaseNode, status: BuildStatus) {
 	status.code += "&" + expr;
 }
 
+/** A chain of field accesses rooted at a variable (`h.xs`, `a.b.xs`). */
+function is_field_chain(node: BaseNode): boolean {
+	if (node.node_type !== "access") return false;
+	const access = node as AccessNode;
+	if (access.access.node_type !== "access_field") return false;
+	return access.target.node_type === "value" || is_field_chain(access.target);
+}
+
 /**
  * An Array method's `self` is a `struct Array_<T>*` — header `[0]=_vt`,
  * `[8]=length`, elements at `+16` — which is exactly what a heap receiver
@@ -284,8 +292,27 @@ function array_receiver_wrap(
 	status: BuildStatus,
 ): { prefix: string; self_expr: string; suffix: string } | undefined {
 	if (!target_type?.is_array || !mono_struct_name.startsWith("Array_")) return undefined;
-	if (node.target.node_type !== "value") return undefined;
-	const target_value = (node.target as ValueNode).value;
+	// An inline fixed-size array FIELD (`h.xs`, `struct Holder { var
+	// int[3] xs }`) is a plain C array member: wrap it like a stack local,
+	// from its literal compile-time length.
+	if (is_field_chain(node.target)) {
+		if (target_type.is_array_heap || target_type.length?.node_type !== "value") return undefined;
+		// The DECLARED field must be fixed-size (the struct layout's rule: a
+		// written length has a source position). An unsized `T[]` field holds
+		// a pointer; its type may only carry a length stamped from a call.
+		const field_access = node.target as AccessNode;
+		const owner = type_from_value_node(field_access.target);
+		const field_name = (field_access.access as AccessFieldNode).name;
+		const field = status.structs
+			.find((s) => s.name === owner?.name)
+			?.fields.find((f) => f.name === field_name);
+		if (field?.type.length?.node_type !== "value" || (field.type.length.start ?? -1) < 0) {
+			return undefined;
+		}
+	} else if (node.target.node_type !== "value") {
+		return undefined;
+	}
+	const target_value = node.target.node_type === "value" ? (node.target as ValueNode).value : "";
 	if (target_type.is_array_heap || status.heap_array_vars?.has(target_value)) return undefined;
 	// Element-count expression: the auto_free registration for mv
 	// stack arrays, the checker's stamped compile-time length, or a
