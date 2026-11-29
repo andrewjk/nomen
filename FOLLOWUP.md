@@ -856,9 +856,12 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
 
-## A `Box` call result used inline in an interpolation leaks
+## A `Box<int>` is accepted where an `int` parameter is expected
 
-`Console.write("\{make()}\n")`, where `func make = (out Box<int>)`, prints
-correctly but leaks the returned wrapper ("LEAK: 1 allocation(s)" under the
-audit build). Binding it first (`const m = make()`) frees it. The
-interpolation's call-result temp isn't destroyed when it's a `Box`.
+`func show = (int x)` called as `show(make())` or `const m = make(); show(m)`
+(`func make = (out Box<int>)`) type-checks and passes the box POINTER, so it
+prints an address-like number (`43`) instead of `7` on aarch64. Field and
+method access through a box is transparent (`box.f`), but a bare box in a
+scalar argument slot is neither rejected nor read through. Either reject it
+("pass `b.__value`"-style hint is not user-facing; spell a read) or insert
+the read-through, per SPEC's Box section.

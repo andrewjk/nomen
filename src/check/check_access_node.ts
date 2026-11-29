@@ -234,6 +234,32 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		node.target = new ValueNode(node.target.start, decl.name, target_type);
 	}
 
+	// A `Box<T>` returned by a free function or constructor and used inline
+	// as the receiver (`make().f`, `"\{make()}"` — the interpolation's
+	// `.to_string()` wrap): the transparent access below reads THROUGH the
+	// box, so the box pointer itself is dropped and never destroyed. Hoist
+	// it into a scoped temp, which frees it exactly like `const b = make()`
+	// (the build's declaration rule: a `func_call` class result is owned
+	// unless the callee is scan-detected as borrow-returning).
+	if (
+		node.target.node_type === "func_call" &&
+		!target_type.is_array &&
+		!target_type.is_ref &&
+		!target_type.is_nullable &&
+		is_box_type(target_type.name, status.structs)
+	) {
+		const decl = new DeclarationNode(
+			node.target.start,
+			"private",
+			"const",
+			`_recv_${status.var_name_counter.value++}`,
+			target_type,
+			node.target,
+		);
+		status.allocations.push(decl);
+		node.target = new ValueNode(node.target.start, decl.name, target_type);
+	}
+
 	// Resolve destructuring placeholders (`var [a, b] = expr`) from the RHS
 	// type. A positional binding becomes a tuple field (`._i`), an array
 	// element (direct index), or a struct/class field (`.name`). See
