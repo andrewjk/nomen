@@ -73,14 +73,23 @@ export default function build_for_loop_node(
 			build_node(node.item, status);
 			status.code += "++)\n{\n";
 		} else if (status.traits.find((t) => t.name === node.item.type.name) !== undefined) {
-			// TODO: Handle index iterator variable
+			// A trait array's elements are boxed handles. The item holds the
+			// handle itself, so it dispatches like a class pointer (register it
+			// in class_vars — `&item` would be the address of the local). The
+			// index is named after the item: a bare `i` shadowed a user `i`.
 			const length = type_from_value_node(node.list).length;
-			status.code += `for (int i = 0; i < `;
+			const idx_var = `_idx_${node.item.value}`;
+			status.code += `for (long ${idx_var} = 0; ${idx_var} < `;
 			build_node(length!, status);
-			status.code += `; i++)\n{\n`;
+			status.code += `; ${idx_var}++)\n{\n`;
 			status.code += `void *${node.item.value} = *(`;
+			// A trait-array parameter is already the `void **` element pointer.
+			status.suppress_dereference = node.list.node_type === "value";
 			build_node(node.list!, status);
-			status.code += " + i);\n";
+			status.suppress_dereference = false;
+			status.code += ` + ${idx_var});\n`;
+			if (!status.class_vars) status.class_vars = new Set();
+			status.class_vars.add(node.item.value);
 		} else {
 			const list_type = type_from_value_node(node.list);
 			const element_type = list_type.name || "int";

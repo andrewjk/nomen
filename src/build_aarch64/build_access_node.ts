@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import find_enum, { find_enum_for_case } from "../build_common/find_enum.ts";
+import { is_fixed_array } from "../build_common/layout.ts";
 import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name } from "../build_common/nullable_struct.ts";
@@ -74,6 +75,7 @@ import {
 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_deep_array_copy } from "./utils/deep_array_copy.ts";
+import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
 import { owns_specialized_primitive } from "./utils/owning_buffer_specialize.ts";
 import { emit_index_address, pointer_element_size } from "./utils/ptr_access.ts";
 import { is_auto_inline_method } from "./utils/scan_inline_candidates.ts";
@@ -2073,7 +2075,18 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			is_struct_type(resolved_field_type, status)) ||
 		field_is_enum_with_data;
 
-	if (field_is_struct) {
+	// A fixed-size array field is stored inline: its value is the address of
+	// element 0 (what a `T[N]` parameter takes), not its first word.
+	// Same predicate as the layout: an unsized `T[]` field is a pointer word.
+	const field_is_inline_array =
+		!!field_type_obj &&
+		is_fixed_array(field_type_obj) &&
+		field_type_obj.storage_kind === "stack_array" &&
+		!field_type_obj.is_array_heap &&
+		!field_type_obj.is_ref &&
+		!field_type_obj.is_view;
+
+	if (field_is_struct || field_is_inline_array) {
 		if (offset > 0) {
 			emit_asm(status, `add x0, x0, #${offset}\n`);
 		}
@@ -3688,6 +3701,18 @@ function build_access_method(
 	const arg_builds_in_loop = (i: number): boolean => {
 		if (view_arg_set.has(i) || string_arg_set.has(i) || nullable_scalar_arg_set.has(i)) return true;
 		if ((access_func.ref_param_indices ?? []).includes(i)) return true;
+		// A pointer-slot fixed-array argument builds in the loop (see
+		// emit_fixed_array_arg), so it needs the spill area.
+		if (
+			fixed_array_arg_kind(
+				access_func.params[i],
+				access_callee_params?.[i]?.type,
+				!!access_func.ref_param_indices?.includes(i),
+				status,
+			)
+		) {
+			return true;
+		}
 		// An array argument (`Array<Rec>`) is a pointer, whatever its element.
 		const param_type = (access_func.params[i] as any).type?.is_array
 			? ""
@@ -3828,7 +3853,9 @@ function build_access_method(
 			emit_box_value_struct_arg(status, param, arg_struct, arg_spill_base + arg_slot[i] * 8);
 			continue;
 		}
-		if (is_ref_param) {
+		if (emit_fixed_array_arg(param, access_callee_params?.[i]?.type, !!is_ref_param, status)) {
+			// The element pointer (see emit_fixed_array_arg).
+		} else if (is_ref_param) {
 			const rp_name = param.node_type === "value" ? (param as ValueNode).value : undefined;
 			const rp_slot = rp_name !== undefined ? status.ref_class_slots?.get(rp_name) : undefined;
 			// A trait-typed REF param receives the ADDRESS of the caller's

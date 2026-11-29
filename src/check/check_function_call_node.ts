@@ -3085,7 +3085,8 @@ function substitute_raw_in_node(
 			if (array_row_type(type)) {
 				// A nested array's row element: the row buffer pointer.
 				c_type_name = `struct ${type} *`;
-			} else if (struct_node?.is_class) {
+			} else if (struct_node?.is_class || traits.some((t) => t.name === type)) {
+				// A trait element is a boxed handle, like a class instance.
 				c_type_name = `struct ${type} *`;
 			} else if (struct_node) {
 				c_type_name = `struct ${type}`;

@@ -11,7 +11,11 @@ import { emit_neon_vector_loop } from "./neon_emit.ts";
 import type { NeonPlan } from "./neon_plan.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_free } from "./utils/audit.ts";
-import { enter_scope_frame, exit_scope_frame } from "./utils/auto_destroy.ts";
+import {
+	enter_scope_frame,
+	exit_scope_frame,
+	set_trait_class_local,
+} from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { promote_loop_locals, type PromotedVar } from "./utils/loop_promotion.ts";
 import {
@@ -67,6 +71,12 @@ export default function build_for_loop_node(
 	if (status.function_return_label) {
 		const item_offset = allocate_stack_space(status, 8);
 		status.stack_offsets!.set(item_name, item_offset);
+	}
+	// A trait array's elements are boxed handles: the item slot holds the
+	// handle, so bind it like a trait local (dispatch then loads the handle,
+	// not the slot's address).
+	if (item_ty?.name && status.traits.some((t) => t.name === item_ty.name)) {
+		set_trait_class_local(status, item_name, item_ty.name);
 	}
 
 	// `for ref x of arr` is a TRUE ELEMENT BORROW: the item is an 8-byte

@@ -48,6 +48,7 @@ import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_dispose_lambda_args_a64 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
+import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import {
 	allocate_stack_space,
@@ -1057,7 +1058,12 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				const arr_arg_name = param.node_type === "value" ? (param as ValueNode).value : undefined;
 				const arg_is_array_struct_val =
 					!!arr_arg_name && !!status.heap_array_vars?.has(arr_arg_name);
-				if (arg_is_array_struct_val) {
+				const callee_fixed_param = node.resolved_function?.params?.filter(
+					(p) => !p.is_self_param,
+				)?.[i]?.type;
+				if (emit_fixed_array_arg(param, callee_fixed_param, !!is_ref_param, status)) {
+					// The element pointer (see emit_fixed_array_arg).
+				} else if (arg_is_array_struct_val) {
 					build_node(param, status);
 				} else if (param.node_type === "array" && param_type) {
 					const arr = param as ArrayValuesNode;

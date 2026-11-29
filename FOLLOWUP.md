@@ -874,14 +874,18 @@ Found while making the C backend's bench output `-Wall` clean; not fixed there.
   Tree(); return leaf` in another renames one local to `_return_val`,
   leaving `use of undeclared identifier 'node'` (C) / an undefined symbol
   (aarch64). Same-name locals (binarytrees) are fine.
-- **C: `var int[3] copy = row` from a by-value array param** becomes a heap
-  `struct Array_int*`; `bump_row(ref copy)` then passes `&copy`
-  (`struct Array_int **` → `long *`) and crashes. aarch64 prints 3 instead
-  of 103.
-- **C: passing a struct field array by value** (`sum_ps(h.ps)`) hoists
-  `struct P _param_4 = h.ps;`, a compile error.
-- **C: trait arrays** (`var Shape[2] shapes`) fail to compile
-  (`Array_Shape` element type errors).
+- **C + aarch64: `.set` on a trait array** (`shapes.set(0, Rect(4, 4))`).
+  C stores the struct value into the `void *` slot (compile error) and
+  aarch64 crashes. Boxing the value is not enough: the scope-exit cleanup
+  frees the literal's box temps (`_shapes_1`, `_shapes_2`), not the slots,
+  so replacing a slot would double-free the old box and leak the new one.
+  The cleanup has to walk the slots instead. Literals, `.at`, `for … of`,
+  parameters and bindings of trait arrays work.
+- **aarch64: by-value array params in trait default bodies.** The shared
+  trait-default method builder (`build_struct_node.ts`, the second method
+  builder) does not register by-value `T[N]` params in
+  `function_array_params`, the gap the per-struct method builder had; its
+  `.at` would read the param slot as the elements.
 - **Checker: `ns.at(0).v = ...` on an `mv struct` element array** reports
   "Unknown variable: _recv_0".
 - **`-Wextra` noise remains** in bench C output: 135 `-Wunused-parameter`

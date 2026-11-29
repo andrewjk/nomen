@@ -39,7 +39,7 @@ import {
 	next_lambda_ret_temp,
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
-import is_decaying_array_arg from "./utils/decaying_array_arg.ts";
+import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg } from "./utils/view_value.ts";
@@ -623,6 +623,22 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		}
 
 		const is_ref_param = node.ref_param_indices?.includes(i);
+		// A heap-materialized fixed array passed to a `T[N]` / `ref T[N]`
+		// parameter (both `T *`) passes its element pointer.
+		const callee_fixed = callee_params?.filter((p) => !p.is_self_param)[i]?.type;
+		if (
+			!node.nullable_param_indices?.includes(i) &&
+			callee_fixed?.storage_kind === "stack_array" &&
+			!callee_fixed.is_view &&
+			!callee_fixed.is_array_heap &&
+			!callee_fixed.elem
+		) {
+			const heap_elems = heap_array_ref_arg(node.params[i], param_type, status);
+			if (heap_elems) {
+				status.code += heap_elems;
+				continue;
+			}
+		}
 		// A `ref` fixed-size array argument passes the array itself — it
 		// decays to the element pointer the callee's `T *` parameter takes
 		// (`&a` would be a `T (*)[N]`). A forwarded array param is already

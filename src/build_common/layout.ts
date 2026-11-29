@@ -178,7 +178,7 @@ export function layout_struct_size(
 }
 
 /** A fixed-length array (`T[N]`): inline storage, sized by its length. */
-function is_fixed_array(type: Type): boolean {
+export function is_fixed_array(type: Type): boolean {
 	return !!(type.is_array && !type.elem && type.length && (type.length.start ?? -1) >= 0);
 }
 

@@ -7,6 +7,7 @@ import {
 	in_place_receiver_path,
 	value_use_count,
 } from "../build_common/in_place_push.ts";
+import { is_fixed_array } from "../build_common/layout.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
@@ -2245,6 +2246,7 @@ export default function check_function_call(
 			!box_ctor_in_place_arg &&
 			!in_place_push &&
 			!in_place_store &&
+			!fixed_array_field_arg(param, func_param?.type, status) &&
 			!(i === (node as FunctionCallNode).variadic_param_index && param.node_type === "array")
 		) {
 			const declaration_name = `_param_${status.var_name_counter.value++}`;
@@ -2701,4 +2703,37 @@ function is_library_regex_func(func: FunctionNode, status: CheckStatus): boolean
 	}
 	const regex_struct = status.structs.find((s) => s.is_library && s.name === "Regex");
 	return !!regex_struct && regex_struct.functions.includes(func);
+}
+
+/**
+ * A fixed-size array field read (`h.ps`, `a.b.xs`) passed to a fixed-size
+ * array parameter. It is a place like a local array — the backends pass its
+ * element pointer directly — so it is not hoisted into a `_param_N` temp:
+ * the temp took the element type in C (`struct P _param_4 = h.ps`, a compile
+ * error) and an uninitialized data label on aarch64.
+ */
+function fixed_array_field_arg(
+	param: BaseNode,
+	param_type: Type | undefined,
+	status: CheckStatus,
+): boolean {
+	if (!param_type?.is_array || param_type.storage_kind !== "stack_array") return false;
+	if (param_type.elem || param_type.is_view) return false;
+	if (param.node_type !== "access") return false;
+	let node: BaseNode = param;
+	while (node.node_type === "access") {
+		const access = node as AccessNode;
+		if (access.access.node_type !== "access_field") return false;
+		node = access.target;
+	}
+	if (node.node_type !== "value") return false;
+	const t = type_from_value_node(param, status);
+	// Stored inline (the layout's test): an unsized `T[]` field is a pointer.
+	return (
+		!!t &&
+		is_fixed_array(t) &&
+		t.storage_kind === "stack_array" &&
+		!t.is_view &&
+		!t.is_nullable_array
+	);
 }

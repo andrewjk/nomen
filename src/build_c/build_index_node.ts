@@ -20,6 +20,9 @@ export function pointer_element_c_type(elem: Type, status: BuildStatus): string 
 	if (name === "string") return "nomen_string";
 	if (struct?.is_class) return `struct ${name} *`;
 	if (struct) return `struct ${name}`;
+	// A trait element is a boxed handle (`Array_<Trait>.at` returns
+	// `struct Trait *`), like a class instance.
+	if (status.traits.some((t) => t.name === name)) return `struct ${name} *`;
 	return c_type(name);
 }
 

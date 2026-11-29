@@ -1,3 +1,4 @@
+import { mono_type_name } from "../../build_common/mono_name.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
@@ -39,4 +40,29 @@ export default function is_decaying_array_arg(
 		}
 	}
 	return true;
+}
+
+/**
+ * The element pointer of a heap-materialized fixed-size array passed to a
+ * `ref T[N]` parameter, or undefined when `arg` is not one. Such a local
+ * (`heap_array_vars`: e.g. `var int[3] b = a`, which binds `a.copy()`) is a
+ * `struct Array_<T>*` whose elements follow the struct header; the `T *`
+ * parameter needs that element address, not `&b` (the address of the
+ * pointer itself, which the callee would scribble over).
+ */
+export function heap_array_ref_arg(
+	arg: BaseNode,
+	arg_type: Type | undefined,
+	status: BuildStatus,
+): string | undefined {
+	if (!arg_type || arg_type.storage_kind !== "stack_array") return undefined;
+	if (arg_type.elem || arg_type.is_nullable) return undefined;
+	if (arg.node_type !== "value") return undefined;
+	const value = (arg as ValueNode).value;
+	const name = c_function_name(value);
+	if (!status.heap_array_vars?.has(value) && !status.heap_array_vars?.has(name)) return undefined;
+	if (status.heap_nested_array_types?.has(value) || status.heap_nested_array_types?.has(name)) {
+		return undefined;
+	}
+	return `(void *)((char *)${name} + sizeof(struct Array_${mono_type_name(arg_type)}))`;
 }

@@ -61,6 +61,22 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 		return;
 	}
 
+	// A fixed-size array of a trait (`Shape[2] shapes`, or `ref`): its
+	// elements are boxed handles (the local is `void *shapes[2]`), so the
+	// parameter is the element pointer `void **`.
+	if (
+		!node.is_self_param &&
+		!node.is_variadic &&
+		node.type.is_array &&
+		node.type.storage_kind === "stack_array" &&
+		!node.type.is_array_heap &&
+		!node.type.elem &&
+		status.traits.some((t) => t.name === node.type.name)
+	) {
+		status.code += `void **${c_function_name(node.name)}`;
+		return;
+	}
+
 	// A `ptr T` parameter is a bare machine word (`T*`) — a scalar, never
 	// a struct pass-by-pointer nor a ref slot.
 	if (!node.is_self_param && node.type.is_pointer) {

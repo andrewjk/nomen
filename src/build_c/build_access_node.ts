@@ -51,7 +51,7 @@ import {
 	next_lambda_ret_temp,
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
-import is_decaying_array_arg from "./utils/decaying_array_arg.ts";
+import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import deep_array_copy_c from "./utils/deep_array_copy.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -2102,7 +2102,21 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						// dereference build_value_node would emit. A fixed-size
 						// array passes as itself: it decays to the callee's
 						// element pointer (`&a` would be a `T (*)[N]`).
-						if (access_func.ref_param_indices?.includes(i)) {
+						// A heap-materialized fixed array passes its element
+						// pointer (see heap_array_ref_arg).
+						const callee_fixed = (target_method ?? trait_default_func)?.params?.[i + self_offset]
+							?.type;
+						const heap_array_ref =
+							access_func.ref_param_indices?.includes(i) ||
+							(callee_fixed?.storage_kind === "stack_array" &&
+								!callee_fixed.is_view &&
+								!callee_fixed.is_array_heap &&
+								!callee_fixed.elem)
+								? heap_array_ref_arg(access_func.params[i], param_type, status)
+								: undefined;
+						if (heap_array_ref) {
+							// Emitted in place of the argument below.
+						} else if (access_func.ref_param_indices?.includes(i)) {
 							if (
 								access_func.params[i].node_type === "value" &&
 								(status.function_ref_params?.has((access_func.params[i] as ValueNode).value) ||
@@ -2130,9 +2144,13 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							access_func.params[i].node_type === "value" &&
 							typeof (access_func.params[i] as ValueNode).value === "string" &&
 							!string_transfer_donor_owns_heap(status, (access_func.params[i] as ValueNode).value);
-						if (mv_string_arg_materialize) status.code += `nomen_str_dup(`;
-						build_node(access_func.params[i], status);
-						if (mv_string_arg_materialize) status.code += `)`;
+						if (heap_array_ref) {
+							status.code += heap_array_ref;
+						} else {
+							if (mv_string_arg_materialize) status.code += `nomen_str_dup(`;
+							build_node(access_func.params[i], status);
+							if (mv_string_arg_materialize) status.code += `)`;
+						}
 						status.suppress_dereference = false;
 					}
 					// A nullable struct/scalar method parameter (`T? p`) takes a

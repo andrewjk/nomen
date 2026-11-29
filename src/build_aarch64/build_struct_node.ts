@@ -2092,8 +2092,10 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		const old_ref_class_slots = status.ref_class_slots;
 		const old_view_params = status.function_view_params;
 		const old_function_param_types = status.function_param_types;
+		const old_function_array_params = status.function_array_params;
 
 		status.function_param_regs = new Map();
+		status.function_array_params = new Set();
 		status.function_param_vars = new Set();
 		status.function_ref_params = new Set();
 		status.ref_slot_vars = new Set();
@@ -2259,6 +2261,22 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			if (param.type.is_array_heap && !param.is_self_param && !param.is_variadic) {
 				if (!status.heap_array_vars) status.heap_array_vars = new Set();
 				status.heap_array_vars.add(param.name);
+			}
+			// A by-value fixed-size array param (`int[3] xs`) arrives as its
+			// element pointer, which the slot holds: register it like
+			// build_function_node does, or `.at`/`.set` read the slot itself
+			// as the elements.
+			if (
+				param.type.is_array &&
+				param.type.storage_kind === "stack_array" &&
+				!param.type.is_array_heap &&
+				!param.type.is_ref &&
+				!param.type.is_view &&
+				!param.type.elem &&
+				!param.is_self_param &&
+				!param.is_variadic
+			) {
+				status.function_array_params!.add(param.name);
 			}
 			const param_struct = status.structs.find((s) => s.name === param.type.name && s.is_class);
 			if (param_struct) {
@@ -2844,6 +2862,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.ref_class_slots = old_ref_class_slots;
 		status.function_view_params = old_view_params;
 		status.function_param_types = old_function_param_types;
+		status.function_array_params = old_function_array_params;
 		status.function_return_label = old_return_label;
 		status.force_heap_strings = old_force_heap;
 		status.reassigned_vars = old_reassigned_vars;
