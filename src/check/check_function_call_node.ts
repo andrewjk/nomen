@@ -295,12 +295,24 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				// branch above. Without this the call keeps the generic name and
 				// links against a `<Generic>_init` symbol no backend emits.
 				const expected = status.expected_type;
+				// The expected type may also be a registered MONO of the struct
+				// (`Box_int`), e.g. a generic container's `mv T value` parameter
+				// once `T` is bound: recover its args from the mono.
+				const expected_mono =
+					!node.type_args?.length && expected?.name && !expected.type_args?.length
+						? status.structs.find(
+								(s) =>
+									s.name === expected.name &&
+									s.source_type_args?.length === struct.type_params.length &&
+									mono_type_name(struct.name, s.source_type_args) === s.name,
+							)
+						: undefined;
 				const expected_args =
 					!node.type_args?.length &&
 					expected?.name === struct.name &&
 					expected.type_args?.length === struct.type_params.length
 						? expected.type_args
-						: undefined;
+						: expected_mono?.source_type_args;
 				const target = expected_args ? monomorphize(struct, expected_args, status) : null;
 				if (target) {
 					func = find_function_by_params(target.functions, "#init", arg_types);

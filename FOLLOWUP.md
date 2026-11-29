@@ -856,11 +856,9 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
 
-## `Box(…)` can't infer its type argument from a container's element type
+## A `Box` call result used inline in an interpolation leaks
 
-`List<Box<int>>().push(Box(1))` fails with "Cannot infer type arguments for
-Box — spell them". The expected type at the argument is the mono `Box_int`,
-and the inference in `check_function_call_node.ts` (the bodyless-auto-`#init`
-generic branch) only matches an expected type named `Box` with type args.
-`Box<int>(1)` works. Matching a mono expected type (via its
-`source_type_args`) would close it.
+`Console.write("\{make()}\n")`, where `func make = (out Box<int>)`, prints
+correctly but leaks the returned wrapper ("LEAK: 1 allocation(s)" under the
+audit build). Binding it first (`const m = make()`) frees it. The
+interpolation's call-result temp isn't destroyed when it's a `Box`.
