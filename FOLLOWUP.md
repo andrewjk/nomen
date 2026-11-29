@@ -591,11 +591,13 @@ the checker rewrites `var b = a` (or `= h.xs`) to `a.copy()`, and `b = a` /
 - **An assignment longer than 256 elements still shares storage.** `b = a`
   lowers to one `b.set(i, …)` per element (`MAX_ELEMENTWISE` in
   `check_assignment_node.ts`); a longer one takes the plain assignment.
-- **`.copy()` of a fixed-size array forgets its length.** `var b = a.copy()`
-  (`a = [1, 2, 3]`, a local or a field) types `b` as an `Array<int>` with no
-  known length, so `b.at(2)` fails "Parameter constraint cannot be verified"
-  even though `copy`'s contract says `out.length == self.length`. Declaring
-  `var int[3] b = a.copy()` works around it.
+- **`a + b` / `a.add(b)` of fixed-size arrays forgets its length.** `add`'s
+  contract is `out.length == self.length + other.length`, but the call's
+  array arguments (and an operator's copied operands) are hoisted into
+  `_param_N` temps typed without a length, so `(a + a).at(4)` fails
+  "Parameter constraint cannot be verified". `.copy()` resolves its
+  `self.length` from the receiver (`check_access_node.ts`,
+  `literal_array_length`); `add` needs the same through the temps.
 - **A range with runtime bounds can't be an array value on aarch64.**
   `func span = (int lo, int hi, out Array<int>) { return lo .. hi }` fails
   with "asm: unparseable instruction — /* dynamic range */". Constant-bound
@@ -865,13 +867,13 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 Found while making the C backend's bench output `-Wall` clean; not fixed there.
 
 - **aarch64: write through a `ref int[N]` param is lost.** `func bump(ref
-  int[3] ns) { ns.at(0) = ns.at(0) + 10 }` on `[1, 2, 3]` leaves `1`
+int[3] ns) { ns.at(0) = ns.at(0) + 10 }` on `[1, 2, 3]` leaves `1`
   (expected `11`). Struct-element arrays (`ref Body[5]`) work.
 - **aarch64: `ref h.bodies` (a struct's fixed-array field) writes garbage**
   for elements past index 0 (`advance(ref h.bodies, 1)`).
 - **C + aarch64: differently named returned locals.** A function returning
   `var node = Tree(); ...; return node` in one branch and `var leaf =
-  Tree(); return leaf` in another renames one local to `_return_val`,
+Tree(); return leaf` in another renames one local to `_return_val`,
   leaving `use of undeclared identifier 'node'` (C) / an undefined symbol
   (aarch64). Same-name locals (binarytrees) are fine.
 - **C: `var int[3] copy = row` from a by-value array param** becomes a heap

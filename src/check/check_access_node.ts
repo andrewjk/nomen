@@ -1444,6 +1444,13 @@ export function check_access_function_node(
 	// (`out Array<T>: out.length == N`) onto the result type, so the build's
 	// inline to_string/n paths fire (they unroll a literal element count and
 	// only engage when the array type has a known `.length`).
+	// `copy` of a fixed-size array: its contract (`out.length ==
+	// self.length`) has no literal right side, but the receiver's length is
+	// one, so the copy keeps it (`b.at(2)` verifies on `var b = a.copy()`).
+	if (result && !node.inferred_array_length && node.name === "copy") {
+		const self_len = literal_array_length(target_type);
+		if (self_len !== undefined) node.inferred_array_length = self_len.toString();
+	}
 	if (result && node.type) {
 		const return_is_array_struct =
 			node.type.name === "Array" || node.type.name?.startsWith("Array_");
@@ -1537,6 +1544,13 @@ export function check_access_function_node(
  * suppression already keys on the `.at` accessor family and needs no
  * counterpart.)
  */
+/** The literal length of a flat array type (`int[3]`, `[1, 2, 3]`), if known. */
+function literal_array_length(t: Type | undefined): number | undefined {
+	if (!t?.is_array || t.elem || t.length?.node_type !== "value") return undefined;
+	const value = (t.length as ValueNode).value;
+	return /^\d+$/.test(value) ? Number(value) : undefined;
+}
+
 function push_keeps_element_borrows(target_type: Type, func: FunctionNode): boolean {
 	if (func.name !== "push") return false;
 	const name = target_type.name;
