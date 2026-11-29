@@ -75,6 +75,7 @@ import { emit_strdup, emit_malloc } from "./utils/audit.ts";
 import {
 	all_scope_frames,
 	anchor_heap_pointer,
+	anchor_trait_array_slot,
 	alloc_string_owns_flag,
 	clear_heap_string_fields,
 	consolidate_temp_anchors,
@@ -429,13 +430,18 @@ function emit_class_constructor_to_slot(
 	slot_offset: number,
 	status: BuildStatus,
 	arr_name: string,
+	trait_name?: string,
 ) {
 	const param_regs = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 	const struct_size = get_struct_size(fc.name, status);
 	emit_asm(status, `mov x0, #${struct_size}\n`);
 	emit_malloc(status);
 	emit_asm(status, `str x0, [x29, #${slot_offset}]\n`);
-	anchor_heap_pointer(status, `${arr_name}_elem_${slot_offset}`);
+	if (trait_name) {
+		anchor_trait_array_slot(status, slot_offset, `${arr_name}_elem_${slot_offset}`, trait_name);
+	} else {
+		anchor_heap_pointer(status, `${arr_name}_elem_${slot_offset}`);
+	}
 	const outgoing = build_constructor_params(fc, param_regs, status);
 	emit_asm(status, `ldr x0, [x29, #${slot_offset}]\n`);
 	emit_asm(status, `bl ${fc.mangled_name ?? `${fc.name}_init`}\n`);
@@ -2776,12 +2782,17 @@ export default function build_declaration_node(
 						const element_trait_boxed =
 							!!status.traits.find((t) => t.name === node.type.name) &&
 							is_struct_constructor(value, status);
+						// A trait array's handles are reclaimed through the SLOT
+						// (not a copy of the pointer): `.set` replaces a slot's
+						// handle, and scope exit must free whatever it holds then.
+						const slot_trait = status.traits.find((t) => t.name === node.type.name)?.name;
 						if (is_class_constructor(value, status)) {
 							emit_class_constructor_to_slot(
 								value as FunctionCallNode,
 								slot_offset,
 								status,
 								node.name,
+								slot_trait,
 							);
 						} else if (element_trait_boxed) {
 							emit_class_constructor_to_slot(
@@ -2789,6 +2800,7 @@ export default function build_declaration_node(
 								slot_offset,
 								status,
 								node.name,
+								slot_trait,
 							);
 						} else if (is_struct_constructor(value, status)) {
 							emit_struct_constructor_to_slot(

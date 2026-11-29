@@ -420,6 +420,22 @@ export function anchor_heap_pointer(
 	return offset;
 }
 
+/**
+ * Register a trait array's element SLOT (frame offset) as its own anchor:
+ * scope/return/break exit destroys (through `<Trait>_destroy`) and frees
+ * the handle the slot holds at that point, so a `.set` that replaced the
+ * handle is reclaimed instead of the literal's original one.
+ */
+export function anchor_trait_array_slot(
+	status: BuildStatus,
+	offset: number,
+	var_name: string,
+	trait_name: string,
+) {
+	const frame = status.heap_cleanup_stack?.[status.heap_cleanup_stack.length - 1];
+	frame?.heap_slots.push({ offset, var_name, destroy_type: trait_name });
+}
+
 export function emit_heap_slots_cleanup_for_return(status: BuildStatus) {
 	// Owned match-scrutinee temps the return jumps past (see exit_reclaims):
 	// every return path calls this after saving its value.

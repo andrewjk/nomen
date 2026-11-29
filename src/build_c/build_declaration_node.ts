@@ -288,6 +288,9 @@ export default function build_declaration_node(
 					nir_elems?.[i - 1],
 				);
 				// The box IS the pointer: it enters the array without `&`.
+				// Its teardown reads the slot, which `.set` may repoint.
+				const box_decl = status.scoped_declarations.find((d) => d.name === var_name);
+				if (box_decl?.trait_class_trait) box_decl.trait_slot_lvalue = `${node.name}[${i - 1}]`;
 				variables.push(var_name);
 				i += 1;
 				continue;

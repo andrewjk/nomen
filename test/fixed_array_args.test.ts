@@ -146,6 +146,104 @@ pub func main = (Init init) {
 }
 `;
 
+// `.set` on a trait array: the slot owns its boxed handle. C stored the
+// struct value into the `void *` slot and aarch64 stored its first word;
+// the scope-exit cleanup also freed the literal's boxes, not the slots.
+const TRAIT_ARRAY_SET = `
+import System
+
+trait Shape {
+	func area = (self, out int)
+	func label = (self, out string)
+}
+
+struct Sq: Shape {
+	var int s
+	func area = (self, out int) {
+		return self.s * self.s
+	}
+	func label = (self, out string) {
+		return "sq"
+	}
+}
+
+mv struct Tag: Shape {
+	mv string name
+	var int n
+	func area = (self, out int) {
+		return self.n
+	}
+	func label = (self, out string) {
+		return self.name.copy()
+	}
+}
+
+func replace_first = (ref Shape[2] shapes, int n) {
+	shapes.set(0, Tag("t\\{n}", n))
+}
+
+pub func main = (Init init) {
+	var Shape[2] shapes = [Sq(3), Tag("a", 7)]
+	var i = 0
+	while i < 3; i += 1 {
+		shapes.set(1, Tag("loop\\{i}", i * 10))
+	}
+	replace_first(ref shapes, 5)
+	const q = Sq(4)
+	var total = 0
+	for s of shapes {
+		total += s.area()
+	}
+	Console.write("\\{total} \\{shapes.at(0).label()} \\{shapes.at(1).label()}")
+	shapes.set(0, q)
+	Console.write(" \\{shapes.at(0).area()}")
+	var t = Tag("moved", 8)
+	shapes.set(1, t)
+	Console.write(" \\{shapes.at(1).label()}")
+}
+`;
+
+// Fixed-size array params of a trait DEFAULT method: aarch64's shared
+// default-body builder read a by-value param's slot as the elements and
+// dereferenced a `ref` one twice; both backends passed a heap copy's struct
+// pointer (the callee's signature was looked up off by the `self` param).
+const TRAIT_DEFAULT_ARRAYS = `
+import System
+
+func total = (int[3] xs, out int) {
+	return xs.at(0) + xs.at(1) + xs.at(2)
+}
+
+trait Weigher {
+	func k = (self, out int)
+	func weigh = (self, int[3] xs, out int) {
+		return self.k() * (xs.at(0) + xs.at(1) + xs.at(2))
+	}
+	func weigh_fwd = (self, int[3] xs, out int) {
+		return self.k() * total(xs)
+	}
+	func bump = (self, ref int[3] xs) {
+		xs.set(2, xs.at(2) + self.k())
+	}
+}
+
+struct W: Weigher {
+	var int n
+	func k = (self, out int) {
+		return self.n
+	}
+}
+
+pub func main = (Init init) {
+	const w = W(10)
+	var int[3] a = [1, 2, 3]
+	w.bump(ref a)
+	var int[3] b = a
+	w.bump(ref b)
+	Console.write("\\{w.weigh(a)} \\{w.weigh(b)} \\{w.weigh_fwd(a)} \\{w.weigh_fwd(b)} \\{a.at(2)} \\{b.at(2)}")
+}
+`;
+
 describe("fixed-size array arguments", () => {
 	test("copies of arrays passed to array params", async () => {
 		await build_and_check_output(
@@ -167,5 +265,23 @@ describe("fixed-size array arguments", () => {
 
 	test("trait arrays: index, iterate, pass", async () => {
 		await build_and_check_output(TRAIT_ARRAYS, "fixed_array_traits", "19 19 19 10 9", true);
+	});
+
+	test("trait arrays: set", async () => {
+		await build_and_check_output(
+			TRAIT_ARRAY_SET,
+			"fixed_array_trait_set",
+			"25 t5 loop2 16 moved",
+			true,
+		);
+	});
+
+	test("trait default methods with array params", async () => {
+		await build_and_check_output(
+			TRAIT_DEFAULT_ARRAYS,
+			"fixed_array_trait_defaults",
+			"160 260 160 260 13 23",
+			true,
+		);
 	});
 });

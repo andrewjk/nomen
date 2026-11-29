@@ -175,6 +175,11 @@ export default class DeclarationNode extends BaseNode {
 	 *  elements — invalid C). Set at build time by the C declaration builder;
 	 *  consumed by build_auto_free and the reassignment path. */
 	trait_class_trait?: string;
+	/** C backend: the lvalue the scope-exit `<Trait>_destroy` + free reads
+	 *  instead of this declaration's own name — a trait array literal's
+	 *  element box is reclaimed through its array SLOT (`shapes[0]`), so a
+	 *  `.set` that replaced the slot's handle frees the current one. */
+	trait_slot_lvalue?: string;
 	/** Concrete struct name for a trait-typed local whose slot holds INLINE
 	 *  value-struct storage (`var Rule r = HeadingV()`): copies of the slot
 	 *  (`var Rule r2 = r`) must declare the SAME concrete struct — the trait

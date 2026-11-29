@@ -2232,8 +2232,24 @@ export default function check_function_call(
 			!!status.structs.find(
 				(s) => s.name === (param as FunctionCallNode).name && !s.is_simple_type && !s.is_class,
 			);
+		// A value-struct conformer stored into a TRAIT array's slot
+		// (`shapes.set(i, Rect(4, 4))`): the slot holds a boxed handle and
+		// owns it, so the value is hoisted into a trait-typed temp (a heap
+		// box, as for a `mv Trait` param) that moves into the slot.
+		const trait_slot_box =
+			func.name === "set" &&
+			i === node.params.length - 1 &&
+			!!target_type?.is_array &&
+			target_type.storage_kind === "stack_array" &&
+			!target_type.elem &&
+			!target_type.is_array_heap &&
+			!target_type.is_view &&
+			!!status.traits.find((t) => t.name === target_type.name) &&
+			!!param_type?.name &&
+			is_value_struct_conformer(param_type.name, target_type.name, status);
 		if (
 			(param.node_type !== "value" ||
+				trait_slot_box ||
 				is_heap_array_var_copy(param, func_param, param_type, status)) &&
 			// A lambda argument is a constant function address, not an
 			// evaluated value — hoisting it into a `_param_N` temp would type
@@ -2297,6 +2313,10 @@ export default function check_function_call(
 				hoisted_type = clone_type(func_param.type);
 				hoisted.type = hoisted_type;
 			}
+			if (trait_slot_box) {
+				hoisted_type = new Type(target_type!.name);
+				hoisted.type = hoisted_type;
+			}
 			// Static literal/range args (compile-time `length`) bound to a heap
 			// `Array<T>` param are marked for heap materialisation. Dynamic
 			// (runtime-bound) ranges carry no compile-time length and stay on
@@ -2326,7 +2346,7 @@ export default function check_function_call(
 			// the build releases the hoisted temporary's anchor — otherwise the
 			// instance is freed twice (once by the new owner, once by the
 			// temporary's scope-exit cleanup).
-			if (func_param?.is_moved) {
+			if (func_param?.is_moved || trait_slot_box) {
 				// A heap `Array<T>` temp handed to a `mv` param (an owning
 				// struct's auto-init field): the new owner frees the buffer,
 				// so the temp's own scope-exit free is skipped.

@@ -41,7 +41,7 @@ import build_parameter_node from "./build_parameter_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import c_function_name from "./utils/c_function_name.ts";
-import { find_decl_in_c_scopes } from "./utils/c_scope.ts";
+import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import {
 	closure_dispose_arm,
@@ -860,6 +860,34 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					status.code += `*${slot} = ${fresh}; })`;
 					break;
 				}
+				// A trait array's slot OWNS its boxed handle: the checker
+				// hoisted the value into a trait-typed box temp, which moves
+				// into the slot (its own teardown is spliced out) after the
+				// displaced handle is destroyed + freed. Scope exit reclaims
+				// the slots themselves (build_declaration_node's literal).
+				const trait_slot = status.traits.find((t) => t.name === target_type.name);
+				if (
+					access_func.name === "set" &&
+					trait_slot &&
+					!target_type.elem &&
+					!chained_nested &&
+					access_func.params[1].node_type === "value"
+				) {
+					const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+					const slot = `_tset_${id}`;
+					const box = (access_func.params[1] as ValueNode).value;
+					status.code += `({ void **${slot} = &`;
+					status.suppress_dereference = true;
+					build_node(node.target, status);
+					status.suppress_dereference = false;
+					status.code += `[`;
+					build_node(access_func.params[0], status);
+					status.code += `]; ${trait_slot.name}_destroy(*${slot}); free(*${slot}); *${slot} = `;
+					build_node(access_func.params[1], status);
+					status.code += `; })`;
+					splice_decl_from_c_scopes(status, box);
+					break;
+				}
 				if (access_func.name === "set") {
 					// A string-slot store deep-copies (below) — including a
 					// chained nested STRING ROW slot (`g.at(1).set(0, "z")`):
@@ -1436,7 +1464,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						scan_self_string_field_writes(target_struct_for_method, target_method),
 					);
 				}
-				const self_offset = target_method?.params?.some((p) => p.is_self_param) ? 1 : 0;
+				let self_offset = target_method?.params?.some((p) => p.is_self_param) ? 1 : 0;
 				// If the method doesn't exist on the struct, check if it's a
 				// trait default method inherited by this struct.
 				let trait_default_label = "";
@@ -1456,6 +1484,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 									trait_default_label = `${trait_name}_${access_func.name}`;
 									trait_default_func = trait_func;
 									string_transfer_callee = trait_func;
+									self_offset = trait_func.params.some((p) => p.is_self_param) ? 1 : 0;
 									break;
 								}
 							}

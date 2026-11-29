@@ -63,6 +63,7 @@ import { emit_free, emit_malloc, emit_strdup } from "./utils/audit.ts";
 import {
 	all_scope_frames,
 	emit_row_free,
+	consume_anchor_slot,
 	find_anchor_slot,
 	mark_moved_if_struct,
 	trait_class_for,
@@ -2348,6 +2349,20 @@ function build_access_method(
 			!data_enum_elem &&
 			(!elem_struct?.is_class || target_type.elem) &&
 			(node.target.node_type === "value" || is_fixed_size_field || chained_receiver);
+		const slot_trait = status.traits.find((t) => t.name === elem_type_name);
+		if (
+			access_func.name === "set" &&
+			slot_trait &&
+			!target_type.elem &&
+			!nested_access &&
+			target_type.storage_kind === "stack_array" &&
+			!target_type.is_array_heap &&
+			node.target.node_type === "value" &&
+			access_func.params[1].node_type === "value"
+		) {
+			build_trait_slot_set(node, access_func, slot_trait.name, status);
+			return;
+		}
 		if (can_inline && nested_access && access_func.name === "set" && target_type.elem) {
 			build_nested_row_set(node, access_func, target_type.elem, status);
 			return;
@@ -3189,6 +3204,19 @@ function build_access_method(
 			.find((t) => t.name === target_type.name)
 			?.functions.find((f) => f.name === access_func.name);
 	const access_callee_params = access_callee_method?.params?.filter((p) => !p.is_self_param);
+	// The fixed-array argument convention also needs the signature of an
+	// inherited trait DEFAULT body (the struct has no own method).
+	const fixed_arg_callee_params =
+		access_callee_params ??
+		status.structs
+			.find((s) => s.name === mono_struct_name && !s.is_generic)
+			?.traits.map((t) =>
+				status.traits
+					.find((tr) => tr.name === t)
+					?.functions.find((f) => f.name === access_func.name && f.has_body),
+			)
+			.find((f) => f)
+			?.params?.filter((p) => !p.is_self_param);
 
 	// Check if method returns a struct. A `view T` return is a (ptr, len) pair
 	// in x0/x1, not a sret struct — exclude views even when T is a struct.
@@ -3706,7 +3734,7 @@ function build_access_method(
 		if (
 			fixed_array_arg_kind(
 				access_func.params[i],
-				access_callee_params?.[i]?.type,
+				fixed_arg_callee_params?.[i]?.type,
 				!!access_func.ref_param_indices?.includes(i),
 				status,
 			)
@@ -3853,7 +3881,7 @@ function build_access_method(
 			emit_box_value_struct_arg(status, param, arg_struct, arg_spill_base + arg_slot[i] * 8);
 			continue;
 		}
-		if (emit_fixed_array_arg(param, access_callee_params?.[i]?.type, !!is_ref_param, status)) {
+		if (emit_fixed_array_arg(param, fixed_arg_callee_params?.[i]?.type, !!is_ref_param, status)) {
 			// The element pointer (see emit_fixed_array_arg).
 		} else if (is_ref_param) {
 			const rp_name = param.node_type === "value" ? (param as ValueNode).value : undefined;
@@ -4837,4 +4865,51 @@ function build_nested_op(
 	emit_asm(status, `${done}:\n`);
 	emit_asm(status, `ldr x0, [sp, #16]\n`);
 	emit_asm(status, `add sp, sp, #80\n`);
+}
+
+/**
+ * `shapes.set(i, v)` on a trait array: each slot OWNS a boxed handle (the
+ * checker hoisted `v` into a trait-typed box temp). Destroy + free the
+ * displaced handle through `<Trait>_destroy`, store the box, and drop the
+ * box temp's own anchor — the slot is anchored itself (the literal), so
+ * scope exit reclaims whatever the slot holds then.
+ */
+function build_trait_slot_set(
+	node: AccessNode,
+	access_func: AccessFunctionCallNode,
+	trait_name: string,
+	status: BuildStatus,
+) {
+	const name = (node.target as ValueNode).value;
+	const box = (access_func.params[1] as ValueNode).value;
+	const spill = allocate_stack_space(status, 8, 8);
+	build_node(access_func.params[0], status);
+	ensure_newline(status);
+	emit_asm(status, `str x0, [x29, #${spill}]\n`);
+	const param_reg = get_param_reg(name, status);
+	if (param_reg) {
+		emit_asm(status, `mov x9, ${param_reg}\n`);
+	} else if (is_local_ref_var(name, status)) {
+		emit_deref_var_address(status, "x9", name);
+	} else if (
+		status.function_array_params?.has(name) ||
+		status.function_variadic_params?.has(name)
+	) {
+		emit_var_address(status, "x9", name);
+		emit_asm(status, `ldr x9, [x9]\n`);
+	} else {
+		emit_var_address(status, "x9", name);
+	}
+	emit_asm(status, `ldr x1, [x29, #${spill}]\n`);
+	emit_asm(status, `add x9, x9, x1, lsl #3\n`);
+	emit_asm(status, `str x9, [x29, #${spill}]\n`);
+	emit_asm(status, `ldr x0, [x9]\n`);
+	emit_asm(status, `bl ${trait_name}_destroy\n`);
+	emit_asm(status, `ldr x9, [x29, #${spill}]\n`);
+	emit_asm(status, `ldr x0, [x9]\n`);
+	emit_free(status);
+	emit_var_load(status, "x0", box, 8);
+	emit_asm(status, `ldr x9, [x29, #${spill}]\n`);
+	emit_asm(status, `str x0, [x9]\n`);
+	consume_anchor_slot(status, box);
 }

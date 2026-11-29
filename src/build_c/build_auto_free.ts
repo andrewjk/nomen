@@ -484,6 +484,7 @@ export function free_scoped_declarations(
 		// concrete type.
 		const trait_class_trait = dec.trait_class_trait;
 		if (trait_class_trait !== undefined && !is_destructured_field_access) {
+			const cname = dec.trait_slot_lvalue ?? c_function_name(dec.name);
 			if (!commented) {
 				status.code += "\n// Auto-free\n";
 				commented = true;

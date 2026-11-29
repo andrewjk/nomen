@@ -869,23 +869,11 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 
 Found while making the C backend's bench output `-Wall` clean; not fixed there.
 
-- **C + aarch64: differently named returned locals.** A function returning
-  `var node = Tree(); ...; return node` in one branch and `var leaf =
-  Tree(); return leaf` in another renames one local to `_return_val`,
-  leaving `use of undeclared identifier 'node'` (C) / an undefined symbol
-  (aarch64). Same-name locals (binarytrees) are fine.
-- **C + aarch64: `.set` on a trait array** (`shapes.set(0, Rect(4, 4))`).
-  C stores the struct value into the `void *` slot (compile error) and
-  aarch64 crashes. Boxing the value is not enough: the scope-exit cleanup
-  frees the literal's box temps (`_shapes_1`, `_shapes_2`), not the slots,
-  so replacing a slot would double-free the old box and leak the new one.
-  The cleanup has to walk the slots instead. Literals, `.at`, `for … of`,
-  parameters and bindings of trait arrays work.
-- **aarch64: by-value array params in trait default bodies.** The shared
-  trait-default method builder (`build_struct_node.ts`, the second method
-  builder) does not register by-value `T[N]` params in
-  `function_array_params`, the gap the per-struct method builder had; its
-  `.at` would read the param slot as the elements.
+- **C + aarch64: differently named returned locals.** A function that
+  returns `var node = Tree(); ...; return node` in one branch and
+  `var leaf = Tree(); return leaf` in another renames one local to
+  `_return_val`, leaving `use of undeclared identifier 'node'` (C) / an
+  undefined symbol (aarch64). Same-name locals (binarytrees) are fine.
 - **Checker: `ns.at(0).v = ...` on an `mv struct` element array** reports
   "Unknown variable: _recv_0".
 - **`-Wextra` noise remains** in bench C output: 135 `-Wunused-parameter`

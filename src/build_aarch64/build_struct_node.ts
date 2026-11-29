@@ -2942,6 +2942,8 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			const old_function_param_types = status.function_param_types;
 			const old_struct_param_slots = status.function_struct_param_slots;
 			const old_class_vars = status.class_vars;
+			const old_function_array_params = status.function_array_params;
+			status.function_array_params = new Set();
 
 			status.scoped_declarations = [];
 			status.heap_strings = new Set<string>();
@@ -3134,11 +3136,25 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 							? undefined
 							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
 						!!status.traits.find((t) => t.name === param.type.name);
-					if (is_structish || is_ref) {
+					// A fixed-size array param (by value or `ref`) arrives as its
+					// element pointer: `ref` resolves through function_ref_params
+					// alone (a struct-param slot would dereference it twice).
+					const is_fixed_array_param =
+						param.type.is_array &&
+						param.type.storage_kind === "stack_array" &&
+						!param.type.is_array_heap &&
+						!param.type.is_view &&
+						!param.type.elem;
+					if ((is_structish || is_ref) && !is_fixed_array_param) {
 						status.function_struct_param_slots!.add(param.name);
 					}
 					if (is_ref) {
 						status.function_ref_params!.add(param.name);
+					}
+					// A by-value fixed-size array param arrives as its element
+					// pointer (see the per-struct method builder).
+					if (is_fixed_array_param && !is_ref) {
+						status.function_array_params!.add(param.name);
 					}
 					if (status.structs.find((s) => s.name === param.type.name && s.is_class)) {
 						status.function_ref_params!.add(param.name);
@@ -3242,6 +3258,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			status.function_param_types = old_function_param_types;
 			status.function_struct_param_slots = old_struct_param_slots;
 			status.class_vars = old_class_vars;
+			status.function_array_params = old_function_array_params;
 			status.current_function = old_current_function;
 			status.current_function_name = old_function_name;
 			status.function_return_type = old_function_return_type;
