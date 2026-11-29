@@ -5,6 +5,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type RangeNode from "../nodes/RangeNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
 import Type from "../nodes/Type.ts";
@@ -175,6 +176,9 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		status.allow_null_value = true;
 	}
 
+	// A returned range is an array value (check_range_node turns a
+	// runtime-bound one into an allocated array).
+	if (ret.value.node_type === "range") (ret.value as RangeNode).is_array_value = true;
 	if (!check_node(ret.value, status)) {
 		status.expected_type = old_expected_type;
 		status.allow_null_value = old_allow_null;

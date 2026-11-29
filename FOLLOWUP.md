@@ -598,10 +598,6 @@ the checker rewrites `var b = a` (or `= h.xs`) to `a.copy()`, and `b = a` /
   "Parameter constraint cannot be verified". `.copy()` resolves its
   `self.length` from the receiver (`check_access_node.ts`,
   `literal_array_length`); `add` needs the same through the temps.
-- **A range with runtime bounds can't be an array value on aarch64.**
-  `func span = (int lo, int hi, out Array<int>) { return lo .. hi }` fails
-  with "asm: unparseable instruction — /* dynamic range */". Constant-bound
-  ranges build everywhere (`test/range_array.test.ts`).
 
 ## Use Fira Code in the bitmap share-card fallback
 

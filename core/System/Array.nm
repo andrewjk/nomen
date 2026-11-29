@@ -957,3 +957,20 @@ pub struct Array<T>: Viewable {
 		}
 	}
 }
+
+/**
+ * A new array of the ints from `lo` up to (not including) `hi` — empty when
+ * `hi <= lo`. A range with runtime bounds used as an array value
+ * (`return lo .. hi`) builds its array with this.
+ **/
+pub func range_array = (int lo, int hi, out Array<int>) {
+	var n = hi - lo
+	if n < 0 {
+		n = 0
+	}
+	var result = Array<int>.with(0, n)
+	for i of 0 .. result.length {
+		result.set(i, lo + i)
+	}
+	return result
+}
