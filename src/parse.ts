@@ -598,6 +598,15 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		} else if (library.functions.has(token.value) && !user_declared_funcs.has(token.value)) {
 			needed.add(token.value);
 		} else if (
+			(token.value === ".." || token.value === "..=") &&
+			library.functions.has("range_array") &&
+			!user_declared_funcs.has("range_array")
+		) {
+			// A range with runtime bounds used as an array value becomes a
+			// `range_array(lo, hi)` call at CHECK time (check_range_node), after
+			// this scan, so pull in its file (Range.nm) whenever a range appears.
+			needed.add("range_array");
+		} else if (
 			token.value === "!" &&
 			i > 0 &&
 			i < tokens.length - 1 &&

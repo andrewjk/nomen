@@ -271,6 +271,10 @@ function canonical_program(): string {
 			decls.push(`\tvar Map<${k},${v}> _map_${k}_${v} = Map<${k},${v}>()`);
 	}
 
+	// A range token links Range.nm (`range_array`, which runtime-bound
+	// ranges lower to at check time — see parse.ts's link scan).
+	decls.push(`\tconst _range_link = 0 .. 1`);
+
 	// The program names types from every non-GUI namespace, so it must import
 	// each of them (docs/SCOPING.md): `import System` alone grants only the
 	// System root's own names — Stream/Text types need their namespace

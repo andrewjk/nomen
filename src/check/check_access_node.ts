@@ -912,6 +912,20 @@ export function check_access_function_node(
 					const en = status.enums.find((e) => e.name === enum_name && !e.is_generic);
 					if (en) arg_type = new Type(en.name);
 				}
+				// An unchecked call argument (`Array.with(a.to_string(), 2)`) has
+				// no stamped type yet: take the element from the declared type
+				// (`var Array<string> filled = …`). Left unresolved, the call
+				// bound to whichever Array mono happened to be listed first.
+				const expected = status.expected_type;
+				if (
+					!arg_type.name &&
+					expected?.name &&
+					!expected.elem &&
+					(expected.is_array || expected.storage_kind === "heap_array")
+				) {
+					arg_type = new Type(expected.name);
+					arg_type.type_args = expected.type_args;
+				}
 				if (arg_type.name && !arg_type.is_array) {
 					const mono = monomorphize(array_struct, [arg_type], status);
 					if (mono) {

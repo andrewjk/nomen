@@ -60,14 +60,15 @@ export default function check_range_node(range: RangeNode, status: CheckStatus):
 		} else if (
 			left_type.name === "int" &&
 			right_type.name === "int" &&
+			status.arch !== "js" &&
 			(range.is_array_value || is_array_value_context(status)) &&
 			status.functions.some((f) => f.name === "range_array")
 		) {
 			// A runtime-bound range used as an array VALUE (`return lo .. hi`,
 			// `const b = lo .. n`): no backend can lay it out as a literal, so
 			// it becomes a call to `System::range_array`, which allocates and
-			// owns the result like any other `Array<int>`-returning call. (Without
-			// System imported it stays a range: JS still builds it.)
+			// owns the result like any other `Array<int>`-returning call. JS (and a
+			// program without System) keeps the range: JS builds it with `__range`.
 			const call = new FunctionCallNode(range.start, "range_array");
 			call.params = [range.left_value, range.right_value];
 			for (const key of Object.keys(range)) delete (range as any)[key];
