@@ -19,9 +19,9 @@ mechanics.
 
 ## Key facts that shape the analysis
 
-- **One translation unit, clang -O2.** `bench/compile_nomen.ts` joins the
+- **One translation unit, clang -O3.** `bench/compile_nomen.ts` joins the
   program _and_ the whole core library into a single C file compiled with
-  `clang -O2`. Plain-Nomen rewrites therefore get full LLVM inlining and
+  `clang -O3`. Plain-Nomen rewrites therefore get full LLVM inlining and
   optimization — there is no per-call overhead penalty for small Nomen
   functions, unlike the aarch64 backend where every call is real.
 - **Constraints are proven, not checked.** Parameter constraints (e.g.

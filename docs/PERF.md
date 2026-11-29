@@ -15,12 +15,12 @@ record is [`docs/scratch/ASM_PLAN_7.md`](scratch/ASM_PLAN_7.md) (+ addenda) and
 The two backends need opposite treatment:
 
 - **C backend** — the emitted C is compiled by clang, so optimizations come
-  from clang itself: `--release` compiles with `-O2` (debug builds are
+  from clang itself: `--release` compiles with `-O3` (debug builds are
   clang's default `-O0`).
 - **AArch64 backend** — the emitted `.s` is _assembled verbatim_; clang's
   optimizer never sees it. The backend's optimizer is the **always-on
   pipeline** that runs in every build (see below); `--release` only adds a
-  small cleanup pass set (`src/build_common/optimize_asm.ts`) and `-O2` for
+  small cleanup pass set (`src/build_common/optimize_asm.ts`) and `-O3` for
   the companion C file (UI interop / async pool).
 
 ## `--release` on aarch64 is a near-no-op by construction

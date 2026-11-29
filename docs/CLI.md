@@ -206,7 +206,7 @@ All options are global and accepted by every command (though only a subset are m
 - **Applies to:** `run`, `build`, `test`
 - **Description:** Build with optimizations, matching the release builds other toolchains produce (`cargo --release`, `zig -O ReleaseFast`, `go build`):
   - For `test`, this applies to the compiled test/bench harness — without it, `t.bench` timings reflect unoptimized builds.
-  - The generated C (and the aarch64 companion C file) is compiled with `clang -O2` instead of unoptimized.
+  - The generated C (and the aarch64 companion C file) is compiled with `clang -O3` instead of unoptimized.
   - The AArch64 assembly (assembled verbatim — clang's optimizer never sees it) is run through the compiler's own optimization passes: constant folding/propagation, dead-branch folding, strength reduction (`mul` by power-of-two → `lsl`), unreachable-code elimination, and branch/peephole cleanups. See [PERF.md](PERF.md) for the pass list and measured impact.
 
 ### `--fast-math`

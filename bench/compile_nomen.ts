@@ -93,10 +93,13 @@ if (arch === "c") {
 		fs.writeFileSync(companion_file, result.companion);
 		link_inputs += ` ${companion_file}`;
 	}
-	// -O2 matches the optimized builds the other languages use (go build,
-	// zig -O ReleaseFast, cargo --release); at -O0 the C backend's per-char
-	// accessors and string adapters stay un-inlined call chains.
-	execSync(`clang ${release ? "-O2" : ""} ${link_inputs} -o ${out} -lm`);
+	// -O3 matches the optimized builds the other languages use (cargo
+	// --release is opt-level 3, zig -O ReleaseFast); at -O0 the C backend's
+	// per-char accessors and string adapters stay un-inlined call chains.
+	// Measured against -O2 (docs/PERFORMANCE.md): nbody -14% (clang unrolls
+	// the pair loop), binarytrees, lru and json-serde -2 to -4%, the rest
+	// flat.
+	execSync(`clang ${release ? "-O3" : ""} ${link_inputs} -o ${out} -lm`);
 } else {
 	let code = result.code;
 	code = code.replace(/\bbl printf\b/g, "bl _printf");
@@ -119,6 +122,6 @@ if (arch === "c") {
 	}
 	// The .s is assembled verbatim (its optimizations are the codegen
 	// passes enabled via `optimize` above), but the companion C file (if
-	// any) is a real compilation — give it the same -O2 the C backend gets.
-	execSync(`clang ${release ? "-O2" : ""} ${link_inputs} -o ${out}`);
+	// any) is a real compilation — give it the same -O3 the C backend gets.
+	execSync(`clang ${release ? "-O3" : ""} ${link_inputs} -o ${out}`);
 }
