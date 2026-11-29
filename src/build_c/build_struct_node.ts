@@ -44,6 +44,7 @@ import c_function_name from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import {
 	emit_owning_buffer_body,
 	emit_owning_buffer_enum_body,
@@ -1227,7 +1228,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		// while a conditional consumption keeps the not-taken paths freeing).
 		for (const p of func.params) {
 			if (param_is_string_transfer(func, p)) {
-				status.code += `unsigned char _mv_owns_${c_function_name(p.name)} = 0;\n`;
+				status.code += mv_owns_flag_decl(`_mv_owns_${c_function_name(p.name)}`);
 			}
 		}
 
@@ -1239,18 +1240,18 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 			status.code += `__nomen_weak_invalidate(self);\n`;
 		}
 
-		// HACK: Dereference the `self` pointer arg to a local variable with a random name
-		// (`_self` for now, but we could automate it)
-		// Skip for `ref self` and `ref self` — mutations should propagate through the pointer directly
+		// A by-value `self` is read through the pointer like every other
+		// receiver (`self->field`, see build_value_node). The former
+		// `struct T _self = *self;` copy had no readers left — it was a dead
+		// struct copy per call (-Wunused-variable) — so only the type
+		// registration remains.
 		if (
 			!node.is_simple_type &&
 			func.params[0]?.is_self_param &&
 			!func.params[0]?.is_ref &&
 			func.params[0]?.declaration !== "var"
 		) {
-			status.code += `struct ${node.name} _self = *self;\n`;
 			if (!status.variable_types) status.variable_types = new Map();
-			status.variable_types.set("_self", new Type(node.name));
 			status.variable_types.set("self", new Type(node.name));
 		}
 		// If this Buffer_<T> method targets a mv element type — a value

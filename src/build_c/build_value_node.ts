@@ -3,7 +3,7 @@ import fold_string_const from "../build_common/fold_string_const.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import reencode_hex_escapes from "../build_common/string_escapes.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import { is_int_literal } from "../int_literal.ts";
+import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -18,6 +18,25 @@ const INT_LITERAL_SUFFIX: Record<string, string> = {
 	int64: "LL",
 	uint64: "ULL",
 };
+
+const INT64_MAX = 2n ** 63n - 1n;
+
+/**
+ * The C suffix for an integer literal whose Nomen type is `type_name`. A
+ * DECIMAL literal above INT64_MAX (a `uint64` constant such as
+ * `12297829382473034411` — the checker admits one only for an unsigned
+ * 64-bit target, but the literal node itself stays typed `int`) has no
+ * signed C type: under a signed suffix clang types it `unsigned long long`
+ * anyway, with -Wimplicitly-unsigned-literal. Spell that type out. Hex,
+ * octal and binary literals may take an unsigned type implicitly, so they
+ * keep their width suffix.
+ */
+function int_literal_suffix(digits: string, type_name: string | undefined): string {
+	const suffix = INT_LITERAL_SUFFIX[type_name ?? "int"] ?? "";
+	if (suffix.includes("U") || /^[+-]?0[xXoObB]/.test(digits)) return suffix;
+	const n = parse_int_literal_bigint(digits);
+	return n !== null && n > INT64_MAX ? "ULL" : suffix;
+}
 
 export default function build_value_node(node: ValueNode, status: BuildStatus) {
 	// The checker-synthesized zeroed-struct swap value (`is_struct_zero`): a
@@ -88,7 +107,8 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 		// binary literals are passed through to C verbatim — C accepts the same
 		// `0x`/`0o`/`0b` prefixes — with the width suffix appended. Underscore
 		// digit separators are stripped (C uses `'`, not `_`).
-		value = value.replace(/_/g, "") + (INT_LITERAL_SUFFIX[node.type?.name ?? "int"] ?? "");
+		const digits = value.replace(/_/g, "");
+		value = digits + int_literal_suffix(digits, node.type?.name);
 	} else if (node.resolved_function) {
 		// A bare function reference used as a VALUE (any resolved function —
 		// nested or top-level). It materializes its closure DESCRIPTOR
@@ -102,9 +122,8 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 	} else value = c_function_name(value);
 	// `self` is always a pointer in the generated C (matching aarch64):
 	// regular methods receive `struct T *self`, and a custom #init uses a
-	// local by-value `self` (self_is_local). The former `_self = *self` copy
-	// is kept as dead code for compatibility with any code that still
-	// references it, but all reads/writes now go through `self->field`.
+	// local by-value `self` (self_is_local). All reads/writes go through
+	// `self->field` (the former `_self = *self` copy is gone).
 	// A var/ref param is emitted as a pointer (see build_parameter_node), so
 	// each use must dereference it to get the underlying value. Uses where the
 	// address is needed (`&x` for forwarding to another ref param, `self` as a

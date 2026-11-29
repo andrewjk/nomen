@@ -407,7 +407,7 @@ export function emit_owning_buffer_enum_body(
  * Emit a specialized C body for a `Buffer<string>` method. Returns true if the
  * body was emitted. `self` is `struct Buffer_string*`, `i` is the index, and
  * `val` is the incoming `char*` (string is 8-byte, passed by value). The
- * signature + opening brace + _self deref have already been emitted by
+ * signature + opening brace have already been emitted by
  * build_struct_functions.
  */
 export function emit_owning_buffer_string_body(func_name: string, status: BuildStatus): boolean {
@@ -512,7 +512,7 @@ export function emit_owning_buffer_string_body(func_name: string, status: BuildS
  * data. Returns true if the body was emitted (the caller should skip the raw
  * block); false if the raw block should be used as-is.
  *
- * The signature + opening brace + _self deref have already been emitted by
+ * The signature + opening brace have already been emitted by
  * build_struct_functions; this function only emits the body statements.
  */
 export function emit_owning_buffer_body(
@@ -540,7 +540,9 @@ export function emit_owning_buffer_body(
 		// the donor's originals and zero the fields (the donor is a moved
 		// arg: spliced from teardown, or a temp that never had one).
 		status.code += `${Tptr}_slots = ${Tcast}(unsigned long long)self->data;\n`;
-		status.code += `struct ${elem.name} _old = _slots[i];\n`;
+		// Only the string-field guards read `_old`: an element without plain
+		// string fields leaves it unread (`unused`: no -Wunused-variable).
+		status.code += `struct ${elem.name} _old __attribute__((unused)) = _slots[i];\n`;
 		// Residual Buffer hole (FOLLOWUP.md): reclaim the displaced slot
 		// value's owned POINTER state (containers, boxes, classes, closures,
 		// enum payloads) before the overwrite — guarded per leaf on pointer

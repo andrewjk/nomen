@@ -203,8 +203,10 @@ export default function build_match_node(
 				const decl = is_ref ? `struct ${field.type.name} *` : `${c_type(field.type.name)} `;
 				// The binding is keyword-mangled like any C variable (`id` is
 				// reserved in ObjC .m) — the block body references the mangled
-				// form (see c_function_name).
-				status.code += `${decl}${c_function_name(match_case.params[i])} = ${value_expr}._data._${case_tag}.${field.name};\n`;
+				// form (see c_function_name). An arm need not read every
+				// binding (`case .fail(e) { panic(...) }`), so it is marked
+				// `unused` (no -Wunused-variable).
+				status.code += `${decl}${c_function_name(match_case.params[i])} __attribute__((unused)) = ${value_expr}._data._${case_tag}.${field.name};\n`;
 				if (is_ref) {
 					// The binding holds the instance POINTER: track it so a
 					// method call on the binding dispatches through the

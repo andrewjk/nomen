@@ -39,6 +39,7 @@ import {
 	next_lambda_ret_temp,
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import is_decaying_array_arg from "./utils/decaying_array_arg.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg } from "./utils/view_value.ts";
@@ -622,6 +623,20 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		}
 
 		const is_ref_param = node.ref_param_indices?.includes(i);
+		// A `ref` fixed-size array argument passes the array itself — it
+		// decays to the element pointer the callee's `T *` parameter takes
+		// (`&a` would be a `T (*)[N]`). A forwarded array param is already
+		// that pointer: suppress build_value_node's ref-param `*`.
+		if (
+			is_ref_param &&
+			!node.nullable_param_indices?.includes(i) &&
+			is_decaying_array_arg(node.params[i], param_type, status)
+		) {
+			status.suppress_dereference = node.params[i].node_type === "value";
+			build_node(node.params[i], status);
+			status.suppress_dereference = false;
+			continue;
+		}
 		// A trait-typed REF param receives the trait-OBJECT pointer (the
 		// address of a cell whose first word is the vtable). For a
 		// CLASS-backed conformer the object IS the instance — its first word

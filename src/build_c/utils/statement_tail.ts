@@ -3,6 +3,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type LetNode from "../../nodes/LetNode.ts";
 import type BuildStatus from "../BuildStatus.ts";
+import c_function_name from "./c_function_name.ts";
 
 /**
  * Whether a STATEMENT's emitted C ends with a closing brace (`}\n`), so the
@@ -53,4 +54,21 @@ export function statement_ends_with_block(
 		default:
 			return false;
 	}
+}
+
+/**
+ * The `(void)_disc_N;` that follows a discard binding's statement. A
+ * discard (`var _ = f()`, or a hoisted discarded owning result — the checker
+ * names both `_disc_N`) exists only so the value gets a scope-exit reclaim;
+ * with nothing to reclaim it is never read (-Wunused-variable). Empty for
+ * every other statement.
+ */
+export function discard_use_suffix(node: BaseNode | undefined): string {
+	if (node?.node_type !== "declare") return "";
+	const decl = node as DeclarationNode;
+	// A void discard (`close()!` with no value) binds nothing — the
+	// declaration builder emits only the expression.
+	if (decl.type?.name === "void") return "";
+	const name = decl.name;
+	return name?.startsWith("_disc_") ? `(void)${c_function_name(name)};\n` : "";
 }
