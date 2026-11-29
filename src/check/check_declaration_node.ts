@@ -5,7 +5,9 @@ import { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
+import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -57,6 +59,7 @@ import {
 	is_trait_type,
 	is_value_struct_conformer,
 } from "./utils/trait_slot.ts";
+import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
@@ -600,6 +603,8 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					add_error(status, boxing_owns_error(), decl.value.start);
 				}
 			}
+
+			copy_stack_array_binding(decl, status);
 
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
@@ -1628,6 +1633,61 @@ function decl_starts_null(decl: DeclarationNode, status: CheckStatus): boolean {
 	// null, whatever the declared type allows.
 	const t = type_from_value_node(value, status);
 	return !!t && (!!t.is_nullable_array || (!!t.is_nullable && !t.is_array));
+}
+
+/**
+ * Binding an existing fixed-size array to a new name copies it (SPEC, "Copies,
+ * Moves and Borrows"): `var b = a` (or `= h.xs`) then `b.set(…)` must leave
+ * `a` alone. The backends bind the same storage, so the initializer becomes
+ * `a.copy()` — an owned heap copy, freed at scope exit — and the binding keeps
+ * the source's fixed-length type, so its index proofs still hold. Strings
+ * (which own their bytes) and nested arrays keep their own rules; `view` and
+ * `ref` bindings borrow, and `mv` transfers.
+ */
+function copy_stack_array_binding(decl: DeclarationNode, status: CheckStatus): void {
+	const value = decl.value;
+	if (!value || value.is_moved) return;
+	if (decl.declaration !== "const" && decl.declaration !== "var") return;
+	if (decl.type.is_view || decl.type.is_ref) return;
+	if (!is_place(value)) return;
+	const t = type_from_value_node(value, status);
+	if (!t?.is_array || t.storage_kind !== "stack_array" || t.elem) return;
+	if (t.is_view || t.is_ref || t.is_nullable_array) return;
+	if (t.name === "string") return;
+	let copy: BaseNode;
+	if (value.node_type === "value") {
+		copy = new AccessNode(value.start, value, new AccessFunctionCallNode(value.start, "copy"));
+	} else {
+		// A field array is stored inline, without the length word `copy`
+		// reads on aarch64: copy it element by element instead (its length
+		// is static). A large one keeps the alias (FOLLOWUP.md).
+		const length = t.length?.node_type === "value" ? parseInt((t.length as ValueNode).value) : NaN;
+		if (!(length > 0 && length <= 64)) return;
+		const reads: BaseNode[] = [];
+		for (let i = 0; i < length; i++) {
+			reads.push(
+				new AccessNode(
+					value.start,
+					clone_node(value),
+					new AccessFunctionCallNode(value.start, "at", undefined, [
+						new ValueNode(value.start, `${i}`),
+					]),
+				),
+			);
+		}
+		copy = new ArrayValuesNode(value.start, reads);
+	}
+	if (!check_node(copy, status)) return;
+	decl.value = copy;
+	if (!decl.type.name) decl.type = clone_type(t);
+}
+
+/** A variable or a field read (`a`, `h.xs`, `h.inner.xs`). */
+function is_place(node: BaseNode): boolean {
+	if (node.node_type === "value") return /^[A-Za-z_]\w*$/.test((node as ValueNode).value);
+	if (node.node_type !== "access") return false;
+	const access = node as AccessNode;
+	return access.access.node_type === "access_field" && is_place(access.target);
 }
 
 /**

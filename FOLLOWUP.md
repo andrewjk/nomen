@@ -581,20 +581,30 @@ synchronously rather than being skipped:
 These are semantic divergences, not crashes: a cross-compiled program runs
 deterministically, single-threaded.
 
-## Stack-array bindings alias on every backend
+## Fixed-size arrays: assignment and related gaps
 
-Recorded 2026-11-25 as a JS-only gap; re-checked 2026-11-28. The heap
-`Array<T>` half is closed: a bare `var ys = xs` is now a compile error
-("would share its buffer --> transfer it with `mv xs`, or bind a copy"),
-so no backend aliases a heap array. A STACK array still aliases, and on
-all three backends: `var a = [1, 2, 3]; var b = a; b.set(1, 50)` prints
-`50 50` (C emits `long *b = a;`, aarch64 binds the same storage, JS the
-same array object). SPEC's "Copies, Moves and Borrows" table says arrays
-copy on binding. A fix copies the element storage when a `var` binds (or
-`=` assigns) a stack array from a place — `long b[N]; memcpy(...)` on C,
-a frame copy on aarch64, `.slice()` / `__copy` on JS — with string rows
-needing an ownership decision (rodata literals vs owned rows). Making only
-JS copy would just move the divergence.
+Binding a fixed-size array now copies it on every backend
+(`test/stack_array_binding.test.ts`): the checker rewrites `var b = a` to
+`a.copy()`, keeping the fixed-length type so index proofs hold, and a field
+source (`var b = h.xs`) to a literal of element reads. Still open:
+
+- **Assignment between fixed-size arrays.** `var b = [7, 8, 9]; b = a`
+  is not rewritten. After it, `b.set(1, …)` can no longer be proven in
+  range ("Parameter constraint cannot be verified"), which stopped the probe
+  before it ran, so whether it aliases at runtime is unverified. A fix copies
+  on `=` the way the binding does.
+- **Assigning a literal to an existing fixed-size array fails to assemble
+  on aarch64.** `var b = [7, 8, 9]; b = [1, 2, 3]` emits the literal text
+  (`asm: unparseable instruction — 1, 2, 3`).
+- **A float array literal fails to assemble on aarch64.** `var a = [1.5,
+2.5]` emits `ldr x0, =1.5` ("malformed operand(s) for 'ldr'").
+- **`.copy()` on a fixed-size array FIELD crashes on aarch64.** The field
+  is stored inline with no length word ahead of it, and the receiver is
+  loaded as if it were a pointer (`ldr x0, [x0, #8]`), so `h.xs.copy()`
+  crashes. That's why a field binding copies element by element; a field
+  longer than 64 elements is left as an alias.
+- **JS doesn't build an array from a range.** `var a = 0 .. 3` lowers to
+  `__skip("expression range")`, so any read of `a` throws.
 
 ## Use Fira Code in the bitmap share-card fallback
 

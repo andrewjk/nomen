@@ -3008,6 +3008,9 @@ export default function build_declaration_node(
 						}
 					}
 				} else {
+					// The accessors (and `Array.copy`) read the length from
+					// [symbol - 8], as for a global array below.
+					emit_data(status, `.quad ${array_values.values.length}\n`);
 					emit_data(status, `${node.name}: ${directive} `);
 					let first = true;
 					array_values.values.forEach((value) => {
@@ -3049,16 +3052,21 @@ export default function build_declaration_node(
 				emit_data(status, `\t.p2align 2\n`);
 			}
 		} else if (node.value && node.value.node_type === "range") {
+			// The length word ahead of the elements ([symbol - 8]), as below.
+			const range_len = compute_range_length(node.value as RangeNode);
 			if (status.function_return_label) {
 				const range_str = evaluate_range_static(node.value as RangeNode);
 				if (range_str !== null) {
+					emit_data(status, `.quad ${range_len}\n`);
 					emit_data(status, `${node.name}: ${directive} ${range_str}\n.p2align 2\n`);
 				} else {
+					emit_data(status, `.quad ${range_len}\n`);
 					emit_data(status, `${node.name}: ${directive} `);
 					build_range_node(node.value as RangeNode, status);
 					emit_data(status, `\n.p2align 2\n`);
 				}
 			} else {
+				emit_asm(status, `.quad ${range_len}\n`);
 				emit_asm(status, `${node.name}: ${directive} `);
 				build_range_node(node.value as RangeNode, status);
 				emit_asm(status, `\n.p2align 2\n`);
