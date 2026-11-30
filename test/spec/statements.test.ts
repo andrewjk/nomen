@@ -722,7 +722,12 @@ import System::Controls
 import System::Controls::Geometry
 `;
 		expect(parse(input, core).errors).toEqual([
-			test_error(input, "Unknown import path: System::Controls::Geometry", 2, 1),
+			test_error(
+				input,
+				"Can't import System::Controls::Geometry: imports name namespaces (folders), not module files or types --> use 'import System::Controls'",
+				2,
+				1,
+			),
 		]);
 	});
 });

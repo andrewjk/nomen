@@ -157,4 +157,43 @@ pub func main = () {
 		expect(messages.some((m) => m.includes("Type mismatch"))).toBe(false);
 		expect(messages.some((m) => m.includes(": ?"))).toBe(false);
 	});
+
+	test("a hyphenated namespace folder suggests renaming it", () => {
+		const errors = errors_of(`import System
+import render-console
+
+pub func main = () {
+}
+`);
+		expect(errors).toEqual([
+			{
+				message:
+					"Can't import 'render-console': namespace folder names must be identifiers --> rename the folder 'render-console' to 'render_console' and use 'import render_console'",
+				line: 2,
+				column: 1,
+			},
+		]);
+	});
+
+	test("importing a module file suggests its namespace", () => {
+		const errors = errors_of(`import System
+import System::Text::Regex
+
+pub func main = () {
+}
+`);
+		expect(errors.map((e) => e.message)).toEqual([
+			"Can't import System::Text::Regex: imports name namespaces (folders), not module files or types --> use 'import System::Text'",
+		]);
+	});
+
+	test("an import path that names nothing stays unknown", () => {
+		const errors = errors_of(`import System
+import System::Txet
+
+pub func main = () {
+}
+`);
+		expect(errors.map((e) => e.message)).toEqual(["Unknown import path: System::Txet"]);
+	});
 });

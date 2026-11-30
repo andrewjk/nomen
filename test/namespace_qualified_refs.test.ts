@@ -26,7 +26,8 @@ describe("namespace imports", () => {
 `;
 		expect(parse(input, core).errors).toEqual([
 			{
-				message: "Unknown import path: System::Controls::Geometry",
+				message:
+					"Can't import System::Controls::Geometry: imports name namespaces (folders), not module files or types --> use 'import System::Controls'",
 				start: 0,
 				line: 1,
 				column: 1,

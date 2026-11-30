@@ -2514,10 +2514,20 @@ import System::Controls   // imports the Controls namespace from System
 
 An import names a **namespace** — a directory of the library. Module files
 (`Controls/Geometry.nm`) are invisible to imports: a file-segment spelling
-(`import System::Controls::Geometry`) is a compile error —
-`Unknown import path: System::Controls::Geometry` — import the namespace
-instead. A path that names nothing (`import System::Contrls`, note the typo)
-is the same error: `Unknown import path: System::Contrls`.
+(`import System::Controls::Geometry`) is a compile error that names the
+namespace to import instead — `Can't import System::Controls::Geometry:
+imports name namespaces (folders), not module files or types --> use 'import
+System::Controls'`. A path that names nothing (`import System::Contrls`, note
+the typo) is `Unknown import path: System::Contrls`.
+
+A namespace is a folder, so its name must be an identifier: a hyphenated
+folder (`import render-console`) is a compile error that suggests renaming the
+folder to `render_console`.
+
+A file that uses a namespace's names without importing it gets one error per
+missing import, at the first use, naming the declaration and the fix:
+`Namespace System is not imported: List --> add 'import System' to this
+file`.
 
 Imports must appear at the top level (root scope) — an `import` inside a
 function, struct, or other scope is a compile error.
