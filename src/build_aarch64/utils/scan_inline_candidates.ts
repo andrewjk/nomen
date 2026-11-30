@@ -214,7 +214,9 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 		return false;
 	}
 	if (func.returns_move) return false;
-	if (func.statements.some((s) => s.node_type === "raw")) return false;
+	if (func.statements.some((s) => s.node_type === "raw") && !is_spliceable_raw_body(func)) {
+		return false;
+	}
 	// The ensure/clear shape: self plus at most a couple of scalars. A
 	// `ref self` receiver (mutable-through-the-caller's-instance) is the
 	// user-inline path's proven surface (BigInt.set); wide param lists are
@@ -252,7 +254,15 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 	if (declares_any_name(func.statements, param_names)) return false;
 	if (func.return_type?.is_array || func.return_type?.is_view) return false;
 	if (func.return_type?.is_nullable) return false;
-	if (func.return_type?.name && !SIMPLE_TYPES.includes(func.return_type.name)) return false;
+	// A `ptr T` return is a plain address in x0 (the slot accessors), not
+	// the struct sret its element name would suggest.
+	if (
+		func.return_type?.name &&
+		!func.return_type.is_pointer &&
+		!SIMPLE_TYPES.includes(func.return_type.name)
+	) {
+		return false;
+	}
 
 	// LEAF: the body may not call anything — admitted unconditionally
 	// (the original tranche-7 shape). A body that calls admits only under
@@ -269,6 +279,32 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 	if (!auto_calling_inline_on) return false;
 	if (depth >= MAX_AUTO_SPLICE_DEPTH) return false;
 	return body_calls_splice_through(func.statements, depth, func);
+}
+
+/**
+ * A raw-only method body the naked splice (build_inline_method →
+ * build_naked_inline) can paste at the call site: aarch64 asm (no
+ * companion-C), no call or return of its own (it would leave the host),
+ * no frame access, and no callee-saved register besides x19 (the splice
+ * emulates only the x19 = self prologue). The slot accessors
+ * (`Buffer.slot_ptr`, `StableList.slot_ptr_tail`) are the shape: two to
+ * eight address-arithmetic instructions behind a full call frame.
+ */
+function is_spliceable_raw_body(func: FunctionNode): boolean {
+	if (!func.statements.every((s) => s.node_type === "raw")) return false;
+	for (const stmt of func.statements) {
+		const raw = stmt as unknown as { value?: string; is_c?: boolean; scope?: string };
+		if (raw.is_c || raw.scope === "file") return false;
+		const code = (raw.value ?? "")
+			.split("\n")
+			.map((l) => l.replace(/\/\/.*$/, "").trim())
+			.filter((l) => l !== "");
+		for (const line of code) {
+			if (/^(bl|blr|br|ret|svc|b)\b/.test(line)) return false;
+			if (/\b(sp|x29|x30|[xw]2[0-8])\b/.test(line)) return false;
+		}
+	}
+	return true;
 }
 
 function body_calls(node: BaseNode | BaseNode[] | null | undefined): boolean {

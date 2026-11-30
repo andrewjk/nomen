@@ -455,6 +455,7 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   - `json_parse_number` is 12% on A.
   - Two out-of-line slot accessors (`StableList_JsonNode_slot_ptr`,
     `Buffer_JsonNode_slot_ptr`) are about 10% on A. On C they are inlined.
+    (Now spliced on A too: §4.9.)
   - malloc/free/memset are about 10% on A, and about the same absolute
     time on C.
 - **Fixes:** §7 items 3–6, plus the fairness correction (item 18).
@@ -843,7 +844,7 @@ On A, these all remain calls, and they appear by name in the profiles:
 
 - `json_skip_ws`: 14.7% of json-serde, called from 9 sites;
 - `StableList_JsonNode_slot_ptr` and `Buffer_JsonNode_slot_ptr`: about 10%
-  of json-serde;
+  of json-serde (now spliced: see below);
 - `Map.find_slot`: 46.5% of lru (now spliced, with `get_or`: see below);
 - `int_hash`: 2.8% of lru (now inlined: the numeric `hash` methods are
   `inline`, so `Map<int, _>` hashes with one `and`);
@@ -870,10 +871,24 @@ under limits these functions don't meet.
 - Measured against the previous build (aarch64, interleaved): lru −6%,
   knucleotide −13%, the rest within noise (binarytrees-mt varies ±10% run
   to run, and its hot code is unchanged).
+- **Landed: slot accessors splice.** `Buffer.slot_ptr` and
+  `StableList.slot_ptr_tail` are raw-asm-only methods, which the
+  auto-inliner refused outright. It now admits a raw-only body with no
+  call, branch or return, no frame access, and no callee-saved register
+  besides x19 (the naked splice emulates only `x19 = self`); the method
+  keeps its standalone symbol for the in-place store path, which calls it
+  by name. A `ptr T` return was also taken for a struct sret (its type name
+  is the pointee's), refusing `StableList.slot_ptr`; it is now an address
+  in x0. Calls to `slot_ptr` methods across the 19 benchmarks fell from 90
+  to 2.
+- Measured against the previous build (aarch64, interleaved, 9 rounds,
+  under heavy machine load): json-serde −15% (small) and −19% (large),
+  json-serde-typed −3%, the others within noise (lru and binarytrees-mt
+  lose one call each and read +1–3%, at load averages of 40–90).
 - `json_skip_ws`'s own loop is now register-resident (§4.7). It is still
   a call (a free function with a `string` and a `ref int` param, which the
-  free-function path refuses), as are the
-  `slot_ptr`s, `TreeNode_init` and `__nomen_weak_invalidate`. Splicing
+  free-function path refuses), as are `TreeNode_init` and
+  `__nomen_weak_invalidate`. Splicing
   alone doesn't close lru: its probe loop still re-derives the buffer
   pointers each iteration and stages through x0, where clang hoists them.
 

@@ -436,6 +436,7 @@ export default function build_inline_method(
 	// return uses sret like a struct (see build_function_node).
 	const return_struct =
 		!func.return_type?.is_array &&
+		!func.return_type?.is_pointer &&
 		(!!status.structs.find(
 			(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
 		) ||
@@ -731,6 +732,7 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	// enum-with-data return uses sret like a struct (see build_function_node).
 	const return_struct =
 		!func.return_type?.is_array &&
+		!func.return_type?.is_pointer &&
 		(!!status.structs.find(
 			(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
 		) ||

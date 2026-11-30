@@ -235,7 +235,10 @@ pub func main = (Init init) {
 	Console.write(acc)
 }
 `);
-		expect(a).toContain("bl List_string_slot_ptr");
+		// The borrow takes the slot address (List.slot_ptr → Buffer.slot_ptr
+		// now splice inline on aarch64), never the copying `at`.
+		expect(a).not.toContain("bl List_string_at");
+		expect(a).not.toContain("bl List_string_slot_ptr");
 	});
 
 	test("a body that references the container keeps the owning load", () => {
