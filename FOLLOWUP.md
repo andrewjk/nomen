@@ -834,12 +834,18 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **`Map.copy()` of `mv` struct values leaks on aarch64.** `var c =
-  mm.copy()` (`Map<string, S>`, `mv struct S { mv Map<string, int> m; var
-  int n }`) reports "LEAK: 14 allocation(s)": the copy's values are freed
-  with `Buffer_S_destroy`, which doesn't destroy each element's inner map.
-  Already the case before this session's commits (7893fd72). C wasn't
-  checked. Seen while fixing JS `Map.copy`.
+- **A method call on a field of a generic local doesn't monomorphize.**
+  Inside a generic body, `var dst = Map<TK, TV>(); dst.keys.alloc(n)` emits
+  `Buffer_TK_alloc` (an undefined symbol) on both C and aarch64. The field's
+  stamped type keeps the generic `Buffer<TK>`, and the build-side fallbacks
+  (`resolve_access_field_type` in `src/build_c/build_access_node.ts`,
+  `resolve_access_type` in `src/build_aarch64/build_access_node.ts`) look the
+  field up on the generic struct by `base_type.name` instead of the mono
+  (`mono_type_name(base_type)`). aarch64 also lacks C's "unresolved generic
+  receiver" re-resolve in `build_access_method`. `self.keys.alloc(n)` works.
+  Related: a `Buffer<int>` parameter's inlined raw `load_u32` on aarch64
+  references the parameter name as a symbol. Seen while fixing the
+  `Map.copy()` leak, which was fixed another way.
 
 ## `view string` parameters can't hold a string array's view
 
