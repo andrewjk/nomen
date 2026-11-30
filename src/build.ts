@@ -5,7 +5,7 @@ import { expand_large_mov_immediates } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic } from "./build_aarch64/asm_fold64.ts";
 import { convert_loop_invariant_branches } from "./build_aarch64/asm_if_convert.ts";
 import { rewrite_large_frame_offsets } from "./build_aarch64/asm_large_frame.ts";
-import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
+import { keep_leaf_slots_in_registers } from "./build_aarch64/asm_leaf_param_regs.ts";
 import {
 	convert_float_selects,
 	eliminate_duplicate_fpr_loads,
@@ -18,6 +18,7 @@ import {
 	run_float_forwarding,
 } from "./build_aarch64/asm_opt.ts";
 import { reduce_pointer_walks } from "./build_aarch64/asm_pointer_walk.ts";
+import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants } from "./build_aarch64/asm_remat.ts";
 import { rehome_splice_registers } from "./build_aarch64/asm_splice_regs.ts";
 import { elide_stack_staging } from "./build_aarch64/asm_staging_elide.ts";
@@ -675,6 +676,10 @@ export default function build(
 		// its push/pop pair becomes a free caller-saved register when the
 		// region is call-free and single-entry (asm_splice_regs.ts).
 		status.code = rehome_splice_registers(status.code);
+		// Leaf read-only slots — a call-free function's prologue-spilled,
+		// never-rewritten slot rides a spare caller-saved register for the
+		// whole body (asm_leaf_param_regs.ts).
+		status.code = keep_leaf_slots_in_registers(status.code);
 		status.code = promote_loop_slots(status.code);
 		// Copy coalescing + derivation memoization — substitutes read
 		// operands through register copies (the x0 staging protocol's

@@ -781,6 +781,35 @@ root-body read", but the parameter path applies the 4-read bar regardless.
 `Map.find_slot` shows the same thing: it reloads `key` and `cap` from the
 frame on every probe.
 
+**Partly landed: leaf slots and loop counting.** Three changes take
+`json_skip_ws`'s loop from 12 memory operations per whitespace character
+to 3 (the byte, and `pos` read and written through its pointer):
+
+- In a function that makes no call, a frame slot written once in the
+  prologue and otherwise only read rides a spare caller-saved register for
+  the whole body (`asm_leaf_param_regs.ts`): the string pointer and the
+  `ref` pointer stop reloading. The same leaf's callee-saved loop registers
+  (x23–x28) move to spares too, so `elide_unused_saves` drops their
+  push/pop pairs.
+- The loop planner's read counter (`collect_var_refs.ts`) looked for a
+  node type that doesn't exist, so method-call arguments were never
+  counted: `i` in `s.at(i)` read as unused and stayed in memory.
+- The call-free scan (`tree_is_call_free`) counted `s.at(i)` on a named
+  string as a call, though it lowers to one `ldrb`, so byte-scanning loops
+  lost the caller-saved pool.
+
+Fixing the counter also exposed a miscompile in the release: a loop
+variable passed as `ref` to a function kept its promoted register across
+the call and missed the callee's write. `ref` arguments (to functions and
+methods) now count as address-taken.
+
+Measured against the previous build (aarch64, interleaved, 9 rounds):
+json-serde −3.7%, json-serde-typed −4.5%, regex-redux −2.5%; lru,
+knucleotide and nsieve unchanged.
+
+The four-read bar itself is unchanged: functions that call still spill
+low-read parameters.
+
 ### 4.8 Generic width dispatch leaves dead calls inside loops (landed)
 
 Library bodies such as `Buffer<T>.load` (`core/System/Buffer.nm:412`)
@@ -841,8 +870,9 @@ under limits these functions don't meet.
 - Measured against the previous build (aarch64, interleaved): lru −6%,
   knucleotide −13%, the rest within noise (binarytrees-mt varies ±10% run
   to run, and its hot code is unchanged).
-- Still calls: `json_skip_ws` (a free function with a `string` and a
-  `ref int` param, which the free-function path refuses), the
+- `json_skip_ws`'s own loop is now register-resident (§4.7). It is still
+  a call (a free function with a `string` and a `ref int` param, which the
+  free-function path refuses), as are the
   `slot_ptr`s, `TreeNode_init` and `__nomen_weak_invalidate`. Splicing
   alone doesn't close lru: its probe loop still re-derives the buffer
   pointers each iteration and stages through x0, where clang hoists them.

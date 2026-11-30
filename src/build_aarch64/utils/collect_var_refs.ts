@@ -105,11 +105,16 @@ export default function collect_var_refs(node: BaseNode): Map<string, VarRefInfo
 			case "access": {
 				const acc = n as any;
 				visit(acc.target, true);
-				if (acc.access) {
-					if (acc.access.node_type === "access_function_call") {
-						for (const arg of (acc.access as any).args || []) {
-							visit(arg);
-						}
+				// A method call's arguments are reads like a free call's (the
+				// node is `access_func`, its args `params`). A `ref` argument
+				// hands out the slot's address, so it counts as address-taken:
+				// the callee may write through it while a promoted copy sits
+				// in a register.
+				if (acc.access?.node_type === "access_func") {
+					const ref_indices: number[] = (acc.access as any).ref_param_indices ?? [];
+					const params: BaseNode[] = (acc.access as any).params ?? [];
+					for (let i = 0; i < params.length; i++) {
+						visit(params[i], ref_indices.includes(i));
 					}
 				}
 				break;
@@ -153,8 +158,15 @@ export default function collect_var_refs(node: BaseNode): Map<string, VarRefInfo
 				break;
 			}
 			case "func_call": {
+				// A `ref` argument hands out its slot's address (see the
+				// method-call case above): a promoted copy would go stale
+				// when the callee writes through it.
 				const fc = n as any;
-				for (const a of fc.params || []) visit(a);
+				const ref_indices: number[] = fc.ref_param_indices ?? [];
+				const params: BaseNode[] = fc.params ?? [];
+				for (let i = 0; i < params.length; i++) {
+					visit(params[i], ref_indices.includes(i));
+				}
 				break;
 			}
 			case "cast": {

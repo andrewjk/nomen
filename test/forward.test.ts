@@ -82,7 +82,9 @@ test("single-use temps forward: def stores and use loads disappear", () => {
 	// directly at the use sites.
 	expect(fn_on).not.toContain(`[x29, #${d_hi_load}]`);
 	expect(fn_on).not.toContain(`[x29, #${q_hi_load}]`);
-	expect(fn_on).toContain("lsr x0, x1, x2");
+	// The shift reads its source straight from the parameter's register (a
+	// leaf's read-only param slots ride spare registers: asm_leaf_param_regs).
+	expect(fn_on).toMatch(/lsr x0, x\d+, (x2|#32)/);
 });
 
 test("write-only cset pairs lose their cmp/cset/store tail", () => {

@@ -166,20 +166,35 @@ function emit_string_length(target: BaseNode, status: BuildStatus) {
  * dominant cost of byte-scanning loops (regex engine, FASTA parsing).
  * Returns true when handled.
  */
+/**
+ * The receiver's slot when `target.at(i)` takes the inline string path
+ * (build_string_at_inline): a named, non-self string local or param with
+ * its fat pair in a stack slot. Exported so the loop planner's call-free
+ * scan (tree_is_call_free) agrees with the emitter exactly — an `at` it
+ * counts as a call strips byte-scanning loops of their caller-saved pool.
+ */
+export function string_at_inline_base(
+	target: BaseNode,
+	access_func: AccessFunctionCallNode,
+	status: BuildStatus,
+): number | undefined {
+	if (access_func.name !== "at" || access_func.params.length !== 1) return undefined;
+	if (target.node_type !== "value") return undefined;
+	const name = (target as ValueNode).value;
+	if (name === "self") return undefined; // self rides x19/x20 in string methods
+	if (name.startsWith('"')) return undefined; // literal receivers keep the call path
+	let t: Type | undefined = type_from_value_node(target);
+	if (!t?.name) t = status.variable_types?.get(name);
+	if (!t || t.name !== "string" || t.is_view || t.is_array || t.is_ref) return undefined;
+	return status.stack_offsets?.get(name);
+}
+
 function build_string_at_inline(
 	node: AccessNode,
 	access_func: AccessFunctionCallNode,
 	status: BuildStatus,
 ): boolean {
-	if (access_func.name !== "at" || access_func.params.length !== 1) return false;
-	if (node.target.node_type !== "value") return false;
-	const name = (node.target as ValueNode).value;
-	if (name === "self") return false; // self rides x19/x20 in string methods
-	if (name.startsWith('"')) return false; // literal receivers keep the call path
-	let t: Type | undefined = type_from_value_node(node.target);
-	if (!t?.name) t = status.variable_types?.get(name);
-	if (!t || t.name !== "string" || t.is_view || t.is_array || t.is_ref) return false;
-	const base = status.stack_offsets?.get(name);
+	const base = string_at_inline_base(node.target, access_func, status);
 	if (base === undefined) return false;
 	// index → x1, ptr → x0, zero-extended byte load (char is unsigned).
 	build_operand(access_func.params[0], "x1", status);
@@ -3381,8 +3396,7 @@ function build_access_method(
 		const enum_blob =
 			get_enum_sret_size(ret_type_name, status) ?? get_struct_size(ret_type_name, status);
 		// A nullable STRUCT return also writes its flag word past the blob.
-		const nullable_struct_ret =
-			!!return_struct && is_nullable_struct_type(method_ret_type, status);
+		const nullable_struct_ret = !!return_struct && is_nullable_struct_type(method_ret_type, status);
 		temp_offset = allocate_stack_space(
 			status,
 			nullable_scalar_ret

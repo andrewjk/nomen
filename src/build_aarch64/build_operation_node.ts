@@ -17,13 +17,18 @@ import {
 } from "../built_in_types.ts";
 import { mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal, parse_int_literal_bigint, to_decimal_string } from "../int_literal.ts";
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { emit_address_of, emit_direct_field_load } from "./build_access_node.ts";
+import {
+	emit_address_of,
+	emit_direct_field_load,
+	string_at_inline_base,
+} from "./build_access_node.ts";
 import { get_source_address } from "./build_assignment_node.ts";
 import { emit_nursery_joins_on_return_a64 } from "./build_async_block_node.ts";
 import build_node from "./build_node.ts";
@@ -171,6 +176,11 @@ export function tree_is_call_free(
 			if (
 				!INLINE_BUFFER_ACCESSORS.has(acc.name ?? "") &&
 				!(acc.name === "at" && at_inline_is_call_free(n.target as BaseNode, status)) &&
+				string_at_inline_base(
+					n.target as BaseNode,
+					acc as unknown as AccessFunctionCallNode,
+					status,
+				) === undefined &&
 				!inline_method_is_call_free(n.target as BaseNode | undefined, acc, status)
 			) {
 				return false;
