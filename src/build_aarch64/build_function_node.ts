@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import array_struct_name from "../build_c/utils/array_struct.ts";
 import { has_destroy, struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
@@ -585,6 +586,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	const old_ref_class_slots = status.ref_class_slots;
 	const old_struct_param_slots = status.function_struct_param_slots;
 	const old_function_param_types = status.function_param_types;
+	const old_borrowed_string_params = status.function_borrowed_string_params;
 	const old_function_local_types = status.function_local_types;
 	// variable_types is a per-body NAME→Type map for bare-identifier typing.
 	// Scope it to THIS body like the maps above: a flat map shared across
@@ -605,6 +607,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.ref_trait_param_traits = new Map();
 	status.function_struct_param_slots = new Set();
 	status.function_param_types = new Map();
+	status.function_borrowed_string_params = borrowed_string_params(node.params);
 	status.function_local_types = new Map();
 	status.variable_types = new Map();
 	const old_variadic_params_aarch64 = status.function_variadic_params;
@@ -1654,6 +1657,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.ref_trait_param_traits = old_ref_trait_param_traits;
 	status.function_struct_param_slots = old_struct_param_slots;
 	status.function_param_types = old_function_param_types;
+	status.function_borrowed_string_params = old_borrowed_string_params;
 	status.function_local_types = old_function_local_types;
 	status.variable_types = old_variable_types;
 	status.function_variadic_params = old_variadic_params_aarch64;

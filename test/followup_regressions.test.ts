@@ -208,3 +208,16 @@ match load("ab") {
 		js: true,
 	});
 });
+
+test("mv of a string parameter into an array literal", async () => {
+	const input = `
+func arr = (string command, out int) {
+	const a = ["-c", mv command]
+	return a.length
+}
+
+const s = "echo".copy()
+Console.write("\\{arr(s)} \\{s}")
+`;
+	await build_and_check_output(input, "array_literal_mv_param", "2 echo", false, { js: true });
+});

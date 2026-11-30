@@ -2881,7 +2881,16 @@ function build_declaration(
 							);
 						} else {
 							const raw = resolve_static_value(value, status);
-							if (raw !== null) {
+							if (raw !== null && fat_string_elems && raw.startsWith('"')) {
+								// A string literal beside computed elements: the
+								// array owns (and frees) its elements, so the
+								// slot takes a heap copy of the rodata bytes.
+								const label = emit_string_array_labels([value], status).get(raw) ?? raw;
+								emit_asm(status, `adr x0, ${label}\n`);
+								emit_asm(status, `mov x1, #${string_literal_length(raw)}\n`);
+								emit_asm(status, `bl string_copy\n`);
+								emit_asm(status, `stp x0, x1, [x29, #${slot_offset}]\n`);
+							} else if (raw !== null) {
 								emit_int_immediate(status, raw);
 								if (element_size === 1) {
 									emit_asm(status, `strb w0, [x29, #${slot_offset}]\n`);
@@ -2913,6 +2922,17 @@ function build_declaration(
 									emit_init_value(value, nir_array_element(nir_init, array_values, i), status);
 								}
 								ensure_newline(status);
+								// `mv s` of a bare `string` parameter: the caller
+								// still owns those bytes, so the array (which
+								// frees its elements) takes a copy.
+								if (
+									fat_string_elems &&
+									value.node_type === "value" &&
+									value.is_moved &&
+									status.function_borrowed_string_params?.has((value as ValueNode).value)
+								) {
+									emit_asm(status, `bl string_copy\n`);
+								}
 								if (element_size === 1) {
 									emit_asm(status, `strb w0, [x29, #${slot_offset}]\n`);
 								} else if (element_size === 4) {

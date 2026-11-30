@@ -58,8 +58,29 @@ export default function build_array_values_node(
 			(value as ValueNode).value.length >= 2 &&
 			(value as ValueNode).value.startsWith('"') &&
 			(value as ValueNode).value.endsWith('"');
+		// `mv s` of a bare `string` parameter: the caller still owns those
+		// bytes (C passes string parameters without a copy), so the array —
+		// which frees its elements — takes a copy instead.
+		const moved_name = value.node_type === "value" && (value as ValueNode).is_moved
+			? (value as ValueNode).value
+			: undefined;
+		const borrowed_param = moved_name
+			? status.current_function?.params.find(
+					(p) =>
+						p.name === moved_name &&
+						!p.is_moved &&
+						!p.is_self_param &&
+						p.type.name === "string" &&
+						!p.type.is_array &&
+						!p.type.is_ref,
+				)
+			: undefined;
 		const nir_elem = nir_elements?.[i];
-		if (is_string_literal && static_init) {
+		if (elem_is_string && borrowed_param && !static_init) {
+			status.code += `nomen_str_dup(`;
+			build_node(value, status);
+			status.code += `)`;
+		} else if (is_string_literal && static_init) {
 			status.code += `{ ${escape_c_string((value as ValueNode).value)}, ${string_literal_length((value as ValueNode).value)} }`;
 		} else if (is_string_literal) {
 			status.code += `nomen_str_dup(`;
