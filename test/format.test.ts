@@ -29,6 +29,16 @@ test("strips redundant constructor and literal types", () => {
 	);
 });
 
+test("strips a declared type on a negated number literal", () => {
+	// The checker warns these as redundant, so format must drop them too.
+	expect(format("var int x = -1\n")).toBe("var x = -1\n");
+	expect(format("const float f = -0.5\n")).toBe("const f = -0.5\n");
+	// A sized or unsigned type stays, as for an unsigned literal.
+	expect(format("var int8 a = -1\n")).toBe("var int8 a = -1\n");
+	// Arithmetic is not a literal.
+	expect(format("var int y = -1 + n\n")).toBe("var int y = -1 + n\n");
+});
+
 test("strips a declared type when the literal infers exactly it", () => {
 	// An integer literal infers `int`, so only `int` matches.
 	expect(format("var int x = 5\n")).toBe("var x = 5\n");

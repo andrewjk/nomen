@@ -443,8 +443,16 @@ function is_redundant(type: Piece[], value: Piece[]): boolean {
 	}
 	// `var T x = <literal>`: strip when the literal unambiguously infers exactly
 	// `T`. `uint` stays (a bare `0` can't be known to be unsigned).
-	if (value.length === 1 && type.length === 1) {
-		return literal_type(value[0]) === type[0].text && SAFE_LITERAL_TYPES.has(type[0].text);
+	// A negated number literal (`-1`, `-0.5`) infers the same type as the
+	// number itself — the checker's redundant-annotation warning flags it.
+	const literal =
+		value.length === 2 && value[0].text === "-" && value[1].kind === "number"
+			? value[1]
+			: value.length === 1
+				? value[0]
+				: undefined;
+	if (literal && type.length === 1) {
+		return literal_type(literal) === type[0].text && SAFE_LITERAL_TYPES.has(type[0].text);
 	}
 	return false;
 }

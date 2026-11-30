@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { expect, describe, test } from "vite-plus/test";
 
+import format from "../src/format.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 
@@ -514,6 +515,22 @@ main()
 		expect(warning_messages(input)).toContain(
 			"Type annotation on 's' is redundant — 'string' is already inferred; run 'nomen format' to drop it",
 		);
+	});
+
+	test("annotated negative literal warns, and format drops it", () => {
+		const input = `
+import System
+func main = () {
+	var int n = -1
+	n += 2
+	Console.write("\\{n}")
+}
+main()
+`;
+		expect(warning_messages(input)).toContain(
+			"Type annotation on 'n' is redundant — 'int' is already inferred; run 'nomen format' to drop it",
+		);
+		expect(format(input)).toContain("\tvar n = -1\n");
 	});
 
 	test("implicit initializers do not warn", () => {
