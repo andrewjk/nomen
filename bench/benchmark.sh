@@ -79,6 +79,16 @@ nomen_compare() {
 # 2ms startup — useless for comparing maps). Fixed-input benches
 # (knucleotide/regex-redux) are exempt — their inputs can't scale.
 
+# Concurrent (-mt) rows: every other row is single-threaded in every language
+# (Go under GOMAXPROCS=1, Rust under RAYON_NUM_THREADS=1, and no program spawns
+# threads of its own). A -mt row instead runs on all $NCPU cores: Go with
+# GOMAXPROCS=$NCPU, Rust with RAYON_NUM_THREADS=$NCPU, Zig with one
+# std.Thread per core (or per task), and Nomen with a worker pool of $NCPU
+# (Task.set_pool_size). Each language splits the work into the same chunks: 720
+# permutation ranges (fannkuch-redux), one task per depth (binarytrees), 64 row
+# bands (mandelbrot). Only benchmarks where fanning out pays off get a -mt row.
+NCPU=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+
 BENCHES=(
 	"pidigits|1000|4000|pidigits1.zig|pidigits1.rs"
 	"helloworld|0|0|helloworld1.zig|helloworld1.rs"
@@ -95,6 +105,12 @@ BENCHES=(
 	"spectral-norm|500|1500|spectral-norm1.zig|spectral-norm1.rs"
 	"mandelbrot|1000|2000|mandelbrot1.zig|mandelbrot8.rs"
 	"edigits|20000|50000|edigits1.zig|edigits1.rs"
+	# Concurrent variants: the same algorithm as the row without -mt, fanned
+	# out over every core (see "Concurrent (-mt) rows" below). The trailing
+	# $NCPU is Nomen's worker-pool size; the other languages ignore it.
+	"fannkuch-redux-mt|10 $NCPU|11 $NCPU|fannkuch-redux-mt.zig|fannkuch-redux-mt.rs"
+	"binarytrees-mt|18 $NCPU|19 $NCPU|binarytrees-mt.zig|binarytrees-mt.rs"
+	"mandelbrot-mt|4000 $NCPU|16000 $NCPU|mandelbrot-mt.zig|mandelbrot-mt.rs"
 )
 
 # Split benchmarks by whether the small and large args differ. Benches with
@@ -240,6 +256,8 @@ print_run_row() {
 	local bin_zig="$TMPDIR/zig_${bench}"
 	local bin_rust="$RUST_DIR/target/release/$bench"
 	local t1 t2 t3 r1 r2 r3
+	local threads=1
+	case "$bench" in *-mt) threads=$NCPU ;; esac
 
 	# Nomen run (aarch64 backend)
 	if [ -x "$bin_nomen" ]; then
@@ -280,17 +298,14 @@ print_run_row() {
 	fi
 
 	# Go run
-	# Run Go single-threaded via GOMAXPROCS=1 so goroutine-based
-	# benchmarks don't win on wall-clock just by spreading work across
-	# all cores. binarytrees uses the serial PLB 1.go and knucleotide
-	# honors this; fannkuch-redux overrides it in-source to
-	# GOMAXPROCS(4), matching the upstream PLB source, so it still runs
-	# multi-core.
+	# Single-threaded rows run under GOMAXPROCS=1 (the programs spawn no
+	# goroutines of their own, so this only pins the runtime); -mt rows
+	# get every core.
 	if [ -x "$bin_go" ]; then
-		GOMAXPROCS=1 "$bin_go" $bn > /dev/null 2>&1 || true
-		t1=$( { time GOMAXPROCS=1 "$bin_go" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
-		t2=$( { time GOMAXPROCS=1 "$bin_go" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
-		t3=$( { time GOMAXPROCS=1 "$bin_go" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
+		GOMAXPROCS=$threads "$bin_go" $bn > /dev/null 2>&1 || true
+		t1=$( { time GOMAXPROCS=$threads "$bin_go" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
+		t2=$( { time GOMAXPROCS=$threads "$bin_go" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
+		t3=$( { time GOMAXPROCS=$threads "$bin_go" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
 		if [ -n "$t1" ] && [ -n "$t2" ] && [ -n "$t3" ]; then
 			r1=$(to_ms "$t1") r2=$(to_ms "$t2") r3=$(to_ms "$t3")
 			go_num=$r1
@@ -326,12 +341,12 @@ print_run_row() {
 	# Rust run
 	# RAYON_NUM_THREADS=1 keeps rayon-based benchmarks (regex-redux
 	# uses rayon::join) single-threaded, matching the GOMAXPROCS=1
-	# treatment for Go. No-op for benchmarks that don't use rayon.
+	# treatment for Go; -mt rows get every core.
 	if [ -x "$bin_rust" ]; then
-		RAYON_NUM_THREADS=1 "$bin_rust" $bn > /dev/null 2>&1 || true
-		t1=$( { time RAYON_NUM_THREADS=1 "$bin_rust" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
-		t2=$( { time RAYON_NUM_THREADS=1 "$bin_rust" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
-		t3=$( { time RAYON_NUM_THREADS=1 "$bin_rust" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
+		RAYON_NUM_THREADS=$threads "$bin_rust" $bn > /dev/null 2>&1 || true
+		t1=$( { time RAYON_NUM_THREADS=$threads "$bin_rust" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
+		t2=$( { time RAYON_NUM_THREADS=$threads "$bin_rust" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
+		t3=$( { time RAYON_NUM_THREADS=$threads "$bin_rust" $bn > /dev/null 2>&1; } 2>&1 | grep real | sed 's/real[[:space:]]*//' | sed 's/[[:space:]]*$//' ) || true
 		if [ -n "$t1" ] && [ -n "$t2" ] && [ -n "$t3" ]; then
 			r1=$(to_ms "$t1") r2=$(to_ms "$t2") r3=$(to_ms "$t3")
 			rust_num=$r1

@@ -1,85 +1,101 @@
+// fannkuch-redux: Oleg Mazurov's algorithm (the same one the Go, Rust and
+// Nomen versions use), run as a single chunk over all n! permutations.
+// fannkuch-redux-mt.zig runs the same function over 720 chunks in parallel.
+
 const std = @import("std");
 
-var buffer: [1024]u8 = undefined;
-var fixed_allocator = std.heap.FixedBufferAllocator.init(buffer[0..]);
-var allocator = fixed_allocator.allocator();
+const MAX_N = 16;
 
-pub fn main(init: std.process.Init) !void {
-    const n = try getN(init);
+const Result = struct { checksum: i64, max_flips: i64 };
 
-    var perm = try allocator.alloc(usize, n);
-    var perm1 = try allocator.alloc(usize, n);
-    var count = try allocator.alloc(usize, n);
+// One chunk of permutations [idx_min, idx_max) (idx_min even), as in the
+// Mazurov Go program: unrank the first permutation, then walk the rest with
+// the count-based next-permutation step.
+fn fannkuch(n: usize, fact: []const usize, idx_min: usize, idx_max: usize) Result {
+    var p: [MAX_N]usize = undefined;
+    var pp: [MAX_N]usize = undefined;
+    var count: [MAX_N]usize = [_]usize{0} ** MAX_N;
 
-    var max_flips_count: usize = 0;
-    var perm_count: usize = 0;
-    var checksum: isize = 0;
-
-    for (perm1, 0..) |*e, i| {
-        e.* = i;
-    }
-
-    var r = n;
-    var buf: [256]u8 = undefined;
-    loop: {
-        while (true) {
-            while (r != 1) : (r -= 1) {
-                count[r - 1] = r;
-            }
-
-            for (perm, 0..) |_, i| {
-                perm[i] = perm1[i];
-            }
-
-            var flips_count: usize = 0;
-
-            while (true) {
-                const k = perm[0];
-                if (k == 0) {
-                    break;
-                }
-
-                const k2 = (k + 1) >> 1;
-                var i: usize = 0;
-                while (i < k2) : (i += 1) {
-                    std.mem.swap(usize, &perm[i], &perm[k - i]);
-                }
-                flips_count += 1;
-            }
-
-            max_flips_count = @max(max_flips_count, flips_count);
-            if (perm_count % 2 == 0) {
-                checksum += @intCast(flips_count);
-            } else {
-                checksum -= @intCast(flips_count);
-            }
-
-            while (true) : (r += 1) {
-                if (r == n) {
-                    break :loop;
-                }
-
-                const perm0 = perm1[0];
-                var i: usize = 0;
-                while (i < r) {
-                    const j = i + 1;
-                    perm1[i] = perm1[j];
-                    i = j;
-                }
-
-                perm1[r] = perm0;
-                count[r] -= 1;
-
-                if (count[r] > 0) {
-                    break;
-                }
-            }
-
-            perm_count += 1;
+    for (0..MAX_N) |i| p[i] = i;
+    var idx = idx_min;
+    var i: usize = n - 1;
+    while (i > 0) : (i -= 1) {
+        const d = idx / fact[i];
+        count[i] = d;
+        idx %= fact[i];
+        pp = p;
+        var j: usize = 0;
+        while (j <= i) : (j += 1) {
+            p[j] = if (j + d <= i) pp[j + d] else pp[j + d - i - 1];
         }
     }
 
-    const msg = std.fmt.bufPrint(&buf, "{d}\nPfannkuchen({d}) = {d}\n", .{ checksum, n, max_flips_count }) catch unreachable;
+    var max_flips: i64 = 1;
+    var checksum: i64 = 0;
+    idx = idx_min;
+    var sign = true;
+    while (true) : (sign = !sign) {
+        var first = p[0];
+        if (first != 0) {
+            var flips: i64 = 1;
+            if (p[first] != 0) {
+                pp = p;
+                var p0 = first;
+                while (true) {
+                    flips += 1;
+                    var lo: usize = 1;
+                    var hi: usize = p0 - 1;
+                    while (lo < hi) : ({
+                        lo += 1;
+                        hi -= 1;
+                    }) {
+                        std.mem.swap(usize, &pp[lo], &pp[hi]);
+                    }
+                    const t = pp[p0];
+                    pp[p0] = p0;
+                    p0 = t;
+                    if (pp[p0] == 0) break;
+                }
+            }
+            max_flips = @max(max_flips, flips);
+            if (sign) checksum += flips else checksum -= flips;
+        }
+
+        idx += 1;
+        if (idx == idx_max) break;
+
+        // Next permutation.
+        if (sign) {
+            p[0] = p[1];
+            p[1] = first;
+        } else {
+            std.mem.swap(usize, &p[1], &p[2]);
+            var k: usize = 2;
+            while (true) : (k += 1) {
+                count[k] += 1;
+                if (count[k] <= k) break;
+                count[k] = 0;
+                var j: usize = 0;
+                while (j <= k) : (j += 1) p[j] = p[j + 1];
+                p[k + 1] = first;
+                first = p[0];
+            }
+        }
+    }
+    return .{ .checksum = checksum, .max_flips = max_flips };
+}
+
+fn factorials(n: usize) [MAX_N + 1]usize {
+    var fact: [MAX_N + 1]usize = undefined;
+    fact[0] = 1;
+    var i: usize = 1;
+    while (i <= n) : (i += 1) fact[i] = fact[i - 1] * i;
+    return fact;
+}
+
+fn printResult(n: usize, r: Result) void {
+    var buf: [256]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, "{d}\nPfannkuchen({d}) = {d}\n", .{ r.checksum, n, r.max_flips }) catch unreachable;
     _ = std.c.write(1, msg.ptr, msg.len);
 }
 
@@ -89,4 +105,10 @@ fn getN(init: std.process.Init) !usize {
     _ = arg_iter.skip();
     const arg = arg_iter.next() orelse return 10;
     return try std.fmt.parseInt(usize, arg, 10);
+}
+
+pub fn main(init: std.process.Init) !void {
+    const n = try getN(init);
+    const fact = factorials(n);
+    printResult(n, fannkuch(n, &fact, 0, fact[n]));
 }

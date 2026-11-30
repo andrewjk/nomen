@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +13,11 @@ import (
 // argument is used as-is (the early version appended ".json", so the
 // harness's full filename silently read nothing and hashed empty structs).
 
+// Workload (same as the Nomen version): parse + serialize once and print the
+// serialized length, then parse + serialize n more times, dropping each
+// document, and print the summed lengths. Earlier versions kept all n
+// documents alive, serialized them as one array and md5-hashed it, which
+// measured a different (retaining) workload than Nomen's.
 func main() {
 	fileName := "bench/sample.json"
 	n := 10
@@ -31,16 +35,16 @@ func main() {
 	if err := json.Unmarshal(jsonStr, &data); err != nil {
 		panic("parse failed: " + err.Error())
 	}
-	printHash(toJson(data))
-	array := make([]GeoData, 0, n)
+	fmt.Println(len(toJson(data)))
+	total := 0
 	for i := 0; i < n; i++ {
 		var d GeoData
 		if err := json.Unmarshal(jsonStr, &d); err != nil {
 			panic("parse failed: " + err.Error())
 		}
-		array = append(array, d)
+		total += len(toJson(d))
 	}
-	printHash(toJson(array))
+	fmt.Println(total)
 }
 
 func toJson(v interface{}) []byte {
@@ -48,12 +52,6 @@ func toJson(v interface{}) []byte {
 		return bytes
 	}
 	return []byte{}
-}
-
-func printHash(json []byte) {
-	hasher := md5.New()
-	hasher.Write(json)
-	fmt.Printf("%x\n", hasher.Sum(nil))
 }
 
 type GeoData struct {

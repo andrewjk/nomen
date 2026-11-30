@@ -784,15 +784,29 @@ under limits these functions don't meet.
 ## 6. Benchmark fairness
 
 Like-for-like comparisons are the precondition for the goal meaning
-anything. These rows compare different work today:
+anything. Since this report was first written, the suite has been aligned
+so that every row without `-mt` runs the same algorithm, single-threaded, in
+every language (`bench/README.md`, "Same work in every language"):
 
-| Benchmark                    | Difference                                                                                                                                                     | Effect on the score                                         | Suggested correction                                                                                                            |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| nsieve                       | Nomen bit-packs its flags, sieves odd numbers only and starts at i·i; Zig and Rust use one flag per number, all numbers                                        | Nomen's ~2× win is mostly algorithm                         | Port the references to the same algorithm (Go's already uses a bitset), or keep a naive Nomen variant for the scoreboard        |
-| knucleotide                  | Nomen counts each requested k-mer by scanning; the references build a hash map per k                                                                           | Win partly algorithmic; input too small to matter much      | Build the per-k frequency maps like the references                                                                              |
-| json-serde, json-serde-typed | The references keep all n documents alive, serialize them and hash the output (155–281 MB RSS); Nomen resets one tree per iteration and checks only the length | C's win and A's loss are both against different work        | Make Nomen keep the n documents and hash the output (the references' work), or change all four languages to reset per iteration |
-| pidigits                     | Go uses the cheaper "#2" formulation on assembly-backed math/big                                                                                               | Go's 2.3× lead isn't reachable by matching Rust's algorithm | Use the same formulation everywhere, or score pidigits against Rust and Zig                                                     |
-| fannkuch-redux               | Go hard-codes `GOMAXPROCS(4)`                                                                                                                                  | Go's wall time is 4-core                                    | Patch it to 1 like the other Go programs (its CPU time already loses to Nomen/C)                                                |
+| Benchmark                    | Was                                                                                                   | Now                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| nsieve                       | Nomen bit-packed odd-only flags from i·i; Go used the `bitset` module (not buildable offline)         | Nomen and Go use one flag per number, all i from 2, like Rust and Zig                       |
+| knucleotide                  | Go counted across `runtime.NumCPU()` goroutines; Nomen scanned the sequence once per query k-mer      | Go counts on one goroutine; Nomen builds a hash map per k like the references               |
+| json-serde, json-serde-typed | The references kept all n documents alive, serialized them as one array and md5'd it (155–281 MB RSS) | Every language parses and serializes per iteration, drops the document and sums the lengths |
+| pidigits                     | Go used the cheaper "#2" formulation                                                                  | Go uses the n1/n2/d formulation of the other three                                          |
+| fannkuch-redux               | Go hard-coded `GOMAXPROCS(4)`; Rust and Zig used other algorithms                                     | Mazurov's algorithm, single-threaded, everywhere                                            |
+
+Nomen's knucleotide now builds a `Map<int, int>` per k like the
+references, instead of scanning for each query. Its output is unchanged.
+The measured cost is about 9 → 74 ms on aarch64 and 10 → 18 ms on C, with
+Go at 22, Zig 11 and Rust 15 ms (rough numbers, taken under load). Most of
+it is `Map.set(key, get_or(key, 0) + 1)`: two probes per window where the
+references use one.
+
+The old concurrent Go fannkuch now lives on as `fannkuch-redux-mt`, one of
+three `-mt` rows that run the same algorithm on every core in all four
+languages (fannkuch-redux-mt, binarytrees-mt, mandelbrot-mt). The scoreboard
+in §1 predates all of these changes.
 
 Mirroring a reference's formulation is fair and recommended where Nomen
 currently does _more_ work: Rust's nbody `bj_mass_mag` factoring and its

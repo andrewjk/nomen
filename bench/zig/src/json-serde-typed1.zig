@@ -1,6 +1,11 @@
 const std = @import("std");
 const json = std.json;
 
+// Workload (same as the Nomen version): parse + serialize once and print the
+// serialized length, then parse + serialize n more times, dropping each
+// document, and print the summed lengths. Earlier versions kept all n
+// documents alive, serialized them as one array and md5-hashed it, which
+// measured a different (retaining) workload than Nomen's.
 pub fn main(init: std.process.Init) !void {
 	const io = init.io;
 	const gpa = init.gpa;
@@ -26,34 +31,22 @@ pub fn main(init: std.process.Init) !void {
 		defer parsed.deinit();
 		const serialized = try std.json.Stringify.valueAlloc(gpa, parsed.value, .{});
 		defer gpa.free(serialized);
-		try printHash(serialized, &stdout);
+		try stdout.interface.print("{d}\n", .{serialized.len});
 	}
 
-	// Re-parse n times into an array and serialize.
-	{
-		var array: std.ArrayList(GeoData) = .empty;
-		defer array.deinit(gpa);
-		var i: usize = 0;
-		while (i < n) : (i += 1) {
-			// Intentionally leak each parse: the array borrows slice pointers
-			// owned by `parsed`, so it must stay alive until after serialization.
-			const parsed = try json.parseFromSlice(GeoData, gpa, json_str, .{});
-			try array.append(gpa, parsed.value);
-		}
-		const serialized = try std.json.Stringify.valueAlloc(gpa, array.items, .{});
+	// Re-parse and re-serialize n times, dropping each document.
+	var total: usize = 0;
+	var i: usize = 0;
+	while (i < n) : (i += 1) {
+		const parsed = try json.parseFromSlice(GeoData, gpa, json_str, .{});
+		defer parsed.deinit();
+		const serialized = try std.json.Stringify.valueAlloc(gpa, parsed.value, .{});
 		defer gpa.free(serialized);
-		try printHash(serialized, &stdout);
+		total += serialized.len;
 	}
+	try stdout.interface.print("{d}\n", .{total});
 
 	try stdout.interface.flush();
-}
-
-fn printHash(bytes: []const u8, stdout: *std.Io.File.Writer) !void {
-	const Md5 = std.crypto.hash.Md5;
-	var hash: [Md5.digest_length]u8 = undefined;
-	Md5.hash(bytes, &hash, .{});
-	const hex = std.fmt.bytesToHex(&hash, .lower);
-	try stdout.interface.print("{s}\n", .{&hex});
 }
 
 const GeoData = struct {

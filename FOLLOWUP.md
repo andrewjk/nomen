@@ -885,3 +885,14 @@ Tree(); return leaf` in another renames one local to `_return_val`,
   "Unknown variable: _recv_0".
 - **`-Wextra` noise remains** in bench C output: 135 `-Wunused-parameter`
   and 3 `-Wsign-compare` (`-Wall` is clean).
+
+## aarch64: a struct-typed `Task<T>` result doesn't build
+
+`Thread(make_pair(3)).start().result()`, where `make_pair` returns a plain
+struct `Pair`, works on the C backend but fails to link on aarch64. The
+companion `.m` file names the type as bare `Pair` (clang: "must use 'struct'
+tag to refer to type 'Pair'" / "use of undeclared identifier 'Pair'; did you
+mean 'nm_Pair'?") instead of `nm_Pair`. Minimal repro: a struct with two int
+fields, a function returning it, `var t = Thread(make_pair(3)).start()` and
+`const p = t.result()`. Found while writing `bench/nomen/fannkuch-redux-mt.nm`,
+which packs its two per-chunk results into one int to work around it.

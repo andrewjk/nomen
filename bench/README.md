@@ -4,19 +4,19 @@
 
 These benchmarks have been converted to Nomen and are included in `benchmark.sh`.
 
-| Benchmark        | Nomen | Go  | Zig | Notes                                                                   |
-| ---------------- | ----- | --- | --- | ----------------------------------------------------------------------- |
-| pidigits         | ✅    | ✅  | ✅  | BigInt digit computation                                                |
-| helloworld       | ✅    | ✅  | -   | Trivial startup test                                                    |
-| fannkuch-redux   | ✅    | ✅  | -   | Permutation/flip counting (single-threaded)                             |
-| binarytrees      | ✅    | ✅  | -   | Recursive tree allocation using classes                                 |
-| merkletrees      | ✅    | ✅  | -   | Merkle tree hash computation using classes                              |
-| nsieve           | ✅    | -   | -   | Sieve of Eratosthenes using Buffer (Go needs external `bitset` package) |
-| lru              | ✅    | ✅  | -   | LRU cache using Map and Buffer for access order tracking                |
-| knucleotide      | ✅    | ✅  | -   | DNA k-mer frequency counting using File I/O, Buffer, and bit-packing    |
-| json-serde       | ✅    | ✅  | ✅  | GeoJSON parse + serialize via generic JSON values (untyped/DOM row)     |
-| json-serde-typed | ✅    | ✅  | ✅  | GeoJSON decode into structs + encode (typed row)                        |
-| regex-redux      | ✅    | ✅  | -   | FASTA sequence regex counting and substitution                          |
+| Benchmark        | Nomen | Go  | Zig | Notes                                                                    |
+| ---------------- | ----- | --- | --- | ------------------------------------------------------------------------ |
+| pidigits         | ✅    | ✅  | ✅  | BigInt digit computation                                                 |
+| helloworld       | ✅    | ✅  | -   | Trivial startup test                                                     |
+| fannkuch-redux   | ✅    | ✅  | -   | Permutation/flip counting (Mazurov algorithm in every language)          |
+| binarytrees      | ✅    | ✅  | -   | Recursive tree allocation using classes                                  |
+| merkletrees      | ✅    | ✅  | -   | Merkle tree hash computation using classes                               |
+| nsieve           | ✅    | ✅  | -   | Sieve of Eratosthenes, one flag byte per number (same in every language) |
+| lru              | ✅    | ✅  | -   | LRU cache using Map and Buffer for access order tracking                 |
+| knucleotide      | ✅    | ✅  | -   | DNA k-mer frequency counting: a hash map per k over 2-bit packed keys    |
+| json-serde       | ✅    | ✅  | ✅  | GeoJSON parse + serialize via generic JSON values (untyped/DOM row)      |
+| json-serde-typed | ✅    | ✅  | ✅  | GeoJSON decode into structs + encode (typed row)                         |
+| regex-redux      | ✅    | ✅  | -   | FASTA sequence regex counting and substitution                           |
 
 > **Note (json-serde):** the benchmark runs in two rows over the same
 > `bench/sample.json` — the **untyped/DOM** row (Nomen `Json.parse` into a
@@ -24,8 +24,50 @@ These benchmarks have been converted to Nomen and are included in `benchmark.sh`
 > `std.json.Value`; Rust `serde_json::Value`) and the **typed** row (Nomen
 > `json_decode_into`/`json_encode`; Go struct tags; Zig
 > `parseFromSlice(GeoData)`; Rust serde derive). The Nomen versions print the
-> serialized length as a verifiable checksum (Nomen has no MD5 in the
-> standard library yet); the Go/Zig/Rust versions md5-hash the output.
+> serialized length as a verifiable checksum, and so do the Go/Zig/Rust
+> versions: every language parses and serializes once, then parses and
+> serializes n more times, dropping each document, and prints the summed
+> lengths. The lengths differ slightly between languages (float formatting,
+> key order), so compare each language against itself.
+
+## Same work in every language
+
+Every row without `-mt` is single-threaded in every language: no program
+spawns threads, Go runs under `GOMAXPROCS=1` and Rust under
+`RAYON_NUM_THREADS=1`. Each row also runs the same algorithm everywhere:
+
+- **fannkuch-redux**: Oleg Mazurov's chunked algorithm, run as a single chunk
+  over all n! permutations.
+- **nsieve**: one flag per number, every i from 2, crossing off from 2·i.
+- **pidigits**: the n1/n2/d spigot (Go's "#2" formulation is gone).
+- **knucleotide**: a hash map of every k-mer for each k (Nomen `Map<int, int>`);
+  Go counts on one goroutine.
+- **json-serde / json-serde-typed**: see the note above.
+
+## Concurrent (-mt) benchmarks
+
+Where fanning out across cores gives a large speed-up, a second row with an
+`-mt` suffix runs the same algorithm on every core (`$NCPU` from
+`sysctl hw.ncpu`):
+
+- Go runs with `GOMAXPROCS=$NCPU`.
+- Rust runs with `RAYON_NUM_THREADS=$NCPU`.
+- Zig spawns one `std.Thread` per core or per task.
+- Nomen uses `Thread(...).start()` tasks on a `Task.set_pool_size($NCPU)`
+  pool; the worker count is the program's second argument.
+
+Each language splits the work into the same chunks:
+
+| Benchmark         | Chunks                            | Output                 |
+| ----------------- | --------------------------------- | ---------------------- |
+| fannkuch-redux-mt | 720 even-sized permutation ranges | same as fannkuch-redux |
+| binarytrees-mt    | one task per depth                | same as binarytrees    |
+| mandelbrot-mt     | 64 row bands                      | same as mandelbrot     |
+
+There is no `-mt` row for knucleotide or regex-redux (runs of 3–17 ms) or for
+nbody (5 bodies, inherently sequential). spectral-norm would parallelise, but it
+needs a join for every one of its 20 matrix-vector products, so it is left for
+later.
 
 ## Not Converted
 
@@ -48,10 +90,9 @@ The remaining Go benchmarks require language features or standard library suppor
 
 ### Needs concurrency primitives
 
-| Benchmark            | What's needed                                                                                                                                                                                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **coro-prime-sieve** | Goroutines and channels for the daisy-chain prime sieve. Would require a completely different single-threaded algorithm (e.g., trial division).                                                                                                                                                         |
-| **binarytrees (Go)** | The Go version is the single-threaded PLB `1.go` (the parallel `2.go` would use `sync.WaitGroup` and goroutines across all cores, giving Go an unfair wall-clock advantage over the single-threaded Nomen/Rust/Zig versions). The Nomen version is also single-threaded and produces identical results. |
+| Benchmark            | What's needed                                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **coro-prime-sieve** | Goroutines and channels for the daisy-chain prime sieve. Would require a completely different single-threaded algorithm (e.g., trial division). |
 
 ### Needs hash maps (partially done)
 

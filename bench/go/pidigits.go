@@ -1,111 +1,84 @@
-/* The Computer Language Benchmarks Game
- * https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
- *
- * based on pidigits.c (by Paolo Bonzini & Sean Bartlett,
- *                      modified by Michael Mellor)
- *
- * contributed by The Go Authors.
- * line printer hack by Sean Lake
- * modified by Bert Gijsbers
- * make pidigits.go #2 use "math/big"
- */
+// pidigits: the same spigot formulation as the Rust (pidigits1.rs), Zig and
+// Nomen versions: n1/n2/d state, two divisions per step, on math/big.
+//
+// The Benchmarks Game "#2" Go program this replaces used a different
+// formulation (accum/numer/denom, which divides only after a term passes
+// the `accum > numer` test), so it did less work than the other languages.
 
 package main
 
 import (
 	"bufio"
-	"flag"
 	"fmt"
 	"math/big"
 	"os"
-	"runtime"
 	"strconv"
 )
 
-var n = 0
-var silent = false
-
-var (
-	tmp1  = big.NewInt(0)
-	tmp2  = big.NewInt(0)
-	y2    = big.NewInt(1)
-	bigk  = big.NewInt(0)
-	accum = big.NewInt(0)
-	denom = big.NewInt(1)
-	numer = big.NewInt(1)
-	ten   = big.NewInt(10)
-	three = big.NewInt(3)
-	four  = big.NewInt(4)
-)
-
-func next_term(k int64) int64 {
-	for {
-		k++
-		y2.SetInt64(k*2 + 1)
-		bigk.SetInt64(k)
-
-		tmp1.Lsh(numer, 1)
-		accum.Add(accum, tmp1)
-		accum.Mul(accum, y2)
-		denom.Mul(denom, y2)
-		numer.Mul(numer, bigk)
-
-		if accum.Cmp(numer) > 0 {
-			return k
-		}
-	}
-}
-
-func extract_digit(nth *big.Int) int64 {
-	tmp1.Mul(nth, numer)
-	tmp2.Add(tmp1, accum)
-	tmp1.Div(tmp2, denom)
-	return tmp1.Int64()
-}
-
-func next_digit(k int64) (int64, int64) {
-	for {
-		k = next_term(k)
-		d3 := extract_digit(three)
-		d4 := extract_digit(four)
-		if d3 == d4 {
-			return d3, k
-		}
-	}
-}
-
-func eliminate_digit(d int64) {
-	tmp1.SetInt64(d)
-	accum.Sub(accum, tmp1.Mul(denom, tmp1))
-	accum.Mul(accum, ten)
-	numer.Mul(numer, ten)
-}
-
-func init() {
-	runtime.GOMAXPROCS(1)
-	flag.Parse()
-	if flag.NArg() > 0 {
-		n, _ = strconv.Atoi(flag.Arg(0))
-	}
-}
-
 func main() {
+	digitsToPrint := 27
+	if len(os.Args) > 1 {
+		digitsToPrint, _ = strconv.Atoi(os.Args[1])
+	}
+
 	w := bufio.NewWriter(os.Stdout)
 	defer w.Flush()
-	line := make([]byte, 0, 10)
-	var d, k int64
-	for i := 1; i <= n; i++ {
-		d, k = next_digit(k)
-		line = append(line, byte(d)+'0')
-		if len(line) == 10 {
-			if silent != true {
-				fmt.Fprintf(w, "%s\t:%d\n", string(line), i)
+
+	k := big.NewInt(1)
+	n1 := big.NewInt(4)
+	n2 := big.NewInt(3)
+	d := big.NewInt(1)
+	u := new(big.Int)
+	v := new(big.Int)
+	t := new(big.Int)
+	k2 := new(big.Int)
+	ten := big.NewInt(10)
+	one := big.NewInt(1)
+	two := big.NewInt(2)
+
+	digitsPrinted := 0
+	for {
+		u.Quo(n1, d)
+		v.Quo(n2, d)
+		if u.Cmp(v) == 0 {
+			fmt.Fprint(w, u.String())
+			digitsPrinted++
+			mod := digitsPrinted % 10
+			if mod == 0 {
+				fmt.Fprintf(w, "\t:%d\n", digitsPrinted)
 			}
-			line = line[:0]
+			if digitsPrinted >= digitsToPrint {
+				if mod > 0 {
+					for i := 0; i < 10-mod; i++ {
+						w.WriteByte(' ')
+					}
+					fmt.Fprintf(w, "\t:%d\n", digitsPrinted)
+				}
+				return
+			}
+			// to_minus = u * 10 * d; n1 = n1*10 - to_minus; n2 = n2*10 - to_minus
+			t.Mul(u, ten)
+			t.Mul(t, d)
+			n1.Mul(n1, ten)
+			n1.Sub(n1, t)
+			n2.Mul(n2, ten)
+			n2.Sub(n2, t)
+		} else {
+			// u = n1*(2k-1); v = n2*2; w = n1*(k-1); n1 = u+v
+			k2.Lsh(k, 1)
+			u.Sub(k2, one)
+			u.Mul(n1, u)
+			v.Mul(n2, two)
+			t.Sub(k, one)
+			t.Mul(n1, t)
+			n1.Add(u, v)
+			// u = n2*(k+2); n2 = w+u; d = d*(2k+1); k = k+1
+			u.Add(k, two)
+			u.Mul(n2, u)
+			n2.Add(t, u)
+			k2.Add(k2, one)
+			d.Mul(d, k2)
+			k.Add(k, one)
 		}
-		eliminate_digit(d)
-	}
-	if len(line) > 0 && silent != true {
-		fmt.Fprintf(w, "%-10s\t:%d\n", string(line), n)
 	}
 }
