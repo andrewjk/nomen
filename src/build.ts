@@ -5,6 +5,7 @@ import { expand_large_mov_immediates } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic } from "./build_aarch64/asm_fold64.ts";
 import { convert_loop_invariant_branches } from "./build_aarch64/asm_if_convert.ts";
 import { rewrite_large_frame_offsets } from "./build_aarch64/asm_large_frame.ts";
+import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import {
 	convert_float_selects,
 	eliminate_duplicate_fpr_loads,
@@ -620,6 +621,8 @@ export default function build(
 		// x16/x17-claiming passes then see the x17 scratch in their
 		// text-liveness validations and refuse to claim it (see
 		// asm_large_frame.ts).
+		// User symbols named like registers (`func b1`) — see asm_register_labels.ts.
+		status.code = rename_register_labels(status.code);
 		status.code = rewrite_large_frame_offsets(status.code);
 		// Release mode: run the optimization pipeline over the whole
 		// aarch64 program (constant folding/propagation, dead-branch folding,

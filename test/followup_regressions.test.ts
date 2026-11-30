@@ -296,3 +296,19 @@ Console.write("\\{l.length}")
 `;
 	await build_and_check_output(input, "list_user_destroy_fields", "1d");
 });
+
+// aarch64: `bl b1` read the callee as the register b1.
+test("functions named like registers", async () => {
+	const input = `
+func b1 = (out int) {
+	return 1
+}
+
+func x2 = (int a, out int) {
+	return a + 2
+}
+
+Console.write("\\{b1()} \\{x2(3)}")
+`;
+	await build_and_check_output(input, "register_named_functions", "1 5", false, { js: true });
+});
