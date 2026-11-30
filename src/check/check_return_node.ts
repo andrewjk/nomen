@@ -20,6 +20,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { hoist_element_read_copy } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
+	find_mono_enum,
 	hoist_case_string_arg_temp,
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
@@ -106,7 +107,9 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	const shorthand = shorthand_case(ret.value);
 	if (fn?.returns_result && fn.return_type.name && fn.return_type.name !== "?" && shorthand) {
 		const case_name = shorthand.name;
-		const result_enum = status.enums.findLast((e) => e.name === fn.return_type.name);
+		const result_enum =
+			status.enums.findLast((e) => e.name === fn.return_type.name) ??
+			find_mono_enum(fn.return_type.name, status);
 		const is_result_like =
 			result_enum?.template_name === "Result" || result_enum?.template_name === "UnitResult";
 		const on_result = !!result_enum?.cases.some((c) => c.name === case_name);
@@ -379,7 +382,12 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	// is_static, is_enum_shorthand) plus the payload-contract helpers, so
 	// every backend builds them exactly like user-written cases.
 	if (fn?.returns_result && ret.value && fn.return_type.name && fn.return_type.name !== "?") {
-		const result_enum = status.enums.findLast((e) => e.name === fn.return_type.name);
+		// The signature's Result mono may have been materialized while
+		// another body was being checked (its own enum table): fall back to
+		// the root's monos, or a bare `return value` isn't lifted.
+		const result_enum =
+			status.enums.findLast((e) => e.name === fn.return_type.name) ??
+			find_mono_enum(fn.return_type.name, status);
 		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
 		const fail_case = result_enum?.cases.find((c) => c.name === "fail");
 		const is_result_like =
