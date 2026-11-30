@@ -52,14 +52,14 @@ p.remove_env("DEBUG")
 
 const res = p.output() !! ProcessOutput()
 const code = p.status() !! -1
-const sorted = Process("sort", []).output("pear\\napple\\n") !! ProcessOutput()
+const sorted = Process("sort").output("pear\\napple\\n") !! ProcessOutput()
 `;
 		expect(compile_main(input)).toEqual([]);
 	});
 
 	test("spawn a child and talk to it through pipes", () => {
 		const input = `
-match Process("cat", []).spawn() {
+match Process("cat").spawn() {
     case .ok(started) {
         var child = mv started
         var _ = child.write("hello\\n")

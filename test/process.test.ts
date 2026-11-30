@@ -234,3 +234,13 @@ Console.write("\\{c.args.length} \\{c.args.at_or(1, "?")} \\{c.n} \\{d.args.leng
 `;
 	await build_and_check_output(input, "init_array_param", "2 bb 3 0 0");
 });
+
+test("Process(program) with no arguments", async () => {
+	const input = `
+var p = Process("echo")
+p.arg("hi")
+const res = p.output() !! ProcessOutput()
+Console.write(res.stdout.trim())
+`;
+	await build_and_check_output(input, "process_no_args", "hi", false, { js: true });
+});

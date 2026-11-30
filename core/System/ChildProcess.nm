@@ -7,7 +7,7 @@
  * exit code with `wait`. `kill` stops it.
  *
  * ```
- * var child = Process("sort", []).spawn() !! return
+ * var child = Process("sort").spawn() !! return
  * var _ = child.write("pear\napple\n")
  * match child.wait_output() {
  *     case .ok(res) -> Console.write(res.stdout)   // apple, pear

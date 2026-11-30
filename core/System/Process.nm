@@ -56,13 +56,20 @@ pub mv struct Process {
 	internal var env_cleared = false
 
 	/**
-	 * A command running `program` with `args` (`[]` for none; add more with `arg`).
+	 * A command running `program` with `args` (add more with `arg`).
 	 **/
 	pub func #init = (ref self, mv string program, Array<string> args) {
 		self.program = mv program
 		for a of args {
 			self.args.push(a.copy())
 		}
+	}
+
+	/**
+	 * A command running `program` with no arguments (add some with `arg`).
+	 **/
+	pub func #init = (ref self, mv string program) {
+		self.program = mv program
 	}
 
 	/**

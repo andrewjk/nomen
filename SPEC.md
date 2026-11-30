@@ -5152,8 +5152,8 @@ a non-zero exit code; a signal that ends it gives 128 plus the signal number
 already closed), `not_running` (a child already waited on), `unsupported`
 (no processes on this target) or `other(code)` with the OS error number.
 
-Build a `Process` to set the working directory and the environment, then
-start it. `output` waits and captures stdout and stderr (an `output(input)`
+Build a `Process` (`Process(program, args)`, or `Process(program)` with no
+arguments) to set the working directory and the environment, then start it. `output` waits and captures stdout and stderr (an `output(input)`
 overload feeds `input` to stdin), and `status` waits while the child shares
 this program's terminal:
 
@@ -5166,7 +5166,7 @@ p.remove_env("DEBUG")
 
 const res = p.output() !! ProcessOutput()
 const code = p.status() !! -1
-const sorted = Process("sort", []).output("pear\napple\n") !! ProcessOutput()
+const sorted = Process("sort").output("pear\napple\n") !! ProcessOutput()
 ```
 
 A child inherits this program's environment, changed by `set_env` and
@@ -5182,7 +5182,7 @@ use it rather than `wait` when the child writes a lot, because a child
 blocked on a full pipe never exits.
 
 ```
-match Process("cat", []).spawn() {
+match Process("cat").spawn() {
     case .ok(started) {
         var child = mv started
         var _ = child.write("hello\n")
