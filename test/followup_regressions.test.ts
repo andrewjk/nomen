@@ -369,3 +369,24 @@ Console.write("\\{v} \\{f()} \\{g(2, 3)} \\{twice(f)}")
 `;
 	await build_and_check_output(input, "inferred_func_binding", "1 1 5 2", false, { js: true });
 });
+
+// JS: a func binding's stamped type is its return type, so `h = two`
+// int-wrapped the function (`BigInt.asIntN(64, two)`) and threw.
+test("reassigning a func binding to another function", async () => {
+	const input = `
+func one = (out int) {
+	return 1
+}
+
+func two = (out int) {
+	return 2
+}
+
+var func (out int) h = one
+var k = one
+h = two
+k = two
+Console.write("\\{h()} \\{k()}")
+`;
+	await build_and_check_output(input, "func_binding_reassign", "2 2", false, { js: true });
+});

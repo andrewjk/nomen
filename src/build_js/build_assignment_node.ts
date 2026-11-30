@@ -48,7 +48,15 @@ export default function build_assignment_node(node: AssignmentNode, status: Buil
 		const combined = wrap_int_expression(`(${left} ${base_op} ${right})`, target);
 		emit(status, store(left, combined));
 	} else {
-		emit(status, store(left, wrap_for_type(right, stamped_type(node.left_value))));
+		// A func binding's stamped type is its RETURN type (`func (out int) f`
+		// reads as `int`), so a function value assigned to it must not be
+		// int-wrapped.
+		const is_func_value =
+			node.right_value.node_type === "func" || stamped_type(node.right_value)?.name === "func";
+		emit(
+			status,
+			store(left, is_func_value ? right : wrap_for_type(right, stamped_type(node.left_value))),
+		);
 	}
 	write_back_ref_param(node, status);
 }
