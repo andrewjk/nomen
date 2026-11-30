@@ -30,6 +30,9 @@ export default function check_type_and_value_match(
 		effective_target.is_nullable = target_type.is_nullable;
 		effective_target.type_args = target_type.type_args;
 	}
+	// `?` is the placeholder for a type whose resolution already failed
+	// (an unresolved return type): the mismatch is that error's cascade.
+	if (value_type.name === "?" || effective_target.name === "?") return;
 	if (!effective_target.name && !value_type.name) {
 		add_error_message(status, i, node_type, `unknown value ${value}`);
 	} else if (!effective_target.name && value_type.name) {

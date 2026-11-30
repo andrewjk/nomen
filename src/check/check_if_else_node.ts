@@ -13,7 +13,7 @@ import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_vari
 import narrow_condition from "./utils/narrow_condition.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import type_name, { is_bool_condition } from "./utils/type_name.ts";
+import type_name, { bool_condition_error } from "./utils/type_name.ts";
 
 export default function check_if_else_node(if_else: IfElseNode, status: CheckStatus) {
 	// A per-instantiation representation constant guards this if
@@ -43,12 +43,9 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 
 	check_node(if_else.condition, status);
 	const condition_type = type_from_value_node(if_else.condition, status);
-	if (!is_bool_condition(condition_type)) {
-		add_error(
-			status,
-			`If/else condition must be a bool, not ${type_name(condition_type)}`,
-			if_else.condition.start,
-		);
+	const not_bool = bool_condition_error(condition_type, status.errors.length);
+	if (not_bool !== undefined) {
+		add_error(status, `If/else condition must be a bool, not ${not_bool}`, if_else.condition.start);
 	}
 
 	status.stack.push(if_else);

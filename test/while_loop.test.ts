@@ -168,10 +168,7 @@ while x < 5 {
   // ...
 }
 `;
-		const expected = [
-			test_error(input, "Unknown value: x", 2, 7),
-			test_error(input, "While loop condition must be a bool, not ", 2, 7),
-		];
+		const expected = [test_error(input, "Unknown value: x", 2, 7)];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
 	});
@@ -256,10 +253,7 @@ while x + 1 > 5 {
   // ...
 }
 `;
-		const expected = [
-			test_error(input, "Unknown value: x", 2, 7),
-			test_error(input, "While loop condition must be a bool, not ", 2, 7),
-		];
+		const expected = [test_error(input, "Unknown value: x", 2, 7)];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
 	});

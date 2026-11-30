@@ -11,7 +11,7 @@ import clone_status from "./utils/clone_status.ts";
 import { apply_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
 import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import type_name, { is_bool_condition } from "./utils/type_name.ts";
+import { bool_condition_error } from "./utils/type_name.ts";
 
 export default function check_switch_node(switch_node: SwitchNode, status: CheckStatus) {
 	status.stack.push(switch_node);
@@ -40,10 +40,11 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 			status.allocations.length = 0;
 		}
 		const condition_type = type_from_value_node(switch_case.condition, status);
-		if (!is_bool_condition(condition_type)) {
+		const not_bool = bool_condition_error(condition_type, status.errors.length);
+		if (not_bool !== undefined) {
 			add_error(
 				status,
-				`Switch case condition must be a bool, not ${type_name(condition_type)}`,
+				`Switch case condition must be a bool, not ${not_bool}`,
 				switch_case.condition.start,
 			);
 		}

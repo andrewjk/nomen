@@ -9,7 +9,7 @@ import { apply_negated_bounds } from "./utils/flow_bounds.ts";
 import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import type_name, { is_bool_condition } from "./utils/type_name.ts";
+import { bool_condition_error } from "./utils/type_name.ts";
 
 export default function check_while_loop_node(while_loop: WhileLoopNode, status: CheckStatus) {
 	// The enclosing scope's values length when the body clone is taken:
@@ -20,10 +20,11 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 
 	check_node(while_loop.condition, while_status);
 	const condition_type = type_from_value_node(while_loop.condition, while_status);
-	if (!is_bool_condition(condition_type)) {
+	const not_bool = bool_condition_error(condition_type, while_status.errors.length);
+	if (not_bool !== undefined) {
 		add_error(
 			while_status,
-			`While loop condition must be a bool, not ${type_name(condition_type)}`,
+			`While loop condition must be a bool, not ${not_bool}`,
 			while_loop.condition.start,
 		);
 	}

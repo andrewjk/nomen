@@ -119,4 +119,42 @@ pub func helper = (ref BlockParserState state, out int) {
 			},
 		]);
 	});
+
+	test("an unknown condition doesn't cascade into an empty-type bool error", () => {
+		const errors = errors_of(`import System
+
+pub func main = () {
+	if nope {
+		Console.write_line("a")
+	}
+	while nope2 {
+		Console.write_line("b")
+	}
+}
+`);
+		const messages = errors.map((e) => e.message);
+		expect(messages).toEqual(["Unknown value: nope", "Unknown value: nope2"]);
+	});
+
+	test("an unresolved return type doesn't cascade into a `?` mismatch", () => {
+		const errors = errors_of(`import System
+
+struct LinkReference {
+	var url = ""
+}
+
+func find = (out Missing) {
+	return Missing()
+}
+
+pub func main = () {
+	var LinkReference? r = find()
+	Console.write_line((r == null).to_string())
+}
+`);
+		const messages = errors.map((e) => e.message);
+		expect(messages.some((m) => m.includes("Missing"))).toBe(true);
+		expect(messages.some((m) => m.includes("Type mismatch"))).toBe(false);
+		expect(messages.some((m) => m.includes(": ?"))).toBe(false);
+	});
 });

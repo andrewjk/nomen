@@ -64,3 +64,25 @@ function type_name_without_array(type: Type): string {
 		: "";
 	return `${type_modifier(type)}${type.name}${args}`;
 }
+
+/**
+ * Whether `type` is the placeholder left behind by an earlier failure: no
+ * name (an unknown value), or `?` (a function whose return type didn't
+ * resolve). Diagnostics about such a type are cascades of the error that
+ * already fired, and would print an empty or `?` type name.
+ */
+export function is_unresolved_type(type: Type | undefined): boolean {
+	return !type || !type.name || type.name === "?";
+}
+
+/**
+ * Report a non-bool `if`/`while`/`switch` condition — unless the
+ * condition's type is unresolved because an earlier error already fired.
+ */
+export function bool_condition_error(type: Type, errors_so_far: number): string | undefined {
+	if (is_bool_condition(type)) return undefined;
+	if (is_unresolved_type(type)) {
+		return errors_so_far > 0 ? undefined : "an unresolved value";
+	}
+	return type_name(type);
+}
