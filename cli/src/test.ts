@@ -359,7 +359,12 @@ export async function run_test_file(
 	// types (Tester, Buffer, Time, Math) and append them. The user source is
 	// already concatenated into `input` via `join`, which strips its `import`
 	// lines — `harness` re-supplies it so library resolution still triggers.
-	const source = input + "\n" + harness;
+	// The harness is the test file's own code: re-open the entry's file
+	// marker before it. Otherwise it is attributed to whatever file the joiner
+	// emitted last (a `src/` module file, whose namespace cannot see the test
+	// file's unmarked-namespace functions), and every call to a test function
+	// fails with "Namespace  is not imported".
+	const source = input + "\n// file://" + resolved + "\n" + harness;
 	const parsed = parse(source, library, resolved, { arch, platform: default_platform() });
 	if (parsed.errors.length) {
 		result.ok = false;

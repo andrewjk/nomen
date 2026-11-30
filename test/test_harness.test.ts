@@ -464,3 +464,39 @@ test("runTests lists files up front and streams each result as it lands", async 
 		"spawn.test.nm",
 	]);
 }, 120_000);
+
+// A test file next to a `src/` module (the `nomen init` layout): the joiner
+// emits the src files after the test file, so the generated harness must be
+// re-attributed to the test file — otherwise it lands in the last src file's
+// namespace and every test call fails with "Namespace  is not imported".
+test("run_test_file builds a test beside a src/ module", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-harness-src-"));
+	fs.writeFileSync(path.join(dir, "package.jsonc"), '{ "name": "App", "entry": "src/main.nm" }');
+	fs.mkdirSync(path.join(dir, "src"));
+	fs.mkdirSync(path.join(dir, "test"));
+	fs.writeFileSync(
+		path.join(dir, "src", "main.nm"),
+		'import System\n\npub func add = (int a, int b) => a + b\n\npub func main = (Init init) {\n\tConsole.write("\\{add(2, 2)}\\n")\n}\n',
+	);
+	fs.writeFileSync(
+		path.join(dir, "src", "zz_last.nm"),
+		"import System\n\npub func unused_helper = (out int) => 1\n",
+	);
+	const entry = path.join(dir, "test", "main.test.nm");
+	fs.writeFileSync(
+		entry,
+		'import System\nimport System::Test\n\npub func test_add = (ref Tester t) {\n\tt.expect(add(2, 2) == 4, "2 + 2 should equal 4")\n}\n',
+	);
+	const result = await run_test_file(
+		entry,
+		path.resolve("core"),
+		"c",
+		false,
+		undefined,
+		false,
+		dir,
+	);
+	expect(result.other.join("\n")).not.toMatch(/is not imported/);
+	expect(result.ok).toBe(true);
+	expect(result.tests.length).toBe(1);
+});
