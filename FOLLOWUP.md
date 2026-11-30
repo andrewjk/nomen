@@ -868,12 +868,3 @@ C runtime and only reachable from raw C (Tcp's aarch64 arms are companion C,
 which AGENTS.md now reserves for UI), so it needs a foreign-callable entry
 point; and child exit has no fd to poll — use a SIGCHLD self-pipe, or on macOS
 an EVFILT_PROC kqueue event, so `wait` can park too.
-
-## Calling a function value stored in an inferred `const`
-
-`const f = one` (where `one = (out int)`) then `"\{f()}"` or
-`const v = f()` types the call's result as `func` rather than `int`: the C
-backend emits a call to an undeclared `func_to_string` (and an `int` →
-`nomen_string` mismatch), and aarch64 fails to link on the same symbol. JS
-prints the right value. Found while testing register-named functions; the
-function name doesn't matter.
