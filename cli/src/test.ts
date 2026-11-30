@@ -822,14 +822,15 @@ function resolve_lib_for(root: string): string | undefined {
 				try {
 					const json = strip_jsonc_comments(fs.readFileSync(c, "utf8"));
 					const parsed = JSON.parse(json);
-					// Return the package directory (where this package.jsonc
-					// lives). `get_library` reads package.jsonc from here and
-					// finds sources under `<dir>/src` (a symlink to `System`
-					// in this repo); resolving `imports.System` to a subdir
-					// would point at the source folder instead, which
-					// `get_library` cannot use.
-					if (parsed.imports?.System) {
+					// A package with `exports` is a library: the System
+					// library itself. A project that imports System names
+					// the library's folder (as `nomen check`/`build` resolve
+					// it) — the project is not the library.
+					if (parsed.exports) {
 						return path.dirname(c);
+					}
+					if (parsed.imports?.System) {
+						return path.resolve(path.dirname(c), parsed.imports.System);
 					}
 					if (fs.existsSync(path.join(path.dirname(c), "System"))) {
 						return path.dirname(c);
