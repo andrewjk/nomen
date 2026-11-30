@@ -1334,6 +1334,19 @@ export function check_access_function_node(
 			if (owner_decl?.ref_source) {
 				status.mutated_local_names?.add(owner_decl.ref_source);
 			}
+			// A field path through value fields only (`q.m.set(...)`) writes the
+			// const local's own storage, exactly like `q.set(...)`. Parameters
+			// are left to their own rules (a `ref` parameter is recorded
+			// `const` with field effects, and may be written through).
+			if (
+				owner_decl?.declaration === "const" &&
+				!owner_decl.is_param &&
+				!owner_decl.type?.is_ref &&
+				is_value_field_path(target, owner, status)
+			) {
+				add_error(status, `Update to const: ${owner}`, node.start);
+				return false;
+			}
 		}
 		// Deep-const: a mutating (`ref self`) method cannot be dispatched on a
 		// const_ref receiver — one obtained by extracting a class element from
@@ -1964,4 +1977,25 @@ function row_generic_type(row: Type): Type {
 	const generic = new Type("Array");
 	generic.type_args = [inner];
 	return generic;
+}
+
+/**
+ * Whether `target` is a plain field path (`q.m`, `w.s.m`) from the variable
+ * `root` through value storage only: no method call, and no class, `Box`,
+ * `ref` or `view` hop along the way. A mutator called on such a path writes
+ * the root variable's own storage; past a reference hop it writes the
+ * pointee, which a const handle may still mutate (as `b.bump()` may).
+ */
+function is_value_field_path(target: BaseNode, root: string, status: CheckStatus): boolean {
+	let node: BaseNode = target;
+	for (;;) {
+		const t = type_from_value_node(node, status);
+		if (!t || t.is_ref || t.is_view) return false;
+		if (t.name && status.structs.some((s) => s.name === t.name && s.is_class)) return false;
+		if (node.node_type === "value") return (node as ValueNode).value === root;
+		if (node.node_type !== "access") return false;
+		const access = node as AccessNode;
+		if (access.access.node_type !== "access_field") return false;
+		node = access.target;
+	}
 }

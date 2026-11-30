@@ -825,13 +825,3 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
-
-## `const` accepts a mutating call through a field
-
-`const q = S(...)` followed by `q.m.set("b", 2)` compiles: the "Update to
-const" check in `check_access_function_node` (src/check/check_access_node.ts) only
-fires when the receiver is the bare variable (`q.set(...)`), not a field path
-(`q.m.set(...)`, `w.s.m.set(...)`). The "never changed" warning now counts
-field-path mutators (so it no longer suggests `const` for them), but the
-matching error for an actual `const` binding is still missing. Seen while
-fixing that warning.
