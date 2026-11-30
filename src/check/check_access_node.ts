@@ -1474,6 +1474,27 @@ export function check_access_function_node(
 		const self_len = literal_array_length(target_type);
 		if (self_len !== undefined) node.inferred_array_length = self_len.toString();
 	}
+	// `add` (and the `+` operator, which lowers to it) of two fixed-size
+	// arrays: `out.length == self.length + other.length` with both lengths
+	// literal. The operands are usually hoisted into `_param_N` temps typed
+	// without a length, so read each through its hoist's initializer.
+	if (result && !node.inferred_array_length && node.name === "add" && node.params.length === 1) {
+		const length_of = (n: BaseNode | undefined): number | undefined => {
+			let seen = 0;
+			while (n?.node_type === "value" && seen++ < 8) {
+				const name = (n as ValueNode).value;
+				const hoisted = status.allocations.findLast((d) => d.name === name)?.value;
+				if (!hoisted) break;
+				n = hoisted;
+			}
+			return n ? literal_array_length(type_from_value_node(n, status)) : undefined;
+		};
+		const self_len = literal_array_length(target_type) ?? length_of(target);
+		const other_len = length_of(node.params[0]);
+		if (self_len !== undefined && other_len !== undefined) {
+			node.inferred_array_length = (self_len + other_len).toString();
+		}
+	}
 	if (result && node.type) {
 		const return_is_array_struct =
 			node.type.name === "Array" || node.type.name?.startsWith("Array_");

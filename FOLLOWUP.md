@@ -581,21 +581,6 @@ synchronously rather than being skipped:
 These are semantic divergences, not crashes: a cross-compiled program runs
 deterministically, single-threaded.
 
-## Fixed-size arrays: remaining gaps
-
-Binding and assigning a fixed-size array copy it on every backend
-(`test/stack_array_binding.test.ts`, `test/stack_array_assignment.test.ts`):
-the checker rewrites `var b = a` (or `= h.xs`) to `a.copy()`, and `b = a` /
-`b = [1, 2, 3]` to a block of `b.set(i, …)` stores. Still open:
-
-- **`a + b` / `a.add(b)` of fixed-size arrays forgets its length.** `add`'s
-  contract is `out.length == self.length + other.length`, but the call's
-  array arguments (and an operator's copied operands) are hoisted into
-  `_param_N` temps typed without a length, so `(a + a).at(4)` fails
-  "Parameter constraint cannot be verified". `.copy()` resolves its
-  `self.length` from the receiver (`check_access_node.ts`,
-  `literal_array_length`); `add` needs the same through the temps.
-
 ## `Array.with(call(), n)` with no declared type picks a stray mono
 
 `Array.with` without type args infers `T` from its first argument before
