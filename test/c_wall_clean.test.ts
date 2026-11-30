@@ -45,13 +45,16 @@ function build_c(source: string): { code: string; headers: string } {
 }
 
 /** The `warning:` lines `clang -Wall` reports for a built translation unit. */
-async function clang_wall_warnings(built: { code: string; headers: string }): Promise<string[]> {
+async function clang_wall_warnings(
+	built: { code: string; headers: string },
+	extra_flags: string[] = [],
+): Promise<string[]> {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-c-wall-"));
 	try {
 		fs.writeFileSync(path.join(dir, "main.h"), built.headers);
 		const file = path.join(dir, process.platform === "darwin" ? "main.m" : "main.c");
 		fs.writeFileSync(file, built.code);
-		const { stderr } = await exec_file("clang", ["-Wall", "-fsyntax-only", file], {
+		const { stderr } = await exec_file("clang", ["-Wall", ...extra_flags, "-fsyntax-only", file], {
 			maxBuffer: 16 * 1024 * 1024,
 		});
 		return stderr.split("\n").filter((line) => line.includes("warning:"));
@@ -270,6 +273,52 @@ describe("strip_outer_parens", () => {
 	});
 });
 
+// -Wextra: a stack array's `.length` is a size_t quotient (-Wsign-compare
+// against an `int` index); a body that never names a param — a trait default
+// ignoring `self`, a method ignoring an argument, a monomorph whose `#if` arm
+// folded away, an enum with no owning payloads (-Wunused-parameter).
+const WEXTRA_SHAPES = `
+import System
+
+trait Greeter {
+	func greet = (self, out int) {
+		return 7
+	}
+}
+
+struct Hi: Greeter {
+	var int n
+	func ignore = (self, int unused, out int) {
+		return 1
+	}
+}
+
+enum Shape {
+	case circle(int r)
+	case square(int s)
+}
+
+func area = (Shape s, out int) {
+	return match s {
+		case .circle(r) -> r * r * 3
+		case .square(q) -> q * q
+	}
+}
+
+pub func main = (Init init) {
+	var int[3] xs = [1, 2, 3]
+	var total = 0
+	var i = 0
+	while i < xs.length; i += 1 {
+		total += xs.at(i)
+	}
+	var names = ["a", "b"]
+	names.set(0, "c")
+	const h = Hi(1)
+	Console.write("\\{total} \\{h.greet()} \\{h.ignore(5)} \\{area(Shape.square(2))} \\{names.at(0)}")
+}
+`;
+
 describe("C backend output is clang -Wall clean", () => {
 	test("a ref fixed-size array argument passes the array, not its address", async () => {
 		const built = build_c(REF_STRUCT_ARRAYS);
@@ -325,6 +374,10 @@ describe("C backend output is clang -Wall clean", () => {
 		expect(built.code).toMatch(/Status _disc_\d+ = check\([^;]*\);\n\(void\)_disc_\d+;/);
 		expect(await clang_wall_warnings(built)).toEqual([]);
 	});
+	test("-Wextra: stack array length and unused params", async () => {
+		const built = build_c(WEXTRA_SHAPES);
+		expect(await clang_wall_warnings(built, ["-Wextra"])).toEqual([]);
+	});
 });
 
 describe("output of the fixed shapes is unchanged", () => {
@@ -356,5 +409,9 @@ describe("output of the fixed shapes is unchanged", () => {
 
 	test("unread match bindings, discards and moved-out locals", async () => {
 		await build_and_check_output(UNREAD_LOCALS, "cwall_unread_locals", "2 7 false", true);
+	});
+
+	test("-Wextra shapes", async () => {
+		await build_and_check_output(WEXTRA_SHAPES, "cwall_wextra_shapes", "6 7 1 4 c", true);
 	});
 });

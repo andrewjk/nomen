@@ -475,10 +475,12 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					build_node(target_type.length, status);
 					return;
 				}
+				// Cast to Nomen's `int` (long): the bare quotient is size_t,
+				// and `i < xs.length` would be a signed/unsigned compare.
 				const type = c_type(target_type.name);
-				status.code += "(sizeof(";
+				status.code += "((long)(sizeof(";
 				build_node(node.target, status);
-				status.code += `) / sizeof(${type}))`;
+				status.code += `) / sizeof(${type})))`;
 				return;
 			}
 			// view T.length — the slice's stored length (a real field on the
@@ -1869,6 +1871,14 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					}
 				}
 				status.code += `${label}(`;
+				// A trait default method takes the TRAIT's `struct T *self`;
+				// the conformer's instance pointer is the same address under
+				// another struct type (-Wincompatible-pointer-types).
+				const default_self_cast =
+					!access_func.is_static && !!trait_default_label && self_offset === 1;
+				if (default_self_cast) {
+					status.code += `(struct ${trait_default_label.slice(0, -access_func.name.length - 1)} *)(`;
+				}
 				if (!access_func.is_static) {
 					if (ctor_temp_free) {
 						// The wrapped temp is already the instance pointer.
@@ -1990,6 +2000,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						status.suppress_dereference = false;
 					}
 				}
+				if (default_self_cast) status.code += `)`;
 				for (let i = 0; i < access_func.params.length; i++) {
 					if (!access_func.is_static || i > 0) {
 						status.code += ", ";

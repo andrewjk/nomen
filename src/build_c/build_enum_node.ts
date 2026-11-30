@@ -181,6 +181,8 @@ function build_tagged_union_enum(
 			status.code += `${first ? "if" : "else if"} (v->tag == ${node.name}_${c.name}) {\n${stmts.join("\n")}\n}\n`;
 			first = false;
 		}
+		// No owning payloads: the walk is empty (`-Wunused-parameter`).
+		if (first) status.code += `(void)v;\n`;
 		status.code += `}\n`;
 
 		status.headers += `${c_typedef_name(node.name)} ${node.name}_copy(${c_typedef_name(node.name)} src);\n`;

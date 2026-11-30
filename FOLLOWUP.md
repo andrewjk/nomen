@@ -864,17 +864,3 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
-
-## Fixed arrays and returned locals: bugs found during the C `-Wall` cleanup
-
-Found while making the C backend's bench output `-Wall` clean; not fixed there.
-
-- **C + aarch64: differently named returned locals.** A function that
-  returns `var node = Tree(); ...; return node` in one branch and
-  `var leaf = Tree(); return leaf` in another renames one local to
-  `_return_val`, leaving `use of undeclared identifier 'node'` (C) / an
-  undefined symbol (aarch64). Same-name locals (binarytrees) are fine.
-- **Checker: `ns.at(0).v = ...` on an `mv struct` element array** reports
-  "Unknown variable: _recv_0".
-- **`-Wextra` noise remains** in bench C output: 135 `-Wunused-parameter`
-  and 3 `-Wsign-compare` (`-Wall` is clean).

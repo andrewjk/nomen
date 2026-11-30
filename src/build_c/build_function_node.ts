@@ -42,6 +42,7 @@ import c_type from "./utils/c_type.ts";
 import { emit_closure_env_type } from "./utils/closure_env.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_enum_in_order, { emit_enum_deps_for_struct } from "./utils/emit_enum_in_order.ts";
+import mark_unused_params from "./utils/mark_unused_params.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 
@@ -334,6 +335,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.headers += `${signature};\n\n`;
 
 	status.code += `\n{\n`;
+	const body_start = status.code.length;
 
 	// D3 transfer: a `mv string` parameter OWNS its buffer — declare its
 	// runtime owns-flag up front. The auto-free at exit frees the pair only
@@ -814,6 +816,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		status.code += `return 0;\n`;
 	}
 
+	mark_unused_params(signature, body_start, status);
 	status.code += `}\n\n`;
 
 	leave_c_scope(status);

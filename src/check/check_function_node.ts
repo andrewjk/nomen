@@ -457,6 +457,11 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 				)
 			) {
 				const name = (returns[0].value as ValueNode).value as string;
+				// Every return must name the SAME local: `return node` in one
+				// branch and `return leaf` in another can't both be the sret
+				// buffer (and a stray read of the other name could make the
+				// use count match by coincidence).
+				const same_name = returns.every((r) => (r.value as ValueNode).value === name);
 				// Exactly one declaration of the name (shadowing would make
 				// the stamp ambiguous), a var/const with a call initializer
 				// of exactly the return type, and no nested-function capture
@@ -485,7 +490,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 					}
 				};
 				for (const st of func.statements) collect_decls(st);
-				const decl = decls.length === 1 ? decls[0] : undefined;
+				const decl = same_name && decls.length === 1 ? decls[0] : undefined;
 				// The binding must be read NOWHERE except the returns them-
 				// selves: every read lowers to emit_var_address(name), and the
 				// elided binding has no frame slot (the aarch64 address path

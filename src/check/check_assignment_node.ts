@@ -264,6 +264,9 @@ export default function check_assignment_node(
 	) {
 		status.moved_variables.delete((assign.left_value as ValueNode).value);
 	}
+	for (let n = assign.left_value; n?.node_type === "access"; n = (n as AccessNode).target) {
+		(n as AccessNode).is_assign_lhs = true;
+	}
 	if (!check_node(assign.left_value, status)) {
 		status.is_assignment_target = false;
 		return false;
@@ -737,7 +740,10 @@ export default function check_assignment_node(
 		left_value.alias_of = undefined;
 		left_value.class_alias_of = undefined;
 		// Clear compile-time string/array length: reassignment may change it.
-		left_value.type.length = undefined;
+		// Only a WHOLE-variable reassignment can: a write through an element
+		// or field (`ns.at(0).v = 5`) leaves a fixed array's length intact,
+		// and clearing it would fail every later `ns.at(k)` bounds proof.
+		if (assign.left_value.node_type === "value") left_value.type.length = undefined;
 		// Clear exact List length: the new value may be any list (re-seeded
 		// to 0 below when the RHS is a fresh no-argument constructor).
 		left_value.known_length = undefined;

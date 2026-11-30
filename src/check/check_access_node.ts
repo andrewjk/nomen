@@ -137,6 +137,10 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			(node.target.node_type === "access" &&
 				(node.target as AccessNode).access.node_type === "access_func")) &&
 		is_owning_struct_type_requiring_move(target_type, status) &&
+		// An assignment's left value (`ns.at(0).v = 5`) writes THROUGH the
+		// receiver: hoisting it into an owning copy would write the copy
+		// (and the temp isn't in scope for the assignment's own lookup).
+		!(node.is_assign_lhs && node.target.node_type === "access") &&
 		// A NESTED-array row read (`g.at(0).at(1)` on an mv-element nested
 		// array) is a BORROW — the row buffer is owned by the outer array
 		// (its recursive walk frees it exactly once), so hoisting it as an

@@ -5,6 +5,7 @@ import type BuildStatus from "./BuildStatus.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import mark_unused_params from "./utils/mark_unused_params.ts";
 
 export default function build_trait_node(node: TraitNode, status: BuildStatus) {
 	// We only need to build a trait node if there are default functions
@@ -89,12 +90,14 @@ export default function build_trait_node(node: TraitNode, status: BuildStatus) {
 		status.headers += `${signature};\n`;
 
 		status.code += `\n{\n`;
+		const body_start = status.code.length;
 
 		// `self` is read through the pointer (see build_value_node); the
 		// former `struct T _self = *self;` copy had no readers.
 		for (let child of func.statements) {
 			build_node(child, status, true);
 		}
+		mark_unused_params(signature, body_start, status);
 		status.code += `}\n`;
 		// The body's hoisted temps were freed by the body's own tail; drop the
 		// (now empty) frame so nothing leaks into the enclosing scope.

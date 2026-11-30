@@ -244,6 +244,59 @@ pub func main = (Init init) {
 }
 `;
 
+// A field write through an element (`ns.at(0).v = 5`): on an mv-struct
+// element array the receiver was hoisted into an owning `_recv_N` copy
+// ("Unknown variable: _recv_N"), and on any fixed array the write cleared
+// the array's compile-time length, failing every later `.at(k)` bounds
+// proof. Also: a value-struct function returning differently named locals
+// (`return node` / `return leaf`) took the NRVO path for the first name
+// only, leaving the other branch returning an undeclared `_return_val`.
+const ELEMENT_FIELD_WRITES = `
+import System
+
+mv struct N {
+	var int v
+	mv string s
+}
+
+struct P {
+	var int x
+	var int y
+}
+
+struct Tree {
+	var int v
+	var int w
+}
+
+func make = (int depth, out Tree) {
+	if depth > 0 {
+		var node = Tree(0, 1)
+		node.v = depth
+		return node
+	}
+	var leaf = Tree(0, 2)
+	leaf.v = 99
+	return leaf
+}
+
+pub func main = (Init init) {
+	var N[2] ns = [N(1, "a"), N(2, "b")]
+	ns.at(0).v = 5
+	ns.at(1).s = "zz"
+	ns.at(0).v += 10
+	var i = 0
+	while i < 2; i += 1 {
+		ns.at(i).v = ns.at(i).v * 2
+	}
+	var P[2] ps = [P(1, 2), P(3, 4)]
+	ps.at(1).y = 40
+	const a = make(3)
+	const b = make(0)
+	Console.write("\\{ns.at(0).v} \\{ns.at(1).v}\\{ns.at(1).s} \\{ps.at(1).y} \\{a.v}\\{a.w} \\{b.v}\\{b.w}")
+}
+`;
+
 describe("fixed-size array arguments", () => {
 	test("copies of arrays passed to array params", async () => {
 		await build_and_check_output(
@@ -281,6 +334,15 @@ describe("fixed-size array arguments", () => {
 			TRAIT_DEFAULT_ARRAYS,
 			"fixed_array_trait_defaults",
 			"160 260 160 260 13 23",
+			true,
+		);
+	});
+
+	test("element field writes and differently named returned locals", async () => {
+		await build_and_check_output(
+			ELEMENT_FIELD_WRITES,
+			"fixed_array_element_field_writes",
+			"30 4zz 40 31 992",
 			true,
 		);
 	});

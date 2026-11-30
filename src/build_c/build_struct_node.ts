@@ -44,6 +44,7 @@ import c_function_name from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import mark_unused_params from "./utils/mark_unused_params.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import {
 	emit_owning_buffer_body,
@@ -1220,6 +1221,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		status.headers += `${signature};\n`;
 
 		status.code += `\n{\n`;
+		const body_start = status.code.length;
 
 		// D3 transfer: a `mv string` method parameter owns its buffer —
 		// declare its runtime owns-flag up front (mirrors build_function_node's
@@ -1286,6 +1288,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		// conditional early return still falls through, and those fall-through
 		// declarations must be reclaimed.
 		build_auto_free(status);
+		mark_unused_params(signature, body_start, status);
 		status.code += `}\n`;
 		status.function_ref_params = old_ref_params;
 		status.class_vars = old_class_vars;

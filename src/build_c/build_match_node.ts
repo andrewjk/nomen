@@ -184,13 +184,30 @@ export default function build_match_node(
 		}
 	}
 
+	// An exhaustive match (each case once, unguarded, no `else`) ends its
+	// chain with a bare `else`: the tags can't miss, and without it a value
+	// match leaves `_return_val` unset on clang's fall-through path
+	// (-Wsometimes-uninitialized).
+	const arm_tags = node.cases.map((c) => extract_case_tag(c.match_value, enum_node!.name));
+	const last_tagged = arm_tags.findLastIndex((tag) => !!tag);
+	const exhaustive =
+		!node.else_branch &&
+		node.cases.every((c) => !c.guard) &&
+		arm_tags.every((tag) => !!tag) &&
+		new Set(arm_tags).size === arm_tags.length &&
+		enum_node!.cases.every((c) => arm_tags.includes(c.name));
+
 	let first = true;
 	for (const [match_case_index, match_case] of node.cases.entries()) {
-		const case_tag = extract_case_tag(match_case.match_value, enum_node!.name);
+		const case_tag = arm_tags[match_case_index];
 		if (!case_tag) continue;
 
-		status.code += first ? "if (" : "} else if (";
-		status.code += `${value_expr}.tag == ${enum_node!.name}_${case_tag}) {\n`;
+		if (!first && exhaustive && match_case_index === last_tagged) {
+			status.code += `} else { // ${enum_node!.name}_${case_tag}\n`;
+		} else {
+			status.code += first ? "if (" : "} else if (";
+			status.code += `${value_expr}.tag == ${enum_node!.name}_${case_tag}) {\n`;
+		}
 		first = false;
 
 		// Bind payload fields to the branch's local names.
