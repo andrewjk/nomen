@@ -869,28 +869,11 @@ which AGENTS.md now reserves for UI), so it needs a foreign-callable entry
 point; and child exit has no fd to poll — use a SIGCHLD self-pipe, or on macOS
 an EVFILT_PROC kqueue event, so `wait` can park too.
 
-## Compiler issues found while fixing the Process/Machine bugs
+## Calling a function value stored in an inferred `const`
 
-Seen while reducing the earlier Process and Machine-shell issues (now fixed,
-with tests in test/followup_regressions.test.ts). Not fixed:
-
-- **C backend: a `mv` string field leaks when the struct has a user
-  `#destroy` and lives in a `List`.** The element's string field is never
-  freed when the list is dropped. It reproduces without `at_or_null`, so it
-  isn't the borrow-accessor path.
-- **aarch64: a user function whose name is a register name doesn't
-  assemble.** `func b1 = …` emits `bl b1`, which the assembler reads as a
-  register operand. User symbols need mangling (or a prefix) when they
-  collide with `b0`–`b31`, `x0`–`x30`, etc.
-- **An auto constructor skips fields that have a default.** With
-  `struct Pt { var x = 0 }`, `Pt(3)` reports too many parameters. Only
-  fields declared without a value (`var int x`) take a positional argument.
-  This may be by design; SPEC doesn't say.
-- **`mv` of a borrowed `string` parameter is inconsistent.** Passing
-  `mv s` to a free function, where `s` is a borrowed `string` parameter, is
-  a checker error. Constructors, `push` and array literals accept it and
-  copy (array literals copy as of this change). Either the checker should
-  reject all of them or every site should copy.
-- **API: `Process(program)` with no arguments.** Constructor overloads with
-  array parameters resolve now, so a one-argument `Process` overload could
-  be added (not done).
+`const f = one` (where `one = (out int)`) then `"\{f()}"` or
+`const v = f()` types the call's result as `func` rather than `int`: the C
+backend emits a call to an undeclared `func_to_string` (and an `int` →
+`nomen_string` mismatch), and aarch64 fails to link on the same symbol. JS
+prints the right value. Found while testing register-named functions; the
+function name doesn't matter.
