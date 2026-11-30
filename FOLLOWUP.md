@@ -834,14 +834,6 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **A generic constructor argument isn't hoisted in a generic body on C.**
-  Inside a generic struct's method, `var dst = Bag<T>(List<T>())` emits
-  `Bag_int_init(List_int_init())` — the struct argument by value where the
-  constructor takes a pointer, so the C compile fails. In `main`, the same call
-  hoists the argument into a `_param_N` temp. The generic body's call never
-  reaches `check_function_call`'s hoist. Workaround: bind the argument first
-  (`var items = List<T>(); Bag<T>(mv items)`). Seen in
-  `test/generic_local_field_call.test.ts`.
 
 ## Early-exit coalesce: deferred shapes
 

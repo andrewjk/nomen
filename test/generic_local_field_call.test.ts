@@ -5,7 +5,9 @@ import build_and_check_output from "./build_and_check_output";
 // Inside a generic body, a method call on a field of a generic local
 // (`dst.items.push(...)` for `var dst = Bag<T>(...)`) or of a generic
 // parameter resolves against the monomorphized struct's field type, not
-// the generic `List<T>` (which linked to an undefined `List_T_push`).
+// the generic `List<T>` (which linked to an undefined `List_T_push`). The
+// `Bag<T>(List<T>())` constructor, deferred in the generic body, passes its
+// call-result argument by address on C (it used to pass it by value).
 test("method calls on fields of generic locals and params", async () => {
 	await build_and_check_output(
 		`import System
@@ -14,8 +16,7 @@ mv struct Bag<T> {
 	mv List<T> items
 
 	pub func doubled = (self, out Bag<T>) {
-		var items = List<T>()
-		var dst = Bag<T>(mv items)
+		var dst = Bag<T>(List<T>())
 		var i = 0
 		while i < self.items.length; i += 1 {
 			dst.items.push(self.items.at(i))
