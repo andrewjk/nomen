@@ -23,7 +23,7 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_foreign from "./build_foreign.ts";
-import build_function_node from "./build_function_node.ts";
+import build_function_node, { peephole_function_body } from "./build_function_node.ts";
 import build_node from "./build_node.ts";
 import { check_c_fallback } from "./build_raw_node.ts";
 import { ensure_runtime_for_method_a64, ensure_weak_runtime_a64 } from "./build_spawn_node.ts";
@@ -589,6 +589,7 @@ function build_destroy_function(node: StructNode, func: FunctionNode, status: Bu
 		`sub sp, sp, #${stack_placeholder}`,
 		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
 	);
+	status.code = peephole_function_body(status.code, func_label);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -691,6 +692,7 @@ function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
 		`sub sp, sp, #${stack_placeholder}`,
 		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
 	);
+	status.code = peephole_function_body(status.code, func_label);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -1306,6 +1308,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 	// between `stp x29, x30` and `sub sp, sp, #STACK_SIZE` is the x19 push, so
 	// callee_saved_pushes = 1.
 	status.code = patch_overflow_placeholders(status.code, func_name, 1, total_stack);
+	status.code = peephole_function_body(status.code, func_name);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -1887,6 +1890,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 		1 + init_loop_regs.length,
 		total_stack,
 	);
+	status.code = peephole_function_body(status.code, func_name);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);
 	}
@@ -2093,6 +2097,10 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		const old_view_params = status.function_view_params;
 		const old_function_param_types = status.function_param_types;
 		const old_function_array_params = status.function_array_params;
+		// By-address struct params that miss the callee-saved pool spill
+		// their POINTER to a slot (second pass) — a fresh set per method.
+		const old_struct_param_slots = status.function_struct_param_slots;
+		status.function_struct_param_slots = new Set();
 
 		status.function_param_regs = new Map();
 		status.function_array_params = new Set();
@@ -2506,6 +2514,25 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 						emit_asm(status, `str x9, [x29, #${offset}]\n`);
 					}
 				}
+			} else if (!status.function_param_regs.has(param.name)) {
+				// A struct/trait/enum param that missed the callee-saved pool
+				// (more than four in one method) still follows the by-address
+				// convention: spill the entry POINTER and register the slot so
+				// emit_var_address loads it (mirrors build_function_node).
+				// Without the spill the name had no home at all and resolved
+				// as a global symbol.
+				const offset = allocate_stack_space(status, 8, 8);
+				status.stack_offsets!.set(param.name, offset);
+				if (!param.type.is_ref) status.function_struct_param_slots!.add(param.name);
+				if (second_slot_idx < NUM_REG_ARGS) {
+					const reg = param_regs[second_slot_idx];
+					emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
+					raw_reloads.push({ reg, asm: raw_slot_reload_line(reg, offset, 8) });
+				} else {
+					const k = second_slot_idx - NUM_REG_ARGS;
+					emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+					emit_asm(status, `str x9, [x29, #${offset}]\n`);
+				}
 			} else {
 				// A `ref` class param's callee-saved register (assigned in the
 				// first pass) currently holds the ADDRESS of the caller's
@@ -2821,6 +2848,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			callee_idx + loop_regs_used.length,
 			total_stack,
 		);
+		status.code = peephole_function_body(status.code, func_label);
 		if (total_stack > 0) {
 			emit_asm(status, `add sp, sp, #${total_stack}\n`);
 		}
@@ -2863,6 +2891,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.function_view_params = old_view_params;
 		status.function_param_types = old_function_param_types;
 		status.function_array_params = old_function_array_params;
+		status.function_struct_param_slots = old_struct_param_slots;
 		status.function_return_label = old_return_label;
 		status.force_heap_strings = old_force_heap;
 		status.reassigned_vars = old_reassigned_vars;
@@ -3228,6 +3257,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 				(needs_x19 ? 1 : 0) + trait_loop_regs.length,
 				total_stack,
 			);
+			status.code = peephole_function_body(status.code, trait_func_label);
 			if (total_stack > 0) {
 				emit_asm(status, `add sp, sp, #${total_stack}\n`);
 			}

@@ -21,6 +21,7 @@ import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
+import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { string_transfer_donor_owns_heap } from "./build_assignment_node.ts";
 import { ensure_enum_case_take_c } from "./build_enum_node.ts";
@@ -408,7 +409,16 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			continue;
 		}
 
-		const param_type = type_from_value_node(node.params[i]);
+		let param_type = type_from_value_node(node.params[i]);
+		// A constructor call deferred in a generic body (`Bag<T>(List<T>())`,
+		// cloned into a mono method that is never re-checked) carries no type:
+		// its (already specialized) name is the struct it builds.
+		if (!param_type.name && node.params[i].node_type === "func_call") {
+			const ctor_name = (node.params[i] as FunctionCallNode).name;
+			if (status.structs.find((s) => s.name === ctor_name && !s.is_generic && !s.is_class)) {
+				param_type = new Type(ctor_name);
+			}
+		}
 
 		// STRUCT_PLAN_3 B4/T2 — a value-struct conformer argument to a
 		// `mv Trait` parameter is boxed at the call site: the callee owns
@@ -812,6 +822,15 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				status.suppress_dereference = true;
 			} else if (is_ref_param) {
 				status.code += `&`;
+			} else if (node.params[i].node_type === "func_call") {
+				// A call result is an rvalue (no address): build it into a
+				// compound literal, which lives to the end of the enclosing
+				// block. (Checked calls hoist such arguments into `_param_N`
+				// temps; this covers the deferred generic-body case.)
+				status.code += `(void *)(struct ${mono_type_name(param_type)}[1]){ `;
+				build_node(node.params[i], status);
+				status.code += ` }`;
+				continue;
 			} else {
 				status.code += `(void *)&`;
 			}

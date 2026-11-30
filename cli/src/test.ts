@@ -447,12 +447,12 @@ export async function run_test_file(
 	// the same reason as the run/build command: the joined source may reference
 	// ObjC runtime symbols even when the test body doesn't, and unused
 	// frameworks cost nothing at link time. Release mode compiles the C (and
-	// companion C) with -O2, matching the run/build command; the aarch64 .s is
+	// companion C) with -O3, matching the run/build command; the aarch64 .s is
 	// assembled verbatim — its optimizations are the passes enabled via
 	// `optimize` above.
 	const link_args = ["-o", outfile, codefile];
 	if (companionfile) link_args.push(companionfile);
-	if (release) link_args.unshift("-O2");
+	if (release) link_args.unshift("-O3");
 	if (audit_obj) link_args.push(audit_obj);
 	if (platform === "macos" || platform === "ios") {
 		link_args.push(

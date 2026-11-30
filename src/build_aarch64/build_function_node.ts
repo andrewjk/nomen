@@ -63,6 +63,11 @@ export function reset_label_counter() {
 }
 
 function peephole_optimize(code: string): string {
+	// Each condition's exact negation, for fusing a `beq` (branch when the
+	// cset produced 0). `mi`/`pl` matter: a float `<` materializes as
+	// `cset x0, mi` (map_float_cmp), and a `switch` case tests it with
+	// `cmp x0, #0; beq`. A condition missing here is left unfused — never
+	// guessed.
 	const conditions: Record<string, string> = {
 		eq: "ne",
 		ne: "eq",
@@ -74,6 +79,12 @@ function peephole_optimize(code: string): string {
 		hs: "lo",
 		lo: "hs",
 		ls: "hi",
+		cs: "cc",
+		cc: "cs",
+		mi: "pl",
+		pl: "mi",
+		vs: "vc",
+		vc: "vs",
 	};
 
 	let lines = code.split("\n");
@@ -87,7 +98,7 @@ function peephole_optimize(code: string): string {
 				continue;
 			}
 			const cset_match = lines[i].match(/^(\s*)cset x0, (\w+)\s*$/);
-			if (cset_match) {
+			if (cset_match && conditions[cset_match[2]]) {
 				let j = i + 1;
 				while (j < lines.length && lines[j].trim() === "") j++;
 				if (j < lines.length) {
@@ -103,7 +114,7 @@ function peephole_optimize(code: string): string {
 								const branch_cond = branch_match[2];
 								const label = branch_match[3];
 								if (branch_cond === "eq") {
-									out.push(`${indent}b.${conditions[cond] || "ne"} ${label}`);
+									out.push(`${indent}b.${conditions[cond]} ${label}`);
 								} else {
 									out.push(`${indent}b.${cond} ${label}`);
 								}
@@ -179,6 +190,22 @@ function peephole_optimize(code: string): string {
 	// }
 
 	return lines.join("\n");
+}
+
+/**
+ * `peephole_optimize` for a function that was emitted straight into the
+ * shared code buffer (struct methods, trait methods, constructors and
+ * destructors in build_struct_node), unlike a free function, which builds
+ * into its own buffer and runs the pass on that. Only the text from the
+ * function's `label:` line to the end is rewritten. Call it on the result
+ * of the function's last whole-buffer patch, before its epilogue: the code
+ * is already materialized there, so this adds no extra join of the chunk
+ * buffer.
+ */
+export function peephole_function_body(code: string, label: string): string {
+	const start = code.lastIndexOf(`\n${label}:\n`);
+	if (start < 0) return code;
+	return code.slice(0, start + 1) + peephole_optimize(code.slice(start + 1));
 }
 
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {

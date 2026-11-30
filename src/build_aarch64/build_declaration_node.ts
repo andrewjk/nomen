@@ -210,6 +210,31 @@ function is_value_struct_type_node(node: BaseNode, status: BuildStatus): boolean
 
 /** Allocate an array on the stack with an 8-byte length prefix.
  *  Writes the length at the start and returns the offset of the first element. */
+/**
+ * Zero `bytes` of the frame starting at `[x29, #offset]`: word stores (in a
+ * countdown loop for a large array), then byte stores for any tail. Uses
+ * only x9/x10 scratch, so no live caller-saved value is disturbed.
+ */
+function emit_zero_frame_bytes(status: BuildStatus, offset: number, bytes: number): void {
+	const words = Math.floor(bytes / 8);
+	if (words > 16) {
+		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+		emit_asm(status, `add x9, x29, #${offset}\n`);
+		emit_asm(status, `mov x10, #${words}\n`);
+		emit_asm(status, `.Lzero_array_${id}:\n`);
+		emit_asm(status, `str xzr, [x9], #8\n`);
+		emit_asm(status, `subs x10, x10, #1\n`);
+		emit_asm(status, `b.ne .Lzero_array_${id}\n`);
+	} else {
+		for (let i = 0; i < words; i++) {
+			emit_asm(status, `str xzr, [x29, #${offset + i * 8}]\n`);
+		}
+	}
+	for (let b = words * 8; b < bytes; b++) {
+		emit_asm(status, `strb wzr, [x29, #${offset + b}]\n`);
+	}
+}
+
 function alloc_array_with_prefix(
 	status: BuildStatus,
 	length: number,
@@ -447,6 +472,7 @@ function emit_class_constructor_to_slot(
 	emit_asm(status, `ldr x0, [x29, #${slot_offset}]\n`);
 	emit_asm(status, `bl ${fc.mangled_name ?? `${fc.name}_init`}\n`);
 	if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
+	mark_moved_ctor_args(fc, status);
 }
 
 function emit_struct_constructor_to_slot(
@@ -459,6 +485,14 @@ function emit_struct_constructor_to_slot(
 	emit_asm(status, slot_addr);
 	emit_asm(status, `bl ${fc.mangled_name ?? `${fc.name}_init`}\n`);
 	if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
+	mark_moved_ctor_args(fc, status);
+}
+
+/** A literal element's constructor takes its `mv` args (a hoisted
+ *  `m.copy()` temp): their scope-exit destroy must skip what the element
+ *  now owns. */
+function mark_moved_ctor_args(fc: FunctionCallNode, status: BuildStatus) {
+	for (const idx of fc.move_param_indices ?? []) mark_moved_if_struct(fc.params[idx], status);
 }
 
 /**
@@ -1189,6 +1223,25 @@ function nir_array_element(
 }
 
 export default function build_declaration_node(
+	node: DeclarationNode,
+	status: BuildStatus,
+	nir_init?: NirExpr | null,
+	nir_swap?: NirExpr | null,
+) {
+	build_declaration(node, status, nir_init, nir_swap);
+	// An owning binding of an element read (`const s = a.at(0)` over `mv`
+	// structs, checker-stamped): the slot holds a bitwise image of the
+	// element, which the binding must not own — deep-copy it in place
+	// (`<T>_copy` reads each field before writing its result).
+	const offset = node.copy_on_bind && !node.is_ref_binding && status.stack_offsets?.get(node.name);
+	if (offset !== undefined && offset !== false) {
+		emit_asm(status, `add x0, x29, #${offset}\n`);
+		emit_asm(status, `mov x8, x0\n`);
+		emit_asm(status, `bl ${mono_type_name(node.type)}_copy\n`);
+	}
+}
+
+function build_declaration(
 	node: DeclarationNode,
 	status: BuildStatus,
 	nir_init?: NirExpr | null,
@@ -3096,7 +3149,25 @@ export default function build_declaration_node(
 		} else if (node.value && node.value.node_type === "range") {
 			// The length word ahead of the elements ([symbol - 8]), as below.
 			const range_len = compute_range_length(node.value as RangeNode);
-			if (status.function_return_label) {
+			const range_values = range_to_values(node.value as RangeNode);
+			if (status.function_return_label && node.declaration === "var" && range_values) {
+				// A `var` is written (`b.set(…)`), so it lives in the frame like
+				// a `var` literal — function data sits in read-only __TEXT.
+				const offset = alloc_array_with_prefix(status, range_values.length, size);
+				status.stack_offsets!.set(node.name, offset);
+				range_values.forEach((value, i) => {
+					emit_int_immediate(status, value);
+					if (size === 1) {
+						emit_asm(status, `strb w0, [x29, #${offset + i}]\n`);
+					} else if (size === 2) {
+						emit_asm(status, `strh w0, [x29, #${offset + i * 2}]\n`);
+					} else if (size === 4) {
+						emit_asm(status, `str w0, [x29, #${offset + i * 4}]\n`);
+					} else {
+						emit_asm(status, `str x0, [x29, #${offset + i * size}]\n`);
+					}
+				});
+			} else if (status.function_return_label) {
 				const range_str = evaluate_range_static(node.value as RangeNode);
 				if (range_str !== null) {
 					emit_data(status, `.quad ${range_len}\n`);
@@ -3261,6 +3332,18 @@ export default function build_declaration_node(
 			if (status.function_return_label && node.declaration === "var") {
 				const offset = alloc_array_with_prefix(status, array_length, size);
 				status.stack_offsets!.set(node.name, offset);
+				// No initializer (`var int[3] a`): the elements start zeroed,
+				// as in C and JS (the frame slot otherwise holds stale stack).
+				if (!node.value) {
+					emit_zero_frame_bytes(status, offset, array_size);
+					// String slots own what `set` stores: free them at scope
+					// exit like a literal-initialized array's (negative = inline;
+					// a still-empty slot is null and skipped).
+					if (node.type.name === "string" && !node.type.is_view) {
+						if (!status.heap_string_arrays) status.heap_string_arrays = new Map();
+						status.heap_string_arrays.set(node.name, -array_length);
+					}
+				}
 			} else if (status.function_return_label) {
 				emit_data(status, `.quad ${array_length}\n`);
 				emit_data(status, `${node.name}: .space ${array_size}\n.p2align 2\n`);

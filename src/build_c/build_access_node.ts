@@ -261,6 +261,14 @@ export function build_vtable_target(node: BaseNode, status: BuildStatus) {
 	status.code += "&" + expr;
 }
 
+/** A chain of field accesses rooted at a variable (`h.xs`, `a.b.xs`). */
+function is_field_chain(node: BaseNode): boolean {
+	if (node.node_type !== "access") return false;
+	const access = node as AccessNode;
+	if (access.access.node_type !== "access_field") return false;
+	return access.target.node_type === "value" || is_field_chain(access.target);
+}
+
 /**
  * An Array method's `self` is a `struct Array_<T>*` — header `[0]=_vt`,
  * `[8]=length`, elements at `+16` — which is exactly what a heap receiver
@@ -284,14 +292,26 @@ function array_receiver_wrap(
 	status: BuildStatus,
 ): { prefix: string; self_expr: string; suffix: string } | undefined {
 	if (!target_type?.is_array || !mono_struct_name.startsWith("Array_")) return undefined;
-	// An inline fixed-size array FIELD (`h.xs.copy()`) is stored without the
-	// header too: wrap it like a local (its length is the field type's).
-	const is_inline_field =
-		node.target.node_type === "access" &&
-		(node.target as AccessNode).access.node_type === "access_field" &&
-		target_type.storage_kind === "stack_array" &&
-		!!target_type.length;
-	if (node.target.node_type !== "value" && !is_inline_field) return undefined;
+	// An inline fixed-size array FIELD (`h.xs`, `struct Holder { var
+	// int[3] xs }`) is a plain C array member: wrap it like a stack local,
+	// from its literal compile-time length.
+	if (is_field_chain(node.target)) {
+		if (target_type.is_array_heap || target_type.length?.node_type !== "value") return undefined;
+		// The DECLARED field must be fixed-size (the struct layout's rule: a
+		// written length has a source position). An unsized `T[]` field holds
+		// a pointer; its type may only carry a length stamped from a call.
+		const field_access = node.target as AccessNode;
+		const owner = type_from_value_node(field_access.target);
+		const field_name = (field_access.access as AccessFieldNode).name;
+		const field = status.structs
+			.find((s) => s.name === owner?.name)
+			?.fields.find((f) => f.name === field_name);
+		if (field?.type.length?.node_type !== "value" || (field.type.length.start ?? -1) < 0) {
+			return undefined;
+		}
+	} else if (node.target.node_type !== "value") {
+		return undefined;
+	}
 	const target_value = node.target.node_type === "value" ? (node.target as ValueNode).value : "";
 	if (target_type.is_array_heap || status.heap_array_vars?.has(target_value)) return undefined;
 	// Element-count expression: the auto_free registration for mv
@@ -2379,6 +2399,27 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 	}
 }
 
+/**
+ * A value's type for member resolution. Inside a monomorphized body a
+ * parameter's or local's stamped type can still be the generic one (`Bag`
+ * or `Bag<T>`, not the `Bag_int` mono); the current function's substituted
+ * parameter type or the recorded declaration is the truth.
+ */
+function mono_value_type(
+	name: string,
+	vtype: Type | undefined,
+	status: BuildStatus,
+): Type | undefined {
+	const is_mono = (t: Type) =>
+		!!status.structs.find((s) => s.name === mono_type_name(t) && !s.is_generic);
+	if (!vtype?.name || is_mono(vtype)) return vtype;
+	if (!status.structs.find((s) => s.name === vtype.name && s.is_generic)) return vtype;
+	const declared =
+		status.current_function?.params.find((p) => p.name === name)?.type ??
+		status.variable_types?.get(name);
+	return declared?.name && is_mono(declared) ? declared : vtype;
+}
+
 function resolve_access_field_type(node: AccessNode, status: BuildStatus): Type | undefined {
 	if (node.access.node_type !== "access_field") return undefined;
 	const field_name = (node.access as AccessFieldNode).name;
@@ -2386,7 +2427,7 @@ function resolve_access_field_type(node: AccessNode, status: BuildStatus): Type 
 	let base_type: Type | undefined;
 	if (node.target.node_type === "value") {
 		const name = (node.target as ValueNode).value;
-		const vtype = (node.target as ValueNode).type;
+		const vtype = mono_value_type(name, (node.target as ValueNode).type, status);
 		if (vtype?.name) {
 			base_type = vtype;
 		} else if (name === "self" && status.current_struct) {
@@ -2399,7 +2440,12 @@ function resolve_access_field_type(node: AccessNode, status: BuildStatus): Type 
 	}
 
 	if (!base_type?.name) return undefined;
-	const struct = status.structs.find((s) => s.name === base_type!.name && !s.is_simple_type);
+	// The monomorphized struct first: its field types are substituted
+	// (`Map<string, S>`'s `keys` is `Buffer<string>`, not `Buffer<TK>`).
+	const mono_name = mono_type_name(base_type);
+	const struct =
+		status.structs.find((s) => s.name === mono_name && !s.is_generic && !s.is_simple_type) ||
+		status.structs.find((s) => s.name === base_type!.name && !s.is_simple_type);
 	const field = struct?.fields.find((f) => f.name === field_name);
 	return field?.type;
 }

@@ -6,7 +6,6 @@ import {
 	enum_payload_destroy_struct,
 	field_load_deep_copy,
 	has_destroy,
-	is_array_receiver_element_load,
 	is_pure_borrow_element_load,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
@@ -2579,8 +2578,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			// reclaim exactly those (the bounded per-expression-use leak).
 			if (is_borrow_accessor_carrier_stamp(decl)) {
 				const carrier_struct = resolve_decl_struct(decl, status);
-				// An array accessor byte-copied the slot: the carrier owns nothing.
-				if (carrier_struct && !is_array_receiver_element_load(decl.value)) {
+				if (carrier_struct) {
 					emit_borrow_carrier_owned_free(status, carrier_struct.struct_type, decl.name);
 				}
 				continue;
@@ -2803,7 +2801,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 		// heap_slots branch above.
 		if (is_borrow_accessor_carrier_stamp(decl)) {
 			const carrier_struct = resolve_decl_struct(decl, status);
-			if (carrier_struct && !is_array_receiver_element_load(decl.value)) {
+			if (carrier_struct) {
 				emit_borrow_carrier_owned_free(status, carrier_struct.struct_type, decl.name);
 			}
 			continue;

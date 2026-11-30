@@ -3,6 +3,7 @@ import System
 // knucleotide benchmark (single-threaded port of the Go version).
 // Reads a FASTA file, extracts the sequence under the >THREE header,
 // packs each base into 2 bits, and counts k-nucleotide sequences.
+// Like the references, each k gets a hash map of every k-mer's count.
 // Note: avoids string concatenation (unreliable in loops), writing
 // output piece by piece instead.
 
@@ -58,23 +59,21 @@ func pack = (string s, out int) {
 	return key
 }
 
-func count_seq = (ref Buffer<int> data, int n, int target, int k, out int) {
-	// `data` is sized to `n` by the caller; guard once so the inner
-	// loads verify via transitive bound propagation
-	// (`j < k <= cap ⇒ j < cap`). The `i + k - 1` access below uses an
-	// additional per-iteration guard because the verifier can't relate
-	// `i + k - 1` (variable offset) to `data.cap`.
-	if k <= data.cap && n <= data.cap {
+// Count every k-length window in a hash map keyed by its packed code — the
+// same per-k frequency map the Go, Rust and Zig versions build.
+func count_all = (ref Buffer<int> data, int n, int k, out Map<int, int>) {
+	var freq = Map<int, int>()
+	// Guard the data accesses once: `k <= data.cap` covers `j < k`, and
+	// `n <= data.cap` covers the sliding window's `i + k - 1` (with a
+	// per-iteration guard since the verifier can't fold `i + k - 1`).
+	if k <= data.cap && n <= data.cap && n >= k {
 		const int mask = (1 << (2 * k)) - 1
 		var key = 0
 		var j = 0
 		while j < k; j += 1 {
 			key = (key << 2) | data.load_int(j)
 		}
-		var total = 0
-		if key == target {
-			total += 1
-		}
+		freq.set(key, freq.get_or(key, 0) + 1)
 		var i = 1
 		const int end = n - k
 		while i <= end; i += 1 {
@@ -82,61 +81,29 @@ func count_seq = (ref Buffer<int> data, int n, int target, int k, out int) {
 			if next >= 0 && next < data.cap {
 				key = ((key << 2) | data.load_int(next)) & mask
 			}
-			if key == target {
-				total += 1
-			}
+			freq.set(key, freq.get_or(key, 0) + 1)
 		}
-		return total
 	}
-	return 0
+	return freq
 }
 
 func write_freq = (ref Buffer<int> data, int n, int k) {
 	const int limit = 1 << (2 * k)
-	var freq = Buffer<int>()
-	freq.alloc_int(limit)
-
-	// Guard the data accesses once: `k <= data.cap` covers `j < k`, and
-	// `n <= data.cap` covers the sliding window's `i + k - 1` (with a
-	// per-iteration guard since the verifier can't fold `i + k - 1`).
-	if k <= data.cap && n <= data.cap {
-		if n >= k {
-			const int mask = limit - 1
-			var key = 0
-			var j = 0
-			while j < k; j += 1 {
-				key = (key << 2) | data.load_int(j)
-			}
-			if key >= 0 && key < freq.cap {
-				freq.store_int(key, freq.load_int(key) + 1)
-			}
-			var i = 1
-			const int end = n - k
-			while i <= end; i += 1 {
-				const int next = i + k - 1
-				if next >= 0 && next < data.cap {
-					key = ((key << 2) | data.load_int(next)) & mask
-				}
-				if key >= 0 && key < freq.cap {
-					freq.store_int(key, freq.load_int(key) + 1)
-				}
-			}
-		}
-	}
+	const freq = count_all(ref data, n, k)
 
 	var keys = Buffer<int>()
 	var counts = Buffer<int>()
 	keys.alloc_int(limit)
 	counts.alloc_int(limit)
 	var found = 0
-	// Hoist the cap check once: `freq.cap`, `keys.cap`, `counts.cap` were
-	// all just set to `limit`, but the verifier can't see that fact
-	// symbolically, so establish it explicitly. Then `kk < limit <= cap`
-	// propagates transitively to the inner accesses.
-	if limit <= freq.cap && limit <= keys.cap && limit <= counts.cap {
+	// Read the map's entries out in key order (k <= 2 here, so at most 16
+	// keys), then sort by count. `keys.cap` and `counts.cap` were just set
+	// to `limit`, but the verifier can't see that symbolically, so the
+	// check below establishes it.
+	if limit <= keys.cap && limit <= counts.cap {
 		var kk = 0
 		while kk < limit; kk += 1 {
-			const int c = freq.load_int(kk)
+			const int c = freq.get_or(kk, 0)
 			if c > 0 {
 				if found >= 0 && found < keys.cap && found < counts.cap {
 					keys.store_int(found, kk)
@@ -191,7 +158,7 @@ func write_freq = (ref Buffer<int> data, int n, int k) {
 func write_count = (ref Buffer<int> data, int n, string query) {
 	const int k = query.length
 	const int target = pack(query)
-	const int c = count_seq(ref data, n, target, k)
+	const int c = count_all(ref data, n, k).get_or(target, 0)
 	Console.write(c.to_string())
 	Console.write("\t")
 	Console.write(query)

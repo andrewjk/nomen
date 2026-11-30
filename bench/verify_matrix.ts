@@ -77,7 +77,7 @@ async function build_bench(name: string, arch: "c" | "aarch64"): Promise<string>
 		inputs.push(comp);
 	}
 	const out = path.join(dir, "main.out");
-	await execFileAsync("clang", ["-O2", ...inputs, "-o", out, "-lm"]);
+	await execFileAsync("clang", ["-O3", ...inputs, "-o", out, "-lm"]);
 	return out;
 }
 

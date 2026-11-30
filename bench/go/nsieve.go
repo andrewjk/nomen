@@ -1,21 +1,25 @@
+// nsieve: one flag per candidate, every i from 2, crossing off from 2*i in
+// steps of i: the same algorithm as the Rust, Zig and Nomen versions. The
+// earlier Go program used the github.com/bits-and-blooms/bitset module; a
+// []bool keeps it dependency-free and matches the others' byte-per-flag
+// layout.
+
 package main
 
 import (
 	"fmt"
 	"os"
 	"strconv"
-
-	"github.com/bits-and-blooms/bitset"
 )
 
-func nsieve(n uint) {
-	var flags bitset.BitSet
+func nsieve(n int) {
+	flags := make([]bool, n)
 	count := 0
-	for i := uint(2); i < n; i++ {
-		if !flags.Test(i) {
+	for i := 2; i < n; i++ {
+		if !flags[i] {
 			count += 1
 			for j := i << 1; j < n; j += i {
-				flags.Set(j)
+				flags[j] = true
 			}
 		}
 	}
@@ -28,6 +32,6 @@ func main() {
 		n, _ = strconv.Atoi(os.Args[1])
 	}
 	for i := 0; i < 3; i++ {
-		nsieve(uint(10000 << (n - i)))
+		nsieve(10000 << (n - i))
 	}
 }

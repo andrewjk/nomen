@@ -30,6 +30,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
+import { element_read_needs_copy } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	apply_bounds,
@@ -636,6 +637,16 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			track_ctor_null_paths(decl, status);
 
 			status.stack.pop();
+		}
+
+		// An owning binding of an element read (`const s = a.at(0)` over `mv`
+		// structs) takes a deep copy: the read aliases the slot.
+		if (
+			!is_ref_keyword &&
+			declaration !== "mv" &&
+			element_read_needs_copy(decl.value, decl.type, status)
+		) {
+			decl.copy_on_bind = true;
 		}
 
 		// The mv rule (mv_rule.ts — the same predicate the parameter check
@@ -1653,14 +1664,7 @@ function copy_stack_array_binding(decl: DeclarationNode, status: CheckStatus): v
 	if (!t?.is_array || t.storage_kind !== "stack_array" || t.elem) return;
 	if (t.is_view || t.is_ref || t.is_nullable_array) return;
 	if (t.name === "string") return;
-	// A field array (`h.xs`) is stored inline; both backends wrap it in a
-	// length-headed temp for the `copy` call (array_receiver_wrap /
-	// inline_array_field_wrap).
-	const copy: BaseNode = new AccessNode(
-		value.start,
-		value,
-		new AccessFunctionCallNode(value.start, "copy"),
-	);
+	const copy = new AccessNode(value.start, value, new AccessFunctionCallNode(value.start, "copy"));
 	if (!check_node(copy, status)) return;
 	decl.value = copy;
 	if (!decl.type.name) decl.type = clone_type(t);

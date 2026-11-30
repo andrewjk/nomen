@@ -9,16 +9,16 @@ import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import clone_node from "../nodes/clone_node.ts";
-import ForLoopNode from "../nodes/ForLoopNode.ts";
+import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type { Operator } from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
-import RangeNode from "../nodes/RangeNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import {
@@ -38,6 +38,7 @@ import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { hoist_element_read_copy } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { verify_field_effects_at_assignment } from "./utils/field_effects.ts";
 import {
@@ -83,8 +84,8 @@ import {
 	view_source_borrow_info,
 } from "./utils/view_fields.ts";
 
-/** The most elements a fixed-size array assignment copies one by one (longer
- *  ones copy in a loop). */
+/** The most elements a fixed-size array assignment from another array
+ *  copies with one store each; a longer one copies in a loop. */
 const MAX_ELEMENTWISE = 256;
 
 /**
@@ -92,7 +93,8 @@ const MAX_ELEMENTWISE = 256;
  * the backends can't assign one array's storage to another (aarch64 left
  * `b` unchanged, C rejects `b = h.xs`, and an inline field took garbage), so
  * the statement becomes a block of element stores — `b.set(i, a.at(i))`, or
- * `b.set(i, <literal element i>)` — which every backend builds, and which
+ * `b.set(i, <literal element i>)` — which every backend builds (an array
+ * source longer than MAX_ELEMENTWISE copies in a `while` loop), and which
  * leaves `b`'s length (and its index proofs) as they were. Returns false
  * (the ordinary assignment) for any other shape: strings and nested arrays
  * keep their own rules, and a source of a different length is left to the
@@ -126,6 +128,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		return true;
 	};
 	let elements: BaseNode[];
+	let unproven_source: string | undefined;
 	if (right.node_type === "array") {
 		elements = (right as ArrayValuesNode).values;
 		if (elements.length !== length) return wrong_length(elements.length);
@@ -133,49 +136,57 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		const probe = clone_node(right);
 		if (!check_node(probe, status)) return false;
 		const rt = type_from_value_node(probe, status);
-		if (!is_fixed_array(rt) || rt.name !== lt.name) return false;
-		const right_length = static_length(rt);
-		if (!isNaN(right_length) && right_length !== length) return wrong_length(right_length);
-		if (isNaN(right_length)) {
-			// A raw `T[]` source (a parameter) has no length here and none at
-			// run time either: a plain assignment would alias its storage
-			// (and the copy can't be bounds-checked), so ask for a sized type.
-			add_error(
-				status,
-				`Cannot copy '${value_from_value_node(right)}' (a ${lt.name}[] of unknown length) into a ${lt.name}[${length}] --> give it a fixed length (\`${lt.name}[${length}]\`)`,
-				right.start,
-			);
-			return true;
+		if (
+			!rt?.is_array ||
+			rt.elem ||
+			rt.is_view ||
+			rt.is_ref ||
+			rt.is_nullable_array ||
+			rt.name !== lt.name
+		) {
+			return false;
 		}
+		// A fixed-size source of a known length must match. A source whose
+		// length isn't static (an `int[]` param, an `Array<int>`) is copied
+		// too: its `.at(i)` reads must then be provable, which is reported
+		// as one error below.
+		const right_length = is_fixed_array(rt) ? static_length(rt) : NaN;
+		if (!isNaN(right_length) && right_length !== length) return wrong_length(right_length);
+		unproven_source = isNaN(right_length) ? expr_to_string(right, status) : undefined;
+		elements = [];
 		if (length > MAX_ELEMENTWISE) {
-			// Long arrays copy in a loop instead of one store per element.
-			const index_name = `_cp_${status.var_name_counter.value++}`;
-			const loop = new ForLoopNode(
+			// `var _copy_i = 0; while _copy_i < N; _copy_i += 1 { b.set(_copy_i, a.at(_copy_i)) }`
+			const index = `_copy_i_${status.var_name_counter.value++}`;
+			const index_value = (): ValueNode => new ValueNode(start, index, new Type("int"));
+			const store = new AccessNode(
 				start,
-				new ValueNode(start, index_name),
-				new RangeNode(start, new ValueNode(start, "0"), new ValueNode(start, `${length}`)),
-				[
+				clone_node(left),
+				new AccessFunctionCallNode(start, "set", undefined, [
+					index_value(),
 					new AccessNode(
 						start,
-						clone_node(left),
-						new AccessFunctionCallNode(start, "set", undefined, [
-							new ValueNode(start, index_name),
-							new AccessNode(
-								start,
-								clone_node(right),
-								new AccessFunctionCallNode(start, "at", undefined, [
-									new ValueNode(start, index_name),
-								]),
-							),
-						]),
+						clone_node(right),
+						new AccessFunctionCallNode(start, "at", undefined, [index_value()]),
 					),
-				],
+				]),
 			);
-			parent.statements[index] = loop;
-			return check_node(loop, status);
+			const loop = new WhileLoopNode(
+				start,
+				new OperationNode(start, "<", index_value(), new ValueNode(start, `${length}`)),
+				[store],
+				new AssignmentNode(start, index_value(), new ValueNode(start, "1", new Type("int")), "+="),
+			);
+			const declaration = new DeclarationNode(
+				start,
+				"private",
+				"var",
+				index,
+				new Type("int"),
+				new ValueNode(start, "0", new Type("int")),
+			);
+			elements = [declaration, loop];
 		}
-		elements = [];
-		for (let i = 0; i < length; i++) {
+		for (let i = 0; i < length && length <= MAX_ELEMENTWISE; i++) {
 			elements.push(
 				new AccessNode(
 					start,
@@ -188,20 +199,41 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		return false;
 	}
 
-	const stores = elements.map(
-		(element, i) =>
-			new AccessNode(
-				start,
-				clone_node(left),
-				new AccessFunctionCallNode(start, "set", undefined, [
-					new ValueNode(start, `${i}`),
-					element,
-				]),
-			),
-	);
+	const stores =
+		is_place(right) && length > MAX_ELEMENTWISE
+			? elements
+			: elements.map(
+					(element, i) =>
+						new AccessNode(
+							start,
+							clone_node(left),
+							new AccessFunctionCallNode(start, "set", undefined, [
+								new ValueNode(start, `${i}`),
+								element,
+							]),
+						),
+				);
 	const block = new NestedBlockNode(start, stores);
 	parent.statements[index] = block;
-	return check_node(block, status);
+	const errors_before = status.errors.length;
+	const ok = check_node(block, status);
+	if (unproven_source !== undefined) {
+		const added = status.errors.splice(errors_before);
+		const unproven = added.filter((e) =>
+			e.message.startsWith("Parameter constraint cannot be verified"),
+		);
+		status.errors.push(...added.filter((e) => !unproven.includes(e)));
+		if (unproven.length > 0) {
+			add_error(
+				status,
+				`Assigning to ${lt.name}[${length}] copies ${length} elements, but '${unproven_source}' ` +
+					`isn't known to hold ${length} --> constrain its length (\`${unproven_source}.length == ${length}\`)`,
+				right.start,
+			);
+			return false;
+		}
+	}
+	return ok;
 }
 
 /**
@@ -471,6 +503,16 @@ export default function check_assignment_node(
 		return false;
 	}
 	check_heap_array_store(assign, status);
+	// `s = a.at(1)` of a `mv` struct array element: the read aliases the
+	// slot, so the target takes a deep copy instead.
+	if (!assign.operator && !assign.swap) {
+		const element_copy = hoist_element_read_copy(
+			assign.right_value,
+			type_from_value_node(assign.right_value, status),
+			status,
+		);
+		if (element_copy) assign.right_value = element_copy;
+	}
 
 	// The mv rule (mv_rule.ts — the same predicate parameters, fields, and
 	// bindings enforce): `x = mv y` where y's type owns nothing transfers

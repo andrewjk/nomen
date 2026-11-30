@@ -6,6 +6,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -30,6 +31,7 @@ import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
+import { element_read_needs_copy } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
 	find_mono_enum,
@@ -188,7 +190,13 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		const borrow_owner = slot_call
 			? receiver_owner_of((node.target as AccessNode).target, status)
 			: undefined;
+		// An element read of a `mv` struct hoisted as an OWNING temp takes a
+		// deep copy (the read aliases the slot, whose heap state the temp's
+		// scope-exit destroy would free a second time). A slot borrow needs
+		// none — unless a mutation reverts it to the owning form.
+		const needs_copy = element_read_needs_copy(node.target, target_type, status);
 		if (borrow_owner && slot_call) {
+			decl.copy_on_revert = needs_copy;
 			decl.is_ref_binding = true;
 			// The rewrite check_declaration_node's ref branch would perform
 			// (hoisted temps are never checked): the read becomes the slot
@@ -199,6 +207,8 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			slot_call.is_element_slot_load = true;
 			if (!status.hoisted_element_borrows) status.hoisted_element_borrows = new Map();
 			status.hoisted_element_borrows.set(decl.name, { decl, owner: borrow_owner });
+		} else if (needs_copy) {
+			decl.copy_on_bind = true;
 		}
 		status.allocations.push(decl);
 		node.target = new ValueNode(node.target.start, decl.name, target_type);
@@ -916,6 +926,44 @@ export function check_access_function_node(
 					const en = status.enums.find((e) => e.name === enum_name && !e.is_generic);
 					if (en) arg_type = new Type(en.name);
 				}
+				// An unchecked call argument (`Array.with(a.to_string(), 2)`) has
+				// no stamped type yet: take the element from the declared type
+				// (`var Array<string> filled = …`). Left unresolved, the call
+				// bound to whichever Array mono happened to be listed first.
+				const expected = status.expected_type;
+				if (
+					!arg_type.name &&
+					expected?.name &&
+					!expected.elem &&
+					(expected.is_array || expected.storage_kind === "heap_array")
+				) {
+					arg_type = new Type(expected.name);
+					arg_type.type_args = expected.type_args;
+				}
+				// No declared type either (`const f = Array.with(a.to_string(), 2)`):
+				// type a probe copy of the argument. Its errors and hoisted temps
+				// are discarded — the real argument is checked with the call. Only a
+				// call is probed (other shapes, like a string `+`, leave ownership
+				// state behind), and never one holding a `mv` (the probe would
+				// record the move).
+				const first_is_call =
+					first.node_type === "func_call" ||
+					(first.node_type === "access" &&
+						(first as AccessNode).access.node_type === "access_func");
+				if (!arg_type.name && first_is_call && !contains_move(first)) {
+					const errors_before = status.errors.length;
+					const allocations_before = status.allocations.length;
+					const probe = clone_node(first);
+					if (check_node(probe, status)) {
+						const probed = type_from_value_node(probe, status);
+						if (probed?.name && !probed.is_array && !probed.is_view) {
+							arg_type = new Type(probed.name);
+							arg_type.type_args = probed.type_args;
+						}
+					}
+					status.errors.length = errors_before;
+					status.allocations.length = allocations_before;
+				}
 				if (arg_type.name && !arg_type.is_array) {
 					const mono = monomorphize(array_struct, [arg_type], status);
 					if (mono) {
@@ -1136,13 +1184,12 @@ export function check_access_function_node(
 				container_is("Map") || container_is("Set")
 					? (target_type.type_args ?? struct?.source_type_args)
 					: undefined;
-			// A `Box<T>` member clones (HandleBuffer.copy, T_BOX_OWNS).
 			if (
 				container_args?.some(
 					(arg) =>
 						arg.name &&
-						is_owning_ref_type(arg.name, status) &&
-						!is_box_type(arg.name, status.structs),
+						!is_box_type(arg.name, status.structs) &&
+						is_owning_ref_type(arg.name, status),
 				)
 			) {
 				const is_map = container_is("Map");
@@ -1469,6 +1516,34 @@ export function check_access_function_node(
 	// (`out Array<T>: out.length == N`) onto the result type, so the build's
 	// inline to_string/n paths fire (they unroll a literal element count and
 	// only engage when the array type has a known `.length`).
+	// `copy` of a fixed-size array: its contract (`out.length ==
+	// self.length`) has no literal right side, but the receiver's length is
+	// one, so the copy keeps it (`b.at(2)` verifies on `var b = a.copy()`).
+	if (result && !node.inferred_array_length && node.name === "copy") {
+		const self_len = literal_array_length(target_type);
+		if (self_len !== undefined) node.inferred_array_length = self_len.toString();
+	}
+	// `add` (and the `+` operator, which lowers to it) of two fixed-size
+	// arrays: `out.length == self.length + other.length` with both lengths
+	// literal. The operands are usually hoisted into `_param_N` temps typed
+	// without a length, so read each through its hoist's initializer.
+	if (result && !node.inferred_array_length && node.name === "add" && node.params.length === 1) {
+		const length_of = (n: BaseNode | undefined): number | undefined => {
+			let seen = 0;
+			while (n?.node_type === "value" && seen++ < 8) {
+				const name = (n as ValueNode).value;
+				const hoisted = status.allocations.findLast((d) => d.name === name)?.value;
+				if (!hoisted) break;
+				n = hoisted;
+			}
+			return n ? literal_array_length(type_from_value_node(n, status)) : undefined;
+		};
+		const self_len = literal_array_length(target_type) ?? length_of(target);
+		const other_len = length_of(node.params[0]);
+		if (self_len !== undefined && other_len !== undefined) {
+			node.inferred_array_length = (self_len + other_len).toString();
+		}
+	}
 	if (result && node.type) {
 		const return_is_array_struct =
 			node.type.name === "Array" || node.type.name?.startsWith("Array_");
@@ -1562,6 +1637,27 @@ export function check_access_function_node(
  * suppression already keys on the `.at` accessor family and needs no
  * counterpart.)
  */
+/** The literal length of a flat array type (`int[3]`, `[1, 2, 3]`), if known. */
+/** Whether any node in `node`'s tree is an `mv` transfer. */
+function contains_move(node: BaseNode): boolean {
+	const seen = new Set<object>();
+	const visit = (value: unknown): boolean => {
+		if (!value || typeof value !== "object" || seen.has(value)) return false;
+		seen.add(value);
+		if (Array.isArray(value)) return value.some(visit);
+		const n = value as Record<string, unknown>;
+		if ("node_type" in n && n.is_moved === true) return true;
+		return Object.entries(n).some(([k, v]) => k !== "type" && visit(v));
+	};
+	return visit(node);
+}
+
+function literal_array_length(t: Type | undefined): number | undefined {
+	if (!t?.is_array || t.elem || t.length?.node_type !== "value") return undefined;
+	const value = (t.length as ValueNode).value;
+	return /^\d+$/.test(value) ? Number(value) : undefined;
+}
+
 function push_keeps_element_borrows(target_type: Type, func: FunctionNode): boolean {
 	if (func.name !== "push") return false;
 	const name = target_type.name;

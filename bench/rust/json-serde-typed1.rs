@@ -32,6 +32,11 @@ struct GeoData {
     features: Vec<Feature>,
 }
 
+// Workload (same as the Nomen version): parse + serialize once and print the
+// serialized length, then parse + serialize n more times, dropping each
+// document, and print the summed lengths. Earlier versions kept all n
+// documents alive, serialized them as one array and md5-hashed it, which
+// measured a different (retaining) workload than Nomen's.
 fn main() -> anyhow::Result<()> {
     let file_name = std::env::args_os()
         .nth(1)
@@ -43,18 +48,13 @@ fn main() -> anyhow::Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(10);
     let json_str = fs::read_to_string(&file_name)?;
-    let data: GeoData = serde_json::from_str(&json_str)?;
-    print_hash(serde_json::to_vec(&data)?);
-    let mut array = Vec::with_capacity(n);
+    let doc: GeoData = serde_json::from_str(&json_str)?;
+    println!("{}", serde_json::to_vec(&doc)?.len());
+    let mut total = 0usize;
     for _i in 0..n {
-        let data: GeoData = serde_json::from_str(&json_str)?;
-        array.push(data);
+        let doc: GeoData = serde_json::from_str(&json_str)?;
+        total += serde_json::to_vec(&doc)?.len();
     }
-    print_hash(serde_json::to_vec(&array)?);
+    println!("{}", total);
     Ok(())
-}
-
-fn print_hash(bytes: impl AsRef<[u8]>) {
-    let digest = md5::compute(&bytes);
-    println!("{:x}", digest);
 }

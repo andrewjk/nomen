@@ -84,14 +84,13 @@ test("struct elements, a field, and a parameter", async () => {
 	);
 });
 
-// JS doesn't build an array from a range yet (FOLLOWUP.md).
 test("an array built from a range", async () => {
 	await run(
 		"stack_array_binding_range",
 		`var a = 0 .. 3
 	var b = a
-	Console.write("\\{a.at_or(1, 0)} \\{b.at_or(2, 0)}")`,
-		"1 2\n",
-		false,
+	b.set(0, 7)
+	Console.write("\\{a.at_or(1, 0)} \\{b.at_or(2, 0)} \\{a.at(0)} \\{b.at(0)} \\{a.length}")`,
+		"1 2 0 7 3\n",
 	);
 });

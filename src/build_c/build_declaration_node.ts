@@ -121,6 +121,24 @@ export default function build_declaration_node(
 	nir_init?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	build_declaration(node, status, nir_init, nir_swap);
+	// An owning binding of an element read (`const s = a.at(0)` over `mv`
+	// structs, checker-stamped): the initializer left a bitwise image of the
+	// slot, which the binding must not own — replace it with a deep copy.
+	if (node.copy_on_bind && !node.is_ref_binding) {
+		const struct_name = mono_type_name(node.type);
+		const safe_name = c_function_name(node.name);
+		// The caller terminates the declaration: close it first.
+		status.code += `;\n${safe_name} = ${struct_name}_copy(&${safe_name})`;
+	}
+}
+
+function build_declaration(
+	node: DeclarationNode,
+	status: BuildStatus,
+	nir_init?: NirExpr | null,
+	nir_swap?: NirExpr | null,
+) {
 	// A `var _ = <expr>` discard of a VOID expression (a value-less result
 	// propagation such as `close()!`) has nothing to bind — emit the
 	// expression as a statement.
@@ -1102,10 +1120,23 @@ export default function build_declaration_node(
 		// by the literal/range heap path below). Any other initializer
 		// (e.g. Array.with(...) which returns a heap pointer) or no initializer
 		// at all is emitted as a pointer to the element type.
+		// A fixed-size local with no initializer (`var int[3] a`) is a
+		// zeroed stack array too (it used to be an uninitialized pointer).
+		const is_zeroed_stack_array =
+			!node.value &&
+			node.type.storage_kind === "stack_array" &&
+			!node.type.elem &&
+			!node.type.is_view &&
+			!node.type.is_ref &&
+			!node.type.is_nullable_array &&
+			node.type.length?.node_type === "value" &&
+			/^\d+$/.test(String((node.type.length as ValueNode).value));
 		const is_stack_array =
 			node.type.storage_kind === "stack_array" &&
 			!node.is_heap_array_literal &&
-			(node.value?.node_type === "array" || node.value?.node_type === "range");
+			(node.value?.node_type === "array" ||
+				node.value?.node_type === "range" ||
+				is_zeroed_stack_array);
 		// Array from a function call (e.g. `var Box[] r = make_arr()`) is a
 		// heap-allocated Array_<T> buffer pointer — not a stack C array. Only
 		// apply this for function-call initializers; declarations with no value
@@ -1267,6 +1298,7 @@ export default function build_declaration_node(
 				status.code += `1`;
 			}
 			status.code += `]`;
+			if (is_zeroed_stack_array) status.code += ` = {0}`;
 		}
 		// Register stack (fixed-size) C arrays whose elements own heap data
 		// (string / class / struct needing destroy) so build_auto_free frees

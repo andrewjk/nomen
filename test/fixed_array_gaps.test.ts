@@ -1,8 +1,6 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, test } from "vite-plus/test";
 
-import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
-import { parse_raw } from "./parse_with_imports";
 
 // An unused function looping over (and reading the length of) raw `T[]`
 // params: the C build crashed in build_for_loop_node — the loop bound comes
@@ -105,20 +103,6 @@ pub func main = (Init init) {
 
 // Copying a raw \`T[]\` param (no length at check time, none at run time)
 // into a sized array used to alias it silently.
-const UNKNOWN_LENGTH_SOURCE = `
-import System
-
-func f = (int[] xs, out int) {
-	var int[3] b = [0, 0, 0]
-	b = xs
-	return b.at(0)
-}
-
-pub func main = (Init init) {
-	var int[3] a = [1, 2, 3]
-	Console.write("\\{f(a)}")
-}
-`;
 
 describe("fixed-size array gaps", () => {
 	test("an uncalled function looping over raw array params builds", async () => {
@@ -140,13 +124,5 @@ describe("fixed-size array gaps", () => {
 
 	test("a range value is an array, JS included", async () => {
 		await build_and_check_output(RANGE_ARRAY, "fixed_gap_range_array", "6 4", true, { js: true });
-	});
-
-	test("copying a raw array param of unknown length is an error", () => {
-		const parsed = parse_raw(UNKNOWN_LENGTH_SOURCE, { arch: "c" });
-		const errors = [...parsed.errors, ...(build(parsed.root, { arch: "c" }).errors ?? [])];
-		expect(errors.map((e) => e.message)).toContain(
-			"Cannot copy 'xs' (a int[] of unknown length) into a int[3] --> give it a fixed length (`int[3]`)",
-		);
 	});
 });

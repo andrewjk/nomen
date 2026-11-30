@@ -1,0 +1,49 @@
+/**
+ * A new array of the ints from `lo` up to (not including) `hi` — empty when
+ * `hi <= lo`. A range with runtime bounds used as an array value
+ * (`return lo .. hi`) builds its array with this.
+ **/
+// Raw on purpose: a Nomen body would instantiate `Array<int>` while the
+// precompiled library is checked, which reorders the library's monos. The
+// layout matches `Array.with`'s (C: 16-byte header, length at [1];
+// aarch64: length at [ptr], data at [ptr+8]). JS builds ranges itself
+// (`__range`), so it never calls this.
+pub func range_array = (int lo, int hi, out Array<int>) {
+	#if META.arch == "c" {
+		#raw {
+			long _count = hi > lo ? hi - lo : 0;
+			void* _result = malloc(16 + _count * sizeof(long));
+			((long*)_result)[1] = _count;
+			long* _data = (long*)((char*)_result + 16);
+			for (long i = 0; i < _count; i++) {
+				_data[i] = lo + i;
+			}
+			return _result;
+		}
+	}
+	#if META.arch == "aarch64" {
+		#raw {
+			// x0 = lo, x1 = hi; returns x0 = heap array pointer.
+			stp x19, x20, [sp, #-16]!
+			mov x19, x0
+			subs x20, x1, x0
+			csel x20, x20, xzr, gt      // count = max(hi - lo, 0)
+			lsl x0, x20, #3
+			add x0, x0, #8
+			bl _malloc
+			str x20, [x0]               // [ptr] = count
+			add x3, x0, #8
+			mov x2, #0
+			.Lrange_array_loop:
+			cmp x2, x20
+			b.ge .Lrange_array_end
+			add x4, x19, x2
+			str x4, [x3, x2, lsl #3]
+			add x2, x2, #1
+			b .Lrange_array_loop
+			.Lrange_array_end:
+			ldp x19, x20, [sp], #16
+			// Fall through to the builder's .return epilogue.
+		}
+	}
+}

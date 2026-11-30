@@ -4,7 +4,7 @@ import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
 
-// System::Crypto::Sha256 and Hmac against published vectors (FIPS 180-4 /
+// System::Crypto::Sha256 and HmacSha256 against published vectors (FIPS 180-4 /
 // NIST CSRC examples, RFC 4231), run on aarch64, C and JS. Boundary
 // lengths are cross-checked against Node's own SHA-256.
 
@@ -123,20 +123,20 @@ Console.write_line(Hex.encode(Sha256.hash(data)))
 // RFC 4231 section 4 test cases. Keys and data are built with string
 // repetition or byte loops, so the same bytes reach every backend.
 
-describe("Hmac (RFC 4231)", () => {
+describe("HmacSha256 (RFC 4231)", () => {
 	test("test cases 1-4", async () => {
 		await run(
 			"hmac_rfc4231_basic",
 			`
-Console.write_line(Hex.encode(Hmac.sha256("\\x0b" * 20, "Hi There")))
-Console.write_line(Hex.encode(Hmac.sha256("Jefe", "what do ya want for nothing?")))
-Console.write_line(Hex.encode(Hmac.sha256("\\xaa" * 20, "\\xdd" * 50)))
+Console.write_line(Hex.encode(HmacSha256.sign("\\x0b" * 20, "Hi There")))
+Console.write_line(Hex.encode(HmacSha256.sign("Jefe", "what do ya want for nothing?")))
+Console.write_line(Hex.encode(HmacSha256.sign("\\xaa" * 20, "\\xdd" * 50)))
 var kb = StringBuilder()
 for i of 1 .. 26 {
 	kb.append_char(i as char)
 }
 const key4 = kb.to_string()
-Console.write_line(Hex.encode(Hmac.sha256(key4, "\\xcd" * 50)))
+Console.write_line(Hex.encode(HmacSha256.sign(key4, "\\xcd" * 50)))
 `,
 			"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7\n" +
 				"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n" +
@@ -149,7 +149,7 @@ Console.write_line(Hex.encode(Hmac.sha256(key4, "\\xcd" * 50)))
 		await run(
 			"hmac_rfc4231_truncated",
 			`
-const tag = Hex.encode(Hmac.sha256("\\x0c" * 20, "Test With Truncation"))
+const tag = Hex.encode(HmacSha256.sign("\\x0c" * 20, "Test With Truncation"))
 Console.write_line(tag.substring(0, 32))
 `,
 			"a3b6167473100ee06e0c796c2955552b\n",
@@ -161,8 +161,8 @@ Console.write_line(tag.substring(0, 32))
 			"hmac_rfc4231_long_key",
 			`
 const key = "\\xaa" * 131
-Console.write_line(Hex.encode(Hmac.sha256(key, "Test Using Larger Than Block-Size Key - Hash Key First")))
-Console.write_line(Hex.encode(Hmac.sha256(key, "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.")))
+Console.write_line(Hex.encode(HmacSha256.sign(key, "Test Using Larger Than Block-Size Key - Hash Key First")))
+Console.write_line(Hex.encode(HmacSha256.sign(key, "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.")))
 `,
 			"60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54\n" +
 				"9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2\n",
@@ -178,12 +178,12 @@ Console.write_line(Hex.encode(Hmac.sha256(key, "This is a test using a larger th
 		await run(
 			"hmac_chained_keys",
 			`
-const k_date = Hmac.sha256("AWS4wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "20150830")
-const k_region = Hmac.sha256(k_date, "us-east-1")
-const k_service = Hmac.sha256(k_region, "iam")
-const k_signing = Hmac.sha256(k_service, "aws4_request")
+const k_date = HmacSha256.sign("AWS4wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "20150830")
+const k_region = HmacSha256.sign(k_date, "us-east-1")
+const k_service = HmacSha256.sign(k_region, "iam")
+const k_signing = HmacSha256.sign(k_service, "aws4_request")
 Console.write_line(Hex.encode(k_signing))
-Console.write_line(Hex.encode(Hmac.sha256("\\x00\\x00\\x00k", "msg")))
+Console.write_line(Hex.encode(HmacSha256.sign("\\x00\\x00\\x00k", "msg")))
 `,
 			`${key.toString("hex")}\n${nul_key}\n`,
 		);
@@ -193,7 +193,7 @@ Console.write_line(Hex.encode(Hmac.sha256("\\x00\\x00\\x00k", "msg")))
 		await run(
 			"hmac_incremental",
 			`
-var mac = Hmac("Jefe")
+var mac = HmacSha256("Jefe")
 mac.update("what do ya ")
 mac.update("want for nothing?")
 Console.write_line(Hex.encode(mac.finish()))
@@ -202,6 +202,42 @@ Console.write_line(Hex.encode(mac.finish()))
 `,
 			"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n" +
 				"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n",
+		);
+	});
+
+	test("verify accepts the tag and rejects any change to it", async () => {
+		await run(
+			"hmac_verify",
+			`
+const tag = HmacSha256.sign("Jefe", "what do ya want for nothing?")
+Console.write_line("\\{HmacSha256.verify("Jefe", "what do ya want for nothing?", tag)}")
+Console.write_line("\\{HmacSha256.verify("Jefe", "what do ya want for nothing!", tag)}")
+Console.write_line("\\{HmacSha256.verify("Jeff", "what do ya want for nothing?", tag)}")
+var last = StringBuilder()
+var short = StringBuilder()
+for i of 0 .. 32 {
+	const code = tag.char_code_at_or(i, 0)
+	if i == 31 {
+		last.append_char((code ^ 1) as char)
+	}
+	if i < 31 {
+		last.append_char(code as char)
+	}
+	if i < 16 {
+		short.append_char(code as char)
+	}
+}
+Console.write_line("\\{HmacSha256.verify("Jefe", "what do ya want for nothing?", last.to_string())}")
+Console.write_line("\\{HmacSha256.verify("Jefe", "what do ya want for nothing?", short.to_string())}")
+Console.write_line("\\{HmacSha256.verify("Jefe", "what do ya want for nothing?", "")}")
+var mac = HmacSha256("Jefe")
+mac.update("what do ya ")
+mac.update("want for nothing?")
+Console.write_line("\\{mac.finish_verify(tag)}")
+mac.update("what do ya want for nothing?")
+Console.write_line("\\{mac.finish_verify(tag)}")
+`,
+			"true\nfalse\nfalse\nfalse\nfalse\nfalse\ntrue\ntrue\n",
 		);
 	});
 });

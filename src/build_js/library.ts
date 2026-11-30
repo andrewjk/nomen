@@ -146,7 +146,6 @@ export function set_method(name: string, set: string, args: string[]): string | 
 		case "remove":
 			return `${set}.delete(${args[0]})`;
 		case "copy":
-			// Deep, like List: value-struct and `Box` members get their own copies.
 			return `__copy(${set})`;
 		case "length":
 			return `BigInt(${set}.size)`;
@@ -161,6 +160,9 @@ export function map_method(name: string, map: string, args: string[]): string | 
 			return `${map}.set(${args[0]}, ${args[1]})`;
 		case "get":
 		case "get_or_panic":
+		// The checker's element borrow (`m.get_or_panic(k).field` and `ref v =
+		// m.get_or_panic(k)` lower to `get_ptr`): the value object is the alias.
+		case "get_ptr":
 			return `__map_get(${map}, ${args[0]})`;
 		case "get_or":
 			return `(${map}.has(${args[0]}) ? ${map}.get(${args[0]}) : ${args[1]})`;
@@ -168,8 +170,9 @@ export function map_method(name: string, map: string, args: string[]): string | 
 			return `${map}.has(${args[0]})`;
 		case "remove":
 			return `${map}.delete(${args[0]})`;
+		// A deep copy: the copy owns its own values (a struct value is a JS
+		// object, which `new __VMap(map)` would share).
 		case "copy":
-			// Deep, like List: value-struct and `Box` values get their own copies.
 			return `__copy(${map})`;
 		case "length":
 			return `BigInt(${map}.size)`;

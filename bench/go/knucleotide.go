@@ -3,6 +3,7 @@
  *
  * contributed by Mark van Weert
  * based on Go#6 C++#2
+ * made single-threaded (no goroutines) for this suite
  */
 
 package main
@@ -12,10 +13,8 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
-	"sync"
 )
 
 var toNum = strings.NewReplacer("A", string(0), "C", string(1), "T", string(2), "G", string(3))
@@ -95,7 +94,10 @@ func WriteFrequencies(data []byte, size int) string {
 	}
 
 	sort.Slice(sortedCounts, func(i, j int) bool {
-		return sortedCounts[i].Value > sortedCounts[j].Value
+		if sortedCounts[i].Value != sortedCounts[j].Value {
+			return sortedCounts[i].Value > sortedCounts[j].Value
+		}
+		return sortedCounts[i].Key < sortedCounts[j].Key
 	})
 
 	sum := float32(len(data) - size + 1)
@@ -137,105 +139,34 @@ func WriteCount(data []byte, nucleotide string) string {
 	}
 }
 
+// startCount32 / startCount64: single-threaded. The Benchmarks Game original
+// split the scan across runtime.NumCPU() goroutines (each striding by the
+// goroutine count) and merged the maps; this suite measures one thread, so
+// the same counting loop runs once over the whole sequence.
 func startCount32(data []byte, size int) map[uint32]*int {
-	maps := make([]map[uint32]*int, runtime.NumCPU())
-
-	wg := sync.WaitGroup{}
-
-	// Create a map for each goroutine we will spawn
-	for i := 0; i < len(maps); i++ {
-		maps[i] = make(map[uint32]*int)
-		wg.Add(1)
-		go calc32(data, maps[i], i, size, &wg)
-	}
-
-	wg.Wait()
-
-	// Add counts from all goroutines to the first map
-	m0 := maps[0]
-	for i := 1; i < len(maps); i++ {
-		for i2, val := range maps[i] {
-			if val == nil {
-				continue
-			}
-			if m0[i2] == nil {
-				m0[i2] = new(int)
-			}
-			*m0[i2] += *val
-		}
-	}
-
-	return m0
+	m := make(map[uint32]*int)
+	calc32(data, m, size)
+	return m
 }
 
 func startCount64(data []byte, size int) map[uint64]*int {
-	maps := make([]map[uint64]*int, runtime.NumCPU())
-
-	wg := sync.WaitGroup{}
-
-	// Create a map for each goroutine we will spawn
-	for i := 0; i < len(maps); i++ {
-		maps[i] = make(map[uint64]*int)
-		wg.Add(1)
-		go calc64(data, maps[i], i, size, &wg)
-	}
-
-	wg.Wait()
-
-	// Add counts from all goroutines to the first map
-	m0 := maps[0]
-	for i := 1; i < len(maps); i++ {
-		for i2, val := range maps[i] {
-			if val == nil {
-				continue
-			}
-			if m0[i2] == nil {
-				m0[i2] = new(int)
-			}
-			*m0[i2] += *val
-		}
-	}
-
-	return m0
+	m := make(map[uint64]*int)
+	calc64(data, m, size)
+	return m
 }
 
-func calc32(data []byte, result map[uint32]*int, begin int, size int, wg *sync.WaitGroup) {
-	var key uint32
-	goroutineCount := uint(runtime.NumCPU())
-
-	// Init key
-	for i := 0; i < size; i++ {
-		key <<= 2
-		key |= uint32(data[i+begin])
+// calc32 / calc64 count every size-length window with a rolling key.
+func calc32(data []byte, result map[uint32]*int, size int) {
+	if len(data) < size {
+		return
 	}
-
-	// Create a map to do the counts in.
-	// We don't use the map we are passed but instead return a copy of this
-
-	p := new(int)
-	*p++
-	result[key] = p
-
-	nsize := uint(size)
-	if goroutineCount < nsize {
-		nsize = goroutineCount
-	}
-
 	mask := ^uint32(math.MaxUint32 << uint(2*size))
-
-	start := uint(begin) + goroutineCount
-	end := uint(len(data) + 1 - size)
-	for idx := start; idx < end; idx += goroutineCount {
-		// Update the key with 1 byte at a time
-		for i := uint(0); i < nsize; i++ {
-			key <<= 2
-			key |= uint32(data[idx+i])
-		}
-
-		// Mask out excess information
-		key &= mask
-
-		// Get pointer to the count for this key from the map
+	var key uint32
+	for i := 0; i < size-1; i++ {
+		key = key<<2 | uint32(data[i])
+	}
+	for idx := size - 1; idx < len(data); idx++ {
+		key = (key<<2 | uint32(data[idx])) & mask
 		// For a low number of different keys using a map with
 		// pointers is faster than just using a value map and do: m[key]++
 		p, ok := result[key]
@@ -245,53 +176,19 @@ func calc32(data []byte, result map[uint32]*int, begin int, size int, wg *sync.W
 		}
 		*p++
 	}
-
-	// Signal done
-	wg.Done()
 }
 
-func calc64(data []byte, result map[uint64]*int, begin int, size int, wg *sync.WaitGroup) {
-	var key uint64
-	goroutineCount := uint(runtime.NumCPU())
-
-	// Init key
-	for i := 0; i < size; i++ {
-		key <<= 2
-		key |= uint64(data[i+begin])
+func calc64(data []byte, result map[uint64]*int, size int) {
+	if len(data) < size {
+		return
 	}
-
-	// Create a map to do the counts in. We don't use the map
-	// we are passed but instead return a copy of this
-
-	p := new(int)
-	*p++
-	result[key] = p
-
-	nsize := uint(size)
-	if goroutineCount < nsize {
-		nsize = goroutineCount
-	}
-
 	mask := ^uint64(math.MaxUint64 << uint(2*size))
-
-	start := uint(begin) + goroutineCount
-	end := uint(len(data) + 1 - size)
-	for idx := start; idx < end; idx += goroutineCount {
-		// Update the key with 1 byte at a time
-		if uint(len(data)) < idx+nsize {
-			continue
-		}
-		for i := uint(0); i < nsize; i++ {
-			key <<= 2
-			key |= uint64(data[idx+i])
-		}
-
-		// Mask out excess information
-		key &= mask
-
-		// Get pointer to the count for this key from the map
-		// For a low number of different keys using a map with
-		// pointers is faster than just using a value map and do: m[key]++
+	var key uint64
+	for i := 0; i < size-1; i++ {
+		key = key<<2 | uint64(data[i])
+	}
+	for idx := size - 1; idx < len(data); idx++ {
+		key = (key<<2 | uint64(data[idx])) & mask
 		p, ok := result[key]
 		if !ok {
 			p = new(int)
@@ -299,10 +196,6 @@ func calc64(data []byte, result map[uint64]*int, begin int, size int, wg *sync.W
 		}
 		*p++
 	}
-
-	// Signal done
-	wg.Done()
-
 }
 
 func compress64(sequence []byte) uint64 {

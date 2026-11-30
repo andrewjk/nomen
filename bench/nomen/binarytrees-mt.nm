@@ -1,0 +1,93 @@
+import System
+
+// binarytrees-mt: the concurrent variant of binarytrees.nm. Same trees and
+// output; each depth's batch runs as its own task on a worker pool of
+// `workers` threads (argument 2, default 8).
+
+mv struct TreeNode {
+	mv Box<TreeNode>? left = null
+	mv Box<TreeNode>? right = null
+}
+
+func create_tree = (int depth, out TreeNode) {
+	if depth > 1 {
+		const TreeNode left = create_tree(depth - 1)
+		const TreeNode right = create_tree(depth - 1)
+		var node = TreeNode()
+		node.left = Box<TreeNode>(mv left)
+		node.right = Box<TreeNode>(mv right)
+		return node
+	}
+	var node = TreeNode()
+	node.left = Box<TreeNode>(TreeNode())
+	node.right = Box<TreeNode>(TreeNode())
+	return node
+}
+
+func check_node = (ref Box<TreeNode>? node, out int) {
+	if node == null {
+		return 0
+	}
+	var sum = 1
+	if node.left != null {
+		sum = sum + check_node(ref node.left)
+	}
+	if node.right != null {
+		sum = sum + check_node(ref node.right)
+	}
+	return sum
+}
+
+func check_tree = (mv TreeNode node, out int) {
+	var boxed = Box<TreeNode>(mv node)
+	return check_node(ref boxed)
+}
+
+// One depth's batch of trees: `iterations` trees of `depth`, summed.
+func depth_check = (int depth, int iterations, out int) {
+	var sum = 0
+	var i = 0
+	while i < iterations; i += 1 {
+		sum = sum + check_tree(create_tree(depth))
+	}
+	return sum
+}
+
+pub func main = (Init init) {
+	var n = 10
+	if init.argc > 1 {
+		n = parse_int(init.args.at(1))
+	}
+	var workers = 8
+	if init.argc > 2 {
+		workers = parse_int(init.args.at(2))
+	}
+	var _ = Task.set_pool_size(workers)
+	const min_depth = 4
+	var int max_depth = n
+	if min_depth + 2 > max_depth {
+		max_depth = min_depth + 2
+	}
+
+	const TreeNode stretch_tree = create_tree(max_depth + 1)
+	Console.write("stretch tree of depth \{max_depth + 1}\t check: \{check_tree(mv stretch_tree)}\n")
+
+	const TreeNode long_lived_tree = create_tree(max_depth)
+
+	// Every depth is an independent task (each does about the same work:
+	// 2^(max+min) nodes); results print in depth order.
+	var tasks = List<Task<int>>()
+	var int depth = min_depth
+	while depth <= max_depth; depth += 2 {
+		tasks.push(Thread(depth_check(depth, 1 << (max_depth - depth + min_depth))).start())
+	}
+	depth = min_depth
+	var t = 0
+	while t < tasks.length; t += 1 {
+		const int iterations = 1 << (max_depth - depth + min_depth)
+		Console.write("\{iterations}\t trees of depth \{depth}\t check: \{tasks.at(t).result()}\n")
+		depth = depth + 2
+	}
+
+	Console.write("long lived tree of depth \{max_depth}\t check: \{check_tree(mv long_lived_tree)}\n")
+}

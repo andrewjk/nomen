@@ -5,6 +5,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type RangeNode from "../nodes/RangeNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
 import Type from "../nodes/Type.ts";
@@ -16,6 +17,7 @@ import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { hoist_element_read_copy } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
 	hoist_case_string_arg_temp,
@@ -175,6 +177,9 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		status.allow_null_value = true;
 	}
 
+	// A returned range is an array value (check_range_node turns a
+	// runtime-bound one into an allocated array).
+	if (ret.value.node_type === "range") (ret.value as RangeNode).is_array_value = true;
 	if (!check_node(ret.value, status)) {
 		status.expected_type = old_expected_type;
 		status.allow_null_value = old_allow_null;
@@ -184,6 +189,10 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	status.allow_null_value = old_allow_null;
 
 	ret.type = type_from_value_node(ret.value, status);
+	// `return xs.at(0)` of a `mv` struct array element: the read aliases the
+	// slot, so the caller gets a deep copy instead.
+	const element_copy = hoist_element_read_copy(ret.value, ret.type, status);
+	if (element_copy) ret.value = element_copy;
 
 	// A bare field read of an OWNING-typed field (`return h.c`) is a COPY of
 	// the field's value — the returned instance would share the field's owned

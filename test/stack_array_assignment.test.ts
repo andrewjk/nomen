@@ -103,3 +103,79 @@ test("the lengths must match, and a const array can't be assigned", () => {
 		"Assignment to const: b",
 	]);
 });
+
+test("a source with no static length copies when its length is proven", async () => {
+	await build_and_check_output(
+		`${prelude}
+func fill = (int[] xs: xs.length == 2, out int) {
+	var b = [0, 0]
+	b = xs
+	b.set(0, 9)
+	return xs.at(0) * 10 + b.at(0)
+}
+
+func fill_heap = (Array<int> xs: xs.length == 2, out int) {
+	var h = H()
+	h.xs = xs
+	h.xs.set(1, 8)
+	return xs.at(1) * 10 + h.xs.at(1)
+}
+
+pub func main = () {
+	const a = [1, 2]
+	const d = Array<int>(3, 4)
+	Console.write_line("\\{fill(a)} \\{a.at(0)} \\{fill_heap(d)} \\{d.at(1)}")
+}
+`,
+		"stack_array_assignment_unsized",
+		"19 1 48 4\n",
+		true,
+		{ js: true, audit: true },
+	);
+});
+
+test("a source with no static length must have a proven length", () => {
+	const system = get_library(path.resolve("core"));
+	const errors = parse(
+		`import System
+
+func fill = (int[] xs) {
+	var b = [0, 0, 0]
+	b = xs
+}
+
+func fill_heap = (Array<int> xs) {
+	var b = [0, 0, 0]
+	b = xs
+}
+
+pub func main = () {
+	fill([1, 2, 3])
+	fill_heap(Array<int>(1, 2, 3))
+}
+`,
+		system,
+	).errors.map((e) => e.message);
+	const message =
+		"Assigning to int[3] copies 3 elements, but 'xs' isn't known to hold 3 --> " +
+		"constrain its length (`xs.length == 3`)";
+	expect(errors).toEqual([message, message]);
+});
+
+// More than 256 elements copies in a loop instead of one store per element.
+test("a long array assignment copies too", async () => {
+	await run(
+		"stack_array_assign_long",
+		`var int[300] a
+	var int[300] b
+	var i = 0
+	while i < 300; i += 1 {
+		a.set(i, i)
+	}
+	b = a
+	a.set(0, 99)
+	a.set(299, 98)
+	Console.write("\\{a.at(0)} \\{b.at(0)} \\{b.at(150)} \\{b.at(299)}")`,
+		"99 0 150 299\n",
+	);
+});

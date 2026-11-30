@@ -1,124 +1,120 @@
-// Ported from 2.zig
+// fannkuch-redux: Oleg Mazurov's algorithm (the same one the Go, Zig and
+// Nomen versions use), run as a single chunk over all n! permutations.
+// fannkuch-redux-mt.rs runs the same function over 720 chunks in parallel.
+// (The earlier Rust program was a shuffle-mask port of a Zig program, a
+// different algorithm from the other languages'.)
 
-const V_SIZE: usize = 16;
-type VItem = usize;
-type V = [VItem; V_SIZE];
+const MAX_N: usize = 16;
 
-const NEXT_PERM_MASKS: [V; V_SIZE + 1] = next_perm_masks();
+// One chunk of permutations [idx_min, idx_max) (idx_min even), as in the
+// Mazurov Go program: unrank the first permutation, then walk the rest with
+// the count-based next-permutation step. Returns (checksum, max_flips).
+fn fannkuch(n: usize, fact: &[usize], idx_min: usize, idx_max: usize) -> (i64, i64) {
+    let mut p = [0usize; MAX_N];
+    let mut pp = [0usize; MAX_N];
+    let mut count = [0usize; MAX_N];
 
-const fn shuffle(a: &V, mask: &V) -> V {
-    let mut r = [0; V_SIZE];
-    let mut i = 0;
-    while i < V_SIZE {
-        r[i] = a[mask[i] as usize];
-        i += 1;
+    for i in 0..n {
+        p[i] = i;
     }
-    r
-}
-
-const fn reverse_mask(n: VItem) -> V {
-    let mut v: V = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-    let mut i = 0;
-    while i < n {
-        v[i as usize] = n - i - 1;
-        i += 1;
+    let mut idx = idx_min;
+    for i in (1..n).rev() {
+        let d = idx / fact[i];
+        count[i] = d;
+        idx %= fact[i];
+        pp = p;
+        for j in 0..=i {
+            p[j] = if j + d <= i { pp[j + d] } else { pp[j + d - i - 1] };
+        }
     }
-    v
-}
 
-const fn rotate_mask(n: VItem) -> V {
-    let mut v = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-    let mut i = 0;
-    while i < n {
-        v[i as usize] = (i + 1) % n;
-        i += 1;
-    }
-    v
-}
-
-const fn next_perm_mask(n: VItem) -> V {
-    let mut v = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-    let mut i = 2;
-    while i <= n {
-        v = shuffle(&v, &rotate_mask(i));
-        i += 1;
-    }
-    v
-}
-
-const fn next_perm_masks() -> [V; V_SIZE + 1] {
-    let mut v = [[0; V_SIZE]; V_SIZE + 1];
-    let mut i = 0;
-    while i < V_SIZE + 1 {
-        v[i] = next_perm_mask(i);
-        i += 1;
-    }
-    v
-}
-
-const fn pfannkuchen(perm: &V) -> u32 {
-    let mut flip_count = 0;
-    let mut a = *perm;
+    let mut max_flips: i64 = 1;
+    let mut checksum: i64 = 0;
+    let mut idx = idx_min;
+    let mut sign = true;
     loop {
-        let k = a[0];
-        if k == 0 {
-            return flip_count;
-        }
-        a = shuffle(&a, &reverse_mask(k + 1));
-        flip_count += 1;
-    }
-}
-
-const fn calculate(n: usize) -> (i32, u32) {
-    let mut max_flip_count: u32 = 0;
-    let mut checksum: i32 = 0;
-    let mut perm = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-    let mut count = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-    let mut parity = false;
-    loop {
-        let flip_count = pfannkuchen(&perm);
-        if flip_count > max_flip_count {
-            max_flip_count = flip_count;
-        }
-        if parity {
-            checksum -= flip_count as i32;
-        } else {
-            checksum += flip_count as i32;
-        }
-        let mut r = 0;
-        let mut end = true;
-        let mut i = 0;
-        while i < n {
-            if count[i] != 1 {
-                r = i;
-                end = false;
-                break;
+        let mut first = p[0];
+        if first != 0 {
+            let mut flips: i64 = 1;
+            if p[first] != 0 {
+                pp = p;
+                let mut p0 = first;
+                loop {
+                    flips += 1;
+                    let (mut i, mut j) = (1, p0 - 1);
+                    while i < j {
+                        pp.swap(i, j);
+                        i += 1;
+                        j -= 1;
+                    }
+                    let t = pp[p0];
+                    pp[p0] = p0;
+                    p0 = t;
+                    if pp[p0] == 0 {
+                        break;
+                    }
+                }
             }
-            i += 1;
+            if max_flips < flips {
+                max_flips = flips;
+            }
+            if sign {
+                checksum += flips;
+            } else {
+                checksum -= flips;
+            }
         }
-        if end {
+
+        idx += 1;
+        if idx == idx_max {
             break;
         }
-        perm = shuffle(&perm, &NEXT_PERM_MASKS[r + 1]);
-        count[r] -= 1;
-        let mut i = 1;
-        while i < r {
-            count[i] = (i + 1) as u8;
-            i += 1;
-        }
-        parity = !parity;
-    }
 
-    (checksum, max_flip_count)
+        // Next permutation.
+        if sign {
+            p[0] = p[1];
+            p[1] = first;
+        } else {
+            p.swap(1, 2);
+            let mut k = 2;
+            loop {
+                count[k] += 1;
+                if count[k] <= k {
+                    break;
+                }
+                count[k] = 0;
+                for j in 0..=k {
+                    p[j] = p[j + 1];
+                }
+                p[k + 1] = first;
+                first = p[0];
+                k += 1;
+            }
+        }
+        sign = !sign;
+    }
+    (checksum, max_flips)
 }
 
-fn main() {
-    let n = std::env::args_os()
+fn factorials(n: usize) -> Vec<usize> {
+    let mut fact = vec![1usize; n + 1];
+    for i in 1..=n {
+        fact[i] = fact[i - 1] * i;
+    }
+    fact
+}
+
+fn read_n() -> usize {
+    std::env::args_os()
         .nth(1)
         .and_then(|s| s.into_string().ok())
         .and_then(|n| n.parse().ok())
-        .unwrap_or(6);
+        .unwrap_or(7)
+}
 
-    let (checksum, max_flip_count) = calculate(n);
-    println!("{}\nPfannkuchen({}) = {}", checksum, n, max_flip_count);
+fn main() {
+    let n = read_n();
+    let fact = factorials(n);
+    let (checksum, max_flips) = fannkuch(n, &fact, 0, fact[n]);
+    println!("{}\nPfannkuchen({}) = {}", checksum, n, max_flips);
 }

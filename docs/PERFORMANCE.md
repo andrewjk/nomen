@@ -3,6 +3,9 @@
 _Snapshot: 2026-11-29, compiler at `e8cef402`, Apple M2 (4 performance + 4
 efficiency cores, 16 GB), macOS 27.2._
 
+_Status: §7 items 1 (the peephole on method bodies) and 2 (C at `-O3`) have
+since landed. The scoreboard and the analysis predate them._
+
 **Goal:** on every benchmark in `bench/`, Nomen beats at least two of Go, Rust
 and Zig.
 
@@ -553,7 +556,7 @@ The aarch64 backend is a statement-at-a-time template emitter.
 That design has delivered most of the 53 landed items. The limits below
 explain nearly every remaining gap between A and C.
 
-### 4.1 Struct methods never get the per-function peephole
+### 4.1 Struct methods never got the per-function peephole (landed)
 
 `peephole_optimize` (`src/build_aarch64/build_function_node.ts:65`) does two
 things:
@@ -583,17 +586,23 @@ movers were re-run at 11.
 - spectral-norm: +1.2% at large, in the one 7-round run. Its hot loop is a
   free function the change doesn't touch, so this is code-layout shift.
 
-Program output was identical on all 15 benchmarks. The patch:
+Program output was identical on all 15 benchmarks.
 
-1. Export `peephole_optimize`.
-2. In `build_struct_node.ts`, record the code length just before a method's
-   `.p2align 2` (around line 2050).
-3. After its epilogue `ret` (around line 2826), replace the method's text
-   with `peephole_optimize` of that text.
+**Landed.** `peephole_function_body` (`build_function_node.ts`) now runs the
+pass over every function that `build_struct_node.ts` emits: methods, trait
+methods, constructors and destructors. Re-measured against its parent
+commit (aarch64, interleaved, 7 rounds, minimum):
 
-Trait methods and destroy functions need the same treatment; the
-experiment didn't cover them. Landing it needs the full suite (under the
-lock), because expected-output tests may encode the unfused form.
+- pidigits: −4.0% (small) and −4.1% (large).
+- lru: −4.5% and −4.1%.
+- edigits: −4.5% and −4.6%.
+- binarytrees, merkletrees, json-serde and regex-redux: flat within ±1%.
+
+Compile time rose 2–3% (json-serde and pidigits on aarch64). Landing it also
+fixed a miscompile that the pass already caused in free functions. Its
+inverse-condition table had no `mi`, so a float `<` used as a `switch` case
+(`cset x0, mi; cmp x0, #0; beq`) became `b.ne` and took the wrong arm
+(`test/float_switch_case.test.ts`).
 
 ### 4.2 Loop passes only fire on single-block loops
 
@@ -775,15 +784,29 @@ under limits these functions don't meet.
 ## 6. Benchmark fairness
 
 Like-for-like comparisons are the precondition for the goal meaning
-anything. These rows compare different work today:
+anything. Since this report was first written, the suite has been aligned
+so that every row without `-mt` runs the same algorithm, single-threaded, in
+every language (`bench/README.md`, "Same work in every language"):
 
-| Benchmark                    | Difference                                                                                                                                                     | Effect on the score                                         | Suggested correction                                                                                                            |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| nsieve                       | Nomen bit-packs its flags, sieves odd numbers only and starts at i·i; Zig and Rust use one flag per number, all numbers                                        | Nomen's ~2× win is mostly algorithm                         | Port the references to the same algorithm (Go's already uses a bitset), or keep a naive Nomen variant for the scoreboard        |
-| knucleotide                  | Nomen counts each requested k-mer by scanning; the references build a hash map per k                                                                           | Win partly algorithmic; input too small to matter much      | Build the per-k frequency maps like the references                                                                              |
-| json-serde, json-serde-typed | The references keep all n documents alive, serialize them and hash the output (155–281 MB RSS); Nomen resets one tree per iteration and checks only the length | C's win and A's loss are both against different work        | Make Nomen keep the n documents and hash the output (the references' work), or change all four languages to reset per iteration |
-| pidigits                     | Go uses the cheaper "#2" formulation on assembly-backed math/big                                                                                               | Go's 2.3× lead isn't reachable by matching Rust's algorithm | Use the same formulation everywhere, or score pidigits against Rust and Zig                                                     |
-| fannkuch-redux               | Go hard-codes `GOMAXPROCS(4)`                                                                                                                                  | Go's wall time is 4-core                                    | Patch it to 1 like the other Go programs (its CPU time already loses to Nomen/C)                                                |
+| Benchmark                    | Was                                                                                                   | Now                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| nsieve                       | Nomen bit-packed odd-only flags from i·i; Go used the `bitset` module (not buildable offline)         | Nomen and Go use one flag per number, all i from 2, like Rust and Zig                       |
+| knucleotide                  | Go counted across `runtime.NumCPU()` goroutines; Nomen scanned the sequence once per query k-mer      | Go counts on one goroutine; Nomen builds a hash map per k like the references               |
+| json-serde, json-serde-typed | The references kept all n documents alive, serialized them as one array and md5'd it (155–281 MB RSS) | Every language parses and serializes per iteration, drops the document and sums the lengths |
+| pidigits                     | Go used the cheaper "#2" formulation                                                                  | Go uses the n1/n2/d formulation of the other three                                          |
+| fannkuch-redux               | Go hard-coded `GOMAXPROCS(4)`; Rust and Zig used other algorithms                                     | Mazurov's algorithm, single-threaded, everywhere                                            |
+
+Nomen's knucleotide now builds a `Map<int, int>` per k like the
+references, instead of scanning for each query. Its output is unchanged.
+The measured cost is about 9 → 74 ms on aarch64 and 10 → 18 ms on C, with
+Go at 22, Zig 11 and Rust 15 ms (rough numbers, taken under load). Most of
+it is `Map.set(key, get_or(key, 0) + 1)`: two probes per window where the
+references use one.
+
+The old concurrent Go fannkuch now lives on as `fannkuch-redux-mt`, one of
+three `-mt` rows that run the same algorithm on every core in all four
+languages (fannkuch-redux-mt, binarytrees-mt, mandelbrot-mt). The scoreboard
+in §1 predates all of these changes.
 
 Mirroring a reference's formulation is fair and recommended where Nomen
 currently does _more_ work: Rust's nbody `bj_mass_mag` factoring and its
@@ -798,8 +821,8 @@ measured.
 
 | #   | Change                                                     | Backend | What it flips (with the items noted)                  | Effort |
 | --- | ---------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
-| 1   | Peephole on method bodies                                  | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
-| 2   | C backend at `-O3`                                         | C       | none alone (measured: nbody −14%)                     | XS     |
+| 1   | Peephole on method bodies (**landed**)                     | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
+| 2   | C backend at `-O3` (**landed**)                            | C       | none alone (measured: nbody −14%)                     | XS     |
 | 3   | Finish the width fold (drop dead arms)                     | A       | lets items 4, 5, 11 reach container loops             | S–M    |
 | 4   | Promote params/locals by loop-weighted reads               | A       | json-serde-typed (A); json-serde (A) with 3, 5, 6     | S–M    |
 | 5   | Literal operands in compares and branches                  | A       | contributes everywhere                                | S      |
@@ -826,10 +849,14 @@ S/M/L = small/medium/large. Details:
      destroy functions around lines 468 and 620).
    - Gain: measured, see §4.1.
    - Risk: low. It is the same pass every free function already gets.
+   - **Landed**, covering methods, trait methods, constructors and
+     destructors (§4.1).
 2. **Build the C backend at `-O3`.** That is Rust's opt-level 3 and roughly
    Zig's ReleaseFast.
    - Where: `bench/compile_nomen.ts:99` and `:123`, the release flags in
      `cli/src/index.ts:486`, and `cli/src/test.ts:455`.
+   - **Landed**: every `--release` build (`run`, `build`, `test`), the
+     benchmark build and `bench/verify_matrix.ts` now use `-O3`.
    - Gain, measured (interleaved A/B, 7 rounds): nbody −14%;
      binarytrees −3% to −4% (confirmed in a second 9-round run); lru −2%,
      json-serde −3%; merkletrees −0.5%. The rest are flat within
@@ -977,17 +1004,17 @@ Targets are the reference to beat plus the 2% margin.
 
 | Row              | Backend | Gap                          | Items expected to close it                                                                                      |
 | ---------------- | ------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| pidigits         | A       | 479 → < 294 (Rust), −39%     | 1 (−4.8% measured), 7, 12, 5, then 11                                                                           |
+| pidigits         | A       | 479 → < 294 (Rust), −39%     | 1 (landed: −4%), 7, 12, 5, then 11                                                                              |
 | fannkuch-redux   | A       | 2,041 → < 1,423 (Rust), −30% | 8, 5                                                                                                            |
-| binarytrees      | C       | 1,379 → < 1,312 (Zig), −5%   | 2 (−3–4% measured: a tie), then 10                                                                              |
+| binarytrees      | C       | 1,379 → < 1,312 (Zig), −5%   | 2 (landed: −3–4%, a tie), then 10                                                                               |
 | binarytrees      | A       | 1,773 → < 1,312 (Zig), −26%  | 6, 10, then 11                                                                                                  |
 | merkletrees      | C       | 688 → < 634 (Zig), −8%       | 10, 17                                                                                                          |
 | merkletrees      | A       | 973 → < 634 (Zig), −35%      | 6, 10, 17, 11                                                                                                   |
-| lru              | A       | 1,708 → < 1,062 (Rust), −38% | 1 (−4% measured), 3–6, 14                                                                                       |
+| lru              | A       | 1,708 → < 1,062 (Rust), −38% | 1 (landed: −4%), 3–6, 14                                                                                        |
 | json-serde       | A       | 204 → < 155 (Rust), −24%     | 3–6 (and 18)                                                                                                    |
 | json-serde-typed | A       | 101 → < 99 (Zig), −2%        | 4 or 5 alone should do it                                                                                       |
 | nsieve small     | A       | tie with Zig                 | any of 4–5 (row also needs item 18)                                                                             |
-| nbody            | C       | 215 → < 173 (Zig), −20%      | 2 (−14% measured), 9                                                                                            |
+| nbody            | C       | 215 → < 173 (Zig), −20%      | 2 (landed: −14%), 9                                                                                             |
 | nbody            | A       | 213 → < 173 (Zig), −19%      | 16, 9                                                                                                           |
 | spectral-norm    | A, C    | tie → < 79                   | 9                                                                                                               |
 | mandelbrot       | C       | 93 → < 46 (Zig), −51%        | 15; may not be enough                                                                                           |

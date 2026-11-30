@@ -1164,6 +1164,19 @@ function heap_array_operand(value: BaseNode, type: Type, status: CheckStatus): B
 	heap_type.storage_kind = "heap_array";
 	heap_type.type_args = type.type_args;
 	const name = `_param_${status.var_name_counter.value++}`;
+	if (value.node_type === "access") {
+		// A fixed-size array FIELD (`h.xs + ys`): copy it through `.copy()`,
+		// which reads the inline field on every backend.
+		const copy = new AccessNode(
+			value.start,
+			value,
+			new AccessFunctionCallNode(value.start, "copy"),
+		);
+		if (!check_node(copy, status)) return value;
+		const decl = new DeclarationNode(value.start, "private", "const", name, heap_type, copy);
+		status.allocations.push(decl);
+		return new ValueNode(value.start, name, heap_type);
+	}
 	const decl = new DeclarationNode(value.start, "private", "const", name, heap_type, value);
 	if (value.node_type === "array") {
 		decl.is_heap_array_literal = true;

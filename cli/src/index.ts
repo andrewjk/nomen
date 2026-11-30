@@ -479,11 +479,12 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		platform === "macos" || platform === "ios"
 			? " -framework CoreGraphics -framework Foundation -framework AppKit -lobjc"
 			: "";
-	// Release mode compiles the C (and aarch64 companion C) with -O2,
-	// matching the optimized builds other toolchains produce by default.
+	// Release mode compiles the C (and aarch64 companion C) with -O3,
+	// matching the optimized builds other toolchains produce by default
+	// (cargo --release is opt-level 3).
 	// The aarch64 .s itself is assembled verbatim — its optimizations are
 	// the codegen passes enabled via `optimize` above.
-	const opt_flags = config.release ? " -O2" : "";
+	const opt_flags = config.release ? " -O3" : "";
 	execSync(`clang${opt_flags} -o ${outfile} ${link_inputs}${framework_flags}`);
 
 	if (mode === "build") {

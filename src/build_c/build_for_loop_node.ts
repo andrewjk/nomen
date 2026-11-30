@@ -154,10 +154,10 @@ export default function build_for_loop_node(
 			} else if (list_type.length) {
 				build_node(list_type.length, status);
 			} else {
-				// A raw `T[]` parameter takes its length from its callers'
-				// stamp (one compile-time length per parameter). No stamp means
-				// no caller: the body is dead, so any bound will do.
-				status.code += `0`;
+				// A raw `T[]` param takes its length from its callers' stamps
+				// (check_function_call); a function nobody calls has none, and
+				// its loop can never run.
+				status.code += "0";
 			}
 			status.code += `; ${idx_var}++)\n{\n`;
 			// Class-typed elements are pointers — emit `struct T *item`

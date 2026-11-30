@@ -1,3 +1,4 @@
+import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
 import Type from "../nodes/Type.ts";
@@ -56,6 +57,24 @@ export default function check_range_node(range: RangeNode, status: CheckStatus):
 		if (left_expr_val !== undefined && right_expr_val !== undefined) {
 			const length = right_expr_val - left_expr_val;
 			range.type.length = new ValueNode(-1, length.toString(), new Type("int", true));
+		} else if (
+			left_type.name === "int" &&
+			right_type.name === "int" &&
+			status.arch !== "js" &&
+			(range.is_array_value || is_array_value_context(status)) &&
+			status.functions.some((f) => f.name === "range_array")
+		) {
+			// A runtime-bound range used as an array VALUE (`return lo .. hi`,
+			// `const b = lo .. n`): no backend can lay it out as a literal, so
+			// it becomes a call to `System::range_array`, which allocates and
+			// owns the result like any other `Array<int>`-returning call. JS (and a
+			// program without System) keeps the range: JS builds it with `__range`.
+			const call = new FunctionCallNode(range.start, "range_array");
+			call.params = [range.left_value, range.right_value];
+			for (const key of Object.keys(range)) delete (range as any)[key];
+			Object.assign(range, call);
+			Object.setPrototypeOf(range, Object.getPrototypeOf(call));
+			return check_node(range, status);
 		} else {
 			// For non-constant expressions, create an operation node for the length
 			const diff = new OperationNode(
@@ -70,6 +89,22 @@ export default function check_range_node(range: RangeNode, status: CheckStatus):
 	}
 
 	return true;
+}
+
+/** Whether the range being checked is an array value (its parent stores,
+ *  returns or passes it) rather than a loop's iteration bounds. */
+function is_array_value_context(status: CheckStatus): boolean {
+	const parent = status.stack.at(-1);
+	switch (parent?.node_type) {
+		case "declare":
+		case "assign":
+		case "return":
+		case "func_call":
+		case "access":
+		case "array":
+			return true;
+	}
+	return false;
 }
 
 function get_literal_value(node: any): number | undefined {

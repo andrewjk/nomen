@@ -2,11 +2,12 @@ import { get_built_in_type } from "../built_in_types.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
-import type Type from "../nodes/Type.ts";
+import Type from "../nodes/Type.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import { emit, expr, next_temp } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { js_name } from "./names.ts";
-import { copy_if_value_struct, wrap_for_type } from "./types.ts";
+import { copy_for_owner, wrap_for_type } from "./types.ts";
 
 /** Emit a `var`/`const` declaration. Uninitialized locals get the type's
  *  zero value (JS `let x;` would be `undefined`, which no Nomen value is). */
@@ -17,14 +18,31 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	const keyword = node.declaration === "const" ? "const" : "let";
 	const name = js_name(node.name);
 	const raw = node.value ? expr(node.value, status) : zero_value(node.type);
-	const copied = node.value ? copy_if_value_struct(raw, node.type?.name, status) : raw;
+	// An owning binding of a `mv` struct array element (checker-stamped
+	// `copy_on_bind`) is a deep copy here too: a JS read aliases the object.
+	// A `ref` binding (`ref v = map.get_or_panic(k)`) is the element itself.
+	const copied =
+		!node.value || node.is_ref_binding
+			? raw
+			: node.copy_on_bind
+				? `__copy(${raw})`
+				: copy_for_owner(raw, node.value, node.type?.name, status);
 	const value = node.value ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
 }
 
 function zero_value(type: Type | undefined): string {
 	if (!type) return "null";
-	if (type.is_array) return "[]";
+	if (type.is_array) {
+		// A fixed-size scalar array (`var int[3] a`) starts as N zero
+		// elements, as on the native backends.
+		const n =
+			type.length?.node_type === "value" ? String((type.length as ValueNode).value) : undefined;
+		if (n && /^\d+$/.test(n) && !type.elem && get_built_in_type(type.name)) {
+			return `Array.from({ length: ${n} }, () => ${zero_value(new Type(type.name))})`;
+		}
+		return "[]";
+	}
 	const info = get_built_in_type(type.name);
 	switch (info?.kind) {
 		case "int":

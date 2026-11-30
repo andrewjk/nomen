@@ -182,6 +182,10 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 			return build_function_call_node(node as FunctionCallNode, status);
 		case "array":
 			return build_array_values_node(node as ArrayValuesNode, status);
+		case "range": {
+			const range = node as RangeNode;
+			return `__range(${expr(range.left_value, status)}, ${expr(range.right_value, status)})`;
+		}
 		case "async_block":
 			return build_async_block_expression(node as AsyncBlockNode, status);
 		case "spawn":
@@ -190,12 +194,6 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 			return build_grouped_node(node as GroupedNode, status);
 		case "func":
 			return build_function_expression(node as FunctionNode, status);
-		case "range": {
-			// A range VALUE (`var a = 0 .. 3`) is the array of its elements —
-			// half-open, like the for-loop form. Bounds evaluate once.
-			const range = node as RangeNode;
-			return `((__lo, __hi) => { const __a = []; for (let __i = __lo; __i < __hi; __i = __i + 1n) __a.push(__i); return __a; })(${expr(range.left_value, status)}, ${expr(range.right_value, status)})`;
-		}
 		default:
 			return `__skip(${JSON.stringify(`expression ${node.node_type}`)})`;
 	}

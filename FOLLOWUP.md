@@ -798,18 +798,6 @@ comparison-only exactness gate, the clobber set, the sentinels, the .cap
 discharge) is correct and green — recovery is straightforward from this
 note plus the round-1 analysis below.
 
-## `view string` parameters can't hold a string array's view
-
-A `view string` parameter always means a view of a string's chars, so
-`func f = (view string v)` called with `words.slice(0, 2)` (a `string[]`)
-would read its elements as chars. Local views know which they are
-(`Type.view_of_elements`, set by `slice` on an array), but a parameter
-annotation has no spelling for "a view of strings". Needs syntax, e.g. a
-distinct element-view annotation. Seen while adding `for ... of` over views.
-Passing an element view to a `view string` parameter is now a type mismatch
-(check_type_and_value_match), so the garbage read can't happen; what's left is
-the spelling that would let a parameter accept one.
-
 ## Early-exit coalesce: deferred shapes
 
 `x ?? return` / `r !! return` (also `break`/`continue`) is a post-parse
@@ -825,3 +813,14 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
 - **`else return` on an `if`.** Not added: the `if` guard already narrows
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
+
+## aarch64: a struct-typed `Task<T>` result doesn't build
+
+`Thread(make_pair(3)).start().result()`, where `make_pair` returns a plain
+struct `Pair`, works on the C backend but fails to link on aarch64. The
+companion `.m` file names the type as bare `Pair` (clang: "must use 'struct'
+tag to refer to type 'Pair'" / "use of undeclared identifier 'Pair'; did you
+mean 'nm_Pair'?") instead of `nm_Pair`. Minimal repro: a struct with two int
+fields, a function returning it, `var t = Thread(make_pair(3)).start()` and
+`const p = t.result()`. Found while writing `bench/nomen/fannkuch-redux-mt.nm`,
+which packs its two per-chunk results into one int to work around it.

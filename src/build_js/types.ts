@@ -107,6 +107,44 @@ export function copy_if_value_struct(
 	return is_value_struct(type_name, status) ? `__copy(${value})` : value;
 }
 
+/** Container and array reads that hand back the element object itself. */
+const ELEMENT_READS = new Set([
+	"at",
+	"first",
+	"at_end",
+	"at_or",
+	"at_or_panic",
+	"at_or_null",
+	"get",
+	"get_or",
+	"get_or_panic",
+]);
+
+/**
+ * The emitted value for a binding, assignment or return of `node`: a value
+ * struct copies (copy_if_value_struct), and so does an element read of an
+ * owning `mv` struct (`var s = list.at(0)`). The native backends hand the new
+ * owner its own copy of the element (`Buffer.load` copies a `List`/`Map`
+ * slot; an array read is checker-stamped `copy_on_bind`), but a JS read
+ * returns the container's object, so writes through it would show in the
+ * container.
+ */
+export function copy_for_owner(
+	value: string,
+	node: BaseNode | undefined,
+	type_name: string | undefined,
+	status: BuildStatus,
+): string {
+	if (is_value_struct(type_name, status)) return `__copy(${value})`;
+	if (!type_name || node?.node_type !== "access") return value;
+	const call = (node as AccessNode).access as AccessFunctionCallNode;
+	if (call.node_type !== "access_func" || call.owned_return || !ELEMENT_READS.has(call.name)) {
+		return value;
+	}
+	const struct = status.structs.find((s) => s.name === type_name);
+	return struct?.is_owning && !struct.is_class ? `__copy(${value})` : value;
+}
+
 /** Wrap a value for a declared type: ints wrap at their width, everything
  *  else (arrays, views, structs, strings) is untouched. */
 export function wrap_for_type(value: string, type: Type | undefined): string {

@@ -1,0 +1,207 @@
+import System
+
+// fannkuch-redux-mt: the concurrent variant of fannkuch-redux.nm, chunked like
+// the Go/Rust/Zig -mt versions (Mazurov): the n! permutations split into 720
+// even-sized chunks; each chunk unranks its first permutation and runs the
+// same flip loop as the sequential program. Chunks run as tasks on a worker
+// pool of `workers` threads (argument 2, default 8).
+
+// A chunk returns check_sum * 1024 + max_flips (max_flips < 1024 for n <= 15;
+// check_sum may be negative). Packed into one int because a struct task result
+// doesn't build on aarch64 yet (FOLLOWUP.md).
+const FLIPS_RANGE = 1024
+
+pub func main = (Init init) {
+	var n = 10
+	if init.argc > 1 {
+		n = parse_int(init.args.at(1))
+	}
+	var workers = 8
+	if init.argc > 2 {
+		workers = parse_int(init.args.at(2))
+	}
+	var _ = Task.set_pool_size(workers)
+	if n >= 1 && n <= 15 {
+		run(n)
+	}
+}
+
+func factorial = (int k, out int) {
+	var f = 1
+	var i = 2
+	while i <= k; i += 1 {
+		f = f * i
+	}
+	return f
+}
+
+func run = (int n: n >= 1 && n <= 15) {
+	const fact_n = factorial(n)
+	const nchunks = 720
+	var chunk_size = (fact_n + nchunks - 1) / nchunks
+	chunk_size += chunk_size % 2
+
+	var tasks = List<Task<int>>()
+	var idx_min = 0
+	while idx_min < fact_n; idx_min += chunk_size {
+		var idx_max = idx_min + chunk_size
+		if idx_max > fact_n {
+			idx_max = fact_n
+		}
+		tasks.push(Thread(chunk(n, idx_min, idx_max)).start())
+	}
+
+	var check_sum = 0
+	var max_flips = 0
+	var t = 0
+	while t < tasks.length; t += 1 {
+		const int r = tasks.at(t).result()
+		const int flips = ((r % FLIPS_RANGE) + FLIPS_RANGE) % FLIPS_RANGE
+		check_sum = check_sum + (r - flips) / FLIPS_RANGE
+		if flips > max_flips {
+			max_flips = flips
+		}
+	}
+	Console.write("\{check_sum}\n")
+	Console.write("Pfannkuchen(\{n}) = \{max_flips}\n")
+}
+
+func chunk = (int n: n >= 1 && n <= 15, int idx_min, int idx_max, out int) {
+	var int[16] fact = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	var i = 1
+	while i <= n; i += 1 {
+		fact.set(i, fact.at(i - 1) * i)
+	}
+
+	var max_flips = 0
+	var check_sum = 0
+	var int[16] p = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	var int[16] pp = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	var int[16] count = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+	i = 0
+	while i < n; i += 1 {
+		p.set(i, i)
+	}
+
+	// Unrank permutation `idx_min` (the factorial number system), filling
+	// `count` so the next-permutation step continues from it.
+	var rem = idx_min
+	i = n - 1
+	while i > 0; i -= 1 {
+		const int f = fact.at(i)
+		var d = 0
+		if f > 0 {
+			d = rem / f
+			rem = rem % f
+		}
+		count.set(i, d)
+		var ci = 0
+		while ci < 16; ci += 1 {
+			pp.set(ci, p.at(ci))
+		}
+		var j = 0
+		while j <= i; j += 1 {
+			var src = j + d
+			if src > i {
+				src = j + d - i - 1
+			}
+			if src >= 0 && src < pp.length {
+				p.set(j, pp.at(src))
+			}
+		}
+	}
+
+	var idx = idx_min
+	var sign = 1
+
+	while true {
+		var int first = p.at(0)
+
+		// Bounds-hoist guards: `first` is loaded from `p` (a permutation of
+		// [0, n) with n <= 16), so it is always in [0, p.length). Likewise
+		// `p0` starts at `first` and is only ever reassigned to a value
+		// loaded from `pp`, so it stays in [0, pp.length). The `if`/`while`
+		// guards below are always true at runtime — they exist to let the
+		// compile-time bounds verifier prove the inner `at`/`set` calls safe.
+		if first >= 0 && first < p.length {
+			if first != 0 {
+				var flips = 1
+				if p.at(first) != 0 {
+					var ci = 0
+					while ci < n; ci += 1 {
+						pp.set(ci, p.at(ci))
+					}
+					var int p0 = first
+					while p0 >= 0 && p0 < pp.length {
+						flips += 1
+						var lo = 1
+						var int hi = p0 - 1
+						while lo < hi {
+							const int tmp = pp.at(lo)
+							pp.set(lo, pp.at(hi))
+							pp.set(hi, tmp)
+							lo += 1
+							hi -= 1
+						}
+						const int t = pp.at(p0)
+						pp.set(p0, p0)
+						p0 = t
+						// `p0` was just reassigned to `t = pp.at(p0)`, which the
+						// verifier can't prove stays in [0, pp.length) — re-guard.
+						if p0 >= 0 && p0 < pp.length {
+							if pp.at(p0) == 0 {
+								break
+							}
+						}
+					}
+				}
+				if flips > max_flips {
+					max_flips = flips
+				}
+				if sign == 1 {
+					check_sum = check_sum + flips
+				} else {
+					check_sum = check_sum - flips
+				}
+			}
+		}
+
+		idx += 1
+		if idx >= idx_max {
+			break
+		}
+
+		if sign == 1 {
+			p.set(0, p.at(1))
+			p.set(1, first)
+		} else {
+			const int tmp = p.at(1)
+			p.set(1, p.at(2))
+			p.set(2, tmp)
+			var k = 2
+			while true {
+				count.set(k, count.at(k) + 1)
+				if count.at(k) <= k {
+					break
+				}
+				count.set(k, 0)
+				var rj = 0
+				while rj <= k; rj += 1 {
+					p.set(rj, p.at(rj + 1))
+				}
+				p.set(k + 1, first)
+				first = p.at(0)
+				k += 1
+			}
+		}
+
+		if sign == 1 {
+			sign = 0
+		} else {
+			sign = 1
+		}
+	}
+
+	return check_sum * FLIPS_RANGE + max_flips
+}

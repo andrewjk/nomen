@@ -395,8 +395,34 @@ function parse_anon_enum_case(cases: { name: string; types: Type[] }[], status: 
  * `[T1, T2] ! E` success type would otherwise leave the `!` dangling.
  */
 export default function parse_type(status: ParseStatus): Type {
+	// `view` and an array suffix share one `storage_kind`, so the array
+	// suffix overwrites the view marker: note the spelled `view` up front.
+	const spelled_view = peek_current(status) === "view";
 	const type = parse_type_base(status);
+	if (spelled_view) view_of_array(type, status);
 	return apply_result_suffix(type, status);
+}
+
+/**
+ * `view string[]` / `view Array<string>` — a view of an array's ELEMENTS
+ * (what `words.slice(a, b)` yields): a borrowed (ptr, len) slice, not an
+ * array. The spelling matters for `string`, where plain `view string` is a
+ * view of one string's chars; for other element types it is the same as
+ * `view T`. A nested spelling (`view int[][]`) views the rows.
+ */
+function view_of_array(type: Type, status: ParseStatus): void {
+	if (!type.is_array) return;
+	if (type.length !== undefined || type.is_nullable_array) {
+		add_error(
+			status,
+			`a view cannot have a fixed length or be nullable — spell 'view ${type.name}[]'`,
+			type.start ?? get_index(status),
+		);
+	}
+	type.is_nullable_array = undefined;
+	type.length = undefined;
+	type.is_view = true;
+	type.view_of_elements = true;
 }
 
 function apply_result_suffix(type: Type, status: ParseStatus): Type {

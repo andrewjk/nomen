@@ -1,7 +1,4 @@
-import {
-	element_load_aliases_destroy_state,
-	struct_needs_destroy,
-} from "../../build_common/destroy_analysis.ts";
+import { element_load_aliases_destroy_state } from "../../build_common/destroy_analysis.ts";
 import { is_container_borrow_accessor_name } from "../../build_common/string_return_analysis.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -173,15 +170,6 @@ function is_element_load_pure_borrow(access: AccessNode, status: CheckStatus): b
 	if (!t?.name || t.is_view || t.is_array) return false;
 	const elem = status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_generic);
 	if (!elem || elem.is_class) return false;
-	// An array accessor byte-copies the slot (it deep-copies no fields, unlike
-	// List's load), so any destroy-worthy element aliases the array's state.
-	if (
-		["at", "at_or_panic", "first"].includes(func_access.name ?? "") &&
-		type_from_value_node(access.target, status)?.is_array &&
-		struct_needs_destroy(elem, status)
-	) {
-		return true;
-	}
 	return element_load_aliases_destroy_state(elem, status);
 }
 
@@ -576,6 +564,8 @@ export function revert_hoisted_element_borrows(status: CheckStatus, owner: strin
 export function revert_element_borrow_decl(decl: import("../../nodes/DeclarationNode.ts").default) {
 	if (!decl.is_ref_binding) return;
 	decl.is_ref_binding = false;
+	// The owning form of an element read of a `mv` struct is a deep copy.
+	if (decl.copy_on_revert) decl.copy_on_bind = true;
 	const value = decl.value;
 	if (value?.node_type === "access") {
 		const call = (value as import("../../nodes/AccessNode.ts").default)

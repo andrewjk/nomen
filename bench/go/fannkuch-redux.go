@@ -4,8 +4,12 @@
  *
  * contributed by Oleg Mazurov, June 2010
  * flag.Arg hack by Isaac Gouy
- * Stack allocation and atomic synchronization by Jan Pfeifer (2020)
+ * Stack allocation by Jan Pfeifer (2020)
  *
+ * Single-threaded: the same permutation walk as fannkuch-redux-mt.go, run
+ * over the whole index range in one goroutine (no chunks, no atomics), like
+ * the Nomen, Rust and Zig versions. fannkuch-redux-mt.go is the concurrent
+ * variant.
  */
 
 package main
@@ -14,64 +18,29 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"runtime"
 	"strconv"
-	"sync/atomic"
 )
 
-// Constant maximum size for N. Compile time known value allow us to allocate
-// arrays in stack. It helps making it multiple of 64bits and memory aligned
-// (hence 16).
+// Constant maximum size for N, so the arrays live on the stack.
 const MAX_N = 16
 
-var (
-	NCHUNKS = 720
-	CHUNKSZ = 0
-	NTASKS  = 0
-
-	n    = 12
-	Fact []int
-
-	// Accumulated results.
-	res = int64(0)
-	chk = int64(0)
-)
-
-func fannkuch(idxMin int, ch chan bool) {
-	idxMax := idxMin + CHUNKSZ
-	if idxMax < Fact[n] {
-		go fannkuch(idxMax, ch)
-	} else {
-		idxMax = Fact[n]
+func fannkuch(n int) (int, int) {
+	var fact [MAX_N + 1]int
+	fact[0] = 1
+	for i := 1; i <= n; i++ {
+		fact[i] = fact[i-1] * i
 	}
 
-	// Stack allocation.
 	var p, pp, count [MAX_N]int
-
-	// First permutation.
 	for i := 0; i < n; i++ {
 		p[i] = i
 	}
-	for i, idx := n-1, idxMin; i > 0; i-- {
-		d := idx / Fact[i]
-		count[i] = d
-		idx = idx % Fact[i]
 
-		copy(pp[:], p[:]) // One could copy only p[:n], but it is slower.
-		for j := 0; j <= i; j++ {
-			if j+d <= i {
-				p[j] = pp[j+d]
-			} else {
-				p[j] = pp[j+d-i-1]
-			}
-		}
-	}
-
-	maxFlips := 1
+	maxFlips := 0
 	checkSum := 0
+	idxMax := fact[n]
 
-	for idx, sign := idxMin, true; ; sign = !sign {
-
+	for idx, sign := 0, true; ; sign = !sign {
 		// Count flips.
 		first := p[0]
 		if first != 0 {
@@ -124,47 +93,18 @@ func fannkuch(idxMin int, ch chan bool) {
 			}
 		}
 	}
-
-	// Atomic update.
-	atomic.AddInt64(&chk, int64(checkSum))
-	newFlips := int64(maxFlips)
-	for newFlips > res {
-		newFlips = atomic.SwapInt64(&res, newFlips)
-	}
-	ch <- true
-}
-
-func printResult(n int, res int64, chk int64) {
-	fmt.Printf("%d\nPfannkuchen(%d) = %d\n", chk, n, res)
+	return checkSum, maxFlips
 }
 
 func main() {
+	n := 12
 	flag.Parse()
 	if flag.NArg() == 1 {
 		n, _ = strconv.Atoi(flag.Arg(0))
 	}
-	if n > MAX_N {
-		log.Fatalf("Max value accepted for N: %d", MAX_N)
+	if n < 1 || n >= MAX_N {
+		log.Fatalf("N must be in [1, %d)", MAX_N)
 	}
-	runtime.GOMAXPROCS(4)
-
-	Fact = make([]int, n+1)
-	Fact[0] = 1
-	for i := 1; i < len(Fact); i++ {
-		Fact[i] = Fact[i-1] * i
-	}
-
-	CHUNKSZ = (Fact[n] + NCHUNKS - 1) / NCHUNKS
-	CHUNKSZ += CHUNKSZ % 2
-	NTASKS = (Fact[n] + CHUNKSZ - 1) / CHUNKSZ
-
-	ch := make(chan bool, NTASKS)
-	go fannkuch(0, ch)
-
-	// Wait for all results to be calculated.
-	for i := 0; i < NTASKS; i++ {
-		<-ch
-	}
-
-	printResult(n, res, chk)
+	chk, res := fannkuch(n)
+	fmt.Printf("%d\nPfannkuchen(%d) = %d\n", chk, n, res)
 }

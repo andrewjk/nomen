@@ -30,7 +30,12 @@ pub mv struct Buffer<T> {
 	// primitives raw (see BigInt.nm) doesn't apply here.
 	internal func alloc_u32 = (ref self {}, int size, out int: out >= size) {
 		self.cap = size
-		self.data = calloc(size, 4)
+		// A zero-size slab stays null: `calloc(0, 4)` may return a live
+		// allocation, and an empty map's (e.g. a zeroed `mv` struct slot's
+		// copy) would then leak, since the slot destroy walk skips it.
+		if size > 0 {
+			self.data = calloc(size, 4)
+		}
 		return self.cap
 	}
 
