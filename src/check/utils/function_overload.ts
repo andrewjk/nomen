@@ -1,6 +1,27 @@
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
+import type ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
 import Type from "../../nodes/Type.ts";
+import type CheckStatus from "../CheckStatus.ts";
+import type_from_value_node from "./type_from_value_node.ts";
+
+/**
+ * The argument types overload resolution compares. An array literal isn't
+ * typed until it's checked against the chosen parameter, so its type here
+ * comes from its first element (`["a"]` is a `string` array); an empty `[]`
+ * is an array of unknown element type, which fits any array parameter.
+ */
+export function overload_arg_types(args: BaseNode[], status: CheckStatus): Type[] {
+	return args.map((arg) => {
+		const type = type_from_value_node(arg, status);
+		if (arg.node_type !== "array" || type?.name) return type;
+		const first = (arg as ArrayValuesNode).values[0];
+		const elem = first ? type_from_value_node(first, status) : undefined;
+		const literal = new Type(elem?.name ?? "", false, true);
+		return literal;
+	});
+}
 
 export function find_function_by_params(
 	functions: FunctionNode[],
@@ -27,14 +48,29 @@ export function find_function_by_params(
 		if (match) return func;
 	}
 
+	// No exact match: prefer an overload whose arity fits, so the full
+	// argument check reports a type error against the right signature
+	// instead of "Too many parameters" against another one.
+	const same_arity = candidates.filter(
+		(f) => f.params.filter((p) => !p.is_self_param).length === arg_types.length,
+	);
+	if (same_arity.length) return same_arity[same_arity.length - 1];
 	return candidates[candidates.length - 1];
 }
 
 function types_match(param_type: Type, arg_type: Type): boolean {
+	if (!arg_type) return false;
+	// An empty array literal (or one whose elements aren't typed yet).
+	if (arg_type.is_array && !arg_type.name) return !!param_type.is_array;
 	if (!param_type.name && !arg_type.name) return true;
 	if (param_type.name === arg_type.name) {
 		if (param_type.is_array && arg_type.is_array) {
-			return param_type.length === arg_type.length;
+			// A heap `Array<T>` (or unsized) parameter takes any length; a
+			// fixed `T[n]` one compares literal lengths when both are known.
+			if (param_type.is_array_heap || !param_type.length || !arg_type.length) return true;
+			const pl = (param_type.length as { value?: unknown }).value;
+			const al = (arg_type.length as { value?: unknown }).value;
+			return pl === undefined || al === undefined || String(pl) === String(al);
 		}
 		return param_type.is_array === arg_type.is_array;
 	}

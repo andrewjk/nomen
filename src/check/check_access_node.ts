@@ -43,6 +43,7 @@ import { root_and_path_of, verify_field_effects_at_receiver_call } from "./utils
 import { expr_to_string, is_list_type_name } from "./utils/flow_bounds.ts";
 import {
 	find_function_by_params,
+	overload_arg_types,
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
@@ -1004,7 +1005,7 @@ export function check_access_function_node(
 
 	let func: FunctionNode | undefined;
 	if (struct) {
-		const arg_types = node.params.map((p) => type_from_value_node(p, status));
+		const arg_types = overload_arg_types(node.params, status);
 		func = find_function_by_params(struct.functions, node.name, arg_types);
 	}
 

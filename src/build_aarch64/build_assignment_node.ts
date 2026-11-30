@@ -344,14 +344,17 @@ function is_enum_with_data_type(type: Type | undefined, status: BuildStatus): bo
 	return !!e && !!e.has_associated_data;
 }
 
-function get_self_param(node: BaseNode): BaseNode | null {
+function get_self_param(node: BaseNode, status: BuildStatus): BaseNode | null {
 	if (node.node_type === "access" && (node as AccessNode).access.node_type === "access_func") {
 		return (node as AccessNode).target;
 	}
 	if (node.node_type === "func_call") {
 		const fc = node as FunctionCallNode;
 		const is_init = fc.name.includes("_init") || fc.name.includes("_new");
-		if (fc.params.length > 0 && !is_init) {
+		// A constructor call (`c = Cmd(args, 7)`) has no receiver: its first
+		// argument is borrowed, not consumed.
+		const is_ctor = status.structs.some((s) => s.name === fc.name);
+		if (fc.params.length > 0 && !is_init && !is_ctor) {
 			return fc.params[0];
 		}
 	}
@@ -2045,7 +2048,7 @@ export default function build_assignment_node(
 				// owns-flag and the flag-guarded cleanup skipped the free:
 				// one leaked buffer per `dst = src.copy()`.
 				if (!is_fresh_copy_call(node.right_value)) {
-					const self_param = get_self_param(node.right_value);
+					const self_param = get_self_param(node.right_value, status);
 					if (self_param && self_param.node_type === "value") {
 						const self_name = (self_param as ValueNode).value;
 						if (self_name !== name) {

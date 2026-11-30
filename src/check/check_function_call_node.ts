@@ -54,6 +54,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import {
 	find_function_by_params,
+	overload_arg_types,
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
@@ -231,7 +232,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		// scope-unique emission `name` plus its `source_name`).
 		const struct = resolve_declared_struct(node.name, status) as StructNode | undefined;
 		if (struct) {
-			const arg_types = node.params.map((p) => type_from_value_node(p, status));
+			const arg_types = overload_arg_types(node.params, status);
 			if (struct.type_params.length > 0 && node.type_args?.length) {
 				// Case-typed type args (`List<Item.small>()`) materialize their
 				// single-case mono here — explicit constructor type args bypass

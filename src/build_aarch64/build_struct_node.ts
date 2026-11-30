@@ -1354,6 +1354,8 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	status.heap_class_arrays = undefined;
 	const old_heap_array_vars = status.heap_array_vars;
 	status.heap_array_vars = undefined;
+	const old_function_array_params = status.function_array_params;
+	status.function_array_params = new Set();
 	const old_stack_size = status.stack_size;
 	const old_stack_offsets = status.stack_offsets;
 	const old_param_regs = status.function_param_regs;
@@ -1539,6 +1541,10 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 			if (arr_struct) {
 				if (!status.heap_array_vars) status.heap_array_vars = new Set();
 				status.heap_array_vars.add(param.name);
+			} else if (!param.is_variadic) {
+				// A raw `T[]` param is a data pointer with the length prefix
+				// at [base - 8], as in build_function_node.
+				status.function_array_params!.add(param.name);
 			}
 		}
 		// Mirror build_function_node's registration: a spilled struct/trait/
@@ -1933,6 +1939,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	status.heap_string_arrays = old_heap_string_arrays;
 	status.heap_class_arrays = old_heap_class_arrays;
 	status.heap_array_vars = old_heap_array_vars;
+	status.function_array_params = old_function_array_params;
 	status.function_param_regs = old_param_regs;
 	status.function_param_vars = old_param_vars;
 	status.function_variadic_params = old_variadic_params;
