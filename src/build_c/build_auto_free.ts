@@ -1,6 +1,7 @@
 import {
 	enum_payload_destroy_struct,
 	has_destroy,
+	is_array_receiver_element_load,
 	is_pure_borrow_element_load,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
@@ -329,7 +330,9 @@ export function free_scoped_declarations(
 			const carrier_struct = status.structs.find(
 				(s) => s.name === carrier_mono && !s.is_simple_type && !s.is_generic,
 			);
-			if (carrier_struct) {
+			// An array accessor byte-copied the slot (no deep-copied fields),
+			// so the carrier owns nothing.
+			if (carrier_struct && !is_array_receiver_element_load(dec.value)) {
 				if (!commented) {
 					status.code += "\n// Auto-free\n";
 					commented = true;

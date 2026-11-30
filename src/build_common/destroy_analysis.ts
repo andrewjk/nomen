@@ -357,6 +357,26 @@ export function element_load_aliases_destroy_state(
 }
 
 /**
+ * Whether `value` reads an element of an ARRAY in place (`xs.at(i)`,
+ * `xs.at_or_panic(i)`, `xs.first()` on a heap or fixed `Array<T>`). Unlike
+ * List's `load_T`, the array accessor byte-copies the slot and deep-copies
+ * none of its fields, so the result aliases ALL of the slot's owned state
+ * (a `Map` field's buffers, say). A binding of it is therefore a pure
+ * borrow, and an expression-temp `_recv_N` carrier owns nothing to reclaim.
+ * `at_or` is left out: it can return the caller's own fallback temp.
+ */
+export function is_array_receiver_element_load(value: unknown): boolean {
+	const node = value as AccessNode | undefined;
+	if (!node || node.node_type !== "access") return false;
+	const access = node.access;
+	if (!access || access.node_type !== "access_func") return false;
+	const func = access as AccessFunctionCallNode;
+	if (func.owned_return) return false;
+	if (!["at", "at_or_panic", "first"].includes(func.name ?? "")) return false;
+	return !!(node.target as { type?: Type } | undefined)?.type?.is_array;
+}
+
+/**
  * Whether a DECLARATION is the `List<Own>.at()` pure borrow: bound (non-`mv`,
  * non-`ref`) to a container borrow accessor call (`at`/`at_or`/`at_or_panic`/
  * `first`/`slice`/`get_or`/`get_or_panic`/`load`, without `owned_return`)
@@ -389,6 +409,13 @@ export function is_pure_borrow_element_load(
 	if (!decl_type) return false;
 	const struct_type = resolve_struct_type(decl_type, table);
 	if (!struct_type || struct_type.is_class || struct_type.is_generic) return false;
+	if (
+		!decl_type.is_array &&
+		is_array_receiver_element_load(value) &&
+		struct_needs_destroy(struct_type, table)
+	) {
+		return true;
+	}
 	return element_load_aliases_destroy_state(struct_type, table);
 }
 

@@ -798,20 +798,6 @@ comparison-only exactness gate, the clobber set, the sentinels, the .cap
 discharge) is correct and green — recovery is straightforward from this
 note plus the round-1 analysis below.
 
-## Reading an element of `Array<S>` frees the array's buffers
-
-When `S` is an `mv struct` that needs a destroy (for example, it has a `Map`
-field), reading an element of a heap `Array<S>` breaks the array. This covers
-`a.at(0).m.length`, `const q = a.at(0)` and `for s of a`. `Array_S_at`
-byte-copies the element, and then the `_recv_N` temp or the binding gets a
-struct destroy. That frees buffers the array still owns, and the audit
-reports AUDIT-STALE-FREE on both C and aarch64. This was already the case
-before the `Map`/`Set`-of-`Box` copy work (it happens with `Map<string, int>`
-too). Structs that hold only strings avoid it because strings follow the
-borrow convention. `is_enum_element_read` (src/build_common/element_copy.ts)
-is the matching borrow skip for enums. The fix needs a decision: borrow the
-element for these reads (no destroy), or deep-copy it with `S.copy()`.
-
 ## `view string` parameters can't hold a string array's view
 
 A `view string` parameter always means a view of a string's chars, so
