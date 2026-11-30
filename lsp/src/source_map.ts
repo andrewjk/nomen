@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { resolve_src_module, strip_main_functions } from "../../src/join.ts";
 import type { Library } from "../../src/lib.ts";
+import { package_containing, packages_for, type ProjectPackages } from "../../src/packages.ts";
 import { resolve_linked_types } from "../../src/parse.ts";
 
 /** A slice of the combined parse source that came from one file on disk. */
@@ -46,10 +47,22 @@ export function build_source_map(
 	const segments: SourceSegment[] = [{ start: 0, end: text.length, path: file_path }];
 
 	let user_source = text;
-	for (const sibling of read_siblings(file_path, text, library)) {
+	const { siblings, dependencies } = read_siblings(file_path, text, library);
+	for (const sibling of siblings) {
 		const start = user_source.length + 1;
 		user_source += "\n" + sibling.text;
 		segments.push({ start, end: start + sibling.text.length, path: sibling.path });
+	}
+	// Dependency files go last, each behind a `// file://` marker, exactly as
+	// the compiler's joiner emits them: the marker gives the file its own
+	// namespace (`Allmark`, `Allmark::types`), so visibility and the package
+	// boundary match the CLI. The unmarked user text before them stays the
+	// document's file (id 0).
+	for (const dep of dependencies) {
+		const marker = `${FILE_MARKER}${dep.path}\n`;
+		const start = user_source.length + 1 + marker.length;
+		user_source += "\n" + marker + dep.text;
+		segments.push({ start, end: start + dep.text.length, path: dep.path });
 	}
 
 	let source = user_source;
@@ -170,7 +183,9 @@ function read_siblings(
 	file_path: string,
 	doc_text: string,
 	library: Library | undefined,
-): SiblingSource[] {
+): { siblings: SiblingSource[]; dependencies: SiblingSource[] } {
+	const packages = packages_for(file_path);
+	const dependencies: SiblingSource[] = [];
 	const self_dir = path.dirname(file_path);
 	const self_base = path.basename(file_path);
 	const seen = new Set<string>([file_path]);
@@ -186,7 +201,13 @@ function read_siblings(
 	const push_file = (dir: string, full: string, text: string, base: string = dir) => {
 		if (seen.has(full)) return;
 		seen.add(full);
-		siblings.push({ path: full, text });
+		// A dependency is a library: its `main` would collide with ours.
+		if (packages.installed.size && package_containing(full, packages)) {
+			text = strip_main_functions(text);
+			dependencies.push({ path: full, text });
+		} else {
+			siblings.push({ path: full, text });
+		}
 		pending.push({ dir, text, base });
 	};
 
@@ -248,8 +269,7 @@ function read_siblings(
 	pending.push({ dir: self_dir, text: doc_text, base: self_dir });
 	while (pending.length > 0) {
 		const current = pending.shift()!;
-		for (const target of project_imports(current.base, current.text)) {
-			const full = path.resolve(current.base, target);
+		for (const { full, base } of project_imports(current.base, current.text, packages)) {
 			if (seen.has(full)) continue;
 			let text = read_file(full);
 			if (text === undefined) continue;
@@ -258,10 +278,10 @@ function read_siblings(
 			if (test_src_dir && is_within(full, test_src_dir)) {
 				text = strip_main_functions(text);
 			}
-			push_file(path.dirname(full), full, text, current.base);
+			push_file(path.dirname(full), full, text, base);
 		}
 	}
-	return siblings;
+	return { siblings, dependencies };
 }
 
 /**
@@ -272,41 +292,55 @@ function read_siblings(
  * the old `import types/CharChange` both mean `./types/CharChange.nm`).
  * Segments are trimmed (`Types:: Diff` from older formatter versions), and
  * a trailing segment naming a namespace directory (`import Types` for
- * `./Types/*.nm`) expands to every `.nm` file directly inside it.
+ * `./Types/*.nm`) expands to every `.nm` file directly inside it. An import
+ * whose first segment names an installed dependency (`import Allmark`,
+ * `import Allmark::types`) resolves against that package's module root,
+ * which then becomes the base for the imported files' own imports.
  */
-function project_imports(base_dir: string, text: string): string[] {
-	const targets: string[] = [];
+function project_imports(
+	base_dir: string,
+	text: string,
+	packages: ProjectPackages,
+): { full: string; base: string }[] {
+	const targets: { full: string; base: string }[] = [];
 	const re = /^import(.*)$/gm;
 	let match: RegExpExecArray | null;
 	while ((match = re.exec(text)) !== null) {
 		const trimmed = match[1].trim();
 		if (!trimmed || trimmed === "System" || trimmed.startsWith("System::")) continue;
-		const rel = trimmed
+		let segments = trimmed
 			.split("::")
 			.map((s) => s.trim())
-			.filter((s) => s.length > 0)
-			.join("/");
-		if (!rel) continue;
+			.filter((s) => s.length > 0);
+		if (!segments.length) continue;
+		let base = base_dir;
+		const pkg = packages.installed.get(segments[0]);
+		if (pkg) {
+			base = pkg.root;
+			segments = segments.slice(1);
+		}
+		const rel = segments.join("/");
+		if (!rel && !pkg) continue;
 		let is_dir = false;
 		try {
-			is_dir = fs.statSync(path.resolve(base_dir, rel)).isDirectory();
+			is_dir = fs.statSync(path.resolve(base, rel)).isDirectory();
 		} catch {
 			// Not a directory — fall through to file resolution below.
 		}
 		if (is_dir) {
 			let names: string[];
 			try {
-				names = fs.readdirSync(path.resolve(base_dir, rel));
+				names = fs.readdirSync(path.resolve(base, rel));
 			} catch {
 				continue;
 			}
 			for (const name of names.sort()) {
 				if (!name.endsWith(".nm")) continue;
-				targets.push(`./${rel}/${name}`);
+				targets.push({ full: path.resolve(base, rel, name), base });
 			}
 			continue;
 		}
-		targets.push(`./${rel}.nm`);
+		targets.push({ full: path.resolve(base, `${rel}.nm`), base });
 	}
 	return targets;
 }
