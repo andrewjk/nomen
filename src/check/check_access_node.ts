@@ -1327,6 +1327,13 @@ export function check_access_function_node(
 			// R3: a field-path receiver (`z.animals.push(...)`) mutates the
 			// ROOT variable's storage — frozen roots stay const.
 			enforce_root_not_frozen(owner, status, node.start);
+			// The call writes the root variable's storage, so the warning pass
+			// must not recommend `const` for it (nor for a `ref` alias's source).
+			status.mutated_local_names?.add(owner);
+			const owner_decl = status.values.findLast((v) => v.name === owner);
+			if (owner_decl?.ref_source) {
+				status.mutated_local_names?.add(owner_decl.ref_source);
+			}
 		}
 		// Deep-const: a mutating (`ref self`) method cannot be dispatched on a
 		// const_ref receiver — one obtained by extracting a class element from

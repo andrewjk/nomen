@@ -340,6 +340,31 @@ main()
 		);
 	});
 
+	test("a mutating call through a field is not recommended const", () => {
+		// `q.m.set(...)` and `w.s.m.set(...)` write the root variable's storage.
+		const input = `
+import System
+mv struct S {
+	mv Map<string, int> m
+}
+mv struct W {
+	mv S s
+}
+func main = () {
+	var q = S(mv Map<string, int>())
+	q.m.set("b", 2)
+	var w = W(S(mv Map<string, int>()))
+	w.s.m.set("c", 3)
+	var u = S(mv Map<string, int>())
+	Console.write("\\{q.m.length} \\{w.s.m.length} \\{u.m.length}")
+}
+main()
+`;
+		expect(warning_messages(input)).toEqual([
+			"Variable 'u' is never changed, consider using const",
+		]);
+	});
+
 	test("a called func-typed local counts as used", () => {
 		// The callee of `f(...)` lives on the call node, not in a value node
 		// — the call is still a read of the binding.
