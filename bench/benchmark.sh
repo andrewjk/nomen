@@ -86,7 +86,8 @@ nomen_compare() {
 # std.Thread per core (or per task), and Nomen with a worker pool of $NCPU
 # (Task.set_pool_size). Each language splits the work into the same chunks: 720
 # permutation ranges (fannkuch-redux), one task per depth (binarytrees), 64 row
-# bands (mandelbrot). Only benchmarks where fanning out pays off get a -mt row.
+# bands (mandelbrot), 128-row bands per matrix-vector product with a join after
+# each (spectral-norm). Only benchmarks where fanning out pays off get a -mt row.
 NCPU=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 
 BENCHES=(
@@ -111,6 +112,7 @@ BENCHES=(
 	"fannkuch-redux-mt|10 $NCPU|11 $NCPU|fannkuch-redux-mt.zig|fannkuch-redux-mt.rs"
 	"binarytrees-mt|18 $NCPU|19 $NCPU|binarytrees-mt.zig|binarytrees-mt.rs"
 	"mandelbrot-mt|4000 $NCPU|16000 $NCPU|mandelbrot-mt.zig|mandelbrot-mt.rs"
+	"spectral-norm-mt|4000 $NCPU|8000 $NCPU|spectral-norm-mt.zig|spectral-norm-mt.rs"
 )
 
 # Split benchmarks by whether the small and large args differ. Benches with

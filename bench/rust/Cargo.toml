@@ -95,3 +95,7 @@ path = "binarytrees-mt.rs"
 [[bin]]
 name = "mandelbrot-mt"
 path = "mandelbrot-mt.rs"
+
+[[bin]]
+name = "spectral-norm-mt"
+path = "spectral-norm-mt.rs"

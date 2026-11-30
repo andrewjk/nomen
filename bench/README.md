@@ -58,16 +58,21 @@ Where fanning out across cores gives a large speed-up, a second row with an
 
 Each language splits the work into the same chunks:
 
-| Benchmark         | Chunks                            | Output                 |
-| ----------------- | --------------------------------- | ---------------------- |
-| fannkuch-redux-mt | 720 even-sized permutation ranges | same as fannkuch-redux |
-| binarytrees-mt    | one task per depth                | same as binarytrees    |
-| mandelbrot-mt     | 64 row bands                      | same as mandelbrot     |
+| Benchmark         | Chunks                                                            | Output                 |
+| ----------------- | ----------------------------------------------------------------- | ---------------------- |
+| fannkuch-redux-mt | 720 even-sized permutation ranges                                 | same as fannkuch-redux |
+| binarytrees-mt    | one task per depth                                                | same as binarytrees    |
+| mandelbrot-mt     | 64 row bands                                                      | same as mandelbrot     |
+| spectral-norm-mt  | 128-row bands, joined after each of the 40 matrix-vector products | same as spectral-norm  |
+
+spectral-norm-mt is the one row that joins often (40 times per run), so it
+also measures the cost of starting and joining tasks. Its Nomen version sends
+each band back over a `Channel` as a struct holding a fixed `float[128]`:
+a task can't return a `Buffer<float>` yet (FOLLOWUP.md). Zig spawns one
+thread per core for each product instead of keeping a pool.
 
 There is no `-mt` row for knucleotide or regex-redux (runs of 3–17 ms) or for
-nbody (5 bodies, inherently sequential). spectral-norm would parallelise, but it
-needs a join for every one of its 20 matrix-vector products, so it is left for
-later.
+nbody (5 bodies, inherently sequential).
 
 ## Not Converted
 

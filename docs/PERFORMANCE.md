@@ -31,8 +31,10 @@ rounds (method in §2). **A** = the aarch64 backend, **C** = the C backend
 are ties (≈), and ties don't count.
 
 Every row without `-mt` runs the same algorithm in all four languages, on one
-thread (§6). The three `-mt` rows run the same algorithm on all 8 cores, split
-into the same chunks in every language (`bench/README.md`).
+thread (§6). The four `-mt` rows run the same algorithm on all 8 cores, split
+into the same chunks in every language (`bench/README.md`). spectral-norm (both
+rows) was measured separately, after Zig's sequential version got the
+dot-product fix described below.
 
 | Benchmark         | Size                  | Nomen/A | Nomen/C |    Go |   Zig |  Rust | A beats          | C beats           |
 | ----------------- | --------------------- | ------: | ------: | ----: | ----: | ----: | ---------------- | ----------------- |
@@ -57,8 +59,8 @@ into the same chunks in every language (`bench/README.md`).
 | regex-redux       | —                     |    14.2 |    6.83 |  15.7 |  19.1 |  3.88 | **✓** Go+Zig     | **✓** Go+Zig      |
 | nbody             | small (500000)        |    23.2 |    20.1 |  35.3 |  19.8 |  14.3 | ✗ Go             | ✗ Go (≈Zig)       |
 | nbody             | large (5000000)       |     224 |     190 |   338 |   181 |   127 | ✗ Go             | ✗ Go              |
-| spectral-norm     | small (500)           |    11.2 |    10.5 |  11.6 |  11.1 |  8.52 | ✗ Go (≈Zig)      | **✓** Go+Zig      |
-| spectral-norm     | large (1500)          |    83.7 |    81.9 |  82.7 |  83.1 |  59.7 | ✗ none (≈Go,Zig) | ✗ none (≈Go,Zig)  |
+| spectral-norm     | small (500)           |    10.6 |    9.74 |  11.1 |  10.3 |  8.02 | ✗ Go             | **✓** Go+Zig      |
+| spectral-norm     | large (1500)          |    82.9 |    81.8 |  82.3 |  83.5 |  60.1 | ✗ none (≈Go,Zig) | ✗ Zig (≈Go)       |
 | mandelbrot        | small (1000)          |    18.5 |    25.5 |  98.9 |  13.7 |  13.5 | ✗ Go             | ✗ Go              |
 | mandelbrot        | large (2000)          |    69.5 |    99.1 |   395 |  49.7 |  49.0 | ✗ Go             | ✗ Go              |
 | edigits           | small (20000)         |    10.8 |    7.17 |  4.55 |  18.6 |  4.45 | ✗ Zig            | ✗ Zig             |
@@ -69,6 +71,8 @@ into the same chunks in every language (`bench/README.md`).
 | binarytrees-mt    | large (19)            |   1,146 |     917 |   977 |   715 |   915 | ✗ none           | ✗ Go (≈Rust)      |
 | mandelbrot-mt     | small (4000)          |    58.8 |    93.9 |   268 |  39.2 |  42.0 | ✗ Go             | ✗ Go              |
 | mandelbrot-mt     | large (16000)         |   1,026 |   1,531 | 4,368 |   603 |   643 | ✗ Go             | ✗ Go              |
+| spectral-norm-mt  | small (4000)          |     118 |     108 |   116 |   114 |  93.5 | ✗ none (≈Go)     | **✓** Go+Zig      |
+| spectral-norm-mt  | large (8000)          |     443 |     409 |   445 |   439 |   349 | ✗ none (≈Go,Zig) | **✓** Go+Zig      |
 
 Notes on the table:
 
@@ -84,6 +88,13 @@ Notes on the table:
     7.8 ms).
   - json-serde and json-serde-typed: the references no longer keep n
     documents and md5 them, so they got faster.
+- **spectral-norm, Zig:** the sequential Zig program's final loop read
+  `u[i] * v[i]` with the stale outer `i` instead of `j`. It printed the
+  right digits only because the vector had converged. It is fixed now, at no
+  measurable cost.
+- **spectral-norm-mt** is the one `-mt` row that joins often: 40 products,
+  each split into 128-row bands. Nomen's 5× speed-up (C, 4000) matches the
+  references', so the pool's start-and-join cost doesn't show at this size.
 - **json lengths differ by language.** Each serializer formats floats and
   orders keys its own way, and Nomen's typed row writes fewer bytes (461 vs
   654), so those rows compare similar rather than identical work.
@@ -92,10 +103,11 @@ Notes on the table:
 
 - **C backend:** meets the goal at both sizes on 7 of 15 single-threaded
   benchmarks: pidigits, helloworld, fannkuch-redux, lru, json-serde,
-  json-serde-typed and regex-redux. spectral-norm passes small and is a
-  three-way tie at large. It fails binarytrees, merkletrees, nsieve,
+  json-serde-typed and regex-redux. spectral-norm passes small; at large
+  it beats Zig and ties Go. It fails binarytrees, merkletrees, nsieve,
   knucleotide, nbody, mandelbrot and edigits. Of the `-mt` rows it passes
-  fannkuch-redux-mt and fails binarytrees-mt and mandelbrot-mt.
+  fannkuch-redux-mt and spectral-norm-mt, and fails binarytrees-mt and
+  mandelbrot-mt.
 - **aarch64 backend:** meets the goal on 2 of 15 (helloworld and
   regex-redux) and on none of the `-mt` rows.
 - **The aarch64 backend is still the biggest lever.** On the same Nomen
@@ -104,8 +116,8 @@ Notes on the table:
   regex-redux 2.1×, json-serde-typed 1.6–1.8×, fannkuch-redux 1.6–1.8×,
   pidigits 1.6–1.7×, edigits 1.5×, nsieve 1.2–1.5×, merkletrees 1.4× and
   binarytrees 1.3×. Bringing it to C's level would make pidigits,
-  fannkuch-redux, lru, json-serde, json-serde-typed and fannkuch-redux-mt
-  pass on aarch64 as well.
+  fannkuch-redux, lru, json-serde, json-serde-typed, fannkuch-redux-mt and
+  spectral-norm-mt pass on aarch64 as well.
 - **Newly failing on both backends:** nsieve and knucleotide.
   - nsieve: C takes 374 ms at large, against 327–334 ms for the others.
   - knucleotide: `Map.set(key, get_or(key, 0) + 1)` probes twice per window,
@@ -820,9 +832,10 @@ it is `Map.set(key, get_or(key, 0) + 1)`: two probes per window where the
 references use one.
 
 The old concurrent Go fannkuch now lives on as `fannkuch-redux-mt`, one of
-three `-mt` rows that run the same algorithm on every core in all four
-languages (fannkuch-redux-mt, binarytrees-mt, mandelbrot-mt). The scoreboard
-in §1 predates all of these changes.
+four `-mt` rows that run the same algorithm on every core in all four
+languages (fannkuch-redux-mt, binarytrees-mt, mandelbrot-mt,
+spectral-norm-mt). The scoreboard in §1 was measured after all of these
+changes.
 
 Mirroring a reference's formulation is fair and recommended where Nomen
 currently does _more_ work: Rust's nbody `bj_mass_mag` factoring and its

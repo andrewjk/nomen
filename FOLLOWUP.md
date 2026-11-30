@@ -825,6 +825,13 @@ fields, a function returning it, `var t = Thread(make_pair(3)).start()` and
 `const p = t.result()`. Found while writing `bench/nomen/fannkuch-redux-mt.nm`,
 which packs its two per-chunk results into one int to work around it.
 
+A generic struct result fails on **both** backends: a task returning
+`Buffer<float>` emits bare `Buffer` (C: "must use 'struct' tag to refer to
+type 'Buffer'"; aarch64 companion: "unknown type name 'Buffer'") where the
+specialised name is needed. `bench/nomen/spectral-norm-mt.nm` works around
+it by sending each band over a `Channel` as a plain struct with a
+`float[128]` field.
+
 ## Package dependencies — remaining wiring
 
 Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,

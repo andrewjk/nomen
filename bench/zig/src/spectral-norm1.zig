@@ -58,8 +58,8 @@ pub fn main(init: std.process.Init) !void {
 
     var j: usize = 0;
     while (j < n) : (j += 1) {
-        vbv += u[i] * v[i];
-        vv += v[i] * v[i];
+        vbv += u[j] * v[j];
+        vv += v[j] * v[j];
     }
 
     const msg = std.fmt.bufPrint(&buf, "{d:.9}\n", .{std.math.sqrt(vbv / vv)}) catch unreachable;
