@@ -1,8 +1,8 @@
 # PERFORMANCE.md — Nomen vs Go, Rust and Zig
 
-_Scoreboard (§1): re-measured 2026-11-30, compiler at `13b4163b`, after the
-fairness pass in §6. Apple M2 (4 performance + 4 efficiency cores, 16 GB),
-macOS 27.2._
+_Scoreboard (§1): re-measured 2026-11-30, compiler at `f2bd4413`, after the
+fairness pass in §6 and the aarch64 loop work in §4. Apple M2 (4 performance +
+4 efficiency cores, 16 GB), macOS 27.2._
 
 _The analysis in §3–§5 and §7 was written against the first snapshot
 (2026-11-29, `e8cef402`): its per-benchmark numbers and line references are
@@ -32,60 +32,62 @@ are ties (≈), and ties don't count.
 
 Every row without `-mt` runs the same algorithm in all four languages, on one
 thread (§6). The four `-mt` rows run the same algorithm on all 8 cores, split
-into the same chunks in every language (`bench/README.md`). spectral-norm (both
-rows) was measured separately, after Zig's sequential version got the
-dot-product fix described below.
+into the same chunks in every language (`bench/README.md`).
 
 | Benchmark         | Size                  | Nomen/A | Nomen/C |    Go |   Zig |  Rust | A beats          | C beats           |
 | ----------------- | --------------------- | ------: | ------: | ----: | ----: | ----: | ---------------- | ----------------- |
-| pidigits          | small (1000)          |    28.7 |    17.1 |  14.8 |  32.2 |  19.2 | ✗ Zig            | **✓** Zig+Rust    |
-| pidigits          | large (4000)          |     469 |     286 |   183 |   567 |   307 | ✗ Zig            | **✓** Zig+Rust    |
-| helloworld        | —                     |    1.70 |    1.50 |  2.13 |  1.90 |  1.67 | **✓** Go+Zig     | **✓** Go+Zig+Rust |
-| fannkuch-redux    | small (10)            |     168 |     105 |   107 |   112 |   113 | ✗ none           | **✓** Go+Zig+Rust |
-| fannkuch-redux    | large (11)            |   2,205 |   1,248 | 1,344 | 1,366 | 1,440 | ✗ none           | **✓** Go+Zig+Rust |
-| binarytrees       | small (15)            |     172 |     129 |   147 |   130 |   126 | ✗ none           | ✗ Go (≈Zig)       |
-| binarytrees       | large (18)            |   1,806 |   1,361 | 1,892 | 1,369 | 1,321 | ✗ Go             | ✗ Go (≈Zig)       |
-| merkletrees       | small (15)            |     213 |     150 |   282 |   143 |   138 | ✗ Go             | ✗ Go              |
-| merkletrees       | large (17)            |     992 |     697 | 1,442 |   661 |   638 | ✗ Go             | ✗ Go              |
-| nsieve            | small (10)            |    75.4 |    49.9 |  43.1 |  40.5 |  42.3 | ✗ none           | ✗ none            |
-| nsieve            | large (12)            |     435 |     374 |   334 |   327 |   327 | ✗ none           | ✗ none            |
-| lru               | small (100 1000000)   |    76.4 |    35.1 |  74.1 |  23.4 |  55.8 | ✗ none           | **✓** Go+Rust     |
-| lru               | large (1000 20000000) |   1,693 |     902 | 1,822 |   471 | 1,105 | ✗ Go             | **✓** Go+Rust     |
-| knucleotide       | —                     |    42.0 |    7.79 |  12.4 |  5.72 |  6.70 | ✗ none           | ✗ Go              |
-| json-serde        | small (1000)          |    9.87 |    4.56 |  14.5 |  7.01 |  4.76 | ✗ Go             | **✓** Go+Zig+Rust |
-| json-serde        | large (25000)         |     205 |    72.2 |   309 |   124 |  72.9 | ✗ Go             | **✓** Go+Zig      |
-| json-serde-typed  | small (1000)          |    5.75 |    3.67 |  11.9 |  5.17 |  3.66 | ✗ Go             | **✓** Go+Zig      |
-| json-serde-typed  | large (25000)         |     102 |    55.5 |   245 |  79.3 |  48.8 | ✗ Go             | **✓** Go+Zig      |
-| regex-redux       | —                     |    14.2 |    6.83 |  15.7 |  19.1 |  3.88 | **✓** Go+Zig     | **✓** Go+Zig      |
-| nbody             | small (500000)        |    23.2 |    20.1 |  35.3 |  19.8 |  14.3 | ✗ Go             | ✗ Go (≈Zig)       |
-| nbody             | large (5000000)       |     224 |     190 |   338 |   181 |   127 | ✗ Go             | ✗ Go              |
-| spectral-norm     | small (500)           |    10.6 |    9.74 |  11.1 |  10.3 |  8.02 | ✗ Go             | **✓** Go+Zig      |
-| spectral-norm     | large (1500)          |    82.9 |    81.8 |  82.3 |  83.5 |  60.1 | ✗ none (≈Go,Zig) | ✗ Zig (≈Go)       |
-| mandelbrot        | small (1000)          |    18.5 |    25.5 |  98.9 |  13.7 |  13.5 | ✗ Go             | ✗ Go              |
-| mandelbrot        | large (2000)          |    69.5 |    99.1 |   395 |  49.7 |  49.0 | ✗ Go             | ✗ Go              |
-| edigits           | small (20000)         |    10.8 |    7.17 |  4.55 |  18.6 |  4.45 | ✗ Zig            | ✗ Zig             |
-| edigits           | large (50000)         |    39.1 |    24.9 |  9.82 |  90.9 |  11.4 | ✗ Zig            | ✗ Zig             |
-| fannkuch-redux-mt | small (10)            |    35.3 |    20.1 |  24.4 |  21.5 |  20.2 | ✗ none           | **✓** Go+Zig      |
-| fannkuch-redux-mt | large (11)            |     420 |     227 |   237 |   230 |   232 | ✗ none           | **✓** Go+Rust     |
-| binarytrees-mt    | small (18)            |     602 |     466 |   472 |   359 |   453 | ✗ none           | ✗ none (≈Go)      |
-| binarytrees-mt    | large (19)            |   1,146 |     917 |   977 |   715 |   915 | ✗ none           | ✗ Go (≈Rust)      |
-| mandelbrot-mt     | small (4000)          |    58.8 |    93.9 |   268 |  39.2 |  42.0 | ✗ Go             | ✗ Go              |
-| mandelbrot-mt     | large (16000)         |   1,026 |   1,531 | 4,368 |   603 |   643 | ✗ Go             | ✗ Go              |
-| spectral-norm-mt  | small (4000)          |     118 |     108 |   116 |   114 |  93.5 | ✗ none (≈Go)     | **✓** Go+Zig      |
-| spectral-norm-mt  | large (8000)          |     443 |     409 |   445 |   439 |   349 | ✗ none (≈Go,Zig) | **✓** Go+Zig      |
+| pidigits          | small (1000)          |    21.5 |    15.8 |  13.3 |  31.1 |  18.1 | ✗ Zig            | **✓** Zig+Rust    |
+| pidigits          | large (4000)          |     359 |     281 |   180 |   557 |   302 | ✗ Zig            | **✓** Zig+Rust    |
+| helloworld        | —                     |    1.79 |    1.60 |  2.21 |  1.94 |  1.79 | **✓** Go+Zig     | **✓** Go+Zig+Rust |
+| fannkuch-redux    | small (10)            |     161 |     102 |   106 |   109 |   109 | ✗ none           | **✓** Go+Zig+Rust |
+| fannkuch-redux    | large (11)            |   1,971 |   1,223 | 1,271 | 1,310 | 1,303 | ✗ none           | **✓** Go+Zig+Rust |
+| binarytrees       | small (15)            |     168 |     127 |   143 |   128 |   126 | ✗ none           | ✗ Go (≈Zig,Rust)  |
+| binarytrees       | large (18)            |   1,768 |   1,334 | 1,765 | 1,337 | 1,294 | ✗ none (≈Go)     | ✗ Go (≈Zig)       |
+| merkletrees       | small (15)            |     210 |     146 |   270 |   139 |   135 | ✗ Go             | ✗ Go              |
+| merkletrees       | large (17)            |     979 |     681 | 1,354 |   645 |   626 | ✗ Go             | ✗ Go              |
+| nsieve            | small (10)            |    57.4 |    48.1 |  41.4 |  39.1 |  40.5 | ✗ none           | ✗ none            |
+| nsieve            | large (12)            |     326 |     306 |   275 |   266 |   276 | ✗ none           | ✗ none            |
+| lru               | small (100 1000000)   |    62.9 |    34.3 |  73.1 |  22.7 |  55.0 | ✗ Go             | **✓** Go+Rust     |
+| lru               | large (1000 20000000) |   1,420 |     847 | 1,758 |   456 | 1,083 | ✗ Go             | **✓** Go+Rust     |
+| knucleotide       | —                     |    15.2 |    6.06 |  11.9 |  5.49 |  6.59 | ✗ none           | **✓** Go+Rust     |
+| json-serde        | small (1000)          |    9.51 |    4.29 |  14.1 |  6.77 |  4.56 | ✗ Go             | **✓** Go+Zig+Rust |
+| json-serde        | large (25000)         |     198 |    71.4 |   298 |   122 |  71.7 | ✗ Go             | **✓** Go+Zig      |
+| json-serde-typed  | small (1000)          |    5.44 |    3.69 |  11.7 |  4.94 |  3.52 | ✗ Go             | **✓** Go+Zig      |
+| json-serde-typed  | large (25000)         |    96.9 |    54.0 |   239 |  77.4 |  47.3 | ✗ Go             | **✓** Go+Zig      |
+| regex-redux       | —                     |    10.8 |    5.61 |  14.1 |  17.0 |  2.80 | **✓** Go+Zig     | **✓** Go+Zig      |
+| nbody             | small (500000)        |    22.4 |    19.5 |  34.6 |  19.2 |  13.8 | ✗ Go             | ✗ Go (≈Zig)       |
+| nbody             | large (5000000)       |     211 |     183 |   328 |   177 |   124 | ✗ Go             | ✗ Go              |
+| spectral-norm     | small (500)           |    10.0 |    9.71 |  10.6 |  10.2 |  7.93 | **✓** Go+Zig     | **✓** Go+Zig      |
+| spectral-norm     | large (1500)          |    81.3 |    80.3 |  81.2 |  81.1 |  59.0 | ✗ none (≈Go,Zig) | ✗ none (≈Go,Zig)  |
+| mandelbrot        | small (1000)          |    17.6 |    25.0 |  96.2 |  13.4 |  13.0 | ✗ Go             | ✗ Go              |
+| mandelbrot        | large (2000)          |    64.3 |    93.9 |   370 |  45.9 |  45.7 | ✗ Go             | ✗ Go              |
+| edigits           | small (20000)         |    9.39 |    6.53 |  4.10 |  17.2 |  3.99 | ✗ Zig            | ✗ Zig             |
+| edigits           | large (50000)         |    35.3 |    24.2 |  9.30 |  87.5 |  10.7 | ✗ Zig            | ✗ Zig             |
+| fannkuch-redux-mt | small (10)            |    29.0 |    18.6 |  22.2 |  19.3 |  19.1 | ✗ none           | **✓** Go+Zig+Rust |
+| fannkuch-redux-mt | large (11)            |     343 |     208 |   219 |   213 |   212 | ✗ none           | **✓** Go+Zig+Rust |
+| binarytrees-mt    | small (18)            |     491 |     439 |   433 |   341 |   452 | ✗ none           | ✗ Rust (≈Go)      |
+| binarytrees-mt    | large (19)            |     901 |     812 |   868 |   683 |   813 | ✗ none           | ✗ Go (≈Rust)      |
+| mandelbrot-mt     | small (4000)          |    51.3 |    87.1 |   236 |  36.3 |  39.3 | ✗ Go             | ✗ Go              |
+| mandelbrot-mt     | large (16000)         |     853 |   1,578 | 3,745 |   541 |   583 | ✗ Go             | ✗ Go              |
+| spectral-norm-mt  | small (4000)          |     109 |     101 |   107 |   105 |  88.1 | ✗ none (≈Go)     | **✓** Go+Zig      |
+| spectral-norm-mt  | large (8000)          |     422 |     380 |   414 |   402 |   329 | ✗ none (≈Go)     | **✓** Go+Zig      |
 
 Notes on the table:
 
-- **Load:** the machine wasn't idle. Other sessions kept the load average at
-  4–10, with about 75% of the CPU idle. The single-threaded rows match the
-  first snapshot to within a few percent where the work didn't change. The
-  `-mt` rows use every core, so treat them as ±10%.
+- **Load:** measured with the load average between 2 and 12 and 71–93% of
+  the CPU idle. The `-mt` rows use every core, so treat them as ±10%.
+- **Since `13b4163b`** (the previous measurement): `Map.add` (one probe per
+  count) and the aarch64 loop work in §4.2, §4.4, §4.6, §4.8 and §4.9. On
+  aarch64, interleaved against the previous build: knucleotide 41 → 15 ms,
+  pidigits −20%, nsieve −15% (large) to −22% (small), lru −13 to −15%,
+  regex-redux −15%, fannkuch-redux-mt −13%, edigits −7%, fannkuch-redux −3%.
+  The other rows moved less than 2%. C gained on knucleotide (7.8 → 6.1 ms)
+  from `Map.add` and the inlined `int.hash`.
 - **Rows whose work changed in §6:**
   - nsieve: Nomen's ~2× win was the algorithm; on the shared one it loses.
   - fannkuch-redux: Go runs on one core now (343 → 1,344 ms at size 11).
   - pidigits: Go uses the shared formulation (128 → 183 ms).
-  - knucleotide: Nomen builds a hash map per k (aarch64 4.7 → 42 ms, C 3.6 →
-    7.8 ms).
+  - knucleotide: Nomen builds a hash map per k, as the others do.
   - json-serde and json-serde-typed: the references no longer keep n
     documents and md5 them, so they got faster.
 - **spectral-norm, Zig:** the sequential Zig program's final loop read
@@ -101,28 +103,28 @@ Notes on the table:
 
 **Bottom line**
 
-- **C backend:** meets the goal at both sizes on 7 of 15 single-threaded
-  benchmarks: pidigits, helloworld, fannkuch-redux, lru, json-serde,
-  json-serde-typed and regex-redux. spectral-norm passes small; at large
-  it beats Zig and ties Go. It fails binarytrees, merkletrees, nsieve,
-  knucleotide, nbody, mandelbrot and edigits. Of the `-mt` rows it passes
+- **C backend:** meets the goal at both sizes on 8 of 15 single-threaded
+  benchmarks: pidigits, helloworld, fannkuch-redux, lru, knucleotide,
+  json-serde, json-serde-typed and regex-redux. spectral-norm passes small
+  and ties Go and Zig at large. It fails binarytrees, merkletrees, nsieve,
+  nbody, mandelbrot and edigits. Of the `-mt` rows it passes
   fannkuch-redux-mt and spectral-norm-mt, and fails binarytrees-mt and
   mandelbrot-mt.
 - **aarch64 backend:** meets the goal on 2 of 15 (helloworld and
-  regex-redux) and on none of the `-mt` rows.
+  regex-redux), plus spectral-norm at small, and on none of the `-mt` rows.
 - **The aarch64 backend is still the biggest lever.** On the same Nomen
-  program it is 1.3–5.4× slower than C on 11 of the 15 single-threaded
-  benchmarks: knucleotide 5.4× (`Map`), json-serde 2.8×, lru 1.9–2.2×,
-  regex-redux 2.1×, json-serde-typed 1.6–1.8×, fannkuch-redux 1.6–1.8×,
-  pidigits 1.6–1.7×, edigits 1.5×, nsieve 1.2–1.5×, merkletrees 1.4× and
-  binarytrees 1.3×. Bringing it to C's level would make pidigits,
-  fannkuch-redux, lru, json-serde, json-serde-typed, fannkuch-redux-mt and
-  spectral-norm-mt pass on aarch64 as well.
-- **Newly failing on both backends:** nsieve and knucleotide.
-  - nsieve: C takes 374 ms at large, against 327–334 ms for the others.
-  - knucleotide: the row was measured with two lookups per window. `Map.add`
-    (one lookup) now takes aarch64 from 40 to 26 ms and C from 8 to 7 ms;
-    C would then beat Go and tie Rust, but still lose to Zig.
+  program it is 1.3–2.8× slower than C on 10 of the 15 single-threaded
+  benchmarks: json-serde 2.2–2.8×, knucleotide 2.5× (`Map.find_slot` is
+  still a call, and its parameters stay in memory: §4.7, §4.9), regex-redux
+  1.9×, lru 1.7–1.8×, json-serde-typed 1.5–1.8×, fannkuch-redux 1.6×,
+  edigits 1.4–1.5×, merkletrees 1.4×, pidigits 1.3–1.4× and binarytrees
+  1.3×. nsieve is now within 7% (large) and 19% (small). Bringing A to C's
+  level would make pidigits, fannkuch-redux, lru, knucleotide, json-serde,
+  json-serde-typed, fannkuch-redux-mt and spectral-norm-mt pass on aarch64
+  as well.
+- **nsieve fails on both backends:** C takes 306 ms at large, against
+  266–276 ms for the others, even though clang proves the bounds guard
+  redundant and unrolls the outer loop.
 - **Still failing on both backends, for the reasons in §5 and §7:**
   binarytrees and merkletrees (object layout and per-node work), nbody and
   mandelbrot (rolled kernels with state kept in memory), and edigits (BigInt
