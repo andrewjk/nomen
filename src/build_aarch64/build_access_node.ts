@@ -3563,6 +3563,14 @@ function build_access_method(
 		}
 	}
 
+	// An inline fixed-size array FIELD (`h.xs.copy()`) has no length word
+	// at [data - 8] — the word before it is the previous field (or the
+	// vtable) — so x0 (the field's address) is not a valid array receiver.
+	// Copy the elements into a frame slot behind a length word and hand the
+	// method that; copied back after the call (the C backend's
+	// array_receiver_wrap does the same).
+	const field_wrap = inline_array_field_wrap(node, target_type, method_self_is_ref, status);
+
 	// Trait dispatch with a non-value receiver re-evaluates the receiver in
 	// the dispatch prologue (for the vtable lookup) AFTER argument
 	// evaluation — clobbering the arg registers and double-running side
@@ -4240,6 +4248,15 @@ function build_access_method(
 		emit_asm(status, `add sp, sp, #${outgoing_size}\n`);
 	}
 
+	if (field_wrap) {
+		emit_asm(status, `ldr x10, [x29, #${field_wrap.src_slot}]\n`);
+		emit_asm(status, `add x11, x29, #${field_wrap.slot + 8}\n`);
+		for (let off = 0; off < field_wrap.bytes; off += 8) {
+			emit_asm(status, `ldr x9, [x11, #${off}]\n`);
+			emit_asm(status, `str x9, [x10, #${off}]\n`);
+		}
+	}
+
 	// Inline capturing lambda args were borrowed by the call — reclaim their
 	// one-shot heap descriptors from the parked slots (x0/x1 preserved).
 	emit_dispose_lambda_args_a64(status, lambda_arg_slots);
@@ -4912,4 +4929,48 @@ function build_trait_slot_set(
 	emit_asm(status, `ldr x9, [x29, #${spill}]\n`);
 	emit_asm(status, `str x0, [x9]\n`);
 	consume_anchor_slot(status, box);
+}
+
+/**
+ * Wrap an inline fixed-size array field receiver (see build_access_method):
+ * a frame slot holds the length word then a copy of the elements, and x0
+ * becomes the slot's data pointer. Returns the slot, the parked source
+ * address, and the byte count, for the copy-back after the call. Only by-value
+ * `self` Array methods qualify — `ref self` (the `set` family) addresses the
+ * receiver differently and the at/set paths handle fields inline.
+ */
+function inline_array_field_wrap(
+	node: AccessNode,
+	target_type: Type,
+	method_self_is_ref: boolean,
+	status: BuildStatus,
+): { slot: number; src_slot: number; bytes: number } | undefined {
+	if (method_self_is_ref) return undefined;
+	if (!target_type.is_array || target_type.is_array_heap || target_type.elem) return undefined;
+	if (target_type.storage_kind !== "stack_array" || target_type.is_view) return undefined;
+	if (node.target.node_type !== "access") return undefined;
+	if ((node.target as AccessNode).access.node_type !== "access_field") return undefined;
+	const len_node = target_type.length;
+	if (!len_node || len_node.node_type !== "value" || (len_node.start ?? -1) < 0) return undefined;
+	const length = parseInt((len_node as ValueNode).value, 10);
+	if (!(length > 0)) return undefined;
+	const elem_struct = status.structs.find((s) => s.name === target_type.name && !s.is_simple_type);
+	const elem_size = elem_struct
+		? elem_struct.is_class
+			? 8
+			: get_struct_size(target_type.name, status)
+		: aarch64_size(target_type.name);
+	const bytes = Math.ceil((elem_size * length) / 8) * 8;
+	const src_slot = allocate_stack_space(status, 8, 8);
+	const slot = allocate_stack_space(status, 8 + bytes, 8);
+	emit_asm(status, `str x0, [x29, #${src_slot}]\n`);
+	emit_asm(status, `add x11, x29, #${slot}\n`);
+	emit_asm(status, `mov x9, #${length}\n`);
+	emit_asm(status, `str x9, [x11]\n`);
+	for (let off = 0; off < bytes; off += 8) {
+		emit_asm(status, `ldr x9, [x0, #${off}]\n`);
+		emit_asm(status, `str x9, [x11, #${off + 8}]\n`);
+	}
+	emit_asm(status, `add x0, x11, #8\n`);
+	return { slot, src_slot, bytes };
 }

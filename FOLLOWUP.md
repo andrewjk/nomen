@@ -581,30 +581,6 @@ synchronously rather than being skipped:
 These are semantic divergences, not crashes: a cross-compiled program runs
 deterministically, single-threaded.
 
-## Fixed-size arrays: remaining gaps
-
-Binding and assigning a fixed-size array copy it on every backend
-(`test/stack_array_binding.test.ts`, `test/stack_array_assignment.test.ts`):
-the checker rewrites `var b = a` to `a.copy()` (a field source to a literal
-of element reads), and `b = a` / `b = [1, 2, 3]` to a block of `b.set(i, …)`
-stores. Still open:
-
-- **An unused function that loops over a raw array parameter crashes the
-  C build.** `func sum = (int[] xs, out int) { for v of xs { … } }` with no
-  caller fails in `build_for_loop_node.ts` ("Cannot read properties of
-  undefined (reading 'allocations')"). Once something calls it, it builds.
-  This happens for int and float element types alike.
-- **`.copy()` on a fixed-size array FIELD crashes on aarch64.** The field
-  is stored inline with no length word ahead of it, and the receiver is
-  loaded as if it were a pointer (`ldr x0, [x0, #8]`), so `h.xs.copy()`
-  crashes. That's why a field binding copies element by element; a field
-  longer than 64 elements (or an assignment longer than 256) still shares
-  storage.
-- **A source whose length isn't known statically** (`b = xs`, `xs` an
-  `int[]` parameter) still takes the plain assignment.
-- **JS doesn't build an array from a range.** `var a = 0 .. 3` lowers to
-  `__skip("expression range")`, so any read of `a` throws.
-
 ## Use Fira Code in the bitmap share-card fallback
 
 Recorded 2026-11-11. Share cards are rendered by Browser Run with Fira Code

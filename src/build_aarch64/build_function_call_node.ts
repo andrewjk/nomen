@@ -48,7 +48,7 @@ import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_dispose_lambda_args_a64 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
-import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
+import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import {
 	allocate_stack_space,
@@ -955,8 +955,29 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			// argument is call-free (deferral moves its read past the
 			// siblings' evaluation; a call could mutate an observable value).
 			const arg_call_free = node.params.map((p) => tree_is_call_free(p, status, new Set()));
+			// A struct constructor's parameters are its `#init`'s (the
+			// implicit field-order init included).
+			const fixed_callees = (
+				node.resolved_function ??
+				status.structs
+					.find((s) => s.name === node.name && !s.is_simple_type)
+					?.functions.find((f) => f.name === "#init")
+			)?.params?.filter((p) => !p.is_self_param);
+			const fixed_callee_param_type = (i: number) => fixed_callees?.[i]?.type;
 			const arg_deferrable = (i: number): boolean => {
 				if (start_reg + arg_slot[i] >= NUM_REG_ARGS) return false;
+				// An array argument the fixed-array conversion rewrites (an
+				// element pointer) takes the spill path.
+				if (
+					fixed_array_arg_kind(
+						node.params[i],
+						fixed_callee_param_type(i),
+						!!node.ref_param_indices?.includes(i),
+						status,
+					)
+				) {
+					return false;
+				}
 				// A writer-form numeric interpolation argument takes its own
 				// build path (the width re-narrowing above the spill) — never
 				// the deferred materialization (a float leaf's build_operand
@@ -1058,9 +1079,9 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				const arr_arg_name = param.node_type === "value" ? (param as ValueNode).value : undefined;
 				const arg_is_array_struct_val =
 					!!arr_arg_name && !!status.heap_array_vars?.has(arr_arg_name);
-				const callee_fixed_param = node.resolved_function?.params?.filter(
-					(p) => !p.is_self_param,
-				)?.[i]?.type;
+				// A struct constructor's parameters are its `#init`'s (the
+				// implicit field-order init included).
+				const callee_fixed_param = fixed_callee_param_type(i);
 				if (emit_fixed_array_arg(param, callee_fixed_param, !!is_ref_param, status)) {
 					// The element pointer (see emit_fixed_array_arg).
 				} else if (arg_is_array_struct_val) {

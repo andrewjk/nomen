@@ -5,9 +5,7 @@ import { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
-import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
-import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -1655,29 +1653,14 @@ function copy_stack_array_binding(decl: DeclarationNode, status: CheckStatus): v
 	if (!t?.is_array || t.storage_kind !== "stack_array" || t.elem) return;
 	if (t.is_view || t.is_ref || t.is_nullable_array) return;
 	if (t.name === "string") return;
-	let copy: BaseNode;
-	if (value.node_type === "value") {
-		copy = new AccessNode(value.start, value, new AccessFunctionCallNode(value.start, "copy"));
-	} else {
-		// A field array is stored inline, without the length word `copy`
-		// reads on aarch64: copy it element by element instead (its length
-		// is static). A large one keeps the alias (FOLLOWUP.md).
-		const length = t.length?.node_type === "value" ? parseInt((t.length as ValueNode).value) : NaN;
-		if (!(length > 0 && length <= 64)) return;
-		const reads: BaseNode[] = [];
-		for (let i = 0; i < length; i++) {
-			reads.push(
-				new AccessNode(
-					value.start,
-					clone_node(value),
-					new AccessFunctionCallNode(value.start, "at", undefined, [
-						new ValueNode(value.start, `${i}`),
-					]),
-				),
-			);
-		}
-		copy = new ArrayValuesNode(value.start, reads);
-	}
+	// A field array (`h.xs`) is stored inline; both backends wrap it in a
+	// length-headed temp for the `copy` call (array_receiver_wrap /
+	// inline_array_field_wrap).
+	const copy: BaseNode = new AccessNode(
+		value.start,
+		value,
+		new AccessFunctionCallNode(value.start, "copy"),
+	);
 	if (!check_node(copy, status)) return;
 	decl.value = copy;
 	if (!decl.type.name) decl.type = clone_type(t);

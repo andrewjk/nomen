@@ -55,12 +55,17 @@ export function heap_array_ref_arg(
 	arg_type: Type | undefined,
 	status: BuildStatus,
 ): string | undefined {
-	if (!arg_type || arg_type.storage_kind !== "stack_array") return undefined;
-	if (arg_type.elem || arg_type.is_nullable) return undefined;
+	if (!arg_type || arg_type.elem || arg_type.is_nullable) return undefined;
 	if (arg.node_type !== "value") return undefined;
 	const value = (arg as ValueNode).value;
 	const name = c_function_name(value);
-	if (!status.heap_array_vars?.has(value) && !status.heap_array_vars?.has(name)) return undefined;
+	// A heap `Array<T>` value (a hoisted `Array.with(…)` argument, say) is
+	// the same `struct Array_<T>*` shape.
+	const heap_typed = arg_type.storage_kind === "heap_array" && !arg_type.is_ref;
+	if (arg_type.storage_kind !== "stack_array" && !heap_typed) return undefined;
+	if (!heap_typed && !status.heap_array_vars?.has(value) && !status.heap_array_vars?.has(name)) {
+		return undefined;
+	}
 	if (status.heap_nested_array_types?.has(value) || status.heap_nested_array_types?.has(name)) {
 		return undefined;
 	}

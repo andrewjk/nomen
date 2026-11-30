@@ -604,12 +604,26 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				? array_struct_name(param_type, status)
 				: undefined;
 		if (arg_arr_struct) {
-			// Already a heap `struct Array_<T>*` pointer — forward as-is.
+			// Already a heap `struct Array_<T>*` pointer — forward as-is,
+			// unless the callee takes a fixed-size `T[N]` (a `T *` to the
+			// elements: `Big(Array.with(7, 100))` filling an `int[100]`
+			// field), which needs the element address past the header.
+			const fixed_param = callee_params?.filter((p) => !p.is_self_param)[i]?.type;
+			const to_fixed =
+				!!fixed_param &&
+				fixed_param.storage_kind === "stack_array" &&
+				!fixed_param.is_view &&
+				!fixed_param.is_array_heap &&
+				!fixed_param.elem &&
+				!fixed_param.is_nullable &&
+				!param_type.elem;
+			if (to_fixed) status.code += `(void *)((char *)(`;
 			if (node.params[i].node_type === "value") {
 				status.suppress_dereference = true;
 			}
 			build_node(node.params[i], status);
 			status.suppress_dereference = false;
+			if (to_fixed) status.code += `) + sizeof(struct ${arg_arr_struct}))`;
 			continue;
 		}
 
@@ -625,7 +639,12 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		const is_ref_param = node.ref_param_indices?.includes(i);
 		// A heap-materialized fixed array passed to a `T[N]` / `ref T[N]`
 		// parameter (both `T *`) passes its element pointer.
-		const callee_fixed = callee_params?.filter((p) => !p.is_self_param)[i]?.type;
+		// A struct constructor's parameters are its `#init`'s (the implicit
+		// field-order init included).
+		const fixed_params =
+			callee_params ??
+			(is_struct ? is_struct.functions.find((f) => f.name === "#init")?.params : undefined);
+		const callee_fixed = fixed_params?.filter((p) => !p.is_self_param)[i]?.type;
 		if (
 			!node.nullable_param_indices?.includes(i) &&
 			callee_fixed?.storage_kind === "stack_array" &&

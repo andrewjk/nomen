@@ -9,12 +9,14 @@ import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import clone_node from "../nodes/clone_node.ts";
+import ForLoopNode from "../nodes/ForLoopNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type { Operator } from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
+import RangeNode from "../nodes/RangeNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
@@ -81,7 +83,8 @@ import {
 	view_source_borrow_info,
 } from "./utils/view_fields.ts";
 
-/** The most elements a fixed-size array assignment copies one by one. */
+/** The most elements a fixed-size array assignment copies one by one (longer
+ *  ones copy in a loop). */
 const MAX_ELEMENTWISE = 256;
 
 /**
@@ -111,7 +114,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 	const lt = type_from_value_node(left, status);
 	if (!is_fixed_array(lt) || lt.name === "string") return false;
 	const length = static_length(lt);
-	if (!(length > 0 && length <= MAX_ELEMENTWISE)) return false;
+	if (!(length > 0)) return false;
 
 	const start = assign.start;
 	const wrong_length = (got: number): true => {
@@ -133,7 +136,44 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		if (!is_fixed_array(rt) || rt.name !== lt.name) return false;
 		const right_length = static_length(rt);
 		if (!isNaN(right_length) && right_length !== length) return wrong_length(right_length);
-		if (right_length !== length) return false;
+		if (isNaN(right_length)) {
+			// A raw `T[]` source (a parameter) has no length here and none at
+			// run time either: a plain assignment would alias its storage
+			// (and the copy can't be bounds-checked), so ask for a sized type.
+			add_error(
+				status,
+				`Cannot copy '${value_from_value_node(right)}' (a ${lt.name}[] of unknown length) into a ${lt.name}[${length}] --> give it a fixed length (\`${lt.name}[${length}]\`)`,
+				right.start,
+			);
+			return true;
+		}
+		if (length > MAX_ELEMENTWISE) {
+			// Long arrays copy in a loop instead of one store per element.
+			const index_name = `_cp_${status.var_name_counter.value++}`;
+			const loop = new ForLoopNode(
+				start,
+				new ValueNode(start, index_name),
+				new RangeNode(start, new ValueNode(start, "0"), new ValueNode(start, `${length}`)),
+				[
+					new AccessNode(
+						start,
+						clone_node(left),
+						new AccessFunctionCallNode(start, "set", undefined, [
+							new ValueNode(start, index_name),
+							new AccessNode(
+								start,
+								clone_node(right),
+								new AccessFunctionCallNode(start, "at", undefined, [
+									new ValueNode(start, index_name),
+								]),
+							),
+						]),
+					),
+				],
+			);
+			parent.statements[index] = loop;
+			return check_node(loop, status);
+		}
 		elements = [];
 		for (let i = 0; i < length; i++) {
 			elements.push(

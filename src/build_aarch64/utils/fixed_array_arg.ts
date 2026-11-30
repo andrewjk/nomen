@@ -38,6 +38,20 @@ export function fixed_array_arg_kind(
 	if (status.heap_array_vars?.has(name)) {
 		return status.heap_nested_array_types?.has(name) ? undefined : "heap";
 	}
+	// A heap `Array<T>` value (a hoisted `Array.with(…)` argument filling an
+	// `int[N]` constructor field): the same struct pointer.
+	const decl_type =
+		status.scoped_declarations?.findLast((d) => d.name === name)?.type ?? (arg as ValueNode).type;
+	if (
+		decl_type?.storage_kind === "heap_array" &&
+		!decl_type.is_ref &&
+		!decl_type.elem &&
+		!decl_type.is_nullable &&
+		!status.function_array_params?.has(name) &&
+		!status.function_ref_params?.has(name)
+	) {
+		return "heap";
+	}
 	if (
 		!is_ref &&
 		status.function_array_params?.has(name) &&

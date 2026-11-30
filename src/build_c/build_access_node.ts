@@ -284,8 +284,15 @@ function array_receiver_wrap(
 	status: BuildStatus,
 ): { prefix: string; self_expr: string; suffix: string } | undefined {
 	if (!target_type?.is_array || !mono_struct_name.startsWith("Array_")) return undefined;
-	if (node.target.node_type !== "value") return undefined;
-	const target_value = (node.target as ValueNode).value;
+	// An inline fixed-size array FIELD (`h.xs.copy()`) is stored without the
+	// header too: wrap it like a local (its length is the field type's).
+	const is_inline_field =
+		node.target.node_type === "access" &&
+		(node.target as AccessNode).access.node_type === "access_field" &&
+		target_type.storage_kind === "stack_array" &&
+		!!target_type.length;
+	if (node.target.node_type !== "value" && !is_inline_field) return undefined;
+	const target_value = node.target.node_type === "value" ? (node.target as ValueNode).value : "";
 	if (target_type.is_array_heap || status.heap_array_vars?.has(target_value)) return undefined;
 	// Element-count expression: the auto_free registration for mv
 	// stack arrays, the checker's stamped compile-time length, or a
@@ -473,6 +480,12 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					);
 				if (target_is_param && target_type.length) {
 					build_node(target_type.length, status);
+					return;
+				}
+				// No stamp: an uncalled function (see build_for_loop_node).
+				// `sizeof` of the decayed pointer would be meaningless.
+				if (target_is_param && !target_type.is_array_heap) {
+					status.code += `0L`;
 					return;
 				}
 				// Cast to Nomen's `int` (long): the bare quotient is size_t,

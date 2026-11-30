@@ -13,6 +13,7 @@ import type GroupedNode from "../nodes/GroupedNode.ts";
 import type IfElseNode from "../nodes/IfElseNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type PanicNode from "../nodes/PanicNode.ts";
+import type RangeNode from "../nodes/RangeNode.ts";
 import type ReturnNode from "../nodes/ReturnNode.ts";
 import type SpawnNode from "../nodes/SpawnNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
@@ -189,6 +190,12 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 			return build_grouped_node(node as GroupedNode, status);
 		case "func":
 			return build_function_expression(node as FunctionNode, status);
+		case "range": {
+			// A range VALUE (`var a = 0 .. 3`) is the array of its elements —
+			// half-open, like the for-loop form. Bounds evaluate once.
+			const range = node as RangeNode;
+			return `((__lo, __hi) => { const __a = []; for (let __i = __lo; __i < __hi; __i = __i + 1n) __a.push(__i); return __a; })(${expr(range.left_value, status)}, ${expr(range.right_value, status)})`;
+		}
 		default:
 			return `__skip(${JSON.stringify(`expression ${node.node_type}`)})`;
 	}

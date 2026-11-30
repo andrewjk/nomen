@@ -93,6 +93,7 @@ import {
 import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
+import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import {
 	allocate_stack_space,
@@ -863,6 +864,20 @@ export function build_constructor_params(
 				!!status.enums.find((e) => e.name === param_type && e.has_associated_data))
 		) {
 			emit_struct_address_param(param, status);
+		} else if (
+			// A heap `Array<T>` filling an inline `T[N]` field
+			// (`Big(Array.with(7, 100))`): pass its elements, past the header.
+			emit_fixed_array_arg(
+				param,
+				status.structs
+					.find((s) => s.name === fc.name && !s.is_simple_type)
+					?.functions.find((f) => f.name === "#init")
+					?.params?.filter((p) => !p.is_self_param)?.[i]?.type,
+				false,
+				status,
+			)
+		) {
+			// The element pointer (see emit_fixed_array_arg).
 		} else {
 			build_node(param, status);
 		}
