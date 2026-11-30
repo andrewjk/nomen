@@ -4,8 +4,8 @@ import { parse_raw } from "./parse_with_imports";
 
 // A `ref self` method called on a `const` variable is "Update to const",
 // whether the receiver is the variable itself (`q.bump()`) or a field path
-// through value storage (`q.m.set(...)`). Past a `Box` hop the call writes
-// the pointee, which a const handle may mutate (as `b.bump()` may).
+// the variable owns (`q.m.set(...)`). A `Box` owns its pointee, so a const
+// box is const all the way down, exactly as field assignment through it is.
 
 function errors(body: string): string[] {
 	const parsed = parse_raw(`import System
@@ -53,10 +53,26 @@ describe("mutating calls on a const", () => {
 		).toEqual(["Update to const: w"]);
 	});
 
-	test("a call through a Box mutates the pointee and is allowed", () => {
+	test("a call through a Box is rejected, like assignment through it", () => {
 		expect(
 			errors(
-				`	const w = W(${counter}, Box<Counter>(${counter}))\n	w.b.bump()\n	w.b.m.set("a", 1)\n	const b = Box<Counter>(${counter})\n	b.m.set("a", 1)\n	Console.write_line("\\{w.b.count} \\{b.count}")`,
+				`	const b = Box<Counter>(${counter})\n	b.bump()\n	b.m.set("a", 1)\n	b.count = 3\n	Console.write_line("\\{b.count}")`,
+			),
+		).toEqual(["Update to const: b", "Update to const: b", "Assignment to const: b"]);
+	});
+
+	test("a call through a Box field is rejected", () => {
+		expect(
+			errors(
+				`	const w = W(${counter}, Box<Counter>(${counter}))\n	w.b.bump()\n	Console.write_line("\\{w.b.count}")`,
+			),
+		).toEqual(["Update to const: w"]);
+	});
+
+	test("a var Box may be mutated", () => {
+		expect(
+			errors(
+				`	var b = Box<Counter>(${counter})\n	b.bump()\n	b.m.set("a", 1)\n	b.count = 3\n	Console.write_line("\\{b.count}")`,
 			),
 		).toEqual([]);
 	});

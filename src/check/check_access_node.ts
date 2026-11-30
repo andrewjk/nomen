@@ -1980,18 +1980,26 @@ function row_generic_type(row: Type): Type {
 }
 
 /**
- * Whether `target` is a plain field path (`q.m`, `w.s.m`) from the variable
- * `root` through value storage only: no method call, and no class, `Box`,
- * `ref` or `view` hop along the way. A mutator called on such a path writes
- * the root variable's own storage; past a reference hop it writes the
- * pointee, which a const handle may still mutate (as `b.bump()` may).
+ * Whether `target` is a plain field path (`q.m`, `w.s.m`, and `b.__value`,
+ * the rewrite of `b.bump()`'s receiver) from the variable `root` through
+ * storage the root owns: no method call, and no `ref`, `view` or non-`Box`
+ * class hop along the way. A `Box` owns its pointee (SPEC, "Box"), so a
+ * const box's pointee is const too, matching field assignment through it.
+ * Past a shared reference (a class handle, a trait value) the write lands
+ * in someone else's storage, which a const handle may still mutate.
  */
 function is_value_field_path(target: BaseNode, root: string, status: CheckStatus): boolean {
 	let node: BaseNode = target;
 	for (;;) {
 		const t = type_from_value_node(node, status);
 		if (!t || t.is_ref || t.is_view) return false;
-		if (t.name && status.structs.some((s) => s.name === t.name && s.is_class)) return false;
+		if (
+			t.name &&
+			!is_box_type(t.name, status.structs) &&
+			status.structs.some((s) => s.name === t.name && s.is_class)
+		) {
+			return false;
+		}
 		if (node.node_type === "value") return (node as ValueNode).value === root;
 		if (node.node_type !== "access") return false;
 		const access = node as AccessNode;
