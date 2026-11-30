@@ -289,6 +289,19 @@ function is_struct_type(type: Type | undefined, status: CheckStatus): boolean {
 }
 
 /**
+ * Whether a `ref` parameter of this type may declare a field set: scalars,
+ * strings and functions have no fields to narrow.
+ */
+export function can_declare_field_set(type: Type): boolean {
+	return !(
+		SCALAR_TYPES.includes(type.name) ||
+		type.name === "string" ||
+		type.name === "func" ||
+		type.func_params
+	);
+}
+
+/**
  * Validate a declared field set against the aliased type: a non-struct `ref`
  * parameter has no fields to narrow, and every named field must exist on the
  * struct (trait-declared fields included). Generic templates are skipped —
@@ -300,12 +313,7 @@ export function validate_field_set(param: ParameterNode, status: CheckStatus): v
 	const type = param.type;
 	if (!type?.name) return;
 	const start = param.field_set_span?.start ?? param.start;
-	if (
-		SCALAR_TYPES.includes(type.name) ||
-		type.name === "string" ||
-		type.name === "func" ||
-		type.func_params
-	) {
+	if (!can_declare_field_set(type)) {
 		add_error(
 			status,
 			`a field set requires a struct-typed ref parameter — '${param.name}' is '${type.name}'`,

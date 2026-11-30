@@ -5,6 +5,7 @@ import parse_program from "./parse_with_imports";
 
 // Compiler bugs found while adding System.Process and building the Machine
 // shell (FOLLOWUP.md), each reduced to a small program.
+
 describe("constructors", () => {
 	test("overloads with array parameters resolve", async () => {
 		const input = `
@@ -248,4 +249,17 @@ var _ = tail(l, ref res, 2)
 Console.write(res.to_string())
 `;
 	await build_and_check_output(input, "range_bound_across_call", "b\nc\n", false, { js: true });
+});
+
+test("a scalar ref parameter gets no field-set advice", () => {
+	const parsed = parse_program(`
+func flip = (ref bool in_word) {
+	in_word = !in_word
+}
+var b = false
+flip(ref b)
+Console.write("\\{b}")
+`);
+	expect(parsed.errors).toEqual([]);
+	expect(parsed.warnings.map((w) => w.message)).toEqual([]);
 });

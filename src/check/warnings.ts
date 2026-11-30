@@ -12,7 +12,11 @@ import Type from "../nodes/Type.ts";
 import type CompileError from "../types/CompileError.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { is_box_type } from "./utils/box.ts";
-import { drop_ref_self_quick_fix, field_set_quick_fix } from "./utils/field_effects.ts";
+import {
+	can_declare_field_set,
+	drop_ref_self_quick_fix,
+	field_set_quick_fix,
+} from "./utils/field_effects.ts";
 import { is_owning_struct_value_type } from "./utils/ownership.ts";
 import type QuickFix from "./utils/QuickFix.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -162,6 +166,9 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				continue;
 			}
 			if (entry.wrote) {
+				// A scalar, string or function parameter can't declare a field
+				// set, and writing through it displaces no heap field anyway.
+				if (!can_declare_field_set(param.type)) continue;
 				// Scalar mutations only: `{}` is exact (they displace nothing).
 				add_warning(
 					status,
