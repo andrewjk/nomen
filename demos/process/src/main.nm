@@ -1,0 +1,86 @@
+// Process demo: run programs, capture their output, pipe text through a
+// child, change its directory and environment, and stop one that runs too
+// long. Run it with `nomen run` from this folder.
+import System
+
+// Run a program and wait for it, capturing what it prints.
+func show_system = () {
+	match Process.run("uname", ["-sm"]) {
+		case .ok(res) -> Console.write("system: \{res.stdout}")
+		case .fail(e) -> Console.write_line("system: uname is not available")
+	}
+}
+
+// Arguments are passed as a list, not through a shell: the quotes and the
+// `;` below reach `echo` as ordinary characters.
+func show_arguments = () {
+	match Process.run("echo", ["it's", "safe; rm -rf /"]) {
+		case .ok(res) -> Console.write("arguments: \{res.stdout}")
+		case .fail(e) -> Console.write_line("arguments: echo failed")
+	}
+}
+
+// Feed lines to `sort` through its stdin and read back the result.
+func sort_words = () {
+	match Process("sort", []).spawn() {
+		case .ok(started) {
+			var child = mv started
+			for word of ["pear", "apple", "fig", "cherry"] {
+				var _ = child.write(word + "\n")
+			}
+			match child.wait_output() {
+				case .ok(res) -> Console.write("sorted: \{res.stdout.trim().replace_all("\n", ", ")}\n")
+				case .fail(e) -> Console.write_line("sorted: sort failed")
+			}
+		}
+		case .fail(e) -> Console.write_line("sorted: could not start sort")
+	}
+}
+
+// Start the child in another directory with an extra environment variable.
+func show_options = () {
+	var p = Process("/bin/sh", ["-c", "echo \"$GREETING from $(pwd)\""])
+	p.cwd = "/"
+	p.set_env("GREETING", "hello")
+	match p.output() {
+		case .ok(res) -> Console.write("options: \{res.stdout}")
+		case .fail(e) -> Console.write_line("options: sh failed")
+	}
+}
+
+// A missing program is an error you can match on, not a crash.
+func show_missing = () {
+	match Process.run("no-such-program", []) {
+		case .ok(res) -> Console.write_line("missing: it ran?")
+		case .fail(e) {
+			match e {
+				case .not_found -> Console.write_line("missing: not found on PATH")
+				case _ -> Console.write_line("missing: some other error")
+			}
+		}
+	}
+}
+
+// Stop a child that would run for a minute; a killed child's exit code is
+// 128 + 9 (SIGKILL).
+func stop_sleeper = () {
+	match Process("sleep", ["60"]).spawn() {
+		case .ok(started) {
+			var child = mv started
+			Console.write_line("sleeper: running=\{child.is_running()}")
+			var _ = child.kill()
+			const code = child.wait() !! -1
+			Console.write_line("sleeper: stopped with exit code \{code}")
+		}
+		case .fail(e) -> Console.write_line("sleeper: could not start sleep")
+	}
+}
+
+pub func main = () {
+	show_system()
+	show_arguments()
+	sort_words()
+	show_options()
+	show_missing()
+	stop_sleeper()
+}

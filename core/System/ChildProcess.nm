@@ -1,0 +1,259 @@
+/**
+ * A running child process with pipes to its stdin, stdout and stderr, returned by
+ * `Process.spawn`.
+ *
+ * Write to its stdin with `write`, signal end of input with `close_stdin`, read its output
+ * with `read_stdout` / `read_stderr` (or all at once with `wait_output`), and collect its
+ * exit code with `wait`. `kill` stops it.
+ *
+ * ```
+ * var child = Process("sort", []).spawn() !! return
+ * var _ = child.write("pear\napple\n")
+ * match child.wait_output() {
+ *     case .ok(res) -> Console.write(res.stdout)   // apple, pear
+ *     case .fail(e) -> Console.write_line("sort failed")
+ * }
+ * ```
+ *
+ * Reads and waits block the calling thread. `wait` alone doesn't drain the pipes, so a child
+ * that writes more than a pipe holds (about 64 KB) would never finish: read its output
+ * first, or use `wait_output`, which reads both streams while it waits.
+ *
+ * A `ChildProcess` owns its pipes; they are closed when it goes out of scope. Dropping it
+ * doesn't stop the child.
+ **/
+pub mv struct ChildProcess {
+	/**
+	 * The child's process id.
+	 **/
+	pub var pid = -1
+	/**
+	 * The parent's end of the child's stdin pipe (internal; -1 once closed).
+	 **/
+	internal var stdin_fd = -1
+	/**
+	 * The parent's end of the child's stdout pipe (internal; -1 once closed).
+	 **/
+	internal var stdout_fd = -1
+	/**
+	 * The parent's end of the child's stderr pipe (internal; -1 once closed).
+	 **/
+	internal var stderr_fd = -1
+	/**
+	 * Whether the child has been waited on (internal).
+	 **/
+	internal var reaped = false
+	/**
+	 * The exit code, once `reaped` (internal).
+	 **/
+	internal var code = 0
+
+	/**
+	 * Wrap a started child (internal: `Process.spawn` makes these).
+	 **/
+	internal func #init = (ref self, int pid, int stdin_fd, int stdout_fd, int stderr_fd) {
+		self.pid = pid
+		self.stdin_fd = stdin_fd
+		self.stdout_fd = stdout_fd
+		self.stderr_fd = stderr_fd
+	}
+
+	/**
+	 * The `ProcessError` for an errno (internal).
+	 **/
+	internal func error_of = (int err, out ProcessError) {
+		switch {
+			case err == ProcessOs.unsupported_code() {
+				return ProcessError.unsupported
+			}
+			case err == ProcessOs.bad_cwd_code() {
+				return ProcessError.invalid_directory
+			}
+			case err == 2 {
+				return ProcessError.not_found
+			}
+			case err == 1 || err == 13 {
+				return ProcessError.access_denied
+			}
+			case err == 9 || err == 32 {
+				return ProcessError.closed
+			}
+			case err == 3 || err == 10 {
+				return ProcessError.not_running
+			}
+			case _ {
+				return ProcessError.other(err)
+			}
+		}
+	}
+
+	/**
+	 * Write `data` to the child's stdin. Fails with `closed` once stdin is closed or the
+	 * child has stopped reading.
+	 **/
+	pub func write = (ref self, view string data, out ! ProcessError) {
+		if self.stdin_fd < 0 {
+			return UnitResult.fail(ProcessError.closed)
+		}
+		const err = ProcessOs.write_all(self.stdin_fd, data)
+		if err != 0 {
+			return UnitResult.fail(ChildProcess.error_of(err))
+		}
+		return UnitResult.ok
+	}
+
+	/**
+	 * Close the child's stdin, so it sees the end of its input. Does nothing if stdin is
+	 * already closed.
+	 **/
+	pub func close_stdin = (ref self) {
+		ProcessOs.close_fd(self.stdin_fd)
+		self.stdin_fd = -1
+	}
+
+	/**
+	 * Read the next chunk the child wrote to stdout (up to 64 KB), waiting until some
+	 * arrives. "" means the child closed its stdout (usually because it exited).
+	 **/
+	pub func read_stdout = (ref self, out string ! ProcessError) {
+		if self.stdout_fd < 0 {
+			return Result.ok("")
+		}
+		var err = 0
+		const chunk = ProcessOs.read_some(self.stdout_fd, 65536, ref err)
+		if err != 0 {
+			return Result.fail(ChildProcess.error_of(err))
+		}
+		return Result.ok(chunk)
+	}
+
+	/**
+	 * Read the next chunk the child wrote to stderr (up to 64 KB), waiting until some
+	 * arrives. "" means the child closed its stderr (usually because it exited).
+	 **/
+	pub func read_stderr = (ref self, out string ! ProcessError) {
+		if self.stderr_fd < 0 {
+			return Result.ok("")
+		}
+		var err = 0
+		const chunk = ProcessOs.read_some(self.stderr_fd, 65536, ref err)
+		if err != 0 {
+			return Result.fail(ChildProcess.error_of(err))
+		}
+		return Result.ok(chunk)
+	}
+
+	/**
+	 * Close stdin and wait for the child to exit, returning its exit code (128 + the
+	 * signal number when a signal ended it). Waiting again returns the same code.
+	 **/
+	pub func wait = (ref self, out int ! ProcessError) {
+		self.close_stdin()
+		if self.reaped {
+			return Result.ok(self.code)
+		}
+		var code = 0
+		const rc = ProcessOs.wait_pid(self.pid, true, ref code)
+		if rc < 0 {
+			return Result.fail(ChildProcess.error_of(-rc))
+		}
+		self.reaped = true
+		self.code = code
+		return Result.ok(code)
+	}
+
+	/**
+	 * Whether the child is still running. Doesn't block; once it reports `false`, `wait`
+	 * returns the exit code without waiting.
+	 **/
+	pub func is_running = (ref self, out bool) {
+		if self.reaped {
+			return false
+		}
+		var code = 0
+		const rc = ProcessOs.wait_pid(self.pid, false, ref code)
+		if rc == 0 {
+			self.reaped = true
+			self.code = code
+			return false
+		}
+		return rc == 1
+	}
+
+	/**
+	 * Close stdin, read everything the child writes to stdout and stderr until it exits,
+	 * and return its output and exit code.
+	 **/
+	pub func wait_output = (ref self, out ProcessOutput ! ProcessError) {
+		self.close_stdin()
+		var collected = StringBuilder()
+		var err = StringBuilder()
+		var failure = 0
+		while failure == 0 && (self.stdout_fd >= 0 || self.stderr_fd >= 0) {
+			const ready = ProcessOs.wait_readable(self.stdout_fd, self.stderr_fd)
+			if (ready & 1) != 0 {
+				const chunk = ProcessOs.read_some(self.stdout_fd, 65536, ref failure)
+				if chunk.length == 0 {
+					ProcessOs.close_fd(self.stdout_fd)
+					self.stdout_fd = -1
+				}
+				collected.append_string_view(chunk)
+			}
+			if failure == 0 && (ready & 2) != 0 {
+				const chunk = ProcessOs.read_some(self.stderr_fd, 65536, ref failure)
+				if chunk.length == 0 {
+					ProcessOs.close_fd(self.stderr_fd)
+					self.stderr_fd = -1
+				}
+				err.append_string_view(chunk)
+			}
+		}
+		if failure != 0 {
+			return Result.fail(ChildProcess.error_of(failure))
+		}
+		var code = 0
+		match self.wait() {
+			case .ok(c) {
+				code = c
+			}
+			case .fail(e) {
+				return Result.fail(e)
+			}
+		}
+		var result = ProcessOutput()
+		result.exit_code = code
+		result.stdout = collected.to_string()
+		result.stderr = err.to_string()
+		return Result.ok(result)
+	}
+
+	/**
+	 * Stop the child immediately (SIGKILL). Fails with `not_running` if it was already
+	 * waited on. Call `wait` afterwards to collect it; its exit code is then 137.
+	 **/
+	pub func kill = (ref self, out ! ProcessError) {
+		if self.reaped {
+			return UnitResult.fail(ProcessError.not_running)
+		}
+		const err = ProcessOs.send_signal(self.pid, 9)
+		if err != 0 {
+			return UnitResult.fail(ChildProcess.error_of(err))
+		}
+		return UnitResult.ok
+	}
+
+	// Close any pipes still open. The child keeps running; a child that has already
+	// exited is reaped so it doesn't linger as a zombie.
+	func #destroy = (ref self) {
+		ProcessOs.close_fd(self.stdin_fd)
+		ProcessOs.close_fd(self.stdout_fd)
+		ProcessOs.close_fd(self.stderr_fd)
+		self.stdin_fd = -1
+		self.stdout_fd = -1
+		self.stderr_fd = -1
+		if !self.reaped && self.pid > 0 {
+			var code = 0
+			var _ = ProcessOs.wait_pid(self.pid, false, ref code)
+		}
+	}
+}

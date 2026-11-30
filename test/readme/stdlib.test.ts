@@ -16,6 +16,23 @@ const p = Console.platform()
 	});
 });
 
+describe("readme: standard library — Processes", () => {
+	test("run, then a Process with cwd and environment", () => {
+		const input = `
+match Process.run("git", ["status", "--short"]) {
+    case .ok(res) -> Console.write(res.stdout)
+    case .fail(e) -> Console.write_line("could not start git")
+}
+
+var p = Process("make", ["test"])
+p.cwd = "build"
+p.set_env("CI", "1")
+const code = p.status() !! -1
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+});
+
 describe("readme: standard library — Ansi", () => {
 	test("bg_red, bold, green styling helpers", () => {
 		const input = `

@@ -1,0 +1,263 @@
+/**
+ * A command to run as a child process: the program, its arguments, and optionally a
+ * working directory and environment changes.
+ *
+ * The quick form runs a program, waits for it, and captures its output:
+ *
+ * ```
+ * match Process.run("git", ["status", "--short"]) {
+ *     case .ok(res) -> Console.write(res.stdout)
+ *     case .fail(e) -> Console.write_line("could not run git")
+ * }
+ * ```
+ *
+ * Arguments are passed to the program as a list, exactly as given — no shell sees them, so
+ * spaces, quotes and `;` in an argument are just characters and nothing can be injected.
+ * The program is looked up on `PATH` unless it contains a `/`. When you do want a shell
+ * (pipes, globs, redirection), say so with `Process.shell`.
+ *
+ * Build a `Process` to set more options, then start it with `output` (wait and capture),
+ * `status` (wait, sharing this program's terminal) or `spawn` (a `ChildProcess` you can
+ * write to and read from while it runs):
+ *
+ * ```
+ * var p = Process("ls", ["-l"])
+ * p.cwd = "/tmp"
+ * p.set_env("LC_ALL", "C")
+ * const listing = p.output() !! ProcessOutput()
+ * ```
+ *
+ * Failures to start come back as a `ProcessError` (`not_found`, `access_denied`,
+ * `invalid_directory`, …); a program that starts and then fails is a success with a
+ * non-zero `exit_code`.
+ **/
+pub mv struct Process {
+	/**
+	 * The program to run: a name looked up on `PATH`, or a path containing `/`.
+	 **/
+	pub mv program = ""
+	/**
+	 * The arguments passed to the program (not including the program itself).
+	 **/
+	pub mv args = List<string>()
+	/**
+	 * The directory the child starts in; "" (the default) uses this program's current
+	 * directory.
+	 **/
+	pub mv cwd = ""
+	/**
+	 * Environment changes, in order: "NAME=value" sets, a bare "NAME" removes (internal).
+	 **/
+	internal mv env_changes = List<string>()
+	/**
+	 * Whether the child starts from an empty environment instead of this program's
+	 * (internal).
+	 **/
+	internal var env_cleared = false
+
+	/**
+	 * A command running `program` with `args` (`[]` for none; add more with `arg`).
+	 **/
+	pub func #init = (ref self, string program, Array<string> args) {
+		self.program = program.copy()
+		for a of args {
+			self.args.push(a.copy())
+		}
+	}
+
+	/**
+	 * Add one argument to the end of the list.
+	 **/
+	pub func arg = (ref self, mv string value) {
+		self.args.push(mv value)
+	}
+
+	/**
+	 * Set the environment variable `name` to `value` for the child. Its other variables
+	 * are inherited from this program unless `clear_env` was called.
+	 **/
+	pub func set_env = (ref self, string name, string value) {
+		self.env_changes.push(name + "=" + value)
+	}
+
+	/**
+	 * Remove the environment variable `name` from the child's environment.
+	 **/
+	pub func remove_env = (ref self, mv string name) {
+		self.env_changes.push(mv name)
+	}
+
+	/**
+	 * Start the child with an empty environment: only variables set with `set_env` (after
+	 * or before this call) are passed.
+	 **/
+	pub func clear_env = (ref self) {
+		self.env_cleared = true
+	}
+
+	/**
+	 * The program and arguments packed for `ProcessOs.spawn` (internal).
+	 **/
+	internal func packed_argv = (self, mv out string) {
+		var sb = StringBuilder()
+		sb.append_string_view(self.program)
+		sb.append_char(0 as char)
+		for a of self.args {
+			sb.append_string_view(a)
+			sb.append_char(0 as char)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * The child's environment packed for `ProcessOs.spawn`, with its entry count in
+	 * `count` (-1, and "", to inherit this program's unchanged) (internal).
+	 **/
+	internal func packed_env = (self, ref int count, mv out string) {
+		count = -1
+		if !self.env_cleared && self.env_changes.length == 0 {
+			return ""
+		}
+		var entries = List<string>()
+		if !self.env_cleared {
+			const n = ProcessOs.env_count()
+			var i = 0
+			while i < n; i += 1 {
+				entries.push(ProcessOs.env_at(i))
+			}
+		}
+		for change of self.env_changes {
+			var name = change.copy()
+			const eq = change.index_of("=")
+			if eq >= 0 {
+				name = change.substring(0, eq)
+			}
+			const prefix = name + "="
+			var kept = List<string>()
+			for entry of entries {
+				if !entry.starts_with(prefix) {
+					kept.push(entry.copy())
+				}
+			}
+			if eq >= 0 {
+				kept.push(change.copy())
+			}
+			entries = mv kept
+		}
+		var sb = StringBuilder()
+		for entry of entries {
+			sb.append_string_view(entry)
+			sb.append_char(0 as char)
+		}
+		count = entries.length
+		return sb.to_string()
+	}
+
+	/**
+	 * Start the child with each stdio stream set to 0 inherit, 1 pipe or 2 /dev/null
+	 * (internal).
+	 **/
+	internal func start = (self, int in_mode, int out_mode, int err_mode, out ChildProcess ! ProcessError) {
+		const argv = self.packed_argv()
+		var envc = -1
+		const envp = self.packed_env(ref envc)
+		var pid = -1
+		var in_fd = -1
+		var out_fd = -1
+		var err_fd = -1
+		const rc = ProcessOs.spawn(
+			argv,
+			self.args.length + 1,
+			envp,
+			envc,
+			self.cwd,
+			in_mode,
+			out_mode,
+			err_mode,
+			ref pid,
+			ref in_fd,
+			ref out_fd,
+			ref err_fd,
+		)
+		if rc != 0 {
+			return Result.fail(ChildProcess.error_of(rc))
+		}
+		return Result.ok(ChildProcess(pid, in_fd, out_fd, err_fd))
+	}
+
+	/**
+	 * Start the child with its stdin, stdout and stderr connected to pipes, and return it
+	 * while it runs.
+	 **/
+	pub func spawn = (self, out ChildProcess ! ProcessError) {
+		return self.start(1, 1, 1)
+	}
+
+	/**
+	 * Run the child to completion and capture its stdout and stderr. Its stdin is empty.
+	 **/
+	pub func output = (self, out ProcessOutput ! ProcessError) {
+		// Explicit matches rather than postfix `!`, which the JS backend can't lower.
+		match self.start(2, 1, 1) {
+			case .ok(started) {
+				var child = mv started
+				return child.wait_output()
+			}
+			case .fail(e) {
+				return Result.fail(e)
+			}
+		}
+	}
+
+	/**
+	 * Run the child to completion with `input` as its stdin, capturing its stdout and
+	 * stderr.
+	 **/
+	pub func output = (self, view string input, out ProcessOutput ! ProcessError) {
+		match self.start(1, 1, 1) {
+			case .ok(started) {
+				var child = mv started
+				// A child that exits without reading all its input is not an error here.
+				var _ = child.write(input)
+				return child.wait_output()
+			}
+			case .fail(e) {
+				return Result.fail(e)
+			}
+		}
+	}
+
+	/**
+	 * Run the child to completion sharing this program's stdin, stdout and stderr, and
+	 * return its exit code.
+	 **/
+	pub func status = (self, out int ! ProcessError) {
+		match self.start(0, 0, 0) {
+			case .ok(started) {
+				var child = mv started
+				return child.wait()
+			}
+			case .fail(e) {
+				return Result.fail(e)
+			}
+		}
+	}
+
+	/**
+	 * Run `program` with `args`, wait for it to finish, and capture its output. Shorthand
+	 * for `Process(program, args).output()`.
+	 **/
+	pub func run = (string program, Array<string> args, out ProcessOutput ! ProcessError) {
+		return Process(program, args).output()
+	}
+
+	/**
+	 * Run `command` through the system shell (`/bin/sh -c`), wait for it, and capture its
+	 * output. Use this only when you need shell features such as pipes or globs, and
+	 * never with untrusted text in `command`: the shell interprets all of it. `run` passes
+	 * arguments safely.
+	 **/
+	pub func shell = (string command, out ProcessOutput ! ProcessError) {
+		return Process("/bin/sh", ["-c", command.to_string()]).output()
+	}
+}

@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import array_struct_name from "../build_c/utils/array_struct.ts";
 import {
 	has_destroy,
 	struct_needs_auto_destroy,
@@ -1527,6 +1528,19 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 		const size = aarch64_size(param.type.name);
 		const offset = allocate_stack_space(status, size, size);
 		status.stack_offsets!.set(param.name, offset);
+		// An `Array<T>` init param is a heap `struct Array_<T>*` pointer, as in
+		// build_function_node: register it so `.length`/`.at`/`for … of` read
+		// the struct layout (length at [ptr+0]) instead of a stack array's
+		// [base - 8] prefix.
+		if (param.type.is_array && !param.type.is_ref) {
+			const arr_struct = param.type.elem
+				? `Array_${param.type.name}`
+				: array_struct_name(param.type, status);
+			if (arr_struct) {
+				if (!status.heap_array_vars) status.heap_array_vars = new Set();
+				status.heap_array_vars.add(param.name);
+			}
+		}
 		// Mirror build_function_node's registration: a spilled struct/trait/
 		// enum-with-data param follows the by-address convention — its slot
 		// holds the POINTER to the caller's struct, so emit_var_address must

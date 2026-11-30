@@ -1068,6 +1068,25 @@ const c = Console.read_char()
 const p = Console.platform()
 ```
 
+### Processes
+
+```nomen
+match Process.run("git", ["status", "--short"]) {
+    case .ok(res) -> Console.write(res.stdout)
+    case .fail(e) -> Console.write_line("could not start git")
+}
+
+var p = Process("make", ["test"])
+p.cwd = "build"
+p.set_env("CI", "1")
+const code = p.status() !! -1
+```
+
+Arguments go to the program as a list, never through a shell, so there is
+nothing to quote and nothing to inject. `spawn()` returns a `ChildProcess`
+with pipes you can write to, read from, wait on and kill. See
+[SPEC.md](SPEC.md#process).
+
 ## Concurrency
 
 Nomen uses **structured concurrency via nurseries**: every concurrent split

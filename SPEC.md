@@ -4889,6 +4889,7 @@ reference):
 | [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                         |
 | [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park fibers while they wait                   |
 | [Http](core/System/Stream/Http.nm)                     | minimal HTTP/1.1 client built on `Tcp`                                  |
+| [Process](core/System/Process.nm)                      | run programs: capture output, pipe stdin, spawn and kill children       |
 
 Names in nested folders (`Math`, `Text`, `Crypto`, `Controls`, `Stream`) need
 their namespace imported: `import System::Math`, `import System::Text`, and so
@@ -5128,6 +5129,84 @@ var s = ch.receive()   // blocks until ready; s is an owned string
 var ch = Channel<int>()
 ch.send("hello")   // error: type mismatch (expected int)
 ```
+
+### Process
+
+`Process` runs other programs. Arguments are a list handed straight to the
+program — no shell parses them, so there is nothing to quote and nothing to
+inject. The program is looked up on `PATH` unless its name contains a `/`.
+
+```
+match Process.run("git", ["status", "--short"]) {
+    case .ok(res) -> Console.write(res.stdout)
+    case .fail(e) -> Console.write_line("could not start git")
+}
+```
+
+`run` waits for the program and returns `ProcessOutput ! ProcessError`. A
+`ProcessOutput` holds `exit_code`, `stdout` and `stderr`, and `success()` is
+`exit_code == 0`. A program that starts and then fails is still `.ok`, with
+a non-zero exit code; a signal that ends it gives 128 plus the signal number
+(137 for a kill). `.fail` means it never ran: `ProcessError` is `not_found`,
+`access_denied`, `invalid_directory` (a bad `cwd`), `closed` (a pipe that is
+already closed), `not_running` (a child already waited on), `unsupported`
+(no processes on this target) or `other(code)` with the OS error number.
+
+Build a `Process` to set the working directory and the environment, then
+start it. `output` waits and captures stdout and stderr (an `output(input)`
+overload feeds `input` to stdin), and `status` waits while the child shares
+this program's terminal:
+
+```
+var p = Process("make", ["test"])
+p.arg("--quiet")
+p.cwd = "build"
+p.set_env("CI", "1")
+p.remove_env("DEBUG")
+
+const res = p.output() !! ProcessOutput()
+const code = p.status() !! -1
+const sorted = Process("sort", []).output("pear\napple\n") !! ProcessOutput()
+```
+
+A child inherits this program's environment, changed by `set_env` and
+`remove_env`; `clear_env()` starts it from an empty one instead.
+
+`spawn` starts the child with pipes on its stdin, stdout and stderr and
+returns a `ChildProcess` while it runs. `write` sends input, `close_stdin`
+ends it, `read_stdout` and `read_stderr` return the next chunk of output
+("" once the stream ends), `wait` returns the exit code, `is_running` checks
+without blocking, and `kill` stops the child. `wait_output` closes stdin,
+reads both streams until the child exits and returns its `ProcessOutput`;
+use it rather than `wait` when the child writes a lot, because a child
+blocked on a full pipe never exits.
+
+```
+match Process("cat", []).spawn() {
+    case .ok(started) {
+        var child = mv started
+        var _ = child.write("hello\n")
+        const echoed = child.read_stdout() !! ""
+        const rest = child.wait_output() !! ProcessOutput()
+        Console.write(echoed + rest.stdout)
+    }
+    case .fail(e) -> Console.write_line("could not start cat")
+}
+```
+
+`Process.shell(command)` runs `command` with `/bin/sh -c`, for pipes, globs
+and redirection. The shell interprets all of `command`, so never build it
+from untrusted text; `run` is the safe form.
+
+```
+const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
+```
+
+Reads and waits block the calling thread (inside a `Fiber` too). On the JS
+backend, processes run through Node's `child_process`: a child runs when its
+output or exit code is first needed, with everything written to it so far as
+its stdin, so writing and then reading works but a back-and-forth
+conversation does not. In a browser every start fails with `unsupported`.
 
 ## Concurrency
 

@@ -35,8 +35,12 @@ const __stderr = (s) => {
 const __read_stdin = () => "";
 const __exit = (code) => {
 	throw new Error("__nomen_exit:" + code);
-};`
-			: `import { readFileSync } from "node:fs";
+};
+// No processes in a browser: System.Process reports ProcessError.unsupported.
+const __node = null;`
+			: `import { spawnSync } from "node:child_process";
+import { accessSync, constants as fs_constants, readFileSync, statSync } from "node:fs";
+import { constants as os_constants } from "node:os";
 
 const __out = (s) => process.stdout.write(String(s));
 const __stderr = (s) => process.stderr.write(String(s));
@@ -47,7 +51,9 @@ const __read_stdin = () => {
 		return "";
 	}
 };
-const __exit = (code) => process.exit(code);`;
+const __exit = (code) => process.exit(code);
+// What System.Process needs from Node (null on the browser target).
+const __node = { spawnSync, accessSync, statSync, fs_constants, os_constants, env: process.env };`;
 
 	return `${header}
 
@@ -539,6 +545,192 @@ function __skip(what) {
 		__stderr("js backend: skipping unavailable feature: " + what + "\\n");
 	}
 	return undefined;
+}
+
+// --- Process (System.ProcessOs primitives) ---------------------------------
+// The native backends talk to real pipes; here a child runs through
+// spawnSync the first time its output or exit status is needed, with
+// everything written to its stdin so far as the input. Reads then serve the
+// captured output. So write-then-read works, but a conversation (read a
+// reply, then write more) does not: the child has already finished.
+// Fake descriptors map back to the child: 1000 + 3 * id + stream.
+const __proc_children = new Map();
+const __proc_fds = new Map();
+let __proc_next_id = 1;
+
+function __proc_unsupported_code() {
+	return -1n;
+}
+
+function __proc_bad_cwd_code() {
+	return -2n;
+}
+
+function __proc_entries(packed, count) {
+	return packed.split("\\0").slice(0, Number(count));
+}
+
+// 0 when \`program\` resolves to an executable file (on PATH unless it has a
+// '/'), else the errno the native spawn would report.
+function __proc_resolve(program, env, cwd) {
+	const candidates = program.includes("/")
+		? [program.startsWith("/") || !cwd ? program : cwd + "/" + program]
+		: (env.PATH ?? "").split(":").filter((d) => d).map((d) => d + "/" + program);
+	let denied = false;
+	for (const file of candidates) {
+		try {
+			if (!__node.statSync(file).isFile()) continue;
+		} catch (e) {
+			continue;
+		}
+		try {
+			__node.accessSync(file, __node.fs_constants.X_OK);
+			return 0n;
+		} catch (e) {
+			denied = true;
+		}
+	}
+	return denied ? 13n : 2n;
+}
+
+function __proc_spawn(argv, argc, envp, envc, cwd, in_mode, out_mode, err_mode, pid, in_fd, out_fd, err_fd) {
+	pid.v = -1n;
+	in_fd.v = -1n;
+	out_fd.v = -1n;
+	err_fd.v = -1n;
+	if (!__node) return -1n;
+	const args = __proc_entries(argv, argc);
+	let env = __node.env;
+	if (envc >= 0n) {
+		env = {};
+		for (const entry of __proc_entries(envp, envc)) {
+			const eq = entry.indexOf("=");
+			if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1);
+		}
+	}
+	if (cwd !== "") {
+		try {
+			if (!__node.statSync(cwd).isDirectory()) return -2n;
+		} catch (e) {
+			return -2n;
+		}
+	}
+	const found = __proc_resolve(args[0], env, cwd);
+	if (found !== 0n) return found;
+	const id = __proc_next_id++;
+	const child = {
+		args,
+		env,
+		cwd: cwd === "" ? undefined : cwd,
+		modes: [in_mode, out_mode, err_mode],
+		input: [],
+		ran: false,
+		code: 0,
+		output: ["", "", ""],
+		offsets: [0, 0, 0],
+	};
+	__proc_children.set(id, child);
+	const fds = [in_fd, out_fd, err_fd];
+	for (let stream = 0; stream < 3; stream++) {
+		if (child.modes[stream] !== 1n) continue;
+		const fd = 1000 + 3 * id + stream;
+		__proc_fds.set(fd, { child, stream });
+		fds[stream].v = BigInt(fd);
+	}
+	pid.v = BigInt(id);
+	// Nothing can be written to it: run it now, in order with our own output.
+	if (in_mode !== 1n) __proc_run(child);
+	return 0n;
+}
+
+function __proc_run(child) {
+	if (child.ran) return;
+	child.ran = true;
+	const stdio = child.modes.map((m) => (m === 1n ? "pipe" : m === 2n ? "ignore" : "inherit"));
+	const r = __node.spawnSync(child.args[0], child.args.slice(1), {
+		cwd: child.cwd,
+		env: child.env,
+		input: child.modes[0] === 1n ? child.input.join("") : undefined,
+		stdio,
+		encoding: "utf8",
+		maxBuffer: Infinity,
+	});
+	child.output[1] = r.stdout ?? "";
+	child.output[2] = r.stderr ?? "";
+	if (r.status !== null && r.status !== undefined) child.code = r.status;
+	else if (r.signal) child.code = 128 + (__node.os_constants.signals[r.signal] ?? 0);
+	else child.code = 127;
+}
+
+function __proc_write_all(fd, data) {
+	const entry = __proc_fds.get(Number(fd));
+	if (!entry || entry.stream !== 0) return 9n;
+	if (entry.child.ran) return 32n;
+	entry.child.input.push(data);
+	return 0n;
+}
+
+function __proc_read_some(fd, max, err) {
+	err.v = 0n;
+	const entry = __proc_fds.get(Number(fd));
+	if (!entry || entry.stream === 0) {
+		err.v = 9n;
+		return "";
+	}
+	const { child, stream } = entry;
+	__proc_run(child);
+	const start = child.offsets[stream];
+	const chunk = child.output[stream].slice(start, start + Number(max));
+	child.offsets[stream] = start + chunk.length;
+	return chunk;
+}
+
+function __proc_close_fd(fd) {
+	__proc_fds.delete(Number(fd));
+}
+
+function __proc_wait_readable(a, b) {
+	let mask = 0n;
+	for (const [fd, bit] of [[a, 1n], [b, 2n]]) {
+		const entry = __proc_fds.get(Number(fd));
+		if (!entry) continue;
+		__proc_run(entry.child);
+		mask |= bit;
+	}
+	return mask;
+}
+
+function __proc_wait_pid(pid, block, exit_code) {
+	const child = __proc_children.get(Number(pid));
+	if (!child) return -10n;
+	if (!block && !child.ran) return 1n;
+	__proc_run(child);
+	exit_code.v = BigInt(child.code);
+	return 0n;
+}
+
+function __proc_send_signal(pid, sig) {
+	const child = __proc_children.get(Number(pid));
+	if (!child) return 3n;
+	if (!child.ran) {
+		// Killed before it ever ran: it never runs.
+		child.ran = true;
+		child.code = 128 + Number(sig);
+	}
+	return 0n;
+}
+
+function __proc_env_entries() {
+	if (!__node) return [];
+	return Object.entries(__node.env).map(([k, v]) => k + "=" + v);
+}
+
+function __proc_env_count() {
+	return BigInt(__proc_env_entries().length);
+}
+
+function __proc_env_at(i) {
+	return __proc_env_entries()[Number(i)] ?? "";
 }
 
 // --- Console --------------------------------------------------------------

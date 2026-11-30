@@ -856,3 +856,46 @@ broken copy never runs; a caller that doesn't inline it would get 0. The
 in-loop dead-def pass now deletes the orphaned adds, which is how this
 showed up. Look at the emit-time promotion of `total` (the `x8` claim) and
 the VN temps on this shape.
+
+## Process: park fibers instead of blocking
+
+`System.Process` / `ChildProcess` (core/System/ProcessOs.nm) block the calling
+thread in `read`, `poll` and `waitpid`, inside a `Fiber` too. The netpoller
+hook Tcp uses (`__nomen_io_wait`, src/build_c/build_spawn_node.ts and the
+aarch64 twin) would let pipe reads park instead: put the parent's pipe ends in
+O_NONBLOCK and wait on EAGAIN. Two snags: `__nomen_io_wait` is `static` in the
+C runtime and only reachable from raw C (Tcp's aarch64 arms are companion C,
+which AGENTS.md now reserves for UI), so it needs a foreign-callable entry
+point; and child exit has no fd to poll — use a SIGCHLD self-pipe, or on macOS
+an EVFILT_PROC kqueue event, so `wait` can park too.
+
+## Compiler issues found while adding System.Process
+
+Worked around in core/System/Process*.nm; each reproduces in a small program.
+
+- **Constructor overloads with an array parameter don't resolve.** A struct
+  with `#init(string, Array<string>)` and `#init(string)` reports "Too many
+  parameters" for the two-argument call (also with `string[]`, `int[]`).
+  `Process` has a single constructor because of this.
+- **`T ! E` return lifting is skipped in some System methods.** In
+  `ChildProcess.write`/`read_stdout`/`kill`/`wait`/`wait_output`, bare
+  `return value` / `return .case` failed with "Type mismatch in return: X
+  (expected Result_…)" when user code called the method directly, while the
+  same method compiled when reached only through other library code, and
+  identical user-code methods lift fine. The methods now return explicit
+  `Result.ok`/`Result.fail`/`UnitResult.*`.
+- **JS backend: postfix `!` isn't lowered.** `x()!` in library code becomes
+  `__skip("postfix ! propagation")` (undefined). `Process`/`ChildProcess` use
+  explicit `match` instead.
+- **C backend: string ownership into a library constructor.** Passing a
+  literal to a library `#init(ref self, mv string program, …)` from another
+  library function (`Process("/bin/sh", …)` in `Process.shell`) emitted
+  `free()` of the literal at scope exit. Separately, `["-c", mv command]`
+  where `command` is a borrowed `string` parameter was accepted, and the
+  array's auto-free then freed the caller's string. `Process` now takes
+  `string program` and copies; `shell` passes `command.to_string()`.
+- **aarch64: reassigning from a constructor with a string-array argument
+  passes null.** `var c = Cmd(["a"], 3)` then `c = Cmd(["q"], 7)` (with
+  `#init(ref self, Array<string> args, int k)`) calls `Cmd_init` with
+  `x1 = 0` and crashes; the declaration form works (fixed in
+  build_declaration_node's ctor-arg pairing in the same change).

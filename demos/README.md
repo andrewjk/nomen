@@ -98,3 +98,13 @@ section exercises the Tier 3
 pure-Nomen compositions — NumberInput (TextBox + Stepper, hundredths),
 OtpInput (five SecureFields), Pagination (page state driven from
 hit-tests), and Form (a GroupBox with label rows composed on top).
+
+## Process
+
+A console program (no window) that drives `System.Process`: it runs `uname`
+and captures its output, passes arguments containing quotes and `;` straight
+to `echo` (no shell, so nothing is interpreted), pipes words through `sort`
+via a spawned child's stdin, starts a shell in `/` with an extra environment
+variable, matches `ProcessError.not_found` for a missing program, and kills a
+`sleep 60` child (exit code 137). Run it with `nomen run` from
+`demos/process`; it behaves the same on the aarch64, C and JS backends.

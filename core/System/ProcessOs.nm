@@ -1,0 +1,551 @@
+// ProcessOs — the OS primitive layer under `Process` and `ChildProcess`.
+//
+// Everything platform-specific about starting and talking to a child process
+// lives here. It is written once in plain Nomen over `foreign func` libc calls
+// and `unsafe` pointer work, so the same body serves the C and aarch64
+// backends; only the few calls that differ by platform (errno, environ, the
+// close-on-exec setup, the deprecated chdir spelling) are small per-target
+// raw helpers. Signatures are scalar- and string-only on purpose: the JS
+// backend maps each primitive onto Node's `child_process` in its runtime
+// prelude (`__proc_*` in src/build_js/runtime.ts), and lowers
+// `Process`/`ChildProcess` from their Nomen bodies like any other library
+// code.
+//
+// Conventions:
+// - Results are errnos: 0 is success, a positive value is the OS error, and
+//   two negative codes are ours — `unsupported_code` (the target can't
+//   spawn) and `bad_cwd_code` (the working directory doesn't exist).
+// - Lists cross the boundary packed: argv and envp are one string of
+//   NUL-terminated entries ("git\0status\0"), so every entry pointer the
+//   spawn hands the OS points straight into the packed buffer.
+// - Stdio modes: 0 inherit the parent's stream, 1 a pipe, 2 /dev/null.
+// - Everything blocks the calling thread; see FOLLOWUP.md for the
+//   fiber-parking version.
+//
+// `internal`: the System library's own building block, not user surface.
+internal struct ProcessOs {
+	// ---- libc ----
+	// POSIX calls common to macOS and Linux. C `int` results come back through
+	// `cint` (the aarch64 adapter hands back the raw w0 bits, so -1 arrives
+	// zero-extended); platform-specific calls live in the raw helpers below.
+	foreign func pipe = (uint64 fds, out int)
+	foreign func close = (int fd, out int)
+	foreign func read = (int fd, uint64 buffer, int count, out int)
+	foreign func write = (int fd, uint64 buffer, int count, out int)
+	foreign func waitpid = (int pid, uint64 status, int options, out int)
+	foreign func kill = (int pid, int sig, out int)
+	foreign func poll = (uint64 fds, int count, int timeout, out int)
+	foreign func signal = (int sig, uint64 handler, out uint64)
+	foreign func opendir = (string path, out uint64)
+	foreign func fflush = (uint64 stream, out int)
+	foreign func closedir = (uint64 dir, out int)
+	foreign func posix_spawnp = (uint64 pid, uint64 file, uint64 actions, uint64 attrs, uint64 argv, uint64 envp, out int)
+	foreign func posix_spawn_file_actions_init = (uint64 actions, out int)
+	foreign func posix_spawn_file_actions_destroy = (uint64 actions, out int)
+	foreign func posix_spawn_file_actions_adddup2 = (uint64 actions, int fd, int target, out int)
+	foreign func posix_spawn_file_actions_addclose = (uint64 actions, int fd, out int)
+	foreign func posix_spawn_file_actions_addopen = (uint64 actions, int fd, string path, int flags, int mode, out int)
+	foreign func posix_spawnattr_init = (uint64 attrs, out int)
+	foreign func posix_spawnattr_destroy = (uint64 attrs, out int)
+
+	/**
+	 * `spawn`'s code when this target can't start processes.
+	 **/
+	internal func unsupported_code = (out int) => -1
+
+	/**
+	 * `spawn`'s code when the working directory doesn't exist.
+	 **/
+	internal func bad_cwd_code = (out int) => -2
+
+	/**
+	 * A C `int` result as a signed Nomen int.
+	 **/
+	func cint = (int v, out int) {
+		var r = v & 4294967295
+		if r >= 2147483648 {
+			r = r - 4294967296
+		}
+		return r
+	}
+
+	/**
+	 * The calling thread's errno.
+	 **/
+	func errno = (out int) {
+		#if META.arch == "c" {
+			#raw("file") {
+				#include <dirent.h>
+				#include <errno.h>
+				#include <fcntl.h>
+				#include <poll.h>
+				#include <signal.h>
+				#include <spawn.h>
+				#include <sys/wait.h>
+				#ifdef __linux__
+				// glibc only declares this under _GNU_SOURCE (2.29+).
+				extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *);
+				#endif
+			}
+		}
+		#if META.arch == "c" {
+			#raw {
+				return errno;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				bl ___error
+				ldrsw x0, [x0]
+				b .return_ProcessOs_errno
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * The parent's environment block (`char**`).
+	 **/
+	func environ_block = (out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				extern char **environ;
+				return (unsigned long long)environ;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				bl __NSGetEnviron
+				ldr x0, [x0]
+				b .return_ProcessOs_environ_block
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * Keep `fd` open in the child: on macOS, POSIX_SPAWN_CLOEXEC_DEFAULT closes every
+	 * descriptor the file actions don't name. Nothing to do elsewhere.
+	 **/
+	func inherit_fd = (uint64 actions, int fd) {
+		#if META.arch == "c" {
+			#raw {
+				#ifdef __APPLE__
+				posix_spawn_file_actions_addinherit_np((posix_spawn_file_actions_t *)(size_t)actions, (int)fd);
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				bl _posix_spawn_file_actions_addinherit_np
+			}
+		}
+	}
+
+	/**
+	 * Have the child start in `path` (a NUL-terminated copy).
+	 **/
+	func add_chdir = (uint64 actions, string path) {
+		#if META.arch == "c" {
+			#raw {
+				// The _np spelling works on every macOS since 10.15 and glibc 2.29;
+				// macOS 26 deprecates it for the newer POSIX name.
+				#pragma GCC diagnostic push
+				#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+				posix_spawn_file_actions_addchdir_np((posix_spawn_file_actions_t *)(size_t)actions, path.ptr);
+				#pragma GCC diagnostic pop
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// actions = x0, path = (x1 ptr, x2 len).
+				bl _posix_spawn_file_actions_addchdir_np
+			}
+		}
+	}
+
+	/**
+	 * Mark the spawn attributes so the child inherits only the descriptors the file
+	 * actions name (macOS POSIX_SPAWN_CLOEXEC_DEFAULT). Linux gets the same effect from
+	 * close-on-exec pipes (`open_pipe`).
+	 **/
+	func close_other_fds = (uint64 attrs) {
+		#if META.arch == "c" {
+			#raw {
+				#ifdef __APPLE__
+				posix_spawnattr_setflags((posix_spawnattr_t *)(size_t)attrs, POSIX_SPAWN_CLOEXEC_DEFAULT);
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov w1, #0x4000
+				bl _posix_spawnattr_setflags
+			}
+		}
+	}
+
+	/**
+	 * A malloc'd NULL-terminated pointer array over the `count` NUL-terminated entries
+	 * packed in `packed`. The entries point into `packed`, which must outlive the array.
+	 **/
+	func entry_array = (view string packed, int count, out uint64) {
+		const block = calloc(count + 1, 8)
+		unsafe {
+			const base = (packed as ptr char) as uint64
+			var ptr uint64 slots = block as ptr uint64
+			var start = 0
+			var n = 0
+			var i = 0
+			while i < packed.length && n < count; i += 1 {
+				if packed.at(i) == 0 as char {
+					slots[n] = base + start
+					n += 1
+					start = i + 1
+				}
+			}
+		}
+		return block
+	}
+
+	/**
+	 * Wire one stdio stream (`fd` 0, 1 or 2) of the child into `actions`. `pipe_end` is
+	 * the child's end of the pipe and `parent_end` the parent's, both -1 when the mode
+	 * isn't a pipe.
+	 **/
+	func wire = (uint64 actions, int fd, int mode, int pipe_end, int parent_end) {
+		switch {
+			case mode == 1 {
+				var _ = ProcessOs.posix_spawn_file_actions_adddup2(actions, pipe_end, fd)
+				var _ = ProcessOs.posix_spawn_file_actions_addclose(actions, pipe_end)
+				var _ = ProcessOs.posix_spawn_file_actions_addclose(actions, parent_end)
+			}
+			case mode == 2 {
+				// O_RDONLY is 0 and O_WRONLY 1 on every supported platform.
+				var flags = 1
+				if fd == 0 {
+					flags = 0
+				}
+				var _ = ProcessOs.posix_spawn_file_actions_addopen(actions, fd, "/dev/null", flags, 0)
+			}
+			case _ {
+				ProcessOs.inherit_fd(actions, fd)
+			}
+		}
+	}
+
+	/**
+	 * Open a pipe into `fds[slot]` (read end) and `fds[slot + 1]` (write end). Both ends
+	 * are close-on-exec, so no other child inherits them. 0 or the errno.
+	 **/
+	func open_pipe = (uint64 fds, int slot, out int) {
+		#if META.arch == "c" {
+			#raw {
+				int *p = (int *)(size_t)fds + slot;
+				#ifdef __linux__
+				int rc = pipe2(p, O_CLOEXEC);
+				#else
+				// macOS: POSIX_SPAWN_CLOEXEC_DEFAULT keeps pipes out of other children.
+				int rc = pipe(p);
+				#endif
+				return rc == 0 ? 0 : errno;
+			}
+		}
+		#if META.arch == "aarch64" {
+			// macOS: POSIX_SPAWN_CLOEXEC_DEFAULT keeps pipes out of other children.
+			if ProcessOs.cint(ProcessOs.pipe(fds + (slot * 4) as uint64)) != 0 {
+				return ProcessOs.errno()
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * Start `argv` (packed, `argc` entries, the first being the program, looked up on
+	 * `PATH`) with the packed `envp` (`envc` entries; -1 inherits the parent's) in `cwd`
+	 * ("" inherits). Stdio modes per stream: 0 inherit, 1 pipe, 2 /dev/null. On success
+	 * returns 0 and sets `pid` and the parent's pipe ends (-1 for streams that aren't
+	 * piped); otherwise returns the errno, or `bad_cwd_code`.
+	 **/
+	internal func spawn = (
+		view string argv,
+		int argc,
+		view string envp,
+		int envc,
+		view string cwd,
+		int in_mode,
+		int out_mode,
+		int err_mode,
+		ref int pid,
+		ref int in_fd,
+		ref int out_fd,
+		ref int err_fd,
+		out int
+	) {
+		pid = -1
+		in_fd = -1
+		out_fd = -1
+		err_fd = -1
+		if cwd.length > 0 {
+			const dir = ProcessOs.opendir(cwd.copy())
+			if dir == 0 {
+				return ProcessOs.bad_cwd_code()
+			}
+			var _ = ProcessOs.closedir(dir)
+		}
+		if in_mode == 0 || out_mode == 0 || err_mode == 0 {
+			// The child shares our streams: write out what we've buffered first, so
+			// output appears in the order it was produced.
+			var _ = ProcessOs.fflush(0)
+		}
+		// Six C ints: stdin (read, write), stdout (read, write), stderr (read, write).
+		const fds = malloc(24)
+		var rc = 0
+		unsafe {
+			var ptr int32 f = fds as ptr int32
+			var i = 0
+			while i < 6; i += 1 {
+				f[i] = -1 as int32
+			}
+			if in_mode == 1 {
+				rc = ProcessOs.open_pipe(fds, 0)
+			}
+			if rc == 0 && out_mode == 1 {
+				rc = ProcessOs.open_pipe(fds, 2)
+			}
+			if rc == 0 && err_mode == 1 {
+				rc = ProcessOs.open_pipe(fds, 4)
+			}
+			if rc == 0 {
+				// posix_spawn_file_actions_t / posix_spawnattr_t are a pointer on
+				// macOS and a small struct on Linux; 256 bytes covers both.
+				const actions = calloc(1, 256)
+				const attrs = calloc(1, 256)
+				var _ = ProcessOs.posix_spawn_file_actions_init(actions)
+				var _ = ProcessOs.posix_spawnattr_init(attrs)
+				ProcessOs.close_other_fds(attrs)
+				ProcessOs.wire(actions, 0, in_mode, f[0] as int, f[1] as int)
+				ProcessOs.wire(actions, 1, out_mode, f[3] as int, f[2] as int)
+				ProcessOs.wire(actions, 2, err_mode, f[5] as int, f[4] as int)
+				if cwd.length > 0 {
+					ProcessOs.add_chdir(actions, cwd.copy())
+				}
+				const args = ProcessOs.entry_array(argv, argc)
+				var env = ProcessOs.environ_block()
+				var env_block = 0 as uint64
+				if envc >= 0 {
+					env_block = ProcessOs.entry_array(envp, envc)
+					env = env_block
+				}
+				const pid_slot = calloc(1, 8)
+				const file = (args as ptr uint64)[0]
+				rc = ProcessOs.cint(ProcessOs.posix_spawnp(pid_slot, file, actions, attrs, args, env))
+				if rc == 0 {
+					pid = (pid_slot as ptr int32)[0] as int
+				}
+				free(pid_slot)
+				free(args)
+				if env_block != 0 {
+					free(env_block)
+				}
+				var _ = ProcessOs.posix_spawn_file_actions_destroy(actions)
+				var _ = ProcessOs.posix_spawnattr_destroy(attrs)
+				free(actions)
+				free(attrs)
+			}
+			// The child's ends belong to the child now; the parent keeps the others
+			// (or closes everything when the spawn failed).
+			var j = 0
+			while j < 6; j += 1 {
+				const fd = f[j] as int
+				const parent_end = j == 1 || j == 2 || j == 4
+				if fd >= 0 && (rc != 0 || !parent_end) {
+					var _ = ProcessOs.close(fd)
+				}
+			}
+			if rc == 0 {
+				in_fd = f[1] as int
+				out_fd = f[2] as int
+				err_fd = f[4] as int
+			}
+		}
+		free(fds)
+		return rc
+	}
+
+	/**
+	 * Write all of `data` to `fd`. 0 or the errno (EPIPE once the reader is gone —
+	 * SIGPIPE is ignored so a dead child can't kill the parent).
+	 **/
+	internal func write_all = (int fd, view string data, out int) {
+		// SIG_IGN for SIGPIPE.
+		var _ = ProcessOs.signal(13, 1)
+		var done = 0
+		unsafe {
+			const base = (data as ptr char) as uint64
+			while done < data.length {
+				const n = ProcessOs.write(fd, base + done as uint64, data.length - done)
+				if n < 0 {
+					const err = ProcessOs.errno()
+					// EINTR: try again.
+					if err != 4 {
+						return err
+					}
+				} else {
+					done += n
+				}
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * Read up to `max` bytes from `fd`, blocking until some arrive. "" at end of stream;
+	 * on failure "" with `err` set to the errno (0 otherwise).
+	 **/
+	internal func read_some = (int fd, int max, ref int err, mv out string) {
+		err = 0
+		var sb = StringBuilder()
+		sb.ensure(max + 1)
+		var n = -1
+		while n < 0 {
+			n = ProcessOs.read(fd, sb.data, max)
+			if n < 0 {
+				const e = ProcessOs.errno()
+				if e != 4 {
+					err = e
+					return ""
+				}
+			}
+		}
+		sb.len = n
+		return sb.to_string()
+	}
+
+	/**
+	 * Close `fd` (ignored when it's -1).
+	 **/
+	internal func close_fd = (int fd) {
+		if fd >= 0 {
+			var _ = ProcessOs.close(fd)
+		}
+	}
+
+	/**
+	 * Block until `a` or `b` is readable (or at end of stream). The result has bit 0 set
+	 * when `a` is ready and bit 1 when `b` is; a closed side (-1) is never reported.
+	 **/
+	internal func wait_readable = (int a, int b, out int) {
+		// Two struct pollfd { int fd; short events; short revents; }.
+		const fds = calloc(2, 8)
+		var mask = 0
+		unsafe {
+			var ptr int32 words = fds as ptr int32
+			var ptr int16 halves = fds as ptr int16
+			words[0] = a as int32
+			words[2] = b as int32
+			// POLLIN; poll ignores negative fds.
+			halves[2] = 1 as int16
+			halves[6] = 1 as int16
+			var rc = -1
+			while rc < 0 {
+				rc = ProcessOs.cint(ProcessOs.poll(fds, 2, -1))
+				if rc < 0 && ProcessOs.errno() != 4 {
+					rc = 0
+				}
+			}
+			if a >= 0 && halves[3] != 0 as int16 {
+				mask = mask | 1
+			}
+			if b >= 0 && halves[7] != 0 as int16 {
+				mask = mask | 2
+			}
+		}
+		free(fds)
+		return mask
+	}
+
+	/**
+	 * Wait for `pid` to exit (`block` false: only check). Returns 0 with `exit_code` set
+	 * when it has exited — the exit status, or 128 + the signal number when a signal ended
+	 * it — 1 when it is still running, or -errno.
+	 **/
+	internal func wait_pid = (int pid, bool block, ref int exit_code, out int) {
+		const status = calloc(1, 8)
+		var options = 1
+		if block {
+			options = 0
+		}
+		var result = 1
+		var rc = -1
+		while rc < 0 {
+			rc = ProcessOs.cint(ProcessOs.waitpid(pid, status, options))
+			if rc < 0 {
+				const e = ProcessOs.errno()
+				if e != 4 {
+					free(status)
+					return -e
+				}
+			}
+		}
+		if rc == pid {
+			unsafe {
+				const code = (status as ptr int32)[0] as int
+				const sig = code & 127
+				if sig == 0 {
+					exit_code = (code >> 8) & 255
+				} else {
+					exit_code = 128 + sig
+				}
+			}
+			result = 0
+		}
+		free(status)
+		return result
+	}
+
+	/**
+	 * Send signal `sig` to `pid`. 0 or the errno.
+	 **/
+	internal func send_signal = (int pid, int sig, out int) {
+		if ProcessOs.cint(ProcessOs.kill(pid, sig)) != 0 {
+			return ProcessOs.errno()
+		}
+		return 0
+	}
+
+	/**
+	 * How many entries the parent's environment has.
+	 **/
+	internal func env_count = (out int) {
+		const block = ProcessOs.environ_block()
+		var n = 0
+		unsafe {
+			var ptr uint64 slots = block as ptr uint64
+			while slots[n] != 0 as uint64 {
+				n += 1
+			}
+		}
+		return n
+	}
+
+	/**
+	 * The parent's environment entry `i` ("NAME=value").
+	 **/
+	internal func env_at = (int i, mv out string) {
+		var sb = StringBuilder()
+		unsafe {
+			var ptr uint64 slots = ProcessOs.environ_block() as ptr uint64
+			const entry = slots[i]
+			var ptr char text = entry as ptr char
+			var n = 0
+			while text[n] != 0 as char {
+				n += 1
+			}
+			sb.ensure(n + 1)
+			var _ = memcpy(sb.data, entry, n)
+			sb.len = n
+		}
+		return sb.to_string()
+	}
+}

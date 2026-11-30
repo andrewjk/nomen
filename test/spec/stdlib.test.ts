@@ -31,6 +31,56 @@ Console.write_line(Ansi.bold(Ansi.green("success")))
 	});
 });
 
+describe("spec: process", () => {
+	test("Process.run captures the output", () => {
+		const input = `
+match Process.run("git", ["status", "--short"]) {
+    case .ok(res) -> Console.write(res.stdout)
+    case .fail(e) -> Console.write_line("could not start git")
+}
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("a Process with arguments, cwd and environment", () => {
+		const input = `
+var p = Process("make", ["test"])
+p.arg("--quiet")
+p.cwd = "build"
+p.set_env("CI", "1")
+p.remove_env("DEBUG")
+
+const res = p.output() !! ProcessOutput()
+const code = p.status() !! -1
+const sorted = Process("sort", []).output("pear\\napple\\n") !! ProcessOutput()
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("spawn a child and talk to it through pipes", () => {
+		const input = `
+match Process("cat", []).spawn() {
+    case .ok(started) {
+        var child = mv started
+        var _ = child.write("hello\\n")
+        const echoed = child.read_stdout() !! ""
+        const rest = child.wait_output() !! ProcessOutput()
+        Console.write(echoed + rest.stdout)
+    }
+    case .fail(e) -> Console.write_line("could not start cat")
+}
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("Process.shell", () => {
+		const input = `
+const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+});
+
 describe("spec: json serde", () => {
 	test("json_decode_into / json_encode round-trip a typed struct", () => {
 		const input = `

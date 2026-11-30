@@ -139,6 +139,16 @@ function build_method_call(
 		if (target_type === "int" && name === "parse") return `__parse_int(${args[0]})`;
 		if (target_type === "Time") return time_call(name, args);
 		if (target_type === "Utf8") return utf8_call(name, args);
+		// The OS layer under System.Process: each primitive is a runtime
+		// function over Node's child_process (`__proc_*` in runtime.ts).
+		if (target_type === "ProcessOs") {
+			return call_with_refs(
+				status,
+				access.params,
+				access.ref_param_indices,
+				(arg_exprs) => `__proc_${name}(${arg_exprs.join(", ")})`,
+			);
+		}
 		const static_concurrency = concurrency_method(
 			library_base_name(target_type),
 			name,

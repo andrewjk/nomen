@@ -770,7 +770,10 @@ export function build_constructor_params(
 				if (field && is_nullable_scalar_type(field.type, status)) nullable_scalar = true;
 			}
 		}
-		const is_pair = pt === "string" || lit || is_view || nullable_scalar;
+		// A string ARRAY (`Array<string>` / `string[]`, also typed
+		// name="string") is one buffer-pointer slot, as in the callee prologue.
+		const is_string_pair = pt === "string" && !(p as any).type?.is_array;
+		const is_pair = is_string_pair || lit || is_view || nullable_scalar;
 		arg_pair.push(is_pair);
 		arg_is_view.push(is_view);
 		arg_is_nullable_scalar.push(nullable_scalar);

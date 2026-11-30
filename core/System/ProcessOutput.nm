@@ -1,0 +1,35 @@
+/**
+ * What a finished child process left behind: its exit code and everything it wrote to
+ * stdout and stderr.
+ *
+ * ```
+ * const res = Process.run("git", ["status", "--short"]) !! ProcessOutput()
+ * if res.success() {
+ *     Console.write(res.stdout)
+ * } else {
+ *     Console.write_line("git failed (\{res.exit_code}): \{res.stderr}")
+ * }
+ * ```
+ *
+ * `exit_code` is the code the program exited with; when a signal ended it, the code is
+ * 128 plus the signal number (the shell convention — 137 for `kill`).
+ **/
+pub mv struct ProcessOutput {
+	/**
+	 * The exit code: 0 for success, or 128 + the signal number when a signal ended it.
+	 **/
+	pub var exit_code = 0
+	/**
+	 * Everything the child wrote to its stdout.
+	 **/
+	pub mv stdout = ""
+	/**
+	 * Everything the child wrote to its stderr.
+	 **/
+	pub mv stderr = ""
+
+	/**
+	 * Whether the child exited with code 0.
+	 **/
+	pub func success = (self, out bool) => self.exit_code == 0
+}
