@@ -8,7 +8,12 @@ import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { resolve_case_enum_type } from "./case_enum.ts";
 import is_visible from "./is_visible.ts";
-import { accessor_context, decl_namespace } from "./namespaces.ts";
+import {
+	accessor_context,
+	decl_namespace,
+	report_not_imported,
+	user_type_name,
+} from "./namespaces.ts";
 import resolve_declared_type from "./resolve_declared_type.ts";
 import type_name from "./type_name.ts";
 
@@ -130,13 +135,15 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 				!status.reported_scope_errors?.has(key) &&
 				!is_visible(decl_ns, vis, accessor_ns, imports)
 			) {
-				status.reported_scope_errors?.add(key);
 				if (vis === "pub") {
-					add_error(status, `Namespace ${decl_ns} is not imported: ${type.name}`, start);
+					// Only the import is missing: report it once per file and
+					// keep resolving, so uses of the type don't cascade.
+					report_not_imported(status, ctx, decl_ns, user_type_name(type.name, status), start);
 				} else {
+					status.reported_scope_errors?.add(key);
 					add_error(status, `Can't access ${vis} type: ${type.name}`, start);
+					return false;
 				}
-				return false;
 			}
 		}
 		type.name = declared.name;

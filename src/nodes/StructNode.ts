@@ -50,6 +50,9 @@ export default class StructNode extends BaseNode {
 	 * resolution matches against `source_name ?? name`.
 	 */
 	source_name?: string;
+	/** On a monomorphized struct (`List_int`): the generic it was stamped
+	 *  from (`List`) — the name diagnostics show the user. */
+	generic_name?: string;
 	/**
 	 * Compile-time pragmas parsed INSIDE the body — `#if`/`#switch` target
 	 * selection and `#for` reflection loops over members (the stage-3 gap:

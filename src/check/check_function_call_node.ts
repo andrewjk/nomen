@@ -790,6 +790,7 @@ export function monomorphize(
 	// names) so downstream consumers — e.g. specialize_function's inference
 	// substitution — see concrete, resolvable type names.
 	mono_struct.source_type_args = flat_args;
+	mono_struct.generic_name = generic_struct.source_name ?? generic_struct.name;
 	mono_struct.attrs = generic_struct.attrs;
 	mono_struct.is_class = generic_struct.is_class;
 	// STRUCT_PLAN_3 B1 full cutover: a mono's ownership is DERIVED from its

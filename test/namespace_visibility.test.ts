@@ -53,11 +53,10 @@ pub func main = () {
 	Console.write_line(s.width.to_string())
 }
 `);
-		// Per-item gating: the constructor and each field access report.
+		// One missing import, one error: the first use reports with the fix,
+		// and later uses (the field accesses) don't repeat it.
 		expect(errors).toEqual([
-			"Namespace System::Controls is not imported: Size",
-			"Namespace System::Controls is not imported: width",
-			"Namespace System::Controls is not imported: width",
+			"Namespace System::Controls is not imported: Size --> add 'import System::Controls' to this file",
 		]);
 	});
 

@@ -73,7 +73,13 @@ import {
 	parse_interp_name,
 } from "./utils/interp_arg_kinds.ts";
 import is_visible from "./utils/is_visible.ts";
-import { accessor_context, decl_is_builtin_scoped, decl_namespace } from "./utils/namespaces.ts";
+import {
+	accessor_context,
+	decl_is_builtin_scoped,
+	decl_namespace,
+	report_not_imported,
+	user_type_name,
+} from "./utils/namespaces.ts";
 import {
 	borrowed_param_transfer_error,
 	enclosing_function_param,
@@ -385,15 +391,18 @@ export default function check_function_call(
 		const ctx = accessor_context(status);
 		if (ctx) {
 			const { ns: accessor_ns, imports } = ctx;
+			// Returns whether resolution may continue. A `pub` callee only
+			// lacks its import: reported once per file, then the call keeps
+			// resolving so later uses don't cascade.
 			const report = (vis: "pub" | "private" | "internal", decl_ns: string, name: string) => {
+				if (vis === "pub") {
+					report_not_imported(status, ctx, decl_ns, name, node.start);
+					return true;
+				}
 				const key = `${name}@${accessor_ns}`;
 				if (!status.reported_scope_errors?.has(key)) {
 					status.reported_scope_errors?.add(key);
-					if (vis === "pub") {
-						add_error(status, `Namespace ${decl_ns} is not imported: ${name}`, node.start);
-					} else {
-						add_error(status, `Can't access ${vis} function: ${name}`, node.start);
-					}
+					add_error(status, `Can't access ${vis} function: ${name}`, node.start);
 				}
 				return false;
 			};
@@ -410,7 +419,14 @@ export default function check_function_call(
 					!is_visible(struct_ns, struct_vis, accessor_ns, imports) &&
 					!status.reported_scope_errors?.has(`${struct_name}@${accessor_ns}`)
 				) {
-					return report(struct_vis, struct_ns, node.name);
+					if (
+						!report(
+							struct_vis,
+							struct_ns,
+							struct_vis === "pub" ? user_type_name(struct_name, status) : node.name,
+						)
+					)
+						return false;
 				}
 			} else {
 				const func_ns = decl_namespace(func);
@@ -427,7 +443,12 @@ export default function check_function_call(
 					!receiver_builtin &&
 					!is_visible(func_ns, func_vis, accessor_ns, imports)
 				) {
-					return report(func_vis, func_ns, node.name);
+					const owner = (func.scope as { name?: string } | undefined)?.name ?? target_type?.name;
+					const shown =
+						owner && func_vis === "pub"
+							? `${user_type_name(owner, status)}.${node.name}`
+							: node.name;
+					if (!report(func_vis, func_ns, shown)) return false;
 				}
 			}
 		}

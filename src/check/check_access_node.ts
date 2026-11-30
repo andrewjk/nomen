@@ -50,7 +50,13 @@ import { unwrap_generic_access, wrap_args_for_params } from "./utils/generic_arg
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import is_visible from "./utils/is_visible.ts";
-import { accessor_context, decl_is_builtin_scoped, decl_namespace } from "./utils/namespaces.ts";
+import {
+	accessor_context,
+	decl_is_builtin_scoped,
+	decl_namespace,
+	report_not_imported,
+	user_type_name,
+} from "./utils/namespaces.ts";
 import {
 	is_class_type,
 	is_owning_ref_type,
@@ -686,15 +692,27 @@ function check_access_field_node(
 			!field_builtin
 				? accessor_context(status)
 				: undefined;
-		if (field_ctx) {
+		if (field_ctx && field_ns !== undefined) {
 			const { ns: accessor_ns, imports } = field_ctx;
 			if (!is_visible(field_ns, field_vis, accessor_ns, imports)) {
 				if (field_vis === "pub") {
-					add_error(status, `Namespace ${field_ns} is not imported: ${node.name}`, node.start);
+					// Name the owning type, never the field: a through-Box
+					// access resolves the compiler's `__value` slot.
+					const owner =
+						(field.scope as { name?: string } | undefined)?.name ??
+						field_struct?.name ??
+						target_type.name;
+					report_not_imported(
+						status,
+						field_ctx,
+						field_ns,
+						user_type_name(owner, status),
+						node.start,
+					);
 				} else {
 					add_error(status, `Can't access ${field_vis} field: ${node.name}`, node.start);
+					return false;
 				}
-				return false;
 			}
 		}
 		node.type = field.type;

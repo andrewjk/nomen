@@ -1,3 +1,4 @@
+import add_error from "../../add_error.ts";
 import built_in_types from "../../built_in_types.ts";
 
 /**
@@ -99,7 +100,7 @@ export function decl_is_builtin_scoped(node: unknown): boolean {
  */
 export function accessor_context(
 	status: import("../CheckStatus.ts").default,
-): { ns: string; imports: Set<string> } | undefined {
+): { ns: string; imports: Set<string>; file_id?: number } | undefined {
 	const empty = new Set<string>();
 	const imports_of = (node: { file_id?: number } | undefined): Set<string> =>
 		(node?.file_id !== undefined ? status.namespace_imports?.get(node.file_id) : undefined) ??
@@ -115,16 +116,50 @@ export function accessor_context(
 		// otherwise shadow the enclosing library function's namespace.
 		if (node.node_type === "root") continue;
 		if (node.namespace !== undefined) {
-			return { ns: node.namespace, imports: imports_of(node) };
+			return { ns: node.namespace, imports: imports_of(node), file_id: node.file_id };
 		}
 	}
 	const cf = status.current_function;
 	if (cf?.namespace !== undefined) {
-		return { ns: cf.namespace, imports: imports_of(cf) };
+		return { ns: cf.namespace, imports: imports_of(cf), file_id: cf.file_id };
 	}
 	const scope = status.current_scope_decl as { namespace?: string; file_id?: number } | undefined;
 	if (scope?.namespace !== undefined) {
-		return { ns: scope.namespace, imports: imports_of(scope) };
+		return { ns: scope.namespace, imports: imports_of(scope), file_id: scope.file_id };
 	}
 	return undefined;
+}
+
+/**
+ * The name a diagnostic shows for a type: the generic a monomorphized
+ * struct was stamped from (`List_int` -> `List`), else its source name.
+ */
+export function user_type_name(name: string, status: import("../CheckStatus.ts").default): string {
+	const decl = status.structs.findLast((s) => s.name === name) as
+		| { generic_name?: string; source_name?: string }
+		| undefined;
+	return decl?.generic_name ?? decl?.source_name ?? name;
+}
+
+/**
+ * Report a `pub` declaration whose namespace the accessing file doesn't
+ * import (docs/SCOPING.md). The fix is one `import` line per file, so the
+ * error fires ONCE per (file, namespace) — at the first use — and names the
+ * user-visible declaration plus the import to add. Callers keep resolving
+ * after reporting (the declaration exists; only the import is missing), so
+ * later uses in the file neither repeat the error nor cascade into
+ * unknown-type errors.
+ */
+export function report_not_imported(
+	status: import("../CheckStatus.ts").default,
+	ctx: { ns: string; file_id?: number },
+	decl_ns: string,
+	name: string,
+	start: number,
+): void {
+	const key = `not-imported:${decl_ns}#${ctx.file_id ?? ctx.ns}`;
+	if (status.reported_scope_errors?.has(key)) return;
+	status.reported_scope_errors?.add(key);
+	const hint = decl_ns === ".." ? "" : ` --> add 'import ${decl_ns}' to this file`;
+	add_error(status, `Namespace ${decl_ns} is not imported: ${name}${hint}`, start);
 }
