@@ -40,6 +40,7 @@ export function is_container_borrow_accessor_name(name: string): boolean {
 		name === "at" ||
 		name === "at_or" ||
 		name === "at_or_panic" ||
+		name === "at_or_null" ||
 		name === "first" ||
 		name === "slice" ||
 		name === "get_or" ||

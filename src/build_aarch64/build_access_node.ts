@@ -5,7 +5,7 @@ import find_enum, { find_enum_for_case } from "../build_common/find_enum.ts";
 import { is_fixed_array } from "../build_common/layout.ts";
 import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
-import { has_flag_name } from "../build_common/nullable_struct.ts";
+import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
 	drop_self_written_string_field_records,
 	scan_self_string_field_writes,
@@ -3380,9 +3380,16 @@ function build_access_method(
 		// +blob for enums — the callee writes it through x8).
 		const enum_blob =
 			get_enum_sret_size(ret_type_name, status) ?? get_struct_size(ret_type_name, status);
+		// A nullable STRUCT return also writes its flag word past the blob.
+		const nullable_struct_ret =
+			!!return_struct && is_nullable_struct_type(method_ret_type, status);
 		temp_offset = allocate_stack_space(
 			status,
-			nullable_scalar_ret ? 16 : nullable_enum_ret ? enum_blob + 8 : enum_blob,
+			nullable_scalar_ret
+				? 16
+				: nullable_enum_ret || nullable_struct_ret
+					? enum_blob + 8
+					: enum_blob,
 		);
 		status.stack_offsets!.set(temp_addr, temp_offset);
 		if (nullable_scalar_ret) {

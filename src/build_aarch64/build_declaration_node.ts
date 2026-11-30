@@ -3599,6 +3599,13 @@ function build_declaration(
 					!!node.value &&
 					node.value.node_type === "func_call" &&
 					is_nullable_struct_type((node.value as FunctionCallNode).type, status);
+				// A nullable-struct METHOD call (`xs.at_or_null(i)`) returns
+				// through a scratch sret buffer whose trailing word is the
+				// flag: the copy below carries it over.
+				const value_is_nullable_method_call =
+					!!node.value &&
+					node.value.node_type === "access" &&
+					is_nullable_struct_type(call_result_type(node.value), status);
 				const flag_off = status.stack_offsets!.get(has_flag_name(node.name));
 				if (status.function_return_label && flag_off !== undefined && flag_off >= 0) {
 					emit_asm(status, `str xzr, [x29, #${flag_off}]\n`);
@@ -3615,7 +3622,7 @@ function build_declaration(
 						load_nullable_has(node.value!, "x9", status);
 						ensure_newline(status);
 						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);
-					} else if (!is_null_init && !value_is_nullable_call) {
+					} else if (!is_null_init && !value_is_nullable_call && !value_is_nullable_method_call) {
 						emit_asm(status, `mov x9, #1\n`);
 						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);
 					}
@@ -3759,7 +3766,13 @@ function build_declaration(
 					emit_asm(status, `mov x1, x0\n`);
 				}
 				emit_var_address(status, "x2", node.name);
-				const words = Math.ceil(struct_size / 8);
+				// A nullable-struct method call's sret scratch ends with the
+				// flag word: copy it into the local's `_has` slot too.
+				const copies_flag =
+					nullable_struct &&
+					node.value.node_type === "access" &&
+					is_nullable_struct_type(call_result_type(node.value), status);
+				const words = Math.ceil((struct_size + (copies_flag ? 8 : 0)) / 8);
 				for (let i = 0; i < words; i++) {
 					emit_asm(status, `ldr x3, [x1, #${i * 8}]\n`);
 					emit_asm(status, `str x3, [x2, #${i * 8}]\n`);
@@ -3814,8 +3827,22 @@ function build_declaration(
 							(node as unknown as { borrow_accessor_carrier?: boolean }).borrow_accessor_carrier =
 								true;
 						} else {
+							// A nullable binding (`at_or_null`) holds stale bytes
+							// when null: detach only when its flag is set.
+							const flag_slot = nullable_struct
+								? status.stack_offsets!.get(has_flag_name(node.name))
+								: undefined;
+							const skip =
+								flag_slot !== undefined && flag_slot >= 0
+									? `.Lskip_borrow_strdup_${(status.label_counter = (status.label_counter ?? 0) + 1)}`
+									: undefined;
+							if (skip) {
+								emit_asm(status, `ldr x9, [x29, #${flag_slot}]\n`);
+								emit_asm(status, `cbz x9, ${skip}\n`);
+							}
 							emit_var_address(status, "x2", node.name);
 							emit_owning_field_strdups_at(status, binding_struct.name, "x2");
+							if (skip) emit_asm(status, `${skip}:\n`);
 						}
 					}
 					// A func-typed field of a BORROW-accessor binding shares the

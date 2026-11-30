@@ -86,3 +86,42 @@ Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
 		});
 	});
 });
+
+describe("List.at_or_null", () => {
+	test("elements that own strings", async () => {
+		const input = `
+mv struct Word {
+	mv text = ""
+	var is_op = false
+}
+
+struct Pt {
+	var int x
+}
+
+var words = List<Word>()
+var w = Word()
+w.text = "hello".copy()
+words.push(mv w)
+var i = 0
+while i < 3; i += 1 {
+	const found = words.at_or_null(i)
+	if found != null {
+		Console.write(found.text)
+	}
+	if found == null {
+		Console.write(" none")
+	}
+}
+var pts = List<Pt>()
+pts.push(Pt(3))
+const q = pts.at_or_null(7)
+if q == null {
+	Console.write(" none2")
+}
+`;
+		await build_and_check_output(input, "at_or_null_owning", "hello none none none2", false, {
+			js: true,
+		});
+	});
+});

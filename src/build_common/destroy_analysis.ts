@@ -379,6 +379,7 @@ export function is_pure_borrow_element_load(
 		name === "at" ||
 		name === "at_or" ||
 		name === "at_or_panic" ||
+		name === "at_or_null" ||
 		name === "first" ||
 		name === "slice" ||
 		name === "get_or" ||
