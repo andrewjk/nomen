@@ -44,6 +44,8 @@ export interface DocEntry {
 
 export interface DocModel {
 	root: string;
+	/** Where `nomen docs` writes its markdown (default `<root>/docs`). */
+	out_root?: string;
 	entries: DocEntry[];
 	/** One message per top-level `pub` item without a doc comment. */
 	warnings: string[];
@@ -56,7 +58,7 @@ export interface DocModel {
  */
 export function collect_docs(explicit_in?: string): DocModel {
 	const root = path.resolve(explicit_in || process.cwd());
-	const { files, library, docs_root } = gather_doc_files(root);
+	const { files, library, docs_root, out_root } = gather_doc_files(root);
 	const entries: DocEntry[] = [];
 	const warnings: string[] = [];
 	for (const file of files) {
@@ -81,7 +83,7 @@ export function collect_docs(explicit_in?: string): DocModel {
 			entries.push(entry);
 		}
 	}
-	return { root: docs_root, entries, warnings };
+	return { root: docs_root, out_root, entries, warnings };
 }
 
 /**
@@ -98,7 +100,7 @@ export function run_docs(explicit_in?: string, options: { json?: boolean } = {})
 	}
 	for (const w of model.warnings) console.log(`  warning: ${w}`);
 
-	const out_root = path.join(model.root, "docs");
+	const out_root = model.out_root ?? path.join(model.root, "docs");
 	const by_file = new Map<string, DocEntry[]>();
 	for (const entry of model.entries) {
 		const list = by_file.get(entry.file) ?? [];
@@ -124,13 +126,17 @@ export function run_docs(explicit_in?: string, options: { json?: boolean } = {})
 }
 
 // Decide which files to document. A package.jsonc with `exports` is a library
-// (document every exported file); otherwise document the resolved input file
-// alongside its module siblings.
+// (document every exported file); one with an `entry` (a `nomen init` project,
+// or a package consumed as a dependency) documents the entry's module folder
+// into `<project>/docs/`; otherwise document the resolved input file alongside
+// its module siblings. Dependency checkouts (`.nomen/`) are never documented.
 function gather_doc_files(root: string): {
 	files: string[];
 	library: Library | undefined;
 	docs_root: string;
+	out_root?: string;
 } {
+	let entry_dir: string | undefined;
 	const config_path = path.join(root, "package.jsonc");
 	if (fs.existsSync(config_path)) {
 		try {
@@ -144,13 +150,18 @@ function gather_doc_files(root: string): {
 				}
 				return { files, library: get_library(root), docs_root: root };
 			}
+			if (typeof parsed.entry === "string" && fs.lstatSync(root).isDirectory()) {
+				entry_dir = path.resolve(root, path.dirname(parsed.entry));
+			}
 		} catch {
 			// fall through
 		}
 	}
 
 	// App / single-file mode: one module folder of siblings.
-	const dir = fs.existsSync(root) && fs.lstatSync(root).isDirectory() ? root : path.dirname(root);
+	const dir =
+		entry_dir ??
+		(fs.existsSync(root) && fs.lstatSync(root).isDirectory() ? root : path.dirname(root));
 	let files: string[] = [];
 	try {
 		files = fs
@@ -160,7 +171,12 @@ function gather_doc_files(root: string): {
 	} catch {
 		// unreadable
 	}
-	return { files, library: resolve_library_for(dir), docs_root: dir };
+	return {
+		files,
+		library: resolve_library_for(dir),
+		docs_root: dir,
+		out_root: entry_dir ? path.join(root, "docs") : undefined,
+	};
 }
 
 function resolve_library_for(dir: string): Library | undefined {

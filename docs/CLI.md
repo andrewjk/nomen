@@ -85,7 +85,10 @@ Parses every `.nm` file in scope and writes one markdown file per source file in
 The set of files documented depends on the target:
 
 - A `package.jsonc` with an `exports` map → a **library**: every exported file is documented, using that package's resolved library.
+- A `package.jsonc` with an `entry` (a `nomen init` project, or a package used as a [dependency](#dependencies)) → the `.nm` files in the entry's folder (`src/`) are documented into `<project>/docs/`.
 - Otherwise → an **app / single-file**: the `.nm` files alongside the resolved input (or in the target folder) are documented together with their module siblings.
+
+Dependencies are not documented — only the project's own files (each is parsed on its own, so calls into a dependency don't affect the output).
 
 ### `init`
 

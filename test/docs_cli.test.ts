@@ -177,6 +177,33 @@ describe("nomen docs", () => {
 		}
 	});
 
+	test("a project with an entry documents its module folder into <project>/docs", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-docs-app-"));
+		const files: Record<string, string> = {
+			"package.jsonc": JSON.stringify({
+				name: "App",
+				entry: "src/main.nm",
+				// A dependency URL must survive comment stripping, and the
+				// checkout under .nomen/ must not be documented.
+				dependencies: { Greet: "https://github.com/someone/greet" },
+			}),
+			"src/main.nm": "pub func main = () {\n\tvar x = 1\n}\n",
+			"src/hi.nm": "/** Say hi. **/\npub func hi = (out int) => greet()\n",
+			".nomen/packages/Greet-0123456789ab/src/greet.nm":
+				"/** Dep. **/\npub func greet = (out int) => 1\n",
+		};
+		for (const [rel, text] of Object.entries(files)) {
+			fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+			fs.writeFileSync(path.join(dir, rel), text);
+		}
+		const model = collect_docs(dir);
+		expect(model.entries.map((e) => e.name).sort()).toEqual(["hi", "main"]);
+		expect(model.out_root).toBe(path.join(dir, "docs"));
+		run_docs(dir);
+		expect(fs.existsSync(path.join(dir, "docs", "hi.md"))).toBe(true);
+		expect(fs.existsSync(path.join(dir, "src", "docs"))).toBe(false);
+	});
+
 	test("--json is a boolean option", () => {
 		expect(parse_args(["docs", "--json"]).json).toBe(true);
 		expect(parse_args(["docs"]).json).toBe(false);

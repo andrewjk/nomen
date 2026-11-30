@@ -830,20 +830,8 @@ which packs its two per-chunk results into one int to work around it.
 Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
 `src/packages.ts`, `cli/src/install.ts`) work in the CLI and compiler. Still to do:
 
-- **VS Code extension / LSP analysis does not see dependencies.** The extension
-  rebuilds the combined source itself (`extension/src/source_map.ts`) rather than
-  calling `src/join.ts`, so `import Allmark` is unresolved in the editor. The fix
-  is to resolve `import <Dependency>` there the same way the joiner does — via
-  `packages_for(file)` from `src/packages.ts` (which reads the lock file and finds
-  `.nomen/packages/` checkouts) — and keying dependency files by absolute path.
-  `src/parse.ts` already derives dependency namespaces itself, so diagnostics
-  will be right once the source includes the files. Left for the session turning
-  the extension into an LSP client. The extension does not need to fetch: the
-  CLI's implicit install (or `nomen install`) puts the checkouts on disk.
 - **allmark does not compile with the current compiler.** The real-network check
   (`"Allmark": { "url": "https://github.com/andrewjk/allmark", "folder": "nomen" }`)
   fetches and locks fine, but allmark's Nomen port uses the old `switch { … } else { … }`
   form (19 errors) and `import System::Text::Regex` (4 errors) — the same 23
   errors as checking that repo standalone. Port allmark to the current syntax.
-- **`nomen docs`** ignores dependencies (it documents the project only), which is
-  probably right, but `nomen docs` on a dependency-using project has not been tried.
