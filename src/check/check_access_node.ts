@@ -6,6 +6,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -935,6 +936,30 @@ export function check_access_function_node(
 					arg_type = new Type(expected.name);
 					arg_type.type_args = expected.type_args;
 				}
+				// No declared type either (`const f = Array.with(a.to_string(), 2)`):
+				// type a probe copy of the argument. Its errors and hoisted temps
+				// are discarded — the real argument is checked with the call. Only a
+				// call is probed (other shapes, like a string `+`, leave ownership
+				// state behind), and never one holding a `mv` (the probe would
+				// record the move).
+				const first_is_call =
+					first.node_type === "func_call" ||
+					(first.node_type === "access" &&
+						(first as AccessNode).access.node_type === "access_func");
+				if (!arg_type.name && first_is_call && !contains_move(first)) {
+					const errors_before = status.errors.length;
+					const allocations_before = status.allocations.length;
+					const probe = clone_node(first);
+					if (check_node(probe, status)) {
+						const probed = type_from_value_node(probe, status);
+						if (probed?.name && !probed.is_array && !probed.is_view) {
+							arg_type = new Type(probed.name);
+							arg_type.type_args = probed.type_args;
+						}
+					}
+					status.errors.length = errors_before;
+					status.allocations.length = allocations_before;
+				}
 				if (arg_type.name && !arg_type.is_array) {
 					const mono = monomorphize(array_struct, [arg_type], status);
 					if (mono) {
@@ -1589,6 +1614,20 @@ export function check_access_function_node(
  * counterpart.)
  */
 /** The literal length of a flat array type (`int[3]`, `[1, 2, 3]`), if known. */
+/** Whether any node in `node`'s tree is an `mv` transfer. */
+function contains_move(node: BaseNode): boolean {
+	const seen = new Set<object>();
+	const visit = (value: unknown): boolean => {
+		if (!value || typeof value !== "object" || seen.has(value)) return false;
+		seen.add(value);
+		if (Array.isArray(value)) return value.some(visit);
+		const n = value as Record<string, unknown>;
+		if ("node_type" in n && n.is_moved === true) return true;
+		return Object.entries(n).some(([k, v]) => k !== "type" && visit(v));
+	};
+	return visit(node);
+}
+
 function literal_array_length(t: Type | undefined): number | undefined {
 	if (!t?.is_array || t.elem || t.length?.node_type !== "value") return undefined;
 	const value = (t.length as ValueNode).value;

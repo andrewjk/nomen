@@ -581,18 +581,6 @@ synchronously rather than being skipped:
 These are semantic divergences, not crashes: a cross-compiled program runs
 deterministically, single-threaded.
 
-## `Array.with(call(), n)` with no declared type picks a stray mono
-
-`Array.with` without type args infers `T` from its first argument before
-that argument is checked (`check_access_node.ts`, the static `Array` call
-branch), so a call argument (`a.to_string()`) has no type yet. With a
-declared type (`var Array<string> f = Array.with(a.to_string(), 2)`) the
-element now comes from the expected type; without one (`const f =
-Array.with(a.to_string(), 2)`) the call still resolves to whichever `Array_*`
-mono is listed first (it was `Array_string` by luck until `range_array`
-moved `Array_int` ahead). Fix: check (or type) the first argument before
-inferring.
-
 ## Use Fira Code in the bitmap share-card fallback
 
 Recorded 2026-11-11. Share cards are rendered by Browser Run with Fira Code
