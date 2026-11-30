@@ -179,7 +179,10 @@ pub func main = (Init init) {
 		expect(parsed.errors[0].message).toContain("used after mv");
 	});
 
-	test("a bare string parameter cannot be transferred out (it is a borrow)", async () => {
+	// A bare string parameter is a borrow — a non-owning donor, like a
+	// literal: the call copies it, and the parameter stays valid (run in
+	// test/followup_regressions.test.ts).
+	test("a bare string parameter passed with mv is copied (it is a borrow)", async () => {
 		const parsed = parse_with_imports(`
 func inner = (mv string s, out int) {
 	return s.length
@@ -192,8 +195,7 @@ pub func main = (Init init) {
 	Console.write(outer(s).to_string())
 }
 `);
-		expect(parsed.errors.length).toBeGreaterThan(0);
-		expect(parsed.errors[0].message).toContain("bare string parameter is a borrow");
+		expect(parsed.errors).toEqual([]);
 	});
 
 	test("a bare owned-string argument to a mv string param demands the keyword", async () => {

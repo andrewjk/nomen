@@ -82,15 +82,9 @@ match "ls".copy() {
 }
 Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
 `;
-		await build_and_check_output(
-			input,
-			"match_string_literals",
-			"ls ok builtin list other",
-			false,
-			{
-				js: true,
-			},
-		);
+		await build_and_check_output(input, "match_string_literals", "ls ok builtin list other", false, {
+			js: true,
+		});
 	});
 });
 
@@ -211,15 +205,9 @@ match load("ab") {
 	case .fail(e) -> Console.write(" fail")
 }
 `;
-	await build_and_check_output(
-		input,
-		"postfix_propagate",
-		"ok 6 fail checkfail parse ok 3",
-		false,
-		{
-			js: true,
-		},
-	);
+	await build_and_check_output(input, "postfix_propagate", "ok 6 fail checkfail parse ok 3", false, {
+		js: true,
+	});
 });
 
 test("mv of a string parameter into an array literal", async () => {
@@ -326,4 +314,20 @@ const p = Pt(3)
 Console.write("\\{p.x} \\{p.y}")
 `;
 	await build_and_check_output(input, "ctor_skips_defaults", "0 3", false, { js: true });
+});
+
+test("mv of a string parameter into a mv string parameter", async () => {
+	const input = `
+func sink = (mv string s, out int) {
+	return s.length
+}
+
+func pass = (string s, out int) {
+	return sink(mv s)
+}
+
+const p = "ls".copy()
+Console.write("\\{pass(p)} \\{p}")
+`;
+	await build_and_check_output(input, "mv_param_into_mv_param", "2 ls", false, { js: true });
 });
