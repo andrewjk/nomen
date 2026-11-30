@@ -125,3 +125,18 @@ if q == null {
 		});
 	});
 });
+
+test("a function returning string[]", async () => {
+	const input = `
+func layout_dirs = (out string[]) {
+	return ["/bin", "/etc"]
+}
+
+const d = layout_dirs()
+for s of d {
+	Console.write(s)
+}
+Console.write(" \\{d.length}")
+`;
+	await build_and_check_output(input, "return_string_array", "/bin/etc 2", false, { js: true });
+});

@@ -8,7 +8,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { find_use_c_mixed_body } from "../raw_directives.ts";
 import check_block_node from "./check_block_node.ts";
-import { instantiate_generic_type } from "./check_function_call_node.ts";
+import { instantiate_generic_type, monomorphize } from "./check_function_call_node.ts";
 import check_function_parameter_node from "./check_function_parameter_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { materialize_anon_enum_type } from "./utils/anon_enum.ts";
@@ -307,6 +307,20 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		// never be monomorphized, leaving the signature referencing a bare
 		// incomplete struct. Materialize it here.
 		instantiate_generic_type(func.return_type, function_status);
+		// A raw `T[]` return also leaves the function as a heap
+		// `struct Array_<T>*` on the C backend: materialize that mono too,
+		// or nothing defines the struct when no `Array<T>` appears elsewhere.
+		if (
+			func.return_type.is_array &&
+			!func.return_type.is_array_heap &&
+			!func.return_type.elem &&
+			func.return_type.name
+		) {
+			const array_struct = function_status.structs.find((s) => s.name === "Array");
+			if (array_struct?.is_generic) {
+				monomorphize(array_struct, [new Type(func.return_type.name)], function_status);
+			}
+		}
 		// ERRORS_PLAN gate: only `error` enums may follow `!` — every member
 		// of the set (a single `T ! E` or a composed `T ! E1, E2`).
 		if (func.returns_result && func.result_error_types?.length) {
