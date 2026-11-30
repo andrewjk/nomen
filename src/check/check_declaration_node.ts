@@ -154,6 +154,32 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		decl.type.is_view = true;
 	}
 
+	// An inferred binding of a named function (`const f = one`) takes the
+	// function's signature, exactly as the annotated `func (out int) f = one`
+	// spells it, so both shapes run the func-binding path below (calls
+	// through it, reassignment, closure-descriptor materialization). A
+	// func-typed LOCAL keeps the ordinary path: it is read, not materialized.
+	if (
+		!decl.type.name &&
+		!decl.func_params &&
+		decl.value?.node_type === "value" &&
+		!is_view_keyword &&
+		!is_ref_keyword
+	) {
+		const name = (decl.value as ValueNode).value;
+		const fn = status.values.some((v) => v.name === name)
+			? undefined
+			: status.functions.findLast((f) => f.name === name);
+		if (fn) {
+			const params = fn.params.filter((p) => !p.is_self_param);
+			decl.type = new Type("func");
+			decl.type.func_params = params;
+			decl.type.func_return_type = fn.return_type;
+			decl.func_params = params;
+			decl.func_return_type = fn.return_type;
+		}
+	}
+
 	if (decl.func_params) {
 		if (is_view_keyword) {
 			add_error(status, `'view' cannot declare a function-typed binding`, decl.start);

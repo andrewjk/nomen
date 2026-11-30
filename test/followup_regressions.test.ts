@@ -82,9 +82,15 @@ match "ls".copy() {
 }
 Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
 `;
-		await build_and_check_output(input, "match_string_literals", "ls ok builtin list other", false, {
-			js: true,
-		});
+		await build_and_check_output(
+			input,
+			"match_string_literals",
+			"ls ok builtin list other",
+			false,
+			{
+				js: true,
+			},
+		);
 	});
 });
 
@@ -205,9 +211,15 @@ match load("ab") {
 	case .fail(e) -> Console.write(" fail")
 }
 `;
-	await build_and_check_output(input, "postfix_propagate", "ok 6 fail checkfail parse ok 3", false, {
-		js: true,
-	});
+	await build_and_check_output(
+		input,
+		"postfix_propagate",
+		"ok 6 fail checkfail parse ok 3",
+		false,
+		{
+			js: true,
+		},
+	);
 });
 
 test("mv of a string parameter into an array literal", async () => {
@@ -330,4 +342,30 @@ const p = "ls".copy()
 Console.write("\\{pass(p)} \\{p}")
 `;
 	await build_and_check_output(input, "mv_param_into_mv_param", "2 ls", false, { js: true });
+});
+
+// `const f = one` typed the binding as a bare `func`: calls through it
+// returned `func` (C called an undeclared `func_to_string`) and `g(2, 3)`
+// was "too many parameters". It now takes the function's signature, as the
+// annotated `func (out int) f = one` does.
+test("an inferred binding of a named function", async () => {
+	const input = `
+func one = (out int) {
+	return 1
+}
+
+func add = (int a, int b, out int) {
+	return a + b
+}
+
+func twice = (func (out int) f, out int) {
+	return f() + f()
+}
+
+const f = one
+const g = add
+const v = f()
+Console.write("\\{v} \\{f()} \\{g(2, 3)} \\{twice(f)}")
+`;
+	await build_and_check_output(input, "inferred_func_binding", "1 1 5 2", false, { js: true });
 });
