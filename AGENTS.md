@@ -376,6 +376,18 @@ Functions).
   instead
 - Longer context belongs in commit discussions, docs, or `FOLLOWUP.md`, not
   the bump file
+- **Write for users of the last release.** Bump files become the changelog, so
+  only add one for a change someone on the last released version would
+  notice. Before creating one, check whether the thing you're changing has
+  been released (`git describe --tags --abbrev=0` gives the last tag;
+  `git log <tag>..` or `git show <tag>:<file>` shows whether it existed then):
+  - A fix for a bug introduced since the last release gets **no** bump file.
+  - A change to a feature that hasn't been released yet doesn't get its own
+    bump file either: if it changes what the feature does, edit that
+    feature's existing bump file in `.bumpy/` (same commit) so it describes
+    the feature as it now stands.
+  - Look in `.bumpy/` for a pending bump file about the same feature before
+    adding a new one, and extend that file instead of adding a second.
 
 ### When Making Changes
 
