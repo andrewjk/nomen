@@ -756,6 +756,11 @@ class CfgBuilder {
 				return;
 			}
 			case "for": {
+				// The emitter re-reads a range's bounds at every iteration
+				// (`for n of start .. end` compares against `end` each time),
+				// so the loop header reads them too: a bound must stay live —
+				// and be seen crossing the body's calls — for the whole loop.
+				let header_reads: string[] = [];
 				if (s.list) {
 					const out = empty_walk();
 					walk_expr(s.list, out);
@@ -769,6 +774,7 @@ class CfgBuilder {
 						barrier: out.barrier,
 						has_call: out.has_call,
 					});
+					header_reads = [...out.reads];
 				}
 				const header = this.new_block();
 				this.loop_headers.set(header.id, s.node);
@@ -794,7 +800,7 @@ class CfgBuilder {
 					cond: null,
 					if_true: body_b.id,
 					if_false: exit_b.id,
-					reads: [],
+					reads: header_reads,
 					barrier: false,
 					has_call: false,
 				});

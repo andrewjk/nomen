@@ -221,3 +221,31 @@ Console.write("\\{arr(s)} \\{s}")
 `;
 	await build_and_check_output(input, "array_literal_mv_param", "2 echo", false, { js: true });
 });
+
+// aarch64: the range loop's bound lived in a caller-saved register the loop
+// body's inlined call (StringBuilder's grow → realloc) clobbered.
+test("a range loop bound survives a call in the body", async () => {
+	const input = `
+func tail = (List<string> lines, ref StringBuilder output {}, int count, out int) {
+	var start = 0
+	const len = lines.length
+	if len > count {
+		start = len - count
+	}
+	for n of start .. len {
+		output.append_string_view(lines.at_or(n, ""))
+		output.append('\\n')
+	}
+	return 0
+}
+
+var l = List<string>()
+l.push("a".copy())
+l.push("b".copy())
+l.push("c".copy())
+var res = StringBuilder()
+var _ = tail(l, ref res, 2)
+Console.write(res.to_string())
+`;
+	await build_and_check_output(input, "range_bound_across_call", "b\nc\n", false, { js: true });
+});
