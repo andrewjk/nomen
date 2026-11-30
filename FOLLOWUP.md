@@ -830,8 +830,8 @@ which packs its two per-chunk results into one int to work around it.
 Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
 `src/packages.ts`, `cli/src/install.ts`) work in the CLI and compiler. Still to do:
 
-- **allmark does not compile with the current compiler.** The real-network check
-  (`"Allmark": { "url": "https://github.com/andrewjk/allmark", "folder": "nomen" }`)
-  fetches and locks fine, but allmark's Nomen port uses the old `switch { … } else { … }`
-  form (19 errors) and `import System::Text::Regex` (4 errors) — the same 23
-  errors as checking that repo standalone. Port allmark to the current syntax.
+- **allmark's migration is not pushed yet.** allmark's Nomen port now builds
+  and passes all 1980 tests on the current compiler, merged into `main` of the
+  local `~/Source/allmark` checkout (commit `bbbd054`) but not pushed. Until it
+  is, a dependency on `https://github.com/andrewjk/allmark` (folder `nomen`)
+  fetches the old, non-compiling code from GitHub.
