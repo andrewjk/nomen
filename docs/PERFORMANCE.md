@@ -815,7 +815,7 @@ On A, these all remain calls, and they appear by name in the profiles:
 - `json_skip_ws`: 14.7% of json-serde, called from 9 sites;
 - `StableList_JsonNode_slot_ptr` and `Buffer_JsonNode_slot_ptr`: about 10%
   of json-serde;
-- `Map.find_slot`: 46.5% of lru;
+- `Map.find_slot`: 46.5% of lru (now spliced, with `get_or`: see below);
 - `int_hash`: 2.8% of lru (now inlined: the numeric `hash` methods are
   `inline`, so `Map<int, _>` hashes with one `and`);
 - `TreeNode_init`: 3.8% of binarytrees;
@@ -823,6 +823,29 @@ On A, these all remain calls, and they appear by name in the profiles:
 
 The A backend does inline some leaves (IMPROVEMENTS item 11, `mbrot`), but
 under limits these functions don't meet.
+
+- **Landed: generic-container methods splice.** Mono method bodies are
+  cloned from the unchecked generic body and never re-checked, so their
+  calls carried no resolved-callee stamp. The call-bearing auto-inline rule
+  therefore refused every `Map`/`List` method that calls. It now resolves an
+  unstamped call by its receiver's type (`self`, a param, or a field chain
+  off either), falling back to "every method of that name qualifies". The
+  method limit is self plus 3 params. `Map.get_or` and its `find_slot`
+  probe loop now splice into the caller.
+- **Landed: splice registers re-homed** (`asm_splice_regs.ts`). A splice
+  parks self and params in x19–x22 behind push/pop pairs; nested splices
+  stacked seven pairs around lru's probe loop. A call-free, single-entry
+  region whose register is written before it is read now moves to a free
+  caller-saved register (x3–x7, x12–x15, never x16/x17, which loop slot
+  promotion takes without a liveness check), and the pair goes.
+- Measured against the previous build (aarch64, interleaved): lru −6%,
+  knucleotide −13%, the rest within noise (binarytrees-mt varies ±10% run
+  to run, and its hot code is unchanged).
+- Still calls: `json_skip_ws` (a free function with a `string` and a
+  `ref int` param, which the free-function path refuses), the
+  `slot_ptr`s, `TreeNode_init` and `__nomen_weak_invalidate`. Splicing
+  alone doesn't close lru: its probe loop still re-derives the buffer
+  pointers each iteration and stages through x0, where clang hoists them.
 
 ## 5. Object layout and ownership costs (both backends)
 

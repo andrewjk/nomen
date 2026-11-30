@@ -18,6 +18,7 @@ import {
 } from "./build_aarch64/asm_opt.ts";
 import { reduce_pointer_walks } from "./build_aarch64/asm_pointer_walk.ts";
 import { rematerialize_constants } from "./build_aarch64/asm_remat.ts";
+import { rehome_splice_registers } from "./build_aarch64/asm_splice_regs.ts";
 import { elide_stack_staging } from "./build_aarch64/asm_staging_elide.ts";
 import { unroll_loops_x2 } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves } from "./build_aarch64/asm_unused_saves.ts";
@@ -43,7 +44,10 @@ import { emit_malloc } from "./build_aarch64/utils/audit.ts";
 import { companion_function_label, generate_companion } from "./build_aarch64/utils/c_companion.ts";
 import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
 import { scan_heap_returning_functions } from "./build_aarch64/utils/scan_heap_returns.ts";
-import { scan_inline_candidates } from "./build_aarch64/utils/scan_inline_candidates.ts";
+import {
+	scan_inline_candidates,
+	set_inline_method_registry,
+} from "./build_aarch64/utils/scan_inline_candidates.ts";
 import { reset_string_field_counter } from "./build_c/build_assignment_node.ts";
 import { reset_ns_default_counter } from "./build_c/build_function_call_node.ts";
 import { reset_match_temp_counter } from "./build_c/build_match_node.ts";
@@ -181,6 +185,7 @@ export default function build(
 		status.heap_returning_functions = scan_heap_returning_functions(root);
 		status.borrow_returning_functions = scan_borrow_returning_functions(root);
 		status.inline_functions = scan_inline_candidates(root);
+		set_inline_method_registry(status.structs);
 		build_aarch64_node(root, status);
 		// `<Box_T>_box_clone` helpers (the Box-in-container fix) buffer during
 		// the walk (their call sites are mid-function-body: the specialized
@@ -663,6 +668,10 @@ export default function build(
 		// pool exhaustion) into caller-saved scratch registers, syncing at
 		// the entry and the exits, and collapses the flag-form carry
 		// increment to `cinc`.
+		// Splice parameter re-homing — an inline splice's x19–x22 park with
+		// its push/pop pair becomes a free caller-saved register when the
+		// region is call-free and single-entry (asm_splice_regs.ts).
+		status.code = rehome_splice_registers(status.code);
 		status.code = promote_loop_slots(status.code);
 		// Copy coalescing + derivation memoization — substitutes read
 		// operands through register copies (the x0 staging protocol's

@@ -165,7 +165,8 @@ sink += ops.length
 		expect(push).not.toContain("bl _calloc");
 		expect(push).not.toContain("bl _free");
 		expect(push).not.toContain("bl Buffer_Op_grow");
-		expect(push).toContain("bl List_Op_reserve");
+		expect(push).not.toContain("bl List_Op_reserve");
+		expect(push).toContain("bl foreign_realloc");
 		expect(push).toContain("bl _memcpy");
 		const reserve = asm_function_body(code, "List_Op_reserve:");
 		expect(reserve).not.toContain("bl _malloc");

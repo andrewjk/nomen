@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates";
 import { parse_raw } from "./parse_with_imports";
 
 /**
@@ -59,7 +60,15 @@ test("method call marshals a literal arg directly into its register", () => {
 });
 
 test("receiver in a callee-saved register defers its self load past the args", () => {
-	const code = compile(METHOD_SHAPE);
+	// A real call: auto-inlining would splice `scaled`, whose param then
+	// moves to a spare register and leaves no self marshal to look at.
+	set_auto_method_inline_enabled(false);
+	let code: string;
+	try {
+		code = compile(METHOD_SHAPE);
+	} finally {
+		set_auto_method_inline_enabled(true);
+	}
 	const body = code.slice(
 		code.indexOf("Box_twice_scaled:"),
 		code.indexOf(".return_Box_twice_scaled:"),

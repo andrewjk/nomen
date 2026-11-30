@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Feat: faster aarch64 loops with if bodies, more loop registers and inlined int hashing
+Feat: faster aarch64 loops, more loop registers, and inlined int hashing and Map lookups

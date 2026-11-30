@@ -1,7 +1,9 @@
+import { mono_type_name } from "../../build_common/mono_name.ts";
 import { SIMPLE_TYPES } from "../../built_in_types.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
+import type StructNode from "../../nodes/StructNode.ts";
 
 const MAX_STATEMENTS = 15;
 
@@ -46,7 +48,7 @@ export function set_auto_calling_inline_enabled(enabled: boolean): void {
 }
 
 const MAX_AUTO_METHOD_STATEMENTS = 3;
-const MAX_AUTO_METHOD_PARAMS = 3;
+const MAX_AUTO_METHOD_PARAMS = 4;
 const MAX_AUTO_CALLING_STATEMENTS = 10;
 const MAX_AUTO_SPLICE_DEPTH = 2;
 
@@ -59,6 +61,94 @@ const MAX_AUTO_SPLICE_DEPTH = 2;
  * showed up as a top-five compile-time cost on System-heavy programs.
  */
 let auto_memo_leaf = new WeakMap<FunctionNode, Map<number, boolean>>();
+
+/**
+ * Struct methods by name, for calls that carry no `resolved_function`
+ * stamp. Generic-struct mono bodies are cloned from the unchecked generic
+ * body and never re-checked (monomorphize), so every call inside
+ * `Map_int_int.find_slot` arrives unstamped. Such a call splices through
+ * only when EVERY concrete method of that name does — a cost model, so the
+ * name-level answer only has to be conservative, not exact.
+ */
+let registry_structs: StructNode[] | undefined;
+let registry_size = -1;
+let methods_by_name: Map<string, FunctionNode[]> | undefined;
+let owner_of = new WeakMap<FunctionNode, StructNode>();
+let struct_by_name = new Map<string, StructNode>();
+
+/** Install the build's live struct list (filled as blocks are gathered, so
+ *  the name map is rebuilt whenever it has grown). */
+export function set_inline_method_registry(structs: StructNode[] | undefined): void {
+	registry_structs = structs;
+	registry_size = -1;
+	methods_by_name = undefined;
+	owner_of = new WeakMap();
+	struct_by_name = new Map();
+	clear_auto_memo();
+}
+
+function refresh_registry(): boolean {
+	if (!registry_structs) return false;
+	if (registry_structs.length !== registry_size) {
+		registry_size = registry_structs.length;
+		methods_by_name = new Map();
+		owner_of = new WeakMap();
+		struct_by_name = new Map();
+		for (const s of registry_structs) {
+			if (s.is_generic || s.type_params?.length) continue;
+			// Last wins, matching the emitters' lookups of a reopened name.
+			struct_by_name.set(s.name, s);
+			for (const f of s.functions) {
+				owner_of.set(f, s);
+				const list = methods_by_name.get(f.name);
+				if (list) list.push(f);
+				else methods_by_name.set(f.name, [f]);
+			}
+		}
+		// Earlier verdicts saw a smaller registry.
+		clear_auto_memo();
+	}
+	return true;
+}
+
+/** The concrete struct a call's receiver has, for the receiver shapes a
+ *  mono body uses: `self`, a param, and a field chain off either. */
+function receiver_struct(target: BaseNode, func: FunctionNode): StructNode | undefined {
+	const t = target as any;
+	if (t.node_type === "value") {
+		const name = t.value as string;
+		const param = func.params.find((p) => p.name === name || (name === "self" && p.is_self_param));
+		if (param?.is_self_param || (name === "self" && !param)) return owner_of.get(func);
+		if (!param?.type?.name) return undefined;
+		if (param.type.is_array || param.type.is_view || param.type.is_nullable) return undefined;
+		return struct_by_name.get(mono_type_name(param.type));
+	}
+	if (t.node_type === "access" && t.access?.node_type === "access_field") {
+		const base = receiver_struct(t.target, func);
+		const field = base?.fields.find((f) => f.name === t.access.name);
+		if (!field?.type?.name) return undefined;
+		if (field.type.is_array || field.type.is_view || field.type.is_nullable) return undefined;
+		return struct_by_name.get(mono_type_name(field.type));
+	}
+	return undefined;
+}
+
+/** The methods an unstamped call may reach: the receiver's own methods of
+ *  that name when the receiver resolves, else every method of that name. */
+function unstamped_candidates(
+	call: BaseNode,
+	receiver: BaseNode | undefined,
+	func: FunctionNode,
+): FunctionNode[] | undefined {
+	if (!refresh_registry()) return undefined;
+	const name = (call as any).name as string;
+	if (receiver) {
+		const owner = receiver_struct(receiver, func);
+		const own = owner?.functions.filter((f) => f.name === name);
+		if (own?.length) return own;
+	}
+	return methods_by_name!.get(name);
+}
 
 function clear_auto_memo(): void {
 	// WeakMap has no clear() — drop the map wholesale (keys are held weakly,
@@ -178,7 +268,7 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 	if (!calls) return true;
 	if (!auto_calling_inline_on) return false;
 	if (depth >= MAX_AUTO_SPLICE_DEPTH) return false;
-	return body_calls_splice_through(func.statements, depth);
+	return body_calls_splice_through(func.statements, depth, func);
 }
 
 function body_calls(node: BaseNode | BaseNode[] | null | undefined): boolean {
@@ -215,26 +305,43 @@ function body_calls(node: BaseNode | BaseNode[] | null | undefined): boolean {
 function body_calls_splice_through(
 	node: BaseNode | BaseNode[] | null | undefined,
 	depth: number,
+	func: FunctionNode,
+	receiver?: BaseNode,
 ): boolean {
 	if (!node) return true;
 	if (Array.isArray(node)) {
 		for (const item of node) {
-			if (!body_calls_splice_through(item, depth)) return false;
+			if (!body_calls_splice_through(item, depth, func)) return false;
 		}
 		return true;
 	}
 	if (typeof node !== "object") return true;
 	const any_node = node as any;
 	const nt = any_node.node_type as string;
+	if (nt === "access" && any_node.access?.node_type === "access_func") {
+		return (
+			body_calls_splice_through(any_node.target, depth, func) &&
+			body_calls_splice_through(any_node.access, depth, func, any_node.target)
+		);
+	}
 	if (nt === "access_func" || nt === "func_call") {
 		const callee = any_node.resolved_function as FunctionNode | undefined;
-		if (!callee) return false;
+		if (!callee) {
+			if (nt !== "access_func") return false;
+			const candidates = unstamped_candidates(any_node, receiver, func);
+			if (!candidates?.length) return false;
+			for (const c of candidates) {
+				if (c.is_foreign || c.is_inline) continue;
+				if (!is_auto_inline_method(c, depth + 1)) return false;
+			}
+			return body_calls_splice_through(any_node.params, depth, func);
+		}
 		if (callee.is_foreign) return true;
 		if (callee.is_inline) return true;
 		return is_auto_inline_method(callee, depth + 1);
 	}
 	for (const child of child_nodes(node)) {
-		if (!body_calls_splice_through(child as BaseNode, depth)) return false;
+		if (!body_calls_splice_through(child as BaseNode, depth, func)) return false;
 	}
 	return true;
 }
