@@ -899,3 +899,39 @@ Worked around in core/System/Process*.nm; each reproduces in a small program.
   `#init(ref self, Array<string> args, int k)`) calls `Cmd_init` with
   `x1 = 0` and crashes; the declaration form works (fixed in
   build_declaration_node's ctor-arg pairing in the same change).
+
+## Compiler issues found while building
+
+Found while writing the Machine shell; each is worked around there.
+
+- **aarch64: `match` on a `string` with string-literal patterns never
+  matches.** `const name = "pwd".copy()` then
+  `match name { case "pwd" -> "ok" case _ -> "failed" }` yields "failed"
+  (reproduces in a small program). `switch { case name == "pwd" … }` works.
+  Machine's command dispatch uses `switch` because of this.
+- **`List.at_or_null` on a list of `mv` structs double-frees.** With
+  `mv struct Word { mv string text; var bool is_op }` and a
+  `List<Word>` from a function, `const w = words.at_or_null(i)` then reading
+  `w.text` aborts in `free` (`mfm_free`, EXC_BREAKPOINT) at scope exit.
+  `for w of words` works.
+- **C backend: a function returning `string[]` doesn't compile.**
+  `pub func layout_dirs = (out string[]) { return ["/bin", "/etc"] }`
+  emits C that uses `struct Array_string` before it is defined ("incomplete
+  definition of type 'struct Array_string'"). aarch64 builds it.
+- **aarch64: a `for n of start .. end` loop overran its end.** In Machine's
+  `tail` (`src/commands.nm`, `cmd_head_tail`), with `start`/`end` as `var`s
+  set in `if`/`else` branches (start 1, end 2), the loop kept going well past
+  `end` (`at_or` fallbacks printed thousands of blank lines). A `while` loop
+  with the same bounds is correct. A small repro with a conditionally set
+  `start` did _not_ overrun, so the trigger isn't isolated yet.
+- **`nomen test` picks the project itself as the System library when its
+  `package.jsonc` has `imports.System`.** `resolve_lib_for`
+  (cli/src/test.ts) returns the first directory whose `package.jsonc` has
+  `imports.System`, which is the user's project rather than the library, and
+  `build_library` then crashes on the missing `exports`
+  ("Cannot convert undefined or null to object"). `nomen check`/`build`
+  honour the same import fine.
+- **Conflicting `{}` advice for a `ref bool` parameter.** The checker warns
+  "Ref parameter 'in_word' displaces no heap field — declare '{}'", but
+  adding it (`ref bool in_word {}`) is an error on the C backend: "a field
+  set requires a struct-typed ref parameter — 'in_word' is 'bool'".
