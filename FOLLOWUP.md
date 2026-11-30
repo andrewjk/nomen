@@ -869,69 +869,28 @@ which AGENTS.md now reserves for UI), so it needs a foreign-callable entry
 point; and child exit has no fd to poll — use a SIGCHLD self-pipe, or on macOS
 an EVFILT_PROC kqueue event, so `wait` can park too.
 
-## Compiler issues found while adding System.Process
+## Compiler issues found while fixing the Process/Machine bugs
 
-Worked around in core/System/Process*.nm; each reproduces in a small program.
+Seen while reducing the earlier Process and Machine-shell issues (now fixed,
+with tests in test/followup_regressions.test.ts). Not fixed:
 
-- **Constructor overloads with an array parameter don't resolve.** A struct
-  with `#init(string, Array<string>)` and `#init(string)` reports "Too many
-  parameters" for the two-argument call (also with `string[]`, `int[]`).
-  `Process` has a single constructor because of this.
-- **`T ! E` return lifting is skipped in some System methods.** In
-  `ChildProcess.write`/`read_stdout`/`kill`/`wait`/`wait_output`, bare
-  `return value` / `return .case` failed with "Type mismatch in return: X
-  (expected Result_…)" when user code called the method directly, while the
-  same method compiled when reached only through other library code, and
-  identical user-code methods lift fine. The methods now return explicit
-  `Result.ok`/`Result.fail`/`UnitResult.*`.
-- **JS backend: postfix `!` isn't lowered.** `x()!` in library code becomes
-  `__skip("postfix ! propagation")` (undefined). `Process`/`ChildProcess` use
-  explicit `match` instead.
-- **C backend: string ownership into a library constructor.** Passing a
-  literal to a library `#init(ref self, mv string program, …)` from another
-  library function (`Process("/bin/sh", …)` in `Process.shell`) emitted
-  `free()` of the literal at scope exit. Separately, `["-c", mv command]`
-  where `command` is a borrowed `string` parameter was accepted, and the
-  array's auto-free then freed the caller's string. `Process` now takes
-  `string program` and copies; `shell` passes `command.to_string()`.
-- **aarch64: reassigning from a constructor with a string-array argument
-  passes null.** `var c = Cmd(["a"], 3)` then `c = Cmd(["q"], 7)` (with
-  `#init(ref self, Array<string> args, int k)`) calls `Cmd_init` with
-  `x1 = 0` and crashes; the declaration form works (fixed in
-  build_declaration_node's ctor-arg pairing in the same change).
-
-## Compiler issues found while building
-
-Found while writing the Machine shell; each is worked around there.
-
-- **aarch64: `match` on a `string` with string-literal patterns never
-  matches.** `const name = "pwd".copy()` then
-  `match name { case "pwd" -> "ok" case _ -> "failed" }` yields "failed"
-  (reproduces in a small program). `switch { case name == "pwd" … }` works.
-  Machine's command dispatch uses `switch` because of this.
-- **`List.at_or_null` on a list of `mv` structs double-frees.** With
-  `mv struct Word { mv string text; var bool is_op }` and a
-  `List<Word>` from a function, `const w = words.at_or_null(i)` then reading
-  `w.text` aborts in `free` (`mfm_free`, EXC_BREAKPOINT) at scope exit.
-  `for w of words` works.
-- **C backend: a function returning `string[]` doesn't compile.**
-  `pub func layout_dirs = (out string[]) { return ["/bin", "/etc"] }`
-  emits C that uses `struct Array_string` before it is defined ("incomplete
-  definition of type 'struct Array_string'"). aarch64 builds it.
-- **aarch64: a `for n of start .. end` loop overran its end.** In Machine's
-  `tail` (`src/commands.nm`, `cmd_head_tail`), with `start`/`end` as `var`s
-  set in `if`/`else` branches (start 1, end 2), the loop kept going well past
-  `end` (`at_or` fallbacks printed thousands of blank lines). A `while` loop
-  with the same bounds is correct. A small repro with a conditionally set
-  `start` did _not_ overrun, so the trigger isn't isolated yet.
-- **`nomen test` picks the project itself as the System library when its
-  `package.jsonc` has `imports.System`.** `resolve_lib_for`
-  (cli/src/test.ts) returns the first directory whose `package.jsonc` has
-  `imports.System`, which is the user's project rather than the library, and
-  `build_library` then crashes on the missing `exports`
-  ("Cannot convert undefined or null to object"). `nomen check`/`build`
-  honour the same import fine.
-- **Conflicting `{}` advice for a `ref bool` parameter.** The checker warns
-  "Ref parameter 'in_word' displaces no heap field — declare '{}'", but
-  adding it (`ref bool in_word {}`) is an error on the C backend: "a field
-  set requires a struct-typed ref parameter — 'in_word' is 'bool'".
+- **C backend: a `mv` string field leaks when the struct has a user
+  `#destroy` and lives in a `List`.** The element's string field is never
+  freed when the list is dropped. It reproduces without `at_or_null`, so it
+  isn't the borrow-accessor path.
+- **aarch64: a user function whose name is a register name doesn't
+  assemble.** `func b1 = …` emits `bl b1`, which the assembler reads as a
+  register operand. User symbols need mangling (or a prefix) when they
+  collide with `b0`–`b31`, `x0`–`x30`, etc.
+- **An auto constructor skips fields that have a default.** With
+  `struct Pt { var x = 0 }`, `Pt(3)` reports too many parameters. Only
+  fields declared without a value (`var int x`) take a positional argument.
+  This may be by design; SPEC doesn't say.
+- **`mv` of a borrowed `string` parameter is inconsistent.** Passing
+  `mv s` to a free function, where `s` is a borrowed `string` parameter, is
+  a checker error. Constructors, `push` and array literals accept it and
+  copy (array literals copy as of this change). Either the checker should
+  reject all of them or every site should copy.
+- **API: `Process(program)` with no arguments.** Constructor overloads with
+  array parameters resolve now, so a one-argument `Process` overload could
+  be added (not done).
