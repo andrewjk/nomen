@@ -18,6 +18,7 @@ export default function type_from_value(value: string, status: CheckStatus): Typ
 			value === `${tp}_NEEDS_STRDUP` ||
 			value === `${tp}_FAT` ||
 			value === `${tp}_IS_VALUE_STRUCT` ||
+			value === `${tp}_IS_NUMBER` ||
 			value === `${tp}_TAKES_OWNERSHIP` ||
 			value === `${tp}_ENUM_OWNS` ||
 			value === `${tp}_BOX_OWNS`

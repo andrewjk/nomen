@@ -120,8 +120,9 @@ Notes on the table:
   spectral-norm-mt pass on aarch64 as well.
 - **Newly failing on both backends:** nsieve and knucleotide.
   - nsieve: C takes 374 ms at large, against 327–334 ms for the others.
-  - knucleotide: `Map.set(key, get_or(key, 0) + 1)` probes twice per window,
-    where Go and Rust probe once.
+  - knucleotide: the row was measured with two lookups per window. `Map.add`
+    (one lookup) now takes aarch64 from 40 to 26 ms and C from 8 to 7 ms;
+    C would then beat Go and tie Rust, but still lose to Zig.
 - **Still failing on both backends, for the reasons in §5 and §7:**
   binarytrees and merkletrees (object layout and per-node work), nbody and
   mandelbrot (rolled kernels with state kept in memory), and edigits (BigInt
@@ -826,10 +827,11 @@ every language (`bench/README.md`, "Same work in every language"):
 
 Nomen's knucleotide now builds a `Map<int, int>` per k like the
 references, instead of scanning for each query. Its output is unchanged.
-The measured cost is about 9 → 74 ms on aarch64 and 10 → 18 ms on C, with
-Go at 22, Zig 11 and Rust 15 ms (rough numbers, taken under load). Most of
-it is `Map.set(key, get_or(key, 0) + 1)`: two probes per window where the
-references use one.
+It counts with `Map.add(key, 1)`, a single-lookup increment added for this
+(it was `set(key, get_or(key, 0) + 1)`, two lookups per window): aarch64 40 →
+26 ms, C 8 → 7 ms. The scoreboard row was measured before `Map.add` landed.
+aarch64 is still 3.7× slower than C here, so the remaining gap is in its
+`Map` code generation, not the lookup count.
 
 The old concurrent Go fannkuch now lives on as `fannkuch-redux-mt`, one of
 four `-mt` rows that run the same algorithm on every core in all four

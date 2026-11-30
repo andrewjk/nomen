@@ -158,6 +158,8 @@ export function map_method(name: string, map: string, args: string[]): string | 
 	switch (name) {
 		case "set":
 			return `${map}.set(${args[0]}, ${args[1]})`;
+		case "add":
+			return `__map_add(${map}, ${args[0]}, ${args[1]})`;
 		case "get":
 		case "get_or_panic":
 		// The checker's element borrow (`m.get_or_panic(k).field` and `ref v =

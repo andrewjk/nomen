@@ -114,6 +114,57 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		}
 	}
 
+	/**
+	 * Add `amount` to the value stored under `key`, storing `amount` when the key is absent:
+	 * one probe for the counting shape `m.set(k, m.get_or(k, 0) + 1)`, which probes twice.
+	 * The value type must be a number (an int or float type).
+	 *
+	 * ```
+	 * var counts = Map<string, int>()
+	 * counts.add("a", 1)
+	 * counts.add("a", 1)
+	 * const n = counts.get_or("a", 0)   // 2
+	 * ```
+	 **/
+	// Same preamble and key insert as `set`; the hit path reads the slot,
+	// adds and writes it back without a second probe. Values are plain
+	// numbers here, so the store is a copy (no ownership to transfer).
+	// `TV_IS_NUMBER` is a per-instantiation constant like `TV_TAKES_OWNERSHIP`.
+	pub func add = (ref self { hashes, keys, used, values }, mv TK key, TV amount) {
+		var int cap = self.keys.cap
+		if cap == 0 {
+			cap = self.keys.alloc(8)
+			self.values.alloc(8)
+			self.used.alloc_u32(8)
+			self.hashes.alloc_u32(8)
+		}
+		if self.length * 4 >= cap * 3 {
+			self.rehash(cap * 2)
+			cap = self.keys.cap
+		}
+		var uint32 h = key.hash() as uint32
+		var int idx = self.find_slot(key, h, cap)
+		if self.used.load_u32(idx) == 0 {
+			self.used.store_u32(idx, 1)
+			if TK_TAKES_OWNERSHIP {
+				self.keys.store_take(idx, key)
+			} else {
+				self.keys.store(idx, key)
+			}
+			self.values.store(idx, amount)
+			self.hashes.store_u32(idx, h)
+			self.length += 1
+		} else {
+			// Folded per instantiation: a map whose values aren't numbers keeps
+			// only the panic arm, so its C/asm never mentions `+` on them.
+			if TV_IS_NUMBER {
+				self.values.store(idx, self.values.load(idx) + amount)
+			} else {
+				panic("Map.add needs number values")
+			}
+		}
+	}
+
 	// The IN-PLACE STORE primitive — the write-side sibling of `get_ptr`.
 	// Runs set's whole preamble (alloc-if-empty, rehash-at-load-factor) and
 	// probe with the KEY (which precedes the value in evaluation order at a

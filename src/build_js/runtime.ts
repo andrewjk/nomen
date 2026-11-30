@@ -368,6 +368,11 @@ function __map_get(map, key) {
 	return map.get(key);
 }
 
+// Map.add: add to the stored number, or store \`amount\` when the key is absent.
+function __map_add(map, key, amount) {
+	map.set(key, map.has(key) ? map.get(key) + amount : amount);
+}
+
 function __sb_take_since(sb, mark) {
 	const at = Number(mark);
 	const taken = sb.s.slice(at);

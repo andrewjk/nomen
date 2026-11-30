@@ -3013,6 +3013,15 @@ function substitute_raw_in_node(
 				vn.type = new Type("bool", true);
 				return;
 			}
+			// T_IS_NUMBER: true when the element is a built-in int or float,
+			// so a generic body can guard arithmetic on it (`Map.add`'s
+			// `old + amount`) and every other instantiation folds that arm away.
+			if (vn.value === `${param}_IS_NUMBER`) {
+				const kind = get_built_in_type(type)?.kind;
+				vn.value = kind === "int" || kind === "float" ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
 			// T_IS_VALUE_STRUCT: true when the instantiated element is a
 			// concrete non-class value struct. The container bodies branch on
 			// it to pick the ownership-taking store (`store_take` — sound and

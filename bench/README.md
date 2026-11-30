@@ -40,7 +40,8 @@ spawns threads, Go runs under `GOMAXPROCS=1` and Rust under
   over all n! permutations.
 - **nsieve**: one flag per number, every i from 2, crossing off from 2·i.
 - **pidigits**: the n1/n2/d spigot (Go's "#2" formulation is gone).
-- **knucleotide**: a hash map of every k-mer for each k (Nomen `Map<int, int>`);
+- **knucleotide**: a hash map of every k-mer for each k (Nomen `Map<int, int>` with
+  `Map.add`);
   Go counts on one goroutine.
 - **json-serde / json-serde-typed**: see the note above.
 

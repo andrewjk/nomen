@@ -73,7 +73,7 @@ func count_all = (ref Buffer<int> data, int n, int k, out Map<int, int>) {
 		while j < k; j += 1 {
 			key = (key << 2) | data.load_int(j)
 		}
-		freq.set(key, freq.get_or(key, 0) + 1)
+		freq.add(key, 1)
 		var i = 1
 		const int end = n - k
 		while i <= end; i += 1 {
@@ -81,7 +81,7 @@ func count_all = (ref Buffer<int> data, int n, int k, out Map<int, int>) {
 			if next >= 0 && next < data.cap {
 				key = ((key << 2) | data.load_int(next)) & mask
 			}
-			freq.set(key, freq.get_or(key, 0) + 1)
+			freq.add(key, 1)
 		}
 	}
 	return freq
