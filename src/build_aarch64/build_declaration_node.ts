@@ -208,6 +208,31 @@ function is_value_struct_type_node(node: BaseNode, status: BuildStatus): boolean
 
 /** Allocate an array on the stack with an 8-byte length prefix.
  *  Writes the length at the start and returns the offset of the first element. */
+/**
+ * Zero `bytes` of the frame starting at `[x29, #offset]`: word stores (in a
+ * countdown loop for a large array), then byte stores for any tail. Uses
+ * only x9/x10 scratch, so no live caller-saved value is disturbed.
+ */
+function emit_zero_frame_bytes(status: BuildStatus, offset: number, bytes: number): void {
+	const words = Math.floor(bytes / 8);
+	if (words > 16) {
+		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+		emit_asm(status, `add x9, x29, #${offset}\n`);
+		emit_asm(status, `mov x10, #${words}\n`);
+		emit_asm(status, `.Lzero_array_${id}:\n`);
+		emit_asm(status, `str xzr, [x9], #8\n`);
+		emit_asm(status, `subs x10, x10, #1\n`);
+		emit_asm(status, `b.ne .Lzero_array_${id}\n`);
+	} else {
+		for (let i = 0; i < words; i++) {
+			emit_asm(status, `str xzr, [x29, #${offset + i * 8}]\n`);
+		}
+	}
+	for (let b = words * 8; b < bytes; b++) {
+		emit_asm(status, `strb wzr, [x29, #${offset + b}]\n`);
+	}
+}
+
 function alloc_array_with_prefix(
 	status: BuildStatus,
 	length: number,
@@ -3280,6 +3305,18 @@ function build_declaration(
 			if (status.function_return_label && node.declaration === "var") {
 				const offset = alloc_array_with_prefix(status, array_length, size);
 				status.stack_offsets!.set(node.name, offset);
+				// No initializer (`var int[3] a`): the elements start zeroed,
+				// as in C and JS (the frame slot otherwise holds stale stack).
+				if (!node.value) {
+					emit_zero_frame_bytes(status, offset, array_size);
+					// String slots own what `set` stores: free them at scope
+					// exit like a literal-initialized array's (negative = inline;
+					// a still-empty slot is null and skipped).
+					if (node.type.name === "string" && !node.type.is_view) {
+						if (!status.heap_string_arrays) status.heap_string_arrays = new Map();
+						status.heap_string_arrays.set(node.name, -array_length);
+					}
+				}
 			} else if (status.function_return_label) {
 				emit_data(status, `.quad ${array_length}\n`);
 				emit_data(status, `${node.name}: .space ${array_size}\n.p2align 2\n`);

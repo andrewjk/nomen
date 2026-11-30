@@ -9,6 +9,7 @@ import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import clone_node from "../nodes/clone_node.ts";
+import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
@@ -17,6 +18,7 @@ import type { Operator } from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import {
@@ -82,7 +84,8 @@ import {
 	view_source_borrow_info,
 } from "./utils/view_fields.ts";
 
-/** The most elements a fixed-size array assignment copies one by one. */
+/** The most elements a fixed-size array assignment from another array
+ *  copies with one store each; a longer one copies in a loop. */
 const MAX_ELEMENTWISE = 256;
 
 /**
@@ -90,7 +93,8 @@ const MAX_ELEMENTWISE = 256;
  * the backends can't assign one array's storage to another (aarch64 left
  * `b` unchanged, C rejects `b = h.xs`, and an inline field took garbage), so
  * the statement becomes a block of element stores — `b.set(i, a.at(i))`, or
- * `b.set(i, <literal element i>)` — which every backend builds, and which
+ * `b.set(i, <literal element i>)` — which every backend builds (an array
+ * source longer than MAX_ELEMENTWISE copies in a `while` loop), and which
  * leaves `b`'s length (and its index proofs) as they were. Returns false
  * (the ordinary assignment) for any other shape: strings and nested arrays
  * keep their own rules, and a source of a different length is left to the
@@ -112,7 +116,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 	const lt = type_from_value_node(left, status);
 	if (!is_fixed_array(lt) || lt.name === "string") return false;
 	const length = static_length(lt);
-	if (!(length > 0 && length <= MAX_ELEMENTWISE)) return false;
+	if (!(length > 0)) return false;
 
 	const start = assign.start;
 	const wrong_length = (got: number): true => {
@@ -150,7 +154,39 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		if (!isNaN(right_length) && right_length !== length) return wrong_length(right_length);
 		unproven_source = isNaN(right_length) ? expr_to_string(right, status) : undefined;
 		elements = [];
-		for (let i = 0; i < length; i++) {
+		if (length > MAX_ELEMENTWISE) {
+			// `var _copy_i = 0; while _copy_i < N; _copy_i += 1 { b.set(_copy_i, a.at(_copy_i)) }`
+			const index = `_copy_i_${status.var_name_counter.value++}`;
+			const index_value = (): ValueNode => new ValueNode(start, index, new Type("int"));
+			const store = new AccessNode(
+				start,
+				clone_node(left),
+				new AccessFunctionCallNode(start, "set", undefined, [
+					index_value(),
+					new AccessNode(
+						start,
+						clone_node(right),
+						new AccessFunctionCallNode(start, "at", undefined, [index_value()]),
+					),
+				]),
+			);
+			const loop = new WhileLoopNode(
+				start,
+				new OperationNode(start, "<", index_value(), new ValueNode(start, `${length}`)),
+				[store],
+				new AssignmentNode(start, index_value(), new ValueNode(start, "1", new Type("int")), "+="),
+			);
+			const declaration = new DeclarationNode(
+				start,
+				"private",
+				"var",
+				index,
+				new Type("int"),
+				new ValueNode(start, "0", new Type("int")),
+			);
+			elements = [declaration, loop];
+		}
+		for (let i = 0; i < length && length <= MAX_ELEMENTWISE; i++) {
 			elements.push(
 				new AccessNode(
 					start,
@@ -163,17 +199,20 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		return false;
 	}
 
-	const stores = elements.map(
-		(element, i) =>
-			new AccessNode(
-				start,
-				clone_node(left),
-				new AccessFunctionCallNode(start, "set", undefined, [
-					new ValueNode(start, `${i}`),
-					element,
-				]),
-			),
-	);
+	const stores =
+		is_place(right) && length > MAX_ELEMENTWISE
+			? elements
+			: elements.map(
+					(element, i) =>
+						new AccessNode(
+							start,
+							clone_node(left),
+							new AccessFunctionCallNode(start, "set", undefined, [
+								new ValueNode(start, `${i}`),
+								element,
+							]),
+						),
+				);
 	const block = new NestedBlockNode(start, stores);
 	parent.statements[index] = block;
 	const errors_before = status.errors.length;

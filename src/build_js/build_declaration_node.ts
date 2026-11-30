@@ -2,7 +2,8 @@ import { get_built_in_type } from "../built_in_types.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
-import type Type from "../nodes/Type.ts";
+import Type from "../nodes/Type.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import { emit, expr, next_temp } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { js_name } from "./names.ts";
@@ -32,7 +33,16 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 
 function zero_value(type: Type | undefined): string {
 	if (!type) return "null";
-	if (type.is_array) return "[]";
+	if (type.is_array) {
+		// A fixed-size scalar array (`var int[3] a`) starts as N zero
+		// elements, as on the native backends.
+		const n =
+			type.length?.node_type === "value" ? String((type.length as ValueNode).value) : undefined;
+		if (n && /^\d+$/.test(n) && !type.elem && get_built_in_type(type.name)) {
+			return `Array.from({ length: ${n} }, () => ${zero_value(new Type(type.name))})`;
+		}
+		return "[]";
+	}
 	const info = get_built_in_type(type.name);
 	switch (info?.kind) {
 		case "int":

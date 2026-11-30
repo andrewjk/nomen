@@ -161,3 +161,21 @@ pub func main = () {
 		"constrain its length (`xs.length == 3`)";
 	expect(errors).toEqual([message, message]);
 });
+
+// More than 256 elements copies in a loop instead of one store per element.
+test("a long array assignment copies too", async () => {
+	await run(
+		"stack_array_assign_long",
+		`var int[300] a
+	var int[300] b
+	var i = 0
+	while i < 300; i += 1 {
+		a.set(i, i)
+	}
+	b = a
+	a.set(0, 99)
+	a.set(299, 98)
+	Console.write("\\{a.at(0)} \\{b.at(0)} \\{b.at(150)} \\{b.at(299)}")`,
+		"99 0 150 299\n",
+	);
+});

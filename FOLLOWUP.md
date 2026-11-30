@@ -588,9 +588,6 @@ Binding and assigning a fixed-size array copy it on every backend
 the checker rewrites `var b = a` (or `= h.xs`) to `a.copy()`, and `b = a` /
 `b = [1, 2, 3]` to a block of `b.set(i, …)` stores. Still open:
 
-- **An assignment longer than 256 elements still shares storage.** `b = a`
-  lowers to one `b.set(i, …)` per element (`MAX_ELEMENTWISE` in
-  `check_assignment_node.ts`); a longer one takes the plain assignment.
 - **`a + b` / `a.add(b)` of fixed-size arrays forgets its length.** `add`'s
   contract is `out.length == self.length + other.length`, but the call's
   array arguments (and an operator's copied operands) are hoisted into
