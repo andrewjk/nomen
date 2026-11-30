@@ -2,7 +2,7 @@
 	"StringBuilder",
 	"Console",
 	"Sha256",
-	"Hmac",
+	"HmacSha256",
 	"Result_bool_DirectoryError",
 	"Result_string_DirectoryError",
 	"Directory",
