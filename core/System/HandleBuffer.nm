@@ -582,6 +582,58 @@ pub mv struct HandleBuffer<T> {
 		}
 	}
 
+	// A deep copy for `Box<T>` elements (T_BOX_OWNS): each live slot gets an
+	// independent clone of its wrapper (`<Box_T>_box_clone`, the helper
+	// List.copy uses), empty slots stay empty. `Map`/`Set` copy their member
+	// buffers through this. A real class/trait element has no clone story —
+	// the checker rejects those copies, so this is never called for one.
+	internal func copy = (self, out HandleBuffer<T>) {
+		var dst = HandleBuffer<T>()
+		if self.cap > 0 {
+			dst.alloc_int(self.cap)
+			var i = 0
+			while i < self.cap; i += 1 {
+				dst.clone_slot(i, self.data)
+			}
+		}
+		return dst
+	}
+
+	// Slot `i` of `self` becomes a clone of slot `i` of the `src` slab (0
+	// stays 0). Box elements only (see copy).
+	internal func clone_slot = (ref self {}, int i, uint64 src) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_BOX_OWNS
+					long s = ((long*)(unsigned long long)src)[i];
+					((long*)(unsigned long long)self->data)[i] = s ? (long)T_box_clone((void*)s) : 0;
+				#else
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i, x2 = src slab.
+				ldr x0, [x2, x1, lsl #3]
+				cbz x0, .Lhb_clone_slot_store
+				// A non-Box element never reaches here (see copy): leave the
+				// slot empty rather than share the handle.
+				mov x7, #T_BOX_OWNS
+				cbz x7, .Lhb_clone_slot_none
+				str x1, [sp, #-16]!
+				bl T_box_clone
+				ldr x1, [sp], #16
+				b .Lhb_clone_slot_store
+				.Lhb_clone_slot_none:
+				mov x0, #0
+				.Lhb_clone_slot_store:
+				ldr x9, [x19, #8]
+				str x0, [x9, x1, lsl #3]
+			}
+		}
+	}
+
 	/**
 	 * Destroy every object and free the storage. Runs automatically when the buffer goes
 	 * out of scope.

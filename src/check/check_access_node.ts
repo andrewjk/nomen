@@ -1136,7 +1136,15 @@ export function check_access_function_node(
 				container_is("Map") || container_is("Set")
 					? (target_type.type_args ?? struct?.source_type_args)
 					: undefined;
-			if (container_args?.some((arg) => arg.name && is_owning_ref_type(arg.name, status))) {
+			// A `Box<T>` member clones (HandleBuffer.copy, T_BOX_OWNS).
+			if (
+				container_args?.some(
+					(arg) =>
+						arg.name &&
+						is_owning_ref_type(arg.name, status) &&
+						!is_box_type(arg.name, status.structs),
+				)
+			) {
 				const is_map = container_is("Map");
 				add_error(
 					status,

@@ -235,11 +235,11 @@ function container_element_args(type: Type, status: CheckStatus): Type[] | undef
 function container_copyable(type: Type, status: CheckStatus): boolean | undefined {
 	const elem_args = container_element_args(type, status);
 	if (!elem_args) return undefined;
-	const is_list = type.name === "List" || type.name!.startsWith("List_");
-	if (is_list && elem_args.length === 1 && is_box_type(elem_args[0].name, status.structs)) {
-		return true;
-	}
-	return elem_args.every((arg) => element_copyable(arg, status));
+	// A `Box<T>` member clones its wrapper: List.copy through box_clone_at,
+	// Map/Set through HandleBuffer.copy.
+	return elem_args.every(
+		(arg) => is_box_type(arg.name, status.structs) || element_copyable(arg, status),
+	);
 }
 
 /** Whether `type` has (or will get) a deep-copy story: a struct with a

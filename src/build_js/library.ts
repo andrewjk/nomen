@@ -146,7 +146,8 @@ export function set_method(name: string, set: string, args: string[]): string | 
 		case "remove":
 			return `${set}.delete(${args[0]})`;
 		case "copy":
-			return `new __VSet(${set})`;
+			// Deep, like List: value-struct and `Box` members get their own copies.
+			return `__copy(${set})`;
 		case "length":
 			return `BigInt(${set}.size)`;
 	}
@@ -168,7 +169,8 @@ export function map_method(name: string, map: string, args: string[]): string | 
 		case "remove":
 			return `${map}.delete(${args[0]})`;
 		case "copy":
-			return `new __VMap(${map})`;
+			// Deep, like List: value-struct and `Box` values get their own copies.
+			return `__copy(${map})`;
 		case "length":
 			return `BigInt(${map}.size)`;
 	}

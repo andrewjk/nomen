@@ -1,9 +1,5 @@
-import path from "node:path";
+import { describe, test } from "vite-plus/test";
 
-import { describe, expect, test } from "vite-plus/test";
-
-import { get_library } from "../src/lib";
-import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 
 // `Array.copy()` on aarch64, C (audit leak-checked) and JS: a new heap array
@@ -150,29 +146,41 @@ pub func main = () {
 		);
 	});
 
-	test("elements with no copy story are rejected", () => {
-		const system = get_library(path.resolve("core"));
-		const errors = parse(
-			`import System
-mv struct S {
-	mv Map<string, Box<int>> m
+	// A `Map` of `Box` members: HandleBuffer.copy clones each wrapper
+	// (T_BOX_OWNS), so a struct holding one has a copy story — `Array.copy`
+	// accepts it (it used to be rejected), and the struct's own copy is
+	// independent (a store or a write through a copied Box leaves the source
+	// alone).
+	test("structs with a Map of Box values copy deeply", async () => {
+		await run(
+			"array_copy_map_box_fields",
+			`
+mv struct Tag {
+	mv string name
 }
 
-func dup = (Array<S> a) {
-	const c = a.copy()
-	Console.write_line("\\{c.length}")
+mv struct S {
+	mv Map<string, Box<Tag>> m
 }
 
 pub func main = () {
+	var m = Map<string, Box<Tag>>()
+	m.set("a", Box(Tag("x")))
+	m.set("b", Box(Tag("y")))
+	var Array<S> a = [S(mv m)]
+	const c = a.copy()
+	var n = Map<string, Box<Tag>>()
+	n.set("a", Box(Tag("x")))
+	n.set("b", Box(Tag("y")))
+	var s = S(mv n)
+	var d = s.copy()
+	d.m.set("a", Box(Tag("z")))
+	d.m.get_or_panic("b").name = "w"
+	Console.write_line("\\{c.length} " + s.m.get_or_panic("a").name + s.m.get_or_panic("b").name + d.m.get_or_panic("a").name + d.m.get_or_panic("b").name + " \\{d.m.length}")
 }
 `,
-			system,
-			undefined,
-			{ allow_internal: true },
-		).errors.map((e) => e.message);
-		expect(
-			errors.filter((e) => e.startsWith("copy() would share the elements' heap memory")),
-		).toHaveLength(1);
+			"1 xyzw 2\n",
+		);
 	});
 
 	test("a struct's copy deep-copies nested array fields", async () => {

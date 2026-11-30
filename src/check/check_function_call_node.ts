@@ -847,12 +847,16 @@ export function monomorphize(
 	// (`at`/`push` exist on all monos), and the List call-site gate needs the
 	// method to resolve so it can name the shared-instance hazard.
 	const is_map_or_set_generic = generic_struct.name === "Map" || generic_struct.name === "Set";
+	// A `Box<T>` member is the exception: HandleBuffer.copy clones its
+	// wrappers (T_BOX_OWNS), so the body compiles.
 	const has_ref_type_arg =
 		is_map_or_set_generic &&
 		flat_args.some(
 			(arg) =>
 				status.traits.some((tr) => tr.name === arg.name) ||
-				status.structs.some((s) => s.name === arg.name && s.is_class),
+				status.structs.some(
+					(s) => s.name === arg.name && s.is_class && !is_box_type(arg.name, status.structs),
+				),
 		);
 	for (const func of generic_struct.functions) {
 		if (func.name === "#init") continue;
