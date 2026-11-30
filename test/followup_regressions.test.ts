@@ -312,3 +312,18 @@ Console.write("\\{b1()} \\{x2(3)}")
 `;
 	await build_and_check_output(input, "register_named_functions", "1 5", false, { js: true });
 });
+
+// JS: the constructor factory took every field in order, so `Pt(3)` set the
+// defaulted `x` instead of the required `y`.
+test("positional constructor arguments skip defaulted fields", async () => {
+	const input = `
+struct Pt {
+	var x = 0
+	var int y
+}
+
+const p = Pt(3)
+Console.write("\\{p.x} \\{p.y}")
+`;
+	await build_and_check_output(input, "ctor_skips_defaults", "0 3", false, { js: true });
+});

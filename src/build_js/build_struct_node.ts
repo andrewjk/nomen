@@ -20,16 +20,22 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 	if (node.is_generic) return;
 
 	const fields = node.fields.filter((f) => !!f.name);
-	const params = fields.map((field: DeclarationNode) => {
-		const name = js_name(field.name);
-		return field.value
-			? `${name} = ${copy_if_value_struct(
-					expr(field.value, status),
-					field.value ? undefined : field.type?.name,
+	// Positional arguments fill the REQUIRED fields only (SPEC, struct
+	// literals: "required fields are set positionally by the constructor
+	// call"); a defaulted field takes its default.
+	const params = fields
+		.filter((field: DeclarationNode) => !field.value)
+		.map((field: DeclarationNode) => js_name(field.name));
+	const defaults = fields
+		.filter((field: DeclarationNode) => !!field.value)
+		.map(
+			(field: DeclarationNode) =>
+				`const ${js_name(field.name)} = ${copy_if_value_struct(
+					expr(field.value!, status),
+					undefined,
 					status,
-				)}`
-			: name;
-	});
+				)};`,
+		);
 	// `$type` is the runtime method table (trait dispatch): a value knows its
 	// concrete struct, so a trait-typed call site can find the method.
 	const properties = [`$type: ${type_label(node.name)}`].concat(
@@ -41,6 +47,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 
 	emit(status, `function ${init_label(node.name)}(${params.join(", ")}) {`);
 	status.indent += 1;
+	for (const line of defaults) emit(status, line);
 	emit(status, `return { ${properties.join(", ")} };`);
 	status.indent -= 1;
 	emit(status, "}");

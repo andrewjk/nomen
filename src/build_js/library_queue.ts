@@ -192,13 +192,15 @@ function emit_library_function(func: FunctionNode, status: BuildStatus): void {
 /** Emit a library struct's constructor factory (no methods, no `$type`). */
 export function emit_library_init(struct: StructNode, status: BuildStatus): void {
 	const fields = struct.fields.filter((field) => !!field.name);
-	const params = fields.map((field) => {
-		const name = js_name(field.name);
-		return field.value ? `${name} = ${expr(field.value, status)}` : name;
-	});
+	// Positional arguments fill the required fields only; a defaulted field
+	// takes its default (see build_struct_node).
+	const params = fields.filter((field) => !field.value).map((field) => js_name(field.name));
 	const properties = fields.map((field) => `${field.name}: ${js_name(field.name)}`);
 	emit(status, `function ${init_label(struct.name)}(${params.join(", ")}) {`);
 	status.indent += 1;
+	for (const field of fields) {
+		if (field.value) emit(status, `const ${js_name(field.name)} = ${expr(field.value, status)};`);
+	}
 	emit(status, `return { ${properties.join(", ")} };`);
 	status.indent -= 1;
 	emit(status, "}");
