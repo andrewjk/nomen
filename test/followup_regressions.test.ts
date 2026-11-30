@@ -140,3 +140,71 @@ Console.write(" \\{d.length}")
 `;
 	await build_and_check_output(input, "return_string_array", "/bin/etc 2", false, { js: true });
 });
+
+test("postfix ! propagation", async () => {
+	const input = `
+error ParseError {
+	case empty
+	case bad(int at)
+}
+
+error IoError {
+	case missing
+}
+
+func parse = (string s, out int ! ParseError) {
+	if s.length == 0 {
+		return ParseError.empty
+	}
+	if s == "x" {
+		return ParseError.bad(3)
+	}
+	return s.length
+}
+
+func twice = (string s, out int ! ParseError) {
+	const n = parse(s)!
+	return n * 2
+}
+
+func check = (string s, out ! ParseError) {
+	var _ = parse(s)!
+}
+
+func load = (string s, out int ! ParseError, IoError) {
+	if s == "?" {
+		return IoError.missing
+	}
+	return parse(s)! + 1
+}
+
+func show = (int ! ParseError r, out string) {
+	return match r {
+		case .ok(v) -> "ok \\{v}"
+		case .fail(e) -> "fail"
+	}
+}
+
+Console.write("\\{show(twice("abc"))} \\{show(twice(""))} ")
+match check("") {
+	case .ok -> Console.write("ok ")
+	case .fail(e) -> Console.write("checkfail ")
+}
+match load("x") {
+	case .ok(v) -> Console.write("ok \\{v}")
+	case .fail(e) {
+		match e {
+			case .ParseError(pe) -> Console.write("parse")
+			case .IoError(ie) -> Console.write("io")
+		}
+	}
+}
+match load("ab") {
+	case .ok(v) -> Console.write(" ok \\{v}")
+	case .fail(e) -> Console.write(" fail")
+}
+`;
+	await build_and_check_output(input, "postfix_propagate", "ok 6 fail checkfail parse ok 3", false, {
+		js: true,
+	});
+});

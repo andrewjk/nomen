@@ -11,12 +11,11 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	const op = node.op;
 	if (op === "u-") return `(-${expr(node.left_value, status)})`;
 	if (op === "!") return `(!${expr(node.left_value, status)})`;
-	// ERRORS_PLAN: postfix `!` propagation needs an early function return
-	// from inside an expression — the JS expression model has no statement
-	// seam for that. Degrade via the documented skip path (the program keeps
-	// running; the expression evaluates to the zero value) until a
-	// function-wrapper/exception mechanism lands.
-	if (op === "p!") return `__skip("postfix ! propagation")`;
+	// ERRORS_PLAN: postfix `!` propagation returns early from inside an
+	// expression: the fail case throws `__NomenReturn` (the non-local return
+	// the IIFE paths use), which the enclosing function's body wrapper turns
+	// into its return value; the ok case yields the payload.
+	if (op === "p!") return build_propagate(node, status);
 
 	let left = expr(node.left_value, status);
 	let right = expr(node.right_value, status);
@@ -92,4 +91,25 @@ function is_enum(node: Parameters<typeof kind_of>[0], status: BuildStatus): bool
 	const type = stamped_type(node);
 	if (!type?.name) return false;
 	return status.enums.some((e) => e.name === type.name);
+}
+
+/** `expr!`: the ok payload, or an early return of the failure. `Result` and
+ *  `UnitResult` both keep `fail` at tag 1 with field `err`, so a plain
+ *  propagation returns the operand itself; a composed set wraps the error
+ *  in its member's origin case, then in the enclosing result's `fail`. */
+function build_propagate(node: OperationNode, status: BuildStatus): string {
+	const left = expr(node.left_value, status);
+	const ok_field = node.coalesce_ok_field || "value";
+	const fail_field = node.propagate_fail_field || "err";
+	status.nonlocal_return_used = true;
+	let failure = "__rp";
+	const into = node.propagate_into;
+	if (into) {
+		const inner = status.enums.find((e) => e.name === into.mono);
+		const outer = status.enums.find((e) => e.name === into.outer_mono);
+		const inner_tag = inner?.cases.findIndex((c) => c.name === into.case) ?? -1;
+		const outer_tag = outer?.cases.findIndex((c) => c.name === "fail") ?? 1;
+		failure = `({ $tag: ${outer_tag}, ${into.outer_field}: ({ $tag: ${inner_tag}, ${into.field}: __rp.${fail_field} }) })`;
+	}
+	return `((__rp) => __rp.$tag === 0 ? __rp.${ok_field} : (() => { throw new __NomenReturn(${failure}); })())(${left})`;
 }
