@@ -66,7 +66,11 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 
 	// Guards, or-patterns, nested/struct patterns and ranges lower into
 	// plain one-level matches and `if`s before the arms are checked.
-	if (!match_node.from_try && has_rich_patterns(match_node)) {
+	// A `string` scrutinee lowers too: its literal arms become `==` tests,
+	// since neither backend can switch on a string.
+	const string_scrutinee =
+		match_type?.name === "string" && !match_type.is_array && match_node.cases.length > 0;
+	if (!match_node.from_try && (has_rich_patterns(match_node) || string_scrutinee)) {
 		// Value position: under a binding or assignment, or every arm yields
 		// (a `->` arm, or a block ending in `let`) — `return match …` sits
 		// directly in its function's block on the stack.
@@ -74,9 +78,14 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		const arms_yield = [...match_node.cases.map((c) => c.branch), match_node.else_branch]
 			.filter((b): b is BranchNode => !!b)
 			.every((b) => b.statements.at(-1)?.node_type === "let");
-		const is_value = (!!parent && !is_block_node(parent)) || arms_yield;
+		// A string match without `case _` directly in a block is a statement
+		// (as a plain `int` match there would be): a `return match` on a
+		// string needs its `case _` like any value match.
+		const is_value =
+			(!!parent && !is_block_node(parent)) ||
+			(arms_yield && !(string_scrutinee && !has_rich_patterns(match_node) && !match_node.else_branch));
 		lower_match_patterns(match_node, match_type, status, is_value);
-		if (has_rich_patterns(match_node)) {
+		if (has_rich_patterns(match_node) || (string_scrutinee && match_node.cases.length > 0)) {
 			// The lowering reported; type the match as its consumer expects so
 			// the report isn't followed by a cascade of mismatches.
 			if (status.expected_type?.name) match_node.return_type = clone_type(status.expected_type);

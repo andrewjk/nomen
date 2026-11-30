@@ -58,3 +58,31 @@ Console.write("\\{c.args.length} \\{c.args.at_or(0, "?")} \\{c.k}")
 		await build_and_check_output(input, "ctor_reassign_array", "2 q 7", false, { js: true });
 	});
 });
+
+describe("match on a string", () => {
+	test("string literal patterns", async () => {
+		const input = `
+func kind = (string name, out string) {
+	return match name {
+		case "pwd", "cd" -> "builtin"
+		case "ls" -> "list"
+		case _ -> "other"
+	}
+}
+
+const name = "pwd".copy()
+const r = match name {
+	case "pwd" -> "ok"
+	case _ -> "failed"
+}
+match "ls".copy() {
+	case "cd" -> Console.write("cd ")
+	case "ls" -> Console.write("ls ")
+}
+Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
+`;
+		await build_and_check_output(input, "match_string_literals", "ls ok builtin list other", false, {
+			js: true,
+		});
+	});
+});
