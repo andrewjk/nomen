@@ -82,9 +82,15 @@ match "ls".copy() {
 }
 Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
 `;
-		await build_and_check_output(input, "match_string_literals", "ls ok builtin list other", false, {
-			js: true,
-		});
+		await build_and_check_output(
+			input,
+			"match_string_literals",
+			"ls ok builtin list other",
+			false,
+			{
+				js: true,
+			},
+		);
 	});
 });
 
@@ -205,9 +211,15 @@ match load("ab") {
 	case .fail(e) -> Console.write(" fail")
 }
 `;
-	await build_and_check_output(input, "postfix_propagate", "ok 6 fail checkfail parse ok 3", false, {
-		js: true,
-	});
+	await build_and_check_output(
+		input,
+		"postfix_propagate",
+		"ok 6 fail checkfail parse ok 3",
+		false,
+		{
+			js: true,
+		},
+	);
 });
 
 test("mv of a string parameter into an array literal", async () => {
@@ -262,4 +274,25 @@ Console.write("\\{b}")
 `);
 	expect(parsed.errors).toEqual([]);
 	expect(parsed.warnings.map((w) => w.message)).toEqual([]);
+});
+
+// C: a List's slab teardown called `<T>_destroy`, which for a struct with a
+// user `#destroy` is that body alone, so the element's fields leaked.
+test("list elements with a user #destroy free their fields", async () => {
+	const input = `
+mv struct Res {
+	mv name = ""
+
+	func #destroy = (self) {
+		Console.write("d")
+	}
+}
+
+var l = List<Res>()
+var r = Res()
+r.name = "one".copy()
+l.push(mv r)
+Console.write("\\{l.length}")
+`;
+	await build_and_check_output(input, "list_user_destroy_fields", "1d");
 });

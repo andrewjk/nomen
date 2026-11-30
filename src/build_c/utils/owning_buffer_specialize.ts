@@ -14,6 +14,7 @@ import { resolve_struct_type } from "../../build_common/mono_name.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import type BuildStatus from "../BuildStatus.ts";
+import { needs_full_drop } from "../build_struct_node.ts";
 import { ensure_box_clone } from "./box_clone.ts";
 
 /**
@@ -224,7 +225,7 @@ export function emit_load_owned_copies_destroy(
 		}
 		const field_struct = resolve_struct_type(field.type, status);
 		if (field_struct && field_load_deep_copy(field_struct, status)) {
-			status.code += `${field_struct.name}_destroy(&${var_expr}.${field.name});\n`;
+			status.code += `${element_drop(field_struct, status)}(&${var_expr}.${field.name});\n`;
 			continue;
 		}
 		const field_enum = field.type.is_array
@@ -580,7 +581,7 @@ export function emit_owning_buffer_body(
 		// semantics preserved: the fresh slab is calloc'd at exactly `size`.
 		status.code += `if (self->data) {\n`;
 		status.code += `${Tptr}_old_slots = ${Tcast}(unsigned long long)self->data;\n`;
-		status.code += `for (int _i = 0; _i < self->cap; _i++) { if (_old_slots[_i]._vt) { ${elem.name}_destroy(&_old_slots[_i]); } }\n`;
+		status.code += `for (int _i = 0; _i < self->cap; _i++) { if (_old_slots[_i]._vt) { ${element_drop(elem, status)}(&_old_slots[_i]); } }\n`;
 		status.code += `free(_old_slots);\n`;
 		status.code += `}\n`;
 		status.code += `self->cap = size;\n`;
@@ -622,7 +623,7 @@ export function emit_owning_buffer_body(
 		// source — the slot took its bytes). B1 cutover: the donor's string
 		// originals are reclaimed too (see store_T).
 		status.code += `${Tptr}_slots = ${Tcast}(unsigned long long)self->data;\n`;
-		status.code += `if (_slots[i]._vt) { ${elem.name}_destroy(&_slots[i]); }\n`;
+		status.code += `if (_slots[i]._vt) { ${element_drop(elem, status)}(&_slots[i]); }\n`;
 		status.code += `_slots[i] = (*val);\n`;
 		emit_deep_copy_fields(elem, "_slots[i]", "val", status);
 		emit_transfer_owning_fields(elem, "val", status);
@@ -639,7 +640,7 @@ export function emit_owning_buffer_body(
 		// into the slot; Map.set_slot_ptr's replace path is the same dance
 		// one probe earlier.
 		status.code += `${Tptr}_slots = ${Tcast}(unsigned long long)self->data;\n`;
-		status.code += `if (_slots[i]._vt) { ${elem.name}_destroy(&_slots[i]); _slots[i]._vt = 0; }\n`;
+		status.code += `if (_slots[i]._vt) { ${element_drop(elem, status)}(&_slots[i]); _slots[i]._vt = 0; }\n`;
 		return true;
 	}
 
@@ -651,7 +652,7 @@ export function emit_owning_buffer_body(
 		// pointer afterwards.
 		status.code += `${Tptr}_slots = ${Tcast}(unsigned long long)self->data;\n`;
 		status.code += `if (dst != src) {\n`;
-		status.code += `if (_slots[dst]._vt) { ${elem.name}_destroy(&_slots[dst]); }\n`;
+		status.code += `if (_slots[dst]._vt) { ${element_drop(elem, status)}(&_slots[dst]); }\n`;
 		status.code += `_slots[dst] = _slots[src];\n`;
 		status.code += `memset((void*)&_slots[src], 0, sizeof(struct ${elem.name}));\n`;
 		status.code += `}\n`;
@@ -666,7 +667,7 @@ export function emit_owning_buffer_body(
 		status.code += `${Tptr}_slots = ${Tcast}(unsigned long long)self->data;\n`;
 		status.code += `for (int _i = 0; _i < self->cap; _i++) {\n`;
 		status.code += `if (_slots[_i]._vt) {\n`;
-		status.code += `${elem.name}_destroy(&_slots[_i]);\n`;
+		status.code += `${element_drop(elem, status)}(&_slots[_i]);\n`;
 		status.code += `}\n`;
 		status.code += `}\n`;
 		status.code += `free(_slots);\n`;
@@ -992,4 +993,11 @@ export function emit_trivial_struct_modify_T(node: StructNode, status: BuildStat
 	status.code += `struct ${elem.name}* _slots = (struct ${elem.name}*)(unsigned long long)self->data;\n`;
 	status.code += `_slots[i] = ((struct ${elem.name} (*)(void *, struct ${elem.name} *))f->code)(f->env, &_slots[i]);\n`;
 	return true;
+}
+
+/** The symbol that destroys a whole element: `<T>_drop` when the struct has a
+ *  user `#destroy` (`<T>_destroy` is then that body alone, without freeing
+ *  the fields), else `<T>_destroy`. */
+function element_drop(elem: StructNode, status: BuildStatus): string {
+	return needs_full_drop(elem, status) ? `${elem.name}_drop` : `${elem.name}_destroy`;
 }
