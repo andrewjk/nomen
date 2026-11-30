@@ -93,13 +93,13 @@ pub mv struct ChildProcess {
 	 **/
 	pub func write = (ref self, view string data, out ! ProcessError) {
 		if self.stdin_fd < 0 {
-			return UnitResult.fail(ProcessError.closed)
+			return ProcessError.closed
 		}
 		const err = ProcessOs.write_all(self.stdin_fd, data)
 		if err != 0 {
-			return UnitResult.fail(ChildProcess.error_of(err))
+			return ChildProcess.error_of(err)
 		}
-		return UnitResult.ok
+		return
 	}
 
 	/**
@@ -117,14 +117,14 @@ pub mv struct ChildProcess {
 	 **/
 	pub func read_stdout = (ref self, out string ! ProcessError) {
 		if self.stdout_fd < 0 {
-			return Result.ok("")
+			return ""
 		}
 		var err = 0
 		const chunk = ProcessOs.read_some(self.stdout_fd, 65536, ref err)
 		if err != 0 {
-			return Result.fail(ChildProcess.error_of(err))
+			return ChildProcess.error_of(err)
 		}
-		return Result.ok(chunk)
+		return chunk
 	}
 
 	/**
@@ -133,14 +133,14 @@ pub mv struct ChildProcess {
 	 **/
 	pub func read_stderr = (ref self, out string ! ProcessError) {
 		if self.stderr_fd < 0 {
-			return Result.ok("")
+			return ""
 		}
 		var err = 0
 		const chunk = ProcessOs.read_some(self.stderr_fd, 65536, ref err)
 		if err != 0 {
-			return Result.fail(ChildProcess.error_of(err))
+			return ChildProcess.error_of(err)
 		}
-		return Result.ok(chunk)
+		return chunk
 	}
 
 	/**
@@ -150,16 +150,16 @@ pub mv struct ChildProcess {
 	pub func wait = (ref self, out int ! ProcessError) {
 		self.close_stdin()
 		if self.reaped {
-			return Result.ok(self.code)
+			return self.code
 		}
 		var code = 0
 		const rc = ProcessOs.wait_pid(self.pid, true, ref code)
 		if rc < 0 {
-			return Result.fail(ChildProcess.error_of(-rc))
+			return ChildProcess.error_of(-rc)
 		}
 		self.reaped = true
 		self.code = code
-		return Result.ok(code)
+		return code
 	}
 
 	/**
@@ -209,22 +209,14 @@ pub mv struct ChildProcess {
 			}
 		}
 		if failure != 0 {
-			return Result.fail(ChildProcess.error_of(failure))
+			return ChildProcess.error_of(failure)
 		}
-		var code = 0
-		match self.wait() {
-			case .ok(c) {
-				code = c
-			}
-			case .fail(e) {
-				return Result.fail(e)
-			}
-		}
+		const code = self.wait()!
 		var result = ProcessOutput()
 		result.exit_code = code
 		result.stdout = collected.to_string()
 		result.stderr = err.to_string()
-		return Result.ok(result)
+		return result
 	}
 
 	/**
@@ -233,13 +225,13 @@ pub mv struct ChildProcess {
 	 **/
 	pub func kill = (ref self, out ! ProcessError) {
 		if self.reaped {
-			return UnitResult.fail(ProcessError.not_running)
+			return ProcessError.not_running
 		}
 		const err = ProcessOs.send_signal(self.pid, 9)
 		if err != 0 {
-			return UnitResult.fail(ChildProcess.error_of(err))
+			return ChildProcess.error_of(err)
 		}
-		return UnitResult.ok
+		return
 	}
 
 	// Close any pipes still open. The child keeps running; a child that has already

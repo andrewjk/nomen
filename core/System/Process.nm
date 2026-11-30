@@ -58,8 +58,8 @@ pub mv struct Process {
 	/**
 	 * A command running `program` with `args` (`[]` for none; add more with `arg`).
 	 **/
-	pub func #init = (ref self, string program, Array<string> args) {
-		self.program = program.copy()
+	pub func #init = (ref self, mv string program, Array<string> args) {
+		self.program = mv program
 		for a of args {
 			self.args.push(a.copy())
 		}
@@ -180,9 +180,9 @@ pub mv struct Process {
 			ref err_fd,
 		)
 		if rc != 0 {
-			return Result.fail(ChildProcess.error_of(rc))
+			return ChildProcess.error_of(rc)
 		}
-		return Result.ok(ChildProcess(pid, in_fd, out_fd, err_fd))
+		return ChildProcess(pid, in_fd, out_fd, err_fd)
 	}
 
 	/**
@@ -197,16 +197,8 @@ pub mv struct Process {
 	 * Run the child to completion and capture its stdout and stderr. Its stdin is empty.
 	 **/
 	pub func output = (self, out ProcessOutput ! ProcessError) {
-		// Explicit matches rather than postfix `!`, which the JS backend can't lower.
-		match self.start(2, 1, 1) {
-			case .ok(started) {
-				var child = mv started
-				return child.wait_output()
-			}
-			case .fail(e) {
-				return Result.fail(e)
-			}
-		}
+		var child = self.start(2, 1, 1)!
+		return child.wait_output()
 	}
 
 	/**
@@ -214,17 +206,10 @@ pub mv struct Process {
 	 * stderr.
 	 **/
 	pub func output = (self, view string input, out ProcessOutput ! ProcessError) {
-		match self.start(1, 1, 1) {
-			case .ok(started) {
-				var child = mv started
-				// A child that exits without reading all its input is not an error here.
-				var _ = child.write(input)
-				return child.wait_output()
-			}
-			case .fail(e) {
-				return Result.fail(e)
-			}
-		}
+		var child = self.start(1, 1, 1)!
+		// A child that exits without reading all its input is not an error here.
+		var _ = child.write(input)
+		return child.wait_output()
 	}
 
 	/**
@@ -232,15 +217,8 @@ pub mv struct Process {
 	 * return its exit code.
 	 **/
 	pub func status = (self, out int ! ProcessError) {
-		match self.start(0, 0, 0) {
-			case .ok(started) {
-				var child = mv started
-				return child.wait()
-			}
-			case .fail(e) {
-				return Result.fail(e)
-			}
-		}
+		var child = self.start(0, 0, 0)!
+		return child.wait()
 	}
 
 	/**
@@ -248,7 +226,7 @@ pub mv struct Process {
 	 * for `Process(program, args).output()`.
 	 **/
 	pub func run = (string program, Array<string> args, out ProcessOutput ! ProcessError) {
-		return Process(program, args).output()
+		return Process(mv program, args).output()
 	}
 
 	/**
@@ -258,6 +236,6 @@ pub mv struct Process {
 	 * arguments safely.
 	 **/
 	pub func shell = (string command, out ProcessOutput ! ProcessError) {
-		return Process("/bin/sh", ["-c", command.to_string()]).output()
+		return Process("/bin/sh", ["-c", mv command]).output()
 	}
 }
