@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_cycle_dead_moves_enabled } from "../src/build_aarch64/asm_cycle_dead_moves";
 import { set_value_numbering_enabled } from "../src/build_aarch64/value_number";
 import { parse_raw } from "./parse_with_imports";
 
@@ -68,16 +69,22 @@ test("invariant index summands hoist to the preheader", () => {
 	expect(pre).toMatch(/add x\d+, x\d+, x\d+\n/);
 	// The loop body no longer re-derives the invariant pairs: with VN on,
 	// the body contains strictly fewer register-register adds than the off
-	// build (the temps replaced the per-iteration re-derivation).
-	set_value_numbering_enabled(false);
+	// build (the temps replaced the per-iteration re-derivation). The
+	// in-loop dead-def pruning stays off for both builds so the count
+	// measures VN alone (FOLLOWUP.md: this fixture's standalone `f` drops
+	// its `total` write-back, which leaves the sums dead for the pruning).
+	set_cycle_dead_moves_enabled(false);
 	try {
+		const on_code = compile(HOIST_LOOP);
+		set_value_numbering_enabled(false);
 		const off_code = compile(HOIST_LOOP);
 		const off_body = first_loop_body(off_code, "f");
-		const on_body = first_loop_body(code, "f");
+		const on_body = first_loop_body(on_code, "f");
 		const adds = (s: string) => (s.match(/add x\d+, x\d+, x\d+\n/g) ?? []).length;
 		expect(adds(on_body)).toBeLessThan(adds(off_body));
 	} finally {
 		set_value_numbering_enabled(true);
+		set_cycle_dead_moves_enabled(true);
 	}
 });
 

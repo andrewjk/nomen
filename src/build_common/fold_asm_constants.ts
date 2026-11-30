@@ -33,6 +33,47 @@ const COND_OPS = new Set(["eq", "ne", "gt", "ge", "lt", "le", "hi", "hs", "lo", 
 // preceding block don't hold for a jump arriving at the label.
 const ANY_LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
 
+// Instructions that end the life of a cmp's flags along the fall-through
+// path (they set flags, or leave the straight line).
+const FLAG_ENDERS = new Set([
+	"cmp",
+	"cmn",
+	"tst",
+	"adds",
+	"subs",
+	"ands",
+	"bics",
+	"fcmp",
+	"b",
+	"bl",
+	"blr",
+	"br",
+	"ret",
+]);
+// Instructions that read nzcv (b.cond is matched by prefix).
+const FLAG_READERS = new Set([
+	"csel",
+	"csinc",
+	"csinv",
+	"csneg",
+	"cset",
+	"csetm",
+	"cinc",
+	"cinv",
+	"cneg",
+	"adc",
+	"adcs",
+	"sbc",
+	"sbcs",
+	"ngc",
+	"ngcs",
+	"ccmp",
+	"ccmn",
+	"fccmp",
+	"fcsel",
+	"mrs",
+]);
+
 function split_comment(line: string): string {
 	return line.replace(/\/\/.*$/, "");
 }
@@ -172,24 +213,25 @@ export function fold_asm_constants(asm: string): string {
 					break;
 				}
 				// Safe-follower check: after dropping the cmp, execution
-				// continues at the line following the run, which must not
-				// read the now-unset flags. The dispatch shapes we fold end
-				// at another cmp, a label/directive, an unconditional
-				// branch/call/return, or a cbz/cbnz (which tests a register,
-				// not nzcv). Anything else: keep the cmp and run unfolded.
+				// continues past the run, and nothing there may read the
+				// now-unset flags. Scan forward: a flag-setting instruction, an
+				// unconditional branch, a call or a return ends the cmp's
+				// flags (the dispatch shapes branch to labels whose code
+				// never reads flags it did not set); a flag reader first keeps
+				// the cmp and run unfolded. Plain data-path instructions — the
+				// width dispatch's `str x2, [x0]` default arm — pass through.
 				if (run.length > 0) {
-					let follower = "";
+					let follower_safe = true;
 					for (let k = run[run.length - 1].line_idx + 1; k < lines.length; k++) {
 						const t = split_comment(lines[k]).trim();
-						if (!t) continue;
-						follower = t;
-						break;
+						if (!t || ANY_LABEL_RE.test(t) || t.startsWith(".")) continue;
+						const fmn = /^(\S+)/.exec(t)?.[1] ?? "";
+						if (FLAG_ENDERS.has(fmn)) break;
+						if (FLAG_READERS.has(fmn) || fmn.startsWith("b.")) {
+							follower_safe = false;
+							break;
+						}
 					}
-					const follower_mn = /^(\S+)/.exec(follower)?.[1] ?? "";
-					const follower_safe =
-						follower === "" ||
-						follower.startsWith(".") ||
-						["cmp", "tst", "cmn", "b", "bl", "ret", "cbz", "cbnz"].includes(follower_mn);
 					if (follower_safe) {
 						for (const r of run) {
 							if (cond_holds(r.cond, a, b)) {

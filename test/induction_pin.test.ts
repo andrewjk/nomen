@@ -2,6 +2,10 @@ import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import {
+	loop_slot_promotion_enabled,
+	set_loop_slot_promotion_enabled,
+} from "../src/build_aarch64/asm_loop_promote";
+import {
 	region_pool_enabled,
 	set_region_pool_enabled,
 } from "../src/build_aarch64/utils/nir_regalloc";
@@ -132,7 +136,17 @@ test("pool-exhausted induction pins into a scratch register", () => {
 
 test("kill-switch restores the slot-resident induction", () => {
 	const on = compile(STARVED_SHAPE, true);
-	const off = compile(STARVED_SHAPE, false);
+	// The asm-level slot promotion (asm_loop_promote.ts) is independent of
+	// the region pool and now promotes this induction on its own — hold it
+	// off so this arm shows the slot-resident shape the pin replaces.
+	const saved_promote = loop_slot_promotion_enabled();
+	set_loop_slot_promotion_enabled(false);
+	let off: string;
+	try {
+		off = compile(STARVED_SHAPE, false);
+	} finally {
+		set_loop_slot_promotion_enabled(saved_promote);
+	}
 	const loop_on = hot_loop(on);
 	const loop_off = hot_loop(off);
 	// With the region pool off, the induction round-trips its frame slot

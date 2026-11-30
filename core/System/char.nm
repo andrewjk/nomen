@@ -5,7 +5,7 @@ pub struct char: Stringable, Hashable, Equatable {
 	/**
 	 * A hash of the character, so it can be a `Map` key or `Set` element.
 	 **/
-	pub func hash = (self, out uint) {
+	pub inline func hash = (self, out uint) {
 		return self as uint
 	}
 

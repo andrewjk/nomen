@@ -188,10 +188,11 @@ test("fall-through marker labels inside the cycle do not block pruning", () => {
 	expect(out.join("\n")).not.toContain("mov x11, x9");
 });
 
-test("an interior label that is a jump target blocks the cycle", () => {
+test("an interior label targeted from outside the loop blocks the cycle", () => {
 	const out = prune([
 		"f:",
 		"stp x29, x30, [sp, #-16]!",
+		"cbz x3, .inner",
 		".while_0:",
 		"mov x11, x9",
 		"cmp x1, x2",
@@ -204,6 +205,36 @@ test("an interior label that is a jump target blocks the cycle", () => {
 		"ret",
 	]);
 	expect(out.join("\n")).toContain("mov x11, x9");
+});
+
+test("an if-join inside the loop keeps the cycle (natural loop)", () => {
+	// The guarded-store shape (nsieve's `if j >= 0 && j < cap { store }`):
+	// the guard's exits land on a label inside the loop, which no longer
+	// disqualifies it, and the exact CFG liveness prices both paths.
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"mov x2, x25",
+		"mov x3, x24",
+		"cmp x24, x25",
+		"b.ge .end_while_0",
+		"cmp x24, #0",
+		"b.lt end_1",
+		"mov x2, #1",
+		"strb w2, [x9, x24]",
+		"end_1:",
+		".while_update_0:",
+		"add x24, x24, x23",
+		"b .while_0",
+		".end_while_0:",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("mov x2, x25");
+	expect(text).not.toContain("mov x3, x24");
+	expect(text).toContain("mov x2, #1");
+	expect(text).toContain("strb w2, [x9, x24]");
 });
 
 test("kill-switch restores the text byte-identically", () => {

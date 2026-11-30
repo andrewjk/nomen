@@ -127,6 +127,59 @@ test("an address escape disqualifies the slot", () => {
 	expect(out).toContain("ldr x0, [x29, #288]");
 });
 
+test("a dead address computation is no escape", () => {
+	// The compound-assignment shape after forwarding: `add x1, x29, #N`
+	// whose register the very next load overwrites.
+	const out = promote([
+		"_f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"mov x1, x27",
+		"cmp x1, x26",
+		"b.ge .end_while_0",
+		"add x1, x29, #288",
+		"ldr x1, [x29, #288]",
+		"sub x0, x1, #1",
+		"add x1, x29, #288",
+		"str x0, [x29, #288]",
+		"b .while_0",
+		".end_while_0:",
+		"ret",
+	]);
+	expect(out).toContain("ldr x16, [x29, #288]");
+});
+
+const BUSY_LOOP = (after: string[]) => [
+	"_f:",
+	"stp x29, x30, [sp, #-16]!",
+	"mov x15, #3",
+	".while_0:",
+	"cmp x27, x26",
+	"b.ge .end_while_0",
+	"ldr x16, [x9, x27, lsl #3]",
+	"ldr x17, [x9, x26, lsl #3]",
+	"str x17, [x9, x27, lsl #3]",
+	"ldr x1, [x29, #288]",
+	"sub x0, x1, #1",
+	"str x0, [x29, #288]",
+	"b .while_0",
+	".end_while_0:",
+	...after,
+	"ret",
+];
+
+test("a busy x16/x17 pair borrows a caller-saved register dead at the header", () => {
+	const out = promote(BUSY_LOOP([]));
+	expect(out).toContain("ldr x15, [x29, #288]");
+	expect(out).toContain("str x15, [x29, #288]");
+});
+
+test("a caller-saved register live through the loop is not borrowed", () => {
+	const out = promote(BUSY_LOOP(["mov x0, x15"]));
+	expect(out).not.toContain("ldr x15, [x29, #288]");
+	expect(out).toContain("ldr x14, [x29, #288]");
+});
+
 test("a call inside the cycle blocks promotion", () => {
 	const out = promote([
 		"_f:",

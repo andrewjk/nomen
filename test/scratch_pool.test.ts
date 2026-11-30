@@ -193,8 +193,10 @@ pub func main = () {
 	const loop = code.slice(code.indexOf(`.while_${w}:`, m0), code.indexOf(`.end_while_${w}:`, m0));
 	expect(loop.length).toBeGreaterThan(0);
 	// The scan refuses (x5 in the raw text): no scratch pin — the
-	// derivation stays inline, re-run per iteration. Soundness first.
-	expect(loop).toMatch(/ldr x9, \[x9, #8\]/);
+	// derivation stays inline, re-run per iteration (as the pair, or as
+	// the one `ldr x9, [x29, #N]` the in-loop fold makes of it). Soundness
+	// first.
+	expect(loop).toMatch(/ldr x9, \[x9, #8\]|ldr x9, \[x29, #\d+\]/);
 	expect(loop).not.toMatch(/mov x[4-8], x9/);
 	expect(loop).not.toMatch(/ldr x0, \[x[4-8], x\d+, lsl #3\]/);
 });

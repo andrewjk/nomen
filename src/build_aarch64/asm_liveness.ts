@@ -183,6 +183,15 @@ export function reads_of(instr: AsmInstruction): string[] {
 		case "ldp":
 			skip = 2;
 			break;
+		// Partial writes keep the destination's other bits: the old value
+		// is read (a `mov x0, #lo` before `movk x0, #hi, lsl #16` is live).
+		case "movk":
+		case "bfi":
+		case "bfxil":
+		case "bfm":
+		case "ins":
+			skip = 0;
+			break;
 		default:
 			skip = 1;
 			break;
@@ -222,7 +231,17 @@ const reads_memo = new WeakMap<AsmInstruction, RegMask>();
 export function defs_mask(instr: AsmInstruction): RegMask {
 	let m = defs_memo.get(instr);
 	if (m === undefined) {
-		m = mask_from_names(exact_defs(instr));
+		// A write to either view of a GPR writes all 64 bits (a w-def
+		// zero-extends), so it kills both names: an `x2` def ends the life
+		// of a `w2` read below it. Partial writes (movk, bfi) also read
+		// their destination (reads_of), so they stay live-through.
+		const names: string[] = [];
+		for (const d of exact_defs(instr)) {
+			names.push(d);
+			const g = /^([xw])(\d+)$/.exec(d);
+			if (g) names.push(`${g[1] === "x" ? "w" : "x"}${g[2]}`);
+		}
+		m = mask_from_names(names);
 		defs_memo.set(instr, m);
 	}
 	return m;

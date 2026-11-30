@@ -23,7 +23,7 @@ pub struct uint64: Stringable, Hashable, Equatable {
 	/**
 	 * A hash of the value, so it can be a `Map` key or `Set` element.
 	 **/
-	pub func hash = (self, out uint) {
+	pub inline func hash = (self, out uint) {
 		return self as uint
 	}
 

@@ -156,7 +156,9 @@ test("kill-switch restores the pre-tranche shape", () => {
 		const [w] = main_loops(off);
 		const loop = off.slice(off.indexOf(`.while_${w}:`, o0), off.indexOf(`.end_while_${w}:`, o0));
 		expect(loop.length).toBeGreaterThan(0);
-		expect(loop).toMatch(/ldr x9, \[x9, #8\]|add x9,/);
+		// (The in-loop fold may land the frame-resident receiver's pair as
+		// one `ldr x9, [x29, #N]` — still a per-iteration derivation.)
+		expect(loop).toMatch(/ldr x9, \[x9, #8\]|add x9,|ldr x9, \[x29, #\d+\]/);
 		// The two arms differ (the hoist fires by default ON).
 		expect(off).not.toEqual(on);
 	} finally {
@@ -292,10 +294,11 @@ test("region-scoped source variable binds a loop-contained local to a borrowed r
 	);
 	// The accumulator is register-resident in the loop body: the plan
 	// binds `t` at its declare (post-unlock shape — `add x0, x25, x23;
-	// mov x25, x0`, the accumulate in registers with zero frame-slot
-	// traffic). The pre-tranche slot form would be `str x0, [x29, #N]`
-	// round-trips inside the body.
-	expect(body).toMatch(/add x\d+, x\d+, x\d+\nmov x\d+, x0\n/);
+	// mov x25, x0`, which the in-loop fold lands directly as
+	// `add x25, x25, x23`: the accumulate in registers with zero
+	// frame-slot traffic). The pre-tranche slot form would be
+	// `str x0, [x29, #N]` round-trips inside the body.
+	expect(body).toMatch(/add x(\d+), x\1, x\d+\n|add x\d+, x\d+, x\d+\nmov x\d+, x0\n/);
 	expect(body).not.toMatch(/\[x29, #\d+\]/);
 	// The var needs no promotion entry load (it is defined inside the
 	// loop): every pre-loop promotion load targets a slot the function

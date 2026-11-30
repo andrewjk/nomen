@@ -199,8 +199,9 @@ test("scalar float field RMW skips the spill and x0 protocol", () => {
 	try {
 		const off = build(parsed.root, { arch: "aarch64", optimize: true }).code;
 		const off_advance = off.slice(off.indexOf("\nadvance:"), off.indexOf("\noffset_momentum:"));
-		// pre-tranche shape: the x0 round-trip fingerprint IS present
-		expect(off_advance).toMatch(/fmov x0, d0\nmov x2, x0/);
+		// pre-tranche shape: the x0 round-trip fingerprint IS present (its
+		// `mov x2, x0` staging copy may already be pruned to `str x0`)
+		expect(off_advance).toMatch(/fmov x0, d0\n(mov x2, x0|\n*str x0, )/);
 	} finally {
 		set_slp_pair_enabled(true);
 	}

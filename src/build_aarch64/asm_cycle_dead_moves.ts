@@ -53,6 +53,7 @@ import { is_alias_line } from "./asm_ir.ts";
 import {
 	ALL_MASK,
 	compute_live_in,
+	exact_defs,
 	MASK_WORDS,
 	mask_or,
 	type RegMask,
@@ -82,15 +83,200 @@ function is_branch_op(op: string): boolean {
 	return op[0] === "b" && op.length > 1 && B_ALIAS_RE.test(op.slice(1));
 }
 
-/** The pruning candidate: `mov xD, xS`, x-family, fp/lr/sp excluded. */
+/** The pruning candidate: a pure x-family def with no other effect —
+ *  `mov xD, xS`, `mov xD, #imm`, or `add xD, xS, #imm|xM` (the address
+ *  staging `add x0, x29, #8` that a folded load no longer reads). fp/lr/sp
+ *  are excluded as destinations. */
 function mov_dest(instr: AsmInstruction): string | null {
+	if (instr.op === "add" && instr.operands.length === 3) {
+		const d = instr.operands[0];
+		const s = instr.operands[1];
+		const k = instr.operands[2];
+		if (d.kind !== "reg" || s.kind !== "reg") return null;
+		if (k.kind !== "imm" && !(k.kind === "reg" && /^x\d+$/.test(k.name))) return null;
+		if (!/^x\d+$/.test(d.name) || d.name === "x29" || d.name === "x30") return null;
+		if (!/^(x\d+|sp)$/.test(s.name)) return null;
+		return d.name;
+	}
 	if (instr.op !== "mov" || instr.operands.length !== 2) return null;
 	const d = instr.operands[0];
 	const s = instr.operands[1];
-	if (d.kind !== "reg" || s.kind !== "reg") return null;
-	if (!/^x\d+$/.test(d.name) || !/^x\d+$/.test(s.name)) return null;
-	if (d.name === s.name || d.name === "x29" || d.name === "x30") return null;
+	if (d.kind !== "reg") return null;
+	if (!/^x\d+$/.test(d.name) || d.name === "x29" || d.name === "x30") return null;
+	if (s.kind === "imm") return d.name;
+	if (s.kind !== "reg" || !/^x\d+$/.test(s.name)) return null;
+	if (d.name === s.name) return null;
 	return d.name;
+}
+
+const MOV_IMM_RE = /^mov (x\d+), #(\d+)$/;
+const CMP_REG_RE = /^cmp (x\d+), (x\d+)$/;
+const FRAME_ADD_RE = /^add (x\d+), x29, #(\d+)$/;
+const LDR_BASE_RE = /^ldr (x\d+), \[(x\d+)(?:, #(\d+))?\]$/;
+const ALU_RE = /^(add|sub|lsl|lsr|asr|and|orr|eor|mul) (x\d+), (x\d+|xzr), (x\d+|#\d+)$/;
+const STAGING_REGS = new Set(["x0", "x1", "x2", "x9", "x10", "x11"]);
+const ADD_RR_RE = /^add (x\d+), (x\d+), (x\d+)$/;
+const MEM_BASE_RE = /^(ldrb|strb|ldrh|strh|ldr|str) ([wx]\d+), \[(x\d+)\]$/;
+const ADDSUB_RRR_RE = /^(add|sub) (x\d+), (x\d+), (x\d+)$/;
+const MOV_REG_RE = /^mov (x\d+), (x\d+)$/;
+
+/** Does `instr` write `reg` (either view)? Its exact defs, plus a memory
+ *  operand's write-back base (`ldr x0, [x9], #8`). */
+function writes_reg(instr: AsmInstruction, reg: string): boolean {
+	const n = reg.slice(1);
+	for (const d of exact_defs(instr)) if (d === `x${n}` || d === `w${n}`) return true;
+	for (const o of instr.operands) {
+		if (o.kind === "mem" && o.writeback !== undefined && o.base === reg) return true;
+	}
+	return false;
+}
+
+/** Sound-by-construction rewrites on in-cycle lines, each leaving a def the
+ *  liveness round then prices (the next round deletes it when dead):
+ *  - `mov xT, #k` + `cmp xA, xT` → `cmp xA, #k` (k ≤ 4095): the literal
+ *    compare the emitter stages through a register.
+ *  - `add xT, x29, #a` + `ldr xD, [xT, #b]` → `ldr xD, [x29, #a+b]`: a
+ *    frame-resident struct's field read through a staged address. Only
+ *    blank lines and `mov xK, #imm` (K ≠ T) may sit between.
+ *  - `op xT, …` + `mov xC, xT` → `op xC, …` + `mov xT, xC`: the result
+ *    lands in its home register directly; the copy back is dead whenever
+ *    xT is.
+ *  - `add xT, xA, xB` + `ldrb|strb|… r, [xT]` → `… r, [xA, xB]`.
+ *  Returns the number of lines changed. */
+function fold_cycle_lines(out: string[], in_cycle: boolean[]): number {
+	let changed = 0;
+	const next_instr = (from: number, skip_mov_imm_not: string | null): number => {
+		let j = from + 1;
+		while (j < out.length && in_cycle[j]) {
+			const t = out[j].trim();
+			if (t === "") {
+				j++;
+				continue;
+			}
+			if (skip_mov_imm_not !== null) {
+				const m = MOV_IMM_RE.exec(t);
+				if (m && m[1] !== skip_mov_imm_not) {
+					j++;
+					continue;
+				}
+			}
+			return j;
+		}
+		return -1;
+	};
+	for (let i = 0; i < out.length; i++) {
+		if (!in_cycle[i]) continue;
+		const t = out[i].trim();
+		let m = MOV_IMM_RE.exec(t);
+		if (m) {
+			const k = Number(m[2]);
+			const j = next_instr(i, null);
+			if (j < 0 || k > 4095) continue;
+			const nt = out[j].trim();
+			const c = CMP_REG_RE.exec(nt);
+			if (c && c[2] === m[1] && c[1] !== m[1]) {
+				out[j] = `cmp ${c[1]}, #${k}`;
+				changed++;
+				continue;
+			}
+			const a = ADDSUB_RRR_RE.exec(nt);
+			if (a && a[4] === m[1] && a[3] !== m[1]) {
+				out[j] = `${a[1]} ${a[2]}, ${a[3]}, #${k}`;
+				changed++;
+			}
+			continue;
+		}
+		m = FRAME_ADD_RE.exec(t);
+		if (m) {
+			// The same frame address recomputed while xT still holds it
+			// (`add x9, x29, #328` before every access to a frame array):
+			// drop the repeats. A label (a join), a call or any other write of
+			// xT ends the run; conditional branches fall through with it.
+			for (let j = i + 1; j < out.length && in_cycle[j]; j++) {
+				const u = out[j].trim();
+				if (u === "" || u.startsWith("//")) continue;
+				if (u === t) {
+					out[j] = "";
+					changed++;
+					continue;
+				}
+				if (LABEL_LINE_RE.test(u)) break;
+				const ins = parse_asm_instruction_shared(out[j], j + 1);
+				if (!ins || writes_reg(ins, m[1])) break;
+				const op = ins.op;
+				if (
+					op === "bl" ||
+					op === "blr" ||
+					op === "b" ||
+					op === "br" ||
+					op === "ret" ||
+					op === "svc"
+				) {
+					break;
+				}
+			}
+			const j = next_instr(i, m[1]);
+			if (j < 0) continue;
+			const l = LDR_BASE_RE.exec(out[j].trim());
+			if (!l || l[2] !== m[1]) continue;
+			const off = Number(m[2]) + Number(l[3] ?? "0");
+			if (off % 8 !== 0 || off > 32760) continue;
+			out[j] = `ldr ${l[1]}, [x29, #${off}]`;
+			changed++;
+			continue;
+		}
+		m = ADD_RR_RE.exec(t);
+		if (m && m[3] !== m[1]) {
+			// `add xT, xA, xB` + `strb w2, [xT]` → `strb w2, [xA, xB]`
+			// (register-offset addressing; xT's def is priced next round).
+			const j = next_instr(i, null);
+			if (j === i + 1 || (j > i && out.slice(i + 1, j).every((l) => l.trim() === ""))) {
+				const mm = MEM_BASE_RE.exec(out[j].trim());
+				const rx = mm ? `x${mm[2].slice(1)}` : "";
+				if (mm && mm[3] === m[1]) {
+					const mem = `${mm[1]} ${mm[2]}, [${m[2]}, ${m[3]}]`;
+					if (m[2] !== m[1]) {
+						out[j] = mem;
+						changed++;
+						continue;
+					}
+					// xT is its own base (`add x0, x0, x24`): the access takes
+					// the old xT, then the add re-runs after it so xT still ends
+					// with the sum — unless a load overwrote xT, which ends it.
+					const is_load = mm[1].startsWith("ldr");
+					if (is_load && rx === m[1]) {
+						out[i] = mem;
+						out[j] = "";
+						changed++;
+						continue;
+					}
+					// A store of xT itself would store the old value; a load
+					// into xB would feed the re-run add the loaded value.
+					if (rx !== m[1] && (!is_load || rx !== m[3])) {
+						out[i] = mem;
+						out[j] = t;
+						changed++;
+						continue;
+					}
+				}
+			}
+		}
+		m = ALU_RE.exec(t);
+		if (m) {
+			const j = next_instr(i, null);
+			if (j < 0) continue;
+			const mv = MOV_REG_RE.exec(out[j].trim());
+			// Only a staging temp into a home register: the swap keeps both
+			// holding the result, and the direction guard stops the rewritten
+			// pair from matching again the other way round.
+			if (!mv || mv[2] !== m[2] || !STAGING_REGS.has(m[2]) || STAGING_REGS.has(mv[1])) continue;
+			if (mv[1] === "x29" || mv[1] === "x30") continue;
+			out[i] = `${m[1]} ${mv[1]}, ${m[3]}, ${m[4]}`;
+			out[j] = `mov ${m[2]}, ${mv[1]}`;
+			changed++;
+		}
+	}
+	return changed;
 }
 
 export interface Analysis {
@@ -312,8 +498,14 @@ function analyze(code: string): Analysis | null {
 				for (let k = head + 1; k < end && ok; k++) {
 					if (kind[k] === "label") {
 						// Fall-through markers (`.while_update_N:`) ride inside
-						// the cycle; a label any jump TARGETS breaks it.
-						if (jumps.some((j3) => j3.target === k)) ok = false;
+						// the cycle. A label that jumps TARGET stays inside only
+						// when every such jump comes from the cycle itself (the
+						// join of a guarded `if` or an inner loop): the region is
+						// then a natural loop, and the exact CFG liveness prices
+						// its branches. A jump in from outside breaks it.
+						if (jumps.some((j3) => j3.target === k && !(j3.from > head && j3.from <= end))) {
+							ok = false;
+						}
 					} else if (parsed[k]) {
 						const op = parsed[k]!.op;
 						if (op === "bl" || op === "blr" || op === "br" || op === "svc" || op === "ret") {
@@ -374,7 +566,7 @@ export function eliminate_dead_cycle_moves(code: string): string {
 		const end = c + 1 < starts.length ? starts[c + 1] : lines.length;
 		let chunk_text = lines.slice(start, end).join("\n");
 		let chunk_changed = false;
-		for (let round = 0; round < 4; round++) {
+		for (let round = 0; round < 8; round++) {
 			const a = analyze(chunk_text);
 			if (!a) break;
 			const in_cycle: boolean[] = Array.from({ length: a.lines.length }, () => false);
@@ -382,6 +574,13 @@ export function eliminate_dead_cycle_moves(code: string): string {
 				for (let i = head + 1; i < cyc_end; i++) in_cycle[i] = true;
 			}
 			const out = a.lines.slice();
+			// Folds first; when any fired, re-analyze before pricing
+			// deletions (the liveness above predates the rewrites).
+			if (fold_cycle_lines(out, in_cycle) > 0) {
+				chunk_text = out.join("\n");
+				chunk_changed = true;
+				continue;
+			}
 			let deleted = 0;
 			const live: RegMask = new Uint32Array(MASK_WORDS);
 			for (let bi = 0; bi < a.blocks.length; bi++) {

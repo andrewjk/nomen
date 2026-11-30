@@ -73,9 +73,8 @@ describe("optimize_asm passes", () => {
 	});
 
 	test("folds constant comparisons and drops never-taken branches", () => {
-		// The dispatch must end at a "safe follower" (here `ret`) for the
-		// fold to apply — a plain instruction after the run could read the
-		// stale flags, so fold_asm_constants leaves that shape alone.
+		// Nothing after the dispatch reads the flags before `ret`, so the
+		// whole run folds.
 		const asm = [
 			"_f:",
 			"mov x3, #8",
@@ -91,23 +90,10 @@ describe("optimize_asm passes", () => {
 			"ret",
 		].join("\n");
 		const out = optimize_asm(asm);
-		// x3 is a known 8: the cmp and b.eq vanish, b.gt becomes an
-		// unconditional `b .Lwide`. The .Lbyte tail is unreachable from here
-		// but remains (it may be a target from elsewhere in a real program —
-		// this pipeline only removes straight-line dead code).
-		expect(out).toBe(
-			[
-				"_f:",
-				"mov x3, #8",
-				"b .Lwide",
-				".Lbyte:",
-				"mov x0, #1",
-				"ret",
-				".Lwide:",
-				"mov x0, #2",
-				"ret",
-			].join("\n"),
-		);
+		// x3 is a known 8: the cmp and b.eq vanish and b.gt becomes `b .Lwide`.
+		// Nothing in the program names `.Lbyte` any more, so its block goes,
+		// and the `b .Lwide` then lands on its own target and drops.
+		expect(out).toBe(["_f:", "mov x3, #8", ".Lwide:", "mov x0, #2", "ret"].join("\n"));
 	});
 
 	test("leaves a constant dispatch alone when the follower could read flags", () => {

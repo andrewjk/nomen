@@ -55,8 +55,10 @@
  * unchanged.
  */
 
+import { analyze_function_at } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
+import { exact_defs, reads_of, xw_live } from "./asm_liveness.ts";
 import { parse_asm_instruction } from "./lift_asm.ts";
 
 let loop_promote_on = true;
@@ -70,6 +72,51 @@ export function set_loop_slot_promotion_enabled(enabled: boolean): void {
 }
 
 const PROMO_REGS = ["x16", "x17"];
+// Caller-saved registers a call-free cycle may borrow when exact liveness
+// shows them dead at its header (the NIR extension pool x12–x15 first, then
+// the argument registers past x2, which the emitter stages through least).
+const EXTRA_PROMO_REGS = ["x15", "x14", "x13", "x12", "x7", "x6", "x5", "x4", "x3"];
+
+/** True when the address register `reg` that line `i` computes is
+ *  overwritten before anything reads it (the compound-assignment
+ *  lowering's `add x1, x29, #N` whose `ldr x1, [x1]` a forwarding pass
+ *  already rewrote to `[x29, #N]`). Such a dead address is no escape of
+ *  the slot. The scan walks the single path forward — through fall-through
+ *  labels and unconditional `b`s (`label_pos` resolves them) — and a
+ *  conditional branch, call or unparsed line counts as a read. */
+function address_dies_unread(
+	lines: string[],
+	i: number,
+	reg: string,
+	label_pos: Map<string, number>,
+): boolean {
+	const n = reg.slice(1);
+	const names = (xs: string[]) => xs.some((r) => r === `x${n}` || r === `w${n}`);
+	let j = i + 1;
+	for (let steps = 0; steps < 32 && j < lines.length; steps++, j++) {
+		const t = lines[j].trim();
+		if (!t || t.startsWith("//") || label_of(lines[j])) continue;
+		if (t.startsWith(".")) return false;
+		const instr = parse_asm_instruction(lines[j], j + 1);
+		if (!instr) return false;
+		if (instr.op === "b") {
+			const target = instr.operands.find((o) => o.kind === "label");
+			const pos = target ? label_pos.get((target as { name: string }).name) : undefined;
+			if (pos === undefined) return false;
+			j = pos;
+			continue;
+		}
+		if (instr.op === "bl" || instr.op === "blr" || instr.op === "br" || instr.op === "ret") {
+			return false;
+		}
+		if (instr.op.startsWith("b.") || instr.op.startsWith("cb") || instr.op.startsWith("tb")) {
+			return false;
+		}
+		if (names(reads_of(instr))) return false;
+		if (names(exact_defs(instr))) return true;
+	}
+	return false;
+}
 
 function label_of(text: string): string | null {
 	const m = /^([A-Za-z_.$][\w.$]*):$/.exec(text.trim());
@@ -103,6 +150,12 @@ export function promote_loop_slots(code: string): string {
 	const dirty_slots = new Set<string>();
 	/** x29-relative accesses by offset inside the whole file, per line. */
 	const slot_ops: { off: string; read: boolean; line: number }[] = [];
+
+	const label_pos = new Map<string, number>();
+	for (let i = 0; i < lines.length; i++) {
+		const lbl = label_of(lines[i]);
+		if (lbl && !label_pos.has(lbl)) label_pos.set(lbl, i);
+	}
 
 	for (let i = 0; i < lines.length; i++) {
 		const text = lines[i];
@@ -140,9 +193,11 @@ export function promote_loop_slots(code: string): string {
 			// These use REGISTER operands, not mem syntax.
 			if (
 				instr.operands.length === 3 &&
+				instr.operands[0].kind === "reg" &&
 				instr.operands[1].kind === "reg" &&
 				instr.operands[1].name === "x29" &&
-				instr.operands[2].kind === "imm"
+				instr.operands[2].kind === "imm" &&
+				!address_dies_unread(lines, i, instr.operands[0].name, label_pos)
 			) {
 				dirty_slots.add(instr.operands[2].value.toString());
 			}
@@ -284,8 +339,26 @@ export function promote_loop_slots(code: string): string {
 		}
 		const promo: string[] = [];
 		for (const reg of PROMO_REGS) {
-			if (promo.length >= 2) break;
 			if (!cycle_regs.has(reg)) promo.push(reg);
+		}
+		// More candidates than x16/x17 (or those taken by the cycle): any
+		// caller-saved register the cycle never names and that is dead at its
+		// header is free for the whole cycle (it is call-free), and the entry
+		// load / exit syncs sit at the cycle's edges. Exact liveness of the
+		// original text decides it.
+		const wanted = candidates.length + readonly_candidates.length + 2;
+		if (promo.length < wanted) {
+			const fa = analyze_function_at(code, headIdx);
+			const blk = fa ? fa.a.line_block[headIdx - fa.offset] : -1;
+			if (fa && blk >= 0) {
+				const live = fa.a.live_in[blk];
+				for (const reg of EXTRA_PROMO_REGS) {
+					if (promo.length >= wanted) break;
+					if (cycle_regs.has(reg) || cycle_regs.has(`w${reg.slice(1)}`)) continue;
+					if (xw_live(live, reg)) continue;
+					promo.push(reg);
+				}
+			}
 		}
 
 		// Derivation candidates (ASM_PLAN_6 tranche 2): the Buffer

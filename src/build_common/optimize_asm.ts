@@ -145,11 +145,68 @@ export function remove_identity_moves(asm: string): string {
  * `str x0, [sp, #72]` … final `ldr x0, [sp, #72]`) then reads garbage.
  * Soundness needs stack-slot liveness, which a text pass can't do.
  */
+/**
+ * Whole-program dead-block removal for `.L` local labels. After constant
+ * folding turns a raw block's width dispatch into straight-line code, its
+ * other arms (`.Lbuffer_store_T_1__ni27:` …) sit behind an unconditional
+ * `b` with nothing branching to them; `remove_unreachable_code` keeps them
+ * because any label might be a target. Here the text is the whole program,
+ * so a `.L` label that no line names is reachable only by falling into it:
+ * after a `b`/`br`/`ret` its block is dead up to the next label still in
+ * use. Numeric labels (`1:`), symbol labels and labels reached by falling
+ * through always stay.
+ */
+export function remove_unreferenced_blocks(asm: string): string {
+	const lines = asm.split("\n");
+	const referenced = new Set<string>();
+	for (const l of lines) {
+		const t = l.replace(/\/\/.*$/, "").trim();
+		if (!t.includes(".L")) continue;
+		// A label definition does not count as a use of itself; the rest of
+		// the line (`VT: .quad .Lfn`) does.
+		const body = t.replace(/^[A-Za-z_.$][\w.$]*:/, "");
+		for (const tok of body.split(/[\s,[\]#@+=:()-]+/)) {
+			if (tok.startsWith(".L")) referenced.add(tok);
+		}
+	}
+	const out: string[] = [];
+	let dead = false;
+	let changed = false;
+	for (const line of lines) {
+		const t = line.trim();
+		if (LABEL_PREFIX_RE.test(t)) {
+			const name = /^([^:\s]+):/.exec(t)![1];
+			if (dead && name.startsWith(".L") && !referenced.has(name) && t === `${name}:`) {
+				// Unused and behind a terminator: its block stays dead.
+				changed = true;
+				continue;
+			}
+			dead = false;
+			out.push(line);
+			continue;
+		}
+		if (t.startsWith(".")) {
+			dead = false;
+			out.push(line);
+			continue;
+		}
+		if (dead) {
+			changed = true;
+			continue;
+		}
+		out.push(line);
+		if (is_instruction(line) && TERM_RE.test(t)) dead = true;
+	}
+	return changed ? out.join("\n") : asm;
+}
+
 export function optimize_asm(asm: string): string {
 	let current = asm;
 	for (let round = 0; round < 8; round++) {
 		const next = remove_identity_moves(
-			remove_branch_to_next(remove_unreachable_code(fold_asm_constants(current))),
+			remove_branch_to_next(
+				remove_unreferenced_blocks(remove_unreachable_code(fold_asm_constants(current))),
+			),
 		);
 		if (next === current) break;
 		current = next;

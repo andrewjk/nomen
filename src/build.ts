@@ -20,6 +20,7 @@ import { reduce_pointer_walks } from "./build_aarch64/asm_pointer_walk.ts";
 import { rematerialize_constants } from "./build_aarch64/asm_remat.ts";
 import { elide_stack_staging } from "./build_aarch64/asm_staging_elide.ts";
 import { unroll_loops_x2 } from "./build_aarch64/asm_unroll2.ts";
+import { elide_unused_saves } from "./build_aarch64/asm_unused_saves.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
 import { reset_decl_const_counters } from "./build_aarch64/build_declaration_node.ts";
@@ -747,6 +748,11 @@ export default function build(
 		// expand_large_mov_immediates (the chunk chains exist only after it)
 		// and before the validators (which accept the literal ldr form).
 		status.code = fold_64bit_arithmetic(status.code);
+		// Unused callee-saved elision — a prologue save of x23–x28 whose
+		// register the passes above left with no use (loop-promotion claims
+		// that coalescing and dead-move removal emptied) drops with its
+		// restores. Runs last, once the final register uses are known.
+		status.code = elide_unused_saves(status.code);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).

@@ -657,6 +657,25 @@ proposed here is narrower: multi-block natural loops (one header,
 back-edges from inside), priced per loop, keeping the existing kill-switch
 discipline.
 
+**Landed for dead moves.** `asm_cycle_dead_moves.ts` now accepts a cycle
+whose inner labels are targeted only from inside it (an `if` join, an inner
+loop), and it does more than delete reg-reg moves:
+
+- dead pure defs also go: `mov xD, #imm` and `add xD, xS, #imm|xM`;
+- `mov xT, #k` + `cmp xA, xT` becomes `cmp xA, #k`, and the same for
+  `add`/`sub`;
+- `add xT, x29, #a` + `ldr xD, [xT, #b]` becomes `ldr xD, [x29, #a+b]`, and
+  a repeat of the same frame address while `xT` still holds it is dropped;
+- `add xT, xA, xB` + a load or store through `[xT]` becomes `[xA, xB]`;
+- `op x0, …` + `mov xC, x0` lands the result in `xC` directly.
+
+Liveness also became exact for the two views of a register: a write to
+`x2` now ends a `w2` read below it (it used to keep every earlier `mov x2`
+alive), and partial writes (`movk`, `bfi`) read their destination. The
+nsieve inner loop went from 24 instructions to 12 per iteration.
+Promotion, unrolling and the `cinc` collapse still need single-block
+cycles.
+
 ### 4.3 Staging moves and literal operands
 
 Comparisons stage both operands into `x1`/`x2`
@@ -684,6 +703,15 @@ where `cbz x12` is one. Arithmetic with a constant stages it as well
   and has a dozen caller-saved registers free. Fannkuch's `hi` is the
   example (§3).
 
+**Landed for loop promotion.** When x16/x17 are taken or there are more
+candidates, `asm_loop_promote.ts` now borrows x15–x12 and x7–x3, each only
+if the cycle never names it and exact liveness shows it dead at the header.
+It also stopped treating a dead `add xK, x29, #N` (the compound-assignment
+address that forwarding left unread) as an escape of slot `N`. Fannkuch's
+flip loop now keeps `hi` in x15: 12 instructions, whose only memory
+operations are the four array accesses, down from 21 instructions with
+nine.
+
 ### 4.5 Carry chains go through `cset`
 
 `r = a + b; if r < a { c = 1 }; carry = hi + c` lowers to
@@ -701,6 +729,13 @@ frame: an unused callee-saved register saved with its own 16-byte push, and
 `x29` set up. Destroy functions push child pointers to the stack around
 their calls. On the C backend clang inlines all of this. On A it is a call
 per node in binarytrees, merkletrees and every JSON node.
+
+**Landed for unused saves.** `asm_unused_saves.ts` runs last and drops the
+prologue save and every restore of an x23–x28 that nothing else in the
+function names (loop-promotion claims that later passes emptied:
+`Map.find_slot` saved x27 and x28 for nothing). It leaves alone any function
+that addresses its caller's frame through x29. Inlining the tiny bodies is
+still open.
 
 ### 4.7 Parameters stay in memory unless read 4 times in the source
 
@@ -744,7 +779,7 @@ root-body read", but the parameter path applies the 4-read bar regardless.
 `Map.find_slot` shows the same thing: it reloads `key` and `cap` from the
 frame on every probe.
 
-### 4.8 Generic width dispatch leaves dead calls inside loops
+### 4.8 Generic width dispatch leaves dead calls inside loops (landed)
 
 Library bodies such as `Buffer<T>.load` (`core/System/Buffer.nm:412`)
 dispatch on `T_SIZE` at run time in their aarch64 `#raw` arm.
@@ -761,6 +796,15 @@ don't survive. In lru, `Map.find_slot` reloads each buffer's data pointer
 through `self` (`add x9, x19, #64; ldr x9, [x9, #8]`) on every probe. The C
 backend is unaffected: clang deletes the dead arms.
 
+**Landed.** The folder's "safe follower" test now scans forward for a flag
+reader instead of requiring the next line to be a compare, branch or call,
+so the last `cmp x3, #4; b.eq` folds too (its follower is the default
+`str x2, [x0]` arm). In release builds, `remove_unreferenced_blocks`
+(`optimize_asm.ts`) then drops each `.L` block that nothing in the whole
+program names and that sits behind an unconditional branch. An inlined
+`Buffer<int>.store` is now five straight-line instructions with no labels
+and no `bl _memcpy`.
+
 ### 4.9 Small functions aren't inlined on A
 
 On C, clang inlines every small function in the single translation unit.
@@ -770,7 +814,8 @@ On A, these all remain calls, and they appear by name in the profiles:
 - `StableList_JsonNode_slot_ptr` and `Buffer_JsonNode_slot_ptr`: about 10%
   of json-serde;
 - `Map.find_slot`: 46.5% of lru;
-- `int_hash`: 2.8% of lru;
+- `int_hash`: 2.8% of lru (now inlined: the numeric `hash` methods are
+  `inline`, so `Map<int, _>` hashes with one `and`);
 - `TreeNode_init`: 3.8% of binarytrees;
 - `__nomen_weak_invalidate`: 4.1% of binarytrees.
 

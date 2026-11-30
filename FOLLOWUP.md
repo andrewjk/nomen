@@ -842,3 +842,17 @@ Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
   local `~/Source/allmark` checkout (commit `bbbd054`) but not pushed. Until it
   is, a dependency on `https://github.com/andrewjk/allmark` (folder `nomen`)
   fetches the old, non-compiling code from GitHub.
+
+## aarch64: a promoted loop accumulator loses its write-back
+
+In `test/value_number.test.ts`'s `HOIST_LOOP` fixture, the standalone `f`
+(`total = total + (base + off + i) + (base + off + i + 1)` in a `while`)
+compiles on aarch64 (at `ce766f41`, before the in-loop fold work) to a loop
+that computes the new total in `x0` but never moves it into `x8`, the
+register `total`'s slot was promoted into (`ldr x8, [x29, #16]` before the
+header). After the loop, `mov x0, x8` returns the initial 0. The program
+still prints the right answer because `main` inlines its call to `f`, so the
+broken copy never runs; a caller that doesn't inline it would get 0. The
+in-loop dead-def pass now deletes the orphaned adds, which is how this
+showed up. Look at the emit-time promotion of `total` (the `x8` claim) and
+the VN temps on this shape.
