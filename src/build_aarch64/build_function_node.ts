@@ -1,5 +1,4 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
-import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import array_struct_name from "../build_c/utils/array_struct.ts";
 import { has_destroy, struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
@@ -33,6 +32,7 @@ import {
 	release_heap_string_fields,
 	set_trait_class_local,
 } from "./utils/auto_destroy.ts";
+import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import { closure_env_layout_a64 } from "./utils/closure_a64.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 import { plan_function_promotions } from "./utils/func_regalloc.ts";
@@ -416,15 +416,25 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		const args_offset = vt_size + 8;
 		const args_count = 16;
 		// `is_tty` (bool, 1 byte) is the last Init field, after the fat
-		// `string[16] args` array (8-byte length prefix + 16×16-byte
-		// {ptr, len} elements = 264). Resolve its offset and the total struct
+		// `string[16] args` array, stored INLINE like every fixed-array field
+		// (16×16-byte {ptr, len} elements, no length prefix — the fallback
+		// below keeps the historical 264). Resolve its offset and the total struct
 		// size from the layout helpers so this stays correct if the struct
 		// changes, and round the frame up to 16 for AAPCS64 alignment.
 		const is_tty_offset = get_field_offset("Init", "is_tty", status) || args_offset + 264;
 		init_struct_size = Math.ceil((get_struct_size("Init", status) || is_tty_offset + 1) / 16) * 16;
 		emit_asm(status, `sub sp, sp, #${init_struct_size}\n`);
 		emit_asm(status, `str x0, [sp, #${argc_offset}]\n`);
-		emit_asm(status, `str x1, [sp, #${args_offset}]\n`);
+		// Every slot starts as the empty string, so the slots past argc read
+		// as "" (a `for s of init.args` walks all 16) instead of stack garbage.
+		// The "" comes from the string-literal pool (data in the function
+		// body would split it for every reader of the emitted code).
+		const empty_label = "_str_init_empty";
+		status.strings!.set(empty_label, '""');
+		emit_asm(status, `adr x5, ${empty_label}\n`);
+		for (let k = 0; k < args_count; k++) {
+			emit_asm(status, `stp x5, xzr, [sp, #${args_offset + k * 16}]\n`);
+		}
 		emit_asm(status, `mov x20, x1\n`);
 		emit_asm(status, `mov x2, #0\n`);
 		const loop_label = `.Linit_loop_${label_counter}`;

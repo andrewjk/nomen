@@ -215,7 +215,8 @@ func route = (ref Tcp conn {}, Server server, Request req, out int) {
 // Runs on its own fiber. `mv Tcp conn`: the accept loop MOVES the socket into
 // this task, so the fiber is its sole owner — no other task can touch it, and
 // the accept loop's copy is gone (using `conn` there after the move is a
-// compile error).
+// compile error). When this function returns, `conn`'s `#destroy` closes the
+// socket: no `close()` to forget.
 func handle = (mv Tcp conn, Server server) {
 	var _ = server.in_flight.fetch_add(1)
 	var status = 0
@@ -234,9 +235,6 @@ func handle = (mv Tcp conn, Server server) {
 			line = "- -"
 		}
 	}
-	// Close as soon as the response is out. (`Tcp`'s `#destroy` would close
-	// it too, but only once ownership unwinds — see FOLLOWUP.md.)
-	conn.close()
 	var _ = server.in_flight.fetch_add(-1)
 	// A client that connected and hung up without asking anything is not a
 	// request — nothing to count or log.

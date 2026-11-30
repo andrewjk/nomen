@@ -301,8 +301,24 @@ export default function build_for_loop_node(
 
 		let list_name: string;
 		let materialized_list = false;
+		// A fixed-length array FIELD (`for s of init.args`, `for x of h.items`)
+		// lives INLINE in its struct: no length prefix, nothing to free. Take
+		// the field's address once and iterate it with the compile-time
+		// length — the call-result path below assumed a heap buffer, read
+		// every element 8 bytes late, and freed the struct's interior.
+		const inline_field_list =
+			node.list.node_type === "access" &&
+			(node.list as any).access?.node_type === "access_field" &&
+			!!type.length &&
+			!!status.function_return_label;
 		if (node.list.node_type === "value") {
 			list_name = (node.list as any).value;
+		} else if (inline_field_list) {
+			list_name = `_list_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+			const list_slot = allocate_stack_space(status, 8);
+			status.stack_offsets!.set(list_name, list_slot);
+			build_node(node.list, status);
+			emit_var_store(status, "x0", list_name, 8);
 		} else {
 			// A non-variable list expression (a call returning `T[]`, e.g.
 			// `for v of triple()`) has no name to address — the old fallback
@@ -363,7 +379,9 @@ export default function build_for_loop_node(
 		emit_asm(status, `cmp x2, x0\n`);
 		emit_asm(status, `bge ${end_label}\n`);
 
-		if (list_is_pointer) {
+		if (inline_field_list) {
+			emit_var_load(status, "x3", list_name, 8);
+		} else if (list_is_pointer) {
 			emit_var_load(status, "x3", list_name, 8);
 			if (status.heap_array_vars?.has(list_name)) {
 				emit_asm(status, `add x3, x3, #8\n`);

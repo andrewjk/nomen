@@ -82,6 +82,11 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 			// The `_`-prefix discard convention marks an intentionally unused
 			// parameter (e.g. an unimplemented trait stub's `_state`).
 			if (param.name.startsWith("_")) continue;
+			// Every advice below is a field set, which only a `ref` parameter
+			// (or receiver) can declare. A bare or `mv` parameter can still
+			// land here — a spawned function's params ride the task env by
+			// address — and suggesting `{}` there named a compile error.
+			if (!param.is_self_param && !param.type?.is_ref) continue;
 			const owning = is_owning_struct_value_type(param.type, status);
 			// A `Box<T>` cannot be passed by value (boxing owns its pointee), so
 			// the by-value spelling is not an alternative for it either.

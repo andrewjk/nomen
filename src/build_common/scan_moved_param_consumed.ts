@@ -68,8 +68,16 @@ function scan_body(
 	const walk = (n: unknown): void => {
 		if (!n || typeof n !== "object" || consumed) return;
 		const node = n as Record<string, unknown>;
+		// A `ref x` argument is a borrow: the callee may write through it but
+		// cannot take ownership, so it never consumes the param (treating it
+		// as an escape skipped the teardown and leaked, e.g. a moved socket
+		// handed to `read_request(ref conn)`).
+		const is_ref_arg = (call: Record<string, unknown> | undefined, i: number): boolean =>
+			!!(call?.ref_param_indices as number[] | undefined)?.includes(i);
 		if (node.node_type === "func_call") {
-			for (const p of (node.params as unknown[]) ?? []) if (refs_name(p, name)) consumed = true;
+			((node.params as unknown[]) ?? []).forEach((p, i) => {
+				if (refs_name(p, name) && !is_ref_arg(node, i)) consumed = true;
+			});
 		}
 		if (node.node_type === "spawn" || node.node_type === "async_block") {
 			// A spawned/async closure may outlive this body — any capture of
@@ -95,9 +103,10 @@ function scan_body(
 					consumed = true;
 				}
 			}
-			for (const p of access?.params ?? []) {
-				if (refs_name(p, name)) consumed = true;
-			}
+			(access?.params ?? []).forEach((p, i) => {
+				if (refs_name(p, name) && !is_ref_arg(access as Record<string, unknown>, i))
+					consumed = true;
+			});
 		}
 		if (node.node_type === "array") {
 			for (const v of (node.values as unknown[]) ?? []) if (refs_name(v, name)) consumed = true;

@@ -1,10 +1,10 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
-import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import RawNode from "../nodes/RawNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import { build_body_with_cursor } from "./emit_nir.ts";
 import { extract_nomen_naked_asm } from "./naked_inline.ts";
+import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import { asm_code_len, emit_asm } from "./utils/code_buffer.ts";
 import { emit_owning_buffer_inline_aarch64 } from "./utils/owning_buffer_specialize.ts";
 import { install_raw_reload_plan, type RawParamReloadLine } from "./utils/raw_reload.ts";

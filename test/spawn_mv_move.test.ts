@@ -59,13 +59,13 @@ mv struct Handle {
 	pub func is_ok = (self, out bool) => self.id >= 0
 }
 
-func wait_for = (Channel go) {
+func wait_for = (Channel<int> go) {
 	var _ = go.receive()
 	Console.write_line("released")
 }
 
 pub func main = () {
-	var go = Channel()
+	var go = Channel<int>()
 	async {
 		Fiber(wait_for(go)).start()
 		var h = Handle()

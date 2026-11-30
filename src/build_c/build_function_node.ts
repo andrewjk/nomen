@@ -379,7 +379,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		status.code += `${pname}->argc = argc;\n`;
 		// args is a fat nomen_string[16]; argv entries are thin char* —
 		// measure each once at startup (the only strlen on this path).
-		status.code += `for (int _nomen_i = 0; _nomen_i < argc && _nomen_i < 16; _nomen_i++) ${pname}->args[_nomen_i] = (nomen_string){ argv[_nomen_i], (long)strlen(argv[_nomen_i]) };\n`;
+		// Slots past argc read as "" (a `for s of init.args` walks all 16).
+		status.code += `for (int _nomen_i = 0; _nomen_i < 16; _nomen_i++) ${pname}->args[_nomen_i] = _nomen_i < argc ? (nomen_string){ argv[_nomen_i], (long)strlen(argv[_nomen_i]) } : (nomen_string){ "", 0 };\n`;
 		status.code += `${pname}->is_tty = isatty(1);\n`;
 	}
 
