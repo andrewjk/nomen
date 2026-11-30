@@ -506,11 +506,17 @@ function check_owning_struct_array_elements(
 			continue;
 		}
 		// B3: transferring a bare (non-`mv`) owning-struct parameter is a
-		// borrow the caller keeps — the same rejection tuple literals use.
-		const transfer_error = borrowed_param_transfer_error(
-			enclosing_function_param(status, vn.value),
-			status,
-		);
+		// borrow the caller keeps — the same rejection tuple literals use. A
+		// bare string parameter is a borrow too: the copy must be spelled.
+		const donor_param = enclosing_function_param(status, vn.value);
+		const transfer_error =
+			is_string &&
+			donor_param &&
+			!donor_param.is_moved &&
+			!donor_param.type.is_ref &&
+			!donor_param.type.is_view
+				? `cannot transfer ownership out of parameter '${vn.value}' — a bare string parameter is a borrow; use '${vn.value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`
+				: borrowed_param_transfer_error(donor_param, status);
 		if (transfer_error) {
 			add_error(status, transfer_error, value.start);
 			rejected = true;

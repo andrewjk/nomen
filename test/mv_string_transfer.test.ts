@@ -179,10 +179,9 @@ pub func main = (Init init) {
 		expect(parsed.errors[0].message).toContain("used after mv");
 	});
 
-	// A bare string parameter is a borrow — a non-owning donor, like a
-	// literal: the call copies it, and the parameter stays valid (run in
-	// test/followup_regressions.test.ts).
-	test("a bare string parameter passed with mv is copied (it is a borrow)", async () => {
+	// A bare string parameter is a borrow: there is nothing to transfer, so
+	// the copy must be spelled (`s.copy()`).
+	test("a bare string parameter cannot be transferred out (it is a borrow)", async () => {
 		const parsed = parse_with_imports(`
 func inner = (mv string s, out int) {
 	return s.length
@@ -195,7 +194,8 @@ pub func main = (Init init) {
 	Console.write(outer(s).to_string())
 }
 `);
-		expect(parsed.errors).toEqual([]);
+		expect(parsed.errors.length).toBeGreaterThan(0);
+		expect(parsed.errors[0].message).toContain("bare string parameter is a borrow; use 's.copy()'");
 	});
 
 	test("a bare owned-string argument to a mv string param demands the keyword", async () => {
@@ -256,5 +256,17 @@ Console.write(tree.get_text(n))
 Console.write("\\n")
 `;
 		await build_and_check_output(input, "mv_string_take_both", "variable|builder\n");
+	});
+
+	test("a bare string parameter cannot move into an array literal", async () => {
+		const parsed = parse_with_imports(`
+func arr = (string command, out int) {
+	const a = ["-c", mv command]
+	return a.length
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"cannot transfer ownership out of parameter 'command' — a bare string parameter is a borrow; use 'command.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)",
+		]);
 	});
 });

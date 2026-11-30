@@ -38,7 +38,7 @@ import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
-import { hoist_element_read_copy } from "./utils/element_read_copy.ts";
+import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { verify_field_effects_at_assignment } from "./utils/field_effects.ts";
 import {
@@ -504,14 +504,14 @@ export default function check_assignment_node(
 	}
 	check_heap_array_store(assign, status);
 	// `s = a.at(1)` of a `mv` struct array element: the read aliases the
-	// slot, so the target takes a deep copy instead.
+	// slot, so the copy must be spelled.
 	if (!assign.operator && !assign.swap) {
-		const element_copy = hoist_element_read_copy(
+		const message = element_read_owner_error(
 			assign.right_value,
 			type_from_value_node(assign.right_value, status),
 			status,
 		);
-		if (element_copy) assign.right_value = element_copy;
+		if (message) add_error(status, message, assign.right_value.start);
 	}
 
 	// The mv rule (mv_rule.ts — the same predicate parameters, fields, and

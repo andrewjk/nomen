@@ -1225,10 +1225,8 @@ export default function check_function_call(
 				const is_hoisted_temp = typeof raw === "string" && raw.startsWith("_param_");
 				if (!is_fresh_literal && !is_hoisted_temp) {
 					// A bare (non-`mv`) string parameter of the enclosing
-					// function is a borrow of the caller's buffer — a
-					// non-owning donor, like a literal: the backends
-					// materialize an owned copy at the call (SPEC, `mv string`
-					// parameters), and the parameter stays valid.
+					// function is a borrow of the caller's buffer: there is
+					// nothing to transfer, and the copy must be spelled.
 					const donor_param = enclosing_function_param(status, param_value);
 					if (
 						donor_param &&
@@ -1239,7 +1237,11 @@ export default function check_function_call(
 						!donor_param.type.is_ref &&
 						!donor_param.type.is_array
 					) {
-						// Nothing to invalidate.
+						add_error(
+							status,
+							`cannot transfer ownership out of parameter '${param_value}' — a bare string parameter is a borrow; use '${param_value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`,
+							param.start,
+						);
 					} else if (!status.moved_variables?.has(param_value)) {
 						enforce_root_not_frozen(param_value, status, param.start);
 						if (!status.moved_variables) status.moved_variables = new Set();

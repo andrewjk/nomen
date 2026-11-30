@@ -1,7 +1,7 @@
-import FunctionNode from "../../nodes/FunctionNode.ts";
-import StructNode from "../../nodes/StructNode.ts";
 import type ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import FunctionNode from "../../nodes/FunctionNode.ts";
+import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type_from_value_node from "./type_from_value_node.ts";

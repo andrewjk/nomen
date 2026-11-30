@@ -222,10 +222,10 @@ match load("ab") {
 	);
 });
 
-test("mv of a string parameter into an array literal", async () => {
+test("a copy of a string parameter in an array literal", async () => {
 	const input = `
 func arr = (string command, out int) {
-	const a = ["-c", mv command]
+	const a = ["-c", command.copy()]
 	return a.length
 }
 
@@ -328,14 +328,14 @@ Console.write("\\{p.x} \\{p.y}")
 	await build_and_check_output(input, "ctor_skips_defaults", "0 3", false, { js: true });
 });
 
-test("mv of a string parameter into a mv string parameter", async () => {
+test("a copy of a string parameter into a mv string parameter", async () => {
 	const input = `
 func sink = (mv string s, out int) {
 	return s.length
 }
 
 func pass = (string s, out int) {
-	return sink(mv s)
+	return sink(s.copy())
 }
 
 const p = "ls".copy()

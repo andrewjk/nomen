@@ -243,6 +243,6 @@ pub mv struct Process {
 	 * arguments safely.
 	 **/
 	pub func shell = (string command, out ProcessOutput ! ProcessError) {
-		return Process("/bin/sh", ["-c", mv command]).output()
+		return Process("/bin/sh", ["-c", command.copy()]).output()
 	}
 }

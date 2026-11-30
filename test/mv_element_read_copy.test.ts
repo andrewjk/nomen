@@ -1,12 +1,15 @@
-import { test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { parse_program } from "./parse_with_imports";
 
 // Reading an element of an array of `mv` structs (`const s = a.at(0)`, a
 // chained `a.at(0).m.get_or(...)`, `s = a.at(1)`, `return xs.at(0)`) used
 // to bind a bitwise image of the slot: the new owner shared the element's
 // Map and freed it a second time at scope exit (AUDIT-STALE-FREE), and a
-// write through it showed in the array. The owner now takes a deep copy.
+// write through it showed in the array. Binding one as an owner is now an
+// error that asks for `.copy()`; the chained read's internal temp still
+// takes a deep copy.
 // On JS a `List`/`Map` read handed back the container's own object, and a
 // chained `map.get_or_panic(k).field` read hit an unsupported `get_ptr`.
 
@@ -14,7 +17,7 @@ const S = `mv struct S {
 	mv Map<string, int> m
 }`;
 
-test("binding an array element copies it", async () => {
+test("binding an array element .copy()", async () => {
 	await build_and_check_output(
 		`import System
 
@@ -24,7 +27,7 @@ pub func main = () {
 	var m = Map<string, int>()
 	m.set("a", 1)
 	const a = [S(m.copy()), S(m.copy())]
-	var s = a.at(0)
+	var s = a.at(0).copy()
 	s.m.set("b", 2)
 	Console.write_line("\\{s.m.get_or("b", 0)} \\{a.at(0).m.get_or("b", 0)} \\{a.at(1).m.get_or("a", 0)}")
 }
@@ -36,7 +39,7 @@ pub func main = () {
 	);
 });
 
-test("binding a heap Array element copies it", async () => {
+test("binding a heap Array element .copy()", async () => {
 	await build_and_check_output(
 		`import System
 
@@ -46,7 +49,7 @@ pub func main = () {
 	var m = Map<string, int>()
 	m.set("a", 1)
 	var b = Array<S>.with(S(m.copy()), 2)
-	const s = b.at(1)
+	const s = b.at(1).copy()
 	Console.write_line("\\{s.m.get_or("a", 0)} \\{b.at(0).m.get_or("a", 0)}")
 }
 `,
@@ -80,7 +83,7 @@ pub func main = () {
 	);
 });
 
-test("assigning an array element copies it", async () => {
+test("assigning an array element .copy()", async () => {
 	await build_and_check_output(
 		`import System
 
@@ -91,7 +94,7 @@ pub func main = () {
 	m.set("a", 1)
 	const a = [S(m.copy()), S(m.copy())]
 	var s = S(Map<string, int>())
-	s = a.at(1)
+	s = a.at(1).copy()
 	Console.write_line("\\{s.m.get_or("a", 0)}")
 }
 `,
@@ -102,14 +105,14 @@ pub func main = () {
 	);
 });
 
-test("returning an array element copies it", async () => {
+test("returning an array element .copy()", async () => {
 	await build_and_check_output(
 		`import System
 
 ${S}
 
 func pick = (S[] xs: xs.length == 2, mv out S) {
-	return xs.at(0)
+	return xs.at(0).copy()
 }
 
 pub func main = () {
@@ -158,4 +161,30 @@ pub func main = () {
 		true,
 		{ js: true, audit: true },
 	);
+});
+
+const COPY_ERROR = "cannot copy 'S' out of an array by value — it owns heap resources; use .copy()";
+
+test("binding, assigning or returning an array element without .copy() is an error", () => {
+	for (const body of ["const s = a.at(0)", "var s = S(Map<string, int>())\n\ts = a.at(1)"]) {
+		const parsed = parse_program(`import System
+
+${S}
+
+pub func main = () {
+	const a = [S(Map<string, int>()), S(Map<string, int>())]
+	${body}
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([COPY_ERROR]);
+	}
+	const parsed = parse_program(`import System
+
+${S}
+
+func pick = (S[] xs: xs.length == 2, mv out S) {
+	return xs.at(0)
+}
+`);
+	expect(parsed.errors.map((e) => e.message)).toEqual([COPY_ERROR]);
 });

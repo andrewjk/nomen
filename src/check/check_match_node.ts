@@ -83,7 +83,8 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		// string needs its `case _` like any value match.
 		const is_value =
 			(!!parent && !is_block_node(parent)) ||
-			(arms_yield && !(string_scrutinee && !has_rich_patterns(match_node) && !match_node.else_branch));
+			(arms_yield &&
+				!(string_scrutinee && !has_rich_patterns(match_node) && !match_node.else_branch));
 		lower_match_patterns(match_node, match_type, status, is_value);
 		if (has_rich_patterns(match_node) || (string_scrutinee && match_node.cases.length > 0)) {
 			// The lowering reported; type the match as its consumer expects so

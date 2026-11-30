@@ -150,6 +150,15 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		// receiver: hoisting it into an owning copy would write the copy
 		// (and the temp isn't in scope for the assignment's own lookup).
 		!(node.is_assign_lhs && node.target.node_type === "access") &&
+		// `a.at(0).copy()` on an array of `mv` structs: the element read is a
+		// bitwise image of the slot that `copy()` only reads, so it needs no
+		// owning temp (which would copy it twice and, on a return path, leak
+		// the first copy).
+		!(
+			node.access.node_type === "access_func" &&
+			(node.access as AccessFunctionCallNode).name === "copy" &&
+			element_read_needs_copy(node.target, target_type, status)
+		) &&
 		// A NESTED-array row read (`g.at(0).at(1)` on an mv-element nested
 		// array) is a BORROW — the row buffer is owned by the outer array
 		// (its recursive walk frees it exactly once), so hoisting it as an

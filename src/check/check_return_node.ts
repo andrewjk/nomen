@@ -17,7 +17,7 @@ import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
-import { hoist_element_read_copy } from "./utils/element_read_copy.ts";
+import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
 	find_mono_enum,
@@ -193,9 +193,9 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 
 	ret.type = type_from_value_node(ret.value, status);
 	// `return xs.at(0)` of a `mv` struct array element: the read aliases the
-	// slot, so the caller gets a deep copy instead.
-	const element_copy = hoist_element_read_copy(ret.value, ret.type, status);
-	if (element_copy) ret.value = element_copy;
+	// slot, so the copy must be spelled.
+	const element_message = element_read_owner_error(ret.value, ret.type, status);
+	if (element_message) add_error(status, element_message, ret.value.start);
 
 	// A bare field read of an OWNING-typed field (`return h.c`) is a COPY of
 	// the field's value — the returned instance would share the field's owned

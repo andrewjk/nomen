@@ -30,7 +30,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
-import { element_read_needs_copy } from "./utils/element_read_copy.ts";
+import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	apply_bounds,
@@ -666,13 +666,17 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		}
 
 		// An owning binding of an element read (`const s = a.at(0)` over `mv`
-		// structs) takes a deep copy: the read aliases the slot.
-		if (
-			!is_ref_keyword &&
-			declaration !== "mv" &&
-			element_read_needs_copy(decl.value, decl.type, status)
-		) {
-			decl.copy_on_bind = true;
+		// structs) would alias the slot: the copy must be spelled. A
+		// destructure's temp (`var [mv k, mv v] = pairs.at(i)`) is not a
+		// binding the user wrote — its fields move straight out — so it
+		// takes the deep copy itself.
+		if (!is_ref_keyword && declaration !== "mv") {
+			if (decl.name.startsWith("_tuple_dst_")) {
+				if (element_read_needs_copy(decl.value, decl.type, status)) decl.copy_on_bind = true;
+			} else {
+				const message = element_read_owner_error(decl.value, decl.type, status);
+				if (message) add_error(status, message, decl.value!.start);
+			}
 		}
 
 		// The mv rule (mv_rule.ts — the same predicate the parameter check

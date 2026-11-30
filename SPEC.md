@@ -818,8 +818,9 @@ type; `ref` is a spelled mutable borrow the caller acknowledges at the call
 site; `mv` transfers ownership. A `mv string` parameter takes ownership of
 the buffer: the callee frees it at its exit, a `field = mv p` store takes it
 without a copy, and the caller's `mv` argument is invalidated afterwards (a
-literal or other non-owning donor is materialized into an owned copy at the
-call). Constructors' `mv string` params keep the copy convention — they
+literal is materialized into an owned copy at the call; a bare `string`
+parameter is a borrow with nothing to transfer, so pass `s.copy()`).
+Constructors' `mv string` params keep the copy convention — they
 strdup into their owning fields. Sharing within a scope is spelled at the
 binding — for a heap value that means aliasing its `Box`:
 
