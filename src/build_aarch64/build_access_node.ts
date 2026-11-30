@@ -2240,6 +2240,17 @@ function build_access_method(
 		const resolved = resolve_access_type(node.target as AccessNode, status);
 		if (resolved) target_type = resolved;
 	}
+	// A field of a generic local inside a monomorphized body (`dst.keys` for
+	// `var dst = Map<TK, TV>()`) keeps its unsubstituted stamped type
+	// (`Buffer<TK>`); resolve it from the mono struct, as the C backend does.
+	if (
+		target_type?.type_args?.length &&
+		node.target.node_type === "access" &&
+		!status.structs.find((s) => s.name === mono_type_name(target_type!) && !s.is_generic)
+	) {
+		const resolved = resolve_access_type(node.target as AccessNode, status);
+		if (resolved?.name) target_type = resolved;
+	}
 	if (!target_type?.name && node.target.node_type === "value") {
 		const name = (node.target as ValueNode).value;
 		if (name === "self" && status.current_struct) {
@@ -4643,6 +4654,25 @@ function build_char_array_to_string(node: AccessNode, length: string, status: Bu
 	emit_asm(status, `ldr x19, [sp], #16\n`);
 }
 
+/**
+ * A value's type for member resolution. Inside a monomorphized body a
+ * parameter's or local's stamped type can still be the generic one (`Bag`
+ * or `Bag<T>`, not the `Bag_int` mono); the substituted parameter type or
+ * the declaration recorded while building the function is the truth.
+ */
+function mono_value_type(
+	name: string,
+	vtype: Type | undefined,
+	status: BuildStatus,
+): Type | undefined {
+	const is_mono = (t: Type) =>
+		!!status.structs.find((s) => s.name === mono_type_name(t) && !s.is_generic);
+	if (!vtype?.name || is_mono(vtype)) return vtype;
+	if (!status.structs.find((s) => s.name === vtype.name && s.is_generic)) return vtype;
+	const declared = status.function_param_types?.get(name) ?? status.variable_types?.get(name);
+	return declared?.name && is_mono(declared) ? declared : vtype;
+}
+
 function resolve_access_type(node: AccessNode, status: BuildStatus): Type | null {
 	const inner = node.access;
 
@@ -4656,7 +4686,7 @@ function resolve_access_type(node: AccessNode, status: BuildStatus): Type | null
 		let base_type: Type | null = null;
 		if (node.target.node_type === "value") {
 			const name = (node.target as ValueNode).value;
-			const vtype = (node.target as ValueNode).type;
+			const vtype = mono_value_type(name, (node.target as ValueNode).type, status);
 			if (vtype?.name) {
 				base_type = vtype;
 			} else if (name === "self" && status.current_struct) {
@@ -4683,7 +4713,7 @@ function resolve_access_type(node: AccessNode, status: BuildStatus): Type | null
 	let base_type: Type | null = null;
 	if (node.target.node_type === "value") {
 		const name = (node.target as ValueNode).value;
-		const vtype = (node.target as ValueNode).type;
+		const vtype = mono_value_type(name, (node.target as ValueNode).type, status);
 		if (vtype?.name) {
 			base_type = vtype;
 		} else if (name === "self" && status.current_struct) {
@@ -4694,7 +4724,12 @@ function resolve_access_type(node: AccessNode, status: BuildStatus): Type | null
 	}
 
 	if (!base_type?.name) return null;
-	const struct = status.structs.find((s) => s.name === base_type!.name);
+	// The monomorphized struct first: its field types are substituted
+	// (`Map<string, S>`'s `keys` is `Buffer<string>`, not `Buffer<TK>`).
+	const mono_name = mono_type_name(base_type);
+	const struct =
+		status.structs.find((s) => s.name === mono_name && !s.is_generic) ||
+		status.structs.find((s) => s.name === base_type!.name);
 	if (!struct) return null;
 	const field = struct.fields.find((f) => f.name === field_name);
 	return field?.type || null;

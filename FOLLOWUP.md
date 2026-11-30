@@ -834,18 +834,14 @@ Dynamic `Array<T>` fields now require an `mv struct`. The struct's destroy
 frees the buffer, and so does a field reassignment
 (`test/array_struct_fields.test.ts`). Still open:
 
-- **A method call on a field of a generic local doesn't monomorphize.**
-  Inside a generic body, `var dst = Map<TK, TV>(); dst.keys.alloc(n)` emits
-  `Buffer_TK_alloc` (an undefined symbol) on both C and aarch64. The field's
-  stamped type keeps the generic `Buffer<TK>`, and the build-side fallbacks
-  (`resolve_access_field_type` in `src/build_c/build_access_node.ts`,
-  `resolve_access_type` in `src/build_aarch64/build_access_node.ts`) look the
-  field up on the generic struct by `base_type.name` instead of the mono
-  (`mono_type_name(base_type)`). aarch64 also lacks C's "unresolved generic
-  receiver" re-resolve in `build_access_method`. `self.keys.alloc(n)` works.
-  Related: a `Buffer<int>` parameter's inlined raw `load_u32` on aarch64
-  references the parameter name as a symbol. Seen while fixing the
-  `Map.copy()` leak, which was fixed another way.
+- **A generic constructor argument isn't hoisted in a generic body on C.**
+  Inside a generic struct's method, `var dst = Bag<T>(List<T>())` emits
+  `Bag_int_init(List_int_init())` — the struct argument by value where the
+  constructor takes a pointer, so the C compile fails. In `main`, the same call
+  hoists the argument into a `_param_N` temp. The generic body's call never
+  reaches `check_function_call`'s hoist. Workaround: bind the argument first
+  (`var items = List<T>(); Bag<T>(mv items)`). Seen in
+  `test/generic_local_field_call.test.ts`.
 
 ## Early-exit coalesce: deferred shapes
 

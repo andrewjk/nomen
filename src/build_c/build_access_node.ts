@@ -2335,6 +2335,27 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 	}
 }
 
+/**
+ * A value's type for member resolution. Inside a monomorphized body a
+ * parameter's or local's stamped type can still be the generic one (`Bag`
+ * or `Bag<T>`, not the `Bag_int` mono); the current function's substituted
+ * parameter type or the recorded declaration is the truth.
+ */
+function mono_value_type(
+	name: string,
+	vtype: Type | undefined,
+	status: BuildStatus,
+): Type | undefined {
+	const is_mono = (t: Type) =>
+		!!status.structs.find((s) => s.name === mono_type_name(t) && !s.is_generic);
+	if (!vtype?.name || is_mono(vtype)) return vtype;
+	if (!status.structs.find((s) => s.name === vtype.name && s.is_generic)) return vtype;
+	const declared =
+		status.current_function?.params.find((p) => p.name === name)?.type ??
+		status.variable_types?.get(name);
+	return declared?.name && is_mono(declared) ? declared : vtype;
+}
+
 function resolve_access_field_type(node: AccessNode, status: BuildStatus): Type | undefined {
 	if (node.access.node_type !== "access_field") return undefined;
 	const field_name = (node.access as AccessFieldNode).name;
@@ -2342,7 +2363,7 @@ function resolve_access_field_type(node: AccessNode, status: BuildStatus): Type 
 	let base_type: Type | undefined;
 	if (node.target.node_type === "value") {
 		const name = (node.target as ValueNode).value;
-		const vtype = (node.target as ValueNode).type;
+		const vtype = mono_value_type(name, (node.target as ValueNode).type, status);
 		if (vtype?.name) {
 			base_type = vtype;
 		} else if (name === "self" && status.current_struct) {
@@ -2355,7 +2376,12 @@ function resolve_access_field_type(node: AccessNode, status: BuildStatus): Type 
 	}
 
 	if (!base_type?.name) return undefined;
-	const struct = status.structs.find((s) => s.name === base_type!.name && !s.is_simple_type);
+	// The monomorphized struct first: its field types are substituted
+	// (`Map<string, S>`'s `keys` is `Buffer<string>`, not `Buffer<TK>`).
+	const mono_name = mono_type_name(base_type);
+	const struct =
+		status.structs.find((s) => s.name === mono_name && !s.is_generic && !s.is_simple_type) ||
+		status.structs.find((s) => s.name === base_type!.name && !s.is_simple_type);
 	const field = struct?.fields.find((f) => f.name === field_name);
 	return field?.type;
 }

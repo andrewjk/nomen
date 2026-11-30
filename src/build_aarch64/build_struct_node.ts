@@ -2096,6 +2096,10 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		const old_ref_class_slots = status.ref_class_slots;
 		const old_view_params = status.function_view_params;
 		const old_function_param_types = status.function_param_types;
+		// By-address struct params that miss the callee-saved pool spill
+		// their POINTER to a slot (second pass) — a fresh set per method.
+		const old_struct_param_slots = status.function_struct_param_slots;
+		status.function_struct_param_slots = new Set();
 
 		status.function_param_regs = new Map();
 		status.function_param_vars = new Set();
@@ -2492,6 +2496,25 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 						emit_asm(status, `str x9, [x29, #${offset}]\n`);
 					}
 				}
+			} else if (!status.function_param_regs.has(param.name)) {
+				// A struct/trait/enum param that missed the callee-saved pool
+				// (more than four in one method) still follows the by-address
+				// convention: spill the entry POINTER and register the slot so
+				// emit_var_address loads it (mirrors build_function_node).
+				// Without the spill the name had no home at all and resolved
+				// as a global symbol.
+				const offset = allocate_stack_space(status, 8, 8);
+				status.stack_offsets!.set(param.name, offset);
+				if (!param.type.is_ref) status.function_struct_param_slots!.add(param.name);
+				if (second_slot_idx < NUM_REG_ARGS) {
+					const reg = param_regs[second_slot_idx];
+					emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
+					raw_reloads.push({ reg, asm: raw_slot_reload_line(reg, offset, 8) });
+				} else {
+					const k = second_slot_idx - NUM_REG_ARGS;
+					emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+					emit_asm(status, `str x9, [x29, #${offset}]\n`);
+				}
 			} else {
 				// A `ref` class param's callee-saved register (assigned in the
 				// first pass) currently holds the ADDRESS of the caller's
@@ -2849,6 +2872,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.ref_class_slots = old_ref_class_slots;
 		status.function_view_params = old_view_params;
 		status.function_param_types = old_function_param_types;
+		status.function_struct_param_slots = old_struct_param_slots;
 		status.function_return_label = old_return_label;
 		status.force_heap_strings = old_force_heap;
 		status.reassigned_vars = old_reassigned_vars;
