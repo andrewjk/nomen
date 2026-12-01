@@ -170,6 +170,23 @@ pub mv struct BigInt {
 	}
 
 	/**
+	 * Internal: drop trailing zero limbs, keeping at least one.
+	 **/
+	// The limb loops write every limb and trim once afterwards instead of
+	// tracking the last nonzero limb with a branch per limb.
+	internal func trim_len = (ref self {}, uint64 ptr) {
+		while self.len > 1 {
+			if self.get_at(ptr, self.len - 1) != 0 {
+				break
+			}
+			self.len = self.len - 1
+		}
+		if self.len == 0 {
+			self.len = 1
+		}
+	}
+
+	/**
 	 * Internal: make room for `needed` limbs.
 	 **/
 	internal func ensure = (ref self { digits }, int needed) {
@@ -585,18 +602,17 @@ pub mv struct BigInt {
 		const uint64 ap = a.data_ptr()
 		const uint64 bp = b.data_ptr()
 		const uint64 sp = self.data_ptr()
+		var int min_len = a_len
+		var uint64 lp = bp
+		if b_len < min_len {
+			min_len = b_len
+			lp = ap
+		}
 		var carry = 0
 		var i = 0
-		var last_nonzero = 1
-		while i < max_len || carry != 0; i += 1 {
-			var uint64 a_val = 0
-			if i < a_len {
-				a_val = a.get_at(ap, i)
-			}
-			var uint64 b_val = 0
-			if i < b_len {
-				b_val = b.get_at(bp, i)
-			}
+		while i < min_len; i += 1 {
+			const uint64 a_val = a.get_at(ap, i)
+			const uint64 b_val = b.get_at(bp, i)
 			const uint64 sum = a_val + b_val
 			var c1 = 0
 			if sum < a_val {
@@ -608,18 +624,25 @@ pub mv struct BigInt {
 				c2 = 1
 			}
 			self.set_at(sp, i, sum2)
-			if sum2 != 0 {
-				last_nonzero = i + 1
-			}
 			carry = c1 + c2
 		}
+		// The longer operand's remaining limbs ride the carry alone.
+		while i < max_len; i += 1 {
+			const uint64 v = self.get_at(lp, i)
+			const uint64 sum = v + carry
+			var c1 = 0
+			if sum < v {
+				c1 = 1
+			}
+			self.set_at(sp, i, sum)
+			carry = c1
+		}
+		if carry != 0 {
+			self.set_at(sp, i, carry)
+			i += 1
+		}
 		self.len = i
-		if last_nonzero < self.len {
-			self.len = last_nonzero
-		}
-		if self.len == 0 {
-			self.len = 1
-		}
+		self.trim_len(sp)
 	}
 
 	/**
@@ -636,38 +659,42 @@ pub mv struct BigInt {
 		const uint64 ap = a.data_ptr()
 		const uint64 bp = b.data_ptr()
 		const uint64 sp = self.data_ptr()
+		const int a_len = a.len
+		var int both = b.len
+		if both > a_len {
+			both = a_len
+		}
 		var borrow = 0
 		var i = 0
-		var last_nonzero = 1
-		while i < a.len; i += 1 {
+		while i < both; i += 1 {
 			const uint64 a_val = a.get_at(ap, i)
-			var uint64 b_val = 0
-			if i < b.len {
-				b_val = b.get_at(bp, i)
-			}
+			const uint64 b_val = b.get_at(bp, i)
 			const uint64 diff = a_val - borrow
 			var new_borrow = 0
 			if diff > a_val {
 				new_borrow = 1
 			}
 			const uint64 diff2 = diff - b_val
+			var b2 = 0
 			if diff2 > diff {
-				borrow = new_borrow + 1
-			} else {
-				borrow = new_borrow
+				b2 = 1
 			}
+			borrow = new_borrow + b2
 			self.set_at(sp, i, diff2)
-			if diff2 != 0 {
-				last_nonzero = i + 1
+		}
+		// a's remaining limbs ride the borrow alone.
+		while i < a_len; i += 1 {
+			const uint64 a_val = a.get_at(ap, i)
+			const uint64 diff = a_val - borrow
+			var new_borrow = 0
+			if diff > a_val {
+				new_borrow = 1
 			}
+			self.set_at(sp, i, diff)
+			borrow = new_borrow
 		}
-		self.len = a.len
-		if last_nonzero < self.len {
-			self.len = last_nonzero
-		}
-		if self.len == 0 {
-			self.len = 1
-		}
+		self.len = a_len
+		self.trim_len(sp)
 	}
 
 	/**
@@ -837,57 +864,37 @@ pub mv struct BigInt {
 			}
 			self.ensure(other_len + 1)
 			const uint64 sp = self.data_ptr()
+			// The multi-limb operand's storage (read after ensure: self may
+			// alias it).
+			var uint64 op = 0
+			if a.len == 1 {
+				op = b.data_ptr()
+			} else {
+				op = a.data_ptr()
+			}
+			// Branch-free limb loop: the carry-out lands as one tail limb
+			// below, and trailing zeros are trimmed after the loop, so the
+			// body is a single block (promotion and unrolling reach it).
 			var uint64 carry = 0
 			var i = 0
-			var last_nonzero = 0
-			if a.len == 1 {
-				const uint64 bp = b.data_ptr()
-				while i < other_len || carry != 0; i += 1 {
-					var uint64 ov = 0
-					if i < other_len {
-						ov = b.get_at(bp, i)
-					}
-					const uint64 lo_prod = sv * ov
-					const uint64 hi_prod = self.mul_wide_hi(sv, ov)
-					const uint64 result = lo_prod + carry
-					var c1 = 0
-					if result < lo_prod {
-						c1 = 1
-					}
-					carry = hi_prod + c1
-					self.set_at(sp, i, result)
-					if result != 0 {
-						last_nonzero = i + 1
-					}
+			while i < other_len; i += 1 {
+				const uint64 ov = self.get_at(op, i)
+				const uint64 lo_prod = sv * ov
+				const uint64 hi_prod = self.mul_wide_hi(sv, ov)
+				const uint64 result = lo_prod + carry
+				var c1 = 0
+				if result < lo_prod {
+					c1 = 1
 				}
-			} else {
-				var uint64 ap = a.data_ptr()
-				while i < other_len || carry != 0; i += 1 {
-					var uint64 ov = 0
-					if i < other_len {
-						ov = a.get_at(ap, i)
-					}
-					const uint64 lo_prod = sv * ov
-					const uint64 hi_prod = self.mul_wide_hi(sv, ov)
-					const uint64 result = lo_prod + carry
-					var c1 = 0
-					if result < lo_prod {
-						c1 = 1
-					}
-					carry = hi_prod + c1
-					self.set_at(sp, i, result)
-					if result != 0 {
-						last_nonzero = i + 1
-					}
-				}
+				carry = hi_prod + c1
+				self.set_at(sp, i, result)
+			}
+			if carry != 0 {
+				self.set_at(sp, i, carry)
+				i += 1
 			}
 			self.len = i
-			if last_nonzero < self.len {
-				self.len = last_nonzero
-			}
-			if self.len == 0 {
-				self.len = 1
-			}
+			self.trim_len(sp)
 			self.finish_sign(mul_sign)
 			return
 		}
@@ -907,16 +914,14 @@ pub mv struct BigInt {
 			const uint64 ap = a.data_ptr()
 			const uint64 bp = b.data_ptr()
 			const uint64 scratchp = scratch.data_ptr()
+			const int b_len = b.len
 			var i = 0
 			while i < a.len; i += 1 {
 				const uint64 ai = a.get_at(ap, i)
 				var uint64 carry = 0
 				var j = 0
-				while j < b.len || carry != 0; j += 1 {
-					var uint64 bj = 0
-					if j < b.len {
-						bj = b.get_at(bp, j)
-					}
+				while j < b_len; j += 1 {
+					const uint64 bj = b.get_at(bp, j)
 					const uint64 old = scratch.get_at(scratchp, j + i)
 					const uint64 lo_prod = ai * bj
 					const uint64 hi_prod = scratch.mul_wide_hi(ai, bj)
@@ -933,19 +938,26 @@ pub mv struct BigInt {
 					carry = c1 + c2 + hi_prod as int
 					scratch.set_at(scratchp, j + i, cur2)
 				}
+				// Carry tail: propagate into the row's higher limbs.
+				while carry != 0; j += 1 {
+					const uint64 old = scratch.get_at(scratchp, j + i)
+					const uint64 cur = old + carry
+					var uint64 c1 = 0
+					if cur < old {
+						c1 = 1
+					}
+					carry = c1
+					scratch.set_at(scratchp, j + i, cur)
+				}
 			}
 			self.ensure(new_len)
 			const uint64 sp = self.data_ptr()
-			var last_nonzero = 1
 			var k = 0
 			while k < new_len; k += 1 {
-				const uint64 val = scratch.get_at(scratchp, k)
-				self.set_at(sp, k, val)
-				if val != 0 {
-					last_nonzero = k + 1
-				}
+				self.set_at(sp, k, scratch.get_at(scratchp, k))
 			}
-			self.len = last_nonzero
+			self.len = new_len
+			self.trim_len(sp)
 			self.finish_sign(mul_sign)
 			return
 		}
@@ -1051,7 +1063,6 @@ pub mv struct BigInt {
 				pl = self.div128(remh, maxu, divisor)
 			}
 			var uint64 rem = 0
-			var last_nonzero = 0
 			var int i = a.len - 1
 			if fast {
 				while i >= 0; i -= 1 {
@@ -1086,9 +1097,6 @@ pub mv struct BigInt {
 						rem = rem - divisor
 					}
 					self.set(i, q_val)
-					if q_val != 0 && last_nonzero == 0 {
-						last_nonzero = i + 1
-					}
 				}
 			} else {
 				while i >= 0; i -= 1 {
@@ -1096,20 +1104,11 @@ pub mv struct BigInt {
 					const uint64 q_val = self.div128(rem, ai, divisor)
 					rem = ai - q_val * divisor
 					self.set(i, q_val)
-					if q_val != 0 && last_nonzero == 0 {
-						last_nonzero = i + 1
-					}
 				}
 			}
-			if last_nonzero == 0 {
-				last_nonzero = 1
-			}
-			if last_nonzero < self.len {
-				self.len = last_nonzero
-			}
-			if self.len == 0 {
-				self.len = 1
-			}
+			// Every quotient limb is written; trim once (no per-limb
+			// last-nonzero branch).
+			self.trim_len(self.data_ptr())
 			self.finish_sign(q_sign)
 			remainder.len = 1
 			remainder.ensure(1)
