@@ -82,6 +82,16 @@ function iterated_container_name(t: Type): string {
  */
 function hoist_literal_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
 	if (for_loop.list?.node_type !== "array") return false;
+	return hoist_list(for_loop, status);
+}
+
+/**
+ * Bind the iterated expression to a hidden local and loop over that:
+ * `{ const _list_N = <expr>; for v of _list_N }`. The local owns the value
+ * for the loop's lifetime (freed at the block's end), the call runs once,
+ * and the index loop has a named list to bound its `.at` reads against.
+ */
+function hoist_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
 	const parent = status.stack.at(-1) as BlockNode | undefined;
 	if (!parent || !Array.isArray(parent.statements)) return false;
 	const index = parent.statements.indexOf(for_loop);
@@ -208,6 +218,10 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	let for_status = clone_status(status);
 
 	if (for_loop.list) {
+		// Diagnostics from this first pass are dropped if the loop is
+		// hoisted below (the hoisted block re-checks the expression).
+		const errors_before = for_status.errors.length;
+		const warnings_before = for_status.warnings?.length ?? 0;
 		check_node(for_loop.list, for_status);
 
 		const list_type = type_from_value_node(for_loop.list, for_status);
@@ -251,6 +265,24 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			desugar_array_for_loop(for_loop, list_type, list_type.elem, for_status);
 			check_for_loop_node(for_loop, for_status);
 			return;
+		}
+		// `for v of make_list()` / `for v of l.copy()`: a List returned by a
+		// call is a fresh value nothing else names — bind it to a hidden
+		// local and iterate that (the call runs once; the local is freed
+		// when the loop's block ends).
+		if (
+			!is_enumerable &&
+			!for_loop.item_is_ref &&
+			is_call_result(for_loop.list) &&
+			is_list_type_name(list_type.name)
+		) {
+			const list = for_loop.list;
+			const dropped_errors = for_status.errors.splice(errors_before);
+			const dropped_warnings = for_status.warnings?.splice(warnings_before) ?? [];
+			if (hoist_list(for_loop, status)) return;
+			for_loop.list = list;
+			for_status.errors.push(...dropped_errors);
+			for_status.warnings?.push(...dropped_warnings);
 		}
 		const chained_list_elem = list_element_type(list_type, for_status);
 		if (chained_list_elem && !is_enumerable && chain_is_call_free(for_loop.list)) {
@@ -411,6 +443,24 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
  * desugared `.at` bounds and miscompiles on aarch64 (FOLLOWUP.md), so it
  * keeps the clear must-be-array-or-Enumerable error.
  */
+/** A call, or a method call at the end of a chain (`l.copy()`). */
+function is_call_result(node: BaseNode): boolean {
+	if (node.node_type === "func_call") return true;
+	return (
+		node.node_type === "access" &&
+		(node as import("../nodes/AccessNode.ts").default).access.node_type === "access_func"
+	);
+}
+
+function is_list_type_name(name: string | undefined): boolean {
+	return (
+		name === "List" ||
+		name === "StableList" ||
+		!!name?.startsWith("List_") ||
+		!!name?.startsWith("StableList_")
+	);
+}
+
 function chain_is_call_free(node: import("../nodes/BaseNode.ts").default): boolean {
 	if (!node || typeof node !== "object") return true;
 	if (node.node_type === "func_call") return false;

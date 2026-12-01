@@ -3200,6 +3200,27 @@ for i of 0..counts.length {
 }
 ```
 
+A `for` may also loop over a `List` that a call returns. The call runs once,
+the loop owns the result, and it's freed when the loop ends:
+
+```
+func evens = (int count, mv out List<int>) {
+    var l = List<int>()
+    for i of 0..count {
+        l.push(i * 2)
+    }
+    return l
+}
+
+func sum_evens = (int count, out int) {
+    var total = 0
+    for e of evens(count) {
+        total += e
+    }
+    return total
+}
+```
+
 ### Break and Continue
 
 ```

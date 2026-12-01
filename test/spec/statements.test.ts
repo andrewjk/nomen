@@ -493,6 +493,27 @@ for i of 0..counts.length {
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("for-of over a List a call returns", () => {
+		const input = `
+func evens = (int count, mv out List<int>) {
+    var l = List<int>()
+    for i of 0..count {
+        l.push(i * 2)
+    }
+    return l
+}
+
+func sum_evens = (int count, out int) {
+    var total = 0
+    for e of evens(count) {
+        total += e
+    }
+    return total
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("for-of with update clause", () => {
 		const input = `
 const int[] items = [1, 2, 3]
