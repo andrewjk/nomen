@@ -81,6 +81,7 @@ import {
 	consolidate_temp_anchors,
 	emit_owning_field_strdups_at,
 	emit_string_field_strdups_at,
+	forget_shadowed_ownership,
 	mark_anchor_destroy,
 	mark_heap_string,
 	mark_local_moved_flag,
@@ -1250,6 +1251,7 @@ function build_declaration(
 	nir_init?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	if (node.name) forget_shadowed_ownership(status, node.name);
 	// Any `Array<T>?` local may hold null: its scope-exit walk is guarded.
 	if (node.type?.is_nullable_array) {
 		if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();

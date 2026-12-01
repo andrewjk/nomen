@@ -129,4 +129,35 @@ func pair = (out [int, int]) {
 		// Each backend takes a different arm; both destructure and print 7.
 		await build_and_check_output(input, "pragma_if_destructure", "7");
 	});
+
+	test("sibling blocks reuse a name with a different type (audit-clean)", async () => {
+		// Each block's `m` is destroyed by its own type: the second block's
+		// List must not be freed as the first block's string.
+		const input = `
+{
+	const string m = "a".to_string()
+	Console.write(m)
+}
+{
+	var List<int> m = List<int>()
+	m.push(1)
+	Console.write("\\{m.length}")
+}
+Console.write("|done")
+`;
+		await build_and_check_output(input, "nested_block_sibling_retype", "a1|done");
+	});
+
+	test("an inner block shadows an outer name with a different type", async () => {
+		const input = `
+var string x = "outer".to_string()
+{
+	var List<int> x = List<int>()
+	x.push(5)
+	Console.write("\\{x.length}|")
+}
+Console.write(x)
+`;
+		await build_and_check_output(input, "nested_block_shadow_retype", "1|outer");
+	});
 });

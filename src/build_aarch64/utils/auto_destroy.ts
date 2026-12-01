@@ -246,11 +246,80 @@ export function enter_scope_frame(status: BuildStatus): DeclarationNode[] {
 	status.trait_class_frames.push(
 		new Map(status.trait_class_frames[status.trait_class_frames.length - 1]),
 	);
+	if (!status.ownership_frames) status.ownership_frames = [];
+	const snapshot = new Map<string, Set<string> | Map<string, unknown> | undefined>();
+	for (const key of OWNERSHIP_TRACKERS) {
+		const current = status[key] as Set<string> | Map<string, unknown> | undefined;
+		snapshot.set(
+			key,
+			current instanceof Set ? new Set(current) : current ? new Map(current) : undefined,
+		);
+	}
+	status.ownership_frames.push(snapshot);
 	return old;
+}
+
+/**
+ * The name-keyed ownership trackers the scope-exit destroy reads by
+ * `decl.name` — snapshotted per frame (see `BuildStatus.ownership_frames`).
+ */
+const OWNERSHIP_TRACKERS = [
+	"moved",
+	"heap_strings",
+	"heap_array_vars",
+	"heap_class_arrays",
+	"heap_nested_array_types",
+	"heap_owned_string_arrays",
+	"heap_string_arrays",
+	"heap_string_tuple_fields",
+	"heap_struct_arrays",
+	"owned_array_params",
+	"mv_owns_flag",
+] as const satisfies readonly (keyof BuildStatus)[];
+
+/**
+ * Put each name the exiting frame declared back to its state at frame entry
+ * in every ownership tracker (absent → deleted).
+ */
+function restore_frame_ownership(status: BuildStatus, declared: DeclarationNode[]) {
+	const snapshot = status.ownership_frames?.pop();
+	if (!snapshot || declared.length === 0) return;
+	for (const key of OWNERSHIP_TRACKERS) {
+		const current = status[key] as Set<string> | Map<string, unknown> | undefined;
+		if (!current) continue;
+		const before = snapshot.get(key);
+		for (const decl of declared) {
+			if (current instanceof Set) {
+				if ((before as Set<string> | undefined)?.has(decl.name)) current.add(decl.name);
+				else current.delete(decl.name);
+			} else {
+				const prior = (before as Map<string, unknown> | undefined)?.get(decl.name);
+				if (prior !== undefined) current.set(decl.name, prior);
+				else current.delete(decl.name);
+			}
+		}
+	}
+}
+
+/**
+ * A declaration that shadows a name bound in an enclosing frame starts with
+ * no ownership entries: the outer binding's (`heap_strings` membership, …)
+ * would otherwise classify the new local by the outer one's type. The frame
+ * snapshot restores the outer entries when the inner frame exits.
+ */
+export function forget_shadowed_ownership(status: BuildStatus, name: string) {
+	const shadows = status.outer_scope_declarations?.some((frame) =>
+		frame.some((decl) => decl.name === name),
+	);
+	if (!shadows) return;
+	for (const key of OWNERSHIP_TRACKERS) {
+		(status[key] as Set<string> | Map<string, unknown> | undefined)?.delete(name);
+	}
 }
 
 /** Restore the enclosing scoped_declarations frame (enter_scope_frame's pair). */
 export function exit_scope_frame(status: BuildStatus, old: DeclarationNode[]) {
+	restore_frame_ownership(status, status.scoped_declarations ?? []);
 	status.outer_scope_declarations?.pop();
 	status.scoped_declarations = old;
 	status.trait_class_frames?.pop();

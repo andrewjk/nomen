@@ -592,6 +592,17 @@ export default interface BuildStatus {
 	 */
 	stack_offsets_frames?: Map<string, number>[];
 	/**
+	 * Scope snapshots of the name-keyed ownership trackers the aarch64
+	 * scope-exit destroy consults (`heap_strings`, `heap_array_vars`, `moved`,
+	 * …): enter_scope_frame pushes a copy of each, exit_scope_frame restores
+	 * the entry of every name the frame DECLARED. Without it a block-local's
+	 * entry outlived its block, so a same-named local of another type in a
+	 * sibling block took the wrong destroy (a `List<int> m` freed as the
+	 * earlier block's `string m`). Outer names the block only used keep any
+	 * update the block made (a move inside the block stays a move).
+	 */
+	ownership_frames?: Map<string, Set<string> | Map<string, unknown> | undefined>[];
+	/**
 	 * C only. Post-statement frees for VALUE-struct string fields released at
 	 * a `mv` call site (the callee's store_T deep-copied them and the decl
 	 * was spliced out of scoped_declarations). The call may sit inside a

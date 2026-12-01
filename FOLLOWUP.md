@@ -850,30 +850,6 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
 
-## aarch64: a local reused with a different type in a sibling block miscompiles
-
-Two sibling bare blocks that each declare the same local name with a
-DIFFERENT type break on aarch64 (C is fine):
-
-```
-{
-const string m = "a".to_string()
-Console.write(m + "\n")
-}
-{
-var List<int> m = List<int>()
-m.push(1)
-Console.write("\{m.length}\n")
-}
-```
-
-With audit on this reports `LEAK: 1 allocation(s)`; with a `string` then a
-`RegexMatch` named `m` the program aborts at the second block's exit. Same
-name with the SAME type in both blocks is fine, so the slot/destroy
-bookkeeping looks keyed by name rather than by declaration. Found while
-consolidating the regex tests (`test/run_cases.ts` now gives each case its
-own function, which sidesteps it).
-
 ## Checker accepts a redeclared local in the same scope
 
 `const string m = "a".to_string()` followed by `const string m = "b".to_string()`
