@@ -849,17 +849,3 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   owning per-iteration copy of each `mv` element, since a lambda could capture
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
-
-## aarch64: a returned tuple with an owned string leaks it
-
-```
-func pair = (out [int, string]) {
-	return [7, "seven".to_string()]
-}
-const p = pair()
-Console.write("\{p._0} \{p._1}")
-```
-
-With audit on, aarch64 reports `LEAK: 1 allocation(s)`; the C backend is
-clean. Destructuring the result (`const [n, s] = pair()`) leaks the same way,
-at any scope. Found while testing destructuring inside a bare block.

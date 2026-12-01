@@ -1345,8 +1345,10 @@ function build_declaration(
 	// (every string field heap-owned); a tuple LITERAL records only the
 	// fields whose elements already own heap (a transferred heap local, a
 	// fresh non-borrow expression) — the rest alias rodata/borrows.
+	// `const` owns exactly like `var` here (the binding is immutable, not
+	// borrowed): skipping it stranded the returned fields' buffers.
 	if (
-		node.declaration === "var" &&
+		(node.declaration === "var" || node.declaration === "const") &&
 		node.type.name?.startsWith("_Tuple_") &&
 		!node.name.startsWith("_tuple_dst_") &&
 		node.value?.node_type === "func_call"
@@ -1406,7 +1408,11 @@ function build_declaration(
 		}
 	}
 
-	if (node.declaration === "var" && node.type.name === "string" && !node.type.is_array) {
+	if (
+		(node.declaration === "var" || node.declaration === "const") &&
+		node.type.name === "string" &&
+		!node.type.is_array
+	) {
 		const binding_value = (node as unknown as { value?: AccessNode }).value;
 		if (
 			binding_value?.node_type === "access" &&

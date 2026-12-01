@@ -186,4 +186,38 @@ pub func main = (Init init) {
 			true,
 		);
 	});
+
+	// A `const` binding owns the returned fields exactly like `var` — it
+	// used to skip the ownership record on aarch64 and leak the string.
+	test("a const tuple variable owns its returned string field", async () => {
+		const input = `
+import System
+
+func pair = (out [int, string]) {
+	return [7, "seven".to_string()]
+}
+
+pub func main = (Init init) {
+	const p = pair()
+	Console.write_line("\\{p._0} \\{p._1}")
+}
+`;
+		await build_and_check_output(input, "tuple_const_named_var", "7 seven\n", true);
+	});
+
+	test("a const destructure owns its returned string field", async () => {
+		const input = `
+import System
+
+func pair = (out [int, string]) {
+	return [7, "seven".to_string()]
+}
+
+pub func main = (Init init) {
+	const [n, s] = pair()
+	Console.write_line("\\{n} \\{s}")
+}
+`;
+		await build_and_check_output(input, "tuple_const_destructure", "7 seven\n", true);
+	});
 });
