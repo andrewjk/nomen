@@ -85,7 +85,7 @@ export interface SpawnTaskC {
 /** Resolve the trampoline's return/result-slot C types from the wrapped
  *  call's return type (the same rules every spawn emitter used pre-3b). */
 export function spawn_task_c_types(
-	function_return_type: { name?: string } | undefined,
+	function_return_type: Type | undefined,
 	status: BuildStatus,
 ): SpawnTaskC {
 	const return_type_name = function_return_type?.name;
@@ -97,11 +97,23 @@ export function spawn_task_c_types(
 	const is_class_ret =
 		returns_value && !!status.structs.find((s) => s.name === return_type_name && s.is_class);
 	const is_trait_ret = returns_value && !!status.traits.find((t) => t.name === return_type_name);
+	// A value-struct result is named by its struct TAG — the typedef may be
+	// `nm_`-mangled (the aarch64 companion, a GUI C build) — and by its MONO
+	// name, so a generic result (`Cell<int>`) is `struct Cell_int`.
+	const struct_ret_name =
+		returns_value && !is_class_ret && !is_trait_ret
+			? mono_type_name(function_return_type!)
+			: undefined;
+	const is_struct_ret =
+		!!struct_ret_name &&
+		!!status.structs.find((s) => s.name === struct_ret_name && !s.is_simple_type && !s.is_generic);
 	const c_ret_type = !returns_value
 		? "void"
 		: is_class_ret || is_trait_ret
 			? `struct ${return_type_name} *`
-			: c_type(return_type_name!);
+			: is_struct_ret
+				? `struct ${struct_ret_name}`
+				: c_type(return_type_name!);
 	// The result slot carries the full return VALUE — a fat `string` result is
 	// a 16-byte nomen_string, so the cell is typed (and sized) as the return
 	// type, not a fixed unsigned long long (which truncated the len half).

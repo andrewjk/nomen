@@ -814,23 +814,23 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
 
-## aarch64: a struct-typed `Task<T>` result doesn't build
+## Task result cell over-read for scalar results
 
-`Thread(make_pair(3)).start().result()`, where `make_pair` returns a plain
-struct `Pair`, works on the C backend but fails to link on aarch64. The
-companion `.m` file names the type as bare `Pair` (clang: "must use 'struct'
-tag to refer to type 'Pair'" / "use of undeclared identifier 'Pair'; did you
-mean 'nm_Pair'?") instead of `nm_Pair`. Minimal repro: a struct with two int
-fields, a function returning it, `var t = Thread(make_pair(3)).start()` and
-`const p = t.result()`. Found while writing `bench/nomen/fannkuch-redux-mt.nm`,
-which packs its two per-chunk results into one int to work around it.
+The spawn trampolines (`src/build_aarch64/build_magic_ctor.ts`,
+`src/build_c/build_magic_ctor.ts`) size a task's result cell as
+`sizeof(T)` — 8 bytes for an `int` result — but the aarch64
+`Task.result()` register path (`core/System/Task.nm`) still loads and
+zeroes a 16-byte pair (`ldr x1, [x9, #8]` / `stp xzr, xzr, [x9]`), so it
+reads and writes 8 bytes past the cell. Harmless on macOS (malloc's
+16-byte minimum) but a real heap overrun. Either size the cell
+`max(sizeof(T), 16)` or have the register path touch only `T_SIZE`
+bytes. Found while fixing struct-typed results (which now copy
+`T_SIZE` bytes through the sret buffer).
 
-A generic struct result fails on **both** backends: a task returning
-`Buffer<float>` emits bare `Buffer` (C: "must use 'struct' tag to refer to
-type 'Buffer'"; aarch64 companion: "unknown type name 'Buffer'") where the
-specialised name is needed. `bench/nomen/spectral-norm-mt.nm` works around
-it by sending each band over a `Channel` as a plain struct with a
-`float[128]` field.
+The benchmarks that worked around struct results
+(`bench/nomen/fannkuch-redux-mt.nm` packs two results into one int,
+`bench/nomen/spectral-norm-mt.nm` sends bands over a `Channel`) can now
+return their structs directly.
 
 ## Package dependencies — remaining wiring
 

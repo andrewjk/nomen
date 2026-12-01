@@ -2302,14 +2302,26 @@ function check_magic_ctor(node: FunctionCallNode, status: CheckStatus, name: str
 	const return_type = call.type;
 	// Monomorphize the class for T so its body (fields, #destroy) is
 	// emitted for this instantiation; a non-generic class is stamped bare.
-	const result_type_arg =
-		return_type && return_type.name && return_type.name !== "void" && return_type.name !== "?"
-			? new Type(return_type.name)
-			: new Type("uint64");
+	const result_type_arg = spawn_result_type_arg(return_type);
 	node.function_return_type = return_type;
 	node.type = new Type(name);
 	stamp_spawn_type_args(node, status, name, result_type_arg);
 	return true;
+}
+
+/**
+ * The spawn class's `T` for a wrapped call returning `return_type` (`uint64`
+ * for none). The result's type ARGUMENTS are kept: a `Cell<int>` result
+ * instantiates `Task<Cell<int>>` (`Task_Cell_int`), not a `Task<Cell>`
+ * whose result names a struct that doesn't exist.
+ */
+function spawn_result_type_arg(return_type: Type | undefined): Type {
+	if (!return_type?.name || return_type.name === "void" || return_type.name === "?") {
+		return new Type("uint64");
+	}
+	const t = new Type(return_type.name);
+	if (return_type.type_args?.length) t.type_args = return_type.type_args.map(clone_type);
+	return t;
 }
 
 /** Flag the construction with its flavor (Thread / Fiber / generalized
@@ -2529,10 +2541,7 @@ function check_magic_ctor_fn_value(
 		}
 	}
 
-	const result_type_arg =
-		return_type && return_type.name && return_type.name !== "void" && return_type.name !== "?"
-			? new Type(return_type.name)
-			: new Type("uint64");
+	const result_type_arg = spawn_result_type_arg(return_type);
 	node.function_return_type = return_type ?? new Type("void");
 	node.type = new Type(name);
 	stamp_spawn_type_args(node, status, name, result_type_arg);
@@ -2570,10 +2579,7 @@ function rederive_magic_ctor_annotations(fc: FunctionCallNode, status: CheckStat
 			return_type = status.values.findLast((v) => v.name === (first as ValueNode).value)?.type
 				?.func_return_type;
 		}
-		const result_type_arg =
-			return_type && return_type.name && return_type.name !== "void" && return_type.name !== "?"
-				? new Type(return_type.name)
-				: new Type("uint64");
+		const result_type_arg = spawn_result_type_arg(return_type);
 		stamp_spawn_ctor(fc, name);
 		fc.is_func_value_ctor = true;
 		fc.function_return_type = return_type ?? new Type("void");
@@ -2592,10 +2598,7 @@ function rederive_magic_ctor_annotations(fc: FunctionCallNode, status: CheckStat
 	}
 	stamp_spawn_ctor(fc, name);
 	fc.function_return_type = return_type;
-	const result_type_arg =
-		return_type && return_type.name && return_type.name !== "void" && return_type.name !== "?"
-			? new Type(return_type.name)
-			: new Type("uint64");
+	const result_type_arg = spawn_result_type_arg(return_type);
 	// The clone must see the monomorphized class (its body is built
 	// per-instantiation) and carry the type args the build reads for the
 	// mono C name.
@@ -2634,10 +2637,7 @@ function rederive_nursery_spawn_annotations(fc: AccessFunctionCallNode, status: 
 		}
 	}
 	fc.function_return_type = return_type;
-	const result_type_arg =
-		return_type && return_type.name && return_type.name !== "void" && return_type.name !== "?"
-			? new Type(return_type.name)
-			: new Type("uint64");
+	const result_type_arg = spawn_result_type_arg(return_type);
 	if (!fc.type?.name) {
 		const task_type = new Type("Task");
 		task_type.type_args = [result_type_arg];

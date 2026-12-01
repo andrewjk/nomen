@@ -1,4 +1,8 @@
-import { spawn_ctor_class_name, spawn_instance_info } from "../build_c/build_magic_ctor.ts";
+import {
+	spawn_ctor_class_name,
+	spawn_instance_info,
+	spawn_task_c_types,
+} from "../build_c/build_magic_ctor.ts";
 import { spawn_arg_types } from "../build_c/build_spawn_node.ts";
 import { WEAK_PROTOTYPES } from "../build_c/build_spawn_node.ts";
 import type BuildStatus from "../build_c/BuildStatus.ts";
@@ -13,6 +17,7 @@ import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { emit_struct_address_param } from "./build_declaration_node.ts";
 import build_node from "./build_node.ts";
@@ -37,6 +42,32 @@ const exported_destroys = new WeakMap<BuildStatus, Set<string>>();
  * helper, which packs the env, allocates the future machinery, builds the
  * task closure, constructs the mono instance, and returns it.
  */
+/**
+ * A value-struct result of 9–16 bytes rides x0/x1 under AAPCS, but a Nomen
+ * function writes every composite result through the x8 sret pointer. The
+ * companion trampoline therefore calls it as returning this wrapper, padded
+ * past 16 bytes, so the C call passes x8 (the callee writes the struct into
+ * `.v`). Named per struct so every site's declaration of one callee agrees.
+ * Returns the wrapper's C type and its (guarded) definition.
+ */
+function small_struct_result_wrapper(
+	function_return_type: Type | undefined,
+	c_ret_type: string,
+	status: BuildStatus,
+): { type: string; definition: string } | undefined {
+	if (!function_return_type?.name || !c_ret_type.startsWith("struct ")) return undefined;
+	if (c_ret_type.endsWith("*")) return undefined;
+	const name = mono_type_name(function_return_type);
+	const size = get_struct_size(name, status);
+	if (size <= 8 || size > 16) return undefined;
+	const tag = `__nomen_sret_${name}`;
+	const guard = `NOMEN_SRET_${name}`;
+	return {
+		type: `struct ${tag}`,
+		definition: `#ifndef ${guard}\n#define ${guard}\nstruct ${tag} {\n\t${c_ret_type} v;\n\tunsigned long long _pad[2];\n};\n#endif\n`,
+	};
+}
+
 export default function build_magic_ctor_node(node: FunctionCallNode, status: BuildStatus) {
 	// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3): a companion-C helper with the
 	// sret convention (x8 = &out, x0 = obj) writes the 16-byte handle VALUE;
@@ -208,18 +239,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		return_type_name !== "void" &&
 		return_type_name !== "?"
 	);
-	const is_class_ret = returns_value
-		? !!status.structs.find((s) => s.name === return_type_name && s.is_class)
-		: false;
-	const is_trait_ret = returns_value
-		? !!status.traits.find((t) => t.name === return_type_name)
-		: false;
-	const c_ret_type = !returns_value
-		? "void"
-		: is_class_ret || is_trait_ret
-			? `struct ${return_type_name} *`
-			: c_type(return_type_name!);
-	const slot_c_type = returns_value ? c_ret_type : "unsigned long long";
+	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status);
 	const mono_name = info.mono_name;
 
 	// --- Companion C: trampoline + descriptor + constructor helper ---
@@ -235,7 +255,9 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		// nomen_str_dup — carry a guarded local definition.
 		c += `#ifndef NOMEN_STR_DUP\n#define NOMEN_STR_DUP\nstatic nomen_string nomen_str_dup(nomen_string s) {\n\tchar *p = (char *)malloc(s.len + 1);\n\tmemcpy(p, s.ptr, s.len);\n\tp[s.len] = 0;\n\tnomen_string r = { p, s.len };\n\treturn r;\n}\n#endif\n`;
 	}
-	c += `${c_ret_type} ${func_name}(`;
+	const sret_wrapper = small_struct_result_wrapper(node.function_return_type, c_ret_type, status);
+	if (sret_wrapper) c += sret_wrapper.definition;
+	c += `${sret_wrapper?.type ?? c_ret_type} ${func_name}(`;
 	for (let i = 0; i < arg_c_types.length; i++) {
 		if (i > 0) c += ", ";
 		c += `${arg_c_types[i]}`;
@@ -308,7 +330,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		if (i > 0) c += ", ";
 		c += `a->arg${i}`;
 	}
-	c += `);\n`;
+	c += sret_wrapper ? `).v;\n` : `);\n`;
 	if (returns_value) {
 		c += `\t*(a->result_slot) = _r;\n`;
 	}
@@ -576,12 +598,7 @@ function build_fn_value_ctor_a64(
 	const is_struct_ret = returns_value
 		? !!status.structs.find((s) => s.name === return_type_name && !s.is_simple_type && !s.is_class)
 		: false;
-	const c_ret_type = !returns_value
-		? "void"
-		: is_class_ret || is_trait_ret
-			? `struct ${return_type_name} *`
-			: c_type(return_type_name!);
-	const slot_c_type = returns_value ? c_ret_type : "unsigned long long";
+	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status);
 	// A `string` result needs ownership care (see the C backend's
 	// build_fn_value_ctor): alias vs fresh is decided per capture for a
 	// LITERAL; opaque closures duplicate and leak the original
@@ -633,6 +650,12 @@ function build_fn_value_ctor_a64(
 		// nomen_str_dup — carry a guarded local definition.
 		c += `#ifndef NOMEN_STR_DUP\n#define NOMEN_STR_DUP\nstatic nomen_string nomen_str_dup(nomen_string s) {\n\tchar *p = (char *)malloc(s.len + 1);\n\tmemcpy(p, s.ptr, s.len);\n\tp[s.len] = 0;\n\tnomen_string r = { p, s.len };\n\treturn r;\n}\n#endif\n`;
 	}
+	const fn_sret_wrapper = small_struct_result_wrapper(
+		node.function_return_type,
+		c_ret_type,
+		status,
+	);
+	if (fn_sret_wrapper) c += fn_sret_wrapper.definition;
 	c += `struct ${struct_name} {\n`;
 	c += `\tstruct nomen_closure *fn;\n`;
 	c += `\t${slot_c_type} *result_slot;\n`;
@@ -642,7 +665,10 @@ function build_fn_value_ctor_a64(
 	c += `static void ${tramp_name}(struct nomen_closure *_c) {\n`;
 	c += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_c->env;\n`;
 	c += `\t__nomen_current_cancel_flag = a->cancel_flag;\n`;
-	if (returns_value) {
+	if (returns_value && fn_sret_wrapper) {
+		c += `\t${c_ret_type} _r = ((${fn_sret_wrapper.type} (*)(void *))a->fn->code)(a->fn->env).v;\n`;
+		c += `\t${result_store}\n`;
+	} else if (returns_value) {
 		c += `\t${c_ret_type} _r = ((${c_ret_type} (*)(void *))a->fn->code)(a->fn->env);\n`;
 		c += `\t${result_store}\n`;
 	} else {

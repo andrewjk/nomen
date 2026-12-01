@@ -119,22 +119,59 @@ pub mv struct Task<T> : Awaitable {
 		}
 		#if META.arch == "aarch64" {
 			#raw {
+				// x8 is the caller's sret buffer for a composite T — keep it
+				// across the wait call (caller-saved).
+				stp x8, xzr, [sp, #-16]!
 				// Wait for completion (same as wait method)
 				ldr x0, [x19, #24]
 				cbz x0, .Lresult_read
 				bl ___nomen_future_wait
 				.Lresult_read:
+				ldp x8, xzr, [sp], #16
+				ldr x9, [x19, #8]
+				// The return convention is per type KIND (see Buffer.load_from):
+				// `string` returns its fat pair in x0/x1, a scalar its word in
+				// x0, and a composite larger than 8 bytes (a value struct)
+				// returns through the x8 sret buffer.
+				mov x14, #T_FAT
+				cbnz x14, .Lresult_regs
+				mov x3, #T_SIZE
+				cmp x3, #8
+				b.le .Lresult_regs
+				// Composite: copy the cell (sized for T by the spawn build
+				// phase) into the sret buffer, then zero the cell (the value is
+				// moved out). An empty or already-consumed handle owns no
+				// cell: the result is the zero T.
+				stp x8, x9, [sp, #-16]!
+				cbz x9, .Lresult_struct_zero
+				mov x0, x8
+				mov x1, x9
+				mov x2, #T_SIZE
+				bl _memcpy
+				ldr x0, [sp, #8]
+				mov x1, #0
+				mov x2, #T_SIZE
+				bl _memset
+				b .Lresult_struct_end
+				.Lresult_struct_zero:
+				mov x0, x8
+				mov x1, #0
+				mov x2, #T_SIZE
+				bl _memset
+				.Lresult_struct_end:
+				ldp x8, x9, [sp], #16
+				mov x0, x8
+				b .Lresult_end
+				.Lresult_regs:
 				// An empty or already-consumed handle owns no result cell: return
 				// the zero T instead of reading through a null slot.
-				ldr x8, [x19, #8]
-				cbz x8, .Lresult_zero
-				// The result cell is always 16 bytes (see the spawn build phase):
-				// load the full pair — a fat string returns (ptr, len) in x0/x1, a
-				// scalar returns its word in x0 — then zero the cell (the value is
-				// moved out; a second call observes the zero).
-				ldr x0, [x8]
-				ldr x1, [x8, #8]
-				stp xzr, xzr, [x8]
+				cbz x9, .Lresult_zero
+				// Load the full pair — a fat string returns (ptr, len) in x0/x1,
+				// a scalar returns its word in x0 — then zero the cell (the value
+				// is moved out; a second call observes the zero).
+				ldr x0, [x9]
+				ldr x1, [x9, #8]
+				stp xzr, xzr, [x9]
 				b .Lresult_end
 				.Lresult_zero:
 				mov x0, #0
