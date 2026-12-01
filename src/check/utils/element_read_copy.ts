@@ -47,6 +47,20 @@ export function element_read_needs_copy(
 	return !!struct && struct.functions.some((f) => f.name === "copy");
 }
 
+/**
+ * Whether `value` is an element read of an owning `mv` struct out of an
+ * array: a borrow of the slot. A chained read through it
+ * (`a.at(0).m.get_or(...)`, `a.at(0).m.copy()`) reads the element in place
+ * rather than through an owning temp.
+ */
+export function is_array_element_borrow(
+	value: BaseNode | undefined,
+	type: Type | undefined,
+	status: CheckStatus,
+): boolean {
+	return !!owning_element_read_struct(value, type, status);
+}
+
 function owning_element_read_struct(
 	value: BaseNode | undefined,
 	type: Type | undefined,

@@ -890,3 +890,20 @@ implicit copies remain, all released in 0.16.0 or matching released behavior:
 
 The backend support for copying a borrowed string param into an array literal
 (79ea455d, `borrowed_string_params.ts`) is now unreachable from checked code.
+
+## aarch64: passing an `Array<S>` field as an argument reads garbage
+
+```
+mv struct Holder {
+	mv Array<S> items
+}
+func whole = (Array<S> xs: xs.length == 2, out int) {
+	return xs.at(1).n
+}
+const h = Holder(Array<S>.with(S(Map<string, int>(), 3), 2))
+whole(h.items)   // aarch64: a garbage n (or a crash); C and JS: 3
+```
+
+`S` is a `mv struct` with a `Map` field. Passing a local `Array<S>` works; only
+the field form breaks. Found while making chained element reads borrow
+(predates that change).

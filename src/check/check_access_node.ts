@@ -31,7 +31,7 @@ import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
-import { element_read_needs_copy } from "./utils/element_read_copy.ts";
+import { is_array_element_borrow } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
 	find_mono_enum,
@@ -150,15 +150,10 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		// receiver: hoisting it into an owning copy would write the copy
 		// (and the temp isn't in scope for the assignment's own lookup).
 		!(node.is_assign_lhs && node.target.node_type === "access") &&
-		// `a.at(0).copy()` on an array of `mv` structs: the element read is a
-		// bitwise image of the slot that `copy()` only reads, so it needs no
-		// owning temp (which would copy it twice and, on a return path, leak
-		// the first copy).
-		!(
-			node.access.node_type === "access_func" &&
-			(node.access as AccessFunctionCallNode).name === "copy" &&
-			element_read_needs_copy(node.target, target_type, status)
-		) &&
+		// An element read of a `mv` struct out of an array (`a.at(0).m`,
+		// `a.at(0).copy()`) is a borrow of the slot: the chain reads the
+		// element in place, with no owning temp to copy it.
+		!is_array_element_borrow(node.target, target_type, status) &&
 		// A NESTED-array row read (`g.at(0).at(1)` on an mv-element nested
 		// array) is a BORROW — the row buffer is owned by the outer array
 		// (its recursive walk frees it exactly once), so hoisting it as an
@@ -206,13 +201,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		const borrow_owner = slot_call
 			? receiver_owner_of((node.target as AccessNode).target, status)
 			: undefined;
-		// An element read of a `mv` struct hoisted as an OWNING temp takes a
-		// deep copy (the read aliases the slot, whose heap state the temp's
-		// scope-exit destroy would free a second time). A slot borrow needs
-		// none — unless a mutation reverts it to the owning form.
-		const needs_copy = element_read_needs_copy(node.target, target_type, status);
 		if (borrow_owner && slot_call) {
-			decl.copy_on_revert = needs_copy;
 			decl.is_ref_binding = true;
 			// The rewrite check_declaration_node's ref branch would perform
 			// (hoisted temps are never checked): the read becomes the slot
@@ -223,8 +212,6 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			slot_call.is_element_slot_load = true;
 			if (!status.hoisted_element_borrows) status.hoisted_element_borrows = new Map();
 			status.hoisted_element_borrows.set(decl.name, { decl, owner: borrow_owner });
-		} else if (needs_copy) {
-			decl.copy_on_bind = true;
 		}
 		status.allocations.push(decl);
 		node.target = new ValueNode(node.target.start, decl.name, target_type);

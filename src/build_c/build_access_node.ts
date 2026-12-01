@@ -826,9 +826,25 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				target_type.is_array_heap ||
 				(node.target.node_type === "value" &&
 					!!status.heap_array_vars?.has((node.target as ValueNode).value));
+			// An owning struct element of a heap array is read IN PLACE too
+			// (`h.at(i).m.get(...)`, `h.at(i).copy()`): the read is a borrow of
+			// the slot, and the helper's by-value return is not an lvalue the
+			// chain can take the address of.
+			const heap_owning_at =
+				target_is_heap_array &&
+				!target_type.elem &&
+				access_func.name === "at" &&
+				access_func.params.length === 1 &&
+				// Inline mv structs only: a class (Box included) element is a pointer slot
+				// the helper already hands back by value.
+				(() => {
+					const s = status.structs.find((st) => st.name === target_type.name);
+					return !!s?.is_owning && !s.is_class && !s.is_simple_type;
+				})();
 			const wants_inline =
 				target_type.is_array &&
 				(access_func.inline_nested_access === true ||
+					heap_owning_at ||
 					(!target_is_heap_array &&
 						((access_func.name === "at" && access_func.params.length === 1) ||
 							(access_func.name === "set" && access_func.params.length === 2) ||
@@ -856,7 +872,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					status.code += ` + sizeof(struct Array_${target_type.name})))`;
 				};
 				if (access_func.name === "at") {
-					if (chained_nested) {
+					if (chained_nested || heap_owning_at) {
 						emit_chained_base();
 						status.code += `[`;
 						build_node(access_func.params[0], status);

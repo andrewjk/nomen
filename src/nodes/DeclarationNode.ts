@@ -144,9 +144,6 @@ export default class DeclarationNode extends BaseNode {
 	 *  (`const s = a.at(0)`): the read is a bitwise image of the slot, so the
 	 *  builds replace it with the struct's `copy()` (element_read_copy.ts). */
 	copy_on_bind?: boolean;
-	/** A hoisted element-borrow temp that becomes an owning copy if its
-	 *  borrow is reverted (revert_element_borrow_decl). */
-	copy_on_revert?: boolean;
 	/** True for a heap `Array<T>` local or hoisted temp whose buffer moved
 	 *  into a new owner (an owning struct's auto-init field). Only its
 	 *  scope-exit free is skipped — unlike `transferred_to_outer`, the

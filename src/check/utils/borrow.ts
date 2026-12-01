@@ -564,8 +564,6 @@ export function revert_hoisted_element_borrows(status: CheckStatus, owner: strin
 export function revert_element_borrow_decl(decl: import("../../nodes/DeclarationNode.ts").default) {
 	if (!decl.is_ref_binding) return;
 	decl.is_ref_binding = false;
-	// The owning form of an element read of a `mv` struct is a deep copy.
-	if (decl.copy_on_revert) decl.copy_on_bind = true;
 	const value = decl.value;
 	if (value?.node_type === "access") {
 		const call = (value as import("../../nodes/AccessNode.ts").default)

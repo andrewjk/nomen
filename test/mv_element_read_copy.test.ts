@@ -188,3 +188,38 @@ func pick = (S[] xs: xs.length == 2, mv out S) {
 `);
 	expect(parsed.errors.map((e) => e.message)).toEqual([COPY_ERROR]);
 });
+
+// A chained read through an element borrows the slot: `a.at(0).m.copy()`
+// copies only the Map, `a.at(0).m.get_or(...)` copies nothing, and a write
+// through the chain lands in the array.
+test("chained reads through an array element borrow it", async () => {
+	await build_and_check_output(
+		`import System
+
+mv struct S {
+	mv Map<string, int> m
+	var int n
+}
+
+func sum = (S[] xs: xs.length == 2, out int) {
+	return xs.at(0).m.get_or("a", 0) + xs.at(1).m.copy().length
+}
+
+pub func main = () {
+	var m = Map<string, int>()
+	m.set("a", 1)
+	var a = [S(m.copy(), 1), S(m.copy(), 2)]
+	const x = a.at(0).m.get_or("a", 0)
+	const c = a.at(1).m.copy()
+	a.at(0).m.set("b", 2)
+	Console.write_line("\\{x} \\{c.get_or("a", 0)} \\{a.at(0).m.get_or("b", 0)} \\{a.at(1).n} \\{sum(a)}")
+	const h = Array<S>.with(S(m.copy(), 3), 2)
+	Console.write_line("\\{h.at(1).m.get_or("a", 0)} \\{h.at(1).m.copy().length} \\{h.at(0).copy().n}")
+}
+`,
+		"mv_element_chain_borrow",
+		"1 1 2 2 2\n1 1 3\n",
+		true,
+		{ js: true, audit: true },
+	);
+});
