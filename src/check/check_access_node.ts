@@ -1392,7 +1392,7 @@ export function check_access_function_node(
 				// sanctioned lock-free mutation path through a borrowed
 				// capture.
 				if (!target_type.name?.startsWith("Atomic")) {
-					enforce_root_not_frozen(target_name, status, node.start);
+					enforce_root_not_frozen(target_name, status, node.start, []);
 				}
 				// Record that this local is mutated through a ref-self call,
 				// so the warning pass doesn't recommend `const` for it — and
@@ -1411,7 +1411,7 @@ export function check_access_function_node(
 		} else if (owner) {
 			// R3: a field-path receiver (`z.animals.push(...)`) mutates the
 			// ROOT variable's storage — frozen roots stay const.
-			enforce_root_not_frozen(owner, status, node.start);
+			enforce_root_not_frozen(owner, status, node.start, root_and_path_of(target)?.path);
 			// The call writes the root variable's storage, so the warning pass
 			// must not recommend `const` for it (nor for a `ref` alias's source).
 			status.mutated_local_names?.add(owner);

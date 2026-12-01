@@ -19,6 +19,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
+import { root_and_path_of } from "./utils/field_effects.ts";
 import { expr_to_string } from "./utils/flow_bounds.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
@@ -193,7 +194,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				);
 				return;
 			}
-			desugar_array_for_loop(for_loop, list_type, list_elem, status);
+			desugar_array_for_loop(for_loop, list_type, list_elem, status, true);
 			check_for_loop_node(for_loop, status);
 			return;
 		}
@@ -261,7 +262,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				);
 				return;
 			}
-			desugar_array_for_loop(for_loop, list_type, chained_list_elem, for_status);
+			desugar_array_for_loop(for_loop, list_type, chained_list_elem, for_status, true);
 			check_for_loop_node(for_loop, for_status);
 			return;
 		}
@@ -367,6 +368,12 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		}
 	}
 
+	if (for_loop.iterated_container) {
+		for_status.iterated_containers = [
+			...(for_status.iterated_containers ?? []),
+			for_loop.iterated_container,
+		];
+	}
 	check_block_node(for_loop, for_status);
 
 	if (for_loop.update) {
@@ -415,17 +422,14 @@ function chain_is_call_free(node: import("../nodes/BaseNode.ts").default): boole
 }
 
 /**
- * Whether any statement in the loop body references `name` (the iterated
- * container's root variable) or declares a nested function. The element-borrow
- * loop binding requires a clean body: a reference to the container could
- * mutate (or alias) it while the slot alias is live, and a nested function
- * could capture the alias past its iteration — either shape keeps the
- * owning per-iteration copy.
+ * Whether any statement in the loop body declares a nested function, which
+ * could capture the element-borrow binding past its iteration — that shape
+ * keeps the owning per-iteration copy. (The body can't change the container
+ * itself: enforce_root_not_frozen rejects that.)
  */
-function body_references_or_nests_funcs(statements: BaseNode[], name: string): boolean {
+function body_nests_funcs(statements: BaseNode[]): boolean {
 	const visit = (node: BaseNode | undefined | null): boolean => {
 		if (!node || typeof node !== "object") return false;
-		if (node.node_type === "value" && (node as ValueNode).value === name) return true;
 		if (node.node_type === "func") return true;
 		for (const key of Object.keys(node)) {
 			if (key === "parent" || key === "scope") continue;
@@ -474,8 +478,16 @@ function desugar_array_for_loop(
 	array_type: Type,
 	elem_type?: Type,
 	status?: CheckStatus,
+	is_list = false,
 ) {
 	const list = for_loop.list;
+	// A List-shaped container: the body may read it but not change it
+	// (enforce_root_not_frozen) — the loop borrows its elements and re-reads
+	// its length every iteration.
+	if (is_list) {
+		const iterated = root_and_path_of(list);
+		if (iterated) for_loop.iterated_container = iterated;
+	}
 	const start = list.start;
 	const original_item = for_loop.item;
 	const idx_name = `__for_idx_${original_item.value}`;
@@ -486,8 +498,8 @@ function desugar_array_for_loop(
 	// (`is_ref_binding` → the checker's element-borrow rewrite → `slot_ptr`)
 	// instead of deep-copying the element out every iteration. Gated to
 	// shapes where the alias is indistinguishable from the copy:
-	//   - the body never references the container (no mutation or aliasing
-	//     interplay to police — a mutating body keeps the copy), and
+	//   - the body can't change the container (enforce_root_not_frozen
+	//     rejects that), and
 	//   - the body declares no nested function (a lambda could capture the
 	//     alias past its iteration's lifetime).
 	// Reads see the same values, writes through the binding are rejected in
@@ -498,7 +510,7 @@ function desugar_array_for_loop(
 		const container_name = value_from_value_node(list);
 		if (
 			container_name !== "?" &&
-			!body_references_or_nests_funcs(for_loop.statements, container_name) &&
+			!body_nests_funcs(for_loop.statements) &&
 			element_type_is_borrowable(elem_type, status)
 		) {
 			const probe = new AccessFunctionCallNode(start, "at", new Type(""), [

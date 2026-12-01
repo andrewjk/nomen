@@ -479,6 +479,20 @@ for i of 0..10 {
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("for-of over a List reads it; an index loop changes it", () => {
+		const input = `
+var counts = List<int>()
+counts.push(1)
+for c of counts {
+    Console.write("\\{c} of \\{counts.length}")   // reading is fine
+}
+for i of 0..counts.length {
+    counts.set(i, counts.at(i) * 2)             // an index loop may change it
+}
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
 	test("for-of with update clause", () => {
 		const input = `
 const int[] items = [1, 2, 3]

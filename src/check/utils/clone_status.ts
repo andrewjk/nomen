@@ -161,5 +161,6 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		nursery_depth: status.nursery_depth,
 		nursery_scope_depths: status.nursery_scope_depths?.slice(),
 		nursery_frozen_roots: status.nursery_frozen_roots?.slice(),
+		iterated_containers: status.iterated_containers?.slice(),
 	};
 }

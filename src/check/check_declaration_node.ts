@@ -675,7 +675,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				if (element_read_needs_copy(decl.value, decl.type, status)) decl.copy_on_bind = true;
 			} else if (!decl.is_loop_iterator) {
 				// (A for-of iterator over a List keeps its owning per-iteration
-				// load when the body touches the container — the desugar's
+				// load when the body declares a nested function — the desugar's
 				// binding, not one the user wrote.)
 				const message = element_read_owner_error(decl.value, decl.type, status, true);
 				if (message) add_error(status, message, decl.value!.start);

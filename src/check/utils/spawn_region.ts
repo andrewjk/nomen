@@ -134,7 +134,13 @@ function freeze_root(root: string, status: CheckStatus, task_label: string): voi
  * is retroactive (the lend itself rides the unspelled read-only default
  * flavor), so it must at least be precise.
  */
-export function enforce_root_not_frozen(name: string, status: CheckStatus, start: number): boolean {
+export function enforce_root_not_frozen(
+	name: string,
+	status: CheckStatus,
+	start: number,
+	path?: string[],
+): boolean {
+	if (enforce_not_iterated(name, status, start, path)) return true;
 	const frames = status.nursery_frozen_roots;
 	if (!frames?.length) return false;
 	const lender = frames[frames.length - 1].get(name);
@@ -291,4 +297,34 @@ export function is_sendable_shared_reference(
 	status: CheckStatus,
 ): boolean {
 	return is_sendable_type(type_name, status) && is_shared_reference_type(type_name, status);
+}
+
+/**
+ * A for-of loop over a List borrows each element in turn, and its bound
+ * re-reads the length every iteration: the body may read the container but
+ * not change it. `path` is the written field path under `name` (`undefined`
+ * for a whole-root write or move); a write conflicts when either path
+ * contains the other.
+ */
+export function enforce_not_iterated(
+	name: string,
+	status: CheckStatus,
+	start: number,
+	path: string[] | undefined,
+): boolean {
+	const entry = status.iterated_containers?.find(
+		(c) =>
+			c.root === name &&
+			(path === undefined ||
+				c.path.slice(0, path.length).every((p, i) => p === path[i]) ||
+				path.slice(0, c.path.length).every((p, i) => p === c.path[i])),
+	);
+	if (!entry) return false;
+	const shown = [entry.root, ...entry.path].join(".");
+	add_error(
+		status,
+		`cannot change '${shown}' while a for-of loop iterates it — loop over its indices instead (for i of 0..${shown}.length)`,
+		start,
+	);
+	return true;
 }

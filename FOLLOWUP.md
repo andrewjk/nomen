@@ -877,9 +877,10 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
 
 - **`Map.get(k)` and `List.at_or(i, d)`** hand back an owning copy (no slot
   borrow exists for a zero-on-miss or defaulted read), so they stay exempt.
-- **A for-of over a `List` whose body touches the container** keeps an owning
-  per-iteration copy of each `mv` element (`is_loop_iterator` is exempt from
-  the element-read error).
+- **A for-of over a `List` whose body declares a nested function** keeps an
+  owning per-iteration copy of each `mv` element, since a lambda could capture
+  the borrow past its iteration (`is_loop_iterator` is exempt from the
+  element-read error).
 
 ## aarch64: passing an `Array<S>` field as an argument reads garbage
 
@@ -897,3 +898,12 @@ whole(h.items)   // aarch64: a garbage n (or a crash); C and JS: 3
 `S` is a `mv struct` with a `Map` field. Passing a local `Array<S>` works; only
 the field form breaks. Found while making chained element reads borrow
 (predates that change).
+
+## Range bounds: native re-reads, JS reads once
+
+`for i of 0..xs.length` where the body pushes onto `xs` runs until the push
+stops on C and aarch64 (the bound is re-evaluated every iteration) but runs
+once on JS (bound read up front). Seen with a `List<int>` that grows inside an
+index loop: C/aarch64 print `5 5`, JS prints `1 2`. SPEC doesn't say which is
+meant; pick one (reading the bound once matches the for-of desugar's intent)
+and make the backends agree.

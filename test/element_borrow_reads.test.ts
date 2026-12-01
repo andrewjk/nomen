@@ -14,9 +14,9 @@ import parse_with_imports, { parse_raw } from "./parse_with_imports";
 // list.at(i).field   →  a _recv_N slot alias, reads dereference the slot
 //
 // Both are policed to be semantics-invisible: any mutation the alias could
-// observe (a body that references the iterated container, a nested function,
-// a ref-self call rooted at the temp or its container) keeps or reverts to
-// the owning copy, so the elision never changes behavior. Runtime tests run
+// observe (a nested function, a ref-self call rooted at the temp or its
+// container) keeps or reverts to the owning copy, so the elision never changes
+// behavior. A for-of body can't change the container it iterates at all. Runtime tests run
 // on BOTH backends with the leak auditor on.
 
 function build_aarch64(source: string): string {
@@ -72,10 +72,9 @@ pub func main = (Init init) {
 		);
 	});
 
-	test("a mutating body keeps the owning copy (reference gate)", async () => {
-		// The body references the container, so the binding stays an owning
-		// per-iteration copy: the pops mid-loop must not dangle an alias and
-		// the reads must see the copied values (today's semantics, pinned).
+	test("a body that reads the container borrows; changing it is an error", async () => {
+		// The body can't change the iterated container, so a body that only
+		// READS it (`rs.length`) still takes the slot borrow.
 		await build_and_check_output(
 			`
 import System
@@ -89,16 +88,29 @@ pub func main = (Init init) {
 	}
 	var int n = 0
 	for x of rs {
-		n += x.id
-		rs.pop()
+		n += x.id + rs.length
 	}
 	Console.write("\\{n} \\{rs.length}")
 }
 `,
-			"for_of_borrow_mutating_body",
-			"1 2",
+			"for_of_borrow_reads_container",
+			"22 4",
 			true,
 		);
+		const parsed = parse_raw(`
+import System
+${STRUCTS}
+pub func main = (Init init) {
+	var List<Rec> rs = List<Rec>()
+	rs.push(Rec())
+	for x of rs {
+		rs.pop()
+	}
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"cannot change 'rs' while a for-of loop iterates it — loop over its indices instead (for i of 0..rs.length)",
+		]);
 	});
 
 	test("StableList elements borrow too (stable-address container)", async () => {
@@ -241,7 +253,7 @@ pub func main = (Init init) {
 		expect(a).not.toContain("bl List_string_slot_ptr");
 	});
 
-	test("a body that references the container keeps the owning load", () => {
+	test("a body that reads the container still borrows", () => {
 		const c = build_c(`
 import System
 ${STRUCTS}
@@ -250,14 +262,13 @@ pub func main = (Init init) {
 	rs.push(Rec())
 	var int n = 0
 	for x of rs {
-		n += x.id
-		rs.pop()
+		n += x.id + rs.length
 	}
 	Console.write("\\{n}")
 }
 `);
-		expect(c).toContain("List_Rec_at(&rs, __for_idx_x");
-		expect(c).not.toContain("List_Rec_slot_ptr(&rs, __for_idx_x");
+		expect(c).toContain("List_Rec_slot_ptr(&rs, __for_idx_x");
+		expect(c).not.toContain("List_Rec_at(&rs, __for_idx_x");
 	});
 });
 

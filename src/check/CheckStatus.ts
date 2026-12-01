@@ -53,6 +53,12 @@ export default interface CheckStatus {
 	 */
 	nursery_frozen_roots?: Map<string, string>[];
 	/**
+	 * Containers a for-of loop is iterating (`for x of rs` → `rs`, `for x of
+	 * self.items` → `self` + `["items"]`). The loop body may read them but
+	 * not change them — enforce_root_not_frozen rejects every mutation path.
+	 */
+	iterated_containers?: { root: string; path: string[] }[];
+	/**
 	 * Types (values, structs and traits) in scope
 	 */
 	types: string[];

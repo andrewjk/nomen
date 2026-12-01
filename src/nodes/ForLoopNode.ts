@@ -11,6 +11,9 @@ export default class ForLoopNode extends BaseNode implements BlockNode {
 	/** `for ref x of arr` — the user wants mutable element access. For arrays
 	 *  this desugars to copy-out / mutate / copy-back via .at()/.set(). */
 	item_is_ref?: boolean;
+	/** The List-shaped container a desugared for-of iterates (the body may
+	 *  not change it). */
+	iterated_container?: { root: string; path: string[] };
 
 	constructor(
 		start: number,

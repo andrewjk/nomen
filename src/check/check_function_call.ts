@@ -49,7 +49,11 @@ import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 	NON_NEGATIVE_FIELDS,
 } from "./utils/evaluate_const_condition.ts";
-import { declared_sets_disjoint, verify_field_effects_at_ref_arg } from "./utils/field_effects.ts";
+import {
+	declared_sets_disjoint,
+	root_and_path_of,
+	verify_field_effects_at_ref_arg,
+} from "./utils/field_effects.ts";
 import {
 	apply_bounds,
 	collect_return_bounds,
@@ -90,7 +94,7 @@ import {
 	is_pass_by_value_owning_struct,
 } from "./utils/ownership.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
-import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
+import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
@@ -873,6 +877,9 @@ export default function check_function_call(
 				revert_hoisted_element_borrows(status, ref_owner);
 			}
 			if (ref_owner) {
+				// A for-of body may not hand its iterated container out
+				// mutably (`grow(ref xs)` inside `for x of xs`).
+				enforce_not_iterated(ref_owner, status, param.start, root_and_path_of(param)?.path);
 				// Field-scoped invalidation (FIELD_EFFECTS.md): a callee that
 				// declares a field set (`{ … }`) on this parameter poisons only the
 				// borrows taken through those fields of the argument; an

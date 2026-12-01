@@ -3181,6 +3181,21 @@ for item of items; total += item {
 }
 ```
 
+A `for` over a `List` borrows each element in turn. The body may read the list
+but not change it — no `push`, `pop` or `set`, no `ref` pass, no assignment.
+To change it while looping, loop over its indices:
+
+```
+var counts = List<int>()
+counts.push(1)
+for c of counts {
+    Console.write("\{c} of \{counts.length}")   // reading is fine
+}
+for i of 0..counts.length {
+    counts.set(i, counts.at(i) * 2)             // an index loop may change it
+}
+```
+
 ### Break and Continue
 
 ```

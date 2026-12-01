@@ -40,7 +40,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import { verify_field_effects_at_assignment } from "./utils/field_effects.ts";
+import { root_and_path_of, verify_field_effects_at_assignment } from "./utils/field_effects.ts";
 import {
 	snapshot_bounds,
 	track_assignment_bounds,
@@ -680,7 +680,12 @@ export default function check_assignment_node(
 		// R3: any direct write through the LHS root (`m = ...`, `m.field = ...`)
 		// mutates a variable a spawned task may still be reading — the freeze
 		// (N1a R3) keeps borrowed roots const until the `async` block exits.
-		enforce_root_not_frozen(left_value_name, status, assign.left_value!.start)
+		enforce_root_not_frozen(
+			left_value_name,
+			status,
+			assign.left_value!.start,
+			root_and_path_of(assign.left_value!)?.path,
+		)
 	) {
 		return false;
 	} else if (
