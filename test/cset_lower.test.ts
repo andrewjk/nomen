@@ -111,9 +111,9 @@ func both = (uint64 a, uint64 b, out uint64) {
 pub func main = () {}
 `);
 	const fn = code.slice(code.indexOf("\nboth:"), code.indexOf("\n_main:"));
-	// Short-circuit branches have no dot form (b.eq/b.ne materialized-bool
-	// tests, or direct b.cc from emit_cond_branch).
-	expect(fn).toMatch(/b[a-z.]+ end_\d+/);
+	// Short-circuit branches stay branches: b.cc, or `cbz`/`cbnz` for the
+	// `!= 0` literal compares (emit_cond_branch).
+	expect(fn).toMatch(/(?:b[a-z.]+|cbn?z x\d+,) end_\d+/);
 });
 
 test("behavioral: fused flags print exact results", async () => {

@@ -57,12 +57,16 @@ export function set_loop2_unroll_enabled(enabled: boolean): void {
 const NUMERIC_RE = /^\d+$/;
 const LABEL_LINE_RE = /^([A-Za-z_.$][\w.$]*|\d+):$/;
 const MAX_BODY = 30;
+const SINGLE_GUARD_OPS = new Set(["cbz", "cbnz"]);
 
 /** Find the header line of the first unrollable cycle, or null. Returns the
  *  cycle bounds too: the caller (the driver) hands `e` straight to
  *  apply_unroll — re-deriving it there cost a second full-program table
  *  build per rewrite. */
-function find_unroll_one(lines: string[], done: Set<string>): { h: number; e: number } | null {
+function find_unroll_one(
+	lines: string[],
+	done: Set<string>,
+): { h: number; e: number; guard_len: number } | null {
 	const { parsed, labels, jumps } = build_tables(lines);
 
 	const targeted = new Set<number>();
@@ -102,23 +106,29 @@ function find_unroll_one(lines: string[], done: Set<string>): { h: number; e: nu
 		// Guard shape: the two lines after the header label are
 		// `cmp …` + `b.cond exit`, with the branch target outside the
 		// cycle (the while-dispatch's fixed emission).
-		const guard_cmp = parsed[h + 1];
-		const guard_br = parsed[h + 2];
-		if (
-			!guard_cmp ||
-			guard_cmp.op !== "cmp" ||
+		// A single compare-and-branch (`cbz`/`cbnz`, the `== 0` / `!= 0`
+		// literal-compare forms) is a one-line guard.
+		const first = parsed[h + 1];
+		const single = !!first && SINGLE_GUARD_OPS.has(first.op);
+		const guard_len = single ? 1 : 2;
+		const guard_br = parsed[h + guard_len];
+		if (single) {
+			if (h + 1 >= e) continue;
+		} else if (
+			!first ||
+			first.op !== "cmp" ||
 			!guard_br ||
 			!guard_br.op.startsWith("b.") ||
 			h + 2 >= e
 		) {
 			continue;
 		}
-		const br_target = guard_br.operands[guard_br.operands.length - 1];
+		const br_target = guard_br!.operands[guard_br!.operands.length - 1];
 		if (!br_target || br_target.kind !== "label") continue;
-		const resolved = resolve_label(labels, br_target.name, h + 2);
+		const resolved = resolve_label(labels, br_target.name, h + guard_len);
 		if (resolved === null || (resolved > h && resolved < e)) continue;
 
-		return { h, e };
+		return { h, e, guard_len };
 	}
 	return null;
 }
@@ -141,9 +151,9 @@ function resolve_label(labels: Map<string, number[]>, token: string, from: numbe
 
 /** Apply the ×2 unroll at header line `h` with back-edge `e` (already
  *  resolved by the finder — no second table build). */
-function apply_unroll(lines: string[], h: number, e: number): string | null {
-	const guard = lines.slice(h + 1, h + 3); // cmp + b.cond
-	const body = lines.slice(h + 3, e); // body + update marker + increment
+function apply_unroll(lines: string[], h: number, e: number, guard_len: number): string | null {
+	const guard = lines.slice(h + 1, h + 1 + guard_len); // cmp + b.cond, or cbz-style
+	const body = lines.slice(h + 1 + guard_len, e); // body + update marker + increment
 	const body_dup: string[] = [];
 	for (const line of body) {
 		const t = line.trim();
@@ -227,12 +237,12 @@ export function unroll_loops_x2(code: string): string {
 		const found = find_unroll_one(lines, done);
 		if (found === null) break;
 		const name = (LABEL_LINE_RE.exec(lines[found.h].trim())?.[1] ?? "").trim();
-		const next = apply_unroll(lines, found.h, found.e);
+		const next = apply_unroll(lines, found.h, found.e, found.guard_len);
 		if (next === null) break;
 		// Never ship a broken rewrite: validate the function the rewrite
 		// touched (the header label moved `guard.length` lines down).
 		const next_lines = next.split("\n");
-		if (!validate_chunk(next_lines, found.h + 2)) break;
+		if (!validate_chunk(next_lines, found.h + found.guard_len)) break;
 		if (name) done.add(name);
 		code = next;
 	}

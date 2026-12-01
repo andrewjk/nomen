@@ -1,0 +1,94 @@
+import { expect, test } from "vite-plus/test";
+
+import build from "../src/build";
+import build_and_check_output from "./build_and_check_output";
+import { parse_raw } from "./parse_with_imports";
+
+// A condition comparing a plain scalar against an integer literal branches
+// straight off the value's register on aarch64 (emit_literal_cond_branch):
+// `cbz`/`cbnz` for `== 0` / `!= 0`, `cmp #k` / `cmn #k` for small literals,
+// on either side of the operator.
+
+const probe = `
+import System
+func probe = (int a, int b, out int) {
+	var n = 0
+	var x = a
+	while x != 0 {
+		if x >= 10 {
+			n += 2
+		}
+		if x == -1 {
+			n += 3
+		}
+		if 5 < b {
+			n += 5
+		}
+		x = x / 2
+	}
+	if a == 0 {
+		n += 7
+	}
+	return n
+}
+pub func main = () {
+	Console.write_line("\\{probe(37, 6)} \\{probe(-3, 1)} \\{probe(0, 9)}")
+}
+`;
+
+function body_of(code: string, name: string): string {
+	const start = code.indexOf(`\n${name}:`);
+	expect(start).toBeGreaterThan(-1);
+	return code.slice(start, code.indexOf("\nret\n", start));
+}
+
+test("literal compares branch off the value register", () => {
+	const parsed = parse_raw(probe, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const built = build(parsed.root, { arch: "aarch64" });
+	const fn = body_of(built.code, "probe");
+	expect(fn).toMatch(/cbz x\d+, \.end_while_\d+/);
+	expect(fn).toMatch(/cmp x\d+, #10\nb\.lt /);
+	expect(fn).toMatch(/cmn x\d+, #1\nb\.ne /);
+	// `5 < b` is `b > 5`, false → skip.
+	expect(fn).toMatch(/cmp x\d+, #5\nb\.le /);
+	expect(fn).toMatch(/cbnz x\d+, end_\d+/);
+	// No materialized boolean for any of them.
+	expect(fn).not.toContain("cset");
+});
+
+test("behavioral: literal compares (both backends)", async () => {
+	// probe(37): x = 37, 18, 9, 4, 2, 1 → x >= 10 twice (+4), b > 5 six
+	// times (+30) = 34. probe(-3): x = -3, -1 → x == -1 once (+3) = 3.
+	// probe(0): no iterations, a == 0 (+7) = 7.
+	await build_and_check_output(probe, "literal_cond_branch", "34 3 7\n", true);
+});
+
+test("behavioral: unsigned and negative literals (both backends)", async () => {
+	const input = `
+import System
+func classify = (uint64 u, int s, out int) {
+	var r = 0
+	if u > 4000 {
+		r += 1
+	}
+	if u != 0 {
+		r += 10
+	}
+	if s < -4095 {
+		r += 100
+	}
+	if s <= -4095 {
+		r += 1000
+	}
+	if s > -2 {
+		r += 10000
+	}
+	return r
+}
+pub func main = () {
+	Console.write_line("\\{classify(4001, -4095)} \\{classify(0, -1)} \\{classify(7, -5000)}")
+}
+`;
+	await build_and_check_output(input, "literal_cond_branch_signs", "1011 10000 1110\n", true);
+});

@@ -721,6 +721,12 @@ export function emit_cond_branch(
 			emit_asm(status, `b.${on_true ? cond : invert_cond(cond)} ${target}\n`);
 			return;
 		}
+		if (
+			is_comparison(op) &&
+			emit_literal_cond_branch(op_node, target, on_true, status, left_scalar, right_scalar)
+		) {
+			return;
+		}
 	}
 	// Fallback: materialize the boolean (0/1) into x0 and test it. Keeps
 	// the constant-fold path (literal comparisons) and arbitrary boolean
@@ -729,6 +735,69 @@ export function emit_cond_branch(
 	ensure_newline(status);
 	emit_asm(status, `cmp x0, #0\n`);
 	emit_asm(status, `${on_true ? "bne" : "beq"} ${target}\n`);
+}
+
+// A comparison with its operands swapped: `5 < x` is `x > 5`.
+const SWAPPED_CMP: Record<string, string> = {
+	"<": ">",
+	">": "<",
+	"<=": ">=",
+	">=": "<=",
+	"==": "==",
+	"!=": "!=",
+};
+
+/**
+ * Literal fast path for emit_cond_branch: a plain scalar value against an
+ * integer literal (either side) branches straight off the value's register
+ * instead of materializing a 0/1 and testing it. The value path compares
+ * `cmp x1, x2` with the literal sign-extended into x2; these forms set the
+ * same flags (or test the same bit) for the condition used:
+ *   - `== 0` / `!= 0`        → `cbz` / `cbnz`
+ *   - 0 ≤ k ≤ 4095           → `cmp x1, #k`
+ *   - −4095 ≤ k < 0 (signed) → `cmn x1, #−k` (only C differs from the
+ *     `cmp` form, and no signed or equality condition reads C)
+ * Anything else returns false and takes the general path. (No `tbz`/`tbnz`
+ * sign test: several asm passes don't treat them as branches — asm_opt's
+ * store sinking, coalescing, liveness — so they stay unemitted.)
+ */
+function emit_literal_cond_branch(
+	op_node: OperationNode,
+	target: string,
+	on_true: boolean,
+	status: BuildStatus,
+	left_scalar: boolean,
+	right_scalar: boolean,
+): boolean {
+	const lv = op_node.left_value;
+	const rv = op_node.right_value;
+	if (lv?.node_type !== "value" || rv?.node_type !== "value") return false;
+	const l_lit = is_int_literal((lv as ValueNode).value);
+	const r_lit = is_int_literal((rv as ValueNode).value);
+	if (l_lit === r_lit) return false;
+	const value_node = l_lit ? rv : lv;
+	const literal = ((l_lit ? lv : rv) as ValueNode).value;
+	if (!(l_lit ? right_scalar : left_scalar)) return false;
+	const type = type_from_value_node(value_node);
+	if (!type || type.is_nullable || is_float_type(value_node)) return false;
+	const big = parse_int_literal_bigint(literal);
+	if (big === undefined || big === null) return false;
+	if (big > 4095n || big < -4095n) return false;
+	const k = Number(big);
+	const op = l_lit ? SWAPPED_CMP[op_node.op] : op_node.op;
+	const unsigned = is_unsigned_type(value_node);
+	if (k < 0 && unsigned) return false;
+	build_operand(value_node, "x1", status);
+	ensure_newline(status);
+	if (k === 0 && (op === "==" || op === "!=")) {
+		const branch_if_zero = (op === "==") === on_true;
+		emit_asm(status, `${branch_if_zero ? "cbz" : "cbnz"} x1, ${target}\n`);
+		return true;
+	}
+	emit_asm(status, k < 0 ? `cmn x1, #${-k}\n` : `cmp x1, #${k}\n`);
+	const cond = map_cmp(op, unsigned);
+	emit_asm(status, `b.${on_true ? cond : invert_cond(cond)} ${target}\n`);
+	return true;
 }
 
 function is_comparison(op: string): boolean {
