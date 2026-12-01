@@ -220,6 +220,74 @@ func f = (int dummy) {
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
 	});
+
+	test("redeclared in the same scope", () => {
+		const input = `
+func use_i = (int i) {}
+func use_s = (string s) {}
+func f = () {
+  const m = "a"
+  const m = "b"
+  use_s(m)
+}
+`;
+		const expected = [test_error(input, "Variable already declared in this scope: m", 6, 3)];
+		const parsed = parse(input);
+		expect(parsed.errors).toEqual(expected);
+	});
+
+	test("redeclared at file scope", () => {
+		const input = `
+const m = 1
+const m = 2
+var q = m
+`;
+		const expected = [test_error(input, "Variable already declared in this scope: m", 3, 1)];
+		const parsed = parse(input);
+		expect(parsed.errors).toEqual(expected);
+	});
+
+	test("redeclared in the same nested block", () => {
+		const input = `
+func use_i = (int i) {}
+func use_s = (string s) {}
+func f = () {
+  {
+    var n = 1
+    var n = 2
+    use_i(n)
+  }
+}
+`;
+		const expected = [test_error(input, "Variable already declared in this scope: n", 7, 5)];
+		const parsed = parse(input);
+		expect(parsed.errors).toEqual(expected);
+	});
+
+	test("sibling and nested blocks may reuse a name", () => {
+		const input = `
+func use_i = (int i) {}
+func use_s = (string s) {}
+func f = () {
+  {
+    const m = 1
+    use_i(m)
+  }
+  {
+    const m = "a"
+    use_s(m)
+  }
+  const m = 3
+  {
+    const m = 4
+    use_i(m)
+  }
+  use_i(m)
+}
+`;
+		const parsed = parse(input);
+		expect(parsed.errors).toEqual([]);
+	});
 });
 
 describe("reserved word names", () => {

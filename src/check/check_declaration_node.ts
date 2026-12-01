@@ -376,6 +376,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			status.stack.pop();
 		}
 
+		reject_same_scope_redeclaration(decl, status);
 		status.values.push({
 			declaration: declaration,
 			name: decl.name,
@@ -1265,6 +1266,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					pushed_borrow_depth === undefined ? depth : Math.min(pushed_borrow_depth, depth);
 			}
 		}
+		reject_same_scope_redeclaration(decl, status);
 		status.values.push({
 			declaration: declaration,
 			name: decl.name,
@@ -1319,6 +1321,36 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		if (decl.value) {
 			apply_return_bounds_to_var(decl.name, call_return_bounds(decl.value), status);
 		}
+	}
+}
+
+/**
+ * Reject a local declared twice in the same block (`const m = 1` then
+ * `const m = 2`). Values are truncated at every scope exit, so an entry at
+ * the current depth above the function's base belongs to this very block; a
+ * sibling block's binding is gone by now and an outer block's sits at a
+ * shallower depth (shadowing stays legal). A re-check of the same node (a
+ * generic specialization) carries the same `start` and is not a clash. At
+ * file scope a library declaration is exempt: library source is appended
+ * after user source, so a user global of the same name is a join artifact,
+ * not the same scope. The root's const placeholders (no `decl_depth`) are
+ * skipped, so only an earlier statement-order declaration clashes.
+ */
+function reject_same_scope_redeclaration(decl: DeclarationNode, status: CheckStatus) {
+	// A struct/trait field is not a local: a conformer re-declares the
+	// trait's fields by design, and field clashes have their own checks.
+	const scope_type = (decl.scope as { node_type?: string } | undefined)?.node_type;
+	if (scope_type === "struct" || scope_type === "trait" || scope_type === "enum") return;
+	const local = in_function(status);
+	if (!local && decl.is_library) return;
+	const base = local ? status.function_value_base : 0;
+	for (let i = status.values.length - 1; i >= base; i--) {
+		const v = status.values[i];
+		if (v.decl_depth === undefined || v.decl_depth < status.scope_depth) continue;
+		if (v.name !== decl.name || v.decl_depth !== status.scope_depth) continue;
+		if (v.start === decl.start) return;
+		add_error(status, `Variable already declared in this scope: ${decl.name}`, decl.start);
+		return;
 	}
 }
 

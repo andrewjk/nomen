@@ -850,13 +850,6 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
 
-## Checker accepts a redeclared local in the same scope
-
-`const string m = "a".to_string()` followed by `const string m = "b".to_string()`
-in one scope passes the checker. The C backend then fails in clang
-(redefinition) and aarch64 leaks the first value. It should be a compile
-error naming the earlier declaration.
-
 ## aarch64: a returned tuple with an owned string leaks it
 
 ```

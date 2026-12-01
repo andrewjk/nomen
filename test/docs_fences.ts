@@ -263,11 +263,17 @@ function fence_errors(
 ): { errors: { message?: string }[] } | undefined {
 	const context = CONTEXT[fence.key] ?? "";
 	const body = context ? `${context}\n${fence.code}` : fence.code;
+	// Joining a section's earlier blocks re-declares names each example
+	// introduces on its own (`const p = Point(3, 4)` in consecutive blocks),
+	// so a same-scope redeclaration is the join's artifact, not the snippet's.
+	const joined = `${context}\n${predecessors.join("\n")}\n${fence.code}`;
+	const not_join_artifact = (errors: { message?: string }[]) =>
+		errors.filter((e) => !e.message?.startsWith("Variable already declared in this scope:"));
 	const attempts = [
 		() => compile_module(body),
 		() => compile_main(body),
-		() => compile_module(`${context}\n${predecessors.join("\n")}\n${fence.code}`),
-		() => compile_main(`${context}\n${predecessors.join("\n")}\n${fence.code}`),
+		() => not_join_artifact(compile_module(joined)),
+		() => not_join_artifact(compile_main(joined)),
 	];
 	for (const attempt of attempts) {
 		const errors = attempt();
