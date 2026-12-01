@@ -1037,6 +1037,11 @@ export default interface BuildStatus {
 	 * span it).
 	 */
 	nir_caller_saved_claimed?: Set<string>;
+	/** Open free-function splices (aarch64 build_inline_function). Inside
+	 *  one, a call-free loop's promotion takes the caller-saved extension
+	 *  pool first: a callee-saved claim costs the HOST a prologue save on
+	 *  every call (json_skip_ws spliced into the recursive JSON parsers). */
+	free_splice_depth?: number;
 	/**
 	 * aarch64-only (ASM_PLAN_2 tranche G stage 2): interference facts from
 	 * the NIR-level function allocator, so LOOP promotion may SHARE a

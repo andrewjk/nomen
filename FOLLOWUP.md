@@ -907,3 +907,15 @@ once on JS (bound read up front). Seen with a `List<int>` that grows inside an
 index loop: C/aarch64 print `5 5`, JS prints `1 2`. SPEC doesn't say which is
 meant; pick one (reading the bound once matches the for-of desugar's intent)
 and make the backends agree.
+
+## aarch64: nested free functions never take the free-function splice
+
+`scan_inline_candidates` collects nested functions (a script-style program's
+top-level `func`s live inside the synthesized `main`) keyed by `func.name`,
+but `build_function_call_node.ts` looks the candidate up by the call's
+emission label, which `emission_label` uniquifies for a nested callee
+(`main_skip_ws`). So no free function in a script-style program ever
+splices; `pub func main` programs (every benchmark) are unaffected. A fix
+would look up `resolved_function.name` and check that the candidate is that
+same node. It widens what inlines in many tests, so check their asm
+expectations.

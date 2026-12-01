@@ -671,9 +671,38 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	const inline_push_slots: { reg: string; push_index: number }[] = [];
 	let inline_push_count = 0;
 
-	for (let i = 0; i < func.params.length; i++) {
-		const param = func.params[i];
+	// Frame slots homing string/ref params, for the splice-slot marker
+	// (asm_splice_slots.ts moves them into spare registers).
+	const homed_slots: number[] = [];
+	// ABI register index: a fat `string` param takes two (ptr, len).
+	let abi = 0;
+	for (let pi = 0; pi < func.params.length; pi++) {
+		const param = func.params[pi];
 		if (param.is_self_param) continue;
+		const i = abi++;
+		// A borrowed `string` and a `ref` scalar are homed in frame slots,
+		// exactly as the standalone prologue homes them (build_function_node):
+		// the body then reads them as it would there — `s.at(i)` through the
+		// slot (string_at_inline_base), `pos` through the stored address
+		// (function_ref_params). Both regs are below 8 (the scanner caps the
+		// ABI count).
+		if (param.type.name === "string" && !param.type.is_ref && !param.type.is_array) {
+			abi++;
+			const offset = allocate_stack_space(status, 16, 16);
+			status.stack_offsets.set(param.name, offset);
+			emit_asm(status, `str ${param_regs[i]}, [x29, #${offset}]\n`);
+			emit_asm(status, `str ${param_regs[i + 1]}, [x29, #${offset + 8}]\n`);
+			homed_slots.push(offset, offset + 8);
+			continue;
+		}
+		if (param.type.is_ref && !param.type.is_array) {
+			const offset = allocate_stack_space(status, 8, 8);
+			status.stack_offsets.set(param.name, offset);
+			emit_asm(status, `str ${param_regs[i]}, [x29, #${offset}]\n`);
+			status.function_ref_params!.add(param.name);
+			homed_slots.push(offset);
+			continue;
+		}
 		const is_struct_type = !!status.structs.find(
 			(s) => s.name === param.type.name && !s.is_simple_type,
 		);
@@ -758,7 +787,21 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	const old_raw_param_reloads = status.raw_param_reloads;
 	install_raw_reload_plan(status, inline_reloads);
 
+	if (homed_slots.length > 0) {
+		emit_asm(status, `// splice_slots ${return_label} ${homed_slots.join(" ")}\n`);
+	}
+
+	// The body's own loop claims on the caller-saved extension pool die
+	// with the splice (their values are stored back to the splice's dead
+	// locals): release them so the host's later loops can claim them again
+	// instead of falling back to callee-saved registers.
+	const old_caller_claimed = status.nir_caller_saved_claimed
+		? new Set(status.nir_caller_saved_claimed)
+		: undefined;
+	status.free_splice_depth = (status.free_splice_depth ?? 0) + 1;
 	build_body_with_cursor(func, status);
+	status.free_splice_depth -= 1;
+	status.nir_caller_saved_claimed = old_caller_claimed;
 
 	status.raw_param_reloads = old_raw_param_reloads;
 

@@ -857,7 +857,8 @@ and no `bl _memcpy`.
 On C, clang inlines every small function in the single translation unit.
 On A, these all remain calls, and they appear by name in the profiles:
 
-- `json_skip_ws`: 14.7% of json-serde, called from 9 sites;
+- `json_skip_ws`: 14.7% of json-serde, called from 9 sites (now spliced:
+  see below);
 - `StableList_JsonNode_slot_ptr` and `Buffer_JsonNode_slot_ptr`: about 10%
   of json-serde (now spliced: see below);
 - `Map.find_slot`: 46.5% of lru (now spliced, with `get_or`: see below);
@@ -900,9 +901,31 @@ under limits these functions don't meet.
   under heavy machine load): json-serde −15% (small) and −19% (large),
   json-serde-typed −3%, the others within noise (lru and binarytrees-mt
   lose one call each and read +1–3%, at load averages of 40–90).
-- `json_skip_ws`'s own loop is now register-resident (§4.7). It is still
-  a call (a free function with a `string` and a `ref int` param, which the
-  free-function path refuses). `TreeNode_init` now inlines (§4.6), and
+- **Landed: `json_skip_ws` splices.** The free-function path now admits a
+  borrowed `string` param, a `ref` integer param and a `void` return. The
+  splice homes them in frame slots, as the standalone prologue does, and
+  `s.at(i)` on the string stays the inline byte load. A call site that owes
+  post-call cleanup (heap string-arg copies, ref syncs) keeps the `bl`.
+  Spliced naively, the loop reloaded the string and `pos` address from the
+  frame every iteration and took callee-saved registers the recursive
+  parsers then saved per call: json-serde +8–10%, json-serde-typed
+  +10–18%. Three changes made it a win:
+  - `asm_splice_slots.ts` moves the frame-homed params of a call-free,
+    single-entry splice into caller-saved registers named nowhere else in
+    the function;
+  - inside a free-function splice, a call-free loop's promotion takes the
+    caller-saved extension pool (x12–x15) before callee-saved registers;
+  - the splice releases its loops' extension-pool claims when it ends, so
+    the host's later loops can use them again.
+  A frame-homed body still splices with at most one loop: `json_read_float`
+  (two loops, float accumulators) measured +6–8% on json-serde-typed
+  spliced. Calls to `json_skip_ws` fell from 9 to 1 (json-serde) and 33 to
+  1 (json-serde-typed).
+- Measured against the previous build (aarch64, interleaved, 11 rounds,
+  two runs at load averages of 7–40): json-serde-typed −4% (large) and
+  −2–4% (small), json-serde −1%, knucleotide −2%, regex-redux and
+  fannkuch-redux-mt within noise.
+- `TreeNode_init` now inlines (§4.6), and
   `__nomen_weak_invalidate` is skipped inline while no handle exists (§5). Splicing
   alone doesn't close lru: its probe loop still re-derives the buffer
   pointers each iteration and stages through x0, where clang hoists them.

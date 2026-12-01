@@ -1729,10 +1729,30 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			!is_closure_callee &&
 			(node as any).variadic_param_index === undefined &&
 			overflow_count === 0 &&
-			lambda_arg_slots.length === 0
+			lambda_arg_slots.length === 0 &&
+			// The splice returns before the post-call cleanup below: a call
+			// site that owes any (heap string-arg copies, displaced ref
+			// pairs, ref class syncs) keeps the `bl`.
+			heap_string_arg_slots.length === 0 &&
+			ref_string_reclaim_offsets.length === 0 &&
+			ref_string_flag_reclaims.length === 0 &&
+			ref_class_sync_names.length === 0 &&
+			ref_class_param_reload.length === 0
 		) {
 			const inlined = build_inline_function(inline_candidate as FunctionNode, status);
-			if (inlined) return;
+			if (inlined) {
+				// A `ref` param writes through to the caller's storage: drop
+				// the pinned-address caches a call would drop (see below).
+				if ((inline_candidate as FunctionNode).params.some((p) => p.type?.is_ref)) {
+					if (status.buffer_data_cache) {
+						for (const k of Array.from(status.buffer_data_cache.keys())) {
+							if (k.includes(".")) status.buffer_data_cache.delete(k);
+						}
+					}
+					status.array_ptr_cache?.clear();
+				}
+				return;
+			}
 		}
 
 		emit_asm(status, `bl ${func_name}\n`);

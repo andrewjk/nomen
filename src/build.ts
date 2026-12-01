@@ -22,6 +22,7 @@ import { reduce_pointer_walks } from "./build_aarch64/asm_pointer_walk.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants } from "./build_aarch64/asm_remat.ts";
 import { rehome_splice_registers } from "./build_aarch64/asm_splice_regs.ts";
+import { rehome_splice_slots } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging } from "./build_aarch64/asm_staging_elide.ts";
 import { unroll_loops_x2 } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves } from "./build_aarch64/asm_unused_saves.ts";
@@ -680,6 +681,10 @@ export default function build(
 		// (default constructors) becomes its body (asm_leaf_call_inline.ts).
 		// First, so the splice and leaf-slot passes see the call-free hosts.
 		status.code = inline_tiny_leaf_calls(status.code);
+		// Splice frame slots — a free-function splice's frame-homed string /
+		// ref params ride spare caller-saved registers through a call-free
+		// region (asm_splice_slots.ts).
+		status.code = rehome_splice_slots(status.code);
 		status.code = rehome_splice_registers(status.code);
 		// Leaf read-only slots — a call-free function's prologue-spilled,
 		// never-rewritten slot rides a spare caller-saved register for the

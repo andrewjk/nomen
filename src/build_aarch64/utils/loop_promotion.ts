@@ -535,9 +535,13 @@ export function promote_loop_locals(
 	// Int pool: callee-saved first, then the call-free caller-saved
 	// extension (gated off when a NEON plan rides — its preheader/lanes
 	// clobber x12-x15).
+	// Inside a free-function splice the extension goes first: a
+	// callee-saved claim there costs the host a prologue save per call.
 	const x_pool =
 		options?.call_free === true && options?.int_ext === true
-			? [...CALLEE_SAVED_REGS, ...INT_CALLER_SAVED_EXT]
+			? (status.free_splice_depth ?? 0) > 0
+				? [...INT_CALLER_SAVED_EXT, ...CALLEE_SAVED_REGS]
+				: [...CALLEE_SAVED_REGS, ...INT_CALLER_SAVED_EXT]
 			: CALLEE_SAVED_REGS;
 	let x_idx = 0;
 	let d_idx = 0;

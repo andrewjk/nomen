@@ -1,5 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
-import { SIMPLE_TYPES } from "../../built_in_types.ts";
+import { is_int_type, SIMPLE_TYPES } from "../../built_in_types.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
@@ -438,15 +438,14 @@ function is_inline_candidate(func: FunctionNode): boolean {
 	// emitted as standalone callable symbols, so force a real `bl` instead.
 	if (func.statements.some((s) => s.node_type === "raw")) return false;
 
+	let abi_regs = 0;
 	for (const param of func.params) {
 		if (param.is_variadic || param.is_variadic_tuple) return false;
-		if (!SIMPLE_TYPES.includes(param.type.name)) return false;
 		// An array/view param's Type NAME is its element type (`int[]` is
-		// name "int" + is_array), so the SIMPLE_TYPES check above doesn't
+		// name "int" + is_array), so the SIMPLE_TYPES check below doesn't
 		// exclude it — but the inline path parks params in callee-saved
 		// registers as scalars, which corrupts pointer-passed aggregates.
 		if (param.type.is_array || param.type.is_view) return false;
-		if (param.type.is_ref) return false;
 		if (param.is_moved) return false;
 		if (param.declaration === "var") return false;
 		// A nullable scalar param rides the (value, flag) pair ABI and a
@@ -454,7 +453,19 @@ function is_inline_candidate(func: FunctionNode): boolean {
 		// params in callee-saved registers as plain scalars, which corrupts
 		// both. Keep such functions on the real `bl` path.
 		if (param.type.is_nullable) return false;
+		// A borrowed `string` (the (ptr, len) pair) and a `ref` integer (the
+		// address of the caller's storage) are homed in frame slots, the
+		// standalone prologue's shape (build_inline_function) — json_skip_ws.
+		if (param.type.name === "string") {
+			if (param.type.is_ref) return false;
+			abi_regs += 2;
+			continue;
+		}
+		if (!SIMPLE_TYPES.includes(param.type.name)) return false;
+		if (param.type.is_ref && !is_int_type(param.type.name)) return false;
+		abi_regs += 1;
 	}
+	if (abi_regs > 8) return false;
 	// A body that redeclares a param name (shadowing) can't be inlined: the
 	// inline path parks params in callee-saved registers that emit paths
 	// consult BEFORE slot-resident locals, so the shadowed local's reads
@@ -468,11 +479,37 @@ function is_inline_candidate(func: FunctionNode): boolean {
 	// splice — a bare `1, 2, 3` line reached the assembler).
 	if (func.return_type?.is_array || func.return_type?.is_view) return false;
 	if (func.return_type?.is_nullable) return false;
-	if (func.return_type && func.return_type.name && !SIMPLE_TYPES.includes(func.return_type.name)) {
+	if (
+		func.return_type &&
+		func.return_type.name &&
+		func.return_type.name !== "void" &&
+		!SIMPLE_TYPES.includes(func.return_type.name)
+	) {
 		return false;
 	}
 
-	return is_leaf(func.statements);
+	const string_params = new Set(
+		func.params.filter((p) => p.type.name === "string").map((p) => p.name),
+	);
+	const frame_homed = string_params.size > 0 || func.params.some((p) => p.type.is_ref);
+	if (!is_leaf(func.statements, string_params, frame_homed)) return false;
+	// A frame-homed body splices with at most one loop: json_skip_ws's scan
+	// wins spliced (its params ride spare registers, asm_splice_slots.ts),
+	// while json_read_float (two loops, float accumulators) measured +6–8%
+	// on json-serde-typed spliced.
+	return !frame_homed || count_loops(func.statements, new Set()) <= 1;
+}
+
+function count_loops(nodes: BaseNode[], visited: Set<object>): number {
+	let n = 0;
+	for (const node of nodes) {
+		if (!node || typeof node !== "object" || visited.has(node)) continue;
+		visited.add(node);
+		const nt = (node as any).node_type;
+		if (nt === "while" || nt === "for") n++;
+		n += count_loops(child_nodes(node) as BaseNode[], visited);
+	}
+	return n;
 }
 
 /** Whether any `declare` node in the subtree names one of `names` (param
@@ -497,26 +534,50 @@ function declares_any_name(
 	return false;
 }
 
-function is_leaf(statements: BaseNode[]): boolean {
+function is_leaf(
+	statements: BaseNode[],
+	string_params: Set<string> = new Set(),
+	frame_homed = false,
+): boolean {
 	const visited = new Set<object>();
 	for (const stmt of statements) {
-		if (!check_leaf(stmt, visited)) return false;
+		if (!check_leaf(stmt, visited, string_params, frame_homed)) return false;
 	}
 	return true;
 }
 
-function check_leaf(node: BaseNode | undefined, visited: Set<object>): boolean {
+function check_leaf(
+	node: BaseNode | undefined,
+	visited: Set<object>,
+	string_params: Set<string>,
+	frame_homed: boolean,
+): boolean {
 	if (!node || typeof node !== "object") return true;
 	if (visited.has(node)) return true;
 	visited.add(node);
 
 	const nt = (node as any).node_type;
 	if (nt === "func_call") return false;
-	if (nt === "access" && (node as any).access?.node_type === "access_func") return false;
+	// A raw block anywhere (not just at the top level — inside a `switch`,
+	// loop or `#if` arm) reads its params from the ABI registers, which the
+	// splice's frame-homed string/ref params don't reload.
+	if (nt === "raw" && frame_homed) return false;
+	if (nt === "access" && (node as any).access?.node_type === "access_func") {
+		// `s.at(i)` on a string param is the inline byte load
+		// (string_at_inline_base reads the param's frame slot), not a call.
+		const target = (node as any).target;
+		const access_func = (node as any).access;
+		const string_at =
+			access_func.name === "at" &&
+			access_func.params?.length === 1 &&
+			target?.node_type === "value" &&
+			string_params.has(target.value);
+		if (!string_at) return false;
+	}
 	if (nt === "func") return false;
 
 	for (const child of child_nodes(node)) {
-		if (!check_leaf(child as BaseNode, visited)) return false;
+		if (!check_leaf(child as BaseNode, visited, string_params, frame_homed)) return false;
 	}
 
 	return true;
