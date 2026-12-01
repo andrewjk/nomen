@@ -265,3 +265,52 @@ pub func main = (Init init) {
 		true,
 	);
 });
+
+test("an address push is recomputed at the pop (the Map add receipt)", () => {
+	const out = elide([
+		"f:",
+		"add x0, x19, #40",
+		"str x0, [sp, #-16]!",
+		"add x0, x19, #40",
+		"ldr x0, [x0, #8]",
+		"ldr x0, [x0]",
+		".Lunreferenced_end:",
+		"ldr x2, [x29, #8]",
+		"add x2, x0, x2",
+		"ldr x0, [sp], #16",
+		"ldr x0, [x0, #8]",
+		"str x2, [x0]",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("[sp, #-16]!");
+	expect(text).not.toContain("[sp], #16");
+	expect(text).toContain("add x2, x0, x2\nadd x0, x19, #40\nldr x0, [x0, #8]");
+});
+
+test("an address push stays when the base changes or a label is a target", () => {
+	const base_changes = elide([
+		"f:",
+		"add x0, x19, #40",
+		"str x0, [sp, #-16]!",
+		"ldr x0, [x19]",
+		"ldr x19, [x0, #8]",
+		"ldr x0, [sp], #16",
+		"str x2, [x0]",
+		"ret",
+	]).join("\n");
+	expect(base_changes).toContain("str x0, [sp, #-16]!");
+	const joined = elide([
+		"f:",
+		"cbz x3, .Lmid",
+		"add x0, x19, #40",
+		"str x0, [sp, #-16]!",
+		"mov x0, #1",
+		".Lmid:",
+		"add x2, x0, #1",
+		"ldr x0, [sp], #16",
+		"str x2, [x0]",
+		"ret",
+	]).join("\n");
+	expect(joined).toContain("str x0, [sp, #-16]!");
+});

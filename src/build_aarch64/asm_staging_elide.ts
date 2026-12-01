@@ -186,6 +186,89 @@ export function find_pairs(lines: string[]): PairCandidate[] {
 	return out;
 }
 
+/** One recompute candidate: the pushed value is `add xS, xB, #K` (a field
+ *  or frame address) and xB survives to the pop. */
+interface RecomputeCandidate {
+	push_idx: number;
+	pop_idx: number;
+	add_text: string;
+}
+
+const LABEL_LINE_RE = /^([A-Za-z_.$][\w.$]*):\s*$/;
+
+/** Form-C pairs: `add xS, xB, #K` + `str xS, [sp, #-16]!` … `ldr xS,
+ *  [sp], #16`, where the middle may reuse xS but never touches sp or
+ *  redefines xB, and is straight-line (no control transfer; a label is
+ *  allowed only when nothing in `lines` references it, so the push is the
+ *  only way in). The pop then equals a fresh `add xS, xB, #K`: the push is
+ *  deleted and the pop recomputes the address. That takes the stack round
+ *  trip off the address path of whatever store follows (the Map `add`
+ *  receipt: `values[i] += n` re-loaded its receiver from the stack, so the
+ *  store's address resolved late and the next call's load of the same slot
+ *  ran ahead of it — a memory-order replay per call). */
+export function find_recompute_pairs(lines: string[]): RecomputeCandidate[] {
+	const parsed: (AsmInstruction | null)[] = lines.map((l, i) =>
+		parse_asm_instruction_shared(l, i + 1),
+	);
+	let referenced: Set<string> | null = null;
+	const is_referenced = (name: string): boolean => {
+		if (!referenced) {
+			referenced = new Set();
+			for (const instr of parsed) {
+				if (!instr) continue;
+				for (const o of instr.operands) if (o.kind === "label") referenced.add(o.name);
+			}
+			for (const l of lines) {
+				for (const m of l.matchAll(
+					/(?:=|adrp?\s+x\d+,\s*|\.(?:quad|word|xword)\s+)([A-Za-z_.$][\w.$]*)/g,
+				)) {
+					referenced.add(m[1]);
+				}
+			}
+		}
+		return referenced.has(name);
+	};
+	const out: RecomputeCandidate[] = [];
+	for (let i = 1; i < parsed.length - 1; i++) {
+		const push = parsed[i];
+		if (!push || !is_push(push, "*")) continue;
+		const xS = (push.operands[0] as { kind: "reg"; name: string }).name;
+		let a = i - 1;
+		while (a >= 0 && !parsed[a] && (!lines[a].trim() || lines[a].trim().startsWith("//"))) a--;
+		const add = a >= 0 ? parsed[a] : null;
+		if (!add || add.op !== "add" || add.operands.length !== 3) continue;
+		const [d, b, k] = add.operands;
+		if (d.kind !== "reg" || d.name !== xS || b.kind !== "reg" || k.kind !== "imm") continue;
+		const xB = b.name;
+		if (xB === xS || !/^x(\d+)$/.test(xB) || Number(xB.slice(1)) > 29) continue;
+		const xB_w = sibling_reg(xB);
+		let stop = -1;
+		for (let m = i + 1, middle = 0; m < parsed.length && middle < MAX_MIDDLE * 2; m++) {
+			const t = lines[m].trim();
+			const mid = parsed[m];
+			if (!mid) {
+				if (!t || t.startsWith("//") || is_alias_line(t)) continue;
+				const lm = LABEL_LINE_RE.exec(t);
+				if (lm && !is_referenced(lm[1])) continue;
+				if (!lm && t.startsWith(".")) continue;
+				break;
+			}
+			if (is_pop(mid, xS)) {
+				stop = m;
+				break;
+			}
+			if (is_control_transfer(mid.op)) break;
+			if (instr_regs(mid).includes("sp")) break;
+			const defs = exact_defs(mid);
+			if (defs.includes(xB) || defs.includes(xB_w)) break;
+			middle++;
+		}
+		if (stop < 0) continue;
+		out.push({ push_idx: i, pop_idx: stop, add_text: `add ${xS}, ${xB}, ${k.raw}` });
+	}
+	return out;
+}
+
 export function find_candidates(lines: string[]): ElideCandidate[] {
 	const parsed: (AsmInstruction | null)[] = lines.map((l, i) =>
 		parse_asm_instruction_shared(l, i + 1),
@@ -350,6 +433,25 @@ export function elide_stack_staging(code: string): string {
 			drop.add(p.pop_idx);
 		}
 		code = lines.filter((_, i) => !drop.has(i)).join("\n");
+	}
+	// Form C: an address push recomputed at the pop — exact, no verdict.
+	for (let round = 0; round < 16; round++) {
+		const lines = code.split("\n");
+		const pairs = find_recompute_pairs(lines);
+		if (pairs.length === 0) break;
+		const drop = new Set<number>();
+		const replace = new Map<number, string>();
+		for (const p of pairs) {
+			if (drop.has(p.push_idx) || replace.has(p.push_idx)) continue;
+			drop.add(p.push_idx);
+			replace.set(p.pop_idx, p.add_text);
+		}
+		const out: string[] = [];
+		for (let i = 0; i < lines.length; i++) {
+			if (drop.has(i)) continue;
+			out.push(replace.get(i) ?? lines[i]);
+		}
+		code = out.join("\n");
 	}
 	return code;
 }

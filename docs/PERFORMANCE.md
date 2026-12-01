@@ -1086,12 +1086,18 @@ S/M/L = small/medium/large. Details:
      don't treat it as a branch, and the first attempt miscompiled BigInt.
      Teach those passes first.
    - Measured (interleaved, A): pidigits small −2%, fannkuch-redux small
-     −3%, lru −1%; nsieve and the JSON pair are flat. knucleotide reads
-     +14%, but that is a layout artifact: the hot `count_all` loop
-     is one instruction shorter (a dropped `mov x2, #0`), and putting a
-     `nop` anywhere inside that loop restores the old time exactly, while
-     aligning or shifting the loop does not. Its code is otherwise
-     unchanged.
+     −3%, lru −1%; nsieve and the JSON pair are flat. knucleotide read
+     +14% at first. The cause was in `Map.add`, not the compares:
+     `values[i] += n` pushed the buffer's address to the stack and popped
+     it back for the store, so the store's address resolved late and the
+     next call's load of the same slot ran ahead of it (a memory-order
+     replay). A one-instruction-shorter caller loop made the calls overlap
+     more and exposed it; a hand-tightened loop was 40% slower still. The
+     staging elision (`asm_staging_elide.ts`) now recomputes such an
+     address (`add xS, xB, #K` with xB unchanged) at the pop instead.
+     Measured against main with items 5, 7 and 8: knucleotide −7%
+     (13.4 → 12.5 ms), pidigits −7%, fannkuch-redux −7%, lru −1%;
+     binarytrees and the JSON pair flat within ±2%.
 6. **Inline small leaf functions on A** (§4.9).
    - Where: the leaf inliner behind IMPROVEMENTS item 11, and
      `build_inline_method.ts`.
