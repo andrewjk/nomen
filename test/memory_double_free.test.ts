@@ -255,7 +255,9 @@ Console.write("\\{result.value}")
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "aarch64", audit: true });
 		expect(result.code).toContain("bl _nomen_free_wrap");
-		expect(result.code).toContain("bl Box_init");
+		// The tiny constructor may be spliced at its call (asm_leaf_call_inline.ts);
+		// its definition is always emitted.
+		expect(result.code).toContain("Box_init:");
 
 		await build_and_check_output(input, "dfree_class_nested_scope_leaks", "42");
 	});

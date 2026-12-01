@@ -5,6 +5,7 @@ import { expand_large_mov_immediates } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic } from "./build_aarch64/asm_fold64.ts";
 import { convert_loop_invariant_branches } from "./build_aarch64/asm_if_convert.ts";
 import { rewrite_large_frame_offsets } from "./build_aarch64/asm_large_frame.ts";
+import { inline_tiny_leaf_calls } from "./build_aarch64/asm_leaf_call_inline.ts";
 import { keep_leaf_slots_in_registers } from "./build_aarch64/asm_leaf_param_regs.ts";
 import {
 	convert_float_selects,
@@ -675,6 +676,10 @@ export default function build(
 		// Splice parameter re-homing — an inline splice's x19–x22 park with
 		// its push/pop pair becomes a free caller-saved register when the
 		// region is call-free and single-entry (asm_splice_regs.ts).
+		// Tiny leaf calls — a `bl` to a straight-line, register-only leaf
+		// (default constructors) becomes its body (asm_leaf_call_inline.ts).
+		// First, so the splice and leaf-slot passes see the call-free hosts.
+		status.code = inline_tiny_leaf_calls(status.code);
 		status.code = rehome_splice_registers(status.code);
 		// Leaf read-only slots — a call-free function's prologue-spilled,
 		// never-rewritten slot rides a spare caller-saved register for the

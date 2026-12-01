@@ -311,11 +311,12 @@ pub func main = () {
 		const parsed = parse_raw(input, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
 		const built = build(parsed.root, { arch: "aarch64" });
-		// Exactly ONE `Box_Node_init` call remains — the named donor's
-		// byte-wise move; the direct-ctor construction no longer routes
-		// through the wrapper's copy constructor.
+		// At most ONE `Box_Node_init` call remains — the named donor's
+		// byte-wise move, which the tiny-leaf pass may splice in place
+		// (asm_leaf_call_inline.ts); the direct-ctor construction no longer
+		// routes through the wrapper's copy constructor.
 		const box_inits = built.code.match(/bl Box_Node_init\b/g) ?? [];
-		expect(box_inits.length).toBe(1);
+		expect(box_inits.length).toBeLessThanOrEqual(1);
 		// The elided temp's hoisted declaration is gone (the direct ctor runs
 		// inside the assignment statement, not as a separate allocation).
 		expect(built.code).not.toMatch(/_param_\d+:\n/);

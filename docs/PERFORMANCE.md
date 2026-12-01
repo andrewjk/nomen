@@ -339,8 +339,8 @@ large size, why it is slower where it is, and what would fix it. Numbers in
     on A. On A, `check_node`, `create_tree`, `TreeNode_destroy`,
     `TreeNode_init` and `__nomen_weak_invalidate` are all out-of-line
     calls; the last returns at once and still takes 4.1%.
-  - **Out-of-line constructors (A).** Each node calls `TreeNode_init` and
-    `Box_TreeNode_init`. `TreeNode_init` is a 13-instruction leaf that saves
+  - **Out-of-line constructors (A)** (now inlined: §4.6). Each node calls
+    `TreeNode_init` and `Box_TreeNode_init`. `TreeNode_init` is a 13-instruction leaf that saves
     an unused `x19`, stores the header word twice (`str xzr, [x0]`, then
     `mov x9, #1; str x9, [x0]`) and zeroes each field through `x1`.
   - **Dead drop paths.** `create_tree` has 18 `bl Box_TreeNode_destroy` and
@@ -737,8 +737,22 @@ per node in binarytrees, merkletrees and every JSON node.
 prologue save and every restore of an x23–x28 that nothing else in the
 function names (loop-promotion claims that later passes emptied:
 `Map.find_slot` saved x27 and x28 for nothing). It leaves alone any function
-that addresses its caller's frame through x29. Inlining the tiny bodies is
-still open.
+that addresses its caller's frame through x29.
+
+**Landed for tiny constructors** (`asm_leaf_call_inline.ts`). Constructor
+calls come from some fifteen emitters, so the splice happens in the asm: a
+`bl F` becomes F's body when F is a straight-line leaf of at most 10
+instructions that names no sp, x29, x30, x18 or callee-saved register
+(v8–v15 included). The caller already treats the call as clobbering every
+caller-saved register, the flags and x30, so the body is a sound
+replacement. A method's parked self (`mov x19, x0` in the prologue) becomes
+x0 when the body writes neither, and `mov xN, #0; str xN` pairs store `xzr`.
+The definitions stay. `TreeNode_init`, `Box_TreeNode_init`,
+`StringBuilder_init`, `Buffer_int_init` and their kind inline; every
+benchmark loses 4–36 call sites. Measured against the previous build
+(aarch64, interleaved, 15 rounds): binarytrees −5% (small) and −3 to −5%
+(large), binarytrees-mt −4%, the rest within noise. Destructors (calls
+inside, so not leaves) are still out of line.
 
 ### 4.7 Parameters stay in memory unless read 4 times in the source
 
@@ -848,7 +862,7 @@ On A, these all remain calls, and they appear by name in the profiles:
 - `Map.find_slot`: 46.5% of lru (now spliced, with `get_or`: see below);
 - `int_hash`: 2.8% of lru (now inlined: the numeric `hash` methods are
   `inline`, so `Map<int, _>` hashes with one `and`);
-- `TreeNode_init`: 3.8% of binarytrees;
+- `TreeNode_init`: 3.8% of binarytrees (now inlined: §4.6);
 - `__nomen_weak_invalidate`: 4.1% of binarytrees.
 
 The A backend does inline some leaves (IMPROVEMENTS item 11, `mbrot`), but
@@ -887,8 +901,8 @@ under limits these functions don't meet.
   lose one call each and read +1–3%, at load averages of 40–90).
 - `json_skip_ws`'s own loop is now register-resident (§4.7). It is still
   a call (a free function with a `string` and a `ref int` param, which the
-  free-function path refuses), as are `TreeNode_init` and
-  `__nomen_weak_invalidate`. Splicing
+  free-function path refuses), as is `__nomen_weak_invalidate`.
+  `TreeNode_init` now inlines (§4.6). Splicing
   alone doesn't close lru: its probe loop still re-derives the buffer
   pointers each iteration and stages through x0, where clang hoists them.
 
