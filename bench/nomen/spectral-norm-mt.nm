@@ -5,8 +5,8 @@ import System
 // the Go/Rust/Zig -mt versions); every band is a task on a worker pool of
 // `workers` threads (argument 2, default 8), and the product joins before
 // the next one starts. A task reads the input vector through the async
-// block's borrow and sends its rows back over a channel: a band is a plain
-// struct with a fixed array, which a channel copies whole.
+// block's borrow and returns its rows as its result: a band is a plain
+// struct with a fixed array.
 
 const BAND = 128
 
@@ -26,7 +26,7 @@ struct Band {
 
 // Rows [lo, lo + BAND) of A·u (or Aᵀ·u), with the same additive denominator
 // recurrence as spectral-norm.nm.
-func band = (Buffer<float> u, int n, int lo, bool transpose, Channel<Band> ch) {
+func band = (Buffer<float> u, int n, int lo, bool transpose, out Band) {
 	var b = Band()
 	b.lo = lo
 	if n <= u.cap {
@@ -55,22 +55,20 @@ func band = (Buffer<float> u, int n, int lo, bool transpose, Channel<Band> ch) {
 			b.vals.set(k, a)
 		}
 	}
-	ch.send(b)
+	return b
 }
 
 func eval_a_times_u = (ref Buffer<float> au, Buffer<float> u, int n, bool transpose) {
-	var ch = Channel<Band>()
-	var bands = 0
+	var tasks = List<Task<Band>>()
 	async {
 		var lo = 0
 		while lo < n; lo += BAND {
-			Thread(band(u, n, lo, transpose, ch)).start()
-			bands += 1
+			tasks.push(Thread(band(u, n, lo, transpose)).start())
 		}
 	}
 	var r = 0
-	while r < bands; r += 1 {
-		const b = ch.receive()
+	while r < tasks.length; r += 1 {
+		const b = tasks.at(r).result()
 		var k = 0
 		while k < BAND; k += 1 {
 			const int i = b.lo + k

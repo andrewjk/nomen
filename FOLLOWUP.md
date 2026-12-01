@@ -814,13 +814,6 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
 
-## Benchmarks can return struct Task results
-
-The benchmarks that worked around struct results
-(`bench/nomen/fannkuch-redux-mt.nm` packs two results into one int,
-`bench/nomen/spectral-norm-mt.nm` sends bands over a `Channel`) can now
-return their structs directly.
-
 ## Package dependencies — remaining wiring
 
 Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,

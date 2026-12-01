@@ -75,3 +75,54 @@ pub func main = () {
 		{ js: true, audit: true },
 	);
 });
+
+// The aarch64 companion's typedef must match the aarch64 layout, since its
+// spawn trampoline copies the result struct by value. It wrote a fixed-array
+// field as one element (no length header, no inline elements) and dropped a
+// nullable field's `_has` flag, so the typedef was smaller than the struct
+// and the copy into the result cell overran it (a bus error or segfault).
+test("a Task result with fixed-array and nullable fields", async () => {
+	await build_and_check_output(
+		`import System
+
+struct Band {
+	var lo = 0
+	var float[4] vals = [0.0, 0.0, 0.0, 0.0]
+}
+
+struct Inner {
+	var int a
+	var int b
+}
+
+struct Holder {
+	var int? x
+	var Inner? inner
+	var int y
+}
+
+func make_band = (int lo, out Band) {
+	var b = Band()
+	b.lo = lo
+	b.vals.set(3, 2.5)
+	return b
+}
+
+func make_holder = (int v, out Holder) {
+	return Holder(v, Inner(v, v + 1), v * 3)
+}
+
+pub func main = () {
+	var tb = Thread(make_band(7)).start()
+	const b = tb.result()
+	var th = Thread(make_holder(4)).start()
+	const h = th.result()
+	Console.write_line("\\{b.lo} \\{b.vals.at(3) == 2.5} \\{h.x ?? -1} \\{h.inner?.b ?? -1} \\{h.y}")
+}
+`,
+		"task_layout_result",
+		"7 true 4 5 12\n",
+		true,
+		{ js: true, audit: true },
+	);
+});

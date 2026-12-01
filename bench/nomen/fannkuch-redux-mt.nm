@@ -6,10 +6,11 @@ import System
 // same flip loop as the sequential program. Chunks run as tasks on a worker
 // pool of `workers` threads (argument 2, default 8).
 
-// A chunk returns check_sum * 1024 + max_flips (max_flips < 1024 for n <= 15;
-// check_sum may be negative). Packed into one int because a struct task result
-// doesn't build on aarch64 yet (FOLLOWUP.md).
-const FLIPS_RANGE = 1024
+// A chunk's partial results: its signed checksum and its largest flip count.
+struct ChunkResult {
+	var int check_sum
+	var int max_flips
+}
 
 pub func main = (Init init) {
 	var n = 10
@@ -41,7 +42,7 @@ func run = (int n: n >= 1 && n <= 15) {
 	var chunk_size = (fact_n + nchunks - 1) / nchunks
 	chunk_size += chunk_size % 2
 
-	var tasks = List<Task<int>>()
+	var tasks = List<Task<ChunkResult>>()
 	var idx_min = 0
 	while idx_min < fact_n; idx_min += chunk_size {
 		var idx_max = idx_min + chunk_size
@@ -55,18 +56,17 @@ func run = (int n: n >= 1 && n <= 15) {
 	var max_flips = 0
 	var t = 0
 	while t < tasks.length; t += 1 {
-		const int r = tasks.at(t).result()
-		const int flips = ((r % FLIPS_RANGE) + FLIPS_RANGE) % FLIPS_RANGE
-		check_sum = check_sum + (r - flips) / FLIPS_RANGE
-		if flips > max_flips {
-			max_flips = flips
+		const r = tasks.at(t).result()
+		check_sum = check_sum + r.check_sum
+		if r.max_flips > max_flips {
+			max_flips = r.max_flips
 		}
 	}
 	Console.write("\{check_sum}\n")
 	Console.write("Pfannkuchen(\{n}) = \{max_flips}\n")
 }
 
-func chunk = (int n: n >= 1 && n <= 15, int idx_min, int idx_max, out int) {
+func chunk = (int n: n >= 1 && n <= 15, int idx_min, int idx_max, out ChunkResult) {
 	var int[16] fact = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	var i = 1
 	while i <= n; i += 1 {
@@ -203,5 +203,5 @@ func chunk = (int n: n >= 1 && n <= 15, int idx_min, int idx_max, out int) {
 		}
 	}
 
-	return check_sum * FLIPS_RANGE + max_flips
+	return ChunkResult(check_sum, max_flips)
 }

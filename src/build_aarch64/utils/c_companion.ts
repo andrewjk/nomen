@@ -1,11 +1,14 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { runtime_declarations } from "../../build_c/runtime_split.ts";
 import c_type from "../../build_c/utils/c_type.ts";
+import { is_fixed_array } from "../../build_common/layout.ts";
 import {
 	is_load_deep_copy_container,
 	mono_struct_name,
 	mono_type_name,
 } from "../../build_common/mono_name.ts";
+import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
+import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
 import { escape_asciz } from "../../build_common/string_escapes.ts";
 import string_literal_length from "../../build_common/string_literal_length.ts";
 import { packed_own_fields, packed_trait_extra_fields } from "../../build_common/struct_packing.ts";
@@ -327,6 +330,32 @@ function member_c_type(type: Type, status: BuildStatus): string {
 	return payload_type(mono_struct_name(type, status), status);
 }
 
+/**
+ * A struct member's companion C declaration, sized to the aarch64 layout
+ * (build_common/layout.ts) so the typedef's `sizeof` and offsets match
+ * what the assembly reads and writes. Two shapes need more than one C
+ * member: a fixed-size array field (`float[128] vals`) carries a length
+ * header word before its inline elements, and a nullable struct or scalar
+ * field is followed by its `_has` flag. Emitting a fixed array as one
+ * element, or dropping a flag, under-sizes the typedef — a companion
+ * trampoline that copies the struct by value (a `Task<T>` result) then
+ * overruns its buffer.
+ */
+function member_c_decl(field: DeclarationNode, status: BuildStatus): string {
+	const type = field.type;
+	if (is_fixed_array(type)) {
+		const length = parseInt((type.length as unknown as { value: string }).value || "0");
+		const element = new Type(type.name);
+		element.type_args = type.type_args;
+		return `unsigned long long ${field.name}_header;\n${member_c_type(element, status)} ${field.name}[${length}];\n`;
+	}
+	let out = `${member_c_type(type, status)} ${field.name};\n`;
+	if (is_nullable_struct_type(type, status) || is_nullable_scalar_type(type, status)) {
+		out += `unsigned char ${has_flag_name(field.name)};\n`;
+	}
+	return out;
+}
+
 function generate_struct_definition(struct: StructNode, status: BuildStatus): string {
 	let out = `typedef struct ${struct.name}\n{\n`;
 	out += `void *_vt;\n`;
@@ -334,7 +363,7 @@ function generate_struct_definition(struct: StructNode, status: BuildStatus): st
 	// fields through C's naturally-aligned layout of THIS typedef, so the
 	// member order must match the aarch64 offset walk (`layout_fields`).
 	for (const field of packed_own_fields(struct)) {
-		out += `${member_c_type(field.type, status)} ${field.name};\n`;
+		out += member_c_decl(field, status);
 	}
 	for (const field of packed_trait_extra_fields(struct, status.traits)) {
 		out += `${member_c_type(field.type, status)} ${field.name};\n`;
