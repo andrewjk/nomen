@@ -2922,17 +2922,6 @@ function build_declaration(
 									emit_init_value(value, nir_array_element(nir_init, array_values, i), status);
 								}
 								ensure_newline(status);
-								// `mv s` of a bare `string` parameter: the caller
-								// still owns those bytes, so the array (which
-								// frees its elements) takes a copy.
-								if (
-									fat_string_elems &&
-									value.node_type === "value" &&
-									value.is_moved &&
-									status.function_borrowed_string_params?.has((value as ValueNode).value)
-								) {
-									emit_asm(status, `bl string_copy\n`);
-								}
 								if (element_size === 1) {
 									emit_asm(status, `strb w0, [x29, #${slot_offset}]\n`);
 								} else if (element_size === 4) {

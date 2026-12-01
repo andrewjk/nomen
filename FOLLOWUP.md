@@ -881,9 +881,6 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   per-iteration copy of each `mv` element (`is_loop_iterator` is exempt from
   the element-read error).
 
-The backend support for copying a borrowed string param into an array literal
-(79ea455d, `borrowed_string_params.ts`) is unreachable from checked code.
-
 ## aarch64: passing an `Array<S>` field as an argument reads garbage
 
 ```

@@ -37,7 +37,6 @@ import {
 	emit_field_destroys,
 	release_heap_string_fields,
 } from "./utils/auto_destroy.ts";
-import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import { ensure_box_clone_aarch64 } from "./utils/box_clone.ts";
 import {
 	emit_descriptor_address,
@@ -2114,7 +2113,6 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		const old_ref_class_slots = status.ref_class_slots;
 		const old_view_params = status.function_view_params;
 		const old_function_param_types = status.function_param_types;
-		const old_borrowed_string_params = status.function_borrowed_string_params;
 		const old_function_array_params = status.function_array_params;
 		// By-address struct params that miss the callee-saved pool spill
 		// their POINTER to a slot (second pass) — a fresh set per method.
@@ -2129,7 +2127,6 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.ref_class_slots = new Map();
 		status.function_view_params = new Set();
 		status.function_param_types = new Map();
-		status.function_borrowed_string_params = borrowed_string_params(func.params);
 		status.struct_return_buffer = undefined;
 
 		// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in
@@ -2910,7 +2907,6 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		status.ref_class_slots = old_ref_class_slots;
 		status.function_view_params = old_view_params;
 		status.function_param_types = old_function_param_types;
-		status.function_borrowed_string_params = old_borrowed_string_params;
 		status.function_array_params = old_function_array_params;
 		status.function_struct_param_slots = old_struct_param_slots;
 		status.function_return_label = old_return_label;
@@ -2990,7 +2986,6 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			const old_ref_class_slots = status.ref_class_slots;
 			const old_view_params = status.function_view_params;
 			const old_function_param_types = status.function_param_types;
-			const old_borrowed_string_params = status.function_borrowed_string_params;
 			const old_struct_param_slots = status.function_struct_param_slots;
 			const old_class_vars = status.class_vars;
 			const old_function_array_params = status.function_array_params;
@@ -3001,7 +2996,6 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			status.stack_size = 0;
 			status.stack_offsets = new Map();
 			status.function_param_types = new Map();
-			status.function_borrowed_string_params = borrowed_string_params(func.params);
 			status.function_struct_param_slots = new Set();
 			status.class_vars = new Set(status.class_vars ?? []);
 
@@ -3309,7 +3303,6 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			status.ref_class_slots = old_ref_class_slots;
 			status.function_view_params = old_view_params;
 			status.function_param_types = old_function_param_types;
-			status.function_borrowed_string_params = old_borrowed_string_params;
 			status.function_struct_param_slots = old_struct_param_slots;
 			status.class_vars = old_class_vars;
 			status.function_array_params = old_function_array_params;

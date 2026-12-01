@@ -4,7 +4,6 @@ import RawNode from "../nodes/RawNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import { build_body_with_cursor } from "./emit_nir.ts";
 import { extract_nomen_naked_asm } from "./naked_inline.ts";
-import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import { asm_code_len, emit_asm } from "./utils/code_buffer.ts";
 import { emit_owning_buffer_inline_aarch64 } from "./utils/owning_buffer_specialize.ts";
 import { install_raw_reload_plan, type RawParamReloadLine } from "./utils/raw_reload.ts";
@@ -217,7 +216,6 @@ export default function build_inline_method(
 	// The caller's param types must not type-resolve the inlined body's
 	// same-named names (see the function_param_types reset below).
 	const old_param_types = status.function_param_types;
-	const old_borrowed_string_params = status.function_borrowed_string_params;
 	const old_local_types = status.function_local_types;
 	const old_return_label = status.function_return_label;
 	const old_ref_params = status.function_ref_params;
@@ -350,7 +348,6 @@ export default function build_inline_method(
 	// a typeless float param falls into the ""→int pool default (the
 	// mandelbrot mbrot ci/cr receipt, re-entering through this door).
 	status.function_param_types = new Map();
-	status.function_borrowed_string_params = borrowed_string_params(func.params);
 	for (const p of func.params) {
 		if (p.type) status.function_param_types.set(p.name, p.type);
 	}
@@ -512,7 +509,6 @@ export default function build_inline_method(
 	status.function_param_regs = old_param_regs;
 	status.function_param_vars = old_param_vars;
 	status.function_param_types = old_param_types;
-	status.function_borrowed_string_params = old_borrowed_string_params;
 	status.function_local_types = old_local_types;
 	status.function_ref_params = old_ref_params;
 	status.ref_slot_vars = old_ref_slot_vars;
@@ -561,7 +557,6 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	// The caller's param types must not type-resolve the inlined body's
 	// same-named names (see the function_param_types reset below).
 	const old_param_types = status.function_param_types;
-	const old_borrowed_string_params = status.function_borrowed_string_params;
 	const old_local_types = status.function_local_types;
 	const old_return_label = status.function_return_label;
 	const old_ref_params = status.function_ref_params;
@@ -661,7 +656,6 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	// a typeless float param falls into the ""→int pool default (the
 	// mandelbrot mbrot ci/cr receipt, re-entering through this door).
 	status.function_param_types = new Map();
-	status.function_borrowed_string_params = borrowed_string_params(func.params);
 	for (const p of func.params) {
 		if (p.type) status.function_param_types.set(p.name, p.type);
 	}
@@ -782,7 +776,6 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.function_param_regs = old_param_regs;
 	status.function_param_vars = old_param_vars;
 	status.function_param_types = old_param_types;
-	status.function_borrowed_string_params = old_borrowed_string_params;
 	status.function_local_types = old_local_types;
 	status.function_ref_params = old_ref_params;
 	status.ref_slot_vars = old_ref_slot_vars;

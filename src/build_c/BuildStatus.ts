@@ -320,12 +320,6 @@ export default interface BuildStatus {
 	 */
 	function_param_types?: Map<string, Type>;
 	/**
-	 * aarch64: the current function's bare `string` params it does not own
-	 * (see utils/borrowed_string_params.ts) — `mv` of one into an array
-	 * literal copies.
-	 */
-	function_borrowed_string_params?: Set<string>;
-	/**
 	 * Every declared local's type name for the current function (aarch64),
 	 * recorded by the declaration builder in build order. Loop promotion
 	 * consults it when a candidate resolves through NO scoped_declarations
