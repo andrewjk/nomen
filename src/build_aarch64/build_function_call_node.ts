@@ -1713,7 +1713,17 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			}
 		}
 
-		const inline_candidate = status.inline_functions?.get(func_name);
+		// Candidates are keyed by SOURCE name, but a nested callee emits
+		// under its uniquified label (`main_skip_ws`), so look it up by the
+		// resolved function's own name — and only take the candidate that
+		// IS that function (a same-named function elsewhere is a different
+		// body). Top-level callees keep their name as their label.
+		const nested_callee = node.resolved_function?.label_name ? node.resolved_function : undefined;
+		const inline_candidate = nested_callee
+			? status.inline_functions?.get(nested_callee.name) === nested_callee
+				? nested_callee
+				: undefined
+			: status.inline_functions?.get(func_name);
 		// Inline candidates are small functions and don't expect > 8 params;
 		// the inline path also can't accept a pre-lowered outgoing-arg area,
 		// so disable inlining when this call has overflow args — or inline
