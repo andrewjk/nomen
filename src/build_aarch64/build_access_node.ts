@@ -2084,10 +2084,13 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		const resolved_field_type = field_type_obj?.type_args?.length
 			? mono_type_name(field_type_obj)
 			: field_type_obj?.name || "";
+		// An `Array<S>` field is named by its element (`S`) but holds the
+		// heap buffer pointer — it loads like a scalar word.
 		const field_is_struct =
 			!!resolved_field_type &&
 			!field_type_obj?.is_ref &&
 			!field_type_obj?.is_nullable &&
+			!field_type_obj?.is_array &&
 			is_struct_type(resolved_field_type, status);
 		if (field_is_struct) {
 			if (final_offset > 0) {
@@ -2170,10 +2173,13 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		!field_type_obj?.is_ref &&
 		!field_type_obj?.is_array &&
 		!!status.enums.find((e) => e.name === resolved_field_type && e.has_associated_data);
+	// An `Array<S>` field is named by its element (`S`) but holds the heap
+	// buffer pointer — loading the word is its value, not taking `&field`.
 	const field_is_struct =
 		(!!resolved_field_type &&
 			!field_type_obj?.is_ref &&
 			!field_type_obj?.is_nullable &&
+			!field_type_obj?.is_array &&
 			is_struct_type(resolved_field_type, status)) ||
 		field_is_enum_with_data;
 

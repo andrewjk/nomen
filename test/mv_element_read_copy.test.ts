@@ -250,3 +250,48 @@ pub func main = () {
 		{ js: true, audit: true },
 	);
 });
+
+// An `Array<S>` FIELD read (`h.items` passed as an argument):
+// aarch64 took the field's ADDRESS as if it were an embedded `S` (the
+// array type is named by its element), so the callee read garbage. C and
+// JS were right; a local `Array<S>` always worked.
+test("an Array<S> field passed as an argument", async () => {
+	await build_and_check_output(
+		`import System
+
+mv struct S {
+	mv Map<string, int> m
+	var int n
+}
+
+mv struct Holder {
+	mv Array<S> items
+}
+
+func whole = (Array<S> xs: xs.length == 2, out int) {
+	return xs.at(1).n
+}
+
+func count = (Array<S> xs, out int) {
+	return xs.length
+}
+
+func through = (Holder h, out int) {
+	return count(h.items)
+}
+
+func through_ref = (ref Holder h, out int) {
+	return count(h.items)
+}
+
+pub func main = () {
+	var h = Holder(Array<S>.with(S(Map<string, int>(), 3), 2))
+	Console.write_line("\\{whole(h.items)} \\{through(h)} \\{through_ref(ref h)}")
+}
+`,
+		"mv_array_field_argument",
+		"3 2 2\n",
+		true,
+		{ js: true, audit: true },
+	);
+});

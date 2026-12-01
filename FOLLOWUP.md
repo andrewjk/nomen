@@ -882,23 +882,6 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
 
-## aarch64: passing an `Array<S>` field as an argument reads garbage
-
-```
-mv struct Holder {
-	mv Array<S> items
-}
-func whole = (Array<S> xs: xs.length == 2, out int) {
-	return xs.at(1).n
-}
-const h = Holder(Array<S>.with(S(Map<string, int>(), 3), 2))
-whole(h.items)   // aarch64: a garbage n (or a crash); C and JS: 3
-```
-
-`S` is a `mv struct` with a `Map` field. Passing a local `Array<S>` works; only
-the field form breaks. Found while making chained element reads borrow
-(predates that change).
-
 ## aarch64: nested free functions never take the free-function splice
 
 `scan_inline_candidates` collects nested functions (a script-style program's
