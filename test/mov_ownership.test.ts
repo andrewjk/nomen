@@ -213,7 +213,7 @@ func identity = (mv int x, out int) {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'int'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'int'",
 					2,
 					18,
 				),
@@ -234,7 +234,7 @@ func identity = (mv Point p, out Point) {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'Point'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'Point'",
 					6,
 					18,
 				),
@@ -307,7 +307,7 @@ mv int x = 5
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'int'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'int'",
 					2,
 					1,
 				),
@@ -329,7 +329,7 @@ mv x = y
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'int'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'int'",
 					3,
 					1,
 				),
@@ -346,7 +346,7 @@ struct Counter {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'int'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'int'",
 					3,
 					3,
 				),
@@ -363,7 +363,7 @@ x = mv y
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'int'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'int'",
 					4,
 					8,
 				),
@@ -384,7 +384,7 @@ b = mv a
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"mv is only allowed for class, trait, or mv struct types, not 'Point'",
+					"mv is only allowed for class, trait, mv struct or mv enum types, not 'Point'",
 					8,
 					8,
 				),

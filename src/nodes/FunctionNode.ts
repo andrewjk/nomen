@@ -29,6 +29,14 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	is_arrow_body?: boolean;
 	return_type_start?: number;
 	is_static?: boolean;
+	/** Set on a function hoisted from (or derived for) an enum's body: the
+	 *  enum's name, with `method_name` the name it is called by
+	 *  (`e.area()` → `Shape__area(e)`, enum_methods.ts). */
+	enum_method_of?: string;
+	method_name?: string;
+	/** A method the compiler derived (an enum's `copy`, `to_string`,
+	 *  `hash`) rather than one the user wrote. */
+	is_derived?: boolean;
 	is_generic?: boolean;
 	checked?: boolean;
 	/**

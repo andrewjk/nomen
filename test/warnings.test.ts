@@ -473,7 +473,7 @@ struct Holder {
 }
 `;
 		expect(parse_raw(input).errors.map((e) => e.message)).toContain(
-			"mv is only allowed for class, trait, or mv struct types, not 'Plain'",
+			"mv is only allowed for class, trait, mv struct or mv enum types, not 'Plain'",
 		);
 	});
 });

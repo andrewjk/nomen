@@ -22,6 +22,7 @@ import { monomorphize } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { enum_method_name } from "./utils/enum_methods.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
 import {
@@ -554,6 +555,26 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			: undefined;
 		if (builtin_decl?.params.some((p) => !p.is_self_param && p.constraint)) {
 			verify_operator_param_constraint(builtin_decl, op, left_type, right_type, status, true);
+		}
+	}
+
+	// `==` / `!=` on an enum with payloads compares the payloads too: route
+	// it to the enum's derived (or own) `eq` / `ne` (utils/enum_methods.ts).
+	if (
+		(op.op === "==" || op.op === "!=") &&
+		left_type.name &&
+		!left_type.is_array &&
+		!left_type.is_nullable &&
+		status.enums.some((e) => e.name === left_type.name)
+	) {
+		const fname = enum_method_name(left_type.name, op.op === "==" ? "eq" : "ne");
+		if (status.functions.some((f) => f.name === fname)) {
+			const call = new FunctionCallNode(op.start, fname, undefined, [
+				op.left_value,
+				op.right_value,
+			]);
+			replace_node(op, call);
+			return check_node(op, status);
 		}
 	}
 

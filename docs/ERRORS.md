@@ -44,9 +44,9 @@ case became `Result.fail`, and the `error`-named error-code fields in
 `File`/`Http`/`Tcp` became `last_error` (the raw C bodies' `self->error`
 follows — `errno` would collide with the C macro).
 
-Why a keyword and not a marker trait: enums cannot conform to traits today
-(conformance and auto-derivation are struct-only), so `enum FetchError :
-Error` prerequisites "enums gain trait conformance." `bitset` is the
+Why a keyword and not a marker trait: when `error` landed, enums could not
+conform to traits (they can now — SPEC, "Enum Methods and Traits"), so
+`enum FetchError : Error` would have needed that first. `bitset` is the
 precedent that a specialized declaration is the cheaper, more Nomen road —
 usage semantics declared where the type is declared, enforced at every use.
 (The marker-trait endgame in `FOLLOWUP.md` revisits the general mechanism;

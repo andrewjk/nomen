@@ -677,8 +677,11 @@ export function monomorphize(
 		if (!bounds || bounds.length === 0) continue;
 		const arg_name = flat_args[i].name;
 		const arg_struct = status.structs.findLast((s) => s.name === arg_name);
+		const arg_enum = arg_struct ? undefined : status.enums.findLast((e) => e.name === arg_name);
 		for (const bound of bounds) {
-			const conforms = !!arg_struct && arg_struct.traits.includes(bound);
+			const conforms =
+				(!!arg_struct && arg_struct.traits.includes(bound)) ||
+				(!!arg_enum && arg_enum.traits.includes(bound));
 			if (!conforms) {
 				// A wrapped argument reports as written (`int?`, not its wrapper).
 				const wrapped = wrapped_type_arg(arg_name);

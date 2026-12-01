@@ -32,6 +32,7 @@ import { case_mono_for_construction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
 import { is_array_element_borrow } from "./utils/element_read_copy.ts";
+import { enum_method_name } from "./utils/enum_methods.ts";
 import {
 	enforce_case_payload_ownership,
 	find_mono_enum,
@@ -91,6 +92,28 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 	if (!target_type.name) {
 		add_error(status, `Unknown target: ${value_from_value_node(node.target)}`, node.target.start);
 		return false;
+	}
+
+	// An enum method call (`shape.area()`) is a call of the free function
+	// the method was hoisted to, with the enum as its first argument
+	// (utils/enum_methods.ts).
+	if (
+		node.access.node_type === "access_func" &&
+		!target_type.is_array &&
+		!target_type.is_nullable &&
+		status.enums.some((e) => e.name === target_type.name)
+	) {
+		const call = node.access as AccessFunctionCallNode;
+		const fname = enum_method_name(target_type.name, call.name);
+		if (status.functions.some((f) => f.name === fname)) {
+			const rewritten = new FunctionCallNode(node.start, fname, undefined, [
+				node.target,
+				...call.params,
+			]);
+			Object.assign(node, rewritten);
+			Object.setPrototypeOf(node, Object.getPrototypeOf(rewritten));
+			return check_node(node, status);
+		}
 	}
 
 	// Nullable base tracking (FOLLOWUP "Nullable bases are not null-tracked"):

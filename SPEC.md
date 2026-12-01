@@ -1619,6 +1619,51 @@ const missing = Reading.value(null)
 const many = Reading.batch([20, 21, 19])
 ```
 
+### Enum Methods and Traits
+
+An enum can declare methods after its cases and conform to traits, like a struct:
+
+```
+pub enum Shape: Stringable {
+    case circle(int radius)
+    case rect(int width, int height)
+
+    pub func area = (self, out int) {
+        return match self {
+            case .circle(r) -> 3 * r * r
+            case .rect(w, h) -> w * h
+        }
+    }
+}
+
+const shape = Shape.rect(10, 20)
+Console.write("\{shape.area()} \{shape.to_string()}")
+```
+
+Enum methods take `self` by value — an enum is a value, so there is no `ref self`. Generic enums cannot declare methods or traits yet.
+
+Some methods are derived, so the enum doesn't have to write them. A method the enum writes itself replaces the derived one.
+
+- Every enum has `copy()`. For a `mv` enum it is a deep copy: each owning payload is copied.
+- `Stringable` derives `to_string()`, which prints the case and its named fields: `Shape.rect(width=10, height=20)`.
+- `Hashable` derives `hash()` from the case and its payloads.
+- `Equatable` derives `eq` / `ne`, so `==` and `!=` compare payloads as well as cases. Without it, `==` on an enum with data compares the case only: `Status.fail(1) == .fail(2)` is true.
+
+```
+pub mv enum Event: Equatable, Hashable {
+    case log(string line)
+    case tick(int n)
+}
+
+const e = Event.log("hello")
+const c = e.copy()
+if e == c && e != Event.log("bye") {
+    Console.write("same \{e.hash() == c.hash()}")
+}
+```
+
+A `mv` enum can be a `mv` parameter or field, like a `mv` struct.
+
 ### Generic Enums
 
 Enums can declare type parameters. Case payloads may use them; each concrete instantiation gets its own monomorphized type (`Result<int, string>` becomes `Result_int_string`):

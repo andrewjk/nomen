@@ -266,7 +266,8 @@ export default function parse_function(
 				}
 				case "struct":
 				case "trait":
-				case "extend": {
+				case "extend":
+				case "enum": {
 					(parent as StructNode).functions.push(func);
 					break;
 				}
@@ -361,7 +362,8 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		if (
 			entry.node_type === "struct" ||
 			entry.node_type === "trait" ||
-			entry.node_type === "extend"
+			entry.node_type === "extend" ||
+			entry.node_type === "enum"
 		) {
 			self_owner = entry as StructNode;
 		}

@@ -38,6 +38,7 @@ import type BuildStatus from "./BuildStatus.ts";
 import { emit_expr_from_nir, nir_array_elements } from "./emit_nir.ts";
 import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import { reclaim_all_c_scopes } from "./utils/c_scope.ts";
+import { c_typedef_name } from "./utils/c_type.ts";
 import c_type from "./utils/c_type.ts";
 import { materialize_func_value } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
@@ -813,6 +814,15 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			!ret_type.is_array &&
 			node.value.node_type === "value" &&
 			((node.value as ValueNode).value === "0" || (node.value as ValueNode).value === "null");
+		// A zero value of an enum with payloads (a generic `return 0` for
+		// `T` = a data enum, e.g. `Set<Shape>.get`) is its zeroed blob.
+		const returns_enum_zero =
+			!is_struct &&
+			!ret_type.is_array &&
+			!ret_type.is_nullable &&
+			!!status.enums.find((e) => e.name === ret_type.name && e.has_associated_data) &&
+			node.value.node_type === "value" &&
+			(node.value as ValueNode).value === "0";
 		if (
 			!returns_string_zero &&
 			!returns_view_value &&
@@ -852,6 +862,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			status.code += `(nomen_string){0,0}`;
 		} else if (returns_struct_zero) {
 			status.code += `(struct ${mono_ret_name}){0}`;
+		} else if (returns_enum_zero) {
+			status.code += `(${c_typedef_name(ret_type.name!)}){0}`;
 		} else if (returns_view_value) {
 			c_materialize_view_string(node.value, status);
 		} else if (!nrvo_elided) {

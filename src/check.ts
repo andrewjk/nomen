@@ -1,6 +1,7 @@
 import built_in_types from "./built_in_types.ts";
 import check_node from "./check/check_node.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
+import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
 import { finalize_handler_hosts } from "./check/utils/handlers.ts";
 import { stamp_literal_element_moves } from "./check/utils/last_use.ts";
 import { fold_pragma_ifs } from "./check/utils/pragma.ts";
@@ -9,7 +10,6 @@ import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
 import type CheckResult from "./types/CheckResult.ts";
-
 export default function check(
 	root: BaseNode,
 	options?: {
@@ -127,6 +127,11 @@ export default function check(
 	// bodies go too: those bodies are never built, their specializations
 	// carry already-expanded clones, and nothing downstream reads the node.
 	drop_pragma_for_placeholders(root);
+
+	// Enum method calls inside monomorphized generic bodies (checked with
+	// their type parameters) become hoisted-function calls now that the
+	// concrete types are in place (utils/enum_methods.ts).
+	rewrite_enum_method_calls(root, status);
 
 	// Generic METHOD templates (`func map<U> = (self, ...)`) are never built:
 	// each call specialized its own clone onto the struct.

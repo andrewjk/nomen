@@ -231,7 +231,7 @@ function warn_unused_function(
 	status: CheckStatus,
 	struct?: StructNode,
 ): void {
-	if (func.is_library || (struct && struct.is_library)) return;
+	if (func.is_library || (struct && struct.is_library) || func.is_derived) return;
 	if (func.name === "main" || is_discard(func.name) || func.name.startsWith("#")) return;
 	// A `pub` function/method is part of a module's public API — it may be
 	// called from another file in the project, so it can't be proven unused.
@@ -247,8 +247,8 @@ function warn_unused_function(
 }
 
 function build_unused_function_message(func: FunctionNode, struct?: StructNode): string {
-	const kind = struct ? "method" : "function";
-	return `${kind[0].toUpperCase()}${kind.slice(1)} '${func.name}' is never called`;
+	const kind = struct || func.enum_method_of ? "method" : "function";
+	return `${kind[0].toUpperCase()}${kind.slice(1)} '${func.method_name ?? func.name}' is never called`;
 }
 
 // --- Per-function analysis ---------------------------------------------------

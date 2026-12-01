@@ -360,7 +360,7 @@ var Point b = identity(mv a)
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"mv is only allowed for class, trait, or mv struct types, not 'Point'",
+				"mv is only allowed for class, trait, mv struct or mv enum types, not 'Point'",
 				7,
 				18,
 			),

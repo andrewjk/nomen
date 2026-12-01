@@ -31,12 +31,15 @@ export function mv_type_error(type: Type, status: CheckStatus): string | undefin
 	if (is_trait_type(type.name, status)) return undefined;
 	if (is_owning_struct_type_requiring_move(type, status)) return undefined;
 	if (is_pass_by_value_owning_struct(type, status)) return undefined;
+	// A `mv enum` with payloads owns them.
+	if (status.enums.some((e) => e.name === type.name && e.is_owning && e.has_associated_data))
+		return undefined;
 	// A type parameter is legal: the actual type isn't known until
 	// monomorphization (when a generic is instantiated with a non-mv type,
 	// mv silently becomes a no-op).
 	if (status.type_params.includes(type.name)) return undefined;
 	if (status.structs.some((s) => s.type_params.includes(type.name))) return undefined;
-	return `mv is only allowed for class, trait, or mv struct types, not '${type.name}'`;
+	return `mv is only allowed for class, trait, mv struct or mv enum types, not '${type.name}'`;
 }
 
 /**
@@ -67,6 +70,9 @@ export function slot_requires_mv(type: Type, status: CheckStatus): boolean {
 		return !!t.type_args?.some(has_param);
 	};
 	if (has_param(type)) return false;
+	// A `mv enum` slot MAY spell `mv` (a parameter that takes the value),
+	// but fields and bindings of one keep their unmarked spelling.
+	if (status.enums.some((e) => e.name === type.name)) return false;
 	return mv_type_error(type, status) === undefined;
 }
 

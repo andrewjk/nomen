@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import Type from "../nodes/Type.ts";
+import parse_function from "./parse_function.ts";
 import parse_statement from "./parse_statement.ts";
 import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
@@ -67,6 +68,14 @@ export default function parse_enum(
 		expect_close_angle(status);
 	}
 
+	// Trait conformance: `enum Shape: Stringable, Hashable { ... }`.
+	if (accept(":", status)) {
+		node.traits.push(consume(status));
+		while (accept(",", status)) {
+			node.traits.push(consume(status));
+		}
+	}
+
 	if (expect("{", status)) {
 		status.stack.push(node);
 
@@ -101,6 +110,18 @@ export default function parse_enum(
 				continue;
 			}
 			const next = status.tokens[status.i + 1]?.value;
+			// A method (`func area = (self, out int) { ... }`, optionally
+			// `pub`/`internal`): parsed like a struct method, with the enum
+			// as the `self` owner.
+			const current = peek_current(status);
+			if (
+				current === "func" ||
+				((current === "pub" || current === "internal") && next === "func")
+			) {
+				const visibility = current === "func" ? "private" : current;
+				parse_function(visibility, status);
+				continue;
+			}
 			if (peek_current(status) === "#" && ["for", "if", "switch"].includes(next ?? "")) {
 				// An enum-body pragma (`#for` generating cases, `#if`
 				// selecting them) — parsed like a struct-body member pragma;
@@ -109,7 +130,11 @@ export default function parse_enum(
 				parse_statement(status);
 				continue;
 			}
-			add_error(status, "expected a case declaration or a compile-time pragma", get_index(status));
+			add_error(
+				status,
+				"expected a case declaration, a method or a compile-time pragma",
+				get_index(status),
+			);
 			consume(status);
 		}
 

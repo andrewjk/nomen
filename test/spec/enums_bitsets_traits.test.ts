@@ -85,6 +85,42 @@ const many = Reading.batch([20, 21, 19])
 `;
 		expect(compile_main(input)).toEqual([]);
 	});
+
+	test("enum methods and traits", () => {
+		const input = `
+pub enum Shape: Stringable {
+    case circle(int radius)
+    case rect(int width, int height)
+
+    pub func area = (self, out int) {
+        return match self {
+            case .circle(r) -> 3 * r * r
+            case .rect(w, h) -> w * h
+        }
+    }
+}
+
+const shape = Shape.rect(10, 20)
+Console.write("\\{shape.area()} \\{shape.to_string()}")
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("derived copy, eq and hash", () => {
+		const input = `
+pub mv enum Event: Equatable, Hashable {
+    case log(string line)
+    case tick(int n)
+}
+
+const e = Event.log("hello")
+const c = e.copy()
+if e == c && e != Event.log("bye") {
+    Console.write("same \\{e.hash() == c.hash()}")
+}
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
 });
 
 describe("spec: checked enums", () => {

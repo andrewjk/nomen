@@ -1,4 +1,5 @@
 import BaseNode from "./BaseNode.ts";
+import type FunctionNode from "./FunctionNode.ts";
 import ParameterNode from "./ParameterNode.ts";
 import Type from "./Type.ts";
 
@@ -81,6 +82,15 @@ export default class EnumNode extends BaseNode {
 	 */
 	is_case_mono?: boolean;
 	parent_enum?: string;
+	/** Methods declared in the body (`func area = (self, out int)`). The
+	 *  checker hoists each into a free function `<Enum>__<name>` taking the
+	 *  enum as its first parameter (enum_methods.ts); `e.area()` calls it. */
+	functions: FunctionNode[];
+	/** Traits the enum conforms to (`enum Shape: Stringable { ... }`). */
+	traits: string[];
+	/** Set once enum_methods.ts has hoisted the methods and synthesized the
+	 *  derived ones (idempotent across nested block checks). */
+	methods_hoisted?: boolean;
 
 	constructor(
 		start: number,
@@ -93,6 +103,8 @@ export default class EnumNode extends BaseNode {
 		this.name = name;
 		this.cases = cases || [];
 		this.type_params = [];
+		this.functions = [];
+		this.traits = [];
 	}
 
 	get has_associated_data(): boolean {
