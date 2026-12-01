@@ -917,10 +917,10 @@ under limits these functions don't meet.
     caller-saved extension pool (x12–x15) before callee-saved registers;
   - the splice releases its loops' extension-pool claims when it ends, so
     the host's later loops can use them again.
-  A frame-homed body still splices with at most one loop: `json_read_float`
-  (two loops, float accumulators) measured +6–8% on json-serde-typed
-  spliced. Calls to `json_skip_ws` fell from 9 to 1 (json-serde) and 33 to
-  1 (json-serde-typed).
+    A frame-homed body still splices with at most one loop: `json_read_float`
+    (two loops, float accumulators) measured +6–8% on json-serde-typed
+    spliced. Calls to `json_skip_ws` fell from 9 to 1 (json-serde) and 33 to
+    1 (json-serde-typed).
 - Measured against the previous build (aarch64, interleaved, 11 rounds,
   two runs at load averages of 7–40): json-serde-typed −4% (large) and
   −2–4% (small), json-serde −1%, knucleotide −2%, regex-redux and
@@ -1008,27 +1008,27 @@ failing rows each one flips. "Flips" names rows expected to move from ✗ to ✓
 on that backend. Gains are estimates from the evidence above unless marked
 measured.
 
-| #   | Change                                                     | Backend | What it flips (with the items noted)                  | Effort |
-| --- | ---------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
-| 1   | Peephole on method bodies (**landed**)                     | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
-| 2   | C backend at `-O3` (**landed**)                            | C       | none alone (measured: nbody −14%)                     | XS     |
-| 3   | Finish the width fold (drop dead arms)                     | A       | lets items 4, 5, 11 reach container loops             | S–M    |
-| 4   | Promote params/locals by loop-weighted reads               | A       | json-serde-typed (A); json-serde (A) with 3, 5, 6     | S–M    |
-| 5   | Literal operands in compares and branches                  | A       | contributes everywhere                                | S      |
-| 6   | Inline small leaf functions on A                           | A       | json-serde, lru (A) with 1, 3–5                       | M      |
-| 7   | Branch-free BigInt limb loops                              | library | pidigits (A) with 1, 5, 12                            | S      |
-| 8   | Registers for loop-carried values; no dead frame addresses | A       | fannkuch-redux (A) with 5                             | S–M    |
-| 9   | Mirror the references' nbody/spectral-norm formulations    | source  | spectral-norm (A, C); maybe nbody (C) with 2          | S      |
-| 10  | Cheaper construction and destruction                       | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
-| 11  | Loop passes on multi-block loops                           | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
-| 12  | Carry chains as `adds` + `cinc`/`adcs`                     | A       | pidigits (A) with 7                                   | M      |
-| 13  | Subquadratic BigInt division                               | library | edigits (C); edigits (A) with 7, 11, 12               | M–L    |
-| 14  | Map layout                                                 | library | lru (A) with 1, 3–6                                   | M–L    |
-| 15  | mandelbrot: local lane arrays on the C arm                 | source  | none expected (toward Zig/Rust)                       | S      |
-| 16  | Full unrolling + SLP of small constant loop nests          | A       | nbody (A)                                             | L      |
-| 17  | Header (`_vt`) elision                                     | A, C    | merkletrees (C) with 10                               | L      |
-| 18  | Benchmark fairness corrections                             | bench   | (makes the scoreboard honest)                         | S–M    |
-| 19  | `L`-prefixed local labels                                  | A       | (profiling only)                                      | S–M    |
+| #   | Change                                                   | Backend | What it flips (with the items noted)                  | Effort |
+| --- | -------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
+| 1   | Peephole on method bodies (**landed**)                   | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
+| 2   | C backend at `-O3` (**landed**)                          | C       | none alone (measured: nbody −14%)                     | XS     |
+| 3   | Finish the width fold (drop dead arms)                   | A       | lets items 4, 5, 11 reach container loops             | S–M    |
+| 4   | Promote params/locals by loop-weighted reads             | A       | json-serde-typed (A); json-serde (A) with 3, 5, 6     | S–M    |
+| 5   | Literal operands in compares and branches (**landed**)   | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
+| 6   | Inline small leaf functions on A                         | A       | json-serde, lru (A) with 1, 3–5                       | M      |
+| 7   | Branch-free BigInt limb loops (**landed**)               | library | none alone (measured, with 8: pidigits −8%)           | S      |
+| 8   | Loop-carried registers; no dead frame addrs (**landed**) | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
+| 9   | Mirror the references' nbody/spectral-norm formulations  | source  | spectral-norm (A, C); maybe nbody (C) with 2          | S      |
+| 10  | Cheaper construction and destruction                     | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
+| 12  | Carry chains as `adds` + `cinc`/`adcs`                   | A       | pidigits (A) with 7                                   | M      |
+| 13  | Subquadratic BigInt division                             | library | edigits (C); edigits (A) with 7, 11, 12               | M–L    |
+| 14  | Map layout                                               | library | lru (A) with 1, 3–6                                   | M–L    |
+| 15  | mandelbrot: local lane arrays on the C arm               | source  | none expected (toward Zig/Rust)                       | S      |
+| 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A)                                             | L      |
+| 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
+| 18  | Benchmark fairness corrections                           | bench   | (makes the scoreboard honest)                         | S–M    |
+| 19  | `L`-prefixed local labels                                | A       | (profiling only)                                      | S–M    |
 
 S/M/L = small/medium/large. Details:
 
@@ -1078,6 +1078,20 @@ S/M/L = small/medium/large. Details:
      - `add`/`sub` with an immediate.
    - Gain: 2–4 instructions per guard. Estimated 3–8% across lru,
      pidigits, fannkuch-redux and JSON (A).
+   - **Landed** as `emit_literal_cond_branch`: `cmp`/`cmn #k` for
+     |k| ≤ 4095 on either side of the operator, and `cbz`/`cbnz` for
+     `== 0` / `!= 0`. The ×2 unroller (`asm_unroll2.ts`) now also accepts a
+     single `cbz`/`cbnz` loop guard. `tbz`/`tbnz` is **not** emitted: several
+     asm passes (store sinking, coalescing, liveness, load CSE, promotion)
+     don't treat it as a branch, and the first attempt miscompiled BigInt.
+     Teach those passes first.
+   - Measured (interleaved, A): pidigits small −2%, fannkuch-redux small
+     −3%, lru −1%; nsieve and the JSON pair are flat. knucleotide reads
+     +14%, but that is a layout artifact: the hot `count_all` loop
+     is one instruction shorter (a dropped `mov x2, #0`), and putting a
+     `nop` anywhere inside that loop restores the old time exactly, while
+     aligning or shifting the loop does not. Its code is otherwise
+     unchanged.
 6. **Inline small leaf functions on A** (§4.9).
    - Where: the leaf inliner behind IMPROVEMENTS item 11, and
      `build_inline_method.ts`.
@@ -1096,6 +1110,11 @@ S/M/L = small/medium/large. Details:
      `cset → cinc` collapse, cycle dead-move removal and ×2 unrolling all
      fire with no compiler change (§4.2, §4.5).
    - Gain: estimated 15–30% on pidigits and edigits (A), small on C.
+   - **Landed**: every limb loop is a min-length loop, then a carry/borrow-only
+     loop over the longer operand, then a single tail limb. One shared
+     `trim_len` scan replaces the per-limb `last_nonzero` tracking.
+     Measured together with item 8 (A): pidigits −8% (small and large),
+     edigits −3%.
 8. **Registers for loop-carried values; no dead frame addresses** (§4.4,
    fannkuch-redux in §3).
    - Change:
@@ -1108,6 +1127,14 @@ S/M/L = small/medium/large. Details:
      - hoist stack-array base addresses out of loops.
    - Gain: the flip loop goes from 22 to about 9 instructions. Estimated
      −20–30% on fannkuch-redux (A).
+   - **Landed** in part, in `asm_cycle_dead_moves.ts`:
+     - a register whose only in-cycle writes are the same
+       `add xR, x29, #K` is hoisted to the loop header;
+     - `ldr xT, [m]; mov xC, xT` loads straight into the carried register
+       when the staging register is dead afterwards.
+       `PROMO_REGS` and the compound-assignment address are unchanged.
+       Measured together with item 7 (A): fannkuch-redux −4%,
+       fannkuch-redux-mt −2%; binarytrees flat.
 9. **Mirror the references' own formulations** (`bench/nomen/`).
    - nbody: compute `bj_mass * mag` and `mass_i * mag` once per pair, as
      Rust does.

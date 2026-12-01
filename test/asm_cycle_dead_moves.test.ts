@@ -68,7 +68,9 @@ test("mi-loop staging leftovers are pruned, live staging kept", () => {
 	expect(text).not.toContain("mov x2, x12");
 	expect(text).not.toContain("mov x11, x9");
 	// These feed real consumers — they stay.
-	expect(text).toContain("mov x12, x0");
+	// x12's load: `ldr x0, …; mov x12, x0`, or retargeted to load x12
+	// directly with x0 still copied for the `mul` reading it.
+	expect(text).toMatch(/mov x12, x0|ldr x12, \[x9, x10, lsl #3\]/);
 	expect(text).toContain("mov x14, x0");
 	expect(text).toContain("str x12, [x9, x10, lsl #3]");
 });
@@ -308,4 +310,95 @@ pub func main = () {
 		"0 1288490188500 900",
 		true,
 	);
+});
+
+test("a staging load copied into a home register loads it directly", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"cmp x27, x15",
+		"b.ge .end_while_0",
+		"ldr x0, [x9, x27, lsl #3]",
+		"mov x16, x0",
+		"ldr x0, [x9, x15, lsl #3]",
+		"mov x17, x0",
+		"str x17, [x9, x27, lsl #3]",
+		"str x16, [x9, x15, lsl #3]",
+		"add x27, x27, #1",
+		"sub x15, x15, #1",
+		"b .while_0",
+		".end_while_0:",
+		// x0 is the return register: written here, so dead in the loop.
+		"mov x0, #0",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).toContain("ldr x16, [x9, x27, lsl #3]");
+	expect(text).toContain("ldr x17, [x9, x15, lsl #3]");
+	expect(text).not.toMatch(/mov x1[67], x0|mov x0, x1[67]/);
+});
+
+test("a staging load whose register stays live keeps its shape", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"cmp x27, x15",
+		"b.ge .end_while_0",
+		"ldr x0, [x9, x27, lsl #3]",
+		"mov x16, x0",
+		"add x14, x14, x0",
+		"str x16, [x9, x15, lsl #3]",
+		"add x27, x27, #1",
+		"b .while_0",
+		".end_while_0:",
+		"str x14, [x29, #16]",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).toContain("ldr x0, [x9, x27, lsl #3]");
+	expect(text).toContain("mov x16, x0");
+});
+
+test("a loop-invariant frame address hoists above the header", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"cmp x27, x15",
+		"b.ge .end_while_0",
+		"add x9, x29, #328",
+		"ldr x16, [x9, x27, lsl #3]",
+		"add x9, x29, #328",
+		"str x16, [x9, x15, lsl #3]",
+		"add x27, x27, #1",
+		"b .while_0",
+		".end_while_0:",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).toMatch(/add x9, x29, #328\n\.while_0:/);
+	expect(text.match(/add x9, x29, #328/g)?.length).toBe(1);
+});
+
+test("a frame address register written otherwise in the cycle stays put", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"cmp x27, x15",
+		"b.ge .end_while_0",
+		"add x9, x29, #328",
+		"ldr x16, [x9, x27, lsl #3]",
+		"add x9, x29, #64",
+		"str x16, [x9, x15, lsl #3]",
+		"add x27, x27, #1",
+		"b .while_0",
+		".end_while_0:",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).toMatch(/\.while_0:\ncmp x27, x15\nb\.ge \.end_while_0\nadd x9, x29, #328/);
+	expect(text).toContain("add x9, x29, #64");
 });

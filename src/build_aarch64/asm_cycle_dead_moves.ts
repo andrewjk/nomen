@@ -115,6 +115,8 @@ const FRAME_ADD_RE = /^add (x\d+), x29, #(\d+)$/;
 const LDR_BASE_RE = /^ldr (x\d+), \[(x\d+)(?:, #(\d+))?\]$/;
 const ALU_RE = /^(add|sub|lsl|lsr|asr|and|orr|eor|mul) (x\d+), (x\d+|xzr), (x\d+|#\d+)$/;
 const STAGING_REGS = new Set(["x0", "x1", "x2", "x9", "x10", "x11"]);
+// A plain load (no writeback): `ldr xT, [base, …]`.
+const LDR_PLAIN_RE = /^ldr (x\d+), (\[[^\]!]*\])$/;
 const ADD_RR_RE = /^add (x\d+), (x\d+), (x\d+)$/;
 const MEM_BASE_RE = /^(ldrb|strb|ldrh|strh|ldr|str) ([wx]\d+), \[(x\d+)\]$/;
 const ADDSUB_RRR_RE = /^(add|sub) (x\d+), (x\d+), (x\d+)$/;
@@ -131,6 +133,28 @@ function writes_reg(instr: AsmInstruction, reg: string): boolean {
 	return false;
 }
 
+/** Registers live just after each instruction line (exact CFG liveness),
+ *  for the folds that need to know a staging register dies. */
+function live_after_lines(a: Analysis): (RegMask | null)[] {
+	const after: (RegMask | null)[] = Array.from({ length: a.lines.length }, () => null);
+	const live: RegMask = new Uint32Array(MASK_WORDS);
+	for (const blk of a.blocks) {
+		live.fill(0);
+		for (const s of blk.succ) mask_or(live, a.live_in[s]);
+		for (let i = blk.end; i >= blk.start; i--) {
+			if (a.kind[i] !== "instr") continue;
+			after[i] = live.slice();
+			const instr = a.parsed[i];
+			if (!instr) {
+				mask_or(live, ALL_MASK);
+				continue;
+			}
+			transfer_mask(instr, live);
+		}
+	}
+	return after;
+}
+
 /** Sound-by-construction rewrites on in-cycle lines, each leaving a def the
  *  liveness round then prices (the next round deletes it when dead):
  *  - `mov xT, #k` + `cmp xA, xT` → `cmp xA, #k` (k ≤ 4095): the literal
@@ -143,7 +167,11 @@ function writes_reg(instr: AsmInstruction, reg: string): boolean {
  *    xT is.
  *  - `add xT, xA, xB` + `ldrb|strb|… r, [xT]` → `… r, [xA, xB]`.
  *  Returns the number of lines changed. */
-function fold_cycle_lines(out: string[], in_cycle: boolean[]): number {
+function fold_cycle_lines(
+	out: string[],
+	in_cycle: boolean[],
+	live_after: (RegMask | null)[],
+): number {
 	let changed = 0;
 	const next_instr = (from: number, skip_mov_imm_not: string | null): number => {
 		let j = from + 1;
@@ -260,6 +288,26 @@ function fold_cycle_lines(out: string[], in_cycle: boolean[]): number {
 					}
 				}
 			}
+		}
+		m = LDR_PLAIN_RE.exec(t);
+		if (m) {
+			// `ldr xT, [mem]` + `mov xC, xT` → `ldr xC, [mem]` + `mov xT, xC`:
+			// the same retarget as the ALU form below (the swap keeps both
+			// registers holding the loaded value; the copy back is dead
+			// whenever xT is). The address is read before the load writes.
+			const j = next_instr(i, null);
+			if (j < 0) continue;
+			const mv = MOV_REG_RE.exec(out[j].trim());
+			if (!mv || mv[2] !== m[1] || !STAGING_REGS.has(m[1]) || STAGING_REGS.has(mv[1])) continue;
+			if (mv[1] === "x29" || mv[1] === "x30") continue;
+			// Only when xT dies at the copy: otherwise the swap keeps both
+			// registers live and just moves the copy.
+			const la = live_after[j];
+			if (!la || xw_live(la, m[1])) continue;
+			out[i] = `ldr ${mv[1]}, ${m[2]}`;
+			out[j] = `mov ${m[1]}, ${mv[1]}`;
+			changed++;
+			continue;
 		}
 		m = ALU_RE.exec(t);
 		if (m) {
@@ -534,6 +582,54 @@ function analyze(code: string): Analysis | null {
 	return { lines, parsed, kind, blocks, line_block, live_in, cycles };
 }
 
+/** Loop-invariant frame addresses: in a validated cycle (no calls, header
+ *  entered only by fall-through or its own back-edges), a register whose
+ *  every in-cycle write is the same `add xR, x29, #K` and which is not live
+ *  into the header holds that address on every path through the body. One
+ *  copy moves to the preheader (just above the header label) and the
+ *  in-cycle copies go — fannkuch's flip loop recomputed its stack array's
+ *  base before each access. Returns the number of cycles changed. */
+function hoist_cycle_frame_addresses(a: Analysis, out: string[]): number {
+	let changed = 0;
+	for (const { head, end } of a.cycles) {
+		const head_live = a.live_in[a.line_block[head]];
+		const defs = new Map<string, { text: string; lines: number[]; ok: boolean }>();
+		for (let i = head + 1; i <= end; i++) {
+			const instr = a.parsed[i];
+			if (!instr) continue;
+			const t = out[i].trim();
+			const fm = FRAME_ADD_RE.exec(t);
+			if (fm) {
+				const d = defs.get(fm[1]);
+				if (!d) defs.set(fm[1], { text: t, lines: [i], ok: true });
+				else if (d.text !== t) d.ok = false;
+				else d.lines.push(i);
+				continue;
+			}
+			for (const [reg, d] of defs) {
+				if (writes_reg(instr, reg)) d.ok = false;
+			}
+			// A write before the first frame add of a register also counts.
+			for (const r of exact_defs(instr)) {
+				const x = `x${r.slice(1)}`;
+				if (!defs.has(x)) defs.set(x, { text: "", lines: [], ok: false });
+			}
+		}
+		const hoisted: string[] = [];
+		for (const [reg, d] of defs) {
+			if (!d.ok || d.lines.length === 0 || reg === "x29" || reg === "x30") continue;
+			if (xw_live(head_live, reg)) continue;
+			for (const i of d.lines) out[i] = "";
+			hoisted.push(d.text);
+		}
+		if (hoisted.length > 0) {
+			out[head] = `${hoisted.join("\n")}\n${out[head]}`;
+			changed++;
+		}
+	}
+	return changed;
+}
+
 export function eliminate_dead_cycle_moves(code: string): string {
 	if (!cycle_dead_moves_on) return code;
 	// Function chunks, split ONCE. Control flow cannot cross a `ret`, so
@@ -561,6 +657,7 @@ export function eliminate_dead_cycle_moves(code: string): string {
 		}
 	}
 	let any_change = false;
+	const chunks: string[] = [];
 	for (let c = 0; c < starts.length; c++) {
 		const start = starts[c];
 		const end = c + 1 < starts.length ? starts[c + 1] : lines.length;
@@ -576,7 +673,10 @@ export function eliminate_dead_cycle_moves(code: string): string {
 			const out = a.lines.slice();
 			// Folds first; when any fired, re-analyze before pricing
 			// deletions (the liveness above predates the rewrites).
-			if (fold_cycle_lines(out, in_cycle) > 0) {
+			if (
+				fold_cycle_lines(out, in_cycle, live_after_lines(a)) > 0 ||
+				hoist_cycle_frame_addresses(a, out) > 0
+			) {
 				chunk_text = out.join("\n");
 				chunk_changed = true;
 				continue;
@@ -620,15 +720,9 @@ export function eliminate_dead_cycle_moves(code: string): string {
 			chunk_text = out.join("\n");
 			chunk_changed = true;
 		}
-		if (chunk_changed) {
-			const new_lines = chunk_text.split("\n");
-			// Deletions blank lines in place — the chunk line count is
-			// stable, but stay defensive against a shorter/longer chunk.
-			for (let i = 0; i < end - start && i < new_lines.length; i++) {
-				lines[start + i] = new_lines[i];
-			}
-			any_change = true;
-		}
+		// The hoist inserts lines, so chunks are reassembled by text.
+		chunks.push(chunk_changed ? chunk_text : lines.slice(start, end).join("\n"));
+		if (chunk_changed) any_change = true;
 	}
-	return any_change ? lines.join("\n") : code;
+	return any_change ? chunks.join("\n") : code;
 }
