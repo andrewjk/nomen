@@ -138,6 +138,41 @@ pub func main = () {
 `;
 		await build_and_check_output(input, "weak_handle_field_shape", "7\n", true);
 	});
+
+	test("aarch64 destroys skip the registry until a handle exists, then invalidate", async () => {
+		const input = `
+import System
+${widget}
+pub func main = () {
+	var Box<Cell> a = Box<Cell>(Cell(1))
+	a = Box<Cell>(Cell(2))
+	var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a)
+	a = Box<Cell>(Cell(3))
+	var Box<Cell>? after = h.get()
+	if after != null {
+		Console.write_line("stale")
+	} else {
+		Console.write_line("gone")
+	}
+}
+`;
+		const parsed = parse_raw(input, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const built = build(parsed.root, { arch: "aarch64", audit: true });
+		// The registry's empty-table test is inline: the invalidate call is
+		// branched over while no handle was ever made.
+		expect(built.code).toMatch(
+			/ldr x9, \[x9\]\ncbz x9, (\.Lnoweak_\w+)\nbl ___nomen_weak_invalidate\n\1:/,
+		);
+		// The first destroy runs with an empty registry, the second
+		// invalidates the live handle.
+		await check_output(
+			"weak_handle_guarded_destroy_a64",
+			built,
+			"destroying\ndestroying\ngone\ndestroying\n",
+			{ arch: "aarch64", audit: true },
+		);
+	});
 });
 
 describe("WeakHandle: errors", () => {

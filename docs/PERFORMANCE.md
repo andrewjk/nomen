@@ -338,7 +338,8 @@ large size, why it is slower where it is, and what would fix it. Numbers in
     differs is Nomen's own code: about 200 samples on C against about 580
     on A. On A, `check_node`, `create_tree`, `TreeNode_destroy`,
     `TreeNode_init` and `__nomen_weak_invalidate` are all out-of-line
-    calls; the last returns at once and still takes 4.1%.
+    calls; the last returns at once and still takes 4.1% (now guarded
+    inline: see §5, weak-handle invalidation).
   - **Out-of-line constructors (A)** (now inlined: §4.6). Each node calls
     `TreeNode_init` and `Box_TreeNode_init`. `TreeNode_init` is a 13-instruction leaf that saves
     an unused `x19`, stores the header word twice (`str xzr, [x0]`, then
@@ -355,8 +356,8 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   elide known-null drop paths. Known-null elision removes per-node branches
   on both backends, so it is the item that can cover C's 3–6%.
   Building C at `-O3` (item 2) measured −3% to −4%, which brings C level
-  with Zig: a tie, not yet a win. On A, item 6 also removes the
-  `__nomen_weak_invalidate` call per Box destroy. Header elision (item 17)
+  with Zig: a tie, not yet a win. On A, item 6 removed the
+  `__nomen_weak_invalidate` call per Box destroy (§5). Header elision (item 17)
   is secondary here.
 
 ### merkletrees — trees plus hashing
@@ -863,7 +864,7 @@ On A, these all remain calls, and they appear by name in the profiles:
 - `int_hash`: 2.8% of lru (now inlined: the numeric `hash` methods are
   `inline`, so `Map<int, _>` hashes with one `and`);
 - `TreeNode_init`: 3.8% of binarytrees (now inlined: §4.6);
-- `__nomen_weak_invalidate`: 4.1% of binarytrees.
+- `__nomen_weak_invalidate`: 4.1% of binarytrees (now guarded inline: §5).
 
 The A backend does inline some leaves (IMPROVEMENTS item 11, `mbrot`), but
 under limits these functions don't meet.
@@ -901,8 +902,8 @@ under limits these functions don't meet.
   lose one call each and read +1–3%, at load averages of 40–90).
 - `json_skip_ws`'s own loop is now register-resident (§4.7). It is still
   a call (a free function with a `string` and a `ref int` param, which the
-  free-function path refuses), as is `__nomen_weak_invalidate`.
-  `TreeNode_init` now inlines (§4.6). Splicing
+  free-function path refuses). `TreeNode_init` now inlines (§4.6), and
+  `__nomen_weak_invalidate` is skipped inline while no handle exists (§5). Splicing
   alone doesn't close lru: its probe loop still re-derives the buffer
   pointers each iteration and stages through x0, where clang hoists them.
 
@@ -931,8 +932,13 @@ under limits these functions don't meet.
   first assignment removes them statically.
 - **Weak-handle invalidation.** Every `Box` destroy calls
   `__nomen_weak_invalidate`.
-  - With no weak handles in the program it returns at once, so the cost is
-    one call on A (clang inlines the check on C).
+  - With no weak handles in the program it returns at once. On A the
+    destroy prologue now makes that test itself (`adrp`/`add`/`ldr` of
+    `__nomen_weak_slots`, then `cbz` over the call), so the call is gone
+    until the first handle is made; clang already inlined the check on C.
+    Measured against the previous build (aarch64, interleaved, 11 rounds,
+    load averages 30–180): binarytrees −1% to −3%, merkletrees −2.5% to
+    −3.6%, binarytrees-mt −4% to −5%.
   - Once any weak handle exists, it takes a mutex and scans every weak slot,
     O(handles) per free.
   - No benchmark uses weak handles, but a per-object slot index would make
@@ -1054,8 +1060,7 @@ S/M/L = small/medium/large. Details:
      `build_inline_method.ts`.
    - Change: raise its limits so the functions in §4.9 qualify. For
      `__nomen_weak_invalidate`, inline its "no weak handles" guard at each
-     call site (a global load and a `cbz`), or omit the call when the
-     program never creates a weak handle.
+     call site (a global load and a `cbz`) — landed (§5).
    - Gain, from the profiles: about 10% of json-serde, 4% of binarytrees,
      plus the call per lookup in lru.
 7. **Branch-free BigInt limb loops** (library).

@@ -1,5 +1,4 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
-import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import array_struct_name from "../build_c/utils/array_struct.ts";
 import {
 	has_destroy,
@@ -28,7 +27,7 @@ import build_foreign from "./build_foreign.ts";
 import build_function_node, { peephole_function_body } from "./build_function_node.ts";
 import build_node from "./build_node.ts";
 import { check_c_fallback } from "./build_raw_node.ts";
-import { ensure_runtime_for_method_a64, ensure_weak_runtime_a64 } from "./build_spawn_node.ts";
+import { emit_weak_invalidate_a64, ensure_runtime_for_method_a64 } from "./build_spawn_node.ts";
 import { build_body_with_cursor } from "./emit_nir.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_free } from "./utils/audit.ts";
@@ -38,6 +37,7 @@ import {
 	emit_field_destroys,
 	release_heap_string_fields,
 } from "./utils/auto_destroy.ts";
+import borrowed_string_params from "./utils/borrowed_string_params.ts";
 import { ensure_box_clone_aarch64 } from "./utils/box_clone.ts";
 import {
 	emit_descriptor_address,
@@ -521,11 +521,9 @@ function build_destroy_function(node: StructNode, func: FunctionNode, status: Bu
 	emit_asm(status, `mov x19, x0\n`);
 	// STRUCT_PLAN_3 N3: a class instance's destroy invalidates every
 	// WeakHandle slot holding it (generation bump). x0 still holds self
-	// here; x19 is the body's parked self.
+	// here (`mov x19, x0` only copied it).
 	if (node.is_class) {
-		ensure_weak_runtime_a64(status);
-		emit_asm(status, `mov x0, x19\n`);
-		emit_asm(status, `bl ___nomen_weak_invalidate\n`);
+		emit_weak_invalidate_a64(status, func_label);
 	}
 
 	status.function_param_regs = new Map();
@@ -659,11 +657,9 @@ function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
 	emit_asm(status, `mov x19, x0\n`);
 	// STRUCT_PLAN_3 N3: a class instance's destroy invalidates every
 	// WeakHandle slot holding it (generation bump). x0 still holds self
-	// here; x19 is the body's parked self.
+	// here (`mov x19, x0` only copied it).
 	if (node.is_class) {
-		ensure_weak_runtime_a64(status);
-		emit_asm(status, `mov x0, x19\n`);
-		emit_asm(status, `bl ___nomen_weak_invalidate\n`);
+		emit_weak_invalidate_a64(status, func_label);
 	}
 
 	status.function_param_regs = new Map();
@@ -2994,7 +2990,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			const old_ref_class_slots = status.ref_class_slots;
 			const old_view_params = status.function_view_params;
 			const old_function_param_types = status.function_param_types;
-		const old_borrowed_string_params = status.function_borrowed_string_params;
+			const old_borrowed_string_params = status.function_borrowed_string_params;
 			const old_struct_param_slots = status.function_struct_param_slots;
 			const old_class_vars = status.class_vars;
 			const old_function_array_params = status.function_array_params;
@@ -3005,7 +3001,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			status.stack_size = 0;
 			status.stack_offsets = new Map();
 			status.function_param_types = new Map();
-		status.function_borrowed_string_params = borrowed_string_params(func.params);
+			status.function_borrowed_string_params = borrowed_string_params(func.params);
 			status.function_struct_param_slots = new Set();
 			status.class_vars = new Set(status.class_vars ?? []);
 
@@ -3313,7 +3309,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			status.ref_class_slots = old_ref_class_slots;
 			status.function_view_params = old_view_params;
 			status.function_param_types = old_function_param_types;
-		status.function_borrowed_string_params = old_borrowed_string_params;
+			status.function_borrowed_string_params = old_borrowed_string_params;
 			status.function_struct_param_slots = old_struct_param_slots;
 			status.class_vars = old_class_vars;
 			status.function_array_params = old_function_array_params;

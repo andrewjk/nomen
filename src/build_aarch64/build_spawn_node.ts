@@ -3,6 +3,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import { emit_asm } from "./utils/code_buffer.ts";
 
 /**
  * Pool infrastructure emitted as file-scope C on the first spawn.
@@ -431,7 +432,34 @@ export function ensure_weak_runtime_a64(status: BuildStatus): void {
 	status.weak_runtime_emitted = true;
 	if (status.emit_mode === "system") return;
 	if (!status.file_scope_c) status.file_scope_c = "";
-	status.file_scope_c += WEAK_HEADER;
+	// The slot table has external linkage here: class destroys test it
+	// inline (`weak_invalidate_guard_a64`) and only call
+	// `__nomen_weak_invalidate` once a handle has ever been made.
+	status.file_scope_c += WEAK_HEADER.replace(
+		"static nomen_weak_slot *__nomen_weak_slots",
+		"nomen_weak_slot *__nomen_weak_slots",
+	);
+}
+
+/**
+ * The class `#destroy` invalidate hook (STRUCT_PLAN_3 N3), with the
+ * registry's own empty-table early return hoisted inline: the call is
+ * skipped while `__nomen_weak_slots` is NULL — no WeakHandle was ever
+ * made — which is every destroy in a program that never makes one
+ * (binarytrees' Box frees). x0 holds self on entry; x9 is scratch.
+ */
+export function emit_weak_invalidate_a64(status: BuildStatus, func_label: string): void {
+	ensure_weak_runtime_a64(status);
+	const skip = `.Lnoweak_${func_label}`;
+	emit_asm(
+		status,
+		`adrp x9, ___nomen_weak_slots@PAGE\n` +
+			`add x9, x9, ___nomen_weak_slots@PAGEOFF\n` +
+			`ldr x9, [x9]\n` +
+			`cbz x9, ${skip}\n` +
+			`bl ___nomen_weak_invalidate\n` +
+			`${skip}:\n`,
+	);
 }
 
 export function ensure_concurrency_runtime_a64(status: BuildStatus): void {
