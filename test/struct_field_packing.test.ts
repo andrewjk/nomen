@@ -201,7 +201,7 @@ pub func main = (Init init) {
 	l.push(Rec("b", false, List<int>(), true))
 	var int i = 0
 	while i < l.length; i += 1 {
-		var Rec r = l.at(i)
+		var Rec r = l.at(i).copy()
 		r.xs.push(40 + i)
 		var string line = r.name + ":" + r.xs.length.to_string()
 		if r.hot { line = line + "h" }

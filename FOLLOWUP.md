@@ -871,25 +871,18 @@ an EVFILT_PROC kqueue event, so `wait` can park too.
 
 ## Implicit copies that remain
 
-Array element reads of a `mv` struct (`var s = a.at(0)`) and moving a borrowed
-string parameter (`f(mv s)`, `["-c", mv command]`) now require `.copy()`. Three
-implicit copies remain, all released in 0.16.0 or matching released behavior:
+Owning an element read of a `mv` struct (`Array`, `List`, `Map.get_or_panic`)
+and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
+`mv` / `ref`). What still copies silently:
 
-- **`List`/`Map` element reads copy a `mv` struct.** `var s = l.at(0)` deep-copies
-  through `Buffer.load` (or borrows via `slot_ptr` until a mutation reverts it to
-  a copy — `revert_element_borrow_decl`), while the same read from an `Array` is
-  now an error. Making them match means rejecting the owning `List`/`Map` read
-  (or an `Array.slot_ptr` borrow so `const s = a.at(0)` can be a free borrow).
-- **A `mv enum` copies into containers.** `List.push(ev)` and `Channel.send(ev)`
-  deep-copy its payloads; there is no `Event.copy()` and `mv Event` parameters are
-  rejected ("mv is only allowed for class, trait, or mv struct types"), so
-  requiring a spelled copy needs a `copy()` for `mv enum`s first.
-- **Chained element reads copy internally.** `a.at(0).m.get_or(...)` hoists the
-  element into a `_recv_N` temp that deep-copies it (`check_access_node.ts`);
-  an `Array` slot borrow would remove the copy.
+- **`Map.get(k)` and `List.at_or(i, d)`** hand back an owning copy (no slot
+  borrow exists for a zero-on-miss or defaulted read), so they stay exempt.
+- **A for-of over a `List` whose body touches the container** keeps an owning
+  per-iteration copy of each `mv` element (`is_loop_iterator` is exempt from
+  the element-read error).
 
 The backend support for copying a borrowed string param into an array literal
-(79ea455d, `borrowed_string_params.ts`) is now unreachable from checked code.
+(79ea455d, `borrowed_string_params.ts`) is unreachable from checked code.
 
 ## aarch64: passing an `Array<S>` field as an argument reads garbage
 

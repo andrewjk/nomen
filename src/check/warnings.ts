@@ -317,6 +317,9 @@ function warn_var_not_changed(decl: DeclarationNode, locals: Locals, status: Che
 	if (decl.declaration !== "var" || !decl.value) return;
 	if (decl.is_loop_iterator) return;
 	if (decl.type?.is_ref) return;
+	// A `ref` element borrow (`ref s = list.at(0)`) has no `const` spelling:
+	// a plain binding of the read would be a copy.
+	if (decl.is_ref_binding) return;
 	if (is_discard(decl.name)) return;
 	if (locals.assigned.has(decl.name)) return;
 	// A `ref self` method call mutates the receiver even though the binding is

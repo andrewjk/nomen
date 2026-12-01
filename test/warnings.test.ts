@@ -231,6 +231,26 @@ main()
 		);
 	});
 
+	test("a ref element borrow does not suggest const", () => {
+		// \`const r = list.at(0)\` would be an owning copy of the element.
+		const input = `
+import System
+mv struct S {
+	mv Map<string, int> m
+}
+func main = () {
+	var l = List<S>()
+	l.push(S(Map<string, int>()))
+	ref r = l.at(0)
+	Console.write("\\{r.m.length}")
+}
+main()
+`;
+		expect(warning_messages(input)).not.toContain(
+			"Variable 'r' is never changed, consider using const",
+		);
+	});
+
 	test("var that is reassigned does not warn", () => {
 		const input = `
 import System

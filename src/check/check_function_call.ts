@@ -1175,6 +1175,21 @@ export default function check_function_call(
 			!arg_is_fresh_literal
 		) {
 			add_error(status, `Missing 'mv' keyword for mv parameter '${func_param.name}'`, param.start);
+		} else if (
+			func_param.is_moved &&
+			!has_mov_keyword &&
+			arg_is_owned_value &&
+			arg_is_owning_enum(param, status)
+		) {
+			// A `mv enum` owns its payloads: handing one to a `mv` parameter
+			// (`list.push(ev)`, `channel.send(ev)`) moves it or copies it, and
+			// the caller spells which.
+			const name = (param as ValueNode).value;
+			add_error(
+				status,
+				`Missing 'mv' keyword for mv parameter '${func_param.name}' — pass 'mv ${name}' to move the enum in, or '${name}.copy()' to keep it`,
+				param.start,
+			);
 		} else if (!func_param.is_moved && has_mov_keyword) {
 			add_error(
 				status,
@@ -2776,4 +2791,11 @@ function fixed_array_field_arg(
 		!t.is_view &&
 		!t.is_nullable_array
 	);
+}
+
+/** Whether `arg` is a value of a `mv enum` with payloads (it owns them). */
+function arg_is_owning_enum(arg: BaseNode, status: CheckStatus): boolean {
+	const type = type_from_value_node(arg, status);
+	if (!type.name || type.is_array || type.is_nullable || type.is_ref) return false;
+	return status.enums.some((e) => e.name === type.name && e.is_owning && e.has_associated_data);
 }

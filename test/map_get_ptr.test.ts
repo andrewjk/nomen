@@ -71,7 +71,7 @@ pub func main = (Init init) {
 	m.set(5, mv h)
 	ref Holder slot = m.get_or_panic(5)
 	slot.vals.push(9)
-	var Holder copy = m.get_or_panic(5)
+	var Holder copy = m.get_or_panic(5).copy()
 	Console.write("\\{copy.vals.at_or(0, -1)} \\{copy.vals.at_or(1, -1)} \\{copy.vals.length}")
 }
 `;

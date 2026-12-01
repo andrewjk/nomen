@@ -854,23 +854,26 @@ the source stays valid. **Creating a new owner from an existing value is
 spelled**: a binding, an assignment, an owning-field store, or a `mv`
 parameter pass spells `mv` to transfer (the source is invalidated — using it
 again is a "used after mv" error) or `.copy()` to duplicate it. A fresh
-temporary — a constructor call, a literal, a call result, an element read —
-moves in implicitly: it exists only to initialize. The table is the per-type
+temporary — a constructor call, a literal, a call result — moves in
+implicitly: it exists only to initialize. An element read is not a temporary
+for an owning type: `list.at(0)` names the slot, so owning one spells
+`.copy()` (or binds the slot in place with `ref`), and a chained read
+(`list.at(0).m.copy()`) copies only what it reaches. The table is the per-type
 detail of those two rules (which types can copy at all, and what each
 operation does); the compiler's error messages name the fix whenever a silent
 copy of an owning value is rejected:
 
-| Type                                                | Binding / assignment — creates an owner                                                                            | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                          |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                               | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                          |
-| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                           | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` copies the element out           |
-| Copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                                  | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                         |
-| `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                               | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly |
-| `Box<T>`                                            | move only: `mv t = b`                                                                                              | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                     |
-| Array (`T[]`)                                       | copy                                                                                                               | passes (the parameter is const — mutation needs `ref`); a `mv` parameter + `mv xs` hands the buffer over | banned — arrays are heap-backed                             | `.at(i)` copies the element out                                                                     |
-| `ref` (an alias to a heap instance)                 | aliases a `Box<T>`/class held in a `var` — both names see writes; no ownership through it (`mv` the owner instead) | only into a `ref` parameter, `ref` spelled at the call site — writes land in the caller's variable       | banned — borrowed references are not owned                  | —                                                                                                   |
-| `view` (a borrowed slice)                           | re-binds the borrow                                                                                                | only into a `view T` parameter — `.to_string()` materializes an owned copy for `T`                       | banned — views are borrowed slices                          | —                                                                                                   |
-| Closure / func value                                | moves implicitly — the donor is invalidated; no `mv` spelling                                                      | passes (the donor keeps it)                                                                              | moved — the donor is invalidated                            | —                                                                                                   |
+| Type                                                | Binding / assignment — creates an owner                                                                            | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                               | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
+| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                           | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` copies the element out                                                                                                      |
+| Copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                                  | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
+| `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                               | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
+| `Box<T>`                                            | move only: `mv t = b`                                                                                              | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
+| Array (`T[]`)                                       | copy                                                                                                               | passes (the parameter is const — mutation needs `ref`); a `mv` parameter + `mv xs` hands the buffer over | banned — arrays are heap-backed                             | `.at(i)` copies the element out                                                                                                                                                                |
+| `ref` (an alias to a heap instance)                 | aliases a `Box<T>`/class held in a `var` — both names see writes; no ownership through it (`mv` the owner instead) | only into a `ref` parameter, `ref` spelled at the call site — writes land in the caller's variable       | banned — borrowed references are not owned                  | —                                                                                                                                                                                              |
+| `view` (a borrowed slice)                           | re-binds the borrow                                                                                                | only into a `view T` parameter — `.to_string()` materializes an owned copy for `T`                       | banned — views are borrowed slices                          | —                                                                                                                                                                                              |
+| Closure / func value                                | moves implicitly — the donor is invalidated; no `mv` spelling                                                      | passes (the donor keeps it)                                                                              | moved — the donor is invalidated                            | —                                                                                                                                                                                              |
 
 - **Bare passes are reads.** A bare argument never changes the caller's
   ownership — the donor stays valid — so the pass column only differs from
@@ -5132,10 +5135,10 @@ jobs.send(Job("crop", 1))      // a temporary needs no `mv`
 var next = jobs.receive()      // the receiver owns next.label
 ```
 
-A `mv enum` keeps the enum copy convention: `send` deep-copies its payloads
-into the queue (the sender keeps its own value) and `receive` hands the copy
-to the receiver. Its payloads must be copyable — a `mv` struct payload needs a
-`copy` — or the channel is a compile error.
+A `mv enum` owns its payloads, so sending a named one spells what happens to
+it, like a `mv` struct: `mv` moves it in, `.copy()` sends a copy and keeps the
+original. Its payloads must be copyable — a `mv` struct payload needs a `copy`
+— or the channel is a compile error.
 
 ```
 mv enum Event {
@@ -5145,8 +5148,9 @@ mv enum Event {
 
 var events = Channel<Event>()
 var hello = Event.log("hello")
-events.send(hello)             // a copy goes in; hello is still usable
-events.send(Event.tick(1))
+events.send(hello.copy())      // a copy goes in; hello is still usable
+events.send(mv hello)          // hello is moved
+events.send(Event.tick(1))     // a temporary needs no `mv`
 
 var first = events.receive()   // the receiver owns its own "hello"
 ```

@@ -4,6 +4,7 @@ import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type Type from "../../nodes/Type.ts";
+import { element_slot_load } from "../check_declaration_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_owning_struct_type_requiring_move, struct_owns_non_string_heap } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -24,9 +25,23 @@ export function element_read_owner_error(
 	value: BaseNode | undefined,
 	type: Type | undefined,
 	status: CheckStatus,
+	binding = false,
 ): string | undefined {
 	const struct = owning_element_read_struct(value, type, status);
-	if (!struct) return undefined;
+	if (!struct) {
+		// A `List`/`Map` read (`l.at(0)`, `m.get_or_panic(k)`) deep-copies
+		// through `Buffer.load`: the copy is real, but it must be spelled
+		// too — or the slot bound in place with `ref`.
+		const container = owning_container_read(value, type, status);
+		if (!container) return undefined;
+		const owner = owning_mv_struct(type!, status);
+		const has_copy = !!owner?.functions.some((f) => f.name === "copy");
+		const ref_hint = "bind the element in place with 'ref'";
+		const fix = has_copy
+			? `use .copy()${binding ? `, or ${ref_hint}` : ""}`
+			: `it has no copy() — ${binding ? ref_hint : "read its fields in place"}`;
+		return `cannot copy '${type!.name}' out of a ${container} by value — it owns heap resources; ${fix}`;
+	}
 	const has_copy = struct.functions.some((f) => f.name === "copy");
 	return has_copy
 		? `cannot copy '${type!.name}' out of an array by value — it owns heap resources; use .copy()`
@@ -59,6 +74,34 @@ export function is_array_element_borrow(
 	status: CheckStatus,
 ): boolean {
 	return !!owning_element_read_struct(value, type, status);
+}
+
+/**
+ * The container kind (`List`, `Map`) when `value` is a slot-borrowable
+ * element read (`l.at(i)`, `m.get_or_panic(k)`) of an owning `mv` struct.
+ */
+function owning_container_read(
+	value: BaseNode | undefined,
+	type: Type | undefined,
+	status: CheckStatus,
+): string | undefined {
+	if (!value || !type?.name) return undefined;
+	if (type.is_array || type.is_nullable || type.is_view || type.is_ref) return undefined;
+	const call = element_slot_load(value, status);
+	if (!call || call.owned_return || call.is_element_slot_load) return undefined;
+	if (!owning_mv_struct(type, status)) return undefined;
+	const target_type = type_from_value_node((value as AccessNode).target, status);
+	return target_type.name?.split("_")[0] || "container";
+}
+
+function owning_mv_struct(type: Type, status: CheckStatus) {
+	if (built_in_types.includes(type.name)) return undefined;
+	if (!is_owning_struct_type_requiring_move(type, status)) return undefined;
+	const struct_name = type.type_args?.length ? mono_type_name(type) : type.name;
+	const struct = status.structs.find((s) => s.name === struct_name);
+	if (!struct?.is_owning || struct.is_simple_type || struct.is_class) return undefined;
+	if (!struct_owns_non_string_heap(struct, status, new Set())) return undefined;
+	return struct;
 }
 
 function owning_element_read_struct(

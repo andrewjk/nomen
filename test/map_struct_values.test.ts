@@ -141,12 +141,12 @@ mv struct Wrap {
 pub func main = (Init init) {
 	var m = Map<string, Mixed>()
 	m.set("a", Mixed(true, 'x', 1.5, null, "ok", Color.green))
-	var Mixed a = m.get_or_panic("a")
+	ref Mixed a = m.get_or_panic("a")
 	Console.write("\\{a.flag} \\{a.letter} \\{a.ratio} \\{a.label} \\{a.c == Color.green}")
 
 	var w = Map<string, Wrap>()
 	w.set("b", Wrap(Mixed(false, 'y', 2.25, Box<Count>(Count(3)), "deep", Color.red)))
-	var Wrap b = w.get_or_panic("b")
+	ref Wrap b = w.get_or_panic("b")
 	Console.write(" \\{b.m.label}")
 	var Box<Count>? held = b.m.extra
 	if held != null {
@@ -200,8 +200,8 @@ pub func main = (Init init) {
 	var m = Map<string, Holds>()
 	m.set("a", Holds(Box<int>(7), 5))
 	m.set("b", Holds(Box<int>(9), 2))
-	var Holds ha = m.get_or_panic("a")
-	var Holds hb = m.get_or_panic("b")
+	ref Holds ha = m.get_or_panic("a")
+	ref Holds hb = m.get_or_panic("b")
 	Console.write("\\{ha.b},\\{ha.n} \\{hb.b},\\{hb.n} \\{m.length}")
 }
 `;
@@ -228,7 +228,7 @@ mv struct Wrap {
 pub func main = (Init init) {
 	var w = Map<string, Wrap>()
 	w.set("k", Wrap(Holds(Box<int>(4), 1), "t"))
-	var Wrap v = w.get_or_panic("k")
+	ref Wrap v = w.get_or_panic("k")
 	Console.write("\\{v.h.b},\\{v.h.n},\\{v.tag}")
 }
 `;

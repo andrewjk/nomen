@@ -60,7 +60,7 @@ g.items.push(2)
 groups.push(mv g)
 var int total = 0
 for i of 0 .. groups.length {
-  var Group copy = groups.at(i)
+  var Group copy = groups.at(i).copy()
   total = total + copy.items.length
 }
 Console.write("\\{total}")

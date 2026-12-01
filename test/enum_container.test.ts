@@ -64,7 +64,7 @@ xs.push(Maybe.some("first"))
 var Maybe second = Maybe.some("second")
 var int i = 0
 if i >= 0 && i < xs.length {
-  xs.set(i, second)
+  xs.set(i, mv second)
 }
 match xs.at_or(0, Maybe.none) {
   case .some(v) -> Console.write("got:\\{v}")

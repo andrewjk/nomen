@@ -60,7 +60,7 @@ pub func main = () {
 	);
 });
 
-test("binding a List element after a later push", async () => {
+test("binding a List element .copy() before a later push", async () => {
 	await build_and_check_output(
 		`import System
 
@@ -71,7 +71,7 @@ pub func main = () {
 	m.set("a", 1)
 	var l = List<S>()
 	l.push(S(m.copy()))
-	const s = l.at(0)
+	const s = l.at(0).copy()
 	l.push(S(m.copy()))
 	Console.write_line("\\{s.m.get_or("a", 0)} \\{l.length}")
 }
@@ -130,7 +130,7 @@ pub func main = () {
 	);
 });
 
-test("List and Map element reads are copies on every target", async () => {
+test("List and Map element .copy() reads on every target", async () => {
 	await build_and_check_output(
 		`import System
 
@@ -144,14 +144,14 @@ pub func main = () {
 	m.set("a", 1)
 	var l = List<S>()
 	l.push(S(m.copy(), 1))
-	var s = l.at(0)
+	var s = l.at(0).copy()
 	s.m.set("b", 2)
 	s.n = 5
 	var t = l.at_or(0, S(Map<string, int>(), 0))
 	t.n = 7
 	var mm = Map<string, S>()
 	mm.set("k", S(m.copy(), 1))
-	var u = mm.get_or_panic("k")
+	var u = mm.get_or_panic("k").copy()
 	u.n = 9
 	Console.write_line("\\{s.m.get_or("b", 0)} \\{l.at(0).m.get_or("b", 0)} \\{l.at(0).n} \\{mm.get_or_panic("k").n}")
 }
@@ -187,6 +187,33 @@ func pick = (S[] xs: xs.length == 2, mv out S) {
 }
 `);
 	expect(parsed.errors.map((e) => e.message)).toEqual([COPY_ERROR]);
+});
+
+test("binding, assigning or returning a List or Map element without .copy() is an error", () => {
+	const message = (container: string, binding: boolean) =>
+		`cannot copy 'S' out of a ${container} by value — it owns heap resources; use .copy()` +
+		(binding ? ", or bind the element in place with 'ref'" : "");
+	const cases: [string, string[]][] = [
+		["const s = l.at(0)", [message("List", true)]],
+		["var s = S(Map<string, int>())\n\ts = l.at(0)", [message("List", false)]],
+		['const s = mm.get_or_panic("k")', [message("Map", true)]],
+		// The spelled forms: a copy, or the slot itself.
+		["const s = l.at(0).copy()\n\tref r = l.at(0)", []],
+	];
+	for (const [body, errors] of cases) {
+		const parsed = parse_program(`import System
+
+${S}
+
+pub func main = () {
+	var l = List<S>()
+	l.push(S(Map<string, int>()))
+	var mm = Map<string, S>()
+	${body}
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual(errors);
+	}
 });
 
 // A chained read through an element borrows the slot: `a.at(0).m.copy()`

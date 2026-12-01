@@ -312,7 +312,7 @@ func show = (Msg m, out string) {
 
 var ch = Channel<Msg>()
 var hello = Msg.text("hel" + "lo")
-ch.send(hello)
+ch.send(hello.copy())
 ch.send(Msg.tagged(Tag("ur" + "gent", 9)))
 ch.send(Msg.count(3))
 ch.send(Msg.text("never received"))

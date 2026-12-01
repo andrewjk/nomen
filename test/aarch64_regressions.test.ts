@@ -123,7 +123,7 @@ func first_of = (List<int> xs, int i, out int) {
 func box_at = (List<Box> xs, int i, out Box) {
   var int j = i
   if j >= 0 && j < xs.length {
-    var Box got = xs.at(j)
+    var Box got = xs.at(j).copy()
     return mv got
   }
   var empty = Box()

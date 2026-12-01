@@ -439,7 +439,7 @@ var next = jobs.receive()      // the receiver owns next.label
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("a mv enum channel copies the value", () => {
+	test("a mv enum channel moves or copies the value", () => {
 		const input = `
 mv enum Event {
     case log(string line)
@@ -448,8 +448,9 @@ mv enum Event {
 
 var events = Channel<Event>()
 var hello = Event.log("hello")
-events.send(hello)             // a copy goes in; hello is still usable
-events.send(Event.tick(1))
+events.send(hello.copy())      // a copy goes in; hello is still usable
+events.send(mv hello)          // hello is moved
+events.send(Event.tick(1))     // a temporary needs no \`mv\`
 
 var first = events.receive()   // the receiver owns its own "hello"
 `;
