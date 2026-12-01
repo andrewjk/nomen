@@ -2684,12 +2684,18 @@ export default function build_assignment_node(
 				// Hint-safe targets: callee-saved always; the caller-saved
 				// ext pool only when the RHS itself contains no call (in a
 				// call-free loop nothing else can clobber x12-x15 either).
-				if (/^x2[3-8]$/.test(alloc_reg_int) || (rhs_call_free && /^x1[2-5]$/.test(alloc_reg_int))) {
+				const hint_set =
+					/^x2[3-8]$/.test(alloc_reg_int) || (rhs_call_free && /^x1[2-5]$/.test(alloc_reg_int));
+				if (hint_set) {
 					status.int_dest_hint = alloc_reg_int;
 				}
 				emit_rhs_value(node.right_value, nir_rhs, status);
 				ensure_newline(status);
-				const hint_consumed = status.int_dest_hint === undefined;
+				// Consumed only if it was set: a target outside the hint-safe
+				// pools (`x8`) never gets a hint, and reading the unset hint as
+				// "consumed" dropped the writeback mov — the loop's new value
+				// stayed in x0 and the promoted register kept its old one.
+				const hint_consumed = hint_set && status.int_dest_hint === undefined;
 				status.int_dest_hint = undefined;
 				if (!hint_consumed && alloc_reg_int !== "x0") {
 					emit_asm(status, `mov ${alloc_reg_int}, x0\n`);

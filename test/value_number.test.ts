@@ -71,8 +71,7 @@ test("invariant index summands hoist to the preheader", () => {
 	// the body contains strictly fewer register-register adds than the off
 	// build (the temps replaced the per-iteration re-derivation). The
 	// in-loop dead-def pruning stays off for both builds so the count
-	// measures VN alone (FOLLOWUP.md: this fixture's standalone `f` drops
-	// its `total` write-back, which leaves the sums dead for the pruning).
+	// measures VN alone.
 	set_cycle_dead_moves_enabled(false);
 	try {
 		const on_code = compile(HOIST_LOOP);
