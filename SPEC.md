@@ -3153,6 +3153,10 @@ for i of 0..10 {
 }
 ```
 
+A range's end is read once, before the first pass. A body that changes what
+it reads doesn't change the count: `for i of 0..xs.length` runs as many times
+as `xs` had elements when the loop started, even if the body pushes onto `xs`.
+
 Loop iterators are **const by default**. Use `for ref x of arr` to get mutable
 element access:
 

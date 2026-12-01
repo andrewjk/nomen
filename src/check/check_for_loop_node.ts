@@ -336,6 +336,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				}
 				// Evaluate right bound: literal or .length access
 				range_upper = evaluate_range_bound_value(range.right_value, for_status);
+				for_loop.bound_is_stable = range_bound_is_stable(range.right_value, for_status);
 			}
 
 			// If the upper bound isn't a compile-time number, track the expression
@@ -554,6 +555,16 @@ function desugar_array_for_loop(
 	decl.is_loop_iterator = true;
 	if (loop_borrow) decl.is_ref_binding = true;
 	for_loop.statements.unshift(decl);
+}
+
+/** Whether a range bound reads the same on every pass: a numeric literal or
+ *  a `const` name. Anything else is snapshotted before the loop (the bound
+ *  is read once on every backend). */
+function range_bound_is_stable(node: BaseNode, status: CheckStatus): boolean {
+	if (node.node_type !== "value") return false;
+	const name = (node as ValueNode).value;
+	if (/^-?[0-9]/.test(name)) return true;
+	return status.values.findLast((v) => v.name === name)?.declaration === "const";
 }
 
 function evaluate_range_bound_value(node: BaseNode, status: CheckStatus): number | undefined {

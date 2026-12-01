@@ -39,23 +39,26 @@ export default function build_for_loop_node(
 			// Wrap in a block so the loop variable is scoped to this loop,
 			// preventing redefinition when multiple for-loops use the same
 			// variable name in the same scope.
+			// The bound is read once, after the start and before the first
+			// pass (every backend agrees): a body that changes what the bound
+			// reads (`0..xs.length` with a push) doesn't change the count.
 			status.code += "{\n";
 			status.code += `${c_type("int")} `;
-			build_node(node.item, status);
-			status.code += ";\nfor (";
 			build_node(node.item, status);
 			status.code += " = ";
 			const range = node.list as RangeNode;
 			if (range.left_value) {
 				build_node(range.left_value, status);
 			}
-			status.code += "; ";
-			build_node(node.item, status);
-			status.code += " < ";
+			status.code += ";\n";
+			const end_var = `_end_${node.item.value}`;
+			status.code += `${c_type("int")} ${end_var} = `;
 			if (range.right_value) {
 				build_node(range.right_value, status);
 			}
-			status.code += "; ";
+			status.code += ";\nfor (; ";
+			build_node(node.item, status);
+			status.code += ` < ${end_var}; `;
 			build_node(node.item, status);
 			status.code += "++)\n{\n";
 		} else if (is_enumerable_type(node.list, status)) {

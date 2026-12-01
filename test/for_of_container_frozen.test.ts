@@ -2,8 +2,8 @@ import { expect, test } from "vite-plus/test";
 
 import { parse_program } from "./parse_with_imports";
 
-// A for-of over a List borrows each element and re-reads the length every
-// iteration, so the body may read the container but not change it.
+// A for-of over a List borrows each element, so the body may read the
+// container but not change it.
 
 const message = (shown: string) =>
 	`cannot change '${shown}' while a for-of loop iterates it — loop over its indices instead (for i of 0..${shown}.length)`;

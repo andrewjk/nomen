@@ -4,6 +4,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import build_node from "./build_node.ts";
 import { tree_is_call_free } from "./build_operation_node.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
@@ -162,6 +163,21 @@ export default function build_for_loop_node(
 		}
 		emit_var_store(status, "x0", item_name, 8);
 
+		// The bound is read once, before the first pass (every backend
+		// agrees): a body that changes what it reads (`0..xs.length` with a
+		// push) doesn't change the count. A literal or `const` bound can't
+		// change, so it keeps the cheaper re-read below.
+		let end_offset: number | undefined;
+		if (!node.bound_is_stable) {
+			if (range.right_value) {
+				build_node(range.right_value, status);
+			} else {
+				emit_asm(status, `ldr x0, =0\n`);
+			}
+			end_offset = allocate_stack_space(status, 8);
+			emit_asm(status, `str x0, [x29, #${end_offset}]\n`);
+		}
+
 		// NEON vector loop (phase 4, tranche 2): the plan guarantees the
 		// range start is 0, so emitting the vector loop after the init (and
 		// its induction sync) is exact; the scalar range loop below is the
@@ -173,22 +189,16 @@ export default function build_for_loop_node(
 		emit_asm(status, `${start_label}:\n`);
 
 		build_node(node.item, status);
-		const right_is_literal = range.right_value?.node_type === "value";
-		if (right_is_literal) {
+		if (end_offset !== undefined) {
+			emit_asm(status, `ldr x1, [x29, #${end_offset}]\n`);
+			emit_asm(status, `cmp x0, x1\n`);
+		} else if (/^-?[0-9]/.test((range.right_value as ValueNode).value)) {
 			emit_asm(status, `mov x2, x0\n`);
-			if (range.right_value) {
-				build_node(range.right_value, status);
-			} else {
-				emit_asm(status, `ldr x0, =0\n`);
-			}
+			build_node(range.right_value, status);
 			emit_asm(status, `cmp x2, x0\n`);
 		} else {
 			emit_asm(status, `str x0, [sp, #-16]!\n`);
-			if (range.right_value) {
-				build_node(range.right_value, status);
-			} else {
-				emit_asm(status, `ldr x0, =0\n`);
-			}
+			build_node(range.right_value, status);
 			emit_asm(status, `mov x2, x0\n`);
 			emit_asm(status, `ldr x1, [sp], #16\n`);
 			emit_asm(status, `cmp x1, x2\n`);

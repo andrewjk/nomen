@@ -14,6 +14,10 @@ export default class ForLoopNode extends BaseNode implements BlockNode {
 	/** The List-shaped container a desugared for-of iterates (the body may
 	 *  not change it). */
 	iterated_container?: { root: string; path: string[] };
+	/** A range bound that can't change while the loop runs (a literal or a
+	 *  `const` name) — the native backends may re-read it instead of
+	 *  snapshotting it. Every other bound is read once, before the loop. */
+	bound_is_stable?: boolean;
 
 	constructor(
 		start: number,

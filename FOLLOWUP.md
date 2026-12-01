@@ -899,15 +899,6 @@ whole(h.items)   // aarch64: a garbage n (or a crash); C and JS: 3
 the field form breaks. Found while making chained element reads borrow
 (predates that change).
 
-## Range bounds: native re-reads, JS reads once
-
-`for i of 0..xs.length` where the body pushes onto `xs` runs until the push
-stops on C and aarch64 (the bound is re-evaluated every iteration) but runs
-once on JS (bound read up front). Seen with a `List<int>` that grows inside an
-index loop: C/aarch64 print `5 5`, JS prints `1 2`. SPEC doesn't say which is
-meant; pick one (reading the bound once matches the for-of desugar's intent)
-and make the backends agree.
-
 ## aarch64: nested free functions never take the free-function splice
 
 `scan_inline_candidates` collects nested functions (a script-style program's
