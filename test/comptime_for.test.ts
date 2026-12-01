@@ -3,12 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
-import build from "../src/build.ts";
-import build_js from "../src/build_js/build_js.ts";
-import { get_library } from "../src/lib.ts";
-import parse from "../src/parse.ts";
+import render_errors from "../cli/src/format_errors";
+import build from "../src/build";
+import build_js from "../src/build_js/build_js";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
+import { compile_module } from "./spec/_helpers";
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -29,27 +31,6 @@ test("concrete T expands at check time — the loop compiles per field", () => {
 			#for field of META.info(Point).fields {
 				Console.write_line(field.name)
 			}
-		}
-	`);
-	expect(parsed.errors).toEqual([]);
-});
-
-test("deferred in a generic body, expanded at specialization", () => {
-	const parsed = parse_src(`
-		struct Point {
-			var int x
-			var int y
-		}
-		func describe<T> = (T value, out string) {
-			var s = META.info(T).name + "("
-			#for field of META.info(T).fields {
-				s = s + field.name + " "
-			}
-			s = s + ")"
-			return s
-		}
-		pub func main = () {
-			Console.write_line(describe(Point(1, 2)))
 		}
 	`);
 	expect(parsed.errors).toEqual([]);
@@ -118,19 +99,6 @@ test("unknown comptime member is an error", () => {
 		}
 	`);
 	expect(parsed.errors.some((e) => e.message.includes("supports .name"))).toBe(true);
-});
-
-test("unknown type in META.info errors loudly", () => {
-	const parsed = parse_src(`
-		func f = () {
-			#for field of META.info(Nope).fields {
-				var x = 1
-			}
-		}
-	`);
-	expect(parsed.errors.some((e) => e.message.includes("META.info: unknown type 'Nope'"))).toBe(
-		true,
-	);
 });
 
 test("META.info over a generic type errors — reflect over a concrete instantiation", () => {
@@ -383,4 +351,121 @@ test("reflection over a MONO struct keeps type args", () => {
 		}
 	`);
 	expect(parsed.errors).toEqual([]);
+});
+
+describe("comptime_defer_diagnostic", () => {
+	// FOLLOWUP, "`#for` in a generic-struct method whose iterable never binds":
+	// the diagnostics say WHICH parameter and WHICH specialization failed to
+	// bind, instead of an unlocatable "unknown type 'T'" pointing into the
+	// generic's source.
+
+	test("a member loop over the host's own type parameter names the host and param", () => {
+		const errors = compile_module(`
+		struct Holder<T> {
+			#for f of META.info(T).fields {
+				var #{f.name} = 0
+			}
+		}
+		pub func main = () {}
+	`);
+		expect(
+			errors.some(
+				(e) =>
+					e.message.includes("'Holder<T>' body scope cannot defer") &&
+					e.message.includes(
+						"'T' is the host's own type parameter and binds only per specialization",
+					),
+			),
+		).toBe(true);
+	});
+
+	test("a mono specialization over a non-struct arg names the substitution site", () => {
+		// `T` binds to the trait name; a trait has no field reflection, so the
+		// deferred loop fails at the specialization — the message says WHICH
+		// specialization, not just "unknown type 'Drawable'".
+		const errors = compile_module(`
+		trait Drawable {
+			func draw = (self, out string)
+		}
+		struct Holder<T> {
+			func count = (out int) {
+				var n = 0
+				#for f of META.info(T).fields {
+					n = n + 1
+				}
+				return n
+			}
+		}
+		pub func main = () {
+			var h = Holder<Drawable>()
+			var n = h.count()
+			Console.write_line("ok")
+		}
+	`);
+		expect(
+			errors.some((e) => e.message.includes("'#for' in the Holder<Drawable> specialization")),
+		).toBe(true);
+		expect(errors.some((e) => e.message.includes("unknown type 'Drawable'"))).toBe(true);
+	});
+
+	test("an iterable naming a bare unknown word keeps the plain error", () => {
+		const errors = compile_module(`
+		struct Weird {
+			#for f of META.info(Nope).fields {
+				var #{f.name} = 0
+			}
+		}
+		pub func main = () {}
+	`);
+		expect(errors.some((e) => e.message.includes("unknown type 'Nope'"))).toBe(true);
+	});
+});
+
+describe("comptime_spawn_note", () => {
+	// Two-location diagnostics (R7 follow-up): an error raised anywhere in a
+	// `#for` expansion's generated code carries `spawned_at` (+ resolved
+	// `spawned_line`/`spawned_column`) pointing at the generating loop, so the
+	// position inside the arm is recognizable as generated code.
+
+	const program = `
+	struct S {
+		var x = 0
+	}
+	func f = () {
+		#for field of META.info(S).fields {
+			not_a_function()
+		}
+	}
+`;
+
+	test("an error inside a #for arm names the generating loop", () => {
+		const errors = compile_module(program);
+		expect(errors.length).toBeGreaterThan(0);
+		const decorated = errors.find((e) => e.spawned_at !== undefined);
+		expect(decorated).toBeDefined();
+		// The note resolves to the `#for` statement's line in the joined source.
+		const joined = "import System\n" + program;
+		const for_line = joined.split("\n").findIndex((l) => l.includes("#for field")) + 1;
+		expect(decorated?.spawned_line).toBe(for_line);
+		expect(decorated?.spawned_column).toBeGreaterThan(0);
+	});
+
+	test("an error outside generated code carries no note", () => {
+		const errors = compile_module(`
+		func g = () {
+			also_not_a_function()
+		}
+	`);
+		expect(errors.length).toBeGreaterThan(0);
+		expect(errors.every((e) => e.spawned_at === undefined)).toBe(true);
+	});
+
+	test("the CLI renders a spawned-by note under the primary location", () => {
+		const errors = compile_module(program);
+		const decorated = errors.find((e) => e.spawned_at !== undefined);
+		expect(decorated).toBeDefined();
+		const joined = "import System\n" + program;
+		const rendered = render_errors(joined, errors);
+		expect(rendered).toMatch(/note: spawned by '#for' at .*:\d+:\d+/);
+	});
 });

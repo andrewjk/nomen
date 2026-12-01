@@ -463,19 +463,4 @@ Console.write("\\{a.value}")
 `;
 		await build_and_check_output(input, "mov_param_owned_field", "1");
 	});
-
-	test("unused mv class param with empty body is reclaimed", async () => {
-		const input = `
-mv struct Box {
-	var int value
-}
-var Box a = Box(1)
-var Box b = Box(2)
-func take = (mv Box x) {
-}
-take(mv a)
-Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "mov_param_empty_body", "2");
-	});
 });

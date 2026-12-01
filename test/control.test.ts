@@ -1,4 +1,4 @@
-import { expect, describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import parse from "../src/parse";
@@ -307,5 +307,123 @@ func add = (out int) {
 		];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
+	});
+});
+
+describe("while_update_owned_return", () => {
+	// An owned (`mv out T`) call result used as the `while` POST-STATEMENT
+	// (`while cond; call() { }`) was discarded without being freed — one leak per
+	// iteration. The same call as a body statement, or a bare discarded call,
+	// freed correctly, so the fix routes the post-statement through the same
+	// statement-drop machinery as the body path (both backends).
+
+	describe("owned return discarded in a while post-statement", () => {
+		test("mv out call in the update clause frees each result", async () => {
+			const input = `
+import System
+
+func step = (ref int i, mv out string) {
+	i += 1
+	return "x".to_string()
+}
+
+pub func main = (Init init) {
+	var i = 0
+	while i < 3; step(ref i) {
+	}
+	Console.write_line("done i=\\{i}")
+}
+`;
+			await build_and_check_output(input, "while_update_owned_return", "done i=3\n", true);
+		});
+
+		test("List.pop in the update clause frees each popped element", async () => {
+			const input = `
+import System
+
+pub func main = (Init init) {
+	var l = List<string>()
+	l.push("a".to_string())
+	l.push("b".to_string())
+	l.push("c".to_string())
+	while l.length > 0; l.pop() {
+	}
+	Console.write_line("len=\\{l.length}")
+}
+`;
+			await build_and_check_output(input, "while_update_list_pop", "len=0\n", true);
+		});
+	});
+});
+
+describe("switch_condition_allocation", () => {
+	// A switch case condition's hoisted call-argument temps (`const _param_N =
+	// lt + 1`) leaked into the case BRANCH: the condition's parent is the switch
+	// (not a block), so promote_allocations left them pending and the next
+	// checked statement — the branch's first one — carried them. The generated
+	// code read `_param_N` in the `if` before its declaration inside the branch
+	// body (C: "use of undeclared identifier"; aarch64: undefined `_param_N`
+	// symbol in Span_init). They are now anchored on the condition node, and
+	// build_switch_node's statement splitter hoists them ahead of the `if`.
+
+	describe("switch case condition allocations", () => {
+		test("case condition is a method call with a computed argument", async () => {
+			const input = `
+import System
+
+struct Span {
+	var text_end = 0
+	var next = 0
+}
+
+func probe = (string content, int from, out Span) {
+	var done = false
+	while !done {
+		var lt = content.index_of_from("<", from)
+		switch {
+			case content.char_code_at_or(lt + 1, -1) != 47 {
+				done = true
+			}
+			case _ {
+				done = true
+			}
+		}
+	}
+	var result = Span()
+	result.text_end = from
+	return result
+}
+
+pub func main = (Init init) {
+	var span = probe("a<b", 0)
+	Console.write("text_end=\\{span.text_end}\\n")
+}
+`;
+			await build_and_check_output(input, "switch_condition_alloc", "text_end=0\n", true);
+		});
+
+		test("case condition temp in a plain (void) switch", async () => {
+			const input = `
+import System
+
+func classify = (string tag, out int) {
+	var kind = 0
+	switch {
+		case tag.char_code_at_or(0, -1) == 112 {
+			kind = 1
+		}
+		case _ {
+			kind = 2
+		}
+	}
+	return kind
+}
+
+pub func main = (Init init) {
+	Console.write("p=\\{classify("p")} x=\\{classify("x")}\\n")
+}
+`;
+			await build_and_check_output(input, "switch_condition_alloc_void", "p=1 x=2\n", true);
+		});
 	});
 });

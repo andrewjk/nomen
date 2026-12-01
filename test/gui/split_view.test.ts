@@ -14,45 +14,6 @@ const system = get_library(path.resolve("core"));
 // `-contentView`-answers-self trick); divider positions are programmatic
 // (set_position / position).
 describe("SplitView control", () => {
-	test(
-		"panes host layouts; divider position sets and reads back",
-		{ timeout: 120000 },
-		async () => {
-			const input = `
-import System
-import System::Controls
-
-pub func main = () {
-	var Window win = Window("SplitView", 320, 200)
-	var SplitView split = SplitView(win, 2, true)
-	const Window left = split.content_window(0)
-	const Window right = split.content_window(1)
-	var label_0 = Text(left)
-	label_0.set_text("Left pane")
-	var label_1 = Text(right)
-	label_1.set_text("Right pane")
-	var grid_0 = Grid(1, 0)
-	grid_0.padding = 8
-	grid_0.add(label_0.handle, 0, 24, 1)
-	var grid_1 = Grid(1, 0)
-	grid_1.padding = 8
-	grid_1.add(label_1.handle, 0, 24, 1)
-	grid_0.layout(left)
-	grid_1.layout(right)
-	split.set_position(100.0, 0)
-	const float pos = split.position()
-	Console.write("count=\\{split.count()} pos=\\{pos as int}\\n")
-}
-`;
-			const parsed = parse(input, system);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "gui_split_view", "count=2 pos=100", true, {
-				platform: "macos",
-				audit: false,
-			});
-		},
-	);
-
 	test("SplitView conforms to the Control trait (measure / intrinsic_size)", () => {
 		const input = `
 import System

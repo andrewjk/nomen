@@ -43,19 +43,6 @@ Console.write("\\{y}")
 		await build_and_check_output(input, "if_else_if_else_expression", "50");
 	});
 
-	test("if else expression with block yields", async () => {
-		const input = `
-const x = 10
-const y = if x > 5 {
-  let 50
-} else {
-  let 0
-}
-Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_if_else_expression", "50");
-	});
-
 	test("medium if else expression", async () => {
 		const input = `
 const x = 10
@@ -72,15 +59,6 @@ const y = if x > 5 -> (x + 1) else -> x - 1
 Console.write("\\{y}")
 `;
 		await build_and_check_output(input, "if_else_if_else_short_expression", "11");
-	});
-
-	test("short if else expression", async () => {
-		const input = `
-const x = 10
-const y = if x > 5 -> 50 else -> 0
-Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_short_if_else_expression", "50");
 	});
 
 	test("short if else expression with statements", async () => {

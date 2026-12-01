@@ -1,337 +1,1071 @@
-import { describe, test } from "vite-plus/test";
+import { test } from "vite-plus/test";
 
-import { run_cached } from "./compile_cached";
+import { run_snippet_cases, type SnippetCase } from "./run_cases";
 
 // Companion-C allocations aren't tracked by the audit wrappers (which only
 // wrap assembly-side malloc/free), so audit would report a counter imbalance.
 const opts = { arch: "aarch64", audit: false } as const;
 
-describe("Regex test", () => {
-	test("literal substring matches", async () => {
-		const input = `
+// Regex behaviour cases. Each one links the Regex library, so they are built
+// together as one program (see run_snippet_cases); the label on each output
+// line names the case. Cases that need their own declarations stay as
+// ordinary tests in the regex_*.test.ts files.
+const CASES: SnippetCase[] = [
+	// ── regex: Regex test
+	// literal substring matches
+	{
+		name: "regex_test_literal",
+		source: `
 if Regex.test("fox", "the quick brown fox") {
 	Console.write("yes")
 } else {
 	Console.write("no")
 }
-`;
-		await run_cached("regex_test_literal", input, "yes", opts);
-	});
-
-	test("no match returns false", async () => {
-		const input = `
+`,
+		expected: "yes",
+	},
+	// no match returns false
+	{
+		name: "regex_test_none",
+		source: `
 if Regex.test("cat", "the quick brown fox") {
 	Console.write("yes")
 } else {
 	Console.write("no")
 }
-`;
-		await run_cached("regex_test_none", input, "no", opts);
-	});
-
-	test("character class matches", async () => {
-		const input = `
+`,
+		expected: "no",
+	},
+	// character class matches
+	{
+		name: "regex_test_class",
+		source: `
 if Regex.test("[0-9]+", "abc123def") {
 	Console.write("digit")
 } else {
 	Console.write("none")
 }
-`;
-		await run_cached("regex_test_class", input, "digit", opts);
-	});
-
-	test("anchored pattern", async () => {
-		const input = `
+`,
+		expected: "digit",
+	},
+	// anchored pattern
+	{
+		name: "regex_test_anchor",
+		source: `
 if Regex.test("^hello", "hello world") {
 	Console.write("anchored")
 } else {
 	Console.write("no")
 }
-`;
-		await run_cached("regex_test_anchor", input, "anchored", opts);
-	});
-});
-
-describe("Regex match", () => {
-	test("returns the first matched substring", async () => {
-		const input = `
+`,
+		expected: "anchored",
+	},
+	// ── regex: Regex match
+	// returns the first matched substring
+	{
+		name: "regex_match_first",
+		source: `
 const string m = Regex.match("[0-9]+", "abc123def456")
 Console.write(m)
-`;
-		await run_cached("regex_match_first", input, "123", opts);
-	});
-
-	test("returns empty string when no match", async () => {
-		const input = `
+`,
+		expected: "123",
+	},
+	// returns empty string when no match
+	{
+		name: "regex_match_none",
+		source: `
 const string m = Regex.match("xyz", "hello")
 if m.length == 0 {
 	Console.write("empty")
 } else {
 	Console.write(m)
 }
-`;
-		await run_cached("regex_match_none", input, "empty", opts);
-	});
-
-	test("matches a word pattern", async () => {
-		const input = `
+`,
+		expected: "empty",
+	},
+	// matches a word pattern
+	{
+		name: "regex_match_word",
+		source: `
 const string m = Regex.match("[a-z]+", "123 hello 456")
 Console.write(m)
-`;
-		await run_cached("regex_match_word", input, "hello", opts);
-	});
-});
-
-describe("Regex count", () => {
-	test("counts non-overlapping matches", async () => {
-		const input = `
+`,
+		expected: "hello",
+	},
+	// ── regex: Regex count
+	// counts non-overlapping matches
+	{
+		name: "regex_count_basic",
+		source: `
 const int c = Regex.count("ab", "ababab")
 Console.write(c.to_string())
-`;
-		await run_cached("regex_count_basic", input, "3", opts);
-	});
-
-	test("returns 0 when no matches", async () => {
-		const input = `
+`,
+		expected: "3",
+	},
+	// returns 0 when no matches
+	{
+		name: "regex_count_none",
+		source: `
 const int c = Regex.count("xyz", "hello world")
 Console.write(c.to_string())
-`;
-		await run_cached("regex_count_none", input, "0", opts);
-	});
-
-	test("counts single match", async () => {
-		const input = `
+`,
+		expected: "0",
+	},
+	// counts single match
+	{
+		name: "regex_count_one",
+		source: `
 const int c = Regex.count("fox", "the quick brown fox")
 Console.write(c.to_string())
-`;
-		await run_cached("regex_count_one", input, "1", opts);
-	});
-
-	test("counts with character class", async () => {
-		const input = `
+`,
+		expected: "1",
+	},
+	// counts with character class
+	{
+		name: "regex_count_class",
+		source: `
 const int c = Regex.count("[0-9]+", "abc123def456ghi789")
 Console.write(c.to_string())
-`;
-		await run_cached("regex_count_class", input, "3", opts);
-	});
-
-	test("counts alternation patterns", async () => {
-		const input = `
+`,
+		expected: "3",
+	},
+	// counts alternation patterns
+	{
+		name: "regex_count_alt",
+		source: `
 const int c = Regex.count("cat|dog", "cat and dog and cat")
 Console.write(c.to_string())
-`;
-		await run_cached("regex_count_alt", input, "3", opts);
-	});
-
-	test("counts overlapping-capable patterns", async () => {
-		const input = `
+`,
+		expected: "3",
+	},
+	// counts overlapping-capable patterns
+	{
+		name: "regex_count_overlap",
+		source: `
 const int c = Regex.count("aa", "aaaa")
 Console.write(c.to_string())
-`;
-		await run_cached("regex_count_overlap", input, "2", opts);
-	});
-});
-
-describe("Regex replace_all", () => {
-	test("replaces all occurrences", async () => {
-		const input = `
+`,
+		expected: "2",
+	},
+	// ── regex: Regex replace_all
+	// replaces all occurrences
+	{
+		name: "regex_replace_basic",
+		source: `
 const string r = Regex.replace_all("o", "foo boo moo", "0")
 Console.write(r)
-`;
-		await run_cached("regex_replace_basic", input, "f00 b00 m00", opts);
-	});
-
-	test("returns input when no matches", async () => {
-		const input = `
+`,
+		expected: "f00 b00 m00",
+	},
+	// returns input when no matches
+	{
+		name: "regex_replace_none",
+		source: `
 const string r = Regex.replace_all("xyz", "hello world", "0")
 Console.write(r)
-`;
-		await run_cached("regex_replace_none", input, "hello world", opts);
-	});
-
-	test("replaces with empty string", async () => {
-		const input = `
+`,
+		expected: "hello world",
+	},
+	// replaces with empty string
+	{
+		name: "regex_replace_empty",
+		source: `
 const string r = Regex.replace_all(" ", "a b c", "")
 Console.write(r)
-`;
-		await run_cached("regex_replace_empty", input, "abc", opts);
-	});
-
-	test("replaces with multi-char replacement", async () => {
-		const input = `
+`,
+		expected: "abc",
+	},
+	// replaces with multi-char replacement
+	{
+		name: "regex_replace_multi",
+		source: `
 const string r = Regex.replace_all("fox", "the fox and the fox", "DOG")
 Console.write(r)
-`;
-		await run_cached("regex_replace_multi", input, "the DOG and the DOG", opts);
-	});
-
-	test("replaces character class matches", async () => {
-		const input = `
+`,
+		expected: "the DOG and the DOG",
+	},
+	// replaces character class matches
+	{
+		name: "regex_replace_class",
+		source: `
 const string r = Regex.replace_all("[0-9]", "a1b2c3", "X")
 Console.write(r)
-`;
-		await run_cached("regex_replace_class", input, "aXbXcX", opts);
-	});
-
-	test("replaces alternation patterns", async () => {
-		const input = `
+`,
+		expected: "aXbXcX",
+	},
+	// replaces alternation patterns
+	{
+		name: "regex_replace_alt",
+		source: `
 const string r = Regex.replace_all("cat|dog", "cat and dog", "ANIMAL")
 Console.write(r)
-`;
-		await run_cached("regex_replace_alt", input, "ANIMAL and ANIMAL", opts);
-	});
-
-	test("replaces consecutive matches", async () => {
-		const input = `
+`,
+		expected: "ANIMAL and ANIMAL",
+	},
+	// replaces consecutive matches
+	{
+		name: "regex_replace_consec",
+		source: `
 const string r = Regex.replace_all("ab", "ababc", "X")
 Console.write(r)
-`;
-		await run_cached("regex_replace_consec", input, "XXc", opts);
-	});
-
-	test("empty input returns empty", async () => {
-		const input = `
+`,
+		expected: "XXc",
+	},
+	// empty input returns empty
+	{
+		name: "regex_replace_empty_input",
+		source: `
 const string r = Regex.replace_all("x", "", "y")
 Console.write(r)
-`;
-		await run_cached("regex_replace_empty_input", input, "", opts);
-	});
-});
-
-// The first-byte-set prefilter (strpbrk candidate positions) must
-// OVER-approximate the bytes a match can start with. These exercise the
-// group/quantifier/anchor recursion added to the set computation: an
-// under-approximation would skip candidate positions and silently drop
-// matches.
-describe("Regex first-byte-set prefilter", () => {
-	test("optional group: match can start after the group", async () => {
-		// `(ab)?c` — first bytes {a, c}. A prefilter of only {a} would miss
-		// the standalone `c` matches.
-		const input = `
+`,
+		expected: "",
+	},
+	// ── regex: Regex first-byte-set prefilter
+	// optional group: match can start after the group
+	// `(ab)?c` — first bytes {a, c}. A prefilter of only {a} would miss
+	// the standalone `c` matches.
+	{
+		name: "regex_prefilter_opt_group_count",
+		source: `
 Console.write(Regex.count("(ab)?c", "c ab c x").to_string())
-`;
-		await run_cached("regex_prefilter_opt_group_count", input, "2", opts);
-	});
-
-	test("star group: match can start after the group", async () => {
-		const input = `
+`,
+		expected: "2",
+	},
+	// star group: match can start after the group
+	{
+		name: "regex_prefilter_star_group_count",
+		source: `
 Console.write(Regex.count("(ab)*c", "c abc ababc").to_string())
-`;
-		await run_cached("regex_prefilter_star_group_count", input, "3", opts);
-	});
-
-	test("group with inner alternation: all branches are candidates", async () => {
-		// `(x|y)z` — first bytes {x, y}; a set missing either drops matches.
-		const input = `
+`,
+		expected: "3",
+	},
+	// group with inner alternation: all branches are candidates
+	// `(x|y)z` — first bytes {x, y}; a set missing either drops matches.
+	{
+		name: "regex_prefilter_group_alt_count",
+		source: `
 Console.write(Regex.count("(x|y)z", "xz yz zz").to_string())
-`;
-		await run_cached("regex_prefilter_group_alt_count", input, "2", opts);
-	});
-
-	test("chained optional groups", async () => {
-		// `(a)?(b)?c` — first bytes {a, b, c}.
-		const input = `
+`,
+		expected: "2",
+	},
+	// chained optional groups
+	// `(a)?(b)?c` — first bytes {a, b, c}.
+	{
+		name: "regex_prefilter_chained_opt_count",
+		source: `
 Console.write(Regex.count("(a)?(b)?c", "c bc ac abc").to_string())
-`;
-		await run_cached("regex_prefilter_chained_opt_count", input, "4", opts);
-	});
-
-	test("optional literal: match can start after the literal", async () => {
-		// `a?b` — first bytes {a, b}. The literal branch of the first-byte
-		// scan historically returned right after appending `a`, so the
-		// prefilter was {a} and every standalone `b` position was skipped
-		// (count 1 instead of 3).
-		const input = `
+`,
+		expected: "4",
+	},
+	// optional literal: match can start after the literal
+	// `a?b` — first bytes {a, b}. The literal branch of the first-byte
+	// scan historically returned right after appending `a`, so the
+	// prefilter was {a} and every standalone `b` position was skipped
+	// (count 1 instead of 3).
+	{
+		name: "regex_prefilter_opt_literal_count",
+		source: `
 Console.write(Regex.count("a?b", "b ab aab").to_string())
-`;
-		await run_cached("regex_prefilter_opt_literal_count", input, "3", opts);
-	});
-
-	test("optional class: match can start after the class", async () => {
-		// `[ab]?c` — first bytes {a, b, c}.
-		const input = `
+`,
+		expected: "3",
+	},
+	// optional class: match can start after the class
+	// `[ab]?c` — first bytes {a, b, c}.
+	{
+		name: "regex_prefilter_opt_class_count",
+		source: `
 Console.write(Regex.count("[ab]?c", "c ac xbc").to_string())
-`;
-		await run_cached("regex_prefilter_opt_class_count", input, "3", opts);
-	});
-
-	test("optional escaped shorthand: match can start after it", async () => {
-		// `\d?x` — first bytes {0..9, x}. `\\\\` in this template is the
-		// nomen escaped-backslash pair producing a real `\d` in the pattern.
-		const input = `
+`,
+		expected: "3",
+	},
+	// optional escaped shorthand: match can start after it
+	// `\d?x` — first bytes {0..9, x}. `\\\\` in this template is the
+	// nomen escaped-backslash pair producing a real `\d` in the pattern.
+	{
+		name: "regex_prefilter_opt_shorthand_count",
+		source: `
 Console.write(Regex.count("\\\\d?x", "x 3x").to_string())
-`;
-		await run_cached("regex_prefilter_opt_shorthand_count", input, "2", opts);
-	});
-
-	test("lazy optional literal: still nullable for the first-byte set", async () => {
-		// `a??b` — the lazy `??` is nullable exactly like `?`.
-		const input = `
+`,
+		expected: "2",
+	},
+	// lazy optional literal: still nullable for the first-byte set
+	// `a??b` — the lazy `??` is nullable exactly like `?`.
+	{
+		name: "regex_prefilter_lazy_opt_count",
+		source: `
 Console.write(Regex.count("a??b", "b ab").to_string())
-`;
-		await run_cached("regex_prefilter_lazy_opt_count", input, "2", opts);
-	});
-
-	test("plus quantifier is not nullable: first set stays the atom", async () => {
-		// `a+b` — `a` must match once, so `b` can NEVER be first; a prefilter
-		// containing `b` would only over-approximate (harmless), but the
-		// count must still be 2 here.
-		const input = `
+`,
+		expected: "2",
+	},
+	// plus quantifier is not nullable: first set stays the atom
+	// `a+b` — `a` must match once, so `b` can NEVER be first; a prefilter
+	// containing `b` would only over-approximate (harmless), but the
+	// count must still be 2 here.
+	{
+		name: "regex_prefilter_plus_count",
+		source: `
 Console.write(Regex.count("a+b", "b xab aab").to_string())
-`;
-		await run_cached("regex_prefilter_plus_count", input, "2", opts);
-	});
-
-	test("optional real-CR literal before LF (blank-line shape)", async () => {
-		// `\r?\n` spelled with real CR/LF bytes in the pattern — the
-		// link-reference blank-line test. First bytes {CR, LF}. `\\\\` in
-		// this template is the nomen escaped-backslash pair, so nomen's own
-		// `\r`/`\n` string escapes produce the real control bytes.
-		const input = `
+`,
+		expected: "2",
+	},
+	// optional real-CR literal before LF (blank-line shape)
+	// `\r?\n` spelled with real CR/LF bytes in the pattern — the
+	// link-reference blank-line test. First bytes {CR, LF}. `\\\\` in
+	// this template is the nomen escaped-backslash pair, so nomen's own
+	// `\r`/`\n` string escapes produce the real control bytes.
+	{
+		name: "regex_prefilter_opt_cr_text",
+		source: `
 if Regex.test("\\r?\\n", "line1\\nline2") {
 	Console.write("blank")
 } else {
 	Console.write("none")
 }
-`;
-		await run_cached("regex_prefilter_opt_cr_text", input, "blank", opts);
-	});
-
-	test("anchored pattern: the anchor is not a first byte", async () => {
-		// `^ab` — first byte {a}; skipping the anchor must not disable or
-		// corrupt the set.
-		const input = `
+`,
+		expected: "blank",
+	},
+	// anchored pattern: the anchor is not a first byte
+	// `^ab` — first byte {a}; skipping the anchor must not disable or
+	// corrupt the set.
+	{
+		name: "regex_prefilter_anchor_count",
+		source: `
 Console.write(Regex.count("^ab", "ab ab").to_string())
-`;
-		await run_cached("regex_prefilter_anchor_count", input, "1", opts);
-	});
-
-	test("negated leading class: prefilter disabled, no matches dropped", async () => {
-		// `[^a]b` — the true first set is "any byte except a", not
-		// expressible as an inclusion charset. Historically the charset was
-		// under-approximated to {a} and strpbrk skipped every valid start —
-		// this counted 0 instead of 3.
-		const input = `
+`,
+		expected: "1",
+	},
+	// negated leading class: prefilter disabled, no matches dropped
+	// `[^a]b` — the true first set is "any byte except a", not
+	// expressible as an inclusion charset. Historically the charset was
+	// under-approximated to {a} and strpbrk skipped every valid start —
+	// this counted 0 instead of 3.
+	{
+		name: "regex_prefilter_neg_class_count",
+		source: `
 Console.write(Regex.count("[^a]b", "bb cb ab xb").to_string())
-`;
-		await run_cached("regex_prefilter_neg_class_count", input, "3", opts);
-	});
-
-	test("wildcard start: prefilter disabled, matches found everywhere", async () => {
-		const input = `
+`,
+		expected: "3",
+	},
+	// wildcard start: prefilter disabled, matches found everywhere
+	{
+		name: "regex_prefilter_wildcard_count",
+		source: `
 Console.write(Regex.count(".b", "ab bb").to_string())
-`;
-		await run_cached("regex_prefilter_wildcard_count", input, "2", opts);
-	});
-
-	test("regex-redux clean pattern over FASTA-shaped input", async () => {
-		// The benchmark's clean pattern `(>[^\\n]+)?\\n` — an optional group
-		// (first byte '>') nullable to '\\n'. Both kinds of position must be
-		// found.
-		const input = `
+`,
+		expected: "2",
+	},
+	// regex-redux clean pattern over FASTA-shaped input
+	// The benchmark's clean pattern `(>[^\\n]+)?\\n` — an optional group
+	// (first byte '>') nullable to '\\n'. Both kinds of position must be
+	// found.
+	{
+		name: "regex_prefilter_fasta_clean",
+		source: `
 const string r = Regex.replace_all("(>[^\\n]+)?\\n", ">one\\nACGT\\n>two\\nTGCA\\n", "")
 Console.write(r)
-`;
-		await run_cached("regex_prefilter_fasta_clean", input, "ACGTTGCA", opts);
-	});
+`,
+		expected: "ACGTTGCA",
+	},
+	// ── regex_escape: Regex escape sequences
+	// engine \\r \\n \\t escapes match control bytes
+	// "\\" in these templates is ONE backslash char in the nomen source,
+	// so `\\r` is the ENGINE escape \r; `\n` is the NOMEN escape (a real
+	// LF byte in the pattern/input). The first line is the FOLLOWUP
+	// repro: `\r\n|\n` used to match literal "rn" and return false.
+	{
+		name: "regex_escape_control",
+		source: `
+Console.write("\\{Regex.test("\\\\r\\\\n|\\\\n", "line1\\nline2")}\\n")
+Console.write("\\{Regex.count("\\\\t", "a\\tb")}\\n")
+Console.write("\\{Regex.count("[\\\\r]", "a\\rb")}\\n")
+Console.write("\\{Regex.test_ci("car\\\\r", "car\\r")}\\n")
+Console.write("\\{Regex.count("\\\\rz", "arz")}\\n")
+`,
+		expected: "true\n1\n1\ntrue\n0\n",
+	},
+	// escaped control atoms keep the first-byte prefilter sound
+	// `(\r)?\n` with ENGINE escapes — the prefilter's first bytes must
+	// be {CR, LF} (the real control bytes), not {'r', 'n'}.
+	{
+		name: "regex_escape_prefilter",
+		source: `
+Console.write("\\{Regex.count("(\\\\r)?\\\\n", "a\\rb\\nc\\nd")}\\n")
+Console.write("\\{Regex.count("\\\\t+", "x\\t\\ty")}\\n")
+`,
+		expected: "2\n1\n",
+	},
+	// unsupported letter escape still matches a literal letter (no error)
+	{
+		name: "regex_escape_literal_letter",
+		source: `
+Console.write("\\{Regex.test("val\\\\z", "valz")}\\n")
+`,
+		expected: "true\n",
+	},
+	// ── regex_extensions: Regex non-capturing groups
+	// (?:...) matches without allocating a group
+	{
+		name: "regex_noncap_match",
+		source: `
+if Regex.test("(?:ab)+", "xababy") {
+	Console.write("yes")
+} else {
+	Console.write("no")
+}
+`,
+		expected: "yes",
+	},
+	// non-capturing groups do not shift capture indices
+	{
+		name: "regex_noncap_capture_indices",
+		source: `
+var List<string> dst = List<string>()
+if Regex.captures("(?:a)(b)(c)", "abc", ref dst) {
+	if dst.length == 3 {
+		Console.write(dst.at(0))
+		Console.write(":")
+		Console.write(dst.at(1))
+		Console.write(":")
+		Console.write(dst.at(2))
+	}
+}
+`,
+		expected: "abc:b:c",
+	},
+	// quantified non-capturing group
+	{
+		name: "regex_noncap_quantified",
+		source: `
+Console.write(Regex.match("(?:ab)+", "zzababzz"))
+`,
+		expected: "abab",
+	},
+	// non-capturing group with alternation
+	{
+		name: "regex_noncap_alt",
+		source: `
+const string r = Regex.replace_all("(?:cat|dog)", "cat and dog", "X")
+Console.write(r)
+`,
+		expected: "X and X",
+	},
+	// counted repetition of a non-capturing group
+	{
+		name: "regex_noncap_counted",
+		source: `
+Console.write(Regex.match("(?:ab){2,3}", "zzabababzz"))
+`,
+		expected: "ababab",
+	},
+	// ── regex_extensions: Regex counted repetition
+	// {n} exact count
+	{
+		name: "regex_counted_exact",
+		source: `
+Console.write(Regex.match("[0-9]{3}", "a12345"))
+`,
+		expected: "123",
+	},
+	// {n,} minimum count
+	{
+		name: "regex_counted_min",
+		source: `
+Console.write(Regex.match("a{2,}", "xaaaa"))
+`,
+		expected: "aaaa",
+	},
+	// {n,m} bounded greedy takes the longest
+	{
+		name: "regex_counted_range",
+		source: `
+Console.write(Regex.match("[0-9]{2,3}", "a12345"))
+`,
+		expected: "123",
+	},
+	// {n,m}? lazy takes the shortest
+	{
+		name: "regex_counted_lazy",
+		source: `
+Console.write(Regex.match("[0-9]{2,3}?", "a12345"))
+`,
+		expected: "12",
+	},
+	// {0,n} is nullable for the first-byte prefilter
+	{
+		name: "regex_counted_nullable",
+		source: `
+Console.write(Regex.count("a{0,2}b", "b ab aab").to_string())
+`,
+		expected: "3",
+	},
+	// counted repetition that cannot be satisfied fails
+	{
+		name: "regex_counted_fail",
+		source: `
+if Regex.test("a{5}", "aaaa") {
+	Console.write("yes")
+} else {
+	Console.write("no")
+}
+`,
+		expected: "no",
+	},
+	// autolink scheme shape [a-z][a-z0-9+.-]{1,31}
+	{
+		name: "regex_counted_scheme",
+		source: `
+Console.write(Regex.match("[a-z][a-z0-9+.-]{1,31}", "scheme+ext"))
+`,
+		expected: "scheme+ext",
+	},
+	// {n} of a class rejects a longer run at exactly n
+	{
+		name: "regex_counted_exact_stop",
+		source: `
+Console.write(Regex.match("[a-z]{2}", "abcdef"))
+`,
+		expected: "ab",
+	},
+	// ── regex_extensions: Regex lookbehind and lookahead
+	// positive lookbehind
+	{
+		name: "regex_lookbehind_pos",
+		source: `
+Console.write(Regex.count("(?<=a)b", "ab ab cb").to_string())
+`,
+		expected: "2",
+	},
+	// negative lookbehind
+	{
+		name: "regex_lookbehind_neg",
+		source: `
+Console.write(Regex.replace_all("(?<!a)b", "ab cb", "X"))
+`,
+		expected: "ab cX",
+	},
+	// positive lookahead
+	{
+		name: "regex_lookahead_pos",
+		source: `
+if Regex.test("foo(?=bar)", "foobar") {
+	Console.write("yes")
+} else {
+	Console.write("no")
+}
+`,
+		expected: "yes",
+	},
+	// negative lookahead
+	{
+		name: "regex_lookahead_neg",
+		source: `
+if Regex.test("foo(?!bar)", "foobaz") {
+	Console.write("yes")
+} else {
+	Console.write("no")
+}
+`,
+		expected: "yes",
+	},
+	// split on unescaped pipes (the table-split idiom)
+	{
+		name: "regex_lookbehind_split",
+		source: `
+const string r = Regex.replace_all("(?<!-)[|]", "a|b|-|c", "/")
+Console.write(r)
+`,
+		expected: "a/b/-|c",
+	},
+	// ── regex_alternation: Regex alternation retries into the continuation
+	// a later alternative is tried when the continuation rejects an earlier one
+	{
+		name: "regex_alt_continuation",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("(head|header)(\\\\s|$|>)", "header>", ref m)
+Console.write("\\{m.found} [\\{m.text}]\\n")
+`,
+		expected: "true [header>]\n",
+	},
+	// the winning alternative is the one the continuation agrees with
+	{
+		name: "regex_alt_captures",
+		source: `
+var List<string> caps = List<string>()
+var bool ok = Regex.captures("(head|header)(\\\\s|$|>)", "<header>", ref caps)
+var string joined = ""
+for c of caps {
+	joined = joined + "[" + c + "]"
+}
+Console.write("\\{ok} \\{joined}\\n")
+`,
+		expected: "true [header>][header][>]\n",
+	},
+	// first-match-wins still holds when the first alternative succeeds
+	{
+		name: "regex_alt_leftmost",
+		source: `
+var List<string> caps = List<string>()
+var bool ok = Regex.captures("(head|header)", "header", ref caps)
+var string joined = ""
+for c of caps {
+	joined = joined + "[" + c + "]"
+}
+Console.write("\\{ok} \\{joined}\\n")
+`,
+		expected: "true [head][head]\n",
+	},
+	// quantified and optional groups retry alternatives too
+	{
+		name: "regex_alt_quantified",
+		source: `
+Console.write("\\{Regex.test("^(head|header)+$", "headerhead")}\\n")
+Console.write("\\{Regex.test("^(head|header)?er$", "header")}\\n")
+Console.write("\\{Regex.test("^(head|header)?er$", "heade")}\\n")
+`,
+		expected: "true\ntrue\nfalse\n",
+	},
+	// nested groups and empty alternatives still behave
+	{
+		name: "regex_alt_nested",
+		source: `
+Console.write("\\{Regex.test("^(a|bc|)x$", "bcx")}\\n")
+Console.write("\\{Regex.test("^(a|bc|)x$", "x")}\\n")
+Console.write("\\{Regex.test("^((a|b)c)d$", "acd")}\\n")
+`,
+		expected: "true\ntrue\ntrue\n",
+	},
+	// ── regex_backref: Regex backreferences
+	// \\1 matches the same text as group 1
+	{
+		name: "regex_backref_basic",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("(ab)\\1341", "xababab", ref m)
+Console.write("[" + m.text + "] " + "\\{m.start} \\{m.end}\\n")
+Regex.find("(ab)\\1341", "xabac", ref m)
+Console.write("\\{m.found}\\n")
+`,
+		expected: "[abab] 1 5\nfalse\n",
+	},
+	// multiple backreferences in reverse order
+	{
+		name: "regex_backref_multi",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("(a)(b)\\1342\\1341", "abba", ref m)
+Console.write("[" + m.text + "]\\n")
+Regex.find("(a)(b)\\1342\\1341", "abab", ref m)
+Console.write("\\{m.found}\\n")
+`,
+		expected: "[abba]\nfalse\n",
+	},
+	// alternation backreference requires the same arm
+	{
+		name: "regex_backref_alternation",
+		source: `
+Console.write("\\{Regex.test("(a|b)\\1341", "aa")}\\n")
+Console.write("\\{Regex.test("(a|b)\\1341", "bb")}\\n")
+Console.write("\\{Regex.test("(a|b)\\1341", "ab")}\\n")
+`,
+		expected: "true\ntrue\nfalse\n",
+	},
+	// unset optional group makes its backreference fail
+	{
+		name: "regex_backref_unset",
+		source: `
+Console.write("\\{Regex.test("(x)?y\\1341z", "yz")}\\n")
+Console.write("\\{Regex.test("(x)?y\\1341z", "xyxz")}\\n")
+`,
+		expected: "false\ntrue\n",
+	},
+	// quantified backreference repeats the span
+	{
+		name: "regex_backref_star",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("(a)\\1341*", "aaa", ref m)
+Console.write("[" + m.text + "]\\n")
+Regex.find("(ab)\\1341+", "ababab", ref m)
+Console.write("[" + m.text + "]\\n")
+`,
+		expected: "[aaa]\n[ababab]\n",
+	},
+	// lazy quantified backreference stops early
+	{
+		name: "regex_backref_lazy",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("(a)\\1341+?x", "aaax", ref m)
+Console.write("[" + m.text + "]\\n")
+Regex.find("(a)\\1341+?x", "aaxaax", ref m)
+Console.write("[" + m.text + "]\\n")
+`,
+		expected: "[aaax]\n[aax]\n",
+	},
+	// backreference captures with positions
+	{
+		name: "regex_backref_captures",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("([ab])\\1341", "abb", ref groups) {
+	if groups.length == 2 {
+		Console.write("[" + groups.at(0) + "] [" + groups.at(1) + "]\\n")
+	}
+}
+`,
+		expected: "[bb] [b]\n",
+	},
+	// ── regex_captures: Regex captures
+	// basic group extraction
+	{
+		name: "regex_captures_basic",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("a(b)c", "xabc", ref groups) {
+	if groups.length == 2 {
+		Console.write("[\\{groups.at(0)}] [\\{groups.at(1)}]\\n")
+	}
+}
+`,
+		expected: "[abc] [b]\n",
+	},
+	// multiple groups
+	{
+		name: "regex_captures_multi",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("([a-z]+)-([0-9]+)", "id: ab-12;", ref groups) {
+	if groups.length == 3 {
+		Console.write("\\{groups.at(0)}|\\{groups.at(1)}|\\{groups.at(2)}\\n")
+	}
+}
+`,
+		expected: "ab-12|ab|12\n",
+	},
+	// alternation group reports the matched arm
+	{
+		name: "regex_captures_alternation",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("(foo|bar)", "xbarz", ref groups) {
+	if groups.length == 2 {
+		Console.write("[\\{groups.at(0)}] [\\{groups.at(1)}]\\n")
+	}
+}
+`,
+		expected: "[bar] [bar]\n",
+	},
+	// optional group that did not participate is empty
+	{
+		name: "regex_captures_unmatched",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("a(b)?c", "ac", ref groups) {
+	if groups.length == 2 {
+		Console.write("[\\{groups.at(0)}] [\\{groups.at(1)}]\\n")
+	}
+}
+`,
+		expected: "[ac] []\n",
+	},
+	// repeated group reports its last iteration
+	{
+		name: "regex_captures_repeat_last",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("(a)+", "aaa", ref groups) {
+	if groups.length == 2 {
+		Console.write("[\\{groups.at(0)}] [\\{groups.at(1)}]\\n")
+	}
+}
+`,
+		expected: "[aaa] [a]\n",
+	},
+	// nested groups index by open paren
+	{
+		name: "regex_captures_nested",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("((a)(b))c", "abc", ref groups) {
+	var int i = 0
+	while i < groups.length; i += 1 {
+		Console.write("[\\{groups.at(i)}]")
+	}
+	Console.write("\\n")
+}
+`,
+		expected: "[abc][ab][a][b]\n",
+	},
+	// no match returns false and leaves the list empty
+	{
+		name: "regex_captures_no_match",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures("a(b)c", "xyz", ref groups) {
+	Console.write("matched\\n")
+}
+Console.write("\\{groups.length}\\n")
+`,
+		expected: "0\n",
+	},
+	// ── regex_ci: Regex case-insensitive
+	// test_ci ignores case; test does not
+	{
+		name: "regex_ci_test",
+		source: `
+Console.write("\\{Regex.test("hello", "HeLLo world")}\\n")
+Console.write("\\{Regex.test_ci("hello", "HeLLo world")}\\n")
+Console.write("\\{Regex.test_ci("world", "HeLLo world")}\\n")
+Console.write("\\{Regex.test_ci("xyz", "HeLLo world")}\\n")
+`,
+		expected: "false\ntrue\ntrue\nfalse\n",
+	},
+	// match_ci and find_ci report case-preserving text
+	{
+		name: "regex_ci_match_find",
+		source: `
+var string m = Regex.match_ci("[a-z]+", "ABC def")
+Console.write("[" + m + "]\\n")
+var RegexMatch f = RegexMatch()
+Regex.find_ci("abc", "XAbC", ref f)
+Console.write("[" + f.text + "] \\{f.start} \\{f.end}\\n")
+`,
+		expected: "[ABC]\n[AbC] 1 4\n",
+	},
+	// captures_ci keeps group structure
+	{
+		name: "regex_ci_captures",
+		source: `
+var List<string> groups = List<string>()
+if Regex.captures_ci("(hello)-([a-z]+)", "say HELLO-WORLD!", ref groups) {
+	if groups.length == 3 {
+		Console.write("[\\{groups.at(0)}] [\\{groups.at(1)}] [\\{groups.at(2)}]\\n")
+	}
+}
+`,
+		expected: "[HELLO-WORLD] [HELLO] [WORLD]\n",
+	},
+	// replace_all_ci replaces every case variant
+	{
+		name: "regex_ci_replace",
+		source: `
+Console.write(Regex.replace_all_ci("foo", "FOO foo Fo f", "bar"))
+Console.write("\\n")
+`,
+		expected: "bar bar Fo f\n",
+	},
+	// classes fold: ranges mirror, negation unaffected
+	{
+		name: "regex_ci_class",
+		source: `
+Console.write("\\{Regex.test_ci("[a-c]+", "ABC")}\\n")
+Console.write("\\{Regex.test_ci("[^a]+", "AAA")}\\n")
+Console.write("\\{Regex.test_ci("[^a]+", "bBb")}\\n")
+`,
+		expected: "true\nfalse\ntrue\n",
+	},
+	// ── regex_find: Regex find positions
+	// reports start, end, length, and text of the first match
+	{
+		name: "regex_find_positions",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("[0-9]+", "abc123def456", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.end} \\{m.length} [\\{m.text}]\\n")
+`,
+		expected: "true 3 6 3 [123]\n",
+	},
+	// no match: found false, everything empty
+	{
+		name: "regex_find_no_match",
+		source: `
+var RegexMatch m = RegexMatch()
+m.text = "stale"
+Regex.find("[0-9]+", "abc", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.end} \\{m.length} [\\{m.text}]\\n")
+`,
+		expected: "false 0 0 0 []\n",
+	},
+	// empty match at position zero is still found
+	{
+		name: "regex_find_empty_match",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("x*", "ab", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.end} \\{m.length}\\n")
+`,
+		expected: "true 0 0 0\n",
+	},
+	// position bookkeeping: resume after a match
+	{
+		name: "regex_find_bookkeeping",
+		source: `
+var string input = "a1bb22ccc333"
+var RegexMatch m = RegexMatch()
+Regex.find("[0-9]+", input, ref m)
+var int total = 0
+var int offset = 0
+while m.found {
+	total += m.length
+	offset += m.end
+	var string rest = input.substring(offset, input.length)
+	Regex.find("[0-9]+", rest, ref m)
+}
+Console.write("\\{total}\\n")
+`,
+		expected: "6\n",
+	},
+	// ── regex_lazy: Regex lazy quantifiers
+	// .+? stops at the first terminator; .+ is greedy
+	{
+		name: "regex_lazy_dot",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("a.+?b", "aXXbYb", ref m)
+Console.write("[\\{m.text}] \\{m.start} \\{m.end}\\n")
+Regex.find("a.+b", "aXXbYb", ref m)
+Console.write("[\\{m.text}] \\{m.start} \\{m.end}\\n")
+`,
+		expected: "[aXXb] 0 4\n[aXXbYb] 0 6\n",
+	},
+	// HTML-comment shape <!--.+?-->
+	{
+		name: "regex_lazy_comment",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("<!--.+?-->", "a<!-- x -->b<!-- y -->c", ref m)
+Console.write("[\\{m.text}] \\{m.start} \\{m.end}\\n")
+`,
+		expected: "[<!-- x -->] 1 11\n",
+	},
+	// lazy star and lazy optional
+	{
+		name: "regex_lazy_star_optional",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("a.*?c", "abcabc", ref m)
+Console.write("[\\{m.text}]\\n")
+Regex.find("ab??c", "abc", ref m)
+Console.write("[\\{m.text}]\\n")
+Regex.find("ab?c", "abc", ref m)
+Console.write("[\\{m.text}]\\n")
+`,
+		expected: "[abc]\n[abc]\n[abc]\n",
+	},
+	// lazy star can match empty when the rest allows
+	{
+		name: "regex_lazy_star_empty",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("a*?b", "aaab", ref m)
+Console.write("[\\{m.text}] \\{m.start} \\{m.end}\\n")
+Regex.find("a*?b", "bbb", ref m)
+Console.write("[\\{m.text}] \\{m.start} \\{m.end}\\n")
+`,
+		expected: "[aaab] 0 4\n[b] 0 1\n",
+	},
+	// lazy group quantifier (a)+? stops early
+	{
+		name: "regex_lazy_group",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("a+?a", "aaa", ref m)
+Console.write("[\\{m.text}]\\n")
+Regex.find("a+a", "aaa", ref m)
+Console.write("[\\{m.text}]\\n")
+var List<string> groups = List<string>()
+if Regex.captures("(a+?)(a*)", "aaa", ref groups) {
+	if groups.length == 3 {
+		Console.write("[\\{groups.at(1)}] [\\{groups.at(2)}]\\n")
+	}
+}
+`,
+		expected: "[aa]\n[aaa]\n[a] [aa]\n",
+	},
+	// ── regex_shorthand: Regex class shorthands
+	// \\d matches ASCII digits
+	{
+		name: "regex_shorthand_digit",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("\\\\d+", "abc 123 def", ref m)
+Console.write("[" + m.text + "] " + "\\{m.start} \\{m.end}\\n")
+Console.write("\\{Regex.test("\\\\d", "x")}\\n")
+`,
+		expected: "[123] 4 7\nfalse\n",
+	},
+	// \\w matches word characters
+	{
+		name: "regex_shorthand_word",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("\\\\w+", "  foo_bar1!  ", ref m)
+Console.write("[" + m.text + "]\\n")
+Console.write("\\{Regex.test("\\\\w", "!")}\\n")
+Console.write("\\{Regex.test("\\\\w", "_")}\\n")
+`,
+		expected: "[foo_bar1]\nfalse\ntrue\n",
+	},
+	// \\s matches ASCII whitespace
+	{
+		name: "regex_shorthand_space",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("\\\\s+", "a\\t\\nb c", ref m)
+Console.write("[" + m.text + "]\\n")
+Console.write("\\{Regex.test("\\\\s", "x")}\\n")
+`,
+		expected: "[\t\n]\nfalse\n",
+	},
+	// complement shorthands invert the set
+	{
+		name: "regex_shorthand_complements",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("\\\\D+", "12ab34", ref m)
+Console.write("[" + m.text + "]\\n")
+Regex.find("\\\\W+", "ab.-!cd", ref m)
+Console.write("[" + m.text + "]\\n")
+Regex.find("\\\\S+", "  xy ", ref m)
+Console.write("[" + m.text + "]\\n")
+`,
+		expected: "[ab]\n[.-!]\n[xy]\n",
+	},
+	// shorthands work inside classes
+	{
+		name: "regex_shorthand_in_class",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find("[\\\\d_]+", "a 12_4 b", ref m)
+Console.write("[" + m.text + "]\\n")
+Console.write("\\{Regex.test("[\\\\s]", "x")}\\n")
+`,
+		expected: "[12_4]\nfalse\n",
+	},
+	// quantified shorthands with the prefilter
+	{
+		name: "regex_shorthand_count_replace",
+		source: `
+Console.write("\\{Regex.count("\\\\d", "a1b22c333")}\\n")
+Console.write(Regex.replace_all("\\\\d", "a1b22c333", "N"))
+Console.write("\\n")
+`,
+		expected: "6\naNbNNcNNN\n",
+	},
+	// case-insensitive folding leaves shorthands intact
+	{
+		name: "regex_shorthand_ci",
+		source: `
+var RegexMatch m = RegexMatch()
+Regex.find_ci("\\\\d+", "ab:77", ref m)
+Console.write("[" + m.text + "]\\n")
+Console.write("\\{Regex.test_ci("\\\\w", "!")}\\n")
+`,
+		expected: "[77]\nfalse\n",
+	},
+];
+
+test("regex cases (one program)", async () => {
+	await run_snippet_cases("regex_cases", CASES, opts);
 });

@@ -186,15 +186,6 @@ Console.write("\\{s:03}")
 		expect(errors[0].message).toContain("zero-padding requires an integer or float");
 	});
 
-	test("grouping requires an integer or float", () => {
-		const errors = compile_main(`
-var string s = "x"
-Console.write("\\{s:n}")
-`);
-		expect(errors.length).toBe(1);
-		expect(errors[0].message).toContain("grouping requires an integer or float");
-	});
-
 	test("exponential requires a float", () => {
 		const errors = compile_main(`
 var int i = 5
@@ -211,15 +202,6 @@ Console.write("\\{i:08n}")
 `);
 		expect(errors.length).toBe(1);
 		expect(errors[0].message).toContain("zero-padding cannot combine with grouping");
-	});
-
-	test("patterns require an integer or float", () => {
-		const errors = compile_main(`
-var string s = "x"
-Console.write("\\{s:#,##0}")
-`);
-		expect(errors.length).toBe(1);
-		expect(errors[0].message).toContain("pattern requires an integer or float");
 	});
 
 	test("pattern syntax: exponential inside a pattern is rejected", () => {

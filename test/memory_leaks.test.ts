@@ -1,4 +1,4 @@
-import { expect, describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
@@ -91,35 +91,6 @@ Console.write("\\{b.value}")
 Console.write("\\{c.value}")
 `;
 		await build_and_check_output(input, "leak_multiple_class", "123");
-	});
-
-	test("class destroy frees string fields", async () => {
-		const input = `
-mv struct Named {
-  var int id
-  mv string name
-}
-
-var int id = 1
-var Named n = Named(id, "Alice")
-Console.write("\\{n.id}")
-`;
-		await build_and_check_output(input, "leak_class_string_field", "1");
-	});
-
-	test("inner scope class is freed", async () => {
-		const input = `
-mv struct Box {
-  var int value
-}
-
-if 1 == 1 {
-  var Box b = Box(42)
-  Console.write("\\{b.value}")
-}
-Console.write("done")
-`;
-		await build_and_check_output(input, "leak_scope_class", "42done");
 	});
 
 	test("bare string literal does not class malloc", async () => {
@@ -437,5 +408,104 @@ l = l.copy()
 Console.write("\\{l.length}")
 `;
 		await build_and_check_output(input, "leak_container_copy_self", "1");
+	});
+});
+
+describe("recursive-destroy-leak", () => {
+	// Regression test for the recursive-destroy bug (was KNOWN-FAILING).
+	//
+	// A struct with `mv` class-typed fields used to be freed only one level
+	// deep: freeing a node released its direct children but never ran those
+	// children's destroys, so any subtree deeper than one level leaked
+	// (create_tree(3) has 15 nodes but only 3 were freed). Recursive destroy
+	// of mv-owned fields now runs the full subtree's teardown; this test pins
+	// that fix — a regression fails with `LEAK:` from the audit runtime.
+
+	describe("recursive destroy leak", () => {
+		test("boxed recursive tree stores, traverses, and frees completely", async () => {
+			const input = `
+mv struct TreeNode {
+  mv Box<TreeNode>? left = null
+  mv Box<TreeNode>? right = null
+}
+
+func create_tree = (int depth, out TreeNode) {
+  var TreeNode node = TreeNode()
+  if depth > 0 {
+    node.left = Box<TreeNode>(create_tree(depth - 1))
+    node.right = Box<TreeNode>(create_tree(depth - 1))
+  }
+  return node
+}
+
+func check_tree = (ref Box<TreeNode> node, out int) {
+  var int sum = 1
+  if node.left != null {
+    sum = sum + check_tree(ref node.left)
+  }
+  if node.right != null {
+    sum = sum + check_tree(ref node.right)
+  }
+  return sum
+}
+
+var Box<TreeNode> t = Box<TreeNode>(create_tree(3))
+Console.write("\\{check_tree(ref t)}\\n")
+`;
+			await build_and_check_output(input, "recursive_destroy_leak", "15\n");
+		});
+	});
+});
+
+describe("conditional_move_string_leak", () => {
+	// A loop-local owning string (`const string polled = build_status(i)`) that is
+	// conditionally MOVED out in a branch (`prev = mv polled`) while sibling
+	// iterations skip the branch: the mv site's static record (the C frame splice
+	// / the aarch64 heap_strings delete + moved-set entry) said "moved out" for
+	// the WHOLE body, so the not-taken iterations never freed the fresh heap
+	// string — one leak per skipped iteration.
+	//
+	// Both backends carry a runtime "owns" flag for owning string locals (the
+	// same conditional-move contract as owning `mv` structs / the conditional
+	// `return <local>`): the mv assignment site keeps the donor's ownership
+	// record and sets the flag instead of suppressing the free statically, and
+	// the scope-exit / break / continue cleanups free under `flag == 0`.
+	// - C: the `s = mv t` string assignment keeps the donor's declaration in its
+	//   scope frame and defers `_mv_owns_<name> = 1` (mirroring the `f(mv x)`
+	//   call-arg and value-struct `b = mv a` paths); free_scoped_declarations'
+	//   flag-guarded free decides.
+	// - aarch64: the explicit-move transfer keeps the source's heap_strings mark
+	//   and marks the runtime moved flag (mark_local_moved_flag), so the moved
+	//   entry's cleanup (emit_moved_local_cleanup / the loop-depth walk) is
+	//   flag-guarded.
+
+	describe("loop-local owning string conditionally moved in a branch", () => {
+		const SRC = `
+import System
+
+func build_status = (int i, out string) {
+	if i < 3 {
+		return "same".to_string()
+	}
+	return "changed".to_string()
+}
+
+pub func main = (Init init) {
+	var prev = ""
+	var i = 0
+	while i < 5 {
+		const string polled = build_status(i)
+		if polled != prev {
+			prev = mv polled
+		}
+		i += 1
+	}
+	Console.write_line("prev=\\{prev}")
+}
+`;
+
+		test("not-moved iterations free the loop-local string", async () => {
+			await build_and_check_output(SRC, "cond_move_string_leak", "prev=changed\n", true);
+		});
 	});
 });

@@ -402,23 +402,6 @@ Console.write("\\{a.value},\\{b.value}")
 		await build_and_check_output(input, "return_owning_param_by_value", "42,42");
 	});
 
-	test("returning class param with mv is allowed", async () => {
-		const input = `
-mv struct Box {
-  var int value
-}
-
-func share = (mv Box b, out Box) {
-  return b
-}
-
-var Box a = Box(42)
-var Box b = share(mv a)
-Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "mov_class_return", "42");
-	});
-
 	test("returning class local var is allowed", async () => {
 		const input = `
 mv struct Box {

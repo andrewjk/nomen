@@ -1,7 +1,14 @@
+import path from "node:path";
+
 import { describe, expect, test } from "vite-plus/test";
 
+import build from "../src/build";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
-import { compile_module } from "./spec/_helpers.ts";
+import check_output from "./check_output";
+import parse_with_imports from "./parse_with_imports";
+import { compile_module } from "./spec/_helpers";
 
 // Generic methods (`func map<U> = (self, ...)`): each call binds the
 // method's own type parameters and specializes a clone onto the struct
@@ -67,23 +74,6 @@ Console.write_line(l.pick<string>(false, "a", "b"))
 		);
 	});
 
-	test("an uninferable type parameter is an error", () => {
-		expect(
-			messages(`
-struct Maker {
-    var n = 0
-
-    pub func make<V> = (self, out V?) {
-        return null
-    }
-}
-
-const m = Maker()
-m.make()
-`).some((m) => m.startsWith("Cannot infer 'V' for generic method")),
-		).toBe(true);
-	});
-
 	test("a written type argument count must match", () => {
 		expect(
 			messages(`
@@ -124,5 +114,485 @@ const q = p.map_twice((int x, out int) => x + 1)
 Console.write_line("\\{q.first} \\{q.second}")
 `;
 		await build_and_check_output(input, "generic_methods_nested", "6 7\n", false, { js: true });
+	});
+});
+
+describe("generic_destructure_clone", () => {
+	// Two checker fixes that came out of closing the B1 variadic-pair residual
+	// (FOLLOWUP.md), probed with Map's pairs-init shape:
+	//
+	// 1. clone_node's access_field case dropped the destructuring markers, so a
+	//    generic method body cloned per mono turned every `var [a, b] = expr`
+	//    binding into a plain field access with the binding's name ("Field not
+	//    found: k"). Any destructuring inside a generic struct's method hit this.
+	// 2. A variadic parameter registered as const, so a `ref self` method call on
+	//    it (`pairs.move(i)`, or any future mutation) failed with "Update to
+	//    const: pairs" — the call site packs a fresh array per call, so the
+	//    callee owns it and may mutate it.
+
+	function errors_of(input: string): string[] {
+		const parsed = parse_with_imports(input);
+		return parsed.errors.map((e) => e.message);
+	}
+
+	describe("destructuring inside a generic method body", () => {
+		test("plain bindings survive the per-mono body clone", () => {
+			const input = `
+mv struct Holder<TK, TV> {
+	var int n = 0
+	pub func #init = (ref self, ...[TK, TV] pairs) {
+		var i = 0
+		while i < pairs.length; i += 1 {
+			var [k, v] = pairs.at(i)
+			Console.write("\\{k}\\{v}")
+			self.n += 1
+		}
+	}
+}
+var Holder<string, int> h = Holder<string, int>(["a", 1], ["b", 2])
+Console.write_line("\\{h.n}")
+`;
+			expect(errors_of(input)).toEqual([]);
+		});
+
+		test("mv bindings survive the per-mono body clone", () => {
+			const input = `
+mv struct Holder<TK, TV> {
+	var int n = 0
+	func take = (ref self, mv TK k) {
+		self.n = self.n + 1
+	}
+	pub func #init = (ref self, ...[TK, TV] pairs) {
+		var i = 0
+		while i < pairs.length; i += 1 {
+			var [mv k, mv v] = pairs.at(i)
+			self.take(mv k)
+		}
+	}
+}
+var Holder<string, int> h = Holder<string, int>(["a", 1])
+Console.write_line("\\{h.n}")
+`;
+			expect(errors_of(input)).toEqual([]);
+		});
+	});
+
+	describe("variadic parameters are callee-owned (mutable)", () => {
+		test("a ref-self call on a variadic param is accepted", () => {
+			const input = `
+func f = (...int xs) {
+	if xs.length > 0 {
+		xs.set(0, 99)
+		Console.write("\\{xs.at(0)}")
+	}
+}
+f(1, 2)
+`;
+			expect(errors_of(input)).toEqual([]);
+		});
+	});
+});
+
+describe("generic_enum_return", () => {
+	describe("generic enum return from a generic-struct method", () => {
+		test("Option<T> return monomorphizes and runs", async () => {
+			const input = `
+mv struct Holder<T> {
+    var T item
+    var bool has
+
+    pub func try_get = (self, out Option<T>) {
+        if self.has {
+            return Option<T>.some(self.item)
+        }
+        var Option<T> none = Option<T>.none
+        return none
+    }
+}
+var Holder<string> h = Holder<string>("hello", true)
+var Option<string> opt = h.try_get()
+Console.write_line(match opt {
+    case .some(v) -> v
+    case .none -> "missing"
+})
+var Holder<int> empty = Holder<int>(0, false)
+var Option<int> absent = empty.try_get()
+Console.write_line(match absent {
+    case .some(v) -> v.to_string()
+    case .none -> "missing"
+})
+`;
+			await build_and_check_output(input, "generic_enum_return", "hello\nmissing");
+		});
+	});
+});
+
+describe("generic_field_layout", () => {
+	// A value typed `Pair<string>` / `Pair<bool>` (a call's `out` type, a local
+	// constructed from `Pair<T>(...)`) must read and write its fields at the
+	// MONO struct's offsets: the bare generic sizes a `T` field as one word,
+	// which put a string's second half and a sub-word field in the wrong place
+	// on aarch64. Run under --audit on every backend.
+	const pair = `
+mv struct Pair<T> {
+	var T first
+	var T second
+
+	pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+		return Pair<U>(f(self.first), f(self.second))
+	}
+
+	pub func names = (self, out Pair<string>) {
+		return Pair<string>("a\\{self.first}", "b\\{self.second}")
+	}
+}
+`;
+
+	describe("generic struct field layout", () => {
+		test("fields of a returned generic struct", async () => {
+			await build_and_check_output(
+				pair +
+					`
+func words = (Pair<int> p, out Pair<string>) {
+	return Pair<string>("n\\{p.first}", "n\\{p.second}")
+}
+func odd = (Pair<int> p, out Pair<bool>) {
+	return Pair<bool>(p.first % 2 == 1, p.second % 2 == 1)
+}
+const w = words(Pair<int>(3, 4))
+Console.write_line(w.first + " " + w.second)
+const b = odd(Pair<int>(3, 4))
+Console.write_line("\\{b.first} \\{b.second}")
+`,
+				"generic_field_layout_return",
+				"n3 n4\ntrue false\n",
+				false,
+				{ audit: true, js: true },
+			);
+		});
+
+		test("fields of a generic struct from a method", async () => {
+			await build_and_check_output(
+				pair +
+					`
+const p = Pair<int>(3, 4)
+const s = p.map((int x, out string) => "n\\{x}")
+Console.write_line(s.first + " " + s.second)
+const b = p.map((int x, out bool) => x % 2 == 1)
+Console.write_line("\\{b.first} \\{b.second}")
+const n = p.names()
+Console.write_line(n.first + " " + n.second)
+`,
+				"generic_field_layout_method",
+				"n3 n4\ntrue false\na3 b4\n",
+				false,
+				{ audit: true, js: true },
+			);
+		});
+
+		test("field writes on a generic struct", async () => {
+			await build_and_check_output(
+				pair +
+					`
+mv struct Holder {
+	mv Pair<bool> flags
+}
+func odd = (Pair<int> p, out Pair<bool>) {
+	return Pair<bool>(p.first % 2 == 1, p.second % 2 == 1)
+}
+func show = (bool x, out string) {
+	return "\\{x}"
+}
+var w = Pair<string>("a", "b")
+w.second = "z"
+Console.write_line(w.first + " " + w.second)
+var b = odd(Pair<int>(3, 4))
+b.second = true
+b.first = false
+Console.write_line(show(b.first) + " " + show(b.second))
+const h = Holder(odd(Pair<int>(4, 5)))
+Console.write_line("\\{h.flags.first} \\{h.flags.second}")
+`,
+				"generic_field_layout_write",
+				"a z\nfalse true\nfalse true\n",
+				false,
+				{ audit: true, js: true },
+			);
+		});
+	});
+});
+
+describe("generic_local_field_call", () => {
+	// Inside a generic body, a method call on a field of a generic local
+	// (`dst.items.push(...)` for `var dst = Bag<T>(...)`) or of a generic
+	// parameter resolves against the monomorphized struct's field type, not
+	// the generic `List<T>` (which linked to an undefined `List_T_push`). The
+	// `Bag<T>(List<T>())` constructor, deferred in the generic body, passes its
+	// call-result argument by address on C (it used to pass it by value).
+	test("method calls on fields of generic locals and params", async () => {
+		await build_and_check_output(
+			`import System
+
+mv struct Bag<T> {
+	mv List<T> items
+
+	pub func doubled = (self, out Bag<T>) {
+		var dst = Bag<T>(List<T>())
+		var i = 0
+		while i < self.items.length; i += 1 {
+			dst.items.push(self.items.at(i))
+			dst.items.push(self.items.at(i))
+		}
+		return dst
+	}
+
+	pub func add_all = (ref self, Bag<T> other) {
+		var i = 0
+		while i < other.items.length; i += 1 {
+			self.items.push(other.items.at(i))
+		}
+	}
+}
+
+pub func main = () {
+	var b = Bag<int>(List<int>())
+	b.items.push(3)
+	b.items.push(4)
+	var d = b.doubled()
+	d.add_all(b)
+	Console.write_line("\\{d.items.length} \\{d.items.at_or(0, 0)} \\{d.items.at_or(5, 0)}")
+}
+`,
+			"generic_local_field_call",
+			"6 3 4\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+});
+
+describe("generic_local_struct", () => {
+	// A generic function declared in a function body (every generic in a
+	// script's `main`) specializes over that body's local structs: on JS the
+	// clone is emitted beside its generic, inside the function, so it can reach
+	// the structs' methods.
+	test("a generic specialization calls a local struct's method", async () => {
+		await build_and_check_output(
+			`
+struct Version {
+	var int major
+	var int minor
+
+	pub func later = (self, Version other, out bool) {
+		if self.major != other.major {
+			return self.major > other.major
+		}
+		return self.minor > other.minor
+	}
+}
+func newest<T> = (T a, T b, out T) {
+	if a.later(b) {
+		return a
+	}
+	return b
+}
+func twice<T> = (T value, out string) {
+	return "\\{value} \\{value}"
+}
+const v = newest(Version(1, 9), Version(2, 0))
+Console.write_line("\\{v.major}.\\{v.minor}")
+Console.write_line(twice(4))
+`,
+			"generic_local_struct",
+			"2.0\n4 4\n",
+			false,
+			{ js: true },
+		);
+	});
+});
+
+describe("generic_string_field", () => {
+	// Regression: a generic struct method's monomorphized body must substitute
+	// the element type through EVERYTHING the builder reads — including the
+	// checker-hoisted call-argument temps (`const _param_N = self.value` in
+	// func_call.allocations). Before the fix the hoisted temp kept the generic
+	// `T` types, and the aarch64 body loaded the mono fat-string field with one
+	// `ldr` (ptr half only — len half garbage), so `f(self.value)` received a
+	// corrupt pair and the printed value was garbage.
+	//
+	// Both legs run with audit off: the round-trip through the fn boundary
+	// strdups the string and the final value lives in the struct field through a
+	// `ref self` callee, so the heap_string_fields record is scope-local (the
+	// accepted bounded leak — see FOLLOWUP.md "Cross-scope string field stores
+	// leak the stored copy"). The printed value is the regression signal.
+
+	const INPUT = `
+mv struct Box<T> {
+	var T value
+
+	func modify = (ref self, func (T, out T) f) {
+		self.value = f(self.value)
+	}
+}
+
+var Box<string> bs = Box<string>("a")
+var func (string, out string) bang = (s, out string) => s + "!"
+bs.modify(bang)
+Console.write_line(bs.value)
+`;
+
+	async function run_arch(arch: "c" | "aarch64", name: string) {
+		const parsed = parse_with_imports(INPUT, { arch });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch, audit: false });
+		await check_output(name, result, "a!\n", { arch, audit: false });
+	}
+
+	test("mono body substitutes T through hoisted arg temps (C)", async () => {
+		await run_arch("c", "generic_string_field_c");
+	});
+
+	test("mono body substitutes T through hoisted arg temps (aarch64)", async () => {
+		await run_arch("aarch64", "generic_string_field_a64");
+	});
+});
+
+describe("cross_file_generic_return", () => {
+	const system = get_library(path.resolve(import.meta.dirname, "../core"));
+
+	/**
+	 * Element type of a cross-file generic return must not depend on merge order.
+	 *
+	 * The program is split the way `join` concatenates it: the ENTRY file (with
+	 * `main`) first, the callee's file later, and the System library appended
+	 * after both by parse(). The callee's `out List<Diff>` annotation used to be
+	 * instantiated only during the callee's own check — so a `const diffs =
+	 * combined(a, b)` binding in the entry resolved `.at()` against the bare
+	 * generic (`out T`), and the first element-typed access degraded
+	 * order-dependently ("Field not found: moved" + "condition must be a bool,
+	 * not <empty>"). The mono instantiation is now flowed at call-resolution
+	 * time and materialized on demand at member-access sites, so both merge
+	 * orders check clean.
+	 */
+
+	const callee_file = `
+// file://src/combined.nm
+import System
+
+pub mv struct Diff {
+	var moved = false
+}
+
+pub func combined = (string a, string b, out List<Diff>) {
+	var List<Diff> d = List<Diff>()
+	if a == b {
+		var Diff e = Diff()
+		e.moved = true
+		d.push(mv e)
+	}
+	return d
+}
+`;
+
+	const entry_file = `
+// file://test/main.test.nm
+import System
+
+pub func main = (Init init) {
+	const diffs = combined("a", "a")
+	var int i = 0
+	while i < diffs.length {
+		if diffs.at(i).moved {
+			Console.write_line("moved")
+		} else {
+			Console.write_line("not moved")
+		}
+		i += 1
+	}
+}
+`;
+
+	const user_generic_callee_file = `
+// file://src/holder.nm
+pub struct Holder<T> {
+	var T value
+
+	pub func get = (self, out T) {
+		return self.value
+	}
+}
+
+pub func make_holder = (int v, out Holder<int>) {
+	var Holder<int> h = Holder<int>(v)
+	return h
+}
+`;
+
+	const user_generic_entry_file = `
+// file://test/main.test.nm
+import System
+
+pub func main = (Init init) {
+	const h = make_holder(41)
+	const v = h.get()
+	var int doubled = v + v
+	Console.write_line("\\{doubled}")
+}
+`;
+
+	function check_merged(callee: string, entry: string) {
+		// Entry first, callee later — the shape of a `*.test.nm` compile (or any
+		// merge where the callee's file trails the calling one).
+		return parse(entry + "\n" + callee, system);
+	}
+
+	test("cross-file generic return -- element type resolves in entry-first merge order", () => {
+		const parsed = check_merged(callee_file, entry_file);
+		expect(parsed.errors).toEqual([]);
+	});
+
+	test("cross-file generic return -- element type resolves in callee-first merge order", () => {
+		const parsed = check_merged(callee_file, entry_file);
+		const flipped = parse(callee_file + "\n" + entry_file, system);
+		expect(parsed.errors).toEqual(flipped.errors);
+		expect(flipped.errors).toEqual([]);
+	});
+
+	test("cross-file user-declared generic return -- element type resolves regardless of merge order", () => {
+		const entry_first = check_merged(user_generic_callee_file, user_generic_entry_file);
+		expect(entry_first.errors).toEqual([]);
+		const callee_first = parse(user_generic_callee_file + "\n" + user_generic_entry_file, system);
+		expect(callee_first.errors).toEqual([]);
+	});
+});
+
+describe("match_patterns_generic", () => {
+	// A generic function's body is cloned for each specialization; the clone
+	// keeps each arm's pattern and guard (they used to be dropped, leaving a
+	// `case _ && …` arm as an unknown value `_`).
+
+	test("guards and range patterns in a generic function", async () => {
+		await build_and_check_output(
+			`
+import System
+
+func pick<T> = (T fallback, int n, out string) {
+	return match n {
+		case 0 -> "zero"
+		case 1..=9 -> "small"
+		case _ && n < 0 -> "negative"
+		case _ -> "big"
+	}
+}
+
+pub func main = () {
+	Console.write_line("\\{pick(1, 0)} \\{pick(1, 5)} \\{pick(1, -3)} \\{pick(1, 50)}")
+}
+`,
+			"match_patterns_generic",
+			"zero small negative big\n",
+			true,
+			{ js: true, audit: true },
+		);
 	});
 });

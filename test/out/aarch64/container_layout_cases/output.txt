@@ -1,0 +1,70 @@
+[container_vstack] 0,0,800,30 0,40,800,40
+
+[container_hstack] 0,0,30,80 30,0,60,80
+
+[container_grid_span] 0,0,400,30 0,38,400,24
+
+[container_grid_row] 0,0,200,25 200,0,200,35
+
+[container_grid_mixed] 0,0,400,30 0,38,400,24 0,70,400,24 0,102,200,24 200,102,200,32
+
+[container_nested_hstack] 0,0,800,30 0,0,50,30 62,0,60,30 0,38,800,40
+
+[container_nested_vstack_in_grid] 0,0,200,54 0,0,200,20 0,24,200,30 200,0,200,50
+
+[container_vstack_grow_one] 0,0,800,30 0,30,800,570
+
+[container_vstack_grow_split] 0,0,800,210 0,210,800,390
+
+[container_hstack_grow] 0,0,50,30 50,0,350,30 400,0,400,30
+
+[container_hstack_align] 0,0,50,30 50,25,50,30 100,50,50,30 150,0,50,80
+
+[container_vstack_align] 0,0,300,30 100,30,100,30 200,60,100,30
+
+[container_nested_hstack_grow] 0,0,800,30 0,0,50,30 50,0,750,30 0,38,800,40
+
+[container_hstack_shrink_even] 0,0,267,30 267,0,267,30 534,0,267,30
+
+[container_hstack_shrink_weighted] 0,0,400,30 400,0,200,30
+
+[container_vstack_shrink_skip] 0,0,800,500 0,500,800,100
+
+[container_vstack_percent] 0,0,400,30 0,30,200,30
+
+[container_vstack_add_kind] 0,0,100,30 0,30,400,40 0,70,800,50 0,120,800,60
+
+[container_vstack_add_len] 0,0,100,30 0,30,400,40 0,70,800,50 0,120,800,60
+
+[container_add_to_len] 0,0,100,30 100,0,200,40
+
+[container_add_kind_matches_legacy] 0,0,100,30 0,30,100,30
+
+[container_intrinsic_vs_auto] 0,0,100,0 100,0,100,600
+
+[container_add_intrinsic] 0,0,0,0 0,0,800,30
+
+[container_intrinsic_per_axis] 0,0,800,0
+
+[container_hit_test] 1 2 -1
+
+[container_hit_test_nested] 3
+
+[container_hit_test_zstack] 2
+
+[container_dirty_rect] 2
+0
+1 0,30,800,270
+
+[container_spacer] 0,0,800,30 0,30,800,540 0,570,800,30
+
+[container_block] 0,0,120,60 10,10,100,40
+
+[container_block_empty] 0,0,20,20
+
+[container_incremental] 2 2 1 0,0,800,30 0,30,800,570
+
+[container_incremental_root] 2 2 2
+
+[aarch64_bug_zstack] 0,0,200,80 0,0,200,80
+

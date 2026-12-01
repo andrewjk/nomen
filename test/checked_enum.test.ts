@@ -58,25 +58,6 @@ match try_it(3) {
 		await build_and_check_output(input, "strict_enum_use", "ok");
 	});
 
-	test("bare statement call discarding a checked enum is an error (method call)", () => {
-		const input = `
-pub checked enum Attempt {
-	case ok
-	case fail(int code)
-}
-
-func try_it = (out Attempt) {
-	return Attempt.fail(5)
-}
-
-try_it()
-`;
-		const parsed = parse_with_imports(input);
-		expect(
-			parsed.errors.some((e) => e.message.includes("Value of checked enum Attempt is discarded")),
-		).toBe(true);
-	});
-
 	test("bare statement call discarding a checked enum is an error (free function call)", () => {
 		const input = `
 pub checked enum Attempt {
@@ -113,23 +94,6 @@ let try_it()
 		expect(
 			parsed.errors.some((e) => e.message.includes("Value of checked enum Attempt is discarded")),
 		).toBe(true);
-	});
-
-	test("non-checked enums may still be discarded", () => {
-		const input = `
-pub enum Attempt {
-	case ok
-	case fail(int code)
-}
-
-func try_it = (out Attempt) {
-	return Attempt.fail(5)
-}
-
-try_it()
-`;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
 	});
 
 	test("core Result is checked: a discarded File op errors, `var _` and match are uses", async () => {
@@ -229,25 +193,6 @@ Console.write("\\{f}")
 `;
 		const parsed = parse_with_imports(input);
 		expect(parsed.errors).toEqual([]);
-	});
-
-	test("bare statement call discarding a checked bitset is an error", () => {
-		const input = `
-pub checked bitset Flags {
-	case read
-	case write
-}
-
-func flags_of = (out Flags) {
-	return Flags.read | Flags.write
-}
-
-flags_of()
-`;
-		const parsed = parse_with_imports(input);
-		expect(
-			parsed.errors.some((e) => e.message.includes("Value of checked bitset Flags is discarded")),
-		).toBe(true);
 	});
 
 	test("non-checked bitsets may still be discarded", () => {

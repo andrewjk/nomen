@@ -849,3 +849,44 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   owning per-iteration copy of each `mv` element, since a lambda could capture
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
+
+## Destructuring is rejected inside a bare `{ }` block
+
+`const [a, b] = f()` inside a bare nested block (`{ ... }` as a statement)
+fails with "Destructuring cannot appear here". `push_to_parent` in
+`src/parse/parse_declaration.ts` lists the parent node types that can hold
+the expanded declarations (root, func, for, while, branch, async_block,
+unsafe) and the bare block is not among them. Found while consolidating the
+GUI runtime tests into one program (`test/gui/controls_runtime.test.ts`),
+where `gui_scrollable_hits` had to stay a standalone program because of it.
+
+## aarch64: a local reused with a different type in a sibling block miscompiles
+
+Two sibling bare blocks that each declare the same local name with a
+DIFFERENT type break on aarch64 (C is fine):
+
+```
+{
+const string m = "a".to_string()
+Console.write(m + "\n")
+}
+{
+var List<int> m = List<int>()
+m.push(1)
+Console.write("\{m.length}\n")
+}
+```
+
+With audit on this reports `LEAK: 1 allocation(s)`; with a `string` then a
+`RegexMatch` named `m` the program aborts at the second block's exit. Same
+name with the SAME type in both blocks is fine, so the slot/destroy
+bookkeeping looks keyed by name rather than by declaration. Found while
+consolidating the regex tests (`test/run_cases.ts` now gives each case its
+own function, which sidesteps it).
+
+## Checker accepts a redeclared local in the same scope
+
+`const string m = "a".to_string()` followed by `const string m = "b".to_string()`
+in one scope passes the checker. The C backend then fails in clang
+(redefinition) and aarch64 leaks the first value. It should be a compile
+error naming the earlier declaration.

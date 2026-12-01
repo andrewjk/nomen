@@ -51,21 +51,6 @@ Console.write(s)
 		await build_and_check_output(input, "dfree_reassign_leaks_old", "2");
 	});
 
-	test("returning string from nested scope does not leak", async () => {
-		const input = `
-func greet = (int x, out string) {
-  var string s = x.to_string()
-  if x == 42 {
-    return s
-  }
-  return s
-}
-var string result = greet(42)
-Console.write(result)
-`;
-		await build_and_check_output(input, "dfree_return_nested_scope", "42");
-	});
-
 	test("struct with string field does not leak on destroy", async () => {
 		const input = `
 mv struct Named {
@@ -222,19 +207,6 @@ Console.write("\\{result.value}")
 		await build_and_check_output(input, "dfree_return_class", "42");
 	});
 
-	test("reassigning class frees old value", async () => {
-		const input = `
-mv struct Box {
-  var int value
-}
-
-var Box s = Box(1)
-s = Box(2)
-Console.write("\\{s.value}")
-`;
-		await build_and_check_output(input, "dfree_reassign_class", "2");
-	});
-
 	test("returning class from nested scope frees old instance", async () => {
 		const input = `
 mv struct Box {
@@ -328,78 +300,6 @@ ref Box<Cell> t = s
 Console.write("\\{t.value}")
 `;
 		await build_and_check_output(input, "leak_class_alias_declaration", "42");
-	});
-
-	/** The user program's main body: the System library is joined into the
-	 *  same single-TU build — some of its functions land after main (string
-	 *  helpers, match_at) — so instruction counts must be scoped to main's
-	 *  region to describe the user program. */
-	function main_region(code: string): string {
-		const start = code.search(/^_main:$/m);
-		expect(start).toBeGreaterThan(-1);
-		const end = code.indexOf("\n.globl", start);
-		return end === -1 ? code.slice(start) : code.slice(start, end);
-	}
-
-	test("break runs class destroy in loop", async () => {
-		const input = `
-mv struct Resource {
-  var int handle
-
-  func #destroy = (ref self) {
-    self.handle = -1
-  }
-}
-
-var int i = 0
-while i < 3 {
-  var Resource r = Resource(i)
-  if i == 1 {
-    i += 1
-    break
-  }
-  i += 1
-}
-Console.write("done")
-`;
-		const parsed = parse_with_imports(input, { arch: "aarch64" });
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "aarch64", audit: true });
-		const main_code = main_region(result.code);
-		// The loop's break-exit cleanup dispatches the struct's destroy (the
-		// inline instance owns no malloc — the free-call proxy is gone).
-		expect(main_code).toContain("bl Resource_destroy");
-
-		await build_and_check_output(input, "leak_break_class_destroy", "done");
-	});
-
-	test("continue runs class destroy in loop", async () => {
-		const input = `
-mv struct Resource {
-  var int handle
-
-  func #destroy = (ref self) {
-    self.handle = -1
-  }
-}
-
-var int i = 0
-while i < 3 {
-  var Resource r = Resource(i)
-  i += 1
-  if i == 2 {
-    continue
-  }
-}
-Console.write("done")
-`;
-		const parsed = parse_with_imports(input, { arch: "aarch64" });
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "aarch64", audit: true });
-		const main_code = main_region(result.code);
-		expect(main_code).toContain("bl Resource_destroy");
-
-		await build_and_check_output(input, "leak_continue_class_destroy", "done");
 	});
 
 	test("reassigning struct from self method call does not double-free buffer", async () => {

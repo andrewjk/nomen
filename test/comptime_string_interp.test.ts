@@ -138,21 +138,6 @@ test("a format spec keeps the runtime call", () => {
 	expect(code).toContain("_string_interpolate_1");
 });
 
-test("#error takes an interpolated comptime message", () => {
-	const errors = parse_src(`
-		struct Point {
-			var int x = 0
-		}
-		func probe = () {
-			#for field of META.info(Point).fields {
-				#error "field \\{field.name} is not allowed here"
-			}
-		}
-	`).errors;
-	expect(errors.length).toBe(1);
-	expect(errors[0].message).toBe("field x is not allowed here");
-});
-
 test("#error takes a META comptime message at file scope", () => {
 	const errors = parse_src(`
 		#error "reflecting over \\{META.info(Point).field_count} fields"
@@ -162,17 +147,6 @@ test("#error takes a META comptime message at file scope", () => {
 	`).errors;
 	expect(errors.length).toBe(1);
 	expect(errors[0].message).toBe("reflecting over 1 fields");
-});
-
-test("#error rejects a message that cannot fold", () => {
-	const parsed = parse_src(`
-		func probe = (string name) {
-			#error "bad \\{name}"
-		}
-	`);
-	expect(parsed.errors.some((e) => e.message.includes("must fold to a comptime string"))).toBe(
-		true,
-	);
 });
 
 test("#error still takes a plain literal", () => {

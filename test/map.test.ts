@@ -1,6 +1,7 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { parse_raw } from "./parse_with_imports";
 
 describe("Map set and get", () => {
 	test("set and get single value", async () => {
@@ -451,5 +452,240 @@ pub func main = (Init init) {
 		await build_and_check_output(input, "map_rehash_trait_lists_class_fields", "40 40 40 0", true, {
 			audit: true,
 		});
+	});
+});
+
+describe("map_copy_mv_values", () => {
+	// `Map.copy()` deep-copies every slot, empty ones included. A zeroed `mv`
+	// struct value whose copy allocated (an empty inner map's zero-size `used` /
+	// `hashes` slabs) leaked, since the destroy walk skips empty slots.
+	test("copying a map of mv struct values does not leak", async () => {
+		await build_and_check_output(
+			`import System
+
+mv struct S {
+	mv Map<string, int> m
+	var int n
+}
+
+pub func main = () {
+	var inner = Map<string, int>()
+	inner.set("a", 1)
+	var mm = Map<string, S>()
+	mm.set("k", S(inner.copy(), 1))
+	mm.set("j", S(Map<string, int>(), 2))
+	var c = mm.copy()
+	ref v = mm.get_or_panic("k")
+	v.n = 9
+	Console.write_line("\\{c.length} \\{c.get_or_panic("k").n} \\{c.get_or_panic("k").m.get_or_panic("a")} \\{c.get_or_panic("j").n}")
+}
+`,
+			"map_copy_mv_values",
+			"2 1 1 2\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+});
+
+describe("map_reference_values", () => {
+	// `Map` with reference-typed values: the variadic-tuple #init is gated off
+	// for class/trait instantiations (the pair tuple can't satisfy the `mv TV`
+	// chain across the variadic boundary), so construction is `Map()` + `set()`.
+	// Storage routes to HandleBuffer<TV>; the rehash body's `swap Buffer<TV>()`
+	// and Map's alloc forwards route names to HandleBuffer.
+
+	describe("Map with reference-typed values", () => {
+		// SKIP (B1 backend-cutover residual): same inlined-raw-primitive /
+		// mv-binding tranche as arena (still open — the second value-struct test
+		// below now passes; this constructor shape does not yet).
+		test.skip("variadic pairs constructor with value-struct values", async () => {
+			// Map<string, TV>(["k", TV(...)]) materializes each pair as a
+			// _Tuple_string_TV whose TV field is copied through a POINTER —
+			// the aarch64 pair packing handed the tuple _init the value's
+			// first word instead of the address (SIGSEGV). Both shapes the
+			// checker's gate does NOT cover (value structs pass it): scalars
+			// only, and a string-carrying struct.
+			const input = `
+import System
+
+struct Vec {
+	var int x = 0
+	var int y = 0
+	pub func #init = (ref self, int x, int y) {
+		self.x = x
+		self.y = y
+	}
+}
+
+mv struct Named {
+	mv string name = ""
+	var int num = 0
+	pub func #init = (ref self, string name, int num) {
+		self.name = name
+		self.num = num
+	}
+}
+
+pub func main = (Init init) {
+	var m = Map<string, Vec>(["a", Vec(1, 2)], ["b", Vec(3, 4)])
+	Console.write("len=\\{m.length}\\n")
+	var Vec va = m.get_or("a", Vec(0, 0))
+	var Vec vb = m.get_or("b", Vec(0, 0))
+	Console.write("a=\\{va.x},\\{va.y} b=\\{vb.x},\\{vb.y}\\n")
+	var n = Map<string, Named>(["k", Named("hi", 7)])
+	var Named nk = n.get_or("k", Named("no", 0))
+	Console.write("k=\\{nk.name}/\\{nk.num}\\n")
+	m.set("c", Vec(5, 6))
+	m.set("a", Vec(-1, -2))
+	var Vec vc = m.get_or("c", Vec(0, 0))
+	var Vec va2 = m.get_or("a", Vec(0, 0))
+	Console.write("c=\\{vc.x},\\{vc.y} a2=\\{va2.x},\\{va2.y} len=\\{m.length}\\n")
+}
+`;
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			await build_and_check_output(
+				input,
+				"map_reference_values_variadic_pairs",
+				"len=2\na=1,2 b=3,4\nk=hi/7\nc=5,6 a2=-1,-2 len=3\n",
+				true,
+			);
+		});
+
+		test("class/trait values set, get, and destroy soundly", async () => {
+			const input = `
+import System
+
+trait Animal {
+	pub func speak = (self, out string)
+}
+
+mv struct Dog : Animal {
+	pub func speak = (self, out string) {
+		return "woof"
+	}
+}
+
+mv struct Cat : Animal {
+	pub func speak = (self, out string) {
+		return "meow"
+	}
+}
+
+pub func main = (Init init) {
+	var m = Map<string, Animal>()
+	m.set("d", Dog())
+	m.set("c", Cat())
+	m.set("d2", Dog())
+	if m.has("d") {
+		var Animal a = m.get_or("d", Dog())
+		Console.write("\\{a.speak()}\\n")
+	}
+	if m.has("c") {
+		var Animal c = m.get_or("c", Dog())
+		Console.write("\\{c.speak()}\\n")
+	}
+	Console.write("len=\\{m.length}\\n")
+	Console.write("done\\n")
+}
+`;
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			await build_and_check_output(
+				input,
+				"map_reference_values",
+				"woof\nmeow\nlen=3\ndone\n",
+				true,
+			);
+		});
+
+		test("value-struct values (allmark's LinkReference shape) set/get/overwrite", async () => {
+			// The allmark port's `Map<string, int>` + parallel `List<LinkReference>`
+			// pattern collapses back to `Map<string, LinkReference>` — a value
+			// struct of strings works as TV via `Map()` + `set()` (no variadic
+			// pairs literal; that form stays gated for reference/aggregate TVs).
+			const input = `
+import System
+
+pub mv struct LinkReference {
+	pub mv string url = ""
+	pub mv string title = ""
+}
+
+pub func main = (Init init) {
+	var refs = Map<string, LinkReference>()
+	var LinkReference a = LinkReference()
+	a.url = "https://one"
+	a.title = "One"
+	refs.set("a", mv a)
+	var LinkReference b = LinkReference()
+	b.url = "https://two"
+	b.title = "Two"
+	refs.set("b", mv b)
+	// Overwrite an existing key: the displaced value must be reclaimed.
+	refs.set("a", LinkReference())
+	Console.write("has=\\{refs.has("b")} len=\\{refs.length}\\n")
+	Console.write("[\\{refs.get_or("b", LinkReference()).url}|\\{refs.get_or("b", LinkReference()).title}]\\n")
+	Console.write("[\\{refs.get_or("a", LinkReference()).url}]\\n")
+}
+`;
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			await build_and_check_output(
+				input,
+				"map_reference_values_struct",
+				"has=true len=2\n[https://two|Two]\n[]\n",
+				true,
+			);
+		});
+	});
+});
+
+describe("map_set_remove", () => {
+	// Regression tests for the FOLLOWUP.md Map/Set `remove` item: backward-shift
+	// deletion moved entries with store (which strdups mv elements and
+	// leaves the source slot intact), leaking every displaced allocation.
+
+	test("Map<string, int> remove does not leak shifted keys", async () => {
+		const input = `
+var Map<string, int> m = Map<string, int>()
+var i = 0
+while i < 60 {
+	m.set(i.to_string(), i)
+	i += 1
+}
+i = 0
+while i < 60 {
+	if i % 2 == 0 {
+		m.remove(i.to_string())
+	}
+	i += 1
+}
+var string probe = 8.to_string()
+Console.write_line("\\{m.length} \\{m.get_or(probe, -1)}")
+`;
+		await build_and_check_output(input, "map_remove_no_leak", "30 -1");
+	});
+
+	test("Set<string> remove does not leak shifted slots", async () => {
+		const input = `
+var Set<string> s = Set<string>()
+var i = 0
+while i < 60 {
+	s.add(i.to_string())
+	i += 1
+}
+i = 0
+while i < 60 {
+	if i % 2 == 0 {
+		s.remove(i.to_string())
+	}
+	i += 1
+}
+var string probe = 8.to_string()
+Console.write_line("\\{s.length} \\{s.has(probe)}")
+`;
+		await build_and_check_output(input, "set_remove_no_leak", "30 false");
 	});
 });

@@ -2,44 +2,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import check_output from "./check_output";
-import { run_cached } from "./compile_cached";
 import parse_with_imports from "./parse_with_imports";
 
 const opts = { arch: "aarch64", audit: false } as const;
-
-describe("Regex escape sequences", () => {
-	test("engine \\r \\n \\t escapes match control bytes", async () => {
-		// "\\" in these templates is ONE backslash char in the nomen source,
-		// so `\\r` is the ENGINE escape \r; `\n` is the NOMEN escape (a real
-		// LF byte in the pattern/input). The first line is the FOLLOWUP
-		// repro: `\r\n|\n` used to match literal "rn" and return false.
-		const input = `
-Console.write("\\{Regex.test("\\\\r\\\\n|\\\\n", "line1\\nline2")}\\n")
-Console.write("\\{Regex.count("\\\\t", "a\\tb")}\\n")
-Console.write("\\{Regex.count("[\\\\r]", "a\\rb")}\\n")
-Console.write("\\{Regex.test_ci("car\\\\r", "car\\r")}\\n")
-Console.write("\\{Regex.count("\\\\rz", "arz")}\\n")
-`;
-		await run_cached("regex_escape_control", input, "true\n1\n1\ntrue\n0\n", opts);
-	});
-
-	test("escaped control atoms keep the first-byte prefilter sound", async () => {
-		// `(\r)?\n` with ENGINE escapes — the prefilter's first bytes must
-		// be {CR, LF} (the real control bytes), not {'r', 'n'}.
-		const input = `
-Console.write("\\{Regex.count("(\\\\r)?\\\\n", "a\\rb\\nc\\nd")}\\n")
-Console.write("\\{Regex.count("\\\\t+", "x\\t\\ty")}\\n")
-`;
-		await run_cached("regex_escape_prefilter", input, "2\n1\n", opts);
-	});
-
-	test("unsupported letter escape still matches a literal letter (no error)", async () => {
-		const input = `
-Console.write("\\{Regex.test("val\\\\z", "valz")}\\n")
-`;
-		await run_cached("regex_escape_literal_letter", input, "true\n", opts);
-	});
-});
 
 describe("Regex pattern lint", () => {
 	test("flags an unsupported escape in a static pattern", () => {

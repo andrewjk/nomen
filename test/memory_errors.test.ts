@@ -1,7 +1,8 @@
-import { expect, describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import check_output from "./check_output";
 import parse_with_imports from "./parse_with_imports";
 
 function extract_main(asm: string): string {
@@ -351,5 +352,160 @@ b = a
 		expect(parsed.errors.map((e) => e.message)).toContainEqual(
 			expect.stringContaining("cannot copy 'List'"),
 		);
+	});
+});
+
+describe("memory_safety_caught", () => {
+	// These tests verify that the compiler catches common memory safety violations
+	// at compile time. They define the current safety boundary: what IS prevented.
+
+	describe("compiler-caught memory safety", () => {
+		test("class-type fields must use mv", () => {
+			const input = `
+mv struct Inner { var int x }
+mv struct Outer { mv Inner child }
+var Inner i = Inner(5)
+var Outer o = Outer(i)
+`;
+			const parsed = parse_with_imports(input);
+			expect(parsed.errors.length).toBeGreaterThan(0);
+			expect(parsed.errors[0].message).toContain("mv");
+		});
+
+		test("returning a mv-struct param through a ref borrow is rejected", () => {
+			const input = `
+mv struct Box { var int v }
+func borrow = (ref Box b, out Box) {
+	return b
+}
+`;
+			const parsed = parse_with_imports(input);
+			// B3: a bare mv-struct param is a by-VALUE copy (returning it is
+			// sound), but a `ref` borrow must not escape implicitly — the return
+			// names the transfer spelling.
+			expect(parsed.errors.length).toBeGreaterThan(0);
+			expect(parsed.errors[0].message).toContain("mv");
+		});
+
+		test("using variable after mv is rejected", () => {
+			const input = `
+mv struct Box { var int v }
+mv struct Holder { mv Box held }
+var Box b = Box(42)
+var Holder h = Holder(mv b)
+Console.write("\\{b.v}\\n")
+`;
+			const parsed = parse_with_imports(input);
+			expect(parsed.errors.length).toBeGreaterThan(0);
+			expect(parsed.errors[0].message).toContain("used after mv");
+		});
+	});
+});
+
+describe("memory_unsafe_interp", () => {
+	// Historical regression coverage: a type-mismatch bug in string interpolation
+	// on the C backend (the `_string_interpolate_N` argument ABI). The bug is
+	// FIXED; these tests pin the correct per-argument conversion.
+	//
+	// `src/build_c/build_root_node.ts` emits `_string_interpolate_N` with every
+	// argument typed `char *argN` and a `%s` format. But Nomen lets you
+	// interpolate non-string values (e.g. an `int` field/method result) directly
+	// into a string literal — `"...\{some_int}..."`. The compiler is supposed to
+	// convert that int to its string form first. When it doesn't, the C helper
+	// receives a 4-byte `int` where it expects an 8-byte `char *`, reads past the
+	// actual argument (and treats the int bits as a pointer), and crashes
+	// (SIGABRT / segfault) at the `snprintf`. This is an unsafe read driven by a
+	// bad cast/ABI mismatch in the generated code.
+	//
+	// (The aarch64 backend builds the interpolated string via _snprintf with
+	// correct per-argument handling, so this is C-backend specific.)
+
+	const C = { arch: "c" as const, platform: "macos" as const, audit: true };
+
+	describe("unsafe: string interpolation of a non-string value (C backend)", () => {
+		test("interpolating an int-valued expression renders its value", async () => {
+			const input = `
+const string other = "after"
+Console.write_line("\\{other.length} \\{other}")
+`;
+			const parsed = parse_with_imports(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, C);
+			await check_output("unsafe_interp_int_field", result, "5 after\n", C);
+		});
+
+		test("interpolating an int variable renders its value", async () => {
+			const input = `
+const int n = 42
+const string other = "x"
+Console.write_line("\\{n} \\{other}")
+`;
+			const parsed = parse_with_imports(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, C);
+			await check_output("unsafe_interp_int_var", result, "42 x\n", C);
+		});
+	});
+});
+
+describe("memory_var_class_param", () => {
+	describe("memory ref class param", () => {
+		test("passing a boxed child to a ref param does not double-free", async () => {
+			const input = `
+import System
+mv struct Node {
+	var int value = 0
+	mv Box<Node>? child = null
+}
+
+func set_value = (ref Box<Node> n) {
+	if n.child != null {
+		set_value(ref n.child)
+	}
+	n.value = 42
+}
+
+pub func main = () {
+	var Box<Node> root = Box<Node>(Node())
+	root.child = Box<Node>(Node())
+	set_value(ref root)
+	Console.write("\\{root.value}")
+	Console.write("\\{root.child.value}")
+}
+`;
+			await build_and_check_output(input, "var_class_param_borrowed_field", "4242", true);
+		});
+
+		test("recursive ref param over a boxed tree does not corrupt it", async () => {
+			const input = `
+import System
+mv struct TreeNode {
+	var int data = 0
+	mv Box<TreeNode>? left = null
+	mv Box<TreeNode>? right = null
+}
+
+func fill = (ref Box<TreeNode> node) {
+	if node.left != null {
+		fill(ref node.left)
+	}
+	if node.right != null {
+		fill(ref node.right)
+	}
+	node.data = node.data + 1
+}
+
+pub func main = () {
+	var Box<TreeNode> a = Box<TreeNode>(TreeNode())
+	a.left = Box<TreeNode>(TreeNode())
+	a.right = Box<TreeNode>(TreeNode())
+	fill(ref a)
+	Console.write("\\{a.data}")
+	Console.write("\\{a.left.data}")
+	Console.write("\\{a.right.data}")
+}
+`;
+			await build_and_check_output(input, "var_class_param_recursive_tree", "111", true);
+		});
 	});
 });

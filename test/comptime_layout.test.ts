@@ -351,19 +351,6 @@ test("a generic spelling is a compile error", () => {
 	).toBe(true);
 });
 
-test("offset_of over a missing field is a compile error", () => {
-	const errors = compile_module(`
-		struct Point {
-			var x = 0
-			var y = 0
-		}
-		func probe = () {
-			var a = META.offset_of(Point, "z")
-		}
-	`);
-	expect(errors.some((e) => e.message.includes("'Point' has no field 'z'"))).toBe(true);
-});
-
 test("wrong arity reports the spelling that works", () => {
 	const errors = compile_module(`
 		func probe = () {

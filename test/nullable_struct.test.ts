@@ -316,3 +316,323 @@ test()
 		);
 	});
 });
+
+describe("nullable_class_field_method", () => {
+	/**
+	 * Nullable CLASS-field writes through methods (aarch64 SIGTRAP, pre-existing):
+	 *
+	 * The non-nullable class-field write path destroys+frees the old field value.
+	 * With a nullable field whose old value is null, the cbz guard placed its
+	 * skip label BEFORE the free, so the free ran on every write — the audited
+	 * free wrapper trapped on the null slot on the FIRST method call, before any
+	 * output. The same shape existed in the auto-generated <Struct>_destroy
+	 * (emit_field_destroys), where a class field still null at destroy time was
+	 * freed unconditionally after the guard.
+	 *
+	 * Found alongside: a heap-classified string method's literal return returned
+	 * rodata to a freeing caller — the literal-strdup check gated on
+	 * `function_return_type`, which is unset for primitive-returning struct
+	 * methods (current_return_is_string's fallback now covers it).
+	 *
+	 * The program uses `mv` params per the ownership model (mutators storing
+	 * into a mv field take `mv T`).
+	 */
+
+	const SRC = `
+import System
+
+mv struct Box {
+	var int v
+	func to_string = (self, out string) {
+		return "\\{self.v}"
+	}
+}
+
+mv struct Wall {
+	mv Box? art = null
+	func set_art = (ref self, mv Box b) {
+		self.art = mv b
+	}
+	func show = (self, out string) {
+		if self.art == null {
+			return "art=null"
+		}
+		return "art=\\{self.art.v}"
+	}
+}
+
+pub func main = () {
+	var Wall w = Wall()
+	Console.write("\\{w.show()}\\n")
+	w.set_art(mv Box(1))
+	Console.write("\\{w.show()}\\n")
+	w.set_art(mv Box(2))
+	Console.write("\\{w.show()}\\n")
+}
+`;
+
+	test("nullable class-field method writes: null-guarded free, owned returns", async () => {
+		await build_and_check_output(
+			SRC,
+			"nullable_class_field_method",
+			"art=null\nart=1\nart=2\n",
+			true,
+		);
+	});
+});
+
+describe("nullable_coalesce_string", () => {
+	// `nullable ?? "literal"` on C yielded the chosen branch DIRECTLY, and the
+	// freeing consumer (interpolation-arg wrapper, let binding) freed it: a
+	// rodata literal free → SIGABRT, and a non-null left aliased the payload
+	// into the result (double free at the left's own scope exit). The `??`
+	// string result is now dup'd into an independently owned copy on both
+	// branches (nomen_str_dup — the prelude helper, null-safe).
+
+	describe("nullable string ?? fallback", () => {
+		test("fallback branch feeds interpolation, let, and return", async () => {
+			const input = `
+import System
+
+func probe = (string? p, out string) {
+	var s = p ?? "none"
+	return s
+}
+
+pub func main = (Init init) {
+	var string? p = null
+	Console.write("a=\\{p ?? "none"}\\n")
+	Console.write("b=\\{probe(null)}\\n")
+	var string q = p ?? "fallback"
+	Console.write("c=\\{q}\\n")
+}
+`;
+			await build_and_check_output(
+				input,
+				"nullable_coalesce_fallback",
+				"a=none\nb=none\nc=fallback\n",
+				true,
+			);
+		});
+
+		test("non-null branch result is independently owned", async () => {
+			const input = `
+import System
+
+pub func main = (Init init) {
+	var string? lit = "lit"
+	var string s1 = lit ?? "none"
+	Console.write("s1=\\{s1}\\n")
+	Console.write("lit=\\{lit ?? "unset"}\\n")
+}
+`;
+			await build_and_check_output(input, "nullable_coalesce_nonnull", "s1=lit\nlit=lit\n", true);
+		});
+	});
+});
+
+describe("nullable_field_assignment_bug", () => {
+	// BUG: assigning to a nullable struct field does not update the field's
+	// null-state, so subsequent `field == null` checks still report null even
+	// though the value was stored (interpolating the field shows the value).
+	//
+	// Additionally, assigning a nullable field through a `ref` parameter does not
+	// take effect at all — reading the field back inside the same function still
+	// sees the old value.
+	//
+	// The net effect is that nullable struct fields can be written but their
+	// nullness can never be cleared, which breaks the "set once" / optional-target
+	// pattern used throughout the codebase (e.g. optional goals, cached values).
+
+	describe("nullable field assignment bug", () => {
+		test("== null after assigning a value reports not-null", async () => {
+			const input = `
+struct Money {
+	var int cents
+}
+struct S {
+	var Money? g = null
+}
+var S s = S()
+s.g = Money(5)
+if s.g == null {
+	Console.write("STILL NULL")
+} else {
+	Console.write("SET OK")
+}
+`;
+			await build_and_check_output(input, "nullable_field_null_check_bug", "SET OK");
+		});
+
+		test("nullable field set through ref parameter is visible after the call", async () => {
+			const input = `
+struct Money {
+	var int cents
+	func to_string = (self, out string) {
+		return "\\{self.cents}"
+	}
+}
+struct Budget {
+	var Money? goal = null
+}
+func set_goal = (ref Budget budget, Money target) {
+	budget.goal = target
+}
+func has_goal = (Budget budget, out int) {
+	if budget.goal == null {
+		return 0
+	}
+	return 1
+}
+var Budget budget = Budget()
+set_goal(ref budget, Money(200000))
+Console.write("\\{has_goal(budget)}")
+`;
+			await build_and_check_output(input, "nullable_field_ref_assign_bug", "1");
+		});
+	});
+});
+
+describe("nullable_string_copy", () => {
+	// `.copy()` on a `string?` receiver preserves null: null in → null out, a
+	// non-null receiver gets a fresh owned copy. The plain call lowered both
+	// shapes through `string_copy` — a null receiver malloc'd into a NON-NULL
+	// empty string (found by a migration probe), and the aarch64 build crashed
+	// on the divergence. Both backends guard the call on the ptr half and yield
+	// a zero pair for null; the checker stamps the result `string?`.
+
+	describe("nullable string copy preserves null", () => {
+		test("null local, non-null local, rvalue receiver, plain copy", async () => {
+			await build_and_check_output(
+				`
+func get = (out string?) {
+	return null
+}
+func real = (out string?) {
+	return "abc"
+}
+var string? maybe = get()
+var string? copied = maybe.copy()
+if copied == null {
+	Console.write("null")
+} else {
+	Console.write("len:\\{copied.length}")
+}
+var string? r = real()
+var string? copied2 = r.copy()
+if copied2 == null {
+	Console.write(" null")
+} else {
+	Console.write(" len:\\{copied2.length}")
+}
+var string? copied3 = real().copy()
+if copied3 == null {
+	Console.write(" null")
+} else {
+	Console.write(" len:\\{copied3.length}")
+}
+var string plain = "xy"
+var string copied4 = plain.copy()
+Console.write(" plain:\\{copied4}")
+`,
+				"nullable_string_copy",
+				"null len:3 len:3 plain:xy",
+			);
+		});
+	});
+});
+
+describe("nullable_struct_members", () => {
+	// Value structs with nullable / heap-mv members:
+	//   - a nullable generic container field (`List<int>?`) was not
+	//     monomorphized at the C null-arg call site (`struct List` incomplete);
+	//   - a nullable struct field was destroyed unconditionally — a null field's
+	//     stale bytes were `free`d ("pointer being freed was not allocated");
+	//   - assigning a value struct into a nullable struct field on aarch64
+	//     copied the source's first word instead of its address (data loss).
+	// Covered here on both backends with the audit allocator on.
+
+	describe("nullable / mv struct members", () => {
+		test("nullable container member round-trips null and non-null", async () => {
+			const input = `
+mv struct MaybeList {
+	mv List<int>? items = null
+}
+
+var e = MaybeList()
+if e.items == null { Console.write("empty null\\n") } else { Console.write("EMPTY FULL\\n") }
+
+var l = List<int>()
+l.push(5)
+l.push(6)
+var m = MaybeList()
+m.items = mv l
+if m.items == null { Console.write("M NULL\\n") } else { Console.write("direct=\\{m.items.length}\\n") }
+`;
+			await build_and_check_output(input, "nullable_container_member", "empty null\ndirect=2\n");
+		});
+
+		test("nullable container member through a List of structs", async () => {
+			const input = `
+mv struct Box {
+	mv List<int>? items = null
+}
+
+var l = List<int>()
+l.push(7)
+var b = Box()
+b.items = mv l
+
+var boxes = List<Box>()
+boxes.push(mv b)
+var back = boxes.pop()
+if back.items == null { Console.write("BACK NULL\\n") } else { Console.write("back=\\{back.items.length}\\n") }
+
+var empty_box = Box()
+var boxes2 = List<Box>()
+boxes2.push(mv empty_box)
+var back2 = boxes2.pop()
+if back2.items == null { Console.write("back2 null\\n") } else { Console.write("BACK2 FULL\\n") }
+`;
+			await build_and_check_output(input, "nullable_container_member_list", "back=1\nback2 null\n");
+		});
+	});
+});
+
+describe("return_nullable_string_member", () => {
+	// Returning a struct with a nullable string member from a free function used
+	// to SIGSEGV: the return-boundary normalization strdup'd every string field,
+	// including a NULL `string?` field — `strdup(NULL)` crashed (C) / fabricated
+	// a non-null empty string. Duplicating a null pair now yields null.
+
+	describe("returning a struct with a nullable string member", () => {
+		test("null and non-null nullable string members round-trip", async () => {
+			const input = `
+mv struct Rule {
+	mv name = ""
+	mv string? pattern = null
+}
+
+func make_rule = (mv string name, mv string? pattern, out Rule) {
+	var r = Rule()
+	r.name = mv name
+	r.pattern = mv pattern
+	return r
+}
+
+var r = make_rule("cite", null)
+Console.write("name=\\{r.name}\\n")
+if r.pattern == null { Console.write("pattern null\\n") } else { Console.write("PATTERN BUG\\n") }
+
+var s = make_rule("href", "http")
+Console.write("name=\\{s.name}\\n")
+if s.pattern != null { Console.write("pattern=\\{s.pattern}\\n") }
+`;
+			await build_and_check_output(
+				input,
+				"return_nullable_string_member",
+				"name=cite\npattern null\nname=href\npattern=http\n",
+			);
+		});
+	});
+});

@@ -1,0 +1,177 @@
+[regex_test_literal] yes
+[regex_test_none] no
+[regex_test_class] digit
+[regex_test_anchor] anchored
+[regex_match_first] 123
+[regex_match_none] empty
+[regex_match_word] hello
+[regex_count_basic] 3
+[regex_count_none] 0
+[regex_count_one] 1
+[regex_count_class] 3
+[regex_count_alt] 3
+[regex_count_overlap] 2
+[regex_replace_basic] f00 b00 m00
+[regex_replace_none] hello world
+[regex_replace_empty] abc
+[regex_replace_multi] the DOG and the DOG
+[regex_replace_class] aXbXcX
+[regex_replace_alt] ANIMAL and ANIMAL
+[regex_replace_consec] XXc
+[regex_replace_empty_input] 
+[regex_prefilter_opt_group_count] 2
+[regex_prefilter_star_group_count] 3
+[regex_prefilter_group_alt_count] 2
+[regex_prefilter_chained_opt_count] 4
+[regex_prefilter_opt_literal_count] 3
+[regex_prefilter_opt_class_count] 3
+[regex_prefilter_opt_shorthand_count] 2
+[regex_prefilter_lazy_opt_count] 2
+[regex_prefilter_plus_count] 2
+[regex_prefilter_opt_cr_text] blank
+[regex_prefilter_anchor_count] 1
+[regex_prefilter_neg_class_count] 3
+[regex_prefilter_wildcard_count] 2
+[regex_prefilter_fasta_clean] ACGTTGCA
+[regex_escape_control] true
+1
+1
+true
+0
+
+[regex_escape_prefilter] 2
+1
+
+[regex_escape_literal_letter] true
+
+[regex_noncap_match] yes
+[regex_noncap_capture_indices] abc:b:c
+[regex_noncap_quantified] abab
+[regex_noncap_alt] X and X
+[regex_noncap_counted] ababab
+[regex_counted_exact] 123
+[regex_counted_min] aaaa
+[regex_counted_range] 123
+[regex_counted_lazy] 12
+[regex_counted_nullable] 3
+[regex_counted_fail] no
+[regex_counted_scheme] scheme+ext
+[regex_counted_exact_stop] ab
+[regex_lookbehind_pos] 2
+[regex_lookbehind_neg] ab cX
+[regex_lookahead_pos] yes
+[regex_lookahead_neg] yes
+[regex_lookbehind_split] a/b/-|c
+[regex_alt_continuation] true [header>]
+
+[regex_alt_captures] true [header>][header][>]
+
+[regex_alt_leftmost] true [head][head]
+
+[regex_alt_quantified] true
+true
+false
+
+[regex_alt_nested] true
+true
+true
+
+[regex_backref_basic] [abab] 1 5
+false
+
+[regex_backref_multi] [abba]
+false
+
+[regex_backref_alternation] true
+true
+false
+
+[regex_backref_unset] false
+true
+
+[regex_backref_star] [aaa]
+[ababab]
+
+[regex_backref_lazy] [aaax]
+[aax]
+
+[regex_backref_captures] [bb] [b]
+
+[regex_captures_basic] [abc] [b]
+
+[regex_captures_multi] ab-12|ab|12
+
+[regex_captures_alternation] [bar] [bar]
+
+[regex_captures_unmatched] [ac] []
+
+[regex_captures_repeat_last] [aaa] [a]
+
+[regex_captures_nested] [abc][ab][a][b]
+
+[regex_captures_no_match] 0
+
+[regex_ci_test] false
+true
+true
+false
+
+[regex_ci_match_find] [ABC]
+[AbC] 1 4
+
+[regex_ci_captures] [HELLO-WORLD] [HELLO] [WORLD]
+
+[regex_ci_replace] bar bar Fo f
+
+[regex_ci_class] true
+false
+true
+
+[regex_find_positions] true 3 6 3 [123]
+
+[regex_find_no_match] false 0 0 0 []
+
+[regex_find_empty_match] true 0 0 0
+
+[regex_find_bookkeeping] 6
+
+[regex_lazy_dot] [aXXb] 0 4
+[aXXbYb] 0 6
+
+[regex_lazy_comment] [<!-- x -->] 1 11
+
+[regex_lazy_star_optional] [abc]
+[abc]
+[abc]
+
+[regex_lazy_star_empty] [aaab] 0 4
+[b] 0 1
+
+[regex_lazy_group] [aa]
+[aaa]
+[a] [aa]
+
+[regex_shorthand_digit] [123] 4 7
+false
+
+[regex_shorthand_word] [foo_bar1]
+false
+true
+
+[regex_shorthand_space] [	
+]
+false
+
+[regex_shorthand_complements] [ab]
+[.-!]
+[xy]
+
+[regex_shorthand_in_class] [12_4]
+false
+
+[regex_shorthand_count_replace] 6
+aNbNNcNNN
+
+[regex_shorthand_ci] [77]
+false
+

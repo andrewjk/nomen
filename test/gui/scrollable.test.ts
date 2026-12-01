@@ -14,62 +14,6 @@ const system = get_library(path.resolve("core"));
 // engine's y-flip runs against the document height (see the Scrollable
 // design note in GUI.md).
 describe("Scrollable control", () => {
-	test(
-		"content_window hosts controls; scroll_to_top zeroes the offset",
-		{ timeout: 120000 },
-		async () => {
-			const input = `
-import System
-import System::Controls
-
-pub func main = () {
-	var Window win = Window("Scrollable", 300, 200)
-	var Scrollable scroll = Scrollable(win)
-	const Window content = scroll.content_window()
-	var grid = Grid(1, 6)
-	grid.padding = 8
-	var row_a = Text(content)
-	row_a.set_text("Row A")
-	var row_b = Text(content)
-	row_b.set_text("Row B")
-	var row_c = Text(content)
-	row_c.set_text("Row C")
-	var row_d = Text(content)
-	row_d.set_text("Row D")
-	var row_e = Text(content)
-	row_e.set_text("Row E")
-	var row_f = Text(content)
-	row_f.set_text("Row F")
-	var row_g = Text(content)
-	row_g.set_text("Row G")
-	var row_h = Text(content)
-	row_h.set_text("Row H")
-	grid.add(row_a.handle, 0, 24, 1)
-	grid.add(row_b.handle, 0, 24, 1)
-	grid.add(row_c.handle, 0, 24, 1)
-	grid.add(row_d.handle, 0, 24, 1)
-	grid.add(row_e.handle, 0, 24, 1)
-	grid.add(row_f.handle, 0, 24, 1)
-	grid.add(row_g.handle, 0, 24, 1)
-	grid.add(row_h.handle, 0, 24, 1)
-	var BoxConstraints bc = BoxConstraints()
-	bc.max_width = 240
-	const Size cs = grid.measure(bc)
-	scroll.set_content_size(cs.width, cs.height)
-	grid.layout(content)
-	scroll.scroll_to_top()
-	Console.write("scroll y=\\{scroll.scroll_offset_y()}\\n")
-}
-`;
-			const parsed = parse(input, system);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "gui_scrollable", "scroll y=0", true, {
-				platform: "macos",
-				audit: false,
-			});
-		},
-	);
-
 	test("Scrollable conforms to the Control trait (measure / intrinsic_size)", () => {
 		const input = `
 import System
@@ -143,53 +87,6 @@ pub func main = () {
 			);
 		},
 	);
-
-	test("short content clamps to the viewport (top-anchored)", { timeout: 120000 }, async () => {
-		const input = `
-import System
-import System::Controls
-
-pub func main = () {
-	var win = Window("Scrollable short", 300, 200)
-	var scroll = Scrollable(win)
-	var content = scroll.content_window()
-	var grid = Grid(1, 8)
-	var row_a = Text(content)
-	row_a.set_text("A")
-	var row_b = Text(content)
-	row_b.set_text("B")
-	var row_c = Text(content)
-	row_c.set_text("C")
-	grid.add(row_a.handle, 0, 24, 1)
-	grid.add(row_b.handle, 0, 24, 1)
-	grid.add(row_c.handle, 0, 24, 1)
-	var root = Grid(1, 6)
-	root.add(scroll.handle, 0, 100, 1)
-	root.layout(win)
-	var BoxConstraints bc = BoxConstraints()
-	bc.max_width = 300
-	const Size cs = grid.measure(bc)
-	scroll.set_content_size(cs.width, cs.height)
-	grid.layout(content)
-	// A document shorter than its clip view would sit at the clip's BOTTOM
-	// (the doc view is unflipped), rendering the list bunched at the bottom
-	// of the scroll region. The clamp fills the viewport, so row A stays at
-	// the top (y=0) of the document.
-	Console.write("content=" + cs.height.to_string()
-		+ " doc=" + content.content_height().to_string()
-		+ " row=" + grid.fmt_frame(1) + "\\n")
-}
-`;
-		const parsed = parse(input, system);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"gui_scrollable_short",
-			"content=88 doc=100 row=0,0,300,24",
-			true,
-			{ platform: "macos", audit: false },
-		);
-	});
 
 	test("content controls hit-test through the click translation", { timeout: 120000 }, async () => {
 		const input = `

@@ -423,24 +423,6 @@ func read = (out int?) {
 		expect(built.errors ?? []).toEqual([]);
 	});
 
-	test("`?.` on a non-nullable target still suggests `.`", () => {
-		const input = `import System
-
-struct Profile {
-	var int score
-}
-
-pub func main = () {
-	var p = Profile(1)
-	var x = p?.score ?? 0
-}
-`;
-		const parsed = parse(input, core, undefined, { allow_internal: true });
-		expect(parsed.errors.map((e) => e.message)).toEqual([
-			"'?.' needs a nullable target — 'Profile' is not nullable; use '.'",
-		]);
-	});
-
 	test("a nullable chain cannot be a `??` fallback (the nullness has no carrier there)", () => {
 		const input = `import System
 

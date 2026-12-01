@@ -1,0 +1,89 @@
+[gui_alert] '' 1 'Delete todo?' 'This cannot be undone.' 2
+
+[gui_color_picker] 255,0,128 16,64,255
+
+[gui_combo_box] count=3 item1=Green sel=2 text=custom sel=2
+
+[gui_combo_box_clear] count=0
+
+[gui_date_picker] 1000000000 1234567890
+
+[gui_form] rows=2 title=Sign in
+
+[gui_form_cap] rows=4
+
+[gui_image_view] 010
+
+[gui_level_indicator] 0.000000 3.000000/5.000000 7.500000/5.000000
+
+[gui_list_view] count=3 r1=beta up=beta! after=2
+
+[gui_list_view_selection] sel=-1 now=1 empty=0 sel=-1
+
+[gui_menu] items=4 clicked=-1 still=-1
+
+[gui_number_input] v=3.000000 text=3.000000 half=2.500000
+
+[gui_number_input_grid] laid out
+
+[gui_otp_input] code=12345 after=
+
+[gui_otp_input_grid] laid out
+
+[gui_outline_view] count=4 sel=-1
+
+[gui_pagination] at=2 clamp=2 floor=0
+
+[gui_pagination_handles] p1=true spare=true hidden=true
+
+[gui_popover] 200x120 false 240x180
+
+[gui_progress] 0.000000 0.250000 bar spin 1.000000
+
+[gui_radio] 10 01
+
+[gui_scrollable] scroll y=0
+
+[gui_scrollable_short] content=88 doc=100 row=0,0,300,24
+
+[gui_search_field]  nomen
+
+[gui_secure_field]  hunter2 
+
+[gui_segmented] 3 0 2 0
+
+[gui_select] 3 0 2 0 -1
+
+[gui_separator] 2 ok
+
+[gui_group_box] 0 Account Network
+
+[gui_sheet] 'Settings' false hosted
+
+[gui_slider] 0.000000 50.000000 100.000000 10.000000
+
+[gui_spinner] idle spin idle
+
+[gui_split_view] count=2 pos=100
+
+[gui_stepper] 4.000000 10.000000
+
+[gui_switch] off on off
+
+[gui_table] grid=2x3 c10=pears sel=1 oob=
+
+[gui_table_shift] shift=r2 rows=0
+
+[gui_tabs] count=2 sel=0 now=1
+
+[gui_tabs_pages] back on 0
+
+[gui_text_view] line one
+line two reset
+
+[gui_toggle] off on off
+
+[gui_toolbar] count=3 clicked=-1 still=-1
+
+[gui_tooltip] '' 'Saves the document' ''
+

@@ -1,7 +1,13 @@
+import path from "node:path";
+
 import { describe, expect, test } from "vite-plus/test";
 
+import build from "../src/build";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
-import parse_with_imports from "./parse_with_imports";
+import check_output from "./check_output";
+import parse_with_imports, { parse_program } from "./parse_with_imports";
 
 // Assert the checker (run as part of `parse`) accepts the program.
 function expect_parse_ok(input: string) {
@@ -383,5 +389,222 @@ incr(ref p.f)
 Console.write("\\{p.f}")
 `;
 		await build_and_check_output(input, "ref_field_lvalue", "8");
+	});
+});
+
+describe("local_ref_var", () => {
+	test("local ref var -- field access and assignment", async () => {
+		const input = `
+import System
+
+struct Character {
+    var int gold
+    var int health = 100
+    var int experience = 0
+}
+
+func setGold = (ref Character c, int val) {
+    c.gold = val
+}
+
+func levelUp = (ref Character c, int xp) {
+    c.experience = c.experience + xp
+}
+
+pub func main = () {
+    var Character glorp = Character(30)
+
+    var Character glorp_access1 = glorp
+    glorp_access1.gold = 111
+    Console.write("1:\\{glorp.gold == glorp_access1.gold}!. ")
+
+    var ref Character glorp_access2 = glorp
+    glorp_access2.gold = 222
+    Console.write("2:\\{glorp.gold == glorp_access2.gold}!. ")
+
+    var ref Character glorp_access3 = glorp
+    glorp_access3.gold = 333
+    Console.write("3:\\{glorp.gold == glorp_access3.gold}!. ")
+
+    Console.write("XP before:\\{glorp.experience}, ")
+    levelUp(ref glorp, 200)
+    Console.write("after:\\{glorp.experience}.\\n")
+}
+`;
+		const parsed = parse_program(input);
+		expect(parsed.errors).toEqual([]);
+		await build_and_check_output(
+			input,
+			"local_ref1",
+			"1:false!. 2:true!. 3:true!. XP before:0, after:200.\n",
+			true,
+		);
+	});
+
+	test("local ref var -- reassignment updates pointer", async () => {
+		const input = `
+import System
+
+struct Elephant {
+    var char letter
+    var bool visited = false
+}
+
+pub func main = () {
+    var Elephant elephantA = Elephant('A')
+    var Elephant elephantB = Elephant('B')
+
+    var ref Elephant current = elephantA
+    Console.write("\\{current.letter} ")
+    current.visited = true
+
+    current = elephantB
+    Console.write("\\{current.letter} ")
+    current.visited = true
+
+    Console.write("A:\\{elephantA.visited} B:\\{elephantB.visited}\\n")
+}
+`;
+		const parsed = parse_program(input);
+		expect(parsed.errors).toEqual([]);
+		await build_and_check_output(input, "local_ref2", "A B A:true B:true\n", true);
+	});
+
+	test("local ref var -- passed to function", async () => {
+		const input = `
+import System
+
+struct Point {
+    var int x = 0
+    var int y = 0
+}
+
+func bump = (ref Point p) {
+    p.x = p.x + 1
+    p.y = p.y + 1
+}
+
+pub func main = () {
+    var Point a = Point()
+    var Point b = Point()
+    a.x = 5
+    b.x = 10
+    var ref Point current = a
+    bump(ref current)
+    Console.write("a:\\{a.x},\\{a.y} ")
+
+    current = b
+    bump(ref current)
+    Console.write("b:\\{b.x},\\{b.y}\\n")
+}
+`;
+		const parsed = parse_program(input);
+		expect(parsed.errors).toEqual([]);
+		await build_and_check_output(input, "local_ref3", "a:6,1 b:11,1\n", true);
+	});
+});
+
+describe("ref_arg_eval", () => {
+	const system = get_library(path.resolve(import.meta.dirname, "../core"));
+	const opts = { arch: "aarch64", audit: false } as const;
+
+	function run(source: string, name: string, expected: string) {
+		return async () => {
+			const parsed = parse(source, system, undefined, { arch: "aarch64", allow_internal: true });
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "aarch64" });
+			await check_output(name, result, expected, opts);
+		};
+	}
+
+	describe("ref args survive sibling argument evaluation", () => {
+		test(
+			"Regex.find with a composed-const pattern and a ref struct arg",
+			run(
+				`
+import System
+
+pub const PART_A = "^("
+pub const PART_B = "[a-z]+"
+pub const COMPOSED = PART_A + PART_B + ")$"
+
+pub func main = () {
+	var RegexMatch m = RegexMatch()
+	Regex.find(COMPOSED, "hello", ref m)
+	Console.write("\\{m.found} [\\{m.text}]\\n")
+}
+`,
+				"ref_arg_composed_const",
+				"true [hello]\n",
+			),
+		);
+
+		test(
+			"ref arg address survives a calling scalar sibling",
+			run(
+				`
+import System
+
+struct Box {
+	var value = 0
+}
+
+func fill = (ref Box b, int v) {
+	b.value = v
+}
+
+func next = (int base, out int) {
+	return base + 1
+}
+
+pub func main = () {
+	var Box box = Box()
+	fill(ref box, next(41))
+	Console.write("\\{box.value}\\n")
+}
+`,
+				"ref_arg_calling_sibling",
+				"42\n",
+			),
+		);
+	});
+});
+
+describe("ref_arg_marshal_c", () => {
+	/**
+	 * Scalar `ref` arguments through the C backend's METHOD-call path lost their
+	 * address-of: build_access_node's argument loop only emitted `&` inside the
+	 * struct/trait branch, so a `ref int` param (lowered to `long *r`) received
+	 * the raw value — clang rejected with -Wint-conversion. Free-function calls
+	 * (build_function_call_node) always staged `&` correctly; the aarch64 backend
+	 * stages `&slot` through its arg loop's ref branch.
+	 *
+	 * The interpolation shape additionally exercises the checker's hoisted
+	 * `_param_N` temp (`int_to_string(Counter_take(c, &box))`).
+	 */
+
+	const SRC = `
+import System
+
+mv struct Counter {
+	var int n
+	func take = (ref self, ref int r, out int) {
+		r = r + 1
+		return self.n
+	}
+}
+
+pub func main = () {
+	var Counter c = Counter(0)
+	var int box = 41
+	c.take(ref box)
+	Console.write("\\{box} ")
+	var int box2 = 9
+	Console.write("\\{c.take(ref box2)}\\{box2}\\n")
+}
+`;
+
+	test("scalar ref method args marshal with & on C (statement + hoisted)", async () => {
+		await build_and_check_output(SRC, "ref_arg_marshal_c", "42 010", true);
 	});
 });

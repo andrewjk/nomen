@@ -415,3 +415,136 @@ describe("output of the fixed shapes is unchanged", () => {
 		await build_and_check_output(WEXTRA_SHAPES, "cwall_wextra_shapes", "6 7 1 4 c", true);
 	});
 });
+
+describe("c_alias_flag_cross_function", () => {
+	// The C backend's class-alias bookkeeping (c_alias_owns_flags and its sibling
+	// maps) is keyed by bare variable name but used to persist across function
+	// boundaries, while the emitted `int _alias_owns_<name> = 0;` declarations
+	// live in the function that registered them. An unrelated same-named variable
+	// in a LATER function then had its scope-exit destroy guarded by a flag that
+	// was never declared in that function's scope — an undeclared-identifier
+	// compile error. Variables cannot be shared across functions, so the maps are
+	// now reset per function. Before the fix this pair of functions failed to
+	// compile on the C backend (main's `t` picks up first()'s leaked flag); the
+	// aarch64 backend was unaffected.
+
+	describe("C backend: alias-own flags are per-function", () => {
+		test("borrow in one function does not guard a later function's owned variable", async () => {
+			const input = `
+import System
+
+mv struct R {
+	var int v
+}
+func first = (List<R> xs, out int) {
+	if xs.length > 0 {
+		const R t = xs.at(0)
+		return t.v
+	}
+	return 0
+}
+pub func main = (Init init) {
+	var List<R> xs = List<R>()
+	var a = R(7)
+	xs.push(mv a)
+	var t = R(41)
+	Console.write("\\{first(xs)} \\{t.v}\\n")
+}
+`;
+			await build_and_check_output(input, "alias_flag_cross_function", "7 41\n", true);
+		});
+	});
+});
+
+describe("gui_typedef_collision", () => {
+	// Building a program that pulls in the GUI controls (Window/Text, whose raw
+	// `#arch` blocks reference the objc runtime) forces the C backend to
+	// `#import` Cocoa/UIKit, which drags in MacTypes.h. MacTypes defines typedefs
+	// like `Size`/`Point`/`Rect` that collide with Nomen's own
+	// `typedef struct Size {...} Size;`. This test exercises exactly that
+	// combination — `import System::Controls` brings both the objc raw blocks AND
+	// Geometry's `Size`/`BoxConstraints` structs into one translation unit — and
+	// must build + run on both backends. Without typedef mangling (the `nm_`
+	// strategy) the C backend fails to compile.
+	async function run(name: string, program: string, expected: string) {
+		await build_and_check_output(program, name, expected, true, {
+			platform: "macos",
+			audit: false,
+		});
+	}
+
+	describe("GUI typedef collision (Size/BoxConstraints + Cocoa)", () => {
+		test("Size + BoxConstraints build and run alongside GUI controls", async () => {
+			await run(
+				"gui_typedef_collision",
+				`
+import System
+import System::Controls
+
+pub func main = () {
+	var Size s = Size()
+	s.width = 42
+	s.height = 7
+	var BoxConstraints c = BoxConstraints()
+	c = c.tighten_width(10, 500)
+	var int clamped = c.clamp_width(s.width)
+	Console.write("\\{s.width} \\{s.height} \\{clamped}")
+}
+`,
+				"42 7 42",
+			);
+		});
+
+		test("Frame struct (also a MacTypes-colliding name) builds with GUI controls", async () => {
+			await run(
+				"gui_typedef_collision_frame",
+				`
+import System
+import System::Controls
+
+pub func main = () {
+	var Frame f = Frame()
+	f.x = 5
+	f.y = 9
+	f.width = 100
+	f.height = 20
+	var Insets p = Insets()
+	p.top = 1
+	p.bottom = 2
+	Console.write("\\{f.x} \\{f.y} \\{f.width} \\{f.height} \\{p.top} \\{p.bottom}")
+}
+`,
+				"5 9 100 20 1 2",
+			);
+		});
+
+		test("LayoutLength enum-with-data dispatches with GUI controls in the unit", async () => {
+			await run(
+				"gui_typedef_collision_enum",
+				`
+import System
+import System::Controls
+
+pub func main = () {
+	var LayoutLength w = LayoutLength.fixed(50)
+	var LayoutLength h = LayoutLength.percent(25)
+	var int wv = match w {
+		case .fixed(px) -> px
+		case .auto -> 0
+		case .percent(n) -> n
+		case .fill -> 0
+	}
+	var int hv = match h {
+		case .percent(n) -> n
+		case .fixed(px) -> px
+		case .auto -> 0
+		case .fill -> 0
+	}
+	Console.write("\\{wv} \\{hv}")
+}
+`,
+				"50 25",
+			);
+		});
+	});
+});

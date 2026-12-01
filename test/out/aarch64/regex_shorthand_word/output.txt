@@ -1,3 +1,0 @@
-[foo_bar1]
-false
-true

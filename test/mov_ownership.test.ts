@@ -37,26 +37,6 @@ struct Holder {
 			]);
 		});
 
-		test("struct with class field using mv", () => {
-			const input = `
-mv struct Box {
-  var int value
-}
-struct Holder {
-  mv Box content
-}
-`;
-			const parsed = parse(input);
-			expect(without_fix(parsed.errors)).toEqual([
-				test_error(
-					input,
-					"'Holder' cannot be Copyable — field 'content' owns heap memory --> mark the struct `mv struct Holder`, or remove the field",
-					6,
-					3,
-				),
-			]);
-		});
-
 		test("struct with value type field is fine", () => {
 			const input = `
 struct Point {
@@ -152,33 +132,7 @@ mv struct Holder {
 			expect(without_fix(parsed.errors)).toEqual([]);
 		});
 
-		test("class with mv class field is fine", () => {
-			const input = `
-mv struct Box {
-  var int value
-}
-mv struct Holder {
-  mv Box content
-}
-`;
-			const parsed = parse(input);
-			expect(without_fix(parsed.errors)).toEqual([]);
-		});
-
 		test("trait with var mv field is fine (B5)", () => {
-			const input = `
-mv struct Box {
-  var int value
-}
-trait HasBox {
-  mv Box content
-}
-`;
-			const parsed = parse(input);
-			expect(without_fix(parsed.errors)).toEqual([]);
-		});
-
-		test("trait with mv class field is fine", () => {
 			const input = `
 mv struct Box {
   var int value

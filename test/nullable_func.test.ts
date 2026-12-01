@@ -201,18 +201,6 @@ f()
 		expect(msgs.some((m) => m.includes("may be null"))).toBe(true);
 	});
 
-	test("a guard narrows: only the unguarded call errors", () => {
-		const msgs = errors_of(`
-var func? (out int) f = null
-f()
-if f != null {
-	f()
-}
-`);
-		expect(msgs.some((m) => m.includes("may be null"))).toBe(true);
-		expect(msgs.length).toBe(1);
-	});
-
 	test("null to a non-nullable func parameter errors", () => {
 		const msgs = errors_of(`
 func run = (func (out int) f) {

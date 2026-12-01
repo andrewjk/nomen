@@ -73,20 +73,6 @@ Console.write_line("\\{n}")
 		});
 	});
 
-	test("a struct without #op_cmp has no ordering", () => {
-		expect(
-			messages(`
-struct Point {
-    var int x
-}
-
-const lt = Point(1) < Point(2)
-`),
-		).toContain(
-			"No operator < defined for type Point — declare '#op_cmp' (a negative, zero or positive int) to order it",
-		);
-	});
-
 	test("#op_cmp must return int", () => {
 		expect(
 			messages(`

@@ -5,6 +5,7 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
+import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { parse_raw } from "./parse_with_imports";
 import test_error from "./test_error";
@@ -320,5 +321,535 @@ pub func main = () {
 		// The elided temp's hoisted declaration is gone (the direct ctor runs
 		// inside the assignment statement, not as a separate allocation).
 		expect(built.code).not.toMatch(/_param_\d+:\n/);
+	});
+});
+
+describe("box_call_result_receiver", () => {
+	// A `Box<T>` a call hands back and used inline as a receiver — read through
+	// (`make_p().name`), called through (`make_p().get()`) or interpolated
+	// (`"\{make()}"`, whose `.to_string()` wrap reads through the box) — is freed
+	// after the statement, like a bound `const b = make()` (on aarch64, C (audit
+	// leak-checked) and JS).
+
+	test("a Box call result used inline is freed", async () => {
+		await build_and_check_output(
+			`
+import System
+
+mv struct P {
+	mv string name
+	var int k = 3
+
+	func get = (self, out int) {
+		return self.k
+	}
+}
+
+func make = (out Box<int>) {
+	return Box<int>(7)
+}
+
+func make_p = (out Box<P>) {
+	return Box<P>(P("a" + "b"))
+}
+
+pub func main = () {
+	Console.write("\\{make()} ")
+	Console.write(make().to_string())
+	Console.write(" \\{make_p().k} \\{make_p().get()} ")
+	Console.write(make_p().name)
+	Console.write(" \\{make_p().name} \\{Box<int>(9)}")
+	for i of 0 .. 3 {
+		Console.write(" \\{make_p().name}\\{i}")
+	}
+	Console.write_line("")
+}
+`,
+			"box_call_result_receiver",
+			"7 7 3 3 ab ab 9 ab0 ab1 ab2\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+});
+
+describe("box_infer_expected_mono", () => {
+	// `Box(…)` takes its type argument from the expected type, and that type may
+	// be a container's bound element mono (`Box_int` — a `List<Box<int>>`'s
+	// `mv T value` parameter), not only a spelled `Box<int>`.
+
+	test("Box(…) infers from a container's element type", async () => {
+		await build_and_check_output(
+			`
+import System
+
+mv struct P {
+	mv string name
+}
+
+pub func main = (Init init) {
+	var l = List<Box<int>>()
+	l.push(Box(1))
+	l.push(Box(3))
+	l.set_or_panic(0, Box(2))
+	var ps = List<Box<P>>()
+	ps.push(Box(P("p" + "q")))
+	const a = Array.with(Box<int>(6), 2)
+	const f = a.at_or(5, Box(0))
+	Console.write("\\{l.at_or_panic(0)} \\{l.at_or_panic(1)} \\{ps.at_or_panic(0).name} \\{f}\\n")
+}
+`,
+			"box_infer_expected_mono",
+			"2 3 pq 0\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+
+	test("Box(…) with no expected type still asks for its type argument", () => {
+		const system = get_library(path.resolve("core"));
+		const errors = parse(
+			`import System
+pub func main = () {
+	const a = Array.with(Box(6), 2)
+}
+`,
+			system,
+			undefined,
+			{ allow_internal: true },
+		).errors.map((e) => e.message);
+		expect(errors).toContain(
+			"Cannot infer type arguments for Box — spell them, e.g. 'Box<...>(...)'",
+		);
+	});
+});
+
+describe("box_scalar_mismatch", () => {
+	// A `Box<int>` is a pointer, not an `int`: it doesn't pass into an `int`
+	// parameter, declaration, assignment or return (it used to, and the callee
+	// read the box's address as the number). Same rule as a `Box<P>` into a `P`.
+
+	const system = get_library(path.resolve("core"));
+
+	function errors(body: string): string[] {
+		return parse(
+			`import System
+
+func make = (out Box<int>) {
+	return Box<int>(7)
+}
+
+func show = (int x) {
+	Console.write("\\{x}")
+}
+
+${body}
+`,
+			system,
+		).errors.map((e) => e.message);
+	}
+
+	test("a Box<int> is not an int argument", () => {
+		expect(
+			errors(`pub func main = () {
+	show(make())
+	const m = make()
+	show(m)
+}`),
+		).toEqual([
+			"Type mismatch in param: Box<int> (expected int)",
+			"Type mismatch in param: Box<int> (expected int)",
+		]);
+	});
+
+	test("a Box<int> is not an int declaration, assignment or return", () => {
+		expect(
+			errors(`func ret = (out int) {
+	const b = make()
+	return b
+}
+
+pub func main = () {
+	const int x = make()
+	var y = 1
+	y = make()
+}`),
+		).toEqual([
+			"Type mismatch in return: Box<int> (expected int)",
+			"Type mismatch in declaration: Box<int> (expected int)",
+			"Type mismatch in assignment: Box<int> (expected int)",
+		]);
+	});
+
+	test("an int is not a Box<int>", () => {
+		expect(
+			errors(`func take = (mv Box<int> b) {
+	Console.write("\\{b}")
+}
+
+pub func main = () {
+	take(mv 5)
+}`),
+		).toEqual(["Type mismatch in param: int (expected Box<int>)"]);
+	});
+});
+
+describe("branching_box_field_join", () => {
+	// Assignment-position branching RHS into a `Box<T>`-wrapper FIELD
+	// (`holder.node = match …`): the arms join into a temp, the displaced
+	// instance is destroyed + freed (the class-field reclamation), then the
+	// joined handle stores. A C switch statement cannot ride in expression
+	// position, and on aarch64 the match epilogue clobbers the store's registers.
+
+	describe("Box wrapper field reassignment from a match", () => {
+		test("stores the joined handle and reclaims the displaced instance", async () => {
+			const input = `
+mv struct Node {
+	var int value
+}
+
+mv struct Holder {
+	mv Box<Node> node
+}
+
+func main_test = (out int) {
+	var h = Holder(Box<Node>(mv Node(1)))
+	h.node = match 1 {
+		case 0 -> Box<Node>(mv Node(10))
+		case 1 -> Box<Node>(mv Node(20))
+		case _ -> Box<Node>(mv Node(0))
+	}
+	return h.node.value
+}
+
+Console.write_line("\\{main_test()}")
+`;
+			await build_and_check_output(input, "branch_box_field", "20\n");
+		});
+
+		test("a loop store reclaims each displaced instance", async () => {
+			const input = `
+mv struct Node {
+	var int value
+}
+
+mv struct Holder {
+	mv Box<Node> node
+}
+
+func main_test = (out int) {
+	var h = Holder(Box<Node>(mv Node(0)))
+	var int i = 0
+	while i < 50 {
+		h.node = match i % 2 {
+			case 0 -> Box<Node>(mv Node(i))
+			case 1 -> Box<Node>(mv Node(i + 1))
+			case _ -> Box<Node>(mv Node(0))
+		}
+		i += 1
+	}
+	return h.node.value
+}
+
+Console.write_line("\\{main_test()}")
+`;
+			await build_and_check_output(input, "branch_box_field_loop", "50\n");
+		});
+
+		test("a call-shaped scrutinee survives the match epilogue", async () => {
+			const input = `
+mv struct Node {
+	var int value
+}
+
+mv struct Holder {
+	mv Box<Node> node
+}
+
+func pick = (int n, out int) {
+	return n
+}
+
+func main_test = (out int) {
+	var h = Holder(Box<Node>(mv Node(1)))
+	h.node = match pick(1) {
+		case 0 -> Box<Node>(mv Node(10))
+		case 1 -> Box<Node>(mv Node(20))
+		case _ -> Box<Node>(mv Node(0))
+	}
+	return h.node.value
+}
+
+Console.write_line("\\{main_test()}")
+`;
+			await build_and_check_output(input, "branch_box_field_call_scrutinee", "20\n");
+		});
+	});
+});
+
+describe("branching_box_local_join", () => {
+	// Assignment-position branching RHS into a `Box<T>`-wrapper local. The local
+	// is the stamped `is_class` heap-handle storage: the word join stores the
+	// handle, and the class reassignment protocol must consume the anchor and
+	// reclaim the displaced instance (a plain word store leaked it on aarch64).
+
+	describe("Box wrapper local reassignment from a match", () => {
+		test("the displaced instance is reclaimed (audit-clean)", async () => {
+			const input = `
+mv struct Node {
+	var int value
+}
+
+func main_test = (out int) {
+	var b = Box<Node>(mv Node(1))
+	b = match 1 {
+		case 0 -> Box<Node>(mv Node(10))
+		case 1 -> Box<Node>(mv Node(20))
+		case _ -> Box<Node>(mv Node(0))
+	}
+	return b.value
+}
+
+Console.write_line("\\{main_test()}")
+`;
+			await build_and_check_output(input, "branch_box_local", "20\n");
+		});
+
+		test("a loop reassignment reclaims each displaced instance", async () => {
+			const input = `
+mv struct Node {
+	var int value
+}
+
+func main_test = (out int) {
+	var b = Box<Node>(mv Node(0))
+	var int i = 0
+	while i < 50 {
+		b = match i % 2 {
+			case 0 -> Box<Node>(mv Node(i))
+			case 1 -> Box<Node>(mv Node(i + 1))
+			case _ -> Box<Node>(mv Node(0))
+		}
+		i += 1
+	}
+	return b.value
+}
+
+Console.write_line("\\{main_test()}")
+`;
+			await build_and_check_output(input, "branch_box_local_loop", "50\n");
+		});
+	});
+});
+
+describe("map_box_copy", () => {
+	// `Map.copy()` with `Box<T>` values clones each wrapper (`HandleBuffer.copy`),
+	// so the copy owns its own boxes, like `List.copy()` and `Array.copy()` do.
+	// It used to be rejected ("its store is a HandleBuffer with no copy"), and a
+	// struct holding such a map had no `copy()`.
+
+	test("copying a map of boxes clones each box", async () => {
+		await build_and_check_output(
+			`import System
+
+mv struct Tag {
+	mv string name
+}
+
+mv struct Registry {
+	mv Map<string, Box<Tag>> tags
+}
+
+pub func main = () {
+	var m = Map<string, Box<int>>()
+	m.set("a", Box<int>(1))
+	m.set("b", Box<int>(2))
+	const c = m.copy()
+	m.set("a", Box<int>(5))
+	Console.write_line("\\{c.length} \\{c.get_or_panic("a")} \\{m.get_or_panic("a")}")
+
+	var r = Registry(Map<string, Box<Tag>>())
+	r.tags.set("x", Box<Tag>(Tag("first")))
+	const r2 = r.copy()
+	r.tags.set("x", Box<Tag>(Tag("second")))
+	Console.write_line(r2.tags.get_or_panic("x").name + " " + r.tags.get_or_panic("x").name)
+}
+`,
+			"map_box_copy",
+			"2 1 5\nfirst second\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+
+	test("an array of structs holding a map of boxes can be copied", () => {
+		const system = get_library(path.resolve("core"));
+		const errors = parse(
+			`import System
+
+mv struct S {
+	mv Map<string, Box<int>> m
+}
+
+func dup = (Array<S> a, out int) {
+	const c = a.copy()
+	return c.length
+}
+
+pub func main = () {
+}
+`,
+			system,
+		).errors.map((e) => e.message);
+		expect(errors).toEqual([]);
+	});
+});
+
+describe("list_box_elements", () => {
+	// `List<Box<T>>.copy()` clones every wrapper (and the pointee's owned
+	// fields), so the copy and the source share nothing — on aarch64, C (audit
+	// leak-checked) and JS. A struct with a `List<Box<T>>` field gets a
+	// synthesized `copy()` that does the same.
+
+	test("List<Box<T>>.copy() clones the boxes", async () => {
+		await build_and_check_output(
+			`
+import System
+
+mv struct P {
+	mv string name
+	var int n
+}
+
+pub func main = (Init init) {
+	var l = List<Box<P>>()
+	l.push(Box<P>(P("a" + "1", 1)))
+	l.push(Box<P>(P("b" + "2", 2)))
+	var c = l.copy()
+	for i of 0..l.length {
+		var b = l.at_or_panic(i)
+		b.n += 10
+		b.name = "z" + "z"
+	}
+	for b of c {
+		Console.write("\\{b.name}:\\{b.n} ")
+	}
+	for b of l {
+		Console.write("\\{b.name}:\\{b.n} ")
+	}
+	Console.write("\\{c.length}\\n")
+}
+`,
+			"list_box_elements_copy",
+			"a1:1 b2:2 zz:11 zz:12 2\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+
+	test("List<Box<int>>.copy() with set on the source", async () => {
+		await build_and_check_output(
+			`
+import System
+
+pub func main = (Init init) {
+	var l = List<Box<int>>()
+	l.push(Box<int>(1))
+	l.push(Box<int>(2))
+	l.set_or_panic(0, Box<int>(5))
+	const c = l.copy()
+	l.set_or_panic(1, Box<int>(7))
+	Console.write("\\{l.at_or_panic(0)} \\{l.at_or_panic(1)} \\{c.at_or_panic(0)} \\{c.at_or_panic(1)}\\n")
+}
+`,
+			"list_box_elements_int",
+			"5 7 5 2\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+
+	test("a struct with a List<Box<T>> field gets copy()", async () => {
+		await build_and_check_output(
+			`
+import System
+
+mv struct P {
+	mv string name
+	var int n
+}
+
+mv struct S {
+	mv List<Box<P>> xs
+}
+
+pub func main = (Init init) {
+	var l = List<Box<P>>()
+	l.push(Box<P>(P("a" + "1", 1)))
+	l.push(Box<P>(P("b" + "2", 2)))
+	var s = S(mv l)
+	const t = s.copy()
+	s.xs.set_or_panic(0, Box<P>(P("q", 0)))
+	var b = s.xs.at_or_panic(1)
+	b.n = 9
+	for x of t.xs {
+		Console.write("\\{x.name}:\\{x.n} ")
+	}
+	for x of s.xs {
+		Console.write("\\{x.name}:\\{x.n} ")
+	}
+	Console.write("\\n")
+}
+`,
+			"list_box_elements_struct",
+			"a1:1 b2:2 q:0 b2:9 \n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
+});
+
+describe("trait_box_no_audit", () => {
+	// A trait-typed `mv` parameter boxes the conformer at the call site. The C
+	// backend's box emission used to hardcode `nomen_malloc_wrap(` — the audit
+	// runtime's wrapper — which is never declared or linked in non-audit builds,
+	// so ANY mv-trait parameter failed to compile there (undeclared function).
+	// The emission is plain `malloc(` now (wrap_c_allocators rewrites it under
+	// audit); this test pins the non-audit shape on the C backend.
+	describe("trait-typed mv parameter (C backend, no audit)", () => {
+		test("boxes the conformer without the audit runtime", { timeout: 120000 }, async () => {
+			const input = `
+import System
+
+pub trait Shape {
+	func area = (self, out float)
+}
+
+mv struct Square : Shape {
+	var float side = 0
+
+	pub func area = (self, out float) {
+		return self.side * self.side
+	}
+}
+
+func report = (mv Shape s, out string) {
+	var float a = s.area()
+	return "area \\{a}"
+}
+
+pub func main = (Init init) {
+	var Square sq = Square()
+	sq.side = 3.0
+	Console.write_line(report(mv sq))
+}
+`;
+			// build_and_check_output builds both architectures; the audit flag
+			// off is the regression's target (the C box previously referenced
+			// the audit wrapper with no declaration).
+			await build_and_check_output(input, "trait_box_no_audit", "area 9", true, {
+				audit: false,
+			});
+		});
 	});
 });

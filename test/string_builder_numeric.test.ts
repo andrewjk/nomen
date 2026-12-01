@@ -1,6 +1,10 @@
+import path from "node:path";
+
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
 
@@ -158,5 +162,205 @@ sb.append_int(7)`,
 		const body = rest.slice(0, rest.indexOf("\n.p2align"));
 		expect(body).not.toContain("bl _snprintf");
 		expect(body).toMatch(/sub x12, x12, #1/);
+	});
+});
+
+describe("string_builder_readback", () => {
+	// StringBuilder read-back/trim operations (`length`, `ends_with`,
+	// `truncate`, `chomp`, `take_since`) — the O(1)-amortized output-writer
+	// surface: an incremental renderer can append freely, then read back,
+	// measure a section, chomp a trailing separator, or rewind to a mark
+	// instead of paying quadratic `string +` accumulation.
+
+	describe("StringBuilder read-back and trim", () => {
+		test("length, ends_with, chomp, truncate", async () => {
+			const input = `
+var StringBuilder sb = StringBuilder()
+sb.seed("<p>hello</p>\\n")
+Console.write_line(sb.length().to_string())
+if sb.ends_with("</p>\\n") {
+	Console.write_line("ew:yes")
+} else {
+	Console.write_line("ew:no")
+}
+if sb.ends_with("nope") {
+	Console.write_line("ew2:yes")
+} else {
+	Console.write_line("ew2:no")
+}
+sb.chomp()
+Console.write_line(sb.length().to_string())
+sb.truncate(3)
+Console.write_line(sb.to_string())
+sb.truncate(99)
+Console.write_line(sb.length().to_string())
+Console.write_line("done")
+`;
+			await build_and_check_output(
+				input,
+				"string_builder_readback_trim",
+				"13\new:yes\new2:no\n12\n<p>\n0\ndone\n",
+			);
+		});
+
+		test("take_since extracts a section and rewinds the mark", async () => {
+			const input = `
+var StringBuilder sb = StringBuilder()
+sb.seed("abcXYZ")
+var string mid = sb.take_since(3)
+Console.write_line(mid)
+Console.write_line(sb.to_string())
+Console.write_line(sb.length().to_string())
+Console.write_line("done")
+`;
+			await build_and_check_output(input, "string_builder_take_since", "XYZ\nabc\n0\ndone\n");
+		});
+
+		test("to_string resets the builder for reuse", async () => {
+			// to_string transfers the buffer; before the fix len/cap stayed stale,
+			// so a later append skipped the grow (stale cap) and memcpy'd into the
+			// null buffer (SIGSEGV). Reuse must yield a valid empty builder.
+			const input = `
+var sb = StringBuilder()
+sb.append_string_view("hello")
+var string first = sb.to_string()
+Console.write_line("first: " + first)
+sb.append_string_view("world")
+var string second = sb.to_string()
+Console.write_line("second: " + second)
+Console.write_line(sb.length().to_string())
+sb.append_char('!')
+Console.write_line("[" + sb.to_string() + "]")
+`;
+			await build_and_check_output(
+				input,
+				"string_builder_reuse_after_to_string",
+				"first: hello\nsecond: world\n0\n[!]\n",
+			);
+		});
+	});
+});
+
+describe("string_builder_view", () => {
+	describe("StringBuilder view appending and seeding", () => {
+		test("append_string_view takes slices without copies", async () => {
+			const input = `
+var string src = "hello world"
+var sb = StringBuilder()
+sb.append_string_view(src.slice(2, 7))
+Console.write("[" + sb.to_string() + "]\\n")
+var sb2 = StringBuilder()
+sb2.append_string_view(src.slice(0, 5))
+sb2.append_string_view(src.slice(5, 11))
+Console.write("[" + sb2.to_string() + "]\\n")
+var sb3 = StringBuilder()
+sb3.append_string_view(src.slice(3, 3))
+Console.write("[" + sb3.to_string() + "]\\n")
+`;
+			await build_and_check_output(
+				input,
+				"string_builder_append_view",
+				"[llo w]\n[hello world]\n[]\n",
+			);
+		});
+
+		test("seed replaces the buffer with a slice copy", async () => {
+			const input = `
+var string src = "hello world"
+var sb = StringBuilder()
+sb.seed(src.slice(0, 5))
+Console.write("[" + sb.to_string() + "]\\n")
+var sb2 = StringBuilder()
+sb2.append_char('x')
+sb2.seed(src.slice(5, 10))
+Console.write("[" + sb2.to_string() + "]\\n")
+var sb3 = StringBuilder()
+sb3.seed(src.slice(0, 5))
+sb3.append_string_view(src.slice(5, 11))
+Console.write("[" + sb3.to_string() + "]\\n")
+var sb4 = StringBuilder()
+sb4.seed(src.slice(4, 4))
+Console.write("[" + sb4.to_string() + "]\\n")
+`;
+			await build_and_check_output(
+				input,
+				"string_builder_seed",
+				"[hello]\n[ worl]\n[hello world]\n[]\n",
+			);
+		});
+
+		test("seeded builder is independent of its source", async () => {
+			const input = `
+var string src = "abc"
+var sb = StringBuilder()
+sb.seed(src.slice(0, 3))
+src.set(0, 'X')
+Console.write("[" + sb.to_string() + "]\\n")
+`;
+			await build_and_check_output(input, "string_builder_seed_owned", "[abc]\n");
+		});
+	});
+});
+
+describe("string_builder_visibility", () => {
+	const system = get_library(path.resolve(import.meta.dirname, "../core"));
+
+	// StringBuilder member visibility. Struct members DEFAULT to `pub`, which
+	// once made `ensure`/`append_string` (implementation details) callable from
+	// user modules and left `to_string`/`take_since` pub only by accident of
+	// the default. The surface is now explicit: `to_string`/`take_since` are
+	// `pub` (the read-back contract), `ensure`/`append_string` are `internal`
+	// (the library's Json/Regex sit on the trusted side of the boundary; user
+	// code appends with `append_char`/`append_string_view`).
+	// Parsed WITHOUT allow_internal: these checks are about the untrusted
+	// user-module side of the System library boundary.
+
+	function check_user_program(source: string) {
+		const parsed = parse(source, system, undefined, {});
+		return parsed.errors;
+	}
+
+	describe("StringBuilder member visibility", () => {
+		test("internal append_string is rejected for user modules", () => {
+			const errors = check_user_program(`
+import System
+
+pub func main = () {
+	var StringBuilder sb = StringBuilder()
+	sb.append_string("hello")
+	Console.write_line(sb.to_string())
+}
+`);
+			expect(errors.map((e) => e.message)).toContain(
+				"Can't access internal function: append_string",
+			);
+		});
+
+		test("internal ensure is rejected for user modules", () => {
+			const errors = check_user_program(`
+import System
+
+pub func main = () {
+	var StringBuilder sb = StringBuilder()
+	sb.ensure(64)
+}
+`);
+			expect(errors.map((e) => e.message)).toContain("Can't access internal function: ensure");
+		});
+
+		test("pub read-backs still work from user modules", () => {
+			const errors = check_user_program(`
+import System
+
+pub func main = () {
+	var StringBuilder sb = StringBuilder()
+	sb.seed("hello")
+	Console.write_line(sb.to_string())
+	var string tail = sb.take_since(3)
+	Console.write_line(tail)
+}
+`);
+			expect(errors).toEqual([]);
+		});
 	});
 });

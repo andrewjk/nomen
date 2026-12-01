@@ -4,9 +4,15 @@ import path from "node:path";
 
 import { describe, expect, test } from "vite-plus/test";
 
-import { parse_args } from "../cli/src/args.ts";
-import { collect_docs, run_docs } from "../cli/src/docs.ts";
-import parse from "../src/parse.ts";
+import { parse_args } from "../cli/src/args";
+import { collect_docs, run_docs } from "../cli/src/docs";
+import { outfile_for, project_root_for } from "../cli/src/paths";
+import build from "../src/build";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
+import build_and_check_output from "./build_and_check_output";
+import check_output from "./check_output";
+import { parse_program, parse_raw } from "./parse_with_imports";
 
 // A tiny library: package.jsonc with `exports`, one root file and one nested
 // namespace, so namespaces and the library-mode file walk are exercised.
@@ -228,5 +234,159 @@ pub struct NoDoc { }
 `;
 		const statements = parse(source).root.statements as unknown as { doc?: string }[];
 		expect(statements.map((s) => s.doc)).toEqual(["A list", "Tagged", "Stray", undefined]);
+	});
+});
+
+describe("nomen_agents_doc", () => {
+	// NOMEN_AGENTS.md is the reference `nomen init` copies into every new
+	// project as AGENTS.md: its complete examples must compile. (Blocks with
+	// `...` placeholders are skipped; add a key here when adding a block.)
+
+	const system = get_library(path.resolve("core"));
+	const doc = fs.readFileSync("NOMEN_AGENTS.md", "utf8");
+	const blocks = [...doc.matchAll(/```nomen\n([\s\S]*?)```/g)].map((m) => m[1]);
+	const wanted = ["func describe", "func doubled", "pub func map<U>", "Channel<int>()"];
+
+	for (const key of wanted) {
+		test(key, () => {
+			const block = blocks.find((b) => b.includes(key));
+			expect(block).toBeDefined();
+			const top = key.startsWith("Channel")
+				? `import System\n\npub func main = () {\n${block}\n}\n`
+				: `import System\n\n${block}\npub func main = () {\n}\n`;
+			const errors = parse(top, system).errors.map((e) => `${e.line}: ${e.message}`);
+			expect(errors).toEqual([]);
+		});
+	}
+});
+
+describe("tour_sample", () => {
+	// The front-page tour (site/src/samples/tour.nm) is highlighted on the home
+	// page and compiled on demand in the playground — it must stay a working
+	// program on both native backends, mv struct and all. Read from disk so the
+	// test can never drift from the sample the site actually shows.
+
+	const TOUR = fs.readFileSync(
+		path.resolve(import.meta.dirname, "../site/src/samples/tour.nm"),
+		"utf8",
+	);
+
+	test("the front-page tour compiles and runs on both backends", async () => {
+		// rename to "painted door", then the `mv`-transfer demo renames again via
+		// an existing binding; rect(2,3)*4 = 24, circle(1)*6 = 18 → total 42.
+		const expected = "The good door: 24\nTotal area: 42\nPer worker: 14\nWith no workers: 0\n";
+		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_program(TOUR, { arch });
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch, audit: true });
+			expect(result.errors ?? []).toEqual([]);
+			await check_output(`tour_sample_${arch}`, result, expected, { arch, audit: true });
+		}
+	});
+
+	test("the tour also builds for the js backend (playground target)", () => {
+		const parsed = parse_program(TOUR, { arch: "js" });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "js" });
+		expect(result.errors ?? []).toEqual([]);
+	});
+});
+
+describe("demos_check", () => {
+	// The demos must parse + check against the local compiler. (They are built
+	// by the released CLI in CI; this keeps them green against HEAD.)
+	describe("demos check", () => {
+		const demos = ["button", "controls", "todo"];
+		for (const demo of demos) {
+			test(demo, () => {
+				const source = fs.readFileSync(path.resolve("demos", demo, "src", "main.nm"), "utf8");
+				const parsed = parse_raw(source);
+				expect(parsed.errors).toEqual([]);
+			});
+		}
+	});
+});
+
+describe("bench_test", () => {
+	describe("bench/test.nm", () => {
+		test("compiles without errors", () => {
+			const lib = get_library(path.resolve(import.meta.dirname, "../core"));
+			const src = fs.readFileSync(path.resolve(import.meta.dirname, "../bench/test.nm"), "utf-8");
+			const parsed = parse(src, lib);
+			expect(parsed.errors).toEqual([]);
+		});
+	});
+});
+
+describe("cli_out", () => {
+	function make_project(): { dir: string; input: string } {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-out-"));
+		fs.writeFileSync(path.join(dir, "package.jsonc"), "{}");
+		fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+		const input = path.join(dir, "src", "bench_one.nm");
+		fs.writeFileSync(input, "");
+		return { dir, input };
+	}
+
+	describe("build --out", () => {
+		test("explicit --out wins, resolved against cwd", () => {
+			const { dir, input } = make_project();
+			try {
+				expect(outfile_for(input, false, "custom/bin")).toBe(path.resolve("custom/bin"));
+				expect(outfile_for(input, false, "/abs/out")).toBe("/abs/out");
+				expect(outfile_for(input, true, "custom/test_bin")).toBe(path.resolve("custom/test_bin"));
+			} finally {
+				fs.rmSync(dir, { recursive: true });
+			}
+		});
+
+		test("default is build dir + entry basename", () => {
+			const { dir, input } = make_project();
+			try {
+				expect(project_root_for(input)).toBe(dir);
+				expect(outfile_for(input, false, undefined)).toBe(path.join(dir, "build", "bench_one"));
+				expect(outfile_for(input, true, undefined)).toBe(
+					path.join(dir, "build", "test", "bench_one"),
+				);
+			} finally {
+				fs.rmSync(dir, { recursive: true });
+			}
+		});
+
+		test("parse_args captures --out and -o", () => {
+			expect(parse_args(["build", "--in", "a.nm", "--out", "b"]).out).toBe("b");
+			expect(parse_args(["build", "-i", "a.nm", "-o", "b"]).out).toBe("b");
+			expect(parse_args(["build", "--in", "a.nm"]).out).toBeUndefined();
+		});
+	});
+});
+
+describe("embed_file", () => {
+	// `#embed_file("path")` — SPEC.md, "Compile-time Embedding". The literal is
+	// materialized at parse time (the file is read by the compiler), so both
+	// backends see an ordinary string literal. The embedded bytes include the
+	// escape-sensitive forms (quote, tab, newline, a control byte) that the
+	// literal encoding must round-trip.
+
+	const CORPUS = 'hello\nembed "world"\ttab\x01end\n';
+
+	describe("embedFile", () => {
+		test("const initializer carries the file's bytes on both backends", async () => {
+			const input = `
+const string corpus = #embed_file("test/fixtures/embed_corpus.txt")
+Console.write(corpus)
+Console.write("\\{corpus.length}\\n")
+`;
+			await build_and_check_output(input, "embed_file_const", CORPUS + `${CORPUS.length}\n`);
+		});
+
+		test("interpolation and slicing see an ordinary string", async () => {
+			const input = `
+const string banner = #embed_file("assets/banner.txt")
+Console.write("\\{banner.length}|\\{banner.slice(0, 5).to_string()}|\\n")
+`;
+			// banner = "NOMEN\ncompile-time embedded text\n" — length 33, slice(0,5) = "NOMEN"
+			await build_and_check_output(input, "embed_file_methods", "33|NOMEN|\n");
+		});
 	});
 });
