@@ -30,6 +30,15 @@ import { emit_var_address } from "./utils/stack_var.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
 import { get_struct_size } from "./utils/struct_layout.ts";
 
+// Allocate and zero the task's result cell. `Task.result()`'s register
+// path loads and zeroes a 16-byte pair (a fat string's ptr/len), so the
+// cell is never smaller than that even for an 8-byte or narrower scalar —
+// sizing it `sizeof(T)` would read and write past the allocation.
+function result_cell_c(slot_c_type: string, returns_value: boolean): string {
+	const size = returns_value ? `(sizeof(${slot_c_type}) > 16 ? sizeof(${slot_c_type}) : 16)` : "16";
+	return `\ta->result_slot = (${slot_c_type} *)malloc(${size});\n\tmemset(a->result_slot, 0, ${size});\n`;
+}
+
 // Destroy symbols already exported for env destructors, per build.
 const exported_destroys = new WeakMap<BuildStatus, Set<string>>();
 /**
@@ -392,8 +401,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 				break;
 		}
 	}
-	c += `\ta->result_slot = (${slot_c_type} *)${returns_value ? `malloc(sizeof(${slot_c_type}))` : "malloc(16)"};\n`;
-	c += `\tmemset(a->result_slot, 0, ${returns_value ? `sizeof(${slot_c_type})` : "16"});\n`;
+	c += result_cell_c(slot_c_type, returns_value);
 	c += `\ta->cancel_flag = (unsigned long long *)malloc(sizeof(unsigned long long));\n`;
 	c += `\t*(a->cancel_flag) = 0;\n`;
 	c += `\tstruct nomen_future *f = (struct nomen_future *)malloc(sizeof(struct nomen_future));\n`;
@@ -698,8 +706,7 @@ function build_fn_value_ctor_a64(
 	}
 	c += `\tstruct ${struct_name} *a = (struct ${struct_name} *)malloc(sizeof(struct ${struct_name}));\n`;
 	c += `\ta->fn = fn;\n`;
-	c += `\ta->result_slot = (${slot_c_type} *)${returns_value ? `malloc(sizeof(${slot_c_type}))` : "malloc(16)"};\n`;
-	c += `\tmemset(a->result_slot, 0, ${returns_value ? `sizeof(${slot_c_type})` : "16"});\n`;
+	c += result_cell_c(slot_c_type, returns_value);
 	c += `\ta->cancel_flag = (unsigned long long *)malloc(sizeof(unsigned long long));\n`;
 	c += `\t*(a->cancel_flag) = 0;\n`;
 	c += `\tstruct nomen_future *f = (struct nomen_future *)malloc(sizeof(struct nomen_future));\n`;

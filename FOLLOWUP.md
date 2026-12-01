@@ -814,18 +814,7 @@ return)` is refused: hoisting would run `f()` before `h()`. Lowering it
   the code after it (`if v == null { return }`), so it would be a second
   spelling for the same thing.
 
-## Task result cell over-read for scalar results
-
-The spawn trampolines (`src/build_aarch64/build_magic_ctor.ts`,
-`src/build_c/build_magic_ctor.ts`) size a task's result cell as
-`sizeof(T)` — 8 bytes for an `int` result — but the aarch64
-`Task.result()` register path (`core/System/Task.nm`) still loads and
-zeroes a 16-byte pair (`ldr x1, [x9, #8]` / `stp xzr, xzr, [x9]`), so it
-reads and writes 8 bytes past the cell. Harmless on macOS (malloc's
-16-byte minimum) but a real heap overrun. Either size the cell
-`max(sizeof(T), 16)` or have the register path touch only `T_SIZE`
-bytes. Found while fixing struct-typed results (which now copy
-`T_SIZE` bytes through the sret buffer).
+## Benchmarks can return struct Task results
 
 The benchmarks that worked around struct results
 (`bench/nomen/fannkuch-redux-mt.nm` packs two results into one int,
