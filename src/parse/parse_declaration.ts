@@ -661,8 +661,12 @@ function parse_destructuring(
 			case "for":
 			case "while":
 			case "branch":
+			case "block":
 			case "async_block":
-			case "unsafe": {
+			case "unsafe":
+			case "pragma_if": {
+				// The same statement containers a plain declaration accepts
+				// (a bare `{ }` block, a `#if` arm's collector).
 				(parent as BlockNode).statements.push(node);
 				break;
 			}

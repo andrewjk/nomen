@@ -850,16 +850,6 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
 
-## Destructuring is rejected inside a bare `{ }` block
-
-`const [a, b] = f()` inside a bare nested block (`{ ... }` as a statement)
-fails with "Destructuring cannot appear here". `push_to_parent` in
-`src/parse/parse_declaration.ts` lists the parent node types that can hold
-the expanded declarations (root, func, for, while, branch, async_block,
-unsafe) and the bare block is not among them. Found while consolidating the
-GUI runtime tests into one program (`test/gui/controls_runtime.test.ts`),
-where `gui_scrollable_hits` had to stay a standalone program because of it.
-
 ## aarch64: a local reused with a different type in a sibling block miscompiles
 
 Two sibling bare blocks that each declare the same local name with a
@@ -890,3 +880,17 @@ own function, which sidesteps it).
 in one scope passes the checker. The C backend then fails in clang
 (redefinition) and aarch64 leaks the first value. It should be a compile
 error naming the earlier declaration.
+
+## aarch64: a returned tuple with an owned string leaks it
+
+```
+func pair = (out [int, string]) {
+	return [7, "seven".to_string()]
+}
+const p = pair()
+Console.write("\{p._0} \{p._1}")
+```
+
+With audit on, aarch64 reports `LEAK: 1 allocation(s)`; the C backend is
+clean. Destructuring the result (`const [n, s] = pair()`) leaks the same way,
+at any scope. Found while testing destructuring inside a bare block.

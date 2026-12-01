@@ -98,4 +98,35 @@ Console.write("done")
 `;
 		await build_and_check_output(input, "nested_block_deep", "b|adone");
 	});
+
+	test("a destructuring declaration inside a block", async () => {
+		const input = `
+func pair = (out [int, int]) {
+	return [7, 8]
+}
+{
+	const [a, b] = pair()
+	Console.write("\\{a} \\{b}")
+}
+Console.write("|done")
+`;
+		await build_and_check_output(input, "nested_block_destructure", "7 8|done");
+	});
+
+	test("a destructuring declaration inside a #if arm", async () => {
+		const input = `
+func pair = (out [int, int]) {
+	return [3, 4]
+}
+#if META.arch == "c" {
+	const [a, b] = pair()
+	Console.write("\\{a + b}")
+} else {
+	const [a, b] = pair()
+	Console.write("\\{b + a}")
+}
+`;
+		// Each backend takes a different arm; both destructure and print 7.
+		await build_and_check_output(input, "pragma_if_destructure", "7");
+	});
 });
