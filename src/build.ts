@@ -12,6 +12,7 @@ import {
 	convert_float_selects,
 	eliminate_duplicate_fpr_loads,
 } from "./build_aarch64/asm_load_cse.ts";
+import { fold_logical_immediates } from "./build_aarch64/asm_logical_imm.ts";
 import { promote_loop_slots } from "./build_aarch64/asm_loop_promote.ts";
 import {
 	eliminate_dead_copy_moves,
@@ -747,6 +748,11 @@ export default function build(
 		// xD, xA, cc`; the cset goes when exact liveness proves xT dead.
 		// Multi-limb adds/subs read the carry straight from the flags.
 		status.code = fold_cset_cinc(status.code);
+		// Logical-immediate fold — `mov xK, #imm` + `and|orr|eor xD, xN, xK`
+		// becomes the immediate form when imm is an encodable bitmask (a
+		// staged 0x80000000 would otherwise cost movz+movk+orr after the
+		// large-immediate expansion below); the mov goes when xK is dead.
+		status.code = fold_logical_immediates(status.code);
 		// ×2 loop unrolling (ASM_PLAN_7 tranche 8) — validated straight-line
 		// cycles duplicate [body, guard] with the header label hoisted below
 		// a pre-guard copy: identical guard evaluations at identical

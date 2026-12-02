@@ -13,11 +13,12 @@
 // slot indexing is a mask (`hash & (cap - 1)`) — correct for negative hashes
 // too (two's-complement `&` already lands in `[0, cap)`).
 //
-// Each slot carries its value's hash (truncated to 32 bits) in a parallel
-// `hashes` buffer. Probes compare the stored hash before the value itself
-// (the Swiss-table short-circuit — the `==` only runs on a hash match, and a
-// false match still falls through to `==`, so truncation costs nothing);
-// rehash re-inserts hash-free, reading the stored word instead of calling
+// Each slot has one 32-bit control word in `used`: 0 for an empty slot,
+// otherwise the value's hash tag — the low 31 bits of its hash with the top
+// bit set, so an occupied word is never 0. A probe reads only that word, and
+// the `==` only runs on a tag match (the Swiss-table short-circuit; a false
+// match still falls through to `==`, so the truncation costs nothing). The
+// tag's low bits give the home slot, so rehash and deletion never call
 // `value.hash()` again.
 pub mv struct Set<T: Hashable + Equatable> {
 	/**
@@ -29,30 +30,25 @@ pub mv struct Set<T: Hashable + Equatable> {
 	 **/
 	internal var slots = Buffer<T>()
 	/**
-	 * Per-slot occupancy flags (internal storage).
+	 * Per-slot control words: 0 when empty, else the value's hash tag (internal storage).
 	 **/
 	internal mv used = Buffer<int>()
-	/**
-	 * Per-slot stored value hashes (internal storage).
-	 **/
-	internal mv hashes = Buffer<int>()
 
 	/**
 	 * Add `value` to the set. When an equal value is already present the set keeps one
 	 * of the two (the length is unchanged). The value moves into the set.
 	 **/
-	pub func add = (ref self { hashes, slots, used }, mv T value) {
+	pub func add = (ref self { slots, used }, mv T value) {
 		var int cap = self.slots.cap
 		if cap == 0 {
 			cap = self.slots.alloc(8)
 			self.used.alloc_u32(8)
-			self.hashes.alloc_u32(8)
 		}
 		if self.length * 4 >= cap * 3 {
 			self.rehash(cap * 2)
 			cap = self.slots.cap
 		}
-		var uint32 h = value.hash() as uint32
+		var uint32 h = (value.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(value, h, cap)
 		// An equal value is already present: an owning duplicate is still
 		// ours to free (it arrived `mv`), so it takes the slot and the old
@@ -63,7 +59,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 			return
 		}
 		if self.used.load_u32(idx) == 0 {
-			self.used.store_u32(idx, 1)
+			self.used.store_u32(idx, h)
 			// The value arrives owned (`mv T value`): a value-struct element
 			// moves into the fresh slot (store_take — the caller's storage is
 			// zeroed, no deep copy) when it OWNS resources; a non-owning value
@@ -76,7 +72,6 @@ pub mv struct Set<T: Hashable + Equatable> {
 			} else {
 				self.slots.store(idx, value)
 			}
-			self.hashes.store_u32(idx, h)
 			self.length += 1
 		}
 	}
@@ -89,7 +84,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 		if cap == 0 {
 			return false
 		}
-		var int idx = self.find_slot(value, value.hash() as uint32, cap)
+		var int idx = self.find_slot(value, (value.hash() as uint32) | 2147483648, cap)
 		return self.used.load_u32(idx) != 0
 	}
 
@@ -103,7 +98,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 		if cap == 0 {
 			return 0
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			return 0
 		}
@@ -118,7 +113,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 		if cap == 0 {
 			return fallback
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			return fallback
 		}
@@ -133,7 +128,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 		if cap == 0 {
 			panic("value not found in set")
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			panic("value not found in set")
 		}
@@ -143,12 +138,12 @@ pub mv struct Set<T: Hashable + Equatable> {
 	/**
 	 * Remove the value equal to `value`, if present.
 	 **/
-	pub func remove = (ref self { hashes, slots, used }, T value) {
+	pub func remove = (ref self { slots, used }, T value) {
 		var int cap = self.slots.cap
 		if cap == 0 {
 			return
 		}
-		var int idx = self.find_slot(value, value.hash() as uint32, cap)
+		var int idx = self.find_slot(value, (value.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			return
 		}
@@ -174,7 +169,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 			if self.used.load_u32(k) == 0 {
 				break
 			}
-			var int home = (self.hashes.load_u32(k) as int) & (cap - 1)
+			var int home = (self.used.load_u32(k) as int) & (cap - 1)
 			var int dgap = gap - home
 			if dgap < 0 {
 				dgap = dgap + cap
@@ -190,8 +185,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 				// pointer at the vacated slot (leaked once used.store marks it
 				// empty; the buffer destroy skips unused slots).
 				self.slots.shift(gap, k)
-				self.hashes.store_u32(gap, self.hashes.load_u32(k))
-				self.used.store_u32(gap, 1)
+				self.used.store_u32(gap, self.used.load_u32(k))
 				gap = k
 			}
 		}
@@ -221,7 +215,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 	/**
 	 * A deep copy: a new set with an independent copy of every value.
 	 **/
-	// Member slabs are fresh (`slots` deep-copied per element, `used`/`hashes`
+	// Member slabs are fresh (`slots` deep-copied per element, `used`
 	// copied word by word). The u32-word buffers are copied through their own
 	// primitives — `Buffer.copy` is T_SIZE-aware (8-byte loads for `int`), which
 	// would read past a 4-byte-per-slot `alloc_u32` slab. Class/trait elements
@@ -232,11 +226,9 @@ pub mv struct Set<T: Hashable + Equatable> {
 		var dst = Set<T>()
 		dst.slots = self.slots.copy()
 		dst.used.alloc_u32(self.slots.cap)
-		dst.hashes.alloc_u32(self.slots.cap)
 		var i = 0
 		while i < self.slots.cap; i += 1 {
 			dst.used.store_u32(i, self.used.load_u32(i))
-			dst.hashes.store_u32(i, self.hashes.load_u32(i))
 		}
 		dst.length = self.length
 		return dst
@@ -250,12 +242,10 @@ pub mv struct Set<T: Hashable + Equatable> {
 		// for any hash — no adjustment needed.
 		var int idx = (h as int) & (cap - 1)
 		while self.used.load_u32(idx) != 0 {
-			// The stored-hash word short-circuits the value compare: a probed
-			// slot whose hash differs (every step of a collision walk past
-			// the home slot) skips the value load and `==`. A hash match
-			// still falls through to `==`, so the 32-bit truncation costs
-			// nothing.
-			if self.hashes.load_u32(idx) == h && self.slots.load(idx) == value {
+			// One control-word load per probed slot: a tag that differs
+			// skips the value load and `==`. A tag match still falls through
+			// to `==`, so the 31-bit truncation costs nothing.
+			if self.used.load_u32(idx) == h && self.slots.load(idx) == value {
 				return idx
 			}
 			idx += 1
@@ -274,15 +264,13 @@ pub mv struct Set<T: Hashable + Equatable> {
 	// compares (values arrive unique — they came from a valid set). The old
 	// form re-inserted via `self.add(mv v)`, re-hashing every value and
 	// re-comparing values on every probed slot.
-	internal func rehash = (ref self { hashes, slots, used }, int new_cap) {
+	internal func rehash = (ref self { slots, used }, int new_cap) {
 		var Buffer<T> old_slots = mv self.slots swap Buffer<T>()
 		var Buffer<int> old_used = mv self.used swap Buffer<int>()
-		var Buffer<int> old_hashes = mv self.hashes swap Buffer<int>()
 		var int old_cap = old_slots.cap
 
 		self.slots.alloc(new_cap)
 		self.used.alloc_u32(new_cap)
-		self.hashes.alloc_u32(new_cap)
 		self.length = 0
 
 		var i = 0
@@ -297,7 +285,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 				// once the new buffer has made its own copy — passing it inline
 				// would orphan the move_T result.
 				var T v = old_slots.move(i)
-				var uint32 h = old_hashes.load_u32(i)
+				var uint32 h = old_used.load_u32(i)
 				var int idx = (h as int) & (new_cap - 1)
 				while self.used.load_u32(idx) != 0 {
 					idx += 1
@@ -305,9 +293,8 @@ pub mv struct Set<T: Hashable + Equatable> {
 						idx = 0
 					}
 				}
-				self.used.store_u32(idx, 1)
+				self.used.store_u32(idx, h)
 				self.slots.store(idx, v)
-				self.hashes.store_u32(idx, h)
 				self.length += 1
 			}
 		}

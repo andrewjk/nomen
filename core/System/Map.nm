@@ -14,13 +14,15 @@
 // it is correct for negative hashes too: two's-complement `&` already lands
 // in `[0, cap)`, which is why no negative adjustment is needed.
 //
-// Each slot carries its key's hash (truncated to 32 bits) in a parallel
-// `hashes` buffer. Probes compare the stored hash before the key itself, so
-// a probed slot whose hash differs skips the key load and `==` entirely (the
-// Swiss-table short-circuit: the full key compare only runs on a hash match,
-// and a false match still falls through to `==`, so truncation costs
-// nothing); rehash re-inserts hash-free, reading the stored word instead of
-// calling `key.hash()` again.
+// Each slot has one 32-bit control word in `used`: 0 for an empty slot,
+// otherwise the key's hash tag — the low 31 bits of its hash with the top
+// bit set, so an occupied word is never 0. A probe reads only that word:
+// empty ends the walk, and a word that differs from the key's tag skips the
+// key load and `==` entirely (the Swiss-table short-circuit: the full key
+// compare only runs on a tag match, and a false match still falls through
+// to `==`, so the truncation costs nothing). The tag's low bits are the
+// hash's, so the home slot (`tag & (cap - 1)`) comes from the word too —
+// rehash and backward-shift deletion never call `key.hash()` again.
 pub mv struct Map<TK: Hashable + Equatable, TV> {
 	/**
 	 * The number of entries in the map.
@@ -35,13 +37,9 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 **/
 	internal var values = Buffer<TV>()
 	/**
-	 * Per-slot occupancy flags (internal storage).
+	 * Per-slot control words: 0 when empty, else the key's hash tag (internal storage).
 	 **/
 	internal mv used = Buffer<int>()
-	/**
-	 * Per-slot stored key hashes (internal storage).
-	 **/
-	internal mv hashes = Buffer<int>()
 
 	/**
 	 * A map holding the given `[key, value]` pairs: `Map<string, int>(["a", 1], ["b", 2])`,
@@ -65,7 +63,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 * Store `value` under `key`, replacing (and freeing) any value already there. The key
 	 * and value move into the map.
 	 **/
-	pub func set = (ref self { hashes, keys, used, values }, mv TK key, mv TV value) {
+	pub func set = (ref self { keys, used, values }, mv TK key, mv TV value) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			// alloc_T: for Buffer<TK> it is T_SIZE-aware (string keys are
@@ -74,13 +72,12 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 			cap = self.keys.alloc(8)
 			self.values.alloc(8)
 			self.used.alloc_u32(8)
-			self.hashes.alloc_u32(8)
 		}
 		if self.length * 4 >= cap * 3 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 		}
-		var uint32 h = key.hash() as uint32
+		var uint32 h = (key.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(key, h, cap)
 		// The key is already present: an owning duplicate key is still ours
 		// to free (it arrived `mv`), so it takes the key slot and the old
@@ -90,7 +87,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 			self.keys.store_take(idx, key)
 		}
 		if self.used.load_u32(idx) == 0 {
-			self.used.store_u32(idx, 1)
+			self.used.store_u32(idx, h)
 			// Both arrive owned (`mv TK key, mv TV value`): a value-struct
 			// key/value that OWNS resources moves into its fresh slot
 			// (store_take — the caller's storage zeroes, no deep copy). A
@@ -107,7 +104,6 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 			} else {
 				self.values.store(idx, value)
 			}
-			self.hashes.store_u32(idx, h)
 			self.length += 1
 		} else {
 			self.values.replace(idx, value)
@@ -130,29 +126,27 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	// adds and writes it back without a second probe. Values are plain
 	// numbers here, so the store is a copy (no ownership to transfer).
 	// `TV_IS_NUMBER` is a per-instantiation constant like `TV_TAKES_OWNERSHIP`.
-	pub func add = (ref self { hashes, keys, used, values }, mv TK key, TV amount) {
+	pub func add = (ref self { keys, used, values }, mv TK key, TV amount) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			cap = self.keys.alloc(8)
 			self.values.alloc(8)
 			self.used.alloc_u32(8)
-			self.hashes.alloc_u32(8)
 		}
 		if self.length * 4 >= cap * 3 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 		}
-		var uint32 h = key.hash() as uint32
+		var uint32 h = (key.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(key, h, cap)
 		if self.used.load_u32(idx) == 0 {
-			self.used.store_u32(idx, 1)
+			self.used.store_u32(idx, h)
 			if TK_TAKES_OWNERSHIP {
 				self.keys.store_take(idx, key)
 			} else {
 				self.keys.store(idx, key)
 			}
 			self.values.store(idx, amount)
-			self.hashes.store_u32(idx, h)
 			self.length += 1
 		} else {
 			// Folded per instantiation: a map whose values aren't numbers keeps
@@ -178,7 +172,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	// primitive: the raw pointer must not cross the library boundary, and
 	// the caller must overwrite the slot before it is read or destroyed
 	// again (both paths leave it owning nothing).
-	internal func set_slot_ptr = (ref self { hashes, keys, used, values }, TK key, out ptr TV) {
+	internal func set_slot_ptr = (ref self { keys, used, values }, TK key, out ptr TV) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			// alloc_T: for Buffer<TK> it is T_SIZE-aware (string keys are
@@ -187,18 +181,16 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 			cap = self.keys.alloc(8)
 			self.values.alloc(8)
 			self.used.alloc_u32(8)
-			self.hashes.alloc_u32(8)
 		}
 		if self.length * 4 >= cap * 3 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 		}
-		var uint32 h = key.hash() as uint32
+		var uint32 h = (key.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(key, h, cap)
 		if self.used.load_u32(idx) == 0 {
-			self.used.store_u32(idx, 1)
+			self.used.store_u32(idx, h)
 			self.keys.store(idx, key)
-			self.hashes.store_u32(idx, h)
 			self.length += 1
 		} else {
 			self.values.destroy_at(idx)
@@ -216,7 +208,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		if cap == 0 {
 			return 0
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			return 0
 		}
@@ -233,7 +225,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		if cap == 0 {
 			return fallback
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			return fallback
 		}
@@ -251,7 +243,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		if cap == 0 {
 			panic("key not found")
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			panic("key not found")
 		}
@@ -275,7 +267,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		unsafe {
 			var int cap = self.keys.cap
 			if cap > 0 {
-				var int idx = self.find_slot(key, key.hash() as uint32, cap)
+				var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 				if self.used.load_u32(idx) != 0 {
 					return self.values.slot_ptr(idx)
 				}
@@ -292,7 +284,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		if cap == 0 {
 			return false
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		return self.used.load_u32(idx) != 0
 	}
 
@@ -300,12 +292,12 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 * Delete the entry for `key`, freeing its key and value. Does nothing when the key is
 	 * absent.
 	 **/
-	pub func remove = (ref self { hashes, keys, used, values }, TK key) {
+	pub func remove = (ref self { keys, used, values }, TK key) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			return
 		}
-		var int idx = self.find_slot(key, key.hash() as uint32, cap)
+		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
 		if self.used.load_u32(idx) == 0 {
 			return
 		}
@@ -331,7 +323,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 			if self.used.load_u32(k) == 0 {
 				break
 			}
-			var int home = (self.hashes.load_u32(k) as int) & (cap - 1)
+			var int home = (self.used.load_u32(k) as int) & (cap - 1)
 			var int dgap = gap - home
 			if dgap < 0 {
 				dgap = dgap + cap
@@ -348,8 +340,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 				// used.store marks it empty (the buffer destroy skips it).
 				self.keys.shift(gap, k)
 				self.values.shift(gap, k)
-				self.hashes.store_u32(gap, self.hashes.load_u32(k))
-				self.used.store_u32(gap, 1)
+				self.used.store_u32(gap, self.used.load_u32(k))
 				gap = k
 			}
 		}
@@ -390,7 +381,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 * A deep copy: a new map with an independent copy of every key and value. Not available
 	 * for class or trait keys or values.
 	 **/
-	// Every member slab is fresh (keys/values deep-copied per element, `used`/`hashes`
+	// Every member slab is fresh (keys/values deep-copied per element, `used`
 	// copied word by word). The u32-word buffers are copied through their own
 	// primitives — `Buffer.copy` is T_SIZE-aware (8-byte loads for `int`), which would
 	// read past a 4-byte-per-slot `alloc_u32` slab. Class/trait members route to
@@ -401,11 +392,9 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		dst.keys = self.keys.copy()
 		dst.values = self.values.copy()
 		dst.used.alloc_u32(self.keys.cap)
-		dst.hashes.alloc_u32(self.keys.cap)
 		var i = 0
 		while i < self.keys.cap; i += 1 {
 			dst.used.store_u32(i, self.used.load_u32(i))
-			dst.hashes.store_u32(i, self.hashes.load_u32(i))
 		}
 		dst.length = self.length
 		return dst
@@ -419,11 +408,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		// non-negative for any hash (two's complement), no adjustment.
 		var int idx = (h as int) & (cap - 1)
 		while self.used.load_u32(idx) != 0 {
-			// The stored-hash word short-circuits the key compare: a probed
-			// slot whose hash differs (every step of a collision walk past
-			// the home slot) skips the key load and `==`. A hash match still
-			// falls through to `==`, so the 32-bit truncation costs nothing.
-			if self.hashes.load_u32(idx) == h && self.keys.load(idx) == key {
+			// One control-word load per probed slot: a tag that differs
+			// (every step of a collision walk past the home slot) skips the
+			// key load and `==`. A tag match still falls through to `==`, so
+			// the 31-bit truncation costs nothing.
+			if self.used.load_u32(idx) == h && self.keys.load(idx) == key {
 				return idx
 			}
 			idx += 1
@@ -443,17 +432,15 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	// the other half of the Swiss-table trick; the old form re-inserted via
 	// `self.set(mv k, mv v)`, re-hashing every key and re-comparing keys on
 	// every probed slot.
-	internal func rehash = (ref self { hashes, keys, used, values }, int new_cap) {
+	internal func rehash = (ref self { keys, used, values }, int new_cap) {
 		var Buffer<TK> old_keys = mv self.keys swap Buffer<TK>()
 		var Buffer<TV> old_values = mv self.values swap Buffer<TV>()
 		var Buffer<int> old_used = mv self.used swap Buffer<int>()
-		var Buffer<int> old_hashes = mv self.hashes swap Buffer<int>()
 		var int old_cap = old_keys.cap
 
 		self.keys.alloc(new_cap)
 		self.values.alloc(new_cap)
 		self.used.alloc_u32(new_cap)
-		self.hashes.alloc_u32(new_cap)
 		self.length = 0
 
 		var i = 0
@@ -470,7 +457,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 				// move_T results.
 				var TK k = old_keys.move(i)
 				var TV v = old_values.move(i)
-				var uint32 h = old_hashes.load_u32(i)
+				var uint32 h = old_used.load_u32(i)
 				var int idx = (h as int) & (new_cap - 1)
 				while self.used.load_u32(idx) != 0 {
 					idx += 1
@@ -478,10 +465,9 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 						idx = 0
 					}
 				}
-				self.used.store_u32(idx, 1)
+				self.used.store_u32(idx, h)
 				self.keys.store(idx, k)
 				self.values.store(idx, v)
-				self.hashes.store_u32(idx, h)
 				self.length += 1
 			}
 		}

@@ -421,6 +421,19 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   `hashes`), so a probe can touch four cache lines.
 - **Fixes:** §7 items 1, 3, 4, 5 and 6 for A. Item 14 (Map layout) helps
   both backends.
+- **Item 14, first step landed:** Map and Set now keep one control word
+  per slot (0 = empty, else the hash tag with the top bit set) instead of
+  separate `used` and `hashes` buffers, so a probe loads one word per slot
+  and each table allocates one buffer fewer. A new asm pass
+  (`asm_logical_imm.ts`) folds the tag's staged constant into `orr x0, x0,
+#0x80000000` (any encodable and/orr/eor mask). Measured: lru −5% on A
+  (1,283 → 1,222 ms) and −4% on C (887 → 850 ms); knucleotide +2% on A
+  (12.6 → 12.8 ms; the hot `Map.add` is shorter, but `int.hash()` is the
+  identity, so keys differing only above bit 31 now share a tag). The full interleaved layout was
+  not pursued: lru's table (≤1,000 entries, ~24 KB of control words and
+  keys) sits in L1, so the cache-line argument doesn't apply here, and on
+  A the remaining cost is codegen (`find_slot` is still an out-of-line
+  call).
 
 ### knucleotide — k-mer counting
 
@@ -1059,7 +1072,7 @@ measured.
 | 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
 | 12  | Carry chains as `adds` + `cinc` (**landed**)             | A       | pidigits (A) with 7; measured −13% (A)                | M      |
 | 13  | Subquadratic BigInt division (**landed**)                | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
-| 14  | Map layout                                               | library | lru (A) with 1, 3–6                                   | M–L    |
+| 14  | Map layout (**first step landed**)                       | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
 | 15  | mandelbrot: local lane arrays on the C arm               | source  | none expected (toward Zig/Rust)                       | S      |
 | 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A)                                             | L      |
 | 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
@@ -1260,11 +1273,12 @@ S/M/L = small/medium/large. Details:
 14. **Map layout.**
     - Where: `core/System/Map.nm` (`set`, `get_or`, `remove`, `find_slot`,
       `rehash`) and Set.
-    - Change: keep fingerprint, key and value per slot in one allocation,
-      with control bytes in the style of Swiss tables. PERF_PLAN item 9r
-      (hash tag packed into `used`) is the first step.
-    - Gain: estimated −15–30% on lru (both backends). Cost: every Map/Set
-      API, including the borrow-returning `get_ptr`.
+    - **First step landed** (PERF_PLAN item 9r): the hash tag lives in the
+      `used` word, one control word per slot, one load per probe.
+      Measured on lru: −5% (A), −4% (C); knucleotide +2% (A).
+    - Not done: keys and values in one allocation, Swiss-table style.
+      Estimated gains were for tables larger than L1; lru's isn't, so the
+      remaining lru gap is codegen (inlining `find_slot`, items 3–6).
 15. **mandelbrot's C arm.**
     - Change: keep the four lane arrays in local fixed-size `float[8]`
       arrays, not `ref Buffer<float>`, so clang keeps them in registers.
