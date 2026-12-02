@@ -5,10 +5,12 @@ packages:
   - lsp
   - shiki
   - site
+  - tree-sitter
 allowBuilds:
   "@vscode/vsce-sign": true
   esbuild: true
   keytar: true
+  tree-sitter-cli: true
   workerd: true
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@0.2.9

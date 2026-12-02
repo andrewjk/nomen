@@ -27,11 +27,12 @@ grammar is not wired into either.
 
 ## Development
 
-The tree-sitter CLI is a local devDependency (no global install needed):
+The tree-sitter CLI is a local devDependency (no global install needed).
+`tree-sitter/` is a pnpm workspace package, so `pnpm install` at the repo root
+installs it:
 
 ```bash
 cd tree-sitter
-npm install
 npx tree-sitter generate   # regenerate src/ after editing grammar.js
 npx tree-sitter test       # run the corpus tests
 npm run parse-all          # parse core/, demos/, bench/, README.md and SPEC.md

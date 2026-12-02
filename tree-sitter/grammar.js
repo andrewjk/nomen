@@ -96,6 +96,15 @@ module.exports = grammar({
 		// `(x)` — a parenthesized expression or a lambda's parameter list,
 		// decided at `=>`.
 		[$._expression, $.lambda_parameter],
+		// `(int x) => …` — a typed lambda parameter, or a parenthesized
+		// expression, decided by the name after the type.
+		[$._expression, $._type_identifier],
+		[$._expression, $._type],
+		[$.struct_literal, $.struct_pattern],
+		[$._expression, $.struct_pattern],
+		[$.parameter, $._type],
+		[$.parameter, $._type_identifier],
+		[$.qualified_type, $.qualified_identifier],
 		// `[a, b]` after `var` — a destructuring pattern or a tuple type,
 		// decided by what follows the `]`.
 		[$.destructuring_element, $._type_identifier],
@@ -784,6 +793,16 @@ module.exports = grammar({
 				[PREC.multiplicative, choice("*", "/", "%")],
 			];
 			return choice(
+				// `label(id) ?? return "none"`: the fallback leaves instead of
+				// supplying a value.
+				prec.right(
+					PREC.coalesce,
+					seq(
+						field("left", $._expression),
+						field("operator", "??"),
+						field("right", choice($.return_statement, $.break_statement, $.continue_statement)),
+					),
+				),
 				...table.map(([precedence, operator]) =>
 					prec.left(
 						precedence,
@@ -801,7 +820,14 @@ module.exports = grammar({
 			prec.left(PREC.cast, seq(field("value", $._expression), "as", field("type", $._type))),
 
 		range_expression: ($) =>
-			prec.left(PREC.range, seq(field("start", $._expression), "..", field("end", $._expression))),
+			prec.left(
+				PREC.range,
+				seq(
+					field("start", $._expression),
+					field("operator", choice("..", "..=")),
+					field("end", $._expression),
+				),
+			),
 
 		// `(a, b, out int) => a + b`, `(x) => x * 2`, `() => 3`
 		lambda_expression: ($) =>
@@ -822,7 +848,8 @@ module.exports = grammar({
 				")",
 			),
 
-		lambda_parameter: ($) => field("name", $.identifier),
+		// `x`, or typed: `int x`
+		lambda_parameter: ($) => seq(optional(field("type", $._type)), field("name", $.identifier)),
 
 		// `func (x, out int) { return x * 4 }`
 		function_literal: ($) =>
@@ -859,7 +886,12 @@ module.exports = grammar({
 
 		match_body: ($) => seq("{", repeat($.match_arm), "}"),
 
-		match_arm: ($) => seq("case", field("pattern", sepBy1($._expression)), $._branch),
+		match_arm: ($) =>
+			seq("case", field("pattern", sepBy1(choice($._expression, $.struct_pattern))), $._branch),
+
+		// `[x = 0, y]` — fields matched against a value, or bound by name.
+		struct_pattern: ($) =>
+			seq("[", commaSep1(choice($.field_initializer, alias($.identifier, $.field_binding))), "]"),
 
 		switch_expression: ($) =>
 			seq("switch", optional(field("value", $._expression)), field("body", $.match_body)),

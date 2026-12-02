@@ -653,6 +653,18 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "break_statement",
+            "named": true
+          },
+          {
+            "type": "continue_statement",
+            "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
           }
         ]
       }
@@ -1569,6 +1581,16 @@
             "named": true
           }
         ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_type",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -1620,6 +1642,10 @@
           },
           {
             "type": "_expression",
+            "named": true
+          },
+          {
+            "type": "struct_pattern",
             "named": true
           }
         ]
@@ -2132,6 +2158,20 @@
           }
         ]
       },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "..",
+            "named": false
+          },
+          {
+            "type": "..=",
+            "named": false
+          }
+        ]
+      },
       "start": {
         "multiple": false,
         "required": true,
@@ -2460,6 +2500,25 @@
         },
         {
           "type": "spread_element",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "struct_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "field_binding",
+          "named": true
+        },
+        {
+          "type": "field_initializer",
           "named": true
         }
       ]
@@ -3048,6 +3107,10 @@
     "named": false
   },
   {
+    "type": "..=",
+    "named": false
+  },
+  {
     "type": "/",
     "named": false
   },
@@ -3207,6 +3270,10 @@
   {
     "type": "false",
     "named": false
+  },
+  {
+    "type": "field_binding",
+    "named": true
   },
   {
     "type": "field_identifier",

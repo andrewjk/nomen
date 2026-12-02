@@ -255,6 +255,23 @@ valid example must compile with **no errors**.
   (add/modify/delete the test) so the suite continues to reflect the spec.
 - Run them with `npm test test/readme/` (or `npx vp test test/readme/`).
 
+### Tree-sitter grammar (`tree-sitter/`)
+
+`test/tree_sitter_grammar.test.ts` keeps the tree-sitter grammar in step with
+the language. It fails when:
+
+- `tree-sitter/src/` wasn't regenerated after a `grammar.js` edit
+  (`cd tree-sitter && npx tree-sitter generate`, then commit `src/`)
+- a `tree-sitter/test/corpus/` case fails
+- any `.nm` file under `core/`, `demos/` or `bench/`, or any README/SPEC code
+  block, has an `ERROR`/`MISSING` node or a value-statement misparse
+  (`npm run parse-all` in `tree-sitter/` lists them)
+- a query in `tree-sitter/queries/` names a node the grammar doesn't have
+
+**When you add or change syntax, extend `grammar.js` in the same change** and
+add a corpus case for it. The CLI comes from `pnpm install` at the repo root
+(`tree-sitter/` is a workspace package).
+
 ### Inline code blocks (`#raw`)
 
 Raw code blocks let a function bypass the Nomen codegen and emit assembly or C

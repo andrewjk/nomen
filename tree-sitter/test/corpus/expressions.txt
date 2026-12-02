@@ -438,3 +438,74 @@ const banner = #embed_file("assets/banner.txt")
       (argument_list
         (string
           (string_content))))))
+
+================================================================================
+Typed lambda parameters
+================================================================================
+
+const doubled = p.map((int x, out int) => x * 2)
+const total = p.fold(0, (int acc, int x, out int) => acc + x)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (call_expression
+      (member_expression
+        (identifier)
+        (field_identifier))
+      (argument_list
+        (lambda_expression
+          (lambda_parameters
+            (lambda_parameter
+              (type_identifier)
+              (identifier))
+            (return_parameter
+              (type_identifier)))
+          (binary_expression
+            (identifier)
+            (number))))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (call_expression
+      (member_expression
+        (identifier)
+        (field_identifier))
+      (argument_list
+        (number)
+        (lambda_expression
+          (lambda_parameters
+            (lambda_parameter
+              (type_identifier)
+              (identifier))
+            (lambda_parameter
+              (type_identifier)
+              (identifier))
+            (return_parameter
+              (type_identifier)))
+          (binary_expression
+            (identifier)
+            (identifier)))))))
+
+================================================================================
+Coalesce with an early return
+================================================================================
+
+name = label(id) ?? return "none"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_statement
+    (identifier)
+    (binary_expression
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier)))
+      (return_statement
+        (string
+          (string_content))))))

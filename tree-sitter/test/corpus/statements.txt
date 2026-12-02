@@ -550,3 +550,61 @@ return -1
   (return_statement
     (unary_expression
       (number))))
+
+================================================================================
+Struct and range patterns
+================================================================================
+
+const s = match p {
+    case [x = 0, y = 0] -> "origin"
+    case [x = 0, y] -> "on the y axis"
+    case 'a'..='z', 'A'..='Z' -> "letter"
+    case 80..90 -> "B"
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (match_expression
+      (identifier)
+      (match_body
+        (match_arm
+          (struct_literal
+            (field_initializer
+              (identifier)
+              (number))
+            (field_initializer
+              (identifier)
+              (number)))
+          (arrow_branch
+            (string
+              (string_content))))
+        (match_arm
+          (struct_pattern
+            (field_initializer
+              (identifier)
+              (number))
+            (field_binding))
+          (arrow_branch
+            (string
+              (string_content))))
+        (match_arm
+          (range_expression
+            (char)
+            (char))
+          (range_expression
+            (char)
+            (char))
+          (arrow_branch
+            (string
+              (string_content))))
+        (match_arm
+          (range_expression
+            (number)
+            (number))
+          (arrow_branch
+            (string
+              (string_content))))))))
