@@ -1067,10 +1067,10 @@ measured.
 | --- | -------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
 | 1   | Peephole on method bodies (**landed**)                   | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
 | 2   | C backend at `-O3` (**landed**)                          | C       | none alone (measured: nbody −14%)                     | XS     |
-| 3   | Finish the width fold (drop dead arms)                   | A       | lets items 4, 5, 11 reach container loops             | S–M    |
+| 3   | Finish the width fold (**landed**)                       | A       | none alone (measured neutral, ±2%)                    | S–M    |
 | 4   | Promote params/locals by loop-weighted reads             | A       | json-serde-typed (A); json-serde (A) with 3, 5, 6     | S–M    |
 | 5   | Literal operands in compares and branches (**landed**)   | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
-| 6   | Inline small leaf functions on A                         | A       | json-serde, lru (A) with 1, 3–5                       | M      |
+| 6   | Inline small leaf functions on A (**landed**)            | A       | none alone (measured in §4.9)                         | M      |
 | 7   | Branch-free BigInt limb loops (**landed**)               | library | none alone (measured, with 8: pidigits −8%)           | S      |
 | 8   | Loop-carried registers; no dead frame addrs (**landed**) | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
 | 9   | Mirror spectral-norm's 4-lane blocking (**landed**)      | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
@@ -1114,6 +1114,15 @@ S/M/L = small/medium/large. Details:
    - Gain: not measured. Its value is as a prerequisite: it makes generic
      container loops call-free and label-free, so items 4, 5 and 11 can
      reach them (Map probes, JSON node walks, regex).
+   - **Landed.** The fold and dead-arm removal landed earlier (§4.8). The
+     last piece: `remove_unreferenced_blocks` now also drops an unnamed
+     `.L` label reached by falling through, such as an inlined raw body's
+     end label left inside a loop, so it no longer splits the block.
+     Measured (aarch64, interleaved, 11 rounds): neutral, ±2% on lru,
+     knucleotide, the JSON rows, nsieve, regex-redux, edigits, mandelbrot
+     and fannkuch-redux. Container probe loops such as `Map.find_slot`
+     still have real inner branches, so the loop passes still refuse them
+     (item 11).
 4. **Promote parameters and locals by loop-weighted reads.**
    - Where: `src/build_aarch64/utils/nir_regalloc.ts`, the parameter loop
      (about line 1056) and `MIN_READS`.
@@ -1161,6 +1170,10 @@ S/M/L = small/medium/large. Details:
      call site (a global load and a `cbz`) — landed (§5).
    - Gain, from the profiles: about 10% of json-serde, 4% of binarytrees,
      plus the call per lookup in lru.
+   - **Landed:** every function listed in §4.9 is now spliced or inlined
+     on A (`json_skip_ws`, the slot accessors, `Map.get_or`/`find_slot`,
+     the numeric `hash` methods, `TreeNode_init`, and the
+     `__nomen_weak_invalidate` guard).
 7. **Branch-free BigInt limb loops** (library).
    - Where: `core/System/BigInt.nm`: `mul_to` and its schoolbook loop,
      `div_to`, `mag_add_to` and `mag_sub_to`.

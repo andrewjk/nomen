@@ -17,9 +17,10 @@ describe("optimize_asm passes", () => {
 			"ret",
 		].join("\n");
 		// The dead instructions go; the surviving `b .Lend` is itself a
-		// branch-to-next and folds away in the next round.
+		// branch-to-next and folds away in the next round, and then nothing
+		// names `.Lend`, so the label goes too.
 		const out = optimize_asm(asm);
-		expect(out).toBe(["_f:", "mov x0, #1", ".Lend:", "ret"].join("\n"));
+		expect(out).toBe(["_f:", "mov x0, #1", "ret"].join("\n"));
 	});
 
 	test("conditional branches are not terminators — fall-through code stays", () => {
@@ -37,14 +38,16 @@ describe("optimize_asm passes", () => {
 	test("drops a branch to the immediately following label", () => {
 		const asm = ["_f:", "mov x0, #1", "b .Lnext", ".Lnext:", "ret"].join("\n");
 		const out = optimize_asm(asm);
-		expect(out).toBe(["_f:", "mov x0, #1", ".Lnext:", "ret"].join("\n"));
+		// The now-unnamed label goes with it.
+		expect(out).toBe(["_f:", "mov x0, #1", "ret"].join("\n"));
 	});
 
 	test("keeps a branch when other code sits before the target label", () => {
 		const asm = ["_f:", "b .Lend", "mov x0, #2", ".Lend:", "ret"].join("\n");
 		const out = optimize_asm(asm);
-		// The mv is unreachable and goes away, then the branch-to-next folds.
-		expect(out).toBe(["_f:", ".Lend:", "ret"].join("\n"));
+		// The mv is unreachable and goes away, then the branch-to-next folds
+		// and the unnamed label drops.
+		expect(out).toBe(["_f:", "ret"].join("\n"));
 	});
 
 	test("drops identity moves", () => {
@@ -92,8 +95,9 @@ describe("optimize_asm passes", () => {
 		const out = optimize_asm(asm);
 		// x3 is a known 8: the cmp and b.eq vanish and b.gt becomes `b .Lwide`.
 		// Nothing in the program names `.Lbyte` any more, so its block goes,
-		// and the `b .Lwide` then lands on its own target and drops.
-		expect(out).toBe(["_f:", "mov x3, #8", ".Lwide:", "mov x0, #2", "ret"].join("\n"));
+		// and the `b .Lwide` then lands on its own target and drops, leaving
+		// `.Lwide` unnamed.
+		expect(out).toBe(["_f:", "mov x3, #8", "mov x0, #2", "ret"].join("\n"));
 	});
 
 	test("leaves a constant dispatch alone when the follower could read flags", () => {
@@ -173,4 +177,20 @@ Console.write(total.to_string())
 			audit: false,
 		});
 	});
+});
+
+test("an unnamed fall-through .L label drops; a named one and symbols stay", () => {
+	const asm = [
+		"_f:",
+		"mov x0, #1",
+		".Linl_end__ni3:",
+		"cbz x0, .Lz",
+		"add x0, x0, #1",
+		".Lz:",
+		"helper:",
+		"ret",
+	].join("\n");
+	expect(optimize_asm(asm)).toBe(
+		["_f:", "mov x0, #1", "cbz x0, .Lz", "add x0, x0, #1", ".Lz:", "helper:", "ret"].join("\n"),
+	);
 });

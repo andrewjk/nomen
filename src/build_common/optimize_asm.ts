@@ -153,8 +153,9 @@ export function remove_identity_moves(asm: string): string {
  * because any label might be a target. Here the text is the whole program,
  * so a `.L` label that no line names is reachable only by falling into it:
  * after a `b`/`br`/`ret` its block is dead up to the next label still in
- * use. Numeric labels (`1:`), symbol labels and labels reached by falling
- * through always stay.
+ * use. An unused `.L` label reached by falling through is dropped too —
+ * it only splits a block. Numeric labels (`1:`) and symbol labels always
+ * stay.
  */
 export function remove_unreferenced_blocks(asm: string): string {
 	const lines = asm.split("\n");
@@ -176,8 +177,11 @@ export function remove_unreferenced_blocks(asm: string): string {
 		const t = line.trim();
 		if (LABEL_PREFIX_RE.test(t)) {
 			const name = /^([^:\s]+):/.exec(t)![1];
-			if (dead && name.startsWith(".L") && !referenced.has(name) && t === `${name}:`) {
-				// Unused and behind a terminator: its block stays dead.
+			if (name.startsWith(".L") && !referenced.has(name) && t === `${name}:`) {
+				// Unused: behind a terminator its block stays dead; reached by
+				// falling through, the label is a no-op that only splits the
+				// block (an inlined raw body's end label left inside a loop
+				// makes the loop passes see an inner label and refuse it).
 				changed = true;
 				continue;
 			}
