@@ -861,3 +861,23 @@ BigInt division change), so it predates that work. Likely a teardown race:
 process exit (static destructors / freeing globals such as the shared
 `sink` channel) while the daemon still references them. Not investigated
 further.
+
+## A standard `Error` trait
+
+Error enums already take methods and traits like any enum (SPEC, "Error
+Enums"), but nothing says how an error describes itself, so generic code
+can't report an arbitrary error. A standard `Error` trait — a `message()`
+(or `describe()`) returning a human-readable string, perhaps defaulting to the
+derived `to_string()` — would let:
+
+- an uncaught failure from `main` (`pub func main = (out ! E)`, or `!!`
+  aborting) print the error's message instead of only its case name;
+- `!!` include the message in its panic text;
+- library code (logging, `Process` helpers, test assertions) accept `E: Error`
+  and format any error.
+
+Open questions: whether every `error` conforms automatically (with a derived
+default) or opts in; the method name (`message` vs `describe`, and how it
+relates to `Stringable.to_string`); whether it carries a cause chain
+(`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
+`core/` should adopt it in the same change.

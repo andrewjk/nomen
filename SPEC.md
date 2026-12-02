@@ -1765,6 +1765,26 @@ mv error ParseError {
 }
 ```
 
+Like any enum, an error enum can declare methods and conform to traits, with the same derived methods (see [Enum Methods and Traits](#enum-methods-and-traits)):
+
+```
+error ParseError: Stringable, Equatable {
+    case syntax(int line)
+    case eof
+
+    pub func describe = (self, out string) {
+        return match self {
+            case .syntax(line) -> "syntax error on line \{line}"
+            case .eof -> "unexpected end of input"
+        }
+    }
+}
+
+func report = (ParseError e, out string) {
+    return "\{e.describe()} (\{e.to_string()})"
+}
+```
+
 `error` is a reserved word. A plain enum after `!` is a compile error: declare it `error`, or spell `Result<T, Direction>` explicitly.
 
 ### The `T ! E` Result Form

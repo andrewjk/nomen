@@ -31,6 +31,27 @@ mv error ParseError {
 		expect(compile_module(body)).toEqual([]);
 	});
 
+	test("an error enum declares methods and traits like an enum", () => {
+		const body = `
+error ParseError: Stringable, Equatable {
+	case syntax(int line)
+	case eof
+
+	pub func describe = (self, out string) {
+		return match self {
+			case .syntax(line) -> "syntax error on line \\{line}"
+			case .eof -> "unexpected end of input"
+		}
+	}
+}
+
+func report = (ParseError e, out string) {
+	return "\\{e.describe()} (\\{e.to_string()})"
+}
+`;
+		expect(compile_module(body)).toEqual([]);
+	});
+
 	test("the T ! E form lifts bare returns", () => {
 		const body = `
 error FetchError {
