@@ -1,0 +1,200 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import { expect, test } from "vite-plus/test";
+
+import build from "../src/build";
+import { eliminate_dead_fp_values, set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
+import { validate_asm } from "../src/build_aarch64/lift_asm";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
+
+/**
+ * Dead FP-value and dead frame-store elimination (PERFORMANCE §7 item 16):
+ * whole-function liveness over the FP registers and the private frame's
+ * slots deletes pinned-float home-slot syncs, never-read lane syncs, and
+ * folds the d0 staging copies.
+ */
+
+function run(asm: string[]): string[] {
+	const out = eliminate_dead_fp_values(asm.join("\n"));
+	expect(validate_asm(out)).toEqual([]);
+	return out.split("\n").filter((l) => l.trim() !== "");
+}
+
+const PROLOGUE = [
+	"f:",
+	"stp x29, x30, [sp, #-16]!",
+	"str d8, [sp, #-16]!",
+	"sub sp, sp, #32",
+	"mov x29, sp",
+];
+const EPILOGUE = ["add sp, sp, #32", "ldr d8, [sp], #16", "ldp x29, x30, [sp], #16", "ret"];
+
+test("home-slot syncs of a pinned float die: prologue load, exit store", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldr d24, [x29, #8]",
+		"mov x0, #0",
+		".while_0:",
+		"cmp x0, #4",
+		"b.ge .end_while_0",
+		"ldr d24, [x1, #16]",
+		"fadd d0, d24, d24",
+		"str d0, [x1, #24]",
+		"add x0, x0, #1",
+		"b .while_0",
+		".end_while_0:",
+		"str d24, [x29, #8]",
+		...EPILOGUE,
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("ldr d24, [x29, #8]");
+	expect(text).not.toContain("str d24, [x29, #8]");
+	// The real work stays.
+	expect(text).toContain("ldr d24, [x1, #16]");
+	expect(text).toContain("str d0, [x1, #24]");
+});
+
+test("a never-read lane sync dies with its extract", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldur q10, [x1, #8]",
+		"mov d0, v10.d[1]",
+		"str d0, [x29, #16]",
+		"fadd v10.2d, v10.2d, v10.2d",
+		"stur q10, [x1, #8]",
+		// d0 is the return register: redefine it so the extract is dead.
+		"ldr d0, [x2]",
+		...EPILOGUE,
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("mov d0, v10.d[1]");
+	expect(text).not.toContain("str d0, [x29, #16]");
+	expect(text).toContain("stur q10, [x1, #8]");
+});
+
+test("a slot read around the loop back-edge keeps its store", () => {
+	const out = run([
+		...PROLOGUE,
+		"mov x0, #0",
+		".while_0:",
+		"cmp x0, #4",
+		"b.ge .end_while_0",
+		"ldr d1, [x29, #16]",
+		"fadd d1, d1, d1",
+		"str d1, [x1]",
+		"fmov d2, #1.0",
+		"str d2, [x29, #16]",
+		"add x0, x0, #1",
+		"b .while_0",
+		".end_while_0:",
+		...EPILOGUE,
+	]);
+	expect(out).toContain("str d2, [x29, #16]");
+	expect(out).toContain("fmov d2, #1.0");
+});
+
+test("an escaping frame address keeps every frame store", () => {
+	const out = run([
+		...PROLOGUE,
+		"fmov d1, #2.0",
+		"str d1, [x29, #16]",
+		"add x0, x29, #16",
+		"bl _consume",
+		...EPILOGUE,
+	]);
+	expect(out).toContain("str d1, [x29, #16]");
+	expect(out).toContain("fmov d1, #2.0");
+});
+
+test("a function without its own frame keeps [x29] stores (the caller's frame)", () => {
+	const out = run(["f:", "fmov d1, #2.0", "str d1, [x29, #16]", "ret"]);
+	expect(out).toContain("str d1, [x29, #16]");
+});
+
+test("a lane insert reads its destination: the earlier def stays", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldr d1, [x2]",
+		"ldr d2, [x3]",
+		"mov v1.d[1], v2.d[0]",
+		"str q1, [x1]",
+		...EPILOGUE,
+	]);
+	expect(out).toContain("ldr d1, [x2]");
+});
+
+test("the return value and callee-saved registers stay live at ret", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldr d0, [x1]",
+		"fmov d8, #1.0",
+		"add sp, sp, #32",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out).toContain("ldr d0, [x1]");
+	expect(out).toContain("fmov d8, #1.0");
+});
+
+test("call arguments stay live: d0-d7 are read by bl", () => {
+	const out = run([...PROLOGUE, "fmov d3, #1.0", "bl _f", ...EPILOGUE]);
+	expect(out).toContain("fmov d3, #1.0");
+});
+
+test("staging folds: ldr d0 + fmov, and the fsqrt shuttle", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldr d0, [x1, #24]",
+		"fmov d28, d0",
+		"fmov d0, d29",
+		"fsqrt d0, d0",
+		"fmov d30, d0",
+		"fadd d1, d28, d30",
+		"str d1, [x1]",
+		...EPILOGUE,
+	]);
+	const text = out.join("\n");
+	expect(text).toContain("ldr d28, [x1, #24]");
+	// The shuttle collapses: fsqrt reads d29 directly, and its result
+	// feeds the add without the d30 copy.
+	expect(text).toMatch(/fsqrt (d0|d30), d29/);
+	expect(text).not.toMatch(/fmov d\d+, d\d+/);
+});
+
+test("no fold when the staging register is still read", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldr d0, [x1, #24]",
+		"fmov d28, d0",
+		"fadd d1, d28, d0",
+		"str d1, [x1]",
+		...EPILOGUE,
+	]);
+	// d0 is still read, so the load keeps its d0 destination (the copy
+	// may fold forward into the add instead).
+	expect(out).toContain("ldr d0, [x1, #24]");
+	expect(out.join("\n")).toMatch(/fadd d1, d0, d0|fmov d28, d0\nfadd d1, d28, d0/);
+});
+
+test("kill-switch returns the text unchanged", () => {
+	const asm = [...PROLOGUE, "ldr d24, [x29, #8]", "str d24, [x29, #8]", ...EPILOGUE].join("\n");
+	set_fp_dce_enabled(false);
+	try {
+		expect(eliminate_dead_fp_values(asm)).toBe(asm);
+	} finally {
+		set_fp_dce_enabled(true);
+	}
+});
+
+test("nbody advance: no home-slot or lane-sync frame stores remain", () => {
+	const system_lib = get_library(path.resolve("core"));
+	const src = fs.readFileSync(path.resolve("bench/nomen/nbody.nm"), "utf8");
+	const parsed = parse(src, system_lib, undefined, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+	const advance = code.slice(code.indexOf("\nadvance:"), code.indexOf("\noffset_momentum:"));
+	expect(advance).not.toMatch(/str d\d+, \[x29, #\d+\]/);
+	expect(advance).not.toMatch(/ldr d0, \[x\d+, #\d+\]\n+fmov d\d+, d0\n/);
+});

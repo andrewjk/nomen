@@ -4,6 +4,7 @@ import { eliminate_dead_cycle_moves } from "./build_aarch64/asm_cycle_dead_moves
 import { expand_far_adr_addresses } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic } from "./build_aarch64/asm_fold64.ts";
+import { eliminate_dead_fp_values } from "./build_aarch64/asm_fp_dce.ts";
 import { convert_loop_invariant_branches } from "./build_aarch64/asm_if_convert.ts";
 import { rewrite_large_frame_offsets } from "./build_aarch64/asm_large_frame.ts";
 import { inline_tiny_leaf_calls } from "./build_aarch64/asm_leaf_call_inline.ts";
@@ -773,6 +774,11 @@ export default function build(
 		// function keeps its text (the measured-loss convention of the
 		// function-wide dead-mv pass).
 		status.code = eliminate_dead_cycle_moves(status.code);
+		// Dead FP values + dead frame stores (PERFORMANCE §7 item 16) —
+		// pinned-float home-slot syncs, never-read SLP lane syncs, and the
+		// d0 staging copies, priced by a whole-function liveness over FP
+		// registers and the (provably private) frame's slots.
+		status.code = eliminate_dead_fp_values(status.code);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the

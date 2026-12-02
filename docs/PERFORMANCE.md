@@ -1063,27 +1063,27 @@ failing rows each one flips. "Flips" names rows expected to move from ✗ to ✓
 on that backend. Gains are estimates from the evidence above unless marked
 measured.
 
-| #   | Change                                                           | Backend | What it flips (with the items noted)                  | Effort |
-| --- | ---------------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
-| 1   | Peephole on method bodies (**landed**)                           | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
-| 2   | C backend at `-O3` (**landed**)                                  | C       | none alone (measured: nbody −14%)                     | XS     |
-| 3   | Finish the width fold (**landed**)                               | A       | none alone (measured neutral, ±2%)                    | S–M    |
-| 4   | Promote params/locals by loop-weighted reads (**tried**)         | A       | none: remainder measured neutral, not landed          | S–M    |
-| 5   | Literal operands in compares and branches (**landed**)           | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
-| 6   | Inline small leaf functions on A (**landed**)                    | A       | none alone (measured in §4.9)                         | M      |
-| 7   | Branch-free BigInt limb loops (**landed**)                       | library | none alone (measured, with 8: pidigits −8%)           | S      |
-| 8   | Loop-carried registers; no dead frame addrs (**landed**)         | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
-| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)              | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
-| 10  | Cheaper construction and destruction (**landed**)                | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
-| 11  | Loop passes on multi-block loops (**tried**)                     | A       | none: unroll extension measured neutral, not landed   | L      |
-| 12  | Carry chains as `adds` + `cinc` (**landed**)                     | A       | pidigits (A) with 7; measured −13% (A)                | M      |
-| 13  | Subquadratic BigInt division (**landed**)                        | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
-| 14  | Map layout (**first step landed**)                               | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
-| 15  | mandelbrot: local lane arrays on C (**landed**)                  | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
-| 16  | Full unrolling + SLP of small constant loop nests (**deferred**) | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
-| 17  | Header (`_vt`) elision (**deferred**)                            | A, C    | merkletrees (C) with 10                               | L      |
-| 18  | Benchmark fairness corrections (**landed**)                      | bench   | (makes the scoreboard honest)                         | S–M    |
-| 19  | `L`-prefixed local labels (**landed**)                           | A       | (profiling only)                                      | S–M    |
+| #   | Change                                                                  | Backend | What it flips (with the items noted)                  | Effort |
+| --- | ----------------------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
+| 1   | Peephole on method bodies (**landed**)                                  | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
+| 2   | C backend at `-O3` (**landed**)                                         | C       | none alone (measured: nbody −14%)                     | XS     |
+| 3   | Finish the width fold (**landed**)                                      | A       | none alone (measured neutral, ±2%)                    | S–M    |
+| 4   | Promote params/locals by loop-weighted reads (**tried**)                | A       | none: remainder measured neutral, not landed          | S–M    |
+| 5   | Literal operands in compares and branches (**landed**)                  | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
+| 6   | Inline small leaf functions on A (**landed**)                           | A       | none alone (measured in §4.9)                         | M      |
+| 7   | Branch-free BigInt limb loops (**landed**)                              | library | none alone (measured, with 8: pidigits −8%)           | S      |
+| 8   | Loop-carried registers; no dead frame addrs (**landed**)                | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
+| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)                     | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
+| 10  | Cheaper construction and destruction (**landed**)                       | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 11  | Loop passes on multi-block loops (**tried**)                            | A       | none: unroll extension measured neutral, not landed   | L      |
+| 12  | Carry chains as `adds` + `cinc` (**landed**)                            | A       | pidigits (A) with 7; measured −13% (A)                | M      |
+| 13  | Subquadratic BigInt division (**landed**)                               | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
+| 14  | Map layout (**first step landed**)                                      | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
+| 15  | mandelbrot: local lane arrays on C (**landed**)                         | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
+| 16  | nbody: dead FP values and frame stores (**landed**); unrolling deferred | A       | nbody (A); measured −14% (A)                          | L      |
+| 17  | Header (`_vt`) elision (**deferred**)                                   | A, C    | merkletrees (C) with 10                               | L      |
+| 18  | Benchmark fairness corrections (**landed**)                             | bench   | (makes the scoreboard honest)                         | S–M    |
+| 19  | `L`-prefixed local labels (**landed**)                                  | A       | (profiling only)                                      | S–M    |
 
 S/M/L = small/medium/large. Details:
 
@@ -1412,6 +1412,41 @@ S/M/L = small/medium/large. Details:
         across copies); `access_staging.ts` declines the same way.
     - Estimated gain once both land: about 25% on nbody (A), going by
       0.20 → 0.15 s in the probe. Deferred as an L-sized follow-up.
+    - **Landed (2026-12-03): the cleanup was the lever, not the vector
+      shape.** Re-measured after the DUP fix, unrolling with the SLP and
+      staging gates lifted was at parity with rolled (−1.4%). Its
+      instruction mix against clang's: 315 FP ops vs 232, 55 `fmov`
+      vs 1, 206 memory ops vs 85. A `.s` prototype that only deleted
+      dead FP defs and dead frame stores, and folded the d0 staging
+      copies, ran −16% on rolled code and −15% on unrolled. So
+      `asm_fp_dce.ts` does that for real: a whole-function liveness over
+      the FP registers (all spellings of one register) and the frame's
+      8-byte slots, which are tracked only while the frame address
+      never escapes. It deletes:
+      - prologue loads of never-written home slots into pinned floats;
+      - the exit block's write-back of every pinned float to its home
+        slot (the frame dies at `ret`);
+      - SLP lane-1 syncs into slots nothing reads;
+      - `ldr d0, M; fmov dN, d0` → `ldr dN, M`, and the `fmov`/`fsqrt`
+        shuttle through d0.
+    - Measured (large, interleaved, against `NOMEN_FP_DCE=0`):
+
+      | Benchmark        | Change                    |
+      | ---------------- | ------------------------- |
+      | nbody            | 208.9 → 180.0 ms (−13.8%) |
+      | mandelbrot-mt    | −8.7%                     |
+      | spectral-norm-mt | −4.4%                     |
+      | binarytrees      | −3.8% (noise)             |
+      | others           | within ±1.5%              |
+
+      Outputs were identical on all ten benchmarks checked.
+
+    - With the cleanup on, full unrolling adds only about 3% more
+      (180 → 174 ms) for 4.5× the code in `advance`. Lifting the SLP and
+      staging gates soundly under `induction_const` is still unsolved
+      (fusing only `assign` pairs miscompiles). The unroller stays off.
+      nbody (A) at 180 ms is still behind Zig (173), so the row does not
+      flip yet.
 17. **Header elision** (§5).
     - Where: SPEC (`META.size_of`), MEMORY.md, both struct emitters
       (`VT_SIZE` users), and the drop/weak code that reads the stamp.
@@ -1463,7 +1498,7 @@ Targets are the reference to beat plus the 2% margin.
 | json-serde-typed | A       | 101 → < 99 (Zig), −2%        | 4 or 5 alone should do it                                                                                       |
 | nsieve           | A, C    | 326/306 → < 270, −17%/−12%   | 4–5 (A); C needs a better sieve loop than clang gives it today                                                  |
 | nbody            | C       | 215 → < 173 (Zig), −20%      | 2 (landed: −14%), 9                                                                                             |
-| nbody            | A       | 213 → < 173 (Zig), −19%      | 16, 9                                                                                                           |
+| nbody            | A       | 213 → < 173 (Zig), −19%      | 16 (landed: −14%), 9                                                                                            |
 | spectral-norm    | A, C    | tie → < 79                   | 9                                                                                                               |
 | mandelbrot       | C       | 93 → < 46 (Zig), −51%        | 15 (landed: −36%); not enough alone                                                                             |
 | mandelbrot       | A       | 66 → < 46 (Zig), −30%        | the escape-check `fmin` reduction and resync work recorded in IMPROVEMENTS; nothing here is expected to flip it |

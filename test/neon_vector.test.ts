@@ -648,7 +648,7 @@ test("fast_math vectorizes dot-product reductions (v2 accumulator + faddp)", () 
 	// accumulator init splat, vector accumulate, horizontal combine
 	expect(code).toContain("dup v2.2d, v0.d[0]");
 	expect(code).toContain("fadd v2.2d, v2.2d, v0.2d");
-	expect(code).toContain("faddp d0, v2.2d");
+	expect(code).toMatch(/faddp d\d+, v2\.2d/);
 	// the scalar loop is still the tail
 	expect(code).toContain(".while_");
 });
@@ -680,8 +680,8 @@ pub func main = () {}
 	expect(code).toContain("dup v3.2d, v0.d[0]");
 	expect(code).toContain("fadd v2.2d, v2.2d, v0.2d");
 	expect(code).toContain("fadd v3.2d, v3.2d, v0.2d");
-	expect(code).toContain("faddp d0, v2.2d");
-	expect(code).toContain("faddp d0, v3.2d");
+	expect(code).toMatch(/faddp d\d+, v2\.2d/);
+	expect(code).toMatch(/faddp d\d+, v3\.2d/);
 });
 
 test("fast_math vectorizes multiplicative reductions", () => {
@@ -706,7 +706,7 @@ pub func main = () {}
 	);
 	expect(code).toContain(".Lneon_0:");
 	expect(code).toContain("fmul v2.2d, v2.2d, v0.2d");
-	expect(code).toContain("fmul d0, v2.d[0], v2.d[1]");
+	expect(code).toMatch(/fmul d\d+, v2\.d\[0\], v2\.d\[1\]/);
 });
 
 test("accumulator read outside its own reduction rejects", () => {

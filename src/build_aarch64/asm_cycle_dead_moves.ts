@@ -375,6 +375,31 @@ export function function_chunk_start(lines: string[], idx: number): number {
 	return start;
 }
 
+/** Every function chunk's [start, end) line range, covering all lines —
+ *  the function_chunk_start boundary rule applied in one forward scan. */
+export function function_chunk_bounds(lines: string[]): [number, number][] {
+	const out: [number, number][] = [];
+	let start = 0;
+	let prev = "";
+	for (let i = 0; i < lines.length; i++) {
+		const t = lines[i].trim();
+		if (!t) continue;
+		if (
+			i > start &&
+			(prev === "ret" ||
+				prev.startsWith(".data") ||
+				prev.startsWith(".p2align") ||
+				prev.startsWith(".text"))
+		) {
+			out.push([start, i]);
+			start = i;
+		}
+		prev = t;
+	}
+	out.push([start, lines.length]);
+	return out;
+}
+
 /** Analyze ONLY the function chunk containing `line_idx` — the same
  *  blocks/edges/liveness as a whole-text analysis restricted to that
  *  function (control flow cannot cross a `ret`), at a fraction of the
