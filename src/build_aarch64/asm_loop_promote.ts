@@ -35,10 +35,13 @@
  *   label (innermost only — the structured lowering emits branch-free
  *   bodies for the flag-form loops) and no `bl`/`blr`/`svc`/`ret` (calls
  *   clobber x16/x17).
- * - Single entry: every jump to the header label must originate inside
- *   the cycle. Single-writer exits: every jump to an exit-target label
- *   must originate inside the cycle, so the sync store can never run with
- *   a stale register (other entries would need their own sync).
+ * - Single entry: every jump to the header label — or to any label
+ *   inside the cycle — must originate inside the cycle. Exits are every
+ *   jump from inside to a label outside, conditional or not (a `break`
+ *   is an unconditional `b` past the loop). Single-writer exits: every
+ *   jump to an exit-target label must originate inside the cycle, so the
+ *   sync store can never run with a stale register (other entries would
+ *   need their own sync).
  * - Candidate slots are 64-bit `ldr`/`str`-only `[x29, #imm]` accesses
  *   with at least one store in the cycle; ANY other access shape anywhere
  *   in the function (sub-width load/store, ldp/stp, or an
@@ -253,19 +256,30 @@ export function promote_loop_slots(code: string): string {
 		}
 		if (!eligible) continue;
 
-		// Provenance: every jump to the header must come from inside.
+		// Provenance: every jump to the header must come from inside, and
+		// no jump from outside may land on an inner label (that entry would
+		// skip the entry load). An indirect branch could go anywhere.
 		let header_ok = true;
 		for (const jp of jumps) {
-			if (jp.target === head && !(jp.from > headIdx && jp.from <= end)) header_ok = false;
+			const inside = jp.from > headIdx && jp.from <= end;
+			if (jp.target === head && !inside) header_ok = false;
+			const at = labels.get(jp.target);
+			if (!inside && at !== undefined && at > headIdx && at <= end) header_ok = false;
+		}
+		for (let j = headIdx + 1; j < end && header_ok; j++) {
+			if (parsed[j]?.op === "br") header_ok = false;
 		}
 		if (!header_ok) continue;
 
-		// Exit targets: conditional targets defined OUTSIDE the cycle.
+		// Exit targets: every jump (conditional, or an unconditional `b`
+		// other than the back-edge — a `break` past the loop) from inside
+		// the cycle to a label outside it. Each gets the sync stores.
 		const exits = new Map<string, number>();
 		for (let j = headIdx + 1; j < end; j++) {
 			const instr = parsed[j];
 			if (!instr) continue;
 			if (
+				instr.op === "b" ||
 				is_cond_branch(instr.op) ||
 				instr.op === "cbz" ||
 				instr.op === "cbnz" ||
@@ -279,16 +293,33 @@ export function promote_loop_slots(code: string): string {
 				}
 			}
 		}
-		// Exit provenance: every jump to each exit label must come from
-		// inside THIS cycle.
-		let exits_ok = exits.size > 0;
-		for (const exit_label of exits.keys()) {
+		if (exits.size === 0) continue;
+		// Sync-safe exits: a sync store after an exit label runs on EVERY
+		// path into that label, so each one must come from inside this
+		// cycle — every jump to it, and its fall-through predecessor (the
+		// back-edge, or an unconditional transfer that cannot fall in).
+		// Otherwise a path that never ran the loop would store an
+		// uninitialized register into the slot.
+		let exits_sync_safe = true;
+		for (const [exit_label, exit_idx] of exits) {
 			for (const jp of jumps) {
-				if (jp.target === exit_label && !(jp.from > headIdx && jp.from <= end)) exits_ok = false;
+				if (jp.target === exit_label && !(jp.from > headIdx && jp.from <= end)) {
+					exits_sync_safe = false;
+				}
 			}
+			let k = exit_idx - 1;
+			while (k >= 0 && !parsed[k] && !label_of(lines[k])) k--;
+			const prev = k >= 0 ? parsed[k] : null;
+			const no_fallthrough =
+				k === end || (prev !== null && (prev.op === "b" || prev.op === "ret" || prev.op === "br"));
+			if (!no_fallthrough) exits_sync_safe = false;
 		}
-		if (!exits_ok) continue;
-
+		/** Slot offsets read anywhere outside this cycle: a carry whose slot
+		 *  is never read outside needs no sync at all. */
+		const read_outside = new Set<string>();
+		for (const op of slot_ops) {
+			if (op.read && (op.line < headIdx || op.line > end)) read_outside.add(op.off);
+		}
 		// Candidate slots: 64-bit ldr AND str on the same offset, no dirty
 		// history anywhere in the file.
 		const reads = new Set<string>();
@@ -305,6 +336,9 @@ export function promote_loop_slots(code: string): string {
 		for (const off of writes) {
 			if (!reads.has(off)) continue;
 			if (dirty_slots.has(off)) continue;
+			// A carry read after the loop needs its sync stores, which every
+			// exit must be safe for.
+			if (read_outside.has(off) && !exits_sync_safe) continue;
 			candidates.push(off);
 		}
 		// Read-only candidates (ASM_PLAN_6 tranche 1): slots the cycle only
@@ -522,7 +556,7 @@ export function promote_loop_slots(code: string): string {
 		let promo_idx = 0;
 		for (const off of candidates) {
 			if (promo_idx >= promo.length) break;
-			renames.push({ off, reg: promo[promo_idx++], sync: true });
+			renames.push({ off, reg: promo[promo_idx++], sync: read_outside.has(off) });
 		}
 		const deriv_renames: { members: Deriv[]; reg: string }[] = [];
 		for (const members of deriv_groups) {

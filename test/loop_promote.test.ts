@@ -40,7 +40,7 @@ const CARRY_LOOP = [
 	"add x28, x28, #1",
 	"b .while_24",
 	".end_while_24:",
-	"str x1, [x29, #288]",
+	"ldr x2, [x29, #288]",
 	"ret",
 ];
 
@@ -56,7 +56,7 @@ test("carry slot renames into x16 with entry load and exit sync", () => {
 	).toBe(1);
 	// The remaining slot access is the post-loop read, after the sync.
 	const sync_at = out.indexOf("str x16, [x29, #288]");
-	const post_at = out.indexOf("str x1, [x29, #288]");
+	const post_at = out.indexOf("ldr x2, [x29, #288]");
 	expect(sync_at).toBeGreaterThan(-1);
 	expect(post_at).toBeGreaterThan(sync_at);
 	// The carry increment collapsed.
@@ -101,6 +101,7 @@ test("read-only slot renames into x17 with an entry load and NO sync", () => {
 		"add x28, x28, #1",
 		"b .while_0",
 		".end_while_0:",
+		"ldr x2, [x29, #320]",
 		"ret",
 	]);
 	// The base renamed to x17: entry load, register reads, no sync.
@@ -169,7 +170,7 @@ const BUSY_LOOP = (after: string[]) => [
 ];
 
 test("a busy x16/x17 pair borrows a caller-saved register dead at the header", () => {
-	const out = promote(BUSY_LOOP([]));
+	const out = promote(BUSY_LOOP(["ldr x2, [x29, #288]"]));
 	expect(out).toContain("ldr x15, [x29, #288]");
 	expect(out).toContain("str x15, [x29, #288]");
 });
@@ -355,4 +356,92 @@ test("a frame-derived pair (mutable slot) refuses the hoist", () => {
 	// The frame-derived pair stays per-iteration.
 	expect(out.filter((l) => l.includes("add x16, x29, #24")).length).toBe(1);
 	expect(out).toContain("ldr x3, [x16, #8]");
+});
+
+test("a carry never read after the loop needs no sync store", () => {
+	const out = promote(BUSY_LOOP([]));
+	expect(out).toContain("ldr x15, [x29, #288]");
+	expect(out).not.toContain("str x15, [x29, #288]");
+});
+
+const BREAK_LOOP = [
+	"_f:",
+	"stp x29, x30, [sp, #-16]!",
+	".while_0:",
+	"ldr x0, [x29, #16]",
+	"add x0, x0, #1",
+	"str x0, [x29, #16]",
+	"cmp x0, #5",
+	"b.ne .Lskip_0",
+	"b .Lbreak_0",
+	".Lskip_0:",
+	"cmp x0, #100",
+	"b.ge .end_while_0",
+	"b .while_0",
+	".end_while_0:",
+	"ldr x1, [x29, #16]",
+	"b .Ljoin_0",
+	".Lbreak_0:",
+	"ldr x1, [x29, #16]",
+	".Ljoin_0:",
+	"ret",
+];
+
+test("an unconditional break out of the loop gets its own sync store", () => {
+	const out = promote(BREAK_LOOP);
+	expect(out).toContain("ldr x16, [x29, #16]");
+	const syncs = out.filter((l) => l === "str x16, [x29, #16]").length;
+	expect(syncs).toBe(2);
+	// Each post-loop read follows a sync on its own path.
+	expect(out.indexOf("str x16, [x29, #16]")).toBeLessThan(out.indexOf("ldr x1, [x29, #16]"));
+	expect(out[out.indexOf(".Lbreak_0:") + 1]).toBe("str x16, [x29, #16]");
+});
+
+test("an exit label reached by fall-through from outside keeps the slot in memory", () => {
+	const out = promote([
+		"_f:",
+		"stp x29, x30, [sp, #-16]!",
+		".while_0:",
+		"ldr x0, [x29, #16]",
+		"add x0, x0, #1",
+		"str x0, [x29, #16]",
+		"cmp x0, #5",
+		"b.ne .Lskip_0",
+		"b .Lbreak_0",
+		".Lskip_0:",
+		"cmp x0, #100",
+		"b.ge .end_while_0",
+		"b .while_0",
+		".end_while_0:",
+		"mov x3, #0",
+		".Lbreak_0:",
+		"ldr x1, [x29, #16]",
+		"ret",
+	]);
+	// `.Lbreak_0` is also reached from `.end_while_0` by fall-through — a
+	// sync there is fine, but a path into it that skipped the loop would
+	// not be; the fall-through predecessor isn't proven, so no promotion.
+	expect(out).toContain("ldr x0, [x29, #16]");
+	expect(out).not.toContain("x16");
+});
+
+test("a jump from outside into the loop body refuses promotion", () => {
+	const out = promote([
+		"_f:",
+		"stp x29, x30, [sp, #-16]!",
+		"cbz x3, .Lmid_0",
+		".while_0:",
+		"ldr x0, [x29, #16]",
+		"add x0, x0, #1",
+		"str x0, [x29, #16]",
+		".Lmid_0:",
+		"ldr x0, [x29, #16]",
+		"cmp x0, #100",
+		"b.ge .end_while_0",
+		"b .while_0",
+		".end_while_0:",
+		"ldr x1, [x29, #16]",
+		"ret",
+	]);
+	expect(out).not.toContain("x16");
 });

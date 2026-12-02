@@ -679,8 +679,27 @@ Liveness also became exact for the two views of a register: a write to
 `x2` now ends a `w2` read below it (it used to keep every earlier `mov x2`
 alive), and partial writes (`movk`, `bfi`) read their destination. The
 nsieve inner loop went from 24 instructions to 12 per iteration.
-Promotion, unrolling and the `cinc` collapse still need single-block
-cycles.
+Unrolling and the `cinc` collapse still need single-block cycles.
+
+**Promotion on multi-block loops: made sound.** `asm_loop_promote.ts` never
+actually required a single block, but its checks assumed one:
+
+- only conditional branches counted as exits, so an unconditional `b` out
+  of the loop (a `break` to a label no conditional exit uses) left without
+  the sync store;
+- a jump from outside into an inner label would have skipped the entry
+  load;
+- a sync store after an exit label also ran on a fall-through path that
+  never entered the loop.
+
+Every jump out now counts as an exit, a jump into the body refuses the
+loop, and a carry is promoted only when each exit is reached from inside
+the loop alone (its jumps, and a fall-through predecessor that is the
+back-edge or an unconditional transfer). A carry that nothing reads after
+the loop gets no sync stores at all. None of the three shapes was found in
+generated code (the loop's end label follows its back-edge, and `break`
+targets it); the benchmarks lose dead sync stores and run unchanged (lru
+−1%, the rest within noise).
 
 ### 4.3 Staging moves and literal operands
 
