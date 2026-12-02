@@ -1,4 +1,5 @@
 import { coalesce_copies } from "./build_aarch64/asm_coalesce.ts";
+import { fold_cset_cinc } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves } from "./build_aarch64/asm_cycle_dead_moves.ts";
 import { expand_far_adr_addresses } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates } from "./build_aarch64/asm_expand_mov.ts";
@@ -741,6 +742,11 @@ export default function build(
 		// tracking the induction (clang's exact walked form — the index
 		// arithmetic leaves the loop body's memory ops entirely).
 		status.code = reduce_pointer_walks(status.code);
+		// Carry-chain fold (PERFORMANCE §7 item 12) — `cset xT, cc` … `add xD,
+		// xA, xT` with no flag write, label or branch between becomes `cinc
+		// xD, xA, cc`; the cset goes when exact liveness proves xT dead.
+		// Multi-limb adds/subs read the carry straight from the flags.
+		status.code = fold_cset_cinc(status.code);
 		// ×2 loop unrolling (ASM_PLAN_7 tranche 8) — validated straight-line
 		// cycles duplicate [body, guard] with the header label hoisted below
 		// a pre-guard copy: identical guard evaluations at identical

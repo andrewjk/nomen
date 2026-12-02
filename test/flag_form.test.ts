@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { cset_cinc_enabled, set_cset_cinc_enabled } from "../src/build_aarch64/asm_cset_cinc";
 import { set_flag_form_enabled } from "../src/build_aarch64/flag_form";
 import { parse_raw } from "./parse_with_imports";
 
@@ -17,7 +18,16 @@ import { parse_raw } from "./parse_with_imports";
 function compile(source: string): string {
 	const parsed = parse_raw(source, { arch: "aarch64" });
 	expect(parsed.errors).toEqual([]);
-	const result = build(parsed.root, { arch: "aarch64" });
+	// These tests pin the lowering's own cset shape; the later asm fold
+	// (asm_cset_cinc.ts) would turn a cset feeding an add into a cinc.
+	const saved = cset_cinc_enabled();
+	set_cset_cinc_enabled(false);
+	let result: ReturnType<typeof build>;
+	try {
+		result = build(parsed.root, { arch: "aarch64" });
+	} finally {
+		set_cset_cinc_enabled(saved);
+	}
 	expect(result.errors ?? []).toEqual([]);
 	return result.code;
 }

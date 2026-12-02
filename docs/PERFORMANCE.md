@@ -737,14 +737,21 @@ flip loop now keeps `hi` in x15: 12 instructions, whose only memory
 operations are the four array accesses, down from 21 instructions with
 nine.
 
-### 4.5 Carry chains go through `cset`
+### 4.5 Carry chains go through `cset` (landed)
 
-`r = a + b; if r < a { c = 1 }; carry = hi + c` lowers to
+`r = a + b; if r < a { c = 1 }; carry = hi + c` lowered to
 `adds; cset; add`: three dependent ALU operations per limb. The `cinc`
-collapse exists, but only inside promoted single-block cycles (§4.2).
-Turning the pattern into `adds` + `cinc` (or `adcs` chains for multi-limb
-adds) in every context cuts the BigInt carry chain from 3 cycles to 1 per
-limb.
+collapse existed only inside promoted single-block cycles (§4.2).
+
+Landed: the asm pass `asm_cset_cinc.ts` folds `cset xT, cc` … `add xD, xA,
+xT` into `cinc xD, xA, cc` anywhere the flags survive between the two (no
+flag write, label, branch or call in between). The `cset` is deleted when
+exact liveness proves xT dead after the add; when the bit is still stored
+or reused it stays, but the add no longer waits on it. pidigits and
+edigits each fold 7 carry adds, all in the multiply, `mag_add` and
+`mag_sub` loops. Measured against main: pidigits −11% (small) / −13%
+(large), edigits −7% / −11%. The borrow form `cset lo` … `sub` (→ `sbc
+xD, xA, xzr`) is not emitted by any benchmark and is not folded yet.
 
 ### 4.6 Calls for tiny constructors and destructors
 
@@ -1042,7 +1049,7 @@ measured.
 | 9   | Mirror spectral-norm's 4-lane blocking (**landed**)      | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
 | 10  | Cheaper construction and destruction (**part landed**)   | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
 | 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
-| 12  | Carry chains as `adds` + `cinc`/`adcs`                   | A       | pidigits (A) with 7                                   | M      |
+| 12  | Carry chains as `adds` + `cinc` (**landed**)             | A       | pidigits (A) with 7; measured −13% (A)                | M      |
 | 13  | Subquadratic BigInt division                             | library | edigits (C); edigits (A) with 7, 11, 12               | M–L    |
 | 14  | Map layout                                               | library | lru (A) with 1, 3–6                                   | M–L    |
 | 15  | mandelbrot: local lane arrays on the C arm               | source  | none expected (toward Zig/Rust)                       | S      |
@@ -1230,9 +1237,11 @@ S/M/L = small/medium/large. Details:
       1–8 it is what brings A to C's level. Keep each pass's kill-switch and
       the lift validation.
 12. **Carry chains as `adds` + `cinc`/`adcs` in every context** (§4.5).
-    - Where: the flag-form lowering (`flag_form.ts`, `cset_lower.ts`).
-    - Gain: the carry chain drops from 3 cycles per limb to 1. Estimated
-      10–20% on the multiply-bound parts of pidigits and edigits (A).
+    - **Landed** as the asm pass `asm_cset_cinc.ts` (`cset` + `add` →
+      `cinc`, the `cset` dropped when dead).
+    - Measured: pidigits −11–13%, edigits −7–11% (A).
+    - Still open: the borrow form (`cset lo` + `sub` → `sbc`), which no
+      benchmark emits today.
 13. **Subquadratic division.**
     - Where: `BigInt.div_to`. Use Burnikel–Ziegler recursive division above
       roughly 60–100 limbs, built on `mul_toom3`, as math/big does.
