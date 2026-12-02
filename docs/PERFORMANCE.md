@@ -1063,27 +1063,27 @@ failing rows each one flips. "Flips" names rows expected to move from ✗ to ✓
 on that backend. Gains are estimates from the evidence above unless marked
 measured.
 
-| #   | Change                                                        | Backend | What it flips (with the items noted)                  | Effort |
-| --- | ------------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
-| 1   | Peephole on method bodies (**landed**)                        | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
-| 2   | C backend at `-O3` (**landed**)                               | C       | none alone (measured: nbody −14%)                     | XS     |
-| 3   | Finish the width fold (**landed**)                            | A       | none alone (measured neutral, ±2%)                    | S–M    |
-| 4   | Promote params/locals by loop-weighted reads (**tried**)      | A       | none: remainder measured neutral, not landed          | S–M    |
-| 5   | Literal operands in compares and branches (**landed**)        | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
-| 6   | Inline small leaf functions on A (**landed**)                 | A       | none alone (measured in §4.9)                         | M      |
-| 7   | Branch-free BigInt limb loops (**landed**)                    | library | none alone (measured, with 8: pidigits −8%)           | S      |
-| 8   | Loop-carried registers; no dead frame addrs (**landed**)      | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
-| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)           | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
-| 10  | Cheaper construction and destruction (**landed**)             | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
-| 11  | Loop passes on multi-block loops (**tried**)                  | A       | none: unroll extension measured neutral, not landed   | L      |
-| 12  | Carry chains as `adds` + `cinc` (**landed**)                  | A       | pidigits (A) with 7; measured −13% (A)                | M      |
-| 13  | Subquadratic BigInt division (**landed**)                     | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
-| 14  | Map layout (**first step landed**)                            | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
-| 15  | mandelbrot: local lane arrays on C (**landed**)               | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
-| 16  | Full unrolling + SLP of small constant loop nests (**tried**) | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
-| 17  | Header (`_vt`) elision (**deferred**)                         | A, C    | merkletrees (C) with 10                               | L      |
-| 18  | Benchmark fairness corrections (**landed**)                   | bench   | (makes the scoreboard honest)                         | S–M    |
-| 19  | `L`-prefixed local labels (**landed**)                        | A       | (profiling only)                                      | S–M    |
+| #   | Change                                                           | Backend | What it flips (with the items noted)                  | Effort |
+| --- | ---------------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
+| 1   | Peephole on method bodies (**landed**)                           | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
+| 2   | C backend at `-O3` (**landed**)                                  | C       | none alone (measured: nbody −14%)                     | XS     |
+| 3   | Finish the width fold (**landed**)                               | A       | none alone (measured neutral, ±2%)                    | S–M    |
+| 4   | Promote params/locals by loop-weighted reads (**tried**)         | A       | none: remainder measured neutral, not landed          | S–M    |
+| 5   | Literal operands in compares and branches (**landed**)           | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
+| 6   | Inline small leaf functions on A (**landed**)                    | A       | none alone (measured in §4.9)                         | M      |
+| 7   | Branch-free BigInt limb loops (**landed**)                       | library | none alone (measured, with 8: pidigits −8%)           | S      |
+| 8   | Loop-carried registers; no dead frame addrs (**landed**)         | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
+| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)              | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
+| 10  | Cheaper construction and destruction (**landed**)                | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 11  | Loop passes on multi-block loops (**tried**)                     | A       | none: unroll extension measured neutral, not landed   | L      |
+| 12  | Carry chains as `adds` + `cinc` (**landed**)                     | A       | pidigits (A) with 7; measured −13% (A)                | M      |
+| 13  | Subquadratic BigInt division (**landed**)                        | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
+| 14  | Map layout (**first step landed**)                               | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
+| 15  | mandelbrot: local lane arrays on C (**landed**)                  | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
+| 16  | Full unrolling + SLP of small constant loop nests (**deferred**) | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
+| 17  | Header (`_vt`) elision (**deferred**)                            | A, C    | merkletrees (C) with 10                               | L      |
+| 18  | Benchmark fairness corrections (**landed**)                      | bench   | (makes the scoreboard honest)                         | S–M    |
+| 19  | `L`-prefixed local labels (**landed**)                           | A       | (profiling only)                                      | S–M    |
 
 S/M/L = small/medium/large. Details:
 
@@ -1378,7 +1378,7 @@ S/M/L = small/medium/large. Details:
     - Gain: nbody's 10 pair interactions become straight-line code and get
       paired into `.2d` operations (Rust's shape). Estimated −25–40% on
       nbody (A).
-    - **Investigated; not landed.** The full unroller already exists
+    - **Investigated; deferred (decided 2026-12-03).** The full unroller exists
       (`unroll.ts`, default off) and composes nbody's `j = i + 1` nest.
       Turning it on first exposed two miscompiles, now fixed. One was the
       SLP square-sum reading a lane the unrolled copy never filled; the
@@ -1387,13 +1387,31 @@ S/M/L = small/medium/large. Details:
       unrolling is still a loss on nbody large: 220 → 254 ms with SLP off,
       348 ms with it on. The SLP planner keeps each pair's second member
       out of registers, but the pair fuse declines in unrolled copies.
-    - Why: one unrolled copy is as good as a rolled iteration, and
-      out-of-order execution already overlaps the per-pair
-      `fsqrt`→`fdiv` chains across rolled iterations. The win needs
-      cross-copy SLP: pair copy k's and copy k+1's `d_sq`, `fsqrt`, `fdiv`
-      and `mag` into `.2d` ops, as LLVM does for Rust. The `bi_v*`
-      accumulations stay serial. That is a new straight-line vectorizer
-      over the unrolled copies, not a tweak to `slp_pair.ts`.
+    - **Corrected (2026-12-03): cross-copy SLP is not the lever.** A C
+      probe of the same nest (clang `-O3`, `-ffp-contract=off`, 5M steps,
+      M-series) separates the effects:
+      - fully unrolled, scalar: 0.23 s (Nomen's rolled A build is about
+        0.21 s);
+      - fully unrolled, with all 10 `fsqrt`/`fdiv` hand-paired into 5
+        `.2d` each and nothing else vectorized: 0.23 s, no gain;
+      - rolled, clang SLP: 0.20 s;
+      - fully unrolled, clang SLP: 0.15 s (Rust's shape). clang leaves
+        all 10 `fsqrt` and `fdiv` scalar here. Its win is field-pair
+        `.2d` work inside each unrolled pair (`x`/`y` and `vx`/`vy`
+        lanes, `faddp` for `d_sq`): 334 instructions in `advance`
+        against 538 scalar.
+    - So the work is two pieces, neither a new vectorizer:
+      - Unrolled copies must keep their locals in registers. Nomen's
+        unrolled `advance` is 979 lines with 86 GPR spills of float
+        locals (`fmov x0, d0; str x0, [x29, #…]`) against 4 in the rolled
+        loop; the NIR decl-site allocator does not promote the per-copy
+        declarations.
+      - `slp_pair.ts` must fuse inside unrolled copies. It declines
+        whenever `induction_const` is set (copies share AST keys, so its
+        name-keyed hints and the `.at()` receiver pins would collide
+        across copies); `access_staging.ts` declines the same way.
+    - Estimated gain once both land: about 25% on nbody (A), going by
+      0.20 → 0.15 s in the probe. Deferred as an L-sized follow-up.
 17. **Header elision** (§5).
     - Where: SPEC (`META.size_of`), MEMORY.md, both struct emitters
       (`VT_SIZE` users), and the drop/weak code that reads the stamp.
