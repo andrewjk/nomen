@@ -1270,9 +1270,22 @@ S/M/L = small/medium/large. Details:
       - Measured against the previous build (aarch64, interleaved, 11
         rounds): binarytrees −4% (small and large), merkletrees −2%
         (large) and −1.5% (small); binarytrees-mt within noise.
-      - Still open: building Box payloads in place, the `mv` drop-flag
-        tests for moved locals, and callee-saved child registers in
-        `T_destroy`.
+      - Frameless `Box<T>` destroys: a class whose auto destroy only
+        invalidates weak handles and destroys one embedded value
+        (`build_struct_node.ts`, `frameless_wrapper_destroy`) now tests the
+        weak registry first, sets up a frame only around the rare
+        `__nomen_weak_invalidate` call, and tail-calls `T_destroy`. One call
+        and one prologue fewer per node in recursive teardowns. Measured
+        (aarch64, interleaved, 11 rounds): binarytrees −0.7% (small) and
+        −1.9% (large), merkletrees −2.3% and −2.2%, binarytrees-mt within
+        noise. A general asm tail-call pass (any `bl` + pure epilogue in a
+        frameless function) was tried first and measured as noise (±3%),
+        so only this shape landed.
+      - Callee-saved child registers in `T_destroy` were not done: the
+        child pointer's push/pop pair sits only on the non-null path and
+        costs about what a callee-saved save/restore would.
+      - Still open: building Box payloads in place, and the `mv` drop-flag
+        tests for moved locals.
 11. **Loop passes on multi-block natural loops** (§4.2).
     - Where: cycle validation in `asm_loop_promote.ts`,
       `asm_cycle_dead_moves.ts` and `asm_unroll2.ts`, with the shared

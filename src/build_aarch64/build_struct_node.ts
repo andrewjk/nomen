@@ -616,6 +616,65 @@ function build_destroy_function(node: StructNode, func: FunctionNode, status: Bu
 	status.stack_offsets = old_stack_offsets;
 }
 
+/**
+ * A class whose auto destroy only invalidates weak handles and destroys
+ * one embedded value (`Box<T>`: `add x0, x19, #8; bl T_destroy`) needs no
+ * frame on the common path. Rewrite it so the weak-handle guard runs first,
+ * a frame exists only around the rare `__nomen_weak_invalidate` call, and
+ * the payload destroy is a tail call: one call and one prologue fewer per
+ * node in recursive teardowns (binarytrees, merkletrees).
+ */
+function frameless_wrapper_destroy(func_label: string, status: BuildStatus): void {
+	const start = status.code.lastIndexOf(`\n${func_label}:\n`);
+	if (start < 0) return;
+	const text = status.code.slice(start + 1);
+	const lines = text.split("\n");
+	const at = (re: RegExp): number => lines.findIndex((l) => re.test(l.trim()));
+	const frame_set = at(/^mov x29, sp$/);
+	const ret_label = lines.indexOf(`.return_${func_label}:`);
+	if (frame_set < 0 || ret_label < frame_set) return;
+	const body = lines
+		.slice(frame_set + 1, ret_label)
+		.map((l) => l.trim())
+		.filter((t) => t !== "" && !t.startsWith("//"));
+	// `add x0, x19, #K` — or, before the peepholes fold it,
+	// `mov x0, x19; add x0, x0, #K` — then the payload's destroy call.
+	if (body.length === 3 && body[0] === "mov x0, x19")
+		body.splice(0, 2, body[1].replace("x0, x0", "x0, x19"));
+	if (body.length !== 2) return;
+	const add = /^add x0, x19, #(\d+)$/.exec(body[0]);
+	const call = /^bl ([A-Za-z_.$][\w.$]*)$/.exec(body[1]);
+	if (!add || !call) return;
+	// The epilogue must be exactly the standard one, and nothing else may
+	// sit before the frame set besides the prologue, exports and the guard.
+	const tail = lines.slice(ret_label + 1, ret_label + 4).map((l) => l.trim());
+	if (tail.join("|") !== "ldr x19, [sp], #16|ldp x29, x30, [sp], #16|ret") return;
+	const head = lines.slice(1, frame_set).map((l) => l.trim());
+	const exports = head.filter((t) => t.startsWith(".globl ") || / = /.test(t));
+	const guard = head.filter((t) => t.startsWith("adrp x9, ___nomen_weak_slots"));
+	if (guard.length !== 1) return;
+	const skip = `.Lnoweak_${func_label}`;
+	const rewritten = [
+		`${func_label}:`,
+		...exports,
+		`adrp x9, ___nomen_weak_slots@PAGE`,
+		`add x9, x9, ___nomen_weak_slots@PAGEOFF`,
+		`ldr x9, [x9]`,
+		`cbz x9, ${skip}`,
+		`stp x29, x30, [sp, #-16]!`,
+		`str x0, [sp, #-16]!`,
+		`bl ___nomen_weak_invalidate`,
+		`ldr x0, [sp], #16`,
+		`ldp x29, x30, [sp], #16`,
+		`${skip}:`,
+		`add x0, x0, #${add[1]}`,
+		`b ${call[1]}`,
+		"",
+	].join("\n");
+	const end = ret_label + 4;
+	status.code = status.code.slice(0, start + 1) + rewritten + lines.slice(end).join("\n");
+}
+
 function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
 	const func_label = `${node.name}_destroy`;
 
@@ -697,6 +756,7 @@ function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
 	emit_asm(status, `ldr x19, [sp], #16\n`);
 	emit_asm(status, `ldp x29, x30, [sp], #16\n`);
 	emit_asm(status, `ret\n`);
+	if (node.is_class) frameless_wrapper_destroy(func_label, status);
 
 	status.scoped_declarations = old_scoped_declarations;
 	status.heap_strings = old_heap_strings;

@@ -160,9 +160,10 @@ pub func main = () {
 		expect(parsed.errors).toEqual([]);
 		const built = build(parsed.root, { arch: "aarch64", audit: true });
 		// The registry's empty-table test is inline: the invalidate call is
-		// branched over while no handle was ever made.
+		// branched over while no handle was ever made. (Box<Cell>'s destroy
+		// is frameless, so its frame is set up only around the call.)
 		expect(built.code).toMatch(
-			/ldr x9, \[x9\]\ncbz x9, (\.Lnoweak_\w+)\nbl ___nomen_weak_invalidate\n\1:/,
+			/ldr x9, \[x9\]\ncbz x9, (\.Lnoweak_\w+)\n(?:stp x29, x30, \[sp, #-16\]!\nstr x0, \[sp, #-16\]!\n)?bl ___nomen_weak_invalidate\n(?:ldr x0, \[sp\], #16\nldp x29, x30, \[sp\], #16\n)?\1:/,
 		);
 		// The first destroy runs with an empty registry, the second
 		// invalidates the live handle.
