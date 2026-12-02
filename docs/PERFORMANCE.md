@@ -1079,7 +1079,7 @@ measured.
 | 13  | Subquadratic BigInt division (**landed**)                | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
 | 14  | Map layout (**first step landed**)                       | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
 | 15  | mandelbrot: local lane arrays on C (**landed**)          | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
-| 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A)                                             | L      |
+| 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
 | 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
 | 18  | Benchmark fairness corrections                           | bench   | (makes the scoreboard honest)                         | S–M    |
 | 19  | `L`-prefixed local labels                                | A       | (profiling only)                                      | S–M    |
@@ -1300,6 +1300,22 @@ S/M/L = small/medium/large. Details:
     - Gain: nbody's 10 pair interactions become straight-line code and get
       paired into `.2d` operations (Rust's shape). Estimated −25–40% on
       nbody (A).
+    - **Investigated; not landed.** The full unroller already exists
+      (`unroll.ts`, default off) and composes nbody's `j = i + 1` nest.
+      Turning it on first exposed two miscompiles, now fixed. One was the
+      SLP square-sum reading a lane the unrolled copy never filled; the
+      other, a released bug, was duplicate-load CSE serving a reload of a
+      just-stored frame slot from a stale register. With both fixed,
+      unrolling is still a loss on nbody large: 220 → 254 ms with SLP off,
+      348 ms with it on. The SLP planner keeps each pair's second member
+      out of registers, but the pair fuse declines in unrolled copies.
+    - Why: one unrolled copy is as good as a rolled iteration, and
+      out-of-order execution already overlaps the per-pair
+      `fsqrt`→`fdiv` chains across rolled iterations. The win needs
+      cross-copy SLP: pair copy k's and copy k+1's `d_sq`, `fsqrt`, `fdiv`
+      and `mag` into `.2d` ops, as LLVM does for Rust. The `bi_v*`
+      accumulations stay serial. That is a new straight-line vectorizer
+      over the unrolled copies, not a tweak to `slp_pair.ts`.
 17. **Header elision** (§5).
     - Where: SPEC (`META.size_of`), MEMORY.md, both struct emitters
       (`VT_SIZE` users), and the drop/weak code that reads the stamp.

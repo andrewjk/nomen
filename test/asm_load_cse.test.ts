@@ -184,3 +184,24 @@ test("an instruction between fcmp and the branch blocks the rewrite", () => {
 		expect(convert_float_selects(code)).toBe(code);
 	});
 });
+
+test("a frame-slot store kills the records of the bytes it overwrites", () => {
+	with_passes(() => {
+		// The reload after the store must stay a load (the unrolled-nbody
+		// receipt: copy 2 reread dy's slot and got copy 1's dy).
+		const code = [
+			"ldr d19, [x29, #56]",
+			"str x0, [x29, #56]",
+			"ldr d20, [x29, #56]",
+			"ldr d21, [x29, #64]",
+			"str w1, [x29, #68]",
+			"ldr d22, [x29, #64]",
+		].join("\n");
+		expect(eliminate_duplicate_fpr_loads(code)).toBe(code);
+		// A store to other bytes leaves the record alone.
+		const other = ["ldr d19, [x29, #56]", "str x0, [x29, #64]", "ldr d20, [x29, #56]"].join("\n");
+		expect(eliminate_duplicate_fpr_loads(other)).toBe(
+			["ldr d19, [x29, #56]", "str x0, [x29, #64]", "fmov d20, d19"].join("\n"),
+		);
+	});
+});

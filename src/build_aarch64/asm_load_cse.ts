@@ -140,6 +140,39 @@ interface LoadRecord {
 	/** Address families the key reads — a def of any of them changes the
 	 *  address. */
 	addrFams: string[];
+	/** For a frame-based load: its base and byte range when the offset is
+	 *  an immediate (`off` null otherwise), so a frame store can kill
+	 *  exactly the records it overlaps. */
+	frame?: { base: string; off: number | null; width: number };
+}
+
+/** Byte width a register name moves (x/d 8, w/s 4, q 16, h 2, b 1). */
+function reg_width(name: string): number {
+	switch (name[0]) {
+		case "q":
+			return 16;
+		case "w":
+		case "s":
+			return 4;
+		case "h":
+			return 2;
+		case "b":
+			return 1;
+		default:
+			return 8;
+	}
+}
+
+/** The frame byte range a plain `[base, #imm]` operand covers, or null. */
+function frame_range(
+	mem: Operand,
+	width: number,
+): { base: string; off: number | null; width: number } | null {
+	if (mem.kind !== "mem" || !is_frame_base(mem.base)) return null;
+	if (mem.writeback || mem.postOffset !== undefined) return { base: mem.base, off: null, width };
+	if (mem.offset === undefined) return { base: mem.base, off: 0, width };
+	if (mem.offset.kind === "imm") return { base: mem.base, off: Number(mem.offset.value), width };
+	return { base: mem.base, off: null, width };
 }
 
 export function eliminate_duplicate_fpr_loads(code: string): string {
@@ -213,6 +246,7 @@ export function eliminate_duplicate_fpr_loads(code: string): string {
 						fam: reg_family(dst.name),
 						reg: dst.name,
 						addrFams: mem.addrs.map(reg_family),
+						frame: frame_range(instr.operands[1], reg_width(dst.name)) ?? undefined,
 					});
 					out.push(text);
 					continue;
@@ -235,7 +269,23 @@ export function eliminate_duplicate_fpr_loads(code: string): string {
 				out.push(text);
 				continue;
 			}
-			// Frame-slot store: call-private, cannot touch heap loads.
+			// Frame-slot store: call-private, so it cannot touch heap loads,
+			// but it rewrites any recorded load of the bytes it covers (a
+			// reloaded slot must not be served from the stale register).
+			// Unknown ranges (register offsets, writeback, a different frame
+			// base) kill every frame record.
+			const src = instr.operands[0];
+			let width = src && src.kind === "reg" ? reg_width(src.name) : 16;
+			if (op === "strb") width = 1;
+			if (op === "strh") width = 2;
+			if (op === "stp") width *= 2;
+			const st = frame_range(mem, width);
+			drop_where((r) => {
+				if (!r.frame) return false;
+				if (!st || st.off === null || r.frame.off === null || st.base !== r.frame.base) return true;
+				return st.off < r.frame.off + r.frame.width && r.frame.off < st.off + st.width;
+			});
+			if (mem.writeback || mem.postOffset !== undefined) drop_reg(mem.base);
 			out.push(text);
 			continue;
 		}

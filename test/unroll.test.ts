@@ -472,3 +472,62 @@ pub func main = (Init init) {
 		audit: true,
 	});
 });
+
+test("behavioral: a composed pair loop with SLP-hinted declares stays exact", async () => {
+	// nbody's shape: `j = i + 1` composes under the outer copies, and the
+	// SLP planner hints (dx, dy) as a lane pair. Inside an unrolled copy the
+	// pair declares decline to fuse, so the `dx*dx + dy*dy` square-sum must
+	// not read dy from the vector lane (it lives in its slot) — and the
+	// duplicate-load pass must not serve copy 2's reload of dy's slot from
+	// copy 1's register.
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	await build_and_check_output(
+		`
+import System
+
+struct Body {
+	var float x
+	var float y
+	var float z
+	var float vx
+	var float vy
+	var float vz
+}
+
+func step = (ref Body[3] bodies) {
+	var i = 0
+	while i < 3; i += 1 {
+		const bi_x = bodies.at(i).x
+		const bi_y = bodies.at(i).y
+		const bi_z = bodies.at(i).z
+		var vx = bodies.at(i).vx
+		var vy = bodies.at(i).vy
+		var j = i + 1
+		while j < 3; j += 1 {
+			const dx = bi_x - bodies.at(j).x
+			const dy = bi_y - bodies.at(j).y
+			const dz = bi_z - bodies.at(j).z
+			const d_sq = dx * dx + dy * dy + dz * dz
+			vx = vx - dx * d_sq
+			vy = vy - dy * d_sq
+		}
+		bodies.at(i).vx = vx
+		bodies.at(i).vy = vy
+	}
+}
+
+pub func main = () {
+	var Body[3] bodies = [
+		Body(1.0, 2.0, 3.0, 0.0, 0.0, 0.0),
+		Body(4.0, 7.0, 5.0, 0.0, 0.0, 0.0),
+		Body(-2.0, 1.0, 0.5, 0.0, 0.0, 0.0),
+	]
+	step(ref bodies)
+	Console.write("\\{bodies.at(0).vx} \\{bodies.at(0).vy} \\{bodies.at(1).vx} \\{bodies.at(1).vy}")
+}
+`,
+		"unroll_pair_slp",
+		"65.250000 173.750000 -553.500000 -553.500000",
+		true,
+	);
+});
