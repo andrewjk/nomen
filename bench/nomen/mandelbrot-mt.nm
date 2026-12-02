@@ -138,55 +138,46 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 		}
 		return 0
 	} else {
-		// Hoist the lane count once: a local lets the loop condition read a
-		// register instead of reloading the cap field every iteration (the
-		// aarch64 codegen doesn't hoist loop-invariant bound expressions),
-		// while the C backend still sees a runtime trip count — clang only
-		// vectorizes these loops when the bound isn't a compile-time 8.
-		if zi.cap <= zr.cap && zi.cap <= d.cap && zi.cap <= cr.cap {
-			var int lanes = zi.cap
+		// The lane state lives in local fixed-size arrays (inline C arrays
+		// on this backend), not the caller's `ref Buffer<float>`s: clang
+		// can't prove distinct buffers don't alias, so with them it
+		// vectorizes behind runtime alias checks and round-trips every lane
+		// through memory each iteration. Locals that never escape stay in
+		// registers, like the references' [8]f64 vectors.
+		if cr.cap == 8 {
+			var float[8] lzr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+			var float[8] lzi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+			var float[8] ld = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+			var float[8] lcr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 			var l = 0
-			while l < zr.cap; l += 1 {
-				zr.store_float(l, 0.0)
-			}
-			l = 0
-			while l < zi.cap; l += 1 {
-				zi.store_float(l, 0.0)
-			}
-			l = 0
-			while l < d.cap; l += 1 {
-				d.store_float(l, 0.0)
+			while l < 8; l += 1 {
+				lcr.set(l, cr.load_float(l))
 			}
 			var block = 0
 			while block < 10; block += 1 {
 				var j = 0
 				while j < 5; j += 1 {
-					// One fused lane loop: all three updates per lane, in the
-					// references' order (zi needs the pre-update zr). Lanes are
-					// independent, so the fused form is bit-identical to the
-					// split per-array loops and gives the C backend a single
-					// vectorizable loop instead of three (one loop-carried
-					// overhead instead of three). Loads are spelled inline so
-					// the body stays within the vectorizer's temp budget.
+					// One fused lane loop, in the references' order (zi needs the
+					// pre-update zr); lanes are independent, so it is
+					// bit-identical to the split per-array loops.
 					l = 0
-					while l < lanes; l += 1 {
-						const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
-						const float zr1 = d.load_float(l) + cr.load_float(l)
-						zi.store_float(l, zi1)
-						zr.store_float(l, zr1)
-						d.store_float(l, zr1 * zr1 - zi1 * zi1)
+					while l < 8; l += 1 {
+						const float zi1 = (lzr.at(l) + lzr.at(l)) * lzi.at(l) + ci
+						const float zr1 = ld.at(l) + lcr.at(l)
+						lzi.set(l, zi1)
+						lzr.set(l, zr1)
+						ld.set(l, zr1 * zr1 - zi1 * zi1)
 					}
 				}
 				// every lane's |z|^2 escaped the radius-2 disk? A min-reduction
-				// (instead of an early-break scan) keeps the loop vectorizable on
-				// the C backend; aarch64 rides the scalar loop either way. The
-				// 1e30 seed can never mask an inside lane (|z|^2 <= 4 there), and
-				// an escaped lane's |z|^2 only grows (or reaches inf/NaN, which
-				// fail the `<` compare and stay "escaped").
+				// (instead of an early-break scan) stays vectorizable. The 1e30
+				// seed can never mask an inside lane (|z|^2 <= 4 there), and an
+				// escaped lane's |z|^2 only grows (or reaches inf/NaN, which fail
+				// the `<` compare and stay "escaped").
 				var float min_s = 1000000000000000000000000000000.0
 				l = 0
-				while l < lanes; l += 1 {
-					const float s = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+				while l < 8; l += 1 {
+					const float s = lzr.at(l) * lzr.at(l) + lzi.at(l) * lzi.at(l)
 					if s < min_s {
 						min_s = s
 					}
@@ -197,9 +188,9 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 			}
 			var accu = 0
 			l = 0
-			while l < lanes; l += 1 {
-				const float z2 = zr.load_float(l) * zr.load_float(l)
-				if z2 + zi.load_float(l) * zi.load_float(l) <= 4.0 {
+			while l < 8; l += 1 {
+				const float z2 = lzr.at(l) * lzr.at(l)
+				if z2 + lzi.at(l) * lzi.at(l) <= 4.0 {
 					accu = accu + (128 >> l)
 				}
 			}

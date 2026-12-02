@@ -549,19 +549,24 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 - **Result (large):** A 66.0, C 93.4, Go 372, Zig 47.1, Rust 46.0. Both
   backends beat only Go. aarch64 beats C here, thanks to the resident NEON
   lane allocator (IMPROVEMENTS items 45 and 52).
-- **Why C is slow.**
-  - The lane state lives in four heap `Buffer<float>`s passed by `ref`.
-    clang can't prove they don't alias, so it vectorizes behind runtime
-    alias checks (`tbnz` chains), two lanes at a time, and loads and stores
-    every lane array on every iteration (`ldr q`/`str q` around each
+- **Why C was slow.**
+  - The lane state lived in four heap `Buffer<float>`s passed by `ref`.
+    clang can't prove they don't alias, so it vectorized behind runtime
+    alias checks (`tbnz` chains), two lanes at a time, and loaded and
+    stored every lane array on every iteration (`ldr q`/`str q` around each
     `fmul.2d`).
   - Zig's and Rust's `[8]f64` locals stay in registers.
+  - **Fixed (§7 item 15):** the C arm now keeps the lanes in local
+    `float[8]` arrays (inline C arrays), which clang promotes to registers
+    and SLP-vectorizes. Measured: C 95 → 60 ms (large), 26 → 17 ms
+    (small), −36%; mandelbrot-mt C −50% at both sizes. The aarch64 arm is
+    unchanged (byte-identical `mbrot8`). C still trails Zig and Rust by
+    about 30%: the eight lanes plus temporaries exceed the register file,
+    so a few spill.
 - **What's left on A** is the scalar escape-check reduction and the
   per-block resync (IMPROVEMENTS, mandelbrot "Remaining gap").
-- **Fixes:** §7 item 15 (C arm of the source: keep the lanes in local
-  fixed-size `float[8]` arrays rather than `ref Buffer<float>`, so clang can
-  promote them to registers), plus the escape-check `fmin` reduction already
-  scoped in IMPROVEMENTS.
+- **Fixes:** §7 item 15 (landed, above), plus the escape-check `fmin`
+  reduction already scoped in IMPROVEMENTS.
 
 ### edigits — digits of e
 
@@ -1073,7 +1078,7 @@ measured.
 | 12  | Carry chains as `adds` + `cinc` (**landed**)             | A       | pidigits (A) with 7; measured −13% (A)                | M      |
 | 13  | Subquadratic BigInt division (**landed**)                | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
 | 14  | Map layout (**first step landed**)                       | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
-| 15  | mandelbrot: local lane arrays on the C arm               | source  | none expected (toward Zig/Rust)                       | S      |
+| 15  | mandelbrot: local lane arrays on C (**landed**)          | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
 | 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A)                                             | L      |
 | 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
 | 18  | Benchmark fairness corrections                           | bench   | (makes the scoreboard honest)                         | S–M    |
@@ -1285,6 +1290,10 @@ S/M/L = small/medium/large. Details:
       The compiler-side alternative is to emit `restrict` when distinct
       `ref Buffer` parameters provably don't alias.
     - Gain: estimated C from 93 to about 50–60 ms.
+    - **Landed** (in both `mandelbrot.nm` and `mandelbrot-mt.nm`; `cr` is
+      copied into a local once per call). Measured on C: mandelbrot 95 →
+      60 ms large and 26 → 17 ms small (−36%), mandelbrot-mt −50% at both
+      sizes. Neither row flips: C still trails Zig and Rust by about 30%.
 16. **Full unrolling + SLP for small constant-trip loop nests (A).**
     - Where: a NIR pass before emission, feeding the NEON planner
       (`neon_emit.ts`).
@@ -1323,7 +1332,7 @@ Targets are the reference to beat plus the 2% margin.
 | nbody            | C       | 215 → < 173 (Zig), −20%      | 2 (landed: −14%), 9                                                                                             |
 | nbody            | A       | 213 → < 173 (Zig), −19%      | 16, 9                                                                                                           |
 | spectral-norm    | A, C    | tie → < 79                   | 9                                                                                                               |
-| mandelbrot       | C       | 93 → < 46 (Zig), −51%        | 15; may not be enough                                                                                           |
+| mandelbrot       | C       | 93 → < 46 (Zig), −51%        | 15 (landed: −36%); not enough alone                                                                             |
 | mandelbrot       | A       | 66 → < 46 (Zig), −30%        | the escape-check `fmin` reduction and resync work recorded in IMPROVEMENTS; nothing here is expected to flip it |
 | edigits          | C       | 24 → < 10.7 (Rust), −56%     | 13                                                                                                              |
 | edigits          | A       | 39.5 → < 10.7 (Rust), −73%   | 13, 7, 12, 11                                                                                                   |
