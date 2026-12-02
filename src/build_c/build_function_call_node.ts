@@ -1,4 +1,7 @@
-import { box_ctor_direct_ctor_arg } from "../build_common/box_ctor_in_place.ts";
+import {
+	box_ctor_direct_call_arg,
+	box_ctor_direct_ctor_arg,
+} from "../build_common/box_ctor_in_place.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { find_enum_for_case } from "../build_common/find_enum.ts";
@@ -132,7 +135,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	// is inlined at the call site (malloc + field construct); the statement
 	// expression yields the box pointer where the `_init` call would have.
 	if (is_struct && is_struct.is_class) {
-		const inner = box_ctor_direct_ctor_arg(node, status.structs);
+		const inner = box_ctor_direct_ctor_arg(node, status.structs) ?? box_ctor_direct_call_arg(node);
 		if (inner) {
 			status.code += `({ struct ${node.name} *_box = (struct ${node.name} *)malloc(sizeof(struct ${node.name})); _box->__value = `;
 			build_node(inner, status);

@@ -1074,7 +1074,7 @@ measured.
 | 7   | Branch-free BigInt limb loops (**landed**)                    | library | none alone (measured, with 8: pidigits −8%)           | S      |
 | 8   | Loop-carried registers; no dead frame addrs (**landed**)      | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
 | 9   | Mirror spectral-norm's 4-lane blocking (**landed**)           | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
-| 10  | Cheaper construction and destruction (**part landed**)        | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 10  | Cheaper construction and destruction (**landed**)             | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
 | 11  | Loop passes on multi-block loops (**tried**)                  | A       | none: unroll extension measured neutral, not landed   | L      |
 | 12  | Carry chains as `adds` + `cinc` (**landed**)                  | A       | pidigits (A) with 7; measured −13% (A)                | M      |
 | 13  | Subquadratic BigInt division (**landed**)                     | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
@@ -1292,12 +1292,20 @@ S/M/L = small/medium/large. Details:
         the best a build-time "definitely moved" analysis could do, measured
         −1.7% to +0.8% on binarytrees (aarch64, interleaved, 15 rounds):
         noise. Not worth the flag bookkeeping across every move site.
-      - Building Box payloads in place (calling `create_tree` with `x8`
-        pointing into the new Box instead of a frame slot, then copying)
-        would save the same order of work, a three-word copy per node, and
-        was not attempted after the drop-flag bound: malloc and free are
-        about 75% of binarytrees' samples, and the remaining per-node
-        instructions no longer move the total measurably.
+      - Box payloads built in place: `Box<T>(make_t(...))`, where the
+        argument is a call returning `T` by value, no longer hoists the
+        call into a stack temp that the box then copies in. The checker
+        stamps `box_in_place_call` (same argument gates as an in-place
+        push), and the aarch64 emitter mallocs the box first and calls with
+        `x8` pointing at its payload (`emit_box_call_in_place`); C assigns
+        the call straight into `_box->__value`. The three tree benchmarks
+        now spell their children `Box<TreeNode>(create_tree(depth - 1))`
+        instead of a `const` local moved into the box (same algorithm and
+        order). A bound first: adding a second payload copy per box cost
+        +1.5–1.8% on binarytrees. Measured (interleaved, 15 rounds,
+        aarch64): binarytrees −3.8% (large) and −4.9% (small),
+        merkletrees −11.6% and −10.9%, binarytrees-mt −4.8%. C (11 rounds):
+        binarytrees −1.1%, merkletrees −2.0%, binarytrees-mt −6.0%.
 11. **Loop passes on multi-block natural loops** (§4.2).
     - Where: cycle validation in `asm_loop_promote.ts`,
       `asm_cycle_dead_moves.ts` and `asm_unroll2.ts`, with the shared

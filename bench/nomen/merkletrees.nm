@@ -16,11 +16,9 @@ func make_merkle = (int depth, out MerkleNode) {
 		node.has_value = true
 		return node
 	}
-	const MerkleNode left = make_merkle(depth - 1)
-	const MerkleNode right = make_merkle(depth - 1)
 	var node = MerkleNode()
-	node.left = Box<MerkleNode>(mv left)
-	node.right = Box<MerkleNode>(mv right)
+	node.left = Box<MerkleNode>(make_merkle(depth - 1))
+	node.right = Box<MerkleNode>(make_merkle(depth - 1))
 	return node
 }
 

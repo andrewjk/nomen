@@ -116,6 +116,14 @@ export default class FunctionCallNode extends BaseNode {
 	 */
 	in_place_payload_indices?: number[];
 	/**
+	 * `Box<T>(make_t(...))`: the single argument is a call returning `T` by
+	 * value (sret) that passes the in-place push's argument gates. The checker
+	 * skips the `_param_N` hoist, and the backends build the call's result
+	 * straight into the fresh box slot instead of a stack temp that the box
+	 * init copies in (box_ctor_in_place.ts, box_ctor_direct_call_arg).
+	 */
+	box_in_place_call?: boolean;
+	/**
 	 * Per-argument format specs for a `_string_interpolate_N` call
 	 * (`\{expr:spec}`): entry `i - 1` corresponds to param `i` (index 0 is
 	 * the pattern literal). Null entry = no spec for that argument. Set by

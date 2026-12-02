@@ -7,11 +7,9 @@ mv struct TreeNode {
 
 func create_tree = (int depth, out TreeNode) {
 	if depth > 1 {
-		const TreeNode left = create_tree(depth - 1)
-		const TreeNode right = create_tree(depth - 1)
 		var node = TreeNode()
-		node.left = Box<TreeNode>(mv left)
-		node.right = Box<TreeNode>(mv right)
+		node.left = Box<TreeNode>(create_tree(depth - 1))
+		node.right = Box<TreeNode>(create_tree(depth - 1))
 		return node
 	}
 	var node = TreeNode()

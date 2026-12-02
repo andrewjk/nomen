@@ -1,7 +1,10 @@
 import emit_field_overrides, { hoist_field_overrides } from "../build/emit_field_overrides.ts";
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
-import { box_ctor_direct_ctor_arg } from "../build_common/box_ctor_in_place.ts";
+import {
+	box_ctor_direct_call_arg,
+	box_ctor_direct_ctor_arg,
+} from "../build_common/box_ctor_in_place.ts";
 import { ctor_heap_displaced_string_fields } from "../build_common/ctor_return_owned.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
@@ -422,6 +425,24 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			build_swap_params(inner, status);
 			// The staged pointer is the call's result (the shared class tail).
 			emit_asm(status, `ldr x0, [sp], #16\n`);
+			if (
+				status.heap_returning_functions?.has(node.name) ||
+				(node.resolved_function?.label_name !== undefined &&
+					status.heap_returning_functions?.has(node.resolved_function.label_name))
+			) {
+				status.last_result_is_heap = true;
+			}
+			return;
+		}
+	}
+	if (is_struct?.is_class) {
+		const call = box_ctor_direct_call_arg(node);
+		if (call) {
+			emit_asm(status, `mov x0, #${get_struct_size(node.name, status)}\n`);
+			emit_malloc(status);
+			// The skipped `<Box>_init` zeroed the wrapper's vt slot first.
+			emit_asm(status, `str xzr, [x0]\n`);
+			emit_box_call_in_place(node.name, call, status);
 			if (
 				status.heap_returning_functions?.has(node.name) ||
 				(node.resolved_function?.label_name !== undefined &&
@@ -2103,4 +2124,38 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			}
 		}
 	}
+}
+
+/**
+ * `Box<T>(make_t(...))` (box_ctor_direct_call_arg): with x0 holding the fresh
+ * box (vt slot already zeroed), build the sret call with its destination
+ * preset to `box + __value`, the in-place push's x8 window. The payload
+ * address lives in a frame slot, so a `bl` inside the argument build cannot
+ * lose it; the call emitter re-presets x8 from it after each nested call.
+ * Leaves the box pointer in x0.
+ */
+export function emit_box_call_in_place(
+	box_name: string,
+	call: FunctionCallNode,
+	status: BuildStatus,
+): void {
+	const value_offset = get_field_offset(box_name, "__value", status);
+	const slot = allocate_stack_space(status, 8);
+	emit_asm(status, `add x9, x0, #${value_offset}\n`);
+	emit_asm(status, `str x9, [x29, #${slot}]\n`);
+	emit_asm(status, `ldr x8, [x29, #${slot}]\n`);
+	const old_preset = status.call_x8_preset;
+	const old_var = status.struct_return_buffer_var;
+	const old_slot = status.call_x8_slot_offset;
+	status.call_x8_preset = true;
+	status.call_x8_slot_offset = slot;
+	// The box slot is the destination, never an enclosing declaration's.
+	status.struct_return_buffer_var = undefined;
+	build_node(call, status);
+	status.call_x8_preset = old_preset;
+	status.struct_return_buffer_var = old_var;
+	status.call_x8_slot_offset = old_slot;
+	ensure_newline(status);
+	emit_asm(status, `ldr x0, [x29, #${slot}]\n`);
+	emit_asm(status, `sub x0, x0, #${value_offset}\n`);
 }

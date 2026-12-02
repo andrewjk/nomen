@@ -2274,6 +2274,31 @@ export default function check_function_call(
 			!!status.structs.find(
 				(s) => s.name === (param as FunctionCallNode).name && !s.is_simple_type && !s.is_class,
 			);
+		// The sret-call sibling: `Box<T>(make_t(...))` builds the call's
+		// result straight into the box slot through the call emitter's x8
+		// preset window, the mechanism an in-place push uses. Same argument
+		// gates as the push form; the result must be exactly the wrapped
+		// (non-generic) value struct.
+		const box_call_in_place_arg =
+			!box_ctor_in_place_arg &&
+			is_box_type((node as FunctionCallNode).name, status.structs) &&
+			node.params.length === 1 &&
+			!!func_param &&
+			!func_param.type.is_ref &&
+			param.node_type === "func_call" &&
+			!status.structs.find((s) => s.name === (param as FunctionCallNode).name) &&
+			!!param_type &&
+			param_type.name === func_param.type.name &&
+			!param_type.is_nullable &&
+			!param_type.is_array &&
+			!!status.structs.find(
+				(s) => s.name === func_param.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+			) &&
+			in_place_call_ok(param as FunctionCallNode) &&
+			!node.swap_params?.has(i);
+		if (box_call_in_place_arg) {
+			(node as FunctionCallNode).box_in_place_call = true;
+		}
 		// A value-struct conformer stored into a TRAIT array's slot
 		// (`shapes.set(i, Rect(4, 4))`): the slot holds a boxed handle and
 		// owns it, so the value is hoisted into a trait-typed temp (a heap
@@ -2302,6 +2327,7 @@ export default function check_function_call(
 			!has_ref_keyword &&
 			!node.swap_params?.has(i) &&
 			!box_ctor_in_place_arg &&
+			!box_call_in_place_arg &&
 			!in_place_push &&
 			!in_place_store &&
 			!fixed_array_field_arg(param, func_param?.type, status) &&

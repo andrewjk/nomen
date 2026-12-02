@@ -4,7 +4,10 @@ import emit_field_overrides, {
 } from "../build/emit_field_overrides.ts";
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
-import { box_ctor_direct_ctor_arg } from "../build_common/box_ctor_in_place.ts";
+import {
+	box_ctor_direct_call_arg,
+	box_ctor_direct_ctor_arg,
+} from "../build_common/box_ctor_in_place.ts";
 import { is_branch_expression, uniform_branch_conformer } from "../build_common/branching_join.ts";
 import call_in_set from "../build_common/call_in_set.ts";
 import { record_call_init_string_fields } from "../build_common/call_init_string_fields.ts";
@@ -56,6 +59,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { emit_address_of } from "./build_access_node.ts";
 import build_array_values_node, { resolve_static_value } from "./build_array_values_node.ts";
 import { emit_swap_value, get_source_address } from "./build_assignment_node.ts";
+import { emit_box_call_in_place } from "./build_function_call_node.ts";
 import { build_in_place_donor_declaration } from "./build_in_place_push.ts";
 import build_node from "./build_node.ts";
 import { has_null_chain_a64, emit_null_chain_value_a64 } from "./build_null_chain_value.ts";
@@ -3447,7 +3451,8 @@ function build_declaration(
 					// inner `_init` against `box + __value`) — no stack temp, no
 					// `_init` memcpy of the intermediate.
 					const box_inner = box_ctor_direct_ctor_arg(func_call, status.structs);
-					if (box_inner) {
+					const box_call = box_inner ? undefined : box_ctor_direct_call_arg(func_call);
+					if (box_inner || box_call) {
 						// x0 still holds the fresh pointer.
 						emit_asm(status, `str xzr, [x0]\n`);
 					}
@@ -3478,6 +3483,10 @@ function build_declaration(
 							}
 						}
 						build_swap_params(box_inner, status);
+					} else if (box_call) {
+						// `Box<T>(make_t(...))`: the call's result builds in the slot.
+						emit_var_load(status, "x0", node.name, 8);
+						emit_box_call_in_place(func_call.name, box_call, status);
 					} else {
 						const outgoing = build_constructor_params(func_call, param_regs, status);
 						emit_var_load(status, "x0", node.name, 8);
