@@ -24,3 +24,8 @@ test/out/**/*.ok
 test/out/neon_vector_cache/
 test/out/system_lib/**/*.state
 test/out/**/failure.log
+
+# Claude Code: worktrees and personal settings stay local; shared config
+# (launch.json) is tracked.
+.claude/worktrees/
+.claude/settings.local.json
