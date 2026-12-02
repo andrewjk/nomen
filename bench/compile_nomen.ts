@@ -71,7 +71,7 @@ if (parsed.errors.length) {
 	process.exit(1);
 }
 
-const result = build(parsed.root, { arch, optimize: release });
+const result = build(parsed.root, { arch, optimize: release, local_labels: true });
 
 const out = path.resolve(output_file);
 const folder = path.dirname(out);

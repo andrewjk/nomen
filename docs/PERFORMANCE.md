@@ -1082,7 +1082,7 @@ measured.
 | 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
 | 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
 | 18  | Benchmark fairness corrections                           | bench   | (makes the scoreboard honest)                         | S–M    |
-| 19  | `L`-prefixed local labels                                | A       | (profiling only)                                      | S–M    |
+| 19  | `L`-prefixed local labels (**landed**)                   | A       | (profiling only)                                      | S–M    |
 
 S/M/L = small/medium/large. Details:
 
@@ -1328,6 +1328,12 @@ S/M/L = small/medium/large. Details:
       or one rename pass at the end of `build.ts`.
     - Gain: none at run time. Profilers then attribute samples to functions
       rather than loop labels.
+    - **Landed:** `asm_local_labels.ts`, behind build()'s `local_labels`
+      (on in the CLI and `bench/compile_nomen.ts`, off in tests so asm
+      assertions keep the readable names). Dot-prefixed labels and the bare
+      numbered shapes (`end_N`, `else_N`, `sw_next_N_N`, …) take `L` on
+      Mach-O, `.L` on ELF. json-serde's symbol table goes from 1,641 to
+      478 entries; the instruction stream is unchanged.
 
 ### What flips each failing row
 

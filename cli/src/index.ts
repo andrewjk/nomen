@@ -454,6 +454,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		audit: config.audit,
 		optimize: config.release,
 		fast_math: config.fast_math,
+		local_labels: true,
 	});
 
 	if (result.errors && result.errors.length > 0) {

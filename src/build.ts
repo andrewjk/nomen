@@ -12,6 +12,7 @@ import {
 	convert_float_selects,
 	eliminate_duplicate_fpr_loads,
 } from "./build_aarch64/asm_load_cse.ts";
+import { localize_labels } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates } from "./build_aarch64/asm_logical_imm.ts";
 import { promote_loop_slots } from "./build_aarch64/asm_loop_promote.ts";
 import {
@@ -98,6 +99,10 @@ export default function build(
 		 *  differ in the last ulp vs the scalar loop. Everything else
 		 *  (elementwise vectorization) is bit-exact and unaffected. */
 		fast_math?: boolean;
+		/** aarch64: rename internal control-flow labels to the platform's
+		 *  assembler-local prefix (asm_local_labels.ts), keeping them out of
+		 *  the symbol table so profilers attribute samples to functions. */
+		local_labels?: boolean;
 		/** User-TU builds only (set by build_split): whether the system TU
 		 *  emitted the WeakHandle registry definition. */
 		system_defines_weak_runtime?: boolean;
@@ -1012,6 +1017,9 @@ export default function build(
 			"DBG build.ts: headers has forward Point but no typedef. len=",
 			status.headers.length,
 		);
+	}
+	if (options.arch === "aarch64" && options.local_labels) {
+		status.code = localize_labels(status.code, options.platform ?? default_platform());
 	}
 	return {
 		headers: status.headers,
