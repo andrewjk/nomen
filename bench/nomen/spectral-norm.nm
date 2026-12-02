@@ -6,29 +6,46 @@ func eval_a_times_u<T> = (ref Buffer<T> au, ref Buffer<T> u, int n, bool transpo
 	// `i < n` / `j < n` bounds imply `i < au.cap` / `j < u.cap` via
 	// transitive bound propagation (`i < n <= cap ⇒ i < cap`).
 	if n <= au.cap && n <= u.cap {
+		// Four columns per step, each with its own accumulator, as the Rust
+		// reference's F64x4 lanes do: the four divides are independent, so
+		// they overlap instead of queueing behind one add chain. A[i][j] =
+		// t(i + j) + i + 1 (transpose: + j + 1), with the triangular number
+		// t(s) = s(s + 1)/2 advanced by additions (t(s + 1) = t(s) + s + 1).
+		// `c` is the per-lane offset (i + 1, or j + 1 when transposed) and
+		// `e` its step along j (0, or 1 when transposed).
+		var e = 0
+		if transpose {
+			e = 1
+		}
 		var i = 0
 		while i < n; i += 1 {
-			var a = 0.0
-			var j = 0
-			// eval_a's denominator follows an additive recurrence along j:
-			//   denom(0)   = i*(i+1)/2 + i + 1     (transpose=false)
-			//               i*(i+1)/2 + 1         (transpose=true, since +j+1 with j=0)
-			//   denom(j+1) = denom(j) + i + j + 1 (transpose=false)
-			//               denom(j) + i + j + 2 (transpose=true)
-			// This avoids the per-element integer multiply and divide.
-			var int denom = i * (i + 1) / 2
+			var a0 = 0.0
+			var a1 = 0.0
+			var a2 = 0.0
+			var a3 = 0.0
+			var t = i * (i + 1) / 2
+			var c = i + 1
 			if transpose {
-				denom += 1
-			} else {
-				denom += i + 1
+				c = 1
 			}
+			var j = 0
+			while j + 3 < n; j += 4 {
+				const s = i + j
+				const t1 = t + s + 1
+				const t2 = t1 + s + 2
+				const t3 = t2 + s + 3
+				a0 = a0 + u.load_float(j) / ((t + c) as float)
+				a1 = a1 + u.load_float(j + 1) / ((t1 + c + e) as float)
+				a2 = a2 + u.load_float(j + 2) / ((t2 + c + e + e) as float)
+				a3 = a3 + u.load_float(j + 3) / ((t3 + c + e + e + e) as float)
+				t = t3 + s + 4
+				c += e + e + e + e
+			}
+			var a = a0 + a1 + a2 + a3
 			while j < n; j += 1 {
-				a = a + (1.0 / (denom as float)) * u.load_float(j)
-				if transpose {
-					denom += i + j + 2
-				} else {
-					denom += i + j + 1
-				}
+				a = a + u.load_float(j) / ((t + c) as float)
+				t += i + j + 1
+				c += e
 			}
 			au.store_float(i, a)
 		}

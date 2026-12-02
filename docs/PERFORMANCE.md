@@ -512,7 +512,8 @@ large size, why it is slower where it is, and what would fix it. Numbers in
     `-O3` clang unrolls the inner pair loop the way Zig does (4 `fsqrt` in
     `advance`), which leaves C 4% behind Zig.
   - §7 item 16 for aarch64: fully unroll small constant-trip loop nests.
-  - §7 item 9 (source): mirror Rust's `bj_mass_mag` factoring.
+  - §7 item 9 (source): Rust's `bj_mass_mag` factoring was tried and
+    measured flat to slower (it lengthens the critical path after `mag`).
 
 ### spectral-norm — eigenvalue by power iteration
 
@@ -523,9 +524,9 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 - **Why Rust is faster:** `spectral-norm1.rs` blocks 4 rows at a time with
   `F64x4`, so four independent divides are in flight. Everyone else does one
   row at a time.
-- **Fix:** §7 item 9 (source): block 4 rows like the Rust reference. That
-  is fair, because it is the reference's own formulation, and it would turn
-  the tie into a clear win on both backends.
+- **Fix (landed):** §7 item 9 (source): four column accumulators per row,
+  like the Rust reference's lanes. Large is now A 63 ms and C 57 ms
+  (Rust 60.5).
 
 ### mandelbrot — 8-lane escape-time kernel
 
@@ -1018,7 +1019,7 @@ measured.
 | 6   | Inline small leaf functions on A                         | A       | json-serde, lru (A) with 1, 3–5                       | M      |
 | 7   | Branch-free BigInt limb loops (**landed**)               | library | none alone (measured, with 8: pidigits −8%)           | S      |
 | 8   | Loop-carried registers; no dead frame addrs (**landed**) | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
-| 9   | Mirror the references' nbody/spectral-norm formulations  | source  | spectral-norm (A, C); maybe nbody (C) with 2          | S      |
+| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)      | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
 | 10  | Cheaper construction and destruction                     | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
 | 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
 | 12  | Carry chains as `adds` + `cinc`/`adcs`                   | A       | pidigits (A) with 7                                   | M      |
@@ -1149,6 +1150,19 @@ S/M/L = small/medium/large. Details:
    - Gain: spectral-norm up to Rust's 1.4× margin, a clear win on both
      backends. nbody a few percent, which with item 2 may bring C past Zig.
    - Fair: each is the reference's own algorithm (§6).
+   - **Landed for spectral-norm** (both programs): each row sums four
+     columns per step into four accumulators, divides `u[j]` by the entry
+     as Rust does, and finishes odd widths with a scalar tail. Output is
+     unchanged. Measured (interleaved, 9 rounds), main → new:
+     - aarch64: small 10.6 → 8.7 ms, large 83.8 → 63.2 ms (−25%); -mt
+       small −21%, large −18%.
+     - C: small 10.1 → 7.6 ms, large 82.6 → 56.8 ms (−31%), now ahead of
+       Rust (60.5 ms); -mt small −23–27%, large −24–27% (C 341–348 ms, Rust 388–394 ms).
+   - **Not done for nbody:** Rust's `bj_mass * mag` factoring measured
+     flat to slightly slower on both backends. Nomen's `dx * bj_mass`
+     runs in parallel with the sqrt and divide and leaves one multiply
+     after `mag`; the factored form leaves two, so fewer multiplications
+     buy a longer critical path.
 10. **Cheaper construction and destruction** (§3 binarytrees, §5).
     - Change:
       - inline leaf `_init` and `Box_T_init`, and build Box payloads in
