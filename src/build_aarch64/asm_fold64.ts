@@ -46,7 +46,8 @@
 
 import { is_alias_line, type AsmInstruction } from "./asm_ir.ts";
 import { exact_defs, reads_of } from "./asm_liveness.ts";
-import { parse_asm_instruction } from "./lift_asm.ts";
+// Read-only consumer: the memoized shared object (no per-call clone).
+import { parse_asm_instruction_shared as parse_asm_instruction } from "./lift_asm.ts";
 
 let fold64_on = true;
 

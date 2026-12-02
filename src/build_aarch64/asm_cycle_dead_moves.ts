@@ -357,22 +357,24 @@ export function analyze_cfg(code: string): Analysis | null {
  *  `.p2align`, or `.text` line opens a new chunk). Liveness cannot flow
  *  across a `ret`, so per-chunk analysis is exact. */
 export function function_chunk_start(lines: string[], idx: number): number {
-	let start = 0;
-	let prev = "";
-	for (let i = 0; i < idx; i++) {
-		const t = lines[i].trim();
+	// Backward form of the forward rule: the start is the LAST non-blank
+	// line before idx whose previous non-blank line is a boundary marker.
+	// Walking down from idx touches only the chunk instead of the whole
+	// prefix (callers query per candidate, so the forward scan was
+	// quadratic on large programs).
+	let later = -1;
+	for (let j = idx - 1; j >= 0; j--) {
+		const t = lines[j].trim();
 		if (!t) continue;
 		if (
-			prev === "ret" ||
-			prev.startsWith(".data") ||
-			prev.startsWith(".p2align") ||
-			prev.startsWith(".text")
+			later >= 0 &&
+			(t === "ret" || t.startsWith(".data") || t.startsWith(".p2align") || t.startsWith(".text"))
 		) {
-			start = i;
+			return later;
 		}
-		prev = t;
+		later = j;
 	}
-	return start;
+	return 0;
 }
 
 /** Every function chunk's [start, end) line range, covering all lines —
@@ -405,11 +407,20 @@ export function function_chunk_bounds(lines: string[]): [number, number][] {
  *  function (control flow cannot cross a `ret`), at a fraction of the
  *  cost on multi-function program text. `offset` maps chunk-relative
  *  line indexes back to whole-text indexes. */
+/** The last text analyze_function_at split: passes query it per candidate
+ *  on the same (unchanged) program text, which re-split it every call. */
+let split_cache_code: string | null = null;
+let split_cache_lines: string[] = [];
+
 export function analyze_function_at(
 	code: string,
 	line_idx: number,
 ): { a: Analysis; offset: number } | null {
-	const lines = code.split("\n");
+	if (code !== split_cache_code) {
+		split_cache_code = code;
+		split_cache_lines = code.split("\n");
+	}
+	const lines = split_cache_lines;
 	const start = function_chunk_start(lines, line_idx);
 	let end = lines.length;
 	let prev = "";

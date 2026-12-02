@@ -263,18 +263,31 @@ export function build_validated_cycles(
 	jumps: { from: number; target: number | null; cond: boolean }[],
 	parsed: (AsmInstruction | null)[],
 ): { h: number; e: number }[] {
+	// Jumps indexed by target (in jumps order) and sorted by target, so the
+	// per-label candidate scan and the per-cycle checks touch only the jumps
+	// that land on/inside the range instead of every jump in the program.
+	const by_target = new Map<number, { from: number; target: number | null; cond: boolean }[]>();
+	const targeted: { from: number; target: number }[] = [];
+	for (const j of jumps) {
+		if (j.target === null) continue;
+		const list = by_target.get(j.target);
+		if (list) list.push(j);
+		else by_target.set(j.target, [j]);
+		targeted.push({ from: j.from, target: j.target });
+	}
+	targeted.sort((a, b) => a.target - b.target);
 	const candidates: { h: number; e: number }[] = [];
 	for (const [name, ps] of labels) {
 		if (NUMERIC_LABEL_RE.test(name) || ps.length !== 1) continue;
 		const h = ps[0];
-		for (const j of jumps) {
-			if (j.target !== h || j.cond || j.from <= h) continue;
+		for (const j of by_target.get(h) ?? []) {
+			if (j.cond || j.from <= h) continue;
 			candidates.push({ h, e: j.from });
 		}
 	}
 	const validated: { h: number; e: number }[] = [];
 	for (const { h, e } of candidates) {
-		if (cycle_is_valid(h, e, labels, jumps, parsed)) validated.push({ h, e });
+		if (cycle_is_valid(h, e, by_target, targeted, parsed)) validated.push({ h, e });
 	}
 	// Tightest containing range first (innermost binding).
 	validated.sort((a, b) => a.e - a.h - (b.e - b.h));
@@ -301,12 +314,12 @@ export function containing_cycle_from(
 function cycle_is_valid(
 	h: number,
 	e: number,
-	labels: Map<string, number[]>,
-	jumps: { from: number; target: number | null; cond: boolean }[],
+	by_target: Map<number, { from: number; target: number | null; cond: boolean }[]>,
+	targeted: { from: number; target: number }[],
 	parsed: (AsmInstruction | null)[],
 ): boolean {
-	for (const j2 of jumps) {
-		if (j2.target === h && !(j2.from > h && j2.from <= e)) return false;
+	for (const j2 of by_target.get(h) ?? []) {
+		if (!(j2.from > h && j2.from <= e)) return false;
 	}
 	for (let k = h + 1; k < e; k++) {
 		const c = parsed[k];
@@ -321,9 +334,17 @@ function cycle_is_valid(
 	// (Inside-targeting internal branches — a sibling diamond's
 	// labels, say — are fine; the diamond's own labels additionally
 	// passed the exactly-one-jumper provenance check above.)
-	for (const j3 of jumps) {
-		if (j3.target === null) continue;
-		if (j3.target > h && j3.target < e && !(j3.from > h && j3.from <= e)) return false;
+	// `targeted` is sorted by target: binary-search the first target > h.
+	let lo = 0;
+	let hi = targeted.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (targeted[mid].target <= h) lo = mid + 1;
+		else hi = mid;
+	}
+	for (let k = lo; k < targeted.length && targeted[k].target < e; k++) {
+		const j3 = targeted[k];
+		if (!(j3.from > h && j3.from <= e)) return false;
 	}
 	return true;
 }

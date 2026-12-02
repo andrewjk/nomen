@@ -62,7 +62,8 @@ import { analyze_function_at } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
 import { exact_defs, reads_of, xw_live } from "./asm_liveness.ts";
-import { parse_asm_instruction } from "./lift_asm.ts";
+// Read-only consumer: the memoized shared object (no per-call clone).
+import { parse_asm_instruction_shared as parse_asm_instruction } from "./lift_asm.ts";
 
 let loop_promote_on = true;
 
@@ -232,9 +233,37 @@ export function promote_loop_slots(code: string): string {
 	const out = lines.slice();
 	const owned = new Set<number>();
 	const cycles: { head: string; headIdx: number; end: number }[] = [];
+	// Jump indexes (built once; the per-cycle checks below used to rescan
+	// every jump/slot access in the program for every cycle):
+	// - by target name, in jumps order;
+	// - by resolved target line (`labels`' index), sorted, for range scans;
+	// - slot reads in line order, for the read-outside test.
+	const jumps_to = new Map<string, { from: number; target: string; cond: boolean }[]>();
+	const jumps_by_at: { from: number; at: number }[] = [];
+	for (const jp of jumps) {
+		const list = jumps_to.get(jp.target);
+		if (list) list.push(jp);
+		else jumps_to.set(jp.target, [jp]);
+		const at = labels.get(jp.target);
+		if (at !== undefined) jumps_by_at.push({ from: jp.from, at });
+	}
+	jumps_by_at.sort((a, b) => a.at - b.at);
+	const slot_reads = slot_ops.filter((op) => op.read);
+	const total_reads = new Map<string, number>();
+	for (const op of slot_reads) total_reads.set(op.off, (total_reads.get(op.off) ?? 0) + 1);
+	const lower_bound = <T>(arr: T[], key: (x: T) => number, v: number): number => {
+		let lo = 0;
+		let hi = arr.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if (key(arr[mid]) < v) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo;
+	};
 	for (const [head, headIdx] of labels) {
-		for (const jp of jumps) {
-			if (jp.target !== head || jp.cond || jp.from <= headIdx) continue;
+		for (const jp of jumps_to.get(head) ?? []) {
+			if (jp.cond || jp.from <= headIdx) continue;
 			cycles.push({ head, headIdx, end: jp.from });
 			break;
 		}
@@ -260,11 +289,16 @@ export function promote_loop_slots(code: string): string {
 		// no jump from outside may land on an inner label (that entry would
 		// skip the entry load). An indirect branch could go anywhere.
 		let header_ok = true;
-		for (const jp of jumps) {
-			const inside = jp.from > headIdx && jp.from <= end;
-			if (jp.target === head && !inside) header_ok = false;
-			const at = labels.get(jp.target);
-			if (!inside && at !== undefined && at > headIdx && at <= end) header_ok = false;
+		for (const jp of jumps_to.get(head) ?? []) {
+			if (!(jp.from > headIdx && jp.from <= end)) header_ok = false;
+		}
+		for (
+			let k = lower_bound(jumps_by_at, (x) => x.at, headIdx + 1);
+			k < jumps_by_at.length && jumps_by_at[k].at <= end;
+			k++
+		) {
+			const jp = jumps_by_at[k];
+			if (!(jp.from > headIdx && jp.from <= end)) header_ok = false;
 		}
 		for (let j = headIdx + 1; j < end && header_ok; j++) {
 			if (parsed[j]?.op === "br") header_ok = false;
@@ -302,10 +336,8 @@ export function promote_loop_slots(code: string): string {
 		// uninitialized register into the slot.
 		let exits_sync_safe = true;
 		for (const [exit_label, exit_idx] of exits) {
-			for (const jp of jumps) {
-				if (jp.target === exit_label && !(jp.from > headIdx && jp.from <= end)) {
-					exits_sync_safe = false;
-				}
+			for (const jp of jumps_to.get(exit_label) ?? []) {
+				if (!(jp.from > headIdx && jp.from <= end)) exits_sync_safe = false;
 			}
 			let k = exit_idx - 1;
 			while (k >= 0 && !parsed[k] && !label_of(lines[k])) k--;
@@ -317,8 +349,19 @@ export function promote_loop_slots(code: string): string {
 		/** Slot offsets read anywhere outside this cycle: a carry whose slot
 		 *  is never read outside needs no sync at all. */
 		const read_outside = new Set<string>();
-		for (const op of slot_ops) {
-			if (op.read && (op.line < headIdx || op.line > end)) read_outside.add(op.off);
+		{
+			const inside = new Map<string, number>();
+			for (
+				let k = lower_bound(slot_reads, (x) => x.line, headIdx);
+				k < slot_reads.length && slot_reads[k].line <= end;
+				k++
+			) {
+				const off = slot_reads[k].off;
+				inside.set(off, (inside.get(off) ?? 0) + 1);
+			}
+			for (const [off, n] of total_reads) {
+				if (n > (inside.get(off) ?? 0)) read_outside.add(off);
+			}
 		}
 		// Candidate slots: 64-bit ldr AND str on the same offset, no dirty
 		// history anywhere in the file.

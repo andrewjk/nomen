@@ -65,7 +65,10 @@ function is_instruction(line: string): boolean {
  * comments are skipped and removed along with the dead instructions.
  */
 export function remove_unreachable_code(asm: string): string {
-	const lines = asm.split("\n");
+	return unreachable_lines(asm.split("\n")).join("\n");
+}
+
+function unreachable_lines(lines: string[]): string[] {
 	const out: string[] = [];
 	let dead = false;
 	for (const line of lines) {
@@ -83,7 +86,7 @@ export function remove_unreachable_code(asm: string): string {
 		out.push(line);
 		if (is_instruction(line) && TERM_RE.test(t)) dead = true;
 	}
-	return out.join("\n");
+	return out;
 }
 
 /**
@@ -93,7 +96,10 @@ export function remove_unreachable_code(asm: string): string {
  * no-op.
  */
 export function remove_branch_to_next(asm: string): string {
-	const lines = asm.split("\n");
+	return branch_to_next_lines(asm.split("\n")).join("\n");
+}
+
+function branch_to_next_lines(lines: string[]): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		const t = lines[i].trim();
@@ -113,7 +119,7 @@ export function remove_branch_to_next(asm: string): string {
 		}
 		out.push(lines[i]);
 	}
-	return out.join("\n");
+	return out;
 }
 
 const REG_RE = /^[wxsdhbqv][0-9]{1,2}$/;
@@ -123,14 +129,17 @@ const REG_RE = /^[wxsdhbqv][0-9]{1,2}$/;
  * architectural effect (no flags are set by mov/fmov).
  */
 export function remove_identity_moves(asm: string): string {
-	const lines = asm.split("\n");
+	return identity_move_lines(asm.split("\n")).join("\n");
+}
+
+function identity_move_lines(lines: string[]): string[] {
 	const out: string[] = [];
 	for (const line of lines) {
 		const m = /^(mov|fmov)\s+(\S+), (\S+)$/.exec(line.trim());
 		if (m && REG_RE.test(m[2]) && m[2] === m[3]) continue;
 		out.push(line);
 	}
-	return out.join("\n");
+	return out;
 }
 
 /**
@@ -158,7 +167,10 @@ export function remove_identity_moves(asm: string): string {
  * stay.
  */
 export function remove_unreferenced_blocks(asm: string): string {
-	const lines = asm.split("\n");
+	return unreferenced_block_lines(asm.split("\n")).join("\n");
+}
+
+function unreferenced_block_lines(lines: string[]): string[] {
 	const referenced = new Set<string>();
 	for (const l of lines) {
 		const t = l.replace(/\/\/.*$/, "").trim();
@@ -201,17 +213,19 @@ export function remove_unreferenced_blocks(asm: string): string {
 		out.push(line);
 		if (is_instruction(line) && TERM_RE.test(t)) dead = true;
 	}
-	return changed ? out.join("\n") : asm;
+	return changed ? out : lines;
 }
 
 export function optimize_asm(asm: string): string {
 	let current = asm;
 	for (let round = 0; round < 8; round++) {
-		const next = remove_identity_moves(
-			remove_branch_to_next(
-				remove_unreferenced_blocks(remove_unreachable_code(fold_asm_constants(current))),
+		// The line passes chain on one array (one split + join per round
+		// instead of one per pass).
+		const next = identity_move_lines(
+			branch_to_next_lines(
+				unreferenced_block_lines(unreachable_lines(fold_asm_constants(current).split("\n"))),
 			),
-		);
+		).join("\n");
 		if (next === current) break;
 		current = next;
 	}

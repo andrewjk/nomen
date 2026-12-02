@@ -47,7 +47,8 @@ import { function_chunk_start } from "./asm_cycle_dead_moves.ts";
 import { build_validated_cycles, containing_cycle_from, exact_defs } from "./asm_if_convert.ts";
 import type { Operand } from "./asm_ir.ts";
 import { build_tables } from "./asm_remat.ts";
-import { parse_asm_instruction } from "./lift_asm.ts";
+// Read-only consumer: the memoized shared object (no per-call clone).
+import { parse_asm_instruction_shared as parse_asm_instruction } from "./lift_asm.ts";
 
 let walk_on = true;
 

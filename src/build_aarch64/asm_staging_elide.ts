@@ -383,12 +383,17 @@ export function elide_stack_staging(code: string): string {
 		// one xS never share a round — their verdicts would otherwise see
 		// each other's transforms (a same-register pop def / consumer read
 		// vanishing only in the trial).
+		// The one-per-register rule is per FUNCTION: verdicts analyze only
+		// their own chunk, so candidates in different functions cannot see
+		// each other's transforms and share a round (one round instead of
+		// one per same-register candidate program-wide).
 		const selected: ElideCandidate[] = [];
 		const seen_xs = new Set<string>();
 		for (const c of cands) {
-			if (seen_xs.has(c.xS)) continue;
+			const key = `${function_chunk_start(lines, c.mov_idx)}:${c.xS}`;
+			if (seen_xs.has(key)) continue;
 			selected.push(c);
-			seen_xs.add(c.xS);
+			seen_xs.add(key);
 		}
 		// ONE combined trial; each verdict analyzes ONLY its own function
 		// chunk (control flow cannot cross a ret, so the per-function

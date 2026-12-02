@@ -347,7 +347,9 @@ function restamp_starts(node: unknown, start: number, seen = new Set<unknown>())
 	if (typeof record.node_type === "string" && typeof record.start === "number") {
 		record.start = start;
 	}
-	for (const [key, value] of Object.entries(record)) {
+	for (const key in record) {
+		if (!Object.hasOwn(record, key)) continue;
+		const value = record[key];
 		if (key === "scope" || key === "parent") continue;
 		if (value && typeof value === "object") restamp_starts(value, start, seen);
 	}
@@ -384,7 +386,9 @@ function rewrite_calls(
 			return;
 		}
 		const record = node as Record<string, unknown>;
-		for (const [key, value] of Object.entries(record)) {
+		for (const key in record) {
+			if (!Object.hasOwn(record, key)) continue;
+			const value = record[key];
 			if (key === "scope" || key === "parent") continue;
 			if (value && typeof value === "object") walk(value);
 		}
@@ -466,7 +470,9 @@ function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
 				}
 			}
 		}
-		for (const [key, value] of Object.entries(record)) {
+		for (const key in record) {
+			if (!Object.hasOwn(record, key)) continue;
+			const value = record[key];
 			if (key === "scope" || key === "parent") continue;
 			if (value && typeof value === "object") collect(value, seen);
 		}
@@ -488,7 +494,9 @@ function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
 		) {
 			out.add(record.name);
 		}
-		for (const [key, value] of Object.entries(record)) {
+		for (const key in record) {
+			if (!Object.hasOwn(record, key)) continue;
+			const value = record[key];
 			if (key === "scope" || key === "parent") continue;
 			if (value && typeof value === "object") refs(value, out, skip);
 		}

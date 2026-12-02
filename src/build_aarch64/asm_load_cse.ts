@@ -27,7 +27,8 @@
 
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { is_alias_line, reg_class } from "./asm_ir.ts";
-import { parse_asm_instruction } from "./lift_asm.ts";
+// Read-only consumer: the memoized shared object (no per-call clone).
+import { parse_asm_instruction_shared as parse_asm_instruction } from "./lift_asm.ts";
 
 /** Registers an instruction WRITES — the destination register(s).
  *  Stores, compares, and branches write nothing; bl/blr are handled by the

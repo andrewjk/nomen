@@ -24,7 +24,8 @@
 
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, reg_class } from "./asm_ir.ts";
-import { parse_asm_instruction } from "./lift_asm.ts";
+// Read-only consumer: the memoized shared object (no per-call clone).
+import { parse_asm_instruction_shared as parse_asm_instruction } from "./lift_asm.ts";
 
 interface SlotState {
 	/** Unemitted store: text + access key + source register. */
@@ -162,11 +163,18 @@ export function optimize_frame_slots(code: string): string {
 	 *  false and the pending store must reach memory first — otherwise a
 	 *  literal initializer is dropped and the load reads uninitialized
 	 *  bytes (the float-initializer receipt). */
+	/** Set by the call handler: every register some slot references (its
+	 *  pend source or availability). Clobbering only removes references, so
+	 *  it stays a superset across the caller-saved loop, and a register not
+	 *  in it has no slot work. */
+	let call_referenced: Set<string> | null = null;
 	const clobber = (reg: string, at_idx = -1, slot_reader = false) => {
 		if (!reg) return;
 		const sib = sibling_reg(reg);
 		zextW.delete(reg.startsWith("w") ? `x${reg.slice(1)}` : reg);
 		if (sib && sib.startsWith("x")) zextW.delete(sib);
+		if (call_referenced !== null && !call_referenced.has(reg) && !(sib && call_referenced.has(sib)))
+			return;
 		// Cheap pre-check: most clobbering instructions touch no pending
 		// slot source. The spread+sort below (slot-ordered materialization)
 		// only runs when a pend actually needs flushing.
@@ -516,7 +524,13 @@ export function optimize_frame_slots(code: string): string {
 
 		// Calls/opaque transfers define the caller-saved set.
 		if (op === "bl" || op === "blr" || op === "br" || op === "svc") {
+			call_referenced = new Set<string>();
+			for (const s of slots.values()) {
+				if (s.pendReg) call_referenced.add(s.pendReg);
+				if (s.availReg) call_referenced.add(s.availReg);
+			}
 			for (const r of CALLER_SAVED) clobber(r, i);
+			call_referenced = null;
 			out.push(text);
 			continue;
 		}

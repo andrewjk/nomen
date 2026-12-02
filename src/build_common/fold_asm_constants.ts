@@ -121,7 +121,10 @@ export function fold_asm_constants(asm: string): string {
 	const clear = () => defs.clear();
 	/** Invalidate the destination register of a general instruction. */
 	const invalidate_dest = (ops: string) => {
-		const first = ops.split(",")[0]?.trim();
+		// Nothing to invalidate: skip the operand split (runs per line).
+		if (defs.size === 0) return;
+		const comma = ops.indexOf(",");
+		const first = (comma === -1 ? ops : ops.slice(0, comma)).trim();
 		if (first && REG.test(first)) defs.delete(first);
 	};
 

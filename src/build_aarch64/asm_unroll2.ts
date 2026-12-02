@@ -70,8 +70,13 @@ function find_unroll_one(
 	const { parsed, labels, jumps } = build_tables(lines);
 
 	const targeted = new Set<number>();
+	// First unconditional backward jump per target (jumps order) — the
+	// back-edge lookup below, without a whole-program jump scan per label.
+	const back_edge = new Map<number, number>();
 	for (const j of jumps) {
-		if (j.target !== null) targeted.add(j.target);
+		if (j.target === null) continue;
+		targeted.add(j.target);
+		if (!j.cond && j.from > j.target && !back_edge.has(j.target)) back_edge.set(j.target, j.from);
 	}
 
 	for (const [name, positions] of labels) {
@@ -79,13 +84,7 @@ function find_unroll_one(
 		if (done.has(name)) continue;
 		const h = positions[0];
 		// The back-edge: unconditional jump to h from below.
-		let e = -1;
-		for (const j of jumps) {
-			if (j.target === h && !j.cond && j.from > h) {
-				e = j.from;
-				break;
-			}
-		}
+		const e = back_edge.get(h) ?? -1;
 		if (e === -1) continue;
 
 		// Validate the cycle: straight-line (no calls/exits/indirect
@@ -151,7 +150,7 @@ function resolve_label(labels: Map<string, number[]>, token: string, from: numbe
 
 /** Apply the ×2 unroll at header line `h` with back-edge `e` (already
  *  resolved by the finder — no second table build). */
-function apply_unroll(lines: string[], h: number, e: number, guard_len: number): string | null {
+function apply_unroll(lines: string[], h: number, e: number, guard_len: number): string[] | null {
 	const guard = lines.slice(h + 1, h + 1 + guard_len); // cmp + b.cond, or cbz-style
 	const body = lines.slice(h + 1 + guard_len, e); // body + update marker + increment
 	const body_dup: string[] = [];
@@ -173,7 +172,7 @@ function apply_unroll(lines: string[], h: number, e: number, guard_len: number):
 	// Second copy right before the back-edge: guard first (pricing the
 	// exit), then the duplicated body.
 	out.splice(e2, 0, ...guard, ...body_dup);
-	return out.join("\n");
+	return out;
 }
 
 /**
@@ -232,19 +231,22 @@ function validate_chunk(code: string[], header_idx: number): boolean {
 export function unroll_loops_x2(code: string): string {
 	if (!unroll2_on) return code;
 	const done = new Set<string>();
+	// One line array across rounds (each round used to join and re-split
+	// the whole program text twice).
+	let lines = code.split("\n");
+	let changed = false;
 	for (let round = 0; round < 8; round++) {
-		const lines = code.split("\n");
 		const found = find_unroll_one(lines, done);
 		if (found === null) break;
 		const name = (LABEL_LINE_RE.exec(lines[found.h].trim())?.[1] ?? "").trim();
-		const next = apply_unroll(lines, found.h, found.e, found.guard_len);
-		if (next === null) break;
+		const next_lines = apply_unroll(lines, found.h, found.e, found.guard_len);
+		if (next_lines === null) break;
 		// Never ship a broken rewrite: validate the function the rewrite
 		// touched (the header label moved `guard.length` lines down).
-		const next_lines = next.split("\n");
 		if (!validate_chunk(next_lines, found.h + found.guard_len)) break;
 		if (name) done.add(name);
-		code = next;
+		lines = next_lines;
+		changed = true;
 	}
-	return code;
+	return changed ? lines.join("\n") : code;
 }
