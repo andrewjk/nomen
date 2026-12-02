@@ -378,13 +378,13 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 ### nsieve — sieve of Eratosthenes
 
 - **What it measures:** sieve counts at three sizes.
-- **Result (large):** A 151, C 131, Zig 270, Rust 274 (no Go). Both
-  backends pass by about 2×. At the small size, A ties Zig (38.8 against
-  39.0).
-- **Not the same work.** The Nomen source bit-packs its flags, sieves odd
-  numbers only and starts crossing off at i·i (IMPROVEMENTS.md, source
-  item). The Zig and Rust references use one flag per number, all numbers.
-  The 2× is mostly algorithm (§6).
+- **Result (large):** A 326, C 306, Go 275, Zig 266, Rust 276. Both
+  backends lose to all three.
+- **Same work now (§6, item 18).** The earlier 2× win came from the Nomen
+  source bit-packing its flags and sieving odd numbers only. Every language
+  now uses one flag per number, all i from 2, crossing off from 2·i. What
+  is left is codegen: C is 11% behind Zig even though clang proves the
+  bounds guard redundant (§1).
 
 ### lru — LRU cache over a hash map
 
@@ -439,23 +439,24 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 
 - **What it measures:** reads a FASTA sequence and reports nucleotide and
   k-mer frequencies.
-- **Result:** A 4.7, C 3.6, Go 16.3, Zig 5.6, Rust 6.6. Both backends pass.
-- **Not the same work.** The input is small enough that process start-up is
-  a large share. Also, Nomen counts each requested k-mer directly, while the
-  references build a full hash map for each k (§6).
+- **Result:** A 15.2, C 6.06, Go 11.9, Zig 5.49, Rust 6.59. C passes
+  (beats Go and Rust); A beats none.
+- **Same work now (§6, item 18).** Nomen builds a `Map<int, int>` per k,
+  like the references (it used to count each requested k-mer directly).
+  The input is small, so process start-up is still a large share. A's gap
+  to C is `Map` code generation: `find_slot` is a call on A (§4.7, §4.9).
 
 ### json-serde — parse and serialize a JSON document
 
 - **What it measures:** parses `sample.json` into a DOM n times and
   serializes it.
-- **Result (large):** A 204, C 75, Go 414, Zig 168, Rust 158.
-  - C beats all three.
+- **Result (large):** A 198, C 71.4, Go 298, Zig 122, Rust 71.7.
+  - C beats all three (ties Rust).
   - A beats only Go.
-- **Not the same work.** The references keep all n parsed documents alive,
-  serialize them and hash the result: their peak RSS is 155–281 MB, with
-  18–27 ms of page-fault system time. Nomen resets one tree per iteration
-  (1.8 MB peak RSS) and checks only the output length. Both A's loss and
-  C's win are against different work (§6).
+- **Same work now (§6, item 18).** Every language parses and serializes
+  per iteration, drops the document and sums the lengths. (The references
+  used to keep all n documents alive and hash one big array, at 155–281 MB
+  peak RSS.)
 - **Why A is slower than C on identical work (2.7×).** The profiles: A
   1,091 samples, C 392.
   - `json_skip_ws` is the top function on A (14.7%) and isn't visible on C,
@@ -473,7 +474,7 @@ large size, why it is slower where it is, and what would fix it. Numbers in
     (Now spliced on A too: §4.9.)
   - malloc/free/memset are about 10% on A, and about the same absolute
     time on C.
-- **Fixes:** §7 items 3–6, plus the fairness correction (item 18).
+- **Fixes:** §7 items 3–6.
 
 ### json-serde-typed — JSON into typed structs
 
@@ -1081,7 +1082,7 @@ measured.
 | 15  | mandelbrot: local lane arrays on C (**landed**)          | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
 | 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
 | 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
-| 18  | Benchmark fairness corrections                           | bench   | (makes the scoreboard honest)                         | S–M    |
+| 18  | Benchmark fairness corrections (**landed**)              | bench   | (makes the scoreboard honest)                         | S–M    |
 | 19  | `L`-prefixed local labels (**landed**)                   | A       | (profiling only)                                      | S–M    |
 
 S/M/L = small/medium/large. Details:
@@ -1323,6 +1324,10 @@ S/M/L = small/medium/large. Details:
       memory everywhere.
 18. **Fairness corrections** (§6).
     - No speed-up. Do these before declaring the goal met.
+    - **Landed:** every row without `-mt` runs the same algorithm,
+      single-threaded, in every language (§6, `bench/README.md`). The
+      nsieve, knucleotide and json-serde sections now describe the aligned
+      work and the scoreboard's numbers.
 19. **`L`-prefixed local labels.**
     - Where: the label emitters (`.while_N`, `end_N`, `else_N`, `.Lcb_N`),
       or one rename pass at the end of `build.ts`.
@@ -1348,9 +1353,9 @@ Targets are the reference to beat plus the 2% margin.
 | merkletrees      | C       | 688 → < 634 (Zig), −8%       | 10, 17                                                                                                          |
 | merkletrees      | A       | 973 → < 634 (Zig), −35%      | 6, 10, 17, 11                                                                                                   |
 | lru              | A       | 1,708 → < 1,062 (Rust), −38% | 1 (landed: −4%), 3–6, 14                                                                                        |
-| json-serde       | A       | 204 → < 155 (Rust), −24%     | 3–6 (and 18)                                                                                                    |
+| json-serde       | A       | 198 → < 120 (Zig), −40%      | 3–6, 11                                                                                                         |
 | json-serde-typed | A       | 101 → < 99 (Zig), −2%        | 4 or 5 alone should do it                                                                                       |
-| nsieve small     | A       | tie with Zig                 | any of 4–5 (row also needs item 18)                                                                             |
+| nsieve           | A, C    | 326/306 → < 270, −17%/−12%   | 4–5 (A); C needs a better sieve loop than clang gives it today                                                  |
 | nbody            | C       | 215 → < 173 (Zig), −20%      | 2 (landed: −14%), 9                                                                                             |
 | nbody            | A       | 213 → < 173 (Zig), −19%      | 16, 9                                                                                                           |
 | spectral-norm    | A, C    | tie → < 79                   | 9                                                                                                               |
