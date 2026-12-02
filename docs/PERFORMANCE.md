@@ -570,6 +570,14 @@ large size, why it is slower where it is, and what would fix it. Numbers in
     pidigits.
 - **Fixes:** §7 item 13 (subquadratic division, built on the existing
   Toom-3 multiply), plus items 7, 11 and 12 for the limb loops on A.
+- **Item 13 landed:** `div_to` now divides recursively (Burnikel–Ziegler)
+  once divisor and quotient both reach 120 limbs, bottoming out in Knuth D
+  at 60. Measured on large: A −15% (30.4 → 25.9 ms), C −30% (25.0 → 17.4
+  ms); small is flat. Division is now multiplication-bound: the top of A's
+  profile is `mul_to`'s schoolbook limb loop (the operands below
+  Karatsuba's 32-limb cut), so the remaining gap to Rust is the limb-loop
+  codegen (items 7, 11) rather than the division algorithm. The 2–3×
+  estimate was not reached.
 
 ### helloworld
 
@@ -1050,7 +1058,7 @@ measured.
 | 10  | Cheaper construction and destruction (**part landed**)   | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
 | 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
 | 12  | Carry chains as `adds` + `cinc` (**landed**)             | A       | pidigits (A) with 7; measured −13% (A)                | M      |
-| 13  | Subquadratic BigInt division                             | library | edigits (C); edigits (A) with 7, 11, 12               | M–L    |
+| 13  | Subquadratic BigInt division (**landed**)                | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
 | 14  | Map layout                                               | library | lru (A) with 1, 3–6                                   | M–L    |
 | 15  | mandelbrot: local lane arrays on the C arm               | source  | none expected (toward Zig/Rust)                       | S      |
 | 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A)                                             | L      |
@@ -1243,10 +1251,12 @@ S/M/L = small/medium/large. Details:
     - Still open: the borrow form (`cset lo` + `sub` → `sbc`), which no
       benchmark emits today.
 13. **Subquadratic division.**
-    - Where: `BigInt.div_to`. Use Burnikel–Ziegler recursive division above
-      roughly 60–100 limbs, built on `mul_toom3`, as math/big does.
-    - Gain: estimated 2–3× on edigits (both backends). It is the only item
-      that can make edigits pass.
+    - **Landed**: `BigInt.div_to` uses Burnikel–Ziegler recursive division
+      (`div_bz`, `div2n1n`, `div3n2n`) on `mul_to` above 120 limbs, with
+      Knuth D (`div_school`) as the base case below 60.
+    - Measured on edigits large: −15% (A), −30% (C). Not the estimated
+      2–3×: what remains is multiplication, mostly the schoolbook limb loop
+      on A. edigits still trails Rust on both backends.
 14. **Map layout.**
     - Where: `core/System/Map.nm` (`set`, `get_or`, `remove`, `find_slot`,
       `rehash`) and Set.

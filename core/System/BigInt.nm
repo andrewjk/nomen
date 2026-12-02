@@ -4,6 +4,14 @@
 // Measured crossover on this codegen: Karatsuba wins to ~300 limbs, parity
 // near 750, Toom-3 ~1.15x by 1500 (squaring, aarch64 -O2).
 const TOOM3_MIN_LIMBS = 600
+// Divisions whose divisor and quotient both have at least this many limbs
+// go through recursive Burnikel–Ziegler division (div_bz), which turns
+// the work into a few multiplications on the Karatsuba/Toom-3 path; the
+// recursion bottoms out in Knuth's Algorithm D (div_school) at
+// DIV_BZ_BASE_LIMBS. Measured on edigits: flat from 60/30 to 200/100
+// (Go's math/big uses 100 words for both).
+const DIV_BZ_MIN_LIMBS = 120
+const DIV_BZ_BASE_LIMBS = 60
 
 /**
  * An arbitrary-precision signed integer, for values too large for `int`. Arithmetic writes
@@ -1038,8 +1046,245 @@ pub mv struct BigInt {
 	 * Set this to `a / b` and `remainder` to `a % b`, truncating toward zero like `int`
 	 * division: the quotient takes the sign of `a * b` and the remainder the sign of `a`.
 	 **/
-	// Uses remainder's internal buffer as working space.
 	pub func div_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder { digits }) {
+		if b.len >= DIV_BZ_MIN_LIMBS && a.len - b.len >= DIV_BZ_MIN_LIMBS {
+			self.div_bz(a, b, ref remainder, a.eff_sign() * b.eff_sign(), a.eff_sign())
+			return
+		}
+		self.div_school(a, b, ref remainder)
+	}
+
+	/**
+	 * Internal: set this magnitude to `hi * B^shift + lo`, for non-negative `hi` and `lo`
+	 * with `lo < B^shift` (B = 2^64).
+	 **/
+	internal func combine_limbs = (ref self { digits }, BigInt hi, int shift, BigInt lo) {
+		var int total = hi.len + shift
+		if total < 1 {
+			total = 1
+		}
+		self.ensure(total)
+		self.clear(total)
+		var i = 0
+		while i < lo.len && i < shift; i += 1 {
+			self.set(i, lo.get(i))
+		}
+		i = 0
+		while i < hi.len; i += 1 {
+			self.set(shift + i, hi.get(i))
+		}
+		self.len = total
+		self.trim_len(self.data_ptr())
+		self.finish_sign(1)
+	}
+
+	/**
+	 * Internal: set this magnitude to `|src| << s`, for 0 <= s < 64.
+	 **/
+	internal func shl_bits = (ref self { digits }, BigInt src, int s) {
+		self.ensure(src.len + 1)
+		var uint64 carry = 0
+		var i = 0
+		while i < src.len; i += 1 {
+			const uint64 v = src.get(i)
+			self.set(i, (v << s) | carry)
+			if s > 0 {
+				carry = v >> (64 - s)
+			}
+		}
+		self.set(i, carry)
+		self.len = src.len + 1
+		self.trim_len(self.data_ptr())
+		self.finish_sign(1)
+	}
+
+	/**
+	 * Internal: set this magnitude to `|src| >> s`, for 0 <= s < 64.
+	 **/
+	internal func shr_bits = (ref self { digits }, BigInt src, int s) {
+		self.ensure(src.len + 1)
+		var uint64 carry = 0
+		var int i = src.len - 1
+		while i >= 0; i -= 1 {
+			const uint64 v = src.get(i)
+			self.set(i, (v >> s) | carry)
+			if s > 0 {
+				carry = v << (64 - s)
+			}
+		}
+		self.len = src.len
+		if self.len < 1 {
+			self.set(0, 0)
+			self.len = 1
+		}
+		self.trim_len(self.data_ptr())
+		self.finish_sign(1)
+	}
+
+	/**
+	 * Internal: set this to `B^n - 1` (n limbs of all ones).
+	 **/
+	internal func set_ones = (ref self { digits }, int n) {
+		self.ensure(n)
+		var i = 0
+		while i < n; i += 1 {
+			self.set(i, 18446744073709551615)
+		}
+		self.len = n
+		self.sign = 1
+	}
+
+	/**
+	 * Internal: recursive (Burnikel–Ziegler) division of magnitudes.
+	 **/
+	// Schoolbook division in base B^n, n = the divisor's limb count: the
+	// normalized dividend splits into n-limb chunks from the top, and each
+	// step divides (r * B^n + chunk) — a 2n-by-n division, since r < b —
+	// with div2n1n. The quotient chunks land at their limb offsets.
+	internal func div_bz = (
+		ref self { digits },
+		BigInt a,
+		BigInt b,
+		ref BigInt remainder { digits },
+		int q_sign,
+		int r_sign,
+	) {
+		// Normalize: shift so the divisor's top limb has its top bit set
+		// (the recursion's quotient estimates are then off by at most 2).
+		const uint64 v_top = b.get(b.len - 1)
+		var shift = 0
+		var uint64 clz_mask = 9223372036854775808
+		while (clz_mask & v_top) == 0 && shift < 63 {
+			shift += 1
+			clz_mask = clz_mask >> 1
+		}
+		var bn = BigInt()
+		bn.shl_bits(b, shift)
+		var an = BigInt()
+		an.shl_bits(a, shift)
+		const int n = bn.len
+		const int k = (an.len + n - 1) / n
+		self.ensure(k * n)
+		self.clear(k * n)
+		var r = BigInt()
+		r.set_zero()
+		var int i = k - 1
+		while i >= 0; i -= 1 {
+			var chunk = BigInt()
+			chunk.slice_limbs(an, i * n, n)
+			var t = BigInt()
+			t.combine_limbs(r, n, chunk)
+			var qd = BigInt()
+			var rd = BigInt()
+			qd.div2n1n(ref rd, t, bn, n)
+			var c = 0
+			while c < qd.len; c += 1 {
+				self.set(i * n + c, qd.get(c))
+			}
+			r.copy_from(rd)
+		}
+		self.len = k * n
+		self.trim_len(self.data_ptr())
+		self.finish_sign(q_sign)
+		remainder.shr_bits(r, shift)
+		remainder.finish_sign(r_sign)
+	}
+
+	/**
+	 * Internal: divide `a < B^n * b` by a normalized n-limb `b`.
+	 **/
+	// Burnikel–Ziegler 2n/1n step: split into halves and do two 3n/2n
+	// steps. An odd n pads both operands by one limb (exact: the quotient
+	// is unchanged and the remainder shifts back down).
+	internal func div2n1n = (ref self { digits }, ref BigInt rem { digits }, BigInt a, BigInt b, int n) {
+		if n <= DIV_BZ_BASE_LIMBS || a.len - n <= DIV_BZ_BASE_LIMBS {
+			self.div_school(a, b, ref rem)
+			return
+		}
+		var zero = BigInt()
+		zero.set_zero()
+		if n % 2 == 1 {
+			var ap = BigInt()
+			ap.combine_limbs(a, 1, zero)
+			var bp = BigInt()
+			bp.combine_limbs(b, 1, zero)
+			var rp = BigInt()
+			self.div2n1n(ref rp, ap, bp, n + 1)
+			rem.slice_limbs(rp, 1, rp.len)
+			return
+		}
+		const int half = n / 2
+		var b1 = BigInt()
+		b1.slice_limbs(b, half, n - half)
+		var b2 = BigInt()
+		b2.slice_limbs(b, 0, half)
+		var a12 = BigInt()
+		a12.slice_limbs(a, n, a.len)
+		var a3 = BigInt()
+		a3.slice_limbs(a, half, half)
+		var a4 = BigInt()
+		a4.slice_limbs(a, 0, half)
+		var q1 = BigInt()
+		var r1 = BigInt()
+		q1.div3n2n(ref r1, a12, a3, b, b1, b2, half)
+		var q2 = BigInt()
+		q2.div3n2n(ref rem, r1, a4, b, b1, b2, half)
+		self.combine_limbs(q1, half, q2)
+	}
+
+	/**
+	 * Internal: the Burnikel–Ziegler 3n/2n step.
+	 **/
+	// Divide (a12 * B^n + a3) by b = b1 * B^n + b2, given a12 < b: estimate
+	// the quotient from the top halves (a12 / b1), then correct with the
+	// b2 product — at most two add-backs for a normalized divisor.
+	internal func div3n2n = (
+		ref self { digits },
+		ref BigInt rem { digits },
+		BigInt a12,
+		BigInt a3,
+		BigInt b,
+		BigInt b1,
+		BigInt b2,
+		int n,
+	) {
+		var top = BigInt()
+		top.slice_limbs(a12, n, a12.len)
+		var r = BigInt()
+		if top.mag_cmp(b1) == 0 {
+			// The estimate saturates: q = B^n - 1, r = a12 - b1 * B^n + b1.
+			self.set_ones(n)
+			var zero = BigInt()
+			zero.set_zero()
+			var b1s = BigInt()
+			b1s.combine_limbs(b1, n, zero)
+			var d = BigInt()
+			d.sub_to(a12, b1s)
+			r.add_to(d, b1)
+		} else {
+			self.div2n1n(ref r, a12, b1, n)
+		}
+		var t = BigInt()
+		t.combine_limbs(r, n, a3)
+		var prod = BigInt()
+		var scratch = BigInt()
+		prod.mul_to(self, b2, ref scratch)
+		rem.sub_to(t, prod)
+		var one = BigInt(1)
+		while rem.eff_sign() < 0 {
+			var fix = BigInt()
+			fix.add_to(rem, b)
+			rem.copy_from(fix)
+			var qf = BigInt()
+			qf.sub_to(self, one)
+			self.copy_from(qf)
+		}
+	}
+
+	// Knuth's Algorithm D (and the single-limb fast path): the quadratic
+	// division, and the base case of div_bz. Uses remainder's internal
+	// buffer as working space.
+	internal func div_school = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder { digits }) {
 		const int q_sign = a.eff_sign() * b.eff_sign()
 		const int r_sign = a.eff_sign()
 		if b.len == 1 {

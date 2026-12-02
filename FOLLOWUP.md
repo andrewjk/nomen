@@ -849,3 +849,15 @@ and passing a named `mv enum` to a `mv` parameter now require `.copy()` (or
   owning per-iteration copy of each `mv` element, since a lambda could capture
   the borrow past its iteration (`is_loop_iterator` is exempt from the
   element-read error).
+
+## aarch64: detached daemon thread segfaults at process exit (flaky test)
+
+Recorded 2026-12-02. `test/daemon.test.ts` > "detach inside a nursery is
+not tracked by the join" segfaults intermittently: the program prints its
+line, then `main` returns while the detached `heartbeat` thread is still in
+its `while true { Time.sleep_ms(1000) }` loop. Built standalone, the binary
+crashes in about 6% of runs (21/400 and 28/400, both with and without the
+BigInt division change), so it predates that work. Likely a teardown race:
+process exit (static destructors / freeing globals such as the shared
+`sink` channel) while the daemon still references them. Not investigated
+further.

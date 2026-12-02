@@ -131,3 +131,70 @@ Console.write("\\n")
 		await build_and_check_output(input, "bigint_karatsuba_gate", "eq=1\n");
 	});
 });
+
+// Division identity: q*b + r == a, 0 <= |r| < |b|, r takes a's sign and q
+// the sign of a*b. Pins div_to's Burnikel–Ziegler path (DIV_BZ_MIN_LIMBS
+// = 120 for divisor and quotient) through the identity alone.
+const div_check = (a: string, b: string, tag: string) => `
+var BigInt q_${tag} = BigInt()
+var BigInt r_${tag} = BigInt()
+q_${tag}.div_to(${a}, ${b}, ref r_${tag})
+var BigInt qb_${tag} = BigInt()
+var BigInt s_${tag} = BigInt()
+qb_${tag}.mul_to(q_${tag}, ${b}, ref s_${tag})
+var BigInt back_${tag} = BigInt()
+back_${tag}.add_to(qb_${tag}, r_${tag})
+var BigInt ra_${tag} = BigInt()
+ra_${tag}.copy_from(r_${tag})
+ra_${tag}.sign = 1
+var BigInt ba_${tag} = BigInt()
+ba_${tag}.copy_from(${b})
+ba_${tag}.sign = 1
+var int ok_${tag} = 1
+if back_${tag}.cmp(${a}) != 0 {
+	ok_${tag} = 0
+}
+if r_${tag}.len > 1 && ra_${tag}.cmp(ba_${tag}) >= 0 {
+	ok_${tag} = 0
+}
+if r_${tag}.sign != 0 && r_${tag}.sign != ${a}.sign {
+	ok_${tag} = 0
+}
+if q_${tag}.len < 2 {
+	ok_${tag} = 0
+}
+Console.write(ok_${tag}.to_string())
+`;
+
+describe("BigInt Burnikel–Ziegler division", () => {
+	test("identity across even, odd and saturated divisor shapes", async () => {
+		const input = `
+${grow_to(1200, "x")}
+${grow_to(150, "y")}
+var BigInt scratch = BigInt()
+var BigInt ones = BigInt()
+ones.set_u64(18446744073709551615)
+// y has a power-of-two limb count from squaring; y*ones adds one limb (odd n).
+var BigInt yo = BigInt()
+yo.mul_to(y, ones, ref scratch)
+// Square of the divisor minus one: the quotient's top estimate saturates.
+var BigInt sq = BigInt()
+sq.mul_to(yo, yo, ref scratch)
+var BigInt one = BigInt(1)
+var BigInt sqm = BigInt()
+sqm.sub_to(sq, one)
+var BigInt big = BigInt()
+big.mul_to(sqm, sqm, ref scratch)
+var BigInt nx = BigInt()
+nx.sub_to(one, x)
+${div_check("x", "y", "a")}
+${div_check("x", "yo", "b")}
+${div_check("sqm", "yo", "c")}
+${div_check("big", "sqm", "d")}
+${div_check("nx", "yo", "e")}
+${div_check("x", "sqm", "f")}
+Console.write("\\n")
+`;
+		await build_and_check_output(input, "bigint_bz_div", "111111\n");
+	});
+});
