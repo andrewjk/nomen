@@ -87,6 +87,17 @@ test("adjacent float declares fuse to an unaligned pair load and .2d op", () => 
 	expect(code).toMatch(/fsub v\d+\.2d, v\d+\.2d, v\d+\.2d/);
 });
 
+test("lane-1 slot syncs extract with DUP, never a merging INS into v0", () => {
+	// `mov v0.d[0], vN.d[1]` would wait on v0's previous writer (in nbody an
+	// fsqrt/fdiv chain); `mov d0, vN.d[1]` writes the whole register.
+	const parsed = parse(read_bench_source("nbody"), system_lib, undefined, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+	const advance = code.slice(code.indexOf("\nadvance:"), code.indexOf("\noffset_momentum:"));
+	expect(advance).toMatch(/mov d0, v\d+\.d\[1\]\n+str d0, \[x29, #\d+\]/);
+	expect(advance).not.toMatch(/mov v0\.d\[0\], v\d+\.d\[1\]/);
+});
+
 test("the field RMW pair lowers to ldur q, .2d chain, stur q", () => {
 	const code = compile_pair_program(true);
 	// Load both old fields, one broadcast multiply, one .2d add, store both.

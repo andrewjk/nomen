@@ -322,7 +322,11 @@ function sync_lane1(vreg: string, b: string, status: BuildStatus): void {
 		if (!status.stack_offsets) status.stack_offsets = new Map();
 		status.stack_offsets.set(b, slot);
 	}
-	emit_asm(status, `mov v0.d[0], ${vreg}.d[1]\n`);
+	// `mov d0, vN.d[1]` (DUP) writes all of v0. The INS spelling
+	// (`mov v0.d[0], vN.d[1]`) merges into v0's other lane, so it waits on
+	// v0's previous writer, often a `fsqrt d0` / `fdiv` chain: in unrolled
+	// nbody that serialized every pair's sqrt chain (2x slower).
+	emit_asm(status, `mov d0, ${vreg}.d[1]\n`);
 	emit_asm(status, `str d0, [x29, #${slot}]\n`);
 }
 
