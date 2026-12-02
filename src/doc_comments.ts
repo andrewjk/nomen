@@ -63,11 +63,17 @@ export function attach_doc_comments(root: RootNode, source: string): void {
 	const nodes: BaseNode[] = [];
 	collect_documentable(root, nodes);
 	for (const node of nodes) {
-		// Nearest doc comment ending at or before this node's start.
-		let best: DocComment | undefined;
-		for (const doc of docs) {
-			if (doc.end <= node.start && (!best || doc.end > best.end)) best = doc;
+		// Nearest doc comment ending at or before this node's start. The
+		// docs come out of a left-to-right scan, so their ends strictly
+		// increase: binary-search the last one at or before `start`.
+		let lo = 0;
+		let hi = docs.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			if (docs[mid].end <= node.start) lo = mid + 1;
+			else hi = mid;
 		}
+		const best: DocComment | undefined = lo > 0 ? docs[lo - 1] : undefined;
 		// ...but only if nothing but whitespace, line comments, attributes and
 		// declaration modifiers sits between them — otherwise the doc belongs
 		// to an earlier declaration and would falsely leak across the
@@ -94,6 +100,17 @@ const DECLARATION_MODIFIERS = new Set([
 ]);
 
 function is_declaration_prefix(gap: string): boolean {
+	// Without a `//` comment or an `@attribute` nothing is stripped, so the
+	// gap's own words decide — and the first non-modifier settles it (the
+	// gap to a far-off doc comment spans whole declarations).
+	if (!gap.includes("/") && !gap.includes("@")) {
+		const re = /\S+/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(gap)) !== null) {
+			if (!DECLARATION_MODIFIERS.has(m[0])) return false;
+		}
+		return true;
+	}
 	const words = gap
 		.replace(/\/\/[^\n]*/g, "")
 		.replace(/@[A-Za-z_]\w*(\([^)]*\))?/g, "")

@@ -452,15 +452,38 @@ function rewrite_calls(
 function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
 	const derived = new Map<string, FunctionNode>();
 	const lists: BaseNode[][] = [];
-	const collect = (node: unknown, seen: Set<unknown>): void => {
-		if (!node || typeof node !== "object" || seen.has(node)) return;
-		seen.add(node);
+	// One walk both collects the derived functions (from the statement lists
+	// that hold them) and gathers the root references: it never descends
+	// into a derived function, so the nodes it visits are exactly those
+	// reachable from the roots without crossing a derived body (visit order
+	// doesn't change that set). A derived function reached only through a
+	// pointer, never from a list, is no root-skip node: its body is walked
+	// as a root afterwards, as the separate collect + refs walks did.
+	const skip = new Set<unknown>();
+	const named = new Set<string>();
+	const unlisted: FunctionNode[] = [];
+	let in_root = true;
+	const scan_fields = (record: Record<string, unknown>): void => {
+		for (const key in record) {
+			if (!Object.hasOwn(record, key)) continue;
+			const value = record[key];
+			if (key === "scope" || key === "parent") continue;
+			if (value && typeof value === "object") scan(value);
+		}
+	};
+	const scan = (node: unknown): void => {
+		if (!node || typeof node !== "object" || skip.has(node)) return;
+		skip.add(node);
 		if (Array.isArray(node)) {
-			for (const child of node) collect(child, seen);
+			for (const child of node) scan(child);
 			return;
 		}
 		const record = node as Record<string, unknown>;
-		if (Array.isArray(record.statements)) {
+		if (record.is_derived && record.enum_method_of && record.node_type === "func") {
+			unlisted.push(node as FunctionNode);
+			return;
+		}
+		if (in_root && Array.isArray(record.statements)) {
 			const list = record.statements as BaseNode[];
 			if (list.some((s) => (s as FunctionNode).is_derived && (s as FunctionNode).enum_method_of)) {
 				lists.push(list);
@@ -470,48 +493,63 @@ function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
 				}
 			}
 		}
-		for (const key in record) {
-			if (!Object.hasOwn(record, key)) continue;
-			const value = record[key];
-			if (key === "scope" || key === "parent") continue;
-			if (value && typeof value === "object") collect(value, seen);
+		const name = record.name;
+		if (typeof name === "string" && record.node_type !== "func" && name.startsWith("enum__")) {
+			named.add(name);
 		}
+		scan_fields(record);
 	};
-	collect(root, new Set());
+	scan(root);
 	if (!derived.size) return;
-	const refs = (node: unknown, out: Set<string>, skip: Set<unknown>): void => {
-		if (!node || typeof node !== "object" || skip.has(node)) return;
-		skip.add(node);
-		if (Array.isArray(node)) {
-			for (const child of node) refs(child, out, skip);
-			return;
-		}
-		const record = node as Record<string, unknown>;
-		if (
-			typeof record.name === "string" &&
-			record.node_type !== "func" &&
-			derived.has(record.name)
-		) {
-			out.add(record.name);
-		}
-		for (const key in record) {
-			if (!Object.hasOwn(record, key)) continue;
-			const value = record[key];
-			if (key === "scope" || key === "parent") continue;
-			if (value && typeof value === "object") refs(value, out, skip);
-		}
-	};
-	// Roots: everything except the derived bodies themselves.
+	in_root = false;
+	for (const struct of status.structs) scan(struct.functions);
+	// Derived functions outside every list were not skip nodes for the
+	// root walk: walk their bodies as roots (their own descendants may hold
+	// further unlisted ones, hence the growing loop).
+	for (let k = 0; k < unlisted.length; k++) {
+		const f = unlisted[k];
+		if (derived.get(f.name) !== f) scan_fields(f as unknown as Record<string, unknown>);
+	}
+	for (const f of derived.values()) skip.add(f);
 	const live = new Set<string>();
-	const skip = new Set<unknown>(derived.values());
-	refs(root, live, skip);
-	for (const struct of status.structs) refs(struct.functions, live, skip);
+	for (const name of named) if (derived.has(name)) live.add(name);
+	// Each live derived body is walked once more for the names it reaches.
+	// `skip` now holds every node the root walk visited plus all derived
+	// functions: a root-visited node only reaches names already live (or,
+	// through this derived body, names this same walk finds), so the walk
+	// stays inside the body instead of re-crossing the whole program
+	// through resolved-function pointers. The final live set is unchanged.
+	const root_skip = skip;
 	const queue = [...live];
 	while (queue.length) {
 		const name = queue.pop()!;
 		const found = new Set<string>();
-		const others = new Set<unknown>([...derived.values()].filter((f) => f.name !== name));
-		refs(derived.get(name), found, others);
+		const self = derived.get(name);
+		const visited = new Set<unknown>();
+		const refs_from = (node: unknown): void => {
+			if (!node || typeof node !== "object" || visited.has(node)) return;
+			if (node !== self && root_skip.has(node)) return;
+			visited.add(node);
+			if (Array.isArray(node)) {
+				for (const child of node) refs_from(child);
+				return;
+			}
+			const record = node as Record<string, unknown>;
+			if (
+				typeof record.name === "string" &&
+				record.node_type !== "func" &&
+				derived.has(record.name)
+			) {
+				found.add(record.name);
+			}
+			for (const key in record) {
+				if (!Object.hasOwn(record, key)) continue;
+				if (key === "scope" || key === "parent") continue;
+				const value = record[key];
+				if (value && typeof value === "object") refs_from(value);
+			}
+		};
+		refs_from(self);
 		for (const n of found) {
 			if (!live.has(n)) {
 				live.add(n);

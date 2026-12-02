@@ -40,7 +40,12 @@ export function stamp_known_null_field_writes(root: BaseNode): number {
 	const collect = (node: BaseNode): void => {
 		if (node.node_type === "struct") {
 			const s = node as StructNode;
-			if (!s.type_params?.length && !s.is_generic) structs.set(s.name, s);
+			// Only structs default_null_fields can answer non-empty for: a
+			// struct with no null-defaulted nullable field (or a class, or a
+			// custom #init) never yields a fact, so it needn't be looked up.
+			if (!s.type_params?.length && !s.is_generic && yields_null_fields(s)) {
+				structs.set(s.name, s);
+			}
 		}
 		for (const child of child_nodes(node)) collect(child);
 	};
@@ -55,7 +60,11 @@ export function stamp_known_null_field_writes(root: BaseNode): number {
 		for (const key in node) {
 			if (key === "parent" || key === "scope") continue;
 			const value = (node as unknown as Record<string, unknown>)[key];
-			if (Array.isArray(value) && value.some(is_ast_node)) {
+			// Only lists holding a declaration can start a fact.
+			if (
+				Array.isArray(value) &&
+				value.some((v) => is_ast_node(v) && (v as BaseNode).node_type === "declare")
+			) {
 				count += scan_list(value.filter(is_ast_node), structs);
 			}
 		}
@@ -111,6 +120,15 @@ function default_null_fields(
 		if (f.value === undefined || is_null_literal(f.value)) out.add(f.name);
 	}
 	return out;
+}
+
+/** Whether default_null_fields can return a non-empty set for `s`. */
+function yields_null_fields(s: StructNode): boolean {
+	if (s.is_class) return false;
+	if (s.functions?.some((f) => f.name === "#init" && f.has_body)) return false;
+	return (s.fields ?? []).some(
+		(f) => f.type?.is_nullable && (f.value === undefined || is_null_literal(f.value)),
+	);
 }
 
 function is_null_literal(node: BaseNode): boolean {

@@ -376,6 +376,11 @@ interface LiftShared {
 	/** Per-line `strip_comment(...).trim()` — every later classification
 	 *  reads these instead of re-stripping. */
 	stripped: string[];
+	/** Per-line index of the previous non-blank stripped line (-1: none).
+	 *  The entry-marker tests read it in O(1): their backward blank-line
+	 *  scans, inlined into the main loop, made V8 OSR the inner loop and
+	 *  deopt on every exit (~12k deopts on a 31k-line program). */
+	prev_nonblank: number[];
 	labels: Set<string>;
 	numeric_labels: Map<string, number[]>;
 	bl_targets: Set<string>;
@@ -395,9 +400,13 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 	const numeric_labels = new Map<string, number[]>();
 	const bl_targets = new Set<string>();
 	const stripped: string[] = [];
+	const prev_nonblank: number[] = [];
+	let last_nonblank = -1;
 	for (let i = 0; i < lines.length; i++) {
 		const t = strip_comment(lines[i]).trim();
 		stripped.push(t);
+		prev_nonblank.push(last_nonblank);
+		if (t) last_nonblank = i;
 		const lm = /^([A-Za-z_.$][\w.$]*):/.exec(t);
 		if (lm) labels.add(lm[1]);
 		const nm = /^(\d+):/.exec(t);
@@ -416,31 +425,43 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 	let flags_known = false;
 	let current_function = "<file>";
 	const at_function_boundary = new Set<string>();
+	// One error reporter for the whole scan (a closure per instruction line
+	// was a measurable share of this hot loop).
+	let err_line = 0;
+	const err = (message: string) =>
+		errors.push({
+			message: `${message} [in ${current_function}]`,
+			line: err_line + 1,
+			text: lines[err_line],
+		});
 
-	for (let i = 0; i < lines.length; i++) {
-		const raw = lines[i];
+	// The per-line scan is its own function so the outer loop holds no inner
+	// loops: inlined array builtins (find/some, the shape match) in the loop
+	// body made V8 OSR an inner loop and deopt on every exit (~12k deopts,
+	// ~100 ms on a 31k-line program).
+	const scan_line = (i: number): void => {
 		const t = stripped[i];
-		if (!t) continue;
+		if (!t) return;
 
 		// Alias (`_sym = sym`) and directives pass through.
-		if (is_alias_line(t)) continue;
+		if (is_alias_line(t)) return;
 		if (t.startsWith(".")) {
 			if (/^\.globl\s+/.test(t)) {
 				at_function_boundary.add(t.replace(/^\.globl\s+/, "").trim());
 			}
-			continue;
+			return;
 		}
 
 		const lm = /^([A-Za-z_.$][\w.$]*|\d+):(.*)$/.exec(t);
 		if (lm) {
 			const name = lm[1];
-			if (lm[2].trim()) continue; // label + data directive on one line
+			if (lm[2].trim()) return; // label + data directive on one line
 			// Any label is a control-flow merge point — incoming flag state is
 			// unknown regardless of whether it starts a new function.
 			flags_known = false;
 			// GNU numeric local labels are always LOCAL: never function
 			// entries, never bl/globl targets — they only reset flag state.
-			if (/^\d+$/.test(name)) continue;
+			if (/^\d+$/.test(name)) return;
 			// Function entries are non-dot labels reached as call targets,
 			// declared .globl, preceded by a section/alignment marker, or
 			// following the previous function's ret. Local labels (`.L…`,
@@ -451,8 +472,8 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 				!name.startsWith(".") &&
 				(bl_targets.has(name) ||
 					at_function_boundary.has(name) ||
-					prev_is_entry_marker(stripped, i) ||
-					prev_ends_function(stripped, i));
+					prev_is_entry_marker(stripped, prev_nonblank, i) ||
+					prev_ends_function(stripped, prev_nonblank, i));
 			if (is_entry) {
 				have_entry = true;
 				delta = 0;
@@ -461,7 +482,7 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 				have_entry = true;
 				current_function = name;
 			}
-			continue;
+			return;
 		}
 
 		if (!have_entry) {
@@ -469,20 +490,19 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 			current_function = "<file>";
 		}
 
-		const err = (message: string) =>
-			errors.push({ message: `${message} [in ${current_function}]`, line: i + 1, text: raw });
+		err_line = i;
 
 		const m = /^([a-z][a-z0-9.]*)\s*(.*)$/.exec(t);
 		if (!m) {
 			err(`unparseable instruction`);
-			continue;
+			return;
 		}
 		const op = m[1].toLowerCase();
 		const rest = m[2].trim();
 		const sig = MNEMONICS[op];
 		if (!sig) {
 			err(`unknown mnemonic '${op}'`);
-			continue;
+			return;
 		}
 
 		// Memoized parse (shared object — read-only here): the validator runs
@@ -498,9 +518,10 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 		}
 		if (!operands) {
 			err(`malformed operand(s) for '${op}'`);
-			continue;
+			return;
 		}
-		const labelish_count = operands.filter((o) => o.kind === "label").length;
+		let labelish_count = 0;
+		for (const o of operands) if (o.kind === "label") labelish_count++;
 
 		// Shape check against the mnemonic's allowed signatures.
 		if (!shape_matches(operands, sig.shapes)) {
@@ -509,7 +530,7 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 					.map((s) => s.join("/"))
 					.join(" | ")}`,
 			);
-			continue;
+			return;
 		}
 
 		// Flags discipline: conditional ops need flags established since the
@@ -544,9 +565,10 @@ function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 		// false-positives on ordinary two-path functions. Balance needs
 		// per-block dataflow — phase 2, on the lifted structure.
 		void delta;
-	}
+	};
+	for (let i = 0; i < lines.length; i++) scan_line(i);
 
-	return { lines, stripped, labels, numeric_labels, bl_targets, errors };
+	return { lines, stripped, prev_nonblank, labels, numeric_labels, bl_targets, errors };
 }
 
 export function validate_asm(code: string, options: ValidateAsmOptions = {}): LiftError[] {
@@ -784,9 +806,12 @@ function check_function_balance(fn: LiftedFunction, errors: LiftError[]): void {
 	// label → every definition line in order (Nf/Nb resolve directionally).
 	const named_labels = new Map<string, number>();
 	const numeric_labels = new Map<string, number[]>();
+	let last_nonblank = -1;
 	for (let i = 0; i < body.length; i++) {
 		const t = strip_comment(body[i].text).trim();
 		stripped_text.push(t);
+		const prev_nb = last_nonblank;
+		if (t) last_nonblank = i;
 		effects.push({ delta: null, branch: null, cond: false, ret: false, unknown_jump: false });
 		is_code.push(false);
 		entry_roots.push(false);
@@ -800,7 +825,7 @@ function check_function_balance(fn: LiftedFunction, errors: LiftError[]): void {
 				const repeated = named_labels.has(lm[1]);
 				if (!repeated) named_labels.set(lm[1], i);
 				entry_roots[i] =
-					!lm[1].startsWith(".") && (repeated || entry_marker_above(stripped_text, i, lm[1]));
+					!lm[1].startsWith(".") && (repeated || entry_marker_above(stripped_text, prev_nb, lm[1]));
 			}
 		}
 		if (!t) continue;
@@ -939,13 +964,11 @@ function check_function_balance(fn: LiftedFunction, errors: LiftError[]): void {
 	}
 }
 
-function prev_is_entry_marker(stripped: string[], i: number): boolean {
-	for (let j = i - 1; j >= 0; j--) {
-		const t = stripped[j];
-		if (!t) continue;
-		return t.startsWith(".p2align") || /^\.text$/.test(t);
-	}
-	return false;
+function prev_is_entry_marker(stripped: string[], prev_nonblank: number[], i: number): boolean {
+	const j = prev_nonblank[i];
+	if (j < 0) return false;
+	const t = stripped[j];
+	return t.startsWith(".p2align") || t === ".text";
 }
 
 /** True when a label starts a fresh sp-root: the first non-blank line above
@@ -953,24 +976,19 @@ function prev_is_entry_marker(stripped: string[], i: number): boolean {
  *  Mirrors prev_is_entry_marker plus the `.globl` arm — a `.globl` line
  *  between the marker and the label is why the lift keeps adjacent function
  *  entries in ONE body (only bl targets and marker-preceded labels cut). */
-function entry_marker_above(stripped: string[], i: number, name: string): boolean {
-	for (let j = i - 1; j >= 0; j--) {
-		const t = stripped[j];
-		if (!t) continue;
-		if (t.startsWith(".p2align") || /^\.text$/.test(t)) return true;
-		const gm = /^\.glob(?:al|l)\s+(\S+)$/.exec(t);
-		return gm !== null && gm[1] === name;
-	}
-	return false;
+function entry_marker_above(stripped: string[], prev_nb: number, name: string): boolean {
+	if (prev_nb < 0) return false;
+	const t = stripped[prev_nb];
+	if (t.startsWith(".p2align") || t === ".text") return true;
+	const gm = /^\.glob(?:al|l)\s+(\S+)$/.exec(t);
+	return gm !== null && gm[1] === name;
 }
 
-function prev_ends_function(stripped: string[], i: number): boolean {
-	for (let j = i - 1; j >= 0; j--) {
-		const t = stripped[j];
-		if (!t) continue;
-		return t === "ret" || t.startsWith(".data");
-	}
-	return false;
+function prev_ends_function(stripped: string[], prev_nonblank: number[], i: number): boolean {
+	const j = prev_nonblank[i];
+	if (j < 0) return false;
+	const t = stripped[j];
+	return t === "ret" || t.startsWith(".data");
 }
 
 function shape_matches(operands: Operand[], shapes: Pos[][]): boolean {
@@ -1020,7 +1038,13 @@ export function lift_functions(
 	code: string,
 	options: ValidateAsmOptions = {},
 ): { result: LiftResult } {
-	const { lines: lines_split, stripped, bl_targets, errors } = lift_shared(code, options);
+	const {
+		lines: lines_split,
+		stripped,
+		prev_nonblank,
+		bl_targets,
+		errors,
+	} = lift_shared(code, options);
 	const lines: AsmLine[] = [];
 	const functions: LiftedFunction[] = [];
 	let current: LiftedFunction | undefined;
@@ -1032,7 +1056,7 @@ export function lift_functions(
 			lm &&
 			!lm[2].trim() &&
 			!lm[1].startsWith(".") &&
-			(bl_targets.has(lm[1]) || prev_is_entry_marker(stripped, i));
+			(bl_targets.has(lm[1]) || prev_is_entry_marker(stripped, prev_nonblank, i));
 		if (is_global_label && lm) {
 			current = { name: lm[1], body: [] };
 			functions.push(current);
