@@ -1068,7 +1068,7 @@ measured.
 | 1   | Peephole on method bodies (**landed**)                   | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
 | 2   | C backend at `-O3` (**landed**)                          | C       | none alone (measured: nbody −14%)                     | XS     |
 | 3   | Finish the width fold (**landed**)                       | A       | none alone (measured neutral, ±2%)                    | S–M    |
-| 4   | Promote params/locals by loop-weighted reads             | A       | json-serde-typed (A); json-serde (A) with 3, 5, 6     | S–M    |
+| 4   | Promote params/locals by loop-weighted reads (**tried**) | A       | none: remainder measured neutral, not landed          | S–M    |
 | 5   | Literal operands in compares and branches (**landed**)   | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
 | 6   | Inline small leaf functions on A (**landed**)            | A       | none alone (measured in §4.9)                         | M      |
 | 7   | Branch-free BigInt limb loops (**landed**)               | library | none alone (measured, with 8: pidigits −8%)           | S      |
@@ -1132,6 +1132,16 @@ S/M/L = small/medium/large. Details:
    - Why: §4.7.
    - Gain: estimated 10–20% on the JSON benchmarks (A). `json_skip_ws`'s
      loop would go from about 30 instructions to about 10.
+   - **Mostly landed by other means; the remainder tried and dropped.** The
+     leaf-slot pass and the splices (§4.7, §4.9) already took
+     `json_skip_ws` and `Map.find_slot` out of the frame. What was left is
+     the parameter loop itself: admitting a parameter below `MIN_READS`
+     when it is loop-hot and never written (callee-saved, like
+     never-written locals), or caller-saved over a call-free, loop-free
+     range. That changed the asm of all 19 benchmarks, every output was
+     unchanged, and every timing was within ±1% (aarch64, interleaved, 11
+     rounds). Not worth an allocator change with no gain, so it was
+     reverted.
 5. **Literal operands in compares and branches** (§4.3).
    - Where: `emit_cond_branch` (`build_operation_node.ts:575`) and the
      literal staging in comparisons and arithmetic.
