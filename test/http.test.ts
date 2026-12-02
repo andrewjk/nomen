@@ -183,3 +183,94 @@ pub func main = () {
 		});
 	});
 });
+
+// https:// runs over Tls (System/Stream/Tls.nm) — the platform's TLS:
+// Network.framework on macOS, OpenSSL (loaded at run time) elsewhere. These
+// stay off the network: a refused loopback port fails with `connect`, and a
+// loopback server that answers in plain text fails the handshake with `tls`
+// (it holds the connection open, so the client sees its reply rather than a
+// reset). A real fetch from a public server runs only when
+// NOMEN_NETWORK_TESTS is set.
+describe("Https", () => {
+	test("https on a refused port, and a plain-text server, fail with connect and tls", async () => {
+		const input = `
+import System
+
+func serve_plain = (ref Tcp listener) {
+	var conn = listener.accept()
+	if conn.fd < 0 {
+		return
+	}
+	const hello = conn.recv(512)
+	if hello.length > 0 {
+		conn.send("HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\n\\r\\n")
+	}
+	var more = conn.recv(512)
+	while more.length > 0 {
+		more = conn.recv(512)
+	}
+	conn.close()
+}
+
+func outcome = (Result<string, HttpError> r, out string) {
+	var text = "body"
+	match r {
+		case .ok(body) {}
+		case .fail(e) {
+			text = "other"
+			match e {
+				case .connect -> text = "connect"
+				case .tls -> text = "tls"
+				case _ {}
+			}
+		}
+	}
+	return text
+}
+
+pub func main = () {
+	var refused = Http()
+	Console.write_line("\\{outcome(refused.get("https://127.0.0.1:1/"))} \\{refused.status}")
+	var listener = Tcp.listen(18094, 16)
+	if listener.fd < 0 {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		var handler = Fiber(serve_plain(ref listener)).start()
+		var h = Http()
+		Console.write_line("\\{outcome(h.get("https://127.0.0.1:18094/"))} \\{h.status}")
+		handler.wait()
+	}
+	listener.close()
+}
+`;
+		await build_and_check_output(input, "https_loopback_failures", "connect 0\ntls 0\n", true, {
+			audit: true,
+		});
+	});
+
+	test.skipIf(!process.env.NOMEN_NETWORK_TESTS)(
+		"https fetches a public page, and refuses an expired certificate",
+		async () => {
+			const input = `
+import System
+
+pub func main = () {
+	var h = Http()
+	match h.get("https://example.com/") {
+		case .ok(body) -> Console.write_line("\\{h.status} \\{body.contains("Example Domain")}")
+		case .fail(e) -> Console.write_line("failed")
+	}
+	match h.get("https://expired.badssl.com/") {
+		case .ok(body) -> Console.write_line("accepted?!")
+		case .fail(e) -> Console.write_line("refused")
+	}
+}
+`;
+			await build_and_check_output(input, "https_network", "200 true\nrefused\n", true, {
+				audit: true,
+			});
+		},
+	);
+});

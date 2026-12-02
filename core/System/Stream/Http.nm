@@ -1,8 +1,6 @@
 /**
- * A minimal HTTP/1.1 client built on Tcp.
- *
- * Plain `http://` only — no TLS (an `https://` URL cannot be served; use a
- * TLS proxy or wait for a TLS-capable transport). Construct an instance,
+ * A minimal HTTP/1.1 client built on Tcp, with `https://` over Tls (the
+ * platform's TLS, checking the server's certificate). Construct an instance,
  * call `get`/`post`, then read the `status` field for the response's status
  * code. Fallible calls return a `Result` whose error side is an `HttpError`;
  * `status` is 0 when DNS resolution or the connection fails.
@@ -11,7 +9,7 @@
  * the same `Http` code scales from one call to thousands of concurrent fibers.
  *
  * URLs may carry an explicit port (`http://host:8080/path`); the default is
- * 80 and the default path is `/`. `post` sends `body` with a
+ * 80 (443 for `https://`) and the default path is `/`. `post` sends `body` with a
  * `Content-Type: application/x-www-form-urlencoded` header and a matching
  * `Content-Length`; only the response body (after the blank header/body
  * separator line) is returned.
@@ -37,7 +35,8 @@ pub struct Http {
 	 * The failure code of the most recent request (internal; reported as an `HttpError`).
 	 **/
 	// Internal failure code from the most recent request: 0 = success,
-	// 1 = DNS resolution, 2 = socket creation, 3 = connect, 6 = send failed.
+	// 1 = DNS resolution, 2 = socket creation, 3 = connect, 6 = send failed,
+	// 7 = TLS handshake or certificate.
 	// Mirrors Tcp's codes on the connect path; the Result-returning wrappers
 	// map it to HttpError.
 	internal var last_error = 0
@@ -56,6 +55,9 @@ pub struct Http {
 			case err == 3 {
 				return HttpError.connect
 			}
+			case err == 7 {
+				return HttpError.tls
+			}
 			case _ {
 			return HttpError.other
 		}
@@ -72,10 +74,15 @@ pub struct Http {
 	// failure) and self->last_error, and returns the response body (empty string
 	// on failure).
 	internal func raw_exchange = (ref self {}, string method, string url, string body, mv out string) {
-		// Parse the URL: [http://]host[:port][/path]
+		// Parse the URL: [http[s]://]host[:port][/path]
 		var host_start = 0
+		var secure = false
 		if url.starts_with("http://") {
 			host_start = 7
+		}
+		if url.starts_with("https://") {
+			host_start = 8
+			secure = true
 		}
 		var int slash = url.index_of_from("/", host_start)
 		var int colon = url.index_of_from(":", host_start)
@@ -90,6 +97,9 @@ pub struct Http {
 			}
 		}
 		var port = 80
+		if secure {
+			port = 443
+		}
 		if name_end != host_end {
 			var string port_text = url.substring(name_end + 1, host_end)
 			port = int.parse(port_text)
@@ -100,43 +110,48 @@ pub struct Http {
 			path = url.substring(slash, url.length)
 		}
 
-		// Connect — parks a fiber while the handshake completes.
-		var Tcp conn = Tcp.connect(host, port)
-		if conn.fd < 0 {
-			self.status = 0
-			self.last_error = conn.last_error
-			return ""
-		}
-
 		// Build the request head.
 		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n"
 		if method.starts_with("P") {
-			request = request + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: \{body.length}\r\n\r\n"
+			request = request + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: \{body.length}\r\n\r\n" + body
 		} else {
 			request = request + "\r\n"
 		}
 
-		// Send — parks while the socket back-pressures.
-		var bool sent = conn.send(request)
-		if sent {
-			if method.starts_with("P") {
-				sent = conn.send(body)
-			}
-		}
-		if !sent {
-			conn.close()
-			self.status = 0
-			self.last_error = 6
-			return ""
-		}
-
-		// Receive until the peer closes (how Connection: close HTTP works).
+		// Connect, send and receive until the peer closes (how Connection:
+		// close HTTP works) — each step parks a fiber while it waits.
 		// (Named `wire`, not `response`: the aarch64 build-global moved-set is
 		// name-keyed, and a bare `return response` here would suppress the
 		// return-path free of get/post's own `response` local — see the
 		// FOLLOWUP.md entry.)
-		var string wire = conn.recv_all()
-		conn.close()
+		var wire = ""
+		if secure {
+			var conn = Tls.connect(host, port)
+			if !conn.is_open() {
+				self.status = 0
+				self.last_error = conn.last_error
+				return ""
+			}
+			if !conn.send(request) {
+				self.status = 0
+				self.last_error = 6
+				return ""
+			}
+			wire = conn.recv_all()
+		} else {
+			var conn = Tcp.connect(host, port)
+			if conn.fd < 0 {
+				self.status = 0
+				self.last_error = conn.last_error
+				return ""
+			}
+			if !conn.send(request) {
+				self.status = 0
+				self.last_error = 6
+				return ""
+			}
+			wire = conn.recv_all()
+		}
 
 		self.last_error = 0
 		// Status line: "HTTP/1.x NNN ..." — the code lives at bytes 9..12.

@@ -11,7 +11,8 @@
  *
  * Cases map from the request lifecycle: `dns` (hostname resolution failed),
  * `socket` (the socket could not be created), `connect` (the connection was
- * refused or timed out), `other` (anything else).
+ * refused or timed out), `tls` (the TLS handshake failed, or the server's
+ * certificate wasn't trusted), `other` (anything else).
  **/
 pub enum HttpError {
 	/**
@@ -26,6 +27,10 @@ pub enum HttpError {
 	 * The connection was refused or timed out.
 	 **/
 	case connect
+	/**
+	 * The TLS handshake failed, or the server's certificate wasn't trusted.
+	 **/
+	case tls
 	/**
 	 * Any other failure.
 	 **/

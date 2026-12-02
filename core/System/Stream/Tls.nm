@@ -1,0 +1,532 @@
+// Tls — a TLS client connection, using the platform's own TLS.
+//
+// On macOS the connection is a Network.framework `nw_connection` (which also
+// does DNS and TCP), so certificate checking, the root store and TLS 1.2/1.3
+// are the OS's. Its callbacks run on a private dispatch queue and signal a
+// pipe that the caller waits on through the netpoller hook
+// (`__nomen_io_wait`), so a fiber parks instead of blocking a worker — the
+// same discipline as Tcp.
+//
+// Elsewhere (Linux) the connection is a non-blocking Tcp socket wrapped in
+// OpenSSL. libssl is loaded at run time (dlopen), so builds need neither its
+// headers nor its library, and a machine without it gets a `tls` failure
+// instead of a link error. `NOMEN_LIBSSL` names the library when it isn't
+// one of the usual sonames. The peer's certificate is verified against the
+// default trust store and the host name.
+//
+// The method bodies are C (compiled directly on the C backend, and via the
+// linked companion on aarch64) — OS interop, like Tcp. The JS backend has no
+// sockets, so there is no JS arm.
+
+/**
+ * A TLS client connection. `Tls.connect` opens it (checking the server's certificate
+ * against the system's trusted roots and the host name), `send` and `recv_all` transfer
+ * data, and the connection closes when the value goes out of scope (or by `close`).
+ *
+ * Waits never block a shared worker: inside a fiber the task parks until the connection is
+ * ready, and on a plain thread the call blocks.
+ *
+ * ```
+ * var conn = Tls.connect("example.com", 443)
+ * if conn.is_open() {
+ *     const sent = conn.send("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+ *     const reply = conn.recv_all()
+ * }
+ * ```
+ **/
+pub mv struct Tls {
+	/**
+	 * The platform connection (a pointer), or 0 when closed.
+	 **/
+	internal var uint64 handle = 0
+	/**
+	 * Why the last operation failed: 0 ok, 1 DNS lookup, 2 socket creation, 3 connect, 7 TLS
+	 * handshake or certificate.
+	 **/
+	pub var last_error = 0
+
+	/**
+	 * Close the connection if it is still open. Runs automatically when the value goes out
+	 * of scope.
+	 **/
+	pub func #destroy = (self) {
+		Tls.close_handle(self.handle)
+	}
+
+	/**
+	 * Close the connection now. Does nothing if it is already closed.
+	 **/
+	pub func close = (ref self {}) {
+		Tls.close_handle(self.handle)
+		self.handle = 0
+	}
+
+	/**
+	 * Whether the connection is open.
+	 **/
+	pub func is_open = (self, out bool) => self.handle != 0
+
+	/**
+	 * Open a TLS connection to `host` on `port`. Check `is_open()` (or `last_error == 0`)
+	 * for success.
+	 **/
+	pub func connect = (string host, int port, mv out Tls) {
+		var t = Tls()
+		// Network.framework connects by itself; elsewhere the handshake runs over
+		// a Tcp socket that the TLS handle takes over.
+		var fd = -1
+		#if META.platform != "macos" {
+			fd = Tcp.socket_fd()
+			if fd < 0 {
+				t.last_error = 2
+				return t
+			}
+			const connect_err = Tcp.connect_to(fd, host, port)
+			if connect_err != 0 {
+				Tcp.close_fd(fd)
+				t.last_error = connect_err
+				return t
+			}
+		}
+		const handle = Tls.open_handle(host, port, fd)
+		const err = Tls.handle_error(handle)
+		if err != 0 {
+			Tls.close_handle(handle)
+			t.last_error = err
+			return t
+		}
+		t.handle = handle
+		return t
+	}
+
+	/**
+	 * Send all of `data`. Returns false on error or cancellation.
+	 **/
+	pub func send = (ref self {}, string data, out bool) {
+		if self.handle == 0 {
+			return false
+		}
+		return Tls.send_handle(self.handle, data)
+	}
+
+	/**
+	 * Receive everything until the peer closes the connection (as `Connection: close` HTTP
+	 * does).
+	 **/
+	pub func recv_all = (ref self {}, mv out string) {
+		if self.handle == 0 {
+			return ""
+		}
+		return Tls.recv_all_handle(self.handle)
+	}
+
+	// ---- raw helpers (int-shaped, so the wrappers above build the Tls) ----
+
+	/**
+	 * Low-level: start a connection and return its handle (never 0). `fd` is a connected
+	 * socket to take over, or -1 to let the platform connect. Read the outcome with
+	 * `handle_error`.
+	 **/
+	internal func open_handle = (string host, int port, int fd, out uint64) {
+		#if META.arch != "js" {
+			#if META.platform == "macos" {
+				#raw("c", "file") {
+					#include <dispatch/dispatch.h>
+					#include <stdatomic.h>
+					#include <stdbool.h>
+					#include <stdint.h>
+					#include <stdio.h>
+					#include <stdlib.h>
+					#include <string.h>
+					#include <unistd.h>
+					// Link what this needs from here, whatever the link command
+					// says: Network.framework, and the ObjC runtime its objects
+					// and blocks use.
+					__asm__(".linker_option \"-framework\", \"Network\"");
+					__asm__(".linker_option \"-lobjc\"");
+
+					// The few Network.framework calls this uses, declared here rather
+					// than through <Network/Network.h>: that header pulls in MacTypes,
+					// whose `Point`/`Size`/`Rect` typedefs collide with user structs
+					// of those names in every program that links the library. The
+					// objects are opaque pointers; the enum values are the SDK's.
+					typedef void *nw_connection_t;
+					typedef void *nw_endpoint_t;
+					typedef void *nw_parameters_t;
+					typedef void *nw_error_t;
+					typedef void *nw_content_context_t;
+					typedef int nw_connection_state_t;
+					enum {
+						nw_connection_state_waiting = 1,
+						nw_connection_state_ready = 3,
+						nw_connection_state_failed = 4,
+					};
+					enum {
+						nw_error_domain_dns = 2,
+						nw_error_domain_tls = 3,
+					};
+					extern void (^_nw_parameters_configure_protocol_default_configuration)(void *options);
+					extern nw_content_context_t _nw_content_context_default_message;
+					extern nw_endpoint_t nw_endpoint_create_host(const char *hostname, const char *port);
+					extern nw_parameters_t nw_parameters_create_secure_tcp(void (^configure_tls)(void *options), void (^configure_tcp)(void *options));
+					extern nw_connection_t nw_connection_create(nw_endpoint_t endpoint, nw_parameters_t parameters);
+					extern void nw_connection_set_queue(nw_connection_t connection, dispatch_queue_t queue);
+					extern void nw_connection_set_state_changed_handler(nw_connection_t connection, void (^handler)(nw_connection_state_t state, nw_error_t error));
+					extern void nw_connection_start(nw_connection_t connection);
+					extern void nw_connection_cancel(nw_connection_t connection);
+					extern void nw_connection_send(nw_connection_t connection, dispatch_data_t content, nw_content_context_t context, bool is_complete, void (^completion)(nw_error_t error));
+					extern void nw_connection_receive(nw_connection_t connection, uint32_t minimum_incomplete_length, uint32_t maximum_length, void (^completion)(dispatch_data_t content, nw_content_context_t context, bool is_complete, nw_error_t error));
+					extern int nw_error_get_error_domain(nw_error_t error);
+					extern void nw_release(void *object);
+
+					typedef struct nomen_tls {
+						nw_connection_t conn;
+						dispatch_queue_t queue;
+						int pipe_r, pipe_w;
+						_Atomic int flag;
+						int err;
+						char *buf;
+						long len, cap;
+						int eof;
+					} nomen_tls;
+
+					// A callback finished: record it and wake the waiter.
+					static void nomen_tls_signal(nomen_tls *t) {
+						atomic_store(&t->flag, 1);
+						char b = 1;
+						(void)write(t->pipe_w, &b, 1);
+					}
+
+					// Wait (parking a fiber) until a callback signals. 0 = cancelled.
+					static int nomen_tls_wait(nomen_tls *t) {
+						while (!atomic_load(&t->flag)) {
+							if (!__nomen_io_wait(t->pipe_r, 0)) return 0;
+							char b[16];
+							(void)read(t->pipe_r, b, sizeof(b));
+						}
+						atomic_store(&t->flag, 0);
+						return 1;
+					}
+
+					static int nomen_tls_error_code(nw_error_t e) {
+						if (!e) return 3;
+						switch (nw_error_get_error_domain(e)) {
+							case nw_error_domain_dns: return 1;
+							case nw_error_domain_tls: return 7;
+							default: return 3;
+						}
+					}
+
+					static nomen_tls *nomen_tls_open(const char *host, long port, int fd) {
+						(void)fd;
+						nomen_tls *t = calloc(1, sizeof(nomen_tls));
+						int fds[2];
+						if (pipe(fds) != 0) {
+							t->pipe_r = t->pipe_w = -1;
+							t->err = 2;
+							return t;
+						}
+						t->pipe_r = fds[0];
+						t->pipe_w = fds[1];
+						char portstr[16];
+						snprintf(portstr, sizeof(portstr), "%ld", port);
+						nw_endpoint_t ep = nw_endpoint_create_host(host, portstr);
+						nw_parameters_t params = nw_parameters_create_secure_tcp(
+							_nw_parameters_configure_protocol_default_configuration,
+							_nw_parameters_configure_protocol_default_configuration);
+						t->conn = nw_connection_create(ep, params);
+						nw_release(ep);
+						nw_release(params);
+						t->queue = dispatch_queue_create("nomen.tls", DISPATCH_QUEUE_SERIAL);
+						nw_connection_set_queue(t->conn, t->queue);
+						__block int settled = 0;
+						nw_connection_set_state_changed_handler(t->conn, ^(nw_connection_state_t state, nw_error_t error) {
+							if (settled) return;
+							if (state == nw_connection_state_ready) {
+								settled = 1;
+								t->err = 0;
+								nomen_tls_signal(t);
+							} else if (state == nw_connection_state_failed || state == nw_connection_state_waiting) {
+								// `waiting` means no route right now (refused, no
+								// network): report it rather than wait forever.
+								settled = 1;
+								t->err = nomen_tls_error_code(error);
+								nomen_tls_signal(t);
+							}
+						});
+						nw_connection_start(t->conn);
+						if (!nomen_tls_wait(t)) t->err = 3;
+						return t;
+					}
+
+					static int nomen_tls_send(nomen_tls *t, const char *p, long n) {
+						dispatch_data_t d = dispatch_data_create(p, (size_t)n, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+						__block int ok = 0;
+						nw_connection_send(t->conn, d, _nw_content_context_default_message, true, ^(nw_error_t error) {
+							ok = error == NULL;
+							nomen_tls_signal(t);
+						});
+						dispatch_release(d);
+						if (!nomen_tls_wait(t)) return 0;
+						return ok;
+					}
+
+					static void nomen_tls_append(nomen_tls *t, const void *p, size_t n) {
+						if (t->len + (long)n + 1 > t->cap) {
+							long cap = t->cap ? t->cap : 4096;
+							while (cap < t->len + (long)n + 1) cap *= 2;
+							t->buf = realloc(t->buf, (size_t)cap);
+							t->cap = cap;
+						}
+						memcpy(t->buf + t->len, p, n);
+						t->len += (long)n;
+					}
+
+					static char *nomen_tls_recv_all(nomen_tls *t, long *out_len) {
+						while (!t->eof) {
+							nw_connection_receive(t->conn, 1, UINT32_MAX, ^(dispatch_data_t content, nw_content_context_t context, bool complete, nw_error_t error) {
+								(void)context;
+								if (content) {
+									dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *bytes, size_t size) {
+										(void)region;
+										(void)offset;
+										nomen_tls_append(t, bytes, size);
+										return true;
+									});
+								}
+								if (complete || error || !content) t->eof = 1;
+								nomen_tls_signal(t);
+							});
+							if (!nomen_tls_wait(t)) break;
+						}
+						char *r = t->buf;
+						long n = t->len;
+						if (!r) {
+							r = malloc(1);
+							n = 0;
+						}
+						r[n] = 0;
+						*out_len = n;
+						t->buf = NULL;
+						t->len = t->cap = 0;
+						return r;
+					}
+
+					static void nomen_tls_close(nomen_tls *t) {
+						if (!t) return;
+						if (t->conn) {
+							nw_connection_cancel(t->conn);
+							nw_release(t->conn);
+						}
+						if (t->queue) dispatch_release(t->queue);
+						if (t->pipe_r >= 0) close(t->pipe_r);
+						if (t->pipe_w >= 0) close(t->pipe_w);
+						free(t->buf);
+						free(t);
+					}
+				}
+			} else {
+				#raw("c", "file") {
+					#include <dlfcn.h>
+					#include <stdint.h>
+					#include <stdlib.h>
+					#include <string.h>
+					#include <unistd.h>
+
+					// OpenSSL 1.1+/3.x, loaded at run time.
+					static struct {
+						int loaded; // 0 untried, 1 ok, -1 unavailable
+						const void *(*TLS_client_method)(void);
+						void *(*SSL_CTX_new)(const void *);
+						int (*SSL_CTX_set_default_verify_paths)(void *);
+						void (*SSL_CTX_set_verify)(void *, int, void *);
+						void (*SSL_CTX_free)(void *);
+						void *(*SSL_new)(void *);
+						int (*SSL_set_fd)(void *, int);
+						long (*SSL_ctrl)(void *, int, long, void *);
+						int (*SSL_set1_host)(void *, const char *);
+						int (*SSL_connect)(void *);
+						int (*SSL_write)(void *, const void *, int);
+						int (*SSL_read)(void *, void *, int);
+						int (*SSL_get_error)(const void *, int);
+						int (*SSL_shutdown)(void *);
+						void (*SSL_free)(void *);
+					} nomen_ossl;
+
+					static int nomen_ossl_load(void) {
+						if (nomen_ossl.loaded) return nomen_ossl.loaded > 0;
+						const char *names[] = { getenv("NOMEN_LIBSSL"), "libssl.so.3", "libssl.so.1.1", "libssl.so" };
+						void *lib = NULL;
+						for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]) && !lib; i++) {
+							if (names[i]) lib = dlopen(names[i], RTLD_NOW);
+						}
+						nomen_ossl.loaded = -1;
+						if (!lib) return 0;
+						#define NOMEN_OSSL_SYM(name) if (!(*(void **)&nomen_ossl.name = dlsym(lib, #name))) return 0;
+						NOMEN_OSSL_SYM(TLS_client_method)
+						NOMEN_OSSL_SYM(SSL_CTX_new)
+						NOMEN_OSSL_SYM(SSL_CTX_set_default_verify_paths)
+						NOMEN_OSSL_SYM(SSL_CTX_set_verify)
+						NOMEN_OSSL_SYM(SSL_CTX_free)
+						NOMEN_OSSL_SYM(SSL_new)
+						NOMEN_OSSL_SYM(SSL_set_fd)
+						NOMEN_OSSL_SYM(SSL_ctrl)
+						NOMEN_OSSL_SYM(SSL_set1_host)
+						NOMEN_OSSL_SYM(SSL_connect)
+						NOMEN_OSSL_SYM(SSL_write)
+						NOMEN_OSSL_SYM(SSL_read)
+						NOMEN_OSSL_SYM(SSL_get_error)
+						NOMEN_OSSL_SYM(SSL_shutdown)
+						NOMEN_OSSL_SYM(SSL_free)
+						#undef NOMEN_OSSL_SYM
+						nomen_ossl.loaded = 1;
+						return 1;
+					}
+
+					// Wait for what OpenSSL asked for. 1 = retry, 0 = a real failure
+					// (or cancellation).
+					static int nomen_ossl_retry(void *ssl, int fd, int rc) {
+						int e = nomen_ossl.SSL_get_error(ssl, rc);
+						if (e == 2 /* SSL_ERROR_WANT_READ */) return __nomen_io_wait(fd, 0);
+						if (e == 3 /* SSL_ERROR_WANT_WRITE */) return __nomen_io_wait(fd, 1);
+						return 0;
+					}
+
+					typedef struct nomen_tls {
+						void *ctx, *ssl;
+						int fd;
+						int err;
+					} nomen_tls;
+
+					// `fd` is a connected non-blocking socket; the handle owns it.
+					static nomen_tls *nomen_tls_open(const char *host, long port, int fd) {
+						(void)port;
+						nomen_tls *t = calloc(1, sizeof(nomen_tls));
+						t->fd = fd;
+						t->err = 7;
+						if (!nomen_ossl_load()) return t;
+						t->ctx = nomen_ossl.SSL_CTX_new(nomen_ossl.TLS_client_method());
+						if (!t->ctx) return t;
+						nomen_ossl.SSL_CTX_set_default_verify_paths(t->ctx);
+						nomen_ossl.SSL_CTX_set_verify(t->ctx, 1 /* SSL_VERIFY_PEER */, NULL);
+						t->ssl = nomen_ossl.SSL_new(t->ctx);
+						if (!t->ssl) return t;
+						nomen_ossl.SSL_set_fd(t->ssl, fd);
+						// SNI (SSL_set_tlsext_host_name is a macro over SSL_ctrl).
+						nomen_ossl.SSL_ctrl(t->ssl, 55, 0, (void *)host);
+						nomen_ossl.SSL_set1_host(t->ssl, host);
+						for (;;) {
+							int rc = nomen_ossl.SSL_connect(t->ssl);
+							if (rc == 1) {
+								t->err = 0;
+								return t;
+							}
+							if (!nomen_ossl_retry(t->ssl, fd, rc)) return t;
+						}
+					}
+
+					static int nomen_tls_send(nomen_tls *t, const char *p, long n) {
+						long off = 0;
+						while (off < n) {
+							int rc = nomen_ossl.SSL_write(t->ssl, p + off, (int)(n - off));
+							if (rc > 0) {
+								off += rc;
+								continue;
+							}
+							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+						}
+						return 1;
+					}
+
+					static char *nomen_tls_recv_all(nomen_tls *t, long *out_len) {
+						long len = 0, cap = 8192;
+						char *buf = malloc((size_t)cap);
+						for (;;) {
+							if (len + 4097 > cap) {
+								cap *= 2;
+								buf = realloc(buf, (size_t)cap);
+							}
+							int rc = nomen_ossl.SSL_read(t->ssl, buf + len, 4096);
+							if (rc > 0) {
+								len += rc;
+								continue;
+							}
+							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) break;
+						}
+						buf[len] = 0;
+						*out_len = len;
+						return buf;
+					}
+
+					static void nomen_tls_close(nomen_tls *t) {
+						if (!t) return;
+						if (t->ssl) {
+							nomen_ossl.SSL_shutdown(t->ssl);
+							nomen_ossl.SSL_free(t->ssl);
+						}
+						if (t->ctx) nomen_ossl.SSL_CTX_free(t->ctx);
+						if (t->fd >= 0) close(t->fd);
+						free(t);
+					}
+				}
+			}
+		}
+		#if META.arch != "js" {
+			#raw("c") {
+				// A NUL-terminated copy of the host for the C APIs.
+				char *name = malloc((size_t)host.len + 1);
+				memcpy(name, host.ptr, (size_t)host.len);
+				name[host.len] = 0;
+				nomen_tls *t = nomen_tls_open(name, port, (int)fd);
+				free(name);
+				return (unsigned long long)(uintptr_t)t;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: the outcome of `open_handle` (0 ok, or an error code).
+	 **/
+	internal func handle_error = (uint64 handle, out int) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return ((nomen_tls *)(uintptr_t)handle)->err;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: send all of `data` on a connection. Returns false on failure.
+	 **/
+	internal func send_handle = (uint64 handle, string data, out bool) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return nomen_tls_send((nomen_tls *)(uintptr_t)handle, data.ptr, data.len) != 0;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: receive everything until the peer closes the connection.
+	 **/
+	internal func recv_all_handle = (uint64 handle, mv out string) {
+		#if META.arch != "js" {
+			#raw("c") {
+				long n = 0;
+				char *buf = nomen_tls_recv_all((nomen_tls *)(uintptr_t)handle, &n);
+				return (nomen_string){ buf, n };
+			}
+		}
+	}
+
+	/**
+	 * Low-level: close a connection and free its handle (0 is ignored).
+	 **/
+	internal func close_handle = (uint64 handle) {
+		#if META.arch != "js" {
+			#raw("c") {
+				if (handle) nomen_tls_close((nomen_tls *)(uintptr_t)handle);
+			}
+		}
+	}
+}
