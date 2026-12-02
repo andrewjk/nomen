@@ -1063,27 +1063,27 @@ failing rows each one flips. "Flips" names rows expected to move from ✗ to ✓
 on that backend. Gains are estimates from the evidence above unless marked
 measured.
 
-| #   | Change                                                   | Backend | What it flips (with the items noted)                  | Effort |
-| --- | -------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
-| 1   | Peephole on method bodies (**landed**)                   | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
-| 2   | C backend at `-O3` (**landed**)                          | C       | none alone (measured: nbody −14%)                     | XS     |
-| 3   | Finish the width fold (**landed**)                       | A       | none alone (measured neutral, ±2%)                    | S–M    |
-| 4   | Promote params/locals by loop-weighted reads (**tried**) | A       | none: remainder measured neutral, not landed          | S–M    |
-| 5   | Literal operands in compares and branches (**landed**)   | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
-| 6   | Inline small leaf functions on A (**landed**)            | A       | none alone (measured in §4.9)                         | M      |
-| 7   | Branch-free BigInt limb loops (**landed**)               | library | none alone (measured, with 8: pidigits −8%)           | S      |
-| 8   | Loop-carried registers; no dead frame addrs (**landed**) | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
-| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)      | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
-| 10  | Cheaper construction and destruction (**part landed**)   | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
-| 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
-| 12  | Carry chains as `adds` + `cinc` (**landed**)             | A       | pidigits (A) with 7; measured −13% (A)                | M      |
-| 13  | Subquadratic BigInt division (**landed**)                | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
-| 14  | Map layout (**first step landed**)                       | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
-| 15  | mandelbrot: local lane arrays on C (**landed**)          | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
-| 16  | Full unrolling + SLP of small constant loop nests        | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
-| 17  | Header (`_vt`) elision                                   | A, C    | merkletrees (C) with 10                               | L      |
-| 18  | Benchmark fairness corrections (**landed**)              | bench   | (makes the scoreboard honest)                         | S–M    |
-| 19  | `L`-prefixed local labels (**landed**)                   | A       | (profiling only)                                      | S–M    |
+| #   | Change                                                        | Backend | What it flips (with the items noted)                  | Effort |
+| --- | ------------------------------------------------------------- | ------- | ----------------------------------------------------- | ------ |
+| 1   | Peephole on method bodies (**landed**)                        | A       | none alone (measured −4–6% on pidigits, lru, edigits) | S      |
+| 2   | C backend at `-O3` (**landed**)                               | C       | none alone (measured: nbody −14%)                     | XS     |
+| 3   | Finish the width fold (**landed**)                            | A       | none alone (measured neutral, ±2%)                    | S–M    |
+| 4   | Promote params/locals by loop-weighted reads (**tried**)      | A       | none: remainder measured neutral, not landed          | S–M    |
+| 5   | Literal operands in compares and branches (**landed**)        | A       | none alone (measured −1–3% on pidigits, fannkuch)     | S      |
+| 6   | Inline small leaf functions on A (**landed**)                 | A       | none alone (measured in §4.9)                         | M      |
+| 7   | Branch-free BigInt limb loops (**landed**)                    | library | none alone (measured, with 8: pidigits −8%)           | S      |
+| 8   | Loop-carried registers; no dead frame addrs (**landed**)      | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
+| 9   | Mirror spectral-norm's 4-lane blocking (**landed**)           | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
+| 10  | Cheaper construction and destruction (**part landed**)        | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 11  | Loop passes on multi-block loops (**tried**)                  | A       | none: unroll extension measured neutral, not landed   | L      |
+| 12  | Carry chains as `adds` + `cinc` (**landed**)                  | A       | pidigits (A) with 7; measured −13% (A)                | M      |
+| 13  | Subquadratic BigInt division (**landed**)                     | library | none alone (measured −15% (A), −30% (C) on edigits)   | M–L    |
+| 14  | Map layout (**first step landed**)                            | library | none alone (measured −5% (A), −4% (C) on lru)         | M–L    |
+| 15  | mandelbrot: local lane arrays on C (**landed**)               | source  | none alone (measured −36% (C); mandelbrot-mt −50%)    | S      |
+| 16  | Full unrolling + SLP of small constant loop nests (**tried**) | A       | nbody (A); unrolling alone measured +16% (needs SLP)  | L      |
+| 17  | Header (`_vt`) elision (**deferred**)                         | A, C    | merkletrees (C) with 10                               | L      |
+| 18  | Benchmark fairness corrections (**landed**)                   | bench   | (makes the scoreboard honest)                         | S–M    |
+| 19  | `L`-prefixed local labels (**landed**)                        | A       | (profiling only)                                      | S–M    |
 
 S/M/L = small/medium/large. Details:
 
@@ -1284,8 +1284,20 @@ S/M/L = small/medium/large. Details:
       - Callee-saved child registers in `T_destroy` were not done: the
         child pointer's push/pop pair sits only on the non-null path and
         costs about what a callee-saved save/restore would.
-      - Still open: building Box payloads in place, and the `mv` drop-flag
-        tests for moved locals.
+      - The `mv` drop-flag tests for moved locals were bounded and
+        dropped. In `create_tree` every `mv` is unconditional, so each
+        scope-exit `ldr` + `cbnz` on the moved flag always skips its
+        destroy block (C needs nothing: clang folds the constant flag).
+        Replacing all of them with plain branches in the emitted assembly,
+        the best a build-time "definitely moved" analysis could do, measured
+        −1.7% to +0.8% on binarytrees (aarch64, interleaved, 15 rounds):
+        noise. Not worth the flag bookkeeping across every move site.
+      - Building Box payloads in place (calling `create_tree` with `x8`
+        pointing into the new Box instead of a frame slot, then copying)
+        would save the same order of work, a three-word copy per node, and
+        was not attempted after the drop-flag bound: malloc and free are
+        about 75% of binarytrees' samples, and the remaining per-node
+        instructions no longer move the total measurably.
 11. **Loop passes on multi-block natural loops** (§4.2).
     - Where: cycle validation in `asm_loop_promote.ts`,
       `asm_cycle_dead_moves.ts` and `asm_unroll2.ts`, with the shared
@@ -1299,6 +1311,27 @@ S/M/L = small/medium/large. Details:
       pidigits, edigits, lru and the JSON benchmarks. Together with items
       1–8 it is what brings A to C's level. Keep each pass's kill-switch and
       the lift validation.
+    - **Tried; measured neutral, not landed.** Promotion
+      (`asm_loop_promote.ts`) and dead-move removal already accept
+      multi-block cycles; only the ×2 unroller (`asm_unroll2.ts`) wanted
+      straight-line bodies. Teaching it to copy inner join labels (renamed
+      `name_u2` in the second copy, refused when an outside jump lands on
+      one) is easy and validates, but it changed no benchmark binary.
+      Two other limits come first:
+      - The pass stops after 8 rewrites per program, and on every
+        benchmark the runtime helpers at the top of the file (string
+        builder, int-to-string) use all 8. Lifting the cap unrolls only
+        more helpers and mandelbrot's NEON loops. Measured (aarch64,
+        interleaved, 9 and 15 rounds): every row within run-to-run noise
+        (±3%).
+      - The hot user loops that remain have 33–55-instruction bodies,
+        over `MAX_BODY = 30`. Raising it to 64 makes the pass blow up
+        compile time (benchmarks still compiling after 45 minutes): the
+        renamed copies of nested loops become fresh candidates.
+    - What would help instead: an unroller that ranks loops by heat (nest
+      depth, user code before helpers), skips its own copies, and caps
+      growth per function rather than per program. The gain estimate
+      above is not supported by these measurements.
 12. **Carry chains as `adds` + `cinc`/`adcs` in every context** (§4.5).
     - **Landed** as the asm pass `asm_cset_cinc.ts` (`cset` + `add` →
       `cinc`, the `cset` dropped when dead).
@@ -1358,6 +1391,17 @@ S/M/L = small/medium/large. Details:
       (`VT_SIZE` users), and the drop/weak code that reads the stamp.
     - Gain: estimated −5–10% on merkletrees, less on binarytrees, and less
       memory everywhere.
+    - **Deferred (decided 2026-12-03).** Dropping the header changes every
+      struct's layout and what `META.size_of` / `META.offset_of` report,
+      which SPEC documents, and the weak-handle and drop code read the
+      stamp. The layout stays as it is for now.
+    - Open design questions before any emitter work: which types may go
+      headerless (no weak handles, no traits, no dynamic dispatch?), and
+      how SPEC states it.
+    - Malloc rounding limits the win: binarytrees' `Box<TreeNode>` is 32
+      bytes (the Box's word, TreeNode's word, two pointers). Dropping only
+      one header gives 24 bytes, which macOS malloc's 16-byte quantum
+      rounds back to 32, so memory falls only if both go (16 bytes).
 18. **Fairness corrections** (§6).
     - No speed-up. Do these before declaring the goal met.
     - **Landed:** every row without `-mt` runs the same algorithm,
