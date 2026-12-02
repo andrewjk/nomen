@@ -29,6 +29,7 @@ import { call_result_type, is_nullable_scalar_type } from "../build_common/nulla
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_string_borrow } from "../build_common/string_return_analysis.ts";
 import { is_float_type } from "../built_in_types.ts";
+import type { KnownNullStamp } from "../check/utils/known_null_fields.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import type { NirExpr } from "../nir/nir.ts";
@@ -3373,7 +3374,12 @@ export default function build_assignment_node(
 					// (user `#destroy` or the auto-generated one) — skipping the
 					// call for auto-generated cases leaked the displaced
 					// instance's owned fields (e.g. its strings).
-					if (!first_init_write) {
+					// A write right after `var x = T()` displaces the default
+					// `null` (stamp_known_null_field_writes): nothing to reclaim.
+					const displaced_is_null =
+						field_type?.is_nullable === true &&
+						(node as unknown as KnownNullStamp).displaced_is_null === true;
+					if (!first_init_write && !displaced_is_null) {
 						if (field_type?.is_nullable) {
 							const label_id = (status.label_counter = (status.label_counter ?? 0) + 1);
 							const skip = `.Lskip_fd_${label_id}`;

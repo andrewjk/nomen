@@ -346,7 +346,8 @@ large size, why it is slower where it is, and what would fix it. Numbers in
     `mov x9, #1; str x9, [x0]`) and zeroes each field through `x1`.
   - **Dead drop paths.** `create_tree` has 18 `bl Box_TreeNode_destroy` and
     20 `bl _free` call sites: "destroy the previous value" and drop-flag
-    paths for fields that a fresh `TreeNode()` has just set to null.
+    paths for fields that a fresh `TreeNode()` has just set to null. (The
+    "destroy the previous value" blocks are gone: §7 item 10.)
   - **Stack spills in the destructor.** `TreeNode_destroy` pushes each child
     pointer to the stack around its calls instead of keeping it in a
     callee-saved register.
@@ -1020,7 +1021,7 @@ measured.
 | 7   | Branch-free BigInt limb loops (**landed**)               | library | none alone (measured, with 8: pidigits −8%)           | S      |
 | 8   | Loop-carried registers; no dead frame addrs (**landed**) | A       | none alone (measured, with 7: fannkuch −4%)           | S–M    |
 | 9   | Mirror spectral-norm's 4-lane blocking (**landed**)      | source  | spectral-norm (C); measured −25% (A), −31% (C)        | S      |
-| 10  | Cheaper construction and destruction                     | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
+| 10  | Cheaper construction and destruction (**part landed**)   | A, C    | binarytrees (C) with 2; merkletrees (C) with 17       | M      |
 | 11  | Loop passes on multi-block loops                         | A       | pidigits, lru, json-serde (A) with 1–8                | L      |
 | 12  | Carry chains as `adds` + `cinc`/`adcs`                   | A       | pidigits (A) with 7                                   | M      |
 | 13  | Subquadratic BigInt division                             | library | edigits (C); edigits (A) with 7, 11, 12               | M–L    |
@@ -1178,6 +1179,24 @@ S/M/L = small/medium/large. Details:
       `src/build_c/` for the known-null part.
     - Gain: estimated −10–20% (A) and −3–6% (C) on binarytrees and
       merkletrees.
+    - **Landed in part (A):**
+      - Known-null field writes: `stamp_known_null_field_writes`
+        (`check/utils/known_null_fields.ts`) stamps an `x.f = …` that
+        follows `var x = T()` (zero arguments, no user `#init`, `f` nullable
+        and defaulting to `null`) with no statement naming `x` in between.
+        The aarch64 field store skips its "destroy the previous value"
+        block for it. `create_tree` drops all four such blocks. C needs
+        nothing: clang already folds `if (node.left)` after the inlined
+        `TreeNode_init`.
+      - Class-field destroys test the child once: a null child skips the
+        push, the destroy call, the pop and the free together (it used to
+        push, test, pop and test again).
+      - Measured against the previous build (aarch64, interleaved, 11
+        rounds): binarytrees −4% (small and large), merkletrees −2%
+        (large) and −1.5% (small); binarytrees-mt within noise.
+      - Still open: building Box payloads in place, the `mv` drop-flag
+        tests for moved locals, and callee-saved child registers in
+        `T_destroy`.
 11. **Loop passes on multi-block natural loops** (§4.2).
     - Where: cycle validation in `asm_loop_promote.ts`,
       `asm_cycle_dead_moves.ts` and `asm_unroll2.ts`, with the shared

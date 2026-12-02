@@ -2175,25 +2175,21 @@ export function emit_field_destroys(
 				}
 				const actual_offset = base_offset !== undefined ? base_offset + offset : offset;
 				emit_asm(status, `ldr x0, [x0, #${actual_offset}]\n`);
-				// Save child pointer, recursively destroy its fields, then free it
-				emit_asm(status, `str x0, [sp, #-16]!\n`);
+				// A null child has nothing to destroy or free (the audited free
+				// wrapper traps on a null pointer), so one test skips both.
+				// Otherwise save the child pointer across its destroy, then
+				// free it — the push and pop both sit on the non-null path.
 				const label_id = (status.label_counter = (status.label_counter ?? 0) + 1);
 				const skip_label = `.Lskip_destroy_${label_id}`;
 				emit_asm(status, `cbz x0, ${skip_label}\n`);
+				emit_asm(status, `str x0, [sp, #-16]!\n`);
 				emit_asm(
 					status,
 					`bl ${resolve_struct_name(field_struct.name, field.type.type_args, status)}_destroy\n`,
 				);
-				// The pop runs on BOTH paths (the push above is unconditional) —
-				// then the free alone is null-guarded: a null field has nothing
-				// to release and the audited free wrapper traps on a null
-				// pointer.
-				emit_asm(status, `${skip_label}:\n`);
 				emit_asm(status, `ldr x0, [sp], #16\n`);
-				const free_label = `.Lskip_destroy_free_${label_id}`;
-				emit_asm(status, `cbz x0, ${free_label}\n`);
 				emit_free(status);
-				emit_asm(status, `${free_label}:\n`);
+				emit_asm(status, `${skip_label}:\n`);
 			} else {
 				// Call the nested struct's OWN destroy if it has one (an explicit
 				// `#destroy`) OR needs an auto-generated one (mv fields such as

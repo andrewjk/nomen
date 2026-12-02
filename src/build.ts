@@ -65,6 +65,7 @@ import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
 import build_js from "./build_js/build_js.ts";
 import { parse_interp_name } from "./check/utils/interp_arg_kinds.ts";
+import { stamp_known_null_field_writes } from "./check/utils/known_null_fields.ts";
 import { stamp_last_use_moves } from "./check/utils/last_use.ts";
 import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
@@ -157,6 +158,9 @@ export default function build(
 	// AST — idempotent, and cleared by the kill-switch (the consumers also
 	// check the live switch, so a toggled rebuild stays deterministic).
 	stamp_last_use_moves(root);
+	// Known-null field writes: `x.f = …` right after `var x = T()` displaces
+	// a default `null`, so the aarch64 field store skips its dead reclaim.
+	stamp_known_null_field_writes(root);
 
 	// Return-boundary normalization classification (whole-program AST
 	// pre-pass): which functions return value structs whose string fields
