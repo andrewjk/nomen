@@ -1236,6 +1236,17 @@ export default function build_declaration_node(
 	nir_init?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	// The ref sets are per function and keyed by name: a `ref def` bound in
+	// a loop body stayed in them, so a later plain `const def` was emitted as
+	// a pointer (`def->tag` on a struct value in C, a garbage deref on
+	// aarch64). A non-ref declaration takes the name back; a ref one re-adds
+	// it while it's built.
+	if (!node.is_ref_binding && !node.type?.is_ref) {
+		for (const name of [node.name]) {
+			status.function_ref_params?.delete(name);
+			status.ref_local_vars?.delete(name);
+		}
+	}
 	build_declaration(node, status, nir_init, nir_swap);
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
 	// structs, checker-stamped): the slot holds a bitwise image of the

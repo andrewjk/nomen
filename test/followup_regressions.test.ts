@@ -1064,4 +1064,43 @@ Console.write("\\{said()} \\{code()}")
 			js: true,
 		});
 	});
+
+	// A `ref def` bound inside a loop left `def` in the per-function ref
+	// sets, so a later plain `def` was treated as a pointer: `def->tag` on a
+	// struct value in C, a garbage deref on aarch64.
+	test("a ref binding's name reused by a later plain declaration", async () => {
+		const input = `
+mv struct ErrorDef {
+	mv tag = ""
+	var status = 0
+}
+
+func pick = (ref List<ErrorDef> defs, int status, out string) {
+	var best = -1
+	var d = 0
+	while d < defs.length; d += 1 {
+		ref def = defs.at(d)
+		if def.status == status {
+			best = d
+		}
+	}
+	var def = ErrorDef()
+	def.tag = "Err\\{best}"
+	return def.tag.copy()
+}
+
+var defs = List<ErrorDef>()
+var i = 0
+while i < 3; i += 1 {
+	var e = ErrorDef()
+	e.status = 400 + i
+	defs.push(mv e)
+}
+Console.write(pick(ref defs, 401) + " " + pick(ref defs, 500))
+`;
+		await build_and_check_output(input, "ref_name_reused_by_value", "Err1 Err-1", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });
