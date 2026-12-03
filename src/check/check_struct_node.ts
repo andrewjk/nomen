@@ -660,6 +660,9 @@ export function resolve_struct_field_types(status: CheckStatus, only?: Set<strin
 			const t = infer_field_type_from_value(field.value, status);
 			if (t?.name) field.type = t;
 		}
+		// A block-local pass (`only`) just types the fields; the rest runs
+		// when the struct is checked, as it always has.
+		if (only) continue;
 		if (struct.is_generic) continue;
 		rewrite_generic_buffer_fields(struct, status);
 		// Mark auto-init params of mv-struct fields as `mv` upfront for

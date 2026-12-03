@@ -525,6 +525,21 @@ interface BlockNames {
 	// `resolve_struct_field_types` before it is instantiated (null once
 	// flushed — later gathers instantiate at once).
 	deferred_returns?: FunctionNode[] | null;
+	// Non-library struct names gathered here (see type_names_user_struct).
+	user_structs: Set<string>;
+}
+
+/**
+ * Whether a type argument of `type` (at any depth) names a non-library
+ * struct gathered in this block. Only those wait for field typing: deferring
+ * library returns would reorder library monomorphizations, which an untyped
+ * generic call (`Array.with(x, n)`) falls back on.
+ */
+function type_names_user_struct(type: Type | undefined, names: BlockNames): boolean {
+	if (!type) return false;
+	const nested = [...(type.type_args ?? []), ...(type.tuple_types ?? [])];
+	if (type.elem) nested.push(type.elem);
+	return nested.some((t) => names.user_structs.has(t.name) || type_names_user_struct(t, names));
 }
 
 function gather_structs(block: BlockNode, status: CheckStatus): BlockNames {
@@ -534,6 +549,7 @@ function gather_structs(block: BlockNode, status: CheckStatus): BlockNames {
 		functions: new Set<string>(),
 		enums: new Set<string>(),
 		bitsets: new Set<string>(),
+		user_structs: new Set<string>(),
 		deferred_returns: [],
 	};
 	gather_declarations(block.statements, block, status, names);
@@ -560,6 +576,7 @@ function gather_declarations(
 					add_error(status, `Struct already declared: ${struct.name}`, struct.start);
 				} else {
 					names.structs.add(struct.name);
+					if (!struct.is_library) names.user_structs.add(struct.name);
 					assign_type_label(struct, block, status);
 					struct.scope = status.stack.at(-1) || block;
 					// Methods carry their owner from gather time (not first
@@ -661,7 +678,8 @@ function gather_declarations(
 					// specialize the raw `T_SIZE` strides against a struct
 					// whose inferred `List<…>` fields are still untyped (each
 					// counted as one word), undersizing every slot.
-					if (names.deferred_returns) names.deferred_returns.push(func);
+					if (names.deferred_returns && type_names_user_struct(func.return_type, names))
+						names.deferred_returns.push(func);
 					else instantiate_generic_type(func.return_type, status);
 					// Gather-time parallel-length strip (see
 					// strip_param_length_equalities): callers checked before this
