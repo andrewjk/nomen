@@ -207,6 +207,66 @@ Console.write_line("\\{need(1)} \\{later("a")}")
 			js: true,
 		});
 	});
+
+	test("an owning ok payload moves out of the result once", async () => {
+		const input = `
+mv struct Req {
+    mv string path
+}
+
+mv error ReqError {
+    case closed
+    case bad(string why)
+}
+
+func next = (int n, out Req ! ReqError) {
+    if n == 7 {
+        return .bad("odd \\{n}")
+    }
+    if n > 4 {
+        return .closed
+    }
+    return Req("/p\\{n}")
+}
+
+func names = (int n, out List<string> ! ReqError) {
+    if n == 0 {
+        return .closed
+    }
+    var l = List<string>()
+    l.push("x\\{n}")
+    return l
+}
+
+func first = (int n, out int) {
+    const req = next(n) !! return -1
+    return req.path.length
+}
+
+func count = (int n, out int) {
+    const l = names(n) !! return 0
+    return l.length
+}
+
+var chars = 0
+var skipped = 0
+var i = 0
+while i < 8; i += 1 {
+    if i == 2 {
+        const r = next(i) !! continue
+        skipped += r.path.length
+        continue
+    }
+    const req = next(i) !! break
+    chars += req.path.length
+}
+Console.write_line("\\{chars} \\{skipped} \\{first(1)} \\{first(7)} \\{first(9)} \\{count(2)} \\{count(0)}")
+`;
+		await build_and_check_output(input, "early_exit_owned_payload", "12 3 3 -1 -1 1 0\n", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });
 
 function messages(body: string): string[] {

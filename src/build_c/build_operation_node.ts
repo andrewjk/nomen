@@ -178,6 +178,12 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);
 			status.code += `; ${dup ? "nomen_str_dup(" : ""}_rco_${id}._data._ok.${field}${dup ? ")" : ""}; })`;
+			// An owning payload moved out (the checker stamps the hidden
+			// binding): the binding's scope-exit reclaim must not free it too.
+			if (node.left_value.node_type === "value" && (node.left_value as ValueNode).is_moved) {
+				if (!status.moved) status.moved = new Set();
+				status.moved.add((node.left_value as ValueNode).value);
+			}
 		} else if (node.type?.name === "string") {
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);

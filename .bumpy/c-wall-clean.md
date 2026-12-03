@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: C backend output compiles clean under clang -Wall (array refs, uint64 literals, parens)
+Fix: C output compiles clean under clang -Wall (array refs, uint64 literals, parens, bool match)

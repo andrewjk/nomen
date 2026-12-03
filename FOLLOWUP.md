@@ -888,3 +888,94 @@ netpoller deadlines) crashes at the same rate, so it predates them. It doesn't
 reproduce under lldb (timing), and macOS wrote no crash report for it. 64
 client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
 wake race.
+
+## More issues found while building Machine's agent (../machine)
+
+Each is worked around in ../machine (the workaround sites say so).
+
+- **aarch64: a value-`match` inside a `for` loop miscompiles.** This returns
+  921 instead of 233 on aarch64; the C backend returns 233. Calling a helper
+  function for the digit works.
+
+  ```nomen
+  func hex4 = (string raw, int at, out int) {
+  	var n = 0
+  	for k of 0 .. 4 {
+  		const code = raw.at_or(at + k, ' ') as int
+  		const digit = match code {
+  			case 48..=57 -> code - 48
+  			case 65..=70 -> code - 55
+  			case 97..=102 -> code - 87
+  			case _ -> 0
+  		}
+  		n = n * 16 + digit
+  	}
+  	return n
+  }
+  // hex4("00e9", 0)
+  ```
+
+- **aarch64: returning from a `match` arm over a `ProcessOutput ! ProcessError`
+  double-frees.** `match Process.run("printenv", ["HOME"]) { case .ok(res) {
+return res.stdout.trim() } case .fail(_) {} }` aborts in `free` at scope
+  exit (EXC_BREAKPOINT in `mfm_free`); the C backend is fine, and
+  `Process.run(...) !! ProcessOutput()` works.
+- **aarch64: `json_decode_into(text, ref local)` inside a `match` arm of a
+  method emits the local as a global symbol.** In an `extend struct` method,
+  `var config = AgentConfig()` then
+  `match File.read_all(p) { case .ok(text) { json_decode_into(text, ref config) } … }`
+  links with "Undefined symbols: config" (`adrp x0, config@PAGE`). The same
+  call in a free function works.
+- **`Json.serialize` leaves control characters raw.** Only `"`, `\`, `\n`,
+  `\t` and `\r` are escaped, so a string holding ESC (terminal colour codes)
+  or other bytes below 0x20 serialises to invalid JSON. They need `\u00XX`.
+- **The JSON parser and `Json.deserialize` don't decode `\uXXXX`.** The
+  backslash is dropped and `u00e9` is kept as text; `\b` and `\f` are kept as
+  `b`/`f`. Surrogate pairs (`😀`) need combining into one code
+  point before UTF-8 encoding. Servers that escape non-ASCII (Python's
+  `json.dumps` does by default) hit this.
+- **`Http` can't send custom headers or a non-form body.** `post` always sends
+  `Content-Type: application/x-www-form-urlencoded`, and there's no way to add
+  headers such as `x-api-key` or `Authorization`, so JSON APIs need a
+  hand-rolled request over `Tls`. Machine has one in src/http.nm.
+- **Formatter: continued `+` lines lose their indentation.** A multi-line
+  string concatenation inside a function, e.g.
+  `const request = "a" + "b"` followed by lines starting `+ "c"`, is
+  reformatted so the continuation lines start at the left margin with no
+  space after `+` (`+"Content-Length: …"`). It still compiles, but reads like
+  a unary plus.
+- **User names collide with System's unexported helpers.** A user function
+  named `hex_digit` or `json_skip_value` fails with "Can't access private
+  function" and "Function already declared", because the library's own
+  private functions of those names are in scope. Names the library doesn't
+  export shouldn't clash with user code.
+
+## String `+=` builds invalid code
+
+`var s = ""` then `s += "a"` passes the checker, but the C backend emits a raw
+`s += nomen_str_lit(...)` on two `nomen_string` structs (clang: "invalid
+operands to binary expression") and the aarch64 binary crashes. Already the
+case in 0.16.0. Either lower `s += t` to `s = s + t` (with the displaced
+string freed) or reject it in the checker with a hint to write `s = s + t`.
+
+## aarch64: break/continue out of a loop leaks a result local's payload
+
+On aarch64 (not C), a loop-body local holding an enum-with-data value, such as
+a `T ! E` result whose fail case carries a string, isn't freed when the loop
+is left by `break` or `continue`:
+
+```
+var i = 3
+while i < 8; i += 1 {
+    const r = next(i)   // .bad("odd 3"), a string payload
+    if i == 3 {
+        break
+    }
+}
+// --audit: LEAK: 1 allocation(s)
+```
+
+Already the case in 0.16.0. It also hits `const v = r !! break` / `!! continue`
+when the failing case carries a payload (test/early_exit.test.ts avoids it).
+The loop-exit reclaim probably skips enum payload frees that the scope-exit
+path emits (`emit_enum_payload_frees` in build_aarch64).

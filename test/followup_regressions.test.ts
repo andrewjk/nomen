@@ -98,6 +98,36 @@ Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
 			},
 		);
 	});
+
+	test("an interpolated arm after a string test", async () => {
+		// The lowered match yields through a nested if whose arms store the
+		// join slot themselves; the interpolation's temp free must not leave
+		// clobbered registers to be stored over it (aarch64).
+		const input = `
+func page = (string path, out string) {
+	return match path {
+		case "/", "/index.html" -> "home"
+		case _ && path.starts_with("/hello/") -> "hi \\{path.substring(7, path.length)}"
+		case _ -> "not found"
+	}
+}
+
+const q = "zz"
+const n = 3
+const s = match n {
+	case _ && q == "/" -> "home"
+	case _ -> "n \\{q}"
+}
+Console.write("\\{page("/")}, \\{page("/hello/ann")}, \\{page("/x")}, \\{s}")
+`;
+		await build_and_check_output(
+			input,
+			"match_string_interpolated_arm",
+			"home, hi ann, not found, n zz",
+			false,
+			{ audit: true, js: true },
+		);
+	});
 });
 
 describe("List.at_or_null", () => {

@@ -16,6 +16,7 @@ import { build_block_with_cursor } from "./emit_nir.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
+import type_from_value_node from "./utils/type_from_value_node.ts";
 
 /**
  * Whether a case payload of this type is a class/trait REFERENCE (rides as
@@ -111,9 +112,12 @@ export default function build_match_node(
 
 	if (!has_associated_data) {
 		// Simple (non-associated) enum: emit a C switch on the tag value.
-		status.code += "switch (";
+		// A `bool` scrutinee switches on an int: clang warns on a switch
+		// over a boolean value (-Wswitch-bool).
+		const is_bool = type_from_value_node(node.value)?.name === "bool";
+		status.code += is_bool ? "switch ((int)(" : "switch (";
 		status.code += value_expr_raw;
-		status.code += ") {\n";
+		status.code += is_bool ? ")) {\n" : ") {\n";
 
 		for (const [match_case_index, match_case] of node.cases.entries()) {
 			status.scoped_declarations = enter_c_scope(status);

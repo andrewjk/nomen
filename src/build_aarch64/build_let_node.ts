@@ -79,6 +79,11 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		return;
 	}
 	build_node(node.value, status);
+	// A nested if/match/switch value already stored the join slot through its
+	// own arms' lets; x0/x1 after it are whatever the last arm's cleanup left
+	// (an interpolation temp's free), so storing them again would clobber the
+	// slot.
+	if (status.return_assign && joins_through_branches) return;
 	if (status.return_assign) {
 		ensure_newline(status);
 		// Mixed string-join normalization: when the enclosing match/switch/if

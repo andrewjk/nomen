@@ -364,6 +364,20 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		coalesced.is_nullable = success_type.is_nullable;
 		op.type = coalesced;
 		op.coalesce_ok_field = ok_case.params[0].name;
+		// The lowered `!! return` unwrap reads its hidden result binding's ok
+		// payload once, as the binding's last use: an owning payload (an mv
+		// struct, a List…) moves out, or the binding and the unwrapped value
+		// would both free it. A string payload is dup'd by the backends instead.
+		if (
+			op.unchecked_ok &&
+			op.left_value.node_type === "value" &&
+			success_type.name !== "string" &&
+			type_owns_heap(success_type, status)
+		) {
+			(op.left_value as ValueNode).is_moved = true;
+			if (!status.moved_variables) status.moved_variables = new Set();
+			status.moved_variables.add((op.left_value as ValueNode).value);
+		}
 		status.allow_null_value = old_allow_null;
 		return true;
 	}

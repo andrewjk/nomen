@@ -1427,7 +1427,17 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		const done_label = `.Lrcoalesce_done_${coalesce_counter++}`;
 		emit_asm(status, `b.eq ${have_label}\n`);
 		// The lowered `!! return` unwrap: the ok case is proven by the
-		// guard, so there is no fallback arm to build.
+		// guard, so there is no fallback arm to build. An owning payload
+		// moves out (the checker stamps the hidden binding), so the
+		// binding's scope-exit reclaim must not free it too.
+		if (
+			node.unchecked_ok &&
+			node.left_value.node_type === "value" &&
+			(node.left_value as ValueNode).is_moved
+		) {
+			if (!status.moved) status.moved = new Set();
+			status.moved.add((node.left_value as ValueNode).value);
+		}
 		if (!node.unchecked_ok) {
 			build_operand(node.right_value, "x0", status);
 			ensure_newline(status);

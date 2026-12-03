@@ -322,7 +322,7 @@ pub mv struct Tcp {
 		#if META.arch == "c" {
 			#raw {
 				char portstr[16];
-				snprintf(portstr, sizeof(portstr), "%d", port);
+				snprintf(portstr, sizeof(portstr), "%d", (int)port);
 				struct addrinfo hints, *res = NULL;
 				memset(&hints, 0, sizeof(hints));
 				hints.ai_family = AF_INET;
@@ -342,7 +342,7 @@ pub mv struct Tcp {
 		#if META.arch == "aarch64" {
 			#raw("c") {
 				char portstr[16];
-				snprintf(portstr, sizeof(portstr), "%d", port);
+				snprintf(portstr, sizeof(portstr), "%d", (int)port);
 				struct addrinfo hints, *res = NULL;
 				memset(&hints, 0, sizeof(hints));
 				hints.ai_family = AF_INET;
