@@ -32,6 +32,155 @@
 
 
 
+
+## 0.17.0
+<sub>2026-12-03</sub>
+
+-  *(minor)* - Feat: `nomen lsp` language server for any editor; the VS Code extension is now its LSP client
+-  *(minor)* - Feat: package dependencies from git
+-  *(minor)* - Feat: nomen docs --json writes api.json; doc comments attach past modifiers
+-  *(minor)* - Feat: System::Crypto Sha256/HmacSha256 and System::Text Base64/Hex
+-  *(minor)*
+  !Fix: Array<T> struct fields are owned by an mv struct and freed with it
+  BREAKING: a plain `struct` can no longer declare an `Array<T>` field — mark it `mv struct`; store fresh arrays or `mv` a local in
+-  *(minor)* - Feat: Array.copy() returns an independent deep copy (nested arrays and struct elements included)
+-  *(minor)*
+  !Fix: mark System library internals `internal` so they leave the API reference
+
+  BREAKING: about 180 storage fields and helpers documented as internal (e.g. `List.items`, `Map.used`, `Task.future`, `Channel.mu`, `File.raw_open`, `Container`'s layout buffers) can no longer be used outside `System`; use the public methods instead.
+-  *(minor)* - Feat: a struct's synthesized copy() copies its Array<T> fields with Array.copy()
+-  *(minor)* - Fix: array + and * return fresh owned copies on every backend, nested arrays included
+-  *(minor)* - Feat: for ... of iterates views; fix string-array views reading as chars
+-  *(minor)* - Fix: mv-struct array literals can be passed to Array<T> params, e.g. as a nested at_or fallback
+-  *(minor)* - Feat: Array<T>? nullable arrays with ?. members; ?. chains now also work on the JS backend
+-  *(minor)*
+  !Feat: nullable call results must be null-checked before use
+  BREAKING: a binding initialized from a call returning T? (or a ?. chain) may be null; reading it unchecked is now a compile error. Test it with != null, or read it through ?? or ?.
+-  *(minor)*
+  !Fix: binding a heap array is spelled (mv q / q.copy()); fix mv bindings and string-array literals
+  BREAKING: const w = q on an Array<T> is an error (it shares the buffer); write mv q or q.copy()
+-  *(minor)* - Feat: guards narrow the else arm, || disjuncts, ! negations and while conjuncts
+-  *(minor)* - Feat: early exits — x ?? return, r !! return (or break/continue/panic/todo) in any expression
+-  *(minor)* - Feat: match guards — case .rect(w, h) && w == h -> ...
+-  *(minor)* - Feat: or-patterns in match arms — case .circle(n), .rect(n, _) -> n
+-  *(minor)* - Feat: nested and struct match patterns — case .full(.circle(r)), case [x = 0, y]
+-  *(minor)* - Feat: range match patterns — case 0..10 (half-open) and case 1..=9 (inclusive)
+-  *(minor)* - Feat: generic methods — func map<U> = (self, func (T, out U) f, out Pair<U>)
+-  *(minor)* - Feat: ordering overloading — #op_cmp gives a struct <, <=, > and >=
+-  *(minor)*
+  !Feat: typed Channel<T> for any element type (floats, structs, mv structs, payload enums)
+
+  BREAKING: Channel() is now Channel<T>() (e.g. Channel<uint64>()); send_string/receive_string are gone — use a Channel<string> with send/receive
+-  *(minor)* - Feat: nullable and array type arguments for generics (List<int?>, Set<int?>, Map<string?, V>)
+-  *(minor)* - Feat: mv Array<T> params hand their buffer to fields, locals and calls; callees free the rest
+-  *(minor)* - Feat: Array<E> of a data mv enum: with/set/copy/+/* deep-copy payloads, the buffer frees them
+-  *(minor)* - Feat: Array<Box<T>> elements: with/set/copy/+/* clone each box, the buffer destroys them
+-  *(minor)* - Feat: structs whose #init takes other parameters get a synthesized copy() (and Array copies)
+-  *(minor)* - Fix: [ .. T(args) ] overrides with overloaded #inits; JS applies the overrides
+-  *(minor)* - Feat: List<Box<T>>.copy() clones each box; structs with List<Box<T>> fields get copy()
+-  *(minor)* - Fix: Box(…) infers its type argument from a container's element type (List<Box<int>>.push)
+-  *(minor)* - Fix: free a Box call result used inline as a receiver or interpolated
+-  *(minor)* - Fix: reject a Box<int> passed, declared, assigned or returned as an int (it passed the pointer)
+-  *(minor)* - Fix: float array literals and `for v of [..]` on aarch64
+-  *(minor)* - Fix: an uncalled function can loop over a raw array parameter
+-  *(minor)* - Fix: Array methods and operators on an inline array field
+-  *(minor)* - Fix: copying a Map of Box values clones each box
+-  *(minor)* - Fix: arrays built from ranges (including runtime bounds) on JS, C and aarch64
+-  *(minor)* - Fix: array literals of mv structs built from temporaries no longer double-free on aarch64
+-  *(minor)* - Fix: `Array.with(x.to_string(), n)` uses the declared element type instead of a stray mono
+-  *(minor)* - Fix: reads through a mv struct array element borrow it; copying one or a string param needs .copy()
+-  *(minor)* - Fix: on JS, reading a mv struct out of a List or Map copies it; `m.get_or_panic(k).f` works
+-  *(minor)* - Fix: on JS, Map and Set copies are deep and `ref v = m.get_or_panic(k)` writes reach the map
+-  *(minor)* - Feat: spell element views as `view string[]` / `view Array<string>`
+-  *(minor)* - Fix: `Map.copy()` of `mv` struct values no longer leaks the copies of empty slots
+-  *(minor)* - Fix: generic-local field method calls and fifth struct params of methods now build on C and aarch64
+-  *(minor)* - Fix: `a + b` and `a.add(b)` of fixed-size arrays keep the summed length
+-  *(minor)* - Fix: `Array.with(call(), n)` with no declared type infers its element from the call result
+-  *(minor)* - Fix: binding, assigning or passing a fixed-size array copies it (a length mismatch is an error)
+-  *(minor)* - Feat: nested arrays: first, at_end, slice (a view of rows) and with return or copy whole rows
+-  *(minor)* - Fix: nested arrays: at_or, set and literals copy rows instead of sharing them, on every backend
+-  *(minor)* - Feat: Map.add(key, amount) adds to a number value in one lookup, inserting amount for a new key
+-  *(minor)* - Feat: System.Process runs programs (argv, no shell), captures output, pipes stdin, spawns and kills
+-  *(minor)* - Feat: enums declare methods and traits, and derive copy, to_string, hash and Equatable ==
+-  *(minor)*
+  !Fix: owning a List/Map element of a mv struct, or passing a mv enum to a mv param, is spelled
+  BREAKING: list.at(0) of a mv struct needs .copy() or ref; a named mv enum arg needs mv or .copy()
+-  *(minor)*
+  !Fix: a for-of body can't change the List it iterates, and borrows its elements instead of copying
+  BREAKING: changing the iterated List inside for-of (push, pop, set, ref pass, assign) is an error
+-  *(minor)* - Feat: for-of loops over a List returned by a call (for v of make_list()), running the call once
+-  *(minor)*
+  !Feat: Http fetches https:// URLs over the platform TLS, with the new Tls connection type
+  BREAKING: HttpError has a new tls case, so a match over every HttpError case needs it (or _)
+-  *(minor)* - Feat: HttpServer for HTTP/1.1 servers (keep-alive, timeouts), with HTTPS from PEM files (listen_tls)
+-  *(patch)* - Fix: mv struct args into Fiber/Thread no longer double-destroy; aarch64 inlined returns skip async joins
+-  *(patch)* - Fix: doc comments for the System library and Controls APIs (shown by nomen docs and hovers)
+-  *(patch)* - Fix: nomen docs shows enum case docs and whole first paragraphs of member docs
+-  *(patch)* - Fix: native string copies keep NUL bytes instead of truncating at them
+-  *(patch)* - Fix: fixed-length and Array<T> struct fields on C, aarch64 and JS
+-  *(patch)* - Fix: bitset flags take doc comments; enum case and flag docs show in hovers
+-  *(patch)* - Fix: free Array<T> fields of a nullable mv struct local on the C backend
+-  *(patch)* - Fix: view T parameters of struct elements on C; reject using a view as a single struct
+-  *(patch)* - Fix: reject passing a view of string elements to a view string parameter
+-  *(patch)* - Fix: aarch64 links Slot.full(Shape.dot) — a payload-less case as an enum payload
+-  *(patch)* - Fix: C builds an enum case whose payload is named r
+-  *(patch)* - Fix: C copies an all-literal if/match join out on return instead of freeing rodata
+-  *(patch)* - Fix: leaving a match arm early frees its payload and locals; return in a value branch returns
+-  *(patch)* - Fix: aarch64 reads and writes generic struct fields (Pair<string>, Pair<bool>) at the mono layout
+-  *(patch)* - Fix: C method calls on a struct rvalue receiver (Point(2, 5).sum()) compile
+-  *(patch)* - Fix: JS emits a nested generic's specializations in its scope, reaching local structs' methods
+-  *(patch)* - Fix: JS stubs a library function whose raw arms all fold away instead of returning undefined
+-  *(patch)* - Fix: Channel<T> and trait-bound type errors point at the type argument, not the library declaration
+-  *(patch)* - Fix: Array<Self> and struct-element Array fields compile; Array.with copies owning elements
+-  *(patch)* - Fix: JS snapshots captured scalars and stores through ref string element borrows
+-  *(patch)* - Fix: an Array moved into an owner on one branch is still freed on the other paths
+-  *(patch)* - Fix: Array.set frees owning elements it replaces; Array<Self> runs user #destroy walks
+-  *(patch)* - Fix: a float `<` switch case took the wrong arm on aarch64 (the peephole had no `mi` inverse)
+-  *(patch)* - Feat: aarch64 struct methods get the branch peephole; pidigits, lru and edigits run 4-6% faster
+-  *(patch)* - Feat: --release compiles the C backend at -O3 instead of -O2 (nbody 14% faster)
+-  *(patch)* - Fix: C output compiles clean under clang -Wall (array refs, uint64 literals, parens, bool match)
+-  *(patch)* - Fix: aarch64 fixed-array element writes and struct-array field layout
+-  *(patch)* - Fix: `.set` on trait arrays, and fixed-size array params of trait default methods
+-  *(patch)* - Fix: element field writes, mixed-name returned locals, and -Wextra-clean C output
+-  *(patch)* - Fix: nomen docs documents a project's entry folder
+-  *(patch)* - Fix: nomen test beside a src/ module
+-  *(patch)* - Fix: report a missing import once per file, naming the type and the import to add
+-  *(patch)* - Fix: no bool/mismatch errors on types an earlier error left unresolved
+-  *(patch)* - Fix: nomen format drops a redundant type on a negative literal
+-  *(patch)* - Fix: explain hyphenated folder and module-file imports with the fix
+-  *(patch)* - Fix: no "never changed" warning for a var mutated through a field (q.m.set(...))
+-  *(patch)* - Fix: reject a mutating call through a const value's fields (q.m.set(...)), like q.set(...)
+-  *(patch)* - Fix: a const Box is const through its pointee: mutating calls are rejected, like field assignment
+-  *(patch)* - Feat: faster aarch64 loops, carries, hashing, Maps, borrows, constructors, destroys and JSON scans
+-  *(patch)* - Fix: List elements with a user #destroy no longer leak their fields on the C backend
+-  *(patch)* - Fix: functions named like registers (b1, x2) now assemble on aarch64
+-  *(patch)* - Fix: JS constructors fill required fields positionally and leave defaulted ones at their defaults
+-  *(patch)* - Fix: string-literal match, array ctor overloads, at_or_null, string[] returns, postfix ! on JS
+-  *(patch)* - Fix: const f = some_function takes the function's signature, so calls through f work
+-  *(patch)* - Fix: reassigning a function binding to another function works on the JS backend
+-  *(patch)* - Fix: for-of over fixed-array fields on aarch64, empty init.args slots, ref-lent mv params freed
+-  *(patch)* - Fix: aarch64 loop variables passed by ref to a function went stale after the call
+-  *(patch)* - Fix: a Thread or Fiber whose function returns a struct (generic or not) builds and returns it
+-  *(patch)* - Fix: a range's end is read once before the loop on every backend, not re-read each pass on C/aarch64
+-  *(patch)* - Fix: destructuring declarations work inside a bare `{ }` block and a `#if` arm
+-  *(patch)* - Fix: a loop that adds two grouped sums to a variable on aarch64 no longer returns its initial value
+-  *(patch)* - Fix: aarch64 destroys a block-local by its own type when the name is reused or shadows an outer one
+-  *(patch)* - Fix: a local declared twice in the same scope is now an error
+-  *(patch)* - Fix: aarch64 frees the strings in a tuple bound with `const` (a named tuple or a destructure)
+-  *(patch)* - Feat: faster BigInt division for large operands (recursive Burnikel-Ziegler)
+-  *(patch)* - Feat: Map and Set keep one control word per slot (one load per probe, one buffer fewer)
+-  *(patch)* - Fix: aarch64 no longer rereads a float local from a stale register after storing to its slot
+-  *(patch)* - Feat: aarch64 binaries keep internal labels out of the symbol table, so profilers name functions
+-  *(patch)* - Feat: `Box<T>(make_t(...))` builds the call's result directly in the box, with no stack copy
+-  *(patch)* - Fix: aarch64 float pairs no longer stall on an earlier sqrt or divide (nbody about 3% faster)
+-  *(patch)* - Feat: aarch64 drops dead float values and frame stores (nbody about 14% faster)
+-  *(patch)* - Fix: no stray debug output when #embed_file can't read its file
+-  *(patch)* - Fix: a detached daemon still running when main returns no longer crashes on a freed global
+-  *(patch)* - Fix: aarch64 string returns from a static method's match, and branch-reassigned literal locals
+-  *(patch)* - Fix: C backend leaked (a ?? b) or (a + b) string receivers of a method call such as .to_lowercase()
+-  *(patch)* - Fix: string `+=` and `*=` work (they built invalid code); `-`, `/`, `%` on strings are errors
+-  *(patch)* - Fix: aarch64 break/continue no longer leaks a loop-local enum or result's payload
+
 ## 0.16.0
 <sub>2026-11-25</sub>
 
