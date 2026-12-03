@@ -5266,7 +5266,7 @@ binding.
 
 ### Channel
 
-`Channel<T>` is a typed, thread-safe, unbounded FIFO queue for passing values
+`Channel<T>` is a typed, thread-safe FIFO queue for passing values
 between tasks. `send` and `receive` are checked against `T`, so a channel
 carries one kind of message. Receiving blocks: `receive()` blocks the caller
 until a value is available. Inside a `Coroutine`, an empty `receive()` **parks**
@@ -5407,6 +5407,32 @@ async {
     nums.send(2)
     nums.close()
     Console.write_line("\{t.result()}")   // 3
+}
+```
+
+`Channel<T>()` is unbounded: `send` never waits. `Channel<T>(capacity)` holds
+at most `capacity` messages (at least 1, or it panics), and a `send` to a full
+channel waits until a receive makes room — a coroutine parks, a thread blocks.
+That keeps a fast producer from running ahead of its consumer. A sender waiting
+on a full channel that is closed aborts, like any send on a closed channel; a
+sender cancelled while it waits stops waiting and queues its message anyway.
+
+```
+func produce = (Channel<int> c) {
+    for i of 0..100 {
+        c.send(i)            // waits while 8 are queued
+    }
+    c.close()
+}
+
+var jobs = Channel<int>(8)
+async {
+    Coroutine(produce(jobs)).start()
+    var total = 0
+    for j of jobs {
+        total += j
+    }
+    Console.write_line("\{total}")   // 4950
 }
 ```
 

@@ -456,6 +456,28 @@ async {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("a bounded channel's send waits while it is full", () => {
+		const input = `
+func produce = (Channel<int> c) {
+	for i of 0..100 {
+		c.send(i)
+	}
+	c.close()
+}
+
+var jobs = Channel<int>(8)
+async {
+	Coroutine(produce(jobs)).start()
+	var total = 0
+	for j of jobs {
+		total += j
+	}
+	Console.write_line("\\{total}")
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("sending the wrong element type is an error", () => {
 		const input = `
 pub func main = () {

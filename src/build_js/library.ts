@@ -310,6 +310,8 @@ export function stable_list_method(name: string, list: string, args: string[]): 
  *    `wait` is a no-op, `cancel`/`current_cancelled` are inert;
  *  - `Channel<T>` is an in-memory FIFO; receive on an empty one yields
  *    `.fail(.closed)` (every producer has already run), and `close` marks it;
+ *    a bounded channel's capacity is not enforced (a full send would wait
+ *    for a receiver that can only run after it);
  *  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates.
  */
 export function concurrency_method(

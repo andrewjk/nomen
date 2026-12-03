@@ -34,7 +34,10 @@ targets.
   instead of blocking its worker — unlock wakes the waiters. A cancelled
   waiter keeps waiting (returning without the lock would be unsound) and
   observes the cancel flag at its next checkpoint after acquiring.
-- **`Channel<T>`** — typed blocking FIFO queue (`send` / `receive`, checked
+- **`Channel<T>`** — typed blocking FIFO queue, unbounded (`Channel<T>()`)
+  or bounded (`Channel<T>(n)`: a full channel's `send` parks a coroutine on
+  `send_waiters` / blocks a thread on `not_full_cv` until a receive or close
+  makes room) (`send` / `receive`, checked
   against `T`: a number type, `bool`, `char`, an enum, `string` or a
   struct; a string, enum or plain struct is copied in and moved out, a `mv`
   struct moves in and out). An **mv struct**

@@ -1,5 +1,6 @@
 // Channel<T> — typed, thread-safe single-direction queue for passing values
-// between tasks. Unbounded, FIFO, blocking receive; close() ends the stream.
+// between tasks. FIFO, blocking receive, unbounded or bounded (a full
+// bounded channel's send waits); close() ends the stream.
 //
 // The queue node is `{ next, payload }` with a T-sized payload (at least
 // two words): a scalar T (an integer, float, bool, char or payload-less
@@ -41,8 +42,10 @@
 // preferred way for tasks to communicate. See ASYNC.md.
 
 /**
- * A typed, thread-safe queue for passing values between tasks: first in, first out, unbounded.
- * `T` is a number type, `bool`, `char`, an enum, `string` or a struct.
+ * A typed, thread-safe queue for passing values between tasks: first in, first out.
+ * `Channel<T>()` is unbounded; `Channel<T>(capacity)` holds at most `capacity` messages, and
+ * `send` waits while it is full. `T` is a number type, `bool`, `char`, an enum, `string` or a
+ * struct.
  * `receive` waits until a message arrives (inside a coroutine it parks rather than blocking)
  * and returns it as a `Result`: `.fail(ChannelError.closed)` once the channel is closed and drained,
  * `.fail(ChannelError.cancelled)` if the waiting task is cancelled. Channels are the preferred way for
@@ -75,9 +78,29 @@ pub mv struct Channel<T> {
 	 **/
 	// Set by close() (guarded by mu): receive drains, then reports .closed.
 	internal var uint64 closed = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// The most messages the queue holds (0: unbounded).
+	internal var uint64 capacity = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// Messages queued now (guarded by mu).
+	internal var uint64 count = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// Signalled when a bounded channel gains room (a receive or a close).
+	internal var uint64 not_full_cv = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// Head of the wait list of coroutines parked in a full send (guarded by mu).
+	internal var uint64 send_waiters = 0
 
 	/**
-	 * An empty channel.
+	 * An empty, unbounded channel.
 	 **/
 	// A generic struct's raw-only #init is never cloned for an instantiation
 	// (the monomorphizer synthesizes a field-default constructor in its
@@ -85,6 +108,18 @@ pub mv struct Channel<T> {
 	// raw method.
 	pub func #init = (self) {
 		self.open()
+	}
+
+	/**
+	 * An empty channel that holds at most `capacity` messages: `send` waits while it is full.
+	 * `capacity` must be at least 1.
+	 **/
+	pub func #init = (ref self, int capacity) {
+		if capacity < 1 {
+			panic("a bounded Channel needs a capacity of at least 1")
+		}
+		self.open()
+		self.capacity = capacity as uint64
 	}
 
 	// Allocate and initialize the mutex and condition variable.
@@ -107,10 +142,15 @@ pub mv struct Channel<T> {
 				self->not_empty_cv = (unsigned long long)malloc(sizeof(pthread_cond_t));
 				pthread_mutex_init((pthread_mutex_t *)self->mu, NULL);
 				pthread_cond_init((pthread_cond_t *)self->not_empty_cv, NULL);
+				self->not_full_cv = (unsigned long long)malloc(sizeof(pthread_cond_t));
+				pthread_cond_init((pthread_cond_t *)self->not_full_cv, NULL);
 				self->head = 0;
 				self->tail = 0;
 				self->waiters = 0;
 				self->closed = 0;
+				self->capacity = 0;
+				self->count = 0;
+				self->send_waiters = 0;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -128,15 +168,25 @@ pub mv struct Channel<T> {
 				bl _pthread_cond_init
 				str xzr, [x19, #24]
 				str xzr, [x19, #32]
+				mov x0, #64
+				bl _malloc
+				str x0, [x19, #72]        // not_full_cv
+				mov x1, #0
+				bl _pthread_cond_init
 				str xzr, [x19, #40]
 				str xzr, [x19, #48]
+				str xzr, [x19, #56]       // capacity
+				str xzr, [x19, #64]       // count
+				str xzr, [x19, #80]       // send_waiters
 			}
 		}
 	}
 
 	/**
-	 * Add `value` to the end of the queue. Never blocks. A string is copied in (the sender
-	 * keeps its own string).
+	 * Add `value` to the end of the queue. An unbounded channel never waits; a full bounded
+	 * channel waits until a message is received (inside a coroutine it parks rather than
+	 * blocking). A string is copied in (the sender keeps its own string). Sending on a closed
+	 * channel, or on a full one that is closed while the sender waits, aborts the program.
 	 **/
 	pub func send = (self, mv T value) {
 		#if META.arch == "c" {
@@ -165,9 +215,18 @@ pub mv struct Channel<T> {
 				#endif
 				n->next = NULL;
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
-				if (self->closed) {
-					pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-					__nomen_channel_send_closed_abort();
+				for (;;) {
+					if (self->closed) {
+						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
+						__nomen_channel_send_closed_abort();
+					}
+					if (!self->capacity || self->count < self->capacity) break;
+					// Full: wait for room. A cancelled sender stops waiting and
+					// queues its message anyway (nothing is lost).
+					if (!__nomen_fiber_waitq_park(
+							(struct nomen_fiber **)&self->send_waiters, (void *)self->mu, (void *)self->not_full_cv)) {
+						break;
+					}
 				}
 				if (self->tail) {
 					((struct nomen_channel_node *)self->tail)->next = n;
@@ -175,6 +234,7 @@ pub mv struct Channel<T> {
 					self->head = (unsigned long long)n;
 				}
 				self->tail = (unsigned long long)n;
+				self->count++;
 				pthread_cond_signal((pthread_cond_t *)self->not_empty_cv);
 				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
@@ -253,12 +313,26 @@ pub mv struct Channel<T> {
 				str xzr, [x2, #0]         // node->next = NULL
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
+				12:
 				ldr x9, [x19, #48]        // closed?
 				cbz x9, 8f
 				ldr x0, [x19, #8]
 				bl _pthread_mutex_unlock
 				bl ___nomen_channel_send_closed_abort
 				8:
+				ldr x9, [x19, #56]        // capacity (0: unbounded)
+				cbz x9, 13f
+				ldr x10, [x19, #64]       // count
+				cmp x10, x9
+				b.lo 13f
+				// Full: wait for room, then recheck closed and the count. A
+				// cancelled sender (park returns 0) queues its message anyway.
+				add x0, x19, #80          // &self->send_waiters
+				ldr x1, [x19, #8]         // mu
+				ldr x2, [x19, #72]        // not_full_cv
+				bl ___nomen_fiber_waitq_park
+				cbnz x0, 12b
+				13:
 				ldr x2, [sp, #16]         // restore node
 				ldr x1, [x19, #32]        // tail
 				cbz x1, 3f
@@ -268,6 +342,9 @@ pub mv struct Channel<T> {
 				str x2, [x19, #24]        // head = node
 				4:
 				str x2, [x19, #32]        // tail = node
+				ldr x9, [x19, #64]
+				add x9, x9, #1
+				str x9, [x19, #64]        // count++
 				ldr x0, [x19, #16]        // not_empty_cv
 				bl _pthread_cond_signal
 				add x0, x19, #40          // &self->waiters — wake parked coroutines
@@ -300,7 +377,8 @@ pub mv struct Channel<T> {
 	/**
 	 * Close the channel: no more messages will be sent. Messages already queued are still
 	 * received; after that, `receive` returns `.fail(.closed)`, and every task waiting on an
-	 * empty channel wakes up with it. Sending on a closed channel aborts the program.
+	 * empty channel wakes up with it. Sending on a closed channel aborts the program, and so
+	 * does a send waiting on a full channel when it is closed.
 	 * Closing twice is harmless.
 	 **/
 	pub func close = (self) {
@@ -310,6 +388,8 @@ pub mv struct Channel<T> {
 				self->closed = 1;
 				pthread_cond_broadcast((pthread_cond_t *)self->not_empty_cv);
 				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
+				pthread_cond_broadcast((pthread_cond_t *)self->not_full_cv);
+				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->send_waiters);
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
 			}
 		}
@@ -323,6 +403,10 @@ pub mv struct Channel<T> {
 				ldr x0, [x19, #16]        // not_empty_cv: wake blocked threads
 				bl _pthread_cond_broadcast
 				add x0, x19, #40          // &self->waiters: wake parked coroutines
+				bl ___nomen_fiber_waitq_wake
+				ldr x0, [x19, #72]        // not_full_cv: wake blocked senders
+				bl _pthread_cond_broadcast
+				add x0, x19, #80          // &self->send_waiters
 				bl ___nomen_fiber_waitq_wake
 				ldr x0, [x19, #8]
 				bl _pthread_mutex_unlock
@@ -353,6 +437,12 @@ pub mv struct Channel<T> {
 				struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
 				self->head = (unsigned long long)n->next;
 				if (!self->head) self->tail = 0;
+				self->count--;
+				if (self->capacity) {
+					// Room for a waiting sender.
+					pthread_cond_signal((pthread_cond_t *)self->not_full_cv);
+					__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->send_waiters);
+				}
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
 				return (unsigned long long)n;
 			}
@@ -384,6 +474,18 @@ pub mv struct Channel<T> {
 				cbnz x2, 4f
 				str xzr, [x19, #32]       // tail = 0
 				4:
+				ldr x9, [x19, #64]
+				sub x9, x9, #1
+				str x9, [x19, #64]        // count--
+				ldr x9, [x19, #56]        // bounded: room for a waiting sender
+				cbz x9, 7f
+				str x1, [sp, #-16]!       // keep the node across the calls
+				ldr x0, [x19, #72]        // not_full_cv
+				bl _pthread_cond_signal
+				add x0, x19, #80          // &self->send_waiters
+				bl ___nomen_fiber_waitq_wake
+				ldr x1, [sp], #16
+				7:
 				mov x9, x1
 				6:
 				str x9, [sp, #-16]!       // keep the result across the unlock
@@ -474,10 +576,14 @@ pub mv struct Channel<T> {
 					}
 					pthread_mutex_destroy((pthread_mutex_t *)self->mu);
 					pthread_cond_destroy((pthread_cond_t *)self->not_empty_cv);
+					pthread_cond_destroy((pthread_cond_t *)self->not_full_cv);
 					free((void *)self->mu);
 					free((void *)self->not_empty_cv);
+					free((void *)self->not_full_cv);
 					self->mu = 0;
 					self->not_empty_cv = 0;
+					self->not_full_cv = 0;
+					self->count = 0;
 					self->head = 0;
 					self->tail = 0;
 					self->closed = 0;
@@ -528,10 +634,14 @@ pub mv struct Channel<T> {
 				bl _pthread_mutex_destroy
 				ldr x0, [x19, #16]
 				bl _pthread_cond_destroy
+				ldr x0, [x19, #72]
+				bl _pthread_cond_destroy
 				// Free mutex and condvar allocations
 				ldr x0, [x19, #8]
 				bl _free
 				ldr x0, [x19, #16]
+				bl _free
+				ldr x0, [x19, #72]
 				bl _free
 				// Zero all fields
 				str xzr, [x19, #8]
@@ -539,6 +649,8 @@ pub mv struct Channel<T> {
 				str xzr, [x19, #24]
 				str xzr, [x19, #32]
 				str xzr, [x19, #48]
+				str xzr, [x19, #64]
+				str xzr, [x19, #72]
 				9:
 			}
 		}
