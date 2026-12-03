@@ -4999,6 +4999,7 @@ reference):
 | [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park fibers while they wait                   |
 | [Tls](core/System/Stream/Tls.nm)                       | TLS client connections over the platform's TLS (certificate-checked)    |
 | [Http](core/System/Stream/Http.nm)                     | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`      |
+| [HttpServer](core/System/Stream/HttpServer.nm)         | HTTP/1.1 server: accepts `HttpConnection`s, which read `HttpRequest`s   |
 | [Process](core/System/Process.nm)                      | run programs: capture output, pipe stdin, spawn and kill children       |
 
 Names in nested folders (`Math`, `Text`, `Crypto`, `Controls`, `Stream`) need

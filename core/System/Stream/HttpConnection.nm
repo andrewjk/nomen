@@ -1,0 +1,217 @@
+/**
+ * One client connection accepted by an `HttpServer`. `read_request` reads and parses the
+ * next request; `respond`, `respond_status` and `serve_file` write a complete response.
+ * Every response carries `Connection: close`, so a connection serves one request. The
+ * connection closes when the value goes out of scope (or by `close`); moving it moves the
+ * socket, so a connection can be handed to its own fiber.
+ *
+ * Waits never block a shared worker: inside a fiber the task parks until the socket is
+ * ready, and on a plain thread the call blocks.
+ *
+ * ```
+ * var server = HttpServer.listen(8080, 128)
+ * var conn = server.accept()
+ * match conn.read_request() {
+ *     case .ok(req) -> conn.respond(200, "text/plain; charset=utf-8", "you asked for \{req.path}\n")
+ *     case .fail(e) -> var _ = conn.respond_status(400)
+ * }
+ * ```
+ **/
+pub mv struct HttpConnection {
+	/**
+	 * The socket's file descriptor, or -1 when it is closed.
+	 **/
+	internal var int fd = -1
+
+	/**
+	 * The largest request head (request line and headers) `read_request` accepts, in bytes.
+	 **/
+	pub var max_head = 16384
+	/**
+	 * The largest request body `read_request` accepts, in bytes.
+	 **/
+	pub var max_body = 1048576
+
+	/**
+	 * Wrap an accepted socket's file descriptor.
+	 **/
+	internal func #init = (ref self, int handle) {
+		self.fd = handle
+	}
+
+	/**
+	 * Close the connection if it is still open. Runs automatically when the value goes out
+	 * of scope.
+	 **/
+	pub func #destroy = (self) {
+		Tcp.close_fd(self.fd)
+	}
+
+	/**
+	 * Close the connection now. Does nothing if it is already closed.
+	 **/
+	pub func close = (ref self {}) {
+		Tcp.close_fd(self.fd)
+		self.fd = -1
+	}
+
+	/**
+	 * Whether the connection is open. An `accept` that was cancelled or failed returns a
+	 * connection that is not.
+	 **/
+	pub func is_open = (self, out bool) => self.fd >= 0
+
+	/**
+	 * Send all of `data`, waiting while the send buffer is full. Returns false when the
+	 * client has gone away.
+	 **/
+	pub func send = (ref self {}, string data, out bool) {
+		return Tcp.send_all(self.fd, data)
+	}
+
+	/**
+	 * Receive up to `max` bytes, waiting until some arrive. Returns "" when the client has
+	 * closed the connection.
+	 **/
+	pub func recv = (ref self {}, int max, mv out string) {
+		return Tcp.recv_some(self.fd, max)
+	}
+
+	/**
+	 * Read the next request: the head up to its blank line, then as many body bytes as its
+	 * `Content-Length` header gives. Fails with `.closed` when the client hangs up first,
+	 * `.malformed` when the request line can't be parsed, and `.too_large` when the head is
+	 * over `max_head` bytes or the body over `max_body`.
+	 **/
+	pub func read_request = (ref self {}, out HttpRequest ! HttpRequestError) {
+		var data = ""
+		var head_end = -1
+		while head_end < 0 {
+			const chunk = self.recv(4096)
+			if chunk.length == 0 {
+				return .closed
+			}
+			data = data + chunk
+			head_end = data.index_of("\r\n\r\n")
+			if head_end < 0 && data.length > self.max_head {
+				return .too_large
+			}
+		}
+		if head_end > self.max_head {
+			return .too_large
+		}
+
+		// The request line: `METHOD TARGET VERSION`.
+		const line_end = data.index_of("\r\n")
+		const line = data.substring(0, line_end)
+		const first_space = line.index_of(" ")
+		if first_space <= 0 {
+			return .malformed
+		}
+		const second_space = line.index_of_from(" ", first_space + 1)
+		if second_space < 0 {
+			return .malformed
+		}
+		const target = line.substring(first_space + 1, second_space)
+		if target.length == 0 {
+			return .malformed
+		}
+		var path = target.copy()
+		var query = ""
+		const mark = target.index_of("?")
+		if mark >= 0 {
+			path = target.substring(0, mark)
+			query = target.substring(mark + 1, target.length)
+		}
+
+		// The header lines sit between the request line and the blank line; keep each
+		// one's CRLF so `header` can find its end.
+		var req = HttpRequest(
+			line.substring(0, first_space),
+			mv path,
+			mv query,
+			line.substring(second_space + 1, line.length),
+			data.substring(line_end + 2, head_end + 2),
+			"",
+		)
+
+		// The body: whatever followed the head in the reads so far, then the rest of
+		// `Content-Length`.
+		var length = 0
+		const declared = req.header("content-length")
+		if declared != null {
+			length = int.parse(declared)
+			if length < 0 {
+				return .malformed
+			}
+			if length > self.max_body {
+				return .too_large
+			}
+		}
+		var body = data.substring(head_end + 4, data.length)
+		while body.length < length {
+			const chunk = self.recv(length - body.length)
+			if chunk.length == 0 {
+				return .closed
+			}
+			body = body + chunk
+		}
+		if body.length > length {
+			body = body.substring(0, length)
+		}
+		req.body = mv body
+		return req
+	}
+
+	/**
+	 * Send a complete response with `status`, a `Content-Type` of `content_type` and
+	 * `body`. Returns false when the client has gone away.
+	 **/
+	pub func respond = (ref self {}, int status, string content_type, string body, out bool) {
+		const head =
+			"HTTP/1.1 \{status} \{HttpServer.reason_phrase(status)}\r\n" +
+			"Content-Type: \{content_type}\r\n" +
+			"Content-Length: \{body.length}\r\n" +
+			"Connection: close\r\n\r\n"
+		return self.send(head + body)
+	}
+
+	/**
+	 * Send a plain-text response whose body is the status's reason phrase (`404 Not
+	 * Found`). Returns `status`, so a handler can `return conn.respond_status(404)`.
+	 **/
+	pub func respond_status = (ref self {}, int status, out int) {
+		var _ = self.respond(
+			status,
+			"text/plain; charset=utf-8",
+			"\{HttpServer.reason_phrase(status)}\n",
+		)
+		return status
+	}
+
+	/**
+	 * Serve the file at `path` (a request path such as `/css/site.css`) from the folder
+	 * `root`, with its `Content-Type` taken from its extension. A path ending in `/` serves
+	 * that folder's `index.html`. Returns the status sent: 200, 404 when there is no such
+	 * file, or 403 for a path that is not absolute or would climb out of `root` (`..`).
+	 * Percent-escapes are not decoded, so `%2e%2e` names a file literally.
+	 **/
+	pub func serve_file = (ref self {}, string root, string path, out int) {
+		if !path.starts_with("/") || path.contains("..") || path.contains("\\") {
+			return self.respond_status(403)
+		}
+		var file = root + path
+		if path.ends_with("/") {
+			file = file + "index.html"
+		}
+		match File.read_all(file) {
+			case .ok(body) {
+				var _ = self.respond(200, HttpServer.mime_type(file), body)
+				return 200
+			}
+			case .fail(e) {
+				return self.respond_status(404)
+			}
+		}
+	}
+}

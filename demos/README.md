@@ -111,8 +111,9 @@ variable, matches `ProcessError.not_found` for a missing program, and kills a
 
 ## HTTP Server
 
-A tiny HTTP/1.1 server (no GUI) on `System::Stream::Tcp`: static files from
-`public/` (Content-Type by extension, 404s, `..` traversal rejected with 403),
+A tiny HTTP/1.1 server (no GUI) on `System::Stream::HttpServer`: static files
+from `public/` (`HttpConnection.serve_file` — Content-Type by extension, 404s,
+`..` traversal rejected with 403),
 a JSON endpoint (`GET /api/stats` — request count, in-flight connections,
 uptime — encoded by `json_encode` straight from a struct), and one log line per
 request. Each accepted socket is MOVED into its own fiber, which owns it and

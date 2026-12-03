@@ -244,6 +244,12 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// so each function sees only its own marks.
 	const old_heap_strings = status.heap_strings;
 	status.heap_strings = new Set<string>();
+	// The string owns-flags are name-keyed frame offsets: one function's
+	// entry for `b` would otherwise be reused by a later function's own `b`
+	// — never allocated or zeroed in that frame, and an offset that may lie
+	// outside it (over the saved x29/x30).
+	const old_string_owns_flags = status.string_owns_flags;
+	status.string_owns_flags = undefined;
 	const old_heap_string_arrays = status.heap_string_arrays;
 	status.heap_string_arrays = undefined;
 	const old_heap_owned_string_arrays = status.heap_owned_string_arrays;
@@ -1643,6 +1649,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.mv_owns_flag = old_mv_owns_flag;
 	status.heap_string_fields = old_heap_string_fields;
 	status.heap_strings = old_heap_strings;
+	status.string_owns_flags = old_string_owns_flags;
 	status.heap_string_arrays = old_heap_string_arrays;
 	status.heap_owned_string_arrays = old_heap_owned_string_arrays;
 	status.heap_class_arrays = old_heap_class_arrays;

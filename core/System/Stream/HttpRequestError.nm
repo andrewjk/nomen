@@ -1,0 +1,24 @@
+/**
+ * Why `HttpConnection.read_request` could not read a request.
+ *
+ * ```
+ * match conn.read_request() {
+ *     case .ok(req) -> Console.write_line(req.path)
+ *     case .fail(e) -> Console.write_line("bad request")
+ * }
+ * ```
+ **/
+pub error HttpRequestError {
+	/**
+	 * The client closed the connection before sending a whole request.
+	 **/
+	case closed
+	/**
+	 * The request line or a header could not be parsed.
+	 **/
+	case malformed
+	/**
+	 * The request head or body is larger than the server accepts.
+	 **/
+	case too_large
+}

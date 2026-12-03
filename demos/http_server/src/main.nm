@@ -7,8 +7,9 @@ import System::Text
 //
 //	cd demos/http_server && nomen run --in src/main.nm -- 8080 public
 //
-// Every request is answered with `Connection: close`, so one connection is
-// one request — the read side is "headers up to the blank line", nothing more.
+// The library's `HttpServer` accepts the connections and `HttpConnection`
+// reads each request and writes its response (`Connection: close`, so one
+// connection is one request); this file is the routing and the shared state.
 
 // ---- shared state -----------------------------------------------------------
 
@@ -39,109 +40,6 @@ mv struct Server {
 	}
 }
 
-// ---- the request ------------------------------------------------------------
-
-// What a handler needs from the request line. An `mv struct`: it owns its
-// two strings, so a `Request` moves rather than silently copying them.
-mv struct Request {
-	var mv string method
-	var mv string path
-}
-
-// Why a request could not be read. An `error` enum is always checked: a
-// caller cannot silently drop the failure.
-error RequestError {
-	case closed
-	case malformed
-	case too_large
-}
-
-// Read the request head (everything up to the blank line) and parse its
-// first line, e.g. `GET /index.html HTTP/1.1`. `out Request ! RequestError`
-// lifts the bare returns: a `Request` is `.ok`, a `.case` is `.fail`.
-func read_request = (ref Tcp conn {}, out Request ! RequestError) {
-	var head = ""
-	while !head.contains("\r\n\r\n") {
-		// `recv` parks this fiber until bytes arrive; other connections keep
-		// running on the worker meanwhile.
-		const chunk = conn.recv(4096)
-		if chunk.length == 0 {
-			return .closed
-		}
-		head = head + chunk
-		if head.length > 16384 {
-			return .too_large
-		}
-	}
-
-	const line_end = head.index_of("\r\n")
-	const line = head.substring(0, line_end)
-	const first_space = line.index_of(" ")
-	if first_space < 0 {
-		return .malformed
-	}
-	const second_space = line.index_of_from(" ", first_space + 1)
-	if second_space < 0 {
-		return .malformed
-	}
-	var path = line.substring(first_space + 1, second_space)
-	// Drop any query string: `/api/stats?x=1` routes like `/api/stats`.
-	const query = path.index_of("?")
-	if query >= 0 {
-		path = path.substring(0, query)
-	}
-	return Request(line.substring(0, first_space), mv path)
-}
-
-// ---- responses --------------------------------------------------------------
-
-func reason_for = (int status, out string) {
-	return match status {
-		case 200 -> "OK"
-		case 400 -> "Bad Request"
-		case 403 -> "Forbidden"
-		case 404 -> "Not Found"
-		case 405 -> "Method Not Allowed"
-		case 413 -> "Content Too Large"
-		case _ -> "Internal Server Error"
-	}
-}
-
-// Write a complete response. `conn` is borrowed mutably (`ref`): the caller
-// still owns the socket.
-func respond = (ref Tcp conn {}, int status, string content_type, string body) {
-	const head =
-		"HTTP/1.1 \{status} \{reason_for(status)}\r\n" +
-		"Content-Type: \{content_type}\r\n" +
-		"Content-Length: \{body.length}\r\n" +
-		"Connection: close\r\n" +
-		"Server: nomen-http-demo\r\n\r\n"
-	// A failed send means the client went away; nothing useful to do but let
-	// the connection close.
-	var _ = conn.send(head + body)
-}
-
-func respond_text = (ref Tcp conn {}, int status, out int) {
-	respond(ref conn, status, "text/plain; charset=utf-8", "\{reason_for(status)}\n")
-	return status
-}
-
-// The Content-Type for a file name, by extension.
-func content_type_for = (string path, out string) {
-	return switch {
-		case path.ends_with(".html") -> "text/html; charset=utf-8"
-		case path.ends_with(".css") -> "text/css; charset=utf-8"
-		case path.ends_with(".js") -> "text/javascript; charset=utf-8"
-		case path.ends_with(".json") -> "application/json"
-		case path.ends_with(".txt") -> "text/plain; charset=utf-8"
-		case path.ends_with(".svg") -> "image/svg+xml"
-		case path.ends_with(".png") -> "image/png"
-		case path.ends_with(".jpg") -> "image/jpeg"
-		case path.ends_with(".ico") -> "image/x-icon"
-		case _ -> "application/octet-stream"
-	}
-}
-
 // ---- routes -----------------------------------------------------------------
 
 // The JSON body of `/api/stats`. `json_encode` walks the struct's fields at
@@ -153,75 +51,48 @@ struct Stats {
 	var int uptime_ms
 }
 
-func serve_stats = (ref Tcp conn {}, Server server, out int) {
+func serve_stats = (ref HttpConnection conn {}, Server server, out int) {
 	var stats = Stats(
 		server.requests.load(),
 		server.in_flight.load(),
 		(Time.now_ms() - server.started) as int,
 	)
-	respond(ref conn, 200, "application/json", json_encode(ref stats))
+	var _ = conn.respond(200, "application/json", json_encode(ref stats))
 	return 200
 }
 
-// Serve `path` from the server's root folder. Returns the status it sent.
-func serve_file = (ref Tcp conn {}, Server server, string path, out int) {
-	// Path-traversal guard: a request path must be absolute and may not climb
-	// out of the root. Percent-escapes are not decoded, so `%2e%2e` names a
-	// (missing) file literally rather than sneaking a `..` past this check.
-	if !path.starts_with("/") || path.contains("..") || path.contains("\\") {
-		return respond_text(ref conn, 403)
-	}
-	var file = server.root + path
-	if path.ends_with("/") {
-		file = file + "index.html"
-	}
-
-	// `File.read_all` returns a `Result`: the match makes both outcomes
-	// explicit. The file handle it opened is already closed by its
-	// `#destroy` — whichever way the read went.
-	match File.read_all(file) {
-		case .ok(body) {
-			respond(ref conn, 200, content_type_for(file), body)
-			return 200
-		}
-		case .fail(e) {
-			return respond_text(ref conn, 404)
-		}
-	}
-}
-
-func route = (ref Tcp conn {}, Server server, Request req, out int) {
+func route = (ref HttpConnection conn {}, Server server, HttpRequest req, out int) {
 	switch {
 		case req.path == "/api/stats" {
 			return serve_stats(ref conn, server)
 		}
 		case req.path == "/api/shutdown" {
 			if req.method != "POST" {
-				return respond_text(ref conn, 405)
+				return conn.respond_status(405)
 			}
-			respond(ref conn, 200, "application/json", "{\"ok\":true}")
+			var _ = conn.respond(200, "application/json", "{\"ok\":true}")
 			server.stop.send(1)
 			return 200
 		}
 		case req.method != "GET" {
-			return respond_text(ref conn, 405)
+			return conn.respond_status(405)
 		}
 	}
-	return serve_file(ref conn, server, req.path)
+	return conn.serve_file(server.root, req.path)
 }
 
 // ---- one connection ---------------------------------------------------------
 
-// Runs on its own fiber. `mv Tcp conn`: the accept loop MOVES the socket into
+// Runs on its own fiber. `mv HttpConnection conn`: the accept loop MOVES the socket into
 // this task, so the fiber is its sole owner — no other task can touch it, and
 // the accept loop's copy is gone (using `conn` there after the move is a
 // compile error). When this function returns, `conn`'s `#destroy` closes the
 // socket: no `close()` to forget.
-func handle = (mv Tcp conn, Server server) {
+func handle = (mv HttpConnection conn, Server server) {
 	var _ = server.in_flight.fetch_add(1)
 	var status = 0
 	var line = ""
-	match read_request(ref conn) {
+	match conn.read_request() {
 		case .ok(req) {
 			status = route(ref conn, server, req)
 			line = "\{req.method} \{req.path}"
@@ -229,8 +100,8 @@ func handle = (mv Tcp conn, Server server) {
 		case .fail(e) {
 			status = match e {
 				case .closed -> 0
-				case .malformed -> respond_text(ref conn, 400)
-				case .too_large -> respond_text(ref conn, 413)
+				case .malformed -> conn.respond_status(400)
+				case .too_large -> conn.respond_status(413)
 			}
 			line = "- -"
 		}
@@ -250,7 +121,7 @@ func handle = (mv Tcp conn, Server server) {
 // function's nursery: the loop never waits for a slow client, and the
 // nursery's closing brace waits for every in-flight request — so when this
 // function returns, no connection fiber is still running.
-func accept_loop = (ref Tcp listener {}, Server server) {
+func accept_loop = (ref HttpServer listener {}, Server server) {
 	async {
 		while true {
 			// `accept` parks until a client connects. When `main` cancels this
@@ -283,7 +154,7 @@ pub func main = (Init init) {
 		root = init.args.at(2).copy()
 	}
 
-	var listener = Tcp.listen(port, 128)
+	var listener = HttpServer.listen(port, 128)
 	if !listener.is_open() {
 		Console.write_line("could not listen on port \{port}")
 		return

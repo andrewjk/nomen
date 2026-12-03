@@ -172,7 +172,17 @@ function is_fresh_heap_string(node: BaseNode | undefined): boolean {
 			if (fn.owned_return) return true;
 		}
 	}
-	const type_name = (node as unknown as { type?: { name?: string } }).type?.name;
+	// A method call's result type is stamped on the call node, not always on
+	// the enclosing access (`b = other.substring(0, 2)`) — a target left out
+	// of the set kept its literal initializer, and the scope-exit free (keyed
+	// on the heap mark the reassignment sets) freed that rodata whenever the
+	// branch didn't run.
+	const outer_type = (node as unknown as { type?: { name?: string } }).type?.name;
+	const call_type =
+		node.node_type === "access" && (node as AccessNode).access.node_type === "access_func"
+			? ((node as AccessNode).access as AccessFunctionCallNode).type?.name
+			: undefined;
+	const type_name = outer_type ?? call_type;
 	if (type_name !== "string") return false;
 	if (node.node_type === "op") return true;
 	if (node.node_type === "func_call") return true;

@@ -626,9 +626,16 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		// (the branch's let/return assign through return_assign) keeps the
 		// chosen branch's result live across the join.
 		const slot_name = `_return_val_${return_val_counter++}`;
-		const ret_size = status.function_return_type
-			? Math.max(aarch64_size(status.function_return_type.name), 8)
-			: 8;
+		// A struct method's body can build with function_return_type unset
+		// (current_return_is_string falls back to the method's declared
+		// type) — size a string join from the same answer, or the arms'
+		// `stp x0, x1` pair lands in an 8-byte slot and the length half
+		// overwrites the neighbouring slot.
+		const ret_size = current_return_is_string(status)
+			? 16
+			: status.function_return_type
+				? Math.max(aarch64_size(status.function_return_type.name), 8)
+				: 8;
 		const slot = allocate_stack_space(status, ret_size);
 		status.stack_offsets!.set(slot_name, slot);
 		// Mixed string-join ownership normalization (mirrors the C backend):

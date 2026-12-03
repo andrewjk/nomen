@@ -1,0 +1,153 @@
+/**
+ * An HTTP/1.1 server socket. `HttpServer.listen` opens it and `accept` waits for the next
+ * client, returning an `HttpConnection` to read the request from and respond on. Give each
+ * connection its own fiber so a slow client never holds up the others; the listening socket
+ * closes when the value goes out of scope (or by `close`).
+ *
+ * `reason_phrase` and `mime_type` are the lookups the responses use, for code that writes
+ * its own.
+ *
+ * ```
+ * func handle = (mv HttpConnection conn) {
+ *     match conn.read_request() {
+ *         case .ok(req) -> var _ = conn.serve_file("public", req.path)
+ *         case .fail(e) -> var _ = conn.respond_status(400)
+ *     }
+ * }
+ *
+ * pub func main = () {
+ *     var server = HttpServer.listen(8080, 128)
+ *     async {
+ *         while true {
+ *             var conn = server.accept()
+ *             if !conn.is_open() {
+ *                 break
+ *             }
+ *             Fiber(handle(mv conn)).start()
+ *         }
+ *     }
+ * }
+ * ```
+ **/
+pub mv struct HttpServer {
+	/**
+	 * The listening socket's file descriptor, or -1 when it is closed or failed to open.
+	 **/
+	internal var int fd = -1
+
+	/**
+	 * Wrap a listening socket's file descriptor.
+	 **/
+	internal func #init = (ref self, int handle) {
+		self.fd = handle
+	}
+
+	/**
+	 * Close the listening socket if it is still open. Runs automatically when the value
+	 * goes out of scope.
+	 **/
+	pub func #destroy = (self) {
+		Tcp.close_fd(self.fd)
+	}
+
+	/**
+	 * Stop listening now. Does nothing if the socket is already closed.
+	 **/
+	pub func close = (ref self {}) {
+		Tcp.close_fd(self.fd)
+		self.fd = -1
+	}
+
+	/**
+	 * Whether the server is listening. `listen` returns a server that is not when the port
+	 * could not be bound (it is in use, or needs privileges).
+	 **/
+	pub func is_open = (self, out bool) => self.fd >= 0
+
+	/**
+	 * A server listening on `port` on all interfaces, with room for `backlog` connections
+	 * waiting to be accepted. Check `is_open()` for success.
+	 **/
+	pub func listen = (int port, int backlog, mv out HttpServer) {
+		return HttpServer(Tcp.listen_fd(port, backlog))
+	}
+
+	/**
+	 * Wait for and return the next client connection. The result is not open when the
+	 * accept was cancelled (the task waiting in it was) or failed.
+	 **/
+	pub func accept = (ref self {}, mv out HttpConnection) {
+		return HttpConnection(Tcp.accept_fd(self.fd))
+	}
+
+	/**
+	 * The standard reason phrase for an HTTP status code (`404` → `Not Found`), or ""
+	 * for a code it doesn't know.
+	 **/
+	pub func reason_phrase = (int status, out string) {
+		return match status {
+			case 100 -> "Continue"
+			case 101 -> "Switching Protocols"
+			case 200 -> "OK"
+			case 201 -> "Created"
+			case 202 -> "Accepted"
+			case 204 -> "No Content"
+			case 206 -> "Partial Content"
+			case 301 -> "Moved Permanently"
+			case 302 -> "Found"
+			case 303 -> "See Other"
+			case 304 -> "Not Modified"
+			case 307 -> "Temporary Redirect"
+			case 308 -> "Permanent Redirect"
+			case 400 -> "Bad Request"
+			case 401 -> "Unauthorized"
+			case 403 -> "Forbidden"
+			case 404 -> "Not Found"
+			case 405 -> "Method Not Allowed"
+			case 408 -> "Request Timeout"
+			case 409 -> "Conflict"
+			case 410 -> "Gone"
+			case 411 -> "Length Required"
+			case 413 -> "Content Too Large"
+			case 414 -> "URI Too Long"
+			case 415 -> "Unsupported Media Type"
+			case 422 -> "Unprocessable Content"
+			case 429 -> "Too Many Requests"
+			case 500 -> "Internal Server Error"
+			case 501 -> "Not Implemented"
+			case 502 -> "Bad Gateway"
+			case 503 -> "Service Unavailable"
+			case 504 -> "Gateway Timeout"
+			case _ -> ""
+		}
+	}
+
+	/**
+	 * The `Content-Type` for a file name, by its extension (`.html` →
+	 * `text/html; charset=utf-8`), or `application/octet-stream` for one it doesn't know.
+	 **/
+	pub func mime_type = (string path, out string) {
+		const p = path.to_lowercase()
+		return switch {
+			case p.ends_with(".html") || p.ends_with(".htm") -> "text/html; charset=utf-8"
+			case p.ends_with(".css") -> "text/css; charset=utf-8"
+			case p.ends_with(".js") || p.ends_with(".mjs") -> "text/javascript; charset=utf-8"
+			case p.ends_with(".json") -> "application/json"
+			case p.ends_with(".txt") -> "text/plain; charset=utf-8"
+			case p.ends_with(".md") -> "text/markdown; charset=utf-8"
+			case p.ends_with(".csv") -> "text/csv; charset=utf-8"
+			case p.ends_with(".xml") -> "application/xml"
+			case p.ends_with(".svg") -> "image/svg+xml"
+			case p.ends_with(".png") -> "image/png"
+			case p.ends_with(".jpg") || p.ends_with(".jpeg") -> "image/jpeg"
+			case p.ends_with(".gif") -> "image/gif"
+			case p.ends_with(".webp") -> "image/webp"
+			case p.ends_with(".ico") -> "image/x-icon"
+			case p.ends_with(".woff2") -> "font/woff2"
+			case p.ends_with(".woff") -> "font/woff"
+			case p.ends_with(".wasm") -> "application/wasm"
+			case p.ends_with(".pdf") -> "application/pdf"
+			case _ -> "application/octet-stream"
+		}
+	}
+}
