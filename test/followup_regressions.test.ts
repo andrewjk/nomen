@@ -1016,4 +1016,18 @@ Console.write("\\{hex_digit('7')} \\{json_skip_value("abc")} \\{Hex.encode("\\xA
 			js: true,
 		});
 	});
+
+	// An escaped quote right before an interpolation (`"a\"\{app}"`) left a
+	// head fragment ending in `"`, which the parser took for a whole string
+	// literal ("Expected )"). Same for a `\"` between two interpolations.
+	test("escaped quote directly before an interpolation", async () => {
+		const input = `
+const app = "x"
+Console.write("a\\"\\{app}|\\{app}\\"\\{app}\\"|\\\\\\"\\{app}\\\\")
+`;
+		await build_and_check_output(input, "escaped_quote_before_interp", 'a"x|x"x"|\\"x\\', false, {
+			audit: true,
+			js: true,
+		});
+	});
 });

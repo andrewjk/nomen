@@ -33,6 +33,7 @@ import parse_switch from "./parse_switch.ts";
 import parse_type from "./parse_type.ts";
 import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
+import closes_string from "./utils/closes_string.ts";
 import consume from "./utils/consume.ts";
 import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
@@ -345,7 +346,7 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 				const func = parse_anonymous_function("", status);
 				if (func) return func;
 			}
-			if (value && value.startsWith('"') && (value.length === 1 || !value.endsWith('"'))) {
+			if (value && value.startsWith('"') && !closes_string(value, 1)) {
 				return parse_string_interpolation(status);
 			} else {
 				const v = consume(status);

@@ -8,6 +8,7 @@ import type FormatSpec from "../types/FormatSpec.ts";
 import parse_expression from "./parse_expression.ts";
 import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
+import closes_string from "./utils/closes_string.ts";
 import consume from "./utils/consume.ts";
 import get_index from "./utils/get_index.ts";
 
@@ -253,6 +254,8 @@ export default function parse_string_interpolation(status: ParseStatus): Functio
 	let has_spec = false;
 
 	while (true) {
+		// Out of tokens (an unterminated string): consume has reported it.
+		if (status.i >= status.tokens.length) break;
 		const value = consume(status);
 		if (value === "\\{") {
 			pattern += "\\{}";
@@ -305,7 +308,7 @@ export default function parse_string_interpolation(status: ParseStatus): Functio
 			values.push(param);
 			specs.push(spec);
 			accept("}", status);
-		} else if (value.endsWith('"')) {
+		} else if (closes_string(value)) {
 			pattern += value;
 			break;
 		} else {
