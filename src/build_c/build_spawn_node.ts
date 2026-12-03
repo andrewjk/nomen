@@ -1076,6 +1076,8 @@ struct nomen_io_waiter {
 	int fd;
 	int want_write;
 	int active;
+	int timed_out;      // set by the poller when the deadline passed first
+	long long deadline; // monotonic ms, 0 for none
 	struct nomen_fiber *fiber;
 };
 static pthread_mutex_t __nomen_io_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1090,12 +1092,64 @@ static int __nomen_io_epfd = -1;
 #endif
 static struct nomen_io_waiter **__nomen_io_slots = NULL;
 static int __nomen_io_slots_cap = 0;
+// Milliseconds on the monotonic clock, for I/O deadlines.
+static long long __nomen_io_now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+// Caller holds io_mu: the earliest deadline of an active waiter, or 0.
+static long long __nomen_io_next_deadline_locked(void) {
+	long long next = 0;
+	for (int i = 0; i < __nomen_io_slots_cap; i++) {
+		struct nomen_io_waiter *w = __nomen_io_slots[i];
+		if (w && w->active && w->deadline && (!next || w->deadline < next)) next = w->deadline;
+	}
+	return next;
+}
+// Wake every active waiter whose deadline has passed, marking it timed out.
+static void __nomen_io_expire(void) {
+	for (;;) {
+		struct nomen_fiber *due[64];
+		int count = 0;
+		long long now = __nomen_io_now_ms();
+		pthread_mutex_lock(&__nomen_io_mu);
+		for (int i = 0; i < __nomen_io_slots_cap && count < 64; i++) {
+			struct nomen_io_waiter *w = __nomen_io_slots[i];
+			if (!w || !w->active || !w->deadline || w->deadline > now) continue;
+			w->active = 0;
+			w->timed_out = 1;
+#if defined(__APPLE__)
+			struct kevent del;
+			EV_SET(&del, i, w->want_write ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0, NULL);
+			kevent(__nomen_io_kq, &del, 1, NULL, 0, NULL);
+#else
+			epoll_ctl(__nomen_io_epfd, EPOLL_CTL_DEL, i, NULL);
+#endif
+			due[count++] = w->fiber;
+		}
+		pthread_mutex_unlock(&__nomen_io_mu);
+		for (int i = 0; i < count; i++) __nomen_fiber_schedule(due[i]);
+		if (count < 64) return;
+	}
+}
 static void *__nomen_io_poller(void *arg) {
 	(void)arg;
 	for (;;) {
+		pthread_mutex_lock(&__nomen_io_mu);
+		long long next = __nomen_io_next_deadline_locked();
+		pthread_mutex_unlock(&__nomen_io_mu);
+		long long wait_ms = -1;
+		if (next) {
+			wait_ms = next - __nomen_io_now_ms();
+			if (wait_ms < 0) wait_ms = 0;
+		}
 #if defined(__APPLE__)
 		struct kevent evs[128];
-		int n = kevent(__nomen_io_kq, NULL, 0, evs, 128, NULL);
+		struct timespec tmo;
+		tmo.tv_sec = wait_ms / 1000;
+		tmo.tv_nsec = (wait_ms % 1000) * 1000000;
+		int n = kevent(__nomen_io_kq, NULL, 0, evs, 128, wait_ms < 0 ? NULL : &tmo);
 		if (n < 0) {
 			if (errno == EINTR) continue;
 			break;
@@ -1105,7 +1159,7 @@ static void *__nomen_io_poller(void *arg) {
 			int fd = (int)evs[i].ident;
 #else
 		struct epoll_event evs[128];
-		int n = epoll_wait(__nomen_io_epfd, evs, 128, -1);
+		int n = epoll_wait(__nomen_io_epfd, evs, 128, (int)wait_ms);
 		if (n < 0) {
 			if (errno == EINTR) continue;
 			break;
@@ -1114,7 +1168,12 @@ static void *__nomen_io_poller(void *arg) {
 			struct nomen_io_waiter *w = (struct nomen_io_waiter *)evs[i].data.ptr;
 			int fd = evs[i].data.fd;
 #endif
-			if (!w) continue;   // the shutdown pipe
+			if (!w) {
+				// The wake pipe (shutdown, or a new deadline to time): drain it.
+				char buf[64];
+				while (read(__nomen_io_pipe[0], buf, sizeof(buf)) > 0) {}
+				continue;
+			}
 			pthread_mutex_lock(&__nomen_io_mu);
 			int was_active = w->active;
 			if (was_active && __nomen_io_slots && fd < __nomen_io_slots_cap &&
@@ -1132,6 +1191,7 @@ static void *__nomen_io_poller(void *arg) {
 			if (was_active) __nomen_fiber_schedule(w->fiber);
 		}
 		if (__nomen_io_quitting) break;
+		if (next) __nomen_io_expire();
 	}
 	return NULL;
 }
@@ -1165,11 +1225,13 @@ static void __nomen_io_shutdown(void) {
 	if (__nomen_io_pipe[1] >= 0) close(__nomen_io_pipe[1]);
 	__nomen_io_pipe[0] = __nomen_io_pipe[1] = -1;
 }
-static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struct nomen_fiber *fiber) {
+static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struct nomen_fiber *fiber, long long deadline) {
 	pthread_mutex_lock(&__nomen_io_mu);
 	if (!__nomen_io_init) {
 		__nomen_io_init = 1;
 		pipe(__nomen_io_pipe);
+		fcntl(__nomen_io_pipe[0], F_SETFL, fcntl(__nomen_io_pipe[0], F_GETFL, 0) | O_NONBLOCK);
+		fcntl(__nomen_io_pipe[1], F_SETFL, fcntl(__nomen_io_pipe[1], F_GETFL, 0) | O_NONBLOCK);
 #if defined(__APPLE__)
 		__nomen_io_kq = kqueue();
 		struct kevent ch;
@@ -1201,6 +1263,8 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 	}
 	w->want_write = want_write;
 	w->fiber = fiber;
+	w->timed_out = 0;
+	w->deadline = deadline;
 	w->active = 1;
 #if defined(__APPLE__)
 	struct kevent ch;
@@ -1214,6 +1278,12 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 	epoll_ctl(__nomen_io_epfd, EPOLL_CTL_ADD, fd, &ev);
 #endif
 	pthread_mutex_unlock(&__nomen_io_mu);
+	if (deadline) {
+		// Wake the poller so its next wait is bounded by this deadline.
+		char b = 1;
+		ssize_t _r = write(__nomen_io_pipe[1], &b, 1);
+		(void)_r;
+	}
 	return w;
 }
 static void __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
@@ -1231,9 +1301,11 @@ static void __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
 	}
 	pthread_mutex_unlock(&__nomen_io_mu);
 }
-// Wait until fd is ready for the requested direction. Returns 1 when ready,
-// 0 when the current (fiber) task was cancelled while waiting.
-static int __nomen_io_wait(int fd, int want_write) {
+// Wait until fd is ready for the requested direction, or until deadline
+// (monotonic ms from __nomen_io_now_ms; 0 waits as long as it takes).
+// Returns 1 when ready, 0 when the current task was cancelled while waiting,
+// and -1 when the deadline passed first.
+static int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
 	if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
 	if (__nomen_current_fiber) {
 		struct nomen_fiber *self = __nomen_current_fiber;
@@ -1244,23 +1316,34 @@ static int __nomen_io_wait(int fd, int want_write) {
 		// only AFTER the registration is live: PARKED with a NULL kind is
 		// the transient the deadlock detector skips.
 		self->state = NOMEN_FIBER_PARKED;
-		struct nomen_io_waiter *w = __nomen_io_register(fd, want_write, self);
+		struct nomen_io_waiter *w = __nomen_io_register(fd, want_write, self, deadline);
 		self->park_kind = "io";
 		self->park_obj = (void *)(intptr_t)fd;
 		__nomen_fiber_pause();
 		self->park_kind = NULL;
 		__nomen_io_unregister(fd, w);
-		return __nomen_current_cancel_flag && *__nomen_current_cancel_flag ? 0 : 1;
+		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+		return w->timed_out ? -1 : 1;
 	}
 	struct pollfd p;
 	p.fd = fd;
 	p.events = want_write ? POLLOUT : POLLIN;
 	p.revents = 0;
 	for (;;) {
-		int r = poll(&p, 1, 50);
+		int slice = 50;
+		if (deadline) {
+			long long left = deadline - __nomen_io_now_ms();
+			if (left <= 0) return -1;
+			if (left < slice) slice = (int)left;
+		}
+		int r = poll(&p, 1, slice);
 		if (r > 0) return 1;
 		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
 	}
+}
+// Wait with no deadline: 1 when ready, 0 when cancelled.
+static int __nomen_io_wait(int fd, int want_write) {
+	return __nomen_io_wait_until(fd, want_write, 0) > 0;
 }
 
 static void __nomen_fiber_spawn(struct nomen_closure *task, struct nomen_future *future) {

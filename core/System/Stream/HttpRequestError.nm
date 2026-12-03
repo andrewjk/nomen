@@ -21,4 +21,8 @@ pub error HttpRequestError {
 	 * The request head or body is larger than the server accepts.
 	 **/
 	case too_large
+	/**
+	 * The client took longer than the connection's `timeout_ms` to send a whole request.
+	 **/
+	case timed_out
 }

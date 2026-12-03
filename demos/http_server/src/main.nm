@@ -107,6 +107,7 @@ func handle = (mv HttpConnection conn, Server server) {
 				case .closed -> 0
 				case .malformed -> conn.respond_status(400)
 				case .too_large -> conn.respond_status(413)
+				case .timed_out -> conn.respond_status(408)
 			}
 			line = "- -"
 		}

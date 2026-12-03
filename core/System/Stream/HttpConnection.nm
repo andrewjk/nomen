@@ -10,7 +10,8 @@
  * closed.
  *
  * Waits never block a shared worker: inside a fiber the task parks until the socket is
- * ready, and on a plain thread the call blocks.
+ * ready, and on a plain thread the call blocks. No wait lasts past `timeout_ms`, so a
+ * client that stalls (or never finishes its TLS handshake) can't hold a connection open.
  *
  * ```
  * var server = HttpServer.listen(8080, 128)
@@ -39,6 +40,12 @@ pub mv struct HttpConnection {
 	 * The largest request body `read_request` accepts, in bytes.
 	 **/
 	pub var max_body = 1048576
+	/**
+	 * How long, in milliseconds, `read_request` waits for a whole request (the TLS handshake,
+	 * head and body together), and `send` or `recv` waits for the client. 0 waits as long as
+	 * it takes.
+	 **/
+	pub var timeout_ms = 30000
 
 	/**
 	 * Wrap an accepted socket's file descriptor.
@@ -82,35 +89,65 @@ pub mv struct HttpConnection {
 	 * client has gone away.
 	 **/
 	pub func send = (ref self {}, string data, out bool) {
-		if self.tls != 0 {
-			return Tls.session_send(self.tls, data)
-		}
-		return Tcp.send_all(self.fd, data)
+		return self.send_until(data, self.deadline())
 	}
 
 	/**
 	 * Receive up to `max` bytes, waiting until some arrive. Returns "" when the client has
-	 * closed the connection.
+	 * closed the connection, or sent nothing for `timeout_ms`.
 	 **/
 	pub func recv = (ref self {}, int max, mv out string) {
+		return self.recv_until(max, self.deadline())
+	}
+
+	/**
+	 * The deadline (on `Tcp.now_ms`'s clock) for a wait starting now, or 0 for none.
+	 **/
+	internal func deadline = (self, out int) {
+		if self.timeout_ms <= 0 {
+			return 0
+		}
+		return Tcp.now_ms() + self.timeout_ms
+	}
+
+	/**
+	 * Whether `deadline` (from `deadline()`) has passed.
+	 **/
+	internal func expired = (int deadline, out bool) => deadline != 0 && Tcp.now_ms() >= deadline
+
+	internal func send_until = (ref self {}, string data, int deadline, out bool) {
 		if self.tls != 0 {
+			Tls.session_set_deadline(self.tls, deadline)
+			return Tls.session_send(self.tls, data)
+		}
+		return Tcp.send_all_until(self.fd, data, deadline)
+	}
+
+	internal func recv_until = (ref self {}, int max, int deadline, mv out string) {
+		if self.tls != 0 {
+			Tls.session_set_deadline(self.tls, deadline)
 			return Tls.session_recv(self.tls, max)
 		}
-		return Tcp.recv_some(self.fd, max)
+		return Tcp.recv_some_until(self.fd, max, deadline)
 	}
 
 	/**
 	 * Read the next request: the head up to its blank line, then as many body bytes as its
 	 * `Content-Length` header gives. Fails with `.closed` when the client hangs up first,
-	 * `.malformed` when the request line can't be parsed, and `.too_large` when the head is
-	 * over `max_head` bytes or the body over `max_body`.
+	 * `.malformed` when the request line can't be parsed, `.too_large` when the head is
+	 * over `max_head` bytes or the body over `max_body`, and `.timed_out` when the whole
+	 * request hasn't arrived within `timeout_ms`.
 	 **/
 	pub func read_request = (ref self {}, out HttpRequest ! HttpRequestError) {
+		const deadline = self.deadline()
 		var data = ""
 		var head_end = -1
 		while head_end < 0 {
-			const chunk = self.recv(4096)
+			const chunk = self.recv_until(4096, deadline)
 			if chunk.length == 0 {
+				if HttpConnection.expired(deadline) {
+					return .timed_out
+				}
 				return .closed
 			}
 			data = data + chunk
@@ -172,8 +209,11 @@ pub mv struct HttpConnection {
 		}
 		var body = data.substring(head_end + 4, data.length)
 		while body.length < length {
-			const chunk = self.recv(length - body.length)
+			const chunk = self.recv_until(length - body.length, deadline)
 			if chunk.length == 0 {
+				if HttpConnection.expired(deadline) {
+					return .timed_out
+				}
 				return .closed
 			}
 			body = body + chunk

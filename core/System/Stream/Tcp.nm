@@ -365,6 +365,37 @@ pub mv struct Tcp {
 	 * Low-level: send all of `data` on the descriptor `handle`. Returns false on failure.
 	 **/
 	internal func send_all = (int handle, string data, out bool) {
+		return Tcp.send_all_until(handle, data, 0)
+	}
+
+	/**
+	 * Low-level: receive up to `max` bytes from the descriptor `handle`.
+	 **/
+	internal func recv_some = (int handle, int max, mv out string) {
+		return Tcp.recv_some_until(handle, max, 0)
+	}
+
+	/**
+	 * Low-level: milliseconds on the monotonic clock, the clock `deadline`s are on.
+	 **/
+	internal func now_ms = (out int) {
+		#if META.arch == "c" {
+			#raw {
+				return __nomen_io_now_ms();
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw("c") {
+				return __nomen_io_now_ms();
+			}
+		}
+	}
+
+	/**
+	 * Low-level: `send_all`, failing once the monotonic clock passes `deadline` (from
+	 * `now_ms`; 0 for no deadline).
+	 **/
+	internal func send_all_until = (int handle, string data, int deadline, out bool) {
 		#if META.arch == "c" {
 			#raw {
 				long off = 0;
@@ -375,7 +406,7 @@ pub mv struct Tcp {
 						continue;
 					}
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (!__nomen_io_wait(handle, 1)) return false;
+						if (__nomen_io_wait_until(handle, 1, deadline) <= 0) return false;
 						continue;
 					}
 					if (errno == EINTR) continue;
@@ -394,7 +425,7 @@ pub mv struct Tcp {
 						continue;
 					}
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (!__nomen_io_wait(handle, 1)) return false;
+						if (__nomen_io_wait_until(handle, 1, deadline) <= 0) return false;
 						continue;
 					}
 					if (errno == EINTR) continue;
@@ -406,9 +437,10 @@ pub mv struct Tcp {
 	}
 
 	/**
-	 * Low-level: receive up to `max` bytes from the descriptor `handle`.
+	 * Low-level: `recv_some`, returning "" once the monotonic clock passes `deadline` (from
+	 * `now_ms`; 0 for no deadline).
 	 **/
-	internal func recv_some = (int handle, int max, mv out string) {
+	internal func recv_some_until = (int handle, int max, int deadline, mv out string) {
 		#if META.arch == "c" {
 			#raw {
 				long cap = max > 0 ? max : 1;
@@ -421,7 +453,7 @@ pub mv struct Tcp {
 						return (nomen_string){ strdup(""), 0 };
 					}
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (!__nomen_io_wait(handle, 0)) {
+						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) {
 							free(buf);
 							return (nomen_string){ strdup(""), 0 };
 						}
@@ -445,7 +477,7 @@ pub mv struct Tcp {
 						return (nomen_string){ strdup(""), 0 };
 					}
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (!__nomen_io_wait(handle, 0)) {
+						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) {
 							free(buf);
 							return (nomen_string){ strdup(""), 0 };
 						}

@@ -11,13 +11,14 @@ import build_and_check_output from "./build_and_check_output";
 
 // A fiber that accepts one connection, reads the request and prints what it
 // parsed, then responds with `respond_body`'s statement.
-function server_program(port: number, request: string, respond: string): string {
+function server_program(port: number, request: string, respond: string, timeout_ms = 0): string {
 	return `
 import System
 import System::Stream
 
 func serve_one = (ref HttpServer server {}) {
 	var conn = server.accept()
+	${timeout_ms ? `conn.timeout_ms = ${timeout_ms}` : ""}
 	match conn.read_request() {
 		case .ok(req) {
 			Console.write_line("\\{req.method}|\\{req.path}|\\{req.query}|\\{req.version}|\\{req.body}")
@@ -29,6 +30,7 @@ func serve_one = (ref HttpServer server {}) {
 				case .closed -> "closed"
 				case .malformed -> "malformed"
 				case .too_large -> "too_large"
+				case .timed_out -> "timed_out"
 			}
 			Console.write_line("fail \\{name}")
 			var _ = conn.respond_status(400)
@@ -95,6 +97,25 @@ describe("HttpServer", () => {
 			input,
 			"http_server_malformed",
 			"fail malformed\n" +
+				"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("a client that stalls mid-request fails with .timed_out", async () => {
+		// The head never ends; the client keeps the socket open until the
+		// server gives up and answers.
+		const input = server_program(
+			18124,
+			"GET /slow HTTP/1.1\\r\\nHost: x\\r\\n",
+			`var _ = conn.respond_status(200)`,
+			200,
+		);
+		await build_and_check_output(
+			input,
+			"http_server_timeout",
+			"fail timed_out\n" +
 				"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
 			true,
 			{ audit: true },
@@ -254,6 +275,62 @@ pub func main = () {
 			tls_program(18132, "rsa_cert.pem", "rsa_key.pem"),
 			"http_server_tls_rsa",
 			tls_expected,
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("a TLS client that never finishes its handshake times out", async () => {
+		// One client sends nothing at all; the next sends the first byte of a
+		// ClientHello and stalls. Each must time out instead of holding the
+		// connection open.
+		const dir = path.resolve("test/fixtures/http_server");
+		const input = `
+import System
+import System::Stream
+
+func serve = (ref HttpServer server {}, int count) {
+	var n = 0
+	while n < count {
+		var conn = server.accept()
+		conn.timeout_ms = 200
+		match conn.read_request() {
+			case .ok(req) -> Console.write_line("ok")
+			case .fail(e) {
+				const timed_out = match e {
+					case .timed_out -> true
+					case _ -> false
+				}
+				Console.write_line("timed out \\{timed_out}")
+			}
+		}
+		n += 1
+	}
+}
+
+pub func main = () {
+	var server = HttpServer.listen_tls(18134, 16, "${dir}/ec_cert.pem", "${dir}/ec_key.pem")
+	if !server.is_open() {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		const handler = Fiber(serve(ref server, 2)).start()
+		var silent = Tcp.connect("127.0.0.1", 18134)
+		const first = silent.recv(16)
+		Console.write_line("silent closed \\{first.length == 0}")
+		var partial = Tcp.connect("127.0.0.1", 18134)
+		var _ = partial.send("\\x16")
+		const second = partial.recv(16)
+		Console.write_line("partial closed \\{second.length == 0}")
+		handler.wait()
+	}
+}
+`;
+		await build_and_check_output(
+			input,
+			"http_server_tls_timeout",
+			"timed out true\nsilent closed true\ntimed out true\npartial closed true\n",
 			true,
 			{ audit: true },
 		);

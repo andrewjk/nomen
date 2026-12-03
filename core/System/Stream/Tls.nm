@@ -394,6 +394,7 @@ pub mv struct Tls {
 						nomen_ssl_ctx ctx;
 						int fd;
 						int state; // 0 before the handshake, 1 ready, -1 failed or closed
+						long long deadline; // monotonic ms bounding every wait, 0 for none
 						int want;  // the direction the last would-block waited for
 					} nomen_tls_session;
 
@@ -646,7 +647,7 @@ pub mv struct Tls {
 					// plain HTTP sent to the HTTPS port — fails here at once; without
 					// the check SecureTransport reads `GET /` as a record header with
 					// a huge length and waits for bytes that never come.
-					static int nomen_tls_peek_handshake(int fd) {
+					static int nomen_tls_peek_handshake(int fd, long long deadline) {
 						for (;;) {
 							unsigned char b = 0;
 							ssize_t n = recv(fd, &b, 1, MSG_PEEK);
@@ -654,14 +655,14 @@ pub mv struct Tls {
 							if (n == 0) return 0;
 							if (errno == EINTR) continue;
 							if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
-							if (!__nomen_io_wait(fd, 0)) return 0;
+							if (__nomen_io_wait_until(fd, 0, deadline) <= 0) return 0;
 						}
 					}
 
 					static int nomen_tls_session_ready(nomen_tls_session *t) {
 						if (t->state) return t->state > 0;
 						t->state = -1;
-						if (!nomen_tls_peek_handshake(t->fd)) return 0;
+						if (!nomen_tls_peek_handshake(t->fd, t->deadline)) return 0;
 						t->ctx = nomen_SSLCreateContext(NULL, 0 /* server */, 0 /* stream */);
 						if (!t->ctx) return 0;
 						nomen_SSLSetIOFuncs(t->ctx, nomen_tls_session_io_read, nomen_tls_session_io_write);
@@ -670,7 +671,7 @@ pub mv struct Tls {
 						for (;;) {
 							int st = nomen_SSLHandshake(t->ctx);
 							if (st == 0) break;
-							if (st != nomen_ssl_would_block || !__nomen_io_wait(t->fd, t->want)) return 0;
+							if (st != nomen_ssl_would_block || __nomen_io_wait_until(t->fd, t->want, t->deadline) <= 0) return 0;
 						}
 						t->state = 1;
 						return 1;
@@ -683,7 +684,7 @@ pub mv struct Tls {
 							size_t n = 0;
 							int st = nomen_SSLRead(t->ctx, buf, (size_t)max, &n);
 							if (n > 0) return (long)n;
-							if (st != nomen_ssl_would_block || !__nomen_io_wait(t->fd, t->want)) return 0;
+							if (st != nomen_ssl_would_block || __nomen_io_wait_until(t->fd, t->want, t->deadline) <= 0) return 0;
 						}
 					}
 
@@ -695,7 +696,7 @@ pub mv struct Tls {
 							int st = nomen_SSLWrite(t->ctx, p + off, (size_t)(len - off), &n);
 							off += (long)n;
 							if (off >= len) break;
-							if (st != 0 && (st != nomen_ssl_would_block || !__nomen_io_wait(t->fd, t->want))) return 0;
+							if (st != 0 && (st != nomen_ssl_would_block || __nomen_io_wait_until(t->fd, t->want, t->deadline) <= 0)) return 0;
 						}
 						return 1;
 					}
@@ -783,11 +784,14 @@ pub mv struct Tls {
 
 					// Wait for what OpenSSL asked for. 1 = retry, 0 = a real failure
 					// (or cancellation).
-					static int nomen_ossl_retry(void *ssl, int fd, int rc) {
+					static int nomen_ossl_retry_until(void *ssl, int fd, int rc, long long deadline) {
 						int e = nomen_ossl.SSL_get_error(ssl, rc);
-						if (e == 2 /* SSL_ERROR_WANT_READ */) return __nomen_io_wait(fd, 0);
-						if (e == 3 /* SSL_ERROR_WANT_WRITE */) return __nomen_io_wait(fd, 1);
+						if (e == 2 /* SSL_ERROR_WANT_READ */) return __nomen_io_wait_until(fd, 0, deadline) > 0;
+						if (e == 3 /* SSL_ERROR_WANT_WRITE */) return __nomen_io_wait_until(fd, 1, deadline) > 0;
 						return 0;
+					}
+					static int nomen_ossl_retry(void *ssl, int fd, int rc) {
+						return nomen_ossl_retry_until(ssl, fd, rc, 0);
 					}
 
 					typedef struct nomen_tls {
@@ -879,6 +883,7 @@ pub mv struct Tls {
 						void *ssl;
 						int fd;
 						int state; // 0 before the handshake, 1 ready, -1 failed or closed
+						long long deadline; // monotonic ms bounding every wait, 0 for none
 					} nomen_tls_session;
 
 					// Load a PEM certificate chain (the server's certificate first) and
@@ -921,7 +926,7 @@ pub mv struct Tls {
 					// plain HTTP sent to the HTTPS port — fails here at once; without
 					// the check SecureTransport reads `GET /` as a record header with
 					// a huge length and waits for bytes that never come.
-					static int nomen_tls_peek_handshake(int fd) {
+					static int nomen_tls_peek_handshake(int fd, long long deadline) {
 						for (;;) {
 							unsigned char b = 0;
 							ssize_t n = recv(fd, &b, 1, MSG_PEEK);
@@ -929,21 +934,21 @@ pub mv struct Tls {
 							if (n == 0) return 0;
 							if (errno == EINTR) continue;
 							if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
-							if (!__nomen_io_wait(fd, 0)) return 0;
+							if (__nomen_io_wait_until(fd, 0, deadline) <= 0) return 0;
 						}
 					}
 
 					static int nomen_tls_session_ready(nomen_tls_session *t) {
 						if (t->state) return t->state > 0;
 						t->state = -1;
-						if (!nomen_tls_peek_handshake(t->fd)) return 0;
+						if (!nomen_tls_peek_handshake(t->fd, t->deadline)) return 0;
 						t->ssl = nomen_ossl.SSL_new(t->server->ctx);
 						if (!t->ssl) return 0;
 						nomen_ossl.SSL_set_fd(t->ssl, t->fd);
 						for (;;) {
 							int rc = nomen_ossl.SSL_accept(t->ssl);
 							if (rc == 1) break;
-							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+							if (!nomen_ossl_retry_until(t->ssl, t->fd, rc, t->deadline)) return 0;
 						}
 						t->state = 1;
 						return 1;
@@ -955,7 +960,7 @@ pub mv struct Tls {
 						for (;;) {
 							int rc = nomen_ossl.SSL_read(t->ssl, buf, (int)(max > 1 << 30 ? 1 << 30 : max));
 							if (rc > 0) return rc;
-							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+							if (!nomen_ossl_retry_until(t->ssl, t->fd, rc, t->deadline)) return 0;
 						}
 					}
 
@@ -968,7 +973,7 @@ pub mv struct Tls {
 								off += rc;
 								continue;
 							}
-							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+							if (!nomen_ossl_retry_until(t->ssl, t->fd, rc, t->deadline)) return 0;
 						}
 						return 1;
 					}
@@ -1116,6 +1121,19 @@ pub mv struct Tls {
 		#if META.arch != "js" {
 			#raw("c") {
 				return nomen_tls_session_send((nomen_tls_session *)(uintptr_t)session, data.ptr, data.len) != 0;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: bound every wait of the session's later reads and writes (its handshake
+	 * included) by `deadline`, a time from `Tcp.now_ms` (0 for none). A wait past it fails
+	 * the read or write as if the connection had closed.
+	 **/
+	internal func session_set_deadline = (uint64 session, int deadline) {
+		#if META.arch != "js" {
+			#raw("c") {
+				if (session) ((nomen_tls_session *)(uintptr_t)session)->deadline = (long long)deadline;
 			}
 		}
 	}
