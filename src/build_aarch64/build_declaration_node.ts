@@ -2271,6 +2271,12 @@ function build_declaration(
 		if (status.function_return_label) {
 			const offset = allocate_stack_space(status, enum_size);
 			status.stack_offsets!.set(node.name, offset);
+			// A break/continue out of an enclosing loop reclaims the locals
+			// registered here (emit_cleanup_to_loop_depth); an enum local owns
+			// its active case's payloads, which the jump would otherwise leak.
+			// The reclaim goes through emit_destroy_for_decl's enum arm (tag-
+			// guarded, skipping element-read borrows and moved locals).
+			if (!node.type.is_nullable) track_struct_decl(status, node.name, node.type.name);
 		} else {
 			emit_data(status, `${node.name}: .space ${enum_size}\n`);
 		}

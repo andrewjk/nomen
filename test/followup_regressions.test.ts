@@ -941,3 +941,51 @@ Console.write_line(s)
 		}
 	});
 });
+
+describe("leaving a loop early", () => {
+	test("break and continue free an enum local's payload", async () => {
+		const input = `
+mv error ReqError {
+	case closed
+	case bad(string why)
+}
+
+func next = (int n, out string ! ReqError) {
+	if n == 3 {
+		return .bad("odd \\{n}")
+	}
+	if n > 6 {
+		return .closed
+	}
+	return "/p\\{n}"
+}
+
+var i = 0
+while i < 8; i += 1 {
+	const r = next(i)
+	if i == 3 {
+		continue
+	}
+	if i == 5 {
+		break
+	}
+}
+var seen = 0
+var j = 0
+while j < 8; j += 1 {
+	const v = next(j) !! continue
+	seen += v.length
+}
+var k = 3
+while k < 8; k += 1 {
+	const v = next(k) !! break
+	seen += 100
+}
+Console.write("\\{seen}")
+`;
+		await build_and_check_output(input, "loop_exit_enum_payload", "18", false, {
+			audit: true,
+			js: true,
+		});
+	});
+});

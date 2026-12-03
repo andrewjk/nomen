@@ -949,33 +949,3 @@ return res.stdout.trim() } case .fail(_) {} }` aborts in `free` at scope
   function" and "Function already declared", because the library's own
   private functions of those names are in scope. Names the library doesn't
   export shouldn't clash with user code.
-
-## String `+=` builds invalid code
-
-`var s = ""` then `s += "a"` passes the checker, but the C backend emits a raw
-`s += nomen_str_lit(...)` on two `nomen_string` structs (clang: "invalid
-operands to binary expression") and the aarch64 binary crashes. Already the
-case in 0.16.0. Either lower `s += t` to `s = s + t` (with the displaced
-string freed) or reject it in the checker with a hint to write `s = s + t`.
-
-## aarch64: break/continue out of a loop leaks a result local's payload
-
-On aarch64 (not C), a loop-body local holding an enum-with-data value, such as
-a `T ! E` result whose fail case carries a string, isn't freed when the loop
-is left by `break` or `continue`:
-
-```
-var i = 3
-while i < 8; i += 1 {
-    const r = next(i)   // .bad("odd 3"), a string payload
-    if i == 3 {
-        break
-    }
-}
-// --audit: LEAK: 1 allocation(s)
-```
-
-Already the case in 0.16.0. It also hits `const v = r !! break` / `!! continue`
-when the failing case carries a payload (test/early_exit.test.ts avoids it).
-The loop-exit reclaim probably skips enum payload frees that the scope-exit
-path emits (`emit_enum_payload_frees` in build_aarch64).
