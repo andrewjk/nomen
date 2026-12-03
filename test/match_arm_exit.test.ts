@@ -265,3 +265,72 @@ Console.write("\\{first(1)} \\{first(9)} \\{named(2)} \\{named(8)} \\{w.stdout.t
 		},
 	);
 });
+
+// Returning from an arm of a match on an mv `Result` local inside a loop
+// freed the payload twice on aarch64 (audit: stale frees). distilled-nomen
+// worked around it by assigning in the arms and returning after the match.
+test("match_arm_return_in_loop", async () => {
+	const input = `
+mv struct Value {
+	mv text = ""
+	mv items = List<string>()
+
+	func deep_copy = (self, mv out Value) {
+		var v = Value()
+		v.text = self.text.copy()
+		for s of self.items {
+			v.items.push(s.copy())
+		}
+		return v
+	}
+}
+
+mv struct Info {
+	mv tag = ""
+}
+
+mv error CallError {
+	case failed(Info info)
+}
+
+func attempt = (int n, out Value ! CallError) {
+	if n < 2 {
+		var i = Info()
+		i.tag = "retry \\{n}"
+		return .failed(mv i)
+	}
+	var v = Value()
+	v.text = "ok \\{n}"
+	v.items.push("a".copy())
+	return v
+}
+
+func call = (out Value ! CallError) {
+	var n = 0
+	while true {
+		var r = attempt(n)
+		match r {
+			case .ok(v) {
+				return v.deep_copy()
+			}
+			case .fail(err) {
+				n += 1
+				if n > 5 {
+					return mv err
+				}
+			}
+		}
+	}
+	return Value()
+}
+
+match call() {
+	case .ok(v) -> Console.write(v.text + " \\{v.items.length}")
+	case .fail(_) -> Console.write("failed")
+}
+`;
+	await build_and_check_output(input, "match_arm_return_in_loop", "ok 2 1", false, {
+		audit: true,
+		js: true,
+	});
+});
