@@ -56,6 +56,9 @@ import {
 export function is_field_struct_borrow(decl: { value?: unknown }): boolean {
 	if ((decl as unknown as { borrow_accessor_carrier?: boolean }).borrow_accessor_carrier)
 		return true;
+	// A `case .ok(res)` payload binding copies the payload's words out of the
+	// matched value, which keeps owning them (and frees them itself).
+	if ((decl as unknown as { enum_payload_binding?: boolean }).enum_payload_binding) return true;
 	if (!decl.value || typeof decl.value !== "object") return false;
 	const value = decl.value as AccessNode & { is_moved?: boolean };
 	return (

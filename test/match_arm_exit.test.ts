@@ -195,3 +195,73 @@ Console.write_line(take(3) + " " + take(0))
 		{ audit: true, js: true },
 	);
 });
+
+// A `case .ok(res)` binding of an mv-struct payload borrows the matched
+// value: an early return out of the arm (a call or a named scrutinee) frees
+// the payload once, through the value (aarch64 also destroyed the binding).
+test("returning from an arm frees a struct payload once", async () => {
+	const input = `
+mv struct Out {
+	mv string stdout
+	mv string stderr
+}
+
+mv error RunError {
+	case spawn(string why)
+}
+
+func run = (int n, out Out ! RunError) {
+	if n > 5 {
+		return .spawn("no \\{n}")
+	}
+	return Out(" hi\\{n} ", "e")
+}
+
+func first = (int n, out string) {
+	match run(n) {
+		case .ok(res) {
+			return res.stdout.trim()
+		}
+		case .fail(_) {
+		}
+	}
+	return "-"
+}
+
+func named = (int n, out string) {
+	const x = run(n)
+	match x {
+		case .ok(res) {
+			return res.stderr.copy()
+		}
+		case .fail(e) {
+		}
+	}
+	return "-"
+}
+
+func whole = (int n, mv out Out) {
+	match run(n) {
+		case .ok(res) {
+			return res
+		}
+		case .fail(_) {
+		}
+	}
+	return Out("none", "")
+}
+
+const w = whole(3)
+Console.write("\\{first(1)} \\{first(9)} \\{named(2)} \\{named(8)} \\{w.stdout.trim()} \\{whole(7).stdout}")
+`;
+	await build_and_check_output(
+		input,
+		"match_arm_return_struct_payload",
+		"hi1 - e - hi3 none",
+		false,
+		{
+			audit: true,
+			js: true,
+		},
+	);
+});

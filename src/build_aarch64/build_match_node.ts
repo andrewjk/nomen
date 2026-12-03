@@ -224,16 +224,19 @@ export default function build_match_node(
 					emit_enum_payload_binding_load(status, "x10", payload_off, slot, field.type);
 					// Register the binding as a scoped declaration so the branch
 					// can resolve its type (e.g. for follow-up to_string).
-					status.scoped_declarations.push(
-						new DeclarationNode(
-							match_case.match_value.start,
-							"private",
-							"const",
-							param_name,
-							field.type,
-							undefined,
-						),
+					const binding = new DeclarationNode(
+						match_case.match_value.start,
+						"private",
+						"const",
+						param_name,
+						field.type,
+						undefined,
 					);
+					// A borrow of the payload: an early return out of the arm
+					// must not destroy it (the matched value owns it).
+					(binding as DeclarationNode & { enum_payload_binding?: boolean }).enum_payload_binding =
+						true;
+					status.scoped_declarations.push(binding);
 				}
 			}
 		}

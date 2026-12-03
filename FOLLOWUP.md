@@ -893,17 +893,20 @@ wake race.
 
 Each is worked around in ../machine (the workaround sites say so).
 
-- **aarch64: returning from a `match` arm over a `ProcessOutput ! ProcessError`
-  double-frees.** `match Process.run("printenv", ["HOME"]) { case .ok(res) {
-return res.stdout.trim() } case .fail(_) {} }` aborts in `free` at scope
-  exit (EXC_BREAKPOINT in `mfm_free`); the C backend is fine, and
-  `Process.run(...) !! ProcessOutput()` works.
 - **aarch64: `json_decode_into(text, ref local)` inside a `match` arm of a
   method emits the local as a global symbol.** In an `extend struct` method,
   `var config = AgentConfig()` then
   `match File.read_all(p) { case .ok(text) { json_decode_into(text, ref config) } … }`
   links with "Undefined symbols: config" (`adrp x0, config@PAGE`). The same
   call in a free function works.
+- **`mv` of a case binding over a named scrutinee double-frees.** With
+  `const x = run(n)` then `match x { case .ok(res) { return take(mv res) } … }`
+  (`res` an mv-struct payload), `x`'s scope exit frees the payload `take` now
+  owns (`--audit`: stale free, both backends). Over a call scrutinee the
+  match's temp would do the same. A bare `return res` is handled (the payload
+  moves out or is copied), `mv res` into a call isn't: it should mark the case
+  moved out of `x` (like `payload_moved_out`), or be refused with a `.copy()`
+  hint.
 - **`Json.serialize` leaves control characters raw.** Only `"`, `\`, `\n`,
   `\t` and `\r` are escaped, so a string holding ESC (terminal colour codes)
   or other bytes below 0x20 serialises to invalid JSON. They need `\u00XX`.
