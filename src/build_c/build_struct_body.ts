@@ -10,7 +10,7 @@ import Type from "../nodes/Type.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_type, { c_typedef_name } from "./utils/c_type.ts";
-import { emit_enum_deps_for_struct } from "./utils/emit_enum_in_order.ts";
+import { emit_enum_deps_for_struct, emit_header_enum_deps } from "./utils/emit_enum_in_order.ts";
 import is_system_definition from "./utils/is_system_definition.ts";
 
 export default function build_struct_body(node: StructNode, status: BuildStatus) {
@@ -129,6 +129,7 @@ export function build_struct_body_to_header(
 	status: BuildStatus,
 	mark_code_emitted = true,
 ) {
+	emit_header_enum_deps(node, status);
 	const swap = status.code;
 	const saved_flag = status.struct_body_to_header;
 	const saved_mark = status.struct_body_header_mark_code_emitted;

@@ -1301,4 +1301,32 @@ Console.write(s.op.name + " " + s.label + " \\{s.count}")
 `;
 		await build_and_check_output(input, "init_mv_ref_params", "get hello 1", false, { js: true });
 	});
+
+	test("an enum field of an embedded struct is typedef'd before a hoisted header body", async () => {
+		const input = `
+struct Outer {
+	var inner = Inner()
+	var n = 1
+}
+
+func make = (out Outer) {
+	return Outer()
+}
+
+struct Inner {
+	var kind = Kind.b
+}
+
+enum Kind {
+	case a
+	case b
+}
+
+const o = make()
+if o.inner.kind == Kind.b {
+	Console.write("b \\{o.n}")
+}
+`;
+		await build_and_check_output(input, "enum_field_header_order", "b 1", false, { js: true });
+	});
 });

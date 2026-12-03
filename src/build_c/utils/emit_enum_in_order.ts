@@ -119,9 +119,7 @@ export function emit_enum_deps_for_struct(struct: StructNode, status: BuildStatu
  */
 function emit_struct_typedef_to_header(struct: StructNode, status: BuildStatus): void {
 	if (status.emitted_struct_bodies?.has(struct.name)) return;
-	for (const field of struct.fields) {
-		emit_struct_enum_field_dep(field.type, status);
-	}
+	emit_header_enum_deps(struct, status);
 	for (const trait_name of struct.traits) {
 		const trait = status.traits.find((t) => t.name === trait_name) as TraitNode | undefined;
 		if (!trait) continue;
@@ -142,6 +140,34 @@ function emit_struct_typedef_to_header(struct: StructNode, status: BuildStatus):
 		status.code = swap;
 		status.struct_body_to_header = saved_flag;
 		status.struct_body_header_mark_code_emitted = saved_mark;
+	}
+}
+
+/**
+ * Pull the enum typedefs a struct's header body needs: its own enum fields
+ * and those of every value struct it embeds (build_struct_body emits the
+ * embedded ones first, inside the same header buffer). Run BEFORE a header
+ * buffer swap — an enum emitted during the swap writes `status.headers`,
+ * which the swap then overwrites. Without the embedded walk a hoisted
+ * `Outer { Value v }` put `Value { JsonKind kind; }` in the header ahead of
+ * the `JsonKind` typedef.
+ */
+export function emit_header_enum_deps(
+	struct: StructNode,
+	status: BuildStatus,
+	seen: Set<StructNode> = new Set(),
+): void {
+	if (seen.has(struct)) return;
+	seen.add(struct);
+	for (const field of struct.fields) {
+		emit_struct_enum_field_dep(field.type, status);
+		const type = field.type;
+		if (type.is_ref || type.is_array || type.is_view || type.is_array_heap) continue;
+		const name = mono_type_name(type);
+		const dep = status.structs.find(
+			(n) => n.name === name && !n.is_simple_type && !n.is_generic && !n.is_class,
+		);
+		if (dep) emit_header_enum_deps(dep, status, seen);
 	}
 }
 
