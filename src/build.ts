@@ -20,11 +20,11 @@ import {
 	eliminate_dead_copy_moves_lines,
 	eliminate_redundant_widen_masks_lines,
 	optimize_frame_slots_lines,
-	run_float_forwarding,
+	run_float_forwarding_lines,
 } from "./build_aarch64/asm_opt.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
-import { rematerialize_constants } from "./build_aarch64/asm_remat.ts";
+import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
@@ -642,18 +642,11 @@ export default function build(
 		// The passes below share ONE line array (asm_lines.ts): a pass returns
 		// its input array itself when it changed nothing, and a changed
 		// result is flattened (a pass may splice several lines into one
-		// entry, which the old text hand-off split apart). The two
-		// text-based passes go through join_lines/split_lines, which skip
-		// the join and split when the lines are unchanged.
+		// entry, which the old text hand-off split apart).
 		let asm = split_lines(status.code);
 		const step = (pass: (lines: string[]) => string[]): void => {
 			const next = pass(asm);
 			if (next !== asm) asm = flat_lines(next);
-		};
-		const via_text = (pass: (code: string) => string): void => {
-			const text = join_lines(asm);
-			const next = pass(text);
-			if (next !== text) asm = split_lines(next);
 		};
 		step(rewrite_large_frame_offsets_lines);
 		// Release mode: run the optimization pipeline over the whole
@@ -678,7 +671,7 @@ export default function build(
 		// Phase-2 sibling: float-bits forwarding — collapses the d0 call
 		// protocol's `fmov xN, dM … fmov dK, xN` crossings into direct
 		// d↔d moves (see asm_opt.ts). Same unconditional/validated contract.
-		via_text(run_float_forwarding);
+		step(run_float_forwarding_lines);
 		// Duplicate-FPR-load elimination + single-arm float conditional-select
 		// conversion (see asm_load_cse.ts) — the scalar min-reduction idiom's
 		// duplicated `buf.load_float(l)` operands had no CSE off the peel
@@ -748,7 +741,7 @@ export default function build(
 		// movz/movn range become mov immediates. Kills the per-iteration
 		// memory-materialized constant tax (the spectral-norm `1.0`
 		// receipt).
-		via_text(rematerialize_constants);
+		step(rematerialize_constants_lines);
 		// Stack-staging elision (ASM_PLAN_7 tranche 5) — the emitter's
 		// push/pop staging pairs around computed indexes (`mov x1, x25` +
 		// `str x1, [sp, #-16]!` … `ldr x1, [sp], #16` + read) elide to a

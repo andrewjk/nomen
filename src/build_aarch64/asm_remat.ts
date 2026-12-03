@@ -49,9 +49,9 @@
  * unchanged (byte-identical off arm).
  */
 
-import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { flat_lines, join_lines, split_lines } from "../build_common/asm_lines.ts";
 import {
-	analyze_function_at,
+	analyze_function_at_lines,
 	function_chunk_start,
 	type Analysis,
 } from "./asm_cycle_dead_moves.ts";
@@ -86,9 +86,9 @@ const NUM_TARGET_RE = /^(\d+)([fb])$/;
  *  `adr+ldr` accesses are mutable loads, not constants. */
 const POOL_LABEL_RE = /^_(?:float_op|float_const|float_lit)_\d+$/;
 
-function collect_double_labels(code: string): Map<string, number> {
+function collect_double_labels(lines: string[]): Map<string, number> {
 	const out = new Map<string, number>();
-	for (const line of split_lines(code)) {
+	for (const line of lines) {
 		const t = line.trim();
 		const m = /^([A-Za-z_.$][\w.$]*):\s*\.double\s+(\S+)\s*$/.exec(t);
 		if (m && POOL_LABEL_RE.test(m[1])) out.set(m[1], Number(m[2]));
@@ -222,11 +222,12 @@ function live_before_fmov(a: Analysis, f: number, exclude_arg_reads: string[]): 
  * over the rewritten text, call-arg slots excluded — see
  * live_before_fmov). One settle-round per staging register.
  */
-function remat_float_pairs(code: string): string {
-	const doubles = collect_double_labels(code);
-	if (doubles.size === 0) return code;
+function remat_float_pairs(input: string[]): string[] {
+	const doubles = collect_double_labels(input);
+	if (doubles.size === 0) return input;
+	let current = input;
 	for (let round = 0; round < 8; round++) {
-		const lines = split_lines(code);
+		const lines = current.slice();
 		const cands = find_pair_candidates(lines, doubles);
 		if (cands.length === 0) break;
 		// Trial: every candidate collapsed; the liveness verdict for each
@@ -235,7 +236,6 @@ function remat_float_pairs(code: string): string {
 		// function result is exact — and a fraction of the whole-text cost).
 		const fmov_line: number[] = [];
 		const trial = apply_pairs(lines, cands, fmov_line);
-		const trial_code = join_lines(trial);
 		const exclude = cands.map((c) => c.xR);
 		const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
 		const winners: PairCandidate[] = [];
@@ -245,7 +245,7 @@ function remat_float_pairs(code: string): string {
 			const chunk = function_chunk_start(trial, f);
 			let entry = chunk_memo.get(chunk);
 			if (entry === undefined) {
-				entry = analyze_function_at(trial_code, f);
+				entry = analyze_function_at_lines(trial, f);
 				chunk_memo.set(chunk, entry);
 			}
 			if (!entry) continue;
@@ -256,9 +256,9 @@ function remat_float_pairs(code: string): string {
 			if (!xw_live(live, c.xR)) winners.push(c);
 		}
 		if (winners.length === 0) break;
-		code = join_lines(apply_pairs(lines, winners));
+		current = flat_lines(apply_pairs(lines, winners));
 	}
-	return code;
+	return current;
 }
 
 /** Label/jump tables for the cycle validator — the same parse discipline
@@ -330,8 +330,8 @@ export function build_tables(code_or_lines: string | string[]): {
  * could reach a renamed read without the fmov having run, and there dX
  * held a different value (dM always holds the constant — wrong for it).
  */
-function hoist_one_fmov(code: string): string | null {
-	const lines = split_lines(code);
+function hoist_one_fmov(input: string[]): string[] | null {
+	const lines = input.slice();
 	const { parsed, labels, jumps } = build_tables(lines);
 	// Query-independent cycle validation, computed once for the round: every
 	// candidate below asks "innermost validated cycle containing me", which
@@ -469,7 +469,7 @@ function hoist_one_fmov(code: string): string | null {
 		lines.splice(i, 1);
 		const indent = lines[h].match(/^\s*/)?.[0] ?? "";
 		lines.splice(h, 0, `${indent}fmov ${dM}, ${imm.raw}`);
-		return join_lines(lines);
+		return flat_lines(lines);
 	}
 	return null;
 }
@@ -502,8 +502,8 @@ export function rename_reads(
  * `ldr xN, =K` → `mov xN, #K`. Defines exactly what the load defined; the
  * range gate is the assembler's encodability.
  */
-function remat_int_literals(code: string): string {
-	const lines = split_lines(code);
+function remat_int_literals(input: string[]): string[] {
+	const lines = input.slice();
 	let changed = false;
 	for (let i = 0; i < lines.length; i++) {
 		const instr = parse_asm_instruction_shared(lines[i], i + 1);
@@ -518,17 +518,24 @@ function remat_int_literals(code: string): string {
 		lines[i] = `${indent}mov ${dst.name}, #${k}`;
 		changed = true;
 	}
-	return changed ? join_lines(lines) : code;
+	return changed ? lines : input;
 }
 
 /** The tranche entry point: all three rewrites, kill-switchable. */
 export function rematerialize_constants(code: string): string {
-	if (!remat_on) return code;
-	let out = remat_float_pairs(code);
+	return join_lines(rematerialize_constants_lines(split_lines(code)));
+}
+
+/** rematerialize_constants over lines: returns `input` itself when nothing
+ *  changed. The stages hand off flattened lines, as the text form split
+ *  them. */
+export function rematerialize_constants_lines(input: string[]): string[] {
+	if (!remat_on) return input;
+	let out = remat_float_pairs(input);
 	for (let round = 0; round < 8; round++) {
 		const next = hoist_one_fmov(out);
 		if (next === null) break;
 		out = next;
 	}
-	return remat_int_literals(out);
+	return flat_lines(remat_int_literals(out));
 }

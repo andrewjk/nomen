@@ -22,7 +22,7 @@
  * cross-block optimization (join semantics).
  */
 
-import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { flat_lines, join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, reg_class } from "./asm_ir.ts";
 // Read-only consumer: the memoized shared object (no per-call clone).
@@ -602,8 +602,13 @@ export function set_float_forwarding_enabled(enabled: boolean): void {
  * their explicit form.
  */
 export function optimize_float_forwarding(code: string): string {
-	if (!float_forwarding_on) return code;
-	const lines = split_lines(code);
+	return join_lines(optimize_float_forwarding_lines(split_lines(code)));
+}
+
+/** optimize_float_forwarding over lines: returns `input` itself when nothing changed. */
+export function optimize_float_forwarding_lines(input: string[]): string[] {
+	if (!float_forwarding_on) return input;
+	const lines = input.slice();
 	const out: string[] = [];
 	/** xN → the d-register whose bits xN currently holds. */
 	const held = new Map<string, string>();
@@ -710,7 +715,7 @@ export function optimize_float_forwarding(code: string): string {
 		out.push(text);
 	}
 
-	return join_lines(out);
+	return out;
 }
 
 const ALL_TRACKED_REGS: string[] = [];
@@ -726,8 +731,9 @@ ALL_TRACKED_REGS.push("sp", "xzr");
  * a direct d↔d mv. Pruning is forbidden across labels (the live set
  * resets to the universe there: a jump predecessor may read anything).
  */
-function eliminate_dead_float_stage_moves(code: string): string {
-	const lines = split_lines(code);
+/** eliminate_dead_float_stage_moves over lines: returns `input` itself when nothing changed. */
+function eliminate_dead_float_stage_moves_lines(input: string[]): string[] {
+	const lines = input.slice();
 	const out = Array.from({ length: lines.length }, () => "");
 	const live = new Set<string>();
 
@@ -869,14 +875,20 @@ function eliminate_dead_float_stage_moves(code: string): string {
 		out[i] = text;
 	}
 
-	return join_lines(out.filter((l) => l !== ""));
+	return out.filter((l) => l !== "");
 }
 
 /** Full float-forwarding pipeline: consumer rewrite, then dead producer
  *  elimination. */
 export function run_float_forwarding(code: string): string {
-	if (!float_forwarding_on) return code;
-	return eliminate_dead_float_stage_moves(optimize_float_forwarding(code));
+	return join_lines(run_float_forwarding_lines(split_lines(code)));
+}
+
+/** run_float_forwarding over lines: returns `input` itself when off. The
+ *  stages hand off flattened lines, as the text hand-off split them. */
+export function run_float_forwarding_lines(input: string[]): string[] {
+	if (!float_forwarding_on) return input;
+	return eliminate_dead_float_stage_moves_lines(flat_lines(optimize_float_forwarding_lines(input)));
 }
 
 let dead_moves_on = false;
