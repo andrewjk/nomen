@@ -134,6 +134,32 @@ test("join for a test file inlines the src/ module with main stripped", () => {
 	}
 });
 
+test("join for a test file resolves a src/ namespace import", () => {
+	// `import Lib` from test/ resolves to src/Lib/ when there is no test/Lib.
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-test-ns-"));
+	try {
+		fs.mkdirSync(path.join(root, "src", "Lib"), { recursive: true });
+		fs.mkdirSync(path.join(root, "test"));
+		fs.writeFileSync(
+			path.join(root, "src", "main.nm"),
+			'import System\nimport Lib\npub func main = (Init init) {\n\tConsole.write_line("hi")\n}\n',
+		);
+		fs.writeFileSync(
+			path.join(root, "src", "Lib", "a.nm"),
+			"pub func lib_twice = (int x, out int) => x * 2\n",
+		);
+		fs.writeFileSync(
+			path.join(root, "test", "lib.test.nm"),
+			'import System\nimport System::Test\nimport Lib\npub func test_twice = (ref Tester t) {\n\tt.expect(Lib::lib_twice(2) == 4, "twice")\n}\n',
+		);
+
+		const input = join(path.join(root, "test", "lib.test.nm"), undefined, { for_test: true });
+		expect(input).toContain("pub func lib_twice");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("join for a regular program does not strip main", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-prog-"));
 	try {

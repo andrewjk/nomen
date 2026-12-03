@@ -332,6 +332,17 @@ function add_source(
 			);
 		}
 		const rel = rel_segments.join("/");
+		// A test file (`test/x.test.nm`) imports the program's own namespaces
+		// as `src/` files do: one that doesn't resolve beside the test
+		// resolves from the program's `src/` module.
+		if (
+			!pkg &&
+			test_src_dir &&
+			!fs.existsSync(path.resolve(import_root, rel)) &&
+			!fs.existsSync(path.resolve(import_root, `./${rel}.nm`))
+		) {
+			import_root = test_src_dir;
+		}
 		// The import LINE stays in the source: the parser records per-file
 		// imports and computes what each one grants for visibility gating
 		// (docs/SCOPING.md). Only the target's files are inlined here.
