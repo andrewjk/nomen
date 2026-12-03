@@ -857,6 +857,15 @@ export function analyze_ranges(
 	for (const p of cfg.params) if (store_may_call(p.type)) heap_names.add(p.name);
 	for (const b of cfg.blocks) {
 		for (const s of b.stmts) {
+			// A loop item binds an element (`for ref x of names`): rewriting
+			// it strdups the new string and frees the displaced one, just
+			// like a declared heap local (receipt: the loop counter sat in
+			// x12 across `x = "cc"` and memcpy clobbered it).
+			if (s.op === "loop_item") {
+				const item_type = (s.node as { item?: { type?: Type } } | undefined)?.item?.type;
+				if (store_may_call(item_type)) heap_names.add(s.name);
+				continue;
+			}
 			if (s.op !== "declare") continue;
 			const decl_type = (s.node as { type?: Type } | undefined)?.type;
 			if (store_may_call(decl_type)) heap_names.add(s.name);
