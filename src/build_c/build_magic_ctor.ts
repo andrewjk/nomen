@@ -87,6 +87,7 @@ export interface SpawnTaskC {
 export function spawn_task_c_types(
 	function_return_type: Type | undefined,
 	status: BuildStatus,
+	companion = false,
 ): SpawnTaskC {
 	const return_type_name = function_return_type?.name;
 	const returns_value = !!(
@@ -107,13 +108,23 @@ export function spawn_task_c_types(
 	const is_struct_ret =
 		!!struct_ret_name &&
 		!!status.structs.find((s) => s.name === struct_ret_name && !s.is_simple_type && !s.is_generic);
+	// An enum result (a `T ! E` result is the `Result` enum) is named the same
+	// way: a payload enum by its struct TAG. In the aarch64 companion, where
+	// enum typedef names are mangled, a payload-less enum is the `int` its C
+	// enum lowers to; the C backend keeps its typedef name.
+	const enum_ret =
+		struct_ret_name && !is_struct_ret
+			? status.enums.find((e) => e.name === struct_ret_name && !e.is_generic)
+			: undefined;
 	const c_ret_type = !returns_value
 		? "void"
 		: is_class_ret || is_trait_ret
 			? `struct ${return_type_name} *`
-			: is_struct_ret
+			: is_struct_ret || enum_ret?.has_associated_data
 				? `struct ${struct_ret_name}`
-				: c_type(return_type_name!);
+				: enum_ret && companion
+					? "int"
+					: c_type(return_type_name!);
 	// The result slot carries the full return VALUE — a fat `string` result is
 	// a 16-byte nomen_string, so the cell is typed (and sized) as the return
 	// type, not a fixed unsigned long long (which truncated the len half).

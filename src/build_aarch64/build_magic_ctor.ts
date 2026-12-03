@@ -28,7 +28,7 @@ import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/clo
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_var_address } from "./utils/stack_var.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
-import { get_struct_size } from "./utils/struct_layout.ts";
+import { get_enum_size, get_struct_size } from "./utils/struct_layout.ts";
 
 // Allocate and zero the task's result cell. `Task.result()`'s register
 // path loads and zeroes a 16-byte pair (a fat string's ptr/len), so the
@@ -67,7 +67,11 @@ function small_struct_result_wrapper(
 	if (!function_return_type?.name || !c_ret_type.startsWith("struct ")) return undefined;
 	if (c_ret_type.endsWith("*")) return undefined;
 	const name = mono_type_name(function_return_type);
-	const size = get_struct_size(name, status);
+	// A payload enum (a `T ! E` result is the `Result` enum) returns through
+	// x8 exactly like a struct.
+	const size = status.enums.some((e) => e.name === name && e.has_associated_data)
+		? get_enum_size(name, status)
+		: get_struct_size(name, status);
 	if (size <= 8 || size > 16) return undefined;
 	const tag = `__nomen_sret_${name}`;
 	const guard = `NOMEN_SRET_${name}`;
@@ -248,7 +252,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		return_type_name !== "void" &&
 		return_type_name !== "?"
 	);
-	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status);
+	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status, true);
 	const mono_name = info.mono_name;
 
 	// --- Companion C: trampoline + descriptor + constructor helper ---
@@ -606,7 +610,7 @@ function build_fn_value_ctor_a64(
 	const is_struct_ret = returns_value
 		? !!status.structs.find((s) => s.name === return_type_name && !s.is_simple_type && !s.is_class)
 		: false;
-	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status);
+	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status, true);
 	// A `string` result needs ownership care (see the C backend's
 	// build_fn_value_ctor): alias vs fresh is decided per capture for a
 	// LITERAL; opaque closures duplicate and leak the original

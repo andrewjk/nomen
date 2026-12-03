@@ -334,6 +334,51 @@ pub func main = () {
 	});
 });
 
+describe("spec: concurrency - fallible tasks", () => {
+	test("a fallible task's Result is handled at result()", () => {
+		const input = `
+error FetchError {
+	case notfound
+}
+
+func fetch = (int id, out int ! FetchError) {
+	if id == 0 {
+		return .notfound
+	}
+	return id * 10
+}
+
+func load = (int id, out int ! FetchError) {
+	var t = Coroutine(fetch(id)).start()
+	return t.result()!
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("dropping a fallible task's Result is an error", () => {
+		const input = `
+error SaveError {
+	case full
+}
+
+func save = (int n, out ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+}
+
+pub func main = () {
+	Thread(save(0)).start()
+	var _ = Thread(save(1)).start()
+}
+`;
+		expect(compile_module(input).map((e) => e.message)).toEqual([
+			"The task's UnitResult<SaveError> result is discarded; keep the Task and handle `.result()` (or `var _ = …` to ignore it)",
+		]);
+	});
+});
+
 describe("spec: concurrency - Mutex", () => {
 	test("Mutex lock/unlock", () => {
 		const input = `

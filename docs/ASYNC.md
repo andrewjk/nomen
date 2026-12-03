@@ -611,8 +611,12 @@ Open questions, intentionally not yet in scope:
   quietly makes handlers a possible library/stdlib feature later, without
   committing to effect rows in the type system. Large language feature;
   not planned.
-- **Error propagation model.** Should nursery failures panic, return a
-  `Result`, or both? Tied to the broader error-handling story.
+- **Sibling cancellation on failure.** Settled: a fallible task's `Result`
+  is its result, handled at `result()` (SPEC, "Fallible Tasks") — never
+  re-raised at the nursery's closing brace, which would be the "handled
+  somewhere up the chain" model the error design rejects. Open: an opt-in
+  nursery mode that cancels the siblings once one task fails (the runtime
+  would need to read the `Result` tag the trampoline stores).
 
 ## Shared mutable state: actors vs. Mutex
 

@@ -5971,6 +5971,53 @@ t.cancel()
 t.wait()
 ```
 
+### Fallible Tasks
+
+A spawned function may be fallible (`out T ! E` or `out ! E`). Its `Result`
+becomes the task's result, so `result()` yields it and the caller handles it
+where it waits, like any other `Result` — there is no propagation across the
+nursery boundary:
+
+```
+error FetchError {
+    case notfound
+}
+
+func fetch = (int id, out int ! FetchError) {
+    if id == 0 {
+        return .notfound
+    }
+    return id * 10
+}
+
+func load = (int id, out int ! FetchError) {
+    var t = Coroutine(fetch(id)).start()
+    return t.result()!
+}
+```
+
+Dropping that `Result` unseen is the checked-discard error, just as it is for
+a direct call: a statement `.start()` (including one inside an `async` block),
+a statement `pool.start(...)`, and `.detach()` on a fallible call are compile
+errors. Keep the `Task` and handle `result()`, or discard it deliberately:
+
+```
+error SaveError {
+    case full
+}
+
+func save = (int n, out ! SaveError) {
+    if n == 0 {
+        return .full
+    }
+}
+
+pub func main = () {
+    Thread(save(0)).start()               // Error: the task's result is discarded
+    var _ = Thread(save(1)).start()       // deliberate discard
+}
+```
+
 ### Worker pool
 
 Spawned tasks run on a fixed-size thread pool (default: 4 workers). The pool

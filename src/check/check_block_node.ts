@@ -198,8 +198,36 @@ function check_checked_enum_discard(child: BaseNode, status: CheckStatus) {
 		if (inner?.node_type === "access_func") call = inner;
 	}
 	if (!call) return;
+	// A spawned fallible call drops its error just as surely as a direct one:
+	// a statement `.start()` / `pool.start(...)` discards the Task that holds
+	// the result, and `.detach()` never yields one.
+	if (
+		call.node_type === "access_func" &&
+		(call as AccessFunctionCallNode).name === "detach" &&
+		node.node_type === "access"
+	) {
+		const receiver = ((node as AccessNode).target as { type?: Type }).type;
+		const detached = spawn_checked_result(receiver, status);
+		if (detached) {
+			add_error(
+				status,
+				`\`.detach()\` discards the task's ${checked_type_display_name(detached, receiver!)} result; use \`.start()\` and handle \`.result()\` instead`,
+				child.start,
+			);
+			return;
+		}
+	}
 	const type = (call as AccessFunctionCallNode | FunctionCallNode).type;
 	if (!type?.name) return;
+	const dropped = spawn_checked_result(type, status);
+	if (dropped) {
+		add_error(
+			status,
+			`The task's ${checked_type_display_name(dropped, type)} result is discarded; keep the Task and handle \`.result()\` (or \`var _ = …\` to ignore it)`,
+			child.start,
+		);
+		return;
+	}
 	const checked_enum = status.enums.find((e) => e.checked && e.name === type.name);
 	const checked_bitset = checked_enum
 		? undefined
@@ -210,6 +238,26 @@ function check_checked_enum_discard(child: BaseNode, status: CheckStatus) {
 		`Value of checked ${checked_enum ? "enum" : "bitset"} ${checked_type_display_name(checked_enum ?? checked_bitset!, type)} is discarded; bind it (e.g. \`var _ = …\`) or match on it`,
 		child.start,
 	);
+}
+
+/**
+ * The checked result enum (e.g. `Result<int, E>`) carried by a library
+ * `Task<T>`, `Thread<T>` or `Coroutine<T>` type, if any. The type arrives
+ * either generic with its argument (`Task` + `UnitResult_E`) or as a mono.
+ */
+function spawn_checked_result(type: Type | undefined, status: CheckStatus): EnumNode | undefined {
+	if (!type?.name) return undefined;
+	const spawn_types = ["Task", "Thread", "Coroutine"];
+	let arg: string | undefined;
+	if (spawn_types.includes(type.name)) {
+		arg = type.type_args?.[0]?.name;
+	} else if (spawn_types.some((t) => type.name.startsWith(t + "_"))) {
+		const mono = status.structs.find((s) => s.name === type.name && s.is_library);
+		if (mono?.generic_name && spawn_types.includes(mono.generic_name)) {
+			arg = mono.source_type_args?.[0]?.name;
+		}
+	}
+	return arg ? status.enums.find((e) => e.checked && e.name === arg) : undefined;
 }
 
 /**
