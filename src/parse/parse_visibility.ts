@@ -46,7 +46,10 @@ export default function parse_visibility(
 			// (`pub mv struct X` / `pub mv enum X`). When the token after
 			// `mv` is a type-declaration keyword, parse the type
 			// declaration; otherwise `mv` is the transfer binding prefix.
-			const kind = status.tokens[status.i + 2]?.value;
+			// `pub mv error = X()` is a field named with a keyword (the
+			// declaration reports the reserved word), not a type.
+			const kind =
+				status.tokens[status.i + 3]?.value === "=" ? undefined : status.tokens[status.i + 2]?.value;
 			if (kind === "struct" || kind === "enum" || kind === "error") {
 				consume(status); // the visibility — parse_* takes it as a param
 				consume(status); // mv

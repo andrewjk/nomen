@@ -313,6 +313,24 @@ var match = 5
 		expect(parsed.errors).toEqual(expected);
 	});
 
+	test("a declaration keyword as an mv field name", () => {
+		const input = `
+mv struct X {
+	var n = 0
+}
+mv struct Y {
+	pub mv error = X()
+	mv struct = X()
+}
+`;
+		const expected = [
+			test_error(input, "'error' is a reserved word and cannot be used as a name", 6, 9),
+			test_error(input, "'struct' is a reserved word and cannot be used as a name", 7, 5),
+		];
+		const parsed = parse(input);
+		expect(parsed.errors).toEqual(expected);
+	});
+
 	test("keyword as typed variable name", () => {
 		const input = `
 var int if = 5

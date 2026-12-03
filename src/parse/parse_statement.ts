@@ -93,7 +93,12 @@ export default function parse_statement(status: ParseStatus) {
 					// form and the modifier-before-visibility form
 					// (`mv pub struct`) land here; `pub mv struct` goes
 					// through parse_visibility's own arm.
-					const kind = status.tokens[status.i + 1]?.value;
+					// `mv error = X()` is a binding named with a keyword (the
+					// declaration reports the reserved word), not a type.
+					const kind =
+						status.tokens[status.i + 2]?.value === "="
+							? undefined
+							: status.tokens[status.i + 1]?.value;
 					if (kind === "struct") {
 						consume(status);
 						parse_struct(default_visibility(status), status, true);
@@ -112,7 +117,10 @@ export default function parse_statement(status: ParseStatus) {
 						break;
 					}
 					if (kind === "pub" || kind === "private" || kind === "internal") {
-						const kind2 = status.tokens[status.i + 2]?.value;
+						const kind2 =
+							status.tokens[status.i + 3]?.value === "="
+								? undefined
+								: status.tokens[status.i + 2]?.value;
 						if (kind2 === "struct" || kind2 === "enum" || kind2 === "error") {
 							if (kind === "private") {
 								// `mv private struct` — the retired keyword is one
