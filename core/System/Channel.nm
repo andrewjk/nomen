@@ -1,5 +1,5 @@
 // Channel<T> — typed, thread-safe single-direction queue for passing values
-// between tasks. Unbounded, FIFO, blocking receive.
+// between tasks. Unbounded, FIFO, blocking receive; close() ends the stream.
 //
 // The queue node is `{ next, payload }` with a T-sized payload (at least
 // two words): a scalar T (an integer, float, bool, char or payload-less
@@ -43,8 +43,10 @@
 /**
  * A typed, thread-safe queue for passing values between tasks: first in, first out, unbounded.
  * `T` is a number type, `bool`, `char`, an enum, `string` or a struct.
- * `receive` waits until a message arrives (inside a coroutine it parks rather than blocking).
- * Channels are the preferred way for tasks to communicate.
+ * `receive` waits until a message arrives (inside a coroutine it parks rather than blocking)
+ * and returns it as a `Result`: `.fail(ChannelError.closed)` once the channel is closed and drained,
+ * `.fail(ChannelError.cancelled)` if the waiting task is cancelled. Channels are the preferred way for
+ * tasks to communicate.
  **/
 pub mv struct Channel<T> {
 	/**
@@ -68,6 +70,11 @@ pub mv struct Channel<T> {
 	 **/
 	// Head of the parked-coroutine wait list (guarded by mu). Send wakes it.
 	internal var uint64 waiters = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// Set by close() (guarded by mu): receive drains, then reports .closed.
+	internal var uint64 closed = 0
 
 	/**
 	 * An empty channel.
@@ -103,6 +110,7 @@ pub mv struct Channel<T> {
 				self->head = 0;
 				self->tail = 0;
 				self->waiters = 0;
+				self->closed = 0;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -121,6 +129,7 @@ pub mv struct Channel<T> {
 				str xzr, [x19, #24]
 				str xzr, [x19, #32]
 				str xzr, [x19, #40]
+				str xzr, [x19, #48]
 			}
 		}
 	}
@@ -156,6 +165,10 @@ pub mv struct Channel<T> {
 				#endif
 				n->next = NULL;
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
+				if (self->closed) {
+					pthread_mutex_unlock((pthread_mutex_t *)self->mu);
+					__nomen_channel_send_closed_abort();
+				}
 				if (self->tail) {
 					((struct nomen_channel_node *)self->tail)->next = n;
 				} else {
@@ -240,6 +253,12 @@ pub mv struct Channel<T> {
 				str xzr, [x2, #0]         // node->next = NULL
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
+				ldr x9, [x19, #48]        // closed?
+				cbz x9, 8f
+				ldr x0, [x19, #8]
+				bl _pthread_mutex_unlock
+				bl ___nomen_channel_send_closed_abort
+				8:
 				ldr x2, [sp, #16]         // restore node
 				ldr x1, [x19, #32]        // tail
 				cbz x1, 3f
@@ -262,94 +281,154 @@ pub mv struct Channel<T> {
 
 	/**
 	 * Wait until a message is available, then remove and return it. The receiver owns the
-	 * value (a string is moved out of the channel).
+	 * value (a string is moved out of the channel). Returns `.fail(.closed)` once the channel
+	 * is closed and every earlier message has been received, and `.fail(.cancelled)` if the
+	 * waiting task is cancelled first.
 	 **/
-	// A cancelled coroutine waiting here returns the zero value rather than
-	// waiting forever (cooperative cancel).
-	pub func receive = (self, mv out T) {
+	pub func receive = (self, mv out T ! ChannelError) {
+		// Spelled out: a generic `T ! E` body does not yet lift a bare `.case`
+		// or a `T`-typed call result, and its specialized clone does not resolve
+		// enum cases consistently across backends (see FOLLOWUP.md) — so the
+		// error comes from a non-generic helper and `node` carries its type.
+		const uint64 node = self.take()
+		if node < 2 {
+			return Result<T, ChannelError>.fail(channel_error(node))
+		}
+		return Result<T, ChannelError>.ok(self.unpack(node))
+	}
+
+	/**
+	 * Close the channel: no more messages will be sent. Messages already queued are still
+	 * received; after that, `receive` returns `.fail(.closed)`, and every task waiting on an
+	 * empty channel wakes up with it. Sending on a closed channel aborts the program.
+	 * Closing twice is harmless.
+	 **/
+	pub func close = (self) {
+		#if META.arch == "c" {
+			#raw {
+				pthread_mutex_lock((pthread_mutex_t *)self->mu);
+				self->closed = 1;
+				pthread_cond_broadcast((pthread_cond_t *)self->not_empty_cv);
+				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
+				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self (set by prologue)
+				ldr x0, [x19, #8]         // self->mu
+				bl _pthread_mutex_lock
+				mov x9, #1
+				str x9, [x19, #48]        // closed = 1
+				ldr x0, [x19, #16]        // not_empty_cv: wake blocked threads
+				bl _pthread_cond_broadcast
+				add x0, x19, #40          // &self->waiters: wake parked coroutines
+				bl ___nomen_fiber_waitq_wake
+				ldr x0, [x19, #8]
+				bl _pthread_mutex_unlock
+			}
+		}
+	}
+
+	// Wait for a message and unlink its node: returns the node, or 0 when the
+	// channel is closed and drained, or 1 when the waiting task was cancelled
+	// (a node is a malloc'd pointer, never 0 or 1). A cancelled coroutine
+	// waiting here resumes rather than waiting forever (cooperative cancel).
+	internal func take = (self, out uint64) {
 		#if META.arch == "c" {
 			#raw {
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
 				while (!self->head) {
-					// Coroutines park instead of blocking; a cancelled coroutine returns the
-					// zero value rather than waiting forever (cooperative cancel).
+					if (self->closed) {
+						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
+						return 0;
+					}
+					// Coroutines park instead of blocking.
 					if (!__nomen_fiber_waitq_park(
 							(struct nomen_fiber **)&self->waiters, (void *)self->mu, (void *)self->not_empty_cv)) {
 						pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-						T _z;
-						memset(&_z, 0, sizeof(T));
-						return _z;
+						return 1;
 					}
 				}
 				struct nomen_channel_node *n = (struct nomen_channel_node *)self->head;
 				self->head = (unsigned long long)n->next;
 				if (!self->head) self->tail = 0;
-				T _r;
-				memcpy(&_r, n->value, sizeof(T));
-				free(n);
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
-				return _r;
+				return (unsigned long long)n;
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self (set by prologue). Returns the payload: a scalar in
-				// x0 (a float in d0), a string's fat pair in x0/x1, or a value
-				// struct copied into the caller's buffer at x8 (saved first —
-				// the lock call clobbers it).
-				str x8, [sp, #-16]!
+				// x19 = self (set by prologue). Returns the node (or 0 / 1) in x0.
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_lock
 				1:
 				ldr x1, [x19, #24]        // head
 				cbnz x1, 3f
+				ldr x9, [x19, #48]        // closed and drained: 0
+				cbnz x9, 5f
 				add x0, x19, #40          // &self->waiters
 				ldr x1, [x19, #8]         // mu
 				ldr x2, [x19, #16]        // not_empty_cv
 				bl ___nomen_fiber_waitq_park
 				cbnz x0, 1b
-				// Cancelled while waiting: return the zero value.
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
-				mov x9, #T_IS_AGGREGATE
-				cmp x9, #0
-				b.eq 7f
-				ldr x0, [sp, #0]          // the result buffer
-				mov x1, #0
-				mov x2, #T_SIZE
-				bl _memset
-				7:
-				mov x0, #0
-				mov x1, #0
-				b 4f
+				mov x9, #1                // cancelled while waiting: 1
+				b 6f
+				5:
+				mov x9, #0
+				b 6f
 				3:
-				// x1 = node
+				// x1 = node: unlink it
 				ldr x2, [x1, #0]          // node->next
 				str x2, [x19, #24]        // head = node->next
-				cbnz x2, 5f
+				cbnz x2, 4f
 				str xzr, [x19, #32]       // tail = 0
-				5:
+				4:
+				mov x9, x1
+				6:
+				str x9, [sp, #-16]!       // keep the result across the unlock
+				ldr x0, [x19, #8]         // self->mu
+				bl _pthread_mutex_unlock
+				ldr x0, [sp], #16
+			}
+		}
+	}
+
+	// Move the payload out of a node `take` returned, and free the node.
+	internal func unpack = (self, uint64 node, mv out T) {
+		#if META.arch == "c" {
+			#raw {
+				struct nomen_channel_node *n = (struct nomen_channel_node *)node;
+				T _r;
+				memcpy(&_r, n->value, sizeof(T));
+				free(n);
+				return _r;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self (set by prologue), x1 = node. Returns the payload: a
+				// scalar in x0 (a float in d0), a string's fat pair in x0/x1, or a
+				// value struct copied into the caller's buffer at x8 (saved first —
+				// the calls clobber it).
+				str x8, [sp, #-16]!
+				str x1, [sp, #8]          // node
 				mov x9, #T_IS_AGGREGATE
 				cmp x9, #0
 				b.eq 6f
 				// Value struct: copy the payload into the result buffer.
-				str x1, [sp, #8]          // node
 				ldr x0, [sp, #0]          // dest = result buffer
 				add x1, x1, #8            // src = node->value
 				mov x2, #T_SIZE
 				bl _memcpy
-				ldr x1, [sp, #8]          // node
-				mov x0, #0
-				mov x2, #0
-				b 10f
+				ldr x0, [sp, #8]          // node
+				bl _free
+				b 4f
 				6:
 				ldp x0, x2, [x1, #8]      // payload words
-				10:
 				stp x0, x2, [sp, #-16]!   // push payload
 				mov x0, x1                // x0 = node (for free) — the payload moved out
 				bl _free
-				ldr x0, [x19, #8]         // self->mu
-				bl _pthread_mutex_unlock
 				ldp x0, x1, [sp], #16     // pop payload → x0/x1 (return)
 				4:
 				ldr x8, [sp], #16         // restore the result buffer
@@ -401,6 +480,7 @@ pub mv struct Channel<T> {
 					self->not_empty_cv = 0;
 					self->head = 0;
 					self->tail = 0;
+					self->closed = 0;
 				}
 			}
 		}
@@ -458,6 +538,7 @@ pub mv struct Channel<T> {
 				str xzr, [x19, #16]
 				str xzr, [x19, #24]
 				str xzr, [x19, #32]
+				str xzr, [x19, #48]
 				9:
 			}
 		}

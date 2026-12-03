@@ -432,7 +432,7 @@ async {
 	Thread(producer(ch)).start()
 }
 
-const v = ch.receive()   // an int
+const v = ch.receive() !! 0   // an int; .closed / .cancelled fall back
 ```
 
 ### Compile-time embedding

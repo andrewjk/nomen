@@ -136,7 +136,7 @@ func flusher = (Channel<uint64> ch) {
 
 pub func main = () {
 	Thread(flusher(sink)).detach()
-	var uint64 v = sink.receive()
+	var uint64 v = sink.receive() !! 0
 	Console.write_line("daemon alive")
 }
 `;
@@ -411,7 +411,7 @@ pub func main = () {
 	async {
 		Thread(producer(ch)).start()
 	}
-	var v = ch.receive()
+	var v = ch.receive() !! 0
 }
 `;
 		expect(compile_module(input)).toEqual([]);
@@ -428,7 +428,33 @@ pub func main = () {
 	async {
 		Thread(producer(ch)).start()
 	}
-	var s = ch.receive()
+	var s = ch.receive() !! ""
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("close ends a consumer's drain loop", () => {
+		const input = `
+func total = (Channel<int> c, out int) {
+	var sum = 0
+	var open = true
+	while open {
+		match c.receive() {
+			case .ok(n) -> sum += n
+			case .fail(_) -> open = false
+		}
+	}
+	return sum
+}
+
+var nums = Channel<int>()
+async {
+	var t = Coroutine(total(nums)).start()
+	nums.send(1)
+	nums.send(2)
+	nums.close()
+	Console.write_line("\\{t.result()}")
 }
 `;
 		expect(compile_module(input)).toEqual([]);
@@ -462,7 +488,7 @@ async {
     Thread(sample(readings)).start()
 }
 
-var r = readings.receive()   // a copy: r.sensor, r.value
+var r = readings.receive() !! Reading(0, 0.0)   // a copy: r.sensor, r.value
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
@@ -479,7 +505,7 @@ var job = Job("resize", 3)
 jobs.send(mv job)              // job is moved; using it now is an error
 jobs.send(Job("crop", 1))      // a temporary needs no \`mv\`
 
-var next = jobs.receive()      // the receiver owns next.label
+var next = jobs.receive() !! Job("", 0)   // the receiver owns next.label
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
@@ -497,7 +523,7 @@ events.send(hello.copy())      // a copy goes in; hello is still usable
 events.send(mv hello)          // hello is moved
 events.send(Event.tick(1))     // a temporary needs no \`mv\`
 
-var first = events.receive()   // the receiver owns its own "hello"
+var first = events.receive() !! Event.tick(0)   // the receiver owns its own "hello"
 `;
 		expect(compile_module(input)).toEqual([]);
 	});

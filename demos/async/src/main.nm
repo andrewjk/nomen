@@ -28,7 +28,7 @@ func run_fetch = (mv Channel<string> done, out string) {
 	// holds five messages in the order the tasks finished.
 	var i = 0
 	while i < 5 {
-		letters = letters + done.receive() + " "
+		letters = letters + (done.receive() !! "?") + " "
 		i += 1
 	}
 	return letters

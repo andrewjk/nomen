@@ -28,7 +28,7 @@ var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
 
 pub func main = () {
 	Thread(flusher(sink)).detach()
-	var uint64 v = sink.receive()      // the daemon is up
+	var uint64 v = sink.receive() !! 0      // the daemon is up
 	if v == 1 {
 		Console.write_line("daemon alive")
 	}
@@ -60,7 +60,7 @@ var sink = Channel<uint64>()         // app-lifetime: the daemon shares it
 
 pub func main = () {
 	Thread(spinner(sink)).detach()
-	var uint64 v = sink.receive()
+	var uint64 v = sink.receive() !! 0
 	if v == 1 {
 		Console.write_line("spinner up")
 	}
@@ -117,7 +117,7 @@ import System
 func hammer = (Channel<uint64> ch) {
 	while true {
 		ch.send(1)
-		ch.receive()
+		const _ = ch.receive()
 	}
 }
 

@@ -1606,11 +1606,13 @@ function build_operation_node_root(
 		const left_is_producer =
 			node.left_value.node_type === "func_call" ||
 			(node.left_value.node_type === "access" &&
-				(node as { access?: { node_type: string } }).access?.node_type === "access_func");
+				(node.left_value as { access?: { node_type: string } }).access?.node_type ===
+					"access_func");
 		const right_is_producer =
 			node.right_value.node_type === "func_call" ||
 			(node.right_value.node_type === "access" &&
-				(node as { access?: { node_type: string } }).access?.node_type === "access_func");
+				(node.right_value as { access?: { node_type: string } }).access?.node_type ===
+					"access_func");
 		const is_string = node.type?.name === "string";
 		build_operand(node.left_value, "x0", status);
 		ensure_newline(status);

@@ -2,8 +2,13 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
-import { get_built_in_type, is_int_type, is_negatable_type } from "../built_in_types.ts";
-import { parse_int_literal } from "../int_literal.ts";
+import {
+	get_built_in_type,
+	is_float_type,
+	is_int_type,
+	is_negatable_type,
+} from "../built_in_types.ts";
+import { is_int_literal, parse_int_literal } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -33,6 +38,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import narrow_condition, {
@@ -329,6 +335,25 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			return false;
 		}
 		const success_type = ok_case.params[0].type;
+		// A nullable or array type argument (`Channel<int?>`) instantiates the
+		// generic on a wrapper struct, so the Result's success payload is the
+		// wrapper: the fallback is wrapped going in (`_Wrap_int_opt(null)`)
+		// and the coalesced value unwrapped coming out (`<temp>.value`).
+		const unwrap_inner =
+			op.unchecked_ok ||
+			success_type.is_array ||
+			success_type.is_nullable ||
+			success_type.is_nullable_array
+				? undefined
+				: wrapped_type_arg(success_type.name);
+		const already_wrapped =
+			op.right_value.node_type === "func_call" &&
+			(op.right_value as FunctionCallNode).name === success_type.name;
+		if (unwrap_inner && !already_wrapped) {
+			op.right_value = new FunctionCallNode(op.right_value.start, success_type.name, undefined, [
+				op.right_value,
+			]);
+		}
 		// The lowered `!! return` unwrap: the guard proved the ok case, so
 		// the placeholder fallback is never checked (nor built).
 		const fallback_ok = op.unchecked_ok || check_fallback();
@@ -345,7 +370,21 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 				status.allow_null_value = old_allow_null;
 				return false;
 			}
+			// A bare numeric literal takes the success type, as it would in a
+			// typed declaration: `ch.receive() !! 0` on a `uint64` result.
+			const fallback_literal =
+				op.right_value.node_type === "value" ? (op.right_value as ValueNode).value : undefined;
+			const literal_fits =
+				!!fallback_literal &&
+				!success_type.is_array &&
+				!success_type.is_nullable &&
+				((is_int_type(success_type.name) && is_int_literal(fallback_literal)) ||
+					(is_float_type(success_type.name) && /^[+-]?\d[\d_]*\.\d[\d_]*$/.test(fallback_literal)));
 			const fallback_type = type_from_value_node(op.right_value, status);
+			if (mono_type_name(fallback_type) !== mono_type_name(success_type) && literal_fits) {
+				(op.right_value as ValueNode).type = new Type(success_type.name, true);
+				return true;
+			}
 			if (mono_type_name(fallback_type) !== mono_type_name(success_type)) {
 				add_error(
 					status,
@@ -382,6 +421,9 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			status.moved_variables.add((op.left_value as ValueNode).value);
 		}
 		status.allow_null_value = old_allow_null;
+		if (unwrap_inner) {
+			unwrap_coalesce(op, unwrap_inner, status);
+		}
 		return true;
 	}
 
@@ -1463,4 +1505,33 @@ function hoist_owning_operator_operands(op: OperationNode, status: CheckStatus):
 		status.allocations.push(new DeclarationNode(op.start, "private", "const", name, type, operand));
 		op[side] = new ValueNode(operand.start, name, type);
 	}
+}
+
+/**
+ * `result !! fallback` over a wrapped success payload (see
+ * generic_arg_wrap.ts): the coalesce is bound to a temp and the node becomes
+ * `<temp>.value` in place, so the expression reads the real type.
+ */
+function unwrap_coalesce(op: OperationNode, inner: Type, status: CheckStatus): void {
+	const type = clone_type(op.type!);
+	const coalesce = Object.assign(Object.create(Object.getPrototypeOf(op)), op) as OperationNode;
+	const decl = new DeclarationNode(
+		op.start,
+		"private",
+		"const",
+		`_unwrap_${status.var_name_counter.value++}`,
+		clone_type(type),
+		coalesce,
+	);
+	status.allocations.push(decl);
+	const field = new AccessFieldNode(op.start, "value", clone_type(inner));
+	field.generic_unwrap = true;
+	const read = new AccessNode(
+		op.start,
+		new ValueNode(op.start, decl.name, clone_type(type)),
+		field,
+	);
+	for (const key of Object.keys(op)) delete (op as unknown as Record<string, unknown>)[key];
+	Object.assign(op, read);
+	Object.setPrototypeOf(op, Object.getPrototypeOf(read));
 }

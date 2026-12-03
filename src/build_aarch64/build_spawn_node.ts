@@ -53,6 +53,14 @@ void __nomen_spawn_double_start_abort(void) {
 	fprintf(stderr, "error: a Thread(fn(args)) / Coroutine(fn(args)) value was started more than once - .start()/.detach() launch exactly one task per construction\\n");
 	abort();
 }
+// The Channel close contract: sending on a closed channel is a programming
+// error (no receiver will ever take the message) — report why and abort.
+// Non-static: raw asm branches
+// into it.
+void __nomen_channel_send_closed_abort(void) {
+	fprintf(stderr, "error: send on a closed Channel - close() is for the sending side, once it is done sending\\n");
+	abort();
+}
 static __thread unsigned long long *__nomen_current_cancel_flag = NULL;
 // Coroutine runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
 // share one companion text: this block owns the future machinery and

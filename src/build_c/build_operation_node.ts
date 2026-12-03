@@ -193,11 +193,13 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		const left_is_producer =
 			node.left_value.node_type === "func_call" ||
 			(node.left_value.node_type === "access" &&
-				(node as { access?: { node_type: string } }).access?.node_type === "access_func");
+				(node.left_value as { access?: { node_type: string } }).access?.node_type ===
+					"access_func");
 		const right_is_producer =
 			node.right_value.node_type === "func_call" ||
 			(node.right_value.node_type === "access" &&
-				(node as { access?: { node_type: string } }).access?.node_type === "access_func");
+				(node.right_value as { access?: { node_type: string } }).access?.node_type ===
+					"access_func");
 		if (node.unchecked_ok) {
 			// The lowered `!! return` unwrap: the ok case is proven, so the
 			// payload is read directly (a string alias is still dup'd).

@@ -302,7 +302,7 @@ Console.write_line("\\{second ?? 0}")
 
 var batches = Channel<int[]>()
 batches.send([1, 2, 3])
-const batch = batches.receive()      // an int[]
+const batch = batches.receive() !! [0]   // an int[]
 Console.write_line("\\{batch.length}")
 
 var seen = Set<int?>()

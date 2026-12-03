@@ -208,7 +208,7 @@ describe("deadlock", () => {
 import System
 
 func waiter = (Channel<uint64> ack) {
-	var uint64 v = ack.receive()   // parks: nobody sends before the join
+	var uint64 v = ack.receive() !! 0   // parks: nobody sends before the join
 }
 
 pub func main = () {
@@ -233,7 +233,7 @@ import System
 
 func a_side = (Mutex m, Channel<uint64> ch) {
 	m.lock()
-	var uint64 v = ch.receive()   // parks holding m
+	var uint64 v = ch.receive() !! 0   // parks holding m
 	m.unlock()
 }
 
@@ -276,7 +276,7 @@ func late_sender = (Channel<uint64> ch) {
 }
 
 func waiter = (Channel<uint64> ch, out uint64) {
-	return ch.receive()
+	return ch.receive() !! 0
 }
 
 pub func main = () {
@@ -416,7 +416,7 @@ func never_sends = (Channel<uint64> ch) {
 }
 
 func receiver = (Channel<uint64> ch) {
-	var uint64 v = ch.receive() // parks here; returns the zero value once cancelled
+	var uint64 v = ch.receive() !! 0 // parks here; returns the zero value once cancelled
 	Console.write_line("receiver done")
 }
 

@@ -70,7 +70,7 @@ pub func main = () {
     async {
         Thread(produce(ch)).start()
     }
-    Console.write_line(ch.receive())   // "ping"
+    Console.write_line(ch.receive() !! "")   // "ping"
 }
 `;
 		expect(compile_module(input)).toEqual([]);

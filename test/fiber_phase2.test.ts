@@ -20,7 +20,7 @@ func producer = (Channel<uint64> ch) {
 }
 
 func consumer = (Channel<uint64> ch) {
-	var uint64 v = ch.receive()   // parks the fiber until the message arrives
+	var uint64 v = ch.receive() !! 0   // parks the fiber until the message arrives
 	if v == 42 {
 		Console.write_line("fiber received")
 	}
@@ -55,7 +55,7 @@ func producer = (Channel<string> ch) {
 }
 
 func consumer = (Channel<string> ch) {
-	var string v = ch.receive()   // parks the fiber until the message arrives
+	var string v = ch.receive() !! ""   // parks the fiber until the message arrives
 	Console.write_line("fiber got " + v)
 }
 
@@ -76,7 +76,7 @@ pub func main = () {
 import System
 
 func relay = (Channel<uint64> ca, Channel<uint64> cb) {
-	var uint64 v = ca.receive()   // parked
+	var uint64 v = ca.receive() !! 0   // parked
 	cb.send(v + 1)
 }
 
@@ -90,7 +90,7 @@ pub func main = () {
 		// const, but send/receive take the receiver bare — const at the
 		// type level, so lock/queue mediation stays sanctioned).
 		ca.send(41)
-		var uint64 r = cb.receive()
+		var uint64 r = cb.receive() !! 0
 		f.wait()
 		if r == 42 {
 			Console.write_line("parked receive ok")
@@ -106,7 +106,7 @@ pub func main = () {
 import System
 
 func blocked = (Channel<uint64> ch) {
-	var uint64 v = ch.receive()   // nobody will send
+	var uint64 v = ch.receive() !! 0   // nobody will send
 	if Task.current_cancelled() {
 		Console.write_line("observed cancel")
 	}
@@ -158,7 +158,7 @@ pub func main = () {
 		var string order = ""
 		var int i = 0
 		while i < 4 {
-			var uint64 v = ch.receive()
+			var uint64 v = ch.receive() !! 0
 			order = order + v.to_string() + ","
 			i = i + 1
 		}
@@ -181,7 +181,7 @@ import System
 func holder = (Mutex m, Channel<uint64> go, Channel<uint64> ack) {
 	m.lock()
 	go.send(1)
-	var uint64 x = ack.receive()
+	var uint64 x = ack.receive() !! 0
 	m.unlock()
 }
 
@@ -201,9 +201,9 @@ pub func main = () {
 		Thread(contender(m, done)).start()
 		// The block joins its spawns at exit, so the release choreography
 		// runs here — the holder parks on ack while holding the lock.
-		var uint64 g = go.receive()
+		var uint64 g = go.receive() !! 0
 		ack.send(1)
-		done.receive()
+		var _ = done.receive()
 	}
 	Console.write_line("contended ok")
 }
@@ -239,7 +239,7 @@ pub func main = () {
 		var t = Thread(long_task(0)).start()
 		var f = Coroutine(waiter(ref t, ch)).start()
 		t.cancel()
-		var uint64 r = ch.receive()
+		var uint64 r = ch.receive() !! 0
 		f.wait()
 		Console.write_line("fiber woke")
 	}
@@ -273,7 +273,7 @@ pub func main = () {
 		Coroutine(slow(ch)).start()
 		Coroutine(quick(ch)).start()
 	}
-	var uint64 v = ch.receive()
+	var uint64 v = ch.receive() !! 0
 	if v == 1 {
 		Console.write_line("quick fiber won")
 	} else {

@@ -42,9 +42,13 @@ targets.
   Fibers do not block on
   it: an empty `receive` parks the fiber on the channel's wait list
   (park-before-signal under the channel's mutex) and `send` wakes the parked
-  receivers; other contexts still block on the condvar. A cancelled fiber
-  waiting on an empty channel resumes and returns the zero value rather than
-  waiting forever.
+  receivers; other contexts still block on the condvar. `receive` returns
+  `T ! ChannelError`: `.closed` once the sender has called `close()` and
+  the queue is drained (buffered values still arrive first), `.cancelled`
+  when a cancelled coroutine was waiting on an empty channel. `close()`
+  wakes every waiter; a `send` after it aborts (close is the sending side's
+  "done"). On the JS backend (no scheduler) an empty channel reads as
+  closed.
 - **`Thread`** — the thread spawnable (`core/System/Thread.nm`), a plain
   library mv struct (STRUCT_PLAN_3 Phase R tranche 2 — the shape menu:
   handle fields only) whose launch surface is real methods, not compiler

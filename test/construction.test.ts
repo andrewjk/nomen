@@ -512,7 +512,7 @@ async {
 }
 
 pub func main = () {
-	var int v = ch.receive() as int
+	var int v = (ch.receive() !! 0) as int
 	Console.write_line("\\{v}")
 }
 `;

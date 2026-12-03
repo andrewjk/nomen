@@ -1111,11 +1111,21 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					// (its strdup makes the payload independent of the
 					// argument's storage); the take definition buffers at
 					// file scope (ensure_enum_case_take_c).
+					// A specialized generic body (`Result<T, E>.ok(self.unpack(n))`)
+					// was checked while the payload was still `T`, so its call
+					// argument was never hoisted into a freed temp: when every
+					// string payload's argument is still a call, take them too.
+					const is_string_param = (p: { type?: Type }): boolean =>
+						p.type?.name === "string" && !p.type.is_view && !p.type.is_array;
+					const is_call_arg = (a: BaseNode | undefined): boolean =>
+						a?.node_type === "func_call" ||
+						(a?.node_type === "access" && (a as AccessNode).access?.node_type === "access_func");
+					const unhoisted_calls = enum_case.params.every(
+						(p, i) => !is_string_param(p) || is_call_arg(access_func.params[i]),
+					);
 					const take_case =
-						(access_func.in_place_payload_indices?.length ?? 0) > 0 &&
-						enum_case.params.some(
-							(p) => p.type?.name === "string" && !p.type.is_view && !p.type.is_array,
-						);
+						((access_func.in_place_payload_indices?.length ?? 0) > 0 || unhoisted_calls) &&
+						enum_case.params.some(is_string_param);
 					if (take_case) {
 						ensure_enum_case_take_c(enum_node, enum_node.cases.indexOf(enum_case), status);
 					}

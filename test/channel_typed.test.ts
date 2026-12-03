@@ -23,7 +23,7 @@ async {
 }
 var total = 0
 for i of 0..3 {
-	total += ch.receive()
+	total += ch.receive() !! 0
 }
 Console.write_line("total: \\{total}")
 `;
@@ -38,8 +38,8 @@ ch.send(greeting)
 ch.send("world")
 ch.send("never received")
 Console.write_line(greeting)
-const a = ch.receive()
-const b = ch.receive()
+const a = ch.receive() !! ""
+const b = ch.receive() !! ""
 Console.write_line("\\{a} \\{b}")
 `;
 		await build_and_check_output(input, "channel_typed_string", "hello\nhello world\n", false, {
@@ -55,9 +55,9 @@ var flags = Channel<bool>()
 counts.send(41)
 names.send("ada")
 flags.send(true)
-const n = counts.receive() + 1
-const s = names.receive()
-if flags.receive() {
+const n = (counts.receive() !! 0) + 1
+const s = names.receive() !! ""
+if flags.receive() !! false {
 	Console.write_line("\\{s} \\{n}")
 }
 `;
@@ -82,24 +82,24 @@ struct Tag {
 var cf = Channel<float>()
 cf.send(1.5)
 cf.send(-2.25)
-const f1 = cf.receive()
-const f2 = cf.receive()
+const f1 = cf.receive() !! 0.0
+const f2 = cf.receive() !! 0.0
 var c4 = Channel<float32>()
 c4.send(2.5)
-const h = c4.receive()
+const h = c4.receive() !! 0.0
 var cp = Channel<Pt>()
 var p0 = Pt(1, 2)
 cp.send(p0)
 p0.x = 99
 cp.send(Pt(3, 4))
-const p1 = cp.receive()
-const p2 = cp.receive()
+const p1 = cp.receive() !! Pt(0, 0)
+const p2 = cp.receive() !! Pt(0, 0)
 var cb = Channel<Big>()
 cb.send(Big(5, 6, 7, 8.5))
-const g = cb.receive()
+const g = cb.receive() !! Big(0, 0, 0, 0.0)
 var ct = Channel<Tag>()
 ct.send(Tag(true))
-const t = ct.receive()
+const t = ct.receive() !! Tag(false)
 var unread = Channel<Big>()
 unread.send(Big(1, 1, 1, 1.0))
 Console.write_line("\\{f1} \\{f2} \\{h}")
@@ -137,7 +137,7 @@ async {
 var stamps = 0
 var sum = 0.0
 for i of 0..3 {
-	const r = ch.receive()
+	const r = ch.receive() !! Reading(0, 0.0, 0)
 	stamps += r.stamp + r.sensor
 	sum += r.value
 }
@@ -161,8 +161,8 @@ var first = Named("ad" + "a", 1)
 ch.send(mv first)
 ch.send(Named("bob", 2))
 ch.send(Named("never received", 3))
-const a = ch.receive()
-const b = ch.receive()
+const a = ch.receive() !! Named("", 0)
+const b = ch.receive() !! Named("", 0)
 Console.write_line("\\{a.name} \\{a.id} \\{b.name} \\{b.id}")
 `;
 		await build_and_check_output(input, "channel_typed_mv_struct", "ada 1 bob 2\n", false, {
@@ -190,7 +190,7 @@ var ch = Channel<Batch>()
 ch.send(make(10, 3))
 ch.send(make(20, 2))
 ch.send(make(30, 5))
-const b = ch.receive()
+const b = ch.receive() !! Batch(List<int>(), 0)
 var sum = 0
 for v of b.items {
 	sum += v
@@ -224,7 +224,7 @@ async {
 var total = 0
 var chars = 0
 for i of 0..4 {
-	const j = ch.receive()
+	const j = ch.receive() !! Job("", 0)
 	total += j.cost
 	chars += j.label.length
 }
@@ -278,9 +278,9 @@ ch.send(Shape.circle(2))
 ch.send(big)
 ch.send(Shape.dot)
 ch.send(Shape.rect(9, 9))
-const a = ch.receive()
-const b = ch.receive()
-const c = ch.receive()
+const a = ch.receive() !! Shape.dot
+const b = ch.receive() !! Shape.dot
+const c = ch.receive() !! Shape.dot
 Console.write_line("\\{area(a)} \\{area(b)} \\{area(c)} \\{area(big)}")
 `;
 		await build_and_check_output(input, "channel_typed_enum", "12 12 0 12\n", false, {
@@ -318,9 +318,9 @@ ch.send(Msg.count(3))
 ch.send(Msg.text("never received"))
 ch.send(Msg.tagged(Tag("never" + " either", 1)))
 Console.write_line(show(hello))
-const a = ch.receive()
-const b = ch.receive()
-const c = ch.receive()
+const a = ch.receive() !! Msg.count(0)
+const b = ch.receive() !! Msg.count(0)
+const c = ch.receive() !! Msg.count(0)
 Console.write_line("\\{show(a)}, \\{show(b)}, \\{show(c)}")
 `;
 		await build_and_check_output(
@@ -354,7 +354,7 @@ async {
 var chars = 0
 var ticks = 0
 for i of 0..6 {
-	const e = ch.receive()
+	const e = ch.receive() !! Event.tick(0)
 	match e {
 		case .log(l) -> chars += l.length
 		case .tick(n) -> ticks += n

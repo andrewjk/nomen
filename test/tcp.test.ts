@@ -143,7 +143,7 @@ pub func main = () {
 	var int ok = 0
 	var int i = 0
 	while i < n {
-		ok = ok + (done.receive() as int)
+		ok = ok + ((done.receive() !! 0) as int)
 		i = i + 1
 	}
 	listener.close()

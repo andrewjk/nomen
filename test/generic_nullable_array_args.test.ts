@@ -83,8 +83,8 @@ run(
 var ch = Channel<int?>()
 ch.send(7)
 ch.send(null)
-const a = ch.receive()
-const b = ch.receive()
+const a = ch.receive() !! null
+const b = ch.receive() !! null
 Console.write_line("\\{a ?? -1} \\{b ?? -1}")
 `,
 	"7 -1\n",
@@ -226,6 +226,8 @@ Console.write_line("\\{a.length} \\{a2} \\{b.length} \\{l.length}")
 	"3 3 2 2\n",
 );
 
+// A match, not `!! [""]`: an unused heap-array fallback leaks on aarch64
+// (FOLLOWUP.md, "An unused '!!' array-literal fallback").
 run(
 	"channel_array",
 	`
@@ -233,13 +235,16 @@ var ch = Channel<string[]>()
 ch.send(["a", "b"])
 ch.send(["c"])
 ch.send(["never"])
-const a = ch.receive()
-const b = ch.receive()
-const a1 = a.at_or_panic(1)
-const b0 = b.at_or_panic(0)
-Console.write_line("\\{a.length} \\{a1} \\{b0}")
+match ch.receive() {
+	case .ok(a) -> Console.write_line("\\{a.length} \\{a.at_or_panic(1)}")
+	case .fail(_) -> Console.write_line("closed")
+}
+match ch.receive() {
+	case .ok(b) -> Console.write_line(b.at_or_panic(0))
+	case .fail(_) -> Console.write_line("closed")
+}
 `,
-	"2 b c\n",
+	"2 b\nc\n",
 );
 
 // The plain shapes the wrappers lower through: a borrowed `Array<T>` field

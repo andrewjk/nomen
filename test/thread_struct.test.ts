@@ -72,7 +72,7 @@ var report = Channel<uint64>() // app-lifetime: the daemon reports on it
 pub func main = () {
 	var d = Thread(bump(report))
 	d.detach()
-	var uint64 up = report.receive() // the daemon is up
+	var uint64 up = report.receive() !! 0 // the daemon is up
 	if up == 1 {
 		Console.write_line("detached")
 	}
@@ -219,7 +219,7 @@ pub func main = () {
 		var t = Thread(work(ch))
 		var h = t.start()
 	}
-	var uint64 v = ch.receive()
+	var uint64 v = ch.receive() !! 0
 	Console.write_line(v.to_string())
 }
 `;

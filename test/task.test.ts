@@ -225,7 +225,7 @@ pub func main = () {
 	var int sum = 0
 	var int i = 0
 	while i < 10 {
-		var uint64 v = ch.receive()
+		var uint64 v = ch.receive() !! 0
 		sum = sum + (v as int)
 		i = i + 1
 	}
@@ -254,7 +254,7 @@ func producer = (Channel<uint64> out_ch) {
 func filter = (Channel<uint64> in_ch, Channel<uint64> out_ch) {
 	var int i = 0
 	while i < 5 {
-		var uint64 v = in_ch.receive()
+		var uint64 v = in_ch.receive() !! 0
 		out_ch.send(v + v)
 		i = i + 1
 	}
@@ -273,7 +273,7 @@ pub func main = () {
 	var int sum = 0
 	var int i = 0
 	while i < 5 {
-		var uint64 v = b.receive()
+		var uint64 v = b.receive() !! 0
 		sum = sum + (v as int)
 		i = i + 1
 	}
@@ -315,7 +315,7 @@ pub func main = () {
 		var int sum = 0
 		var int i = 0
 		while i < 8 {
-			var uint64 v = ch.receive()
+			var uint64 v = ch.receive() !! 0
 			sum = sum + (v as int)
 			i = i + 1
 		}
@@ -363,7 +363,7 @@ pub func main = () {
 	var int sum = 0
 	var int i = 0
 	while i < 8 {
-		var uint64 v = ch.receive()
+		var uint64 v = ch.receive() !! 0
 		sum = sum + (v as int)
 		i = i + 1
 	}
@@ -601,7 +601,7 @@ pub func main = () {
 		Thread(quick(ch)).start()
 	}
 
-	var uint64 v = ch.receive()
+	var uint64 v = ch.receive() !! 0
 	if v == 1 {
 		Console.write_line("quick won")
 	} else {
@@ -637,7 +637,7 @@ pub func main = () {
 	// Both paths (slow cancels before sending) leave the channel empty.
 	// Use a sentinel send after the nursery so receive always has a value.
 	ch.send(7)
-	var uint64 v = ch.receive()
+	var uint64 v = ch.receive() !! 0
 	if v == 7 {
 		Console.write_line("ok")
 	} else {
@@ -703,8 +703,8 @@ async {
 	Thread(producer(ch)).start()
 }
 
-var v1 = ch.receive()
-var v2 = ch.receive()
+var v1 = ch.receive() !! 0
+var v2 = ch.receive() !! 0
 if v1 == 101 {
 	Console.write_line("first")
 } else {
@@ -816,8 +816,8 @@ async {
 	Thread(producer(ch)).start()
 }
 
-var string a = ch.receive()
-var string b = ch.receive()
+var string a = ch.receive() !! ""
+var string b = ch.receive() !! ""
 if a.length == 5 {
 	Console.write_line("len ok")
 }
@@ -842,7 +842,7 @@ async {
 	Thread(producer(ch)).start()
 }
 
-var string s = ch.receive()
+var string s = ch.receive() !! ""
 Console.write_line(s)
 `;
 		await build_and_check_output(input, "channel_outlive", "temp value\n", false);
@@ -898,8 +898,8 @@ async {
 	Thread(producer(nums, names)).start()
 }
 
-var n = nums.receive()
-var s = names.receive()
+var n = nums.receive() !! 0
+var s = names.receive() !! ""
 if n == 7 {
 	Console.write_line("num ok")
 }

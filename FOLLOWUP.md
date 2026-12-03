@@ -1173,3 +1173,39 @@ flow analysis ("this Task binding never reaches `.result()`"), the same
 shape as an unused-result lint. The runtime alternative is for the Task's
 `#destroy` to report an unread fail Result, which needs the result slot's
 type at destroy time.
+
+## Generic `T ! E` bodies: lift and typing gaps
+
+Writing `Channel.receive` (`core/System/Channel.nm`) as plain generic Nomen
+hit several gaps, worked around by a non-generic `channel_error` helper, an
+annotated `const uint64 node` and explicit `Result<T, ChannelError>.ok/.fail`:
+
+- returning a bare `.closed` or `ChannelError.closed` from an
+  `out T ! ChannelError` generic does not lift to the fail case;
+- aarch64 emits `bl .fail` for `return .fail(.closed)` in a specialization;
+- the lift of `return self.unpack(node)` (a `T`) is treated as a Result;
+- the C specialization loses an inferred `const node = self.take()` type and
+  emits a raw `ChannelError.closed` token;
+- `const ChannelError e = .closed` in a generic body breaks aarch64;
+- a non-generic `out uint64 ! E` function's `return 5` fails the literal
+  lift.
+
+## An unused '!!' array-literal fallback leaks on aarch64
+
+`ch.receive() !! [0]` on a `Channel<int[]>` (any Result whose success type
+is an array, so its payload is a `_Wrap_Arr_…` wrapper): the fallback is
+wrapped in the wrapper's constructor (`check_operation_node.ts`, the `!!`
+branch), and the constructor's heap-array argument is hoisted to a
+`_param_N` temp marked `moved_to_owner`. On the success path nothing moves
+it, and aarch64 skips its scope-exit free, so the literal leaks (the C
+backend is clean). Clearing the flag at check time is not enough: the
+aarch64 build re-derives it. Fix direction: treat a hoisted ctor argument
+inside a `!!` fallback like `release_moved_heap_array` (clear the slot on
+the move, keep the guarded free). `test/generic_nullable_array_args.test.ts`
+("channel_array") uses `match` until then.
+
+## aarch64: a float `!!` fallback prints with `%f` in interpolation
+
+`Console.write_line("\{r !! 2.5}")` on an `out float ! E` prints `2.500000`
+on aarch64 (C prints `2.5`). Pre-existing: it happens with or without the
+`!!` literal-fallback typing in `check_operation_node.ts`.

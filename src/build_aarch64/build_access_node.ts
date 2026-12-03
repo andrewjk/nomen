@@ -689,7 +689,12 @@ export function emit_enum_payload_arg_store(
 		// A string payload is an OWNED copy: strdup the (ptr, len) pair the
 		// arg built, then store both halves — the enum value outlives the
 		// producer's local, and the scope-exit payload free needs a heap ptr.
-		const take_direct = in_place && arg.node_type === "func_call";
+		// A method call's result (`self.unpack(n)`) is a temp nobody else
+		// owns, exactly like a marked plain call: when its build reports a
+		// heap pair, the payload takes it rather than copying and leaking it.
+		const is_method_call =
+			arg.node_type === "access" && (arg as AccessNode).access?.node_type === "access_func";
+		const take_direct = (in_place && arg.node_type === "func_call") || is_method_call;
 		if (take_direct) {
 			// Fresh signal: the arg build decides heapness (the same
 			// discipline the assignment lowering stores under).

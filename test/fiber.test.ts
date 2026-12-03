@@ -39,7 +39,7 @@ pub func main = () {
 	var string order = ""
 	var uint64 i = 0
 	while i < 4 {
-		var uint64 v = ch.receive()
+		var uint64 v = ch.receive() !! 0
 		order = order + v.to_string()
 		i = i + 1
 	}
@@ -75,7 +75,7 @@ pub func main = () {
 		var f = Coroutine(waiter(ch, mv t)).start()
 		// The fiber parks on the Thread task's result, wakes when it
 		// completes, and sends it through the channel.
-		var uint64 got = ch.receive()
+		var uint64 got = ch.receive() !! 0
 		f.wait()
 		if got == 42 {
 			Console.write_line("park ok")
@@ -105,7 +105,7 @@ pub func main = () {
 		} else {
 			Console.write_line("main not fiber")
 		}
-		if ch.receive() == 1 {
+		if (ch.receive() !! 0) == 1 {
 			Console.write_line("fiber is fiber")
 		}
 	}
@@ -136,7 +136,7 @@ pub func main = () {
 	async {
 		var f = Coroutine(work(ch, 21)).start_on(stack_buf)
 		var uint64 r = f.result_uint64()
-		var uint64 v = ch.receive()
+		var uint64 v = ch.receive() !! 0
 		if v == 42 {
 			Console.write_line("start_on ok")
 		}
@@ -160,7 +160,7 @@ pub func main = () {
 		Coroutine(producer(ch)).start()
 		// block does not exit until the fiber's future completes
 	}
-	var uint64 v = ch.receive()
+	var uint64 v = ch.receive() !! 0
 	if v == 7 {
 		Console.write_line("nursery joined fiber")
 	}
@@ -221,9 +221,9 @@ pub func main = () {
 		// inside a spawned call is join-bounded through the same root rule).
 		var f = Coroutine(branch(ch)).start()
 		var uint64 r = f.result_uint64()
-		var uint64 v1 = ch.receive()
-		var uint64 v2 = ch.receive()
-		var uint64 sum = ch.receive()
+		var uint64 v1 = ch.receive() !! 0
+		var uint64 v2 = ch.receive() !! 0
+		var uint64 sum = ch.receive() !! 0
 		if v1 == 1 && v2 == 2 && sum == 3 {
 			Console.write_line("nested ok")
 		}

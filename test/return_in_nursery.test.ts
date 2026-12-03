@@ -83,7 +83,7 @@ func coord = (Channel<uint64> done) {
 pub func main = () {
 	var done = Channel<uint64>()
 	coord(done)
-	Console.write_line(done.receive().to_string())
+	Console.write_line((done.receive() !! 0).to_string())
 }
 `;
 		await build_and_check_output(input, "ret_async_void", "5\n", true);

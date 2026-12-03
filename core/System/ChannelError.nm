@@ -1,0 +1,36 @@
+/**
+ * Why `Channel.receive` returned no message.
+ *
+ * ```
+ * match ch.receive() {
+ *     case .ok(v) -> Console.write_line("\{v}")
+ *     case .fail(e) {
+ *         match e {
+ *             case .closed -> Console.write_line("no more messages")
+ *             case .cancelled -> Console.write_line("stopped")
+ *         }
+ *     }
+ * }
+ * ```
+ *
+ * `closed` — the channel was closed and every message sent before that has been received.
+ * `cancelled` — the waiting task was cancelled before a message arrived.
+ **/
+pub error ChannelError {
+	/**
+	 * The channel was closed, and every message sent before the close has been received.
+	 **/
+	case closed
+	/**
+	 * The waiting task was cancelled before a message arrived.
+	 **/
+	case cancelled
+}
+
+// The ChannelError for a `Channel.take` sentinel: 0 = closed, 1 = cancelled.
+func channel_error = (uint64 code, out ChannelError) {
+	if code == 0 {
+		return .closed
+	}
+	return .cancelled
+}

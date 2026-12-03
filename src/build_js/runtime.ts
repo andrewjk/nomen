@@ -406,11 +406,18 @@ class __NomenReturn {
 }
 
 function __channel_send(channel, value) {
+	if (channel.closed) {
+		throw new Error("send on a closed Channel - close() is for the sending side, once it is done sending");
+	}
 	channel.values.push(value);
 }
 
+// A \`T ! ChannelError\` Result. Every task has already run to completion
+// (the backend has no scheduler), so an empty queue can never fill again:
+// it reads as closed.
 function __channel_receive(channel) {
-	return channel.values.length ? channel.values.shift() : channel.zero;
+	if (channel.values.length) return { $tag: 0, value: channel.values.shift() };
+	return { $tag: 1, err: { $tag: 0 } };
 }
 
 function __atomic_fetch_add(atomic, value) {

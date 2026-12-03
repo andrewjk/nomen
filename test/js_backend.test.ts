@@ -1623,9 +1623,9 @@ var names = Channel<string>()
 ch.send(7)
 ch.send(8)
 names.send("hello")
-Console.write("\\{ch.receive()} \\{ch.receive()} \\{names.receive()} empty=\\{ch.receive()} \\{names.receive()}\\n")
+Console.write("\\{ch.receive() !! 0} \\{ch.receive() !! 0} \\{names.receive() !! ""} empty=\\{ch.receive() !! 99} \\{names.receive() !! "none"}\\n")
 `,
-			"7 8 hello empty=0 \n",
+			"7 8 hello empty=99 none\n",
 		);
 	});
 

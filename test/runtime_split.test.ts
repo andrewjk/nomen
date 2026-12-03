@@ -65,7 +65,7 @@ pub func main = () {
 	async {
 		var t = Thread(producer(ch)).start()
 	}
-	var uint64 v = ch.receive()
+	var uint64 v = ch.receive() !! 0
 	Console.write_line(v.to_string())
 }
 `;

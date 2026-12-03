@@ -997,7 +997,7 @@ Console.write_line("\{second ?? 0}")
 
 var batches = Channel<int[]>()
 batches.send([1, 2, 3])
-const batch = batches.receive()      // an int[]
+const batch = batches.receive() !! [0]   // an int[]
 Console.write_line("\{batch.length}")
 
 var seen = Set<int?>()
@@ -5270,9 +5270,12 @@ binding.
 between tasks. `send` and `receive` are checked against `T`, so a channel
 carries one kind of message. Receiving blocks: `receive()` blocks the caller
 until a value is available. Inside a `Coroutine`, an empty `receive()` **parks**
-instead, freeing its worker. `send` wakes the parked receivers. A receiver
-cancelled while waiting returns `T`'s zero value; the task checks
-`Task.current_cancelled()` itself.
+instead, freeing its worker. `send` wakes the parked receivers.
+
+`receive()` returns `T ! ChannelError`: the message, or `.closed` once the
+channel is closed and drained, or `.cancelled` when the waiting task is
+cancelled. Handle it like any result — `!!` supplies a fallback, `!`
+propagates it, `match` tells the cases apart.
 
 ```
 var ch = Channel<int>()
@@ -5286,7 +5289,7 @@ async {
     Thread(producer(ch)).start()
 }
 
-var v = ch.receive()   // blocks until ready; v is an int
+var v = ch.receive() !! 0   // blocks until ready; v is an int
 ```
 
 `Channel` is an **mv struct**. Every field is an opaque handle or counter
@@ -5317,7 +5320,7 @@ async {
     Thread(sample(readings)).start()
 }
 
-var r = readings.receive()   // a copy: r.sensor, r.value
+var r = readings.receive() !! Reading(0, 0.0)   // a copy: r.sensor, r.value
 ```
 
 A `mv` struct moves through the channel instead: `send` takes it with `mv`
@@ -5335,7 +5338,7 @@ var job = Job("resize", 3)
 jobs.send(mv job)              // job is moved; using it now is an error
 jobs.send(Job("crop", 1))      // a temporary needs no `mv`
 
-var next = jobs.receive()      // the receiver owns next.label
+var next = jobs.receive() !! Job("", 0)   // the receiver owns next.label
 ```
 
 A `mv enum` owns its payloads, so sending a named one spells what happens to
@@ -5355,7 +5358,7 @@ events.send(hello.copy())      // a copy goes in; hello is still usable
 events.send(mv hello)          // hello is moved
 events.send(Event.tick(1))     // a temporary needs no `mv`
 
-var first = events.receive()   // the receiver owns its own "hello"
+var first = events.receive() !! Event.tick(0)   // the receiver owns its own "hello"
 ```
 
 A `string` is copied into the queue node on send, so the
@@ -5375,7 +5378,35 @@ async {
     Thread(producer(ch)).start()
 }
 
-var s = ch.receive()   // blocks until ready; s is an owned string
+var s = ch.receive() !! ""   // blocks until ready; s is an owned string
+```
+
+`close()` says no more messages are coming. Messages already queued are still
+received; after that `receive()` returns `.closed`, and every task waiting on
+an empty channel wakes with it — so a consumer drains until the producer is
+done. Closing twice is harmless; sending on a closed channel aborts.
+
+```
+func total = (Channel<int> c, out int) {
+    var sum = 0
+    var open = true
+    while open {
+        match c.receive() {
+            case .ok(n) -> sum += n
+            case .fail(_) -> open = false
+        }
+    }
+    return sum
+}
+
+var nums = Channel<int>()
+async {
+    var t = Coroutine(total(nums)).start()
+    nums.send(1)
+    nums.send(2)
+    nums.close()
+    Console.write_line("\{t.result()}")   // 3
+}
 ```
 
 ```
