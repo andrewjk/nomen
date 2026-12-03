@@ -1,0 +1,6 @@
+GET /a HTTP/1.1 []
+POST /b HTTP/1.1 [abc]
+POST /c HTTP/1.1 [Wikipedia]
+GET /d HTTP/1.1 []
+done
+HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /aHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /bHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /cHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: close||got /d

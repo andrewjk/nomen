@@ -13,8 +13,8 @@ import System::Text
 //	nomen run --in src/main.nm -- 8443 public cert.pem key.pem
 //
 // The library's `HttpServer` accepts the connections and `HttpConnection`
-// reads each request and writes its response (`Connection: close`, so one
-// connection is one request); this file is the routing and the shared state.
+// reads each request and writes its response, for as long as the client keeps
+// the connection alive; this file is the routing and the shared state.
 
 // ---- shared state -----------------------------------------------------------
 
@@ -95,30 +95,36 @@ func route = (ref HttpConnection conn {}, Server server, HttpRequest req, out in
 // socket: no `close()` to forget.
 func handle = (mv HttpConnection conn, Server server) {
 	var _ = server.in_flight.fetch_add(1)
-	var status = 0
-	var line = ""
-	match conn.read_request() {
-		case .ok(req) {
-			status = route(ref conn, server, req)
-			line = "\{req.method} \{req.path}"
-		}
-		case .fail(e) {
-			status = match e {
-				case .closed -> 0
-				case .malformed -> conn.respond_status(400)
-				case .too_large -> conn.respond_status(413)
-				case .timed_out -> conn.respond_status(408)
+	// One request after another until the client (or a failed read) closes the
+	// connection. An idle client is dropped after 5 seconds, so a shutdown
+	// never waits long for one.
+	conn.timeout_ms = 5000
+	while conn.keep_alive() {
+		var status = 0
+		var line = ""
+		match conn.read_request() {
+			case .ok(req) {
+				status = route(ref conn, server, req)
+				line = "\{req.method} \{req.path}"
 			}
-			line = "- -"
+			case .fail(e) {
+				status = match e {
+					case .closed -> 0
+					case .malformed -> conn.respond_status(400)
+					case .too_large -> conn.respond_status(413)
+					case .timed_out -> conn.respond_status(408)
+				}
+				line = "- -"
+			}
+		}
+		// A client that hung up without asking anything more is not a
+		// request — nothing to count or log.
+		if status != 0 {
+			const n = server.requests.fetch_add(1) + 1
+			Console.write_line("#\{n} \{line} -> \{status}")
 		}
 	}
 	var _ = server.in_flight.fetch_add(-1)
-	// A client that connected and hung up without asking anything is not a
-	// request — nothing to count or log.
-	if status != 0 {
-		const n = server.requests.fetch_add(1) + 1
-		Console.write_line("#\{n} \{line} -> \{status}")
-	}
 }
 
 // ---- the server -------------------------------------------------------------

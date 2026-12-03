@@ -1,0 +1,4 @@
+GET /a HTTP/1.0 []
+GET /b HTTP/1.0 []
+done
+HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: keep-alive||got /aHTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 6|Connection: close||got /b

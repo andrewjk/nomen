@@ -68,7 +68,7 @@ describe("HttpServer", () => {
 			"http_server_request",
 			"POST|/items|sort=name|HTTP/1.1|hello\n" +
 				"host=example.test missing=none\n" +
-				"HTTP/1.1 201 Created|Content-Type: text/plain|Content-Length: 4|Connection: close||made\n",
+				"HTTP/1.1 201 Created|Content-Type: text/plain|Content-Length: 4|Connection: keep-alive||made\n",
 			true,
 			{ audit: true },
 		);
@@ -85,7 +85,7 @@ describe("HttpServer", () => {
 			"http_server_status",
 			"GET|/missing||HTTP/1.1|\n" +
 				"host=spaced missing=none\n" +
-				"HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: close||Not Found\n",
+				"HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: keep-alive||Not Found\n",
 			true,
 			{ audit: true },
 		);
@@ -107,7 +107,7 @@ describe("HttpServer", () => {
 		// The head never ends; the client keeps the socket open until the
 		// server gives up and answers.
 		const input = server_program(
-			18124,
+			18125,
 			"GET /slow HTTP/1.1\\r\\nHost: x\\r\\n",
 			`var _ = conn.respond_status(200)`,
 			200,
@@ -117,6 +117,167 @@ describe("HttpServer", () => {
 			"http_server_timeout",
 			"fail timed_out\n" +
 				"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
+			true,
+			{ audit: true },
+		);
+	});
+
+	// One connection, served for as long as the client keeps it alive: each
+	// request is printed as the server parsed it, then the client prints the
+	// whole conversation it got back.
+	function keep_alive_program(port: number, sends: string[]): string {
+		return `
+import System
+import System::Stream
+
+func serve = (ref HttpServer server {}) {
+	var conn = server.accept()
+	conn.timeout_ms = 2000
+	while conn.keep_alive() {
+		match conn.read_request() {
+			case .ok(req) {
+				Console.write_line("\\{req.method} \\{req.path} \\{req.version} [\\{req.body}]")
+				var _ = conn.respond(200, "text/plain", "got \\{req.path}")
+			}
+			case .fail(e) {
+				const name = match e {
+					case .closed -> "closed"
+					case .malformed -> "malformed"
+					case .too_large -> "too_large"
+					case .timed_out -> "timed_out"
+				}
+				Console.write_line("fail \\{name}")
+				if name != "closed" {
+					var _ = conn.respond_status(400)
+				}
+			}
+		}
+	}
+	Console.write_line("done")
+}
+
+pub func main = () {
+	var server = HttpServer.listen(${port}, 16)
+	async {
+		const handler = Fiber(serve(ref server)).start()
+		var c = Tcp.connect("127.0.0.1", ${port})
+${sends.map((x) => `\t\tvar _ = c.send("${x}")`).join("\n")}
+		const reply = c.recv_all()
+		Console.write_line(reply.replace_all("\\r\\n", "|"))
+		handler.wait()
+	}
+}
+`;
+	}
+
+	function ok(path: string, connection = "keep-alive"): string {
+		const body = `got ${path}`;
+		return `HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: ${body.length}|Connection: ${connection}||${body}`;
+	}
+
+	test("keep-alive serves pipelined requests and a chunked body until Connection: close", async () => {
+		const input = keep_alive_program(18126, [
+			"GET /a HTTP/1.1\\r\\nHost: x\\r\\n\\r\\nPOST /b HTTP/1.1\\r\\nContent-Length: 3\\r\\n\\r\\nabc",
+			"POST /c HTTP/1.1\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n4;ext=1\\r\\nWiki\\r\\n",
+			"5\\r\\npedia\\r\\n0\\r\\nX-Trailer: 1\\r\\n\\r\\n",
+			"GET /d HTTP/1.1\\r\\nConnection: close\\r\\n\\r\\n",
+		]);
+		await build_and_check_output(
+			input,
+			"http_server_keep_alive",
+			"GET /a HTTP/1.1 []\n" +
+				"POST /b HTTP/1.1 [abc]\n" +
+				"POST /c HTTP/1.1 [Wikipedia]\n" +
+				"GET /d HTTP/1.1 []\n" +
+				"done\n" +
+				ok("/a") +
+				ok("/b") +
+				ok("/c") +
+				ok("/d", "close") +
+				"\n",
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("HTTP/1.0 closes unless it asks for keep-alive; the client closing ends the loop", async () => {
+		const input = keep_alive_program(18127, [
+			"GET /a HTTP/1.0\\r\\nConnection: Keep-Alive\\r\\n\\r\\nGET /b HTTP/1.0\\r\\n\\r\\n",
+		]);
+		await build_and_check_output(
+			input,
+			"http_server_http10",
+			"GET /a HTTP/1.0 []\n" +
+				"GET /b HTTP/1.0 []\n" +
+				"done\n" +
+				ok("/a") +
+				ok("/b", "close") +
+				"\n",
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed", async () => {
+		const input = keep_alive_program(18128, [
+			"POST /a HTTP/1.1\\r\\nContent-Length: 3\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n0\\r\\n\\r\\n",
+		]);
+		const bad_request =
+			"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n";
+		await build_and_check_output(
+			input,
+			"http_server_smuggle",
+			"fail malformed\ndone\n" + bad_request,
+			true,
+			{ audit: true },
+		);
+		const chunk = keep_alive_program(18129, [
+			"POST /a HTTP/1.1\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\nzz\\r\\nhi\\r\\n0\\r\\n\\r\\n",
+		]);
+		await build_and_check_output(
+			chunk,
+			"http_server_bad_chunk",
+			"fail malformed\ndone\n" + bad_request,
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("Expect: 100-continue gets a 100 Continue before the body is read", async () => {
+		// The client sends the head, waits for the interim response, and only
+		// then the body.
+		const input = `
+import System
+import System::Stream
+
+func serve = (ref HttpServer server {}) {
+	var conn = server.accept()
+	match conn.read_request() {
+		case .ok(req) {
+			Console.write_line("body [\\{req.body}]")
+			var _ = conn.respond(200, "text/plain", "thanks")
+		}
+		case .fail(e) -> Console.write_line("fail")
+	}
+}
+
+pub func main = () {
+	var server = HttpServer.listen(18130, 16)
+	async {
+		const handler = Fiber(serve(ref server)).start()
+		var c = Tcp.connect("127.0.0.1", 18130)
+		var _ = c.send("PUT /up HTTP/1.1\\r\\nContent-Length: 5\\r\\nExpect: 100-continue\\r\\n\\r\\n")
+		const interim = c.recv(64)
+		Console.write_line(interim.replace_all("\\r\\n", "|"))
+		var _ = c.send("hello")
+		handler.wait()
+	}
+}
+`;
+		await build_and_check_output(
+			input,
+			"http_server_continue",
+			"HTTP/1.1 100 Continue||\nbody [hello]\n",
 			true,
 			{ audit: true },
 		);

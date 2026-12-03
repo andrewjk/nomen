@@ -882,5 +882,13 @@ over the accepted socket so waits park fibers. Still open:
   new-connection handler (the same pipe-signal pattern the client uses).
 - **The OpenSSL server path has only run on macOS** (`--platform linux` with
   Homebrew's libssl, as the client path did), not on a real Linux machine.
-- **One request per connection** (`Connection: close`): no keep-alive, no
-  chunked request bodies, no `Expect: 100-continue`.
+
+## tcp_scale segfaults about 1 run in 100 (C backend)
+
+`test/tcp.test.ts` "many concurrent fiber connections echo on few workers"
+(test/out/c/tcp_scale) segfaulted once in a full-suite run. Rerunning the
+binary crashes roughly 1 in 30–150 runs, and a build from 758085c0 (before the
+netpoller deadlines) crashes at the same rate, so it predates them. It doesn't
+reproduce under lldb (timing), and macOS wrote no crash report for it. 64
+client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
+wake race.

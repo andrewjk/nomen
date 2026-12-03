@@ -1,9 +1,9 @@
 /**
  * One client connection accepted by an `HttpServer`. `read_request` reads and parses the
  * next request; `respond`, `respond_status` and `serve_file` write a complete response.
- * Every response carries `Connection: close`, so a connection serves one request. The
- * connection closes when the value goes out of scope (or by `close`); moving it moves the
- * socket, so a connection can be handed to its own fiber.
+ * A connection serves requests one after another for as long as the client keeps it alive
+ * (`keep_alive`). It closes when the value goes out of scope (or by `close`); moving it
+ * moves the socket, so a connection can be handed to its own fiber.
  *
  * A connection from an HTTPS server (`HttpServer.listen_tls`) reads and writes through TLS;
  * its handshake runs on the first read or write, and a client that fails it reads as
@@ -16,9 +16,11 @@
  * ```
  * var server = HttpServer.listen(8080, 128)
  * var conn = server.accept()
- * match conn.read_request() {
- *     case .ok(req) -> conn.respond(200, "text/plain; charset=utf-8", "you asked for \{req.path}\n")
- *     case .fail(e) -> var _ = conn.respond_status(400)
+ * while conn.keep_alive() {
+ *     match conn.read_request() {
+ *         case .ok(req) -> var _ = conn.respond(200, "text/plain; charset=utf-8", "you asked for \{req.path}\n")
+ *         case .fail(e) -> break
+ *     }
  * }
  * ```
  **/
@@ -46,6 +48,24 @@ pub mv struct HttpConnection {
 	 * it takes.
 	 **/
 	pub var timeout_ms = 30000
+
+	/**
+	 * Bytes read past the request being parsed: the start of a pipelined next request.
+	 **/
+	internal var mv string pending = ""
+	/**
+	 * Whether the connection takes no more requests: the last response said `close`, or a
+	 * read failed.
+	 **/
+	internal var closing = false
+	/**
+	 * Whether the current request allows another after it.
+	 **/
+	internal var keep = false
+	/**
+	 * How many requests this connection has read.
+	 **/
+	internal var served = 0
 
 	/**
 	 * Wrap an accepted socket's file descriptor.
@@ -96,7 +116,16 @@ pub mv struct HttpConnection {
 	 * Receive up to `max` bytes, waiting until some arrive. Returns "" when the client has
 	 * closed the connection, or sent nothing for `timeout_ms`.
 	 **/
-	pub func recv = (ref self {}, int max, mv out string) {
+	pub func recv = (ref self {pending}, int max, mv out string) {
+		if self.pending.length > 0 {
+			const take = match self.pending.length > max && max > 0 {
+				case true -> max
+				case false -> self.pending.length
+			}
+			const head = self.pending.substring(0, take)
+			self.pending = self.pending.substring(take, self.pending.length)
+			return head
+		}
 		return self.recv_until(max, self.deadline())
 	}
 
@@ -132,37 +161,53 @@ pub mv struct HttpConnection {
 	}
 
 	/**
-	 * Read the next request: the head up to its blank line, then as many body bytes as its
-	 * `Content-Length` header gives. Fails with `.closed` when the client hangs up first,
-	 * `.malformed` when the request line can't be parsed, `.too_large` when the head is
-	 * over `max_head` bytes or the body over `max_body`, and `.timed_out` when the whole
-	 * request hasn't arrived within `timeout_ms`.
+	 * Read the next request: the head up to its blank line, then its body — as many bytes
+	 * as `Content-Length` gives, or the chunks of a `Transfer-Encoding: chunked` body,
+	 * decoded. A client that sent `Expect: 100-continue` gets a `100 Continue` before the
+	 * body is read. Bytes past the request (a pipelined next request) wait for the next
+	 * call.
+	 *
+	 * Fails with `.closed` when the client hangs up first (or, after the first request,
+	 * sends nothing more within `timeout_ms`, or the last response closed the connection),
+	 * `.malformed` when the request line, a length or a chunk can't be parsed,
+	 * `.too_large` when the head is over `max_head` bytes or the body over `max_body`, and
+	 * `.timed_out` when the whole request hasn't arrived within `timeout_ms`. After a
+	 * failure the connection takes no more requests.
 	 **/
-	pub func read_request = (ref self {}, out HttpRequest ! HttpRequestError) {
+	pub func read_request = (ref self {pending}, out HttpRequest ! HttpRequestError) {
+		if self.closing || self.fd < 0 {
+			return .closed
+		}
+		// Until this request parses and allows another, the next response closes.
+		self.closing = true
+		self.keep = false
 		const deadline = self.deadline()
-		var data = ""
-		var head_end = -1
+
+		var head_end = self.pending.index_of("\r\n\r\n")
 		while head_end < 0 {
-			const chunk = self.recv_until(4096, deadline)
-			if chunk.length == 0 {
-				if HttpConnection.expired(deadline) {
-					return .timed_out
-				}
-				return .closed
-			}
-			data = data + chunk
-			head_end = data.index_of("\r\n\r\n")
-			if head_end < 0 && data.length > self.max_head {
+			if self.pending.length > self.max_head {
 				return .too_large
 			}
+			const idle = self.pending.length == 0 && self.served > 0
+			const got = self.fill(deadline)
+			if got <= 0 && idle {
+				return .closed
+			}
+			if got < 0 {
+				return .timed_out
+			}
+			if got == 0 {
+				return .closed
+			}
+			head_end = self.pending.index_of("\r\n\r\n")
 		}
 		if head_end > self.max_head {
 			return .too_large
 		}
 
 		// The request line: `METHOD TARGET VERSION`.
-		const line_end = data.index_of("\r\n")
-		const line = data.substring(0, line_end)
+		const line_end = self.pending.index_of("\r\n")
+		const line = self.pending.substring(0, line_end)
 		const first_space = line.index_of(" ")
 		if first_space <= 0 {
 			return .malformed
@@ -190,52 +235,213 @@ pub mv struct HttpConnection {
 			mv path,
 			mv query,
 			line.substring(second_space + 1, line.length),
-			data.substring(line_end + 2, head_end + 2),
+			self.pending.substring(line_end + 2, head_end + 2),
 			"",
 		)
+		self.served += 1
+		var pos = head_end + 4
 
-		// The body: whatever followed the head in the reads so far, then the rest of
-		// `Content-Length`.
-		var length = 0
+		// HTTP/1.1 keeps the connection open unless the client says `close`; HTTP/1.0
+		// only when it asks for `keep-alive`.
+		const connection = (req.header("connection") ?? "").to_lowercase()
+		var keep = req.version == "HTTP/1.1"
+		if connection.contains("close") {
+			keep = false
+		}
+		if req.version == "HTTP/1.0" && connection.contains("keep-alive") {
+			keep = true
+		}
+		const expect = (req.header("expect") ?? "").to_lowercase()
+		var wants_continue = expect == "100-continue" && req.version == "HTTP/1.1"
+
+		const encoding = req.header("transfer-encoding")
 		const declared = req.header("content-length")
-		if declared != null {
-			length = int.parse(declared)
-			if length < 0 {
+		var body = ""
+		if encoding != null {
+			// Both headers at once is how requests get smuggled past proxies: refuse.
+			if declared != null || encoding.to_lowercase() != "chunked" {
 				return .malformed
 			}
-			if length > self.max_body {
-				return .too_large
+			if wants_continue && self.pending.length == pos {
+				var _ = self.send_until("HTTP/1.1 100 Continue\r\n\r\n", deadline)
 			}
-		}
-		var body = data.substring(head_end + 4, data.length)
-		while body.length < length {
-			const chunk = self.recv_until(length - body.length, deadline)
-			if chunk.length == 0 {
-				if HttpConnection.expired(deadline) {
+			while true {
+				// The chunk-size line: hex digits, then any `;extension`.
+				var size_end = self.pending.index_of_from("\r\n", pos)
+				while size_end < 0 {
+					if self.pending.length - pos > 1024 {
+						return .malformed
+					}
+					const got = self.fill(deadline)
+					if got < 0 {
+						return .timed_out
+					}
+					if got == 0 {
+						return .closed
+					}
+					size_end = self.pending.index_of_from("\r\n", pos)
+				}
+				var size_text = self.pending.substring(pos, size_end)
+				const semi = size_text.index_of(";")
+				if semi >= 0 {
+					size_text = size_text.substring(0, semi)
+				}
+				const size = HttpConnection.parse_digits(size_text.trim(), 16)
+				if size < 0 {
+					return .malformed
+				}
+				pos = size_end + 2
+				if size == 0 {
+					break
+				}
+				if body.length + size > self.max_body {
+					return .too_large
+				}
+				while self.pending.length < pos + size + 2 {
+					const got = self.fill(deadline)
+					if got < 0 {
+						return .timed_out
+					}
+					if got == 0 {
+						return .closed
+					}
+				}
+				if self.pending.substring(pos + size, pos + size + 2) != "\r\n" {
+					return .malformed
+				}
+				body = body + self.pending.substring(pos, pos + size)
+				pos = pos + size + 2
+			}
+			// Trailer fields (ignored), up to the blank line that ends the body.
+			while true {
+				var trailer_end = self.pending.index_of_from("\r\n", pos)
+				while trailer_end < 0 {
+					if self.pending.length - pos > self.max_head {
+						return .too_large
+					}
+					const got = self.fill(deadline)
+					if got < 0 {
+						return .timed_out
+					}
+					if got == 0 {
+						return .closed
+					}
+					trailer_end = self.pending.index_of_from("\r\n", pos)
+				}
+				const blank = trailer_end == pos
+				pos = trailer_end + 2
+				if blank {
+					break
+				}
+			}
+		} else {
+			var length = 0
+			if declared != null {
+				length = HttpConnection.parse_digits(declared, 10)
+				if length < 0 {
+					return .malformed
+				}
+				if length > self.max_body {
+					return .too_large
+				}
+			}
+			if wants_continue && self.pending.length < pos + length {
+				var _ = self.send_until("HTTP/1.1 100 Continue\r\n\r\n", deadline)
+			}
+			while self.pending.length < pos + length {
+				const got = self.fill(deadline)
+				if got < 0 {
 					return .timed_out
 				}
-				return .closed
+				if got == 0 {
+					return .closed
+				}
 			}
-			body = body + chunk
+			body = self.pending.substring(pos, pos + length)
+			pos = pos + length
 		}
-		if body.length > length {
-			body = body.substring(0, length)
-		}
+		self.pending = self.pending.substring(pos, self.pending.length)
 		req.body = mv body
+		self.keep = keep
+		self.closing = false
 		return req
 	}
 
 	/**
+	 * Whether the connection takes another request after the response to this one: the
+	 * client allowed keep-alive and nothing has failed or closed it. A handler can serve
+	 * requests with `while conn.keep_alive() { ... }` around `read_request` and a response.
+	 **/
+	pub func keep_alive = (self, out bool) => self.fd >= 0 && !self.closing
+
+	/**
+	 * Read once more into `pending`: 1 when bytes arrived, 0 when the client closed the
+	 * connection, -1 when `deadline` passed.
+	 **/
+	internal func fill = (ref self {pending}, int deadline, out int) {
+		const chunk = self.recv_until(16384, deadline)
+		if chunk.length == 0 {
+			if HttpConnection.expired(deadline) {
+				return -1
+			}
+			return 0
+		}
+		self.pending = self.pending + chunk
+		return 1
+	}
+
+	/**
+	 * `text` as a number in base 10 or 16, or -1 when it is empty, holds anything but
+	 * digits, or is too long to be a sane length.
+	 **/
+	internal func parse_digits = (string text, int base, out int) {
+		if text.length == 0 || text.length > 15 {
+			return -1
+		}
+		var n = 0
+		var i = 0
+		while i < text.length {
+			const c = text.char_code_at(i)
+			var digit = -1
+			if c >= 48 && c <= 57 {
+				digit = c - 48
+			}
+			if base == 16 && c >= 97 && c <= 102 {
+				digit = c - 87
+			}
+			if base == 16 && c >= 65 && c <= 70 {
+				digit = c - 55
+			}
+			if digit < 0 {
+				return -1
+			}
+			n = n * base + digit
+			i += 1
+		}
+		return n
+	}
+
+	/**
 	 * Send a complete response with `status`, a `Content-Type` of `content_type` and
-	 * `body`. Returns false when the client has gone away.
+	 * `body`. It says `Connection: keep-alive` when the request allowed another after it
+	 * (see `keep_alive`), and `Connection: close` otherwise. Returns false when the client
+	 * has gone away.
 	 **/
 	pub func respond = (ref self {}, int status, string content_type, string body, out bool) {
+		const connection = match self.keep && !self.closing {
+			case true -> "keep-alive"
+			case false -> "close"
+		}
 		const head =
 			"HTTP/1.1 \{status} \{HttpServer.reason_phrase(status)}\r\n" +
 			"Content-Type: \{content_type}\r\n" +
 			"Content-Length: \{body.length}\r\n" +
-			"Connection: close\r\n\r\n"
-		return self.send(head + body)
+			"Connection: \{connection}\r\n\r\n"
+		const sent = self.send(head + body)
+		if !sent || connection == "close" {
+			self.closing = true
+		}
+		return sent
 	}
 
 	/**

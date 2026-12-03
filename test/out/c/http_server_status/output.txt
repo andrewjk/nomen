@@ -1,4 +1,4 @@
 GET|/missing||HTTP/1.1|
 host=spaced missing=none
-HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: close||Not Found
+HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: keep-alive||Not Found
 
