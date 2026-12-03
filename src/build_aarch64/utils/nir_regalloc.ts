@@ -298,6 +298,11 @@ interface RangeFacts {
 	crosses_call: boolean;
 	/** Live into some loop header — never caller-saved (NEON preheaders). */
 	loop_blocked: boolean;
+	/** Live into the header of a loop that hosts (or encloses) a NEON
+	 *  kernel — the vector preheader/lanes pin x11-x15 there, so the name
+	 *  may not take the caller-saved pool. Equals loop_blocked when the
+	 *  vector loops can't be placed on this CFG's headers. */
+	ext_blocked: boolean;
 }
 
 export interface NirRegisterPlan {
@@ -401,6 +406,11 @@ export interface NirRegisterPlanOptions {
 	 *  contained temporaries fall back to frame slots; the vector path
 	 *  keeps them in its own v-cell registers. */
 	exclude_ext_pool?: boolean;
+	/** Loops that host or enclose a vector-plannable loop (this function's
+	 *  collect_vector_scratch_loops). Given, only names live into THEIR
+	 *  headers are kept off the caller-saved pool; omitted, every loop
+	 *  header gates (any loop might vectorize). */
+	vector_loops?: ReadonlySet<BaseNode>;
 }
 
 interface RangeAnalysis {
@@ -789,7 +799,11 @@ function inline_call_scratch_safe(
  * `bl`. Requires `status` for the struct lookup; without it every
  * has_call statement crosses (conservative).
  */
-export function analyze_ranges(cfg: FunctionCfg, status?: BuildStatus): RangeAnalysis {
+export function analyze_ranges(
+	cfg: FunctionCfg,
+	status?: BuildStatus,
+	vector_loops?: ReadonlySet<BaseNode>,
+): RangeAnalysis {
 	const crossing = (node: BaseNode | undefined): boolean => {
 		if (!status || !node) return true;
 		return !tree_is_call_free(node, status, new Set());
@@ -799,7 +813,7 @@ export function analyze_ranges(cfg: FunctionCfg, status?: BuildStatus): RangeAna
 	const facts_of = (name: string): RangeFacts => {
 		let f = facts.get(name);
 		if (!f) {
-			f = { reads: 0, crosses_call: false, loop_blocked: false };
+			f = { reads: 0, crosses_call: false, loop_blocked: false, ext_blocked: false };
 			facts.set(name, f);
 		}
 		return f;
@@ -892,6 +906,24 @@ export function analyze_ranges(cfg: FunctionCfg, status?: BuildStatus): RangeAna
 			facts_of(v).loop_blocked = true;
 		}
 	}
+	// Caller-saved gate: only loops that host or enclose a vector-plannable
+	// loop (`vector_loops`) clobber x11-x15, so only names live
+	// into THEIR headers are kept off the pool. Without the set, or when a
+	// vector loop is not one of this CFG's headers, every loop gates (the
+	// conservative plan-time model: any loop might vectorize).
+	let per_loop = vector_loops !== undefined;
+	if (vector_loops) {
+		const header_nodes = new Set(cfg.loop_headers.values());
+		for (const n of vector_loops) {
+			if (!header_nodes.has(n)) per_loop = false;
+		}
+	}
+	for (const loop of loops.loops) {
+		if (per_loop && !vector_loops!.has(cfg.loop_headers.get(loop.header)!)) continue;
+		for (const v of liveness.live_in[loop.header]) {
+			facts_of(v).ext_blocked = true;
+		}
+	}
 	return {
 		facts,
 		adj,
@@ -971,7 +1003,7 @@ export function plan_nir_registers(
 	const excluded = (name: string): boolean => !!options?.exclude_params?.has(name);
 
 	const cfg = build_cfg(renamed);
-	const analysis = analyze_ranges(cfg, options?.status);
+	const analysis = analyze_ranges(cfg, options?.status, options?.vector_loops);
 	const { facts, adj } = analysis;
 
 	// Source name → every key it owns in the renamed view (see
@@ -1032,7 +1064,7 @@ export function plan_nir_registers(
 			// Low-read extension: int locals only, caller-saved-only, and
 			// only with a provably call-free, loop-free-contained range.
 			if (is_float) continue;
-			if (!f || f.reads < 1 || f.crosses_call || f.loop_blocked) continue;
+			if (!f || f.reads < 1 || f.crosses_call || f.ext_blocked) continue;
 			candidates.push({
 				name: key,
 				reads: r.reads,
@@ -1140,7 +1172,12 @@ export function plan_nir_registers(
 	// else in sorted order — the int side's relative order (and therefore
 	// its allocations) is unchanged.
 	const pair_first = slp_pairs_ordered(candidates, slp_partner_of);
-	for (const c of no_candidates ? [] : pair_first) {
+	// Loop-carried names whose callee-pool attempt failed retry the ext
+	// pool AFTER every other candidate (appended to the iteration — a
+	// for-of over a growing array visits the new tail).
+	const order = no_candidates ? [] : [...pair_first];
+	const ext_overflow = new Set<string>();
+	for (const c of order) {
 		// The lane-1 member of a planned pair gets NO register — it lives
 		// in its partner's vN.d[1] (slot-synced by the emission fuses).
 		if (slp_lane_of?.has(c.name)) continue;
@@ -1177,7 +1214,7 @@ export function plan_nir_registers(
 		const f = facts.get(c.name);
 		if (!f) continue;
 		const pinned_name = param_names.has(c.name);
-		const caller_eligible = !pinned_name && !f.crosses_call && !f.loop_blocked && !exclude_ext_pool;
+		const caller_eligible = !pinned_name && !f.crosses_call && !f.ext_blocked && !exclude_ext_pool;
 		if (c.caller_only && !caller_eligible) continue;
 		// Caller-saved first (no prologue cost, keeps callee regs for loops
 		// and Buffer caches), then callee-saved. Every non-caller_only int
@@ -1185,10 +1222,21 @@ export function plan_nir_registers(
 		// read, so the callee pool is always an option; the
 		// distinct-register cap below bounds how many fresh callee slots
 		// the pass may claim.
-		const pool_order = [
-			...(caller_eligible ? CALLER_SAVED_EXT_X : []),
-			...(c.caller_only ? [] : CALLEE_SAVED_X),
-		];
+		// A loop-carried name tries the callee pool first: the ext pool is
+		// the only home of call-free CONTAINED temporaries (caller_only
+		// candidates can't go callee), so a carried name taking it first
+		// strands an in-loop temp in a frame slot (spectral-norm's t2). The
+		// ext pool is its overflow once the callee cap is reached.
+		const carried = f.loop_blocked && !c.caller_only;
+		const overflow_pass = ext_overflow.has(c.name);
+		const pool_order = overflow_pass
+			? CALLER_SAVED_EXT_X
+			: carried
+				? CALLEE_SAVED_X
+				: [
+						...(caller_eligible ? CALLER_SAVED_EXT_X : []),
+						...(c.caller_only ? [] : CALLEE_SAVED_X),
+					];
 		for (const reg of pool_order) {
 			const occupants = occupants_of(reg);
 			const is_callee = CALLEE_SAVED_X.includes(reg);
@@ -1227,6 +1275,10 @@ export function plan_nir_registers(
 			}
 			occupants.add(c.name);
 			break;
+		}
+		if (carried && !overflow_pass && caller_eligible && !allocs.has(c.name)) {
+			ext_overflow.add(c.name);
+			order.push(c);
 		}
 	}
 	// ------------------------------------------------------------------

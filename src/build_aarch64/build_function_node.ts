@@ -705,6 +705,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			const plan = plan_nir_registers(node, plan_nir!, {
 				status,
 				exclude_ext_pool: status.has_resident_kernel === true,
+				vector_loops: status.vector_scratch_loops,
 			});
 			// Stage 3: split plain-name bindings (live from function entry —
 			// the prologue initializes params into them) from decl-site

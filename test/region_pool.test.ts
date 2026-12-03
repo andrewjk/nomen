@@ -322,23 +322,22 @@ test("kill-switch keeps region vars off (slot-resident shape restored)", () => {
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "aarch64" });
 		expect(result.errors ?? []).toEqual([]);
-		// Without the pass the same locals ride loop promotion's bracket:
-		// entry loads read their (garbage-then-discarded) slots before the
-		// header — loads the region-var binding eliminates.
-		// Promotion loads the accumulator's pre-allocated slot BEFORE the
-		// declare ever runs — the slot's first textual reference is the
-		// load itself (a garbage read). The region-var binding is exactly
-		// what eliminates it.
+		// Without the pass the loops lose their region-pinned Buffer data
+		// pointer: each store_int re-derives it from the Buffer's slot
+		// (`ldr x9, [x29, #8]` then the indexed store) instead of stepping
+		// a pointer the bracket loaded once per loop. (The accumulator `t`
+		// no longer shows the difference: the inner loop hosts no NEON
+		// kernel, so the function-wide allocator gives it a caller-saved
+		// register with or without the pass.)
 		const main_code = result.code.slice(
 			result.code.indexOf("_main:"),
 			result.code.indexOf(".return_0:"),
 		);
-		const garbage_load = (text: string): boolean =>
-			[...text.matchAll(/ldr x(?:1[2-5]|2[0-8]), \[x29, #(\d+)\]\n/g)].some((m) => {
-				const before = text.slice(0, m.index ?? 0);
-				return !new RegExp(`str x\\d+, \\[x29, #${m[1]}\\]`).test(before);
-			});
-		expect(garbage_load(main_code)).toBe(true);
+		expect(main_code).toMatch(/ldr x9, \[x29, #\d+\]\n+str x\d+, \[x9, x\d+, lsl #3\]/);
+		set_region_pool_enabled(true);
+		const on = build(parse_raw(REGION_VAR_SHAPE, { arch: "aarch64" }).root, { arch: "aarch64" });
+		const on_main = on.code.slice(on.code.indexOf("_main:"), on.code.indexOf(".return_0:"));
+		expect(on_main).not.toMatch(/ldr x9, \[x29, #\d+\]\n+str x\d+, \[x9, x\d+, lsl #3\]/);
 	} finally {
 		set_region_pool_enabled(saved);
 	}

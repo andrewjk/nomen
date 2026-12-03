@@ -152,11 +152,11 @@ test("kill-switch restores the slot-resident induction", () => {
 	// The pin transform fires when on (register step, no slot traffic in
 	// the latch).
 	expect(loop_on.update).not.toContain("x29");
-	// With the region pool off, the loop planner now promotes the induction
-	// on its own: it counts the induction's reads as `store_int` arguments
-	// (method-call arguments used to go uncounted, leaving it below the
-	// read bar and slot-resident). The switch still changes the output.
-	expect(loop_off.update).not.toContain("x29");
+	// With the region pool off the induction is slot-resident again: the
+	// starved names (a..o) are loop-carried in a loop with no NEON kernel,
+	// so they hold the caller-saved pool too and loop promotion finds no
+	// register for `pi` — the latch round-trips its frame slot.
+	expect(loop_off.update).toContain("x29");
 	expect(on).not.toBe(off);
 });
 

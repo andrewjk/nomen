@@ -139,6 +139,20 @@ function at_inline_is_call_free(target: BaseNode | undefined, status: BuildStatu
 	return true;
 }
 
+/** A fixed-length array's `set` of a SCALAR element is the same inline
+ *  store `at` is a load (build_access_node's can_inline arm): no library
+ *  call, no displaced-element destroy. Struct, string, enum and nested
+ *  elements keep the conservative verdict — their `set` may copy or free. */
+function set_inline_is_call_free(target: BaseNode | undefined, status: BuildStatus): boolean {
+	if (!at_inline_is_call_free(target, status)) return false;
+	const t =
+		target?.node_type === "value"
+			? type_from_value_node(target)
+			: ((target as AccessNode | undefined)?.access as { type?: Type } | undefined)?.type;
+	if (!t || t.elem) return false;
+	return is_scalar_type(t.name ?? "");
+}
+
 export function tree_is_call_free(
 	node: BaseNode,
 	status: BuildStatus,
@@ -176,6 +190,7 @@ export function tree_is_call_free(
 			if (
 				!INLINE_BUFFER_ACCESSORS.has(acc.name ?? "") &&
 				!(acc.name === "at" && at_inline_is_call_free(n.target as BaseNode, status)) &&
+				!(acc.name === "set" && set_inline_is_call_free(n.target as BaseNode, status)) &&
 				string_at_inline_base(
 					n.target as BaseNode,
 					acc as unknown as AccessFunctionCallNode,
