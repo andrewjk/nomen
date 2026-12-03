@@ -65,6 +65,8 @@ import {
 	wrapped_type_arg,
 } from "./utils/generic_arg_wrap.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
+import is_visible from "./utils/is_visible.ts";
+import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
 import {
 	is_class_type,
 	is_owning_struct_type_requiring_move,
@@ -93,10 +95,20 @@ import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.t
  */
 function find_free_function(status: CheckStatus, name: string): FunctionNode | undefined {
 	const is_method = (f: FunctionNode) => !!f.params?.[0]?.is_self_param;
-	return (
-		status.functions.findLast((f) => f.name === name && !is_method(f)) ??
-		status.functions.findLast((f) => f.name === name)
-	);
+	const free = status.functions.filter((f) => f.name === name && !is_method(f));
+	if (free.length > 1) {
+		// Same-named free functions in namespaces that can't see each other
+		// (a user helper next to an unexported library one): the caller's
+		// namespace picks the one it can reach.
+		const ctx = accessor_context(status);
+		if (ctx) {
+			const visible = free.filter((f) =>
+				is_visible(decl_namespace(f), f.visibility, ctx.ns, ctx.imports, ctx.roots),
+			);
+			if (visible.length) return visible.at(-1);
+		}
+	}
+	return free.at(-1) ?? status.functions.findLast((f) => f.name === name);
 }
 
 export default function check_function_call_node(

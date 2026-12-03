@@ -274,11 +274,8 @@ const a = theme_for(1)
 const b = theme_for(0)
 Console.write_line(a.name + " " + a.failure + " " + b.name)
 `;
-	await build_and_check_output(
-		input,
-		"json_serde_decode_in_arm",
-		"dark #ff0000 default\n",
-		false,
-		{ audit: true, js: true },
-	);
+	await build_and_check_output(input, "json_serde_decode_in_arm", "dark #ff0000 default\n", false, {
+		audit: true,
+		js: true,
+	});
 });

@@ -24,7 +24,9 @@ import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/com
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
+import is_visible from "./utils/is_visible.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import { decl_namespace } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
@@ -469,6 +471,41 @@ function stamp_box_wrapper_representation(struct: StructNode): void {
 	struct.is_class = true;
 }
 
+/**
+ * Whether a free function may share its name with an already-gathered one
+ * because the two live in namespaces that can't see each other — a user
+ * `func hex_digit` next to System's unexported helper of the same name.
+ * Each side then resolves only its own (find_free_function prefers the
+ * visible one), and the non-`pub` one takes a namespace-qualified emission
+ * label so the two symbols don't clash.
+ */
+function separate_namespace_function(func: FunctionNode, status: CheckStatus): boolean {
+	const ns = decl_namespace(func);
+	if (ns === undefined) return false;
+	const others = status.functions.filter(
+		(f) => f.name === func.name && f !== func && !f.params?.[0]?.is_self_param,
+	);
+	if (others.length === 0) return false;
+	for (const other of others) {
+		const other_ns = decl_namespace(other);
+		if (other_ns === undefined || other_ns === ns) return false;
+		if (func.visibility === "pub" && other.visibility === "pub") return false;
+		const roots = status.package_roots;
+		if (is_visible(ns, func.visibility, other_ns, undefined, roots)) return false;
+		if (is_visible(other_ns, other.visibility, ns, undefined, roots)) return false;
+	}
+	const label = (f: FunctionNode, f_ns: string) => {
+		const prefix = f_ns === "" ? "_root" : f_ns.replace(/::/g, "_").replace(/\./g, "_");
+		f.label_name = `${prefix}__${f.label_name ?? f.name}`;
+	};
+	// Label every non-pub participant that isn't already labelled.
+	for (const f of [func, ...others]) {
+		const f_ns = decl_namespace(f)!;
+		if (f.visibility !== "pub" && !f.label_name?.includes("__")) label(f, f_ns);
+	}
+	return true;
+}
+
 interface BlockNames {
 	structs: Set<string>;
 	traits: Set<string>;
@@ -554,7 +591,7 @@ function gather_declarations(
 			}
 			case "func": {
 				const func = node as FunctionNode;
-				if (names.functions.has(func.name)) {
+				if (names.functions.has(func.name) && !separate_namespace_function(func, status)) {
 					add_error(status, `Function already declared: ${func.name}`, func.start);
 				} else {
 					names.functions.add(func.name);

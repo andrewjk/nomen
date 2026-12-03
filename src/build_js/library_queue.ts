@@ -8,7 +8,7 @@ import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.
 import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { is_buffer_type, library_base_name } from "./library.ts";
-import { init_label, js_name, method_label } from "./names.ts";
+import { function_label, init_label, js_name, method_label } from "./names.ts";
 
 /**
  * On-demand lowering of System-library code written in plain Nomen.
@@ -171,7 +171,7 @@ function emit_library_method(struct: StructNode, func: FunctionNode, status: Bui
 }
 
 function emit_library_function(func: FunctionNode, status: BuildStatus): void {
-	const label = js_name(func.name);
+	const label = function_label(func);
 	if (needs_raw_memory(func)) {
 		emit_library_stub(label, func, status);
 		return;

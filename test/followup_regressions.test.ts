@@ -988,4 +988,32 @@ Console.write("\\{seen}")
 			js: true,
 		});
 	});
+
+	// A user function named like an unexported System helper (`hex_digit`
+	// in Text/Hex.nm, `json_skip_value` in Text/Json.nm) was rejected as
+	// "Can't access private function" / "Function already declared". Each
+	// side now resolves its own, and the library one gets its own symbol.
+	test("user names can reuse System's private helper names", async () => {
+		const input = `
+mv struct Cfg {
+	mv name = ""
+}
+
+func hex_digit = (char c, out int) {
+	return c as int - 48
+}
+
+func json_skip_value = (string s, out int) {
+	return s.length
+}
+
+var cfg = Cfg()
+json_decode_into("{\\"extra\\": [1, 2], \\"name\\": \\"x\\"}", ref cfg)
+Console.write("\\{hex_digit('7')} \\{json_skip_value("abc")} \\{Hex.encode("\\xAB")} \\{cfg.name}")
+`;
+		await build_and_check_output(input, "user_shadows_library_private", "7 3 ab x", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });

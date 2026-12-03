@@ -919,8 +919,3 @@ Each is worked around in ../machine (the workaround sites say so).
   reformatted so the continuation lines start at the left margin with no
   space after `+` (`+"Content-Length: …"`). It still compiles, but reads like
   a unary plus.
-- **User names collide with System's unexported helpers.** A user function
-  named `hex_digit` or `json_skip_value` fails with "Can't access private
-  function" and "Function already declared", because the library's own
-  private functions of those names are in scope. Names the library doesn't
-  export shouldn't clash with user code.
