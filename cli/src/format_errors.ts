@@ -46,6 +46,20 @@ function visual_start(line_text: string, col: number): number {
 	return v;
 }
 
+/** `file:line:col` for an error in the joined `source` (the joined-program
+ *  `line:col` when no file marker precedes it). */
+export function error_location(source: string, e: CompileError): string {
+	const line = e.line ?? 0;
+	const markers = find_file_markers(source);
+	for (let m = markers.length - 1; m >= 0; m--) {
+		if (markers[m].joined_line < line) {
+			const rel = path.relative(process.cwd(), markers[m].abs_path) || markers[m].abs_path;
+			return `${rel}:${line - markers[m].joined_line}:${e.column ?? "?"}`;
+		}
+	}
+	return `${e.line ?? "?"}:${e.column ?? "?"}`;
+}
+
 export default function render_errors(source: string, errors: CompileError[]): string {
 	return render_messages(source, errors, "Error");
 }

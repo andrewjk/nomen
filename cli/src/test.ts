@@ -10,6 +10,7 @@ import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
 import parse from "../../src/parse.ts";
+import { error_location } from "./format_errors.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
 import { build_dir_for } from "./paths.ts";
 
@@ -370,7 +371,7 @@ export async function run_test_file(
 		result.ok = false;
 		result.phase = "parse";
 		result.crashed = parsed.errors
-			.map((e) => `${e.message} (${e.line ?? "?"}:${e.column ?? "?"})`)
+			.map((e) => `${e.message} (${error_location(source, e)})`)
 			.join("\n");
 		result.ms = performance.now() - start;
 		return result;
@@ -385,7 +386,7 @@ export async function run_test_file(
 		result.ok = false;
 		result.phase = "build";
 		result.crashed = buildResult.errors
-			.map((e) => `${e.message} (${e.line ?? "?"}:${e.column ?? "?"})`)
+			.map((e) => `${e.message} (${error_location(source, e)})`)
 			.join("\n");
 		result.ms = performance.now() - start;
 		return result;
