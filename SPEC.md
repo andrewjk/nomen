@@ -4997,9 +4997,9 @@ reference):
 | [File](core/System/Stream/File.nm)                     | file handle for reading and writing, plus static one-shot helpers       |
 | [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                         |
 | [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park fibers while they wait                   |
-| [Tls](core/System/Stream/Tls.nm)                       | TLS client connections over the platform's TLS (certificate-checked)    |
+| [Tls](core/System/Stream/Tls.nm)                       | TLS connections over the platform's TLS (certificate-checked clients)   |
 | [Http](core/System/Stream/Http.nm)                     | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`      |
-| [HttpServer](core/System/Stream/HttpServer.nm)         | HTTP/1.1 server: accepts `HttpConnection`s, which read `HttpRequest`s   |
+| [HttpServer](core/System/Stream/HttpServer.nm)         | HTTP/1.1 server (HTTPS via `listen_tls`): accepts `HttpConnection`s     |
 | [Process](core/System/Process.nm)                      | run programs: capture output, pipe stdin, spawn and kill children       |
 
 Names in nested folders (`Math`, `Text`, `Crypto`, `Controls`, `Stream`) need

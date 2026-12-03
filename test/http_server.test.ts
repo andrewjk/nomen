@@ -178,4 +178,108 @@ pub func main = () {
 			{ audit: true },
 		);
 	});
+
+	// HTTPS: the server runs on its own thread while `main` asks it three
+	// things with curl (through System.Process, which blocks its thread) —
+	// two requests over TLS, then plain HTTP to the TLS port, which must fail
+	// at once rather than hang (curl's exit 52 or 56 — an empty reply or a
+	// reset, depending on timing — and not 28, its timeout).
+	function tls_program(port: number, cert: string, key: string): string {
+		const dir = path.resolve("test/fixtures/http_server");
+		return `
+import System
+import System::Stream
+
+func serve = (ref HttpServer server {}, int count) {
+	var n = 0
+	while n < count {
+		var conn = server.accept()
+		match conn.read_request() {
+			case .ok(req) {
+				var _ = conn.respond(200, "text/plain", "\\{conn.is_secure()} \\{req.method} \\{req.path} \\{req.body}")
+			}
+			case .fail(e) {
+				var _ = 0
+			}
+		}
+		n += 1
+	}
+}
+
+func curl = (Array<string> args) {
+	match Process.run("curl", args) {
+		case .ok(res) -> Console.write_line("[\\{res.stdout}] \\{res.exit_code}")
+		case .fail(e) -> Console.write_line("no curl")
+	}
+}
+
+pub func main = () {
+	var server = HttpServer.listen_tls(${port}, 16, "${dir}/${cert}", "${dir}/${key}")
+	Console.write_line("open \\{server.is_open()} secure \\{server.is_secure()}")
+	if !server.is_open() {
+		return
+	}
+	async {
+		const t = Thread(serve(ref server, 3)).start()
+		curl(["-sk", "--max-time", "10", "https://127.0.0.1:${port}/a"])
+		curl(["-sk", "--max-time", "10", "-d", "hello", "https://127.0.0.1:${port}/b"])
+		match Process.run("curl", ["-s", "--max-time", "10", "http://127.0.0.1:${port}/plain"]) {
+			case .ok(res) -> Console.write_line("plain refused \\{res.exit_code == 52 || res.exit_code == 56}")
+			case .fail(e) -> Console.write_line("no curl")
+		}
+		t.wait()
+	}
+}
+`;
+	}
+
+	const tls_expected =
+		"open true secure true\n" +
+		"[true GET /a ] 0\n" +
+		"[true POST /b hello] 0\n" +
+		"plain refused true\n";
+
+	test("listen_tls serves HTTPS with an EC (PKCS#8) key", async () => {
+		await build_and_check_output(
+			tls_program(18131, "ec_cert.pem", "ec_key.pem"),
+			"http_server_tls_ec",
+			tls_expected,
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("listen_tls serves HTTPS with an RSA key", async () => {
+		await build_and_check_output(
+			tls_program(18132, "rsa_cert.pem", "rsa_key.pem"),
+			"http_server_tls_rsa",
+			tls_expected,
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("listen_tls fails with last_error 7 for a missing file or a key that doesn't match", async () => {
+		const dir = path.resolve("test/fixtures/http_server");
+		const input = `
+import System
+import System::Stream
+
+pub func main = () {
+	const missing = HttpServer.listen_tls(18133, 16, "${dir}/nope.pem", "${dir}/ec_key.pem")
+	Console.write_line("missing \\{missing.is_open()} \\{missing.last_error}")
+	const mismatched = HttpServer.listen_tls(18133, 16, "${dir}/ec_cert.pem", "${dir}/rsa_key.pem")
+	Console.write_line("mismatched \\{mismatched.is_open()} \\{mismatched.last_error}")
+	const plain = HttpServer.listen(18133, 16)
+	Console.write_line("plain \\{plain.is_open()} \\{plain.is_secure()} \\{plain.last_error}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"http_server_tls_failures",
+			"missing false 7\nmismatched false 7\nplain true false 0\n",
+			true,
+			{ audit: true },
+		);
+	});
 });

@@ -5,6 +5,10 @@
  * connection closes when the value goes out of scope (or by `close`); moving it moves the
  * socket, so a connection can be handed to its own fiber.
  *
+ * A connection from an HTTPS server (`HttpServer.listen_tls`) reads and writes through TLS;
+ * its handshake runs on the first read or write, and a client that fails it reads as
+ * closed.
+ *
  * Waits never block a shared worker: inside a fiber the task parks until the socket is
  * ready, and on a plain thread the call blocks.
  *
@@ -22,6 +26,10 @@ pub mv struct HttpConnection {
 	 * The socket's file descriptor, or -1 when it is closed.
 	 **/
 	internal var int fd = -1
+	/**
+	 * The TLS session (a handle) on a connection from an HTTPS server, or 0.
+	 **/
+	internal var uint64 tls = 0
 
 	/**
 	 * The largest request head (request line and headers) `read_request` accepts, in bytes.
@@ -44,6 +52,7 @@ pub mv struct HttpConnection {
 	 * of scope.
 	 **/
 	pub func #destroy = (self) {
+		Tls.session_close(self.tls)
 		Tcp.close_fd(self.fd)
 	}
 
@@ -51,9 +60,16 @@ pub mv struct HttpConnection {
 	 * Close the connection now. Does nothing if it is already closed.
 	 **/
 	pub func close = (ref self {}) {
+		Tls.session_close(self.tls)
+		self.tls = 0
 		Tcp.close_fd(self.fd)
 		self.fd = -1
 	}
+
+	/**
+	 * Whether the connection is encrypted (it came from an HTTPS server).
+	 **/
+	pub func is_secure = (self, out bool) => self.tls != 0
 
 	/**
 	 * Whether the connection is open. An `accept` that was cancelled or failed returns a
@@ -66,6 +82,9 @@ pub mv struct HttpConnection {
 	 * client has gone away.
 	 **/
 	pub func send = (ref self {}, string data, out bool) {
+		if self.tls != 0 {
+			return Tls.session_send(self.tls, data)
+		}
 		return Tcp.send_all(self.fd, data)
 	}
 
@@ -74,6 +93,9 @@ pub mv struct HttpConnection {
 	 * closed the connection.
 	 **/
 	pub func recv = (ref self {}, int max, mv out string) {
+		if self.tls != 0 {
+			return Tls.session_recv(self.tls, max)
+		}
 		return Tcp.recv_some(self.fd, max)
 	}
 

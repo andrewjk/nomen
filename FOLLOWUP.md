@@ -869,3 +869,22 @@ default) or opts in; the method name (`message` vs `describe`, and how it
 relates to `Stringable.to_string`); whether it carries a cause chain
 (`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
 `core/` should adopt it in the same change.
+
+## HttpServer: TLS and timeout gaps
+
+Server-side HTTPS (`HttpServer.listen_tls`, core/System/Stream/Tls.nm) works
+on macOS through SecureTransport and elsewhere through dlopen'd OpenSSL, both
+over the accepted socket so waits park fibers. Still open:
+
+- **SecureTransport is deprecated and stops at TLS 1.2.** Network.framework's
+  `nw_listener` does TLS 1.3, but it owns the socket and its own accept loop,
+  so `HttpServer.accept` would have to become a queue fed from its
+  new-connection handler (the same pipe-signal pattern the client uses).
+- **The OpenSSL server path has only run on macOS** (`--platform linux` with
+  Homebrew's libssl, as the client path did), not on a real Linux machine.
+- **No read or handshake timeouts.** A client that connects and sends nothing
+  (or half a request, or half a handshake) holds its fiber forever. Plain HTTP
+  has the same gap; a per-connection deadline on `__nomen_io_wait` would cover
+  both.
+- **One request per connection** (`Connection: close`): no keep-alive, no
+  chunked request bodies, no `Expect: 100-continue`.

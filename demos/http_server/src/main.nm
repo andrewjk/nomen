@@ -7,6 +7,11 @@ import System::Text
 //
 //	cd demos/http_server && nomen run --in src/main.nm -- 8080 public
 //
+// Add a PEM certificate and key to serve HTTPS instead (`HttpServer.listen_tls`
+// — the rest of the program doesn't change):
+//
+//	nomen run --in src/main.nm -- 8443 public cert.pem key.pem
+//
 // The library's `HttpServer` accepts the connections and `HttpConnection`
 // reads each request and writes its response (`Connection: close`, so one
 // connection is one request); this file is the routing and the shared state.
@@ -154,13 +159,25 @@ pub func main = (Init init) {
 		root = init.args.at(2).copy()
 	}
 
-	var listener = HttpServer.listen(port, 128)
+	// HTTPS when a certificate and key are given, plain HTTP otherwise.
+	var listener = switch {
+		case init.argc > 4 -> HttpServer.listen_tls(port, 128, init.args.at(3), init.args.at(4))
+		case _ -> HttpServer.listen(port, 128)
+	}
 	if !listener.is_open() {
-		Console.write_line("could not listen on port \{port}")
+		const why = match listener.last_error {
+			case 7 -> "the certificate or key could not be loaded"
+			case _ -> "could not listen on port \{port}"
+		}
+		Console.write_line(why)
 		return
 	}
 	const server = Server(root)
-	Console.write_line("serving \{root}/ on http://localhost:\{port}/ (POST /api/shutdown to stop)")
+	const scheme = match listener.is_secure() {
+		case true -> "https"
+		case false -> "http"
+	}
+	Console.write_line("serving \{root}/ on \{scheme}://localhost:\{port}/ (POST /api/shutdown to stop)")
 
 	// Race mode: the nursery exits as soon as EITHER task finishes. The stop
 	// watcher finishes first (on /api/shutdown); the nursery then cancels the

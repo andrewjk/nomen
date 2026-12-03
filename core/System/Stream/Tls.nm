@@ -14,6 +14,13 @@
 // one of the usual sonames. The peer's certificate is verified against the
 // default trust store and the host name.
 //
+// The server side (HttpServer.listen_tls) runs over the accepted socket
+// itself, so its waits park through the same hook: SecureTransport on macOS
+// (Network.framework's listener would take over the accept loop), the same
+// dlopen'd OpenSSL elsewhere. A server handle holds the certificate chain
+// and key; each accepted connection gets a session that handshakes on first
+// use and keeps the server handle alive by reference.
+//
 // The method bodies are C (compiled directly on the C backend, and via the
 // linked companion on aarch64) — OS interop, like Tcp. The JS backend has no
 // sockets, so there is no JS arm.
@@ -132,12 +139,14 @@ pub mv struct Tls {
 			#if META.platform == "macos" {
 				#raw("c", "file") {
 					#include <dispatch/dispatch.h>
+					#include <errno.h>
 					#include <stdatomic.h>
 					#include <stdbool.h>
 					#include <stdint.h>
 					#include <stdio.h>
 					#include <stdlib.h>
 					#include <string.h>
+					#include <sys/socket.h>
 					#include <unistd.h>
 					// Link what this needs from here, whatever the link command
 					// says: Network.framework, and the ObjC runtime its objects
@@ -324,19 +333,403 @@ pub mv struct Tls {
 						free(t->buf);
 						free(t);
 					}
+
+					// ---- server side: SecureTransport over our own socket ----
+					//
+					// Network.framework's listener would own the socket and its accept
+					// loop; SecureTransport runs over the non-blocking fd Tcp's accept
+					// already gave us, through read/write callbacks, so the handshake
+					// and every record wait park a fiber through `__nomen_io_wait` like
+					// the rest of the library. (It is deprecated and stops at TLS 1.2,
+					// but it is the platform's server-side TLS that takes an fd.)
+					// Declared by hand for the same MacTypes reason as above.
+					__asm__(".linker_option \"-framework\", \"Security\"");
+					__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
+					typedef const void *nomen_cf_t;
+					typedef long nomen_cf_index;
+					typedef struct { nomen_cf_index version; void *a, *b, *c, *d; } nomen_cf_array_callbacks;
+					typedef struct { nomen_cf_index version; void *a, *b, *c, *d, *e; } nomen_cf_dict_key_callbacks;
+					typedef struct { nomen_cf_index version; void *a, *b, *c, *d; } nomen_cf_dict_value_callbacks;
+					extern const nomen_cf_array_callbacks nomen_kCFTypeArrayCallBacks __asm__("_kCFTypeArrayCallBacks");
+					extern const nomen_cf_dict_key_callbacks nomen_kCFTypeDictionaryKeyCallBacks __asm__("_kCFTypeDictionaryKeyCallBacks");
+					extern const nomen_cf_dict_value_callbacks nomen_kCFTypeDictionaryValueCallBacks __asm__("_kCFTypeDictionaryValueCallBacks");
+					extern nomen_cf_t nomen_CFDataCreate(nomen_cf_t, const unsigned char *, nomen_cf_index) __asm__("_CFDataCreate");
+					extern nomen_cf_t nomen_CFArrayCreate(nomen_cf_t, const void **, nomen_cf_index, const nomen_cf_array_callbacks *) __asm__("_CFArrayCreate");
+					extern nomen_cf_index nomen_CFArrayGetCount(nomen_cf_t) __asm__("_CFArrayGetCount");
+					extern const void *nomen_CFArrayGetValueAtIndex(nomen_cf_t, nomen_cf_index) __asm__("_CFArrayGetValueAtIndex");
+					extern nomen_cf_t nomen_CFDictionaryCreate(nomen_cf_t, const void **, const void **, nomen_cf_index,
+						const nomen_cf_dict_key_callbacks *, const nomen_cf_dict_value_callbacks *) __asm__("_CFDictionaryCreate");
+					extern unsigned long nomen_CFGetTypeID(nomen_cf_t) __asm__("_CFGetTypeID");
+					extern void nomen_CFRelease(nomen_cf_t) __asm__("_CFRelease");
+					extern unsigned long nomen_SecCertificateGetTypeID(void) __asm__("_SecCertificateGetTypeID");
+					extern unsigned long nomen_SecKeyGetTypeID(void) __asm__("_SecKeyGetTypeID");
+					extern const nomen_cf_t nomen_kSecAttrKeyType __asm__("_kSecAttrKeyType");
+					extern const nomen_cf_t nomen_kSecAttrKeyTypeECSECPrimeRandom __asm__("_kSecAttrKeyTypeECSECPrimeRandom");
+					extern const nomen_cf_t nomen_kSecAttrKeyClass __asm__("_kSecAttrKeyClass");
+					extern const nomen_cf_t nomen_kSecAttrKeyClassPrivate __asm__("_kSecAttrKeyClassPrivate");
+					extern int nomen_SecItemImport(nomen_cf_t data, nomen_cf_t ext, uint32_t *format, uint32_t *type,
+						uint32_t flags, const void *params, void *keychain, nomen_cf_t *out) __asm__("_SecItemImport");
+					extern nomen_cf_t nomen_SecKeyCreateWithData(nomen_cf_t data, nomen_cf_t attributes, void **error) __asm__("_SecKeyCreateWithData");
+					extern nomen_cf_t nomen_SecIdentityCreate(nomen_cf_t allocator, nomen_cf_t certificate, nomen_cf_t key) __asm__("_SecIdentityCreate");
+					typedef void *nomen_ssl_ctx;
+					typedef int (*nomen_ssl_read_fn)(const void *, void *, size_t *);
+					typedef int (*nomen_ssl_write_fn)(const void *, const void *, size_t *);
+					extern nomen_ssl_ctx nomen_SSLCreateContext(nomen_cf_t, int side, int type) __asm__("_SSLCreateContext");
+					extern int nomen_SSLSetIOFuncs(nomen_ssl_ctx, nomen_ssl_read_fn, nomen_ssl_write_fn) __asm__("_SSLSetIOFuncs");
+					extern int nomen_SSLSetConnection(nomen_ssl_ctx, const void *) __asm__("_SSLSetConnection");
+					extern int nomen_SSLSetCertificate(nomen_ssl_ctx, nomen_cf_t) __asm__("_SSLSetCertificate");
+					extern int nomen_SSLHandshake(nomen_ssl_ctx) __asm__("_SSLHandshake");
+					extern int nomen_SSLRead(nomen_ssl_ctx, void *, size_t, size_t *) __asm__("_SSLRead");
+					extern int nomen_SSLWrite(nomen_ssl_ctx, const void *, size_t, size_t *) __asm__("_SSLWrite");
+					extern int nomen_SSLClose(nomen_ssl_ctx) __asm__("_SSLClose");
+					enum { nomen_ssl_would_block = -9803, nomen_ssl_closed_graceful = -9805, nomen_ssl_closed_abort = -9806 };
+
+					typedef struct nomen_tls_server {
+						_Atomic long refs;
+						nomen_cf_t certs; // [identity, chain certificates...]
+					} nomen_tls_server;
+
+					typedef struct nomen_tls_session {
+						nomen_tls_server *server;
+						nomen_ssl_ctx ctx;
+						int fd;
+						int state; // 0 before the handshake, 1 ready, -1 failed or closed
+						int want;  // the direction the last would-block waited for
+					} nomen_tls_session;
+
+					static int nomen_tls_b64(int c) {
+						if (c >= 'A' && c <= 'Z') return c - 'A';
+						if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+						if (c >= '0' && c <= '9') return c - '0' + 52;
+						if (c == '+') return 62;
+						if (c == '/') return 63;
+						return -1;
+					}
+
+					// The DER bytes of the first PEM block labelled `label`, or NULL.
+					static unsigned char *nomen_tls_pem_der(const char *pem, const char *label, long *out) {
+						char begin[64];
+						snprintf(begin, sizeof(begin), "-----BEGIN %s-----", label);
+						const char *p = strstr(pem, begin);
+						if (!p) return NULL;
+						p += strlen(begin);
+						const char *end = strstr(p, "-----END");
+						if (!end) return NULL;
+						unsigned char *der = malloc((size_t)(end - p) + 1);
+						long len = 0;
+						int acc = 0, bits = 0;
+						for (; p < end; p++) {
+							int v = nomen_tls_b64((unsigned char)*p);
+							if (v < 0) continue;
+							acc = (acc << 6) | v;
+							bits += 6;
+							if (bits >= 8) {
+								bits -= 8;
+								der[len++] = (unsigned char)((acc >> bits) & 0xff);
+							}
+						}
+						*out = len;
+						return der;
+					}
+
+					// One DER TLV at *p (bounded by end): its tag, value and length.
+					static const unsigned char *nomen_tls_der(const unsigned char **p, const unsigned char *end, int *tag, long *len) {
+						if (*p + 2 > end) return NULL;
+						*tag = *(*p)++;
+						long l = *(*p)++;
+						if (l & 0x80) {
+							int k = (int)(l & 0x7f);
+							if (k < 1 || k > 4 || *p + k > end) return NULL;
+							l = 0;
+							while (k--) l = (l << 8) | *(*p)++;
+						}
+						if (*p + l > end) return NULL;
+						const unsigned char *v = *p;
+						*p += l;
+						*len = l;
+						return v;
+					}
+
+					// A PKCS#8 EC private key (`BEGIN PRIVATE KEY`, what certbot and
+					// `openssl genpkey` write) — which nomen_SecItemImport doesn't read —
+					// as a SecKey, through its X9.63 form (04 || X || Y || K).
+					static nomen_cf_t nomen_tls_pkcs8_ec_key(const char *pem) {
+						long n = 0;
+						unsigned char *der = nomen_tls_pem_der(pem, "PRIVATE KEY", &n);
+						if (!der) return NULL;
+						nomen_cf_t key = NULL;
+						const unsigned char *p = der, *end = der + n, *v, *k, *pub = NULL;
+						int tag;
+						long len, klen = 0, plen = 0;
+						static const unsigned char ec_oid[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
+						if (!(v = nomen_tls_der(&p, end, &tag, &len)) || tag != 0x30) goto done;
+						p = v;
+						end = v + len;
+						if (!nomen_tls_der(&p, end, &tag, &len) || tag != 0x02) goto done;
+						if (!(v = nomen_tls_der(&p, end, &tag, &len)) || tag != 0x30) goto done;
+						{
+							const unsigned char *q = v, *o;
+							long ol;
+							int ot;
+							if (!(o = nomen_tls_der(&q, v + len, &ot, &ol)) || ot != 0x06 || ol != 7 || memcmp(o, ec_oid, 7)) goto done;
+						}
+						if (!(v = nomen_tls_der(&p, end, &tag, &len)) || tag != 0x04) goto done;
+						p = v;
+						end = v + len;
+						if (!(v = nomen_tls_der(&p, end, &tag, &len)) || tag != 0x30) goto done;
+						p = v;
+						end = v + len;
+						if (!nomen_tls_der(&p, end, &tag, &len) || tag != 0x02) goto done;
+						if (!(k = nomen_tls_der(&p, end, &tag, &klen)) || tag != 0x04) goto done;
+						while (p < end) {
+							if (!(v = nomen_tls_der(&p, end, &tag, &len))) goto done;
+							if (tag == 0xa1) {
+								const unsigned char *q = v, *b;
+								int bt;
+								long bl;
+								if (!(b = nomen_tls_der(&q, v + len, &bt, &bl)) || bt != 0x03 || bl < 2 || b[0] != 0) goto done;
+								pub = b + 1;
+								plen = bl - 1;
+							}
+						}
+						if (!pub || pub[0] != 0x04) goto done;
+						{
+							unsigned char *x = malloc((size_t)(plen + klen));
+							memcpy(x, pub, (size_t)plen);
+							memcpy(x + plen, k, (size_t)klen);
+							nomen_cf_t data = nomen_CFDataCreate(NULL, x, plen + klen);
+							free(x);
+							const void *keys[] = { nomen_kSecAttrKeyType, nomen_kSecAttrKeyClass };
+							const void *vals[] = { nomen_kSecAttrKeyTypeECSECPrimeRandom, nomen_kSecAttrKeyClassPrivate };
+							nomen_cf_t attrs = nomen_CFDictionaryCreate(NULL, keys, vals, 2, &nomen_kCFTypeDictionaryKeyCallBacks, &nomen_kCFTypeDictionaryValueCallBacks);
+							key = nomen_SecKeyCreateWithData(data, attrs, NULL);
+							nomen_CFRelease(attrs);
+							nomen_CFRelease(data);
+						}
+					done:
+						free(der);
+						return key;
+					}
+
+					// A file's bytes, NUL-terminated (NULL if it can't be read).
+					static char *nomen_tls_read_file(const char *path, long *out) {
+						FILE *f = fopen(path, "rb");
+						if (!f) return NULL;
+						fseek(f, 0, SEEK_END);
+						long n = ftell(f);
+						fseek(f, 0, SEEK_SET);
+						char *b = malloc((size_t)(n > 0 ? n : 0) + 1);
+						long got = n > 0 ? (long)fread(b, 1, (size_t)n, f) : 0;
+						fclose(f);
+						b[got] = 0;
+						*out = got;
+						return b;
+					}
+
+					// Load a PEM certificate chain (the server's certificate first) and
+					// its private key. NULL if either can't be read or they don't match.
+					static nomen_tls_server *nomen_tls_server_new(const char *cert_path, const char *key_path) {
+						long cn = 0, kn = 0;
+						char *cert_pem = nomen_tls_read_file(cert_path, &cn);
+						char *key_pem = nomen_tls_read_file(key_path, &kn);
+						nomen_tls_server *s = NULL;
+						nomen_cf_t cert_items = NULL, key_items = NULL, key = NULL, identity = NULL;
+						if (!cert_pem || !key_pem) goto done;
+						{
+							nomen_cf_t data = nomen_CFDataCreate(NULL, (const unsigned char *)cert_pem, cn);
+							uint32_t format = 0, type = 0;
+							int st = nomen_SecItemImport(data, NULL, &format, &type, 0, NULL, NULL, &cert_items);
+							nomen_CFRelease(data);
+							if (st != 0 || !cert_items || nomen_CFArrayGetCount(cert_items) < 1) goto done;
+						}
+						{
+							nomen_cf_t data = nomen_CFDataCreate(NULL, (const unsigned char *)key_pem, kn);
+							uint32_t format = 0, type = 0;
+							int st = nomen_SecItemImport(data, NULL, &format, &type, 0, NULL, NULL, &key_items);
+							nomen_CFRelease(data);
+							if (st == 0 && key_items && nomen_CFArrayGetCount(key_items) > 0) {
+								key = nomen_CFArrayGetValueAtIndex(key_items, 0);
+								if (nomen_CFGetTypeID(key) != nomen_SecKeyGetTypeID()) key = NULL;
+							} else {
+								key = nomen_tls_pkcs8_ec_key(key_pem);
+								if (key_items) nomen_CFRelease(key_items);
+								key_items = key; // released below
+							}
+						}
+						if (!key) goto done;
+						{
+							nomen_cf_t leaf = nomen_CFArrayGetValueAtIndex(cert_items, 0);
+							if (nomen_CFGetTypeID(leaf) != nomen_SecCertificateGetTypeID()) goto done;
+							identity = nomen_SecIdentityCreate(NULL, leaf, key);
+						}
+						if (!identity) goto done;
+						{
+							nomen_cf_index count = nomen_CFArrayGetCount(cert_items);
+							const void **vals = malloc(sizeof(void *) * (size_t)count);
+							vals[0] = identity;
+							for (nomen_cf_index i = 1; i < count; i++) vals[i] = nomen_CFArrayGetValueAtIndex(cert_items, i);
+							s = calloc(1, sizeof(nomen_tls_server));
+							s->refs = 1;
+							s->certs = nomen_CFArrayCreate(NULL, vals, count, &nomen_kCFTypeArrayCallBacks);
+							free(vals);
+						}
+					done:
+						if (identity) nomen_CFRelease(identity);
+						if (key_items) nomen_CFRelease(key_items);
+						if (cert_items) nomen_CFRelease(cert_items);
+						free(cert_pem);
+						free(key_pem);
+						return s;
+					}
+
+					static void nomen_tls_server_release(nomen_tls_server *s) {
+						if (!s || atomic_fetch_sub(&s->refs, 1) != 1) return;
+						nomen_CFRelease(s->certs);
+						free(s);
+					}
+
+					static int nomen_tls_session_io_read(const void *c, void *buf, size_t *len) {
+						nomen_tls_session *t = (nomen_tls_session *)c;
+						size_t want = *len, got = 0;
+						while (got < want) {
+							ssize_t n = recv(t->fd, (char *)buf + got, want - got, 0);
+							if (n > 0) {
+								got += (size_t)n;
+								continue;
+							}
+							*len = got;
+							if (n == 0) return nomen_ssl_closed_graceful;
+							if (errno == EINTR) continue;
+							if (errno == EAGAIN || errno == EWOULDBLOCK) {
+								t->want = 0;
+								return nomen_ssl_would_block;
+							}
+							return nomen_ssl_closed_abort;
+						}
+						*len = got;
+						return 0;
+					}
+
+					static int nomen_tls_session_io_write(const void *c, const void *buf, size_t *len) {
+						nomen_tls_session *t = (nomen_tls_session *)c;
+						size_t want = *len, put = 0;
+						while (put < want) {
+							ssize_t n = send(t->fd, (const char *)buf + put, want - put, 0);
+							if (n > 0) {
+								put += (size_t)n;
+								continue;
+							}
+							if (n < 0 && errno == EINTR) continue;
+							*len = put;
+							if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+								t->want = 1;
+								return nomen_ssl_would_block;
+							}
+							return nomen_ssl_closed_abort;
+						}
+						*len = put;
+						return 0;
+					}
+
+					// A session for an accepted socket; the handshake waits for its
+					// first read or write. The session keeps the server's certificates
+					// alive (a reference) but does not own the socket.
+					static nomen_tls_session *nomen_tls_session_new(nomen_tls_server *s, int fd) {
+						nomen_tls_session *t = calloc(1, sizeof(nomen_tls_session));
+						atomic_fetch_add(&s->refs, 1);
+						t->server = s;
+						t->fd = fd;
+						return t;
+					}
+
+					// A TLS client opens with a handshake record (0x16). Anything else —
+					// plain HTTP sent to the HTTPS port — fails here at once; without
+					// the check SecureTransport reads `GET /` as a record header with
+					// a huge length and waits for bytes that never come.
+					static int nomen_tls_peek_handshake(int fd) {
+						for (;;) {
+							unsigned char b = 0;
+							ssize_t n = recv(fd, &b, 1, MSG_PEEK);
+							if (n == 1) return b == 0x16;
+							if (n == 0) return 0;
+							if (errno == EINTR) continue;
+							if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
+							if (!__nomen_io_wait(fd, 0)) return 0;
+						}
+					}
+
+					static int nomen_tls_session_ready(nomen_tls_session *t) {
+						if (t->state) return t->state > 0;
+						t->state = -1;
+						if (!nomen_tls_peek_handshake(t->fd)) return 0;
+						t->ctx = nomen_SSLCreateContext(NULL, 0 /* server */, 0 /* stream */);
+						if (!t->ctx) return 0;
+						nomen_SSLSetIOFuncs(t->ctx, nomen_tls_session_io_read, nomen_tls_session_io_write);
+						nomen_SSLSetConnection(t->ctx, t);
+						if (nomen_SSLSetCertificate(t->ctx, t->server->certs) != 0) return 0;
+						for (;;) {
+							int st = nomen_SSLHandshake(t->ctx);
+							if (st == 0) break;
+							if (st != nomen_ssl_would_block || !__nomen_io_wait(t->fd, t->want)) return 0;
+						}
+						t->state = 1;
+						return 1;
+					}
+
+					// Up to `max` bytes into `buf`; 0 at end of stream or on failure.
+					static long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long max) {
+						if (!nomen_tls_session_ready(t)) return 0;
+						for (;;) {
+							size_t n = 0;
+							int st = nomen_SSLRead(t->ctx, buf, (size_t)max, &n);
+							if (n > 0) return (long)n;
+							if (st != nomen_ssl_would_block || !__nomen_io_wait(t->fd, t->want)) return 0;
+						}
+					}
+
+					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long len) {
+						if (!nomen_tls_session_ready(t)) return 0;
+						long off = 0;
+						while (off < len) {
+							size_t n = 0;
+							int st = nomen_SSLWrite(t->ctx, p + off, (size_t)(len - off), &n);
+							off += (long)n;
+							if (off >= len) break;
+							if (st != 0 && (st != nomen_ssl_would_block || !__nomen_io_wait(t->fd, t->want))) return 0;
+						}
+						return 1;
+					}
+
+					static void nomen_tls_session_close(nomen_tls_session *t) {
+						if (!t) return;
+						if (t->ctx) {
+							if (t->state > 0) nomen_SSLClose(t->ctx);
+							nomen_CFRelease(t->ctx);
+						}
+						nomen_tls_server_release(t->server);
+						free(t);
+					}
 				}
 			} else {
 				#raw("c", "file") {
 					#include <dlfcn.h>
+					#include <errno.h>
+					#include <stdatomic.h>
 					#include <stdint.h>
 					#include <stdlib.h>
 					#include <string.h>
+					#include <sys/socket.h>
 					#include <unistd.h>
 
 					// OpenSSL 1.1+/3.x, loaded at run time.
 					static struct {
 						int loaded; // 0 untried, 1 ok, -1 unavailable
 						const void *(*TLS_client_method)(void);
+						const void *(*TLS_server_method)(void);
+						int (*SSL_CTX_use_certificate_chain_file)(void *, const char *);
+						int (*SSL_CTX_use_PrivateKey_file)(void *, const char *, int);
+						int (*SSL_CTX_check_private_key)(const void *);
+						int (*SSL_accept)(void *);
 						void *(*SSL_CTX_new)(const void *);
 						int (*SSL_CTX_set_default_verify_paths)(void *);
 						void (*SSL_CTX_set_verify)(void *, int, void *);
@@ -364,6 +757,11 @@ pub mv struct Tls {
 						if (!lib) return 0;
 						#define NOMEN_OSSL_SYM(name) if (!(*(void **)&nomen_ossl.name = dlsym(lib, #name))) return 0;
 						NOMEN_OSSL_SYM(TLS_client_method)
+						NOMEN_OSSL_SYM(TLS_server_method)
+						NOMEN_OSSL_SYM(SSL_CTX_use_certificate_chain_file)
+						NOMEN_OSSL_SYM(SSL_CTX_use_PrivateKey_file)
+						NOMEN_OSSL_SYM(SSL_CTX_check_private_key)
+						NOMEN_OSSL_SYM(SSL_accept)
 						NOMEN_OSSL_SYM(SSL_CTX_new)
 						NOMEN_OSSL_SYM(SSL_CTX_set_default_verify_paths)
 						NOMEN_OSSL_SYM(SSL_CTX_set_verify)
@@ -468,6 +866,122 @@ pub mv struct Tls {
 						if (t->fd >= 0) close(t->fd);
 						free(t);
 					}
+
+					// ---- server side ----
+
+					typedef struct nomen_tls_server {
+						_Atomic long refs;
+						void *ctx; // SSL_CTX with the certificate chain and key
+					} nomen_tls_server;
+
+					typedef struct nomen_tls_session {
+						nomen_tls_server *server;
+						void *ssl;
+						int fd;
+						int state; // 0 before the handshake, 1 ready, -1 failed or closed
+					} nomen_tls_session;
+
+					// Load a PEM certificate chain (the server's certificate first) and
+					// its private key. NULL if libssl is missing, either file can't be
+					// read, or they don't match.
+					static nomen_tls_server *nomen_tls_server_new(const char *cert_path, const char *key_path) {
+						if (!nomen_ossl_load()) return NULL;
+						void *ctx = nomen_ossl.SSL_CTX_new(nomen_ossl.TLS_server_method());
+						if (!ctx) return NULL;
+						if (nomen_ossl.SSL_CTX_use_certificate_chain_file(ctx, cert_path) != 1 ||
+							nomen_ossl.SSL_CTX_use_PrivateKey_file(ctx, key_path, 1 /* SSL_FILETYPE_PEM */) != 1 ||
+							nomen_ossl.SSL_CTX_check_private_key(ctx) != 1) {
+							nomen_ossl.SSL_CTX_free(ctx);
+							return NULL;
+						}
+						nomen_tls_server *s = calloc(1, sizeof(nomen_tls_server));
+						s->refs = 1;
+						s->ctx = ctx;
+						return s;
+					}
+
+					static void nomen_tls_server_release(nomen_tls_server *s) {
+						if (!s || atomic_fetch_sub(&s->refs, 1) != 1) return;
+						nomen_ossl.SSL_CTX_free(s->ctx);
+						free(s);
+					}
+
+					// A session for an accepted socket; the handshake waits for its
+					// first read or write. The session keeps the server's context
+					// alive (a reference) but does not own the socket.
+					static nomen_tls_session *nomen_tls_session_new(nomen_tls_server *s, int fd) {
+						nomen_tls_session *t = calloc(1, sizeof(nomen_tls_session));
+						atomic_fetch_add(&s->refs, 1);
+						t->server = s;
+						t->fd = fd;
+						return t;
+					}
+
+					// A TLS client opens with a handshake record (0x16). Anything else —
+					// plain HTTP sent to the HTTPS port — fails here at once; without
+					// the check SecureTransport reads `GET /` as a record header with
+					// a huge length and waits for bytes that never come.
+					static int nomen_tls_peek_handshake(int fd) {
+						for (;;) {
+							unsigned char b = 0;
+							ssize_t n = recv(fd, &b, 1, MSG_PEEK);
+							if (n == 1) return b == 0x16;
+							if (n == 0) return 0;
+							if (errno == EINTR) continue;
+							if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
+							if (!__nomen_io_wait(fd, 0)) return 0;
+						}
+					}
+
+					static int nomen_tls_session_ready(nomen_tls_session *t) {
+						if (t->state) return t->state > 0;
+						t->state = -1;
+						if (!nomen_tls_peek_handshake(t->fd)) return 0;
+						t->ssl = nomen_ossl.SSL_new(t->server->ctx);
+						if (!t->ssl) return 0;
+						nomen_ossl.SSL_set_fd(t->ssl, t->fd);
+						for (;;) {
+							int rc = nomen_ossl.SSL_accept(t->ssl);
+							if (rc == 1) break;
+							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+						}
+						t->state = 1;
+						return 1;
+					}
+
+					// Up to `max` bytes into `buf`; 0 at end of stream or on failure.
+					static long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long max) {
+						if (!nomen_tls_session_ready(t)) return 0;
+						for (;;) {
+							int rc = nomen_ossl.SSL_read(t->ssl, buf, (int)(max > 1 << 30 ? 1 << 30 : max));
+							if (rc > 0) return rc;
+							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+						}
+					}
+
+					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long len) {
+						if (!nomen_tls_session_ready(t)) return 0;
+						long off = 0;
+						while (off < len) {
+							int rc = nomen_ossl.SSL_write(t->ssl, p + off, (int)(len - off));
+							if (rc > 0) {
+								off += rc;
+								continue;
+							}
+							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+						}
+						return 1;
+					}
+
+					static void nomen_tls_session_close(nomen_tls_session *t) {
+						if (!t) return;
+						if (t->ssl) {
+							if (t->state > 0) nomen_ossl.SSL_shutdown(t->ssl);
+							nomen_ossl.SSL_free(t->ssl);
+						}
+						nomen_tls_server_release(t->server);
+						free(t);
+					}
 				}
 			}
 		}
@@ -526,6 +1040,93 @@ pub mv struct Tls {
 		#if META.arch != "js" {
 			#raw("c") {
 				if (handle) nomen_tls_close((nomen_tls *)(uintptr_t)handle);
+			}
+		}
+	}
+
+	// ---- server side (used by HttpServer and HttpConnection) ----
+
+	/**
+	 * Low-level: load a PEM certificate chain and private key for serving TLS. Returns the
+	 * server handle, or 0 when a file can't be read, the key doesn't match the certificate,
+	 * or (on Linux) libssl is missing.
+	 **/
+	internal func server_open = (string cert_path, string key_path, out uint64) {
+		#if META.arch != "js" {
+			#raw("c") {
+				char *cert = malloc((size_t)cert_path.len + 1);
+				memcpy(cert, cert_path.ptr, (size_t)cert_path.len);
+				cert[cert_path.len] = 0;
+				char *key = malloc((size_t)key_path.len + 1);
+				memcpy(key, key_path.ptr, (size_t)key_path.len);
+				key[key_path.len] = 0;
+				nomen_tls_server *s = nomen_tls_server_new(cert, key);
+				free(cert);
+				free(key);
+				return (unsigned long long)(uintptr_t)s;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: drop a server handle (0 is ignored). Sessions still open keep what they
+	 * need alive.
+	 **/
+	internal func server_release = (uint64 server) {
+		#if META.arch != "js" {
+			#raw("c") {
+				if (server) nomen_tls_server_release((nomen_tls_server *)(uintptr_t)server);
+			}
+		}
+	}
+
+	/**
+	 * Low-level: a TLS session for the accepted socket `fd`. The handshake runs on its
+	 * first `session_recv` or `session_send`; the session does not own the socket.
+	 **/
+	internal func session_open = (uint64 server, int fd, out uint64) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return (unsigned long long)(uintptr_t)nomen_tls_session_new((nomen_tls_server *)(uintptr_t)server, (int)fd);
+			}
+		}
+	}
+
+	/**
+	 * Low-level: receive up to `max` bytes on a session (handshaking first if it hasn't
+	 * yet). Returns "" at end of stream or when the handshake or connection fails.
+	 **/
+	internal func session_recv = (uint64 session, int max, mv out string) {
+		#if META.arch != "js" {
+			#raw("c") {
+				long cap = max > 0 ? max : 1;
+				char *buf = malloc((size_t)cap + 1);
+				long n = nomen_tls_session_recv((nomen_tls_session *)(uintptr_t)session, buf, cap);
+				buf[n] = 0;
+				return (nomen_string){ buf, n };
+			}
+		}
+	}
+
+	/**
+	 * Low-level: send all of `data` on a session (handshaking first if it hasn't yet).
+	 * Returns false on failure.
+	 **/
+	internal func session_send = (uint64 session, string data, out bool) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return nomen_tls_session_send((nomen_tls_session *)(uintptr_t)session, data.ptr, data.len) != 0;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: end a session and free it (0 is ignored). The socket stays open.
+	 **/
+	internal func session_close = (uint64 session) {
+		#if META.arch != "js" {
+			#raw("c") {
+				if (session) nomen_tls_session_close((nomen_tls_session *)(uintptr_t)session);
 			}
 		}
 	}

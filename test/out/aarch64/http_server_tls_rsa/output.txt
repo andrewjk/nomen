@@ -1,0 +1,4 @@
+open true secure true
+[true GET /a ] 0
+[true POST /b hello] 0
+plain refused true

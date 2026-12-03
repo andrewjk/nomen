@@ -127,4 +127,10 @@ cd demos/http_server && npx tsx ../../cli/src/index.ts run --in src/main.nm -- 8
 ```
 
 The port (default 8080) and the folder (default `public`, relative to the
-working directory) are optional arguments.
+working directory) are optional arguments. Add a PEM certificate and private
+key after them to serve HTTPS (`HttpServer.listen_tls`) — nothing else in the
+program changes:
+
+```bash
+cd demos/http_server && npx tsx ../../cli/src/index.ts run --in src/main.nm -- 8443 public cert.pem key.pem
+```

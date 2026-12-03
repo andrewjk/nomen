@@ -4,6 +4,11 @@
  * connection its own fiber so a slow client never holds up the others; the listening socket
  * closes when the value goes out of scope (or by `close`).
  *
+ * `HttpServer.listen_tls` serves HTTPS instead, with a PEM certificate chain and private key
+ * (such as certbot's `fullchain.pem` and `privkey.pem`); the connections it accepts read and
+ * write through TLS, and nothing else changes. On macOS the TLS is the system's
+ * SecureTransport (up to TLS 1.2); on Linux it is OpenSSL, loaded at run time.
+ *
  * `reason_phrase` and `mime_type` are the lookups the responses use, for code that writes
  * its own.
  *
@@ -34,6 +39,15 @@ pub mv struct HttpServer {
 	 * The listening socket's file descriptor, or -1 when it is closed or failed to open.
 	 **/
 	internal var int fd = -1
+	/**
+	 * The TLS certificate and key (a handle) for an HTTPS server, or 0 for plain HTTP.
+	 **/
+	internal var uint64 tls = 0
+	/**
+	 * Why `listen` or `listen_tls` failed: 0 ok, 4 the port could not be bound, 7 the
+	 * certificate or key could not be loaded (or, on Linux, libssl is missing).
+	 **/
+	pub var last_error = 0
 
 	/**
 	 * Wrap a listening socket's file descriptor.
@@ -48,15 +62,24 @@ pub mv struct HttpServer {
 	 **/
 	pub func #destroy = (self) {
 		Tcp.close_fd(self.fd)
+		Tls.server_release(self.tls)
 	}
 
 	/**
-	 * Stop listening now. Does nothing if the socket is already closed.
+	 * Stop listening now. Does nothing if the socket is already closed. Connections
+	 * already accepted carry on.
 	 **/
 	pub func close = (ref self {}) {
 		Tcp.close_fd(self.fd)
 		self.fd = -1
+		Tls.server_release(self.tls)
+		self.tls = 0
 	}
+
+	/**
+	 * Whether this server serves HTTPS (it was opened with `listen_tls`).
+	 **/
+	pub func is_secure = (self, out bool) => self.tls != 0
 
 	/**
 	 * Whether the server is listening. `listen` returns a server that is not when the port
@@ -69,15 +92,55 @@ pub mv struct HttpServer {
 	 * waiting to be accepted. Check `is_open()` for success.
 	 **/
 	pub func listen = (int port, int backlog, mv out HttpServer) {
-		return HttpServer(Tcp.listen_fd(port, backlog))
+		var server = HttpServer(Tcp.listen_fd(port, backlog))
+		if server.fd < 0 {
+			server.last_error = 4
+		}
+		return server
+	}
+
+	/**
+	 * An HTTPS server listening on `port` on all interfaces, with room for `backlog`
+	 * connections waiting to be accepted. `cert_path` is a PEM file holding the server's
+	 * certificate followed by any intermediate certificates, and `key_path` a PEM file
+	 * holding its private key (RSA or EC). Check `is_open()` for success, and `last_error`
+	 * for why not.
+	 **/
+	pub func listen_tls = (
+		int port,
+		int backlog,
+		string cert_path,
+		string key_path,
+		mv out HttpServer,
+	) {
+		const tls = Tls.server_open(cert_path, key_path)
+		if tls == 0 {
+			var failed = HttpServer(-1)
+			failed.last_error = 7
+			return failed
+		}
+		var server = HttpServer(Tcp.listen_fd(port, backlog))
+		if server.fd < 0 {
+			Tls.server_release(tls)
+			server.last_error = 4
+			return server
+		}
+		server.tls = tls
+		return server
 	}
 
 	/**
 	 * Wait for and return the next client connection. The result is not open when the
-	 * accept was cancelled (the task waiting in it was) or failed.
+	 * accept was cancelled (the task waiting in it was) or failed. On an HTTPS server the
+	 * TLS handshake runs on the connection's first read or write, in whichever task has it,
+	 * so a slow client never holds up the accept loop.
 	 **/
 	pub func accept = (ref self {}, mv out HttpConnection) {
-		return HttpConnection(Tcp.accept_fd(self.fd))
+		var conn = HttpConnection(Tcp.accept_fd(self.fd))
+		if self.tls != 0 && conn.fd >= 0 {
+			conn.tls = Tls.session_open(self.tls, conn.fd)
+		}
+		return conn
 	}
 
 	/**
