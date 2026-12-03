@@ -1316,6 +1316,13 @@ export default interface BuildStatus {
 	 */
 	used_fibers?: boolean;
 	/**
+	 * True while building the body of the process entry `main` (not a
+	 * nested function inside it). Its exit paths call __nomen_daemon_exit
+	 * before freeing anything, so a still-running detached daemon never
+	 * sees a global released under it.
+	 */
+	entry_main_body?: boolean;
+	/**
 	 * True once the pool runtime text (POOL_HEADER / POOL_HEADER_C) has been
 	 * appended to this build's header/companion sink. Content checks are
 	 * unreliable: a nested-function build clears status.headers mid-build, so

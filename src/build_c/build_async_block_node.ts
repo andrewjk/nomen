@@ -180,9 +180,21 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_p
  * lambda, whose frame has no nursery state.
  */
 export function emit_nursery_joins_on_return_c(status: BuildStatus): void {
-	if (!status.nursery_stack?.length) return;
-	const base = status.function_nursery_depth ?? 0;
-	for (let i = status.nursery_stack.length - 1; i >= base; i--) {
-		emit_nursery_join_c(status, status.nursery_stack[i], true);
+	if (status.nursery_stack?.length) {
+		const base = status.function_nursery_depth ?? 0;
+		for (let i = status.nursery_stack.length - 1; i >= base; i--) {
+			emit_nursery_join_c(status, status.nursery_stack[i], true);
+		}
 	}
+	if (status.entry_main_body) emit_daemon_exit_c(status);
+}
+
+/**
+ * main's exit path, ahead of its scope-exit frees: end the process there if
+ * a detached daemon is still running, since it may still be using a global
+ * (or anything else main owns) those frees would release. Only a build
+ * with the concurrency runtime can have a daemon.
+ */
+export function emit_daemon_exit_c(status: BuildStatus): void {
+	if (status.used_fibers) status.code += `__nomen_daemon_exit();\n`;
 }

@@ -580,13 +580,25 @@ static void __nomen_nursery_track(void **slots, int *count, int *cap, struct nom
 struct nomen_detached_start {
 	struct nomen_closure *task;
 };
+// Daemons still running. main's exit path checks it (__nomen_daemon_exit)
+// before its scope-exit frees: a live daemon may still be reading a global
+// (or anything else main owns) that those frees would release under it.
+static long __nomen_detached_live = 0;
 static void *__nomen_detached_run(void *p) {
 	struct nomen_detached_start *d = (struct nomen_detached_start *)p;
 	__nomen_current_cancel_flag = NULL;
 	((void (*)(struct nomen_closure *))d->task->code)(d->task);
 	__nomen_closure_dispose(d->task);
 	free(d);
+	__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 	return NULL;
+}
+// Called at the top of main's exit path. With a daemon still running, end
+// the process here (exit runs the atexit hooks and flushes stdio, and kills
+// the daemon, as process exit always has) instead of freeing main's values
+// while the daemon may still use them. With none, main tears down normally.
+static void __nomen_daemon_exit(void) {
+	if (__atomic_load_n(&__nomen_detached_live, __ATOMIC_SEQ_CST) > 0) exit(0);
 }
 static void __nomen_task_detach(struct nomen_closure *task) {
 	struct nomen_detached_start *d =
@@ -596,7 +608,9 @@ static void __nomen_task_detach(struct nomen_closure *task) {
 	pthread_attr_init(&attr);
 	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 	pthread_t t;
+	__atomic_fetch_add(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 	if (pthread_create(&t, &attr, __nomen_detached_run, d) != 0) {
+		__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 		// Best effort, consistent with the pool's pthread_create handling:
 		// free what the daemon would have owned and say why it is gone.
 		__nomen_closure_dispose(task);

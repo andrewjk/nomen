@@ -107,6 +107,54 @@ pub func main = () {
 		);
 	});
 
+	// A daemon still running when main returns may be using a global, so
+	// main's exit ends the process before its scope-exit frees instead of
+	// releasing the global under the daemon. Before that, `sink` was
+	// destroyed while `hammer` was mid-send: a segfault in ~97% of runs.
+	const hammer = `
+import System
+
+func hammer = (Channel<uint64> ch) {
+	while true {
+		ch.send(1)
+		ch.receive()
+	}
+}
+
+var sink = Channel<uint64>()
+`;
+
+	test("main's exit does not free a global a running daemon uses", async () => {
+		const input = `${hammer}
+pub func main = () {
+	Thread(hammer(sink)).detach()
+	Time.sleep_ms(5)
+	Console.write_line("main done")
+}
+`;
+		await build_and_check_output(input, "daemon_global_at_exit", "main done\n", true, {
+			audit: false,
+		});
+	});
+
+	test("an early return from main does not free a global a running daemon uses", async () => {
+		const input = `${hammer}
+pub func main = () {
+	Thread(hammer(sink)).detach()
+	Time.sleep_ms(5)
+	const n = 1
+	if n == 1 {
+		Console.write_line("main done")
+		return
+	}
+	Console.write_line("not reached")
+}
+`;
+		await build_and_check_output(input, "daemon_global_at_return", "main done\n", true, {
+			audit: false,
+		});
+	});
+
 	test("a bare mv argument to a daemon is rejected outside a nursery (R1)", () => {
 		// Thread.start is a library method and the construction resolves
 		// through Thread's declared #spawn member, so the source imports

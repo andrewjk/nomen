@@ -310,6 +310,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// the process entry point.
 	const is_nested = !!old_return_label;
 	const is_entry_main = node.name === "main" && !is_nested;
+	const old_entry_main_body = status.entry_main_body;
+	status.entry_main_body = is_entry_main;
 
 	// EVERY function body builds into a fresh buffer (the nested path always
 	// did; the quadratic-fix makes it universal). Per-function isolation keeps
@@ -1669,6 +1671,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.function_variadic_params = old_variadic_params_aarch64;
 	status.function_view_params = old_view_params;
 	status.function_return_label = old_return_label;
+	status.entry_main_body = old_entry_main_body;
 	status.struct_return_buffer = old_struct_return_buffer;
 	status.return_buffer_stack_offset = old_return_buffer_stack_offset;
 	status.function_return_type = old_function_return_type;

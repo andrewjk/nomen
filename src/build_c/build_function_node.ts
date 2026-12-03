@@ -24,6 +24,7 @@ import EnumNode from "../nodes/EnumNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
+import { emit_daemon_exit_c } from "./build_async_block_node.ts";
 import build_auto_free, { discard_string_field_records } from "./build_auto_free.ts";
 import build_bitset_node from "./build_bitset_node.ts";
 import build_block_node from "./build_block_node.ts";
@@ -433,6 +434,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	}
 	const old_function_name = status.current_function_name;
 	status.current_function_name = emission_label(node);
+	const old_entry_main_body = status.entry_main_body;
+	status.entry_main_body = is_entry_main;
 	// The nursery_stack depth at body-entry: a `return` inside this body may
 	// only route through enclosing async nurseries at or above this depth
 	// (ids below belong to an OUTER function's frame — e.g. this is a lambda
@@ -761,6 +764,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.variable_types = old_variable_types;
 	status.nullable_ret_has_param = old_nullable_ret_has;
 	status.current_function_name = old_function_name;
+	status.entry_main_body = old_entry_main_body;
 	status.current_function = old_current_function;
 	status.closure_env = old_closure_env;
 
@@ -774,6 +778,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	if (statements_definitely_return(node.statements)) {
 		discard_string_field_records(status, status.scoped_declarations);
 	} else {
+		if (is_entry_main) emit_daemon_exit_c(status);
 		build_auto_free(status);
 	}
 

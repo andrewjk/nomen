@@ -246,11 +246,28 @@ let retjoin_counter = 0;
  * be parked (the join's `bl`s clobber x0/x1).
  */
 export function emit_nursery_joins_on_return_a64(status: BuildStatus): void {
-	if (!status.nursery_stack?.length) return;
-	const base = status.function_nursery_depth ?? 0;
-	for (let i = status.nursery_stack.length - 1; i >= base; i--) {
-		const id = status.nursery_stack[i];
-		emit_asm(status, `// return inside async block: join nursery ${id} before leaving\n`);
-		emit_nursery_join_a64(status, id, `__nursery_${id}_retjoin${retjoin_counter++}`);
+	if (status.nursery_stack?.length) {
+		const base = status.function_nursery_depth ?? 0;
+		for (let i = status.nursery_stack.length - 1; i >= base; i--) {
+			const id = status.nursery_stack[i];
+			emit_asm(status, `// return inside async block: join nursery ${id} before leaving\n`);
+			emit_nursery_join_a64(status, id, `__nursery_${id}_retjoin${retjoin_counter++}`);
+		}
 	}
+	if (status.entry_main_body) emit_daemon_exit_a64(status);
+}
+
+/**
+ * main's exit path, ahead of its scope-exit frees: end the process there if
+ * a detached daemon is still running, since it may still be using a global
+ * (or anything else main owns) those frees would release (see the C
+ * backend's emit_daemon_exit_c). The scope-exit code after this may read
+ * locals the register allocator keeps in caller-saved x0-x15, which the
+ * call would clobber, so they are saved around it.
+ */
+export function emit_daemon_exit_a64(status: BuildStatus): void {
+	if (!status.used_fibers) return;
+	for (let r = 0; r < 16; r += 2) emit_asm(status, `stp x${r}, x${r + 1}, [sp, #-16]!\n`);
+	emit_asm(status, `bl ___nomen_daemon_exit\n`);
+	for (let r = 14; r >= 0; r -= 2) emit_asm(status, `ldp x${r}, x${r + 1}, [sp], #16\n`);
 }

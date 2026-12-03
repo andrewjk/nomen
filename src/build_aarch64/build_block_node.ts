@@ -13,6 +13,7 @@ import EnumNode from "../nodes/EnumNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
+import { emit_daemon_exit_a64 } from "./build_async_block_node.ts";
 import build_function_node from "./build_function_node.ts";
 import build_struct_node from "./build_struct_node.ts";
 import { emit_stmt_from_nir } from "./emit_nir.ts";
@@ -253,6 +254,8 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 		}
 	}
 
+	// The entry main's fall-through exit: stop here if a daemon still runs.
+	if (node.node_type === "func" && status.entry_main_body) emit_daemon_exit_a64(status);
 	emit_destroy_for_scope(status, declarations_before);
 	status.heap_cleanup_stack.pop();
 }
