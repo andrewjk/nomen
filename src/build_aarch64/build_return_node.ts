@@ -1182,7 +1182,22 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				(ret_struct && returns_nullable_struct) ||
 				(ret_enum_size !== undefined && returns_nullable_enum)
 			) {
-				emit_asm(status, `mov x9, #1\n`);
+				// A returned nullable CALL (`return self.find(k)`) left its
+				// result in a temp whose flag word follows the blob (x0 still
+				// addresses it — emit_struct_copy reads through x3): forward
+				// that flag, or a returned null would turn into a value.
+				const value_type = type_from_value_node(node.value);
+				const forwards_call_flag =
+					!(node as ReturnNode).nrvo_elided &&
+					!!value_type?.is_nullable &&
+					(node.value.node_type === "func_call" ||
+						(node.value.node_type === "access" &&
+							(node.value as AccessNode).access?.node_type === "access_func"));
+				if (forwards_call_flag) {
+					emit_asm(status, `ldr x9, [x0, #${struct_size}]\n`);
+				} else {
+					emit_asm(status, `mov x9, #1\n`);
+				}
 				emit_asm(status, `str x9, [x8, #${struct_size}]\n`);
 			}
 			// An enum-with-data return from a FIELD READ (`return self.m`)

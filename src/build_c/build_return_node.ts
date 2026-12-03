@@ -78,7 +78,7 @@ function emit_return_value(
 	// for BOTH the AST and the NIR seam (the chain node routes back to
 	// build_node from either).
 	const chain_returns_nullable =
-		has_null_chain(value) &&
+		(has_null_chain(value) || is_nullable_call_value(value, status)) &&
 		!!status.nullable_ret_has_param &&
 		(is_nullable_struct_type(status.function_return_type, status) ||
 			is_nullable_scalar_type(status.function_return_type, status));
@@ -161,8 +161,12 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			}
 			return;
 		}
-		const forwarded_flag = nullable_flag_expr_of_value(node.value, status);
-		status.code += `*${ret_has} = ${forwarded_flag ?? "1"};\n`;
+		// A returned nullable CALL (`return self.find(k)`) writes the flag
+		// itself: emit_return_value hands it our `_ret_has` out-param.
+		if (!is_nullable_call_value(node.value, status)) {
+			const forwarded_flag = nullable_flag_expr_of_value(node.value, status);
+			status.code += `*${ret_has} = ${forwarded_flag ?? "1"};\n`;
+		}
 	}
 	// ERRORS_PLAN unit result (`out ! E`): there is no success VALUE. A bare
 	// `return` is success; a `return <value>` in a unit-result function
@@ -1136,6 +1140,23 @@ function find_decl_across_scopes(name: string, status: BuildStatus): Declaration
  * declaration path / the two-C-parameter ABI); a field access appends `_has`
  * to the built lvalue.
  */
+/**
+ * A call (free function or method) whose result is a flagged nullable: its
+ * null-ness travels through the callee's hidden `_ret_has` out-param, not a
+ * `_has` companion — `<call>_has` is not an expression.
+ */
+function is_nullable_call_value(value: BaseNode | undefined | null, status: BuildStatus): boolean {
+	if (!value) return false;
+	const is_call =
+		value.node_type === "func_call" ||
+		(value.node_type === "access" && (value as AccessNode).access.node_type === "access_func");
+	if (!is_call) return false;
+	const t = type_from_value_node(value);
+	return (
+		!!t?.is_nullable && (is_nullable_struct_type(t, status) || is_nullable_scalar_type(t, status))
+	);
+}
+
 function nullable_flag_expr_of_value(
 	value: BaseNode | undefined | null,
 	status: BuildStatus,

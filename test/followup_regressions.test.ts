@@ -1329,4 +1329,49 @@ if o.inner.kind == Kind.b {
 `;
 		await build_and_check_output(input, "enum_field_header_order", "b 1", false, { js: true });
 	});
+
+	test("returning a nullable struct call forwards its null-ness", async () => {
+		const input = `
+mv struct V {
+	var n = 0
+	mv text = ""
+
+	pub func a = (self, view string p, int k, out V?) {
+		if k > 0 {
+			var v = V()
+			v.n = k + p.length
+			return v
+		}
+		return null
+	}
+
+	pub func b = (self, view string d, int k, out V?) {
+		const p = "/" + d.to_string()
+		return self.a(p, k)
+	}
+}
+
+func c = (int k, out V?) {
+	const v = V()
+	return v.b("x", k)
+}
+
+const v = V()
+const hit = v.b("x", 1)
+if hit != null {
+	Console.write("hit \\{hit.n} ")
+}
+const miss = c(0)
+if miss == null {
+	Console.write("miss ")
+}
+const hit2 = c(2)
+if hit2 != null {
+	Console.write("hit \\{hit2.n}")
+}
+`;
+		await build_and_check_output(input, "nullable_call_return", "hit 3 miss hit 4", false, {
+			js: true,
+		});
+	});
 });
