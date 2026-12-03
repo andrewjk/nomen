@@ -41,8 +41,13 @@ const SHIFT_TOKEN_RE = /^(?:lsl|lsr|asr)\s+#(\d+)$/;
 /** Parse an operand list (already comma-split at top level). Shift tokens
  *  (`lsl #3`) attach to the preceding register operand — a shifted source
  *  still just reads that register. Returns null on any unknown token. */
-export function try_parse_operands(parts: string[]): Operand[] | null {
+// Ops whose bare-word operands are code labels, never condition codes: a
+// function named like one (`hi`, `eq`, `lo`) is a label there (`bl hi`).
+const LABEL_OPS = new Set(["b", "bl", "cbz", "cbnz", "tbz", "tbnz", "adr", "adrp"]);
+
+export function try_parse_operands(parts: string[], op?: string): Operand[] | null {
 	const operands: Operand[] = [];
+	const labels_only = op !== undefined && LABEL_OPS.has(op);
 	for (let p = 0; p < parts.length; p++) {
 		const tok = parts[p];
 		if (tok.startsWith("[")) {
@@ -52,7 +57,7 @@ export function try_parse_operands(parts: string[]): Operand[] | null {
 			p = mem.next - 1;
 			continue;
 		}
-		const cond_m = COND_TOKEN_RE.exec(tok);
+		const cond_m = labels_only ? null : COND_TOKEN_RE.exec(tok);
 		if (cond_m) {
 			operands.push({ kind: "cond", code: cond_m[1] });
 			continue;
@@ -145,7 +150,7 @@ function parse_asm_instruction_uncached(text: string, line: number): AsmInstruct
 	const op = m[1].toLowerCase();
 	const sig = MNEMONICS[op];
 	if (!sig) return null;
-	const operands = try_parse_operands(split_operands(m[2].trim()));
+	const operands = try_parse_operands(split_operands(m[2].trim()), op);
 	if (!operands) return null;
 	return {
 		text,
@@ -519,7 +524,7 @@ function lift_shared_lines(lines: string[], options: ValidateAsmOptions): LiftSh
 		if (instr && instr.op === op) {
 			operands = instr.operands;
 		} else {
-			operands = try_parse_operands(split_operands(rest));
+			operands = try_parse_operands(split_operands(rest), op);
 		}
 		if (!operands) {
 			err(`malformed operand(s) for '${op}'`);

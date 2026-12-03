@@ -25,6 +25,25 @@ describe("asm lift validation", () => {
 		expect(validate_asm(asm)).toEqual([]);
 	});
 
+	test("a function named like a condition code is a branch label", () => {
+		const asm = [
+			"_f:",
+			"stp x29, x30, [sp, #-16]!",
+			"bl hi",
+			"bl eq",
+			"cbz x0, lo",
+			"ldp x29, x30, [sp], #16",
+			"ret",
+			"hi:",
+			"ret",
+			"eq:",
+			"ret",
+			"lo:",
+			"ret",
+		].join("\n");
+		expect(validate_asm(asm)).toEqual([]);
+	});
+
 	test("unknown mnemonic fails", () => {
 		const errors = validate_asm(["_f:", "frobnicate x0, x1", "ret"].join("\n"));
 		expect(errors.length).toBe(1);
