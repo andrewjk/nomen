@@ -1,0 +1,139 @@
+// ChannelSet — wait on several channels at once.
+//
+// A ChannelSet is a notifier (mutex, condvar, coroutine wait list, signalled
+// flag) plus the list of channels it watches. `wait` scans the channels,
+// links itself into each open, empty one (a send or close there signals
+// it), parks or blocks until signalled, and rescans. The runtime is shared
+// C (src/build_common/channel_set_runtime.ts), which reads this struct's fields
+// by position — keep their order.
+
+/**
+ * Waits on several channels at once. Add each channel with `ch.add_to(set)` (any element
+ * types; the first added is index 0), then `wait` returns the index of one holding a message,
+ * and the caller receives from it. Channels take turns, so a busy one cannot starve the others.
+ * `wait` returns `.fail(ChannelError.closed)` once every channel is closed and drained,
+ * and `.fail(ChannelError.cancelled)` if the waiting task is cancelled.
+ **/
+pub mv struct ChannelSet {
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 mu = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 cv = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 waiters = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 signalled = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 chans = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 len = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 cap = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	internal var uint64 start = 0
+
+	/**
+	 * A ChannelSet watching no channels.
+	 **/
+	pub func #init = (self) {
+		self.open()
+	}
+
+	internal func open = (ref self {}) {
+		#if META.arch == "c" {
+			#raw {
+				__nomen_select_open((struct nomen_select *)self);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
+				bl ___nomen_select_open
+			}
+		}
+	}
+
+	// Watch the channel at `chan` (Channel.add_to): returns its index.
+	internal func push = (self, uint64 chan, out int) {
+		#if META.arch == "c" {
+			#raw {
+				return (long)__nomen_select_push((struct nomen_select *)self, chan);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
+				bl ___nomen_select_push
+			}
+		}
+	}
+
+	/**
+	 * Wait until a watched channel holds a message, and return its index. Inside a coroutine
+	 * this parks rather than blocking. Returns `.fail(.closed)` once every watched channel is
+	 * closed and drained (closed channels are skipped until then), and `.fail(.cancelled)` if
+	 * the waiting task is cancelled. With other receivers on the same channel, the message
+	 * may be gone by the time this task receives — the receive then waits.
+	 **/
+	pub func wait = (self, out int ! ChannelError) {
+		// Spelled out like Channel.receive (see FOLLOWUP.md, "Generic `T ! E`
+		// bodies"): the error comes from the non-generic helper.
+		const int picked = self.pick()
+		if picked == -1 {
+			return Result<int, ChannelError>.fail(channel_error(0))
+		}
+		if picked < 0 {
+			return Result<int, ChannelError>.fail(channel_error(1))
+		}
+		return Result<int, ChannelError>.ok(picked)
+	}
+
+	// The runtime wait: an index, -1 (all closed) or -2 (cancelled).
+	internal func pick = (self, out int) {
+		#if META.arch == "c" {
+			#raw {
+				return (long)__nomen_select_wait((struct nomen_select *)self);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
+				bl ___nomen_select_wait
+			}
+		}
+	}
+
+	/**
+	 * Free the ChannelSet. Runs automatically when it goes out of scope; the channels are not
+	 * touched.
+	 **/
+	pub func #destroy = (self) {
+		#if META.arch == "c" {
+			#raw {
+				__nomen_select_close((struct nomen_select *)self);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
+				bl ___nomen_select_close
+			}
+		}
+	}
+}

@@ -478,6 +478,41 @@ async {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("a ChannelSet waits on channels of different types", () => {
+		const input = `
+func count_up = (Channel<int> c) {
+	c.send(1)
+	c.send(2)
+	c.close()
+}
+
+func greet = (Channel<string> c) {
+	c.send("hi")
+	c.close()
+}
+
+var nums = Channel<int>()
+var words = Channel<string>()
+async {
+	Coroutine(count_up(nums)).start()
+	Coroutine(greet(words)).start()
+	var ready = ChannelSet()
+	const from_nums = nums.add_to(ready)
+	const from_words = words.add_to(ready)
+	while true {
+		const i = ready.wait() !! break
+		if i == from_nums {
+			Console.write_line("number \\{nums.receive() !! 0}")
+		}
+		if i == from_words {
+			Console.write_line("word \\{words.receive() !! ""}")
+		}
+	}
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("sending the wrong element type is an error", () => {
 		const input = `
 pub func main = () {

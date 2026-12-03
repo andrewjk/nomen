@@ -438,6 +438,9 @@ const v = ch.receive() !! 0   // an int; .closed / .cancelled fall back
 `receive()` returns `T ! ChannelError`. The sender calls `close()` when done;
 queued values still arrive, then `.closed`. `for v of ch { … }` drains until
 closed. `Channel<T>(n)` is bounded: `send` waits while `n` messages are queued.
+To wait on several channels: `var set = ChannelSet()`, `const i = ch.add_to(set)`
+per channel, then `set.wait()` returns the index of one holding a message
+(`int ! ChannelError`, `.closed` once all are closed and drained).
 
 ### Compile-time embedding
 

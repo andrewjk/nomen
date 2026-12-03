@@ -5441,6 +5441,52 @@ var ch = Channel<int>()
 ch.send("hello")   // error: type mismatch (expected int)
 ```
 
+### ChannelSet
+
+A `ChannelSet` waits on several channels at once, whatever their element
+types. `ch.add_to(set)` adds a channel and returns its index (the first is 0).
+`set.wait()` waits until one of them holds a message and returns its index as
+an `int ! ChannelError`, and the caller then receives from that channel.
+Channels that are ready together take turns, so a busy one can't starve the
+others. A closed, drained channel is skipped. Once every channel is closed and
+drained, `wait` returns `.closed`; a cancelled waiter gets `.cancelled`. Inside
+a `Coroutine`, `wait` parks instead of blocking.
+
+```
+func count_up = (Channel<int> c) {
+    c.send(1)
+    c.send(2)
+    c.close()
+}
+
+func greet = (Channel<string> c) {
+    c.send("hi")
+    c.close()
+}
+
+var nums = Channel<int>()
+var words = Channel<string>()
+async {
+    Coroutine(count_up(nums)).start()
+    Coroutine(greet(words)).start()
+    var ready = ChannelSet()
+    const from_nums = nums.add_to(ready)
+    const from_words = words.add_to(ready)
+    while true {
+        const i = ready.wait() !! break   // every channel closed: done
+        if i == from_nums {
+            Console.write_line("number \{nums.receive() !! 0}")
+        }
+        if i == from_words {
+            Console.write_line("word \{words.receive() !! ""}")
+        }
+    }
+}
+```
+
+`wait` says a message was ready. If other tasks receive from the same channel,
+it may be gone by the time this task receives, and that receive then waits.
+
 ### Process
 
 `Process` runs other programs. Arguments are a list handed straight to the

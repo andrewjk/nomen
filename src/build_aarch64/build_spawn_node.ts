@@ -1,6 +1,7 @@
 import { WEAK_HEADER } from "../build_c/build_spawn_node.ts";
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
@@ -753,7 +754,7 @@ void __nomen_fiber_waitq_wake(struct nomen_fiber **head) {
 		w = nx;
 	}
 }
-void __nomen_fiber_yield(void);
+${channel_set_runtime("")}void __nomen_fiber_yield(void);
 // Nomen Mutex layout — one allocation handed to the Mutex class raw bodies
 // (which call the helpers below; the class never dereferences the handle
 // itself). wmu guards the fiber wait list and is deliberately NOT the lock:

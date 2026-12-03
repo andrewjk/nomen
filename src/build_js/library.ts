@@ -29,6 +29,7 @@ export function library_base_name(name: string): string {
 		"Coroutine",
 		"Mutex",
 		"Nursery",
+		"ChannelSet",
 		"List",
 		"Task",
 		"Thread",
@@ -80,6 +81,7 @@ export function library_constructor(name: string, args: string[]): string | unde
 	if (name === "Channel" || name.startsWith("Channel_")) {
 		return "({ values: [], closed: false })";
 	}
+	if (name === "ChannelSet") return "({ chans: [], start: 0 })";
 	if (name === "Mutex" || name.startsWith("Mutex_")) return "({})";
 	if (name === "Atomic" || name.startsWith("Atomic_")) return "({ word: 0n })";
 	if (name === "Nursery" || name.startsWith("Nursery_")) return "({})";
@@ -312,6 +314,8 @@ export function stable_list_method(name: string, list: string, args: string[]): 
  *    `.fail(.closed)` (every producer has already run), and `close` marks it;
  *    a bounded channel's capacity is not enforced (a full send would wait
  *    for a receiver that can only run after it);
+ *  - `ChannelSet.wait` picks a watched channel holding a message (taking turns),
+ *    or `.fail(.closed)` when none does;
  *  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates.
  */
 export function concurrency_method(
@@ -360,6 +364,14 @@ export function concurrency_method(
 					return `__channel_receive(${self})`;
 				case "close":
 					return `(${self}.closed = true, undefined)`;
+				case "add_to":
+					return `__select_add(${args[0]}, ${self})`;
+			}
+			return undefined;
+		case "ChannelSet":
+			switch (name) {
+				case "wait":
+					return `__select_wait(${self})`;
 			}
 			return undefined;
 		case "Mutex":

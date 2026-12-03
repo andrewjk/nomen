@@ -1209,3 +1209,25 @@ the move, keep the guarded free). `test/generic_nullable_array_args.test.ts`
 `Console.write_line("\{r !! 2.5}")` on an `out float ! E` prints `2.500000`
 on aarch64 (C prints `2.5`). Pre-existing: it happens with or without the
 `!!` literal-fallback typing in `check_operation_node.ts`.
+
+## Generic methods on System structs don't link in split builds
+
+A generic method on a non-generic System struct (`func add<T> = (self,
+Channel<T> ch, out int)` on `ChannelSet`) specializes onto the library
+struct (`ChannelSet_add_int`, check_function_call_node.ts's generic-method
+specializer), but struct methods follow their struct's TU classification
+(`is_system_definition`): the precompiled `system.o` can't hold a
+per-program specialization and the user TU skips the System struct, so the
+aarch64 link fails with an undefined `ChannelSet_add_int`. That is why the
+API is `ch.add_to(set)` (a method on the generic `Channel<T>`) rather than
+`set.add(ch)`. Fix direction: emit a System struct's specialized generic
+methods (and only those) into the user TU on both backends.
+
+## ChannelSet: wait with a timeout
+
+`ChannelSet.wait` (and `Channel.receive`) have no deadline form. The
+coroutine park (`__nomen_fiber_waitq_park`) has no timer hookup; a
+`wait_for(ms)` needs the scheduler to wake a parked coroutine at a deadline
+(the netpoller/timer machinery `Coroutine.sleep` uses, if any) and the
+non-coroutine path to use a `pthread_cond_timedwait` deadline instead of
+its 100ms slices.

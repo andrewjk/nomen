@@ -53,6 +53,12 @@ targets.
   "done"). `for v of ch` drains until closed (checker desugar to a
   `while true` + `!! break` receive, `check_for_loop_node.ts`). On the JS backend (no scheduler) an empty channel reads as
   closed.
+- **`ChannelSet`** — waits on several channels (`core/System/ChannelSet.nm`,
+  runtime in `src/build_common/channel_set_runtime.ts`): `ch.add_to(set)`
+  registers a channel, `set.wait()` returns the index of one holding a
+  message (`int ! ChannelError`). While waiting, the set links itself into
+  each open, empty channel's `selects` list; a send or close there signals
+  it (channel mutex, then set mutex). No timeout yet (see FOLLOWUP.md).
 - **`Thread`** — the thread spawnable (`core/System/Thread.nm`), a plain
   library mv struct (STRUCT_PLAN_3 Phase R tranche 2 — the shape menu:
   handle fields only) whose launch surface is real methods, not compiler

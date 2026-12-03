@@ -420,6 +420,26 @@ function __channel_receive(channel) {
 	return { $tag: 1, err: { $tag: 0 } };
 }
 
+function __select_add(select, channel) {
+	select.chans.push(channel);
+	return BigInt(select.chans.length - 1);
+}
+
+// Every task has already run (no scheduler): a watched channel holding a
+// message is picked, taking turns from the one after the last pick; none
+// left means every producer is done, so it reads as closed.
+function __select_wait(select) {
+	const n = select.chans.length;
+	for (let k = 0; k < n; k++) {
+		const i = (select.start + k) % n;
+		if (select.chans[i].values.length) {
+			select.start = i + 1;
+			return { $tag: 0, value: BigInt(i) };
+		}
+	}
+	return { $tag: 1, err: { $tag: 0 } };
+}
+
 function __atomic_fetch_add(atomic, value) {
 	const previous = atomic.word;
 	atomic.word = BigInt.asUintN(64, BigInt(previous) + BigInt(value));

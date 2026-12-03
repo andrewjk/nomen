@@ -98,6 +98,13 @@ pub mv struct Channel<T> {
 	 **/
 	// Head of the wait list of coroutines parked in a full send (guarded by mu).
 	internal var uint64 send_waiters = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// ChannelSets waiting on this channel (guarded by mu): a send or close signals
+	// each one. The layout through here is read by the ChannelSet runtime
+	// (src/build_common/channel_set_runtime.ts) — keep the field order.
+	internal var uint64 selects = 0
 
 	/**
 	 * An empty, unbounded channel.
@@ -151,6 +158,7 @@ pub mv struct Channel<T> {
 				self->capacity = 0;
 				self->count = 0;
 				self->send_waiters = 0;
+				self->selects = 0;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -178,6 +186,7 @@ pub mv struct Channel<T> {
 				str xzr, [x19, #56]       // capacity
 				str xzr, [x19, #64]       // count
 				str xzr, [x19, #80]       // send_waiters
+				str xzr, [x19, #88]       // selects
 			}
 		}
 	}
@@ -236,6 +245,7 @@ pub mv struct Channel<T> {
 				self->tail = (unsigned long long)n;
 				self->count++;
 				pthread_cond_signal((pthread_cond_t *)self->not_empty_cv);
+				if (self->selects) __nomen_channel_notify(&self->selects);
 				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
 			}
@@ -347,6 +357,11 @@ pub mv struct Channel<T> {
 				str x9, [x19, #64]        // count++
 				ldr x0, [x19, #16]        // not_empty_cv
 				bl _pthread_cond_signal
+				ldr x9, [x19, #88]        // signal waiting ChannelSets
+				cbz x9, 14f
+				add x0, x19, #88
+				bl ___nomen_channel_notify
+				14:
 				add x0, x19, #40          // &self->waiters — wake parked coroutines
 				bl ___nomen_fiber_waitq_wake
 				ldr x0, [x19, #8]         // self->mu
@@ -390,6 +405,7 @@ pub mv struct Channel<T> {
 				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->waiters);
 				pthread_cond_broadcast((pthread_cond_t *)self->not_full_cv);
 				__nomen_fiber_waitq_wake((struct nomen_fiber **)&self->send_waiters);
+				if (self->selects) __nomen_channel_notify(&self->selects);
 				pthread_mutex_unlock((pthread_mutex_t *)self->mu);
 			}
 		}
@@ -408,6 +424,11 @@ pub mv struct Channel<T> {
 				bl _pthread_cond_broadcast
 				add x0, x19, #80          // &self->send_waiters
 				bl ___nomen_fiber_waitq_wake
+				ldr x9, [x19, #88]        // signal waiting ChannelSets
+				cbz x9, 1f
+				add x0, x19, #88
+				bl ___nomen_channel_notify
+				1:
 				ldr x0, [x19, #8]
 				bl _pthread_mutex_unlock
 			}
@@ -544,6 +565,29 @@ pub mv struct Channel<T> {
 				b.eq 9f
 				fmov d0, x0               // a float result rides d0
 				9:
+			}
+		}
+	}
+
+	/**
+	 * Add this channel to `set`, so `set.wait()` reports it when it holds a message, and return
+	 * its index there (the first channel added is 0). The channel must outlive the set's waits.
+	 **/
+	pub func add_to = (self, ChannelSet set, out int) {
+		return set.push(self.address())
+	}
+
+	// The channel's address (a ChannelSet watches the channel itself, never a
+	// copy).
+	internal func address = (self, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				return (unsigned long long)self;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
 			}
 		}
 	}

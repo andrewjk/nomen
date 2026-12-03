@@ -1,0 +1,162 @@
+import { describe, test } from "vite-plus/test";
+
+import build_and_check_output from "./build_and_check_output";
+
+// ChannelSet: waiting on several channels at once. `wait` returns the index of
+// a watched channel holding a message (channels take turns), `.closed`
+// once every one is closed and drained, `.cancelled` on cancellation.
+
+describe("ChannelSet", () => {
+	test("waits on channels of different types fed by coroutines", async () => {
+		const input = `import System
+
+func count_up = (Channel<int> ch, int n) {
+	for i of 1..n + 1 {
+		ch.send(i)
+	}
+	ch.close()
+}
+
+func words = (Channel<string> ch) {
+	ch.send("ab")
+	ch.send("cde")
+	ch.close()
+}
+
+pub func main = () {
+	var nums = Channel<int>()
+	var text = Channel<string>()
+	async {
+		Coroutine(count_up(nums, 4)).start()
+		Coroutine(words(text)).start()
+		var ready = ChannelSet()
+		const from_nums = nums.add_to(ready)
+		const from_text = text.add_to(ready)
+		var total = 0
+		var chars = 0
+		while true {
+			const i = ready.wait() !! break
+			if i == from_nums {
+				total += nums.receive() !! 0
+			}
+			if i == from_text {
+				const s = text.receive() !! ""
+				chars += s.length
+			}
+		}
+		Console.write_line("total \\{total}, chars \\{chars}")
+	}
+}
+`;
+		await build_and_check_output(input, "channel_set_coroutines", "total 10, chars 5\n", true);
+	});
+
+	test("waits on channels fed by threads", async () => {
+		const input = `import System
+
+func feed = (Channel<int> ch, int base) {
+	for i of 0..3 {
+		ch.send(base + i)
+	}
+	ch.close()
+}
+
+pub func main = () {
+	var a = Channel<int>()
+	var b = Channel<int>(1)
+	async {
+		Thread(feed(a, 10)).start()
+		Thread(feed(b, 100)).start()
+		var ready = ChannelSet()
+		a.add_to(ready)
+		b.add_to(ready)
+		var total = 0
+		var picks = 0
+		while true {
+			match ready.wait() {
+				case .ok(i) {
+					picks += 1
+					if i == 0 {
+						total += a.receive() !! 0
+					}
+					if i == 1 {
+						total += b.receive() !! 0
+					}
+				}
+				case .fail(_) {
+					break
+				}
+			}
+		}
+		Console.write_line("\\{picks} picks, total \\{total}")
+	}
+}
+`;
+		await build_and_check_output(input, "channel_set_threads", "6 picks, total 336\n", true);
+	});
+
+	test("ready channels take turns, then wait reports closed", async () => {
+		const input = `
+var a = Channel<int>()
+var b = Channel<int>()
+a.send(1)
+a.send(2)
+a.send(3)
+b.send(4)
+a.close()
+b.close()
+var ready = ChannelSet()
+a.add_to(ready)
+b.add_to(ready)
+var order = ""
+while true {
+	const i = ready.wait() !! break
+	if i == 0 {
+		const v = a.receive() !! 0
+		order = order + "a\\{v} "
+	}
+	if i == 1 {
+		const v = b.receive() !! 0
+		order = order + "b\\{v} "
+	}
+}
+var none = ChannelSet()
+const empty = none.wait() !! -1
+Console.write_line("\\{order}| \\{empty}")
+`;
+		await build_and_check_output(input, "channel_set_turns", "a1 b4 a2 a3 | -1\n", false, {
+			js: true,
+		});
+	});
+
+	test("a cancelled coroutine's wait reports cancelled", async () => {
+		const input = `import System
+
+func watch = (Channel<int> a, out int) {
+	var ready = ChannelSet()
+	a.add_to(ready)
+	var code = 0
+	match ready.wait() {
+		case .ok(_) -> code = 1
+		case .fail(e) {
+			match e {
+				case .closed -> code = 2
+				case .cancelled -> code = 3
+			}
+		}
+	}
+	return code
+}
+
+pub func main = () {
+	var quiet = Channel<int>()
+	async {
+		var t = Coroutine(watch(quiet)).start()
+		t.cancel()
+		Console.write_line("\\{t.result()}")
+	}
+}
+`;
+		await build_and_check_output(input, "channel_set_cancel", "3\n", true);
+	});
+});
