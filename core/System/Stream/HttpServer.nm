@@ -15,8 +15,12 @@
  * ```
  * func handle = (mv HttpConnection conn) {
  *     match conn.read_request() {
- *         case .ok(req) -> var _ = conn.serve_file("public", req.path)
- *         case .fail(e) -> var _ = conn.respond_status(400)
+ *         case .ok(req) {
+ *             var _ = conn.serve_file("public", req.path)
+ *         }
+ *         case .fail(e) {
+ *             var _ = conn.respond_status(400)
+ *         }
  *     }
  * }
  *

@@ -18,8 +18,12 @@
  * var conn = server.accept()
  * while conn.keep_alive() {
  *     match conn.read_request() {
- *         case .ok(req) -> var _ = conn.respond(200, "text/plain; charset=utf-8", "you asked for \{req.path}\n")
- *         case .fail(e) -> break
+ *         case .ok(req) {
+ *             var _ = conn.respond(200, "text/plain; charset=utf-8", "you asked for \{req.path}\n")
+ *         }
+ *         case .fail(e) {
+ *             break
+ *         }
  *     }
  * }
  * ```
