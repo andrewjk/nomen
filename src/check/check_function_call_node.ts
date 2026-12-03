@@ -2235,9 +2235,8 @@ function derive_annotations_for_access_func(
 		return;
 	}
 	// Thread.start / Thread.detach / Coroutine.start are ordinary library
-	// methods (ASYNC.md); the start_on checker rewrites it to
-	// start after validating the stack buffer, so monomorphised bodies only
-	// ever contain the ordinary method call.
+	// methods (ASYNC.md), so monomorphised bodies only ever contain the
+	// ordinary method call.
 	const struct = status.structs.find((s) => s.name === receiver_type);
 	if (!struct) return;
 	const func = struct.functions.find((f) => f.name === fc.name);

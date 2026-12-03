@@ -223,7 +223,6 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.is_thread_start = n.is_thread_start;
 			c.is_thread_detach = n.is_thread_detach;
 			c.is_fiber_start = n.is_fiber_start;
-			c.is_fiber_start_on = n.is_fiber_start_on;
 			// Element-borrow/in-place-push stamps from the checker: the mono
 			// re-derivation pass re-derives call targets and contracts but
 			// NOT these — a clone without them lowers the element borrow as a

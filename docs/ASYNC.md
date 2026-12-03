@@ -97,13 +97,9 @@ targets.
   with must-start `#destroy`, `.start()` is a real method over the same
   seam, and `Coroutine.detach()` is the fire-and-forget form (launch and drop
   the handle). `Coroutine.yield()` yields cooperatively,
-  `Coroutine.is_coroutine()` reports fiber context, and
-  `Coroutine(fn(args)).start_on(buf)` is validated at compile time to require a
-  fixed-size array stack buffer (>= 16 KB); the buffer argument is then
-  dropped, so the fiber runs on a heap stack. The caller-provided-stack
-  execution is the one open gap (the buffer's storage and byte size have no
-  representation in a method body yet; see FOLLOWUP.md,
-  "`Coroutine.start_on(buf)` runs on a heap stack").
+  and `Coroutine.is_coroutine()` reports fiber context. (`start_on(buf)`, a
+  caller-provided stack, was removed — it ran on a heap stack anyway; see
+  FOLLOWUP.md, "Caller-provided coroutine stacks".)
   `Coroutine.set_cooperative(true)` runs fibers on the
   calling thread and starts no worker threads: they execute at would-block
   waits or process exit (single-threaded/bare-metal mode). A fiber spawned
@@ -407,10 +403,6 @@ decisions, with the paths not taken:
   library's companion C file; the emission is compiler-owned text, but
   keyed on the library's bodies, which achieves the goal (link/emission is
   the library's concern) without relocating the runtime.
-- **`Coroutine.start_on`'s buffer remains checker-validated, not yet
-  executable.** The gap and its fix (storage for no-init `T[N]`
-  declarations; a compile-time byte-size representation in a method body)
-  are in FOLLOWUP.md.
 
 ## No function coloring
 
@@ -604,10 +596,9 @@ shipped; what remains, in rough value order:
   `wait_for_io` (or a wepoll-style shim).
 - **`Coroutine.dump_all()`.** Debug aid: backtrace-per-fiber, scheduler
   visibility.
-- **`start_on` storage.** The caller-provided-stack path is validated at
-  compile time but executes on a heap stack until no-init `T[N]`
-  declarations materialize storage and method bodies can see a parameter's
-  compile-time byte size (see FOLLOWUP.md).
+- **Caller-provided stacks.** An embedded/no-heap `start_on(buf)` needs
+  no-init `T[N]` storage and a parameter's compile-time byte size first
+  (see FOLLOWUP.md, "Caller-provided coroutine stacks").
 - **`await` sugar.** Shelved by design — `.result()` inside a fiber IS the
   await point; a keyword would be decorative (see "No function coloring").
   Valid only as `await <Awaitable>` ≡ `.wait()` if grep-ability is ever

@@ -295,7 +295,7 @@ self.add_btn.on_click(func () {
 ```
 
 `.on_<event>(closure)` is checker-interpreted (the name-keyed precedent is
-the `Coroutine.start_on` rewrite): no code executes at a registration site.
+the `Nursery.start` escape hatch): no code executes at a registration site.
 Routing is by precedence:
 
 1. **Declared event API** — the receiver declares

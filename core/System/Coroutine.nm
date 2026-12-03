@@ -11,21 +11,16 @@
 // next runnable coroutine.
 //
 // Like Thread, a Coroutine construction is a real value: it can be stored and
-// started later (`var f = Coroutine(work(n))`, then `f.start()` or
-// `f.start_on(buf)`), and destroying an unstarted Coroutine is a programming
+// started later (`var f = Coroutine(work(n))`, then `f.start()`), and destroying an unstarted Coroutine is a programming
 // error that #destroy reports and aborts on (must-start — the library
 // pattern from ASYNC.md).
-//
-// `Coroutine(fn(args)).start_on(buf)` runs the coroutine on a caller-provided
-// fixed-size array stack (>= 16 KB) — the embedded/no-heap path.
 //
 // `Coroutine.set_cooperative(true)` (before the first spawn) runs coroutines on the
 // calling thread and never starts worker threads — a cooperative,
 // single-threaded runtime for bare-metal targets.
 //
-// The constructor and `.start_on(buf)` are compiler-special-cased (they
-// need the per-site spawn/trampoline machinery and the buffer's compile-time
-// byte size); `.start()` is a regular method over the runtime seam — it
+// The constructor is compiler-special-cased (it needs the per-site
+// spawn/trampoline machinery); `.start()` is a regular method over the runtime seam — it
 // reads the packed handles from the instance's fields and drives the
 // scheduler. The runtime (scheduler, context switch) lives in the build's
 // emitted companion C — see build_fiber_spawn.
@@ -58,7 +53,7 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 	 * Runtime handle (internal).
 	 **/
 	// The packed task closure (a `struct nomen_closure *`); owned by this
-	// value until start/start_on/nursery.start transfers it to the runtime.
+	// value until start/nursery.start transfers it to the runtime.
 	internal var uint64 task = 0
 	/**
 	 * Runtime handle (internal).
@@ -76,7 +71,7 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 	/**
 	 * Whether the call has been started (or detached).
 	 **/
-	// Must-start flag: set by .start() / .start_on(buf) / nursery.start.
+	// Must-start flag: set by .start() / nursery.start.
 	pub var started = false
 	/**
 	 * Runtime handle (internal).

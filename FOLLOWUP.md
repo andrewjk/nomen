@@ -181,19 +181,14 @@ ABI to carry result ownership so the adapter can transfer vs duplicate
 exactly, or reject an opaque string-returning closure with a diagnostic
 (forcing a lambda literal whose captures the compiler can see).
 
-## `Coroutine.start_on(buf)` runs on a heap stack (spec/impl gap; last name-keyed launch site)
+## Caller-provided coroutine stacks (`start_on`, removed)
 
-The async migration made `Thread.start`/`.detach` and `Coroutine.start`
-ordinary library methods, but `Coroutine.start_on(buf)` remains special-cased:
-the checker validates the compile-time stack buffer (`check_spawn_start_on`
-— fixed-size array, ≥ 16 KB) and then REWRITES the access to the ordinary
-`Coroutine.start`, dropping the buffer argument (the checker's
-`target_type.name === "Coroutine" && node.name === "start_on"` arm in
-`src/check/check_access_node.ts`). The
-fiber therefore runs on a HEAP stack, never the caller's buffer — on both
-backends, and it always did. SPEC.md and docs/ASYNC.md now state that
-outright (the old "caller-provided fixed-size array stack" description was
-corrected 2026-11-25); what remains below is the implementation.
+`Coroutine(...).start_on(buf)` was removed: the checker validated a
+fixed-size ≥ 16 KB buffer, then rewrote the call to the ordinary
+`Coroutine.start` and dropped the buffer, so the coroutine always ran on a
+heap stack. A call now errors and points at `.start()`
+(`src/check/check_access_node.ts`). To bring an embedded/no-heap path back,
+two things are needed first:
 
 Two things are missing to make it real:
 
@@ -205,16 +200,15 @@ Two things are missing to make it real:
    explicit zero-init/`uninit T[N]` spelling).
 
 2. **A method-body representation of the buffer's compile-time byte size.**
-   `Coroutine.start_on`'s raw body needs `len * sizeof(elem)` (strings are the
+   A `start_on` raw body would need `len * sizeof(elem)` (strings are the
    16-byte fat pair, everything else one word). A method signature has no
    way to accept "any fixed array, byte size known at compile time": no
    sized-array parameter form, and no `T_SIZE`-style substitution for a
    parameter's element size.
 
 When both exist: declare `start_on` as a real `Coroutine` method over the
-runtime seam (mirroring `Thread.start`'s body), delete the checker
-rewrite, and the last name-keyed launch dispatch is gone. It can stay
-Coroutine-specific (embedded/no-heap path); `Spawnable<T>`'s surface remains
+runtime seam (mirroring `Thread.start`'s body) and drop the removal error.
+It can stay Coroutine-specific; `Spawnable<T>`'s surface remains
 `start`/`detach`.
 
 ## aarch64 code-quality notes

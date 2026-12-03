@@ -34,7 +34,7 @@ import { emit_closure_env_type } from "./utils/closure_env.ts";
  * over that environment (the same ABI every lambda lowers to; the runtime's
  * submit/fiber/detach seams all speak it since Phase 3a). The expression
  * yields a heap instance carrying the handles — a real, storable value
- * whose launch (`.start()` / `.detach()` / `.start_on(buf)` / a nursery's
+ * whose launch (`.start()` / `.detach()` / a nursery's
  * `.start(...)` for the library flavors; the class's own launch methods for
  * a user primitive) submits the packed closure and transfers the handles
  * out of the instance.

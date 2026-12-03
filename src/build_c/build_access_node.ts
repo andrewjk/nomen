@@ -686,9 +686,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				return;
 			}
 			// Thread.start / Thread.detach / Coroutine.start are ordinary
-			// methods on the library classes (ASYNC.md);
-			// start_on's checker rewrites it to start after validating the
-			// stack buffer.
+			// methods on the library classes (ASYNC.md).
 			// Escape hatch: `nursery.start(Thread(fn(args)))` — the single
 			// parameter is the Thread construction (or a Thread-typed
 			// expression); launch its packed closure and register the future

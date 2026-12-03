@@ -5862,31 +5862,6 @@ The spawns ride the `async` nursery: `ch` crosses as a checked region
 borrow (the join at the closing brace bounds it), and the block joins
 both coroutines before `main` continues.
 
-`start_on(buf)` requires a fixed-size array buffer of at least 16 KB (the
-fixed-array shape and the size minimum are checked at compile time). The
-buffer is **not used**: the call lowers to a plain `Coroutine.start` and the
-argument is dropped, so the coroutine runs on a heap stack either way. The
-caller-provided-stack path is unimplemented — it needs storage for a no-init
-`T[N]` declaration and a compile-time byte size for the parameter:
-
-```
-import System
-
-func work = (uint64 n) {
-    Console.write_line("ran")
-}
-
-pub func main = () {
-    var uint64[2048] stack_buf
-    var f = Coroutine(work(0)).start_on(stack_buf)
-    f.wait()
-}
-```
-
-`stack_buf` is advisory: the declaration only satisfies the validation (the
-no-init `T[N]` form does not materialize storage today), and the coroutine never
-sees it.
-
 `Coroutine.set_cooperative(true)` (before the first coroutine spawn) runs coroutines on
 the calling thread and never starts worker threads: coroutines execute when the
 main thread would block on a task (or at process exit). This is the

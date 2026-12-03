@@ -219,7 +219,7 @@ and residual list (full detail in `FOLLOWUP.md`, which is the tracker).
 - Live tracker: [`FOLLOWUP.md`](../FOLLOWUP.md) (all sections above
   have fuller entries there, plus unrelated remainders: ownership
   tracking through calls, container element fields, `Buffer` holes,
-  kill-trampoline teardown, `Coroutine.start_on`, aarch64 code quality).
+  kill-trampoline teardown, aarch64 code quality).
 - Language contract: `SPEC.md` (structs, `Box<T>`, `WeakHandle`, async
   argument rules, `Mutex`/`Channel` shape-menu entries).
 - Memory model: `docs/MEMORY.md`.

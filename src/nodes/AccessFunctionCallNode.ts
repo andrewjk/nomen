@@ -177,12 +177,6 @@ export default class AccessFunctionCallNode extends BaseNode {
 	/** Retired — see is_thread_start. */
 	is_fiber_start?: boolean;
 	/**
-	 * RETIRED with the pre-migration launch dispatch: `.start_on(buf)` is
-	 * checker-validated and rewritten to the ordinary `Coroutine.start` method
-	 * (docs/ASYNC.md). Kept only for old clone stamps.
-	 */
-	is_fiber_start_on?: boolean;
-	/**
 	 * For `nursery.spawn`: the spawned function's return type, captured during
 	 * checking (mirrors SpawnNode.function_return_type). Used by the build to
 	 * decide whether the trampoline captures a result and to type the Task.

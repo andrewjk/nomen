@@ -114,14 +114,10 @@ pub func main = () {
 		await build_and_check_output(input, "fiber_is_fiber", "main not fiber\nfiber is fiber\n", true);
 	});
 
-	test("start_on validates the buffer, then runs the fiber on a heap stack", async () => {
-		// 64 * 8 bytes would be too small; use a healthy fixed buffer. The
-		// buffer is COMPILE-TIME VALIDATED only — the call lowers to plain
-		// Coroutine.start and the argument is dropped, so this exercises the
-		// heap-stack execution path (SPEC.md, "Coroutine.start_on"). The >= 16 KB
-		// buffer still pushes the later frame offsets past the aarch64 imm12
-		// encodings — the large-frame access shims (asm_large_frame.ts) keep
-		// it assemblable.
+	test("a coroutine spawned from a large frame", async () => {
+		// The 16 KB local pushes the later frame offsets past the aarch64
+		// imm12 encodings — the large-frame access shims (asm_large_frame.ts)
+		// keep it assemblable.
 		const input = `
 import System
 
@@ -132,18 +128,19 @@ func work = (Channel<uint64> ch, uint64 n) {
 pub func main = () {
 	Coroutine.set_cooperative(true)
 	var ch = Channel<uint64>()
-	var uint64[2048] stack_buf
+	var uint64[2048] big
+	big.set(2047, 1)
 	async {
-		var f = Coroutine(work(ch, 21)).start_on(stack_buf)
-		var uint64 r = f.result_uint64()
+		var f = Coroutine(work(ch, 21)).start()
+		f.wait()
 		var uint64 v = ch.receive() !! 0
-		if v == 42 {
-			Console.write_line("start_on ok")
+		if v == 42 && big.at(2047) == 1 {
+			Console.write_line("large frame ok")
 		}
 	}
 }
 `;
-		await build_and_check_output(input, "fiber_start_on", "start_on ok\n", true);
+		await build_and_check_output(input, "fiber_large_frame", "large frame ok\n", true);
 	});
 
 	test("fibers spawned inside a nursery are joined at block exit", async () => {
@@ -280,7 +277,7 @@ pub func main = () {
 		expect(parsed.errors.some((e) => e.message.includes("owns heap memory"))).toBe(true);
 	});
 
-	test("start_on rejects a stack below the minimum", () => {
+	test("start_on was removed", () => {
 		const input = `
 import System
 
@@ -288,27 +285,13 @@ func work = (uint64 n) {
 }
 
 pub func main = () {
-	var uint64[64] tiny
-	Coroutine(work(0)).start_on(tiny)
+	var uint64[2048] stack_buf
+	Coroutine(work(0)).start_on(stack_buf)
 }
 `;
 		const parsed = parse_raw(input);
-		expect(parsed.errors.some((e) => e.message.includes("Coroutine stack too small"))).toBe(true);
-	});
-
-	test("start_on rejects a non-array stack", () => {
-		const input = `
-import System
-
-func work = (uint64 n) {
-}
-
-pub func main = () {
-	var uint64 not_a_stack = 7
-	Coroutine(work(0)).start_on(not_a_stack)
-}
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors.some((e) => e.message.includes("fixed-size array"))).toBe(true);
+		expect(parsed.errors.map((e) => e.message)).toContain(
+			"'start_on' was removed — a coroutine always runs on its own stack; use '.start()'",
+		);
 	});
 });

@@ -732,25 +732,6 @@ pub func main = () {
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("start_on validates the buffer but runs the fiber on a heap stack", () => {
-		// The start_on surface (fixed-array + >= 16 KB validation) compiles,
-		// but the buffer argument is dropped and the fiber runs on a heap
-		// stack — see SPEC.md and FOLLOWUP.md, "Coroutine.start_on(buf) runs on a
-		// heap stack".
-		const input = `
-func work = (uint64 n) {
-	Console.write_line("ran")
-}
-
-pub func main = () {
-	var uint64[2048] stack_buf
-	var f = Coroutine(work(0)).start_on(stack_buf)
-	f.wait()
-}
-`;
-		expect(compile_module(input)).toEqual([]);
-	});
-
 	test("cooperative mode defers execution to waits or exit", () => {
 		const input = `
 func background = (uint64 n) {

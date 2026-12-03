@@ -835,7 +835,7 @@ export function check_access_function_node(
 ): boolean {
 	// `self.<field>.on_<event>(closure)` — the handler desugar
 	// (docs/HANDLERS.md): checker-interpreted on control receivers (the
-	// name-keyed precedent is Coroutine.start_on below). The closure body is
+	// name-keyed precedent is Nursery.start below). The closure body is
 	// hoisted into a hidden method on the enclosing struct, the site checks
 	// into a dispatch arm on the synthesized `handle_clicks`, and the
 	// registration itself emits no code. `undefined` means "not a handler
@@ -852,25 +852,21 @@ export function check_access_function_node(
 	// Special-cased (rather than a real method on Nursery) because the spawn
 	// needs the per-site trampoline machinery. (Thread.start / Coroutine.start
 	// are ordinary library methods — docs/ASYNC.md; only this escape hatch
-	// and Coroutine.start_on's compile-time stack-buffer validation remain
-	// special-cased.)
+	// remains special-cased.)
 	if (target_type.name === "Nursery" && node.name === "start") {
 		return check_nursery_spawn(node, status);
 	}
 
-	// `Coroutine(fn(args)).start_on(buf)` — the compile-time stack-buffer
-	// validation (fixed array, >= 16 KB) stays as the documented surface
-	// contract; the launch itself delegates to the ordinary Coroutine.start
-	// method (ASYNC.md — the caller-buffer storage story does not
-	// exist yet, so the fiber runs on a heap stack exactly as before the
-	// migration).
+	// `Coroutine(...).start_on(buf)` was removed: it validated a caller stack
+	// buffer, then ran the coroutine on a heap stack anyway. Name the
+	// replacement rather than a bare "not found".
 	if (target_type.name === "Coroutine" && node.name === "start_on") {
-		if (!check_spawn_start_on(target, target_type, node, status)) {
-			return false;
-		}
-		node.name = "start";
-		node.params = [];
-		// Fall through: the rewritten call resolves as the ordinary method.
+		add_error(
+			status,
+			"'start_on' was removed — a coroutine always runs on its own stack; use '.start()'",
+			node.start,
+		);
+		return false;
 	}
 
 	// Thread.start / Thread.detach / Coroutine.start resolve as ordinary methods
@@ -2096,60 +2092,6 @@ function check_nursery_spawn(node: AccessFunctionCallNode, status: CheckStatus):
 		monomorphize(task_struct, [result_type_arg], status);
 	}
 
-	return true;
-}
-
-/**
- * Validate a `Coroutine(fn(args)).start_on(buf)` call's stack buffer (see
- * ASYNC.md): a fixed-size array of at least 16 KB. The caller rewrites the
- * access to the ordinary Coroutine.start afterwards — this function is
- * validation only.
- */
-function check_spawn_start_on(
-	target: BaseNode,
-	target_type: Type,
-	node: AccessFunctionCallNode,
-	status: CheckStatus,
-): boolean {
-	// The receiver is the magic constructor (the chained form
-	// `Coroutine(fn(args)).start_on(buf)`) or any Coroutine-typed expression.
-	if (node.params.length !== 1) {
-		add_error(
-			status,
-			`start_on expects a stack buffer argument, e.g. Coroutine(work(n)).start_on(buf)`,
-			node.start,
-		);
-		return false;
-	}
-	const buf_type = type_from_value_node(node.params[0], status);
-	if (!buf_type.is_array) {
-		add_error(
-			status,
-			`start_on expects a fixed-size array stack buffer (T[N]), got ${buf_type.name || "<unknown>"}`,
-			node.params[0].start,
-		);
-		return false;
-	}
-	const elem_size = buf_type.name === "string" ? 16 : 8;
-	const len_node = buf_type.length;
-	const len =
-		len_node && len_node.node_type === "value" ? parseInt((len_node as ValueNode).value, 10) : NaN;
-	if (Number.isNaN(len)) {
-		add_error(
-			status,
-			"start_on expects a fixed-size array (T[N]); the length must be known at compile time",
-			node.params[0].start,
-		);
-		return false;
-	}
-	if (len * elem_size < 16384) {
-		add_error(
-			status,
-			`Coroutine stack too small: ${len * elem_size} bytes, minimum is 16384`,
-			node.params[0].start,
-		);
-		return false;
-	}
 	return true;
 }
 
