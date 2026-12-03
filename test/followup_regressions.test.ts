@@ -1239,4 +1239,32 @@ for x of v.items {
 `;
 		await build_and_check_output(input, "recursive_mv_list", "1 2", false, { js: true });
 	});
+
+	test("a field typed by a static factory call is known before the struct", async () => {
+		const input = `
+func show = (ref Page pages, out int) {
+	return pages.input.n
+}
+
+var pages = Page()
+Console.write("\\{show(ref pages)}")
+
+mv struct Page {
+	pub mv input = Value.object()
+}
+
+mv struct Value {
+	var n = 0
+
+	pub func object = (mv out Value) {
+		var v = Value()
+		v.n = 7
+		return v
+	}
+}
+`;
+		// No js: block-local structs used before their declaration hit the
+		// `X_type` const's temporal dead zone (FOLLOWUP).
+		await build_and_check_output(input, "factory_field_type", "7");
+	});
 });

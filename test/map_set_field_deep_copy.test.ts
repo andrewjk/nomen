@@ -16,7 +16,7 @@ import { parse_raw } from "./parse_with_imports";
 describe("Map member in a List element", () => {
 	test("read back owns an independent Map", async () => {
 		const input = `
-struct Holder {
+mv struct Holder {
 	mv data = Map<string, int>()
 }
 
@@ -37,7 +37,7 @@ Console.write("still=\\{again.data.get_or_panic("k")}\\n")
 describe("Set member in a List element", () => {
 	test("read back owns an independent Set", async () => {
 		const input = `
-struct Holder {
+mv struct Holder {
 	mv data = Set<int>()
 }
 

@@ -14,7 +14,7 @@ import build_and_check_output from "./build_and_check_output";
 describe("Buffer member in a List element", () => {
 	test("read back owns an independent Buffer", async () => {
 		const input = `
-struct Holder {
+mv struct Holder {
 	mv buf = Buffer<int>()
 }
 
@@ -32,7 +32,7 @@ Console.write("cap=\\{loaded.buf.cap}\\n")
 
 	test("nested List member still deep-copies alongside a Buffer member", async () => {
 		const input = `
-struct Holder {
+mv struct Holder {
 	mv buf = Buffer<int>()
 	mv vals = List<int>()
 }

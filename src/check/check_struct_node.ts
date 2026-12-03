@@ -1,4 +1,6 @@
 import add_error from "../add_error.ts";
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
+import type AccessNode from "../nodes/AccessNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -626,6 +628,27 @@ function infer_field_type_from_value(
 	if (value.node_type === "value") {
 		return type_from_value((value as ValueNode).value, status);
 	}
+	// A static factory call (`mv input = Value.object()`): the method's
+	// declared return type, when it names a type outright. Without it the
+	// field stayed untyped until its struct was checked, so a function
+	// checked earlier saw "Unknown target" at `pages.input`.
+	if (value.node_type === "access") {
+		const access = value as AccessNode;
+		if (access.target.node_type !== "value" || access.access.node_type !== "access_func") {
+			return null;
+		}
+		const owner = status.structs.find(
+			(s) => s.name === (access.target as ValueNode).value && !s.is_generic,
+		);
+		const name = (access.access as AccessFunctionCallNode).name;
+		const methods = owner?.functions.filter((f) => f.name === name) ?? [];
+		const ret = methods[0]?.return_type;
+		if (!ret?.name || methods[0].params.some((p) => p.is_self_param)) return null;
+		if (methods.some((f) => f.return_type?.name !== ret.name)) return null;
+		const t = new Type(ret.name);
+		if (ret.type_args?.length) t.type_args = ret.type_args;
+		return t;
+	}
 	return null;
 }
 
@@ -660,9 +683,6 @@ export function resolve_struct_field_types(status: CheckStatus, only?: Set<strin
 			const t = infer_field_type_from_value(field.value, status);
 			if (t?.name) field.type = t;
 		}
-		// A block-local pass (`only`) just types the fields; the rest runs
-		// when the struct is checked, as it always has.
-		if (only) continue;
 		if (struct.is_generic) continue;
 		rewrite_generic_buffer_fields(struct, status);
 		// Mark auto-init params of mv-struct fields as `mv` upfront for

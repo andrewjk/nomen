@@ -87,10 +87,11 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		// functions checked before the struct that declares them (notably user
 		// code that runs before the appended System library).
 		resolve_struct_field_types(status);
-	} else if (names.deferred_returns?.length && names.structs.size) {
+	} else if (names.structs.size) {
 		// A block-local struct (declared in a function body) gets the same
-		// upfront field typing before a sibling function's return type is
-		// specialized over it.
+		// upfront field typing, so a sibling function checked before it
+		// sees its inferred fields and a return type specialized over it
+		// is sized correctly.
 		resolve_struct_field_types(status, names.structs);
 	}
 	for (const func of names.deferred_returns ?? []) {
