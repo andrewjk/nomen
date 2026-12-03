@@ -160,6 +160,32 @@ test("join for a test file resolves a src/ namespace import", () => {
 	}
 });
 
+test("importing a child namespace loads its parent's own files", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-parent-ns-"));
+	try {
+		fs.mkdirSync(path.join(root, "src", "Core", "Neon"), { recursive: true });
+		fs.mkdirSync(path.join(root, "src", "Core", "Other"), { recursive: true });
+		fs.writeFileSync(
+			path.join(root, "src", "main.nm"),
+			'import System\nimport Core::Neon\npub func main = (Init init) {\n\tConsole.write_line("hi")\n}\n',
+		);
+		fs.writeFileSync(path.join(root, "src", "Core", "base.nm"), "pub func core_base = () {}\n");
+		fs.writeFileSync(
+			path.join(root, "src", "Core", "Neon", "a.nm"),
+			"import Core\npub func neon_a = () {}\n",
+		);
+		fs.writeFileSync(path.join(root, "src", "Core", "Other", "b.nm"), "pub func other_b = () {}\n");
+
+		const input = join(path.join(root, "src", "main.nm"), undefined);
+		expect(input).toContain("pub func neon_a");
+		expect(input).toContain("pub func core_base");
+		// Only the ancestors' own files: a sibling namespace stays out.
+		expect(input).not.toContain("pub func other_b");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("join for a regular program does not strip main", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-prog-"));
 	try {

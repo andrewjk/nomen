@@ -355,24 +355,50 @@ function add_source(
 		}
 		if (is_dir) {
 			// A file importing the namespace folder it lives in is a self-import:
-			// everything in that folder is already gathered as siblings.
-			if (is_within(source_path, dir_path)) {
+			// everything in that folder is already gathered as siblings. (A
+			// child namespace importing its PARENT is not: the parent's own
+			// files are a different folder.)
+			if (path.dirname(source_path) === dir_path) {
 				console.error(
 					`[joiner] warning: ${source_path} imports its own namespace ('${trimmed}') — skipped`,
 				);
 				return "";
 			}
-			let names: string[];
-			try {
-				names = fs.readdirSync(dir_path);
-			} catch {
-				return match;
+			// A namespace sees its parents' names, so `import Core::Neon` also
+			// loads `Core`'s own files (each ancestor folder's `.nm` files, not
+			// its other children) — without them `Core::Neon` failed on every
+			// parent name unless the program imported `Core` too.
+			for (let depth = 1; depth <= rel_segments.length; depth++) {
+				const folder_rel = rel_segments.slice(0, depth).join("/");
+				const folder = path.resolve(import_root, folder_rel);
+				if (path.dirname(source_path) === folder) continue;
+				let names: string[];
+				try {
+					if (!fs.statSync(folder).isDirectory()) continue;
+					names = fs.readdirSync(folder);
+				} catch {
+					continue;
+				}
+				for (const name of names.sort()) {
+					if (!name.endsWith(".nm")) continue;
+					const import_file_path = `./${folder_rel}/${name}`;
+					if (!inputs.has(input_key(import_root, import_file_path))) {
+						add_source(import_root, import_file_path, inputs, lib_path, visited);
+					}
+				}
 			}
-			for (const name of names.sort()) {
-				if (!name.endsWith(".nm")) continue;
-				const import_file_path = rel ? `./${rel}/${name}` : `./${name}`;
-				if (!inputs.has(input_key(import_root, import_file_path))) {
-					add_source(import_root, import_file_path, inputs, lib_path, visited);
+			if (!rel) {
+				let names: string[];
+				try {
+					names = fs.readdirSync(dir_path);
+				} catch {
+					return match;
+				}
+				for (const name of names.sort()) {
+					if (!name.endsWith(".nm")) continue;
+					if (!inputs.has(input_key(import_root, `./${name}`))) {
+						add_source(import_root, `./${name}`, inputs, lib_path, visited);
+					}
 				}
 			}
 			return match;
