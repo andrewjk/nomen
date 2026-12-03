@@ -1103,4 +1103,42 @@ Console.write(pick(ref defs, 401) + " " + pick(ref defs, 500))
 			js: true,
 		});
 	});
+
+	// A function's `out List<ErrorDef>` return type was specialized while the
+	// structs were still being gathered, before ErrorDef's inferred
+	// `List<Matcher>` field had a type: Buffer<ErrorDef>'s raw strides used a
+	// 32-byte slot for a 64-byte struct.
+	test("copy an mv struct with a nested list out of a list", async () => {
+		const input = `
+mv struct Matcher {
+	var status = 0
+	mv body_values = List<string>()
+}
+
+mv struct ErrorDef {
+	mv tag = ""
+	mv matchers = List<Matcher>()
+}
+
+func make_defs = (out List<ErrorDef>) {
+	var ds = List<ErrorDef>()
+	var i = 0
+	while i < 3; i += 1 {
+		var d = ErrorDef()
+		d.tag = "t\\{i}"
+		var m = Matcher()
+		m.body_values.push("v\\{i}")
+		d.matchers.push(mv m)
+		ds.push(mv d)
+	}
+	return ds
+}
+
+var ds = make_defs()
+const def = ds.at_or_panic(1)
+const m = def.matchers.at_or_panic(0)
+Console.write(def.tag.copy() + " " + m.body_values.at_or_panic(0))
+`;
+		await build_and_check_output(input, "nested_list_copy_out", "t1 v1", false, { audit: true });
+	});
 });

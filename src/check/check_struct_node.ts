@@ -651,8 +651,9 @@ function infer_field_type_from_value(
  * its side effects; check_struct_node later skips already-resolved fields, so
  * each field is resolved exactly once.
  */
-export function resolve_struct_field_types(status: CheckStatus) {
+export function resolve_struct_field_types(status: CheckStatus, only?: Set<string>) {
 	for (const struct of status.structs) {
+		if (only && !only.has(struct.name)) continue;
 		for (const field of struct.fields) {
 			if (field.type.name) continue;
 			if (!field.value) continue;

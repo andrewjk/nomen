@@ -87,7 +87,16 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		// functions checked before the struct that declares them (notably user
 		// code that runs before the appended System library).
 		resolve_struct_field_types(status);
+	} else if (names.deferred_returns?.length && names.structs.size) {
+		// A block-local struct (declared in a function body) gets the same
+		// upfront field typing before a sibling function's return type is
+		// specialized over it.
+		resolve_struct_field_types(status, names.structs);
 	}
+	for (const func of names.deferred_returns ?? []) {
+		instantiate_generic_type(func.return_type, status);
+	}
+	names.deferred_returns = null;
 
 	// Pre-synthesize every struct's auto `#init` so a constructor call in a
 	// function checked BEFORE the struct resolves (the old synthesis ran at
@@ -512,6 +521,10 @@ interface BlockNames {
 	functions: Set<string>;
 	enums: Set<string>;
 	bitsets: Set<string>;
+	// While gathering: functions whose generic return type waits for
+	// `resolve_struct_field_types` before it is instantiated (null once
+	// flushed — later gathers instantiate at once).
+	deferred_returns?: FunctionNode[] | null;
 }
 
 function gather_structs(block: BlockNode, status: CheckStatus): BlockNames {
@@ -521,6 +534,7 @@ function gather_structs(block: BlockNode, status: CheckStatus): BlockNames {
 		functions: new Set<string>(),
 		enums: new Set<string>(),
 		bitsets: new Set<string>(),
+		deferred_returns: [],
 	};
 	gather_declarations(block.statements, block, status, names);
 	return names;
@@ -641,7 +655,14 @@ function gather_declarations(
 						}
 					}
 					func.return_type = materialize_type(func.return_type, status);
-					instantiate_generic_type(func.return_type, status);
+					// A generic return type over a struct declared in this
+					// block (`out List<ErrorDef>`) waits until the
+					// struct field types are resolved: instantiating now would
+					// specialize the raw `T_SIZE` strides against a struct
+					// whose inferred `List<…>` fields are still untyped (each
+					// counted as one word), undersizing every slot.
+					if (names.deferred_returns) names.deferred_returns.push(func);
+					else instantiate_generic_type(func.return_type, status);
 					// Gather-time parallel-length strip (see
 					// strip_param_length_equalities): callers checked before this
 					// function's statement walk must see the stripped
