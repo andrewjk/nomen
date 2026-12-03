@@ -833,11 +833,14 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					// actual fixes: a plain binding, or `Box<T>` if the alias
 					// (shared writes) was the point.
 					const sliceable = decl.type.name === "string" || decl.type.is_array;
+					const copy_read = element_copy_read_name(decl.value);
 					add_error(
 						status,
-						sliceable
-							? `'ref' binds an alias to a heap-resident instance (a Box<T>); use 'view' for a slice of '${decl.type.name}'`
-							: `'ref' binds an alias to a heap-resident instance (a Box<T>) — use a plain binding, or 'Box<${decl.type.name}>' if you need an alias`,
+						copy_read
+							? `'ref' can't alias the copy '${copy_read}' returns — borrow the element with '.at(i)', or use a plain binding`
+							: sliceable
+								? `'ref' binds an alias to a heap-resident instance (a Box<T>); use 'view' for a slice of '${decl.type.name}'`
+								: `'ref' binds an alias to a heap-resident instance (a Box<T>) — use a plain binding, or 'Box<${decl.type.name}>' if you need an alias`,
 						decl.start,
 					);
 				}
@@ -1642,6 +1645,21 @@ function ref_alias_source_name(
 		return value_from_value_node(value) || undefined;
 	}
 	return undefined;
+}
+
+/**
+ * The name of an element read that returns a COPY of the slot rather than
+ * borrowing it (`list.at_or_panic(i)`, `list.at_or(i, d)`) — `ref` over one
+ * of those names the slot-borrowing `.at(i)` instead of the Box advice.
+ */
+function element_copy_read_name(
+	value: import("../nodes/BaseNode.ts").default | undefined,
+): string | undefined {
+	if (!value || value.node_type !== "access") return undefined;
+	const call = (value as AccessNode).access;
+	if (call.node_type !== "access_func") return undefined;
+	const name = (call as AccessFunctionCallNode).name;
+	return name === "at_or_panic" || name === "at_or" || name === "at_or_null" ? name : undefined;
 }
 
 /**

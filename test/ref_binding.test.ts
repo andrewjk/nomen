@@ -284,6 +284,28 @@ ref P r = origin
 		expect(check(input)).toEqual(expected);
 	});
 
+	test("'ref' over a copying element read names '.at(i)'", () => {
+		const input = `
+import System
+
+mv struct Header {
+	mv name = ""
+}
+var hs = List<Header>()
+hs.push(Header())
+ref h = hs.at_or_panic(0)
+`;
+		const expected = [
+			test_error(
+				input,
+				"'ref' can't alias the copy 'at_or_panic' returns — borrow the element with '.at(i)', or use a plain binding",
+				9,
+				1,
+			),
+		];
+		expect(check(input)).toEqual(expected);
+	});
+
 	test("the 'view' slice suggestion is kept for sliceable sources", () => {
 		const input = `
 import System
