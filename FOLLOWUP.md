@@ -928,3 +928,10 @@ the end of the file. As a file-scope arrow body,
 `func t = (out string) => "line one⏎pub func main = () {}⏎done"` compiles and
 prints `line onepubfuncmain=(){}done`: the newlines and spaces are gone. It
 should be a clear error at the literal, or the newline should be kept.
+
+## thread_struct_fiber_store segfaulted once in a full run (aarch64)
+
+`test/thread_struct.test.ts` › "a stored Fiber can be started later
+(start_on too)" segfaulted once during a full-suite run (2026-12-03, on
+e587b2bf). It passed in 6 reruns of that test on its own. It looks like a
+flake under load, like tcp_scale; it needs a loop under load to reproduce.
