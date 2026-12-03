@@ -173,8 +173,8 @@ func fetch = (uint64 id) {
 
 pub func main = () {
 	async {
-		Thread(fetch(1)).start()
-		Thread(fetch(2)).start()
+		Coroutine(fetch(1)).start()
+		Coroutine(fetch(2)).start()
 	}
 }
 `;
@@ -409,7 +409,7 @@ func producer = (Channel<int> c) {
 pub func main = () {
 	var ch = Channel<int>()
 	async {
-		Thread(producer(ch)).start()
+		Coroutine(producer(ch)).start()
 	}
 	var v = ch.receive() !! 0
 }
@@ -426,7 +426,7 @@ func producer = (Channel<string> c) {
 pub func main = () {
 	var ch = Channel<string>()
 	async {
-		Thread(producer(ch)).start()
+		Coroutine(producer(ch)).start()
 	}
 	var s = ch.receive() !! ""
 }

@@ -429,11 +429,15 @@ func producer = (Channel<int> c) {
 }
 
 async {
-	Thread(producer(ch)).start()
+	Coroutine(producer(ch)).start()
 }
 
 const v = ch.receive() !! 0   // an int; .closed / .cancelled fall back
 ```
+
+Spawn waiting work (I/O, channels, other tasks) with `Coroutine(...)`: it parks
+instead of blocking, so thousands are cheap. Use `Thread(...)` for long
+CPU-bound work or calls that block without parking (foreign functions).
 
 `receive()` returns `T ! ChannelError`. The sender calls `close()` when done;
 queued values still arrive, then `.closed`. `for v of ch { … }` drains until

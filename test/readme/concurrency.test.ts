@@ -11,27 +11,9 @@ func fetch = (uint64 id) {
 
 pub func main = () {
     async {
-        Thread(fetch(1)).start()
-        Thread(fetch(2)).start()
-        Thread(fetch(3)).start()
-    }
-}
-`;
-		expect(compile_module(input)).toEqual([]);
-	});
-});
-
-describe("readme: concurrency — Task handle", () => {
-	test("Thread(...).start() returns a Task handle", () => {
-		const input = `
-func compute = (uint64 n) => n + 1
-
-pub func main = () {
-    async {
-        var t = Thread(compute(41)).start()
-        t.wait()
-        const r = t.result()
-        Console.write("\\{r}")
+        Coroutine(fetch(1)).start()
+        Coroutine(fetch(2)).start()
+        Coroutine(fetch(3)).start()
     }
 }
 `;
@@ -40,7 +22,7 @@ pub func main = () {
 });
 
 describe("readme: concurrency — Coroutine", () => {
-	test("a fiber parks while it waits", () => {
+	test("a coroutine parks while it waits", () => {
 		const input = `
 func compute = (uint64 n, out uint64) {
     return n + 1
@@ -50,6 +32,24 @@ pub func main = () {
     async {
         var f = Coroutine(compute(41)).start()
         const r = f.result()               // parks, not blocks
+        Console.write("\\{r}")
+    }
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});
+
+describe("readme: concurrency — Thread", () => {
+	test("Thread runs CPU-bound work on its own OS thread", () => {
+		const input = `
+func compute = (uint64 n) => n + 1
+
+pub func main = () {
+    async {
+        var t = Thread(compute(41)).start()
+        t.wait()
+        const r = t.result()
         Console.write("\\{r}")
     }
 }
@@ -68,7 +68,7 @@ func produce = (Channel<string> ch) {
 pub func main = () {
     var ch = Channel<string>()
     async {
-        Thread(produce(ch)).start()
+        Coroutine(produce(ch)).start()
     }
     Console.write_line(ch.receive() !! "")   // "ping"
 }

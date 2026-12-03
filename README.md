@@ -1095,33 +1095,19 @@ func fetch = (uint64 id) {
 
 pub func main = () {
     async {
-        Thread(fetch(1)).start()
-        Thread(fetch(2)).start()
-        Thread(fetch(3)).start()
+        Coroutine(fetch(1)).start()
+        Coroutine(fetch(2)).start()
+        Coroutine(fetch(3)).start()
         // block does not exit until all three fetches finish
     }
 }
 ```
 
-Spawn on an OS thread with `Thread(...)`, or on a lightweight coroutine with
-`Coroutine(...)`. Both return the same `Task<T>` handle for waiting on, reading, or
+`Coroutine(...)` runs a call on a lightweight coroutine — the right choice for
+work that waits on I/O, channels or other tasks. A coroutine **parks** while it
+waits instead of blocking its worker, so thousands of waiting tasks cost stacks,
+not threads. `.start()` returns a `Task<T>` handle for waiting on, reading, or
 cancelling the call:
-
-```nomen
-func compute = (uint64 n) => n + 1
-
-pub func main = () {
-    async {
-        var t = Thread(compute(41)).start()
-        t.wait()
-        const r = t.result()
-        Console.write("\{r}")
-    }
-}
-```
-
-A `Coroutine` **parks** while it waits instead of blocking its worker, so thousands
-of waiting tasks cost stacks, not threads:
 
 ```nomen
 func compute = (uint64 n, out uint64) {
@@ -1132,6 +1118,23 @@ pub func main = () {
     async {
         var f = Coroutine(compute(41)).start()
         const r = f.result()               // parks, not blocks
+        Console.write("\{r}")
+    }
+}
+```
+
+For long CPU-bound work, or a call that blocks without parking (a foreign
+function, a blocking system call), use `Thread(...)`: the same call shape and
+`Task<T>` handle, on its own OS thread, so it never holds up the coroutines:
+
+```nomen
+func compute = (uint64 n) => n + 1
+
+pub func main = () {
+    async {
+        var t = Thread(compute(41)).start()
+        t.wait()
+        const r = t.result()
         Console.write("\{r}")
     }
 }
@@ -1150,7 +1153,7 @@ func produce = (Channel<string> ch) {
 pub func main = () {
     var ch = Channel<string>()
     async {
-        Thread(produce(ch)).start()
+        Coroutine(produce(ch)).start()
     }
     Console.write_line(ch.receive() !! "")   // "ping"
 }

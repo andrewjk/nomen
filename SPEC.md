@@ -5286,7 +5286,7 @@ func producer = (Channel<int> c) {
 }
 
 async {
-    Thread(producer(ch)).start()
+    Coroutine(producer(ch)).start()
 }
 
 var v = ch.receive() !! 0   // blocks until ready; v is an int
@@ -5375,7 +5375,7 @@ func producer = (Channel<string> c) {
 }
 
 async {
-    Thread(producer(ch)).start()
+    Coroutine(producer(ch)).start()
 }
 
 var s = ch.receive() !! ""   // blocks until ready; s is an owned string
@@ -5570,6 +5570,13 @@ conversation does not. In a browser every start fails with `unsupported`.
 Nomen's concurrency model is **structured concurrency via nurseries**: every
 concurrent split must rejoin before its lexical scope exits. See
 [ASYNC.md](docs/ASYNC.md) for the full design and rationale.
+
+**Choosing a spawn.** Use `Coroutine(...)` for work that waits — on I/O,
+channels, locks or other tasks. A waiting coroutine parks and frees its
+worker, so thousands of them are cheap. Use `Thread(...)` for long CPU-bound
+work, or for a call that blocks without parking (a foreign function, a
+blocking system call): it gets its own OS thread, so it never holds up the
+coroutines. Both take the same deferred call and return the same `Task<T>`.
 
 ### Sendable
 
@@ -5916,8 +5923,8 @@ func fetch = (uint64 id) {
 }
 
 async {
-    Thread(fetch(1)).start()
-    Thread(fetch(2)).start()
+    Coroutine(fetch(1)).start()
+    Coroutine(fetch(2)).start()
     Thread(fetch(3)).start()
     // block does not exit until all three fetches finish
 }
