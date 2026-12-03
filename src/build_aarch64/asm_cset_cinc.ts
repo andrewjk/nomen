@@ -18,9 +18,9 @@
  * Kill-switch: `set_cset_cinc_enabled(false)` returns the text unchanged.
  */
 
-import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
 import {
-	analyze_function_at,
+	analyze_function_at_lines,
 	function_chunk_start,
 	type Analysis,
 } from "./asm_cycle_dead_moves.ts";
@@ -125,11 +125,16 @@ export function find_cinc_candidates(lines: string[]): CincCandidate[] {
 
 /** Phase entry — fold every provable cset+add carry pair. */
 export function fold_cset_cinc(code: string): string {
-	if (!cinc_on) return code;
-	if (!code.includes("cset")) return code;
-	const lines = split_lines(code);
+	return join_lines(fold_cset_cinc_lines(split_lines(code)));
+}
+
+/** fold_cset_cinc over lines: returns `input` itself when nothing changed. */
+export function fold_cset_cinc_lines(input: string[]): string[] {
+	if (!cinc_on) return input;
+	if (!lines_include(input, "cset")) return input;
+	const lines = input.slice();
 	const cands = find_cinc_candidates(lines);
-	if (cands.length === 0) return code;
+	if (cands.length === 0) return input;
 	const drop = new Set<number>();
 	const replace = new Map<number, string>();
 	const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
@@ -146,7 +151,7 @@ export function fold_cset_cinc(code: string): string {
 		const chunk = function_chunk_start(lines, c.add_idx);
 		let entry = chunk_memo.get(chunk);
 		if (entry === undefined) {
-			entry = analyze_function_at(code, c.add_idx);
+			entry = analyze_function_at_lines(input, c.add_idx);
 			chunk_memo.set(chunk, entry);
 		}
 		if (!entry) continue;
@@ -160,5 +165,5 @@ export function fold_cset_cinc(code: string): string {
 		if (drop.has(i)) continue;
 		out.push(replace.get(i) ?? lines[i]);
 	}
-	return join_lines(out);
+	return out;
 }

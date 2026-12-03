@@ -61,7 +61,12 @@ const MOV_IMM_RE = /^(\s*)mov (x|w)([0-9]+), #(-?\d+)$/;
 const LDR_POOL_RE = /^(\s*)ldr (x[0-9]+), =(-?\d+)$/;
 
 export function expand_large_mov_immediates(code: string): string {
-	const lines = split_lines(code);
+	return join_lines(expand_large_mov_immediates_lines(split_lines(code)));
+}
+
+/** expand_large_mov_immediates over lines: returns `input` itself when nothing changed. */
+export function expand_large_mov_immediates_lines(input: string[]): string[] {
+	const lines = input.slice();
 	for (let i = 0; i < lines.length; i++) {
 		const m = MOV_IMM_RE.exec(lines[i]);
 		if (m) {
@@ -87,5 +92,5 @@ export function expand_large_mov_immediates(code: string): string {
 			.map((line) => `${indent}${line}`)
 			.join("\n");
 	}
-	return join_lines(lines);
+	return lines;
 }

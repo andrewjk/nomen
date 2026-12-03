@@ -13,8 +13,8 @@ import { has_string_fields, owns_strings_uniformly } from "../../build_common/ha
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
-import type BuildStatus from "../BuildStatus.ts";
 import { needs_full_drop } from "../build_struct_node.ts";
+import type BuildStatus from "../BuildStatus.ts";
 import { ensure_box_clone } from "./box_clone.ts";
 
 /**

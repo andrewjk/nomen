@@ -115,7 +115,11 @@ function is_pow2(n: number): number | undefined {
 }
 
 export function fold_asm_constants(asm: string): string {
-	const lines = split_lines(asm);
+	return join_lines(fold_asm_constants_lines(split_lines(asm)));
+}
+
+/** fold_asm_constants over lines (read only; returns a fresh array). */
+export function fold_asm_constants_lines(lines: string[]): string[] {
 	const out: string[] = [];
 	const defs = new Map<string, number>();
 
@@ -300,5 +304,5 @@ export function fold_asm_constants(asm: string): string {
 		i++;
 	}
 
-	return join_lines(out);
+	return out;
 }

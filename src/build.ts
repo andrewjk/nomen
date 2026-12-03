@@ -1,35 +1,35 @@
-import { coalesce_copies } from "./build_aarch64/asm_coalesce.ts";
-import { fold_cset_cinc } from "./build_aarch64/asm_cset_cinc.ts";
-import { eliminate_dead_cycle_moves } from "./build_aarch64/asm_cycle_dead_moves.ts";
-import { expand_far_adr_addresses } from "./build_aarch64/asm_expand_adr.ts";
-import { expand_large_mov_immediates } from "./build_aarch64/asm_expand_mov.ts";
-import { fold_64bit_arithmetic } from "./build_aarch64/asm_fold64.ts";
-import { eliminate_dead_fp_values } from "./build_aarch64/asm_fp_dce.ts";
-import { convert_loop_invariant_branches } from "./build_aarch64/asm_if_convert.ts";
-import { rewrite_large_frame_offsets } from "./build_aarch64/asm_large_frame.ts";
-import { inline_tiny_leaf_calls } from "./build_aarch64/asm_leaf_call_inline.ts";
-import { keep_leaf_slots_in_registers } from "./build_aarch64/asm_leaf_param_regs.ts";
+import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
+import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
+import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
+import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
+import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
+import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
+import { eliminate_dead_fp_values_lines } from "./build_aarch64/asm_fp_dce.ts";
+import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
+import { rewrite_large_frame_offsets_lines } from "./build_aarch64/asm_large_frame.ts";
+import { inline_tiny_leaf_calls_lines } from "./build_aarch64/asm_leaf_call_inline.ts";
+import { keep_leaf_slots_in_registers_lines } from "./build_aarch64/asm_leaf_param_regs.ts";
 import {
-	convert_float_selects,
-	eliminate_duplicate_fpr_loads,
+	convert_float_selects_lines,
+	eliminate_duplicate_fpr_loads_lines,
 } from "./build_aarch64/asm_load_cse.ts";
 import { localize_labels } from "./build_aarch64/asm_local_labels.ts";
-import { fold_logical_immediates } from "./build_aarch64/asm_logical_imm.ts";
-import { promote_loop_slots } from "./build_aarch64/asm_loop_promote.ts";
+import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
+import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
 import {
-	eliminate_dead_copy_moves,
-	eliminate_redundant_widen_masks,
-	optimize_frame_slots,
+	eliminate_dead_copy_moves_lines,
+	eliminate_redundant_widen_masks_lines,
+	optimize_frame_slots_lines,
 	run_float_forwarding,
 } from "./build_aarch64/asm_opt.ts";
-import { reduce_pointer_walks } from "./build_aarch64/asm_pointer_walk.ts";
+import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants } from "./build_aarch64/asm_remat.ts";
-import { rehome_splice_registers } from "./build_aarch64/asm_splice_regs.ts";
-import { rehome_splice_slots } from "./build_aarch64/asm_splice_slots.ts";
-import { elide_stack_staging } from "./build_aarch64/asm_staging_elide.ts";
-import { unroll_loops_x2 } from "./build_aarch64/asm_unroll2.ts";
-import { elide_unused_saves } from "./build_aarch64/asm_unused_saves.ts";
+import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
+import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
+import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
+import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
+import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
 import { reset_decl_const_counters } from "./build_aarch64/build_declaration_node.ts";
@@ -63,7 +63,8 @@ import build_c_node from "./build_c/build_node.ts";
 import { reset_ns_tmp_counter } from "./build_c/build_operation_node.ts";
 import type BuildStatus from "./build_c/BuildStatus.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
-import { optimize_asm } from "./build_common/optimize_asm.ts";
+import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
+import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
 import { scan_borrow_returning_functions } from "./build_common/scan_borrow_returns.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
@@ -638,7 +639,23 @@ export default function build(
 		// asm_large_frame.ts).
 		// User symbols named like registers (`func b1`) — see asm_register_labels.ts.
 		status.code = rename_register_labels(status.code);
-		status.code = rewrite_large_frame_offsets(status.code);
+		// The passes below share ONE line array (asm_lines.ts): a pass returns
+		// its input array itself when it changed nothing, and a changed
+		// result is flattened (a pass may splice several lines into one
+		// entry, which the old text hand-off split apart). The two
+		// text-based passes go through join_lines/split_lines, which skip
+		// the join and split when the lines are unchanged.
+		let asm = split_lines(status.code);
+		const step = (pass: (lines: string[]) => string[]): void => {
+			const next = pass(asm);
+			if (next !== asm) asm = flat_lines(next);
+		};
+		const via_text = (pass: (code: string) => string): void => {
+			const text = join_lines(asm);
+			const next = pass(text);
+			if (next !== text) asm = split_lines(next);
+		};
+		step(rewrite_large_frame_offsets_lines);
 		// Release mode: run the optimization pipeline over the whole
 		// aarch64 program (constant folding/propagation, dead-branch folding,
 		// strength reduction, dead-code elimination, peepholes). This is the
@@ -647,33 +664,33 @@ export default function build(
 		// done in-codegen. Runs before audit wrapping so the `bl _malloc`
 		// rewrites below see unmodified call sites.
 		if (options.optimize) {
-			status.code = optimize_asm(status.code);
+			step(optimize_asm_lines);
 		}
 		// Phase-2 IR pass: frame-slot forwarding + dead-store elimination on
 		// the lifted assembly. Runs unconditionally so every build (and every
 		// test binary) exercises it; the validator below then re-checks the
 		// rewritten text.
-		status.code = optimize_frame_slots(status.code);
+		step(optimize_frame_slots_lines);
 		// Widen-mask elimination — `and xN, xN, #0xFF` after a zero-
 		// extending `ldrb wN` (the char→int comparison promotion) is an
 		// identity; tracked via per-register zero-extension facts.
-		status.code = eliminate_redundant_widen_masks(status.code);
+		step(eliminate_redundant_widen_masks_lines);
 		// Phase-2 sibling: float-bits forwarding — collapses the d0 call
 		// protocol's `fmov xN, dM … fmov dK, xN` crossings into direct
 		// d↔d moves (see asm_opt.ts). Same unconditional/validated contract.
-		status.code = run_float_forwarding(status.code);
+		via_text(run_float_forwarding);
 		// Duplicate-FPR-load elimination + single-arm float conditional-select
 		// conversion (see asm_load_cse.ts) — the scalar min-reduction idiom's
 		// duplicated `buf.load_float(l)` operands had no CSE off the peel
 		// path, and its `if s < acc` select was a branchy fcmp+branch+fmov.
 		// Straight-line, label- and store-invalidated, validated below.
-		status.code = eliminate_duplicate_fpr_loads(status.code);
-		status.code = convert_float_selects(status.code);
+		step(eliminate_duplicate_fpr_loads_lines);
+		step(convert_float_selects_lines);
 		// Dead copy-mv elimination — prunes `mov xD, xS` whose
 		// destination is never read (the x0 value protocol's staging
 		// leftovers, e.g. the `.at()` contract marker when the following
 		// field hop reads the pinned register directly).
-		status.code = eliminate_dead_copy_moves(status.code);
+		step(eliminate_dead_copy_moves_lines);
 		// Loop-carried slot promotion — renames an innermost call-free
 		// loop's read+write frame slots (the carry slots the allocator
 		// cannot hold: live into the header, low raw reads, function-wide
@@ -692,24 +709,24 @@ export default function build(
 		// Tiny leaf calls — a `bl` to a straight-line, register-only leaf
 		// (default constructors) becomes its body (asm_leaf_call_inline.ts).
 		// First, so the splice and leaf-slot passes see the call-free hosts.
-		status.code = inline_tiny_leaf_calls(status.code);
+		step(inline_tiny_leaf_calls_lines);
 		// Splice frame slots — a free-function splice's frame-homed string /
 		// ref params ride spare caller-saved registers through a call-free
 		// region (asm_splice_slots.ts).
-		status.code = rehome_splice_slots(status.code);
-		status.code = rehome_splice_registers(status.code);
+		step(rehome_splice_slots_lines);
+		step(rehome_splice_registers_lines);
 		// Leaf read-only slots — a call-free function's prologue-spilled,
 		// never-rewritten slot rides a spare caller-saved register for the
 		// whole body (asm_leaf_param_regs.ts).
-		status.code = keep_leaf_slots_in_registers(status.code);
-		status.code = promote_loop_slots(status.code);
+		step(keep_leaf_slots_in_registers_lines);
+		step(promote_loop_slots_lines);
 		// Copy coalescing + derivation memoization — substitutes read
 		// operands through register copies (the x0 staging protocol's
 		// writeback moves) and deletes redundant receiver-path
 		// re-derivations within a straight-line region (the flag-form
 		// carry `if` emits no branch, so accessor pairs share one region
 		// the statement-level pins cannot span).
-		status.code = coalesce_copies(status.code);
+		step(coalesce_copies_lines);
 		// Loop-invariant branch if-conversion (ASM_PLAN_7 tranche 1) — a
 		// two-arm if-diamond inside a validated cycle whose arms differ by
 		// ONE operand, with the predicate and both operands never defined
@@ -721,7 +738,7 @@ export default function build(
 		// merge also turns the cycle label-clean, so the dead-cycle-mv
 		// pass below can price the staging moves the diamond used to
 		// shield.
-		status.code = convert_loop_invariant_branches(status.code);
+		step(convert_loop_invariant_branches_lines);
 		// Constant rematerialization (ASM_PLAN_7 tranche 4) — float
 		// literal-pool loads (`adr xN, _float_op_K` + `ldr dM, [xN]`)
 		// become `fmov dM, #imm` (in place when the address staging register
@@ -731,7 +748,7 @@ export default function build(
 		// movz/movn range become mov immediates. Kills the per-iteration
 		// memory-materialized constant tax (the spectral-norm `1.0`
 		// receipt).
-		status.code = rematerialize_constants(status.code);
+		via_text(rematerialize_constants);
 		// Stack-staging elision (ASM_PLAN_7 tranche 5) — the emitter's
 		// push/pop staging pairs around computed indexes (`mov x1, x25` +
 		// `str x1, [sp, #-16]!` … `ldr x1, [sp], #16` + read) elide to a
@@ -740,7 +757,7 @@ export default function build(
 		// xV, and exact liveness proves xS dead after the consumer. Kills
 		// the 3-instruction staging tax per index computation (the
 		// spectral-norm receipt, ×2 paths).
-		status.code = elide_stack_staging(status.code);
+		step(elide_stack_staging_lines);
 		// Pointer-walk strength reduction (ASM_PLAN_7 tranche 6) — inside a
 		// validated cycle, a loop-invariant base indexed by the induction
 		// at a fixed scale (`[base, j, lsl #3]`) rewrites to a walked
@@ -748,24 +765,24 @@ export default function build(
 		// become unscaled `[w]`, and the latch adds a `w += stride` bump
 		// tracking the induction (clang's exact walked form — the index
 		// arithmetic leaves the loop body's memory ops entirely).
-		status.code = reduce_pointer_walks(status.code);
+		step(reduce_pointer_walks_lines);
 		// Carry-chain fold (PERFORMANCE §7 item 12) — `cset xT, cc` … `add xD,
 		// xA, xT` with no flag write, label or branch between becomes `cinc
 		// xD, xA, cc`; the cset goes when exact liveness proves xT dead.
 		// Multi-limb adds/subs read the carry straight from the flags.
-		status.code = fold_cset_cinc(status.code);
+		step(fold_cset_cinc_lines);
 		// Logical-immediate fold — `mov xK, #imm` + `and|orr|eor xD, xN, xK`
 		// becomes the immediate form when imm is an encodable bitmask (a
 		// staged 0x80000000 would otherwise cost movz+movk+orr after the
 		// large-immediate expansion below); the mov goes when xK is dead.
-		status.code = fold_logical_immediates(status.code);
+		step(fold_logical_immediates_lines);
 		// ×2 loop unrolling (ASM_PLAN_7 tranche 8) — validated straight-line
 		// cycles duplicate [body, guard] with the header label hoisted below
 		// a pre-guard copy: identical guard evaluations at identical
 		// sequential points, both copies keeping their own induction
 		// increment, for every trip count. Amortizes the guard overhead
 		// across the two copies of the body.
-		status.code = unroll_loops_x2(status.code);
+		step(unroll_loops_x2_lines);
 		// Dead staging-mv elimination inside validated loop cycles —
 		// prunes `mov xD, xS` whose destination exact-CFG liveness proves
 		// dead (the per-statement emission's protocol staging whose
@@ -773,23 +790,23 @@ export default function build(
 		// deletes moves it substituted). Cycle-scoped so the rest of each
 		// function keeps its text (the measured-loss convention of the
 		// function-wide dead-mv pass).
-		status.code = eliminate_dead_cycle_moves(status.code);
+		step(eliminate_dead_cycle_moves_lines);
 		// Dead FP values + dead frame stores (PERFORMANCE §7 item 16) —
 		// pinned-float home-slot syncs, never-read SLP lane syncs, and the
 		// d0 staging copies, priced by a whole-function liveness over FP
 		// registers and the (provably private) frame's slots.
-		status.code = eliminate_dead_fp_values(status.code);
+		step(eliminate_dead_fp_values_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the
 		// plain `mov` form) and before the validators (which accept movz/
 		// movk but not the unencodable form).
-		status.code = expand_large_mov_immediates(status.code);
+		step(expand_large_mov_immediates_lines);
 		// Far-address expansion — `adr xN, SYM` cannot reach a `.data` label
 		// more than 1 MB away (the huge generated allmark tests), so rewrite
 		// non-local targets to the `adrp`/`add` page pair. Runs last so the
 		// optimizer passes still see the canonical `adr` form.
-		status.code = expand_far_adr_addresses(status.code);
+		step(expand_far_adr_addresses_lines);
 		// 64-bit arithmetic folds (PERF_PLAN item 15) — the FOLLOWUP.md trio
 		// for pure-Nomen 64-bit math (the Random.next receipt: ~40 emitted
 		// instructions vs ~14 raw): immediate shift counts (`mov xR, #N` +
@@ -801,12 +818,13 @@ export default function build(
 		// ±1 MB literal reach can never overflow). Runs after
 		// expand_large_mov_immediates (the chunk chains exist only after it)
 		// and before the validators (which accept the literal ldr form).
-		status.code = fold_64bit_arithmetic(status.code);
+		step(fold_64bit_arithmetic_lines);
 		// Unused callee-saved elision — a prologue save of x23–x28 whose
 		// register the passes above left with no use (loop-promotion claims
 		// that coalescing and dead-move removal emptied) drops with its
 		// restores. Runs last, once the final register uses are known.
-		status.code = elide_unused_saves(status.code);
+		step(elide_unused_saves_lines);
+		status.code = join_lines(asm);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).

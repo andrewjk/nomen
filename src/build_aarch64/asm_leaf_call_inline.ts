@@ -139,8 +139,13 @@ function zero_stores(body: string[]): string[] {
 }
 
 export function inline_tiny_leaf_calls(code: string): string {
-	if (!code.includes("\nbl ")) return code;
-	const lines = split_lines(code);
+	return join_lines(inline_tiny_leaf_calls_lines(split_lines(code)));
+}
+
+/** inline_tiny_leaf_calls over lines: returns `input` itself when nothing changed. */
+export function inline_tiny_leaf_calls_lines(input: string[]): string[] {
+	if (!input.some((l, i) => i > 0 && l.startsWith("bl "))) return input;
+	const lines = input.slice();
 	// Name (and its `_name` alias) → body, for every qualifying function.
 	const bodies = new Map<string, string[]>();
 	const defined = new Map<string, number>();
@@ -166,7 +171,7 @@ export function inline_tiny_leaf_calls(code: string): string {
 		}
 		names = [];
 	}
-	if (bodies.size === 0) return code;
+	if (bodies.size === 0) return input;
 	let changed = false;
 	for (let i = 0; i < lines.length; i++) {
 		const m = /^bl ([\w.$]+)$/.exec(lines[i].trim());
@@ -178,5 +183,5 @@ export function inline_tiny_leaf_calls(code: string): string {
 		lines[i] = zero_stores(body).join("\n");
 		changed = true;
 	}
-	return changed ? join_lines(lines) : code;
+	return changed ? lines : input;
 }

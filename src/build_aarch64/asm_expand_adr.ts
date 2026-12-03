@@ -17,12 +17,17 @@ import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 const ADR_RE = /^(\s*)adr (x[0-9]+), ([A-Za-z_][A-Za-z0-9_]*)\s*$/;
 
 export function expand_far_adr_addresses(code: string): string {
-	const lines = split_lines(code);
+	return join_lines(expand_far_adr_addresses_lines(split_lines(code)));
+}
+
+/** expand_far_adr_addresses over lines: returns `input` itself when nothing changed. */
+export function expand_far_adr_addresses_lines(input: string[]): string[] {
+	const lines = input.slice();
 	for (let i = 0; i < lines.length; i++) {
 		const m = ADR_RE.exec(lines[i]);
 		if (!m) continue;
 		const [, indent, reg, sym] = m;
 		lines[i] = `${indent}adrp ${reg}, ${sym}@PAGE\n${indent}add ${reg}, ${reg}, ${sym}@PAGEOFF`;
 	}
-	return join_lines(lines);
+	return lines;
 }

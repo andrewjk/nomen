@@ -1,4 +1,4 @@
-import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Splice parameter re-homing.
  *
@@ -171,8 +171,13 @@ function rehome_function(
 }
 
 export function rehome_splice_registers(code: string): string {
-	if (!code.includes("[sp, #-16]!")) return code;
-	const lines = split_lines(code);
+	return join_lines(rehome_splice_registers_lines(split_lines(code)));
+}
+
+/** rehome_splice_registers over lines: returns `input` itself when nothing changed. */
+export function rehome_splice_registers_lines(input: string[]): string[] {
+	if (!lines_include(input, "[sp, #-16]!")) return input;
+	const lines = input.slice();
 	// Function entries: a frame-record push straight after a label, alias or
 	// directive (a raw block's own fp/lr push is not one), so the "named
 	// nowhere else" test covers the whole function.
@@ -201,5 +206,5 @@ export function rehome_splice_registers(code: string): string {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
 		if (rehome_function(lines, entries[c], end, jumps_to)) any = true;
 	}
-	return any ? join_lines(lines) : code;
+	return any ? lines : input;
 }

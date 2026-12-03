@@ -178,7 +178,12 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 }
 
 export function keep_leaf_slots_in_registers(code: string): string {
-	const lines = split_lines(code);
+	return join_lines(keep_leaf_slots_in_registers_lines(split_lines(code)));
+}
+
+/** keep_leaf_slots_in_registers over lines: returns `input` itself when nothing changed. */
+export function keep_leaf_slots_in_registers_lines(input: string[]): string[] {
+	const lines = input.slice();
 	const entries: number[] = [];
 	let prev = "";
 	for (let i = 0; i < lines.length; i++) {
@@ -197,5 +202,5 @@ export function keep_leaf_slots_in_registers(code: string): string {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
 		if (rewrite_function(lines, entries[c], end)) any = true;
 	}
-	return any ? join_lines(lines) : code;
+	return any ? lines : input;
 }

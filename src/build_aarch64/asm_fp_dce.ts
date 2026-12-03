@@ -708,11 +708,16 @@ function optimize_chunk(chunk: string): string {
 }
 
 export function eliminate_dead_fp_values(code: string): string {
-	if (!fp_dce_on) return code;
-	const lines = split_lines(code);
+	return join_lines(eliminate_dead_fp_values_lines(split_lines(code)));
+}
+
+/** eliminate_dead_fp_values over lines: returns `input` itself when nothing changed. */
+export function eliminate_dead_fp_values_lines(input: string[]): string[] {
+	if (!fp_dce_on) return input;
+	const lines = input.slice();
 	const out: string[] = [];
 	for (const [s, e] of function_chunk_bounds(lines)) {
 		out.push(optimize_chunk(lines.slice(s, e).join("\n")));
 	}
-	return join_lines(out);
+	return out;
 }

@@ -155,8 +155,13 @@ function pair_imm_max(reg: string): number {
 	return 63 * scale;
 }
 
-export function rewrite_large_frame_offsets(asm: string): string {
-	const lines = split_lines(asm);
+export function rewrite_large_frame_offsets(code: string): string {
+	return join_lines(rewrite_large_frame_offsets_lines(split_lines(code)));
+}
+
+/** rewrite_large_frame_offsets over lines: returns `input` itself when nothing changed. */
+export function rewrite_large_frame_offsets_lines(input: string[]): string[] {
+	const lines = input.slice();
 	const out: string[] = [];
 	for (const line of lines) {
 		const sp = SP_ADJ_RE.exec(line.trim());
@@ -260,5 +265,5 @@ export function rewrite_large_frame_offsets(asm: string): string {
 
 		out.push(line);
 	}
-	return join_lines(out);
+	return out;
 }

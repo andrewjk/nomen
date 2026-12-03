@@ -59,7 +59,7 @@
  */
 
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
-import { analyze_function_at } from "./asm_cycle_dead_moves.ts";
+import { analyze_function_at_lines } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
 import { exact_defs, reads_of, xw_live } from "./asm_liveness.ts";
@@ -146,8 +146,13 @@ function mem_slot(instr: AsmInstruction): { base: string; off: string; form: str
 const RENAME_FORMS = new Set(["ldr", "str"]);
 
 export function promote_loop_slots(code: string): string {
-	if (!loop_promote_on) return code;
-	const lines = split_lines(code);
+	return join_lines(promote_loop_slots_lines(split_lines(code)));
+}
+
+/** promote_loop_slots over lines: returns `input` itself when nothing changed. */
+export function promote_loop_slots_lines(input: string[]): string[] {
+	if (!loop_promote_on) return input;
+	const lines = input.slice();
 
 	const parsed: (AsmInstruction | null)[] = [];
 	const labels = new Map<string, number>();
@@ -426,7 +431,7 @@ export function promote_loop_slots(code: string): string {
 		// original text decides it.
 		const wanted = candidates.length + readonly_candidates.length + 2;
 		if (promo.length < wanted) {
-			const fa = analyze_function_at(code, headIdx);
+			const fa = analyze_function_at_lines(input, headIdx);
 			const blk = fa ? fa.a.line_block[headIdx - fa.offset] : -1;
 			if (fa && blk >= 0) {
 				const live = fa.a.live_in[blk];
@@ -780,7 +785,7 @@ export function promote_loop_slots(code: string): string {
 		}
 	}
 
-	return join_lines(out);
+	return out;
 }
 
 /** Conditional branches in both spellings the backend emits: `b.hs` and

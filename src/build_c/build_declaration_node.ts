@@ -115,7 +115,7 @@ function emit_swap_value(
 	build_node(swap, status);
 }
 
-	/**
+/**
  * The statements that detach a borrowed owning-struct binding's string fields
  * (`<name>.<path> = nomen_str_dup(...)`), so the binding owns copies its
  * scope-exit destroy frees: direct plain strings plus, recursively, nested
@@ -128,36 +128,34 @@ function borrow_string_dup_lines(
 	status: BuildStatus,
 	guard?: string,
 ): string[] {
-		const lines: string[] = [];
-		for (const field of s.fields) {
-			if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
-			const path = prefix ? `${prefix}.${field.name}` : field.name;
-			const lhs = `${safe_name}.${path}`;
-			if (field.type.name === "string") {
-				lines.push(
-					field.type.is_nullable
-						? `${lhs} = ${lhs}.ptr ? nomen_str_dup(${lhs}) : ${lhs};\n`
-						: `${lhs} = nomen_str_dup(${lhs});\n`,
-				);
-				continue;
-			}
-			const field_struct = resolve_struct_type(field.type, status);
-			if (!field_struct || field_struct.is_class) continue;
-			// The mv load_T deep-copy (field_load_deep_copy) already
-			// replaced this field with an independent
-			// `<Inner>_copy` — its strings are heap bytes the
-			// binding owns outright; strdup'ing again would
-			// orphan the first copy (a per-binding leak).
-			if (field_load_deep_copy(field_struct, status)) continue;
-			if (!owns_strings_uniformly(field_struct)) continue;
-			const nested_guard = is_nullable_struct_type(field.type, status)
-				? `${lhs}_has`
-				: undefined;
-			lines.push(...borrow_string_dup_lines(field_struct, path, safe_name, status, nested_guard));
+	const lines: string[] = [];
+	for (const field of s.fields) {
+		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
+		const path = prefix ? `${prefix}.${field.name}` : field.name;
+		const lhs = `${safe_name}.${path}`;
+		if (field.type.name === "string") {
+			lines.push(
+				field.type.is_nullable
+					? `${lhs} = ${lhs}.ptr ? nomen_str_dup(${lhs}) : ${lhs};\n`
+					: `${lhs} = nomen_str_dup(${lhs});\n`,
+			);
+			continue;
 		}
-		if (!lines.length) return [];
-		return guard ? [`if (${guard}) {\n`, ...lines, `}\n`] : lines;
+		const field_struct = resolve_struct_type(field.type, status);
+		if (!field_struct || field_struct.is_class) continue;
+		// The mv load_T deep-copy (field_load_deep_copy) already
+		// replaced this field with an independent
+		// `<Inner>_copy` — its strings are heap bytes the
+		// binding owns outright; strdup'ing again would
+		// orphan the first copy (a per-binding leak).
+		if (field_load_deep_copy(field_struct, status)) continue;
+		if (!owns_strings_uniformly(field_struct)) continue;
+		const nested_guard = is_nullable_struct_type(field.type, status) ? `${lhs}_has` : undefined;
+		lines.push(...borrow_string_dup_lines(field_struct, path, safe_name, status, nested_guard));
 	}
+	if (!lines.length) return [];
+	return guard ? [`if (${guard}) {\n`, ...lines, `}\n`] : lines;
+}
 
 export default function build_declaration_node(
 	node: DeclarationNode,

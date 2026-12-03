@@ -277,8 +277,13 @@ interface Pending {
 }
 
 export function coalesce_copies(code: string): string {
-	if (!coalescing_on) return code;
-	const lines = split_lines(code);
+	return join_lines(coalesce_copies_lines(split_lines(code)));
+}
+
+/** coalesce_copies over lines: returns `input` itself when nothing changed. */
+export function coalesce_copies_lines(input: string[]): string[] {
+	if (!coalescing_on) return input;
+	const lines = input.slice();
 	/** Emitted image; null = deleted. */
 	const out: (string | null)[] = [];
 	const parsed: (AsmInstruction | null)[] = [];
@@ -796,7 +801,7 @@ export function coalesce_copies(code: string): string {
 		}
 	}
 
-	return join_lines(out.map((l) => l ?? ""));
+	return out.map((l) => l ?? "");
 }
 
 /** Substitution is skipped on instructions where a register appears BOTH

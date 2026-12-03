@@ -421,7 +421,14 @@ export function analyze_function_at(
 		split_cache_code = code;
 		split_cache_lines = split_lines(code);
 	}
-	const lines = split_cache_lines;
+	return analyze_function_at_lines(split_cache_lines, line_idx);
+}
+
+/** analyze_function_at over already-split program lines (read only). */
+export function analyze_function_at_lines(
+	lines: string[],
+	line_idx: number,
+): { a: Analysis; offset: number } | null {
 	const start = function_chunk_start(lines, line_idx);
 	let end = lines.length;
 	let prev = "";
@@ -668,13 +675,18 @@ function hoist_cycle_frame_addresses(a: Analysis, out: string[]): number {
 }
 
 export function eliminate_dead_cycle_moves(code: string): string {
-	if (!cycle_dead_moves_on) return code;
+	return join_lines(eliminate_dead_cycle_moves_lines(split_lines(code)));
+}
+
+/** eliminate_dead_cycle_moves over lines: returns `input` itself when nothing changed. */
+export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
+	if (!cycle_dead_moves_on) return input;
 	// Function chunks, split ONCE. Control flow cannot cross a `ret`, so
 	// each chunk is analyzed and iterated to its own fixpoint independently
 	// — the old driver re-analyzed the ENTIRE program per round (whole-text
 	// split + parse + CFG + liveness × up to 4 rounds) even when only one
 	// function still had candidates.
-	const lines = split_lines(code);
+	const lines = input.slice();
 	const starts: number[] = [0];
 	{
 		let prev = "";
@@ -758,8 +770,11 @@ export function eliminate_dead_cycle_moves(code: string): string {
 			chunk_changed = true;
 		}
 		// The hoist inserts lines, so chunks are reassembled by text.
-		chunks.push(chunk_changed ? chunk_text : lines.slice(start, end).join("\n"));
+		// (Flat: each chunk's own lines, as the old join + re-split produced.)
+		if (chunk_changed) for (const l of chunk_text.split("\n")) chunks.push(l);
+		else if (start === end) chunks.push("");
+		else for (let k = start; k < end; k++) chunks.push(lines[k]);
 		if (chunk_changed) any_change = true;
 	}
-	return any_change ? join_lines(chunks) : code;
+	return any_change ? chunks : input;
 }

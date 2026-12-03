@@ -29,7 +29,10 @@ export default function rename_register_labels(code: string): string {
 				(_, p, n) => `${p}${safe(n)}`,
 			)
 			.replace(new RegExp(`\\b(${alt})(@PAGE(?:OFF)?)`, "g"), (_, n, s) => `${safe(n)}${s}`)
-			.replace(new RegExp(`^(\\s*ldr\\s+\\w+,\\s*=)(${alt})\\b`, "gm"), (_, p, n) => `${p}${safe(n)}`)
+			.replace(
+				new RegExp(`^(\\s*ldr\\s+\\w+,\\s*=)(${alt})\\b`, "gm"),
+				(_, p, n) => `${p}${safe(n)}`,
+			)
 			.replace(new RegExp(`^(\\s*\\.quad\\s+)(${alt})$`, "gm"), (_, p, n) => `${p}${safe(n)}`)
 	);
 }

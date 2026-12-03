@@ -229,7 +229,7 @@ function find_walk_one(lines: string[]): WalkCandidate | null {
  *  `[w], #stride` (load/store + walk fused — clang's exact form), and the
  *  preheader materializes w once. No latch bump: the post-index carries
  *  it. */
-function apply_walk(lines: string[], c: WalkCandidate): string | null {
+function apply_walk(lines: string[], c: WalkCandidate): string[] | null {
 	const k = Math.log2(c.scale);
 	let latch_imm = 0n;
 	{
@@ -257,7 +257,7 @@ function apply_walk(lines: string[], c: WalkCandidate): string | null {
 	const indent = lines[c.header].match(/^\s*/)?.[0] ?? "";
 	const init = `${indent}add ${c.w}, ${c.base}, ${c.j}, lsl #${k}`;
 	out.splice(c.header, 0, init);
-	return join_lines(out);
+	return out;
 }
 
 /**
@@ -265,14 +265,20 @@ function apply_walk(lines: string[], c: WalkCandidate): string | null {
  * no more convert.
  */
 export function reduce_pointer_walks(code: string): string {
-	if (!walk_on) return code;
+	return join_lines(reduce_pointer_walks_lines(split_lines(code)));
+}
+
+/** reduce_pointer_walks over lines: returns `input` itself when nothing changed. */
+export function reduce_pointer_walks_lines(input: string[]): string[] {
+	if (!walk_on) return input;
+	let current = input;
 	for (let round = 0; round < 8; round++) {
-		const lines = split_lines(code);
+		const lines = current.slice();
 		const c = find_walk_one(lines);
 		if (!c) break;
 		const next = apply_walk(lines, c);
 		if (next === null) break;
-		code = next;
+		current = next;
 	}
-	return code;
+	return current;
 }

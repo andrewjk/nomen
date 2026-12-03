@@ -230,11 +230,16 @@ function validate_chunk(code: string[], header_idx: number): boolean {
  * a cycle's label name unrolls at most once).
  */
 export function unroll_loops_x2(code: string): string {
-	if (!unroll2_on) return code;
+	return join_lines(unroll_loops_x2_lines(split_lines(code)));
+}
+
+/** unroll_loops_x2 over lines: returns `input` itself when nothing changed. */
+export function unroll_loops_x2_lines(input: string[]): string[] {
+	if (!unroll2_on) return input;
 	const done = new Set<string>();
 	// One line array across rounds (each round used to join and re-split
 	// the whole program text twice).
-	let lines = split_lines(code);
+	let lines = input.slice();
 	let changed = false;
 	for (let round = 0; round < 8; round++) {
 		const found = find_unroll_one(lines, done);
@@ -249,5 +254,5 @@ export function unroll_loops_x2(code: string): string {
 		lines = next_lines;
 		changed = true;
 	}
-	return changed ? join_lines(lines) : code;
+	return changed ? lines : input;
 }

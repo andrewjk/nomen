@@ -15,9 +15,9 @@
  * `set_logical_imm_enabled(false)` returns the text unchanged.
  */
 
-import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
 import {
-	analyze_function_at,
+	analyze_function_at_lines,
 	function_chunk_start,
 	type Analysis,
 } from "./asm_cycle_dead_moves.ts";
@@ -73,11 +73,20 @@ const MOV_RE = /^(\s*)(?:mov\s+(x\d+),\s*#|ldr\s+(x\d+),\s*=)(-?(?:0x[0-9a-fA-F]
 const LOGIC_RE = /^(\s*)(and|orr|eor)\s+(x\d+),\s*(x\d+),\s*(x\d+)\s*$/;
 
 export function fold_logical_immediates(code: string): string {
-	if (!logical_imm_on) return code;
-	if (!code.includes("orr x") && !code.includes("and x") && !code.includes("eor x")) {
-		return code;
+	return join_lines(fold_logical_immediates_lines(split_lines(code)));
+}
+
+/** fold_logical_immediates over lines: returns `input` itself when nothing changed. */
+export function fold_logical_immediates_lines(input: string[]): string[] {
+	if (!logical_imm_on) return input;
+	if (
+		!lines_include(input, "orr x") &&
+		!lines_include(input, "and x") &&
+		!lines_include(input, "eor x")
+	) {
+		return input;
 	}
-	const lines = split_lines(code);
+	const lines = input.slice();
 	const drop = new Set<number>();
 	const replace = new Map<number, string>();
 	const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
@@ -110,7 +119,7 @@ export function fold_logical_immediates(code: string): string {
 		const chunk = function_chunk_start(lines, k);
 		let entry = chunk_memo.get(chunk);
 		if (entry === undefined) {
-			entry = analyze_function_at(code, k);
+			entry = analyze_function_at_lines(input, k);
 			chunk_memo.set(chunk, entry);
 		}
 		if (!entry) continue;
@@ -118,11 +127,11 @@ export function fold_logical_immediates(code: string): string {
 		if (entry.a.line_block[f] < 0) continue;
 		if (!xw_live(live_before(entry.a, entry.a.live_in, f), xK)) drop.add(i);
 	}
-	if (replace.size === 0) return code;
+	if (replace.size === 0) return input;
 	const out: string[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		if (drop.has(i)) continue;
 		out.push(replace.get(i) ?? lines[i]);
 	}
-	return join_lines(out);
+	return out;
 }

@@ -679,8 +679,13 @@ function chunk_starts_of(lines: string[]): number[] {
 }
 
 export function convert_loop_invariant_branches(code: string): string {
-	if (!if_convert_on) return code;
-	const lines = split_lines(code);
+	return join_lines(convert_loop_invariant_branches_lines(split_lines(code)));
+}
+
+/** convert_loop_invariant_branches over lines: returns `input` itself when nothing changed. */
+export function convert_loop_invariant_branches_lines(input: string[]): string[] {
+	if (!if_convert_on) return input;
+	const lines = input.slice();
 	const starts = chunk_starts_of(lines);
 	let any = false;
 	// Reverse order: a conversion splices lines (deletes the diamond
@@ -702,5 +707,5 @@ export function convert_loop_invariant_branches(code: string): string {
 			any = true;
 		}
 	}
-	return any ? join_lines(lines) : code;
+	return any ? lines : input;
 }

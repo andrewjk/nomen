@@ -23,8 +23,8 @@
  * code; removing dead code exposes a branch-to-next; …).
  */
 
-import { join_lines, split_lines } from "./asm_lines.ts";
-import { fold_asm_constants } from "./fold_asm_constants.ts";
+import { flat_lines, join_lines, same_lines, split_lines } from "./asm_lines.ts";
+import { fold_asm_constants_lines } from "./fold_asm_constants.ts";
 
 // A line that *starts* with a label — including label+data forms the
 // emitters produce (`_str_1: .asciz "..."`, `VT_Trait: .quad fn`) and the
@@ -218,18 +218,27 @@ function unreferenced_block_lines(lines: string[]): string[] {
 }
 
 export function optimize_asm(asm: string): string {
-	let current = asm;
+	return join_lines(optimize_asm_lines(split_lines(asm)));
+}
+
+/** optimize_asm over lines: returns `input` itself when nothing changed. */
+export function optimize_asm_lines(input: string[]): string[] {
+	let current = input;
 	for (let round = 0; round < 8; round++) {
-		// The line passes chain on one array (one split + join per round
-		// instead of one per pass).
-		const next = join_lines(
+		// The line passes chain on one array. flat_lines keeps the
+		// split-between-stages shape the text form had (a fold that emits
+		// several lines in one entry is broken apart before the next stage
+		// and the fixpoint compare).
+		const next = flat_lines(
 			identity_move_lines(
 				branch_to_next_lines(
-					unreferenced_block_lines(unreachable_lines(split_lines(fold_asm_constants(current)))),
+					unreferenced_block_lines(
+						unreachable_lines(flat_lines(fold_asm_constants_lines(current))),
+					),
 				),
 			),
 		);
-		if (next === current) break;
+		if (same_lines(next, current)) break;
 		current = next;
 	}
 	return current;

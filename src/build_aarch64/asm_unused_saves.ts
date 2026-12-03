@@ -110,7 +110,12 @@ function prune_function(lines: string[], p: number, end: number): boolean {
 }
 
 export function elide_unused_saves(code: string): string {
-	const lines = split_lines(code);
+	return join_lines(elide_unused_saves_lines(split_lines(code)));
+}
+
+/** elide_unused_saves over lines: returns `input` itself when nothing changed. */
+export function elide_unused_saves_lines(input: string[]): string[] {
+	const lines = input.slice();
 	// A function runs from its frame-record push to the next one: nested
 	// functions and closures flush after their parent's `ret` and open with
 	// their own push, and one function may hold several `ret`s.
@@ -123,5 +128,5 @@ export function elide_unused_saves(code: string): string {
 		const end = c + 1 < pushes.length ? pushes[c + 1] : lines.length;
 		if (prune_function(lines, pushes[c], end)) any = true;
 	}
-	return any ? join_lines(lines) : code;
+	return any ? lines : input;
 }

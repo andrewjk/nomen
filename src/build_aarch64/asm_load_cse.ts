@@ -178,8 +178,13 @@ function frame_range(
 }
 
 export function eliminate_duplicate_fpr_loads(code: string): string {
-	if (!dup_load_cse_on) return code;
-	const lines = split_lines(code);
+	return join_lines(eliminate_duplicate_fpr_loads_lines(split_lines(code)));
+}
+
+/** eliminate_duplicate_fpr_loads over lines: returns `input` itself when nothing changed. */
+export function eliminate_duplicate_fpr_loads_lines(input: string[]): string[] {
+	if (!dup_load_cse_on) return input;
+	const lines = input.slice();
 	const out: string[] = [];
 	let recs: LoadRecord[] = [];
 
@@ -295,7 +300,7 @@ export function eliminate_duplicate_fpr_loads(code: string): string {
 		out.push(text);
 	}
 
-	return join_lines(out);
+	return out;
 }
 
 // ── pass 2: float conditional-select conversion ─────────────────────────────
@@ -327,8 +332,13 @@ const INVERT_CC: Record<string, string> = {
 };
 
 export function convert_float_selects(code: string): string {
-	if (!float_select_on) return code;
-	const lines = split_lines(code);
+	return join_lines(convert_float_selects_lines(split_lines(code)));
+}
+
+/** convert_float_selects over lines: returns `input` itself when nothing changed. */
+export function convert_float_selects_lines(input: string[]): string[] {
+	if (!float_select_on) return input;
+	const lines = input.slice();
 
 	// Global label reference counts: a convertible diamond's target must be
 	// referenced exactly twice (the definition + this branch). Any other
@@ -392,5 +402,5 @@ export function convert_float_selects(code: string): string {
 		out.push(text);
 	}
 
-	return join_lines(out);
+	return out;
 }
