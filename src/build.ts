@@ -1,3 +1,4 @@
+import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
@@ -800,6 +801,10 @@ export default function build(
 		// d0 staging copies, priced by a whole-function liveness over FP
 		// registers and the (provably private) frame's slots.
 		step(eliminate_dead_fp_values_lines);
+		// Branch-over-branch inversion — `b.cc L1; b L2; L1:` becomes
+		// `b.!cc L2; L1:` (see asm_branch_invert.ts). Late, so the loop and
+		// cycle matchers above still see the emitted guard shapes.
+		step(invert_branch_over_branch_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the
