@@ -287,13 +287,10 @@ pub func main = () {
 		expect(errs.some((m) => m.includes("cannot return a borrowed"))).toBe(true);
 	});
 
-	test("the interior-address form (ref T x = sl.at(i)) is a compile error — StableList opts out of slot_ptr", () => {
-		// The `ref T x = container.at(i)` rewrite to `slot_ptr` only fires
-		// when the container exposes the primitive (element_slot_load:
-		// "ad-hoc structs with an `at` method don't opt in"). StableList
-		// deliberately omits slot_ptr — an interior slot ADDRESS would not
-		// survive growth's realloc — so the form falls to the ref-binding
-		// enforcement and is rejected outright rather than aliasing a slot.
+	test("'ref' over the copying at_or_panic read is a compile error naming .at(i)", () => {
+		// `at_or_panic` returns a copy of the slot, so a `ref` binding over it
+		// is rejected; StableList exposes `slot_ptr` (its slots live in
+		// stable chunks), so the error points at the borrowing `.at(i)`.
 		const errs = errors(`
 import System
 
@@ -307,7 +304,7 @@ pub func main = () {
 	ref Res r = items.at_or_panic(0)
 	Console.write("\\{r.handle}")
 }`);
-		expect(errs.some((m) => m.includes("'ref' binds an alias"))).toBe(true);
+		expect(errs.some((m) => m.includes("'ref' can't alias the copy 'at_or_panic'"))).toBe(true);
 	});
 
 	test("'ref' iteration is rejected, naming StableList", () => {

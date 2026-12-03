@@ -833,7 +833,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					// actual fixes: a plain binding, or `Box<T>` if the alias
 					// (shared writes) was the point.
 					const sliceable = decl.type.name === "string" || decl.type.is_array;
-					const copy_read = element_copy_read_name(decl.value);
+					const copy_read = element_copy_read_name(decl.value, status);
 					add_error(
 						status,
 						copy_read
@@ -1649,17 +1649,26 @@ function ref_alias_source_name(
 
 /**
  * The name of an element read that returns a COPY of the slot rather than
- * borrowing it (`list.at_or_panic(i)`, `list.at_or(i, d)`) — `ref` over one
- * of those names the slot-borrowing `.at(i)` instead of the Box advice.
+ * borrowing it (`list.at_or_panic(i)`, `list.at_or(i, d)`) on a container
+ * whose `.at(i)` borrows the slot — `ref` over one of those names `.at(i)`
+ * instead of the Box advice.
  */
 function element_copy_read_name(
 	value: import("../nodes/BaseNode.ts").default | undefined,
+	status: CheckStatus,
 ): string | undefined {
 	if (!value || value.node_type !== "access") return undefined;
-	const call = (value as AccessNode).access;
-	if (call.node_type !== "access_func") return undefined;
-	const name = (call as AccessFunctionCallNode).name;
-	return name === "at_or_panic" || name === "at_or" || name === "at_or_null" ? name : undefined;
+	const access = value as AccessNode;
+	if (access.access.node_type !== "access_func") return undefined;
+	const name = (access.access as AccessFunctionCallNode).name;
+	if (name !== "at_or_panic" && name !== "at_or" && name !== "at_or_null") return undefined;
+	// Only where `.at(i)` really borrows: the container exposes `slot_ptr`
+	// (StableList deliberately doesn't — its slots move on growth).
+	const target_type = type_from_value_node(access.target, status);
+	const container = status.structs.find(
+		(s) => s.name === target_type.name || s.name === mono_type_name(target_type),
+	);
+	return container?.functions.some((f) => f.name === "slot_ptr") ? name : undefined;
 }
 
 /**
