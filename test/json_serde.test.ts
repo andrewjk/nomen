@@ -279,3 +279,49 @@ Console.write_line(a.name + " " + a.failure + " " + b.name)
 		js: true,
 	});
 });
+
+// The same use-count gap in a `switch` case: a returned struct local whose
+// only other uses were field stores inside the cases lost its slot, and the
+// link failed with "Undefined symbols: e", blamed on an unrelated function.
+test("a returned local written only inside switch cases", async () => {
+	const input = `
+mv struct Headers {
+	mv names = List<string>()
+}
+
+mv struct ApiError {
+	mv tag = ""
+	var retryable = false
+	mv headers = Headers()
+}
+
+func status_error = (int status, out ApiError) {
+	var e = ApiError()
+	switch {
+		case status == 400 {
+			e.tag = "BadRequest"
+		}
+		case status == 404 {
+			e.tag = "NotFound"
+			e.retryable = true
+		}
+	}
+	return e
+}
+
+const a = status_error(400)
+const b = status_error(404)
+const c = status_error(500)
+Console.write(a.tag + " " + b.tag + " [" + c.tag + "] \\{b.retryable}")
+`;
+	await build_and_check_output(
+		input,
+		"nrvo_switch_case_use",
+		"BadRequest NotFound [] true",
+		false,
+		{
+			audit: true,
+			js: true,
+		},
+	);
+});
