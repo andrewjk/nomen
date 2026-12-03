@@ -110,7 +110,7 @@ struct Holder {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"a trait-typed field is not supported yet — declare 's' with the concrete type, or `Box<Speaker>` once boxed",
+					"a trait-typed field is not supported yet — declare 's' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
 					6,
 					3,
 				),

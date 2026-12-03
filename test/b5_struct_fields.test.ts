@@ -297,8 +297,37 @@ mv struct Holder {
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"a trait-typed field is not supported yet — declare 's' with the concrete type, or `Box<Speaker>` once boxed",
+				"a trait-typed field is not supported yet — declare 's' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
 				6,
+				2,
+			),
+		]);
+	});
+
+	// `Box<Trait>` is the same pending lowering: it used to be accepted and
+	// then miscompiled (undefined `_param_0` in the owner's init on aarch64,
+	// an incomplete struct in C).
+	test("Box<Trait> fields are not supported yet either", () => {
+		const input = `
+trait Speaker {
+	func say = (self, out string)
+}
+struct Dog: Speaker {
+	var n = 1
+	func say = (self, out string) {
+		return "woof"
+	}
+}
+mv struct Holder {
+	mv Box<Speaker> t
+}
+`;
+		const parsed = parse(input);
+		expect(parsed.errors).toEqual([
+			test_error(
+				input,
+				"a trait-typed field is not supported yet — declare 't' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
+				12,
 				2,
 			),
 		]);
