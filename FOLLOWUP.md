@@ -920,9 +920,3 @@ Each is worked around in ../machine (the workaround sites say so).
   space after `+` (`+"Content-Length: …"`). It still compiles, but reads like
   a unary plus.
 
-## thread_struct_fiber_store segfaulted once in a full run (aarch64)
-
-`test/thread_struct.test.ts` › "a stored Fiber can be started later
-(start_on too)" segfaulted once during a full-suite run (2026-12-03, on
-e587b2bf). It passed in 6 reruns of that test on its own. It looks like a
-flake under load, like tcp_scale; it needs a loop under load to reproduce.

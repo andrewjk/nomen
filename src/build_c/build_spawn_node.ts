@@ -698,6 +698,12 @@ struct nomen_fiber {
 	// is a transient (yield, mid-registration) and never counted or dumped.
 	const char *park_kind;
 	void *park_obj;
+	// 1 while the fiber is on a worker: from just before a worker switches
+	// into it until that worker's switch back has saved its context. A
+	// suspension makes the fiber wakeable BEFORE it switches out (yield
+	// queues itself, a park unlocks first), so another worker can pop it
+	// while its context is half-saved; run_here waits for this to clear.
+	int on_worker;
 };
 static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
@@ -789,6 +795,11 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	pthread_mutex_lock(&__nomen_pool_mu);
 	__nomen_pool_busy++;
 	pthread_mutex_unlock(&__nomen_pool_mu);
+	// Wait out the worker that is still switching away from this fiber
+	// (see on_worker): resuming before its context is saved jumps into
+	// garbage.
+	while (__atomic_load_n(&f->on_worker, __ATOMIC_ACQUIRE)) sched_yield();
+	__atomic_store_n(&f->on_worker, 1, __ATOMIC_RELAXED);
 	nomen_fiber_ctx ret;
 	__nomen_fiber_ret = &ret;
 	f->state = NOMEN_FIBER_RUNNING;
@@ -799,7 +810,12 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	__nomen_current_cancel_flag = f->owning_future ? f->owning_future->cancel_flag : NULL;
 	swapcontext(&ret, &f->ctx);
 	__nomen_current_fiber = NULL;
-	if (f->state == NOMEN_FIBER_DONE) {
+	// Read DONE before releasing the fiber: once on_worker clears, another
+	// worker may resume (and finish and free) it. Only the fiber itself sets
+	// DONE, just before its final switch, so the read is stable here.
+	int done = f->state == NOMEN_FIBER_DONE;
+	__atomic_store_n(&f->on_worker, 0, __ATOMIC_RELEASE);
+	if (done) {
 		// Unlink from the all-fibers registry before freeing.
 		pthread_mutex_lock(&__nomen_fq_mu);
 		struct nomen_fiber **all = &__nomen_fiber_all;
@@ -1024,6 +1040,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->park_head = NULL;
 	f->park_kind = NULL;             // parked-without-a-kind = transient
 	f->park_obj = NULL;
+	f->on_worker = 0;
 	f->owning_future = future;
 	if (future) future->owning_fiber = f;
 	f->stack = NULL;
