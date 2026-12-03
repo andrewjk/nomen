@@ -860,15 +860,18 @@ export function analyze_ranges(cfg: FunctionCfg, status?: BuildStatus): RangeAna
 				mark_crossing(live);
 				mark_crossing(s.reads);
 			}
-			for (const r of s.reads) {
-				facts_of(r).reads++;
-				live.add(r);
-			}
+			// live-before = (live-after − defs) ∪ reads: a statement that
+			// reads what it writes (`n = n * 16 + d`) keeps it live above.
+			// Each def still interferes with the statement's own reads (the
+			// emitters may write the target before the last operand read).
+			for (const r of s.reads) facts_of(r).reads++;
 			for (const d of s.defs) {
 				for (const v of live) add_edge(d, v);
+				for (const r of s.reads) add_edge(d, r);
 				live.delete(d);
 				member_of(d, b.id);
 			}
+			for (const r of s.reads) live.add(r);
 			if (s.barrier) live = new Set(cfg.names);
 		}
 		if (b.id === cfg.entry) {

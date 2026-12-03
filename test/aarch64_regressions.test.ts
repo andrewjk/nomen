@@ -1328,3 +1328,28 @@ pub func main = (Init init) {
 `;
 	await build_and_check_output(input, "match_arm_chain_scope", "18", true);
 });
+
+// The register allocator's backward liveness walk killed a variable at a
+// statement that reads AND writes it (`n = n * 16 + digit`), so `n` looked
+// dead above it and shared a register with `code` (921 instead of 233).
+test("a variable read and written by one statement stays live above it", async () => {
+	const input = `
+func hex4 = (string raw, int at, out int) {
+	var n = 0
+	for k of 0 .. 4 {
+		const code = raw.at_or(at + k, ' ') as int
+		const digit = match code {
+			case 48..=57 -> code - 48
+			case 65..=70 -> code - 55
+			case 97..=102 -> code - 87
+			case _ -> 0
+		}
+		n = n * 16 + digit
+	}
+	return n
+}
+
+Console.write("\\{hex4("00e9", 0)} \\{hex4("x7FFF", 1)}")
+`;
+	await build_and_check_output(input, "regalloc_read_write_stmt", "233 32767", false, { js: true });
+});

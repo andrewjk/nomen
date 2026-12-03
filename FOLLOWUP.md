@@ -893,28 +893,6 @@ wake race.
 
 Each is worked around in ../machine (the workaround sites say so).
 
-- **aarch64: a value-`match` inside a `for` loop miscompiles.** This returns
-  921 instead of 233 on aarch64; the C backend returns 233. Calling a helper
-  function for the digit works.
-
-  ```nomen
-  func hex4 = (string raw, int at, out int) {
-  	var n = 0
-  	for k of 0 .. 4 {
-  		const code = raw.at_or(at + k, ' ') as int
-  		const digit = match code {
-  			case 48..=57 -> code - 48
-  			case 65..=70 -> code - 55
-  			case 97..=102 -> code - 87
-  			case _ -> 0
-  		}
-  		n = n * 16 + digit
-  	}
-  	return n
-  }
-  // hex4("00e9", 0)
-  ```
-
 - **aarch64: returning from a `match` arm over a `ProcessOutput ! ProcessError`
   double-frees.** `match Process.run("printenv", ["HOME"]) { case .ok(res) {
 return res.stdout.trim() } case .fail(_) {} }` aborts in `free` at scope
