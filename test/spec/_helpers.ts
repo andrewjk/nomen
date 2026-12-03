@@ -8,7 +8,7 @@ export const core = get_library(import.meta.dirname.replace(/test\/spec$/, "core
 // redundant is never justified in docs (the var-never-changed lint is a
 // judgment call — SPEC deliberately teaches `var` spellings, destructuring
 // bindings and func-typed declarations that are never reassigned).
-const STYLE_WARNING_MARKS = ["Type annotation on"];
+const STYLE_WARNING_MARKS = ["Type annotation on", "is deprecated"];
 
 function assert_lint_clean(
 	parsed: ReturnType<typeof parse>,

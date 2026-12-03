@@ -32,8 +32,8 @@ mv pub struct Job {
 	#spawn = () {
 	}
 	pub func start = (ref self, mv out Task<uint64>) {
-		Task.future_set_refs(self.future, 2)
-		Task.pool_submit(self.task)
+		TaskRuntime.future_set_refs(self.future, 2)
+		TaskRuntime.pool_submit(self.task)
 		var t = Task<uint64>()
 		t.result_slot = self.result_slot
 		t.cancel_flag = self.cancel_flag
@@ -46,7 +46,7 @@ mv pub struct Job {
 	}
 	pub func #destroy = (ref self) {
 		if self.future != 0 {
-			Task.future_release(self.future)
+			TaskRuntime.future_release(self.future)
 			self.future = 0
 			self.result_slot = 0
 			self.cancel_flag = 0
@@ -115,8 +115,8 @@ mv pub struct Greeter {
 	#spawn = () {
 	}
 	pub func start = (ref self, mv out Task<string>) {
-		Task.future_set_refs(self.future, 2)
-		Task.pool_submit(self.task)
+		TaskRuntime.future_set_refs(self.future, 2)
+		TaskRuntime.pool_submit(self.task)
 		var t = Task<string>()
 		t.result_slot = self.result_slot
 		t.cancel_flag = self.cancel_flag
@@ -129,7 +129,7 @@ mv pub struct Greeter {
 	}
 	pub func #destroy = (ref self) {
 		if self.future != 0 {
-			Task.future_release(self.future)
+			TaskRuntime.future_release(self.future)
 			self.future = 0
 			self.result_slot = 0
 			self.cancel_flag = 0
@@ -163,8 +163,8 @@ import System
 		#spawn = () {
 		}
 		pub func start = (ref self, mv out Task<T>) {
-			Task.future_set_refs(self.future, 2)
-			Task.pool_submit(self.task)
+			TaskRuntime.future_set_refs(self.future, 2)
+			TaskRuntime.pool_submit(self.task)
 			var t = Task<T>()
 			t.result_slot = self.result_slot
 			t.cancel_flag = self.cancel_flag
@@ -177,7 +177,7 @@ import System
 		}
 		pub func #destroy = (ref self) {
 			if self.future != 0 {
-				Task.future_release(self.future)
+				TaskRuntime.future_release(self.future)
 				self.future = 0
 				self.result_slot = 0
 				self.cancel_flag = 0

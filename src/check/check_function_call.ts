@@ -351,6 +351,7 @@ export default function check_function_call(
 	// design (see set_resolved_function).
 	set_resolved_function(node, func);
 	lint_regex_entry_pattern(node, func, status);
+	lint_deprecated_call(node, func, status);
 	// A nullable or array type argument's instantiation binds `T` to a wrapper
 	// struct: wrap the arguments that feed one (generic_arg_wrap.ts).
 	wrap_generic_call_args(node, func);
@@ -2827,6 +2828,40 @@ const REGEX_PATTERN_ENTRY_POINTS = new Set([
  * with a same-named method is left alone), and only when the first argument
  * is a literal — anything else is a runtime value.
  */
+/**
+ * Deprecated System methods: a call from user code warns with what to use
+ * instead (library bodies may still call them).
+ */
+const DEPRECATED_METHODS = new Map<string, string>([
+	[
+		"Task.result_uint64",
+		"'result_uint64' is deprecated — use 'result()', which returns the task's own type",
+	],
+]);
+
+function lint_deprecated_call(
+	node: FunctionCallNode | AccessFunctionCallNode,
+	func: FunctionNode,
+	status: CheckStatus,
+): void {
+	if (!func.is_library || is_inside_core_method(status)) return;
+	if (![...DEPRECATED_METHODS.keys()].some((k) => k.endsWith(`.${func.name}`))) return;
+	// User call sites are checked before the struct gather stamps
+	// `func.scope` (see is_library_regex_func), so fall back to the struct
+	// whose methods hold the callee. A generic struct's methods live on its
+	// monos (`Task_uint64`): match the template name.
+	const scope =
+		(func.scope as StructNode | undefined) ??
+		status.structs.find((s) => s.is_library && s.functions.includes(func));
+	if (scope?.node_type !== "struct") return;
+	const message = DEPRECATED_METHODS.get(
+		`${scope.generic_name ?? scope.source_name ?? scope.name}.${func.name}`,
+	);
+	if (!message) return;
+	if (!status.warnings) status.warnings = [];
+	status.warnings.push({ message, start: node.start, line: 0, column: 0 });
+}
+
 function lint_regex_entry_pattern(
 	node: FunctionCallNode | AccessFunctionCallNode,
 	func: FunctionNode,

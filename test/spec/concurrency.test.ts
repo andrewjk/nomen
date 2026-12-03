@@ -212,7 +212,7 @@ func compute = (uint64 n) => n + 1
 
 func spawn_one = (uint64 n, ref Nursery pool) {
 	var t = pool.start(Thread(compute(n)))
-	const uint64 r = t.result_uint64()
+	const r = t.result()
 	Console.write("\\{r}")
 }
 
@@ -299,17 +299,33 @@ pub func main = () {
 });
 
 describe("spec: concurrency - Task", () => {
-	test("Task wait and result_uint64", () => {
+	test("Task wait and result", () => {
 		const input = `
 func compute = (uint64 n) => n + 1
 
 pub func main = () {
 	var t = Thread(compute(41)).start()
 	t.wait()
-	var uint64 r = t.result_uint64()
+	const r = t.result()
+	Console.write_line("\\{r}")
 }
 `;
 		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("result_uint64 is deprecated", () => {
+		const input = `
+func compute = (uint64 n) => n + 1
+
+pub func main = () {
+	var t = Thread(compute(41)).start()
+	const r = t.result_uint64()
+	Console.write_line("\\{r}")
+}
+`;
+		expect(() => compile_module(input)).toThrow(
+			"'result_uint64' is deprecated — use 'result()', which returns the task's own type",
+		);
 	});
 
 	test("Task cancel and current_cancelled", () => {

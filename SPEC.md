@@ -5232,8 +5232,8 @@ t.wait()
 
 `is_done()` is the non-blocking poll: it returns whether the task has
 finished without waiting, so an event loop can notice completion without
-parking the caller (`demos/async` uses it). `result()` and `result_uint64()`
-block and move the value out — call them once, after the task is done.
+parking the caller (`demos/async` uses it). `result()` blocks and moves the
+value out — call it once, after the task is done.
 
 ### Mutex
 
@@ -5996,7 +5996,7 @@ func compute = (uint64 n) => n + 1
 
 func spawn_one = (uint64 n, ref Nursery pool) {
     var t = pool.start(Thread(compute(n)))
-    const uint64 r = t.result_uint64()
+    const r = t.result()
     Console.write("\{r}")
 }
 
@@ -6043,7 +6043,6 @@ reference it holds:
 pub mv struct Task<T> : Awaitable {
     func wait = (self)
     func result = (ref self, mv out T)
-    func result_uint64 = (ref self, out uint64)
     func cancel = (ref self)
     func current_cancelled = (out bool)   // static
 }
@@ -6055,8 +6054,8 @@ pub mv struct Task<T> : Awaitable {
   second call observes the zero value. The result slot is sized to the full
   type, so a fat `string` result arrives intact, and an unconsumed result
   is freed when the handle's `#destroy` runs.
-- `result_uint64()` blocks, then returns the spawned function's return value
-  cast to `uint64`. Convenience for the common case.
+- `result_uint64()` is deprecated (a warning): `result()` returns the task's
+  own type, `uint64` included.
 - `cancel()` requests cooperative cancellation — sets a flag the task
   observes at its own checkpoints.
 - `current_cancelled()` (static) returns whether the currently-running task

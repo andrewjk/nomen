@@ -2499,7 +2499,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
  *  library-less machinery-test parses, where `Thread`/`Coroutine` resolve to
  *  nothing) — carries T on the type args, which the `.start()` /
  *  nursery paths read. Also materializes Task<T>: the launch seam a user
- *  primitive drives is Task's runtime (Task.pool_submit / future_* —
+ *  primitive drives is the TaskRuntime hooks (TaskRuntime.pool_submit / future_* —
  *  docs/ASYNC.md, "Extension: a class with its own `#spawn`"), and
  *  statics on the bare
  *  generic only link once a mono instantiation exists (the same

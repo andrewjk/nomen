@@ -129,7 +129,7 @@ declaring its own `#spawn` hook — plus the function-value form) pack the
 wrapped call's arguments eagerly into a mv env, or wrap a given
 function value through a per-site adapter. Those mechanics — eager packing
 and its ownership rules, Sendable validation, must-start, the
-`Task.pool_submit` / `Task.future_*` launch seam — are documented in
+`TaskRuntime.pool_submit` / `TaskRuntime.future_*` launch seam — are documented in
 ASYNC.md ("Spawn arguments are owned by the task env", "Function-value
 constructions", "The construction special form: `#spawn`"), not here.
 

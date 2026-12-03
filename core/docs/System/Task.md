@@ -8,7 +8,7 @@ A handle to an asynchronously-running computation, backed by a shared thread poo
 
 - `wait()`
 - `result() -> T` (moves the value out — call once; the caller owns it)
-- `result_uint64() -> uint64`
+- `result_uint64() -> uint64` (deprecated — use `result()`)
 - `cancel()`
 - `current_cancelled() -> bool`
 - `set_pool_size(int n) -> int`

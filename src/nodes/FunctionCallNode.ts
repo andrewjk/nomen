@@ -187,7 +187,7 @@ export default class FunctionCallNode extends BaseNode {
 	 * wrapped call eagerly and yields a heap `X` instance (monomorphized
 	 * `X<T>` when generic) whose fields carry the launch machinery (the
 	 * uint64 task / result_slot / cancel_flag / future contract the
-	 * Task.* seam drives); the class's own launch methods consume them.
+	 * TaskRuntime hooks drive); the class's own launch methods consume them.
 	 * Typed/stamped by check_magic_ctor exactly like the Thread/Coroutine
 	 * flavors.
 	 */
