@@ -12,6 +12,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
+import { find_mono_enum } from "./utils/enum_mono.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
@@ -33,7 +34,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// `const v = r !! return` lowered to this match: the scrutinee must be a
 	// result with a success value (the coalesce's own diagnostics).
 	if (match_node.from_early_exit) {
-		const result_enum = status.enums.findLast((e) => e.name === match_type.name);
+		const result_enum = find_mono_enum(match_type.name, status);
 		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
 		let message: string | undefined;
 		if (result_enum?.template_name === "UnitResult") {
@@ -397,7 +398,7 @@ function mount_try_catch(
 	match_type: import("../nodes/Type.ts").default,
 	status: CheckStatus,
 ): boolean {
-	const result_enum = status.enums.findLast((e) => e.name === match_type.name);
+	const result_enum = find_mono_enum(match_type.name, status);
 	const ok_case = result_enum?.cases.find((c) => c.name === "ok");
 	const fail_case = result_enum?.cases.find((c) => c.name === "fail");
 	const result_like =

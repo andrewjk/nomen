@@ -1030,4 +1030,38 @@ Console.write("a\\"\\{app}|\\{app}\\"\\{app}\\"|\\\\\\"\\{app}\\\\")
 			js: true,
 		});
 	});
+
+	// The first `Process.run` sat inside an `if`: its Result mono was made in
+	// the branch's cloned scope (kept only in the root), and the method's
+	// return type now named it, so a later `!!` / `match` couldn't find it
+	// ("'Result_ProcessOutput_ProcessError' is not a result type").
+	test("a result mono first made inside a branch", async () => {
+		const input = `
+func first = (bool go) {
+	if go {
+		var _ = Process.run("true", [])
+	}
+}
+
+func said = (out string) {
+	const r = Process.run("echo", ["hi"]) !! ProcessOutput()
+	return r.stdout.trim()
+}
+
+func code = (out int) {
+	const c = match Process.run("true", []) {
+		case .ok(o) -> o.exit_code
+		case .fail(_) -> -1
+	}
+	return c
+}
+
+first(true)
+Console.write("\\{said()} \\{code()}")
+`;
+		await build_and_check_output(input, "result_mono_from_branch", "hi 0", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });

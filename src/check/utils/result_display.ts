@@ -1,5 +1,6 @@
 import type EnumNode from "../../nodes/EnumNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { find_mono_enum } from "./enum_mono.ts";
 
 /**
  * The registered generated enum behind a `T ! E` result mono, or undefined.
@@ -12,7 +13,9 @@ export function find_result_enum(
 	status: CheckStatus,
 ): EnumNode | undefined {
 	if (!type_name) return undefined;
-	const enum_node = status.enums.findLast((e) => e.name === type_name);
+	// A mono first made inside a branch clone is only in the root
+	// (find_mono_enum recovers it).
+	const enum_node = find_mono_enum(type_name, status);
 	return enum_node?.template_name === "Result" ? enum_node : undefined;
 }
 

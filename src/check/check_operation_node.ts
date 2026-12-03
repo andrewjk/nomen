@@ -23,6 +23,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
+import { find_mono_enum } from "./utils/enum_mono.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
 import {
@@ -75,7 +76,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			return false;
 		}
 		const left_type = type_from_value_node(op.left_value, status);
-		const result_enum = status.enums.findLast((e) => e.name === left_type.name);
+		const result_enum = find_mono_enum(left_type.name, status);
 		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
 		const fail_case = result_enum?.cases.find((c) => c.name === "fail");
 		const left_is_result_like =
@@ -284,7 +285,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	// is T. Consuming the Result discharges the checked rule by
 	// construction.
 	if (op.op === "!!") {
-		const result_enum = status.enums.findLast((e) => e.name === left_type.name);
+		const result_enum = find_mono_enum(left_type.name, status);
 		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
 		// The lowered `!! return` unwrap over a non-result: its guard match
 		// already reported the coalesce's diagnostic. Type the binding as the
