@@ -136,7 +136,7 @@ function writes_reg(instr: AsmInstruction, reg: string): boolean {
 
 /** Registers live just after each instruction line (exact CFG liveness),
  *  for the folds that need to know a staging register dies. */
-function live_after_lines(a: Analysis): (RegMask | null)[] {
+export function live_after_lines(a: Analysis): (RegMask | null)[] {
 	const after: (RegMask | null)[] = Array.from({ length: a.lines.length }, () => null);
 	const live: RegMask = new Uint32Array(MASK_WORDS);
 	for (const blk of a.blocks) {

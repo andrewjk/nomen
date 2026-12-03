@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Feat: aarch64 keeps more loop variables in registers (fannkuch-redux runs about 20% faster)
+Feat: faster aarch64 loops (more loop variables in registers, constant-index array addressing)

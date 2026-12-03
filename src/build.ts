@@ -1,4 +1,5 @@
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
+import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
@@ -788,6 +789,11 @@ export default function build(
 		// deletes moves it substituted). Cycle-scoped so the rest of each
 		// function keeps its text (the measured-loss convention of the
 		// function-wide dead-mv pass).
+		// Constant-index addressing — `mov x1, #k` + `[x9, x1, lsl #3]`
+		// (and a frame base `add x9, x29, #off`) fold to the immediate form
+		// `[x29, #off+8k]`; the staging defs go when exact liveness says
+		// their registers die (see asm_const_index.ts).
+		step(fold_constant_indexes_lines);
 		step(eliminate_dead_cycle_moves_lines);
 		// Dead FP values + dead frame stores (PERFORMANCE §7 item 16) —
 		// pinned-float home-slot syncs, never-read SLP lane syncs, and the
