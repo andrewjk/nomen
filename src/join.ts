@@ -206,8 +206,44 @@ function gather_src_module(
 	}
 }
 
+/**
+ * Whether the source declares `func main`: a line that starts with
+ * `(pub )?func main` outside any string or comment (a file-scope `#if` arm
+ * may hold it). A plain text search would also match a string literal that
+ * mentions one (a prompt, a code template) and wrongly treat the file as
+ * another program's entry point.
+ */
 function has_main(source: string): boolean {
-	return /\bfunc\s+main\b/.test(source);
+	if (!/\bfunc\s+main\b/.test(source)) return false;
+	const n = source.length;
+	let i = 0;
+	while (i < n) {
+		if (is_main_declaration(source, i)) return true;
+		const ch = source[i];
+		if (ch === "/" && source[i + 1] === "/") {
+			const end = source.indexOf("\n", i);
+			i = end === -1 ? n : end;
+			continue;
+		}
+		if (ch === "/" && source[i + 1] === "*") {
+			const end = source.indexOf("*/", i + 2);
+			i = end === -1 ? n : end + 2;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			i++;
+			let escaped = false;
+			while (i < n) {
+				const c = source[i++];
+				if (escaped) escaped = false;
+				else if (c === "\\") escaped = true;
+				else if (c === ch) break;
+			}
+			continue;
+		}
+		i++;
+	}
+	return false;
 }
 
 /**

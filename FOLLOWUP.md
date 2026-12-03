@@ -919,3 +919,12 @@ Each is worked around in ../machine (the workaround sites say so).
   reformatted so the continuation lines start at the left margin with no
   space after `+` (`+"Content-Length: …"`). It still compiles, but reads like
   a unary plus.
+
+## Raw newlines in string literals
+
+A string literal that spans lines isn't rejected cleanly. Inside a function
+body, `Console.write_line("a b⏎  c d")` reports "Expected )" at a line past
+the end of the file. As a file-scope arrow body,
+`func t = (out string) => "line one⏎pub func main = () {}⏎done"` compiles and
+prints `line onepubfuncmain=(){}done`: the newlines and spaces are gone. It
+should be a clear error at the literal, or the newline should be kept.

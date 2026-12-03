@@ -197,6 +197,27 @@ test("join for a program skips main-bearing parent files but keeps the rest", ()
 	}
 });
 
+test("join keeps a sibling whose strings or comments mention func main", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-strmain-"));
+	try {
+		fs.writeFileSync(
+			path.join(root, "prompt.nm"),
+			'// pub func main\nfunc s = (out string) => "use pub func main = (Init init) here"\n',
+		);
+		fs.writeFileSync(path.join(root, "other.nm"), "pub func main = (Init init) {}\n");
+		fs.writeFileSync(
+			path.join(root, "main.nm"),
+			"import System\npub func main = () {\n\tConsole.write_line(s())\n}\n",
+		);
+
+		const input = join(path.join(root, "main.nm"), undefined);
+		expect(input).toContain("func s = (out string)");
+		expect(input).not.toContain("(Init init) {}");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 // ---------------------------------------------------------------------------
 // join: namespace (directory) imports + spaced `::` segments
 // ---------------------------------------------------------------------------
