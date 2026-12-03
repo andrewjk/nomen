@@ -121,6 +121,28 @@ export default function check_function_call_node(
 }
 
 function check_function_call_node_inner(node: FunctionCallNode, status: CheckStatus): boolean {
+	// `Box<Trait>(x)` is the same pending lowering as a `Box<Trait>` field
+	// (check_struct_node): the backends box it as the trait's (incomplete)
+	// layout, so reject the construction with the field's wording rather than
+	// a confusing ownership error (or a crash at run time).
+	const boxed_trait = node.name === "Box" ? node.type_args?.[0]?.name : undefined;
+	if (
+		boxed_trait &&
+		status.traits.some((t) => t.name === boxed_trait) &&
+		(resolve_declared_struct("Box", status) as StructNode | undefined)?.is_library
+	) {
+		add_error(
+			status,
+			`\`Box<${boxed_trait}>\` is not supported yet — box the concrete type that conforms to '${boxed_trait}' (\`Box<Concrete>\`)`,
+			node.start,
+		);
+		// Typed as written so the binding still registers (no cascade of
+		// "Unknown value" at every later use).
+		const box_type = new Type("Box");
+		box_type.type_args = [node.type_args![0]];
+		node.type = box_type;
+		return true;
+	}
 	// `Thread(fn(args))` / `Fiber(fn(args))` — the compiler-special spawn
 	// constructors (see ASYNC.md, CLOSURE.md Phase 3b). A
 	// user-declared function shadows either; a USER struct named `Thread`

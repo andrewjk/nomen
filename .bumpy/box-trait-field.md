@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: a `Box<Trait>` field is now a "not supported yet" error instead of miscompiling
+Fix: `Box<Trait>` fields and constructions are now "not supported yet" errors, not miscompiles

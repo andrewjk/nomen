@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { parse_program } from "./parse_with_imports";
 import test_error from "./test_error";
 
 // STRUCT_PLAN_3 Phase B tranche 4 — B5 field-restriction collapse. A bare
@@ -329,6 +330,33 @@ mv struct Holder {
 				"a trait-typed field is not supported yet — declare 't' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
 				12,
 				2,
+			),
+		]);
+	});
+
+	test("Box<Trait> construction says the same", () => {
+		const input = `
+import System
+
+trait Speaker {
+	func say = (self, out string)
+}
+mv struct Dog: Speaker {
+	mv name = ""
+	func say = (self, out string) {
+		return "woof"
+	}
+}
+var d = Dog()
+const b = Box<Speaker>(mv d)
+`;
+		const parsed = parse_program(input);
+		expect(parsed.errors).toEqual([
+			test_error(
+				input,
+				"`Box<Speaker>` is not supported yet — box the concrete type that conforms to 'Speaker' (`Box<Concrete>`)",
+				14,
+				11,
 			),
 		]);
 	});
