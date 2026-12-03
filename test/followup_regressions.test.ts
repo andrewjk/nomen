@@ -1221,4 +1221,22 @@ Console.write("\\{codes.at(best)}")
 			"Parameter constraint cannot be verified: i",
 		]);
 	});
+
+	test("a recursive mv struct holding a List of itself compiles", async () => {
+		const input = `
+mv struct Value {
+	var n = 0
+	mv items = List<Value>()
+}
+
+var v = Value()
+var c = Value()
+c.n = 2
+v.items.push(mv c)
+for x of v.items {
+	Console.write("\\{v.items.length} \\{x.n}")
+}
+`;
+		await build_and_check_output(input, "recursive_mv_list", "1 2", false, { js: true });
+	});
 });

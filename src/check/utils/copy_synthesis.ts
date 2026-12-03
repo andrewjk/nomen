@@ -142,7 +142,7 @@ function struct_needs_copy(
 		// The visited set breaks an `Array<Self>` field's cycle.
 		if (heap_array_copyable(field.type, status, visited)) return true;
 		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
-		if (field_copy_call(field.type, status)) return true;
+		if (field_copy_call(field.type, status, visited)) return true;
 	}
 	return false;
 }
@@ -233,12 +233,18 @@ function container_element_args(type: Type, status: CheckStatus): Type[] | undef
  * `Buffer.copy()` (which `Map` and `Set` copy through) clone each wrapper
  * (`box_clone_at`).
  */
-function container_copyable(type: Type, status: CheckStatus): boolean | undefined {
+function container_copyable(
+	type: Type,
+	status: CheckStatus,
+	visited: Set<string> = new Set(),
+): boolean | undefined {
 	const elem_args = container_element_args(type, status);
 	if (!elem_args) return undefined;
 	return elem_args.every(
 		(arg) =>
-			arg.name === "Box" || is_box_type(arg.name, status.structs) || element_copyable(arg, status),
+			arg.name === "Box" ||
+			is_box_type(arg.name, status.structs) ||
+			element_copyable(arg, status, visited),
 	);
 }
 
@@ -260,7 +266,7 @@ function field_copyable(type: Type, status: CheckStatus, visited?: Set<string>):
 	// (for a self-referential Box field — the whole reason Box exists) never
 	// terminate.
 	if (is_box_type(type.name, status.structs)) return false;
-	const container = container_copyable(type, status);
+	const container = container_copyable(type, status, visited);
 	if (container !== undefined) return container;
 	const nested_struct = status.structs.find((s) => s.name === type.name);
 	if (nested_struct) {
@@ -282,20 +288,30 @@ function field_copyable(type: Type, status: CheckStatus, visited?: Set<string>):
 
 /** Whether a `List<T>` element type is deep-copyable (see
  *  `field_copyable`). */
-function element_copyable(type: Type, status: CheckStatus): boolean {
+function element_copyable(
+	type: Type,
+	status: CheckStatus,
+	visited: Set<string> = new Set(),
+): boolean {
 	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
 	if (type.name === "string") return true;
 	if (type.name === "List" && type.type_args?.length === 1) {
-		return element_copyable(type.type_args[0], status);
+		return element_copyable(type.type_args[0], status, visited);
 	}
 	// Buffer/Set/Map elements (either spelling) follow the same per-element
 	// contract as List.
 	const elem_args = container_element_args(type, status);
-	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status));
+	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status, visited));
 	const nested = status.structs.find((s) => s.name === type.name);
 	if (nested) {
 		if (nested.is_simple_type) return true;
-		return !nested.is_class && struct_is_copyable(nested, status);
+		if (nested.is_class) return false;
+		// A struct reached again through a container (`mv struct Value {
+		// mv items = List<Value>() }`) is the one being decided: its elements
+		// copy through that same synthesized `copy`, so the recursion holds
+		// if everything else does. Re-entering it walked forever.
+		if (visited.has(nested.name)) return true;
+		return struct_is_copyable(nested, status, new Set(visited));
 	}
 	const en = status.enums.find((e) => e.name === type.name);
 	if (en) return !en.has_associated_data;
@@ -306,14 +322,20 @@ function element_copyable(type: Type, status: CheckStatus): boolean {
  *  nested copyable struct, or a `List<T>` field): everything else byte
  *  copies through plain field assignment (strings strdup via the field-write
  *  path, primitives/plain enums are flat values). */
-function field_copy_call(type: Type, status: CheckStatus): boolean {
+function field_copy_call(
+	type: Type,
+	status: CheckStatus,
+	visited: Set<string> = new Set(),
+): boolean {
 	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
 	// Container fields route the synthesized body through their library `copy`.
-	const container = container_copyable(type, status);
+	const container = container_copyable(type, status, visited);
 	if (container !== undefined) return container;
 	const nested_struct = status.structs.find((s) => s.name === type.name);
 	return (
-		!!nested_struct && !nested_struct.is_simple_type && struct_is_copyable(nested_struct, status)
+		!!nested_struct &&
+		!nested_struct.is_simple_type &&
+		struct_is_copyable(nested_struct, status, new Set(visited))
 	);
 }
 
