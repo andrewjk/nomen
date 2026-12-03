@@ -99,3 +99,37 @@ pub func main = (Init init) {
 		await build_and_check_output(input, "string_hex_escape_boundary", "4 65 77 80\n", true);
 	});
 });
+
+// A string that reaches a line break without its closing quote used to run
+// on silently: inside a call it surfaced as "Expected )" past the end of the
+// file, and as an arrow body it swallowed the next lines' tokens. It's now an
+// error at the opening quote. The multiline form (each following line starts
+// with `"`) is unchanged.
+describe("unterminated strings", () => {
+	const unterminated = (source: string) =>
+		parse_raw(source)
+			.errors.filter((e) => e.message.startsWith("Unterminated string"))
+			.map((e) => [e.line, e.column]);
+
+	test("a line break inside a call's string argument", () => {
+		expect(unterminated('Console.write_line("a b\n  c d")\n')).toEqual([
+			[1, 20],
+			[2, 6],
+		]);
+	});
+
+	test("a line break in an arrow body's string", () => {
+		const source = 'func t = (out string) => "line one\nfunc u = () {}\n';
+		expect(unterminated(source)).toEqual([[1, 26]]);
+	});
+
+	test("end of file inside a string, with or without an interpolation", () => {
+		expect(unterminated('const s = "abc')).toEqual([[1, 11]]);
+		expect(unterminated('const s = "a\\{1}\nconst t = 2\n')).toEqual([[1, 11]]);
+	});
+
+	test("multiline strings still parse", () => {
+		const source = 'const m =\n\t"one\n\t"two\n\t"three\nconst n = "a\n\t"b" + "c"\n';
+		expect(parse_raw(source).errors).toEqual([]);
+	});
+});

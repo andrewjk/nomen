@@ -144,7 +144,7 @@ const int x = "string?!"
 
 	test("type mismatch -- array", () => {
 		const input = `
-const int x = Array(1, 2)"
+const int x = Array(1, 2)
 `;
 		const expected = [
 			test_error(input, "Type mismatch in declaration: Array<int> (expected int)", 2, 15),
@@ -155,7 +155,7 @@ const int x = Array(1, 2)"
 
 	test("type mismatch -- array 2", () => {
 		const input = `
-const Array<int> x = 3"
+const Array<int> x = 3
 `;
 		const expected = [
 			test_error(input, "Type mismatch in declaration: int (expected Array<int>)", 2, 22),

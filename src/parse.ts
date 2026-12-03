@@ -75,6 +75,18 @@ export default function parse(
 		status.unsafe_boundary = user_source_length;
 	}
 
+	// A string that hits a line break without a closing quote (and isn't a
+	// multiline string, whose following lines each start with `"`) or EOF.
+	for (const token of tokens) {
+		if (token.unterminated) {
+			add_error(
+				status,
+				`Unterminated string --> close it with '"', or start each following line with '"' for a multiline string`,
+				token.i,
+			);
+		}
+	}
+
 	parse_statement(status);
 
 	// `const v = x ?? return` → the binding plus its guard.

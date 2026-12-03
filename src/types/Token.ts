@@ -9,4 +9,6 @@ export default interface Token {
 	 * (docs/SCOPING.md).
 	 */
 	file?: string;
+	/** A string literal that reached a line break or EOF without closing. */
+	unterminated?: boolean;
 }

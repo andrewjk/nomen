@@ -46,6 +46,8 @@ interface TokenizeStatus {
 	i: number;
 	start: number;
 	tokens: Token[];
+	/** Set by consume_string when the string it just scanned never closed. */
+	unterminated?: boolean;
 }
 
 export default function tokenize(input: string, preserve_source = false): Token[] {
@@ -354,7 +356,12 @@ export default function tokenize(input: string, preserve_source = false): Token[
 					}
 					status.tokens.push({ value: "raw_legacy", i: symbol_start });
 				}
-				status.tokens.push({ value, i: symbol_start });
+				const token: Token = { value, i: symbol_start };
+				if (status.unterminated) {
+					token.unterminated = true;
+					status.unterminated = false;
+				}
+				status.tokens.push(token);
 			}
 			status.start = status.i + 1;
 		}
@@ -380,6 +387,10 @@ function consume_string(input: string, status: TokenizeStatus) {
 	// check `input[j + 1] === "{"` is therefore only reached when the
 	// backslash at j is itself NOT escaped.
 	let skip_next = false;
+	// Whether a continuation line (one starting with `"`) has made this a
+	// multiline string, whose last line may end without a closing quote. A
+	// string that reaches a line break (or EOF) without one never closed.
+	let continued = false;
 	for (let j = status.i + 1; j < input.length; j++) {
 		if (input[j] === "\n") {
 			// A backslash immediately before a line break is not an escape
@@ -387,10 +398,12 @@ function consume_string(input: string, status: TokenizeStatus) {
 			skip_next = false;
 			const next_quote = find_next_line_quote(input, j + 1);
 			if (next_quote !== -1) {
+				continued = true;
 				let next = next_quote + 1;
 				while (next < input.length && is_whitespace_char(input, next)) next++;
 				j = next - 1;
 			} else {
+				if (!continued) status.unterminated = true;
 				return j;
 			}
 		} else if (skip_next) {
@@ -438,6 +451,7 @@ function consume_string(input: string, status: TokenizeStatus) {
 			return j + 1;
 		}
 	}
+	if (!continued) status.unterminated = true;
 	// Unterminated at EOF: return one PAST the opening quote at minimum, so
 	// the tokenizer's `status.i = end - 1` advance always moves forward. A
 	// string whose opening quote sits at (or adjacent to) EOF otherwise
