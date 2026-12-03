@@ -117,15 +117,21 @@ export default function build_block_node(
 					decl.type?.name && !decl.type.is_array && !decl.type.is_view
 						? status.structs.find((s) => s.name === decl.type.name && s.is_class)
 						: undefined;
+				// A generic global (`pub var log = List<string>()`) resolves to
+				// its monomorphized struct (`List_string`) — kept main-local, a
+				// method's read of it was undeclared (or bound to a libc name).
 				const owning_global =
 					!cls &&
 					decl.type?.name &&
 					!decl.type.is_array &&
 					!decl.type.is_view &&
-					!decl.type.is_nullable &&
-					!decl.type.type_args?.length
+					!decl.type.is_nullable
 						? status.structs.find(
-								(s) => s.name === decl.type.name && !s.is_class && !s.is_simple_type,
+								(s) =>
+									s.name === mono_type_name(decl.type) &&
+									!s.is_class &&
+									!s.is_simple_type &&
+									!s.is_generic,
 							)
 						: undefined;
 				// A trait-typed root global's storage is a `void *` handle to

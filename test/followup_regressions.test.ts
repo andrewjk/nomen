@@ -1374,4 +1374,28 @@ if hit2 != null {
 			js: true,
 		});
 	});
+
+	test("a generic global read from a method is a file-scope global", async () => {
+		const input = `
+import System
+
+pub var events = List<string>()
+
+struct Tracker {
+	var n = 0
+
+	pub func add = (self) {
+		events.push("x")
+	}
+}
+
+pub func main = () {
+	const t = Tracker()
+	t.add()
+	t.add()
+	Console.write("\\{events.length}")
+}
+`;
+		await build_and_check_output(input, "generic_global_from_method", "2", true);
+	});
 });
