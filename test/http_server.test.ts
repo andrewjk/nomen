@@ -365,7 +365,8 @@ pub func main = () {
 	// things with curl (through System.Process, which blocks its thread) —
 	// two requests over TLS, then plain HTTP to the TLS port, which must fail
 	// at once rather than hang (curl's exit 52 or 56 — an empty reply or a
-	// reset, depending on timing — and not 28, its timeout).
+	// reset, depending on timing — and not 28, its timeout). (Not pinned to
+	// TLS 1.3: the system curl's SecureTransport backend stops at 1.2.)
 	function tls_program(port: number, cert: string, key: string): string {
 		const dir = path.resolve("test/fixtures/http_server");
 		return `

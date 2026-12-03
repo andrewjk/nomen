@@ -7,7 +7,7 @@
  * `HttpServer.listen_tls` serves HTTPS instead, with a PEM certificate chain and private key
  * (such as certbot's `fullchain.pem` and `privkey.pem`); the connections it accepts read and
  * write through TLS, and nothing else changes. On macOS the TLS is the system's
- * SecureTransport (up to TLS 1.2); on Linux it is OpenSSL, loaded at run time.
+ * (Network.framework, TLS 1.2 and 1.3); on Linux it is OpenSSL, loaded at run time.
  *
  * `reason_phrase` and `mime_type` are the lookups the responses use, for code that writes
  * its own.
@@ -104,7 +104,8 @@ pub mv struct HttpServer {
 	 * connections waiting to be accepted. `cert_path` is a PEM file holding the server's
 	 * certificate followed by any intermediate certificates, and `key_path` a PEM file
 	 * holding its private key (RSA or EC). Check `is_open()` for success, and `last_error`
-	 * for why not.
+	 * for why not. (On macOS the system's listener keeps its own queue of waiting
+	 * connections, and `backlog` is not used.)
 	 **/
 	pub func listen_tls = (
 		int port,
@@ -119,7 +120,15 @@ pub mv struct HttpServer {
 			failed.last_error = 7
 			return failed
 		}
-		var server = HttpServer(Tcp.listen_fd(port, backlog))
+		// macOS listens through the system's TLS listener (TLS 1.2 and 1.3); elsewhere
+		// OpenSSL runs over Tcp's own listening socket.
+		var fd = -1
+		#if META.platform == "macos" {
+			fd = Tls.server_listen(tls, port)
+		} else {
+			fd = Tcp.listen_fd(port, backlog)
+		}
+		var server = HttpServer(fd)
 		if server.fd < 0 {
 			Tls.server_release(tls)
 			server.last_error = 4
@@ -136,6 +145,14 @@ pub mv struct HttpServer {
 	 * so a slow client never holds up the accept loop.
 	 **/
 	pub func accept = (ref self {}, mv out HttpConnection) {
+		#if META.platform == "macos" {
+			if self.tls != 0 {
+				const session = Tls.server_accept(self.tls, self.fd)
+				var secure = HttpConnection(Tls.session_fd(session))
+				secure.tls = session
+				return secure
+			}
+		}
 		var conn = HttpConnection(Tcp.accept_fd(self.fd))
 		if self.tls != 0 && conn.fd >= 0 {
 			conn.tls = Tls.session_open(self.tls, conn.fd)

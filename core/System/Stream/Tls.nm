@@ -14,12 +14,12 @@
 // one of the usual sonames. The peer's certificate is verified against the
 // default trust store and the host name.
 //
-// The server side (HttpServer.listen_tls) runs over the accepted socket
-// itself, so its waits park through the same hook: SecureTransport on macOS
-// (Network.framework's listener would take over the accept loop), the same
-// dlopen'd OpenSSL elsewhere. A server handle holds the certificate chain
-// and key; each accepted connection gets a session that handshakes on first
-// use and keeps the server handle alive by reference.
+// The server side (HttpServer.listen_tls) is Network.framework's listener on
+// macOS (TLS 1.2 and 1.3): it owns the listening socket, and a pipe per
+// listener and per session carries its callbacks' wake-ups to a parked fiber.
+// Elsewhere the same dlopen'd OpenSSL runs over the socket Tcp accepted. A
+// server handle holds the certificate chain and key; each accepted connection
+// gets a session that handshakes on first use.
 //
 // The method bodies are C (compiled directly on the C backend, and via the
 // linked companion on aarch64) — OS interop, like Tcp. The JS backend has no
@@ -334,17 +334,23 @@ pub mv struct Tls {
 						free(t);
 					}
 
-					// ---- server side: SecureTransport over our own socket ----
+					// ---- server side: a Network.framework listener ----
 					//
-					// Network.framework's listener would own the socket and its accept
-					// loop; SecureTransport runs over the non-blocking fd Tcp's accept
-					// already gave us, through read/write callbacks, so the handshake
-					// and every record wait park a fiber through `__nomen_io_wait` like
-					// the rest of the library. (It is deprecated and stops at TLS 1.2,
-					// but it is the platform's server-side TLS that takes an fd.)
-					// Declared by hand for the same MacTypes reason as above.
+					// The listener owns the listening socket and runs TLS (1.2 and 1.3)
+					// on its own queue. Its new-connection handler queues each
+					// connection and writes a byte to a pipe; `accept` parks a fiber on
+					// that pipe like any other fd. Each session works the same way: a
+					// receive or send is started, and its completion fills the session
+					// and signals the session's pipe, which the fiber waits on (with the
+					// connection's deadline). Callbacks hold a reference, so a session
+					// outlives a wait that timed out until its last callback has run.
+					// The certificate and key load through Security; declared by hand
+					// for the same MacTypes reason as above.
 					__asm__(".linker_option \"-framework\", \"Security\"");
 					__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
+					#include <fcntl.h>
+					#include <poll.h>
+					#include <pthread.h>
 					typedef const void *nomen_cf_t;
 					typedef long nomen_cf_index;
 					typedef struct { nomen_cf_index version; void *a, *b, *c, *d; } nomen_cf_array_callbacks;
@@ -371,32 +377,58 @@ pub mv struct Tls {
 						uint32_t flags, const void *params, void *keychain, nomen_cf_t *out) __asm__("_SecItemImport");
 					extern nomen_cf_t nomen_SecKeyCreateWithData(nomen_cf_t data, nomen_cf_t attributes, void **error) __asm__("_SecKeyCreateWithData");
 					extern nomen_cf_t nomen_SecIdentityCreate(nomen_cf_t allocator, nomen_cf_t certificate, nomen_cf_t key) __asm__("_SecIdentityCreate");
-					typedef void *nomen_ssl_ctx;
-					typedef int (*nomen_ssl_read_fn)(const void *, void *, size_t *);
-					typedef int (*nomen_ssl_write_fn)(const void *, const void *, size_t *);
-					extern nomen_ssl_ctx nomen_SSLCreateContext(nomen_cf_t, int side, int type) __asm__("_SSLCreateContext");
-					extern int nomen_SSLSetIOFuncs(nomen_ssl_ctx, nomen_ssl_read_fn, nomen_ssl_write_fn) __asm__("_SSLSetIOFuncs");
-					extern int nomen_SSLSetConnection(nomen_ssl_ctx, const void *) __asm__("_SSLSetConnection");
-					extern int nomen_SSLSetCertificate(nomen_ssl_ctx, nomen_cf_t) __asm__("_SSLSetCertificate");
-					extern int nomen_SSLHandshake(nomen_ssl_ctx) __asm__("_SSLHandshake");
-					extern int nomen_SSLRead(nomen_ssl_ctx, void *, size_t, size_t *) __asm__("_SSLRead");
-					extern int nomen_SSLWrite(nomen_ssl_ctx, const void *, size_t, size_t *) __asm__("_SSLWrite");
-					extern int nomen_SSLClose(nomen_ssl_ctx) __asm__("_SSLClose");
-					enum { nomen_ssl_would_block = -9803, nomen_ssl_closed_graceful = -9805, nomen_ssl_closed_abort = -9806 };
+					typedef void *nomen_nw_listener_t;
+					typedef void *nomen_sec_identity_t;
+					typedef int nomen_nw_listener_state_t;
+					enum {
+						nomen_nw_listener_state_ready = 2,
+						nomen_nw_listener_state_failed = 3,
+						nomen_nw_listener_state_cancelled = 4,
+					};
+					enum { nomen_nw_connection_state_cancelled = 5 };
+					extern void *nomen_nw_tls_copy_sec_protocol_options(void *options) __asm__("_nw_tls_copy_sec_protocol_options");
+					extern void nomen_sec_protocol_options_set_local_identity(void *options, nomen_sec_identity_t identity) __asm__("_sec_protocol_options_set_local_identity");
+					extern nomen_sec_identity_t nomen_sec_identity_create(nomen_cf_t identity) __asm__("_sec_identity_create");
+					extern nomen_sec_identity_t nomen_sec_identity_create_with_certificates(nomen_cf_t identity, nomen_cf_t certificates) __asm__("_sec_identity_create_with_certificates");
+					extern void nomen_sec_release(void *object) __asm__("_sec_release");
+					extern void nw_parameters_set_reuse_local_address(nw_parameters_t parameters, bool reuse);
+					extern nomen_nw_listener_t nw_listener_create_with_port(const char *port, nw_parameters_t parameters);
+					extern void nw_listener_set_queue(nomen_nw_listener_t listener, dispatch_queue_t queue);
+					extern void nw_listener_set_state_changed_handler(nomen_nw_listener_t listener, void (^handler)(nomen_nw_listener_state_t state, nw_error_t error));
+					extern void nw_listener_set_new_connection_handler(nomen_nw_listener_t listener, void (^handler)(nw_connection_t connection));
+					extern void nw_listener_start(nomen_nw_listener_t listener);
+					extern void nw_listener_cancel(nomen_nw_listener_t listener);
+					extern void *nw_retain(void *object);
 
 					typedef struct nomen_tls_server {
-						_Atomic long refs;
-						nomen_cf_t certs; // [identity, chain certificates...]
+						_Atomic long refs;            // the HttpServer, and the listener while it runs
+						nomen_sec_identity_t identity; // the certificate chain and key
+						nomen_nw_listener_t listener;
+						dispatch_queue_t queue;
+						int pipe_r, pipe_w;            // signalled on a state change or a new connection
+						_Atomic int state;             // 0 starting, 1 ready, -1 failed
+						pthread_mutex_t mu;            // guards `pending`
+						nw_connection_t *pending;      // accepted, not yet taken by `accept`
+						int npending, cap;
 					} nomen_tls_server;
 
 					typedef struct nomen_tls_session {
-						nomen_tls_server *server;
-						nomen_ssl_ctx ctx;
-						int fd;
-						int state; // 0 before the handshake, 1 ready, -1 failed or closed
-						long long deadline; // monotonic ms bounding every wait, 0 for none
-						int want;  // the direction the last would-block waited for
+						_Atomic long refs;      // the HttpConnection, and each callback still to run
+						nw_connection_t conn;
+						dispatch_queue_t queue;
+						int pipe_r, pipe_w;     // signalled by every callback
+						_Atomic int state;      // 0 handshaking, 1 ready, -1 failed or closed
+						_Atomic int recv_done, send_done, send_ok;
+						int recv_pending;       // a receive is out (it may outlive a timed-out wait)
+						long long deadline;     // monotonic ms bounding every wait, 0 for none
+						pthread_mutex_t mu;     // guards buf/len/eof against the receive callback
+						char *buf;
+						long len, cap;
+						int eof;
 					} nomen_tls_session;
+
+					static int nomen_tls_pipe(int *r, int *w);
+					static void nomen_tls_server_release(nomen_tls_server *s);
 
 					static int nomen_tls_b64(int c) {
 						if (c >= 'A' && c <= 'Z') return c - 'A';
@@ -565,14 +597,29 @@ pub mv struct Tls {
 						}
 						if (!identity) goto done;
 						{
+							// The identity, with any intermediate certificates to send after it.
 							nomen_cf_index count = nomen_CFArrayGetCount(cert_items);
-							const void **vals = malloc(sizeof(void *) * (size_t)count);
-							vals[0] = identity;
-							for (nomen_cf_index i = 1; i < count; i++) vals[i] = nomen_CFArrayGetValueAtIndex(cert_items, i);
+							nomen_sec_identity_t sid = NULL;
+							if (count > 1) {
+								const void **vals = malloc(sizeof(void *) * (size_t)count);
+								for (nomen_cf_index i = 1; i < count; i++) vals[i - 1] = nomen_CFArrayGetValueAtIndex(cert_items, i);
+								nomen_cf_t chain = nomen_CFArrayCreate(NULL, vals, count - 1, &nomen_kCFTypeArrayCallBacks);
+								free(vals);
+								sid = nomen_sec_identity_create_with_certificates(identity, chain);
+								nomen_CFRelease(chain);
+							} else {
+								sid = nomen_sec_identity_create(identity);
+							}
+							if (!sid) goto done;
 							s = calloc(1, sizeof(nomen_tls_server));
 							s->refs = 1;
-							s->certs = nomen_CFArrayCreate(NULL, vals, count, &nomen_kCFTypeArrayCallBacks);
-							free(vals);
+							s->identity = sid;
+							s->pipe_r = s->pipe_w = -1;
+							pthread_mutex_init(&s->mu, NULL);
+							if (!nomen_tls_pipe(&s->pipe_r, &s->pipe_w)) {
+								nomen_tls_server_release(s);
+								s = NULL;
+							}
 						}
 					done:
 						if (identity) nomen_CFRelease(identity);
@@ -583,132 +630,296 @@ pub mv struct Tls {
 						return s;
 					}
 
-					static void nomen_tls_server_release(nomen_tls_server *s) {
-						if (!s || atomic_fetch_sub(&s->refs, 1) != 1) return;
-						nomen_CFRelease(s->certs);
-						free(s);
-					}
-
-					static int nomen_tls_session_io_read(const void *c, void *buf, size_t *len) {
-						nomen_tls_session *t = (nomen_tls_session *)c;
-						size_t want = *len, got = 0;
-						while (got < want) {
-							ssize_t n = recv(t->fd, (char *)buf + got, want - got, 0);
-							if (n > 0) {
-								got += (size_t)n;
-								continue;
-							}
-							*len = got;
-							if (n == 0) return nomen_ssl_closed_graceful;
-							if (errno == EINTR) continue;
-							if (errno == EAGAIN || errno == EWOULDBLOCK) {
-								t->want = 0;
-								return nomen_ssl_would_block;
-							}
-							return nomen_ssl_closed_abort;
-						}
-						*len = got;
-						return 0;
-					}
-
-					static int nomen_tls_session_io_write(const void *c, const void *buf, size_t *len) {
-						nomen_tls_session *t = (nomen_tls_session *)c;
-						size_t want = *len, put = 0;
-						while (put < want) {
-							ssize_t n = send(t->fd, (const char *)buf + put, want - put, 0);
-							if (n > 0) {
-								put += (size_t)n;
-								continue;
-							}
-							if (n < 0 && errno == EINTR) continue;
-							*len = put;
-							if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-								t->want = 1;
-								return nomen_ssl_would_block;
-							}
-							return nomen_ssl_closed_abort;
-						}
-						*len = put;
-						return 0;
-					}
-
-					// A session for an accepted socket; the handshake waits for its
-					// first read or write. The session keeps the server's certificates
-					// alive (a reference) but does not own the socket.
-					static nomen_tls_session *nomen_tls_session_new(nomen_tls_server *s, int fd) {
-						nomen_tls_session *t = calloc(1, sizeof(nomen_tls_session));
-						atomic_fetch_add(&s->refs, 1);
-						t->server = s;
-						t->fd = fd;
-						return t;
-					}
-
-					// A TLS client opens with a handshake record (0x16). Anything else —
-					// plain HTTP sent to the HTTPS port — fails here at once; without
-					// the check SecureTransport reads `GET /` as a record header with
-					// a huge length and waits for bytes that never come.
-					static int nomen_tls_peek_handshake(int fd, long long deadline) {
-						for (;;) {
-							unsigned char b = 0;
-							ssize_t n = recv(fd, &b, 1, MSG_PEEK);
-							if (n == 1) return b == 0x16;
-							if (n == 0) return 0;
-							if (errno == EINTR) continue;
-							if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
-							if (__nomen_io_wait_until(fd, 0, deadline) <= 0) return 0;
-						}
-					}
-
-					static int nomen_tls_session_ready(nomen_tls_session *t) {
-						if (t->state) return t->state > 0;
-						t->state = -1;
-						if (!nomen_tls_peek_handshake(t->fd, t->deadline)) return 0;
-						t->ctx = nomen_SSLCreateContext(NULL, 0 /* server */, 0 /* stream */);
-						if (!t->ctx) return 0;
-						nomen_SSLSetIOFuncs(t->ctx, nomen_tls_session_io_read, nomen_tls_session_io_write);
-						nomen_SSLSetConnection(t->ctx, t);
-						if (nomen_SSLSetCertificate(t->ctx, t->server->certs) != 0) return 0;
-						for (;;) {
-							int st = nomen_SSLHandshake(t->ctx);
-							if (st == 0) break;
-							if (st != nomen_ssl_would_block || __nomen_io_wait_until(t->fd, t->want, t->deadline) <= 0) return 0;
-						}
-						t->state = 1;
+					// A non-blocking pipe, both ends; 0 on failure.
+					static int nomen_tls_pipe(int *r, int *w) {
+						int fds[2];
+						if (pipe(fds) != 0) return 0;
+						fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL, 0) | O_NONBLOCK);
+						fcntl(fds[1], F_SETFL, fcntl(fds[1], F_GETFL, 0) | O_NONBLOCK);
+						*r = fds[0];
+						*w = fds[1];
 						return 1;
 					}
 
-					// Up to `max` bytes into `buf`; 0 at end of stream or on failure.
+					static void nomen_tls_poke(int fd) {
+						char b = 1;
+						(void)write(fd, &b, 1);
+					}
+
+					static void nomen_tls_drain(int fd) {
+						char b[64];
+						while (read(fd, b, sizeof(b)) > 0) {}
+					}
+
+					static void nomen_tls_server_release(nomen_tls_server *s) {
+						if (!s || atomic_fetch_sub(&s->refs, 1) != 1) return;
+						for (int i = 0; i < s->npending; i++) {
+							nw_connection_cancel(s->pending[i]);
+							nw_release(s->pending[i]);
+						}
+						free(s->pending);
+						if (s->listener) nw_release(s->listener);
+						if (s->queue) dispatch_release(s->queue);
+						if (s->identity) nomen_sec_release(s->identity);
+						if (s->pipe_r >= 0) close(s->pipe_r);
+						if (s->pipe_w >= 0) close(s->pipe_w);
+						pthread_mutex_destroy(&s->mu);
+						free(s);
+					}
+
+					// Wait (briefly, polling `pipe_r`, which every callback signals)
+					// until only the caller's reference to an object is left: a cancel
+					// runs its callbacks on the object's queue, and the memory should
+					// be gone when close returns, not some time after.
+					static void nomen_tls_await_last_ref(_Atomic long *refs, int pipe_r) {
+						for (int i = 0; i < 100 && atomic_load(refs) > 1; i++) {
+							struct pollfd p = { pipe_r, POLLIN, 0 };
+							poll(&p, 1, 20);
+							nomen_tls_drain(pipe_r);
+						}
+					}
+
+					// The HttpServer lets go: stop listening (the listener's cancelled
+					// state drops its own reference) and drop the server's.
+					static void nomen_tls_server_close(nomen_tls_server *s) {
+						if (!s) return;
+						if (s->listener) {
+							nw_listener_cancel(s->listener);
+							nomen_tls_await_last_ref(&s->refs, s->pipe_r);
+						}
+						nomen_tls_server_release(s);
+					}
+
+					// Listen on `port`. Returns an fd that reads ready when a connection
+					// is waiting (a dup of the signal pipe, which the caller owns and
+					// closes), or -1 when the port can't be bound.
+					static int nomen_tls_server_listen(nomen_tls_server *s, long port) {
+						if (s->listener) return -1;
+						char portstr[16];
+						snprintf(portstr, sizeof(portstr), "%ld", port);
+						nomen_sec_identity_t identity = s->identity;
+						nw_parameters_t params = nw_parameters_create_secure_tcp(^(void *tls_options) {
+							void *sec = nomen_nw_tls_copy_sec_protocol_options(tls_options);
+							nomen_sec_protocol_options_set_local_identity(sec, identity);
+							nw_release(sec);
+						}, _nw_parameters_configure_protocol_default_configuration);
+						nw_parameters_set_reuse_local_address(params, true);
+						s->listener = nw_listener_create_with_port(portstr, params);
+						nw_release(params);
+						if (!s->listener) return -1;
+						s->queue = dispatch_queue_create("nomen.tls.listener", DISPATCH_QUEUE_SERIAL);
+						nw_listener_set_queue(s->listener, s->queue);
+						atomic_fetch_add(&s->refs, 1); // the handlers', until the cancelled state
+						nw_listener_set_state_changed_handler(s->listener, ^(nomen_nw_listener_state_t state, nw_error_t error) {
+							(void)error;
+							if (state == nomen_nw_listener_state_ready) {
+								atomic_store(&s->state, 1);
+								nomen_tls_poke(s->pipe_w);
+							} else if (state == nomen_nw_listener_state_failed) {
+								atomic_store(&s->state, -1);
+								nomen_tls_poke(s->pipe_w);
+							} else if (state == nomen_nw_listener_state_cancelled) {
+								nomen_tls_poke(s->pipe_w);
+								nomen_tls_server_release(s);
+							}
+						});
+						nw_listener_set_new_connection_handler(s->listener, ^(nw_connection_t conn) {
+							pthread_mutex_lock(&s->mu);
+							if (s->npending == s->cap) {
+								s->cap = s->cap ? s->cap * 2 : 16;
+								s->pending = realloc(s->pending, sizeof(nw_connection_t) * (size_t)s->cap);
+							}
+							s->pending[s->npending++] = nw_retain(conn);
+							pthread_mutex_unlock(&s->mu);
+							nomen_tls_poke(s->pipe_w);
+						});
+						nw_listener_start(s->listener);
+						while (atomic_load(&s->state) == 0) {
+							if (!__nomen_io_wait(s->pipe_r, 0)) break;
+							nomen_tls_drain(s->pipe_r);
+						}
+						if (atomic_load(&s->state) != 1) {
+							nw_listener_cancel(s->listener);
+							return -1;
+						}
+						return dup(s->pipe_r);
+					}
+
+					static void nomen_tls_session_release(nomen_tls_session *t) {
+						if (!t || atomic_fetch_sub(&t->refs, 1) != 1) return;
+						nw_release(t->conn);
+						dispatch_release(t->queue);
+						close(t->pipe_r);
+						close(t->pipe_w);
+						pthread_mutex_destroy(&t->mu);
+						free(t->buf);
+						free(t);
+					}
+
+					// The next queued connection, started (its handshake runs on the
+					// session's queue while the caller carries on), or NULL when the
+					// wait was cancelled. `fd` is the listen fd `nomen_tls_server_listen`
+					// returned.
+					static nomen_tls_session *nomen_tls_server_accept(nomen_tls_server *s, int fd) {
+						nw_connection_t conn = NULL;
+						for (;;) {
+							pthread_mutex_lock(&s->mu);
+							if (s->npending > 0) {
+								conn = s->pending[0];
+								s->npending--;
+								memmove(s->pending, s->pending + 1, sizeof(nw_connection_t) * (size_t)s->npending);
+							}
+							pthread_mutex_unlock(&s->mu);
+							if (conn) break;
+							if (!__nomen_io_wait(fd, 0)) return NULL;
+							nomen_tls_drain(fd);
+						}
+						nomen_tls_session *t = calloc(1, sizeof(nomen_tls_session));
+						if (!nomen_tls_pipe(&t->pipe_r, &t->pipe_w)) {
+							nw_connection_cancel(conn);
+							nw_release(conn);
+							free(t);
+							return NULL;
+						}
+						pthread_mutex_init(&t->mu, NULL);
+						t->conn = conn;
+						t->refs = 2; // the caller's, and the state handler's until cancelled
+						t->queue = dispatch_queue_create("nomen.tls.session", DISPATCH_QUEUE_SERIAL);
+						nw_connection_set_queue(conn, t->queue);
+						nw_connection_set_state_changed_handler(conn, ^(nw_connection_state_t state, nw_error_t error) {
+							(void)error;
+							if (state == nw_connection_state_ready) {
+								atomic_store(&t->state, 1);
+								nomen_tls_poke(t->pipe_w);
+							} else if (state == nw_connection_state_failed) {
+								// A failed handshake (plain HTTP to the TLS port, a client
+								// that rejects the certificate): cancel to close the socket.
+								atomic_store(&t->state, -1);
+								nomen_tls_poke(t->pipe_w);
+								nw_connection_cancel(t->conn);
+							} else if (state == nomen_nw_connection_state_cancelled) {
+								atomic_store(&t->state, -1);
+								nomen_tls_poke(t->pipe_w);
+								nomen_tls_session_release(t);
+							}
+						});
+						nw_connection_start(conn);
+						return t;
+					}
+
+					// Sessions come from the listener on macOS (`nomen_tls_server_accept`),
+					// never from a socket Tcp accepted.
+					static nomen_tls_session *nomen_tls_session_new(nomen_tls_server *s, int fd) {
+						(void)s;
+						(void)fd;
+						return NULL;
+					}
+
+					// A pipe fd standing in for the session's socket (HttpConnection's
+					// `fd`, for `is_open` and its close); -1 for no session.
+					static int nomen_tls_session_fd(nomen_tls_session *t) {
+						return t ? dup(t->pipe_r) : -1;
+					}
+
+					// Wait for `*flag` (set by a callback). 0 when the deadline passed or
+					// the task was cancelled.
+					static int nomen_tls_session_wait(nomen_tls_session *t, _Atomic int *flag) {
+						while (!atomic_load(flag)) {
+							if (__nomen_io_wait_until(t->pipe_r, 0, t->deadline) <= 0) return 0;
+							nomen_tls_drain(t->pipe_r);
+						}
+						return 1;
+					}
+
+					// The handshake has finished (1) or failed (0). A handshake that runs
+					// past the deadline fails the session for good, so a response sent
+					// after the timeout doesn't wait for it all over again.
+					static int nomen_tls_session_ready(nomen_tls_session *t) {
+						while (atomic_load(&t->state) == 0) {
+							if (__nomen_io_wait_until(t->pipe_r, 0, t->deadline) <= 0) {
+								atomic_store(&t->state, -1);
+								nw_connection_cancel(t->conn);
+								return 0;
+							}
+							nomen_tls_drain(t->pipe_r);
+						}
+						return atomic_load(&t->state) > 0;
+					}
+
+					// Up to `max` bytes into `buf`; 0 at end of stream, on failure, or past
+					// the deadline.
 					static long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long max) {
 						if (!nomen_tls_session_ready(t)) return 0;
 						for (;;) {
-							size_t n = 0;
-							int st = nomen_SSLRead(t->ctx, buf, (size_t)max, &n);
-							if (n > 0) return (long)n;
-							if (st != nomen_ssl_would_block || __nomen_io_wait_until(t->fd, t->want, t->deadline) <= 0) return 0;
+							pthread_mutex_lock(&t->mu);
+							long have = t->len;
+							int eof = t->eof;
+							if (have > 0) {
+								long n = have < max ? have : max;
+								memcpy(buf, t->buf, (size_t)n);
+								memmove(t->buf, t->buf + n, (size_t)(have - n));
+								t->len -= n;
+								pthread_mutex_unlock(&t->mu);
+								return n;
+							}
+							pthread_mutex_unlock(&t->mu);
+							if (eof || atomic_load(&t->state) < 0) return 0;
+							if (!t->recv_pending) {
+								t->recv_pending = 1;
+								atomic_store(&t->recv_done, 0);
+								atomic_fetch_add(&t->refs, 1);
+								nw_connection_receive(t->conn, 1, 65536, ^(dispatch_data_t content, nw_content_context_t context, bool complete, nw_error_t error) {
+									(void)context;
+									pthread_mutex_lock(&t->mu);
+									if (content) {
+										dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *bytes, size_t size) {
+											(void)region;
+											(void)offset;
+											if (t->len + (long)size > t->cap) {
+												long cap = t->cap ? t->cap : 16384;
+												while (cap < t->len + (long)size) cap *= 2;
+												t->buf = realloc(t->buf, (size_t)cap);
+												t->cap = cap;
+											}
+											memcpy(t->buf + t->len, bytes, size);
+											t->len += (long)size;
+											return true;
+										});
+									}
+									if (error || (complete && !content)) t->eof = 1;
+									pthread_mutex_unlock(&t->mu);
+									atomic_store(&t->recv_done, 1);
+									nomen_tls_poke(t->pipe_w);
+									nomen_tls_session_release(t);
+								});
+							}
+							if (!nomen_tls_session_wait(t, &t->recv_done)) return 0;
+							t->recv_pending = 0;
 						}
 					}
 
 					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long len) {
 						if (!nomen_tls_session_ready(t)) return 0;
-						long off = 0;
-						while (off < len) {
-							size_t n = 0;
-							int st = nomen_SSLWrite(t->ctx, p + off, (size_t)(len - off), &n);
-							off += (long)n;
-							if (off >= len) break;
-							if (st != 0 && (st != nomen_ssl_would_block || __nomen_io_wait_until(t->fd, t->want, t->deadline) <= 0)) return 0;
-						}
-						return 1;
+						if (len <= 0) return 1;
+						dispatch_data_t d = dispatch_data_create(p, (size_t)len, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+						atomic_store(&t->send_done, 0);
+						atomic_fetch_add(&t->refs, 1);
+						nw_connection_send(t->conn, d, _nw_content_context_default_message, true, ^(nw_error_t error) {
+							atomic_store(&t->send_ok, error == NULL);
+							atomic_store(&t->send_done, 1);
+							nomen_tls_poke(t->pipe_w);
+							nomen_tls_session_release(t);
+						});
+						dispatch_release(d);
+						if (!nomen_tls_session_wait(t, &t->send_done)) return 0;
+						return atomic_load(&t->send_ok);
 					}
 
 					static void nomen_tls_session_close(nomen_tls_session *t) {
 						if (!t) return;
-						if (t->ctx) {
-							if (t->state > 0) nomen_SSLClose(t->ctx);
-							nomen_CFRelease(t->ctx);
-						}
-						nomen_tls_server_release(t->server);
-						free(t);
+						nw_connection_cancel(t->conn);
+						nomen_tls_await_last_ref(&t->refs, t->pipe_r);
+						nomen_tls_session_release(t);
 					}
 				}
 			} else {
@@ -911,6 +1122,28 @@ pub mv struct Tls {
 						free(s);
 					}
 
+					// The HttpServer lets go. (Linux serves over Tcp's own listening
+					// socket, so there is no listener to stop.)
+					static void nomen_tls_server_close(nomen_tls_server *s) {
+						nomen_tls_server_release(s);
+					}
+
+					// Listening and accepting go through Tcp on Linux; these are the
+					// macOS listener's entry points, unused here.
+					static int nomen_tls_server_listen(nomen_tls_server *s, long port) {
+						(void)s;
+						(void)port;
+						return -1;
+					}
+					static nomen_tls_session *nomen_tls_server_accept(nomen_tls_server *s, int fd) {
+						(void)s;
+						(void)fd;
+						return NULL;
+					}
+					static int nomen_tls_session_fd(nomen_tls_session *t) {
+						return t ? t->fd : -1;
+					}
+
 					// A session for an accepted socket; the handshake waits for its
 					// first read or write. The session keeps the server's context
 					// alive (a reference) but does not own the socket.
@@ -924,7 +1157,7 @@ pub mv struct Tls {
 
 					// A TLS client opens with a handshake record (0x16). Anything else —
 					// plain HTTP sent to the HTTPS port — fails here at once; without
-					// the check SecureTransport reads `GET /` as a record header with
+					// the check the TLS library reads `GET /` as a record header with
 					// a huge length and waits for bytes that never come.
 					static int nomen_tls_peek_handshake(int fd, long long deadline) {
 						for (;;) {
@@ -1080,7 +1313,45 @@ pub mv struct Tls {
 	internal func server_release = (uint64 server) {
 		#if META.arch != "js" {
 			#raw("c") {
-				if (server) nomen_tls_server_release((nomen_tls_server *)(uintptr_t)server);
+				if (server) nomen_tls_server_close((nomen_tls_server *)(uintptr_t)server);
+			}
+		}
+	}
+
+	/**
+	 * Low-level (macOS): listen on `port` through the system's TLS listener. Returns an fd
+	 * that reads ready when a connection is waiting, to pass to `server_accept` and close
+	 * when done, or -1 when the port can't be bound.
+	 **/
+	internal func server_listen = (uint64 server, int port, out int) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return nomen_tls_server_listen((nomen_tls_server *)(uintptr_t)server, (long)port);
+			}
+		}
+	}
+
+	/**
+	 * Low-level (macOS): wait for the next connection on a listener from `server_listen`
+	 * and return its session (its handshake already under way), or 0 when the wait was
+	 * cancelled.
+	 **/
+	internal func server_accept = (uint64 server, int fd, out uint64) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return (unsigned long long)(uintptr_t)nomen_tls_server_accept((nomen_tls_server *)(uintptr_t)server, (int)fd);
+			}
+		}
+	}
+
+	/**
+	 * Low-level: the fd an HttpConnection holds for a session (on macOS a stand-in it owns
+	 * and closes, since the system owns the socket), or -1 for no session.
+	 **/
+	internal func session_fd = (uint64 session, out int) {
+		#if META.arch != "js" {
+			#raw("c") {
+				return nomen_tls_session_fd((nomen_tls_session *)(uintptr_t)session);
 			}
 		}
 	}

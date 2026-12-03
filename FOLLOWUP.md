@@ -873,13 +873,9 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 ## HttpServer: TLS and protocol gaps
 
 Server-side HTTPS (`HttpServer.listen_tls`, core/System/Stream/Tls.nm) works
-on macOS through SecureTransport and elsewhere through dlopen'd OpenSSL, both
-over the accepted socket so waits park fibers. Still open:
+on macOS through Network.framework's listener (TLS 1.2 and 1.3) and elsewhere
+through dlopen'd OpenSSL over the accepted socket. Still open:
 
-- **SecureTransport is deprecated and stops at TLS 1.2.** Network.framework's
-  `nw_listener` does TLS 1.3, but it owns the socket and its own accept loop,
-  so `HttpServer.accept` would have to become a queue fed from its
-  new-connection handler (the same pipe-signal pattern the client uses).
 - **The OpenSSL server path has only run on macOS** (`--platform linux` with
   Homebrew's libssl, as the client path did), not on a real Linux machine.
 
