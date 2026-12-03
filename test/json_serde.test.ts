@@ -234,3 +234,51 @@ Console.write_line("after=" + p.name + " " + p.nums.length.to_string())
 		'{"name":"Ada","nums":[1,2]}\nsame=true\nafter=Ada 2\n',
 	);
 });
+
+// A struct local that is the function's sole return gets built in the
+// caller's return buffer (NRVO) — but only when the return is its only use.
+// A `ref` use inside a match ARM was invisible to the use count (arms are
+// plain records, not nodes), so the local lost its slot and aarch64 linked
+// against a global of its name ("Undefined symbols: theme").
+test("decoding into a returned local inside a match arm", async () => {
+	const input = `
+mv struct Theme {
+	mv name = "default"
+	@rename("error")
+	mv failure = "#f7768e"
+}
+
+error LoadError {
+	case missing
+}
+
+func source = (int n, out string ! LoadError) {
+	if n == 0 {
+		return .missing
+	}
+	return "{\\"name\\":\\"dark\\",\\"error\\":\\"#ff0000\\"}"
+}
+
+func theme_for = (int n, out Theme) {
+	var theme = Theme()
+	match source(n) {
+		case .ok(text) {
+			json_decode_into(text, ref theme)
+		}
+		case .fail(_) {}
+	}
+	return theme
+}
+
+const a = theme_for(1)
+const b = theme_for(0)
+Console.write_line(a.name + " " + a.failure + " " + b.name)
+`;
+	await build_and_check_output(
+		input,
+		"json_serde_decode_in_arm",
+		"dark #ff0000 default\n",
+		false,
+		{ audit: true, js: true },
+	);
+});

@@ -1,5 +1,5 @@
 import add_error from "../add_error.ts";
-import { value_use_count } from "../build_common/in_place_push.ts";
+import { is_arm_record, value_use_count } from "../build_common/in_place_push.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -455,6 +455,11 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 					for (const item of children) {
 						if (item && typeof item === "object" && "node_type" in item) {
 							collect_returns(item as BaseNode);
+						} else if (is_arm_record(item)) {
+							// A match/switch arm is a plain record: walk its nodes.
+							for (const v of Object.values(item)) {
+								if (v && typeof v === "object" && "node_type" in v) collect_returns(v as BaseNode);
+							}
 						}
 					}
 				}
@@ -499,6 +504,11 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 						for (const item of children) {
 							if (item && typeof item === "object" && "node_type" in item) {
 								collect_decls(item as BaseNode);
+							} else if (is_arm_record(item)) {
+								// A match/switch arm is a plain record: walk its nodes.
+								for (const v of Object.values(item)) {
+									if (v && typeof v === "object" && "node_type" in v) collect_decls(v as BaseNode);
+								}
 							}
 						}
 					}

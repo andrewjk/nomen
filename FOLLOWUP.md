@@ -893,12 +893,6 @@ wake race.
 
 Each is worked around in ../machine (the workaround sites say so).
 
-- **aarch64: `json_decode_into(text, ref local)` inside a `match` arm of a
-  method emits the local as a global symbol.** In an `extend struct` method,
-  `var config = AgentConfig()` then
-  `match File.read_all(p) { case .ok(text) { json_decode_into(text, ref config) } … }`
-  links with "Undefined symbols: config" (`adrp x0, config@PAGE`). The same
-  call in a free function works.
 - **`mv` of a case binding over a named scrutinee double-frees.** With
   `const x = run(n)` then `match x { case .ok(res) { return take(mv res) } … }`
   (`res` an mv-struct payload), `x`'s scope exit frees the payload `take` now

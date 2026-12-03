@@ -369,6 +369,8 @@ export function value_use_count(name: string, root: BaseNode | undefined): numbe
 				for (const item of child) {
 					if (item && typeof item === "object" && "node_type" in item) {
 						walk(item as BaseNode);
+					} else if (is_arm_record(item)) {
+						walk_arm(item);
 					}
 				}
 			} else if (child && typeof child === "object" && "node_type" in child) {
@@ -376,6 +378,23 @@ export function value_use_count(name: string, root: BaseNode | undefined): numbe
 			}
 		}
 	};
+	// A match/switch arm is a plain record (`{ match_value, branch, … }`), not
+	// a node: walk its node-valued fields so uses inside arms count.
+	const walk_arm = (arm: Record<string, unknown>): void => {
+		for (const value of Object.values(arm)) {
+			if (value && typeof value === "object" && "node_type" in value) walk(value as BaseNode);
+		}
+	};
 	walk(root);
 	return count;
+}
+
+/** A match/switch arm record: a plain object (no `node_type`) holding nodes. */
+export function is_arm_record(item: unknown): item is Record<string, unknown> {
+	return (
+		!!item &&
+		typeof item === "object" &&
+		!("node_type" in item) &&
+		Object.values(item).some((v) => !!v && typeof v === "object" && "node_type" in v)
+	);
 }

@@ -1,0 +1,1 @@
+dark #ff0000 default
