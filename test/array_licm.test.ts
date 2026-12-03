@@ -88,7 +88,9 @@ func tail_read = (ref P[4] ps, out float) {
 	while j < 3; j += 1 {
 		s = s + ps.at(j).x * 10.0
 	}
-	s = s + ps.at(j).x
+	if j < 4 {
+		s = s + ps.at(j).x
+	}
 	return s
 }
 pub func main = () {}
@@ -214,7 +216,9 @@ func advance_all = (ref P[4] ps, float k, out float) {
 		s = s + ps.at(j).x * 10.0 + ps.at(j).y
 		j += 1
 	}
-	s = s + ps.at(j).x
+	if j < 4 {
+		s = s + ps.at(j).x
+	}
 	return s
 }
 

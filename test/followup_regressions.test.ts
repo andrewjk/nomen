@@ -1171,4 +1171,54 @@ Console.write(sb.to_string())
 			js: true,
 		});
 	});
+
+	// A var assigned in a loop body kept its pre-loop facts after the loop
+	// (the body is checked in a clone), so `best` stayed pinned at -1 and the
+	// guarded `defs.at(best)` was "not satisfied".
+	test("a loop-updated index proves through a guard after the loop", async () => {
+		const input = `
+func pick = (ref List<int> codes, int want, out int) {
+	var best = -1
+	var d = 0
+	while d < codes.length; d += 1 {
+		if codes.at(d) == want {
+			best = d
+		}
+	}
+	if best < 0 || best >= codes.length {
+		return -1
+	}
+	return codes.at(best)
+}
+
+var codes = List<int>()
+codes.push(400)
+codes.push(404)
+var last = -1
+for c of codes {
+	last = c - 403
+}
+Console.write("\\{pick(ref codes, 404)} \\{pick(ref codes, 500)}")
+if last >= 0 && last < codes.length {
+	Console.write(" \\{codes.at(last)}")
+}
+`;
+		await build_and_check_output(input, "loop_updated_guard", "404 -1 404", false, { js: true });
+	});
+
+	test("a loop-updated index is not proven without a guard", () => {
+		const parsed = parse_program(`
+var codes = List<int>()
+codes.push(1)
+var best = -1
+var d = 0
+while d < codes.length; d += 1 {
+	best = d
+}
+Console.write("\\{codes.at(best)}")
+`);
+		expect(parsed.errors.map((e) => e.message.split("\n")[0])).toEqual([
+			"Parameter constraint cannot be verified: i",
+		]);
+	});
 });

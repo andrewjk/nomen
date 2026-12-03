@@ -490,7 +490,7 @@ pub struct Format {
 			count += 1
 		}
 		var int j = count - 1
-		while j >= 0; j -= 1 {
+		while j >= 0 && j < chars.length; j -= 1 {
 			sb.append_char(chars.at(j))
 		}
 		return sb.to_string()

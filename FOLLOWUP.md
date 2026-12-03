@@ -920,3 +920,26 @@ Each is worked around in ../machine (the workaround sites say so).
   space after `+` (`+"Content-Length: …"`). It still compiles, but reads like
   a unary plus.
 
+
+
+## Loop bodies see first-iteration facts
+
+`check_while_loop_node` / `check_for_loop_node` check the body once, in a
+cloned status, starting from the pre-loop facts. A `var` the body assigns
+therefore still carries its pre-loop value inside the body: in
+`var count = 0; while m > 0 { chars.set(count, x); count += 1 }` the `set`
+"proves" `count < chars.length` from `count == 0`, though later iterations
+exceed it. After the loop the facts are now forgotten
+(`forget_loop_assigned_bounds`, keeping the bound a one-way `+= k` / `-= k`
+mover preserves), but calling that before the body as well turned 12 System
+proofs (BigInt, Format) into errors and would reject common user loops, so
+it needs a real design: widening the assigned vars at loop entry, plus a
+story for the counters those library loops rely on (an explicit guard, or
+induction over the loop condition).
+
+Also lost with the post-loop forgetting: the exact exit value of a unit
+counter. `while j < 3; j += 1 { … }` leaves `j == 3`, but the prover now
+only knows `j >= 3`, so `ps.at(j)` on a `P[4]` after the loop needs an
+explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
+`j <= max(start, N)` when the step is the only `+= 1` assignment would
+restore it.

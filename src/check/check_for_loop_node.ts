@@ -20,7 +20,7 @@ import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
-import { expr_to_string } from "./utils/flow_bounds.ts";
+import { expr_to_string, forget_loop_assigned_bounds } from "./utils/flow_bounds.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
@@ -424,6 +424,10 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	// and body-local declarations (shadows, fresh locals, the loop item)
 	// never persist their moves.
 	persist_moved_variables(status, outer_scope_moved(for_status, body_base));
+
+	// Variables the body assigns may hold any iteration's value after the
+	// loop (see check_while_loop_node).
+	forget_loop_assigned_bounds(for_loop, status);
 }
 
 /**

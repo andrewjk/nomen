@@ -1849,3 +1849,110 @@ export function apply_list_length_effect(
 		decl.known_length = undefined;
 	}
 }
+
+/**
+ * After a loop: forget the pre-loop facts of every variable the loop
+ * assigns. The body is checked once, from the pre-loop facts, in a cloned
+ * status, so its assignments never reach the enclosing scope, which kept
+ * `var best = -1` pinned at -1 after `while … { best = d }`. A later guard
+ * (`if best < 0 { return }`) then proved nothing about the real value.
+ * Neither the pre-loop value nor the body-end value is the post-loop value
+ * in general (any number of iterations may have run), so the facts are
+ * cleared; the loop condition's negation is applied afterwards as before.
+ * A variable the loop only moves one way keeps the facts that direction
+ * preserves: `start += 1` keeps `start >= 0`, `end -= 1` keeps
+ * `end <= self.length`.
+ */
+export function forget_loop_assigned_bounds(loop: BaseNode, status: CheckStatus) {
+	// name -> "up" (only increases), "down" (only decreases) or "any"
+	const moves = new Map<string, "up" | "down" | "any">();
+	const note = (name: string, dir: "up" | "down" | "any") => {
+		const prev = moves.get(name);
+		moves.set(name, prev === undefined || prev === dir ? dir : "any");
+	};
+	const seen = new Set<object>();
+	const walk = (node: unknown) => {
+		if (!node || typeof node !== "object" || seen.has(node)) return;
+		seen.add(node);
+		if (Array.isArray(node)) {
+			for (const child of node) walk(child);
+			return;
+		}
+		const n = node as BaseNode;
+		if (typeof n.node_type !== "string") return;
+		if (n.node_type === "assign") {
+			const assign = n as unknown as {
+				left_value: BaseNode;
+				right_value: BaseNode;
+				operator?: string;
+			};
+			if (assign.left_value?.node_type === "value") {
+				const name = (assign.left_value as ValueNode).value;
+				note(name, assignment_direction(name, assign.operator, assign.right_value));
+			}
+		}
+		for (const [key, child] of Object.entries(n)) {
+			if (key === "type" || key === "scope" || key === "parent") continue;
+			if (child && typeof child === "object") walk(child);
+		}
+	};
+	walk(loop);
+	for (const [name, dir] of moves) {
+		const decl = status.values.findLast((v) => v.name === name);
+		if (!decl || decl.declaration !== "var") continue;
+		// A known start value becomes the preserved bound of a one-way mover.
+		const start = typeof decl.const_value === "number" ? decl.const_value : undefined;
+		if (start !== undefined && dir === "up") {
+			decl.range_lower = decl.range_lower === undefined ? start : Math.max(decl.range_lower, start);
+		}
+		if (start !== undefined && dir === "down") {
+			decl.range_upper = decl.range_upper === undefined ? start : Math.min(decl.range_upper, start);
+		}
+		decl.const_value = undefined;
+		decl.upper_bound_expr = undefined;
+		decl.lower_bound_expr = undefined;
+		decl.path_bounds = undefined;
+		if (dir !== "up") {
+			decl.range_lower = undefined;
+			decl.lower_bound_exprs = undefined;
+			decl.lower_bound_inclusive_exprs = undefined;
+		}
+		if (dir !== "down") {
+			decl.range_upper = undefined;
+			decl.upper_bound_exprs = undefined;
+			decl.upper_bound_inclusive_exprs = undefined;
+		}
+		// The interval stays usable with its open side unbounded (the prover's
+		// numeric interval needs both ends).
+		if (dir === "up" && decl.range_lower !== undefined) decl.range_upper = Infinity;
+		if (dir === "down" && decl.range_upper !== undefined) decl.range_lower = -Infinity;
+		if (!(dir === "up" && (decl.range_lower ?? 0) > 0)) decl.nonzero_exprs = undefined;
+		invalidate_token_facts(name, status);
+	}
+}
+
+/** How one assignment moves `name`: `x += k` / `x = x + k` (k a non-negative
+ *  literal) is "up", the `-` forms "down", anything else "any". */
+function assignment_direction(
+	name: string,
+	operator: string | undefined,
+	right: BaseNode,
+): "up" | "down" | "any" {
+	const literal = (node: BaseNode): number | undefined => {
+		if (node?.node_type !== "value") return undefined;
+		const v = Number((node as ValueNode).value);
+		return Number.isInteger(v) && v >= 0 ? v : undefined;
+	};
+	if (operator === "+=" || operator === "-=") {
+		if (literal(right) === undefined) return "any";
+		return operator === "+=" ? "up" : "down";
+	}
+	if (operator) return "any";
+	if (right?.node_type !== "op") return "any";
+	const op = right as OperationNode;
+	if (op.left_value?.node_type !== "value" || (op.left_value as ValueNode).value !== name) {
+		return "any";
+	}
+	if (literal(op.right_value) === undefined) return "any";
+	return op.op === "+" ? "up" : op.op === "-" ? "down" : "any";
+}
