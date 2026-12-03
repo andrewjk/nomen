@@ -1,3 +1,4 @@
+import type AccessNode from "../../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
@@ -15,12 +16,43 @@ import type_from_value_node from "./type_from_value_node.ts";
 export function overload_arg_types(args: BaseNode[], status: CheckStatus): Type[] {
 	return args.map((arg) => {
 		const type = type_from_value_node(arg, status);
+		if (arg.node_type === "access" && !type?.name) return peek_access_type(arg, status) ?? type;
 		if (arg.node_type !== "array" || type?.name) return type;
 		const first = (arg as ArrayValuesNode).values[0];
 		const elem = first ? type_from_value_node(first, status) : undefined;
 		const literal = new Type(elem?.name ?? "", false, true);
 		return literal;
 	});
+}
+
+/**
+ * The type of a not-yet-checked `a.field` / `a.method(...)` argument (an
+ * access node is only typed once checked, after the overload is chosen),
+ * read structurally from the receiver's struct: the field's declared type, or
+ * the method's return type when every overload of that name agrees. Without
+ * it `sb.append(v.text)` fell to the last overload (`char`). Undefined when
+ * the receiver isn't a plain registered struct.
+ */
+function peek_access_type(node: BaseNode, status: CheckStatus): Type | undefined {
+	const access = node as AccessNode;
+	const target_type =
+		access.target.node_type === "access"
+			? peek_access_type(access.target, status)
+			: type_from_value_node(access.target, status);
+	if (!target_type?.name || target_type.type_args?.length || target_type.is_array) return;
+	const struct = status.structs.find((s) => s.name === target_type.name && !s.is_generic);
+	if (!struct) return;
+	if (access.access.node_type === "access_field") {
+		const field = struct.fields.find((f) => f.name === access.access.name);
+		if (field?.type?.name) return field.type;
+		// The built-in `length` (strings carry no declared field for it).
+		return access.access.name === "length" ? new Type("int") : undefined;
+	}
+	const methods = struct.functions.filter((f) => f.name === access.access.name);
+	const returns = methods.map((f) => f.return_type);
+	if (!returns.length || !returns[0]?.name) return;
+	if (returns.some((r) => r?.name !== returns[0].name || !!r.type_args?.length)) return;
+	return returns[0];
 }
 
 export function find_function_by_params(

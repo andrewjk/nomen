@@ -1141,4 +1141,34 @@ Console.write(def.tag.copy() + " " + m.body_values.at_or_panic(0))
 `;
 		await build_and_check_output(input, "nested_list_copy_out", "t1 v1", false, { audit: true });
 	});
+
+	// Overload resolution saw an unchecked `a.b` / `a.f()` argument as
+	// untyped and fell to the last overload, `append(char)`.
+	test("append picks the overload for a field or call-result argument", async () => {
+		const input = `
+mv struct V {
+	mv text = ""
+
+	func shout = (self, out string) {
+		return self.text + "!"
+	}
+}
+
+var v = V()
+v.text = "abc".copy()
+const s = "hello world"
+const n = s.length
+var sb = StringBuilder()
+sb.append(v.text)
+sb.append(s.substring(0, 5))
+sb.append(v.shout())
+sb.append(v.text.length)
+sb.append(n)
+Console.write(sb.to_string())
+`;
+		await build_and_check_output(input, "append_access_overload", "abchelloabc!311", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });
