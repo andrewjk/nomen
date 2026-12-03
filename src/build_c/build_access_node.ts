@@ -1675,11 +1675,19 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				// owned_return) and view-typed results are not owned — pass them
 				// through as before. (The spawn-ctor receiver above has its own
 				// free; a string receiver can never be one of those.)
+				// A string operator receiver (`(name ?? "").to_lowercase()`,
+				// `(a + b).trim()`) is owned the same way: `??` dups or yields a
+				// fresh producer, and `+` builds a new buffer.
+				let recv_unwrapped = node.target;
+				while (recv_unwrapped.node_type === "grouped") {
+					recv_unwrapped = (recv_unwrapped as unknown as { value: typeof node.target }).value;
+				}
 				const owned_string_recv =
 					!ctor_temp_receiver &&
 					(node.target.node_type === "func_call" ||
 						(node.target.node_type === "access" &&
-							(node.target as AccessNode).access.node_type === "access_func")) &&
+							(node.target as AccessNode).access.node_type === "access_func") ||
+						(recv_unwrapped.node_type === "op" && is_owned_heap_temp(recv_unwrapped, status))) &&
 					method_type?.name === "string" &&
 					!method_type.is_view &&
 					!method_type.is_array &&

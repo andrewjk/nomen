@@ -123,3 +123,38 @@ pub func main = () {
 		{ audit: true },
 	);
 });
+
+test("a string operator expression used as a method receiver is freed", async () => {
+	// The C backend freed call receivers (`make().to_lowercase()`) but not
+	// operator ones: `(name ?? "")` and `(a + b)` each build a fresh string
+	// that nobody freed after the method consumed it.
+	const input = `
+import System
+
+func find = (string name, out string?) {
+	if name == "a" {
+		return "Close".copy()
+	}
+	return null
+}
+
+pub func main = () {
+	const x = "ab"
+	const y = "CD"
+	const string? name = "Named"
+	const a = (find("a") ?? "").to_lowercase()
+	const b = (find("b") ?? "").to_lowercase()
+	const c = (x + y).to_lowercase()
+	const d = (name ?? "none").to_uppercase()
+	const e = (find("a") ?? "").contains("los")
+	Console.write_line("\\{a}|\\{b}|\\{c}|\\{d}|\\{e}")
+}
+`;
+	await build_and_check_output(
+		input,
+		"string_operator_receiver",
+		"close||abcd|NAMED|true\n",
+		true,
+		{ audit: true },
+	);
+});
