@@ -1267,4 +1267,38 @@ mv struct Value {
 		// `X_type` const's temporal dead zone (FOLLOWUP).
 		await build_and_check_output(input, "factory_field_type", "7");
 	});
+
+	test("a custom #init with mv and ref params reads the ref param", async () => {
+		const input = `
+mv struct Value {
+	mv text = ""
+	mv kids = List<string>()
+}
+
+mv struct Operation {
+	mv name = ""
+}
+
+mv struct Step {
+	mv op = Operation()
+	var count = 0
+	mv label = "x"
+
+	pub func #init = (ref self, mv Operation op, ref Value input) {
+		self.op = mv op
+		self.count = input.kids.length
+		self.label = input.text.copy()
+	}
+}
+
+var op = Operation()
+op.name = "get".copy()
+var v = Value()
+v.text = "hello".copy()
+v.kids.push("k".copy())
+const s = Step(mv op, ref v)
+Console.write(s.op.name + " " + s.label + " \\{s.count}")
+`;
+		await build_and_check_output(input, "init_mv_ref_params", "get hello 1", false, { js: true });
+	});
 });

@@ -954,3 +954,16 @@ with the test harness (which wraps a whole program in `main`, so every
 struct is block-local), e.g. the "static factory call" test in
 test/followup_regressions.test.ts. Hoisting block-local type descriptors to
 the top of their block would fix it.
+
+## Method-call result stored into an mv-struct field leaks the old value
+
+On aarch64, `s.input = v.deep_copy()` (a user METHOD returning a value mv
+struct, stored into an inline mv-struct field that already holds a value)
+skips the displaced-value destroy, so the old field value's heap (e.g. its
+`""` text, heap-copied by the default `Value()`) leaks: `LEAK: 1
+allocation(s)`. `s.input = mk()` (a free function) and `s.input = mv t`
+reclaim correctly. The field-store arm in build_assignment_node.ts keys off
+`is_normalized_struct_call`, which only knows callees already registered in
+`normalized_struct_returners` — a method emitted after its caller isn't, so
+the store falls to the plain struct copy with no reclaim. Same in a custom
+`#init` (`self.input = input.deep_copy()`).

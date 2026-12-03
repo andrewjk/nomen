@@ -137,7 +137,13 @@ function struct_constructor(
 			(func) => func.name === "#init" && func.has_body && !func.is_generic && init_has_self(func),
 		);
 		const index = inits.indexOf(node.resolved_function);
-		if (index !== -1) return struct_init_expression(struct, index, args, status);
+		// `ref` arguments are boxed like any call's: the init body's prologue
+		// unboxes them (`let input = __ref_input.v`).
+		if (index !== -1) {
+			return call_with_refs(status, node.params, node.ref_param_indices, (arg_exprs) =>
+				struct_init_expression(struct, index, arg_exprs, status),
+			);
+		}
 	}
 	return `${node.mangled_name ?? init_label(node.name)}(${args.join(", ")})`;
 }

@@ -1412,6 +1412,23 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	status.heap_array_vars = undefined;
 	const old_function_array_params = status.function_array_params;
 	status.function_array_params = new Set();
+	// A `ref` STRUCT param arrives as an address, like in build_function_node:
+	// without the registration a `ref Value input` param was read as the
+	// value at its spill slot (`input.deep_copy()` passed the slot's
+	// address). Scalar `ref` params are already dereferenced by the init's
+	// own param handling.
+	const old_function_ref_params = status.function_ref_params;
+	status.function_ref_params = new Set(
+		func.params
+			.filter(
+				(p) =>
+					!p.is_self_param &&
+					p.type?.is_ref &&
+					!p.type.is_array &&
+					status.structs.some((s) => s.name === p.type.name && !s.is_simple_type),
+			)
+			.map((p) => p.name),
+	);
 	const old_stack_size = status.stack_size;
 	const old_stack_offsets = status.stack_offsets;
 	const old_param_regs = status.function_param_regs;
@@ -1996,6 +2013,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	status.heap_class_arrays = old_heap_class_arrays;
 	status.heap_array_vars = old_heap_array_vars;
 	status.function_array_params = old_function_array_params;
+	status.function_ref_params = old_function_ref_params;
 	status.function_param_regs = old_param_regs;
 	status.function_param_vars = old_param_vars;
 	status.function_variadic_params = old_variadic_params;
