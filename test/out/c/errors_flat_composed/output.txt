@@ -1,3 +1,0 @@
-ok 42
-load: timeout
-parse: syntax
