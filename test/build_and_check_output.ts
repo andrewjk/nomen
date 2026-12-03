@@ -59,17 +59,20 @@ export default async function build_and_check_output(
 		js?: boolean;
 		/** Entry path for a raw multi-file (`// file://`) program. */
 		file_path?: string;
+		/** Run only these native backends (default both) — for a test that
+		 *  expects each build to fail on its own. */
+		arches?: readonly ("aarch64" | "c")[];
 	} = {},
 	check_options: Parameters<typeof check_output>[3] = {},
 ): Promise<Record<string, { code: string; headers: string; companion?: string }>> {
 	const built_by_arch: Record<string, { code: string; headers: string; companion?: string }> = {};
-	let architectures = ["aarch64", "c"] as const;
+	const architectures = extra_options.arches ?? (["aarch64", "c"] as const);
 	// Struct names in the prebuilt C system.o — tells the user-TU build which
 	// structs to emit itself (anything not here) vs reference from system.o.
 	const system_names = load_system_struct_names();
 	const system_fn_names = load_system_fn_names();
 	// `js` is a harness override, not a native build option.
-	const { js, file_path, ...build_extra } = extra_options;
+	const { js, file_path, arches: _arches, ...build_extra } = extra_options;
 	for (let arch of architectures) {
 		const options = { arch, audit: true, ...build_extra };
 		const folder = path.resolve(".", "test", "out", arch, name);

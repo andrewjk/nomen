@@ -1,4 +1,5 @@
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
+import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -714,7 +715,7 @@ struct nomen_fiber {
 	// while its context is half-saved; run_here waits for this to clear.
 	int on_worker;
 };
-static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
+${fiber_stack_guard("static ")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
 static struct nomen_fiber *__nomen_fq_tail = NULL;
 // All live fibers (guarded by __nomen_fq_mu): linked at spawn, unlinked
@@ -804,6 +805,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	pthread_mutex_lock(&__nomen_pool_mu);
 	__nomen_pool_busy++;
 	pthread_mutex_unlock(&__nomen_pool_mu);
+	__nomen_altstack_ensure();
 	// Wait out the worker that is still switching away from this fiber
 	// (see on_worker): resuming before its context is saved jumps into
 	// garbage.
@@ -832,7 +834,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 		if (*all) *all = f->all_next;
 		pthread_mutex_unlock(&__nomen_fq_mu);
 		// Safe: we are back on this thread's own stack; the fiber's is dead.
-		free(f->stack);
+		__nomen_stack_free(f->stack);
 		free(f);
 	}
 	pthread_mutex_lock(&__nomen_pool_mu);
@@ -1040,7 +1042,7 @@ static void __nomen_fiber_set_cooperative(int on) {
 // execution to the next drain (a would-block wait, or process exit) and
 // never starts worker threads; threaded mode ensures the pool exists so a
 // worker picks the fiber up.
-static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_future *future, void *stack, size_t stack_size) {
+static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_future *future) {
 	struct nomen_fiber *f = (struct nomen_fiber *)malloc(sizeof(struct nomen_fiber));
 	f->task = task;
 	f->state = NOMEN_FIBER_PARKED;   // schedule() queues PARKED fibers
@@ -1052,18 +1054,12 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->on_worker = 0;
 	f->owning_future = future;
 	if (future) future->owning_fiber = f;
-	f->stack = NULL;
+	f->stack = __nomen_stack_alloc();
 	// Initialize and make the context IN PLACE: uc_mcontext may point into
 	// the ucontext itself, so copying one by value would dangle it.
 	getcontext(&f->ctx);
-	if (stack) {
-		f->ctx.uc_stack.ss_sp = stack;
-		f->ctx.uc_stack.ss_size = stack_size;
-	} else {
-		f->stack = malloc(NOMEN_FIBER_STACK_SIZE);
-		f->ctx.uc_stack.ss_sp = f->stack;
-		f->ctx.uc_stack.ss_size = NOMEN_FIBER_STACK_SIZE;
-	}
+	f->ctx.uc_stack.ss_sp = f->stack;
+	f->ctx.uc_stack.ss_size = NOMEN_FIBER_STACK_SIZE;
 	f->ctx.uc_link = NULL;
 	uintptr_t fp = (uintptr_t)f;
 	makecontext(&f->ctx, (void (*)(void))__nomen_fiber_entry, 2, (uint32_t)fp, (uint32_t)(fp >> 32));
@@ -1373,10 +1369,7 @@ static int __nomen_io_wait(int fd, int want_write) {
 }
 
 static void __nomen_fiber_spawn(struct nomen_closure *task, struct nomen_future *future) {
-	__nomen_fiber_spawn_common(task, future, NULL, 0);
-}
-static void __nomen_fiber_spawn_on(struct nomen_closure *task, struct nomen_future *future, void *stack, size_t stack_size) {
-	__nomen_fiber_spawn_common(task, future, stack, stack_size);
+	__nomen_fiber_spawn_common(task, future);
 }
 
 // ---- deadlock detection ("all tasks are asleep", Go's model) ----

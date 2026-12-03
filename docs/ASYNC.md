@@ -90,7 +90,10 @@ targets.
 - **`Coroutine`** — stackful coroutines over the worker pool
   (`core/System/Coroutine.nm`). `Coroutine(fn(args)).start()` returns the same
   `Task<T>` handle as a thread spawn, but the call runs on a ~64 KB
-  coroutine stack; a fiber that waits (`Task.result`/`wait`) **parks** —
+  coroutine stack (mmap'd above a 64 KB `PROT_NONE` guard region, so an
+  overflow faults and a SIGSEGV/SIGBUS handler on a per-thread alternate
+  signal stack reports "coroutine stack overflow" and exits with code 134 —
+  `src/build_common/fiber_stack_guard.ts`); a fiber that waits (`Task.result`/`wait`) **parks** —
   freeing its worker — and the completion wakes it (park-before-signal under
   the future's mutex, kept in a per-future waiter list; the resumer frees
   the stack at DONE). Like `Thread`, the construction is a storable value
@@ -571,8 +574,9 @@ shipped; what remains, in rough value order:
 
 - **Coroutine stack growth.** Stacks are fixed at 64 KB (~16k tasks/GB). 8 KB
   initial stacks with growth need either guard-page SIGSEGV handling
-  (library-only, hairy) or compiler-inserted stack-limit checks (small
-  codegen change). The scale lever: millions of tasks.
+  (the guard region and fault handler already exist, but reporting an
+  overflow is far from resuming after one) or compiler-inserted stack-limit
+  checks (small codegen change). The scale lever: millions of tasks.
 - **10k-connection acceptance run.** The netpoller is validated to N = 64
   concurrent connections (`test/tcp.test.ts`); the coroutine-scale
   acceptance target has not been attempted.

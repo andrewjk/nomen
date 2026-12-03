@@ -5813,7 +5813,10 @@ a `Thread` is an OS thread, a `Coroutine` is not. Same call shape, same
 heap-allocated stack (~64 KB) multiplexed over the worker pool. A coroutine
 that waits (`Task.result`, `Task.wait`, `Channel.receive`) **parks**: it frees
 its worker to run other coroutines instead of blocking the thread. Thousands
-of waiting coroutines therefore cost stacks, not threads.
+of waiting coroutines therefore cost stacks, not threads. The stack has a
+fixed size, so deep recursion or large locals belong on a `Thread`. A coroutine
+that overflows its stack stops the program with "coroutine stack overflow"; it
+cannot run on into other memory.
 Like `Thread`, the construction is a storable value — and an unstarted one
 aborts at destroy (must-start).
 

@@ -2,6 +2,7 @@ import { WEAK_HEADER } from "../build_c/build_spawn_node.ts";
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
+import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
@@ -539,7 +540,7 @@ struct nomen_fiber {
 	// while its context is half-saved; run_here waits for this to clear.
 	int on_worker;
 };
-static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
+${fiber_stack_guard("")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
 static struct nomen_fiber *__nomen_fq_tail = NULL;
 // All live fibers (guarded by __nomen_fq_mu) — see the C backend's
@@ -663,6 +664,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	pthread_mutex_lock(&__nomen_pool_mu);
 	__nomen_pool_busy++;
 	pthread_mutex_unlock(&__nomen_pool_mu);
+	__nomen_altstack_ensure();
 	// Wait out the worker that is still switching away from this fiber
 	// (see on_worker): resuming before its context is saved jumps into
 	// garbage.
@@ -690,7 +692,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 		while (*all && *all != f) all = &(*all)->all_next;
 		if (*all) *all = f->all_next;
 		pthread_mutex_unlock(&__nomen_fq_mu);
-		free(f->stack);
+		__nomen_stack_free(f->stack);
 		free(f);
 	}
 	pthread_mutex_lock(&__nomen_pool_mu);
@@ -868,7 +870,7 @@ void __nomen_fiber_set_cooperative(int on) {
 // execution to the next drain (a would-block wait, or process exit) and
 // never starts worker threads; threaded mode ensures the pool exists so a
 // worker picks the fiber up.
-static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_future *future, void *stack, size_t stack_size) {
+static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_future *future) {
 	struct nomen_fiber *f = (struct nomen_fiber *)malloc(sizeof(struct nomen_fiber));
 	f->task = task;
 	f->state = NOMEN_FIBER_PARKED;   // schedule() queues PARKED fibers
@@ -880,16 +882,10 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->on_worker = 0;
 	f->owning_future = future;
 	if (future) future->owning_fiber = f;
-	f->stack = NULL;
+	f->stack = __nomen_stack_alloc();
 	// Build the initial frame: 16-byte-aligned top, fiber pointer at [sp],
 	// zeroed callee-saved registers, FP = 0 (ends backtraces), LR = entry.
-	void *stack_top;
-	if (stack) {
-		stack_top = (void *)((uintptr_t)stack + stack_size);
-	} else {
-		f->stack = malloc(NOMEN_FIBER_STACK_SIZE);
-		stack_top = (void *)((uintptr_t)f->stack + NOMEN_FIBER_STACK_SIZE);
-	}
+	void *stack_top = (void *)((uintptr_t)f->stack + NOMEN_FIBER_STACK_SIZE);
 	uintptr_t sp = ((uintptr_t)stack_top) & ~(uintptr_t)15;
 	sp -= 16;
 	*(void **)sp = f;
@@ -1200,10 +1196,7 @@ int __nomen_io_wait(int fd, int want_write) {
 }
 
 void __nomen_fiber_spawn(struct nomen_closure *task, struct nomen_future *future) {
-	__nomen_fiber_spawn_common(task, future, NULL, 0);
-}
-void __nomen_fiber_spawn_on(struct nomen_closure *task, struct nomen_future *future, void *stack, size_t stack_size) {
-	__nomen_fiber_spawn_common(task, future, stack, stack_size);
+	__nomen_fiber_spawn_common(task, future);
 }
 
 // ---- deadlock detection ("all tasks are asleep", Go's model) ----

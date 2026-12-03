@@ -143,6 +143,45 @@ pub func main = () {
 		await build_and_check_output(input, "fiber_large_frame", "large frame ok\n", true);
 	});
 
+	test("a coroutine that overflows its stack stops with an explanation", async () => {
+		const input = `
+import System
+
+func depth = (int n, out int) {
+	if n == 0 {
+		return 0
+	}
+	return depth(n - 1) + 1
+}
+
+func deep = () {
+	Console.write_line("\\{depth(1000000)}")
+}
+
+pub func main = () {
+	Console.write_line("starting")
+	async {
+		Coroutine(deep()).start()
+	}
+}
+`;
+		for (const arch of ["aarch64", "c"] as const) {
+			let failed = false;
+			try {
+				await build_and_check_output(input, "fiber_stack_overflow", "starting\n", true, {
+					audit: false,
+					arches: [arch],
+				});
+			} catch (e) {
+				failed = true;
+				const err = e as { stderr?: string; message?: string };
+				const text = (err.stderr ?? "") + (err.message ?? "");
+				expect(text).toContain("coroutine stack overflow");
+			}
+			expect(failed).toBe(true);
+		}
+	});
+
 	test("fibers spawned inside a nursery are joined at block exit", async () => {
 		const input = `
 import System
