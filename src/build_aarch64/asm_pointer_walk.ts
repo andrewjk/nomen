@@ -43,6 +43,7 @@
  * unchanged (byte-identical off arm).
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { function_chunk_start } from "./asm_cycle_dead_moves.ts";
 import { build_validated_cycles, containing_cycle_from, exact_defs } from "./asm_if_convert.ts";
 import type { Operand } from "./asm_ir.ts";
@@ -256,7 +257,7 @@ function apply_walk(lines: string[], c: WalkCandidate): string | null {
 	const indent = lines[c.header].match(/^\s*/)?.[0] ?? "";
 	const init = `${indent}add ${c.w}, ${c.base}, ${c.j}, lsl #${k}`;
 	out.splice(c.header, 0, init);
-	return out.join("\n");
+	return join_lines(out);
 }
 
 /**
@@ -266,7 +267,7 @@ function apply_walk(lines: string[], c: WalkCandidate): string | null {
 export function reduce_pointer_walks(code: string): string {
 	if (!walk_on) return code;
 	for (let round = 0; round < 8; round++) {
-		const lines = code.split("\n");
+		const lines = split_lines(code);
 		const c = find_walk_one(lines);
 		if (!c) break;
 		const next = apply_walk(lines, c);

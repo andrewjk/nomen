@@ -41,6 +41,7 @@
  * returns the text unchanged (byte-identical off arm).
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { build_tables } from "./asm_remat.ts";
 import { validate_asm } from "./lift_asm.ts";
 
@@ -233,7 +234,7 @@ export function unroll_loops_x2(code: string): string {
 	const done = new Set<string>();
 	// One line array across rounds (each round used to join and re-split
 	// the whole program text twice).
-	let lines = code.split("\n");
+	let lines = split_lines(code);
 	let changed = false;
 	for (let round = 0; round < 8; round++) {
 		const found = find_unroll_one(lines, done);
@@ -248,5 +249,5 @@ export function unroll_loops_x2(code: string): string {
 		lines = next_lines;
 		changed = true;
 	}
-	return changed ? lines.join("\n") : code;
+	return changed ? join_lines(lines) : code;
 }

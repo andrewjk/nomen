@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "./asm_lines.ts";
 /**
  * A tiny constant-propagation peephole over monomorphized raw aarch64
  * assembly (`#raw` blocks selected for aarch64, after T → concrete-type substitution).
@@ -114,7 +115,7 @@ function is_pow2(n: number): number | undefined {
 }
 
 export function fold_asm_constants(asm: string): string {
-	const lines = asm.split("\n");
+	const lines = split_lines(asm);
 	const out: string[] = [];
 	const defs = new Map<string, number>();
 
@@ -299,5 +300,5 @@ export function fold_asm_constants(asm: string): string {
 		i++;
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }

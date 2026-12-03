@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Unused callee-saved register elision.
  *
@@ -41,7 +42,11 @@ function prune_function(lines: string[], p: number, end: number): boolean {
 	let q = p - 1;
 	while (q >= 0 && lines[q].trim() === "") q--;
 	const before = q >= 0 ? lines[q].trim() : "";
-	if (!/:$/.test(before) && !/^[\w.$]+ = [\w.$]+$/.test(before) && !before.startsWith(".globl")) {
+	if (
+		!before.endsWith(":") &&
+		!/^[\w.$]+ = [\w.$]+$/.test(before) &&
+		!before.startsWith(".globl")
+	) {
 		return false;
 	}
 	let frame = 0;
@@ -57,7 +62,7 @@ function prune_function(lines: string[], p: number, end: number): boolean {
 		const sm = SAVE_RE.exec(t);
 		// A `sub sp` above a save (the init-struct area) would sit above the
 		// saves, where dropping one moves it: only the plain shape folds.
-		if (frame > 0 && /^str /.test(t)) return false;
+		if (frame > 0 && t.startsWith("str ")) return false;
 		if (sm) {
 			if (saves.has(sm[1])) return false;
 			saves.set(sm[1], i);
@@ -105,7 +110,7 @@ function prune_function(lines: string[], p: number, end: number): boolean {
 }
 
 export function elide_unused_saves(code: string): string {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	// A function runs from its frame-record push to the next one: nested
 	// functions and closures flush after their parent's `ret` and open with
 	// their own push, and one function may hold several `ret`s.
@@ -118,5 +123,5 @@ export function elide_unused_saves(code: string): string {
 		const end = c + 1 < pushes.length ? pushes[c + 1] : lines.length;
 		if (prune_function(lines, pushes[c], end)) any = true;
 	}
-	return any ? lines.join("\n") : code;
+	return any ? join_lines(lines) : code;
 }

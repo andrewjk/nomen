@@ -44,6 +44,7 @@
  * off arm).
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { is_alias_line, type AsmInstruction } from "./asm_ir.ts";
 import { exact_defs, reads_of } from "./asm_liveness.ts";
 // Read-only consumer: the memoized shared object (no per-call clone).
@@ -373,7 +374,7 @@ function pool_chains(lines: string[], chains: Chain[]): boolean {
 /** The tranche entry point: all three folds, kill-switchable. */
 export function fold_64bit_arithmetic(code: string): string {
 	if (!fold64_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	{
 		const { parsed, kind } = classify(lines);
 		fold_immediate_shifts(lines, parsed, kind);
@@ -383,5 +384,5 @@ export function fold_64bit_arithmetic(code: string): string {
 		forward_field_stores(lines, parsed, kind);
 	}
 	pool_chains(lines, find_chains(lines));
-	return lines.join("\n");
+	return join_lines(lines);
 }

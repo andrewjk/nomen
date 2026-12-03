@@ -46,6 +46,7 @@
  * the text unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_cfg, function_chunk_bounds } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { exact_defs, reads_of } from "./asm_liveness.ts";
@@ -708,10 +709,10 @@ function optimize_chunk(chunk: string): string {
 
 export function eliminate_dead_fp_values(code: string): string {
 	if (!fp_dce_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out: string[] = [];
 	for (const [s, e] of function_chunk_bounds(lines)) {
 		out.push(optimize_chunk(lines.slice(s, e).join("\n")));
 	}
-	return out.join("\n");
+	return join_lines(out);
 }

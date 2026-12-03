@@ -25,6 +25,7 @@
  * restores the untransformed text byte-identically.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { is_alias_line, reg_class } from "./asm_ir.ts";
 // Read-only consumer: the memoized shared object (no per-call clone).
@@ -178,7 +179,7 @@ function frame_range(
 
 export function eliminate_duplicate_fpr_loads(code: string): string {
 	if (!dup_load_cse_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out: string[] = [];
 	let recs: LoadRecord[] = [];
 
@@ -294,7 +295,7 @@ export function eliminate_duplicate_fpr_loads(code: string): string {
 		out.push(text);
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }
 
 // ── pass 2: float conditional-select conversion ─────────────────────────────
@@ -327,7 +328,7 @@ const INVERT_CC: Record<string, string> = {
 
 export function convert_float_selects(code: string): string {
 	if (!float_select_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 
 	// Global label reference counts: a convertible diamond's target must be
 	// referenced exactly twice (the definition + this branch). Any other
@@ -391,5 +392,5 @@ export function convert_float_selects(code: string): string {
 		out.push(text);
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }

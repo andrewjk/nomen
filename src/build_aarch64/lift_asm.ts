@@ -13,6 +13,7 @@
  * emissions must be added there or the lift fails.
  */
 
+import { split_lines } from "../build_common/asm_lines.ts";
 import {
 	is_alias_line,
 	type AsmInstruction,
@@ -389,7 +390,7 @@ interface LiftShared {
 
 function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
 	const errors: LiftError[] = [];
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 
 	// Pass 1: collect labels + call targets so branch targets and function
 	// entries are known before validation. GNU numeric local labels (`1:`)

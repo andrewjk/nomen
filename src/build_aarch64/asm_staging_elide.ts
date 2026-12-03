@@ -33,6 +33,7 @@
  * (byte-identical off arm).
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import {
 	analyze_function_at,
 	function_chunk_start,
@@ -371,7 +372,7 @@ export function elide_stack_staging(code: string): string {
 	if (!elide_on) return code;
 	// Form A: mov + pair + consumer, verdict-gated.
 	for (let round = 0; round < 16; round++) {
-		const lines = code.split("\n");
+		const lines = split_lines(code);
 		// Shared parse: this array is only read (rename_reads consults the
 		// parsed consumer's operand positions; the rewrite edits line text).
 		const parsed = lines.map((l, i) => parse_asm_instruction_shared(l, i + 1));
@@ -401,7 +402,7 @@ export function elide_stack_staging(code: string): string {
 		// of this one's xV — a conservative direction (refused here,
 		// retried next round after the sibling lands).
 		const combined = apply_winners(lines, parsed, selected);
-		const combined_code = combined.join("\n");
+		const combined_code = join_lines(combined);
 		const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
 		const winners: ElideCandidate[] = [];
 		for (const c of selected) {
@@ -425,11 +426,11 @@ export function elide_stack_staging(code: string): string {
 			if (reg_dead_after(entry.a, f - entry.offset, c.xS)) winners.push(c);
 		}
 		if (winners.length === 0) break;
-		code = apply_winners(lines, parsed, winners).join("\n");
+		code = join_lines(apply_winners(lines, parsed, winners));
 	}
 	// Form B: bare pairs — a pure identity, delete to fixpoint.
 	for (let round = 0; round < 16; round++) {
-		const lines = code.split("\n");
+		const lines = split_lines(code);
 		const pairs = find_pairs(lines);
 		if (pairs.length === 0) break;
 		const drop = new Set<number>();
@@ -437,11 +438,11 @@ export function elide_stack_staging(code: string): string {
 			drop.add(p.push_idx);
 			drop.add(p.pop_idx);
 		}
-		code = lines.filter((_, i) => !drop.has(i)).join("\n");
+		code = join_lines(lines.filter((_, i) => !drop.has(i)));
 	}
 	// Form C: an address push recomputed at the pop — exact, no verdict.
 	for (let round = 0; round < 16; round++) {
-		const lines = code.split("\n");
+		const lines = split_lines(code);
 		const pairs = find_recompute_pairs(lines);
 		if (pairs.length === 0) break;
 		const drop = new Set<number>();
@@ -456,7 +457,7 @@ export function elide_stack_staging(code: string): string {
 			if (drop.has(i)) continue;
 			out.push(replace.get(i) ?? lines[i]);
 		}
-		code = out.join("\n");
+		code = join_lines(out);
 	}
 	return code;
 }

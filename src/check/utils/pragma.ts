@@ -294,7 +294,7 @@ function const_type_name(value: ConstValue): string {
 
 /**
  * Splice every `#if` pragma out of every statement list, recursively — the
- * compile-time analogue of unwrap_unsafe_blocks (src/check.ts). Runs at the
+ * compile-time analogue of flatten_checked_statements (src/check.ts). Runs at the
  * START of check, before any gather/stamp/checking, so every downstream
  * pass sees a flat tree: gather_structs registers target-selected
  * declarations, count_declared_type_names never lets a dead arm's duplicate

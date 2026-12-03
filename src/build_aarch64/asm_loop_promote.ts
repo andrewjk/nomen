@@ -58,6 +58,7 @@
  * unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_function_at } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
@@ -146,7 +147,7 @@ const RENAME_FORMS = new Set(["ldr", "str"]);
 
 export function promote_loop_slots(code: string): string {
 	if (!loop_promote_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 
 	const parsed: (AsmInstruction | null)[] = [];
 	const labels = new Map<string, number>();
@@ -779,7 +780,7 @@ export function promote_loop_slots(code: string): string {
 		}
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }
 
 /** Conditional branches in both spellings the backend emits: `b.hs` and

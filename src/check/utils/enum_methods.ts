@@ -368,101 +368,103 @@ export function rewrite_enum_method_calls(root: BaseNode, status: CheckStatus): 
 	for (const func of status.functions) {
 		if (func.enum_method_of) methods.set(func.name, func);
 	}
-	if (methods.size) rewrite_calls(root, status, methods);
-	drop_uncalled_derived(root, status);
+	rewrite_and_drop_derived(root, status, methods);
 }
 
-function rewrite_calls(
+/** Rewrite one node, its children already walked: a deferred `==` / `!=`
+ *  or an `x.method()` on an enum becomes the hoisted call. True when it
+ *  rewrote the node. */
+function rewrite_call_node(
+	node: unknown,
+	record: Record<string, unknown>,
+	methods: Map<string, FunctionNode>,
+): boolean {
+	if (record.node_type === "op") {
+		// A deferred `==` / `!=` in a generic body (`keys.load(i) == key`).
+		const op = node as OperationNode;
+		if (op.op !== "==" && op.op !== "!=") return false;
+		// A call operand (`keys.load(i)`) carries no stamped type: the
+		// other side (`key`) does.
+		const left_type =
+			(op.left_value as { type?: Type }).type?.name !== undefined &&
+			(op.left_value as { type?: Type }).type?.name !== ""
+				? (op.left_value as { type?: Type }).type
+				: (op.right_value as { type?: Type }).type;
+		if (!left_type?.name || left_type.is_array || left_type.is_nullable) return false;
+		const func = methods.get(enum_method_name(left_type.name, op.op === "==" ? "eq" : "ne"));
+		if (!func) return false;
+		// A container's key compare (`keys.load(i) == key` in Map/Set)
+		// loads an owning enum as a deep copy that nothing frees once it
+		// is a call argument: compare the slot itself (the raw bitwise
+		// `load_from`) — `eq` only reads it.
+		for (const side of [op.left_value, op.right_value]) {
+			if (side?.node_type !== "access") continue;
+			const load = (side as AccessNode).access as AccessFunctionCallNode;
+			if (load.node_type === "access_func" && load.name === "load") load.name = "load_from";
+		}
+		const rewritten = new FunctionCallNode(op.start, func.name, func.return_type, [
+			op.left_value,
+			op.right_value,
+		]);
+		Object.assign(op, rewritten);
+		Object.setPrototypeOf(op, Object.getPrototypeOf(rewritten));
+		set_resolved_function(op as unknown as FunctionCallNode, func);
+		return true;
+	}
+	if (record.node_type !== "access") return false;
+	const access = node as AccessNode;
+	if (access.access.node_type !== "access_func") return false;
+	const target_type = (access.target as { type?: Type }).type;
+	if (!target_type?.name || target_type.is_array || target_type.is_nullable) return false;
+	const call = access.access as AccessFunctionCallNode;
+	const func = methods.get(enum_method_name(target_type.name, call.name));
+	if (!func) return false;
+	const rewritten = new FunctionCallNode(access.start, func.name, func.return_type, [
+		access.target,
+		...call.params,
+	]);
+	Object.assign(access, rewritten);
+	Object.setPrototypeOf(access, Object.getPrototypeOf(rewritten));
+	set_resolved_function(access as unknown as FunctionCallNode, func);
+	return true;
+}
+
+/**
+ * One walk does both post-check enum jobs:
+ *
+ * - enum method calls inside monomorphized generic bodies become hoisted
+ *   calls (every reachable node, derived bodies included);
+ * - derived enum methods (`copy`, `to_string`, `hash`, `eq`) are
+ *   synthesized for every eligible enum, but only the ones something calls
+ *   (directly, or through another live derived method — a payload enum's
+ *   `copy`) are emitted.
+ *
+ * The walk visits each node once. A node is rewritten after its children
+ * and before its name is read, so the rewritten calls count as references.
+ * Derived function bodies are deferred: the GATHERING phase (the roots,
+ * struct methods, and any derived function no statement list holds) only
+ * reads names from nodes reachable without crossing a listed derived body;
+ * the listed bodies are walked last, for the rewrite alone. That is the
+ * same rewrite and the same root references the separate rewrite, collect
+ * and refs walks produced (each node's rewrite is local, so visit order
+ * doesn't matter).
+ */
+function rewrite_and_drop_derived(
 	root: BaseNode,
 	status: CheckStatus,
 	methods: Map<string, FunctionNode>,
 ): void {
-	const seen = new Set<unknown>();
-	const walk = (node: unknown): void => {
-		if (!node || typeof node !== "object" || seen.has(node)) return;
-		seen.add(node);
-		if (Array.isArray(node)) {
-			for (const child of node) walk(child);
-			return;
-		}
-		const record = node as Record<string, unknown>;
-		for (const key in record) {
-			if (!Object.hasOwn(record, key)) continue;
-			const value = record[key];
-			if (key === "scope" || key === "parent") continue;
-			if (value && typeof value === "object") walk(value);
-		}
-		if (record.node_type === "op") {
-			// A deferred `==` / `!=` in a generic body (`keys.load(i) == key`).
-			const op = node as OperationNode;
-			if (op.op !== "==" && op.op !== "!=") return;
-			// A call operand (`keys.load(i)`) carries no stamped type: the
-			// other side (`key`) does.
-			const left_type =
-				(op.left_value as { type?: Type }).type?.name !== undefined &&
-				(op.left_value as { type?: Type }).type?.name !== ""
-					? (op.left_value as { type?: Type }).type
-					: (op.right_value as { type?: Type }).type;
-			if (!left_type?.name || left_type.is_array || left_type.is_nullable) return;
-			const func = methods.get(enum_method_name(left_type.name, op.op === "==" ? "eq" : "ne"));
-			if (!func) return;
-			// A container's key compare (`keys.load(i) == key` in Map/Set)
-			// loads an owning enum as a deep copy that nothing frees once it
-			// is a call argument: compare the slot itself (the raw bitwise
-			// `load_from`) — `eq` only reads it.
-			for (const side of [op.left_value, op.right_value]) {
-				if (side?.node_type !== "access") continue;
-				const load = (side as AccessNode).access as AccessFunctionCallNode;
-				if (load.node_type === "access_func" && load.name === "load") load.name = "load_from";
-			}
-			const rewritten = new FunctionCallNode(op.start, func.name, func.return_type, [
-				op.left_value,
-				op.right_value,
-			]);
-			Object.assign(op, rewritten);
-			Object.setPrototypeOf(op, Object.getPrototypeOf(rewritten));
-			set_resolved_function(op as unknown as FunctionCallNode, func);
-			return;
-		}
-		if (record.node_type !== "access") return;
-		const access = node as AccessNode;
-		if (access.access.node_type !== "access_func") return;
-		const target_type = (access.target as { type?: Type }).type;
-		if (!target_type?.name || target_type.is_array || target_type.is_nullable) return;
-		const call = access.access as AccessFunctionCallNode;
-		const func = methods.get(enum_method_name(target_type.name, call.name));
-		if (!func) return;
-		const rewritten = new FunctionCallNode(access.start, func.name, func.return_type, [
-			access.target,
-			...call.params,
-		]);
-		Object.assign(access, rewritten);
-		Object.setPrototypeOf(access, Object.getPrototypeOf(rewritten));
-		set_resolved_function(access as unknown as FunctionCallNode, func);
-	};
-	walk(root);
-	for (const struct of status.structs) walk(struct.functions);
-}
-
-/**
- * Derived enum methods (`copy`, `to_string`, `hash`, `eq`) are synthesized
- * for every eligible enum; emit only the ones something calls (directly, or
- * through another live derived method — a payload enum's `copy`).
- */
-function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
+	const rewrite = methods.size > 0;
 	const derived = new Map<string, FunctionNode>();
 	const lists: BaseNode[][] = [];
-	// One walk both collects the derived functions (from the statement lists
-	// that hold them) and gathers the root references: it never descends
-	// into a derived function, so the nodes it visits are exactly those
-	// reachable from the roots without crossing a derived body (visit order
-	// doesn't change that set). A derived function reached only through a
-	// pointer, never from a list, is no root-skip node: its body is walked
-	// as a root afterwards, as the separate collect + refs walks did.
+	// Nodes the gathering phase visited (the root-skip set below).
 	const skip = new Set<unknown>();
+	// Nodes only the final rewrite-only phase visited.
+	const rewrite_seen = new Set<unknown>();
 	const named = new Set<string>();
-	const unlisted: FunctionNode[] = [];
+	const deferred: FunctionNode[] = [];
 	let in_root = true;
+	let gathering = true;
 	const scan_fields = (record: Record<string, unknown>): void => {
 		for (const key in record) {
 			if (!Object.hasOwn(record, key)) continue;
@@ -472,15 +474,15 @@ function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
 		}
 	};
 	const scan = (node: unknown): void => {
-		if (!node || typeof node !== "object" || skip.has(node)) return;
-		skip.add(node);
+		if (!node || typeof node !== "object" || skip.has(node) || rewrite_seen.has(node)) return;
+		(gathering ? skip : rewrite_seen).add(node);
 		if (Array.isArray(node)) {
 			for (const child of node) scan(child);
 			return;
 		}
 		const record = node as Record<string, unknown>;
 		if (record.is_derived && record.enum_method_of && record.node_type === "func") {
-			unlisted.push(node as FunctionNode);
+			deferred.push(node as FunctionNode);
 			return;
 		}
 		if (in_root && Array.isArray(record.statements)) {
@@ -493,31 +495,46 @@ function drop_uncalled_derived(root: BaseNode, status: CheckStatus): void {
 				}
 			}
 		}
+		scan_fields(record);
+		// A rewrite adds fields (the resolved function, the return type) the
+		// separate reference walk used to see: gather through them too.
+		if (rewrite && rewrite_call_node(node, record, methods) && gathering) scan_fields(record);
+		if (!gathering) return;
 		const name = record.name;
 		if (typeof name === "string" && record.node_type !== "func" && name.startsWith("enum__")) {
 			named.add(name);
 		}
-		scan_fields(record);
 	};
 	scan(root);
-	if (!derived.size) return;
 	in_root = false;
 	for (const struct of status.structs) scan(struct.functions);
-	// Derived functions outside every list were not skip nodes for the
-	// root walk: walk their bodies as roots (their own descendants may hold
-	// further unlisted ones, hence the growing loop).
-	for (let k = 0; k < unlisted.length; k++) {
-		const f = unlisted[k];
-		if (derived.get(f.name) !== f) scan_fields(f as unknown as Record<string, unknown>);
+	// Derived functions outside every list are no root-skip nodes: their
+	// bodies gather like roots (and may reach further unlisted ones, hence
+	// the growing loop). Listed ones wait for the rewrite-only phase.
+	const listed: FunctionNode[] = [];
+	for (let k = 0; k < deferred.length; k++) {
+		const f = deferred[k];
+		if (derived.get(f.name) === f) listed.push(f);
+		else scan_fields(f as unknown as Record<string, unknown>);
 	}
+	// Rewrite-only: the listed derived bodies, plus whatever they alone
+	// reach (derived functions found there included).
+	gathering = false;
+	const rewrite_from = deferred.length;
+	for (const f of listed) scan_fields(f as unknown as Record<string, unknown>);
+	for (let k = rewrite_from; k < deferred.length; k++) {
+		const f = deferred[k];
+		if (!listed.includes(f)) scan_fields(f as unknown as Record<string, unknown>);
+	}
+	if (!derived.size) return;
 	for (const f of derived.values()) skip.add(f);
 	const live = new Set<string>();
 	for (const name of named) if (derived.has(name)) live.add(name);
 	// Each live derived body is walked once more for the names it reaches.
-	// `skip` now holds every node the root walk visited plus all derived
-	// functions: a root-visited node only reaches names already live (or,
-	// through this derived body, names this same walk finds), so the walk
-	// stays inside the body instead of re-crossing the whole program
+	// `skip` now holds every node the gathering phase visited plus all
+	// derived functions: a root-visited node only reaches names already live
+	// (or, through this derived body, names this same walk finds), so the
+	// walk stays inside the body instead of re-crossing the whole program
 	// through resolved-function pointers. The final live set is unchanged.
 	const root_skip = skip;
 	const queue = [...live];

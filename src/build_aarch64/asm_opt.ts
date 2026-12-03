@@ -22,6 +22,7 @@
  * cross-block optimization (join semantics).
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, reg_class } from "./asm_ir.ts";
 // Read-only consumer: the memoized shared object (no per-call clone).
@@ -124,7 +125,7 @@ export function set_frame_slot_store_store_kill_enabled(enabled: boolean): void 
 }
 
 export function optimize_frame_slots(code: string): string {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out: string[] = [];
 
 	let slots = new Map<number, SlotState>();
@@ -565,7 +566,7 @@ export function optimize_frame_slots(code: string): string {
 		out.push(text);
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }
 
 let float_forwarding_on = true;
@@ -597,7 +598,7 @@ export function set_float_forwarding_enabled(enabled: boolean): void {
  */
 export function optimize_float_forwarding(code: string): string {
 	if (!float_forwarding_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out: string[] = [];
 	/** xN → the d-register whose bits xN currently holds. */
 	const held = new Map<string, string>();
@@ -704,7 +705,7 @@ export function optimize_float_forwarding(code: string): string {
 		out.push(text);
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }
 
 const ALL_TRACKED_REGS: string[] = [];
@@ -721,7 +722,7 @@ ALL_TRACKED_REGS.push("sp", "xzr");
  * resets to the universe there: a jump predecessor may read anything).
  */
 function eliminate_dead_float_stage_moves(code: string): string {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out = Array.from({ length: lines.length }, () => "");
 	const live = new Set<string>();
 
@@ -863,7 +864,7 @@ function eliminate_dead_float_stage_moves(code: string): string {
 		out[i] = text;
 	}
 
-	return out.filter((l) => l !== "").join("\n");
+	return join_lines(out.filter((l) => l !== ""));
 }
 
 /** Full float-forwarding pipeline: consumer rewrite, then dead producer
@@ -916,7 +917,7 @@ const GPR_PRUNE_SKIP_DESTS = new Set(["sp", "x29", "x30"]);
  */
 export function eliminate_dead_copy_moves(code: string): string {
 	if (!dead_moves_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out = Array.from({ length: lines.length }, () => "");
 	const live = new Set<string>();
 	const tainted = new Set<string>();
@@ -1098,7 +1099,7 @@ export function eliminate_dead_copy_moves(code: string): string {
 		out[i] = text;
 	}
 
-	return out.filter((l) => l !== "").join("\n");
+	return join_lines(out.filter((l) => l !== ""));
 }
 
 let widen_masks_on = true;
@@ -1126,7 +1127,7 @@ export function set_widen_mask_elimination_enabled(enabled: boolean): void {
  */
 export function eliminate_redundant_widen_masks(code: string): string {
 	if (!widen_masks_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const out: string[] = [];
 	/** reg (xN/wN share the entry, keyed by xN) → known zero-extension
 	 *  width in bits (8/16/32). */
@@ -1229,5 +1230,5 @@ export function eliminate_redundant_widen_masks(code: string): string {
 		out.push(text);
 	}
 
-	return out.join("\n");
+	return join_lines(out);
 }

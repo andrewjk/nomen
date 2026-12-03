@@ -48,6 +48,7 @@
  * text unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line } from "./asm_ir.ts";
 import {
@@ -418,7 +419,7 @@ export function analyze_function_at(
 ): { a: Analysis; offset: number } | null {
 	if (code !== split_cache_code) {
 		split_cache_code = code;
-		split_cache_lines = code.split("\n");
+		split_cache_lines = split_lines(code);
 	}
 	const lines = split_cache_lines;
 	const start = function_chunk_start(lines, line_idx);
@@ -447,7 +448,7 @@ export function analyze_function_at(
 /** One full analysis pass over the text; null = abort (the text contains
  *  something the CFG does not model — the caller returns it unchanged). */
 function analyze(code: string): Analysis | null {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const n = lines.length;
 	const parsed: (AsmInstruction | null)[] = Array.from({ length: n }, () => null);
 	const kind: ("label" | "instr" | "skip")[] = Array.from({ length: n }, () => "skip" as const);
@@ -659,7 +660,7 @@ function hoist_cycle_frame_addresses(a: Analysis, out: string[]): number {
 			hoisted.push(d.text);
 		}
 		if (hoisted.length > 0) {
-			out[head] = `${hoisted.join("\n")}\n${out[head]}`;
+			out[head] = `${join_lines(hoisted)}\n${out[head]}`;
 			changed++;
 		}
 	}
@@ -673,7 +674,7 @@ export function eliminate_dead_cycle_moves(code: string): string {
 	// — the old driver re-analyzed the ENTIRE program per round (whole-text
 	// split + parse + CFG + liveness × up to 4 rounds) even when only one
 	// function still had candidates.
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const starts: number[] = [0];
 	{
 		let prev = "";
@@ -713,7 +714,7 @@ export function eliminate_dead_cycle_moves(code: string): string {
 				fold_cycle_lines(out, in_cycle, live_after_lines(a)) > 0 ||
 				hoist_cycle_frame_addresses(a, out) > 0
 			) {
-				chunk_text = out.join("\n");
+				chunk_text = join_lines(out);
 				chunk_changed = true;
 				continue;
 			}
@@ -753,12 +754,12 @@ export function eliminate_dead_cycle_moves(code: string): string {
 				}
 			}
 			if (deleted === 0) break;
-			chunk_text = out.join("\n");
+			chunk_text = join_lines(out);
 			chunk_changed = true;
 		}
 		// The hoist inserts lines, so chunks are reassembled by text.
 		chunks.push(chunk_changed ? chunk_text : lines.slice(start, end).join("\n"));
 		if (chunk_changed) any_change = true;
 	}
-	return any_change ? chunks.join("\n") : code;
+	return any_change ? join_lines(chunks) : code;
 }

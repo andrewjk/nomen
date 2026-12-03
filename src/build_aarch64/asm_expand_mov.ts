@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Large-immediate expansion (final pass, runs after every optimizer so the
  * passes see the canonical `mov xN, #imm` / `ldr xN, =K` forms).
@@ -60,7 +61,7 @@ const MOV_IMM_RE = /^(\s*)mov (x|w)([0-9]+), #(-?\d+)$/;
 const LDR_POOL_RE = /^(\s*)ldr (x[0-9]+), =(-?\d+)$/;
 
 export function expand_large_mov_immediates(code: string): string {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	for (let i = 0; i < lines.length; i++) {
 		const m = MOV_IMM_RE.exec(lines[i]);
 		if (m) {
@@ -86,5 +87,5 @@ export function expand_large_mov_immediates(code: string): string {
 			.map((line) => `${indent}${line}`)
 			.join("\n");
 	}
-	return lines.join("\n");
+	return join_lines(lines);
 }

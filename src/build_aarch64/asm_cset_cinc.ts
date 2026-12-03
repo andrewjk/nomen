@@ -18,6 +18,7 @@
  * Kill-switch: `set_cset_cinc_enabled(false)` returns the text unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import {
 	analyze_function_at,
 	function_chunk_start,
@@ -126,7 +127,7 @@ export function find_cinc_candidates(lines: string[]): CincCandidate[] {
 export function fold_cset_cinc(code: string): string {
 	if (!cinc_on) return code;
 	if (!code.includes("cset")) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const cands = find_cinc_candidates(lines);
 	if (cands.length === 0) return code;
 	const drop = new Set<number>();
@@ -159,5 +160,5 @@ export function fold_cset_cinc(code: string): string {
 		if (drop.has(i)) continue;
 		out.push(replace.get(i) ?? lines[i]);
 	}
-	return out.join("\n");
+	return join_lines(out);
 }

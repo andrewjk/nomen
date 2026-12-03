@@ -58,6 +58,7 @@
  * `set_copy_coalescing_enabled(false)` returns the text unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
 import { parse_asm_instruction } from "./lift_asm.ts";
@@ -277,7 +278,7 @@ interface Pending {
 
 export function coalesce_copies(code: string): string {
 	if (!coalescing_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	/** Emitted image; null = deleted. */
 	const out: (string | null)[] = [];
 	const parsed: (AsmInstruction | null)[] = [];
@@ -795,7 +796,7 @@ export function coalesce_copies(code: string): string {
 		}
 	}
 
-	return out.map((l) => l ?? "").join("\n");
+	return join_lines(out.map((l) => l ?? ""));
 }
 
 /** Substitution is skipped on instructions where a register appears BOTH

@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Leaf read-only slot registers.
  *
@@ -177,7 +178,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 }
 
 export function keep_leaf_slots_in_registers(code: string): string {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const entries: number[] = [];
 	let prev = "";
 	for (let i = 0; i < lines.length; i++) {
@@ -196,5 +197,5 @@ export function keep_leaf_slots_in_registers(code: string): string {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
 		if (rewrite_function(lines, entries[c], end)) any = true;
 	}
-	return any ? lines.join("\n") : code;
+	return any ? join_lines(lines) : code;
 }

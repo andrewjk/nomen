@@ -1,3 +1,4 @@
+import { split_lines } from "../build_common/asm_lines.ts";
 /**
  * Assembler-local labels: rename the backend's internal control-flow labels
  * (`.while_N`, `end_N`, `else_N`, `.Lcb_N`, …) to the platform's
@@ -28,7 +29,7 @@ function is_internal(label: string): boolean {
 
 export function localize_labels(code: string, platform: string): string {
 	const elf = platform === "linux";
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const defined = new Set<string>();
 	for (const line of lines) {
 		const m = LABEL_DEF.exec(line);

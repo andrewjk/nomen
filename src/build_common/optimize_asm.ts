@@ -23,6 +23,7 @@
  * code; removing dead code exposes a branch-to-next; …).
  */
 
+import { join_lines, split_lines } from "./asm_lines.ts";
 import { fold_asm_constants } from "./fold_asm_constants.ts";
 
 // A line that *starts* with a label — including label+data forms the
@@ -65,7 +66,7 @@ function is_instruction(line: string): boolean {
  * comments are skipped and removed along with the dead instructions.
  */
 export function remove_unreachable_code(asm: string): string {
-	return unreachable_lines(asm.split("\n")).join("\n");
+	return unreachable_lines(split_lines(asm)).join("\n");
 }
 
 function unreachable_lines(lines: string[]): string[] {
@@ -96,7 +97,7 @@ function unreachable_lines(lines: string[]): string[] {
  * no-op.
  */
 export function remove_branch_to_next(asm: string): string {
-	return branch_to_next_lines(asm.split("\n")).join("\n");
+	return branch_to_next_lines(split_lines(asm)).join("\n");
 }
 
 function branch_to_next_lines(lines: string[]): string[] {
@@ -129,7 +130,7 @@ const REG_RE = /^[wxsdhbqv][0-9]{1,2}$/;
  * architectural effect (no flags are set by mov/fmov).
  */
 export function remove_identity_moves(asm: string): string {
-	return identity_move_lines(asm.split("\n")).join("\n");
+	return identity_move_lines(split_lines(asm)).join("\n");
 }
 
 function identity_move_lines(lines: string[]): string[] {
@@ -167,7 +168,7 @@ function identity_move_lines(lines: string[]): string[] {
  * stay.
  */
 export function remove_unreferenced_blocks(asm: string): string {
-	return unreferenced_block_lines(asm.split("\n")).join("\n");
+	return unreferenced_block_lines(split_lines(asm)).join("\n");
 }
 
 function unreferenced_block_lines(lines: string[]): string[] {
@@ -221,11 +222,13 @@ export function optimize_asm(asm: string): string {
 	for (let round = 0; round < 8; round++) {
 		// The line passes chain on one array (one split + join per round
 		// instead of one per pass).
-		const next = identity_move_lines(
-			branch_to_next_lines(
-				unreferenced_block_lines(unreachable_lines(fold_asm_constants(current).split("\n"))),
+		const next = join_lines(
+			identity_move_lines(
+				branch_to_next_lines(
+					unreferenced_block_lines(unreachable_lines(split_lines(fold_asm_constants(current)))),
+				),
 			),
-		).join("\n");
+		);
 		if (next === current) break;
 		current = next;
 	}

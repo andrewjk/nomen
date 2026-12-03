@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Tiny leaf call inlining.
  *
@@ -139,7 +140,7 @@ function zero_stores(body: string[]): string[] {
 
 export function inline_tiny_leaf_calls(code: string): string {
 	if (!code.includes("\nbl ")) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	// Name (and its `_name` alias) → body, for every qualifying function.
 	const bodies = new Map<string, string[]>();
 	const defined = new Map<string, number>();
@@ -177,5 +178,5 @@ export function inline_tiny_leaf_calls(code: string): string {
 		lines[i] = zero_stores(body).join("\n");
 		changed = true;
 	}
-	return changed ? lines.join("\n") : code;
+	return changed ? join_lines(lines) : code;
 }

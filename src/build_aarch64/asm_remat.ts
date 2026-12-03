@@ -49,6 +49,7 @@
  * unchanged (byte-identical off arm).
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import {
 	analyze_function_at,
 	function_chunk_start,
@@ -87,7 +88,7 @@ const POOL_LABEL_RE = /^_(?:float_op|float_const|float_lit)_\d+$/;
 
 function collect_double_labels(code: string): Map<string, number> {
 	const out = new Map<string, number>();
-	for (const line of code.split("\n")) {
+	for (const line of split_lines(code)) {
 		const t = line.trim();
 		const m = /^([A-Za-z_.$][\w.$]*):\s*\.double\s+(\S+)\s*$/.exec(t);
 		if (m && POOL_LABEL_RE.test(m[1])) out.set(m[1], Number(m[2]));
@@ -225,7 +226,7 @@ function remat_float_pairs(code: string): string {
 	const doubles = collect_double_labels(code);
 	if (doubles.size === 0) return code;
 	for (let round = 0; round < 8; round++) {
-		const lines = code.split("\n");
+		const lines = split_lines(code);
 		const cands = find_pair_candidates(lines, doubles);
 		if (cands.length === 0) break;
 		// Trial: every candidate collapsed; the liveness verdict for each
@@ -234,7 +235,7 @@ function remat_float_pairs(code: string): string {
 		// function result is exact — and a fraction of the whole-text cost).
 		const fmov_line: number[] = [];
 		const trial = apply_pairs(lines, cands, fmov_line);
-		const trial_code = trial.join("\n");
+		const trial_code = join_lines(trial);
 		const exclude = cands.map((c) => c.xR);
 		const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
 		const winners: PairCandidate[] = [];
@@ -255,7 +256,7 @@ function remat_float_pairs(code: string): string {
 			if (!xw_live(live, c.xR)) winners.push(c);
 		}
 		if (winners.length === 0) break;
-		code = apply_pairs(lines, winners).join("\n");
+		code = join_lines(apply_pairs(lines, winners));
 	}
 	return code;
 }
@@ -270,7 +271,7 @@ export function build_tables(code_or_lines: string | string[]): {
 	labels: Map<string, number[]>;
 	jumps: { from: number; token: string; target: number | null; cond: boolean }[];
 } {
-	const lines = Array.isArray(code_or_lines) ? code_or_lines : code_or_lines.split("\n");
+	const lines = Array.isArray(code_or_lines) ? code_or_lines : split_lines(code_or_lines);
 	const parsed: (AsmInstruction | null)[] = Array.from({ length: lines.length }, () => null);
 	const labels = new Map<string, number[]>();
 	const jumps: { from: number; token: string; target: number | null; cond: boolean }[] = [];
@@ -330,7 +331,7 @@ export function build_tables(code_or_lines: string | string[]): {
  * held a different value (dM always holds the constant — wrong for it).
  */
 function hoist_one_fmov(code: string): string | null {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const { parsed, labels, jumps } = build_tables(lines);
 	// Query-independent cycle validation, computed once for the round: every
 	// candidate below asks "innermost validated cycle containing me", which
@@ -468,7 +469,7 @@ function hoist_one_fmov(code: string): string | null {
 		lines.splice(i, 1);
 		const indent = lines[h].match(/^\s*/)?.[0] ?? "";
 		lines.splice(h, 0, `${indent}fmov ${dM}, ${imm.raw}`);
-		return lines.join("\n");
+		return join_lines(lines);
 	}
 	return null;
 }
@@ -502,7 +503,7 @@ export function rename_reads(
  * range gate is the assembler's encodability.
  */
 function remat_int_literals(code: string): string {
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	let changed = false;
 	for (let i = 0; i < lines.length; i++) {
 		const instr = parse_asm_instruction_shared(lines[i], i + 1);
@@ -517,7 +518,7 @@ function remat_int_literals(code: string): string {
 		lines[i] = `${indent}mov ${dst.name}, #${k}`;
 		changed = true;
 	}
-	return changed ? lines.join("\n") : code;
+	return changed ? join_lines(lines) : code;
 }
 
 /** The tranche entry point: all three rewrites, kill-switchable. */

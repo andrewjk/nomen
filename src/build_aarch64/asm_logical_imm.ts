@@ -15,6 +15,7 @@
  * `set_logical_imm_enabled(false)` returns the text unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import {
 	analyze_function_at,
 	function_chunk_start,
@@ -76,7 +77,7 @@ export function fold_logical_immediates(code: string): string {
 	if (!code.includes("orr x") && !code.includes("and x") && !code.includes("eor x")) {
 		return code;
 	}
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const drop = new Set<number>();
 	const replace = new Map<number, string>();
 	const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
@@ -123,5 +124,5 @@ export function fold_logical_immediates(code: string): string {
 		if (drop.has(i)) continue;
 		out.push(replace.get(i) ?? lines[i]);
 	}
-	return out.join("\n");
+	return join_lines(out);
 }

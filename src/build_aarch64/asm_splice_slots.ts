@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Splice frame-slot re-homing.
  *
@@ -222,7 +223,7 @@ function rehome_function(lines: string[], start: number, end: number): boolean {
 
 export function rehome_splice_slots(code: string): string {
 	if (!code.includes("// splice_slots ")) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const entries: number[] = [];
 	let prev = "";
 	for (let i = 0; i < lines.length; i++) {
@@ -244,5 +245,5 @@ export function rehome_splice_slots(code: string): string {
 	for (let i = 0; i < lines.length; i++) {
 		if (MARKER_RE.test(lines[i].trim())) lines[i] = "";
 	}
-	return lines.join("\n");
+	return join_lines(lines);
 }

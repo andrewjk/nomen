@@ -118,15 +118,16 @@ export default function check(
 	// consumer (NIR lowering, both backends' statement iteration, which pair
 	// AST and NIR statements by index) sees a flat list — the wrapper would
 	// otherwise desynchronize those pairings.
-	unwrap_unsafe_blocks(root);
-
+	//
 	// Compile-time `#for` placeholders leave the tree once their iterations
 	// are spliced in (expand_file_scope_pragmas at the root removes the
 	// file-scope ones before the walk; check_pragma_for_node splices body
 	// loops and leaves its placeholder). Deferred loops inside generic
 	// bodies go too: those bodies are never built, their specializations
 	// carry already-expanded clones, and nothing downstream reads the node.
-	drop_pragma_for_placeholders(root);
+	//
+	// Both happen in one walk (flatten_checked_statements).
+	flatten_checked_statements(root);
 
 	// Enum method calls inside monomorphized generic bodies (checked with
 	// their type parameters) become hoisted-function calls now that the
@@ -158,15 +159,19 @@ export default function check(
 }
 
 /**
- * Splice `unsafe { ... }` blocks out of every statement list, recursively.
- * The wrapper is a pure checker-level scope (it only raises `in_unsafe`
- * while its children are checked), so after checking it can be flattened —
- * inner statements keep their checker stamps and take the wrapper's place.
+ * Splice `unsafe { ... }` blocks out of every statement list and drop
+ * consumed `#for` placeholders, recursively. The unsafe wrapper is a pure
+ * checker-level scope (it only raises `in_unsafe` while its children are
+ * checked), so after checking it can be flattened — inner statements keep
+ * their checker stamps and take the wrapper's place. Each child is cleaned
+ * before its own list entry is handled, so an unsafe block's statements are
+ * already flat and placeholder-free when they are spliced up (the same tree
+ * the two separate walks this replaced produced, one after the other).
  */
-function unwrap_unsafe_blocks(node: unknown): void {
+function flatten_checked_statements(node: unknown): void {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const child of node) unwrap_unsafe_blocks(child);
+		for (const child of node) flatten_checked_statements(child);
 		return;
 	}
 	const any_node = node as Record<string, unknown>;
@@ -174,47 +179,20 @@ function unwrap_unsafe_blocks(node: unknown): void {
 		const list = any_node.statements as BaseNode[];
 		for (let i = list.length - 1; i >= 0; i--) {
 			const child = list[i] as BaseNode | undefined;
-			// Recurse first so nested statement lists (if branches, loop
-			// bodies, inner unsafe blocks) are already flat when we splice.
-			unwrap_unsafe_blocks(child);
-			if (!child || typeof child !== "object" || child.node_type !== "unsafe") continue;
-			const inner = (child as unknown as { statements: BaseNode[] }).statements ?? [];
-			list.splice(i, 1, ...inner);
+			flatten_checked_statements(child);
+			if (!child || typeof child !== "object") continue;
+			if (child.node_type === "unsafe") {
+				const inner = (child as unknown as { statements: BaseNode[] }).statements ?? [];
+				list.splice(i, 1, ...inner);
+			} else if (child.node_type === "pragma_for") {
+				list.splice(i, 1);
+			}
 		}
 	}
 	for (const key of Object.keys(node)) {
 		if (key === "parent" || key === "scope" || key === "statements") continue;
 		const value = any_node[key];
-		if (value && typeof value === "object") unwrap_unsafe_blocks(value);
-	}
-}
-
-/**
- * Remove consumed compile-time `#for` nodes (check_pragma_for_node leaves
- * them in place as placeholders so the live statement walk checks the
- * spliced iterations in order). Mirrors unwrap_unsafe_blocks' walk:
- * statement lists are filtered in place, everything else descended.
- */
-function drop_pragma_for_placeholders(node: unknown): void {
-	if (!node || typeof node !== "object") return;
-	if (Array.isArray(node)) {
-		for (const child of node) drop_pragma_for_placeholders(child);
-		return;
-	}
-	const any_node = node as Record<string, unknown>;
-	if (Array.isArray(any_node.statements)) {
-		const list = any_node.statements as BaseNode[];
-		for (let i = list.length - 1; i >= 0; i--) {
-			const child = list[i] as BaseNode | undefined;
-			drop_pragma_for_placeholders(child);
-			if (!child || typeof child !== "object" || child.node_type !== "pragma_for") continue;
-			list.splice(i, 1);
-		}
-	}
-	for (const key of Object.keys(node)) {
-		if (key === "parent" || key === "scope" || key === "statements") continue;
-		const value = any_node[key];
-		if (value && typeof value === "object") drop_pragma_for_placeholders(value);
+		if (value && typeof value === "object") flatten_checked_statements(value);
 	}
 }
 

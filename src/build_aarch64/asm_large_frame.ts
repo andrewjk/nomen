@@ -1,3 +1,4 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Large-frame access shims — rewrite frame accesses whose immediates exceed
  * the AArch64 encoding limits.
@@ -155,7 +156,7 @@ function pair_imm_max(reg: string): number {
 }
 
 export function rewrite_large_frame_offsets(asm: string): string {
-	const lines = asm.split("\n");
+	const lines = split_lines(asm);
 	const out: string[] = [];
 	for (const line of lines) {
 		const sp = SP_ADJ_RE.exec(line.trim());
@@ -259,5 +260,5 @@ export function rewrite_large_frame_offsets(asm: string): string {
 
 		out.push(line);
 	}
-	return out.join("\n");
+	return join_lines(out);
 }

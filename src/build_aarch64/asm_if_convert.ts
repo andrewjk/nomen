@@ -73,6 +73,7 @@
  * returns the text unchanged.
  */
 
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
@@ -679,7 +680,7 @@ function chunk_starts_of(lines: string[]): number[] {
 
 export function convert_loop_invariant_branches(code: string): string {
 	if (!if_convert_on) return code;
-	const lines = code.split("\n");
+	const lines = split_lines(code);
 	const starts = chunk_starts_of(lines);
 	let any = false;
 	// Reverse order: a conversion splices lines (deletes the diamond
@@ -701,5 +702,5 @@ export function convert_loop_invariant_branches(code: string): string {
 			any = true;
 		}
 	}
-	return any ? lines.join("\n") : code;
+	return any ? join_lines(lines) : code;
 }
