@@ -13,7 +13,7 @@ import {
 	convert_float_selects_lines,
 	eliminate_duplicate_fpr_loads_lines,
 } from "./build_aarch64/asm_load_cse.ts";
-import { localize_labels } from "./build_aarch64/asm_local_labels.ts";
+import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
 import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
 import {
@@ -46,7 +46,7 @@ import { ensure_weak_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
 import { reset_label_counter as reset_switch_label_counter } from "./build_aarch64/build_switch_node.ts";
 import { reset_string_counter as reset_value_string_counter } from "./build_aarch64/build_value_node.ts";
 import { reset_label_counter as reset_while_label_counter } from "./build_aarch64/build_while_loop_node.ts";
-import { lift_functions, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
+import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
 import { emit_malloc } from "./build_aarch64/utils/audit.ts";
 import { companion_function_label, generate_companion } from "./build_aarch64/utils/c_companion.ts";
@@ -179,6 +179,11 @@ export default function build(
 	// functions build after the enclosing body).
 	gather_normalized_struct_returners(root, status);
 
+	// The aarch64 program as lines, from the optimization passes through the
+	// validator, the companion renames and label localization, joined into
+	// status.code once at the end (status.code is stale in between; nothing
+	// in that stretch reads it).
+	let a64_lines: string[] | undefined;
 	if (options.arch === "aarch64") {
 		// Chunked code buffer (build_aarch64/utils/code_buffer.ts): the
 		// emitter's per-instruction newline guards and length markers must
@@ -817,7 +822,6 @@ export default function build(
 		// that coalescing and dead-move removal emptied) drops with its
 		// restores. Runs last, once the final register uses are known.
 		step(elide_unused_saves_lines);
-		status.code = join_lines(asm);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).
@@ -838,12 +842,14 @@ export default function build(
 			// per message (the node and its payload), the Channel-handoff
 			// audit finding. Wrapped forms (`bl _nomen_malloc_wrap`) never
 			// match: `bl _malloc` requires the exact `bl _` prefix.
-			status.code = status.code
-				.replace(/^(\s*)bl _malloc\b/gm, "$1bl _nomen_malloc_wrap")
-				.replace(/^(\s*)bl _calloc\b/gm, "$1bl _nomen_calloc_wrap")
-				.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc_wrap")
-				.replace(/^(\s*)bl _strdup\b/gm, "$1bl _nomen_strdup_wrap")
-				.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free_wrap");
+			asm = split_lines(
+				join_lines(asm)
+					.replace(/^(\s*)bl _malloc\b/gm, "$1bl _nomen_malloc_wrap")
+					.replace(/^(\s*)bl _calloc\b/gm, "$1bl _nomen_calloc_wrap")
+					.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc_wrap")
+					.replace(/^(\s*)bl _strdup\b/gm, "$1bl _nomen_strdup_wrap")
+					.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free_wrap"),
+			);
 		}
 		// Validate the final assembly (lift it into structured form and check
 		// mnemonic shapes, branch targets, flag discipline, stack balance).
@@ -855,7 +861,7 @@ export default function build(
 		// Split user TUs branch to system.o symbols (closure thunks tail-call
 		// System functions) — external by linkage, so the definedness check
 		// applies to single-TU builds only.
-		const { result: lifted } = lift_functions(status.code, {
+		const { result: lifted } = lift_functions_lines(asm, {
 			allow_external_branch_targets: status.emit_mode === "user",
 		});
 		const lift_errors = lifted.errors;
@@ -882,6 +888,7 @@ export default function build(
 				});
 			}
 		}
+		a64_lines = asm;
 	} else {
 		// Scan-detected borrow-returning functions (a class-typed return that
 		// hands back a container element) steer BOTH backends' declaration
@@ -1012,8 +1019,10 @@ export default function build(
 	if (options.arch === "aarch64" && companion && status.c_companion_functions) {
 		for (const entry of status.c_companion_functions) {
 			const label = companion_function_label(entry.func, entry.struct_name, status);
-			if (label.startsWith("L")) {
-				status.code = status.code.replace(new RegExp(`\\b${label}`, "g"), `_${label}`);
+			if (label.startsWith("L") && a64_lines) {
+				a64_lines = split_lines(
+					join_lines(a64_lines).replace(new RegExp(`\\b${label}`, "g"), `_${label}`),
+				);
 			}
 		}
 	}
@@ -1035,8 +1044,11 @@ export default function build(
 			status.headers.length,
 		);
 	}
-	if (options.arch === "aarch64" && options.local_labels) {
-		status.code = localize_labels(status.code, options.platform ?? default_platform());
+	if (a64_lines) {
+		if (options.local_labels) {
+			a64_lines = localize_labels_lines(a64_lines, options.platform ?? default_platform());
+		}
+		status.code = join_lines(a64_lines);
 	}
 	return {
 		headers: status.headers,

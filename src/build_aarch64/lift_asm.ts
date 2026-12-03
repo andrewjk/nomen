@@ -389,8 +389,12 @@ interface LiftShared {
 }
 
 function lift_shared(code: string, options: ValidateAsmOptions): LiftShared {
+	return lift_shared_lines(split_lines(code), options);
+}
+
+/** lift_shared over already-split program lines (read only). */
+function lift_shared_lines(lines: string[], options: ValidateAsmOptions): LiftShared {
 	const errors: LiftError[] = [];
-	const lines = split_lines(code);
 
 	// Pass 1: collect labels + call targets so branch targets and function
 	// entries are known before validation. GNU numeric local labels (`1:`)
@@ -1039,13 +1043,21 @@ export function lift_functions(
 	code: string,
 	options: ValidateAsmOptions = {},
 ): { result: LiftResult } {
+	return lift_functions_lines(split_lines(code), options);
+}
+
+/** lift_functions over already-split program lines (read only). */
+export function lift_functions_lines(
+	program: string[],
+	options: ValidateAsmOptions = {},
+): { result: LiftResult } {
 	const {
 		lines: lines_split,
 		stripped,
 		prev_nonblank,
 		bl_targets,
 		errors,
-	} = lift_shared(code, options);
+	} = lift_shared_lines(program, options);
 	const lines: AsmLine[] = [];
 	const functions: LiftedFunction[] = [];
 	let current: LiftedFunction | undefined;

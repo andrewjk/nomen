@@ -1,4 +1,4 @@
-import { split_lines } from "../build_common/asm_lines.ts";
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 /**
  * Assembler-local labels: rename the backend's internal control-flow labels
  * (`.while_N`, `end_N`, `else_N`, `.Lcb_N`, …) to the platform's
@@ -28,8 +28,13 @@ function is_internal(label: string): boolean {
 }
 
 export function localize_labels(code: string, platform: string): string {
+	return join_lines(localize_labels_lines(split_lines(code), platform));
+}
+
+/** localize_labels over lines: returns `lines` itself when nothing is
+ *  renamed (read only otherwise — the result is a fresh array). */
+export function localize_labels_lines(lines: string[], platform: string): string[] {
 	const elf = platform === "linux";
-	const lines = split_lines(code);
 	const defined = new Set<string>();
 	for (const line of lines) {
 		const m = LABEL_DEF.exec(line);
@@ -50,18 +55,16 @@ export function localize_labels(code: string, platform: string): string {
 		taken.add(next);
 		rename.set(label, next);
 	}
-	if (rename.size === 0) return code;
+	if (rename.size === 0) return lines;
 	const token = /[A-Za-z_.$][\w.$]*/g;
-	return lines
-		.map((line) => {
-			// Comments and string directives carry no label references.
-			const t = line.trimStart();
-			if (t.startsWith("//") || t.startsWith(".asciz") || t.startsWith(".ascii")) return line;
-			return line.replace(token, (tok, offset: number) => {
-				const prev = offset > 0 ? line[offset - 1] : "";
-				if (prev === "#" || prev === '"') return tok;
-				return rename.get(tok) ?? tok;
-			});
-		})
-		.join("\n");
+	return lines.map((line) => {
+		// Comments and string directives carry no label references.
+		const t = line.trimStart();
+		if (t.startsWith("//") || t.startsWith(".asciz") || t.startsWith(".ascii")) return line;
+		return line.replace(token, (tok, offset: number) => {
+			const prev = offset > 0 ? line[offset - 1] : "";
+			if (prev === "#" || prev === '"') return tok;
+			return rename.get(tok) ?? tok;
+		});
+	});
 }
