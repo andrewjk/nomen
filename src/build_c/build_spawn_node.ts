@@ -198,25 +198,25 @@ static void __nomen_closure_dispose(struct nomen_closure *c) {
 	free(c->env);
 	free(c);
 }
-// The library must-start contract (Thread/Fiber #destroy): a spawn value
+// The library must-start contract (Thread/Coroutine #destroy): a spawn value
 // that is destroyed without ever being started is a programming error —
 // report why and abort. Reached from the generated #destroy bodies on both
 // backends (non-static on aarch64, where raw asm branches into it).
 void __nomen_spawn_must_start_abort(void) {
-	fprintf(stderr, "error: a Thread(fn(args)) / Fiber(fn(args)) value was never started - append .start() (or .detach()) or pass it to a nursery's .start()\\n");
+	fprintf(stderr, "error: a Thread(fn(args)) / Coroutine(fn(args)) value was never started - append .start() (or .detach()) or pass it to a nursery's .start()\\n");
 	abort();
 }
-// The library single-launch contract (Thread/Fiber .start/.detach): the
+// The library single-launch contract (Thread/Coroutine .start/.detach): the
 // launch consumes the construction's machinery and zeroes its handles, so a
 // second launch on the same value would write through the zeroed future —
 // report why and abort. Reached from the generated .start/.detach bodies on
 // both backends (non-static on aarch64, where raw asm branches into it).
 void __nomen_spawn_double_start_abort(void) {
-	fprintf(stderr, "error: a Thread(fn(args)) / Fiber(fn(args)) value was started more than once - .start()/.detach() launch exactly one task per construction\\n");
+	fprintf(stderr, "error: a Thread(fn(args)) / Coroutine(fn(args)) value was started more than once - .start()/.detach() launch exactly one task per construction\\n");
 	abort();
 }
 static __thread unsigned long long *__nomen_current_cancel_flag = NULL;
-// Fiber runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
+// Coroutine runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
 // share one header text: this block owns the future machinery and declares
 // the fiber seam; FIBER_HEADER (appended immediately after) defines the
 // scheduler. A worker drains runnable fibers between pool tasks, so a
@@ -251,7 +251,7 @@ struct nomen_future {
 	// fixed offsets (#116/#128/#136), which must not shift.
 	int slot_fat;
 };
-// Fiber seam (defined in FIBER_HEADER, appended after this block). Declared
+// Coroutine seam (defined in FIBER_HEADER, appended after this block). Declared
 // here — after struct nomen_future is complete — so the prototypes bind to
 // the file-scope type.
 static void __nomen_fiber_schedule(struct nomen_fiber *f);
@@ -555,7 +555,7 @@ static int __nomen_nursery_race_wait(struct nomen_future **futures, int count, l
 // tiny blocks). "slots" points at the list's storage slot (which starts NULL
 // and grows by realloc — the join loop and any passed Nursery see updates
 // through the same slot), "count" is the registered count, "cap" the
-// capacity. Shared by all four registration sites: direct Thread/Fiber
+// capacity. Shared by all four registration sites: direct Thread/Coroutine
 // spawns (per-backend) and the Nursery escape hatch (through the struct's
 // tracking pointers). Not thread-safe across concurrent spawns into ONE
 // nursery — the direct "count++" it replaces was not either.
@@ -1659,7 +1659,7 @@ function raw_bodies_reference_runtime(node: BaseNode | undefined): boolean {
 /**
  * Pull the concurrency runtime in when this struct method's raw bodies
  * reference it (deduped by the ensure flags). Replaces the old per-type-name
- * gates (CONCURRENCY_TYPES / the aarch64 Fiber||Thread check): the runtime
+ * gates (CONCURRENCY_TYPES / the aarch64 Coroutine||Thread check): the runtime
  * dependency now belongs to the library code itself.
  */
 export function ensure_runtime_for_method(func: FunctionNode, status: BuildStatus): void {

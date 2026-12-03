@@ -101,7 +101,7 @@ func work = (mv Handle h) {
 pub func main = () {
 	async {
 		var h = Handle()
-		Fiber(work(mv h)).start()
+		Coroutine(work(mv h)).start()
 	}
 }
 `);

@@ -38,7 +38,7 @@ function scan_spawn_callees(root: BaseNode, result: Set<string>) {
 	const visit = (node: any): void => {
 		if (!node || typeof node !== "object") return;
 		// Spawn sites: the internal SpawnNode (retired keyword form),
-		// `Thread(fn(args))` / `Fiber(fn(args))` constructions (direct or
+		// `Thread(fn(args))` / `Coroutine(fn(args))` constructions (direct or
 		// chained, incl. `.start()` / `.start_on(...)` / `.detach()` and the
 		// nursery escape hatch `name.start(Thread(...))`) — each resolves to
 		// the wrapped call plus the spawn's function return type.

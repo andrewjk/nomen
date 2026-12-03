@@ -12,7 +12,7 @@ import { parse_raw } from "./parse_with_imports";
 import { postprocess_macos } from "./postprocess";
 
 describe("zero_arg_spawn", () => {
-	// `Thread(fn())` / `Fiber(fn())` where the wrapped function takes no
+	// `Thread(fn())` / `Coroutine(fn())` where the wrapped function takes no
 	// arguments. The aarch64 ctor helper's C signature used to emit a leading
 	// comma from the nursery-capture params (`ctor(, unsigned long long …)`)
 	// and clang rejected the companion — only when the construction sat inside
@@ -20,7 +20,7 @@ describe("zero_arg_spawn", () => {
 	// `()` signature was already valid.
 
 	describe("zero-argument deferred-call constructions", () => {
-		test("zero-arg Thread and Fiber inside a nursery (both backends)", async () => {
+		test("zero-arg Thread and Coroutine inside a nursery (both backends)", async () => {
 			const input = `import System
 
 func tick = (out uint64) {
@@ -34,7 +34,7 @@ func greet = (out string) {
 pub func main = () {
 	async {
 		var t = Thread(tick()).start()
-		var u = Fiber(greet()).start()
+		var u = Coroutine(greet()).start()
 		Console.write_line(t.result_uint64().to_string())
 		Console.write_line(u.result())
 	}
@@ -51,7 +51,7 @@ func tick = (out uint64) {
 }
 
 pub func main = () {
-	var t = Fiber(tick()).start()
+	var t = Coroutine(tick()).start()
 	Console.write_line(t.result_uint64().to_string())
 }
 `;
@@ -67,7 +67,7 @@ func greet = (out string) {
 
 pub func main = () {
 	async {
-		var u = Fiber(() => greet()).start()
+		var u = Coroutine(() => greet()).start()
 		Console.write_line(u.result())
 	}
 }
@@ -135,8 +135,8 @@ pub func main = () {
 		var z = Thread(shout("e")).start()
 	}
 	async(mode: race) {
-		Fiber(() => shout("f")).start()
-		var g = Fiber(() => shout("g")).start()
+		Coroutine(() => shout("f")).start()
+		var g = Coroutine(() => shout("g")).start()
 		Console.write_line(g.result())
 	}
 	var esc = Thread(num(50)).start()
@@ -214,7 +214,7 @@ func waiter = (Channel<uint64> ack) {
 pub func main = () {
 	var ack = Channel<uint64>()
 	async {
-		Fiber(waiter(ack)).start()
+		Coroutine(waiter(ack)).start()
 	}
 	ack.send(1)   // unreachable: the join above can never complete
 	Console.write_line("done")
@@ -247,8 +247,8 @@ pub func main = () {
 	var Mutex m = Mutex()
 	var ch = Channel<uint64>()
 	async {
-		Fiber(a_side(m, ch)).start()
-		Fiber(b_side(m, ch)).start()
+		Coroutine(a_side(m, ch)).start()
+		Coroutine(b_side(m, ch)).start()
 	}
 	Console.write_line("done")
 }
@@ -283,7 +283,7 @@ pub func main = () {
 	var ch = Channel<uint64>()
 	async {
 		Thread(late_sender(ch)).start()
-		var f = Fiber(waiter(ch)).start()
+		var f = Coroutine(waiter(ch)).start()
 		var uint64 v = f.result()
 		if v == 42 {
 			Console.write_line("rescued")

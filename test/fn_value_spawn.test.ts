@@ -202,7 +202,7 @@ func get_user = (uint64 id, out string) {
 }
 
 pub func main = () {
-	var user_task = Fiber(() => get_user(1)).start()
+	var user_task = Coroutine(() => get_user(1)).start()
 	var string user = user_task.result()
 	Console.write_line(user)
 }
@@ -214,7 +214,7 @@ pub func main = () {
 		const input = `import System
 
 pub func main = () {
-	var t = Fiber(() => "ada").start()
+	var t = Coroutine(() => "ada").start()
 	Console.write_line(t.result())
 }
 `;

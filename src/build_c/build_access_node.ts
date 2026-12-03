@@ -685,7 +685,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 			if (access_func.is_handler_registration) {
 				return;
 			}
-			// Thread.start / Thread.detach / Fiber.start are ordinary
+			// Thread.start / Thread.detach / Coroutine.start are ordinary
 			// methods on the library classes (ASYNC.md);
 			// start_on's checker rewrites it to start after validating the
 			// stack buffer.

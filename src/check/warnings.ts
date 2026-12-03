@@ -391,7 +391,7 @@ function warn_redundant_annotation(decl: DeclarationNode, status: CheckStatus): 
 
 	if (value.node_type === "func_call") {
 		const call = value as FunctionCallNode;
-		// Compiler-special constructions (Thread/Fiber/WeakHandle/…), enum
+		// Compiler-special constructions (Thread/Coroutine/WeakHandle/…), enum
 		// shorthand, and anon-struct conversions take their meaning from the
 		// annotation or rewrite the written form — never strip those.
 		if (

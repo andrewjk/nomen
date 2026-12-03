@@ -30,7 +30,7 @@ pub func main = () {
 	var ch = Channel<uint64>()
 	async {
 		Thread(producer(ch)).start()
-		var f = Fiber(consumer(ch)).start()
+		var f = Coroutine(consumer(ch)).start()
 		f.wait()
 	}
 }
@@ -63,7 +63,7 @@ pub func main = () {
 	var ch = Channel<string>()
 	async {
 		Thread(producer(ch)).start()
-		var f = Fiber(consumer(ch)).start()
+		var f = Coroutine(consumer(ch)).start()
 		f.wait()
 	}
 }
@@ -84,7 +84,7 @@ pub func main = () {
 	var ca = Channel<uint64>()
 	var cb = Channel<uint64>()
 	async {
-		var f = Fiber(relay(ca, cb)).start()
+		var f = Coroutine(relay(ca, cb)).start()
 		// Both channels cross as checked region borrows; the main thread's
 		// send happens inside the block (the freeze keeps a borrowed root
 		// const, but send/receive take the receiver bare — const at the
@@ -117,7 +117,7 @@ pub func main = () {
 	async(timeout: 50) {
 		// No wait here: the block's deadline is enforced at its join, and the
 		// join cancels the parked fiber (which then observes cancellation).
-		Fiber(blocked(ch)).start()
+		Coroutine(blocked(ch)).start()
 	}
 	Console.write_line("nursery exited")
 }
@@ -141,18 +141,18 @@ import System
 func worker = (Mutex m, Channel<uint64> ch, uint64 id) {
 	m.lock()
 	ch.send(id)
-	Fiber.yield()
+	Coroutine.yield()
 	ch.send(id + 10)
 	m.unlock()
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
+	Coroutine.set_cooperative(true)
 	var Mutex m = Mutex()
 	var ch = Channel<uint64>()
 	async {
-		var a = Fiber(worker(m, ch, 1)).start()
-		var b = Fiber(worker(m, ch, 2)).start()
+		var a = Coroutine(worker(m, ch, 1)).start()
+		var b = Coroutine(worker(m, ch, 2)).start()
 		a.wait()
 		b.wait()
 		var string order = ""
@@ -237,7 +237,7 @@ pub func main = () {
 	var ch = Channel<uint64>()
 	async {
 		var t = Thread(long_task(0)).start()
-		var f = Fiber(waiter(ref t, ch)).start()
+		var f = Coroutine(waiter(ref t, ch)).start()
 		t.cancel()
 		var uint64 r = ch.receive()
 		f.wait()
@@ -270,8 +270,8 @@ func slow = (Channel<uint64> ch) {
 pub func main = () {
 	var ch = Channel<uint64>()
 	async(mode: race) {
-		Fiber(slow(ch)).start()
-		Fiber(quick(ch)).start()
+		Coroutine(slow(ch)).start()
+		Coroutine(quick(ch)).start()
 	}
 	var uint64 v = ch.receive()
 	if v == 1 {

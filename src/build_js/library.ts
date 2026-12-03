@@ -26,7 +26,7 @@ export function library_base_name(name: string): string {
 		"Buffer",
 		"Atomic",
 		"Channel",
-		"Fiber",
+		"Coroutine",
 		"Mutex",
 		"Nursery",
 		"List",
@@ -311,7 +311,7 @@ export function stable_list_method(name: string, list: string, args: string[]): 
 
 /**
  * Concurrency surface, run synchronously. The JS backend has no scheduler, so:
- *  - `Thread`/`Fiber.start` runs the deferred thunk now and returns a finished
+ *  - `Thread`/`Coroutine.start` runs the deferred thunk now and returns a finished
  *    `Task`; `detach` runs and discards it;
  *  - `Task.result`/`result_uint64`/`is_done` read that finished result,
  *    `wait` is a no-op, `cancel`/`current_cancelled` are inert;
@@ -327,7 +327,7 @@ export function concurrency_method(
 ): string | undefined {
 	switch (base) {
 		case "Thread":
-		case "Fiber":
+		case "Coroutine":
 			if (is_static) return undefined;
 			if (name === "start") return `__spawn_start(${self})`;
 			if (name === "detach") return `__spawn_detach(${self})`;

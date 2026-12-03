@@ -1,7 +1,7 @@
 /**
  * An HTTP/1.1 server socket. `HttpServer.listen` opens it and `accept` waits for the next
  * client, returning an `HttpConnection` to read the request from and respond on. Give each
- * connection its own fiber so a slow client never holds up the others; the listening socket
+ * connection its own coroutine so a slow client never holds up the others; the listening socket
  * closes when the value goes out of scope (or by `close`).
  *
  * `HttpServer.listen_tls` serves HTTPS instead, with a PEM certificate chain and private key
@@ -32,7 +32,7 @@
  *             if !conn.is_open() {
  *                 break
  *             }
- *             Fiber(handle(mv conn)).start()
+ *             Coroutine(handle(mv conn)).start()
  *         }
  *     }
  * }

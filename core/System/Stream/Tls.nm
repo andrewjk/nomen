@@ -4,7 +4,7 @@
 // does DNS and TCP), so certificate checking, the root store and TLS 1.2/1.3
 // are the OS's. Its callbacks run on a private dispatch queue and signal a
 // pipe that the caller waits on through the netpoller hook
-// (`__nomen_io_wait`), so a fiber parks instead of blocking a worker — the
+// (`__nomen_io_wait`), so a coroutine parks instead of blocking a worker — the
 // same discipline as Tcp.
 //
 // Elsewhere (Linux) the connection is a non-blocking Tcp socket wrapped in
@@ -30,7 +30,7 @@
  * against the system's trusted roots and the host name), `send` and `recv_all` transfer
  * data, and the connection closes when the value goes out of scope (or by `close`).
  *
- * Waits never block a shared worker: inside a fiber the task parks until the connection is
+ * Waits never block a shared worker: inside a coroutine the task parks until the connection is
  * ready, and on a plain thread the call blocks.
  *
  * ```
@@ -262,7 +262,7 @@ pub mv struct Tls {
 						if (t->conn) nw_connection_cancel(t->conn);
 					}
 
-					// Wait (parking a fiber) until a callback signals. 0 when the deadline
+					// Wait (parking a coroutine) until a callback signals. 0 when the deadline
 					// passed (err 8) or the task was cancelled; either ends the connection.
 					static int nomen_tls_wait(nomen_tls *t) {
 						while (!atomic_load(&t->flag)) {

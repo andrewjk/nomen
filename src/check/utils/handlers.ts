@@ -24,7 +24,7 @@ import { is_box_type } from "./box.ts";
  * methods (docs/HANDLERS.md, Stage 1 — the root desugar).
  *
  * `self.<field>.on_click(func () { ... })` on a control receiver is
- * checker-interpreted (the name-keyed precedent is the Fiber.start_on
+ * checker-interpreted (the name-keyed precedent is the Coroutine.start_on
  * rewrite): no code executes at the site. The closure body is HOISTED into a
  * hidden method on the enclosing struct — `#on_click_N = (ref self, ref
  * Window win) { body }` — an ordinary method both backends already lower, and

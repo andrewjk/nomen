@@ -386,7 +386,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 	// The runtime is the library's dependency (ASYNC.md): if any
 	// of this struct's raw bodies reference the concurrency runtime, pull it
 	// in — keyed on body content, never on a type name (the old
-	// `node.name === "Fiber" || "Thread"` check is gone).
+	// `node.name === "Coroutine" || "Thread"` check is gone).
 	for (const func of node.functions) {
 		ensure_runtime_for_method_a64(func, status);
 	}

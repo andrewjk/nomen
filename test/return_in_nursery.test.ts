@@ -48,7 +48,7 @@ func pick = (uint64 n, out uint64) {
 			var t = Thread(work(n)).start()
 			return t.result_uint64()
 		}
-		var f = Fiber(work(21)).start()
+		var f = Coroutine(work(21)).start()
 		Console.write_line("fallback")
 		var uint64 _ = f.result_uint64()
 	}

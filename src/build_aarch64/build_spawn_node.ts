@@ -41,20 +41,20 @@ void __nomen_closure_dispose(struct nomen_closure *c) {
 	free(c->env);
 	free(c);
 }
-// The library must-start contract (Thread/Fiber #destroy) — see the C
+// The library must-start contract (Thread/Coroutine #destroy) — see the C
 // backend's POOL_HEADER. Non-static: raw asm branches into it.
 void __nomen_spawn_must_start_abort(void) {
-	fprintf(stderr, "error: a Thread(fn(args)) / Fiber(fn(args)) value was never started - append .start() (or .detach()) or pass it to a nursery's .start()\\n");
+	fprintf(stderr, "error: a Thread(fn(args)) / Coroutine(fn(args)) value was never started - append .start() (or .detach()) or pass it to a nursery's .start()\\n");
 	abort();
 }
-// The library single-launch contract (Thread/Fiber .start/.detach) — see the
+// The library single-launch contract (Thread/Coroutine .start/.detach) — see the
 // C backend's POOL_HEADER. Non-static: raw asm branches into it.
 void __nomen_spawn_double_start_abort(void) {
-	fprintf(stderr, "error: a Thread(fn(args)) / Fiber(fn(args)) value was started more than once - .start()/.detach() launch exactly one task per construction\\n");
+	fprintf(stderr, "error: a Thread(fn(args)) / Coroutine(fn(args)) value was started more than once - .start()/.detach() launch exactly one task per construction\\n");
 	abort();
 }
 static __thread unsigned long long *__nomen_current_cancel_flag = NULL;
-// Fiber runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
+// Coroutine runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
 // share one companion text: this block owns the future machinery and
 // declares the fiber seam; FIBER_HEADER_C (appended immediately after)
 // defines it. A worker drains runnable fibers between pool tasks, so a
@@ -90,7 +90,7 @@ struct nomen_future {
 	// offsets (#116/#128/#136), which must not shift.
 	int slot_fat;
 };
-// Fiber seam (defined in FIBER_HEADER_C, appended after this block).
+// Coroutine seam (defined in FIBER_HEADER_C, appended after this block).
 // Declared here — after struct nomen_future is complete — so the
 // prototypes bind to the file-scope type.
 static void __nomen_fiber_schedule(struct nomen_fiber *f);

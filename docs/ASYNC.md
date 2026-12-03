@@ -68,32 +68,32 @@ targets.
 - **`async { ... }`** — nursery block. Waits on every spawned task at scope
   exit. The join runs before block-scoped locals are destroyed, so a running
   task can safely hold pointers to nursery-local values. Registration is
-  **lexical at construction**: a `Thread`/`Fiber` built inside the block
+  **lexical at construction**: a `Thread`/`Coroutine` built inside the block
   captures the block's tracking-slot pointers in its own fields, and
   `.start()` registers the future from the stored pointers — the deferred
   call belongs to the scope that CREATED it, not wherever the launch happens,
   and registration works through an indirect (e.g. trait-typed) receiver.
-- **`Fiber`** — stackful coroutines over the worker pool
-  (`core/System/Fiber.nm`). `Fiber(fn(args)).start()` returns the same
+- **`Coroutine`** — stackful coroutines over the worker pool
+  (`core/System/Coroutine.nm`). `Coroutine(fn(args)).start()` returns the same
   `Task<T>` handle as a thread spawn, but the call runs on a ~64 KB
   coroutine stack; a fiber that waits (`Task.result`/`wait`) **parks** —
   freeing its worker — and the completion wakes it (park-before-signal under
   the future's mutex, kept in a per-future waiter list; the resumer frees
   the stack at DONE). Like `Thread`, the construction is a storable value
   with must-start `#destroy`, `.start()` is a real method over the same
-  seam, and `Fiber.detach()` is the fire-and-forget form (launch and drop
-  the handle). `Fiber.yield()` yields cooperatively,
-  `Fiber.is_fiber()` reports fiber context, and
-  `Fiber(fn(args)).start_on(buf)` is validated at compile time to require a
+  seam, and `Coroutine.detach()` is the fire-and-forget form (launch and drop
+  the handle). `Coroutine.yield()` yields cooperatively,
+  `Coroutine.is_coroutine()` reports fiber context, and
+  `Coroutine(fn(args)).start_on(buf)` is validated at compile time to require a
   fixed-size array stack buffer (>= 16 KB); the buffer argument is then
   dropped, so the fiber runs on a heap stack. The caller-provided-stack
   execution is the one open gap (the buffer's storage and byte size have no
   representation in a method body yet; see FOLLOWUP.md,
-  "`Fiber.start_on(buf)` runs on a heap stack").
-  `Fiber.set_cooperative(true)` runs fibers on the
+  "`Coroutine.start_on(buf)` runs on a heap stack").
+  `Coroutine.set_cooperative(true)` runs fibers on the
   calling thread and starts no worker threads: they execute at would-block
   waits or process exit (single-threaded/bare-metal mode). A fiber spawned
-  in an `async` block is joined at block exit — the `Thread`/`Fiber` forms
+  in an `async` block is joined at block exit — the `Thread`/`Coroutine` forms
   share one future, Task, and nursery.
   Cancellation reaches parked fibers: `Task.cancel` (and the nursery
   timeout/race paths) set the flag and schedule the mv fiber, which
@@ -151,8 +151,8 @@ targets.
   spawnable's own `#destroy` contract.
 - **`Spawnable<T>`** — the production-side trait
   (`core/System/Spawnable.nm`): `func start = (ref self, mv out Task<T>)`
-  and `func detach = (ref self)`, both required. `Thread<T>` and `Fiber<T>`
-  conform (Fiber's `detach` launches and drops the handle), and `Task<T>`
+  and `func detach = (ref self)`, both required. `Thread<T>` and `Coroutine<T>`
+  conform (Coroutine's `detach` launches and drops the handle), and `Task<T>`
   conforms to `Awaitable` — so each type carries exactly one role: the
   spawnables are spawnable, the handle is awaitable. The split is
   deliberate: `Spawnable` produces an awaitable, `Awaitable` consumes one;
@@ -163,7 +163,7 @@ targets.
   await half is guaranteed by the return type, so an author cannot forget it.
 - **Extension: a type with its own `#spawn`** — the construction special
   form belongs to any type that declares the `#spawn` hook, not to the
-  names `Thread`/`Fiber` (see "The construction special form" below). A user
+  names `Thread`/`Coroutine` (see "The construction special form" below). A user
   type declaring `#spawn` gains the `X(fn(args))` construction and packs
   the wrapped call's machinery into its own uint64 fields (`task` /
   `result_slot` / `cancel_flag` / `future` — the handles the `Task.*` seam's
@@ -182,7 +182,7 @@ targets.
   `__nomen_*` symbols, keyed on body CONTENT, never on a type-name list;
   the async block's join loop pulls it unconditionally. Type-level
   dependencies are declared by the library files themselves (`import Task`
-  in Thread.nm/Fiber.nm rides the ordinary dependency extraction;
+  in Thread.nm/Coroutine.nm rides the ordinary dependency extraction;
   `Sendable`/`Spawnable` come from the conformance lists). The one
   keyword-driven import left: `async` implies `Nursery`, because the
   capability binding is compiler syntax a token scan cannot see.
@@ -393,7 +393,7 @@ decisions, with the paths not taken:
   library's companion C file; the emission is compiler-owned text, but
   keyed on the library's bodies, which achieves the goal (link/emission is
   the library's concern) without relocating the runtime.
-- **`Fiber.start_on`'s buffer remains checker-validated, not yet
+- **`Coroutine.start_on`'s buffer remains checker-validated, not yet
   executable.** The gap and its fix (storage for no-init `T[N]`
   declarations; a compile-time byte-size representation in a method body)
   are in FOLLOWUP.md.
@@ -563,7 +563,7 @@ checked borrow (inside a nursery) or a mediated `Mutex`/`Atomic` slot.
 The coroutine-scale arc (fibers, park-aware blocking, the netpoller) is
 shipped; what remains, in rough value order:
 
-- **Fiber stack growth.** Stacks are fixed at 64 KB (~16k tasks/GB). 8 KB
+- **Coroutine stack growth.** Stacks are fixed at 64 KB (~16k tasks/GB). 8 KB
   initial stacks with growth need either guard-page SIGSEGV handling
   (library-only, hairy) or compiler-inserted stack-limit checks (small
   codegen change). The scale lever: millions of tasks.
@@ -576,7 +576,7 @@ shipped; what remains, in rough value order:
   `wait_for_io`-backed primitives) plus a channel-end advisory. Explicitly
   never a rule — see "No function coloring".
 - **`Runtime` trait.** The single-threaded mode is a global flag
-  (`Fiber.set_cooperative`); the planned WorkerRuntime/CooperativeRuntime
+  (`Coroutine.set_cooperative`); the planned WorkerRuntime/CooperativeRuntime
   trait abstraction (custom schedulers without retrofitting) is not built.
 - **io_uring backend.** Linux completion-based I/O alongside the
   readiness-based kqueue/epoll poller.
@@ -588,7 +588,7 @@ shipped; what remains, in rough value order:
   no fiber context (Go's cgo problem).
 - **Windows.** x86-64 `switch_context` plus an IOCP-shaped
   `wait_for_io` (or a wepoll-style shim).
-- **`Fiber.dump_all()`.** Debug aid: backtrace-per-fiber, scheduler
+- **`Coroutine.dump_all()`.** Debug aid: backtrace-per-fiber, scheduler
   visibility.
 - **`start_on` storage.** The caller-provided-stack path is validated at
   compile time but executes on a heap stack until no-init `T[N]`

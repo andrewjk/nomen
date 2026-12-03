@@ -4,8 +4,8 @@
 // Sendable values (or via Channel<T>). Mutex exists for when you genuinely
 // need shared mutability. See ASYNC.md.
 //
-// A fiber that would block on a contended lock parks instead of blocking its
-// worker (both models), and unlock wakes the parked fibers. Cancellation
+// A coroutine that would block on a contended lock parks instead of blocking its
+// worker (both models), and unlock wakes the parked coroutines. Cancellation
 // while waiting never returns without the lock — a waiter keeps waiting and
 // observes the cancel flag at its next checkpoint after acquiring — so a
 // matching unlock is always sound.
@@ -20,7 +20,7 @@
 
 /**
  * A lock for protecting shared mutable state: only one task holds it between `lock` and
- * `unlock`. A fiber waiting for the lock parks instead of blocking its worker. Prefer
+ * `unlock`. A coroutine waiting for the lock parks instead of blocking its worker. Prefer
  * passing values through a `Channel` where you can.
  **/
 pub mv struct Mutex {
@@ -56,7 +56,7 @@ pub mv struct Mutex {
 	pub func lock = (self) {
 	#if META.arch == "c" {
 		#raw {
-			// Fibers park instead of blocking the worker (both models); other
+			// Coroutines park instead of blocking the worker (both models); other
 			// contexts take the pthread lock directly.
 			__nomen_mutex_lock((void *)self->handle);
 		}

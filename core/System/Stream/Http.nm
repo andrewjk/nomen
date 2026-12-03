@@ -5,8 +5,8 @@
  * code. Fallible calls return a `Result` whose error side is an `HttpError`;
  * `status` is 0 when DNS resolution or the connection fails.
  *
- * Inside a fiber a request parks (freeing its worker) instead of blocking while it waits, so
- * the same `Http` code scales from one call to thousands of concurrent fibers.
+ * Inside a coroutine a request parks (freeing its worker) instead of blocking while it waits, so
+ * the same `Http` code scales from one call to thousands of concurrent coroutines.
  *
  * URLs may carry an explicit port (`http://host:8080/path`); the default is
  * 80 (443 for `https://`) and the default path is `/`. `post` sends `body` with a
@@ -346,7 +346,7 @@ pub mv struct Http {
 		}
 
 		// Connect, send and receive until the peer closes (how Connection:
-		// close HTTP works) — each step parks a fiber while it waits.
+		// close HTTP works) — each step parks a coroutine while it waits.
 		// (Named `wire`, not `response`: the aarch64 build-global moved-set is
 		// name-keyed, and a bare `return response` here would suppress the
 		// return-path free of get/post's own `response` local — see the

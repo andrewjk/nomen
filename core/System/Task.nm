@@ -20,8 +20,8 @@
 
 /**
  * A handle to a computation running in the background, returned by `Thread.start` and
- * `Fiber.start`. `wait` blocks until it finishes, `result` takes its return value,
- * `is_done` polls and `cancel` asks it to stop. Inside a fiber, waiting parks the fiber
+ * `Coroutine.start`. `wait` blocks until it finishes, `result` takes its return value,
+ * `is_done` polls and `cancel` asks it to stop. Inside a coroutine, waiting parks the coroutine
  * instead of blocking a worker thread.
  *
  * ```
@@ -46,7 +46,7 @@ pub mv struct Task<T> : Awaitable {
 	internal var uint64 future = 0
 
 	// INTERNAL (library-only): constructs a zeroed handle. `Thread.start` /
-	// `Fiber.start` build the Task they return through this — a user can
+	// `Coroutine.start` build the Task they return through this — a user can
 	// wait/result/cancel a handle, but never constructs a bare one (it would
 	// reference no task at all). The auto-free pass reclaims the returned
 	// handle via #destroy, exactly like a spawn-yielded Task.
@@ -254,7 +254,7 @@ pub mv struct Task<T> : Awaitable {
 	pub func cancel = (ref self {}) {
 		#if META.arch == "c" {
 			#raw {
-				// Sets the flag and wakes any fiber parked on this task's future, so
+				// Sets the flag and wakes any coroutine parked on this task's future, so
 				// a parked task comes back to observe the cancellation.
 				if (self->future) {
 					__nomen_future_cancel((struct nomen_future *)self->future);
@@ -370,7 +370,7 @@ pub mv struct Task<T> : Awaitable {
 	// spawnable's plain uint64 fields (task / result_slot / cancel_flag /
 	// future); these statics are the library boundary its own launch
 	// methods drive the runtime through — the same calls the generated
-	// Thread/Fiber launch code makes, so a user primitive parks fibers,
+	// Thread/Coroutine launch code makes, so a user primitive parks coroutines,
 	// deadlocks correctly, and frees exactly like a library spawn. The
 	// handles are opaque: the only contract is the field NAMES the sugar
 	// writes and these calls read.
@@ -399,7 +399,7 @@ pub mv struct Task<T> : Awaitable {
 	/**
 	 * Low-level hook for user-defined async primitives: wait for the task behind `future`.
 	 **/
-	// Park until the task completes (in a fiber this parks the fiber and
+	// Park until the task completes (in a coroutine this parks the coroutine and
 	// frees its worker; on a raw thread it blocks). Idempotent once done.
 	pub func future_wait = (uint64 future) {
 		#if META.arch == "c" {

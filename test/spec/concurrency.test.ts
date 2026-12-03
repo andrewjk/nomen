@@ -551,15 +551,15 @@ pub func main = () {
 	});
 });
 
-describe("spec: concurrency - Fiber", () => {
-	test("Fiber spawn yields a parkable Task", () => {
+describe("spec: concurrency - Coroutine", () => {
+	test("Coroutine spawn yields a parkable Task", () => {
 		const input = `
 func compute = (uint64 n, out uint64) {
 	return n + 1
 }
 
 pub func main = () {
-	var f = Fiber(compute(41)).start()
+	var f = Coroutine(compute(41)).start()
 	const uint64 r = f.result()
 	Console.write_line("\\{r}")
 }
@@ -567,24 +567,24 @@ pub func main = () {
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("yield and is_fiber", () => {
+	test("yield and is_coroutine", () => {
 		const input = `
 func step = (Channel<uint64> ch, uint64 id) {
 	ch.send(id)
-	Fiber.yield()
+	Coroutine.yield()
 	ch.send(id)
 }
 
 pub func main = () {
 	var ch = Channel<uint64>()
 	async {
-		var a = Fiber(step(ch, 1)).start()
-		var b = Fiber(step(ch, 2)).start()
+		var a = Coroutine(step(ch, 1)).start()
+		var b = Coroutine(step(ch, 2)).start()
 		a.wait()
 		b.wait()
 	}
-	Fiber.yield()
-	if Fiber.is_fiber() {
+	Coroutine.yield()
+	if Coroutine.is_coroutine() {
 		Console.write_line("in a fiber")
 	}
 }
@@ -595,7 +595,7 @@ pub func main = () {
 	test("start_on validates the buffer but runs the fiber on a heap stack", () => {
 		// The start_on surface (fixed-array + >= 16 KB validation) compiles,
 		// but the buffer argument is dropped and the fiber runs on a heap
-		// stack — see SPEC.md and FOLLOWUP.md, "Fiber.start_on(buf) runs on a
+		// stack — see SPEC.md and FOLLOWUP.md, "Coroutine.start_on(buf) runs on a
 		// heap stack".
 		const input = `
 func work = (uint64 n) {
@@ -604,7 +604,7 @@ func work = (uint64 n) {
 
 pub func main = () {
 	var uint64[2048] stack_buf
-	var f = Fiber(work(0)).start_on(stack_buf)
+	var f = Coroutine(work(0)).start_on(stack_buf)
 	f.wait()
 }
 `;
@@ -618,8 +618,8 @@ func background = (uint64 n) {
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
-	Fiber(background(0)).start()
+	Coroutine.set_cooperative(true)
+	Coroutine(background(0)).start()
 }
 `;
 		expect(compile_module(input)).toEqual([]);

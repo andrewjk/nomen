@@ -127,8 +127,8 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	}
 
 	// --- Concurrency runtime ---
-	// The precompiled system object holds Fiber's static wrappers
-	// (Fiber.yield / is_fiber / set_cooperative), which branch into the
+	// The precompiled system object holds Coroutine's static wrappers
+	// (Coroutine.yield / is_coroutine / set_cooperative), which branch into the
 	// runtime; every companion must therefore define the pool + fiber
 	// symbols, whether or not this program uses concurrency itself.
 	// Deduped against any runtime text already queued in file_scope_c.

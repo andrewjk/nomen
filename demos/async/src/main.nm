@@ -12,9 +12,9 @@ func fetch_one = (Channel<string> done, string letter) {
 
 // The coordinator: spawns the five tasks into a nursery, waits for them to
 // rejoin, then drains the channel. Owns the channel (the caller moves it
-// in — the fiber's frame outlives the tasks). Sends arrive in finish order,
+// in — the coroutine's frame outlives the tasks). Sends arrive in finish order,
 // so `letters` ends up ordered by completion, e.g. "B E D A C". Runs on a
-// fiber — it parks (and frees its worker) while the nursery joins.
+// coroutine — it parks (and frees its worker) while the nursery joins.
 func run_fetch = (mv Channel<string> done, out string) {
 	var letters = ""
 	async {
@@ -53,8 +53,8 @@ pub func main = () {
 
 	win.show()
 
-	// The result channel: moved into the coordinator fiber per fetch (the
-	// fiber's nursery join bounds the tasks' borrows, and `fetch.is_done()`
+	// The result channel: moved into the coordinator coroutine per fetch (the
+	// coroutine's nursery join bounds the tasks' borrows, and `fetch.is_done()`
 	// guarantees main never races the drain); a fresh channel replaces it
 	// for the next fetch.
 	var done = Channel<string>()
@@ -84,15 +84,15 @@ pub func main = () {
 			if grid.contains(fetch_btn.handle, cx, cy) && !fetching {
 				fetching = true
 				status.set_text("Fetching...")
-				// The channel moves into the fiber (its frame outlives the
-				// tasks — the nursery joins before the fiber finishes); a
+				// The channel moves into the coroutine (its frame outlives the
+				// tasks — the nursery joins before the coroutine finishes); a
 				// fresh channel is bound for the next fetch.
-				fetch = Fiber(run_fetch(mv done)).start()
+				fetch = Coroutine(run_fetch(mv done)).start()
 				done = Channel<string>()
 			}
 		}
 
-		// The coordinator fiber parks on the channel (then on its nursery
+		// The coordinator coroutine parks on the channel (then on its nursery
 		// join); when it is done, collect its result — on the main thread,
 		// the only thread that touches controls.
 		if fetching && fetch.is_done() {

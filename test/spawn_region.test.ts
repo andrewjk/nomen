@@ -299,13 +299,13 @@ pub func main = (Init init) {
 		expect(messages).toEqual([]);
 	});
 
-	test("a Fiber daemon is held to the same rule", () => {
+	test("a Coroutine daemon is held to the same rule", () => {
 		const input = `
 import System
 ${sendable_class}
 pub func main = (Init init) {
 	var Job g = Job(1)
-	Fiber(work(g)).detach()
+	Coroutine(work(g)).detach()
 }
 `;
 		// Same R1 shape as the Thread daemon: a bare mv arg outside a
@@ -462,7 +462,7 @@ func work = (uint64 n, out uint64) {
 pub func main = (Init init) {
 	async {
 		var t = Thread(work(1)).start()
-		var f = Fiber(waiter(ref t)).start()
+		var f = Coroutine(waiter(ref t)).start()
 		t.cancel()
 		f.wait()
 	}

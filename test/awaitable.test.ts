@@ -7,7 +7,7 @@ import { compile_module } from "./spec/_helpers.ts";
 // ASYNC.md, "Awaitable trait": the consumption side of the async model
 // is trait-able. `Task<T>` conforms — `wait` may park the current context —
 // so a generic helper taking `Awaitable` waits on any task, whatever started
-// it (a Thread, a Fiber, or a nursery spawn).
+// it (a Thread, a Coroutine, or a nursery spawn).
 //
 // STRUCT_PLAN_3 Phase R tranche 2: Task is an OWNING STRUCT, and the trait
 // vocabulary follows B4. `wait` takes its receiver by VALUE (it never
@@ -39,7 +39,7 @@ pub func main = () {
 		await build_and_check_output(input, "awaitable_dispatch", "42\n", true);
 	});
 
-	test("a Fiber's task is Awaitable too", async () => {
+	test("a Coroutine's task is Awaitable too", async () => {
 		const input = `import System
 
 func work = (uint64 n, out uint64) {
@@ -51,7 +51,7 @@ func join_it = (Awaitable a) {
 }
 
 pub func main = () {
-	var f = Fiber(work(41))
+	var f = Coroutine(work(41))
 	var h = f.start()
 	join_it(h)
 	Console.write_line(h.result_uint64().to_string())

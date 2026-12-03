@@ -69,7 +69,7 @@ tranches; 38 feat commits plus ~30 fix commits; 589 files changed,
 ### Phase N — structure for concurrency (tranches 1–4)
 
 - Nurseries aligned with the shipped async model (`docs/ASYNC.md`);
-  `#spawn` keyed on the member; `Spawnable<T>` with `Thread`/`Fiber`
+  `#spawn` keyed on the member; `Spawnable<T>` with `Thread`/`Coroutine`
   conformance; `Sendable` shrunk to shared references.
 - **R1/R2 checked region borrows**: spawn arguments are env-owned by
   default (mv bare = const borrow into the env — the silent deep
@@ -118,7 +118,7 @@ tranches; 38 feat commits plus ~30 fix commits; 589 files changed,
   mark the struct `mv struct Config`"); `is_owning_struct_type`
   reads the declared flag (the field walk became the verifier);
   built-ins migrated (`List`, `Map`, `Buffer`, `Channel`, `Mutex`,
-  `Thread`, `Fiber`, `Task`, `Box`, `WeakHandle`, `Atomic`, `string`).
+  `Thread`, `Coroutine`, `Task`, `Box`, `WeakHandle`, `Atomic`, `string`).
 - **D3**: `string` is a declared mv type; mv-struct string
   fields are uniform-heap on both backends (the value-struct raw store
   is gone); string moves/copy rules follow the mv machinery.
@@ -132,7 +132,7 @@ tranches; 38 feat commits plus ~30 fix commits; 589 files changed,
   (`src/parse/utils/class_retired_error.ts`). Zero `class` declarations
   remain in `core/`.
 - `core/` rewritten per the shape menu: `Mutex`/`Channel`/`Thread`/
-  `Fiber`/`Task` are mv structs with handle fields; `#spawn` works
+  `Coroutine`/`Task` are mv structs with handle fields; `#spawn` works
   on mv structs; `Task<T>` is an inline mv-struct value; trait
   handles box everywhere; env packing for borrowed mv arguments
   reuses the class-arg path minus the destroy.
@@ -219,7 +219,7 @@ and residual list (full detail in `FOLLOWUP.md`, which is the tracker).
 - Live tracker: [`FOLLOWUP.md`](../FOLLOWUP.md) (all sections above
   have fuller entries there, plus unrelated remainders: ownership
   tracking through calls, container element fields, `Buffer` holes,
-  kill-trampoline teardown, `Fiber.start_on`, aarch64 code quality).
+  kill-trampoline teardown, `Coroutine.start_on`, aarch64 code quality).
 - Language contract: `SPEC.md` (structs, `Box<T>`, `WeakHandle`, async
   argument rules, `Mutex`/`Channel` shape-menu entries).
 - Memory model: `docs/MEMORY.md`.

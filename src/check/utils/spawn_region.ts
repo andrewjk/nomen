@@ -216,7 +216,7 @@ export function enforce_spawn_arg_region(
 /**
  * N2 / R4 — a detached task owns its captures. Called from the access-func
  * check for the CHAINED daemon form `Thread(fn(args)).detach()` /
- * `Fiber(fn(args)).detach()` (a construction stored in a variable and
+ * `Coroutine(fn(args)).detach()` (a construction stored in a variable and
  * detached later is not flow-tracked — recorded as a gap). A class/trait
  * argument crosses as a shared pointer and a daemon has no join to bound it,
  * so every non-`mv` shared-reference argument is rejected. Globals are

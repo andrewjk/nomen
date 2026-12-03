@@ -2,14 +2,14 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
 
-// CLOSURE.md Phase 3b: Thread/Fiber are real library classes.
+// CLOSURE.md Phase 3b: Thread/Coroutine are real library classes.
 // The construction packs its arguments eagerly into a task closure and
 // yields a storable value; .start() / .detach() / .start_on(buf) launch
 // it — from the construction expression itself OR a stored binding — and
 // #destroy enforces must-start (a never-started value is a programming
 // error that aborts with an explanation).
 
-describe("Thread/Fiber as library values (Phase 3b)", () => {
+describe("Thread/Coroutine as library values (Phase 3b)", () => {
 	test("chained start still works", async () => {
 		const input = `import System
 
@@ -42,16 +42,16 @@ pub func main = () {
 		await build_and_check_output(input, "thread_struct_store_later", "made\n42\n", true);
 	});
 
-	test("a stored Fiber can be started later (start_on too)", async () => {
+	test("a stored Coroutine can be started later (start_on too)", async () => {
 		const input = `import System
 
 func step = (out uint64) {
-	Fiber.yield()
+	Coroutine.yield()
 	return 42
 }
 
 pub func main = () {
-	var f = Fiber(step())
+	var f = Coroutine(step())
 	var uint64[2048] buf
 	var h = f.start_on(buf)
 	Console.write_line(h.result().to_string())
@@ -178,7 +178,7 @@ pub func main = () {
 		expect(failed).toBe(true);
 	});
 
-	test("starting a Fiber twice aborts with an explanation", async () => {
+	test("starting a Coroutine twice aborts with an explanation", async () => {
 		const input = `import System
 
 func work = (int n, out uint64) {
@@ -186,7 +186,7 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var f = Fiber(work(1))
+	var f = Coroutine(work(1))
 	var h = f.start()
 	Console.write_line("started")
 	f.start()

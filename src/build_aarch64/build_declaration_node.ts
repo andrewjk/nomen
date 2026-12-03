@@ -437,7 +437,7 @@ function emit_data(status: BuildStatus, data: string) {
 	}
 }
 
-/** The spawn-sugar construction (Thread/Fiber(fn(args)), or the
+/** The spawn-sugar construction (Thread/Coroutine(fn(args)), or the
  *  generalized user-Awaitable-class flavor): never a struct-init call —
  *  build_node's func_call intercept packs the task eagerly and yields the
  *  instance (CLOSURE.md Phase 3b, ASYNC.md "User-defined async

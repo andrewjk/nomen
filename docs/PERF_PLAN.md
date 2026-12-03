@@ -2120,7 +2120,7 @@ per-receiver `bl` cache (paused pending its bug investigation).
 
 ## 16. Async paths audit (unexplored)
 
-Fiber/Task/Channel/Nursery spawn machinery does allocation and copying that no
+Coroutine/Task/Channel/Nursery spawn machinery does allocation and copying that no
 bench exercises. If GUI/async apps matter as a target, an audit there is
 both-backend territory nobody has measured.
 

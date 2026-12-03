@@ -1141,8 +1141,8 @@ export default function build(
 		}
 	}
 
-	// aarch64: the precompiled system object holds Fiber's static wrappers
-	// (Fiber.yield / is_fiber / set_cooperative), which branch into the
+	// aarch64: the precompiled system object holds Coroutine's static wrappers
+	// (Coroutine.yield / is_coroutine / set_cooperative), which branch into the
 	// runtime. The system object is assembly-only — it cannot define those
 	// C symbols itself — so every user companion must carry the pool + fiber
 	// runtime, whether or not this program uses concurrency.

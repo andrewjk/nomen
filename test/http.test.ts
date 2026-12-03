@@ -105,7 +105,7 @@ pub func main = () {
 		return
 	}
 	async {
-		var handler = Fiber(serve_one(ref listener)).start()
+		var handler = Coroutine(serve_one(ref listener)).start()
 		var Http h = Http()
 		var Result<string, HttpError> r = h.get("http://127.0.0.1:18091/hello")
 		match r {
@@ -166,7 +166,7 @@ pub func main = () {
 		return
 	}
 	async {
-		var handler = Fiber(serve_post(ref listener)).start()
+		var handler = Coroutine(serve_post(ref listener)).start()
 		var Http h = Http()
 		var Result<string, HttpError> r = h.post("http://127.0.0.1:18092/submit", "hello=world")
 		match r {
@@ -226,7 +226,7 @@ pub func main = () {
 		return
 	}
 	async {
-		var handler = Fiber(serve_echo(ref listener)).start()
+		var handler = Coroutine(serve_echo(ref listener)).start()
 		var h = Http()
 		h.set_header("Content-Type", "application/json")
 		h.set_header("X-Api-Key", "k1")
@@ -287,7 +287,7 @@ pub func main = () {
 		return
 	}
 	async {
-		var handler = Fiber(serve_echo(ref listener)).start()
+		var handler = Coroutine(serve_echo(ref listener)).start()
 		var h = Http()
 		h.default_content_type = false
 		match h.post("http://127.0.0.1:18098/raw", "payload") {
@@ -371,7 +371,7 @@ pub func main = () {
 		return
 	}
 	async {
-		const handler = Fiber(serve(ref listener, 4)).start()
+		const handler = Coroutine(serve(ref listener, 4)).start()
 		var h = Http()
 		h.set_header("Content-Type", "application/json")
 		show(ref h, h.put("http://127.0.0.1:18096/items/1", "{\\"a\\":1}"))
@@ -449,7 +449,7 @@ pub func main = () {
 		return
 	}
 	async {
-		var handler = Fiber(serve_plain(ref listener)).start()
+		var handler = Coroutine(serve_plain(ref listener)).start()
 		var h = Http()
 		Console.write_line("\\{outcome(h.get("https://127.0.0.1:18094/"))} \\{h.status}")
 		handler.wait()
@@ -505,7 +505,7 @@ pub func main = () {
 		return
 	}
 	async {
-		const handler = Fiber(hold(ref listener, 3)).start()
+		const handler = Coroutine(hold(ref listener, 3)).start()
 		var c = Tcp.connect("127.0.0.1", 18097, 2000)
 		c.timeout_ms = 200
 		const got = c.recv(64)

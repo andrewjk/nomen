@@ -176,11 +176,11 @@ export default class FunctionCallNode extends BaseNode {
 	 *  N3): registers the object in the process-wide (pointer, generation)
 	 *  registry and yields the 16-byte handle VALUE (not a heap instance). */
 	is_weak_ctor?: boolean;
-	/** Fiber flavor of the magic spawn constructor (see is_thread_ctor). */
+	/** Coroutine flavor of the magic spawn constructor (see is_thread_ctor). */
 	is_fiber_ctor?: boolean;
 	/**
 	 * The catch-all spawn-constructor flavor: a `#spawn`-bearing class that
-	 * is neither Thread nor Fiber (a user class declaring its own
+	 * is neither Thread nor Coroutine (a user class declaring its own
 	 * construction hook — ASYNC.md). The construction is keyed
 	 * on the `#spawn` member, never on Awaitable conformance (the old
 	 * field-contract sugar retired; see docs/ASYNC.md, "Design decisions"). `X(fn(args))` packs the
@@ -188,7 +188,7 @@ export default class FunctionCallNode extends BaseNode {
 	 * `X<T>` when generic) whose fields carry the launch machinery (the
 	 * uint64 task / result_slot / cancel_flag / future contract the
 	 * Task.* seam drives); the class's own launch methods consume them.
-	 * Typed/stamped by check_magic_ctor exactly like the Thread/Fiber
+	 * Typed/stamped by check_magic_ctor exactly like the Thread/Coroutine
 	 * flavors.
 	 */
 	is_awaitable_ctor?: boolean;

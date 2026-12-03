@@ -275,7 +275,7 @@ describe("owned_receiver", () => {
 	// destroying one would double-free an instance someone else owns.
 
 	describe("owned class result as receiver", () => {
-		test("chained Fiber(...).start().result() runs clean under audit", async () => {
+		test("chained Coroutine(...).start().result() runs clean under audit", async () => {
 			const input = `import System
 
 func get_user = (uint64 id, out string) {
@@ -285,7 +285,7 @@ func get_user = (uint64 id, out string) {
 
 pub func main = () {
 	async {
-		const user = Fiber(get_user(1)).start().result()
+		const user = Coroutine(get_user(1)).start().result()
 		Console.write_line(user)
 	}
 }

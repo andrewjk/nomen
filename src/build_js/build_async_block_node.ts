@@ -7,7 +7,7 @@ import { js_name } from "./names.ts";
  * `async { ... }` — the JS backend runs the nursery INLINE, in source order.
  *
  * Concurrency is omitted rather than emulated: every `Thread(...).start()` /
- * `Fiber(...).start()` / `nursery.start(...)` inside the block runs its task
+ * `Coroutine(...).start()` / `nursery.start(...)` inside the block runs its task
  * synchronously before returning, so the implicit join at the closing brace is
  * already satisfied. A named nursery (`async pool { ... }`) becomes a plain
  * object that `pool.start(Thread(...))` accepts.

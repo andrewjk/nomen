@@ -1,25 +1,25 @@
-// Fiber — a stackful coroutine (ASYNC.md Phase 1). Fibers multiplex
-// over the worker pool's threads: a parked fiber frees its worker instead of
+// Coroutine — a stackful coroutine (ASYNC.md Phase 1). Coroutines multiplex
+// over the worker pool's threads: a parked coroutine frees its worker instead of
 // blocking it, so thousands of waiting tasks cost stacks (~64 KB each), not
 // threads (~MB each).
 //
-// `Fiber(fn(args)).start()` mirrors `Thread(fn(args)).start()` — same eager
+// `Coroutine(fn(args)).start()` mirrors `Thread(fn(args)).start()` — same eager
 // arg packing into a task closure, same future, same Task<T> handle — but
-// the wrapped call runs on a fiber stack under the fiber scheduler. While
-// it waits (Task.result/wait, Channel.receive), the fiber parks and the
-// worker moves on; `Fiber.yield()` cooperatively hands the worker to the
-// next runnable fiber.
+// the wrapped call runs on a coroutine stack under the coroutine scheduler. While
+// it waits (Task.result/wait, Channel.receive), the coroutine parks and the
+// worker moves on; `Coroutine.yield()` cooperatively hands the worker to the
+// next runnable coroutine.
 //
-// Like Thread, a Fiber construction is a real value: it can be stored and
-// started later (`var f = Fiber(work(n))`, then `f.start()` or
-// `f.start_on(buf)`), and destroying an unstarted Fiber is a programming
+// Like Thread, a Coroutine construction is a real value: it can be stored and
+// started later (`var f = Coroutine(work(n))`, then `f.start()` or
+// `f.start_on(buf)`), and destroying an unstarted Coroutine is a programming
 // error that #destroy reports and aborts on (must-start — the library
 // pattern from ASYNC.md).
 //
-// `Fiber(fn(args)).start_on(buf)` runs the fiber on a caller-provided
+// `Coroutine(fn(args)).start_on(buf)` runs the coroutine on a caller-provided
 // fixed-size array stack (>= 16 KB) — the embedded/no-heap path.
 //
-// `Fiber.set_cooperative(true)` (before the first spawn) runs fibers on the
+// `Coroutine.set_cooperative(true)` (before the first spawn) runs coroutines on the
 // calling thread and never starts worker threads — a cooperative,
 // single-threaded runtime for bare-metal targets.
 //
@@ -30,7 +30,7 @@
 // scheduler. The runtime (scheduler, context switch) lives in the build's
 // emitted companion C — see build_fiber_spawn.
 //
-// Fiber is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 2 — the shape
+// Coroutine is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 2 — the shape
 // menu), exactly like Thread: handle fields only, movable, `#destroy`
 // enforces must-start.
 
@@ -38,17 +38,17 @@
 // declared by the library file, not inferred from user-source tokens).
 
 /**
- * A lightweight coroutine. `Fiber(work(n)).start()` works like `Thread`, but the call runs
+ * A lightweight coroutine. `Coroutine(work(n)).start()` works like `Thread`, but the call runs
  * on its own small stack, and whenever it waits (on a `Task`, a `Channel` or I/O) it parks
- * and frees its worker thread instead of blocking it, so thousands of waiting fibers are
- * cheap. `Fiber.yield()` hands the worker to the next fiber.
+ * and frees its worker thread instead of blocking it, so thousands of waiting coroutines are
+ * cheap. `Coroutine.yield()` hands the worker to the next coroutine.
  *
- * Like `Thread`, a `Fiber` must be started (or detached); dropping one that never ran
+ * Like `Thread`, a `Coroutine` must be started (or detached); dropping one that never ran
  * aborts the program.
  **/
-pub mv struct Fiber<T> : Spawnable<T> {
+pub mv struct Coroutine<T> : Spawnable<T> {
 	/**
-	 * Construction hook: makes `Fiber(call)` a deferred call.
+	 * Construction hook: makes `Coroutine(call)` a deferred call.
 	 **/
 	// The construction hook (see Thread.nm): the deferred-call special form.
 	#spawn = () {
@@ -98,13 +98,13 @@ pub mv struct Fiber<T> : Spawnable<T> {
 	internal var uint64 nursery_cap = 0
 
 	/**
-	 * Start the call as a fiber and return a `Task` for it.
+	 * Start the call as a coroutine and return a `Task` for it.
 	 **/
-	// Start the deferred call on the fiber scheduler and yield the Task<T>
+	// Start the deferred call on the coroutine scheduler and yield the Task<T>
 	// handle. Same shape as Thread.start: consume the machinery, register
 	// with the construction-time nursery (if captured), transfer the handles
 	// out of the instance (started; #destroy no-ops), return the handle.
-	// While the fiber waits, it parks and frees its worker instead of
+	// While the coroutine waits, it parks and frees its worker instead of
 	// blocking it.
 	pub func start = (ref self {}, mv out Task<T>) {
 		#if META.arch == "c" {
@@ -169,12 +169,12 @@ pub mv struct Fiber<T> : Spawnable<T> {
 	}
 
 	/**
-	 * Start the call as a fiber with no handle to wait on.
+	 * Start the call as a coroutine with no handle to wait on.
 	 **/
 	// Run the deferred call fire-and-forget (the Spawnable daemon role).
-	// The fiber is launched exactly like start, but the handle is dropped
+	// The coroutine is launched exactly like start, but the handle is dropped
 	// immediately: the future's refs are released as the discarded Task is
-	// reclaimed, and the fiber completes into the void — nothing joins it.
+	// reclaimed, and the coroutine completes into the void — nothing joins it.
 	pub func detach = (ref self {}) {
 		self.start()
 	}
@@ -183,9 +183,9 @@ pub mv struct Fiber<T> : Spawnable<T> {
 	 * Runs when the value goes out of scope. Aborts the program if the call was never
 	 * started.
 	 **/
-	// Destroying an unstarted Fiber is a programming error (the wrapped
+	// Destroying an unstarted Coroutine is a programming error (the wrapped
 	// call would silently never run) — report it and abort. A started
-	// Fiber owns nothing: the launch transferred the task closure, result
+	// Coroutine owns nothing: the launch transferred the task closure, result
 	// slot, cancel flag, and future to the runtime, and cleared the fields.
 	pub func #destroy = (self) {
 		#if META.arch == "c" {
@@ -223,7 +223,7 @@ pub mv struct Fiber<T> : Spawnable<T> {
 	}
 
 	/**
-	 * Let the next runnable fiber use this worker. Does nothing outside a fiber.
+	 * Let the next runnable coroutine use this worker. Does nothing outside a coroutine.
 	 **/
 	pub func yield = () {
 		#if META.arch == "c" {
@@ -239,9 +239,9 @@ pub mv struct Fiber<T> : Spawnable<T> {
 	}
 
 	/**
-	 * Whether the calling code is running inside a fiber.
+	 * Whether the calling code is running inside a coroutine.
 	 **/
-	pub func is_fiber = (out bool) {
+	pub func is_coroutine = (out bool) {
 		#if META.arch == "c" {
 			#raw {
 				return __nomen_fiber_is_active();
@@ -255,8 +255,8 @@ pub mv struct Fiber<T> : Spawnable<T> {
 	}
 
 	/**
-	 * Run every fiber on the calling thread with no worker threads, for single-threaded
-	 * targets. Call it before the first fiber starts. In this mode a fiber waiting on
+	 * Run every coroutine on the calling thread with no worker threads, for single-threaded
+	 * targets. Call it before the first coroutine starts. In this mode a coroutine waiting on
 	 * something only another thread could provide never resumes.
 	 **/
 	pub func set_cooperative = (bool on) {

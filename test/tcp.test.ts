@@ -34,7 +34,7 @@ pub func main = () {
 		return
 	}
 	async {
-		var handler = Fiber(serve_one(ref server)).start()
+		var handler = Coroutine(serve_one(ref server)).start()
 		var Tcp client = Tcp.connect("127.0.0.1", 18081)
 		if client.fd < 0 {
 			Console.write_line("connect failed")
@@ -101,7 +101,7 @@ func server_loop = (ref Tcp server, int n) {
 		}
 		var int handle = conn.fd
 		conn.fd = -1        // ownership moves to the handler
-		Fiber(echo_one(handle)).start()
+		Coroutine(echo_one(handle)).start()
 		i = i + 1
 	}
 }
@@ -133,10 +133,10 @@ pub func main = () {
 		return
 	}
 	async {
-		Fiber(server_loop(ref listener, n)).start()
+		Coroutine(server_loop(ref listener, n)).start()
 		var int i = 0
 		while i < n {
-			Fiber(client(i, done)).start()
+			Coroutine(client(i, done)).start()
 			i = i + 1
 		}
 	}

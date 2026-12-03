@@ -3,7 +3,7 @@ import System::Stream
 import System::Text
 
 // A tiny HTTP/1.1 server: static files from a folder, a JSON stats endpoint,
-// one fiber per connection, and a clean shutdown (`POST /api/shutdown`).
+// one coroutine per connection, and a clean shutdown (`POST /api/shutdown`).
 //
 //	cd demos/http_server && nomen run --in src/main.nm -- 8080 public
 //
@@ -18,7 +18,7 @@ import System::Text
 
 // ---- shared state -----------------------------------------------------------
 
-// Everything the connection fibers share. `main` owns the one instance and
+// Everything the connection coroutines share. `main` owns the one instance and
 // lends it to every task: inside an `async` block a bare mv-struct argument
 // is a checked borrow (the join outlives it) and the value is frozen while
 // lent — so tasks can only READ it, except through the slots built for
@@ -29,11 +29,11 @@ mv struct Server {
 	// `Time.now_ms()` at startup, for the uptime figure.
 	var uint64 started
 	// Requests answered so far, and connections being handled right now.
-	// Many fibers bump these at once: an `Atomic` is a lock-free shared slot.
+	// Many coroutines bump these at once: an `Atomic` is a lock-free shared slot.
 	var Atomic<int> requests
 	var Atomic<int> in_flight
 	// The shutdown signal: `POST /api/shutdown` sends one message, the watcher
-	// fiber in `main` receives it.
+	// coroutine in `main` receives it.
 	var mv Channel<int> stop
 
 	pub func #init = (ref self, string root) {
@@ -88,8 +88,8 @@ func route = (ref HttpConnection conn {}, Server server, HttpRequest req, out in
 
 // ---- one connection ---------------------------------------------------------
 
-// Runs on its own fiber. `mv HttpConnection conn`: the accept loop MOVES the socket into
-// this task, so the fiber is its sole owner — no other task can touch it, and
+// Runs on its own coroutine. `mv HttpConnection conn`: the accept loop MOVES the socket into
+// this task, so the coroutine is its sole owner — no other task can touch it, and
 // the accept loop's copy is gone (using `conn` there after the move is a
 // compile error). When this function returns, `conn`'s `#destroy` closes the
 // socket: no `close()` to forget.
@@ -129,10 +129,10 @@ func handle = (mv HttpConnection conn, Server server) {
 
 // ---- the server -------------------------------------------------------------
 
-// The accept loop. Each connection gets its own fiber, spawned into this
+// The accept loop. Each connection gets its own coroutine, spawned into this
 // function's nursery: the loop never waits for a slow client, and the
 // nursery's closing brace waits for every in-flight request — so when this
-// function returns, no connection fiber is still running.
+// function returns, no connection coroutine is still running.
 func accept_loop = (ref HttpServer listener {}, Server server) {
 	async {
 		while true {
@@ -142,7 +142,7 @@ func accept_loop = (ref HttpServer listener {}, Server server) {
 			if !conn.is_open() {
 				break
 			}
-			Fiber(handle(mv conn, server)).start()
+			Coroutine(handle(mv conn, server)).start()
 		}
 	}
 }
@@ -192,8 +192,8 @@ pub func main = (Init init) {
 	// returns. "Stop accepting, finish what you started" falls out of the
 	// block structure — no flags, no thread bookkeeping.
 	async(mode: race) {
-		Fiber(accept_loop(ref listener, server)).start()
-		Fiber(wait_for_stop(server)).start()
+		Coroutine(accept_loop(ref listener, server)).start()
+		Coroutine(wait_for_stop(server)).start()
 	}
 
 	// Every task has finished, so nothing borrows `server` or `listener` any

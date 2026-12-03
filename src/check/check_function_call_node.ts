@@ -161,25 +161,25 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		node.type = box_type;
 		return true;
 	}
-	// `Thread(fn(args))` / `Fiber(fn(args))` — the compiler-special spawn
+	// `Thread(fn(args))` / `Coroutine(fn(args))` — the compiler-special spawn
 	// constructors (see ASYNC.md, CLOSURE.md Phase 3b). A
 	// user-declared function shadows either; a USER struct named `Thread`
-	// shadows it (the stdlib's own Thread/Fiber classes carry the library
+	// shadows it (the stdlib's own Thread/Coroutine classes carry the library
 	// `is_library` stamp, which user declarations never carry — they ARE
 	// the magic ctor's result type, not a shadow), and likewise for a user
-	// struct named `Fiber`. The wrapped call is resolved here, the args are
+	// struct named `Coroutine`. The wrapped call is resolved here, the args are
 	// Sendable-validated eagerly (they are packed into the task env at the
 	// construction site), and the construction is typed as the monomorphized
-	// library class Thread<T> / Fiber<T> — a real, storable value whose
+	// library class Thread<T> / Coroutine<T> — a real, storable value whose
 	// `#destroy` enforces must-start (the library pattern, ASYNC.md).
 	// Task<T> stamping stays with the consumers — `.start()` on the result,
 	// or a nursery's `.start(Thread(fn(args)))` escape hatch.
 	// ASYNC.md: the special form is keyed on the `#spawn` MEMBER,
 	// never on a type's name. A class whose construction hook is `#spawn`
-	// (the Spawnable construction marker — the library Thread/Fiber declare
+	// (the Spawnable construction marker — the library Thread/Coroutine declare
 	// it) takes the deferred-call form; a user struct that merely shares the
 	// name resolves ordinarily below, and a user struct that DECLARES its
-	// own `#spawn` gains the sugar. The old `node.name === "Thread"/"Fiber"`
+	// own `#spawn` gains the sugar. The old `node.name === "Thread"/"Coroutine"`
 	// name dispatch — and its is_library/shadow guardrails — are gone.
 	const spawn_hook_struct = resolve_declared_struct(node.name, status) as StructNode | undefined;
 	const magic_ctor = spawn_hook_struct?.functions.some((f) => f.name === "#spawn")
@@ -2234,7 +2234,7 @@ function derive_annotations_for_access_func(
 		rederive_nursery_spawn_annotations(fc, status);
 		return;
 	}
-	// Thread.start / Thread.detach / Fiber.start are ordinary library
+	// Thread.start / Thread.detach / Coroutine.start are ordinary library
 	// methods (ASYNC.md); the start_on checker rewrites it to
 	// start after validating the stack buffer, so monomorphised bodies only
 	// ever contain the ordinary method call.
@@ -2353,14 +2353,14 @@ function derive_annotations_for_access_func(
  * triggers Task<T> monomorphization so the struct body is emitted.
  */
 /**
- * Check a spawn-sugar construction — `Thread(fn(args))` / `Fiber(fn(args))`
+ * Check a spawn-sugar construction — `Thread(fn(args))` / `Coroutine(fn(args))`
  * (the reserved library flavors) or the generalized `MyThing(fn(args))`
  * (any user Awaitable class carrying the spawn-field contract, ASYNC.md).
  * Resolves the wrapped call (function resolution, argument types, return
  * type), validates Sendable on every argument (they are
  * packed into the task environment EAGERLY, at the construction site —
  * CLOSURE.md Phase 3b), and stamps the construction as the
- * monomorphized library class `Thread<T>` / `Fiber<T>` (or the user's
+ * monomorphized library class `Thread<T>` / `Coroutine<T>` (or the user's
  * `MyThing<T>`) — T = the wrapped call's return type, uint64 for void —
  * the same convention as Task<T>; a non-generic class is stamped bare).
  * The result is a real, storable value: the launch (`.start()` /
@@ -2420,12 +2420,12 @@ function spawn_result_type_arg(return_type: Type | undefined): Type {
 	return t;
 }
 
-/** Flag the construction with its flavor (Thread / Fiber / generalized
- *  Awaitable class) so the build dispatches and the Thread/Fiber-only
+/** Flag the construction with its flavor (Thread / Coroutine / generalized
+ *  Awaitable class) so the build dispatches and the Thread/Coroutine-only
  *  launch paths recognize their own. */
 function stamp_spawn_ctor(node: FunctionCallNode, name: string) {
 	if (name === "Thread") node.is_thread_ctor = true;
-	else if (name === "Fiber") node.is_fiber_ctor = true;
+	else if (name === "Coroutine") node.is_fiber_ctor = true;
 	else node.is_awaitable_ctor = true;
 }
 
@@ -2496,7 +2496,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
  *  NON-generic Awaitable class is constructed bare (a spurious type arg
  *  would flatten into a nonexistent `X_T` mono name); everything else —
  *  generic classes, and a name with no declared struct at all (the
- *  library-less machinery-test parses, where `Thread`/`Fiber` resolve to
+ *  library-less machinery-test parses, where `Thread`/`Coroutine` resolve to
  *  nothing) — carries T on the type args, which the `.start()` /
  *  nursery paths read. Also materializes Task<T>: the launch seam a user
  *  primitive drives is Task's runtime (Task.pool_submit / future_* —
@@ -2532,7 +2532,7 @@ function stamp_spawn_type_args(
  * FUNC-TYPED LOCAL is moved into the task (the task's adapter owns and
  * disposes the closure — which also satisfies `.detach()`'s owned-capture
  * contract by construction). Either way the construction is typed as the
- * monomorphized `Thread<T>` / `Fiber<T>` (or the user's Awaitable class,
+ * monomorphized `Thread<T>` / `Coroutine<T>` (or the user's Awaitable class,
  * ASYNC.md) with T the function value's return type (uint64 for void).
  */
 function check_magic_ctor_fn_value(
@@ -2646,7 +2646,7 @@ function check_magic_ctor_fn_value(
 
 /**
  * Re-derive the check annotations for a spawn-sugar construction
- * (`Thread(fn(args))` / `Fiber(fn(args))` / a user Awaitable class's
+ * (`Thread(fn(args))` / `Coroutine(fn(args))` / a user Awaitable class's
  * `MyThing(fn(args))`) inside a monomorphised body. The mono body
  * is cloned from the unchecked generic body and never re-checked, so the
  * clone's constructor lacks the ctor flag / the wrapped return type.
@@ -2657,7 +2657,7 @@ function rederive_magic_ctor_annotations(fc: FunctionCallNode, status: CheckStat
 	const is_flagged =
 		name === "Thread"
 			? fc.is_thread_ctor
-			: name === "Fiber"
+			: name === "Coroutine"
 				? fc.is_fiber_ctor
 				: fc.is_awaitable_ctor;
 	if (is_flagged) return;

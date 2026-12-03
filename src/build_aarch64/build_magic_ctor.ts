@@ -43,7 +43,7 @@ function result_cell_c(slot_c_type: string, returns_value: boolean): string {
 const exported_destroys = new WeakMap<BuildStatus, Set<string>>();
 /**
  * The `#spawn` construction (the deferred-call special form — the library
- * `Thread(fn(args))` / `Fiber(fn(args))`, or any class declaring its own
+ * `Thread(fn(args))` / `Coroutine(fn(args))`, or any class declaring its own
  * `#spawn` hook; docs/ASYNC.md, "The construction special form"),
  * aarch64 backend: the per-site
  * trampoline and a constructor helper are emitted as C in the companion
@@ -255,7 +255,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	let c = `// --- spawn construction site ${id} (${kind}) ---\n`;
 	// The generalized Awaitable instance is trait-dispatchable: the helper
 	// installs the class's traits table (foreign — the table lives in the
-	// emitted data segment; Thread/Fiber keep their vtable-less emission).
+	// emitted data segment; Thread/Coroutine keep their vtable-less emission).
 	if (info.traits) {
 		c += `extern void *${mono_name}_traits[];\n`;
 	}
@@ -450,7 +450,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// is the consuming context's struct-return preset (a declaration or
 	// assignment names its own slot); an expression context gets a fresh
 	// temp whose address the value-struct convention leaves in x0. Capture
-	// args are Thread/Fiber-only (both classes), so sret never shifts them.
+	// args are Thread/Coroutine-only (both classes), so sret never shifts them.
 	const sret_dest = sret ? status.struct_return_buffer_var : undefined;
 	const sret_temp =
 		sret && !sret_dest ? allocate_stack_space(status, get_struct_size(mono_name, status), 8) : -1;
@@ -560,7 +560,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// value-struct convention leaves the instance's ADDRESS in x0 for the
 	// consuming context (the declaration slot or the fresh temp).
 	emit_sret_dest("x0");
-	// x0 = the Thread/Fiber instance pointer (classes) or the instance's
+	// x0 = the Thread/Coroutine instance pointer (classes) or the instance's
 	// address (value-struct spawnables).
 }
 
@@ -691,7 +691,7 @@ function build_fn_value_ctor_a64(
 	const fnval_capture = nursery_capture_a64(status, kind);
 	// Value-struct spawnables take the sret convention (see the call form):
 	// the instance is written through the leading `out` parameter. Phase R
-	// tranche 2: Thread/Fiber are value structs, so captures and sret DO
+	// tranche 2: Thread/Coroutine are value structs, so captures and sret DO
 	// co-occur (the call form's slot staging already handled both; the
 	// fn-value form stages captures in x2-x4 below).
 	const fnval_sret = !info.is_class;
@@ -791,7 +791,7 @@ function build_fn_value_ctor_a64(
 		emit_fnval_sret_dest("x0");
 		emit_asm(status, `ldr x1, [x29, #${fnval_park}]\n`);
 		if (fnval_capture) {
-			// Phase R tranche 2: Thread/Fiber are value structs, so sret and
+			// Phase R tranche 2: Thread/Coroutine are value structs, so sret and
 			// the nursery capture now co-occur — the capture frame addresses
 			// ride as trailing helper args (x2-x4).
 			const fnval_nursery_id = status.nursery_stack?.at(-1);
@@ -830,7 +830,7 @@ function build_fn_value_ctor_a64(
  * block's frame, so the assembly passes the three tracking-slot addresses as
  * trailing helper arguments and the helper stores them into the instance's
  * capture fields — the lexical-at-construction counterpart of the C
- * backend's emit_nursery_capture_c. Applies to Thread/Fiber only (they
+ * backend's emit_nursery_capture_c. Applies to Thread/Coroutine only (they
  * carry the capture fields).
  */
 function nursery_capture_a64(
@@ -838,7 +838,7 @@ function nursery_capture_a64(
 	kind: string,
 ): { helper_params: string; field_stores: string[]; arg_count: number } | undefined {
 	const nursery_id = status.nursery_stack?.at(-1);
-	if (nursery_id === undefined || (kind !== "Thread" && kind !== "Fiber")) return undefined;
+	if (nursery_id === undefined || (kind !== "Thread" && kind !== "Coroutine")) return undefined;
 	return {
 		// No leading comma — the consumers join this onto their existing
 		// parameter list (which may be EMPTY: a zero-argument wrapped call).

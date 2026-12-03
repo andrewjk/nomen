@@ -20,7 +20,7 @@
 //   spawn hands the OS points straight into the packed buffer.
 // - Stdio modes: 0 inherit the parent's stream, 1 a pipe, 2 /dev/null.
 // - Everything blocks the calling thread; see FOLLOWUP.md for the
-//   fiber-parking version.
+//   coroutine-parking version.
 //
 // `internal`: the System library's own building block, not user surface.
 internal struct ProcessOs {

@@ -178,7 +178,7 @@ Notable:
   (`check/check_access_node.ts:1216`, `build_aarch64/build_access_node.ts:2388`).
 - **Result `fail` case** (`check_operation_node.ts:83`, `check_return_node.ts`,
   `check_match_node.ts:413`) — part of the language's error model.
-- **Documented intrinsics.** `Nursery.start` and `Fiber.start_on`
+- **Documented intrinsics.** `Nursery.start`
   (`check_access_node.ts:857–875`, documented in ASYNC.md),
   `System::range_array` for runtime ranges (`check_range_node.ts:72`),
   `tick`/`id` in the generated UI handler pumps (`check/utils/handlers.ts`).

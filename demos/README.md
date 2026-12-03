@@ -44,7 +44,7 @@ field reads empty until the user types.
 ## Async
 
 A GUI app that fetches five letters (A-E) in parallel. The Fetch button
-starts a coordinator fiber whose `async { }` nursery spawns five threads —
+starts a coordinator coroutine whose `async { }` nursery spawns five threads —
 each sleeps a random 1-10 s (via `Random`), then reports its letter down a
 `Channel`. The letters therefore arrive in **completion order**, so each run
 prints a different order, e.g. `Done! B E D A C`. The label flips to
@@ -116,8 +116,8 @@ from `public/` (`HttpConnection.serve_file` — Content-Type by extension, 404s,
 `..` traversal rejected with 403),
 a JSON endpoint (`GET /api/stats` — request count, in-flight connections,
 uptime — encoded by `json_encode` straight from a struct), and one log line per
-request. Each accepted socket is MOVED into its own fiber, which owns it and
-closes it at scope exit; the fibers share one `Server` value by checked borrow
+request. Each accepted socket is MOVED into its own coroutine, which owns it and
+closes it at scope exit; the coroutines share one `Server` value by checked borrow
 (its counters are `Atomic`s). `POST /api/shutdown` shuts it down cleanly: a
 race-mode `async` block cancels the accept loop, whose nursery drains the
 in-flight requests before `main` returns.

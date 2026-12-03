@@ -3,12 +3,12 @@ import { expect, describe, test } from "vite-plus/test";
 import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
 
-// Fiber runtime — Phase 1 of ASYNC.md. Each runtime test loops over the
+// Coroutine runtime — Phase 1 of ASYNC.md. Each runtime test loops over the
 // C and aarch64 backends. A fiber is a stackful coroutine: it parks (frees
-// its worker) instead of blocking, and `Fiber.yield()` hands the worker to
+// its worker) instead of blocking, and `Coroutine.yield()` hands the worker to
 // the next runnable fiber.
 
-describe("Fiber runtime", () => {
+describe("Coroutine runtime", () => {
 	test("fibers interleave round-robin via yield (cooperative, deterministic)", async () => {
 		// Cooperative mode is single-threaded with a FIFO run queue, so the
 		// interleaving is fully deterministic: A sends 1, yields; B sends 2,
@@ -18,16 +18,16 @@ import System
 
 func step = (Channel<uint64> ch, uint64 id) {
 	ch.send(id)
-	Fiber.yield()
+	Coroutine.yield()
 	ch.send(id)
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
+	Coroutine.set_cooperative(true)
 	var ch = Channel<uint64>()
 	async {
-		var f1 = Fiber(step(ch, 1)).start()
-		var f2 = Fiber(step(ch, 2)).start()
+		var f1 = Coroutine(step(ch, 1)).start()
+		var f2 = Coroutine(step(ch, 2)).start()
 		// Cooperative mode defers execution to a would-block wait: joining
 		// f1 drains the shared queue, interleaving both fibers
 		// deterministically. The block joins both fibers; ch crosses as a
@@ -72,7 +72,7 @@ pub func main = () {
 	var ch = Channel<uint64>()
 	async {
 		var t = Thread(compute(41)).start()
-		var f = Fiber(waiter(ch, mv t)).start()
+		var f = Coroutine(waiter(ch, mv t)).start()
 		// The fiber parks on the Thread task's result, wakes when it
 		// completes, and sends it through the channel.
 		var uint64 got = ch.receive()
@@ -86,21 +86,21 @@ pub func main = () {
 		await build_and_check_output(input, "fiber_park_on_task", "park ok\n", true);
 	});
 
-	test("Fiber.is_fiber is true inside a fiber and false outside", async () => {
+	test("Coroutine.is_coroutine is true inside a fiber and false outside", async () => {
 		const input = `
 import System
 
 func probe = (Channel<uint64> ch) {
-	ch.send(Fiber.is_fiber() as uint64)
+	ch.send(Coroutine.is_coroutine() as uint64)
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
+	Coroutine.set_cooperative(true)
 	var ch = Channel<uint64>()
 	async {
-		var f = Fiber(probe(ch)).start()
+		var f = Coroutine(probe(ch)).start()
 		var uint64 r = f.result_uint64()
-		if Fiber.is_fiber() {
+		if Coroutine.is_coroutine() {
 			Console.write_line("main is fiber")
 		} else {
 			Console.write_line("main not fiber")
@@ -117,8 +117,8 @@ pub func main = () {
 	test("start_on validates the buffer, then runs the fiber on a heap stack", async () => {
 		// 64 * 8 bytes would be too small; use a healthy fixed buffer. The
 		// buffer is COMPILE-TIME VALIDATED only — the call lowers to plain
-		// Fiber.start and the argument is dropped, so this exercises the
-		// heap-stack execution path (SPEC.md, "Fiber.start_on"). The >= 16 KB
+		// Coroutine.start and the argument is dropped, so this exercises the
+		// heap-stack execution path (SPEC.md, "Coroutine.start_on"). The >= 16 KB
 		// buffer still pushes the later frame offsets past the aarch64 imm12
 		// encodings — the large-frame access shims (asm_large_frame.ts) keep
 		// it assemblable.
@@ -130,11 +130,11 @@ func work = (Channel<uint64> ch, uint64 n) {
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
+	Coroutine.set_cooperative(true)
 	var ch = Channel<uint64>()
 	var uint64[2048] stack_buf
 	async {
-		var f = Fiber(work(ch, 21)).start_on(stack_buf)
+		var f = Coroutine(work(ch, 21)).start_on(stack_buf)
 		var uint64 r = f.result_uint64()
 		var uint64 v = ch.receive()
 		if v == 42 {
@@ -157,7 +157,7 @@ func producer = (Channel<uint64> ch) {
 pub func main = () {
 	var ch = Channel<uint64>()
 	async {
-		Fiber(producer(ch)).start()
+		Coroutine(producer(ch)).start()
 		// block does not exit until the fiber's future completes
 	}
 	var uint64 v = ch.receive()
@@ -176,7 +176,7 @@ import System
 func greet = (uint64 n) => "hello " + "from fiber"
 
 pub func main = () {
-	var f = Fiber(greet(0)).start()
+	var f = Coroutine(greet(0)).start()
 	var string s = f.result()
 	if s.length == 16 {
 		Console.write_line("len ok")
@@ -203,9 +203,9 @@ func branch = (Channel<uint64> ch) {
 	// nursery — so branch's body gets its own block: the join bounds the
 	// nested fibers before branch's frame (and ch's region) ends.
 	async {
-		var c1 = Fiber(leaf(ch, 1)).start()
-		var c2 = Fiber(leaf(ch, 2)).start()
-		Fiber.yield()
+		var c1 = Coroutine(leaf(ch, 1)).start()
+		var c2 = Coroutine(leaf(ch, 2)).start()
+		Coroutine.yield()
 		const uint64 a = c1.result_uint64()
 		const uint64 b = c2.result_uint64()
 		ch.send(a + b)
@@ -213,13 +213,13 @@ func branch = (Channel<uint64> ch) {
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
+	Coroutine.set_cooperative(true)
 	var ch = Channel<uint64>()
 	async {
 		// ch crosses both spawns as a checked region borrow; the nested
 		// fibers' region is bounded by this block's join (a borrowed capture
 		// inside a spawned call is join-bounded through the same root rule).
-		var f = Fiber(branch(ch)).start()
+		var f = Coroutine(branch(ch)).start()
 		var uint64 r = f.result_uint64()
 		var uint64 v1 = ch.receive()
 		var uint64 v2 = ch.receive()
@@ -242,8 +242,8 @@ func bg = (uint64 arg) {
 }
 
 pub func main = () {
-	Fiber.set_cooperative(true)
-	Fiber(bg(0)).start()
+	Coroutine.set_cooperative(true)
+	Coroutine(bg(0)).start()
 	Console.write_line("after start")
 }
 `;
@@ -257,7 +257,7 @@ pub func main = () {
 	});
 });
 
-describe("Fiber checking", () => {
+describe("Coroutine checking", () => {
 	test("a bare mv fiber arg outside a nursery is rejected (R1)", () => {
 		const input = `
 import System
@@ -271,7 +271,7 @@ pub func work = (Counter c) {
 
 pub func main = () {
 	var Counter c = Counter()
-	Fiber(work(c)).start()
+	Coroutine(work(c)).start()
 }
 `;
 		const parsed = parse_raw(input);
@@ -289,11 +289,11 @@ func work = (uint64 n) {
 
 pub func main = () {
 	var uint64[64] tiny
-	Fiber(work(0)).start_on(tiny)
+	Coroutine(work(0)).start_on(tiny)
 }
 `;
 		const parsed = parse_raw(input);
-		expect(parsed.errors.some((e) => e.message.includes("Fiber stack too small"))).toBe(true);
+		expect(parsed.errors.some((e) => e.message.includes("Coroutine stack too small"))).toBe(true);
 	});
 
 	test("start_on rejects a non-array stack", () => {
@@ -305,7 +305,7 @@ func work = (uint64 n) {
 
 pub func main = () {
 	var uint64 not_a_stack = 7
-	Fiber(work(0)).start_on(not_a_stack)
+	Coroutine(work(0)).start_on(not_a_stack)
 }
 `;
 		const parsed = parse_raw(input);

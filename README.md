@@ -26,7 +26,7 @@ Try it in your browser at [nomenlang.dev](https://nomenlang.dev) — no install 
 - **Generics** — type-safe generic structs, enums and functions with compile-time checking
 - **Constraints** — compile-time assertions on parameters, fields, and variables
 - **Higher-Order Functions** — first-class functions, lambdas, and closures
-- **Structured Concurrency** — nurseries, OS threads, and lightweight fibers, with channels and cooperative cancellation
+- **Structured Concurrency** — nurseries, OS threads, and lightweight coroutines, with channels and cooperative cancellation
 - **Operator Overloading** — custom behavior for arithmetic operators
 - **Compile-Time Metaprogramming** — `#if` conditionals, `#for` reflection over structs and enums, `@attributes`, generated declarations, and type introspection
 - **Compile-Time JSON** — typed serialization and deserialization from and to structs with `@rename` and `@skip` attributes
@@ -1104,7 +1104,7 @@ pub func main = () {
 ```
 
 Spawn on an OS thread with `Thread(...)`, or on a lightweight coroutine with
-`Fiber(...)`. Both return the same `Task<T>` handle for waiting on, reading, or
+`Coroutine(...)`. Both return the same `Task<T>` handle for waiting on, reading, or
 cancelling the call:
 
 ```nomen
@@ -1120,7 +1120,7 @@ pub func main = () {
 }
 ```
 
-A `Fiber` **parks** while it waits instead of blocking its worker, so thousands
+A `Coroutine` **parks** while it waits instead of blocking its worker, so thousands
 of waiting tasks cost stacks, not threads:
 
 ```nomen
@@ -1130,7 +1130,7 @@ func compute = (uint64 n, out uint64) {
 
 pub func main = () {
     async {
-        var f = Fiber(compute(41)).start()
+        var f = Coroutine(compute(41)).start()
         const r = f.result()               // parks, not blocks
         Console.write("\{r}")
     }

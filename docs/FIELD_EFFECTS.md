@@ -387,7 +387,7 @@ Two deliberate exceptions remain wildcards:
 Generic struct methods are checked as templates, so their sets are declared
 on the template and copied to every monomorphization. Field lookup resolves
 the template's own fields, which keeps the value-type exemption working for
-generic state (`self.started = true` in `Fiber<T>.start` needs no clause).
+generic state (`self.started = true` in `Coroutine<T>.start` needs no clause).
 
 ## Forward compatibility
 

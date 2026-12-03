@@ -43,7 +43,7 @@
 /**
  * A typed, thread-safe queue for passing values between tasks: first in, first out, unbounded.
  * `T` is a number type, `bool`, `char`, an enum, `string` or a struct.
- * `receive` waits until a message arrives (inside a fiber it parks rather than blocking).
+ * `receive` waits until a message arrives (inside a coroutine it parks rather than blocking).
  * Channels are the preferred way for tasks to communicate.
  **/
 pub mv struct Channel<T> {
@@ -66,7 +66,7 @@ pub mv struct Channel<T> {
 	/**
 	 * Runtime handle (internal).
 	 **/
-	// Head of the parked-fiber wait list (guarded by mu). Send wakes it.
+	// Head of the parked-coroutine wait list (guarded by mu). Send wakes it.
 	internal var uint64 waiters = 0
 
 	/**
@@ -251,7 +251,7 @@ pub mv struct Channel<T> {
 				str x2, [x19, #32]        // tail = node
 				ldr x0, [x19, #16]        // not_empty_cv
 				bl _pthread_cond_signal
-				add x0, x19, #40          // &self->waiters — wake parked fibers
+				add x0, x19, #40          // &self->waiters — wake parked coroutines
 				bl ___nomen_fiber_waitq_wake
 				ldr x0, [x19, #8]         // self->mu
 				bl _pthread_mutex_unlock
@@ -264,14 +264,14 @@ pub mv struct Channel<T> {
 	 * Wait until a message is available, then remove and return it. The receiver owns the
 	 * value (a string is moved out of the channel).
 	 **/
-	// A cancelled fiber waiting here returns the zero value rather than
+	// A cancelled coroutine waiting here returns the zero value rather than
 	// waiting forever (cooperative cancel).
 	pub func receive = (self, mv out T) {
 		#if META.arch == "c" {
 			#raw {
 				pthread_mutex_lock((pthread_mutex_t *)self->mu);
 				while (!self->head) {
-					// Fibers park instead of blocking; a cancelled fiber returns the
+					// Coroutines park instead of blocking; a cancelled coroutine returns the
 					// zero value rather than waiting forever (cooperative cancel).
 					if (!__nomen_fiber_waitq_park(
 							(struct nomen_fiber **)&self->waiters, (void *)self->mu, (void *)self->not_empty_cv)) {

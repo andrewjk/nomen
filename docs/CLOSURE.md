@@ -124,7 +124,7 @@ higher-order call sites.
 The async runtime speaks this ABI: a submitted task IS a
 `struct nomen_closure *` whose code receives the closure itself — the pool,
 the fiber scheduler, and the daemon launcher all take one. The spawn
-constructions (`Thread(fn(args))` / `Fiber(fn(args))` — or any class
+constructions (`Thread(fn(args))` / `Coroutine(fn(args))` — or any class
 declaring its own `#spawn` hook — plus the function-value form) pack the
 wrapped call's arguments eagerly into a mv env, or wrap a given
 function value through a per-site adapter. Those mechanics — eager packing

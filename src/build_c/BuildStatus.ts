@@ -1344,7 +1344,7 @@ export default interface BuildStatus {
 	spawn_counter?: number;
 	/**
 	 * True when the build emitted the fiber runtime (a fiber spawn, or a
-	 * Fiber static like yield/is_fiber). main drains pending fibers before
+	 * Coroutine static like yield/is_coroutine). main drains pending fibers before
 	 * the audit check so deferred cooperative work completes (and frees)
 	 * deterministically — see build_fiber_spawn.
 	 */

@@ -26,7 +26,7 @@ import { emit_closure_env_type } from "./utils/closure_env.ts";
 
 /**
  * The `#spawn` construction (the deferred-call special form — the library
- * `Thread(fn(args))` / `Fiber(fn(args))`, or any class declaring its own
+ * `Thread(fn(args))` / `Coroutine(fn(args))`, or any class declaring its own
  * `#spawn` hook; docs/ASYNC.md, "The construction special form") — packs
  * the wrapped call's
  * arguments EAGERLY into a task environment, allocates the result slot,
@@ -44,7 +44,7 @@ import { emit_closure_env_type } from "./utils/closure_env.ts";
  *  by flag, else the node's type name (the Awaitable class the checker
  *  resolved). Shared by both backends. */
 export function spawn_ctor_class_name(node: FunctionCallNode): string {
-	if (node.is_fiber_ctor) return "Fiber";
+	if (node.is_fiber_ctor) return "Coroutine";
 	if (node.is_thread_ctor) return "Thread";
 	return node.type?.name || "Thread";
 }
@@ -54,7 +54,7 @@ export function spawn_ctor_class_name(node: FunctionCallNode): string {
  *  constructed bare), `has_started` gates the optional must-start flag
  *  write, `traits` gates the vtable install (a user Awaitable instance is
  *  trait-dispatchable — its `_vt` must point at the class's traits table;
- *  Thread/Fiber keep their exact historical emission, vtable-less), and
+ *  Thread/Coroutine keep their exact historical emission, vtable-less), and
  *  `is_class` picks the instance representation: classes yield a heap
  *  pointer, value-struct spawnables (STRUCT_PLAN_3 Phase R — the
  *  construction hook survives on mv structs) yield the inline value.
@@ -126,7 +126,7 @@ export function spawn_task_c_types(
  * the env struct (packed args + result slot + cancel flag + future), the
  * closure-body trampoline (`void (*)(struct nomen_closure *)` — the code
  * receives the closure itself and reaches the env through it), and the
- * site's static descriptor template. Shared by Thread and Fiber
+ * site's static descriptor template. Shared by Thread and Coroutine
  * constructions.
  */
 export function emit_spawn_task_body(
@@ -341,7 +341,7 @@ function build_weak_ctor(node: FunctionCallNode, status: BuildStatus) {
 
 /**
  * Build a spawn-sugar construction expression (`Thread(fn(args))` /
- * `Fiber(fn(args))`, or a user Awaitable class's `MyThing(fn(args))`):
+ * `Coroutine(fn(args))`, or a user Awaitable class's `MyThing(fn(args))`):
  * a GCC statement expression that packs the args, allocates the machinery,
  * constructs the task closure, and yields the heap instance.
  */
@@ -491,7 +491,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	status.code += `\t_future->owner_args = _closure;\n`;
 	// The instance: zeroed first, the handles, then — for the generalized
 	// Awaitable flavor — the trait vtable (the instance is
-	// trait-dispatchable; Thread/Fiber keep their vtable-less emission).
+	// trait-dispatchable; Thread/Coroutine keep their vtable-less emission).
 	// A CLASS spawns a heap instance and yields the pointer; a value-struct
 	// spawnable (mv struct with `#spawn` — STRUCT_PLAN_3 Phase R) builds
 	// the inline value: the declaration side types the initializer as the
@@ -532,7 +532,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
  * inside an `async` block stores the block's tracking-slot pointers in the
  * instance, so `.start()` — an ordinary method on the spawnable —
  * registers the future with the scope that CREATED the deferred call rather
- * than wherever the launch happens. Library spawnables only: Thread/Fiber
+ * than wherever the launch happens. Library spawnables only: Thread/Coroutine
  * carry the three capture fields (the generalized Awaitable flavor's field
  * contract predates them and keeps its historical emission).
  */
@@ -542,7 +542,7 @@ export function emit_nursery_capture_c(
 	emit_field: (field: string, expr: string) => void,
 ): void {
 	const nursery_id = status.nursery_stack?.at(-1);
-	if (nursery_id === undefined || (kind !== "Thread" && kind !== "Fiber")) return;
+	if (nursery_id === undefined || (kind !== "Thread" && kind !== "Coroutine")) return;
 	emit_field("nursery_futures", `(unsigned long long)&__nomen_nursery_${nursery_id}_futures`);
 	emit_field("nursery_count", `(unsigned long long)&__nomen_nursery_${nursery_id}_count`);
 	emit_field("nursery_cap", `(unsigned long long)&__nomen_nursery_${nursery_id}_cap`);

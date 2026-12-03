@@ -1,7 +1,7 @@
 // Tcp — non-blocking sockets for Nomen tasks.
 //
 // Sockets are put in non-blocking mode and every wait goes through the
-// runtime's netpoller hook (`__nomen_io_wait`): inside a Fiber the task parks
+// runtime's netpoller hook (`__nomen_io_wait`): inside a Coroutine the task parks
 // (freeing its worker) until the socket is readable/writable; on a plain
 // thread the hook blocks in poll(). So the same code scales from a handful of
 // connections to thousands, and no call blocks a shared worker while it
@@ -32,7 +32,7 @@
  * A TCP socket. `Tcp.listen` opens a server socket and `accept` takes its connections;
  * `Tcp.connect` opens a client connection. `send`, `recv` and `recv_all` transfer data.
  *
- * Waits never block a shared worker: inside a fiber the task parks until the socket is
+ * Waits never block a shared worker: inside a coroutine the task parks until the socket is
  * ready, and on a plain thread the call blocks. A `Tcp` owns its socket, which is closed
  * when the value goes out of scope (or by `close`); moving it moves the socket.
  *

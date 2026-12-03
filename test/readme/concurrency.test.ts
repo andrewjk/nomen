@@ -39,7 +39,7 @@ pub func main = () {
 	});
 });
 
-describe("readme: concurrency — Fiber", () => {
+describe("readme: concurrency — Coroutine", () => {
 	test("a fiber parks while it waits", () => {
 		const input = `
 func compute = (uint64 n, out uint64) {
@@ -48,7 +48,7 @@ func compute = (uint64 n, out uint64) {
 
 pub func main = () {
     async {
-        var f = Fiber(compute(41)).start()
+        var f = Coroutine(compute(41)).start()
         const r = f.result()               // parks, not blocks
         Console.write("\\{r}")
     }

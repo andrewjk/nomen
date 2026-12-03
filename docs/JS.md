@@ -88,7 +88,7 @@ warning-stub path.
 ### Concurrency runs synchronously
 
 There is no scheduler or thread pool. `async { ... }` executes its body inline,
-`Thread(...)` / `Fiber(...)` constructions record a thunk, and `.start()` runs
+`Thread(...)` / `Coroutine(...)` constructions record a thunk, and `.start()` runs
 that thunk to completion before returning a finished `Task` (`.detach()` runs
 it and discards the handle). `Task.wait` is a no-op, `result` /`result_uint64` /
 `is_done` read the completed result (a second `result` yields the zero value,
@@ -97,7 +97,7 @@ matching the native move-out), and `cancel`/`current_cancelled` are inert.
 `Channel` is an in-memory FIFO (`receive` yields the zero value when empty
 instead of blocking), `Mutex.lock`/`unlock` are no-ops, and `Atomic` operations
 are plain reads/writes. A nursery's implicit join is already satisfied, so
-`timeout` and `mode: "race"` have no effect. `Thread`/`Fiber`/`Task` still
+`timeout` and `mode: "race"` have no effect. `Thread`/`Coroutine`/`Task` still
 satisfy `Spawnable`/`Awaitable` through their synthesized `$type` tables.
 
 ## Known gaps

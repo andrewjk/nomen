@@ -142,7 +142,7 @@ discussion settled its content:
 
 - Baseline: flag park-capable calls (`Task.result`/`result_uint64`/`wait`,
   `Channel.receive`, `Mutex.lock`, `wait_for_io`-backed
-  primitives) transitively reachable from a `Fiber(...).start()` — shows
+  primitives) transitively reachable from a `Coroutine(...).start()` — shows
   the wait edges without judging them.
 - Channel-end advisory (uses existing move/borrow tracking): when a
   receive-end flows into a nursery and no send on that channel is
@@ -162,7 +162,7 @@ the source of truth.
 
 ## Opaque-closure spawn result leaks the original string (closure form)
 
-The function-value spawn construction (`Thread(() => …)` / `Fiber(() => …)`,
+The function-value spawn construction (`Thread(() => …)` / `Coroutine(() => …)`,
 or a moved func-typed local, or a named function) duplicates and leaks a
 `string` result when the closure is opaque to the compiler. For a capturing
 lambda literal the result is alias-checked against the captured strings and
@@ -181,14 +181,14 @@ ABI to carry result ownership so the adapter can transfer vs duplicate
 exactly, or reject an opaque string-returning closure with a diagnostic
 (forcing a lambda literal whose captures the compiler can see).
 
-## `Fiber.start_on(buf)` runs on a heap stack (spec/impl gap; last name-keyed launch site)
+## `Coroutine.start_on(buf)` runs on a heap stack (spec/impl gap; last name-keyed launch site)
 
-The async migration made `Thread.start`/`.detach` and `Fiber.start`
-ordinary library methods, but `Fiber.start_on(buf)` remains special-cased:
+The async migration made `Thread.start`/`.detach` and `Coroutine.start`
+ordinary library methods, but `Coroutine.start_on(buf)` remains special-cased:
 the checker validates the compile-time stack buffer (`check_spawn_start_on`
 — fixed-size array, ≥ 16 KB) and then REWRITES the access to the ordinary
-`Fiber.start`, dropping the buffer argument (the checker's
-`target_type.name === "Fiber" && node.name === "start_on"` arm in
+`Coroutine.start`, dropping the buffer argument (the checker's
+`target_type.name === "Coroutine" && node.name === "start_on"` arm in
 `src/check/check_access_node.ts`). The
 fiber therefore runs on a HEAP stack, never the caller's buffer — on both
 backends, and it always did. SPEC.md and docs/ASYNC.md now state that
@@ -205,16 +205,16 @@ Two things are missing to make it real:
    explicit zero-init/`uninit T[N]` spelling).
 
 2. **A method-body representation of the buffer's compile-time byte size.**
-   `Fiber.start_on`'s raw body needs `len * sizeof(elem)` (strings are the
+   `Coroutine.start_on`'s raw body needs `len * sizeof(elem)` (strings are the
    16-byte fat pair, everything else one word). A method signature has no
    way to accept "any fixed array, byte size known at compile time": no
    sized-array parameter form, and no `T_SIZE`-style substitution for a
    parameter's element size.
 
-When both exist: declare `start_on` as a real `Fiber` method over the
+When both exist: declare `start_on` as a real `Coroutine` method over the
 runtime seam (mirroring `Thread.start`'s body), delete the checker
 rewrite, and the last name-keyed launch dispatch is gone. It can stay
-Fiber-specific (embedded/no-heap path); `Spawnable<T>`'s surface remains
+Coroutine-specific (embedded/no-heap path); `Spawnable<T>`'s surface remains
 `start`/`detach`.
 
 ## aarch64 code-quality notes
@@ -303,7 +303,7 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
 
 ## Endgame: compiler magic keyed on marker traits (the `#spawn` retirement)
 
-`#spawn` began as a one-time construction hook (Thread/Fiber) and `#weak`
+`#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
 followed it; the family is now cited as the extension point, and Box's
 representation magic is NAME-keyed (`stamp_box_wrapper_representation`
 matches `name === "Box"` at src/check/check_block_node.ts — the one place
@@ -561,7 +561,7 @@ that reads inside `cap` without writing first.
 Recorded 2026-11-11. The JS backend has no scheduler, so concurrency runs
 synchronously rather than being skipped:
 
-- `async { ... }` runs inline; `Thread(...)`/`Fiber(...)` store a thunk and
+- `async { ... }` runs inline; `Thread(...)`/`Coroutine(...)` store a thunk and
   `.start()` runs it to completion, returning a finished `Task`. `.detach()`
   also runs it immediately, so a process-lifetime daemon loop never returns
   (the site's 5-second watchdog stops it). The native form returns from
@@ -573,7 +573,7 @@ synchronously rather than being skipped:
   already complete when the join runs, so there is nothing to cancel.
 - `Task.result` consumes once (a second call yields the zero value), matching
   the native move-out; `Task.wait` is a no-op.
-- The must-start contract is not enforced: a `Thread`/`Fiber` value that is
+- The must-start contract is not enforced: a `Thread`/`Coroutine` value that is
   never started is simply dropped (the JS backend emits no auto-`#destroy`),
   and calling `.start()` twice runs the thunk once and reuses its result
   instead of aborting.
@@ -828,7 +828,7 @@ Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
 ## Process: park fibers instead of blocking
 
 `System.Process` / `ChildProcess` (core/System/ProcessOs.nm) block the calling
-thread in `read`, `poll` and `waitpid`, inside a `Fiber` too. The netpoller
+thread in `read`, `poll` and `waitpid`, inside a `Coroutine` too. The netpoller
 hook Tcp uses (`__nomen_io_wait`, src/build_c/build_spawn_node.ts and the
 aarch64 twin) would let pipe reads park instead: put the parent's pipe ends in
 O_NONBLOCK and wait on EAGAIN. Two snags: `__nomen_io_wait` is `static` in the

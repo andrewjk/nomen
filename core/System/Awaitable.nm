@@ -1,15 +1,15 @@
 // Awaitable — the consumption side of the async model (ASYNC.md,
 // "Awaitable trait"). Park-flavored by design: `wait` MAY park the current
-// context (inside a fiber it parks the fiber and frees its worker; on a raw
+// context (inside a coroutine it parks the coroutine and frees its worker; on a raw
 // thread it blocks). A Rust-style poll/Waker trait is deliberately rejected —
 // it would smuggle the state-machine transform back in through the trait
 // definition.
 //
-// `Task<T>` is the conformer: `Thread(...).start()` and `Fiber(...).start()`
+// `Task<T>` is the conformer: `Thread(...).start()` and `Coroutine(...).start()`
 // both yield one, so a generic helper taking `Awaitable` waits on either.
 // The trait is deliberately NOT the place for must-start semantics —
 // start-optional lifecycles are legitimate for user primitives; must-start
-// is a per-struct `#destroy` contract (see Thread.nm / Fiber.nm and
+// is a per-struct `#destroy` contract (see Thread.nm / Coroutine.nm and
 // ASYNC.md).
 //
 // `wait` takes the receiver by VALUE (bare `self`, not `ref self`): waiting
@@ -24,7 +24,7 @@
  **/
 pub trait Awaitable {
 	/**
-	 * Block (or, in a fiber, park) until the work has finished.
+	 * Block (or, in a coroutine, park) until the work has finished.
 	 **/
 	func wait = (self) {
 	}

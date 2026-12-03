@@ -1026,7 +1026,7 @@ pub func main = (Init init) {
 	var bool go = true
 	while go {
 		if go {
-			t = Fiber(work()).start()
+			t = Coroutine(work()).start()
 			go = false
 		}
 	}

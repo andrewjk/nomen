@@ -710,9 +710,9 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	// Nursery capability WITHOUT the source naming the type — the binding is
 	// compiler syntax, invisible to the token scan above by construction —
 	// so `async` implies the Nursery import. (ASYNC.md: the old
-	// `Thread`/`Fiber` → Task+Sendable special case is gone — pulling the
-	// Thread/Fiber type pulls its declared library dependencies, `import
-	// Task` in Thread.nm/Fiber.nm among them.)
+	// `Thread`/`Coroutine` → Task+Sendable special case is gone — pulling the
+	// Thread/Coroutine type pulls its declared library dependencies, `import
+	// Task` in Thread.nm/Coroutine.nm among them.)
 	if (tokens.some((t) => t.value === "async")) {
 		needed.add("Nursery");
 	}

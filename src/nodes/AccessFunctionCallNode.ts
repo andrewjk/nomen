@@ -178,7 +178,7 @@ export default class AccessFunctionCallNode extends BaseNode {
 	is_fiber_start?: boolean;
 	/**
 	 * RETIRED with the pre-migration launch dispatch: `.start_on(buf)` is
-	 * checker-validated and rewritten to the ordinary `Fiber.start` method
+	 * checker-validated and rewritten to the ordinary `Coroutine.start` method
 	 * (docs/ASYNC.md). Kept only for old clone stamps.
 	 */
 	is_fiber_start_on?: boolean;

@@ -32,7 +32,7 @@ export default function build_function_call_node(
 ): string {
 	const name = node.name;
 
-	// `Thread(fn(args))` / `Fiber(fn(args))`: the native construction packs a
+	// `Thread(fn(args))` / `Coroutine(fn(args))`: the native construction packs a
 	// deferred call. JS has no scheduler, so the thunk is stored and run
 	// synchronously by `.start()` / `.detach()` (see the runtime helpers).
 	if (node.is_thread_ctor || node.is_fiber_ctor) {

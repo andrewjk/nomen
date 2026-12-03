@@ -465,7 +465,7 @@ describe("spawn_mv_move", () => {
 	// Two bugs the HTTP server demo (demos/http_server) hit when it moved each
 	// accepted socket into its own fiber:
 	//
-	// 1. `Fiber(work(mv h))` packed a copy of `h` into the task env but left the
+	// 1. `Coroutine(work(mv h))` packed a copy of `h` into the task env but left the
 	//    donor's scope-exit destroy in place, so the handle was destroyed twice —
 	//    once by the spawning scope (closing the socket before the task read it)
 	//    and once by the env destructor.
@@ -494,7 +494,7 @@ pub func main = () {
 	async {
 		var h = Handle()
 		h.id = 7
-		Fiber(work(mv h)).start()
+		Coroutine(work(mv h)).start()
 	}
 	Console.write_line("joined")
 }
@@ -527,7 +527,7 @@ func wait_for = (Channel<int> go) {
 pub func main = () {
 	var go = Channel<int>()
 	async {
-		Fiber(wait_for(go)).start()
+		Coroutine(wait_for(go)).start()
 		var h = Handle()
 		if h.is_ok() {
 			Console.write_line("checked")

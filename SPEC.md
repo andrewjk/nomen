@@ -5136,7 +5136,7 @@ reference):
 | [Buffer](core/System/Buffer.nm)                        | internal growable slab — the backing store containers delegate to        |
 | [File](core/System/Stream/File.nm)                     | file handle for reading and writing, plus static one-shot helpers        |
 | [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                          |
-| [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park fibers while they wait                    |
+| [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park coroutines while they wait                |
 | [Tls](core/System/Stream/Tls.nm)                       | TLS connections over the platform's TLS (certificate-checked clients)    |
 | [Http](core/System/Stream/Http.nm)                     | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`       |
 | [HttpServer](core/System/Stream/HttpServer.nm)         | HTTP/1.1 server (HTTPS via `listen_tls`): accepts `HttpConnection`s      |
@@ -5269,7 +5269,7 @@ binding.
 `Channel<T>` is a typed, thread-safe, unbounded FIFO queue for passing values
 between tasks. `send` and `receive` are checked against `T`, so a channel
 carries one kind of message. Receiving blocks: `receive()` blocks the caller
-until a value is available. Inside a `Fiber`, an empty `receive()` **parks**
+until a value is available. Inside a `Coroutine`, an empty `receive()` **parks**
 instead, freeing its worker. `send` wakes the parked receivers. A receiver
 cancelled while waiting returns `T`'s zero value; the task checks
 `Task.current_cancelled()` itself.
@@ -5455,7 +5455,7 @@ from untrusted text; `run` is the safe form.
 const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
 ```
 
-Reads and waits block the calling thread (inside a `Fiber` too). On the JS
+Reads and waits block the calling thread (inside a `Coroutine` too). On the JS
 backend, processes run through Node's `child_process`: a child runs when its
 output or exit code is first needed, with everything written to it so far as
 its stdin, so writing and then reading works but a back-and-forth
@@ -5632,10 +5632,10 @@ The construction is a **special form keyed on the type's `#spawn` member** —
 a lifecycle marker, like `#init`/`#destroy`, that declares the type's
 construction hook.
 
-- `Thread` and `Fiber` declare `#spawn`; the compiler treats `X(...)` on a
+- `Thread` and `Coroutine` declare `#spawn`; the compiler treats `X(...)` on a
   `#spawn`-bearing type as the deferred-call construction, and a type that
   merely shares the name does not gain it.
-- `Thread` and `Fiber` are **mv structs**: every field is an opaque handle
+- `Thread` and `Coroutine` are **mv structs**: every field is an opaque handle
   (uint64/bool), so the construction yields an inline value that moves, and
   `#destroy` enforces must-start.
 - Any mv struct declaring `#spawn` constructs through the same special form:
@@ -5667,7 +5667,7 @@ var t = Thread(() => bg(base)).start()
 t.wait()
 ```
 
-**Must-start**: a `Thread` (or `Fiber`) value that is destroyed without ever
+**Must-start**: a `Thread` (or `Coroutine`) value that is destroyed without ever
 being started is a programming error — its `#destroy` reports it and aborts.
 Every construction must reach `.start()`, `.detach()`, or a nursery's
 `.start(...)`.
@@ -5694,14 +5694,15 @@ Arguments to a spawned call must be `Sendable`. The spawned function's
 arguments are type-erased to `uint64` for the thread boundary, then cast back
 at the call site — primitives by value, pointers by pointer.
 
-### Fiber
+### Coroutine
 
-`Fiber(fn(args)).start()` is the lightweight sibling of `Thread(...).start()`:
-same call shape, same `Task<T>` handle, but the wrapped call runs on a
-_stackful coroutine_ — a heap-allocated stack (~64 KB) multiplexed over the
-worker pool. A fiber that waits (`Task.result`, `Task.wait`, `Channel.receive`)
-**parks**: it frees its worker to run other fibers instead of blocking the
-thread. Thousands of waiting fiber tasks therefore cost stacks, not threads.
+`Coroutine(fn(args)).start()` is the lightweight sibling of `Thread(...).start()`:
+a `Thread` is an OS thread, a `Coroutine` is not. Same call shape, same
+`Task<T>` handle, but the wrapped call runs on a _stackful coroutine_ — a
+heap-allocated stack (~64 KB) multiplexed over the worker pool. A coroutine
+that waits (`Task.result`, `Task.wait`, `Channel.receive`) **parks**: it frees
+its worker to run other coroutines instead of blocking the thread. Thousands
+of waiting coroutines therefore cost stacks, not threads.
 Like `Thread`, the construction is a storable value — and an unstarted one
 aborts at destroy (must-start).
 
@@ -5713,47 +5714,47 @@ func compute = (uint64 n, out uint64) {
 }
 
 pub func main = () {
-    var f = Fiber(compute(41)).start()
+    var f = Coroutine(compute(41)).start()
     const uint64 r = f.result()        // parks, not blocks
     Console.write_line("\{r}")
 }
 ```
 
-`Fiber.yield()` cooperatively hands the worker to the next runnable fiber.
-`Fiber.is_fiber()` reports whether the calling code is running inside a fiber:
+`Coroutine.yield()` cooperatively hands the worker to the next runnable coroutine.
+`Coroutine.is_coroutine()` reports whether the calling code is running inside a coroutine:
 
 ```
 import System
 
 func step = (Channel<uint64> ch, uint64 id) {
     ch.send(id)
-    Fiber.yield()
+    Coroutine.yield()
     ch.send(id)
 }
 
 pub func main = () {
     var ch = Channel<uint64>()
     async {
-        var a = Fiber(step(ch, 1)).start()
-        var b = Fiber(step(ch, 2)).start()
+        var a = Coroutine(step(ch, 1)).start()
+        var b = Coroutine(step(ch, 2)).start()
         a.wait()
         b.wait()
     }
-    Fiber.yield()                       // no-op on the main thread
-    if Fiber.is_fiber() {
-        Console.write_line("in a fiber")
+    Coroutine.yield()                       // no-op on the main thread
+    if Coroutine.is_coroutine() {
+        Console.write_line("in a coroutine")
     }
 }
 ```
 
 The spawns ride the `async` nursery: `ch` crosses as a checked region
 borrow (the join at the closing brace bounds it), and the block joins
-both fibers before `main` continues.
+both coroutines before `main` continues.
 
 `start_on(buf)` requires a fixed-size array buffer of at least 16 KB (the
 fixed-array shape and the size minimum are checked at compile time). The
-buffer is **not used**: the call lowers to a plain `Fiber.start` and the
-argument is dropped, so the fiber runs on a heap stack either way. The
+buffer is **not used**: the call lowers to a plain `Coroutine.start` and the
+argument is dropped, so the coroutine runs on a heap stack either way. The
 caller-provided-stack path is unimplemented — it needs storage for a no-init
 `T[N]` declaration and a compile-time byte size for the parameter:
 
@@ -5766,19 +5767,19 @@ func work = (uint64 n) {
 
 pub func main = () {
     var uint64[2048] stack_buf
-    var f = Fiber(work(0)).start_on(stack_buf)
+    var f = Coroutine(work(0)).start_on(stack_buf)
     f.wait()
 }
 ```
 
 `stack_buf` is advisory: the declaration only satisfies the validation (the
-no-init `T[N]` form does not materialize storage today), and the fiber never
+no-init `T[N]` form does not materialize storage today), and the coroutine never
 sees it.
 
-`Fiber.set_cooperative(true)` (before the first fiber spawn) runs fibers on
-the calling thread and never starts worker threads: fibers execute when the
+`Coroutine.set_cooperative(true)` (before the first coroutine spawn) runs coroutines on
+the calling thread and never starts worker threads: coroutines execute when the
 main thread would block on a task (or at process exit). This is the
-single-threaded/bare-metal mode; a fiber parked on an event only another
+single-threaded/bare-metal mode; a coroutine parked on an event only another
 thread could fire will never resume:
 
 ```
@@ -5789,14 +5790,14 @@ func background = (uint64 n) {
 }
 
 pub func main = () {
-    Fiber.set_cooperative(true)
-    Fiber(background(0)).start()
+    Coroutine.set_cooperative(true)
+    Coroutine(background(0)).start()
     // runs at the next would-block wait, or at process exit
 }
 ```
 
-Like a spawned call, every argument to `Fiber(...)` must be `Sendable`, and a
-`Fiber` used inside an `async` block is joined at block exit.
+Like a spawned call, every argument to `Coroutine(...)` must be `Sendable`, and a
+`Coroutine` used inside an `async` block is joined at block exit.
 
 ### async block (nursery)
 

@@ -5,11 +5,11 @@ import { describe, test } from "vite-plus/test";
 import build_and_check_output from "./build_and_check_output";
 
 // HttpServer / HttpConnection / HttpRequest (core/System/Stream): each test
-// serves one request on a loopback port from a fiber while `main` plays the
+// serves one request on a loopback port from a coroutine while `main` plays the
 // client over a plain Tcp socket, and checks both sides — what the server
 // parsed and what the client got back.
 
-// A fiber that accepts one connection, reads the request and prints what it
+// A coroutine that accepts one connection, reads the request and prints what it
 // parsed, then responds with `respond_body`'s statement.
 function server_program(port: number, request: string, respond: string, timeout_ms = 0): string {
 	return `
@@ -45,7 +45,7 @@ pub func main = () {
 		return
 	}
 	async {
-		const handler = Fiber(serve_one(ref server)).start()
+		const handler = Coroutine(serve_one(ref server)).start()
 		var c = Tcp.connect("127.0.0.1", ${port})
 		var _ = c.send("${request}")
 		const reply = c.recv_all()
@@ -159,7 +159,7 @@ func serve = (ref HttpServer server {}) {
 pub func main = () {
 	var server = HttpServer.listen(${port}, 16)
 	async {
-		const handler = Fiber(serve(ref server)).start()
+		const handler = Coroutine(serve(ref server)).start()
 		var c = Tcp.connect("127.0.0.1", ${port})
 ${sends.map((x) => `\t\tvar _ = c.send("${x}")`).join("\n")}
 		const reply = c.recv_all()
@@ -264,7 +264,7 @@ func serve = (ref HttpServer server {}) {
 pub func main = () {
 	var server = HttpServer.listen(18130, 16)
 	async {
-		const handler = Fiber(serve(ref server)).start()
+		const handler = Coroutine(serve(ref server)).start()
 		var c = Tcp.connect("127.0.0.1", 18130)
 		var _ = c.send("PUT /up HTTP/1.1\\r\\nContent-Length: 5\\r\\nExpect: 100-continue\\r\\n\\r\\n")
 		const interim = c.recv(64)
@@ -303,7 +303,7 @@ func serve_one = (ref HttpServer server {}, string path) {
 
 func fetch = (ref HttpServer server {}, string path) {
 	async {
-		const handler = Fiber(serve_one(ref server, path)).start()
+		const handler = Coroutine(serve_one(ref server, path)).start()
 		var c = Tcp.connect("127.0.0.1", 18124)
 		var _ = c.send("GET \\{path} HTTP/1.1\\r\\n\\r\\n")
 		const reply = c.recv_all()
@@ -477,7 +477,7 @@ pub func main = () {
 		return
 	}
 	async {
-		const handler = Fiber(serve(ref server, 2)).start()
+		const handler = Coroutine(serve(ref server, 2)).start()
 		var silent = Tcp.connect("127.0.0.1", 18134)
 		const first = silent.recv(16)
 		Console.write_line("silent closed \\{first.length == 0}")
