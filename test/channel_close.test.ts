@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { compile_module } from "./spec/_helpers.ts";
 
 // Channel.close() and the `T ! ChannelError` receive: queued messages still
 // arrive after a close, then receive reports `.closed`; a close wakes every
@@ -130,5 +131,96 @@ pub func main = () {
 			expect(text).toContain("send on a closed Channel");
 		}
 		expect(failed).toBe(true);
+	});
+
+	test("for-of drains a channel until it is closed", async () => {
+		const input = `import System
+
+func produce = (Channel<string> ch, int n) {
+	for i of 0..n {
+		ch.send("m\\{i}")
+	}
+	ch.close()
+}
+
+pub func main = () {
+	var ch = Channel<string>()
+	async {
+		Coroutine(produce(ch, 3)).start()
+		var all = ""
+		for msg of ch {
+			all = all + msg + " "
+		}
+		Console.write_line(all)
+	}
+}
+`;
+		await build_and_check_output(input, "channel_for_of_drain", "m0 m1 m2 \n", true);
+	});
+
+	test("for-of over a channel takes break, continue and an update clause", async () => {
+		const input = `
+var ch = Channel<int>()
+for i of 1..8 {
+	ch.send(i)
+}
+ch.close()
+var seen = 0
+var total = 0
+for v of ch; seen += 1 {
+	if v == 2 {
+		continue
+	}
+	if v == 5 {
+		break
+	}
+	total += v
+}
+const rest = ch.receive() !! -1
+Console.write_line("\\{total} \\{seen} \\{rest}")
+`;
+		await build_and_check_output(input, "channel_for_of_break", "8 4 6\n", false, { js: true });
+	});
+
+	test("for-of over a nullable channel binds the nullable", async () => {
+		const input = `
+var ch = Channel<int?>()
+ch.send(4)
+ch.send(null)
+ch.send(6)
+ch.close()
+var total = 0
+var nulls = 0
+for v of ch {
+	total += v ?? 0
+	if v == null {
+		nulls += 1
+	}
+}
+Console.write_line("\\{total} \\{nulls}")
+`;
+		await build_and_check_output(input, "channel_for_of_nullable", "10 1\n", false);
+	});
+
+	test("for-of over a channel refuses ref and a call", () => {
+		const prelude = `func make = (out Channel<int>) {
+	return Channel<int>()
+}
+`;
+		const by_ref = compile_module(`var ch = Channel<int>()
+for ref v of ch {
+	Console.write_line("\\{v}")
+}
+`);
+		expect(by_ref.map((e) => e.message)).toContain(
+			"'ref' iteration is not supported for a Channel — each received value is the loop's own",
+		);
+		const by_call = compile_module(`${prelude}for v of make() {
+	Console.write_line("\\{v}")
+}
+`);
+		expect(by_call.map((e) => e.message).join("\n")).toContain(
+			"'for x of' over a Channel needs a named channel",
+		);
 	});
 });

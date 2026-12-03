@@ -434,16 +434,12 @@ pub func main = () {
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("close ends a consumer's drain loop", () => {
+	test("close ends a consumer's for-of drain loop", () => {
 		const input = `
 func total = (Channel<int> c, out int) {
 	var sum = 0
-	var open = true
-	while open {
-		match c.receive() {
-			case .ok(n) -> sum += n
-			case .fail(_) -> open = false
-		}
+	for n of c {
+		sum += n
 	}
 	return sum
 }

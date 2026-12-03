@@ -5,13 +5,18 @@ import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
+import BranchNode from "../nodes/BranchNode.ts";
+import BreakNode from "../nodes/BreakNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
+import MatchNode from "../nodes/MatchNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
+import OperationNode from "../nodes/OperationNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_block_node from "./check_block_node.ts";
 import { element_slot_load } from "./check_declaration_node.ts";
 import check_node from "./check_node.ts";
@@ -91,6 +96,93 @@ function hoist_literal_list(for_loop: ForLoopNode, status: CheckStatus): boolean
  * for the loop's lifetime (freed at the block's end), the call runs once,
  * and the index loop has a named list to bound its `.at` reads against.
  */
+/** True for a `Channel<T>` value (generic annotation or its mono). */
+function is_channel_type(t: Type, status: CheckStatus): boolean {
+	if (!t.name || t.is_array || t.is_nullable) return false;
+	if (t.name !== "Channel" && !t.name.startsWith("Channel_")) return false;
+	return status.structs.some(
+		(s) =>
+			(s.name === t.name || s.name === mono_type_name(t)) &&
+			s.functions.some((f) => f.name === "receive"),
+	);
+}
+
+/**
+ * `for v of ch` over a `Channel<T>` drains it until it is closed:
+ *
+ *   for v of ch { <body> }   →   while true {
+ *                                    const __r_N = ch.receive()
+ *                                    match __r_N { case .fail { break } case _ {} }
+ *                                    const v = __r_N !! <unchecked>
+ *                                    <body>
+ *                                }
+ *
+ * — the `!! break` lowering (lower_early_exits), so a cancelled waiter
+ * ends the loop too. The channel expression is re-read per iteration, so
+ * it must be call-free.
+ */
+function desugar_channel_for_loop(for_loop: ForLoopNode, status: CheckStatus): boolean {
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	if (!parent || !Array.isArray(parent.statements)) return false;
+	const index = parent.statements.indexOf(for_loop);
+	if (index === -1) return false;
+	const start = for_loop.start;
+	if (for_loop.item_is_ref) {
+		add_error(
+			status,
+			`'ref' iteration is not supported for a Channel — each received value is the loop's own`,
+			for_loop.item.start,
+		);
+		return true;
+	}
+	if (!chain_is_call_free(for_loop.list)) {
+		add_error(
+			status,
+			`'for x of' over a Channel needs a named channel (a call would run every iteration) — bind it first`,
+			for_loop.list.start,
+		);
+		return true;
+	}
+	const temp = `__r_${status.var_name_counter.value++}`;
+	const receive = new AccessNode(
+		start,
+		clone_node(for_loop.list),
+		new AccessFunctionCallNode(start, "receive", new Type(""), []),
+	);
+	const temp_decl = new DeclarationNode(start, "private", "const", temp, undefined, receive);
+	const exit = new BranchNode(start, [new BreakNode(start)]);
+	exit.is_early_exit = true;
+	const match = new MatchNode(start, new ValueNode(start, temp), [
+		{ match_value: new ValueNode(start, ".fail"), branch: exit, params: [] },
+	]);
+	match.else_branch = new BranchNode(start);
+	match.from_early_exit = true;
+	const unwrap = new OperationNode(
+		start,
+		"!!",
+		new ValueNode(start, temp),
+		new ValueNode(start, "0"),
+	);
+	unwrap.unchecked_ok = true;
+	const item_decl = new DeclarationNode(
+		for_loop.item.start,
+		"private",
+		"const",
+		for_loop.item.value,
+		undefined,
+		unwrap,
+	);
+	const loop = new WhileLoopNode(
+		start,
+		new ValueNode(start, "true"),
+		[temp_decl, match, item_decl, ...for_loop.statements],
+		for_loop.update,
+	);
+	parent.statements[index] = loop;
+	check_node(loop, status);
+	return true;
+}
+
 function hoist_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
 	const parent = status.stack.at(-1) as BlockNode | undefined;
 	if (!parent || !Array.isArray(parent.statements)) return false;
@@ -274,6 +366,11 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			desugar_array_for_loop(for_loop, list_type, list_type.elem, for_status);
 			check_for_loop_node(for_loop, for_status);
 			return;
+		}
+		if (!is_enumerable && is_channel_type(list_type, for_status)) {
+			for_status.errors.splice(errors_before);
+			for_status.warnings?.splice(warnings_before);
+			if (desugar_channel_for_loop(for_loop, status)) return;
 		}
 		// `for v of make_list()` / `for v of l.copy()`: a List returned by a
 		// call is a fresh value nothing else names — bind it to a hidden

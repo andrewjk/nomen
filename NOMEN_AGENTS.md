@@ -435,6 +435,10 @@ async {
 const v = ch.receive() !! 0   // an int; .closed / .cancelled fall back
 ```
 
+`receive()` returns `T ! ChannelError`. The sender calls `close()` when done;
+queued values still arrive, then `.closed`. `for v of ch { … }` drains until
+closed.
+
 ### Compile-time embedding
 
 ```nomen

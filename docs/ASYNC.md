@@ -47,7 +47,8 @@ targets.
   the queue is drained (buffered values still arrive first), `.cancelled`
   when a cancelled coroutine was waiting on an empty channel. `close()`
   wakes every waiter; a `send` after it aborts (close is the sending side's
-  "done"). On the JS backend (no scheduler) an empty channel reads as
+  "done"). `for v of ch` drains until closed (checker desugar to a
+  `while true` + `!! break` receive, `check_for_loop_node.ts`). On the JS backend (no scheduler) an empty channel reads as
   closed.
 - **`Thread`** — the thread spawnable (`core/System/Thread.nm`), a plain
   library mv struct (STRUCT_PLAN_3 Phase R tranche 2 — the shape menu:

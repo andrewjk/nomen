@@ -5383,18 +5383,19 @@ var s = ch.receive() !! ""   // blocks until ready; s is an owned string
 
 `close()` says no more messages are coming. Messages already queued are still
 received; after that `receive()` returns `.closed`, and every task waiting on
-an empty channel wakes with it — so a consumer drains until the producer is
-done. Closing twice is harmless; sending on a closed channel aborts.
+an empty channel wakes with it. Closing twice is harmless; sending on a
+closed channel aborts.
+
+`for v of ch` receives until the channel is closed (or the waiting task is
+cancelled), so a consumer drains until the producer is done. The body takes
+`break`, `continue` and an update clause like any loop; `for ref` is an error,
+and so is a call in place of the channel, since it would run every pass.
 
 ```
 func total = (Channel<int> c, out int) {
     var sum = 0
-    var open = true
-    while open {
-        match c.receive() {
-            case .ok(n) -> sum += n
-            case .fail(_) -> open = false
-        }
+    for n of c {
+        sum += n
     }
     return sum
 }

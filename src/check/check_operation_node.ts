@@ -340,16 +340,13 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		// wrapper: the fallback is wrapped going in (`_Wrap_int_opt(null)`)
 		// and the coalesced value unwrapped coming out (`<temp>.value`).
 		const unwrap_inner =
-			op.unchecked_ok ||
-			success_type.is_array ||
-			success_type.is_nullable ||
-			success_type.is_nullable_array
+			success_type.is_array || success_type.is_nullable || success_type.is_nullable_array
 				? undefined
 				: wrapped_type_arg(success_type.name);
 		const already_wrapped =
 			op.right_value.node_type === "func_call" &&
 			(op.right_value as FunctionCallNode).name === success_type.name;
-		if (unwrap_inner && !already_wrapped) {
+		if (unwrap_inner && !already_wrapped && !op.unchecked_ok) {
 			op.right_value = new FunctionCallNode(op.right_value.start, success_type.name, undefined, [
 				op.right_value,
 			]);
