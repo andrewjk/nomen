@@ -1353,3 +1353,25 @@ Console.write("\\{hex4("00e9", 0)} \\{hex4("x7FFF", 1)}")
 `;
 	await build_and_check_output(input, "regalloc_read_write_stmt", "233 32767", false, { js: true });
 });
+
+// `var s = ""` reassigned later is strdup'd at its declaration (malloc +
+// memcpy) — calls the NIR never showed, so `flag` landed in caller-saved x12
+// and the strdup clobbered it: the dead branch's store ran (printed 1).
+test("a literal string declaration is a call point for liveness", async () => {
+	const input = `
+func f = (out int) {
+	var flag = false
+	var s = ""
+	if flag {
+		s = "z".copy()
+	}
+	return s.length
+}
+
+Console.write("\\{f()}")
+`;
+	await build_and_check_output(input, "regalloc_strdup_call_point", "0", false, {
+		audit: true,
+		js: true,
+	});
+});

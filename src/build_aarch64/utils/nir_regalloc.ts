@@ -9,7 +9,7 @@ import {
 	reachable_blocks,
 	type DominanceResult,
 } from "../../nir/analysis.ts";
-import { build_cfg, type FunctionCfg } from "../../nir/cfg.ts";
+import { build_cfg, type FlatStmt, type FunctionCfg } from "../../nir/cfg.ts";
 import { lower_function } from "../../nir/from_ast.ts";
 import type { NirFunction, NirExpr, NirStmt } from "../../nir/nir.ts";
 import { analyze_traffic } from "../../nir/traffic.ts";
@@ -473,6 +473,17 @@ function collect_nir_assign_targets(stmts: readonly NirStmt[]): Set<string> {
 	return out;
 }
 
+/**
+ * Whether storing into a value of this type may emit calls (a strdup of a
+ * literal, a free of the old value). Scalars, views and refs never do; an
+ * unknown type is assumed to.
+ */
+function store_may_call(t: Type | undefined): boolean {
+	if (!t?.name) return true;
+	if (t.is_view || t.is_ref) return false;
+	return !(SCALAR_TYPES.includes(t.name) && !t.is_array);
+}
+
 function is_clean_scalar_type(t: {
 	name?: string;
 	is_array?: boolean;
@@ -835,6 +846,25 @@ export function analyze_ranges(
 	};
 	const reach = reachable_blocks(cfg);
 	const liveness = analyze_liveness(cfg);
+	// Names whose stores can emit calls the NIR expression never shows: an
+	// owned string declared from a literal is strdup'd (malloc + memcpy), and
+	// rewriting a string/struct frees the old value. A declare or assign of
+	// one is a call point, so a scalar living across it must not sit in a
+	// caller-saved register (receipt: `var flag = false; var s = ""` put
+	// flag in x12, and the strdup's `bl _malloc` clobbered it before the
+	// `if flag` test).
+	const heap_names = new Set<string>();
+	for (const p of cfg.params) if (store_may_call(p.type)) heap_names.add(p.name);
+	for (const b of cfg.blocks) {
+		for (const s of b.stmts) {
+			if (s.op !== "declare") continue;
+			const decl_type = (s.node as { type?: Type } | undefined)?.type;
+			if (store_may_call(decl_type)) heap_names.add(s.name);
+		}
+	}
+	const hidden_call = (s: FlatStmt): boolean =>
+		(s.op === "declare" && heap_names.has(s.name)) ||
+		(s.op === "assign" && s.defs.some((d) => heap_names.has(d)));
 	/** name → CFG blocks where the name is live at the boundary or defined
 	 *  (conservative per-block membership for region-scoped allocation). */
 	const block_members = new Map<string, Set<number>>();
@@ -870,7 +900,7 @@ export function analyze_ranges(
 		}
 		for (let i = b.stmts.length - 1; i >= 0; i--) {
 			const s = b.stmts[i];
-			if (s.barrier || (s.has_call && crossing(s.node))) {
+			if (s.barrier || (s.has_call && crossing(s.node)) || hidden_call(s)) {
 				mark_crossing(live);
 				mark_crossing(s.reads);
 			}
