@@ -895,3 +895,49 @@ Console.write("r=\\{f("hi")}\\n")
 		});
 	});
 });
+
+describe("string compound assignment", () => {
+	test("+= concatenates and frees the displaced string", async () => {
+		const input = `
+mv struct Log {
+	mv text = ""
+
+	func add = (ref self {text}, string s) {
+		self.text += s
+		self.text += "|"
+	}
+}
+
+var s = ""
+s += "a"
+s += "b\\{1}"
+var i = 0
+while i < 3; i += 1 {
+	s += "-"
+}
+var r = "ab"
+r *= 2
+var l = Log()
+l.add("x")
+l.add("y")
+Console.write(s + l.text + r)
+`;
+		await build_and_check_output(input, "string_plus_assign", "ab1---x|y|abab", false, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("operators a string doesn't have are errors", () => {
+		for (const body of ['s -= "a"', 's = s - "a"', "s = s % 2"]) {
+			const parsed = parse_program(`
+var s = "ab"
+${body}
+Console.write_line(s)
+`);
+			expect(parsed.errors.map((e) => e.message)).toEqual([
+				`No operator ${body.includes("%") ? "%" : "-"} defined for type string`,
+			]);
+		}
+	});
+});

@@ -384,7 +384,16 @@ export default function check_assignment_node(
 			!!lhs_name &&
 			status.structs.find((s) => s.name === lhs_name && !s.is_simple_type) !== undefined;
 		const scalar_divmod = is_primitive && (arith === "/" || arith === "%");
-		if (((lhs_struct || lhs_type.is_array) && !lhs_type.is_pointer) || scalar_divmod) {
+		// `s += t` on a string has no compound store on either backend (C
+		// would emit `+=` on two structs): rewrite it to `s = s + t`, which
+		// frees the displaced string (other operators get the binary form's
+		// checking).
+		const string_concat = lhs_name === "string" && !lhs_type.is_array && !lhs_type.is_pointer;
+		if (
+			((lhs_struct || lhs_type.is_array) && !lhs_type.is_pointer) ||
+			scalar_divmod ||
+			string_concat
+		) {
 			// The rewritten op starts at the LEFT operand — the same position
 			// the binary spelling's op node carries — so operator errors
 			// ("No operator % defined for type …") point where the

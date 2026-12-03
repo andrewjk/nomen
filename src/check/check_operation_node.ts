@@ -518,6 +518,18 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		return true;
 	}
 
+	// A string has `+` and `*` (String's operators, found above) and the
+	// comparisons; arithmetic and bitwise operators have no lowering for it
+	// (the backends would emit them on the fat string struct).
+	if (
+		left_type.name === "string" &&
+		!left_type.is_array &&
+		["-", "/", "%", "&", "|", "^", "<<", ">>"].includes(op.op as string)
+	) {
+		add_error(status, `No operator ${op.op as string} defined for type string`, op.start);
+		return false;
+	}
+
 	// If left operand is a non-simple struct and no custom operator was found, it's an error
 	// But ref and nullable types can use == and != (comparing pointers or checking null)
 	const struct_name = left_type.is_array ? "Array" : left_type.name;
