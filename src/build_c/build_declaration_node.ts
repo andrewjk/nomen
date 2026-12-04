@@ -1136,9 +1136,11 @@ function build_declaration(
 			// exclusively: record it so later `s = mv u` sites see the
 			// ownership the splice-based transfer carries (the bare-value
 			// initializer shape is invisible to the heap_strings-less
-			// predicate, which would then dup instead of transfer).
+			// predicate, which would then dup instead of transfer). A `const s =
+			// mv c` binding owns it the same way (without the record its
+			// scope-exit free was skipped — a leak).
 			if (
-				node.declaration === "mv" &&
+				(node.declaration === "mv" || node.declaration === "const") &&
 				node.type.name === "string" &&
 				!node.type.is_view &&
 				!node.type.is_array

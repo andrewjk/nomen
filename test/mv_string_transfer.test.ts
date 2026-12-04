@@ -270,3 +270,41 @@ func arr = (string command, out int) {
 		]);
 	});
 });
+
+describe("const binding taking a moved string", () => {
+	// `const s = mv c` owns the transferred pair just like `mv s = c`: the
+	// donor is spliced out of its scope, so the binding must be freed at its
+	// own scope exit (C skipped it — a leak).
+	test("const s = mv c frees s at scope exit", async () => {
+		await build_and_check_output(
+			`import System
+
+func pick = (int i, out string?) {
+	if i > 0 {
+		return "v\\{i}"
+	}
+	return null
+}
+
+func first = (int x, out string) {
+	const c = pick(x)
+	if c == null {
+		return "none"
+	}
+	const s = mv c
+	return s + "!"
+}
+
+pub func main = () {
+	var c = "a" + "b"
+	const s = mv c
+	Console.write_line(s + first(1) + first(0))
+}
+`,
+			"const_mv_string",
+			"abv1!none\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+});
