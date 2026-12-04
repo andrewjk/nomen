@@ -1658,4 +1658,110 @@ Console.write(first_text(ref root, ref none))
 			js: true,
 		});
 	});
+
+	test("a recursive walk with early returns over a forwarded nullable lookup", async () => {
+		// Crashed (free 0x1) on aarch64 when `find` forwarded a null `lookup`
+		// as a value (fixed with the nullable-call-return forwarding).
+		const input = `
+mv struct Shape {
+	var list = false
+	mv names = List<string>()
+	mv targets = List<string>()
+	mv sensitive = List<bool>()
+}
+
+mv struct Model {
+	mv ids = List<string>()
+	mv shapes = List<Shape>()
+
+	pub func find = (self, view string id, out Shape?) {
+		return self.lookup(id)
+	}
+
+	pub func lookup = (self, view string id, out Shape?) {
+		var i = 0
+		while i < self.ids.length; i += 1 {
+			if self.ids.at(i) == id && i < self.shapes.length {
+				ref s = self.shapes.at(i)
+				var c = Shape()
+				c.list = s.list
+				var k = 0
+				while k < s.names.length; k += 1 {
+					c.names.push(s.names.at_or_panic(k).copy())
+					c.targets.push(s.targets.at_or_panic(k).copy())
+					c.sensitive.push(s.sensitive.at_or_panic(k))
+				}
+				return c
+			}
+		}
+		return null
+	}
+}
+
+func join_path = (view string prefix, view string name, out string) {
+	if prefix.length == 0 {
+		return name.to_string()
+	}
+	return prefix.to_string() + "." + name.to_string()
+}
+
+func sensitive_paths = (ref Model model, view string shape_id, view string prefix, int depth, ref List<string> found) {
+	if depth > 8 {
+		return
+	}
+	const shape = model.find(shape_id)
+	if shape == null {
+		return
+	}
+	var i = 0
+	while i < shape.names.length; i += 1 {
+		var wire = "".copy()
+		wire = shape.names.at_or_panic(i).copy()
+		var path = prefix.to_string()
+		if !shape.list {
+			path = join_path(prefix, wire)
+		}
+		if shape.sensitive.at_or_panic(i) {
+			found.push(path.copy())
+		} else {
+			sensitive_paths(ref model, shape.targets.at_or_panic(i), path, depth + 1, ref found)
+		}
+	}
+}
+
+func add = (ref Model m, view string id, bool list, view string a, view string ta, bool sa, view string b, view string tb, bool sb) {
+	var s = Shape()
+	s.list = list
+	s.names.push(a.to_string())
+	s.targets.push(ta.to_string())
+	s.sensitive.push(sa)
+	s.names.push(b.to_string())
+	s.targets.push(tb.to_string())
+	s.sensitive.push(sb)
+	m.ids.push(id.to_string())
+	m.shapes.push(mv s)
+}
+
+var m = Model()
+add(ref m, "Root", false, "user", "User", false, "token", "Str", true)
+add(ref m, "User", false, "name", "Str", false, "keys", "Keys", false)
+add(ref m, "Keys", true, "member", "Key", false, "x", "Nope", false)
+add(ref m, "Key", false, "secret", "Str", true, "id", "Str", false)
+var found = List<string>()
+sensitive_paths(ref m, "Root", "", 0, ref found)
+for f of found {
+	Console.write(f + " ")
+}
+`;
+		await build_and_check_output(
+			input,
+			"recursive_early_return_walk",
+			"user.keys.secret token ",
+			false,
+			{
+				audit: true,
+				js: true,
+			},
+		);
+	});
 });
