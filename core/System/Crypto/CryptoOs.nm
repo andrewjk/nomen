@@ -8,8 +8,7 @@
 //      valid, ""
 //   2  "1" if this target has the platform crypto, ""
 // A public key is its uncompressed point (04 || X || Y, 65 bytes); a
-// private key is that point followed by the 32-byte scalar. (Three string
-// arguments, so they all fit in registers on aarch64.)
+// private key is that point followed by the 32-byte scalar.
 //
 // macOS calls Security.framework (declared by hand, as in Tls, so no Apple
 // headers meet the program's own type names). Linux loads OpenSSL's

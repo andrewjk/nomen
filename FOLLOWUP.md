@@ -931,15 +931,3 @@ restore it.
 JSON number wants (inf/NaN still need a decision: JSON has no spelling for
 them). The serializer kept its fixed format because its hot path avoids
 snprintf, so switching it is a speed trade-off to measure.
-
-## aarch64: raw-C companion functions with more than eight argument registers crash
-
-`CryptoOs.p256` (core/System/Crypto/CryptoOs.nm) first took `(int op, string,
-string, string, string)`: nine argument registers once each string is its
-(ptr, len) pair. On aarch64 the body is compiled into the companion C file, and
-the call segfaulted inside it (`memmove` on a pointer of 0x46, which looks like
-a length landing in a pointer slot). The C and JS backends were fine. Packing
-the key into one string (three strings, seven registers) fixed it, so the
-asm-side call probably doesn't spill arguments to the stack the way AAPCS64
-(and the C compiler on the companion side) expects. Seen 2026-12-04, not
-reduced further: user code can't write `#raw`, so a repro needs a System probe.

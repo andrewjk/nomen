@@ -429,11 +429,35 @@ function generate_c_function(
 	);
 
 	// --- Build parameter list ---
+	// A by-value string takes an x-register PAIR. When one starts in x7, the
+	// Nomen call ABI splits it: ptr in x7, len in the first stack slot (see
+	// build_function_call_node's positional slots). AAPCS64 would put a
+	// 16-byte composite that doesn't fit in the remaining registers wholly on
+	// the stack, so the C body would read the len as the ptr. Declare that
+	// one string as its two halves instead — `char *` in x7, `long` on the
+	// stack, exactly where the caller put them — and rebuild it first thing
+	// in the body. (Later params are on the stack on both sides, in order.)
+	// The float bridge reshuffles registers in a thunk, so its slots differ;
+	// it keeps the plain declaration.
 	const params = func.params;
 	let param_list = "";
+	let split_string: string | undefined;
+	let slot = 0;
 	for (let i = 0; i < params.length; i++) {
 		if (i > 0) param_list += ", ";
-		param_list += generate_c_param(params[i], status);
+		const param = params[i];
+		const declared = generate_c_param(param, status);
+		const by_value_string =
+			declared === `${companion_type(param.type.name, status)} ${param.name}` &&
+			companion_type(param.type.name, status) === "nomen_string" &&
+			!param.is_variadic;
+		if (by_value_string && slot === 7 && !bridge_c_abi) {
+			split_string = param.name;
+			param_list += `char *_${param.name}_ptr, long _${param.name}_len`;
+		} else {
+			param_list += declared;
+		}
+		slot += by_value_string || param.is_variadic ? 2 : 1;
 	}
 	if (params.length === 0) {
 		param_list += `void`;
@@ -448,6 +472,9 @@ function generate_c_function(
 
 	// --- Function definition ---
 	out += `${return_prefix}${symbol_label}(${param_list})\n{\n`;
+	if (split_string) {
+		out += `nomen_string ${split_string} = { _${split_string}_ptr, _${split_string}_len };\n`;
+	}
 
 	// --- Constructor prologue: _vt install + literal-default seeding ---
 	// The ASM-side struct ctor installs the trait-vtable pointer at offset 0
