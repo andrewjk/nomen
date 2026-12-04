@@ -39,6 +39,19 @@ greet("Alice")
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("named arguments", () => {
+		const input = `
+func describe = (string name, int count = 1, string unit = "item", out string) {
+    return "\\{name}: \\{count} \\{unit}"
+}
+
+const a = describe("pens")
+const b = describe("pens", unit = "box")
+const c = describe(unit = "crate", name = "pens")
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
 	test("variadic parameters", () => {
 		const input = `
 func sum = (...int numbers, out int) {

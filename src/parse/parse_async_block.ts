@@ -1,3 +1,4 @@
+import add_error from "../add_error.ts";
 import type { AsyncMode } from "../nodes/AsyncBlockNode.ts";
 import AsyncBlockNode from "../nodes/AsyncBlockNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -14,8 +15,9 @@ import get_index from "./utils/get_index.ts";
 import peek_current from "./utils/peek_current.ts";
 
 /**
- * Parse the `(key: value, ...)` options shared by `async(opts) { }` and
- * `async name = Nursery(opts) { }`. Mutates `timeout`/`mode` from the closure.
+ * Parse the `(name = value, ...)` options shared by `async(opts) { }` and
+ * `async name = Nursery(opts) { }` — named arguments, as in a call. Mutates
+ * `timeout`/`mode` from the closure.
  */
 function parse_nursery_opts(
 	status: ParseStatus,
@@ -23,14 +25,30 @@ function parse_nursery_opts(
 	mode: (m: AsyncMode) => void,
 ) {
 	while (peek_current(status) !== ")" && peek_current(status) !== "") {
+		const key_start = get_index(status);
 		const key = consume(status);
-		if (!accept(":", status)) break;
+		if (accept(":", status)) {
+			add_error(status, `Name a nursery option with '=': '${key} = …'`, key_start);
+		} else if (!accept("=", status)) {
+			add_error(status, `Nursery options are named: 'timeout = …' or 'mode = race'`, key_start);
+			break;
+		}
 		const value = parse_expression(status);
 		if (key === "timeout") {
-			timeout(value);
-		} else if (key === "mode" && value && value.node_type === "value") {
-			const v = (value as ValueNode).value;
-			if (v === "race" || v === "all") mode(v);
+			if (value) timeout(value);
+		} else if (key === "mode") {
+			const v = value?.node_type === "value" ? (value as ValueNode).value : undefined;
+			if (v === "race" || v === "all") {
+				mode(v);
+			} else {
+				add_error(status, `A nursery's mode is 'all' or 'race'`, value?.start ?? key_start);
+			}
+		} else {
+			add_error(
+				status,
+				`Unknown nursery option '${key}' (the options are 'timeout' and 'mode')`,
+				key_start,
+			);
 		}
 		if (!accept(",", status)) break;
 	}
@@ -46,7 +64,7 @@ export default function parse_async_block(status: ParseStatus) {
 
 	const next = peek_current(status);
 	if (next === "(") {
-		// Backward-compatible unnamed form: async(timeout: N, mode: race) { ... }
+		// Unnamed form: async(timeout = N, mode = race) { ... }
 		accept("(", status);
 		parse_nursery_opts(
 			status,

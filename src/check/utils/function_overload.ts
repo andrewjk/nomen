@@ -5,6 +5,7 @@ import FunctionNode from "../../nodes/FunctionNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { has_named_args, named_arg_slots } from "./named_args.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -59,6 +60,7 @@ export function find_function_by_params(
 	functions: FunctionNode[],
 	name: string,
 	arg_types: Type[],
+	arg_names?: (string | undefined)[],
 ): FunctionNode | undefined {
 	// The private field-wise `#init` a synthesized `copy()` builds with is
 	// bound by that call directly (check_function_call_node), never by
@@ -66,6 +68,21 @@ export function find_function_by_params(
 	const candidates = functions.filter((f) => f.name === name && !f.is_copy_shell_init);
 	if (candidates.length === 0) return undefined;
 	if (candidates.length === 1) return candidates[0];
+
+	// Named arguments: a candidate fits when every name is one of its
+	// parameters and its other parameters are filled by position or have
+	// defaults; argument types are compared against the slot each fills.
+	if (has_named_args(arg_names)) {
+		const fitting: FunctionNode[] = [];
+		for (const func of candidates) {
+			const params = func.params.filter((p) => !p.is_self_param);
+			const slots = named_arg_slots(params, arg_names!, arg_types.length, name);
+			if (typeof slots === "string") continue;
+			fitting.push(func);
+			if (slots.every((slot, i) => types_match(params[slot].type, arg_types[i]))) return func;
+		}
+		return fitting[0] ?? candidates[candidates.length - 1];
+	}
 
 	for (const func of candidates) {
 		const params = func.params.filter((p) => !p.is_self_param);

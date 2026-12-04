@@ -1,0 +1,5 @@
+a: 1 item
+b: 1 box
+c: 3 crate
+6
+3

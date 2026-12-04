@@ -336,9 +336,9 @@ async {
 	Thread(fetch_one(done, "A")).start()
 }
 
-async(mode: race, timeout: 500) { }
+async(mode = race, timeout = 500) { }
 
-async pool = Nursery(timeout: 2000) {
+async pool = Nursery(timeout = 2000) {
 	pool.start(Thread(work()))
 }
 

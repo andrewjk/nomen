@@ -17,7 +17,7 @@ import { allocate_stack_space } from "./utils/stack_var.ts";
  * helper, which writes the future pointer and bumps the count.
  *
  * At block exit, the nursery waits on every future, then releases its
- * reference. If a timeout is specified (`async(timeout: N) { ... }`), the
+ * reference. If a timeout is specified (`async(timeout = N) { ... }`), the
  * join loop uses timed waits; when the deadline expires, remaining tasks are
  * cancelled.
  *

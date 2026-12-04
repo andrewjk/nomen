@@ -68,6 +68,7 @@ import {
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import bind_named_args, { has_named_args } from "./utils/named_args.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
 import {
 	is_class_type,
@@ -318,7 +319,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				}
 				const mono = monomorphize(struct, node.type_args, status);
 				if (mono) {
-					func = find_function_by_params(mono.functions, "#init", arg_types);
+					func = find_function_by_params(mono.functions, "#init", arg_types, node.param_names);
 					if (func) {
 						const type = new Type(struct.name);
 						type.type_args = node.type_args;
@@ -340,7 +341,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				if (inferred) {
 					const mono = monomorphize(struct, inferred, status);
 					if (mono) {
-						func = find_function_by_params(mono.functions, "#init", arg_types);
+						func = find_function_by_params(mono.functions, "#init", arg_types, node.param_names);
 						if (func) {
 							const type = new Type(struct.name);
 							type.type_args = inferred;
@@ -354,7 +355,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 					}
 				}
 				if (!func) {
-					func = find_function_by_params(struct.functions, "#init", arg_types);
+					func = find_function_by_params(struct.functions, "#init", arg_types, node.param_names);
 					if (func) {
 						const type = new Type(struct.name);
 						node.type = type;
@@ -390,7 +391,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 						: expected_mono?.source_type_args;
 				const target = expected_args ? monomorphize(struct, expected_args, status) : null;
 				if (target) {
-					func = find_function_by_params(target.functions, "#init", arg_types);
+					func = find_function_by_params(target.functions, "#init", arg_types, node.param_names);
 					if (func) {
 						const type = new Type(struct.name);
 						type.type_args = expected_args;
@@ -419,7 +420,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 					return false;
 				}
 			} else {
-				func = find_function_by_params(struct.functions, "#init", arg_types);
+				func = find_function_by_params(struct.functions, "#init", arg_types, node.param_names);
 				if (func) {
 					const type = new Type(struct.name);
 					type.type_args = node.type_args;
@@ -584,6 +585,10 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				add_error(status, `Unknown enum case: .${case_name} on ${expected.name}`, node.start);
 				return false;
 			}
+			if (has_named_args(node.param_names)) {
+				add_error(status, `Enum case .${case_name} takes its arguments by position`, node.start);
+				return false;
+			}
 			if (enum_case.params.length !== node.params.length) {
 				add_error(
 					status,
@@ -632,6 +637,9 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		return false;
 	}
 
+	// Named arguments go into parameter order before a generic function's
+	// type arguments are inferred from them.
+	if (!bind_named_args(node, func, status)) return false;
 	if (func.is_generic) {
 		const specialized = specialize_function(func, node, status);
 		if (specialized) {

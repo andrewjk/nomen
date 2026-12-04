@@ -213,7 +213,7 @@ targets.
   `Task.set_pool_size(n)` before the first spawn) and grows on demand up to 64 workers when every worker is busy, preventing deadlocks from nested
   spawns. Drains and joins all workers at process exit;
   `Task.shutdown_pool()` does this explicitly.
-- **Cancellation scopes** — `async(timeout: N)` where N is milliseconds.
+- **Cancellation scopes** — `async(timeout = N)` where N is milliseconds.
   Deadline computed before the nursery body runs; `__nomen_future_timedwait()`
   uses `pthread_cond_timedwait` with an absolute deadline. On expiry,
   remaining tasks are cancelled (cancel_flag set) and then waited on to
@@ -223,14 +223,14 @@ targets.
   observes cancellation hangs its join instead: the documented
   kill-trampoline gap (see FOLLOWUP.md), a liveness hole, not a soundness
   one.
-- **Race mode** — `async(mode: race) { ... }` exits as soon as the first
+- **Race mode** — `async(mode = race) { ... }` exits as soon as the first
   spawned task completes (or the timeout fires); remaining tasks are
   cancelled and joined to completion. Default mode is `all`. Implemented via
   `__nomen_nursery_race_wait`, which polls each future's done flag every 1ms.
 - **Nursery escape hatch** — a named `async` block (`async pool { }`) binds a
   `Nursery`-typed variable the caller passes with `ref`;
   `name.start(Thread(fn(args)))` spawns into that nursery. Config rides on
-  the declaration: `async pool = Nursery(timeout: N, mode: race) { }`.
+  the declaration: `async pool = Nursery(timeout = N, mode = race) { }`.
 
 ## Foundations
 

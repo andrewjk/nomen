@@ -514,7 +514,7 @@ static void __nomen_pool_submit(struct nomen_closure *task) {
 	pthread_cond_signal(&__nomen_pool_cv);
 	pthread_mutex_unlock(&__nomen_pool_mu);
 }
-// Race-mode helpers: used by async(mode: race) to wait until any one future
+// Race-mode helpers: used by async(mode = race) to wait until any one future
 // in a nursery completes (or the deadline expires). Returns 1 if any future
 // is done, 0 if the deadline hit. Polls every 1ms — the latency/cost
 // tradeoff favors simplicity over a signaling mechanism.

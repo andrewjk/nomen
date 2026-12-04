@@ -20,7 +20,7 @@ import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
  * task may hold pointers into those locals (e.g. a Channel declared in the
  * nursery), so they must stay alive until every task has finished.
  *
- * If a timeout is specified (`async(timeout: N) { ... }`), the join loop
+ * If a timeout is specified (`async(timeout = N) { ... }`), the join loop
  * uses timed waits. When the deadline expires, remaining tasks are cancelled
  * and the nursery exits.
  *

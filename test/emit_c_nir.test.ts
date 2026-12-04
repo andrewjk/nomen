@@ -802,7 +802,7 @@ func probe = (int v, out int) {
 }
 func nursery_flow = (out int) {
     var int total = 0
-    async(timeout: 2000) {
+    async(timeout = 2000) {
         Thread(probe(1)).start()
         if total == 0 {
             total = total + 40

@@ -114,7 +114,7 @@ func blocked = (Channel<uint64> ch) {
 
 pub func main = () {
 	var ch = Channel<uint64>()
-	async(timeout: 50) {
+	async(timeout = 50) {
 		// No wait here: the block's deadline is enforced at its join, and the
 		// join cancels the parked fiber (which then observes cancellation).
 		Coroutine(blocked(ch)).start()
@@ -248,7 +248,7 @@ pub func main = () {
 		await build_and_check_output(input, "fiber_p2_cancel_wake", "fiber woke\n", true);
 	});
 
-	test("async(mode: race) exits on the first fiber and cancels the loser", async () => {
+	test("async(mode = race) exits on the first fiber and cancels the loser", async () => {
 		const input = `
 import System
 
@@ -269,7 +269,7 @@ func slow = (Channel<uint64> ch) {
 
 pub func main = () {
 	var ch = Channel<uint64>()
-	async(mode: race) {
+	async(mode = race) {
 		Coroutine(slow(ch)).start()
 		Coroutine(quick(ch)).start()
 	}

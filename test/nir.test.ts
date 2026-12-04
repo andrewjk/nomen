@@ -202,7 +202,7 @@ pub func nir_demo_ir = (out float) {
     }
     const point = [x = 4, y = 5]
     Console.write("\\{point.x}")
-    async(timeout: 50) {
+    async(timeout = 50) {
         Thread(nir_worker_ir(1)).start()
         Thread(nir_worker_ir(2)).start()
     }

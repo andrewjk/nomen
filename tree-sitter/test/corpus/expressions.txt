@@ -393,7 +393,7 @@ Named and borrowed arguments
 
 make_five(ref num)
 run_fetch(mv done)
-Nursery(timeout: 2000, mode: race)
+Nursery(timeout = 2000, mode = race)
 
 --------------------------------------------------------------------------------
 
@@ -509,3 +509,27 @@ name = label(id) ?? return "none"
       (return_statement
         (string
           (string_content))))))
+
+================================================================================
+Named arguments in a call
+================================================================================
+
+describe("c", unit = "crate", count = ref n)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (expression_statement
+    (call_expression
+      (identifier)
+      (argument_list
+        (string
+          (string_content))
+        (named_argument
+          (identifier)
+          (string
+            (string_content)))
+        (named_argument
+          (identifier)
+          (unary_expression
+            (identifier)))))))

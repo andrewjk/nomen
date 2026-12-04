@@ -246,6 +246,9 @@ func add = (int a, int b, out int) => a + b   // expression body
 func greet = (string name) {                  // block body; out void omitted
 	Console.write("hi \{name}\n")
 }
+func pad = (string s, int width = 8, char fill = ' ', out string) { ... }
+pad("x", fill = '.')                          // named args: after positional ones, any order
+
 pub func main = (Init init) { ... }           // program entry point
 ```
 

@@ -77,6 +77,7 @@ import {
 	parse_interp_name,
 } from "./utils/interp_arg_kinds.ts";
 import is_visible from "./utils/is_visible.ts";
+import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
 	decl_is_builtin_scoped,
@@ -349,6 +350,9 @@ export default function check_function_call(
 	// FunctionNode (overloads, monos) — used for the hidden string-length
 	// companion params (`ParameterNode.hidden_len`). Non-enumerable by
 	// design (see set_resolved_function).
+	// Named arguments (`f(1, timeout = 500)`) move into parameter order
+	// before anything reads the arguments by position.
+	if (!bind_named_args(node, func, status)) return false;
 	set_resolved_function(node, func);
 	lint_regex_entry_pattern(node, func, status);
 	lint_deprecated_call(node, func, status);

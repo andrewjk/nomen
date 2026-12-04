@@ -2363,6 +2363,31 @@ greet()        // "Hello, world!"
 greet("Alice") // "Hello, Alice!"
 ```
 
+#### Named Arguments
+
+An argument can name the parameter it fills: `name = value`. Named arguments
+come after any positional ones and may be in any order, and a parameter with a
+default can be skipped while a later one is named. `ref` and `mv` go on the
+value: `bump(n = ref count)`.
+
+```
+func describe = (string name, int count = 1, string unit = "item", out string) {
+    return "\{name}: \{count} \{unit}"
+}
+
+describe("pens")                          // "pens: 1 item"
+describe("pens", unit = "box")            // "pens: 1 box"
+describe(unit = "crate", name = "pens")   // "pens: 1 crate"
+```
+
+Names work on direct calls: functions, methods and constructors (`Span(hi = 5,
+lo = 1)`). A function value's parameter names aren't part of its type, so a
+call through one — a `func` parameter or variable, or a lambda — takes its
+arguments by position. Errors: an unknown name, a parameter given twice, a
+positional argument after a named one, a required parameter left out, and
+named arguments on a variadic function. A parameter's name is part of a `pub`
+function's interface: renaming it breaks callers that name it.
+
 #### Variadic Parameters
 
 Functions can accept a variable number of arguments using `...` before the parameter type. Inside the function, the variadic parameter is treated as an array:
@@ -5929,27 +5954,27 @@ waits on a channel message, a lock release, or a task result that only code
 after the block would provide results in a deadlock and should instead be
 received inside the block, or the consumer passed in.
 
-A nursery can have a timeout: `async(timeout: N) { ... }` where `N` is the
+A nursery can have a timeout: `async(timeout = N) { ... }` where `N` is the
 timeout in milliseconds. The deadline is computed before the nursery body
 runs. When the deadline expires, remaining tasks are cancelled cooperatively
 (their `cancel_flag` is set), and the nursery waits briefly for them to observe
 the cancellation before joining.
 
 ```
-async(timeout: 500) {
+async(timeout = 500) {
     Thread(long_running(0)).start()
     // if long_running doesn't finish within 500ms, it is cancelled
 }
 ```
 
-A nursery can also run in race mode: `async(mode: race) { ... }`. The nursery
+A nursery can also run in race mode: `async(mode = race) { ... }`. The nursery
 exits as soon as the _first_ spawned task completes (or the timeout fires);
 the remaining tasks are cancelled cooperatively and joined before the block
 exits. The default mode is `all`, which waits for every task. Options may be
-combined: `async(mode: race, timeout: 500)`.
+combined: `async(mode = race, timeout = 500)`.
 
 ```
-async(mode: race) {
+async(mode = race) {
     Thread(fetch_from_cache(key)).start()
     Thread(fetch_from_db(key)).start()
     // exits as soon as either task completes; the loser is cancelled
@@ -6010,7 +6035,7 @@ async pool { … }
 A named nursery may be configured (timeout, race mode) with `= Nursery(...)`:
 
 ```
-async pool = Nursery(timeout: 2000, mode: race) {
+async pool = Nursery(timeout = 2000, mode = race) {
     pool.start(Thread(fetch_from_cache(key)))
     pool.start(Thread(fetch_from_db(key)))
 }

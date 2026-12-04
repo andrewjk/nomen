@@ -1231,3 +1231,23 @@ also the deadlock detector's `__nomen_timers_pending` check), so a
 `receive_for` would call it from the channel's receive loop instead of
 `__nomen_fiber_waitq_park`. Until then, add the one channel to a
 `ChannelSet` and use `wait_for`.
+
+## C: interpolating a string parameter into a field inside `#init`
+
+`#init = (ref self, string prefix, int n = 1) { self.text = "\{prefix}\{n}" }`
+on an `mv struct` with `mv string text = ""` emits
+`nomen_string _nomen_strfield_1 = unsigned char _mv_owns__param_0 … = 0;`
+in the C init body: the interpolation's hoisted statements land inside the
+field temp's initializer, and clang rejects it. It needs no overload and no
+named arguments (`Label("p", 4)` fails the same way). Seen while writing
+test/named_args.test.ts, which now assigns `prefix.copy()` instead.
+
+## Overload resolution ignores defaults for positional calls
+
+With `#init(int n)` and `#init(string prefix, int n = 1)`, `Label("q")`
+picks `#init(int n)` (the only one-argument arity) and reports a type
+mismatch: `find_function_by_params` matches by exact argument count, so a
+defaulted trailing parameter never makes a candidate fit. Named calls go
+through `named_arg_slots`, which does allow defaults (`Label(prefix = "q")`
+works), so the positional path could reuse it: a candidate fits when the
+arguments fill its leading parameters and the rest have defaults.

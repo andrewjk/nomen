@@ -63,6 +63,7 @@ import {
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import is_visible from "./utils/is_visible.ts";
+import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
 	decl_is_builtin_scoped,
@@ -1070,7 +1071,7 @@ export function check_access_function_node(
 	let func: FunctionNode | undefined;
 	if (struct) {
 		const arg_types = overload_arg_types(node.params, status);
-		func = find_function_by_params(struct.functions, node.name, arg_types);
+		func = find_function_by_params(struct.functions, node.name, arg_types, node.param_names);
 	}
 
 	if (!func) {
@@ -1637,6 +1638,9 @@ export function check_access_function_node(
 	// A generic method (`func map<U> = (self, ...)`) specializes per call:
 	// its own type parameters bind from the call, and the clone is checked
 	// as an ordinary method of the struct.
+	// Named arguments go into parameter order before a generic method's type
+	// arguments are inferred from them.
+	if (func && !bind_named_args(node, func, status)) return false;
 	if (func && func.type_params.length > 0 && struct) {
 		const specialized = specialize_method(func, struct, node, status);
 		if (!specialized) return false;

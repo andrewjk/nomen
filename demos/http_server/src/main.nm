@@ -191,7 +191,7 @@ pub func main = (Init init) {
 	// accept loop, whose own nursery drains the in-flight requests before it
 	// returns. "Stop accepting, finish what you started" falls out of the
 	// block structure — no flags, no thread bookkeeping.
-	async(mode: race) {
+	async(mode = race) {
 		Coroutine(accept_loop(ref listener, server)).start()
 		Coroutine(wait_for_stop(server)).start()
 	}

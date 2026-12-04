@@ -173,14 +173,15 @@ pub func double = (int x) => x * 2
 Console.write("\{add(1, 2)}")
 ```
 
-Default parameters are supported:
+Default parameters are supported, and arguments can be named:
 
 ```nomen
-func greet = (string name = "world") {
-    Console.write("Hello, \{name}!")
+func greet = (string name = "world", string greeting = "Hello") {
+    Console.write("\{greeting}, \{name}!")
 }
-greet()         // "Hello, world!"
-greet("Alice")  // "Hello, Alice!"
+greet()                  // "Hello, world!"
+greet("Alice")           // "Hello, Alice!"
+greet(greeting = "Hi")   // "Hi, world!"
 ```
 
 As are variadic parameters:
@@ -1140,7 +1141,7 @@ pub func main = () {
 }
 ```
 
-Nurseries can take a `timeout` (milliseconds) and a `mode` — `async(mode: race)`
+Nurseries can take a `timeout` (milliseconds) and a `mode` — `async(mode = race)`
 exits as soon as the first task finishes. Tasks communicate by moving `Sendable`
 values, directly or through a typed `Channel<T>`, and respond to cancellation by
 polling `Task.current_cancelled()`:

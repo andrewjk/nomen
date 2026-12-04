@@ -13,7 +13,7 @@
 // invariant: the block cannot exit until every spawned task, including those
 // spawned through a passed Nursery, has finished).
 //
-// Config rides on the declaration: `async pool = Nursery(timeout: 2000) { }`.
+// Config rides on the declaration: `async pool = Nursery(timeout = 2000) { }`.
 //
 // `name.spawn(fn(args))` is special-cased by the compiler (it needs the spawn
 // trampoline machinery), so it is NOT a regular method declared here. The
@@ -23,7 +23,7 @@
  * A handle to a named `async` block (`async pool { … }`), for spawning tasks into it from
  * another function: pass it with `ref` and call `pool.spawn(work(n))`. The block waits for
  * every task spawned into it before it exits. Options go on the declaration, as in
- * `async pool = Nursery(timeout: 2000) { … }`.
+ * `async pool = Nursery(timeout = 2000) { … }`.
  **/
 pub struct Nursery: Sendable {
 	/**

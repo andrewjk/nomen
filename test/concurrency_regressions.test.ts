@@ -98,7 +98,7 @@ func shout = (string key, out string) {
 }
 
 pub func main = () {
-	async(mode: race) {
+	async(mode = race) {
 		Thread(shout("a")).start()
 		Thread(shout("b")).start()
 	}
@@ -134,7 +134,7 @@ pub func main = () {
 	async {
 		var z = Thread(shout("e")).start()
 	}
-	async(mode: race) {
+	async(mode = race) {
 		Coroutine(() => shout("f")).start()
 		var g = Coroutine(() => shout("g")).start()
 		Console.write_line(g.result())
@@ -422,7 +422,7 @@ func receiver = (Channel<uint64> ch) {
 
 pub func main = () {
 	var ch = Channel<uint64>()
-	async(timeout: 300) {
+	async(timeout = 300) {
 		Thread(never_sends(ch)).start()
 		Thread(receiver(ch)).start()
 	}

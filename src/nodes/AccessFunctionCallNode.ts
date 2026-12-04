@@ -31,6 +31,13 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 * wrapper slots down to their `value`s; JS maps each to it.
 	 */
 	unwrap_to_array?: boolean;
+	/**
+	 * Names written at the call site (`f(1, timeout = 500)`), one slot per
+	 * argument: undefined for a positional argument. Set by the parser and
+	 * cleared once the checker has put the arguments in parameter order
+	 * (bind_named_args), so passes after the check never see it.
+	 */
+	param_names?: (string | undefined)[];
 	ref_param_indices?: number[];
 	move_param_indices?: number[];
 	/**

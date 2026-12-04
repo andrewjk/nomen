@@ -191,7 +191,7 @@ func busy = (uint64 arg) {
 	Console.write_line("done")
 }
 
-async(timeout: 50) {
+async(timeout = 50) {
 	Thread(busy(0)).start()
 }
 `;
@@ -565,7 +565,7 @@ func work = (uint64 arg) {
 	Console.write_line("ran")
 }
 
-async pool = Nursery(timeout: 1000) {
+async pool = Nursery(timeout = 1000) {
 	Thread(work(0)).start()
 }
 `;
@@ -574,7 +574,7 @@ async pool = Nursery(timeout: 1000) {
 });
 
 describe("async race mode", () => {
-	test("async(mode: race) exits on first completion and cancels the rest", async () => {
+	test("async(mode = race) exits on first completion and cancels the rest", async () => {
 		const input = `
 import System
 
@@ -596,7 +596,7 @@ func slow = (Channel<uint64> ch) {
 pub func main = () {
 	var ch = Channel<uint64>()
 
-	async(mode: race) {
+	async(mode = race) {
 		Thread(slow(ch)).start()
 		Thread(quick(ch)).start()
 	}
@@ -612,7 +612,7 @@ pub func main = () {
 		await build_and_check_output(input, "async_race_first", "quick won\n", true);
 	});
 
-	test("async(mode: race, timeout: N) exits on first completion or timeout", async () => {
+	test("async(mode = race, timeout = N) exits on first completion or timeout", async () => {
 		const input = `
 import System
 
@@ -630,7 +630,7 @@ func slow = (Channel<uint64> ch) {
 pub func main = () {
 	var ch = Channel<uint64>()
 
-	async(mode: race, timeout: 50) {
+	async(mode = race, timeout = 50) {
 		Thread(slow(ch)).start()
 	}
 
@@ -648,9 +648,9 @@ pub func main = () {
 		await build_and_check_output(input, "async_race_timeout", "ok\n", true);
 	});
 
-	test("async(mode: race) with no tasks is a no-op", async () => {
+	test("async(mode = race) with no tasks is a no-op", async () => {
 		const input = `
-async(mode: race) {
+async(mode = race) {
 }
 
 Console.write_line("done")

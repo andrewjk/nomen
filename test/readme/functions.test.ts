@@ -13,12 +13,13 @@ pub func double = (int x, out int) => x * 2
 
 Console.write("\\{add(1, 2)}")
 
-func greet = (string name = "world") {
-    Console.write("Hello, \\{name}!")
+func greet = (string name = "world", string greeting = "Hello") {
+    Console.write("\\{greeting}, \\{name}!")
 }
 
 greet()
 greet("Alice")
+greet(greeting = "Hi")
 
 func sum = (...int numbers, out int) {
     var total = 0

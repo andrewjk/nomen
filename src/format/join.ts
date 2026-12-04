@@ -6,7 +6,8 @@ import type { Piece } from "./scan.ts";
 // uses the canonical set in src/keywords.ts.
 export { KEYWORDS };
 // Keywords that open a call or declaration and so bind tightly to `(` with no
-// space: `func f(...)`, `struct S(...)`, `cast x as int`, `panic("...")`.
+// space: `func f(...)`, `struct S(...)`, `cast x as int`, `panic("...")`,
+// `async(timeout = 500)`.
 // Control-flow keywords (`if`, `while`, `return`, ...) keep a space: `if (...)`.
 const CALL_KEYWORDS = new Set([
 	"func",
@@ -18,6 +19,7 @@ const CALL_KEYWORDS = new Set([
 	"cast",
 	"panic",
 	"todo",
+	"async",
 ]);
 
 const NO_SPACE_BEFORE = new Set([",", ";", ")", "]", ":", "?", "::"]);

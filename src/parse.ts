@@ -706,7 +706,7 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		}
 	}
 
-	// A named `async` block (`async pool { }`, `async(timeout: N)`) binds a
+	// A named `async` block (`async pool { }`, `async(timeout = N)`) binds a
 	// Nursery capability WITHOUT the source naming the type — the binding is
 	// compiler syntax, invisible to the token scan above by construction —
 	// so `async` implies the Nursery import. (ASYNC.md: the old

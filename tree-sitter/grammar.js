@@ -420,8 +420,8 @@ module.exports = grammar({
 				field("body", $.block),
 			),
 
-		// `async { … }`, `async(timeout: 500) { … }`, `async pool { … }`,
-		// `async pool = Nursery(mode: race) { … }`
+		// `async { … }`, `async(timeout = 500) { … }`, `async pool { … }`,
+		// `async pool = Nursery(mode = race) { … }`
 		async_block: ($) =>
 			seq(
 				"async",
@@ -742,7 +742,7 @@ module.exports = grammar({
 
 		_argument: ($) => choice($._expression, $.named_argument),
 
-		named_argument: ($) => seq(field("name", $.identifier), ":", field("value", $._expression)),
+		named_argument: ($) => seq(field("name", $.identifier), "=", field("value", $._expression)),
 
 		member_expression: ($) =>
 			prec(
