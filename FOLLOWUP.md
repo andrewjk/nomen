@@ -936,17 +936,6 @@ explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
-## JS: block-local structs used before their declaration
-
-In a function body, a struct declared after the code that first constructs
-it compiles on aarch64/C but fails on the JS backend with
-`ReferenceError: Cannot access 'Value_type' before initialization`: the
-`const Value_type` is emitted at the struct's position, after the use. Seen
-with the test harness (which wraps a whole program in `main`, so every
-struct is block-local), e.g. the "static factory call" test in
-test/followup_regressions.test.ts. Hoisting block-local type descriptors to
-the top of their block would fix it.
-
 ## Method-call result stored into an mv-struct field leaks the old value
 
 On aarch64, `s.input = v.deep_copy()` (a user METHOD returning a value mv

@@ -1263,9 +1263,7 @@ mv struct Value {
 	}
 }
 `;
-		// No js: block-local structs used before their declaration hit the
-		// `X_type` const's temporal dead zone (FOLLOWUP).
-		await build_and_check_output(input, "factory_field_type", "7");
+		await build_and_check_output(input, "factory_field_type", "7", false, { js: true });
 	});
 
 	test("a custom #init with mv and ref params reads the ref param", async () => {

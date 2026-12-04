@@ -87,7 +87,12 @@ export function emit_function_statements(statements: BaseNode[], status: BuildSt
 	status.function_iife_base = status.value_iife_depth ?? 0;
 	status.nonlocal_return_used = false;
 	const start = status.code.length;
-	for (const statement of statements) stmt(statement, status);
+	// A block-local struct's `X_type` descriptor is a `const`: emit the
+	// block's structs first, so code above the declaration (the test harness
+	// wraps a whole program in `main`) doesn't hit its temporal dead zone.
+	// The descriptor only names method functions, which hoist anyway.
+	for (const statement of statements) if (statement.node_type === "struct") stmt(statement, status);
+	for (const statement of statements) if (statement.node_type !== "struct") stmt(statement, status);
 	if (status.nonlocal_return_used) {
 		const pad = "\t".repeat(status.indent);
 		const body = status.code.slice(start);
