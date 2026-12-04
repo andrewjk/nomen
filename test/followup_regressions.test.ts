@@ -1895,6 +1895,43 @@ pub func main = () {
 		});
 	});
 
+	test("a view string concatenates on C", async () => {
+		// C passed the \`nomen_view\` operand straight to \`string_add\`
+		// (a clang error).
+		const input = `
+import System
+
+mv struct Holder {
+	mv string msg
+}
+
+func mk = (view string name, out Holder) {
+	return Holder("unknown message " + name)
+}
+
+func joined = (view string a, view string b, out string) {
+	const s = a + "-" + b
+	return s + a
+}
+
+pub func main = () {
+	const h = mk("abc")
+	Console.write_line(h.msg)
+	Console.write_line(joined("x", "yz"))
+}
+`;
+		await build_and_check_output(
+			input,
+			"view_string_concat",
+			"unknown message abc\nx-yzx\n",
+			true,
+			{
+				audit: true,
+				js: true,
+			},
+		);
+	});
+
 	test("forwarding a null nullable struct keeps the null", async () => {
 		// aarch64 returned a non-null garbage value when \`glue\` forwarded
 		// \`classify\`'s null (fixed with the nullable-call-return forwarding).

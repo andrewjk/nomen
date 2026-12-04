@@ -819,6 +819,16 @@ function build_nullable_has(node: any, status: BuildStatus): string {
 
 function build_operand(node: any, status: BuildStatus) {
 	const param_type = type_from_value_node(node);
+	// A `view string` operand of a string operator (`"a" + name`): the
+	// operator takes `nomen_string`, so widen the view's (ptr, len) pair —
+	// a borrow, which the operator only reads.
+	if (param_type?.name === "string" && param_type.is_view && !param_type.is_array) {
+		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+		status.code += `({ nomen_view _vw_${id} = `;
+		build_node(node, status);
+		status.code += `; (nomen_string){ (char*)_vw_${id}.ptr, _vw_${id}.len }; })`;
+		return;
+	}
 	const is_struct =
 		status.structs.find((s) => s.name === param_type.name && !s.is_simple_type) ||
 		status.traits.find((t) => t.name === param_type.name);
