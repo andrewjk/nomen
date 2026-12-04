@@ -48,13 +48,32 @@ interface TokenizeStatus {
 	tokens: Token[];
 	/** Set by consume_string when the string it just scanned never closed. */
 	unterminated?: boolean;
+	/** Every block comment's extent, when the caller asked for them. */
+	block_comments?: BlockComment[];
 }
 
-export default function tokenize(input: string, preserve_source = false): Token[] {
+/**
+ * A `/* ... *\/` comment's extent. `nested_at` is the first `/*` inside it
+ * (block comments nest, so an inner opener needs its own close); `closed` is
+ * false when the input ended first.
+ */
+export interface BlockComment {
+	start: number;
+	end: number;
+	closed: boolean;
+	nested_at?: number;
+}
+
+export default function tokenize(
+	input: string,
+	preserve_source = false,
+	block_comments?: BlockComment[],
+): Token[] {
 	let status: TokenizeStatus = {
 		i: 0,
 		start: 0,
 		tokens: [],
+		block_comments,
 	};
 
 	for (status.i = 0; status.i < input.length; status.i++) {
@@ -534,16 +553,20 @@ function consume_comment(input: string, status: TokenizeStatus) {
 
 function consume_block_comment(input: string, status: TokenizeStatus) {
 	let depth = 0;
+	let nested_at: number | undefined;
 	for (let j = status.i; j < input.length; j++) {
 		if (input[j] === "/" && input[j + 1] === "*") {
+			if (depth > 0 && nested_at === undefined) nested_at = j;
 			depth += 1;
 		} else if (input[j] === "*" && input[j + 1] === "/") {
 			depth -= 1;
 			if (depth === 0) {
+				status.block_comments?.push({ start: status.i, end: j + 2, closed: true, nested_at });
 				return j + 2;
 			}
 		}
 	}
+	status.block_comments?.push({ start: status.i, end: input.length, closed: false, nested_at });
 	return input.length - 1;
 }
 

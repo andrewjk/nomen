@@ -15,6 +15,11 @@ object-oriented, and functional paradigms.
    /* nested comments supported */ */
 ```
 
+Because block comments nest, every `/*` inside one needs its own `*/`. A
+comment that never closes, or runs past the end of its file, is an error
+reported at the stray `/*` (`cluster/*` in a doc comment is the usual
+culprit).
+
 A `/** ... */` block comment immediately before a declaration is a **doc
 comment**: `nomen docs` attaches it to the following struct, trait, enum,
 bitset, function, field, enum case or bitset flag and renders it into a

@@ -12,7 +12,7 @@ import { package_containing, packages_for, type ProjectPackages } from "./packag
 import parse_statement from "./parse/parse_statement.ts";
 import type ParseStatus from "./parse/ParseStatus.ts";
 import lower_early_exits from "./parse/utils/lower_early_exits.ts";
-import tokenize from "./tokenize.ts";
+import tokenize, { type BlockComment } from "./tokenize.ts";
 import type CompileError from "./types/CompileError.ts";
 import type ParseResult from "./types/ParseResult.ts";
 import type Token from "./types/Token.ts";
@@ -45,7 +45,8 @@ export default function parse(
 		}
 	}
 
-	const tokens = tokenize(source);
+	const block_comments: BlockComment[] = [];
+	const tokens = tokenize(source, false, block_comments);
 
 	// The file table (docs/SCOPING.md): index 0 is the entry context; every
 	// `// file://` marker in the source opens the next file. Declarations are
@@ -86,6 +87,8 @@ export default function parse(
 			);
 		}
 	}
+
+	report_runaway_block_comments(source, block_comments, user_source_length, status);
 
 	parse_statement(status);
 
@@ -879,4 +882,35 @@ function format_errors(source: string, errors: CompileError[], root: RootNode) {
 	}
 
 	return errors;
+}
+
+/**
+ * A block comment in the program's source that never closes, or that runs
+ * past its file (into the next `// file://` file or the appended library),
+ * swallows everything after it. Block comments nest, so the usual cause is a
+ * `/*` inside the comment's text (`cluster/*` in a doc comment) opening an
+ * inner comment that wants its own close.
+ */
+function report_runaway_block_comments(
+	source: string,
+	comments: BlockComment[],
+	user_source_length: number,
+	status: ParseStatus,
+): void {
+	for (const c of comments) {
+		if (c.start >= user_source_length) continue;
+		const marker = source.indexOf("\n// file://", c.start);
+		const runs_past = !c.closed || c.end > user_source_length || (marker >= 0 && marker < c.end);
+		if (!runs_past) continue;
+		const file_end = Math.min(user_source_length, marker >= 0 ? marker : user_source_length);
+		if (c.nested_at !== undefined && c.nested_at < file_end) {
+			add_error(
+				status,
+				"Unterminated block comment --> block comments nest, and this `/*` opens an inner comment; close it with `*/` or reword it",
+				c.nested_at,
+			);
+		} else {
+			add_error(status, "Unterminated block comment --> close it with `*/`", c.start);
+		}
+	}
 }
