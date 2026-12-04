@@ -397,6 +397,73 @@ pub func main = () {
 		});
 	});
 
+	test("timeouts: a silent server fails Tcp recv, Http and Https with timeout", async () => {
+		const input = `import System
+import System::Stream
+
+// Accept \`count\` connections and hold each open, silent, until the client
+// gives up and closes it.
+func hold = (ref Tcp listener, int count) {
+	var n = 0
+	while n < count; n += 1 {
+		var conn = listener.accept()
+		if conn.fd < 0 {
+			return
+		}
+		var more = conn.recv(512)
+		while more.length > 0 {
+			more = conn.recv(512)
+		}
+		conn.close()
+	}
+}
+
+func outcome = (Result<string, HttpError> r, out string) {
+	var text = "body"
+	match r {
+		case .ok(body) {}
+		case .fail(e) {
+			text = "other"
+			match e {
+				case .timeout -> text = "timeout"
+				case _ {}
+			}
+		}
+	}
+	return text
+}
+
+pub func main = () {
+	var listener = Tcp.listen(18097, 16)
+	if listener.fd < 0 {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		const handler = Fiber(hold(ref listener, 3)).start()
+		var c = Tcp.connect("127.0.0.1", 18097, 2000)
+		c.timeout_ms = 200
+		const got = c.recv(64)
+		Console.write_line("tcp [\\{got}] \\{c.last_error}")
+		c.close()
+		var h = Http()
+		h.timeout_ms = 200
+		Console.write_line("http \\{outcome(h.get("http://127.0.0.1:18097/"))} \\{h.status}")
+		Console.write_line("https \\{outcome(h.get("https://127.0.0.1:18097/"))} \\{h.status}")
+		handler.wait()
+	}
+	listener.close()
+}
+`;
+		await build_and_check_output(
+			input,
+			"http_timeouts",
+			"tcp [] 8\nhttp timeout 0\nhttps timeout 0\n",
+			true,
+			{ audit: true },
+		);
+	});
+
 	test.skipIf(!process.env.NOMEN_NETWORK_TESTS)(
 		"https fetches a public page, and refuses an expired certificate",
 		async () => {

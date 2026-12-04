@@ -50,10 +50,17 @@ pub mv struct Http {
 	 **/
 	// Internal failure code from the most recent request: 0 = success,
 	// 1 = DNS resolution, 2 = socket creation, 3 = connect, 6 = send failed,
-	// 7 = TLS handshake or certificate.
+	// 7 = TLS handshake or certificate, 8 = timed out.
 	// Mirrors Tcp's codes on the connect path; the Result-returning wrappers
 	// map it to HttpError.
 	internal var last_error = 0
+
+	/**
+	 * The longest, in milliseconds, that a request may wait at each step (connecting and
+	 * the handshake, sending, then reading the whole response); 0 (the default) for no
+	 * limit. A request that runs out of time fails with `HttpError.timeout`.
+	 **/
+	pub var timeout_ms = 0
 
 	/**
 	 * The headers `set_header` added, each line ending in CRLF (internal).
@@ -234,6 +241,9 @@ pub mv struct Http {
 			case err == 7 {
 				return HttpError.tls
 			}
+			case err == 8 {
+				return HttpError.timeout
+			}
 			case _ {
 			return HttpError.other
 		}
@@ -304,7 +314,7 @@ pub mv struct Http {
 		// FOLLOWUP.md entry.)
 		var wire = ""
 		if secure {
-			var conn = Tls.connect(host, port)
+			var conn = Tls.connect(host, port, self.timeout_ms)
 			if !conn.is_open() {
 				self.status = 0
 				self.last_error = conn.last_error
@@ -313,11 +323,19 @@ pub mv struct Http {
 			if !conn.send(request) {
 				self.status = 0
 				self.last_error = 6
+				if conn.last_error == 8 {
+					self.last_error = 8
+				}
 				return ""
 			}
 			wire = conn.recv_all()
+			if conn.last_error == 8 {
+				self.status = 0
+				self.last_error = 8
+				return ""
+			}
 		} else {
-			var conn = Tcp.connect(host, port)
+			var conn = Tcp.connect(host, port, self.timeout_ms)
 			if conn.fd < 0 {
 				self.status = 0
 				self.last_error = conn.last_error
@@ -326,9 +344,17 @@ pub mv struct Http {
 			if !conn.send(request) {
 				self.status = 0
 				self.last_error = 6
+				if conn.last_error == 8 {
+					self.last_error = 8
+				}
 				return ""
 			}
 			wire = conn.recv_all()
+			if conn.last_error == 8 {
+				self.status = 0
+				self.last_error = 8
+				return ""
+			}
 		}
 
 		self.last_error = 0

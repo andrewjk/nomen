@@ -32,6 +32,10 @@ pub enum HttpError {
 	 **/
 	case tls
 	/**
+	 * The request took longer than the client's `timeout_ms`.
+	 **/
+	case timeout
+	/**
 	 * Any other failure.
 	 **/
 	case other

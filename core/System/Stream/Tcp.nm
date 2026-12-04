@@ -52,9 +52,16 @@ pub mv struct Tcp {
 	pub var int fd = -1
 	/**
 	 * Why the last operation failed: 0 ok, 1 DNS lookup, 2 socket creation, 3 connect, 4
-	 * listen, 5 closed.
+	 * listen, 5 closed, 8 timed out.
 	 **/
 	pub var last_error = 0
+	/**
+	 * The longest, in milliseconds, that any one `send`, `recv` or `recv_all` call may
+	 * take; 0 (the default) for no limit. A call that runs out of time fails (`send`
+	 * returns false; `recv` and `recv_all` return what had arrived) and sets `last_error`
+	 * to 8.
+	 **/
+	pub var timeout_ms = 0
 
 	/**
 	 * Wrap an existing socket file descriptor.
@@ -135,21 +142,48 @@ pub mv struct Tcp {
 	 * success.
 	 **/
 	pub func connect = (string host, int port, mv out Tcp) {
+		return Tcp.connect(host, port, 0)
+	}
+
+	/**
+	 * Open a connection to `host` on `port`, giving up after `timeout_ms` milliseconds (0
+	 * for no limit; `last_error` is 8 when it ran out of time). The connection's
+	 * `timeout_ms` starts as the same value.
+	 **/
+	pub func connect = (string host, int port, int timeout_ms, mv out Tcp) {
 		var int handle = Tcp.socket_fd()
 		if handle < 0 {
 			var bad = Tcp(-1)
 			bad.last_error = 2
 			return bad
 		}
-		var int err = Tcp.connect_to(handle, host, port)
+		var int err = Tcp.connect_to(handle, host, port, Tcp.deadline_after(timeout_ms))
 		if err != 0 {
 			Tcp.close_fd(handle)
 			var bad = Tcp(-1)
 			bad.last_error = err
 			return bad
 		}
-		return Tcp(handle)
+		var t = Tcp(handle)
+		t.timeout_ms = timeout_ms
+		return t
 	}
+
+	/**
+	 * Low-level: the `now_ms` time `timeout_ms` milliseconds from now, or 0 (no deadline)
+	 * when `timeout_ms` isn't positive.
+	 **/
+	internal func deadline_after = (int timeout_ms, out int) {
+		if timeout_ms <= 0 {
+			return 0
+		}
+		return Tcp.now_ms() + timeout_ms
+	}
+
+	/**
+	 * Low-level: whether `deadline` (from `deadline_after`) has passed.
+	 **/
+	internal func passed = (int deadline, out bool) => deadline != 0 && Tcp.now_ms() >= deadline
 
 	// ---- transferring ----
 
@@ -158,7 +192,12 @@ pub mv struct Tcp {
 	 * cancellation.
 	 **/
 	pub func send = (ref self {}, string data, out bool) {
-		return Tcp.send_all(self.fd, data)
+		const deadline = Tcp.deadline_after(self.timeout_ms)
+		const ok = Tcp.send_all_until(self.fd, data, deadline)
+		if !ok && Tcp.passed(deadline) {
+			self.last_error = 8
+		}
+		return ok
 	}
 
 	/**
@@ -166,7 +205,12 @@ pub mv struct Tcp {
 	 * error, or when cancelled.
 	 **/
 	pub func recv = (ref self {}, int max, mv out string) {
-		return Tcp.recv_some(self.fd, max)
+		const deadline = Tcp.deadline_after(self.timeout_ms)
+		const got = Tcp.recv_some_until(self.fd, max, deadline)
+		if got.length == 0 && Tcp.passed(deadline) {
+			self.last_error = 8
+		}
+		return got
 	}
 
 	/**
@@ -174,7 +218,12 @@ pub mv struct Tcp {
 	 * does).
 	 **/
 	pub func recv_all = (ref self {}, mv out string) {
-		return Tcp.recv_until_close(self.fd)
+		const deadline = Tcp.deadline_after(self.timeout_ms)
+		const got = Tcp.recv_until_close(self.fd, deadline)
+		if Tcp.passed(deadline) {
+			self.last_error = 8
+		}
+		return got
 	}
 
 	// ---- raw helpers (int-shaped, so the wrappers above build the Tcp) ----
@@ -318,7 +367,7 @@ pub mv struct Tcp {
 	 * Low-level: connect the descriptor `handle` to `host`:`port`. Returns 0 on success, or
 	 * an error code (1 DNS lookup, 3 connect).
 	 **/
-	internal func connect_to = (int handle, string host, int port, out int) {
+	internal func connect_to = (int handle, string host, int port, int deadline, out int) {
 		#if META.arch == "c" {
 			#raw {
 				char portstr[16];
@@ -332,7 +381,9 @@ pub mv struct Tcp {
 				freeaddrinfo(res);
 				if (rc == 0) return 0;
 				if (errno != EINPROGRESS) return 3;
-				if (!__nomen_io_wait(handle, 1)) return 3;
+				int ready = __nomen_io_wait_until(handle, 1, deadline);
+				if (ready < 0) return 8;
+				if (ready == 0) return 3;
 				int so_err = 0;
 				socklen_t so_len = sizeof(so_err);
 				if (getsockopt(handle, SOL_SOCKET, SO_ERROR, &so_err, &so_len) < 0) return 3;
@@ -352,7 +403,9 @@ pub mv struct Tcp {
 				freeaddrinfo(res);
 				if (rc == 0) return 0;
 				if (errno != EINPROGRESS) return 3;
-				if (!__nomen_io_wait(handle, 1)) return 3;
+				int ready = __nomen_io_wait_until(handle, 1, deadline);
+				if (ready < 0) return 8;
+				if (ready == 0) return 3;
 				int so_err = 0;
 				socklen_t so_len = sizeof(so_err);
 				if (getsockopt(handle, SOL_SOCKET, SO_ERROR, &so_err, &so_len) < 0) return 3;
@@ -494,7 +547,7 @@ pub mv struct Tcp {
 	/**
 	 * Low-level: receive from the descriptor `handle` until the peer closes.
 	 **/
-	internal func recv_until_close = (int handle, mv out string) {
+	internal func recv_until_close = (int handle, int deadline, mv out string) {
 		#if META.arch == "c" {
 			#raw {
 				long cap = 4096, len = 0;
@@ -511,7 +564,7 @@ pub mv struct Tcp {
 					}
 					if (n == 0) break;
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (!__nomen_io_wait(handle, 0)) break;
+						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) break;
 						continue;
 					}
 					if (errno == EINTR) continue;
@@ -537,7 +590,7 @@ pub mv struct Tcp {
 					}
 					if (n == 0) break;
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (!__nomen_io_wait(handle, 0)) break;
+						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) break;
 						continue;
 					}
 					if (errno == EINTR) continue;

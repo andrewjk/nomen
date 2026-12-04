@@ -48,9 +48,16 @@ pub mv struct Tls {
 	internal var uint64 handle = 0
 	/**
 	 * Why the last operation failed: 0 ok, 1 DNS lookup, 2 socket creation, 3 connect, 7 TLS
-	 * handshake or certificate.
+	 * handshake or certificate, 8 timed out.
 	 **/
 	pub var last_error = 0
+	/**
+	 * The longest, in milliseconds, that any one `send` or `recv_all` call may take; 0 (the
+	 * default) for no limit. A call that runs out of time fails (`send` returns false,
+	 * `recv_all` returns what had arrived), sets `last_error` to 8, and ends the
+	 * connection.
+	 **/
+	pub var timeout_ms = 0
 
 	/**
 	 * Close the connection if it is still open. Runs automatically when the value goes out
@@ -78,7 +85,17 @@ pub mv struct Tls {
 	 * for success.
 	 **/
 	pub func connect = (string host, int port, mv out Tls) {
+		return Tls.connect(host, port, 0)
+	}
+
+	/**
+	 * Open a TLS connection to `host` on `port`, giving up when the connection and
+	 * handshake take more than `timeout_ms` milliseconds (0 for no limit; `last_error` is
+	 * 8 when it ran out of time). The connection's `timeout_ms` starts as the same value.
+	 **/
+	pub func connect = (string host, int port, int timeout_ms, mv out Tls) {
 		var t = Tls()
+		const deadline = Tcp.deadline_after(timeout_ms)
 		// Network.framework connects by itself; elsewhere the handshake runs over
 		// a Tcp socket that the TLS handle takes over.
 		var fd = -1
@@ -88,14 +105,14 @@ pub mv struct Tls {
 				t.last_error = 2
 				return t
 			}
-			const connect_err = Tcp.connect_to(fd, host, port)
+			const connect_err = Tcp.connect_to(fd, host, port, deadline)
 			if connect_err != 0 {
 				Tcp.close_fd(fd)
 				t.last_error = connect_err
 				return t
 			}
 		}
-		const handle = Tls.open_handle(host, port, fd)
+		const handle = Tls.open_handle(host, port, fd, deadline)
 		const err = Tls.handle_error(handle)
 		if err != 0 {
 			Tls.close_handle(handle)
@@ -103,6 +120,7 @@ pub mv struct Tls {
 			return t
 		}
 		t.handle = handle
+		t.timeout_ms = timeout_ms
 		return t
 	}
 
@@ -113,7 +131,12 @@ pub mv struct Tls {
 		if self.handle == 0 {
 			return false
 		}
-		return Tls.send_handle(self.handle, data)
+		Tls.set_deadline(self.handle, Tcp.deadline_after(self.timeout_ms))
+		const ok = Tls.send_handle(self.handle, data)
+		if !ok && Tls.handle_error(self.handle) == 8 {
+			self.last_error = 8
+		}
+		return ok
 	}
 
 	/**
@@ -124,7 +147,12 @@ pub mv struct Tls {
 		if self.handle == 0 {
 			return ""
 		}
-		return Tls.recv_all_handle(self.handle)
+		Tls.set_deadline(self.handle, Tcp.deadline_after(self.timeout_ms))
+		const got = Tls.recv_all_handle(self.handle)
+		if Tls.handle_error(self.handle) == 8 {
+			self.last_error = 8
+		}
+		return got
 	}
 
 	// ---- raw helpers (int-shaped, so the wrappers above build the Tls) ----
@@ -134,7 +162,7 @@ pub mv struct Tls {
 	 * socket to take over, or -1 to let the platform connect. Read the outcome with
 	 * `handle_error`.
 	 **/
-	internal func open_handle = (string host, int port, int fd, out uint64) {
+	internal func open_handle = (string host, int port, int fd, int deadline, out uint64) {
 		#if META.arch != "js" {
 			#if META.platform == "macos" {
 				#raw("c", "file") {
@@ -188,12 +216,19 @@ pub mv struct Tls {
 					extern int nw_error_get_error_domain(nw_error_t error);
 					extern void nw_release(void *object);
 
+					#include <pthread.h>
+
 					typedef struct nomen_tls {
+						_Atomic long refs;      // the Tls value, the state handler, and each callback still to run
 						nw_connection_t conn;
 						dispatch_queue_t queue;
 						int pipe_r, pipe_w;
 						_Atomic int flag;
+						_Atomic int failed;     // a wait timed out (or was cancelled): the connection is done
+						_Atomic int send_ok;
 						int err;
+						long long deadline;     // monotonic ms bounding every wait, 0 for none
+						pthread_mutex_t mu;     // guards buf/len/eof against the receive callback
 						char *buf;
 						long len, cap;
 						int eof;
@@ -206,10 +241,37 @@ pub mv struct Tls {
 						(void)write(t->pipe_w, &b, 1);
 					}
 
-					// Wait (parking a fiber) until a callback signals. 0 = cancelled.
+					// Drop a reference; the last one frees the connection. Callbacks
+					// hold one each, so a wait that timed out can't leave a callback
+					// writing into freed memory.
+					static void nomen_tls_release(nomen_tls *t) {
+						if (atomic_fetch_sub(&t->refs, 1) != 1) return;
+						if (t->conn) nw_release(t->conn);
+						if (t->queue) dispatch_release(t->queue);
+						if (t->pipe_r >= 0) close(t->pipe_r);
+						if (t->pipe_w >= 0) close(t->pipe_w);
+						pthread_mutex_destroy(&t->mu);
+						free(t->buf);
+						free(t);
+					}
+
+					// Give up on the connection: later operations fail at once, and the
+					// cancel makes the outstanding callbacks run (and release).
+					static void nomen_tls_fail(nomen_tls *t) {
+						if (atomic_exchange(&t->failed, 1)) return;
+						if (t->conn) nw_connection_cancel(t->conn);
+					}
+
+					// Wait (parking a fiber) until a callback signals. 0 when the deadline
+					// passed (err 8) or the task was cancelled; either ends the connection.
 					static int nomen_tls_wait(nomen_tls *t) {
 						while (!atomic_load(&t->flag)) {
-							if (!__nomen_io_wait(t->pipe_r, 0)) return 0;
+							int ready = __nomen_io_wait_until(t->pipe_r, 0, t->deadline);
+							if (ready <= 0) {
+								if (ready < 0) t->err = 8;
+								nomen_tls_fail(t);
+								return 0;
+							}
 							char b[16];
 							(void)read(t->pipe_r, b, sizeof(b));
 						}
@@ -226,9 +288,12 @@ pub mv struct Tls {
 						}
 					}
 
-					static nomen_tls *nomen_tls_open(const char *host, long port, int fd) {
+					static nomen_tls *nomen_tls_open(const char *host, long port, int fd, long long deadline) {
 						(void)fd;
 						nomen_tls *t = calloc(1, sizeof(nomen_tls));
+						t->refs = 1;
+						t->deadline = deadline;
+						pthread_mutex_init(&t->mu, NULL);
 						int fds[2];
 						if (pipe(fds) != 0) {
 							t->pipe_r = t->pipe_w = -1;
@@ -249,7 +314,14 @@ pub mv struct Tls {
 						t->queue = dispatch_queue_create("nomen.tls", DISPATCH_QUEUE_SERIAL);
 						nw_connection_set_queue(t->conn, t->queue);
 						__block int settled = 0;
+						// The handler's reference goes when the connection reports
+						// `cancelled` (5), its last state.
+						atomic_fetch_add(&t->refs, 1);
 						nw_connection_set_state_changed_handler(t->conn, ^(nw_connection_state_t state, nw_error_t error) {
+							if (state == 5) {
+								nomen_tls_release(t);
+								return;
+							}
 							if (settled) return;
 							if (state == nw_connection_state_ready) {
 								settled = 1;
@@ -264,20 +336,23 @@ pub mv struct Tls {
 							}
 						});
 						nw_connection_start(t->conn);
-						if (!nomen_tls_wait(t)) t->err = 3;
+						if (!nomen_tls_wait(t) && t->err != 8) t->err = 3;
 						return t;
 					}
 
 					static int nomen_tls_send(nomen_tls *t, const char *p, long n) {
+						if (atomic_load(&t->failed)) return 0;
 						dispatch_data_t d = dispatch_data_create(p, (size_t)n, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-						__block int ok = 0;
+						atomic_store(&t->send_ok, 0);
+						atomic_fetch_add(&t->refs, 1);
 						nw_connection_send(t->conn, d, _nw_content_context_default_message, true, ^(nw_error_t error) {
-							ok = error == NULL;
+							atomic_store(&t->send_ok, error == NULL);
 							nomen_tls_signal(t);
+							nomen_tls_release(t);
 						});
 						dispatch_release(d);
 						if (!nomen_tls_wait(t)) return 0;
-						return ok;
+						return atomic_load(&t->send_ok);
 					}
 
 					static void nomen_tls_append(nomen_tls *t, const void *p, size_t n) {
@@ -291,10 +366,18 @@ pub mv struct Tls {
 						t->len += (long)n;
 					}
 
+					// Everything until the peer closes, or what had arrived when the
+					// deadline passed.
 					static char *nomen_tls_recv_all(nomen_tls *t, long *out_len) {
-						while (!t->eof) {
+						for (;;) {
+							pthread_mutex_lock(&t->mu);
+							int eof = t->eof;
+							pthread_mutex_unlock(&t->mu);
+							if (eof || atomic_load(&t->failed)) break;
+							atomic_fetch_add(&t->refs, 1);
 							nw_connection_receive(t->conn, 1, UINT32_MAX, ^(dispatch_data_t content, nw_content_context_t context, bool complete, nw_error_t error) {
 								(void)context;
+								pthread_mutex_lock(&t->mu);
 								if (content) {
 									dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *bytes, size_t size) {
 										(void)region;
@@ -304,34 +387,29 @@ pub mv struct Tls {
 									});
 								}
 								if (complete || error || !content) t->eof = 1;
+								pthread_mutex_unlock(&t->mu);
 								nomen_tls_signal(t);
+								nomen_tls_release(t);
 							});
 							if (!nomen_tls_wait(t)) break;
 						}
-						char *r = t->buf;
+						pthread_mutex_lock(&t->mu);
+						char *r = malloc((size_t)t->len + 1);
 						long n = t->len;
-						if (!r) {
-							r = malloc(1);
-							n = 0;
-						}
+						if (n > 0) memcpy(r, t->buf, (size_t)n);
 						r[n] = 0;
+						t->len = 0;
+						pthread_mutex_unlock(&t->mu);
 						*out_len = n;
-						t->buf = NULL;
-						t->len = t->cap = 0;
 						return r;
 					}
 
 					static void nomen_tls_close(nomen_tls *t) {
 						if (!t) return;
-						if (t->conn) {
-							nw_connection_cancel(t->conn);
-							nw_release(t->conn);
-						}
-						if (t->queue) dispatch_release(t->queue);
-						if (t->pipe_r >= 0) close(t->pipe_r);
-						if (t->pipe_w >= 0) close(t->pipe_w);
-						free(t->buf);
-						free(t);
+						// Without a connection (the pipe failed) no handler holds a
+						// reference; with one, the cancel lets the handler release.
+						if (t->conn) nomen_tls_fail(t);
+						nomen_tls_release(t);
 					}
 
 					// ---- server side: a Network.framework listener ----
@@ -1001,22 +1079,29 @@ pub mv struct Tls {
 						if (e == 3 /* SSL_ERROR_WANT_WRITE */) return __nomen_io_wait_until(fd, 1, deadline) > 0;
 						return 0;
 					}
-					static int nomen_ossl_retry(void *ssl, int fd, int rc) {
-						return nomen_ossl_retry_until(ssl, fd, rc, 0);
-					}
 
 					typedef struct nomen_tls {
 						void *ctx, *ssl;
 						int fd;
 						int err;
+						long long deadline; // monotonic ms bounding every wait, 0 for none
 					} nomen_tls;
 
+					// A failed OpenSSL wait: past the deadline it's a timeout (err 8),
+					// which ends the connection.
+					static int nomen_tls_retry(nomen_tls *t, int rc) {
+						if (nomen_ossl_retry_until(t->ssl, t->fd, rc, t->deadline)) return 1;
+						if (t->deadline && __nomen_io_now_ms() >= t->deadline) t->err = 8;
+						return 0;
+					}
+
 					// `fd` is a connected non-blocking socket; the handle owns it.
-					static nomen_tls *nomen_tls_open(const char *host, long port, int fd) {
+					static nomen_tls *nomen_tls_open(const char *host, long port, int fd, long long deadline) {
 						(void)port;
 						nomen_tls *t = calloc(1, sizeof(nomen_tls));
 						t->fd = fd;
 						t->err = 7;
+						t->deadline = deadline;
 						if (!nomen_ossl_load()) return t;
 						t->ctx = nomen_ossl.SSL_CTX_new(nomen_ossl.TLS_client_method());
 						if (!t->ctx) return t;
@@ -1034,11 +1119,12 @@ pub mv struct Tls {
 								t->err = 0;
 								return t;
 							}
-							if (!nomen_ossl_retry(t->ssl, fd, rc)) return t;
+							if (!nomen_tls_retry(t, rc)) return t;
 						}
 					}
 
 					static int nomen_tls_send(nomen_tls *t, const char *p, long n) {
+						if (t->err) return 0;
 						long off = 0;
 						while (off < n) {
 							int rc = nomen_ossl.SSL_write(t->ssl, p + off, (int)(n - off));
@@ -1046,7 +1132,7 @@ pub mv struct Tls {
 								off += rc;
 								continue;
 							}
-							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) return 0;
+							if (!nomen_tls_retry(t, rc)) return 0;
 						}
 						return 1;
 					}
@@ -1059,12 +1145,13 @@ pub mv struct Tls {
 								cap *= 2;
 								buf = realloc(buf, (size_t)cap);
 							}
+							if (t->err) break;
 							int rc = nomen_ossl.SSL_read(t->ssl, buf + len, 4096);
 							if (rc > 0) {
 								len += rc;
 								continue;
 							}
-							if (!nomen_ossl_retry(t->ssl, t->fd, rc)) break;
+							if (!nomen_tls_retry(t, rc)) break;
 						}
 						buf[len] = 0;
 						*out_len = len;
@@ -1229,7 +1316,7 @@ pub mv struct Tls {
 				char *name = malloc((size_t)host.len + 1);
 				memcpy(name, host.ptr, (size_t)host.len);
 				name[host.len] = 0;
-				nomen_tls *t = nomen_tls_open(name, port, (int)fd);
+				nomen_tls *t = nomen_tls_open(name, port, (int)fd, (long long)deadline);
 				free(name);
 				return (unsigned long long)(uintptr_t)t;
 			}
@@ -1243,6 +1330,18 @@ pub mv struct Tls {
 		#if META.arch != "js" {
 			#raw("c") {
 				return ((nomen_tls *)(uintptr_t)handle)->err;
+			}
+		}
+	}
+
+	/**
+	 * Low-level: bound every later wait on a connection by `deadline`, a time from
+	 * `Tcp.now_ms` (0 for none).
+	 **/
+	internal func set_deadline = (uint64 handle, int deadline) {
+		#if META.arch != "js" {
+			#raw("c") {
+				((nomen_tls *)(uintptr_t)handle)->deadline = (long long)deadline;
 			}
 		}
 	}

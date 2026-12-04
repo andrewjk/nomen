@@ -904,8 +904,6 @@ noted.
 
 - No float<->bits cast (needed for protobuf doubles) and no `string.split`. (Still so
   on 2026-12-04.)
-- `Tcp`/`Tls` have no timeouts (a hung server hangs the call).
-
 ## distilled-nomen port: more issues (2026-12-04)
 
 Found while porting the remaining Distilled providers (~/Source/distilled-nomen).
