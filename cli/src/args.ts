@@ -184,7 +184,7 @@ export function print_help(): void {
 			"  --out, -o <path>        Output file",
 			"  --config, -c <path>     Path to a config file",
 			"  --watch, -w             Watch for file changes",
-			"  --filter, -f <regex>    Only run test files whose path matches this regex",
+			"  --filter, -f <regex>    Only run test files whose project-relative path matches",
 			"  --arch, -a <arch>       Target architecture: aarch64 | c | js (default: aarch64)",
 			"  --platform, -p <name>   Target platform: macos, ios, linux, android, windows, web",
 			"  --lib, -l <path>        Path to System library directory (containing package.jsonc)",

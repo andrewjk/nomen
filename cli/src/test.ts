@@ -710,11 +710,22 @@ function find_audit_runtime(dir: string): string | undefined {
 	return undefined;
 }
 
+/**
+ * Whether `-f <regex>` selects a test file. It matches the path relative to
+ * the project root (forward slashes), so the folders above the project — a
+ * checkout under `build/wt-glue` — can't make `-f glue` select every file.
+ */
+export function matches_filter(root: string, file: string, filter?: RegExp): boolean {
+	if (!filter) return true;
+	const rel = path.relative(root, file).split(path.sep).join("/");
+	return filter.test(rel);
+}
+
 /** Discover, run, and report every `*.test.nm` under `root`. */
 export async function runTests(root: string, options: RunTestsOptions = {}): Promise<boolean> {
 	const arch = options.arch ?? "aarch64";
 	const lib = resolve_lib_for(root);
-	const files = collect_test_files(root).filter((f) => !options.filter || options.filter.test(f));
+	const files = collect_test_files(root).filter((f) => matches_filter(root, f, options.filter));
 
 	console.log(`Found ${files.length} test file(s)`);
 	// Announce everything that will run before the first result lands, so a

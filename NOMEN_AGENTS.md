@@ -21,7 +21,7 @@ Flags worth knowing:
 - `--arch js` emit a JavaScript module and run it with Node
 - `--platform macos|ios|linux|android|windows|web` target platform
 - `--watch` rebuild on change
-- `-f <regex>` filter which test files run
+- `-f <regex>` filter which test files run (matched against the project-relative path)
 
 ## Review Checklist
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 
 import { error_location } from "../cli/src/format_errors.ts";
+import { matches_filter } from "../cli/src/test.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 
@@ -33,4 +34,14 @@ test("a parse error in a linked System file points into that file", () => {
 	const e = { message: "bad", start: 0, line, column: 1 };
 	const file = parsed.source.slice(marker + 10, parsed.source.indexOf("\n", marker));
 	expect(error_location(parsed.source, e)).toBe(`${path.relative(process.cwd(), file)}:2:1`);
+});
+
+test("nomen test -f matches the project-relative path", () => {
+	// `-f glue` selected every file of a checkout under `build/wt-glue`.
+	const root = path.join("/tmp", "build", "wt-glue");
+	const file = path.join(root, "test", "client.test.nm");
+	expect(matches_filter(root, file, /glue/)).toBe(false);
+	expect(matches_filter(root, file, /client/)).toBe(true);
+	expect(matches_filter(root, file, /^test\/client/)).toBe(true);
+	expect(matches_filter(root, file)).toBe(true);
 });
