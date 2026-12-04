@@ -8,9 +8,19 @@ import parse_with_imports from "./parse_with_imports";
 // without `==` is rejected at the call; its instantiation still compiles
 // (the body's `T_HAS_EQ` guard folds the search away).
 
-test("contains on strings, ints and Equatable structs", async () => {
+test("contains on strings, ints, enums, bitsets and Equatable structs", async () => {
 	await build_and_check_output(
 		`import System
+
+enum Color {
+	case red
+	case green
+}
+
+bitset Perm {
+	case read
+	case write
+}
 
 struct Pt: Equatable {
 	var int x
@@ -28,33 +38,26 @@ pub func main = () {
 	var nums = List<int>()
 	nums.push(3)
 	nums.push(5)
+	var colors = List<Color>()
+	colors.push(Color.green)
+	colors.set(0, Color.red)
+	var perms = List<Perm>()
+	perms.push(Perm.write)
 	var pts = List<Pt>()
 	pts.push(Pt(1, 2))
 	var plains = List<Plain>()
 	plains.push(Plain(1))
 	Console.write_line("\\{names.contains("b")} \\{names.contains("a1")} \\{names.contains("z")}")
 	Console.write_line("\\{nums.contains(5)} \\{nums.contains(4)}")
+	Console.write_line("\\{colors.contains(Color.red)} \\{colors.contains(Color.green)} \\{perms.contains(Perm.write)}")
 	Console.write_line("\\{pts.contains(Pt(1, 2))} \\{pts.contains(Pt(2, 1))} \\{plains.length}")
 }
 `,
 		"list_contains",
-		"true true false\ntrue false\ntrue false 1\n",
+		"true true false\ntrue false\ntrue false true\ntrue false 1\n",
 		true,
 		{ audit: true, js: true },
 	);
-});
-
-// Enums define `==`; checked only, as `List<enum>` doesn't build on C yet
-// (FOLLOWUP: "C: List of a simple enum").
-test("contains accepts enum elements", () => {
-	const parsed = parse_with_imports(`enum Color {
-	case red
-	case green
-}
-var colors = List<Color>()
-colors.push(Color.red)
-const has = colors.contains(Color.green)`);
-	expect(parsed.errors).toEqual([]);
 });
 
 test("contains needs == on the element", () => {

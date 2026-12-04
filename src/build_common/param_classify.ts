@@ -14,6 +14,8 @@ export interface TypeTable {
 	 *  value (their C type is a by-value tagged-union struct, unlike a
 	 *  Nomen value struct's pointer convention). */
 	enums?: { name: string; has_associated_data?: boolean; is_generic?: boolean }[];
+	/** Bitsets, which are plain words in C and so passed by value too. */
+	bitsets?: { name: string }[];
 }
 
 export interface ParamClassifyFlags {
@@ -80,14 +82,15 @@ export function classify_param(
 	const is_struct = (!!flags.is_self || !!struct || !!trait) && !struct?.is_simple_type;
 	const is_simple = !!struct?.is_simple_type;
 	const is_class = !!struct?.is_class;
-	// A concrete enum-with-data is a BY-VALUE tagged-union struct in C: a
-	// `mv`/`var` param must not take the value-struct pointer convention
-	// (`T *value`), or the emitted body's `store_T(..., value)` and the
-	// caller's by-value argument disagree. Enums are never `is_struct` (the
-	// bare typedef name is the C type, not `struct Tag`).
-	const is_value_enum = !!table.enums?.find(
-		(e) => e.name === type_name && e.has_associated_data && !e.is_generic,
-	);
+	// A concrete enum is BY VALUE in C — an enum-with-data a tagged-union
+	// struct, a plain enum (and a bitset) a word: a `mv`/`var` param must not
+	// take the value-struct pointer convention (`T *value`), or the emitted
+	// body's `store_T(..., value)` and the caller's by-value argument
+	// disagree (`List<Color>.push`). Enums are never `is_struct` (the bare
+	// typedef name is the C type, not `struct Tag`).
+	const is_value_enum =
+		!!table.enums?.find((e) => e.name === type_name && !e.is_generic) ||
+		!!table.bitsets?.some((b) => b.name === type_name);
 	// Pointer rules:
 	//   - struct / trait params: by reference
 	//   - `ref` / array params: by pointer (modifications propagate)
