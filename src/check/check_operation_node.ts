@@ -2,7 +2,8 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
-import { get_built_in_type, is_negatable_type } from "../built_in_types.ts";
+import { get_built_in_type, is_int_type, is_negatable_type } from "../built_in_types.ts";
+import { parse_int_literal } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -277,7 +278,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		rewrite_flagged_nullable_field_coalesce(op, status);
 	}
 
-	const left_type = type_from_value_node(op.left_value, status);
+	let left_type = type_from_value_node(op.left_value, status);
 
 	// ERRORS_PLAN: `result !! fallback` — the result coalesce. The left must
 	// be a `Result<T, E>` value (the `T ! E` mono or an explicit Result);
@@ -412,6 +413,30 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	}
 
 	const right_type = type_from_value_node(op.right_value, status);
+
+	// An int literal on the left adapts to a sized int on the right, as one
+	// on the right already does (`3 * x` with `x` an `int64` is `int64`, like
+	// `x * 3`). The literal is range-checked against that type.
+	if (
+		op.left_value.node_type === "value" &&
+		left_type.name === "int" &&
+		!Number.isNaN(parse_int_literal((op.left_value as ValueNode).value)) &&
+		right_type.name !== "int" &&
+		is_int_type(right_type.name) &&
+		!right_type.is_array &&
+		!right_type.is_nullable &&
+		!right_type.is_ref
+	) {
+		check_type_and_value_match(
+			right_type,
+			left_type,
+			(op.left_value as ValueNode).value,
+			status,
+			op.left_value.start,
+			"operation",
+		);
+		left_type = clone_type(right_type);
+	}
 
 	// Tuple concatenation: `t1 + t2` builds a fresh tuple whose elements are
 	// t1's followed by t2's (`[1, "a"] + [2, true]` is `[1, "a", 2, true]`, a
