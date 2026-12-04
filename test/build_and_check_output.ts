@@ -52,7 +52,14 @@ export default async function build_and_check_output(
 	name: string,
 	expected: string,
 	raw = false,
-	extra_options: { fast_math?: boolean; audit?: boolean; platform?: string; js?: boolean } = {},
+	extra_options: {
+		fast_math?: boolean;
+		audit?: boolean;
+		platform?: string;
+		js?: boolean;
+		/** Entry path for a raw multi-file (`// file://`) program. */
+		file_path?: string;
+	} = {},
 	check_options: Parameters<typeof check_output>[3] = {},
 ): Promise<Record<string, { code: string; headers: string; companion?: string }>> {
 	const built_by_arch: Record<string, { code: string; headers: string; companion?: string }> = {};
@@ -62,7 +69,7 @@ export default async function build_and_check_output(
 	const system_names = load_system_struct_names();
 	const system_fn_names = load_system_fn_names();
 	// `js` is a harness override, not a native build option.
-	const { js, ...build_extra } = extra_options;
+	const { js, file_path, ...build_extra } = extra_options;
 	for (let arch of architectures) {
 		const options = { arch, audit: true, ...build_extra };
 		const folder = path.resolve(".", "test", "out", arch, name);
@@ -103,7 +110,9 @@ export default async function build_and_check_output(
 		// The parse MUST check with the arch being built: stage 5 moved raw
 		// block target selection into `#if META.arch` pragmas, which fold at
 		// check time (the stage-1 contract).
-		const parsed = raw ? parse_raw(input, { arch }) : parse_with_imports(input, { arch });
+		const parsed = raw
+			? parse_raw(input, { arch }, file_path)
+			: parse_with_imports(input, { arch });
 		expect(parsed.errors).toEqual([]);
 
 		// Non-GUI tests link the precompiled system.o (built once in the
@@ -176,7 +185,7 @@ export default async function build_and_check_output(
 			);
 		} else {
 			const parsed = raw
-				? parse_raw(input, { arch: "js" })
+				? parse_raw(input, { arch: "js" }, file_path)
 				: parse_with_imports(input, { arch: "js" });
 			expect(parsed.errors).toEqual([]);
 			const result = build(parsed.root, { arch: "js" });

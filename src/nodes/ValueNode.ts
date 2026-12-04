@@ -11,6 +11,9 @@ export default class ValueNode extends BaseNode {
 	 *  into the target, as the original rvalue would have. */
 	early_exit_transfer?: boolean;
 	value: string;
+	/** The namespace path a qualified reference was written with (`Neon::Sub`
+	 *  in `Neon::Sub::Pair`), used to pick among same-named declarations. */
+	qualifier?: string;
 	type: Type;
 	is_enum_shorthand?: boolean;
 	type_args?: Type[];

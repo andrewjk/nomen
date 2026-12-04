@@ -4,6 +4,9 @@ import Type from "./Type.ts";
 
 export default class FunctionCallNode extends BaseNode {
 	name: string;
+	/** The namespace path a qualified reference was written with (`Neon::Sub`
+	 *  in `Neon::Sub::Pair`), used to pick among same-named declarations. */
+	qualifier?: string;
 	type: Type;
 	params: BaseNode[];
 

@@ -7,6 +7,8 @@ export interface QualifiedName {
 	segments: string[];
 	/** The final segment — namespaces flatten away in the AST. */
 	base: string;
+	/** The namespace prefix (`Controls` in `Controls::Button`), if any. */
+	qualifier?: string;
 }
 
 /**
@@ -30,5 +32,9 @@ export default function parse_qualified_name(
 	if (record && segments.length > 1) {
 		status.qualified_paths.push({ segments, start });
 	}
-	return { segments, base: segments[segments.length - 1] };
+	return {
+		segments,
+		base: segments[segments.length - 1],
+		qualifier: segments.length > 1 ? segments.slice(0, -1).join("::") : undefined,
+	};
 }

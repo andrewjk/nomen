@@ -17,7 +17,7 @@ export function package_of(ns: string, package_roots?: ReadonlySet<string>): str
  * Check if an item is visible from the current access scope
  * (docs/SCOPING.md). A name is REACHABLE from the accessor's namespace when
  * it is declared there, in an ancestor (parents are reachable without an
- * import, as in C#), or in a namespace the accessor's file imports. On top
+ * import), or in a namespace the accessor's file imports. On top
  * of reachability, the visibility narrows who may use it:
  *
  * - `pub` — any reachable accessor, in any package.

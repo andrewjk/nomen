@@ -184,3 +184,32 @@ export function report_not_imported(
 	const hint = decl_ns === ".." ? "" : ` --> add 'import ${decl_ns}' to this file`;
 	add_error(status, `Namespace ${decl_ns} is not imported: ${name}${hint}`, start);
 }
+
+/**
+ * How near a declaration's namespace is to an accessor, for picking among
+ * same-named declarations (per-namespace tables): the accessor's own
+ * namespace is 0, each parent one further (children use their parents'
+ * names, nearest first), an imported namespace comes after the
+ * whole parent chain, and anything else is unreachable (Infinity).
+ */
+export function namespace_rank(
+	decl_ns: string | undefined,
+	ctx: { ns: string; imports: Set<string>; roots?: ReadonlySet<string> } | undefined,
+): number {
+	if (decl_ns === undefined || !ctx) return 0;
+	const chain = ns_chain(ctx.ns, ctx.roots);
+	const idx = chain.indexOf(decl_ns);
+	if (idx >= 0) return idx;
+	if (ctx.imports.has(decl_ns)) return chain.length;
+	return Infinity;
+}
+
+/**
+ * The emission-name prefix for a namespace: `Neon::Sub` → `Neon_Sub`, the
+ * entry namespace → `root`, the parent-directory namespace → `parent`.
+ */
+export function namespace_label(ns: string): string {
+	if (ns === "") return "root";
+	if (ns === "..") return "parent";
+	return ns.replace(/::/g, "_").replace(/\./g, "_");
+}

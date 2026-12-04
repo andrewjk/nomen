@@ -127,6 +127,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		function_emission_names: status.function_emission_names,
 		// Nested-type label uniquification: same discipline as functions.
 		type_name_counts: status.type_name_counts,
+		root_type_namespaces: status.root_type_namespaces,
 		type_emission_names: status.type_emission_names,
 		// Trusted-internal opt-in: a build-wide flag, inherited by every clone.
 		allow_internal: status.allow_internal,

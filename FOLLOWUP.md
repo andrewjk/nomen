@@ -983,3 +983,12 @@ distilled-nomen's `test/glue.test.nm` doesn't link with `nomen test --arch c`
 `nomen_string _nomen_strfield_161 = string_add(nomen_str_lit("unknown message ", 16), name);`
 — the `_nomen_strfield_` hoist builds the concat without converting the view
 operand. aarch64 builds and passes.
+
+## Same name imported from two namespaces resolves silently
+
+With per-namespace tables, a bare `Pair` in a file that imports both `Neon` and
+`Other` (each declaring a reachable `Pair`) picks the later declaration
+(`nearest` in src/check/utils/resolve_declared_type.ts — imported namespaces
+all share one rank). C# reports this as an ambiguous reference; Nomen should
+too, asking for `Neon::Pair` / `Other::Pair`. Same for free functions
+(`find_free_function`).

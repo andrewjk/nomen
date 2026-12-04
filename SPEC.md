@@ -4100,7 +4100,7 @@ the System library, or one dependency. Three rules govern every access:
 
 1. **Reachability.** A name is reachable from code in namespace `A` when the
    name's namespace is `A` itself, an **ancestor** of `A` (parent namespaces
-   are reachable without an import, as in C#: `System::Collections` uses
+   are reachable without an import: `System::Collections` uses
    `System`'s names directly), or a namespace `A`'s file **imports**.
    `import System` grants only `System`'s own names — never its
    descendants': reaching `Controls` names requires `import System::Controls`.
@@ -4115,6 +4115,15 @@ the System library, or one dependency. Three rules govern every access:
    from its parents, not from siblings, not through imports. It is the
    spelling for a namespace's private helpers (`fold_pattern` in
    `Text::Regex`, a container's scratch type).
+
+Each namespace has its own table of type and free-function names, so the
+same name may be declared in several namespaces — a program's `Buffer`
+beside System's, a `Pair` in both `Neon` and `Neon::Sub`. A bare reference
+picks the **nearest** declaration it can reach: its own namespace first,
+then each parent outward, then imported namespaces. A qualified reference
+(`Neon::Pair`) picks the declaration in the namespace it names. Library code
+resolves the library's names first, so declaring a type or function that
+shares a name with a System internal never changes how System behaves.
 
 The built-in scalar types — `int`, `uint`, the sized ints, floats, `char`,
 `string`, `bool`, `func` — are language surface, not library surface: their

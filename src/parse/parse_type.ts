@@ -91,7 +91,7 @@ function parse_type_base(status: ParseStatus): Type {
 	const is_ref = accept("ref", status);
 	const start = get_index(status);
 	// `Controls::Button` — qualified references flatten to the bare name
-	const { base: base_in } = parse_qualified_name(status, consume(status), start);
+	const { base: base_in, qualifier } = parse_qualified_name(status, consume(status), start);
 	// The unsigned float family is retired: it enforced nothing beyond its
 	// literals (a `ufloat` happily holds `2.0 - 4.0`), so the float family
 	// is the fix. Recover as the mapped float type so the rest of the
@@ -115,6 +115,7 @@ function parse_type_base(status: ParseStatus): Type {
 		add_error(status, `'Self' is not a type — spell the struct's own type as '#self'`, start);
 	}
 	const type = new Type(base);
+	if (qualifier) type.qualifier = qualifier;
 	type.start = start;
 	if (is_view) type.is_view = true;
 	if (is_ref) type.is_ref = true;

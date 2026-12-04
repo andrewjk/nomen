@@ -23,11 +23,15 @@ export function parse_program(source: string, options?: { arch?: string; platfor
 	return parse(source, system, undefined, { allow_internal: true, ...options });
 }
 
-export function parse_raw(source: string, options?: { arch?: string; platform?: string }) {
+export function parse_raw(
+	source: string,
+	options?: { arch?: string; platform?: string },
+	file_path?: string,
+) {
 	// The raw-splicing machinery tests hand-write user-shaped programs with
 	// raw blocks; production builds never set allow_user_raw, so real
 	// user code cannot reach raw pointer manipulation.
-	return parse(source, system, undefined, {
+	return parse(source, system, file_path, {
 		allow_user_raw: true,
 		allow_internal: true,
 		...options,

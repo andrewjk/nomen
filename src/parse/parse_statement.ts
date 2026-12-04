@@ -602,6 +602,7 @@ function parse_statement_start(status: ParseStatus) {
 				// differs from the initial peek (e.g. shorthand `.fixed(50)`).
 				const call_name = node.node_type === "value" ? (node as ValueNode).value : value;
 				const func = new FunctionCallNode(node.start, call_name);
+				if (node.node_type === "value") func.qualifier = (node as ValueNode).qualifier;
 				if (peek_current(status) !== ")") {
 					parse_function_call_parameter(func, status);
 				}

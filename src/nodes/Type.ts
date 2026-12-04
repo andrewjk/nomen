@@ -27,6 +27,9 @@ export type StorageKind = "stack_array" | "heap_array" | "view";
 
 export default class Type {
 	name: string;
+	/** The namespace path a qualified reference was written with (`Neon::Sub`
+	 *  in `Neon::Sub::Pair`), used to pick among same-named declarations. */
+	qualifier?: string;
 	is_static?: boolean;
 	/**
 	 * Character offset of the type name in the parsed source, when this type

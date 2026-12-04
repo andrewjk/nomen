@@ -24,9 +24,8 @@ import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/com
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
-import is_visible from "./utils/is_visible.ts";
 import materialize_type from "./utils/materialize_type.ts";
-import { decl_namespace } from "./utils/namespaces.ts";
+import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
@@ -486,12 +485,13 @@ function stamp_box_wrapper_representation(struct: StructNode): void {
 }
 
 /**
- * Whether a free function may share its name with an already-gathered one
- * because the two live in namespaces that can't see each other — a user
- * `func hex_digit` next to System's unexported helper of the same name.
- * Each side then resolves only its own (find_free_function prefers the
- * visible one), and the non-`pub` one takes a namespace-qualified emission
- * label so the two symbols don't clash.
+ * Per-namespace function tables: whether a free function may share its name
+ * with an already-gathered one because the two live in different namespaces
+ * (`Neon::report` and `Neon::Sub::report`, or a user `func hex_digit` next to
+ * System's unexported helper). Each caller then resolves the nearest one
+ * (find_free_function), and the user-side participants — plus any non-`pub`
+ * library one — take a namespace-qualified emission label so the symbols
+ * don't clash. Two in the SAME namespace are a duplicate.
  */
 function separate_namespace_function(func: FunctionNode, status: CheckStatus): boolean {
 	const ns = decl_namespace(func);
@@ -503,19 +503,12 @@ function separate_namespace_function(func: FunctionNode, status: CheckStatus): b
 	for (const other of others) {
 		const other_ns = decl_namespace(other);
 		if (other_ns === undefined || other_ns === ns) return false;
-		if (func.visibility === "pub" && other.visibility === "pub") return false;
-		const roots = status.package_roots;
-		if (is_visible(ns, func.visibility, other_ns, undefined, roots)) return false;
-		if (is_visible(other_ns, other.visibility, ns, undefined, roots)) return false;
 	}
-	const label = (f: FunctionNode, f_ns: string) => {
-		const prefix = f_ns === "" ? "_root" : f_ns.replace(/::/g, "_").replace(/\./g, "_");
-		f.label_name = `${prefix}__${f.label_name ?? f.name}`;
-	};
-	// Label every non-pub participant that isn't already labelled.
 	for (const f of [func, ...others]) {
-		const f_ns = decl_namespace(f)!;
-		if (f.visibility !== "pub" && !f.label_name?.includes("__")) label(f, f_ns);
+		if (f.is_library && f.visibility === "pub") continue;
+		const prefix = `${namespace_label(decl_namespace(f)!)}__`;
+		if (f.label_name?.startsWith(prefix)) continue;
+		f.label_name = `${prefix}${f.label_name ?? f.name}`;
 	}
 	return true;
 }
@@ -577,10 +570,11 @@ function gather_declarations(
 		switch (node.node_type) {
 			case "struct": {
 				const struct = node as StructNode;
-				if (names.structs.has(struct.name)) {
+				if (names.structs.has(type_key(struct, block))) {
 					add_error(status, `Struct already declared: ${struct.name}`, struct.start);
 				} else {
-					names.structs.add(struct.name);
+					names.structs.add(type_key(struct, block));
+					assign_namespace_type_label(struct, block, status);
 					if (!struct.is_library) names.user_structs.add(struct.name);
 					assign_type_label(struct, block, status);
 					struct.scope = status.stack.at(-1) || block;
@@ -609,10 +603,11 @@ function gather_declarations(
 			}
 			case "trait": {
 				const trait = node as TraitNode;
-				if (names.traits.has(trait.name)) {
+				if (names.traits.has(type_key(trait, block))) {
 					add_error(status, `Trait already declared: ${trait.name}`, trait.start);
 				} else {
-					names.traits.add(trait.name);
+					names.traits.add(type_key(trait, block));
+					assign_namespace_type_label(trait, block, status);
 					status.types.push(trait.name);
 					status.traits.push(trait);
 					// Trait method signatures get the same gather-time
@@ -705,10 +700,11 @@ function gather_declarations(
 			}
 			case "enum": {
 				const enum_node = node as EnumNode;
-				if (names.enums.has(enum_node.name)) {
+				if (names.enums.has(type_key(enum_node, block))) {
 					add_error(status, `Enum already declared: ${enum_node.name}`, enum_node.start);
 				} else {
-					names.enums.add(enum_node.name);
+					names.enums.add(type_key(enum_node, block));
+					assign_namespace_type_label(enum_node, block, status);
 					assign_type_label(enum_node, block, status);
 					enum_node.is_generic = enum_node.type_params.length > 0;
 					status.types.push(enum_node.name);
@@ -718,10 +714,11 @@ function gather_declarations(
 			}
 			case "bitset": {
 				const bitset_node = node as BitsetNode;
-				if (names.bitsets.has(bitset_node.name)) {
+				if (names.bitsets.has(type_key(bitset_node, block))) {
 					add_error(status, `Bitset already declared: ${bitset_node.name}`, bitset_node.start);
 				} else {
-					names.bitsets.add(bitset_node.name);
+					names.bitsets.add(type_key(bitset_node, block));
+					assign_namespace_type_label(bitset_node, block, status);
 					assign_type_label(bitset_node, block, status);
 					status.types.push(bitset_node.name);
 					status.bitsets.push(bitset_node);
@@ -730,6 +727,41 @@ function gather_declarations(
 			}
 		}
 	}
+}
+
+/**
+ * The duplicate-declaration key for a type: per namespace at the root (two
+ * namespaces may each declare a `Pair`), the bare name in a nested block.
+ */
+function type_key(node: { name: string; namespace?: string }, block: BlockNode): string {
+	return block.node_type === "root" ? `${node.namespace ?? ""}::${node.name}` : node.name;
+}
+
+/**
+ * Per-namespace type tables: a top-level USER type whose name another
+ * namespace also declares gets a namespace-qualified emission name
+ * (`Neon_Sub__Pair`) and keeps its `source_name`, so the build's flat,
+ * name-keyed type table holds both. Lookups (resolve_declared_type) pick the
+ * nearest namespace by source name. Library types keep their names: the
+ * prebuilt System object refers to them.
+ */
+function assign_namespace_type_label(
+	node: ScopedTypeNode & { namespace?: string; is_library?: boolean },
+	block: BlockNode,
+	status: CheckStatus,
+) {
+	if (block.node_type !== "root" || node.is_library || node.source_name) return;
+	const namespaces = status.root_type_namespaces?.get(node.name);
+	if (!namespaces || namespaces.size <= 1) return;
+	const taken = status.type_emission_names;
+	const source = node.name;
+	const base = `${namespace_label(node.namespace ?? "")}__${source}`;
+	let label = base;
+	let suffix = 2;
+	while (taken?.has(label) || status.types.includes(label)) label = `${base}_${suffix++}`;
+	node.source_name = source;
+	node.name = label;
+	taken?.add(label);
 }
 
 /** A declared type node whose emission name may be scoped. */

@@ -1276,7 +1276,7 @@ export function check_access_function_node(
 		!!receiver_word &&
 		receiver_word !== "self" &&
 		!status.values.some((v) => v.name === receiver_word) &&
-		!!resolve_declared_type(receiver_word, status);
+		!!resolve_declared_type(receiver_word, status, (target as ValueNode).qualifier);
 	if (func.params[0]?.is_self_param && receiver_is_type_name) {
 		add_error(
 			status,

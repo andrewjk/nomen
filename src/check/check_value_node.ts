@@ -24,7 +24,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		return check_enum_shorthand(node, status);
 	}
 
-	const resolved = type_from_value(node.value, status);
+	const resolved = type_from_value(node.value, status, node.qualifier);
 	if (resolved.name) {
 		node.type = resolved;
 	} else if (!node.type?.name) {

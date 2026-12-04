@@ -221,6 +221,7 @@ function parse_postfix_chain(status: ParseStatus, node: BaseNode, leading_value:
 			accept("(", status);
 			const call_name = node.node_type === "value" ? (node as ValueNode).value : leading_value;
 			const func = new FunctionCallNode(node.start, call_name);
+			if (node.node_type === "value") func.qualifier = (node as ValueNode).qualifier;
 			if (peek_current(status) !== ")") {
 				parse_function_call_parameter(func, status);
 			}
@@ -351,8 +352,10 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 			} else {
 				const v = consume(status);
 				// `Controls::Button` — qualified references flatten to the bare name
-				const { base } = parse_qualified_name(status, v, start);
-				return new ValueNode(start, base);
+				const { base, qualifier } = parse_qualified_name(status, v, start);
+				const node = new ValueNode(start, base);
+				if (qualifier) node.qualifier = qualifier;
+				return node;
 			}
 		}
 	}
@@ -448,6 +451,7 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				// FunctionCallNode carries `.fixed` rather than the bare `.`.
 				const call_name = node.node_type === "value" ? (node as ValueNode).value : value;
 				const func = new FunctionCallNode(start, call_name);
+				if (node.node_type === "value") func.qualifier = (node as ValueNode).qualifier;
 				if (peek_current(status) !== ")") {
 					parse_function_call_parameter(func, status);
 				}

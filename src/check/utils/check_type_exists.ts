@@ -96,7 +96,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 	// Resolve to the declaration's emission name so a nested type whose source
 	// name was scope-labelled resolves consistently everywhere downstream (the
 	// build keys its flat type table by that emission name).
-	const declared = resolve_declared_type(type.name, status);
+	const declared = resolve_declared_type(type.name, status, type.qualifier);
 	if (declared) {
 		// Visibility gate for type NAMES (not just constructor/field access)
 		// (docs/SCOPING.md): the referencing file must reach the declaring

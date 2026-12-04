@@ -72,7 +72,12 @@ import {
 	is_owning_struct_type_requiring_move,
 	type_owns_heap,
 } from "./utils/ownership.ts";
-import { resolve_declared_struct } from "./utils/resolve_declared_type.ts";
+import {
+	matches_qualifier,
+	nearest,
+	resolve_declared_struct,
+	resolve_type_arg_names,
+} from "./utils/resolve_declared_type.ts";
 import { spawn_arg_root_name } from "./utils/spawn_region.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { bind_trait_defaults } from "./utils/trait_defaults.ts";
@@ -93,9 +98,17 @@ import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.t
  * resolution for a name that only exists as a method (a call that is already
  * an error either way).
  */
-function find_free_function(status: CheckStatus, name: string): FunctionNode | undefined {
+function find_free_function(
+	status: CheckStatus,
+	name: string,
+	qualifier?: string,
+): FunctionNode | undefined {
 	const is_method = (f: FunctionNode) => !!f.params?.[0]?.is_self_param;
-	const free = status.functions.filter((f) => f.name === name && !is_method(f));
+	let free = status.functions.filter((f) => f.name === name && !is_method(f));
+	if (qualifier && free.length > 1) {
+		const qualified = free.filter((f) => matches_qualifier(decl_namespace(f), qualifier));
+		if (qualified.length) free = qualified;
+	}
 	if (free.length > 1) {
 		// Same-named free functions in namespaces that can't see each other
 		// (a user helper next to an unexported library one): the caller's
@@ -105,7 +118,7 @@ function find_free_function(status: CheckStatus, name: string): FunctionNode | u
 			const visible = free.filter((f) =>
 				is_visible(decl_namespace(f), f.visibility, ctx.ns, ctx.imports, ctx.roots),
 			);
-			if (visible.length) return visible.at(-1);
+			if (visible.length) return nearest(visible, status);
 		}
 	}
 	return free.at(-1) ?? status.functions.findLast((f) => f.name === name);
@@ -192,11 +205,11 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	const spawn_ctor_shape =
 		node.params.length === 1 &&
 		(node.params[0].node_type === "func_call" || func_value_arg) &&
-		!find_free_function(status, node.name);
+		!find_free_function(status, node.name, node.qualifier);
 	// A `#spawn`-bearing class with a MALFORMED argument — a plain value, or
 	// a lambda with parameters — is the dedicated #spawn error, anchored at
 	// the argument, not a confusing missing-#init one.
-	if (magic_ctor && !spawn_ctor_shape && !find_free_function(status, node.name)) {
+	if (magic_ctor && !spawn_ctor_shape && !find_free_function(status, node.name, node.qualifier)) {
 		add_error(
 			status,
 			"`#spawn` expects a call or a zero-argument function value (bind arguments in the lambda's captures)",
@@ -232,7 +245,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	const callee_slot = status.values.findLast(
 		(v) => v.name === node.name && v.func_params !== undefined,
 	);
-	let func = callee_slot ? undefined : find_free_function(status, node.name);
+	let func = callee_slot ? undefined : find_free_function(status, node.name, node.qualifier);
 
 	// A capturing closure's own name must NOT resolve as a direct call: a
 	// direct call cannot pass the env. Fall through to the func-VALUE path
@@ -264,7 +277,9 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		// Resolve the constructed type's declaration by its SOURCE name,
 		// honouring scope (a nested type on a colliding name carries a
 		// scope-unique emission `name` plus its `source_name`).
-		const struct = resolve_declared_struct(node.name, status) as StructNode | undefined;
+		const struct = resolve_declared_struct(node.name, status, node.qualifier) as
+			| StructNode
+			| undefined;
 		if (struct) {
 			const arg_types = overload_arg_types(node.params, status);
 			if (struct.type_params.length > 0 && node.type_args?.length) {
@@ -275,6 +290,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				// as below).
 				for (const arg of node.type_args) {
 					if (arg.case_enum) resolve_case_enum_type(arg, status, node.start);
+					resolve_type_arg_names(arg, status);
 				}
 				const mono = monomorphize(struct, node.type_args, status);
 				if (mono) {
@@ -1980,7 +1996,7 @@ function resolve_deferred_type_param_calls(
 			!(any_node as import("../nodes/FunctionCallNode.ts").default).resolved_function
 		) {
 			const call = node as import("../nodes/FunctionCallNode.ts").default;
-			const func = find_free_function(status, call.name);
+			const func = find_free_function(status, call.name, call.qualifier);
 			if (func?.is_generic && func.params.some((p) => p.is_comptime_type)) {
 				let rewrote = false;
 				for (const a of call.params) {
@@ -2624,7 +2640,7 @@ function rederive_magic_ctor_annotations(fc: FunctionCallNode, status: CheckStat
 	const call = first as FunctionCallNode;
 	let return_type = call.type;
 	if (!return_type?.name) {
-		const func = find_free_function(status, call.name);
+		const func = find_free_function(status, call.name, call.qualifier);
 		if (func) {
 			return_type = func.return_type;
 			call.type = func.return_type;
@@ -2663,7 +2679,7 @@ function rederive_nursery_spawn_annotations(fc: AccessFunctionCallNode, status: 
 		const call = ctor.params[0] as FunctionCallNode;
 		return_type = ctor.function_return_type ?? call.type;
 		if (!return_type?.name) {
-			const func = find_free_function(status, call.name);
+			const func = find_free_function(status, call.name, call.qualifier);
 			if (func) {
 				return_type = func.return_type;
 				call.type = func.return_type;
@@ -3957,7 +3973,7 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 	if (node.node_type === "value") {
 		const vn = node as import("../nodes/ValueNode.ts").default;
 		if (vn.type?.name) return vn.type;
-		return type_from_value(vn.value, status);
+		return type_from_value(vn.value, status, vn.qualifier);
 	}
 	if (node.node_type === "func_call") {
 		const fc = node as FunctionCallNode;

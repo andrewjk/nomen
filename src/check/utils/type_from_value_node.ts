@@ -32,7 +32,7 @@ export default function type_from_value_node(node: BaseNode, status: CheckStatus
 				t.is_nullable = true;
 				return t;
 			}
-			const t = type_from_value(vn.value, status);
+			const t = type_from_value(vn.value, status, vn.qualifier);
 			if (t.name) return t;
 			// The checker may have stamped this node itself — a hoisted
 			// compiler temp (`_recv_N` receiver hoist, `_param_N` arg hoist)

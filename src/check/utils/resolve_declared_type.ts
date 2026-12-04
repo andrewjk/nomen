@@ -1,5 +1,7 @@
 import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { accessor_context, decl_namespace, namespace_rank } from "./namespaces.ts";
 
 /** A declared type node whose emission name may have been scope-labelled. */
 export interface DeclaredTypeNode {
@@ -30,14 +32,53 @@ function resolve_in(
 	name: string,
 	arr: readonly DeclaredTypeNode[] | undefined,
 	status: CheckStatus,
+	qualifier?: string,
 ): DeclaredTypeNode | undefined {
 	if (!arr) return undefined;
 	// Source name first (so a scope-labelled nested declaration is preferred
 	// over an unrelated same-named root one), then the emission name.
-	const visible = arr.filter((n) => is_visible(n, status));
-	return (
-		visible.findLast((n) => n.source_name === name) ?? visible.findLast((n) => n.name === name)
-	);
+	let visible = arr.filter((n) => is_visible(n, status));
+	if (qualifier) {
+		const named = visible.filter((n) => (n.source_name ?? n.name) === name || n.name === name);
+		const qualified = named.filter((n) => matches_qualifier(decl_namespace(n), qualifier));
+		if (qualified.length) visible = qualified;
+	}
+	const by_source = visible.filter((n) => (n.source_name ?? n.name) === name);
+	if (by_source.length > 1) {
+		// Nested (function-scoped) declarations win; among root declarations
+		// split across namespaces, the nearest namespace wins (own, then
+		// parents, then imports).
+		const nested = by_source.filter((n) => n.emission_scope);
+		if (nested.length) return nested.at(-1);
+		return nearest(by_source, status);
+	}
+	return by_source[0] ?? visible.findLast((n) => n.name === name);
+}
+
+/**
+ * Whether a declaration in `decl_ns` is the one a reference qualified with
+ * `qualifier` names: the full namespace (`Neon::Sub`), or a trailing part of
+ * it written relative to a parent (`Sub` from inside `Neon`).
+ */
+export function matches_qualifier(decl_ns: string | undefined, qualifier: string): boolean {
+	if (decl_ns === undefined) return false;
+	return decl_ns === qualifier || decl_ns.endsWith(`::${qualifier}`);
+}
+
+/** The candidate whose namespace is nearest the checker's current scope. */
+export function nearest<T extends object>(candidates: readonly T[], status: CheckStatus): T {
+	const ctx = accessor_context(status);
+	let best = candidates[candidates.length - 1];
+	if (!ctx) return best;
+	let best_rank = Infinity;
+	for (let i = candidates.length - 1; i >= 0; i--) {
+		const rank = namespace_rank(decl_namespace(candidates[i] as any), ctx);
+		if (rank < best_rank) {
+			best_rank = rank;
+			best = candidates[i];
+		}
+	}
+	return best;
 }
 
 /**
@@ -50,12 +91,13 @@ function resolve_in(
 export default function resolve_declared_type(
 	name: string,
 	status: CheckStatus,
+	qualifier?: string,
 ): DeclaredTypeNode | undefined {
 	return (
-		resolve_in(name, status.structs as readonly DeclaredTypeNode[], status) ??
-		resolve_in(name, status.enums as readonly DeclaredTypeNode[], status) ??
-		resolve_in(name, status.bitsets as readonly DeclaredTypeNode[], status) ??
-		resolve_in(name, status.traits as readonly DeclaredTypeNode[], status)
+		resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier) ??
+		resolve_in(name, status.enums as readonly DeclaredTypeNode[], status, qualifier) ??
+		resolve_in(name, status.bitsets as readonly DeclaredTypeNode[], status, qualifier) ??
+		resolve_in(name, status.traits as readonly DeclaredTypeNode[], status, qualifier)
 	);
 }
 
@@ -63,6 +105,19 @@ export default function resolve_declared_type(
 export function resolve_declared_struct(
 	name: string,
 	status: CheckStatus,
+	qualifier?: string,
 ): DeclaredTypeNode | undefined {
-	return resolve_in(name, status.structs as readonly DeclaredTypeNode[], status);
+	return resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier);
+}
+
+/**
+ * Rewrite a written type argument (and its nested arguments) to the
+ * declarations' emission names, for call sites whose explicit type args skip
+ * check_type_exists (`List<Pair>()` where `Pair` was namespace-labelled).
+ */
+export function resolve_type_arg_names(type: Type, status: CheckStatus): void {
+	const declared = resolve_declared_type(type.name, status, type.qualifier);
+	if (declared) type.name = declared.name;
+	for (const arg of type.type_args ?? []) resolve_type_arg_names(arg, status);
+	for (const elem of type.tuple_types ?? []) resolve_type_arg_names(elem, status);
 }

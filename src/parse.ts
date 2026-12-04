@@ -568,8 +568,9 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	const is_library_file = !!file_path && is_within(file_path, library.dir);
 	if (!has_system_import && !is_library_file) return source;
 
-	// User-defined types shadow library types of the same name, so the library
-	// version must not be pulled in (otherwise duplicate symbols at build time).
+	// A name the program declares itself means the program's type, so the
+	// token scan below doesn't link the library type of that name for it
+	// (a library dependency still can).
 	const user_defined = new Set<string>();
 	for (let i = 0; i < tokens.length; i++) {
 		// `class` too: a user class shadowing a library CLASS (e.g. a sizing
@@ -584,38 +585,16 @@ export function resolve_linked_types(source: string, library: Library, file_path
 
 	const needed = new Set<string>(BASE_TYPES);
 
-	// Add types from explicitly imported namespaces. A type that needs one
-	// the program shadows is left out: `import System::Stream` in a package
-	// declaring its own `HttpRequest` would link System's HttpConnection,
-	// whose `HttpRequest` uses then resolve to the package's type. Naming
-	// such a type directly still links it (and reports the clash).
-	const shadow_deps = new Map<string, boolean>();
-	const needs_shadowed = (name: string): boolean => {
-		const known = shadow_deps.get(name);
-		if (known !== undefined) return known;
-		shadow_deps.set(name, false);
-		const entry = library.types.get(name);
-		let result = user_defined.has(name);
-		if (!result && entry) {
-			// Library files mostly name their dependencies without importing
-			// them, so look at the identifiers the file uses.
-			const code = entry.source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
-			for (const word of new Set(code.match(/[A-Za-z_]\w*/g) ?? [])) {
-				if (word === name || !library.types.has(word)) continue;
-				if (needs_shadowed(word)) {
-					result = true;
-					break;
-				}
-			}
-		}
-		shadow_deps.set(name, result);
-		return result;
-	};
+	// Add types from explicitly imported namespaces. A library type the
+	// program also declares links too when something needs it: types live in
+	// per-namespace tables, so System's own references resolve to System's
+	// declaration and the program's to its own (check_block_node labels the
+	// program's copy apart).
 	for (const ns of namespace_imports) {
 		const ns_types = library.namespaces.get(ns);
 		if (ns_types) {
 			for (const name of ns_types) {
-				if (!user_defined.has(name) && !needs_shadowed(name)) {
+				if (!user_defined.has(name)) {
 					needed.add(name);
 				}
 			}
@@ -739,7 +718,6 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		needed,
 		library,
 		is_library_file ? file_path : undefined,
-		user_defined,
 	);
 	if (!resolved) return source;
 
@@ -796,7 +774,6 @@ function resolve_types_with_deps(
 	needed: Set<string>,
 	library: Library,
 	self_path?: string,
-	shadowed: Set<string> = new Set(),
 ): string {
 	const resolved = new Set<string>();
 	const pushed = new Set<string>();
@@ -805,9 +782,6 @@ function resolve_types_with_deps(
 	function resolve(name: string) {
 		if (resolved.has(name)) return;
 		resolved.add(name);
-		// A user declaration shadows the library type for transitive
-		// dependencies too (a library file's `T ! E` pulls `Result`).
-		if (shadowed.has(name)) return;
 		const entry = library.types.get(name) ?? library.functions.get(name);
 		if (!entry) {
 			// `name` may be a module-path import rather than a type name. Expand

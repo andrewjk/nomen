@@ -96,6 +96,7 @@ export default function check(
 		status,
 	);
 	status.type_name_counts = count_declared_type_names(root);
+	status.root_type_namespaces = root_type_namespaces(root);
 
 	// Move-on-last-use stamping for bracket-literal elements (`[t, c]`):
 	// pure syntax/position analysis (no types yet) — the checker's
@@ -194,6 +195,24 @@ function flatten_checked_statements(node: unknown): void {
 		const value = any_node[key];
 		if (value && typeof value === "object") flatten_checked_statements(value);
 	}
+}
+
+/**
+ * The namespaces that declare each top-level type name (see
+ * `CheckStatus.root_type_namespaces`).
+ */
+function root_type_namespaces(root: BaseNode): Map<string, Set<string>> {
+	const result = new Map<string, Set<string>>();
+	for (const node of (root as unknown as { statements?: BaseNode[] }).statements ?? []) {
+		const nt = node.node_type;
+		if (nt !== "struct" && nt !== "enum" && nt !== "bitset" && nt !== "trait") continue;
+		const decl = node as unknown as { name?: string; namespace?: string };
+		if (!decl.name) continue;
+		let set = result.get(decl.name);
+		if (!set) result.set(decl.name, (set = new Set()));
+		set.add(decl.namespace ?? "");
+	}
+	return result;
 }
 
 /**

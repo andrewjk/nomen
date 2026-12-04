@@ -4,7 +4,11 @@ import type CheckStatus from "../CheckStatus.ts";
 import { maybe_record_capture } from "./captures.ts";
 import resolve_declared_type from "./resolve_declared_type.ts";
 
-export default function type_from_value(value: string, status: CheckStatus): Type {
+export default function type_from_value(
+	value: string,
+	status: CheckStatus,
+	qualifier?: string,
+): Type {
 	// `unsafe`-code generic constants: inside a generic struct's method, the
 	// per-instantiation element size and representation flags are compile-time
 	// constants named after the type parameter (`T_SIZE`, `T_NEEDS_STRDUP`,
@@ -48,7 +52,7 @@ export default function type_from_value(value: string, status: CheckStatus): Typ
 	// Is it a declared struct/enum/bitset? Resolve by SOURCE name so a nested
 	// type on a scope-unique emission label still resolves here (and only
 	// while its declaring function is in scope).
-	const declared = resolve_declared_type(value, status);
+	const declared = resolve_declared_type(value, status, qualifier);
 	if (declared) {
 		return new Type(declared.name);
 	}

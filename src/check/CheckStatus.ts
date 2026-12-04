@@ -285,6 +285,15 @@ export default interface CheckStatus {
 	type_name_counts?: Map<string, number>;
 
 	/**
+	 * Per-namespace type tables: for each top-level type name, the namespaces
+	 * that declare one. A user type whose name is declared in more than one
+	 * namespace gets a namespace-qualified emission name (`Neon_Sub__Pair`,
+	 * keeping its `source_name`), and lookups pick the nearest namespace.
+	 * Computed once by `check()`.
+	 */
+	root_type_namespaces?: Map<string, Set<string>>;
+
+	/**
 	 * Scope-unique emission labels assigned to nested type declarations that
 	 * collide with another type name in the program. Shared by reference
 	 * through clones so two function scopes can't pick the same label.

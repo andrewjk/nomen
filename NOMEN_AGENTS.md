@@ -144,7 +144,7 @@ A nullable value returned by a call (or `?.`) may be null too: test it with
 program, the System library, or one dependency):
 
 - A name is reachable from its own namespace, from any descendant (children
-  use their parents' names without an import, as in C#), and from files that
+  use their parents' names without an import), and from files that
   import its namespace. `import System` grants only `System`'s own names —
   `Controls` names need `import System::Controls`.
 - `pub` — usable wherever it's reachable, from any package.
@@ -153,6 +153,10 @@ program, the System library, or one dependency):
 - unmarked — usable from its own namespace and its descendants only; not
   from parents, siblings or imports. `private` retired as a keyword: writing
   it is an error pointing at the unmarked form.
+- Each namespace has its own names: the same type or function name may be
+  declared in different namespaces. A bare name resolves nearest-first (own
+  namespace, parents, imports); `Neon::Pair` picks `Neon`'s. Shadowing a
+  System name never changes System's own code.
 
 Struct members default `pub`; trait members are exported with their contract.
 
