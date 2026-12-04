@@ -747,7 +747,7 @@ function check_trait_conformance(struct: StructNode, status: CheckStatus) {
 				if (!trait_func.has_body) {
 					add_error(
 						status,
-						`Type '${struct.name}' does not conform to trait '${trait.name}': missing required method '${trait_func.name}'`,
+						`Type '${struct.source_name ?? struct.name}' does not conform to trait '${trait.name}': missing required method '${trait_func.name}'`,
 						struct.start,
 					);
 				}
@@ -763,7 +763,7 @@ function check_trait_conformance(struct: StructNode, status: CheckStatus) {
 			if (!matching) {
 				add_error(
 					status,
-					`Type '${struct.name}' does not conform to trait '${trait.name}': method '${trait_func.name}' does not match the trait signature`,
+					`Type '${struct.source_name ?? struct.name}' does not conform to trait '${trait.name}': method '${trait_func.name}' does not match the trait signature`,
 					overrides[0].start,
 				);
 				continue;

@@ -28,6 +28,7 @@ import materialize_type from "./utils/materialize_type.ts";
 import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
+import { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -643,6 +644,27 @@ function gather_declarations(
 					// Result mono is created over the enum monos rather than
 					// the raw placeholders, and stamp the E-side generated
 					// node as the error side (composed vs anonymous).
+					// The `T ! E` sugar's type args and error set name source
+					// types: resolve them to their declarations' labels (a
+					// program `error E` is labelled apart from System's `E`
+					// type parameter, as are same-named types in other
+					// namespaces) before the Result mono is made.
+					if (func.returns_result) {
+						// A sibling nested type is visible only while its
+						// declaring function is on the stack — gathering runs
+						// with the block itself off it.
+						const push_block = block.node_type === "func";
+						if (push_block) status.stack.push(block);
+						for (const arg of func.return_type?.type_args ?? []) {
+							if (arg.name !== "anon_enum") resolve_type_arg_names(arg, status);
+						}
+						for (const member of func.result_error_types ?? []) {
+							if (member.name && member.name !== "?" && member.name !== "anon_enum") {
+								resolve_type_arg_names(member, status);
+							}
+						}
+						if (push_block) status.stack.pop();
+					}
 					const err_index = func.unit_result ? 0 : 1;
 					const raw_err_slot = func.return_type?.type_args?.[err_index];
 					for (let arg_i = 0; arg_i < (func.return_type?.type_args?.length ?? 0); arg_i++) {

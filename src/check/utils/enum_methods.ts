@@ -62,7 +62,7 @@ export function synthesize_enum_methods(
 		if (enum_node.is_generic && (enum_node.functions.length || enum_node.traits.length)) {
 			add_error(
 				status,
-				`methods and traits on a generic enum are not supported yet ('${enum_node.name}')`,
+				`methods and traits on a generic enum are not supported yet ('${enum_node.source_name ?? enum_node.name}')`,
 				enum_node.start,
 			);
 			continue;
@@ -122,7 +122,7 @@ export function synthesize_enum_methods(
 				if (!own.has(required.name)) {
 					add_error(
 						status,
-						`Type '${enum_node.name}' does not conform to trait '${trait_name}': missing required method '${required.name}'`,
+						`Type '${enum_node.source_name ?? enum_node.name}' does not conform to trait '${trait_name}': missing required method '${required.name}'`,
 						enum_node.start,
 					);
 				}
