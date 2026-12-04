@@ -1917,4 +1917,49 @@ pub func main = () {
 		});
 	});
 
+
+	test("a method result stored into an mv field reclaims the old value", async () => {
+		// \`s.input = v.deep_copy()\` skipped the displaced-value destroy (only
+		// free functions were classed as returning a fresh owned value).
+		const input = `
+import System
+
+mv struct Holder {
+	mv input = Value()
+}
+
+mv struct Wrapper {
+	mv input = Value()
+
+	pub func #init = (ref self, Value input) {
+		self.input = input.deep_copy()
+	}
+}
+
+func run = (out int) {
+	var s = Holder()
+	var v = Value()
+	v.text = "abc".copy()
+	s.input = v.deep_copy()
+	const w = Wrapper(v)
+	return s.input.text.length + w.input.text.length
+}
+
+pub func main = () {
+	Console.write_line("\\{run()}")
+}
+
+mv struct Value {
+	mv text = ""
+
+	pub func deep_copy = (self, out Value) {
+		var r = Value()
+		r.text = self.text.copy()
+		return r
+	}
+}
+`;
+		await build_and_check_output(input, "method_result_into_field", "6\n", true, { js: true });
+	});
+
 });

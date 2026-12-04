@@ -95,6 +95,16 @@ function direct_returns(fn: FunctionNode): ReturnNode[] {
 /** Whether the function is a FREE function: not a method of a struct (whose
  *  element/slot params are passed by address for in-place access) and not a
  *  monomorphized container clone. */
+/** `<Struct>_<method>` for a method of a non-generic struct declared in the
+ *  source (its `scope` is the struct), else undefined. Mono clones (unset
+ *  scope) and generic structs' methods are left out. */
+function method_return_label(fn: FunctionNode): string | undefined {
+	const scope = fn.scope as { node_type?: string; name?: string; is_generic?: boolean } | undefined;
+	if (scope?.node_type !== "struct" || scope.is_generic || !scope.name) return undefined;
+	if (!fn.params.some((p) => p.is_self_param)) return undefined;
+	return `${scope.name}_${fn.name}`;
+}
+
 export function is_free_function_node(fn: FunctionNode): boolean {
 	const scope = fn.scope as { node_type?: string } | undefined;
 	return !scope || scope.node_type === "root" || scope.node_type === "func";
@@ -184,8 +194,9 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 	// record the returned binding's string fields. Fixpoint: forwarded calls
 	// (`return make()`) are owned iff the callee is normalizing.
 	const return_candidates: FunctionNode[] = [];
+	const return_key = (fn: FunctionNode): string => method_return_label(fn) ?? fn.name;
 	for (const fn of fns) {
-		if (!is_free_function_node(fn)) continue;
+		if (!is_free_function_node(fn) && !method_return_label(fn)) continue;
 		if (address_taken.has(fn.name)) continue;
 		const ret = fn.return_type;
 		if (!ret || ret.is_array || ret.is_view) continue;
@@ -195,12 +206,12 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 		if (!ret_struct || direct_string_fields(ret_struct).length === 0) continue;
 		return_candidates.push(fn);
 	}
-	const return_normalizing = new Set<string>(return_candidates.map((c) => c.name));
+	const return_normalizing = new Set<string>(return_candidates.map((c) => return_key(c)));
 	let changed = true;
 	while (changed) {
 		changed = false;
 		for (const fn of return_candidates) {
-			if (!return_normalizing.has(fn.name)) continue;
+			if (!return_normalizing.has(return_key(fn))) continue;
 			const ret_struct = structs.find(
 				(st) => st.name === fn.return_type?.name && !st.is_simple_type && !st.is_class,
 			);
@@ -244,7 +255,7 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 				) {
 					continue;
 				}
-				return_normalizing.delete(fn.name);
+				return_normalizing.delete(return_key(fn));
 				changed = true;
 				break;
 			}
@@ -306,6 +317,18 @@ export function gather_normalized_struct_returners(root: BaseNode, status: Build
 			status.normalized_struct_returners.add(fn.name);
 			status.normalized_struct_returners.add(emission_label(fn));
 		}
+	}
+
+	// The RETURN side for METHODS: a store of `v.deep_copy()` into a field
+	// reclaims the displaced value only when the call is classed as a fresh
+	// owned value (is_normalized_struct_call looks the method up under its
+	// `<Receiver>_<method>` label). The param side above stays free-function
+	// only — a method's receiver rides by address.
+	for (const fn of return_candidates) {
+		const label = method_return_label(fn);
+		if (!label || !return_normalizing.has(label)) continue;
+		if (!status.normalized_struct_returners) status.normalized_struct_returners = new Set();
+		status.normalized_struct_returners.add(label);
 	}
 
 	// Struct `copy` methods (synthesized for mv value structs, or
