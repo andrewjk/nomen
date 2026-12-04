@@ -898,6 +898,45 @@ Each is worked around in ../machine (the workaround sites say so).
   headers such as `x-api-key` or `Authorization`, so JSON APIs need a
   hand-rolled request over `Tls`. Machine has one in src/http.nm.
 
+## Issues found while building Machine's apps (../machine)
+
+- **`foreign func` is System-only, and System has no `getppid`/`getpid`.**
+  Machine's builder child needs to notice when its parent has gone; it runs
+  `sh -c 'ps -o ppid= -p $PPID'` every few seconds instead.
+  `Process.parent_id()`/`Process.id()` (or `getenv`, for which Machine also
+  shells out to `printenv`) would remove the subprocesses.
+- **No file rename.** `File` has no `rename`/`move`, so writing a file
+  atomically (temp name, then rename) needs `Process("mv", …)`.
+
+## Found porting distilled to Nomen (~/Source/distilled-nomen)
+
+Issues hit while writing the distilled-nomen runtime (`src/Distilled/` there) with the
+compiler at `c483da18`. Each workaround in that repo points back here. aarch64 unless
+noted.
+
+### Namespaces, packages and tests
+
+- **Test compile time**: 20-40 s per test file for ~2,500 lines of library code; each
+  file recompiles the whole library.
+
+### System library gaps
+
+- `float.to_string()` is `%f`: six decimals, so small doubles print as `0.000000`
+  and large ones with dozens of digits. There is also no float<->bits cast (needed for
+  protobuf doubles) and no `string.split`. (All still so on 2026-12-04.)
+- `Http` has no request headers, no methods besides GET/POST, no response headers and
+  no chunked decoding (distilled-nomen has its own HTTP/1.1 client over `Tcp`/`Tls`).
+- No environment-variable API, and `foreign func` is reserved to System, so user code
+  can't call `getenv` (distilled-nomen runs `printenv`).
+- `Tcp`/`Tls` have no timeouts (a hung server hangs the call).
+
+## distilled-nomen port: more issues (2026-12-04)
+
+Found while porting the remaining Distilled providers (~/Source/distilled-nomen).
+
+- **System gaps**: `string` has no `last_index_of`; System::Crypto has no ECDSA
+  (needed for Coinbase's JWT auth).
+
 ## Loop bodies see first-iteration facts
 
 `check_while_loop_node` / `check_for_loop_node` check the body once, in a
@@ -919,10 +958,3 @@ only knows `j >= 3`, so `ps.at(j)` on a `P[4]` after the loop needs an
 explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
-
-## Unmarked helpers collide across files of one namespace
-
-Unmarked functions are namespace-scoped (see NOMEN_AGENTS.md), so same-named
-helpers in two files of one namespace collide with "Function already
-declared". Making them file-scoped would be a language change.
-
