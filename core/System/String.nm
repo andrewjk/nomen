@@ -207,6 +207,45 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	}
 
 	/**
+	 * `a < b` (and `<=`, `>`, `>=`): byte-wise lexicographic order — negative,
+	 * zero or positive. A string that is a prefix of the other sorts first.
+	 **/
+	pub func #op_cmp = (self, string other, out int) {
+		#if META.arch == "c" {
+			#raw {
+				long n = self.len < other.len ? self.len : other.len;
+				int c = n > 0 ? memcmp(self.ptr, other.ptr, n) : 0;
+				if (c != 0) return c < 0 ? -1 : 1;
+				return self.len < other.len ? -1 : (self.len > other.len ? 1 : 0);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// Fat-string ABI: x19/x20 = self (ptr, len); other = (x2 ptr, x3
+				// len). memcmp over the shorter length, then the lengths decide.
+				stp x2, x3, [sp, #-16]!
+				mov x0, x19
+				mov x1, x2
+				cmp x20, x3
+				csel x2, x20, x3, lo
+				bl _memcmp
+				ldp x2, x3, [sp], #16
+				mov x9, #-1
+				cbz w0, .Lstring_cmp_len
+				cmp w0, #0
+				cset x0, gt
+				csel x0, x0, x9, ge
+				b .Lstring_cmp_done
+				.Lstring_cmp_len:
+				cmp x20, x3
+				cset x0, hi
+				csel x0, x0, x9, hs
+				.Lstring_cmp_done:
+			}
+		}
+	}
+
+	/**
 	 * `a + b`: a new string holding `a` followed by `b`.
 	 **/
 	pub func #op_add = (self, string other, out string) {

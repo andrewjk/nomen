@@ -215,6 +215,10 @@ function build_method_call(
 				return `${text}.toUpperCase()`;
 			case "contains":
 				return `${text}.includes(${args[0]})`;
+			case "cmp":
+				// `#op_cmp` (`a < b` is rewritten to `a.cmp(b) < 0`): JS string
+				// order, as a Nomen int.
+				return `((a, b) => (a < b ? -1n : a > b ? 1n : 0n))(${text}, ${args[0]})`;
 			case "starts_with":
 				return `${text}.startsWith(${args[0]})`;
 			case "ends_with":

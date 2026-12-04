@@ -967,3 +967,23 @@ reclaim correctly. The field-store arm in build_assignment_node.ts keys off
 `normalized_struct_returners` — a method emitted after its caller isn't, so
 the store falls to the plain struct copy with no reclaim. Same in a custom
 `#init` (`self.input = input.deep_copy()`).
+
+## A System type name hijacks a user type of the same name in a namespace
+
+Since System gained `HttpRequest` (f3ec6ab2, HttpServer), distilled-nomen's
+own `pub mv struct HttpRequest` in `src/Distilled/Http.nm` breaks the build:
+the System library's references to ITS `HttpRequest` resolve to
+`Distilled::HttpRequest` ("Namespace Distilled is not imported: HttpRequest",
+"Too many parameters for function: HttpRequest", "Function not found:
+HttpRequest.header" — all at joined lines inside the System Http code). A
+library body should resolve its own types first. Renaming the user type
+works around it.
+
+## C: a user global named like a libc symbol
+
+`--arch c` emits a user global under its Nomen name, so `pub var log =
+List<string>()` collides with libm's `log` ("redefinition of 'log' as
+different kind of symbol"); before globals were hoisted to file scope, the
+method's `log.push(...)` silently bound to the libm function and crashed.
+User globals (and probably functions) need a prefix or a reserved-name
+mangle on the C backend.

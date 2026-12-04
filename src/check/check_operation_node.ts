@@ -838,7 +838,8 @@ function rewrite_ordering_operator(
 	if (left_type.type_args?.length && struct?.is_generic) {
 		struct = monomorphize(struct, left_type.type_args, status) ?? undefined;
 	}
-	if (!struct || struct.is_simple_type) return undefined;
+	// `string` is a simple type with a library `#op_cmp` (byte-wise order).
+	if (!struct || (struct.is_simple_type && struct.name !== "string")) return undefined;
 	const cmp = find_function_by_params(struct.functions, "cmp", [right_type]);
 	if (!cmp) return undefined;
 	if (cmp.return_type.name !== "int") {

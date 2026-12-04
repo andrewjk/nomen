@@ -3743,6 +3743,10 @@ const greeting = "Hello, " + name     // Concatenation
 const dashes = "-" * 10              // Repetition: "----------"
 ```
 
+Strings compare with `==` / `!=` and order with `<`, `<=`, `>` and `>=` (the
+library `string.#op_cmp`): byte-wise lexicographic, so a prefix sorts first
+(`"app" < "apple"`, `"ab" < "b"`).
+
 ### String Interpolation
 
 Expressions are embedded in strings with `\{...}`. Each expression has `.to_string()` called automatically:

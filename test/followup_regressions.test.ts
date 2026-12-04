@@ -1398,4 +1398,30 @@ pub func main = () {
 `;
 		await build_and_check_output(input, "generic_global_from_method", "2", true);
 	});
+
+	test("string ordering compares bytes, not pointers", async () => {
+		const input = `
+const b = "banana".copy()
+const a = "apple".copy()
+const c = "app".copy()
+var seen = ""
+if a < b {
+	seen = seen + "1"
+}
+if !(b < a) {
+	seen = seen + "2"
+}
+if c < a && a > c {
+	seen = seen + "3"
+}
+if b >= b && a <= a && !(a < a) {
+	seen = seen + "4"
+}
+if "ab" < "b" {
+	seen = seen + "5"
+}
+Console.write(seen)
+`;
+		await build_and_check_output(input, "string_ordering", "12345", false, { js: true });
+	});
 });
