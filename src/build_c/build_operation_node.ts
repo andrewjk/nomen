@@ -223,9 +223,23 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		} else {
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);
-			status.code += `; _rco_${id}.tag == ${tag_const} ? _rco_${id}._data._ok.${field} : (`;
+			status.code += `; _rco_${id}.tag == ${tag_const} ? _rco_${id}._data._ok.${field} : `;
+			// A heap array the fallback hands to its owner (`!! [0]` wrapped
+			// in a generic's payload ctor) is cleared where the fallback runs,
+			// not at the statement boundary: on the ok path the temp still
+			// owns its buffer and its null-guarded scope-exit free reclaims it.
+			const pending_before = status.pending_mv_owns_sets?.length ?? 0;
+			const fallback_start = status.code.length;
+			status.code += `(`;
 			build_node(node.right_value, status);
-			status.code += `); })`;
+			status.code += `)`;
+			const cleared = status.pending_mv_owns_sets?.splice(pending_before) ?? [];
+			if (cleared.length) {
+				const fallback = status.code.slice(fallback_start);
+				status.code = status.code.slice(0, fallback_start);
+				status.code += `({ __typeof__(_rco_${id}._data._ok.${field}) _rcf_${id} = ${fallback}; ${cleared.join(" ")} _rcf_${id}; })`;
+			}
+			status.code += `; })`;
 		}
 	} else if (node.op === "??" && node.null_array_coalesce) {
 		// `xs ?? fallback` on an `Array<T>?`: the left once, the fallback

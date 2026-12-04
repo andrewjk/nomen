@@ -361,8 +361,17 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		function check_fallback(): boolean {
 			const saved_expected = status.expected_type;
 			status.expected_type = success_type;
+			const allocations_before = status.allocations.length;
 			const right_ok = check_node(op.right_value, status);
 			status.expected_type = saved_expected;
+			// A heap array hoisted out of the fallback (`!! [0]`, whose literal
+			// becomes the wrapper ctor's `_param_N`) is built before the
+			// statement, but only the fail path hands it to its owner. Keep
+			// its scope-exit free: the backends clear the temp where the
+			// fallback consumes it, so the ok path still reclaims it.
+			for (const hoisted of status.allocations.slice(allocations_before)) {
+				if (hoisted.moved_to_owner && !process.env.NOMEN_PROBE_OFF) hoisted.moved_to_owner = false;
+			}
 			if (!right_ok) {
 				status.allow_null_value = old_allow_null;
 				return false;

@@ -226,25 +226,21 @@ Console.write_line("\\{a.length} \\{a2} \\{b.length} \\{l.length}")
 	"3 3 2 2\n",
 );
 
-// A match, not `!! [""]`: an unused heap-array fallback leaks on aarch64
-// (FOLLOWUP.md, "An unused '!!' array-literal fallback").
+// An unused heap-array fallback is freed on the ok path; a used one moves
+// into the result.
 run(
 	"channel_array",
 	`
 var ch = Channel<string[]>()
 ch.send(["a", "b"])
 ch.send(["c"])
-ch.send(["never"])
-match ch.receive() {
-	case .ok(a) -> Console.write_line("\\{a.length} \\{a.at_or_panic(1)}")
-	case .fail(_) -> Console.write_line("closed")
-}
-match ch.receive() {
-	case .ok(b) -> Console.write_line(b.at_or_panic(0))
-	case .fail(_) -> Console.write_line("closed")
-}
+const a = ch.receive() !! [""]
+const b = ch.receive() !! ["x", "y"]
+ch.close()
+const c = ch.receive() !! ["closed", "!"]
+Console.write_line("\\{a.length} \\{a.at_or_panic(1)} \\{b.at_or_panic(0)} \\{c.at_or_panic(0)} \\{c.length}")
 `,
-	"2 b\nc\n",
+	"2 b c closed 2\n",
 );
 
 // The plain shapes the wrappers lower through: a borrowed `Array<T>` field

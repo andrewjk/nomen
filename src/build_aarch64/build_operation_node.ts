@@ -21,6 +21,7 @@ import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
+import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -45,7 +46,12 @@ import {
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
-import { allocate_stack_space, emit_var_address, emit_var_load } from "./utils/stack_var.ts";
+import {
+	allocate_stack_space,
+	emit_var_address,
+	emit_var_load,
+	emit_var_store,
+} from "./utils/stack_var.ts";
 import { emit_pair_load_x29, emit_pair_store_x29 } from "./utils/string_pair.ts";
 import {
 	get_enum_case_index,
@@ -1642,6 +1648,7 @@ function build_operation_node_root(
 				emit_strdup(status);
 				ensure_newline(status);
 			}
+			clear_fallback_moved_arrays(node.right_value, status);
 		}
 		emit_asm(status, `b ${done_label}\n`);
 		emit_asm(status, `${have_label}:\n`);
@@ -3070,4 +3077,25 @@ function nullable_scalar_compare(node: OperationNode, status: BuildStatus): bool
 	const rn = nullable(r);
 	if (!ln && !rn) return false;
 	return (!ln || is_lvalue(l)) && (!rn || is_lvalue(r));
+}
+
+/**
+ * A `!!` fallback that hands a hoisted heap array to its owner (`!! [0]`,
+ * the literal wrapped in a generic payload's ctor): clear the temp's slot
+ * on this arm only, and null-guard its scope-exit free, so the ok path
+ * (where the fallback never ran) still reclaims the buffer. The ctor may be
+ * built inline, which skips the call-site move marking.
+ */
+function clear_fallback_moved_arrays(fallback: BaseNode, status: BuildStatus): void {
+	if (fallback.node_type !== "func_call") return;
+	const call = fallback as FunctionCallNode;
+	for (const idx of call.move_param_indices ?? []) {
+		const arg = call.params[idx];
+		if (arg?.node_type !== "value") continue;
+		const name = (arg as ValueNode).value;
+		if (!status.heap_array_vars?.has(name)) continue;
+		emit_var_store(status, "xzr", name, 8);
+		if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();
+		status.nullable_heap_array_vars.add(name);
+	}
 }

@@ -1184,19 +1184,26 @@ annotated `const uint64 node` and explicit `Result<T, ChannelError>.ok/.fail`:
 - a non-generic `out uint64 ! E` function's `return 5` fails the literal
   lift.
 
-## An unused '!!' array-literal fallback leaks on aarch64
+## A '!!' fallback's hoisted temps are evaluated eagerly
 
-`ch.receive() !! [0]` on a `Channel<int[]>` (any Result whose success type
-is an array, so its payload is a `_Wrap_Arr_…` wrapper): the fallback is
-wrapped in the wrapper's constructor (`check_operation_node.ts`, the `!!`
-branch), and the constructor's heap-array argument is hoisted to a
-`_param_N` temp marked `moved_to_owner`. On the success path nothing moves
-it, and aarch64 skips its scope-exit free, so the literal leaks (the C
-backend is clean). Clearing the flag at check time is not enough: the
-aarch64 build re-derives it. Fix direction: treat a hoisted ctor argument
-inside a `!!` fallback like `release_moved_heap_array` (clear the slot on
-the move, keep the guarded free). `test/generic_nullable_array_args.test.ts`
-("channel_array") uses `match` until then.
+Arguments hoisted out of a `!!` fallback (`r !! make([1, 2])`, or the
+wrapper ctor around `ch.receive() !! [0]`) become `_param_N` temps built
+BEFORE the statement, so they run even when the Result is ok — wasted work,
+and a side effect in the fallback's arguments happens on both paths. The
+heap-array case no longer leaks: the temp keeps its scope-exit free, and
+the backends clear it inside the fallback arm (`check_operation_node.ts`,
+`clear_fallback_moved_arrays` on aarch64, the `_rcf_` arm in the C
+`build_operation_node.ts`). The full fix is to scope the fallback's hoists
+to the fail path, e.g. by lowering `r !! fb` to the `try r catch` match
+(whose arms are blocks) — blocked on the next item.
+
+## C: a match expression whose arms are array literals doesn't compile
+
+`const a = try ch.receive() catch { case .closed -> [0] case .cancelled -> [0] }`
+on a `Channel<int[]>` declares `a` as a stack array (`long *a = {0};`) and
+assigns `a = {0L};` in each arm, which C rejects; the success arm meanwhile
+yields a heap `struct Array_int*`. The arm literal needs heap
+materialization when the match's type is a heap `Array<T>`. aarch64 is fine.
 
 ## aarch64: a float `!!` fallback prints with `%f` in interpolation
 
