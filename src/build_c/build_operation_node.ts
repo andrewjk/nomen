@@ -525,13 +525,42 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 			node.operator_func.struct_name === "string" &&
 			(is_view_value(node.left_value, status) || is_view_value(node.right_value, status))
 		) {
+			const cmp = `((_a.len == _b.len) && (memcmp(_a.ptr, _b.ptr, _a.len) == 0))${
+				node.op === "!=" ? " == 0" : ""
+			}`;
+			const left_owned = is_owned_heap_temp(node.left_value, status);
+			const right_owned = is_owned_heap_temp(node.right_value, status);
+			if (left_owned || right_owned) {
+				// An owned temp operand (`list.at_or_panic(i) == key`, a
+				// `to_uppercase()` result) is viewed for the comparison and
+				// then freed: nothing else owns it.
+				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+				status.code += `({ `;
+				const side = (value: BaseNode, owned: boolean, view: string) => {
+					if (owned) {
+						const temp = `_cmp_${view}_${id}`;
+						status.code += `nomen_string ${temp} = `;
+						build_node(value, status);
+						status.code += `; nomen_view ${view} = { (void*)${temp}.ptr, ${temp}.len }; `;
+					} else {
+						status.code += `nomen_view ${view} = `;
+						c_view_string_arg(value, status);
+						status.code += `; `;
+					}
+				};
+				side(node.left_value, left_owned, "_a");
+				side(node.right_value, right_owned, "_b");
+				status.code += `unsigned char _cmp_r_${id} = ${cmp}; `;
+				if (left_owned) status.code += `free(_cmp__a_${id}.ptr); `;
+				if (right_owned) status.code += `free(_cmp__b_${id}.ptr); `;
+				status.code += `_cmp_r_${id}; })`;
+				return;
+			}
 			status.code += `({ nomen_view _a = `;
 			c_view_string_arg(node.left_value, status);
 			status.code += `, _b = `;
 			c_view_string_arg(node.right_value, status);
-			status.code += `; ((_a.len == _b.len) && (memcmp(_a.ptr, _b.ptr, _a.len) == 0))${
-				node.op === "!=" ? " == 0" : ""
-			}; })`;
+			status.code += `; ${cmp}; })`;
 			return;
 		}
 		// String concat/repeat (`a + b`, `s * n`): if an operand is itself a

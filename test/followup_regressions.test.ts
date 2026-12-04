@@ -1875,4 +1875,48 @@ pub func main = () {
 			{ js: true },
 		);
 	});
+
+	test("an owned string temp compared with a view is freed", async () => {
+		// \`self.keys.at_or_panic(i) == key\` leaked the copied string on every
+		// iteration (the view-comparison path never freed an owned operand).
+		const input = `
+import System
+
+mv struct Obj {
+	mv keys = List<string>()
+
+	pub func has = (self, view string key, out bool) {
+		var i = 0
+		while i < self.keys.length; i += 1 {
+			if self.keys.at_or_panic(i) == key {
+				return true
+			}
+		}
+		return false
+	}
+
+	pub func misses = (self, view string key, out int) {
+		var n = 0
+		var i = 0
+		while i < self.keys.length; i += 1 {
+			if key != self.keys.at_or_panic(i).to_uppercase() {
+				n += 1
+			}
+		}
+		return n
+	}
+}
+
+pub func main = () {
+	var o = Obj()
+	o.keys.push("alpha")
+	o.keys.push("beta")
+	Console.write_line("\\{o.has("beta")} \\{o.has("zeta")} \\{o.misses("BETA")}")
+}
+`;
+		await build_and_check_output(input, "view_cmp_owned_temp", "true false 1\n", true, {
+			js: true,
+		});
+	});
+
 });

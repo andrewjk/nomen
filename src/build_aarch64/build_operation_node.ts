@@ -1962,6 +1962,41 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		const id = view_cmp_counter++;
 		const len_ne_label = `.Lview_cmp_len_ne_${id}`;
 		const done_label = `.Lview_cmp_done_${id}`;
+		const left_owned = is_owned_heap_temp(node.left_value, status);
+		const right_owned = is_owned_heap_temp(node.right_value, status);
+		if (left_owned || right_owned) {
+			// An owned temp operand (`list.at_or_panic(i) == key`) is compared
+			// and then freed: nothing else owns it. Frame: right pair at
+			// [sp], left pair at [sp, #16], result at [sp, #32].
+			emit_view_string_arg(node.right_value, status);
+			emit_asm(status, `stp x0, x1, [sp, #-48]!\n`);
+			emit_view_string_arg(node.left_value, status);
+			emit_asm(status, `stp x0, x1, [sp, #16]\n`);
+			emit_asm(status, `ldr x2, [sp, #8]\n`);
+			emit_asm(status, `cmp x1, x2\n`);
+			emit_asm(status, `b.ne ${len_ne_label}\n`);
+			emit_asm(status, `mov x2, x1\n`);
+			emit_asm(status, `ldr x1, [sp]\n`);
+			emit_asm(status, `bl _memcmp\n`);
+			emit_asm(status, `cmp x0, #0\n`);
+			emit_asm(status, `cset x0, ${node.op === "==" ? "eq" : "ne"}\n`);
+			emit_asm(status, `b ${done_label}\n`);
+			emit_asm(status, `${len_ne_label}:\n`);
+			emit_asm(status, `mov x0, #${node.op === "!=" ? 1 : 0}\n`);
+			emit_asm(status, `${done_label}:\n`);
+			emit_asm(status, `str x0, [sp, #32]\n`);
+			if (left_owned) {
+				emit_asm(status, `ldr x0, [sp, #16]\n`);
+				emit_free(status);
+			}
+			if (right_owned) {
+				emit_asm(status, `ldr x0, [sp]\n`);
+				emit_free(status);
+			}
+			emit_asm(status, `ldr x0, [sp, #32]\n`);
+			emit_asm(status, `add sp, sp, #48\n`);
+			return;
+		}
 		// (ptr, len) for the right operand, spilled; then the left.
 		emit_view_string_arg(node.right_value, status);
 		emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
