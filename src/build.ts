@@ -30,6 +30,7 @@ import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
+import { forward_stores_to_loads_lines } from "./build_aarch64/asm_store_forward.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
@@ -795,6 +796,12 @@ export default function build(
 		// `[x29, #off+8k]`; the staging defs go when exact liveness says
 		// their registers die (see asm_const_index.ts).
 		step(fold_constant_indexes_lines);
+		// Store-to-load forwarding — a load from the exact address the
+		// last store wrote (no memory write, label or branch between)
+		// takes the stored register instead (see asm_store_forward.ts).
+		// After the index fold so `[x9, x1, lsl #3]` pairs share one
+		// spelling, before the dead-move pass that drops the new movs.
+		step(forward_stores_to_loads_lines);
 		step(eliminate_dead_cycle_moves_lines);
 		// Dead FP values + dead frame stores (PERFORMANCE §7 item 16) —
 		// pinned-float home-slot syncs, never-read SLP lane syncs, and the

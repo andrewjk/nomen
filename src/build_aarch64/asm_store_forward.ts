@@ -1,0 +1,140 @@
+import type { AsmInstruction } from "./asm_ir.ts";
+import { exact_defs } from "./asm_liveness.ts";
+import { parse_asm_instruction_shared } from "./lift_asm.ts";
+
+/**
+ * Store-to-load forwarding at the same address.
+ *
+ *     str x0, [x9, x12, lsl #3]      // count.set(k, …)
+ *     ldr x0, [x9, x12, lsl #3]      // count.at(k) — reads what was just stored
+ *
+ * A load from exactly the address text of the most recent store takes the
+ * stored register instead of going to memory: the load is deleted (same
+ * register) or becomes a register move.
+ *
+ * Soundness — the value in memory is still the stored one when, between
+ * the store and the load:
+ * - no instruction writes memory: any memory operand other than a plain
+ *   load's (stores, pairs, atomics, prefetch-likes), and any call, ends the
+ *   scan — no aliasing reasoning is needed;
+ * - the store's register and every register in the address keep their
+ *   values (exact defs, write-back bases included), so the address names
+ *   the same location and the register still holds the stored bits;
+ * - control stays on the straight line: labels, directives, branches,
+ *   returns and unparsed lines end the scan.
+ * Width: the load must match the store's width and register family, and
+ * the replacement reproduces the load's extension exactly — `mov wD, wT`
+ * and the byte/half `and` masks zero-extend like `ldr w`/`ldrb`/`ldrh`;
+ * a same-register 32-bit (w or s) reload is left alone, since deleting it
+ * would skip the zeroing of the upper bits.
+ */
+
+let store_forward_on = true;
+
+export function store_forward_enabled(): boolean {
+	return store_forward_on;
+}
+
+export function set_store_forward_enabled(enabled: boolean): void {
+	store_forward_on = enabled;
+}
+
+const STORE_RE = /^(str|strb|strh) ([wxds])(\d+), (\[[^\]!]*\])$/;
+const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
+const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|eret|brk|hlt)\b|^b\./;
+const PLAIN_LOADS = new Set([
+	"ldr",
+	"ldrb",
+	"ldrh",
+	"ldrsw",
+	"ldrsb",
+	"ldrsh",
+	"ldur",
+	"ldurb",
+	"ldurh",
+	"ldp",
+]);
+
+/** The 64-bit register-file name of a register operand, for clobber checks
+ *  (`w5` → `x5`, `s3` → `d3`). */
+function family(r: string): string {
+	if (/^w\d+$/.test(r)) return `x${r.slice(1)}`;
+	if (/^[sqhb]\d+$/.test(r)) return `d${r.slice(1)}`;
+	return r;
+}
+
+function writes_any(instr: AsmInstruction, watched: Set<string>): boolean {
+	for (const d of exact_defs(instr)) if (watched.has(family(d))) return true;
+	for (const o of instr.operands) {
+		if (o.kind === "mem" && o.writeback !== undefined && watched.has(o.base)) return true;
+	}
+	return false;
+}
+
+/** The replacement for `load` of a value `store` just wrote, or null. */
+function forward(
+	st_op: string,
+	cls: string,
+	t: string,
+	line: string,
+	addr: string,
+): string | null | undefined {
+	const want = st_op === "strb" ? "ldrb" : st_op === "strh" ? "ldrh" : "ldr";
+	const m = new RegExp(`^${want} (${cls})(\\d+), (\\[[^\\]!]*\\])$`).exec(line);
+	if (!m || m[3] !== addr) return undefined; // not a matching load
+	const d = m[2];
+	if (st_op === "strb") return `and w${d}, w${t}, #0xff`;
+	if (st_op === "strh") return `and w${d}, w${t}, #0xffff`;
+	switch (cls) {
+		case "x":
+			return d === t ? "" : `mov x${d}, x${t}`;
+		case "w":
+			return d === t ? null : `mov w${d}, w${t}`;
+		case "d":
+			return d === t ? "" : `fmov d${d}, d${t}`;
+		case "s":
+			return d === t ? null : `fmov s${d}, s${t}`;
+		default:
+			return null;
+	}
+}
+
+export function forward_stores_to_loads_lines(input: string[]): string[] {
+	if (!store_forward_on) return input;
+	let out: string[] | null = null;
+	for (let i = 0; i < input.length; i++) {
+		const sm = STORE_RE.exec(input[i].trim());
+		if (!sm) continue;
+		const [, st_op, cls, t, addr] = sm;
+		// Byte/half stores come from w registers only.
+		if ((st_op === "strb" || st_op === "strh") && cls !== "w") continue;
+		const st = parse_asm_instruction_shared(input[i], i + 1);
+		if (!st) continue;
+		const watched = new Set<string>([family(`${cls}${t}`)]);
+		for (const o of st.operands) {
+			if (o.kind !== "mem") continue;
+			watched.add(o.base);
+			if (o.offset?.kind === "reg") watched.add(family(o.offset.name));
+		}
+		for (let j = i + 1; j < input.length; j++) {
+			const line = (out ?? input)[j].trim();
+			if (line === "" || line.startsWith("//")) continue;
+			if (LABEL_RE.test(line) || line.startsWith(".") || FLOW_RE.test(line)) break;
+			const rep = forward(st_op, cls, t, line, addr);
+			if (rep !== undefined) {
+				if (rep === null) break;
+				out ??= input.slice();
+				out[j] = rep;
+				// The replacement defines its destination like the load did:
+				// fall through to the clobber check on the new text.
+				if (rep === "") continue;
+			}
+			const ins = parse_asm_instruction_shared((out ?? input)[j], j + 1);
+			if (!ins) break;
+			const mem = ins.operands.some((o) => o.kind === "mem");
+			if (mem && !PLAIN_LOADS.has(ins.op)) break;
+			if (writes_any(ins, watched)) break;
+		}
+	}
+	return out ?? input;
+}
