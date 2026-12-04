@@ -90,7 +90,12 @@ export default function build_foreign(
 			}
 			out_slot += 1;
 		}
-		for (let i = moves.length - 1; i >= 0; i--) {
+		// First to last: each outgoing slot is at or below its incoming one
+		// and incoming slots only increase, so a move never overwrites a
+		// register a later move still reads. (Last to first did: for
+		// `(string, string, int)` the int's `mov x2, x4` clobbered the
+		// second string's pointer before `mov x1, x2` read it.)
+		for (let i = 0; i < moves.length; i++) {
 			const { out, in: inc } = moves[i];
 			if (out !== inc) {
 				emit_asm(status, `mov x${out}, x${inc}\n`);

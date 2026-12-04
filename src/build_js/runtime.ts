@@ -601,6 +601,18 @@ function __proc_getppid() {
 	return BigInt(process.ppid);
 }
 
+function __proc_setenv(name, value, overwrite) {
+	if (!__node) return -1n;
+	if (overwrite !== 0n || __node.env[name] === undefined) __node.env[name] = value;
+	return 0n;
+}
+
+function __proc_unsetenv(name) {
+	if (!__node) return -1n;
+	delete __node.env[name];
+	return 0n;
+}
+
 function __proc_entries(packed, count) {
 	return packed.split("\\0").slice(0, Number(count));
 }

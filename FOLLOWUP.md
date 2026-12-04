@@ -904,8 +904,6 @@ noted.
 
 - No float<->bits cast (needed for protobuf doubles) and no `string.split`. (Still so
   on 2026-12-04.)
-- No environment-variable API, and `foreign func` is reserved to System, so user code
-  can't call `getenv` (distilled-nomen runs `printenv`).
 - `Tcp`/`Tls` have no timeouts (a hung server hangs the call).
 
 ## distilled-nomen port: more issues (2026-12-04)
@@ -946,3 +944,26 @@ restore it.
 JSON number wants (inf/NaN still need a decision: JSON has no spelling for
 them). The serializer kept its fixed format because its hot path avoids
 snprintf, so switching it is a speed trade-off to measure.
+
+## A fresh nullable string compared with null leaks
+
+`find("x") != null`, where `find` returns `string?`, never frees the string
+the call returned: `nomen run --audit` reports a leak on both aarch64 and C.
+Binding it first (`const v = find("x")` then `v != null`) frees it. Repro:
+
+```
+import System
+
+func find = (string name, out string?) {
+	if name == "x" {
+		return "found \{name}"
+	}
+	return null
+}
+
+pub func main = () {
+	Console.write_line("\{find("x") != null}")   // LEAK: 1 allocation
+}
+```
+
+`Env.has` binds first to avoid it.
