@@ -1018,3 +1018,12 @@ only checked as a specialization, and `is_mono_body_recheck` skips the scope gat
 NOMEN_AGENTS.md), so same-named helpers in two files of one namespace collide
 with "Function already declared"; making them file-scoped would be a language
 change.
+
+## C: `"lit" + view` in a struct-field string init passes a view as a string
+
+distilled-nomen's `test/glue.test.nm` doesn't link with `nomen test --arch c`
+(20 clang errors, `passing 'nomen_view' to parameter of incompatible type
+'nomen_string'`). The first is in `ProtoTable_encode` (`view string name`):
+`nomen_string _nomen_strfield_161 = string_add(nomen_str_lit("unknown message ", 16), name);`
+— the `_nomen_strfield_` hoist builds the concat without converting the view
+operand. aarch64 builds and passes.
