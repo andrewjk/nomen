@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Feat: Http.set_header sends custom headers, and post honours a caller-set Content-Type

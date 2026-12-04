@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Feat: floats print as their shortest round-trip text (0.1, 3.0, 1e-05), not six fixed decimals

@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Feat: timeout_ms on Tcp, Tls and Http, and Tcp/Tls.connect(host, port, timeout_ms)
