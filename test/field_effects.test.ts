@@ -723,6 +723,25 @@ pub func main = (Init init) {
 		);
 	});
 
+	test("a ref string forwarded to a ref callee gets no field-set advice", () => {
+		const r = run(`
+func set_it = (ref string target, int code) {
+	target = "code \\{code}"
+}
+
+func fail = (ref string failure, int code) {
+	set_it(ref failure, code)
+}
+
+pub func main = (Init init) {
+	var s = "ok"
+	fail(ref s, 3)
+}
+`);
+		expect(r.errors).toEqual([]);
+		expect(r.warnings.filter((w) => w.includes("field"))).toEqual([]);
+	});
+
 	test("forwarding to a wildcard callee keeps the param unknown (no {} advice)", () => {
 		const r = run(`
 mv struct Item {

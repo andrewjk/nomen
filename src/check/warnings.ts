@@ -144,7 +144,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				continue;
 			}
 
-			if (fields.length) {
+			if (fields.length && can_declare_field_set(param.type)) {
 				const whole = entry.whole ? `; calls through the bare parameter may change any field` : "";
 				add_warning(
 					status,
@@ -163,6 +163,10 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				// (the design accepts coarse library mutators — there is
 				// nothing the caller can declare to improve it).
 				if (entry.library_unknown) continue;
+				// A scalar, string or function parameter has no fields: a field
+				// set is an error on it ("requires a struct-typed ref
+				// parameter"), so there is nothing to advise.
+				if (!can_declare_field_set(param.type)) continue;
 				add_warning(
 					status,
 					`Ref parameter '${param.name}' may change any field of the aliased variable — declare a field set ('{ … }') to narrow invalidation for callers; calls through the bare parameter may change any field`,
