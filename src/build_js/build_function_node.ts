@@ -16,6 +16,16 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		}
 		return;
 	}
+	if (node.is_foreign && !node.is_library) {
+		// A program's own `foreign func` names a native C symbol, which the
+		// JS backend can't reach: calling it fails loudly instead of with a
+		// bare ReferenceError.
+		emit(
+			status,
+			`function ${function_label(node)}() { return __unsupported("foreign func ${node.name} (native code is not available on the js backend)"); }`,
+		);
+		return;
+	}
 	if (!node.has_body) return;
 	const old_ref_params = status.ref_params;
 	const old_slot_aliases = status.slot_aliases;

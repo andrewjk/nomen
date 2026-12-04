@@ -34,6 +34,8 @@ internal struct ProcessOs {
 	foreign func write = (int fd, uint64 buffer, int count, out int)
 	foreign func waitpid = (int pid, uint64 status, int options, out int)
 	foreign func kill = (int pid, int sig, out int)
+	foreign func getpid = (out int)
+	foreign func getppid = (out int)
 	foreign func poll = (uint64 fds, int count, int timeout, out int)
 	foreign func signal = (int sig, uint64 handler, out uint64)
 	foreign func opendir = (string path, out uint64)

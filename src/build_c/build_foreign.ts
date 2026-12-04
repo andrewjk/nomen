@@ -25,7 +25,8 @@ import c_type from "./utils/c_type.ts";
  *   work unchanged.
  * - a string RETURN wraps the symbol's char* result into a fat
  *   nomen_string with `strlen` for the len half — the caller receives an
- *   owned, correctly-sized string.
+ *   owned, correctly-sized string: `mv out string` takes the symbol's heap
+ *   string over, plain `out string` copies it (NULL reads as "").
  * - scalars pass through 1:1 (float widens to double via c_type).
  *
  * The C symbol needs no prototype here: the prelude includes
@@ -80,8 +81,18 @@ export default function build_foreign(
 	status.code += `${signature} {\n`;
 	const call_args = arg_texts.join(", ");
 	if (returns_string) {
+		// The caller owns (and frees) a string result. `mv out string` hands
+		// over a heap string the symbol allocated; a plain `out string` is
+		// the symbol's own memory (getenv), so copy it. NULL reads as ""
+		// (copied, so it is owned too).
 		status.code += `char* _r = ${symbol}(${call_args});\n`;
-		status.code += `return (nomen_string){ _r, (long)strlen(_r) };\n`;
+		if (!node.foreign_copies_return) {
+			status.code += `if (!_r) return nomen_str_dup((nomen_string){ "", 0 });\n`;
+			status.code += `return (nomen_string){ _r, (long)strlen(_r) };\n`;
+		} else {
+			status.code += `if (!_r) _r = "";\n`;
+			status.code += `return nomen_str_dup((nomen_string){ _r, (long)strlen(_r) });\n`;
+		}
 	} else if (returns_address) {
 		// A `uint64` foreign return is a raw address (malloc/calloc/realloc):
 		// re-interpret the symbol's pointer result as an integer.

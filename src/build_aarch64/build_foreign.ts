@@ -99,6 +99,18 @@ export default function build_foreign(
 		emit_asm(status, `bl ${symbol}\n`);
 
 		if (node.return_type.name === "string") {
+			// The caller owns (and frees) a string result. `mv out string`
+			// hands over a heap string the symbol allocated; a plain
+			// `out string` is the symbol's own memory (getenv), so copy it.
+			// A NULL result reads as "" (copied, so it is owned too).
+			const nonnull = `.Lnm_foreign_${label}_nonnull`;
+			const dup =
+				status.audit && status.platform !== "windows" ? "_nomen_strdup_wrap" : `${prefix}strdup`;
+			emit_asm(status, `cbnz x0, ${nonnull}\n`);
+			emit_asm(status, `adr x0, ${foreign_nul_label(label)}\n`);
+			if (!node.foreign_copies_return) emit_asm(status, `bl ${dup}\n`);
+			emit_asm(status, `${nonnull}:\n`);
+			if (node.foreign_copies_return) emit_asm(status, `bl ${dup}\n`);
 			// Wrap the returned char* into the fat (ptr, len) pair: x0 = ptr.
 			// strlen clobbers x0 and x30, so spill the pointer and the
 			// adapter-internal return address first.
@@ -114,5 +126,13 @@ export default function build_foreign(
 
 	emit_asm(status, `ldp x29, x30, [sp], #16\n`);
 	emit_asm(status, `ret\n`);
+	if (!use_float && node.return_type.name === "string") {
+		emit_asm(status, `${foreign_nul_label(label)}:\n.byte 0\n.p2align 2\n`);
+	}
 	emit_asm(status, `\n`);
+}
+
+/** The empty C string a NULL foreign string result reads as. */
+function foreign_nul_label(label: string): string {
+	return `.Lnm_foreign_${label}_nul`;
 }

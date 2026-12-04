@@ -335,6 +335,12 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			func.return_type.is_result_form = undefined;
 		}
 		func.returns_move = returns_move;
+		if (func.is_foreign && func.return_type.name === "string" && !returns_move) {
+			// A plain `out string` foreign result is the symbol's own memory
+			// (getenv): the adapter copies it, so the caller owns the copy.
+			func.foreign_copies_return = true;
+			func.returns_move = true;
+		}
 
 		// Optional return contract: `out TYPE: out >= 0 && out < cap`
 		// The placeholder `out` refers to the return value.

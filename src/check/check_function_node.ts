@@ -82,15 +82,6 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	}
 
 	if (func.is_foreign) {
-		// Library-only: externs are the System library's FFI surface, not a
-		// user escape hatch (same trust line as core-only constraint checks).
-		if (!func.is_library) {
-			add_error(
-				status,
-				`'foreign' functions can only be declared in the System library`,
-				func.start,
-			);
-		}
 		if (func.type_params.length > 0) {
 			add_error(status, `foreign functions cannot be generic`, func.start);
 		}

@@ -2430,16 +2430,20 @@ struct fields (`var func? (int) close_node = null`).
 A body-less `foreign func` declaration maps a Nomen function onto a C
 library symbol named by the declared function name. Parameters and return
 types must be scalars or `string`. A `string` parameter marshals to the
-thin C `char*` (the buffer is NUL-terminated), and a `string` return is
-re-wrapped as an owned string with its length. Externs are library-only:
-declaring one outside the System library is a compile error.
+thin C `char*` (the buffer is NUL-terminated). A `string` return is
+re-wrapped as an owned string with its length: a plain `out string` is the
+C function's own memory, so it is copied, while `mv out string` takes over
+a heap string the C function allocated (as `strdup` does). A NULL result
+reads as `""`. Foreign functions run native code, outside the compiler's
+memory checks, and the `js` backend can't call them (a call fails at run
+time).
 
 ```
-// In the System library (core/System/Init.nm):
-foreign func atoi = (string s, out int)
+foreign func getenv = (string name, out string)
+foreign func abs = (int x, out int)
 
-pub func parse_int = (string s, out int) {
-    return atoi(s)
+pub func main = () {
+    Console.write_line("\{getenv("HOME")} \{abs(-4)}")
 }
 ```
 

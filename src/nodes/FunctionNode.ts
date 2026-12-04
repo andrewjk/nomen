@@ -111,6 +111,12 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	returns_move?: boolean;
 	/**
+	 * A `foreign func` declared `out string` (not `mv out string`): the
+	 * result is the C symbol's own memory, so the adapter copies it. Such a
+	 * function is also marked `returns_move`, since the copy is the caller's.
+	 */
+	foreign_copies_return?: boolean;
+	/**
 	 * True for a string-returning function whose return expressions hand
 	 * back a BORROW (a parameter pass-through, a borrow-initialized local,
 	 * a literal, a field, or a borrow accessor like `.at`) rather than a

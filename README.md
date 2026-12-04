@@ -1033,24 +1033,17 @@ Then `import Allmark` in your code. `folder` (for monorepos) is optional, as is 
 ### FFI
 
 Body-less `foreign func` declarations map a Nomen function onto a C library
-symbol. Externs are System-library-only — user code calls them through the
-library's wrappers:
-
-```nomen
-// In the System library (core/System/Init.nm):
-foreign func atoi = (string s, out int)
-
-pub func parse_int = (string s, out int) {
-    return atoi(s)
-}
-```
+symbol. Parameters and returns are scalars or `string`; a plain `out string`
+result is copied, `mv out string` takes over a heap string the C function
+allocated:
 
 ```nomen
 import System
 
+foreign func getenv = (string name, out string)
+
 pub func main = () {
-    const n = parse_int("41")
-    Console.write_line("\{n}")   // 41
+    Console.write_line(getenv("HOME"))
 }
 ```
 

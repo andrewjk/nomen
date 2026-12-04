@@ -229,6 +229,21 @@ pub mv struct Process {
 	}
 
 	/**
+	 * This program's process id.
+	 **/
+	pub func id = (out int) {
+		return ProcessOs.getpid()
+	}
+
+	/**
+	 * The process id of this program's parent. When the parent exits first the program
+	 * is re-parented (to 1, or a subreaper), so a changed value means the parent has gone.
+	 **/
+	pub func parent_id = (out int) {
+		return ProcessOs.getppid()
+	}
+
+	/**
 	 * Run `program` with `args`, wait for it to finish, and capture its output. Shorthand
 	 * for `Process(program, args).output()`.
 	 **/

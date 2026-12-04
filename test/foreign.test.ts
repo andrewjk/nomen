@@ -1,17 +1,11 @@
-import path from "node:path";
+import { describe, test } from "vite-plus/test";
 
-import { expect, describe, test } from "vite-plus/test";
-
-import { get_library } from "../src/lib";
-import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 
 // `foreign func` declarations map a body-less Nomen function onto a C
 // library symbol. The core library uses them for atoi (Init.parse_int) and
 // strdup (String.to_string); these tests exercise the foreign path end to
 // end on both backends.
-
-const core = get_library(path.resolve(import.meta.dirname, "../core"));
 
 describe("foreign functions", () => {
 	test("library foreign callable from user code (string param, int return)", async () => {
@@ -48,16 +42,24 @@ Console.write("\\{l}")
 		await build_and_check_output(input, "foreign_sqrt_log", expected);
 	});
 
-	test("foreign outside the System library is rejected", () => {
+	test("a program declares its own foreign funcs", async () => {
+		// A plain \`out string\` result is the C function's memory (getenv's
+		// environment), so the adapter copies it; NULL reads as "".
 		const input = `import System
-foreign func getenv_shim = (string name, out int)
-pub func main = () {}
+
+foreign func getpid = (out int)
+foreign func strlen = (string s, out int)
+foreign func getenv = (string name, out string)
+
+pub func main = () {
+	const same = getpid() == Process.id()
+	const home = getenv("HOME")
+	const missing = getenv("NOMEN_SURELY_UNSET_VAR")
+	Console.write_line("\\{same} \\{Process.parent_id() > 0} \\{strlen("hello")} \\{home.length > 0} [\\{missing}]")
+}
 `;
-		const parsed = parse(input, core);
-		expect(
-			parsed.errors.some((e) =>
-				e.message.includes(`'foreign' functions can only be declared in the System library`),
-			),
-		).toBe(true);
+		await build_and_check_output(input, "foreign_user", "true true 5 true []\n", true, {
+			audit: true,
+		});
 	});
 });

@@ -566,6 +566,14 @@ function __proc_bad_cwd_code() {
 	return -2n;
 }
 
+function __proc_getpid() {
+	return BigInt(process.pid);
+}
+
+function __proc_getppid() {
+	return BigInt(process.ppid);
+}
+
 function __proc_entries(packed, count) {
 	return packed.split("\\0").slice(0, Number(count));
 }

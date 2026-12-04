@@ -891,11 +891,6 @@ wake race.
 
 ## Issues found while building Machine's apps (../machine)
 
-- **`foreign func` is System-only, and System has no `getppid`/`getpid`.**
-  Machine's builder child needs to notice when its parent has gone; it runs
-  `sh -c 'ps -o ppid= -p $PPID'` every few seconds instead.
-  `Process.parent_id()`/`Process.id()` (or `getenv`, for which Machine also
-  shells out to `printenv`) would remove the subprocesses.
 - **No file rename.** `File` has no `rename`/`move`, so writing a file
   atomically (temp name, then rename) needs `Process("mv", …)`.
 

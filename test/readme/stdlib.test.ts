@@ -76,12 +76,14 @@ const size = Controls::Size()
 });
 
 describe("readme: ffi", () => {
-	test("library externs are callable through their wrappers", () => {
+	test("a program declares and calls a foreign func", () => {
 		const input = `
+foreign func getenv = (string name, out string)
+
 pub func main = () {
-    Console.write_line("\\{parse_int("41")}")
+    Console.write_line(getenv("HOME"))
 }
 `;
-		expect(compile_main(input)).toEqual([]);
+		expect(compile_module(input)).toEqual([]);
 	});
 });

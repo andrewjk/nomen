@@ -314,15 +314,15 @@ Console.write("\\{first()}")
 	});
 
 	test("foreign function declaration", () => {
-		// The SPEC example is library code (externs are library-only); from a
-		// user module the wrapped function is callable as usual.
 		const input = `
+foreign func getenv = (string name, out string)
+foreign func abs = (int x, out int)
+
 pub func main = () {
-    const int n = parse_int("41")
-    Console.write("\\{n}")
+    Console.write_line("\\{getenv("HOME")} \\{abs(-4)}")
 }
 `;
-		expect(compile_main(input)).toEqual([]);
+		expect(compile_module(input)).toEqual([]);
 	});
 
 	test("function-typed variable with named types", () => {

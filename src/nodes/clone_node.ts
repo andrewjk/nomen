@@ -547,6 +547,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.allocations = n.allocations?.map(clone_node);
 			c.return_constraint = n.return_constraint ? clone_node(n.return_constraint) : undefined;
 			c.returns_move = n.returns_move;
+			c.foreign_copies_return = n.foreign_copies_return;
 			c.is_library = n.is_library;
 			// `inline` must survive monomorphization: the aarch64 backend
 			// skips standalone emission of inline funcs and splices their
