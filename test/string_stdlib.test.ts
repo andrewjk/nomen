@@ -28,6 +28,26 @@ Console.write("\\{e} \\{f} \\{g} \\{h}\\n")
 		await build_and_check_output(input, "string_index_of", "2 -1 0 3\n-1 0 5 -1\n");
 	});
 
+	test("last_index_of and last_index_of_from", async () => {
+		const input = `import System
+
+pub func main = () {
+	const s = "a/b/c/d"
+	const path = "dir/sub/file.txt"
+	Console.write_line("\\{s.last_index_of("/")} \\{s.last_index_of("x")} \\{s.last_index_of("")} \\{s.last_index_of("a/b/c/d")} \\{s.last_index_of("a/b/c/d/")}")
+	Console.write_line("\\{s.last_index_of_from("/", 4)} \\{s.last_index_of_from("/", 3)} \\{s.last_index_of_from("/", 0)} \\{s.last_index_of_from("a", -5)} \\{s.last_index_of_from("d", 99)}")
+	Console.write_line("\\{"aaa".last_index_of("aa")} \\{path.substring(path.last_index_of("/") + 1, path.length)}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"string_last_index_of",
+			"5 -1 7 0 -1\n3 3 -1 0 6\n1 file.txt\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
 	test("contains, starts_with, ends_with", async () => {
 		const input = `
 var bool a = "hello".contains("ell")

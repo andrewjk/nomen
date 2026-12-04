@@ -908,8 +908,7 @@ noted.
 
 Found while porting the remaining Distilled providers (~/Source/distilled-nomen).
 
-- **System gaps**: `string` has no `last_index_of`; System::Crypto has no ECDSA
-  (needed for Coinbase's JWT auth).
+- **System gaps**: System::Crypto has no ECDSA (needed for Coinbase's JWT auth).
 
 ## Loop bodies see first-iteration facts
 

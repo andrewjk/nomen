@@ -431,6 +431,42 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	}
 
 	/**
+	 * The byte index of the last occurrence of `needle`, or -1 when there is none. An empty
+	 * `needle` matches at `length`.
+	 **/
+	pub func last_index_of = (self, view string needle, out int) {
+		return self.last_index_of_from(needle, self.length)
+	}
+
+	/**
+	 * The byte index of the last occurrence of `needle` that starts at or before `from`, or
+	 * -1 when there is none. `from` is clamped into `[0, length]`, and an empty `needle`
+	 * matches at the clamped `from`.
+	 **/
+	pub func last_index_of_from = (self, view string needle, int from, out int) {
+		var int f = from
+		if f < 0 {
+			f = 0
+		}
+		if f > self.length {
+			f = self.length
+		}
+		if needle.length == 0 {
+			return f
+		}
+		var int i = self.length - needle.length
+		if f < i {
+			i = f
+		}
+		while i >= 0; i -= 1 {
+			if match_at(self, needle, i) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	/**
 	 * Whether `needle` occurs anywhere in the string.
 	 **/
 	pub func contains = (self, view string needle, out bool) {

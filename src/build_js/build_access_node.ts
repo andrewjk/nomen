@@ -227,6 +227,10 @@ function build_method_call(
 				return `BigInt(${text}.indexOf(${args[0]}))`;
 			case "index_of_from":
 				return `BigInt(${text}.indexOf(${args[0]}, Number(${args[1]})))`;
+			case "last_index_of":
+				return `BigInt(${text}.lastIndexOf(${args[0]}))`;
+			case "last_index_of_from":
+				return `BigInt(${text}.lastIndexOf(${args[0]}, Number(${args[1]})))`;
 			case "replace_first":
 				return `${text}.replace(${args[0]}, ${args[1]})`;
 			case "replace_all":
