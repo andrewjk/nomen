@@ -280,22 +280,29 @@ pub mv struct Http {
 				name_end = colon
 			}
 		}
-		var port = 80
+		var default_port = 80
 		if secure {
-			port = 443
+			default_port = 443
 		}
+		var port = default_port
 		if name_end != host_end {
 			var string port_text = url.substring(name_end + 1, host_end)
 			port = int.parse(port_text)
 		}
 		var string host = url.substring(host_start, name_end)
+		// The Host header carries the port when it isn't the scheme's default
+		// (RFC 9110 §7.2): `http://127.0.0.1:9000/x` sends `Host: 127.0.0.1:9000`.
+		var string host_field = url.substring(host_start, name_end)
+		if port != default_port {
+			host_field = url.substring(host_start, host_end)
+		}
 		var path = "/"
 		if slash >= 0 {
 			path = url.substring(slash, url.length)
 		}
 
 		// Build the request head.
-		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n" + self.extra_headers
+		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host_field + "\r\nConnection: close\r\n" + self.extra_headers
 		const verb = method.to_uppercase()
 		if body.length > 0 || verb == "POST" || verb == "PUT" || verb == "PATCH" {
 			if !self.has_header("Content-Type") {

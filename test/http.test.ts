@@ -88,7 +88,12 @@ func serve_one = (ref Tcp listener) {
 	}
 	var string req = conn.recv(512)
 	if req.length > 0 {
-		conn.send("HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\n\\r\\nhello")
+		// The Host header carries the non-default port (RFC 9110 §7.2).
+		var reply = "no-port"
+		if req.contains("Host: 127.0.0.1:18091\\r\\n") {
+			reply = "hello"
+		}
+		conn.send("HTTP/1.1 200 OK\\r\\nContent-Length: \\{reply.length}\\r\\n\\r\\n" + reply)
 	}
 	conn.close()
 }
