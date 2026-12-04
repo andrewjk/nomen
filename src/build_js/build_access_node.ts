@@ -300,7 +300,7 @@ function build_method_call(
 		// A `Box<T>` element aliases on read (unlike value elements, which
 		// copy on every store and read), so `.slice()` would share the boxes:
 		// clone them, as the native `List.copy()` does.
-		if (name === "copy" && list_elements_are_boxes(target_stamp, status)) {
+		if ((name === "copy" || name === "to_array") && list_elements_are_boxes(target_stamp, status)) {
 			return `__copy(${expr(target, status)})`;
 		}
 		if (name === "contains" && access.params.length === 1) {

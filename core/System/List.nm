@@ -207,6 +207,155 @@ pub mv struct List<T>: Viewable {
 	}
 
 	/**
+	 * A new array holding a copy of every element, in order — for APIs that take an
+	 * `Array<T>` (`Process` arguments, say). Elements are copied like `copy()`: strings get
+	 * their own bytes, and a struct with a `copy()` goes through it.
+	 **/
+	// Raw like `Array.copy` (which it mirrors, reading the list's slab instead): a generic
+	// struct's method clones are never re-checked, so `Array<T>` calls in a Nomen body
+	// here would never resolve to the `Array` mono. Offsets mirror the mono layout
+	// (length @8, items.data @24).
+	pub func to_array = (self, out Array<T>: out.length == self.length) {
+		#if META.arch == "c" {
+			#raw {
+				long _header = 16;
+				long _len = self->length;
+				void* _result = malloc(_header + _len * T_SIZE);
+				((long*)_result)[0] = 0;
+				((long*)_result)[1] = _len;
+				T* _data = (T*)((char*)_result + _header);
+				T* _src = (T*)(unsigned long long)self->items.data;
+				for (long i = 0; i < _len; i++) {
+					#if T_HAS_COPY
+						_data[i] = T_copy(&_src[i]);
+					#elif T_ENUM_OWNS
+						_data[i] = T_enum_copy(_src[i]);
+					#elif T_BOX_OWNS
+						_data[i] = T_box_clone(_src[i]);
+					#elif T_NEEDS_STRDUP
+						_data[i] = nomen_str_dup(_src[i]);
+					#else
+						_data[i] = _src[i];
+					#endif
+				}
+				return _result;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self. Returns x0 = heap-allocated array pointer
+				// ([ptr]=length, [ptr+8..]=data).
+				stp x20, x21, [sp, #-16]!
+				stp x22, x23, [sp, #-16]!
+				stp x24, x25, [sp, #-16]!
+				ldr x21, [x19, #8]          // x21 = length
+				ldr x24, [x19, #24]         // x24 = the list's slab
+
+				// ptr = malloc(8 + length * T_SIZE)
+				mov x2, #T_SIZE
+				mul x0, x21, x2
+				add x0, x0, #8
+				bl _malloc
+				mov x20, x0                 // x20 = base pointer
+				str x21, [x20]              // [ptr] = length
+
+				// memcpy(ptr + 8, slab, length * T_SIZE)
+				add x0, x20, #8
+				mov x1, x24
+				mov x2, #T_SIZE
+				mul x2, x21, x2
+				bl _memcpy
+
+				// T_FAT (string): give each slot its own copy of the bytes
+				// (length-based, so NUL bytes survive).
+				mov x7, #T_FAT
+				cmp x7, #1
+				b.ne .Llist_to_array_structs
+				mov x22, #0                 // i = 0
+				.Llist_to_array_loop:
+				cmp x22, x21
+				b.ge .Llist_to_array_end
+				add x23, x20, #8
+				add x23, x23, x22, lsl #4   // x23 = &slot[i]
+				ldr x0, [x23]
+				cbz x0, .Llist_to_array_next
+				ldr x0, [x23, #8]
+				add x0, x0, #1
+				bl _malloc                  // malloc(len + 1)
+				ldr x1, [x23]
+				ldr x2, [x23, #8]
+				bl _memcpy                  // returns the destination
+				ldr x2, [x23, #8]
+				strb wzr, [x0, x2]
+				str x0, [x23]
+				.Llist_to_array_next:
+				add x22, x22, #1
+				b .Llist_to_array_loop
+
+				// T_HAS_COPY (a struct with its own copy()): rebuild each
+				// slot through T_copy(x0 = &src[i], x8 = &dst[i]), over the
+				// memcpy'd bytes (they are the list's, never freed here).
+				.Llist_to_array_structs:
+				mov x7, #T_HAS_COPY
+				cmp x7, #1
+				b.ne .Llist_to_array_end
+				mov x22, #0                 // i = 0
+				.Llist_to_array_struct_loop:
+				cmp x22, x21
+				b.ge .Llist_to_array_end
+				mov x2, #T_SIZE
+				mul x23, x22, x2            // x23 = i * T_SIZE
+				add x0, x24, x23            // &src[i]
+				add x8, x20, #8
+				add x8, x8, x23             // &dst[i]
+				bl T_copy
+				add x22, x22, #1
+				b .Llist_to_array_struct_loop
+
+				.Llist_to_array_end:
+				// T_ENUM_OWNS (a `mv enum`): every slot's payloads are the list's
+				// after the byte copy — give each slot its own, in place.
+				mov x7, #T_ENUM_OWNS
+				cmp x7, #1
+				b.ne .Llist_to_array_enum_done
+				mov x22, #0
+				.Llist_to_array_enum_loop:
+				cmp x22, x21
+				b.ge .Llist_to_array_enum_done
+				mov x2, #T_SIZE
+				mul x0, x22, x2
+				add x0, x0, x20
+				add x0, x0, #8              // &slot[i]
+				bl T_enum_copy
+				add x22, x22, #1
+				b .Llist_to_array_enum_loop
+				.Llist_to_array_enum_done:
+				// T_BOX_OWNS (a Box): every slot holds the list's wrapper after
+				// the byte copy — give each slot its own clone.
+				mov x7, #T_BOX_OWNS
+				cmp x7, #1
+				b.ne .Llist_to_array_box_done
+				mov x22, #0
+				.Llist_to_array_box_loop:
+				cmp x22, x21
+				b.ge .Llist_to_array_box_done
+				add x9, x20, #8
+				ldr x0, [x9, x22, lsl #3]
+				bl T_box_clone
+				add x9, x20, #8
+				str x0, [x9, x22, lsl #3]
+				add x22, x22, #1
+				b .Llist_to_array_box_loop
+				.Llist_to_array_box_done:
+				mov x0, x20                 // return heap pointer
+				ldp x24, x25, [sp], #16
+				ldp x22, x23, [sp], #16
+				ldp x20, x21, [sp], #16
+			}
+		}
+	}
+
+	/**
 	 * Remove the element at index `i` and return it, shifting later elements down by one.
 	 * Panics with "index out of range" when `i` is outside `[0, length)`.
 	 *

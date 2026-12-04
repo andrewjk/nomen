@@ -124,6 +124,7 @@ export function list_method(name: string, list: string, args: string[]): string 
 		case "slice":
 			return `${list}.slice(Number(${args[0]}), Number(${args[1]}))`;
 		case "copy":
+		case "to_array":
 			return `${list}.slice()`;
 		case "clear":
 			return `(${list}.length = 0)`;

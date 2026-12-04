@@ -1306,7 +1306,8 @@ export function check_access_function_node(
 	// An OWNING-STRUCT element is the same hazard post-R: the byte-copy
 	// shares the instance's heap resources (its Box/List/string fields).
 	// A `Box<T>` element is the exception: the body clones each wrapper.
-	if (node.name === "copy" && node.params.length === 0) {
+	// `to_array()` copies the same way, with the same hazard.
+	if ((node.name === "copy" || node.name === "to_array") && node.params.length === 0) {
 		const elem_arg = target_type.name === "List" ? target_type.type_args?.[0] : undefined;
 		const elem_name =
 			elem_arg?.name ??
@@ -1318,17 +1319,21 @@ export function check_access_function_node(
 				)
 			: false;
 		// A `Box<T>` element is cloned per slot (`List.box_clone_at`), so the
-		// copy owns its own wrappers.
+		// copy owns its own wrappers. `to_array()` also gives each `string` its
+		// own bytes (its raw body strdups every slot); `copy()` keeps the D3
+		// rejection.
 		const elem_is_box = is_box_type(elem_name, status.structs);
 		if (
 			elem_name &&
+			!(elem_name === "string" && node.name === "to_array") &&
 			!elem_is_box &&
 			(is_owning_ref_type(elem_name, status) || elem_is_owning_value)
 		) {
+			const result = node.name === "copy" ? "copy" : "array";
 			add_error(
 				status,
-				`List<${elem_name}>.copy() would share the stored ${elem_name} instances between ` +
-					`the source and the copy — each list frees them on destroy (a double free). ` +
+				`List<${elem_name}>.${node.name}() would share the stored ${elem_name} instances between ` +
+					`the source and the ${result} — ${node.name === "copy" ? "each list frees" : "both free"} them on destroy (a double free). ` +
 					`Nomen has no auto-clone: keep one mv list and index into it, ` +
 					`or clone the elements into fresh instances.`,
 				node.start,
