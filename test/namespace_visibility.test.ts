@@ -151,7 +151,7 @@ internal struct Widget {
 		expect(errors.some((m) => m.includes("Widget"))).toBe(true);
 	});
 
-	test("P5: an imported sibling namespace's internals stay closed", () => {
+	test("P5: internals are shared across the package; unmarked stays in its namespace", () => {
 		const dir = "/virtual/proj";
 		const main = `// file://${dir}/main.nm
 import System
@@ -183,10 +183,64 @@ internal func widget_helper = (out int) {
 }
 `;
 		const errors = parse(main, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
-		expect(errors).toContain("Can't access internal function: Widget");
-		expect(errors).toContain("Can't access internal function: bump");
+		// `Blah` is in the program's own package, so its internals are usable
+		// from `main.nm`; its unmarked `Secret` is not (a parent doesn't see
+		// a child namespace's unmarked items).
+		expect(errors).not.toContain("Can't access internal function: Widget");
+		expect(errors).not.toContain("Can't access internal function: bump");
+		expect(errors).not.toContain("Can't access internal function: widget_helper");
 		expect(errors).toContain("Can't access private function: Secret");
-		expect(errors).toContain("Can't access internal function: widget_helper");
+	});
+
+	test("a child namespace uses its parent's unmarked items", () => {
+		const dir = "/virtual/proj";
+		const main = `// file://${dir}/main.nm
+import System
+import Blah
+
+pub func main = () {
+	Console.write_line(Blah::doubled(4).to_string())
+}
+
+func base_value = (int x, out int) {
+	return x * 2
+}
+
+struct Config {
+	var scale = 1
+}
+// file://${dir}/Blah/Widget.nm
+pub func doubled = (int x, out int) {
+	const c = Config()
+	return base_value(x) * c.scale
+}
+`;
+		const errors = parse(main, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
+		expect(errors).toEqual([]);
+	});
+
+	test("a sibling namespace's unmarked items stay closed even when imported", () => {
+		const dir = "/virtual/proj";
+		const main = `// file://${dir}/main.nm
+import System
+import Blah
+
+pub func main = () {
+	Console.write_line(Blah::value().to_string())
+}
+// file://${dir}/Blah/Widget.nm
+import Other
+
+pub func value = (out int) {
+	return Other::hidden()
+}
+// file://${dir}/Other/Thing.nm
+func hidden = (out int) {
+	return 1
+}
+`;
+		const errors = parse(main, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
+		expect(errors).toContain("Can't access private function: hidden");
 	});
 
 	test("P5b: a sibling namespace's pub surface works through the import", () => {
@@ -292,15 +346,27 @@ func helper = (out int) {
 	});
 
 	test("an internal library type may not be named by user code", () => {
-		// There is no internal top-level TYPE in the library, so synthesize
-		// the situation with a user-side internal type in another namespace.
+		// System's ProcessOs is internal: it belongs to another package.
+		const dir = "/virtual/proj";
+		const src = `// file://${dir}/main.nm
+import System
+
+pub func main = () {
+	var ProcessOs p = ProcessOs()
+}
+`;
+		const errors = parse(src, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
+		expect(errors).toContain("Can't access internal type: ProcessOs");
+	});
+
+	test("an internal type is usable from another namespace of the same package", () => {
 		const dir = "/virtual/proj";
 		const src = `// file://${dir}/main.nm
 import System
 import Blah
 
 pub func main = () {
-	var Widget w = Widget()
+	var w = Widget()
 	Console.write_line(w.count().to_string())
 }
 // file://${dir}/Blah/Widget.nm
@@ -314,6 +380,6 @@ internal struct Widget {
 }
 `;
 		const errors = parse(src, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
-		expect(errors).toEqual(["Can't access internal type: Widget"]);
+		expect(errors).toEqual([]);
 	});
 });

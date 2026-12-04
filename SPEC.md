@@ -4086,33 +4086,35 @@ const zeros = Array.with(0, 3)
 
 ## Visibility Modifiers
 
-- `pub`: Public (reachable wherever its namespace is reachable)
-- `internal`: Internal (accessible only within the declaring namespace and
-  its descendants)
-- an unmarked declaration: the tightest scope — visible only within its own
-  namespace
+- `pub`: Public (usable wherever its name is reachable, from any package)
+- `internal`: Internal (usable wherever its name is reachable, from inside
+  the declaring package only)
+- an unmarked declaration: usable only within its own namespace and its
+  descendants
 
-Visibility tracks **namespaces**. A namespace is a `::`-joined directory
-path: `System`, `System::Controls` for library files; the entry-relative
-directory (`Blah`, `Blah::Sub`) for a program's own folders. Three rules
-govern every access:
+Visibility tracks **namespaces** and **packages**. A namespace is a
+`::`-joined directory path: `System`, `System::Controls` for library files;
+the entry-relative directory (`Blah`, `Blah::Sub`) for a program's own
+folders. A package is a unit of namespaces compiled together: the program,
+the System library, or one dependency. Three rules govern every access:
 
 1. **Reachability.** A name is reachable from code in namespace `A` when the
    name's namespace is `A` itself, an **ancestor** of `A` (parent namespaces
-   are accessible without an import), or a namespace `A`'s file **imports**.
+   are reachable without an import, as in C#: `System::Collections` uses
+   `System`'s names directly), or a namespace `A`'s file **imports**.
    `import System` grants only `System`'s own names — never its
    descendants': reaching `Controls` names requires `import System::Controls`.
-2. **`internal` narrows to the namespace tree.** An `internal` declaration is
-   callable only from its own namespace and its descendants. A child
-   namespace sees its parents' internals (`System::Controls` calling
-   `Buffer`'s slab accessors); a sibling or an outside consumer does not,
-   even when the namespace is imported. This is what keeps the System
-   library's low-level internals reserved for the library while every `pub`
+2. **`internal` stays inside the package.** An `internal` declaration is
+   usable from any namespace of its own package that can reach it — its
+   descendants directly, siblings through an import — and from no other
+   package. This is what keeps the System library's low-level internals
+   (`Buffer`'s slab accessors) shared across the library while every `pub`
    surface works for consumers.
-3. **Unmarked closes the door.** An unmarked top-level declaration is
-   visible only within its own namespace — not to ancestors, not through
-   imports. It is the spelling for module-private helpers (`fold_pattern` in
-   `Text::Regex`, a container's file-local scratch type).
+3. **Unmarked stays inside the namespace tree.** An unmarked top-level
+   declaration is usable from its own namespace and its descendants — not
+   from its parents, not from siblings, not through imports. It is the
+   spelling for a namespace's private helpers (`fold_pattern` in
+   `Text::Regex`, a container's scratch type).
 
 The built-in scalar types — `int`, `uint`, the sized ints, floats, `char`,
 `string`, `bool`, `func` — are language surface, not library surface: their

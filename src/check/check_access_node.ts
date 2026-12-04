@@ -692,8 +692,8 @@ function check_access_field_node(
 		// Scope gate (docs/SCOPING.md): the accessing file must reach the
 		// field's namespace — its own, an ancestor, or an import;
 		// `internal` fields (Buffer's slab pointer, StringBuilder's capacity
-		// plumbing) only from that namespace or its descendants; unmarked
-		// fields only from the namespace itself. A field's declaring
+		// plumbing) only from inside the declaring package; unmarked fields
+		// only from the namespace and its descendants. A field's declaring
 		// namespace is its struct's (`field.scope`); a monomorphized field
 		// clone resolves through its mono struct (whose namespace rides the
 		// template's). Trusted (`allow_internal`) builds keep pre-scoping

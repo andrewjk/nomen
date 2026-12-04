@@ -386,8 +386,8 @@ export default function check_function_call(
 
 	// Scope gate (docs/SCOPING.md): the calling file must reach the callee's
 	// namespace — its own, an ancestor (parent namespaces are accessible), or
-	// an import. `internal` functions resolve only from that namespace or its
-	// descendants; unmarked functions only from the namespace itself.
+	// an import. `internal` functions resolve only from inside the declaring
+	// package; unmarked functions only from the namespace and its descendants.
 	// Trusted (`allow_internal`) builds keep pre-scoping access to library
 	// internals.
 	if (!status.allow_internal && !status.is_mono_body_recheck) {

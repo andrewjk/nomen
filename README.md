@@ -1006,9 +1006,10 @@ import System::Controls
 const size = Controls::Size()
 ```
 
-A declaration is `pub` (reachable wherever its namespace is reachable),
-`internal` (only within the declaring namespace and its descendants), or
-unmarked (only within its own namespace). `import System` grants `System`'s
+A declaration is `pub` (usable wherever its namespace is reachable),
+`internal` (the same, but only from inside its own package), or unmarked
+(only within its own namespace and its descendants). Child namespaces use
+their parents' names without an import. `import System` grants `System`'s
 own names only — reaching `Controls` names requires `import System::Controls`.
 Struct members default to `pub`; see the [spec](SPEC.md#visibility-modifiers)
 for the full rules.

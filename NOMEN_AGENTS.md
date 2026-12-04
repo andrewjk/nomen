@@ -140,19 +140,19 @@ A nullable value returned by a call (or `?.`) may be null too: test it with
 
 ### Visibility
 
-`pub` exports. Visibility tracks **namespaces** (docs/SCOPING.md):
+`pub` exports. Visibility tracks **namespaces** and **packages** (the
+program, the System library, or one dependency):
 
-- `pub` — reachable wherever its namespace is: the accessor's own namespace,
-  an ancestor of it (parents are accessible without an import), or a
-  namespace the file imports. `import System` grants only `System`'s own
-  names — `Controls` names need `import System::Controls`.
-- `internal` — only within the declaring namespace and its descendants. A
-  child namespace sees its parents' internals (`System::Controls` calling
-  `Buffer`'s slab accessors); siblings and consumers do not, even when
-  imported.
-- unmarked — the tightest scope: visible only within its own namespace.
-  `private` retired as a keyword: writing it is an error pointing at the
-  unmarked form.
+- A name is reachable from its own namespace, from any descendant (children
+  use their parents' names without an import, as in C#), and from files that
+  import its namespace. `import System` grants only `System`'s own names —
+  `Controls` names need `import System::Controls`.
+- `pub` — usable wherever it's reachable, from any package.
+- `internal` — usable wherever it's reachable inside the declaring package
+  (siblings share internals by import); other packages see only `pub`.
+- unmarked — usable from its own namespace and its descendants only; not
+  from parents, siblings or imports. `private` retired as a keyword: writing
+  it is an error pointing at the unmarked form.
 
 Struct members default `pub`; trait members are exported with their contract.
 

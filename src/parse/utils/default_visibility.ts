@@ -6,8 +6,8 @@ import type ParseStatus from "../ParseStatus.ts";
  * primary surface, and a trait member is exported with its contract (a
  * narrower contract member is meaningless). Everything else — root-level
  * structs, functions, enums, traits — defaults to the tightest scope: the
- * declaring namespace (docs/SCOPING.md); `pub` (everywhere) or `internal`
- * (the namespace and its descendants) is the explicit spell for anything
+ * declaring namespace and its descendants; `pub` (every package) or
+ * `internal` (the declaring package) is the explicit spell for anything
  * wider. (`private` does not exist as a keyword: an unmarked declaration
  * already IS the tight scope.)
  */
