@@ -1959,6 +1959,43 @@ pub func main = () {
 		);
 	});
 
+	test("JSON escapes control characters and decodes \\u escapes", async () => {
+		// serialize left control bytes raw (invalid JSON), the parsers dropped
+		// the backslash of u/b/f escapes, and stringify wrote string nodes and
+		// keys without any escaping.
+		const input = String.raw`
+import System
+import System::Text
+
+pub func main = () {
+	const esc = (27 as char).to_string()
+	const raw = "a\"b\x5c" + esc + "[1m\tcafé"
+	const s = Json.serialize(raw)
+	Console.write_line(s)
+	Console.write_line((Json.deserialize(s) == raw).to_string())
+	const d = Json.deserialize("\"caf\x5cu00e9 \x5cud83d\x5cude00 \x5cb\x5cf\x5c/ \x5cu00 \x5cud83d!\"")
+	Console.write_line(Json.serialize(d))
+	var tree = JsonTree()
+	const root = Json.parse("{\"k\": \"x\x5cu00e9\x5cud83d\x5cude00y\", \"c\": \"\x5cu001b\"}", ref tree)
+	Console.write_line(Json.stringify(ref tree, root))
+	const r2 = Json.parse("{\"q\x5c\"k\": \"a\x5c\"b\x5c\x5cc\x5cnd\"}", ref tree)
+	Console.write_line(Json.stringify(ref tree, r2))
+}
+`;
+		await build_and_check_output(
+			input,
+			"json_control_escapes",
+			String.raw`"a\"b\\\u001b[1m\tcafé"
+true
+"café 😀 \b\f/ u00 �!"
+{"k":"xé😀y","c":"\u001b"}
+{"q\"k":"a\"b\\c\nd"}
+`,
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
 	test("forwarding a null nullable struct keeps the null", async () => {
 		// aarch64 returned a non-null garbage value when \`glue\` forwarded
 		// \`classify\`'s null (fixed with the nullable-call-return forwarding).

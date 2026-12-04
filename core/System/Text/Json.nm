@@ -22,8 +22,8 @@
  **/
 pub struct Json {
 	/**
-	 * `value` as a quoted JSON string literal, with `"`, `\`, newline, tab and carriage
-	 * return escaped.
+	 * `value` as a quoted JSON string literal: `"`, `\` and control characters are
+	 * escaped (`\n`, `\t`, `\r`, `\b`, `\f`, otherwise `\u00XX`).
 	 **/
 	// `mv out string`: returns the StringBuilder's owned heap copy.
 	pub func serialize = (string value, mv out string) {
@@ -32,28 +32,7 @@ pub struct Json {
 		var i = 0
 		var int len = value.length
 		while i < len; i += 1 {
-			var char c = value.at(i)
-			var int code = c as int
-			switch {
-				case code == 34 {
-					sb.append_string("\x5c\"")
-				}
-				case code == 92 {
-					sb.append_string("\x5c\x5c")
-				}
-				case code == 10 {
-					sb.append_string("\x5cn")
-				}
-				case code == 9 {
-					sb.append_string("\x5ct")
-				}
-				case code == 13 {
-					sb.append_string("\x5cr")
-				}
-				case _ {
-				sb.append_char(c)
-			}
-			}
+			json_append_escaped(ref sb, value.at(i))
 		}
 		sb.append_char('"')
 		return sb.to_string()
@@ -84,28 +63,8 @@ pub struct Json {
 			if code == 92 {
 				i += 1
 				if i < len {
-					var char e = json.at(i)
-					var int ec = e as int
-					switch {
-						case ec == 110 {
-							sb.append_string("\n")
-						}
-						case ec == 116 {
-							sb.append_string("\t")
-						}
-						case ec == 114 {
-							sb.append_string("\r")
-						}
-						case ec == 34 {
-							sb.append_char('"')
-						}
-						case ec == 92 {
-							sb.append_string("\x5c")
-						}
-						case _ {
-						sb.append_char(e)
-					}
-					}
+					// The loop's `i += 1` steps past the escape's last byte.
+					i = json_decode_escape(json, i, len, ref sb) - 1
 				}
 			} else {
 				sb.append_char(c)
@@ -175,32 +134,10 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { no
 			break
 		}
 		// code == 92 — escape sequence: consume the backslash, append the
-		// decoded byte (an unknown escape appends the byte verbatim).
+		// decoded text (see json_decode_escape).
 		i += 1
 		if i < len {
-			var char e = s.at(i)
-			var int ec = e as int
-			switch {
-				case ec == 110 {
-					sb.append_string("\n")
-				}
-				case ec == 116 {
-					sb.append_string("\t")
-				}
-				case ec == 114 {
-					sb.append_string("\r")
-				}
-				case ec == 34 {
-					sb.append_char('"')
-				}
-				case ec == 92 {
-					sb.append_string("\x5c")
-				}
-				case _ {
-				sb.append_char(e)
-			}
-			}
-			i += 1
+			i = json_decode_escape(s, i, len, ref sb)
 		}
 	}
 	pos = i
@@ -349,9 +286,8 @@ func json_ser_list = (ref JsonTree tree { nodes }, int first, ref StringBuilder 
 }
 
 func json_ser_pairs = (ref JsonTree tree { nodes }, int first, ref StringBuilder sb {}) {
-	sb.append_char('"')
-	sb.append_string_view(tree.get_text_view(first))
-	sb.append_string("\":")
+	json_append_quoted_view(ref sb, tree.get_text_view(first))
+	sb.append_char(':')
 	var int v = tree.get_val(first)
 	if v < 0 {
 		sb.append_string("null")
@@ -384,9 +320,7 @@ func json_ser_value = (ref JsonTree tree { nodes }, int n, ref StringBuilder sb 
 		return
 	}
 	if k == 3 {
-		sb.append_char('"')
-		sb.append_string_view(tree.get_text_view(n))
-		sb.append_char('"')
+		json_append_quoted_view(ref sb, tree.get_text_view(n))
 		return
 	}
 	if k == 4 {
@@ -705,18 +639,18 @@ func json_read_string_value = (string s, ref int pos, int len, out string) {
 
 // Append `"` + `value` + `"` into `sb` in place — the encode-path form of
 // `sb.append_string(Json.serialize(value))` with no temp StringBuilder, no
-// `to_string` copy, and no per-call free. The fast path scans for the five
-// escape-requiring codes first; when the value has none (keys and the vast
+// `to_string` copy, and no per-call free. The fast path scans for the
+// escape-requiring codes (`"`, `\`, control characters) first; when the value has none (keys and the vast
 // majority of values), the whole literal lands as a bare memcpy between two
 // quote chars — no per-character dispatch, no allocation. The slow path is
-// `serialize`'s switch, appended straight into `sb`.
+// `serialize`'s per-character escape, appended straight into `sb`.
 func json_append_quoted = (ref StringBuilder sb {}, string value) {
 	var int len = value.length
 	var int i = 0
 	var bool plain = true
 	while i < len; i += 1 {
 		var int code = value.at(i) as int
-		if code == 34 || code == 92 || code == 10 || code == 9 || code == 13 {
+		if code == 34 || code == 92 || code < 32 {
 			plain = false
 			break
 		}
@@ -730,28 +664,7 @@ func json_append_quoted = (ref StringBuilder sb {}, string value) {
 	sb.append_char('"')
 	i = 0
 	while i < len; i += 1 {
-		var char c = value.at(i)
-		var int code = c as int
-		switch {
-			case code == 34 {
-				sb.append_string("\x5c\"")
-			}
-			case code == 92 {
-				sb.append_string("\x5c\x5c")
-			}
-			case code == 10 {
-				sb.append_string("\x5cn")
-			}
-			case code == 9 {
-				sb.append_string("\x5ct")
-			}
-			case code == 13 {
-				sb.append_string("\x5cr")
-			}
-			case _ {
-			sb.append_char(c)
-		}
-		}
+		json_append_escaped(ref sb, value.at(i))
 	}
 	sb.append_char('"')
 }
@@ -1022,4 +935,197 @@ func json_encode_into<T> = (ref T value, ref StringBuilder sb {}) {
 		}
 	}
 	sb.append_char('}')
+}
+
+// `json_append_quoted` over a view (a tree node's decoded text): the plain
+// run lands as one bulk append, anything needing escapes goes per character.
+func json_append_quoted_view = (ref StringBuilder sb {}, view string value) {
+	var int len = value.length
+	var int i = 0
+	var bool plain = true
+	while i < len; i += 1 {
+		var int code = value.at(i) as int
+		if code == 34 || code == 92 || code < 32 {
+			plain = false
+			break
+		}
+	}
+	sb.append_char('"')
+	if plain {
+		sb.append_string_view(value)
+	} else {
+		i = 0
+		while i < len; i += 1 {
+			json_append_escaped(ref sb, value.at(i))
+		}
+	}
+	sb.append_char('"')
+}
+
+// Append `c` to a JSON string literal being built: `"` and `\` are escaped,
+// and so is every control character (below 0x20) — the short forms where
+// JSON has them, `\u00XX` otherwise (an ESC from a terminal colour code).
+func json_append_escaped = (ref StringBuilder sb {}, char c) {
+	var int code = c as int
+	switch {
+		case code == 34 {
+			sb.append_string("\x5c\"")
+		}
+		case code == 92 {
+			sb.append_string("\x5c\x5c")
+		}
+		case code >= 32 {
+			sb.append_char(c)
+		}
+		case code == 10 {
+			sb.append_string("\x5cn")
+		}
+		case code == 9 {
+			sb.append_string("\x5ct")
+		}
+		case code == 13 {
+			sb.append_string("\x5cr")
+		}
+		case code == 8 {
+			sb.append_string("\x5cb")
+		}
+		case code == 12 {
+			sb.append_string("\x5cf")
+		}
+		case _ {
+		sb.append_string("\x5cu00")
+		sb.append_char(json_hex_digit(code >> 4))
+		sb.append_char(json_hex_digit(code & 15))
+	}
+	}
+}
+
+func json_hex_digit = (int n, out char) {
+	if n < 10 {
+		return (48 + n) as char
+	}
+	return (87 + n) as char
+}
+
+// The value of the hex digit at `s[i]`, or -1.
+func json_hex_value = (string s, int i, out int) {
+	var int c = s.at(i) as int
+	switch {
+		case c >= 48 && c <= 57 {
+			return c - 48
+		}
+		case c >= 97 && c <= 102 {
+			return c - 87
+		}
+		case c >= 65 && c <= 70 {
+			return c - 55
+		}
+	}
+	return -1
+}
+
+// The code unit of the four hex digits at `s[i..i+4]`, or -1.
+func json_hex4 = (string s, int i, int len, out int) {
+	if i + 4 > len {
+		return -1
+	}
+	var value = 0
+	var k = 0
+	while k < 4; k += 1 {
+		var d = json_hex_value(s, i + k)
+		if d < 0 {
+			return -1
+		}
+		value = value * 16 + d
+	}
+	return value
+}
+
+// Decode the escape whose letter is at `s[i]` (just past the backslash) into
+// `sb`, and return the index after it. `\uXXXX` is UTF-8 encoded, a
+// surrogate pair combining into one code point; a lone surrogate becomes
+// U+FFFD. An unknown or malformed escape appends its letter verbatim.
+func json_decode_escape = (string s, int i, int len, ref StringBuilder sb {}, out int) {
+	var char e = s.at(i)
+	var int ec = e as int
+	switch {
+		case ec == 110 {
+			sb.append_char(10 as char)
+		}
+		case ec == 116 {
+			sb.append_char(9 as char)
+		}
+		case ec == 114 {
+			sb.append_char(13 as char)
+		}
+		case ec == 98 {
+			sb.append_char(8 as char)
+		}
+		case ec == 102 {
+			sb.append_char(12 as char)
+		}
+		case ec == 117 {
+			var int unit = json_hex4(s, i + 1, len)
+			if unit < 0 {
+				sb.append_char(e)
+				return i + 1
+			}
+			var next = i + 5
+			var code = unit
+			if unit >= 0xD800 && unit <= 0xDBFF {
+				code = 0xFFFD
+				if next + 1 < len && (s.at(next) as int) == 92 && (s.at(next + 1) as int) == 117 {
+					var int low = json_hex4(s, next + 2, len)
+					if low >= 0xDC00 && low <= 0xDFFF {
+						code = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+						next = next + 6
+					}
+				}
+			}
+			if unit >= 0xDC00 && unit <= 0xDFFF {
+				code = 0xFFFD
+			}
+			json_append_utf8(ref sb, code)
+			return next
+		}
+		case _ {
+		sb.append_char(e)
+	}
+	}
+	return i + 1
+}
+
+// Append `code` (a valid code point) to `sb` as UTF-8 — on the JS target,
+// whose strings are UTF-16, as its code units.
+func json_append_utf8 = (ref StringBuilder sb {}, int code) {
+	#if META.arch == "js" {
+		if code < 0x10000 {
+			sb.append_char(code as char)
+			return
+		}
+		var int v = code - 0x10000
+		sb.append_char((0xD800 + (v >> 10)) as char)
+		sb.append_char((0xDC00 + (v & 0x3FF)) as char)
+		return
+	}
+	switch {
+		case code < 0x80 {
+			sb.append_char(code as char)
+		}
+		case code < 0x800 {
+			sb.append_char((0xC0 | (code >> 6)) as char)
+			sb.append_char((0x80 | (code & 0x3F)) as char)
+		}
+		case code < 0x10000 {
+			sb.append_char((0xE0 | (code >> 12)) as char)
+			sb.append_char((0x80 | ((code >> 6) & 0x3F)) as char)
+			sb.append_char((0x80 | (code & 0x3F)) as char)
+		}
+		case _ {
+		sb.append_char((0xF0 | (code >> 18)) as char)
+		sb.append_char((0x80 | ((code >> 12) & 0x3F)) as char)
+		sb.append_char((0x80 | ((code >> 6) & 0x3F)) as char)
+		sb.append_char((0x80 | (code & 0x3F)) as char)
+	}
+	}
 }

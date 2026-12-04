@@ -48,11 +48,12 @@ describe("JSON string/number parse bulk appends", () => {
 	test("plain runs, every escape case, and number runs round-trip", async () => {
 		// 50 plain bytes → one bulk append (stringify adds the quotes: 52);
 		// escapes decode to a<TAB>b"c\d, and the unknown `\q` keeps `q`
-		// verbatim; the number run is copied in one append.
+		// verbatim (stringify re-escapes them: a\tb\"c\\dq); the number run
+		// is copied in one append.
 		await build_and_check_output(
 			PROGRAM,
 			"json_parse_bulk",
-			"len=52 first=0 last=9\n97 9 98 34 99 92 100 113 \n[-12.5e+3,7]\n",
+			"len=52 first=0 last=9\n97 92 116 98 92 34 99 92 92 100 113 \n[-12.5e+3,7]\n",
 		);
 	});
 

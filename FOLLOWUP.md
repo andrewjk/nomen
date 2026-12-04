@@ -893,14 +893,6 @@ wake race.
 
 Each is worked around in ../machine (the workaround sites say so).
 
-- **`Json.serialize` leaves control characters raw.** Only `"`, `\`, `\n`,
-  `\t` and `\r` are escaped, so a string holding ESC (terminal colour codes)
-  or other bytes below 0x20 serialises to invalid JSON. They need `\u00XX`.
-- **The JSON parser and `Json.deserialize` don't decode `\uXXXX`.** The
-  backslash is dropped and `u00e9` is kept as text; `\b` and `\f` are kept as
-  `b`/`f`. Surrogate pairs (`😀`) need combining into one code
-  point before UTF-8 encoding. Servers that escape non-ASCII (Python's
-  `json.dumps` does by default) hit this.
 - **`Http` can't send custom headers or a non-form body.** `post` always sends
   `Content-Type: application/x-www-form-urlencoded`, and there's no way to add
   headers such as `x-api-key` or `Authorization`, so JSON APIs need a
