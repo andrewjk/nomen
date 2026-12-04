@@ -487,6 +487,8 @@ export default interface BuildStatus {
 	 */
 	heap_struct_arrays?: Map<string, string>;
 	function_return_type?: Type;
+	/** aarch64: the inlined free function being spliced returns a float (in d0). */
+	inline_return_is_float?: boolean;
 	/**
 	 * When the current function returns a nullable struct value type, this
 	 * holds the C name of the hidden out-parameter (`unsigned char *_ret_has`)

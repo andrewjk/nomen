@@ -131,6 +131,7 @@ function current_return_is_string(status: BuildStatus): boolean {
 function current_return_is_float(status: BuildStatus): boolean {
 	const rt = status.function_return_type;
 	if (rt) return is_float_type(rt.name) && !rt.is_pointer;
+	if (status.inline_return_is_float) return true;
 	if (status.current_struct && status.current_function_name) {
 		const fn = status.current_struct.functions.find((f) => f.name === status.current_function_name);
 		return !!fn?.return_type && is_float_type(fn.return_type.name) && !fn.return_type.is_pointer;

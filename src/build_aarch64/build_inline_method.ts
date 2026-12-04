@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { is_float_type } from "../built_in_types.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import RawNode from "../nodes/RawNode.ts";
 import StructNode from "../nodes/StructNode.ts";
@@ -223,6 +224,8 @@ export default function build_inline_method(
 	const old_struct_return_buffer = status.struct_return_buffer;
 	const old_return_buffer_offset = status.return_buffer_stack_offset;
 	const old_function_return_type = status.function_return_type;
+	const old_inline_return_is_float = status.inline_return_is_float;
+	status.inline_return_is_float = false;
 	const old_register_allocations = status.register_allocations;
 	// The site-allocation table joins the save/restore set: the splice
 	// clears it (the body must not read the caller's per-site register
@@ -517,6 +520,7 @@ export default function build_inline_method(
 	status.struct_return_buffer = old_struct_return_buffer;
 	status.return_buffer_stack_offset = old_return_buffer_offset;
 	status.function_return_type = old_function_return_type;
+	status.inline_return_is_float = old_inline_return_is_float;
 	status.register_allocations = old_register_allocations;
 	status.nir_site_allocs = old_nir_site_allocs;
 	status.int_dest_hint = old_int_dest_hint;
@@ -564,6 +568,7 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	const old_struct_return_buffer = status.struct_return_buffer;
 	const old_return_buffer_offset = status.return_buffer_stack_offset;
 	const old_function_return_type = status.function_return_type;
+	const old_inline_return_is_float = status.inline_return_is_float;
 	const old_register_allocations = status.register_allocations;
 	// See build_inline_method: the site-allocation table joins the
 	// save/restore set (a leaked clear strips the rest of the enclosing
@@ -611,6 +616,11 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.function_nursery_depth = status.nursery_stack?.length ?? 0;
 
 	const return_label = `.inline_fn_ret_${inline_counter++}`;
+	// Free functions have no `current_struct` for the return node to recover
+	// the declared type from: tell it a float result rides d0.
+	const rt = func.return_type;
+	status.inline_return_is_float =
+		!!rt && is_float_type(rt.name) && !rt.is_pointer && !rt.is_array && !rt.is_nullable;
 	status.function_return_label = return_label;
 
 	status.scoped_declarations = [];
@@ -806,6 +816,10 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.raw_param_reloads = old_raw_param_reloads;
 
 	emit_asm(status, `${return_label}:\n`);
+	// Every spliced return left a float result in d0 (inline_return_is_float
+	// below); call sites read x0 or d0 as they would after a real call, so
+	// fill both.
+	if (status.inline_return_is_float) emit_asm(status, `fmov x0, d0\n`);
 
 	for (let i = saved_stack_slots.length - 1; i >= 0; i--) {
 		emit_asm(status, `add sp, sp, #16\n`);
@@ -827,6 +841,7 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.struct_return_buffer = old_struct_return_buffer;
 	status.return_buffer_stack_offset = old_return_buffer_offset;
 	status.function_return_type = old_function_return_type;
+	status.inline_return_is_float = old_inline_return_is_float;
 	status.register_allocations = old_register_allocations;
 	status.nir_site_allocs = old_nir_site_allocs;
 	status.int_dest_hint = old_int_dest_hint;

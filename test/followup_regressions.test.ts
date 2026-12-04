@@ -2225,4 +2225,108 @@ pub func main = () {
 `;
 		await build_and_check_output(input, "libc_named_globals", "2 5 8 8\n", true, { js: true });
 	});
+
+	test("an inlined float-returning call keeps its result", async () => {
+		const input = `import System
+
+func two = (int e, out float) {
+	var f = 1.0
+	var i = 0
+	while i < e; i += 1 {
+		f = f * 2.0
+	}
+	return f
+}
+
+func lit = (out float) {
+	return 2.0
+}
+
+pub func main = () {
+	var f = 1.0
+	f = f + two(1)
+	var g = 1.0
+	g = g + lit()
+	const h = two(3) * 2.0
+	Console.write_line("\\{f} \\{g} \\{h}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"inline_float_result",
+			"3.000000 3.000000 16.000000\n",
+			true,
+		);
+	});
+
+	test("a ref binding followed by a same-named var", async () => {
+		const input = `import System
+
+mv struct Item {
+	pub mv name = ""
+}
+
+func find = (ref List<Box<Item>> items, view string want, out int) {
+	if items.length > 100 {
+		ref last = items.at_or_panic(items.length - 1)
+		Console.write_line(last.name)
+	}
+	var last = -1
+	var j = 0
+	while j < items.length; j += 1 {
+		ref b = items.at_or_panic(j)
+		if b.name == want {
+			last = j
+		}
+	}
+	return last
+}
+
+pub func main = () {
+	var items = List<Box<Item>>()
+	var a = Item()
+	a.name = "a".copy()
+	items.push(Box<Item>(mv a))
+	Console.write_line("\\{find(ref items, "a")} \\{find(ref items, "z")}")
+}
+`;
+		await build_and_check_output(input, "ref_then_same_named_var", "0 -1\n", true, { audit: true });
+	});
+
+	test("a match-arm field assign of another file's mv struct", async () => {
+		const dir = "/virtual/proj";
+		const input = `// file://${dir}/main.nm
+import System
+import System::Text
+
+func b64 = (view string text, out Decoded) {
+	var d = Decoded()
+	const result = Base64.decode(text)
+	match result {
+		case .ok(bytes) {
+			d.ok = true
+			d.text = bytes.copy()
+		}
+		case .fail(err) {
+			d.ok = false
+		}
+	}
+	return d
+}
+
+pub func main = () {
+	const d = b64("aGk=")
+	Console.write_line("\\{d.ok} \\{d.text}")
+}
+// file://${dir}/types.nm
+pub mv struct Decoded {
+	pub var ok = false
+	pub mv text = ""
+}
+`;
+		await build_and_check_output(input, "match_arm_field_other_file", "true hi\n", true, {
+			audit: true,
+			file_path: `${dir}/main.nm`,
+		});
+	});
 });
