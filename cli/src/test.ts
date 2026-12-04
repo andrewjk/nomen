@@ -371,7 +371,7 @@ export async function run_test_file(
 		result.ok = false;
 		result.phase = "parse";
 		result.crashed = parsed.errors
-			.map((e) => `${e.message} (${error_location(source, e)})`)
+			.map((e) => `${e.message} (${error_location(parsed.source, e)})`)
 			.join("\n");
 		result.ms = performance.now() - start;
 		return result;
@@ -386,7 +386,7 @@ export async function run_test_file(
 		result.ok = false;
 		result.phase = "build";
 		result.crashed = buildResult.errors
-			.map((e) => `${e.message} (${error_location(source, e)})`)
+			.map((e) => `${e.message} (${error_location(parsed.source, e)})`)
 			.join("\n");
 		result.ms = performance.now() - start;
 		return result;

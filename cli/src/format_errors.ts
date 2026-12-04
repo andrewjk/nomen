@@ -25,6 +25,13 @@ function find_file_markers(source: string): FileMarker[] {
 	return markers;
 }
 
+// A file under the working directory shows relative to it; anything else (a
+// linked System library file) shows its absolute path.
+function display_path(abs_path: string): string {
+	const rel = path.relative(process.cwd(), abs_path);
+	return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : abs_path;
+}
+
 // Width of the token an error points at, so the caret can underline the whole
 // identifier rather than a single column. Falls back to 1.
 function token_width(line_text: string, start: number): number {
@@ -53,7 +60,7 @@ export function error_location(source: string, e: CompileError): string {
 	const markers = find_file_markers(source);
 	for (let m = markers.length - 1; m >= 0; m--) {
 		if (markers[m].joined_line < line) {
-			const rel = path.relative(process.cwd(), markers[m].abs_path) || markers[m].abs_path;
+			const rel = display_path(markers[m].abs_path);
 			return `${rel}:${line - markers[m].joined_line}:${e.column ?? "?"}`;
 		}
 	}
@@ -85,7 +92,7 @@ function render_messages(
 			if (markers[m].joined_line < joined_line) {
 				return {
 					file_line: joined_line - markers[m].joined_line,
-					rel_path: path.relative(process.cwd(), markers[m].abs_path) || markers[m].abs_path,
+					rel_path: display_path(markers[m].abs_path),
 				};
 			}
 		}

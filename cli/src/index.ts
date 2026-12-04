@@ -434,12 +434,12 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	let errors = parsed.errors;
 
 	if (errors.length) {
-		console.log(render_errors(input, errors));
+		console.log(render_errors(parsed.source, errors));
 		return;
 	}
 
 	// Warnings come out of the parse/check phase, so every mode reports them.
-	if (parsed.warnings.length) console.log(render_warnings(input, parsed.warnings));
+	if (parsed.warnings.length) console.log(render_warnings(parsed.source, parsed.warnings));
 
 	// `check` stops after parsing and checking — no building, linking or running.
 	if (mode === "check") {
@@ -458,7 +458,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	});
 
 	if (result.errors && result.errors.length > 0) {
-		console.log(render_errors(input, result.errors));
+		console.log(render_errors(parsed.source, result.errors));
 		return;
 	}
 

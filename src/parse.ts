@@ -131,6 +131,7 @@ export default function parse(
 			root,
 			errors: format_errors(source, status.errors, root),
 			warnings: [],
+			source,
 		};
 	}
 
@@ -149,6 +150,7 @@ export default function parse(
 		root,
 		errors: format_errors(source, checked.errors, root),
 		warnings: format_errors(source, checked.warnings, root),
+		source,
 	};
 }
 
