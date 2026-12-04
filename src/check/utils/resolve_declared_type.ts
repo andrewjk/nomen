@@ -93,6 +93,8 @@ export default function resolve_declared_type(
 	status: CheckStatus,
 	qualifier?: string,
 ): DeclaredTypeNode | undefined {
+	// Inside a generic body its type parameters shadow declared types.
+	if (!qualifier && status.type_params.includes(name)) return undefined;
 	return (
 		resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier) ??
 		resolve_in(name, status.enums as readonly DeclaredTypeNode[], status, qualifier) ??
@@ -107,6 +109,7 @@ export function resolve_declared_struct(
 	status: CheckStatus,
 	qualifier?: string,
 ): DeclaredTypeNode | undefined {
+	if (!qualifier && status.type_params.includes(name)) return undefined;
 	return resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier);
 }
 

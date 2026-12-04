@@ -1789,6 +1789,39 @@ var verbose = true
 		await build_and_check_output(input, "root_var_hoisted", "16 15\n", true, { js: true });
 	});
 
+	test("a program type named T leaves System's generics alone", async () => {
+		// List's type parameter `T` resolved to the program's struct, so
+		// List, Array and Result failed to check.
+		const input = `
+import System
+
+mv struct T {
+	mv string s
+}
+
+pub func main = () {
+	var list = List<T>()
+	list.push(T("a"))
+	var names = List<string>()
+	names.push("b")
+	Console.write_line("\\{list.at_or_panic(0).s} \\{names.length}")
+}
+`;
+		await build_and_check_output(input, "type_named_t", "a 1\n", true, { audit: true, js: true });
+	});
+
+	test("a nested type named T leaves System's generics alone", async () => {
+		const input = `
+mv struct T {
+	mv string s
+}
+var list = List<T>()
+list.push(T("a"))
+Console.write_line(list.at_or_panic(0).s)
+`;
+		await build_and_check_output(input, "type_named_t_nested", "a\n", false, { audit: true });
+	});
+
 	test("a root var string is read and reassigned from functions", async () => {
 		// aarch64 emitted the global as a read-only .asciz label (bus error on
 		// use), and C initialized it at file scope with a call (a clang

@@ -97,6 +97,13 @@ export default function check(
 	);
 	status.type_name_counts = count_declared_type_names(root);
 	status.root_type_namespaces = root_type_namespaces(root);
+	// A type named like a generic's type parameter (`struct T`) is labelled
+	// apart too, so raw-name lookups inside a generic body (where `T` is the
+	// parameter) never find the program's type.
+	for (const name of root_type_param_names(root)) {
+		status.type_name_counts.set(name, (status.type_name_counts.get(name) ?? 0) + 1);
+		status.root_type_namespaces.get(name)?.add("<type parameter>");
+	}
 
 	// Move-on-last-use stamping for bracket-literal elements (`[t, c]`):
 	// pure syntax/position analysis (no types yet) — the checker's
@@ -213,6 +220,19 @@ function root_type_namespaces(root: BaseNode): Map<string, Set<string>> {
 		set.add(decl.namespace ?? "");
 	}
 	return result;
+}
+
+/** Every type parameter name the root's generic declarations use. */
+function root_type_param_names(root: BaseNode): Set<string> {
+	const names = new Set<string>();
+	const add = (node: unknown) => {
+		for (const tp of (node as { type_params?: string[] }).type_params ?? []) names.add(tp);
+	};
+	for (const node of (root as unknown as { statements?: BaseNode[] }).statements ?? []) {
+		add(node);
+		for (const f of (node as unknown as { functions?: unknown[] }).functions ?? []) add(f);
+	}
+	return names;
 }
 
 /**
