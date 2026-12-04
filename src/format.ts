@@ -151,10 +151,11 @@ function render(lines: Line[], options: FormatOptions): string {
 
 		const closes = CLOSERS.has(pieces[0].text);
 		let level = closes ? Math.max(0, brackets.length - 1) : brackets.length;
-		if (!closes && is_continuation(previous, pieces)) level += 1;
+		const leading_infix = !closes && continues_with_operator(previous, pieces);
+		if (!closes && (leading_infix || is_continuation(previous, pieces))) level += 1;
 
 		if (closes) fix_trailing_comma(out, brackets.at(-1), options);
-		out.push(...wrap(pieces, level, options));
+		out.push(...wrap(pieces, level, options, leading_infix));
 
 		for (let i = 0; i < pieces.length; i++) {
 			const text = pieces[i].text;
@@ -222,9 +223,28 @@ function is_continuation(previous: Piece[] | undefined, pieces: Piece[]): boolea
 	return false;
 }
 
+/**
+ * Whether the line opens with a binary operator that continues the previous
+ * line's expression (the parser reads across newlines). Only after a value:
+ * after `,`, an opener or another operator, a leading `-`/`+` is a sign.
+ */
+function continues_with_operator(previous: Piece[] | undefined, pieces: Piece[]): boolean {
+	if (!previous || pieces.length < 2) return false;
+	const first = pieces[0];
+	if (first.kind !== "symbol" || !CONTINUES_LINE.has(first.text) || first.text === ":") {
+		return false;
+	}
+	return is_value_end(previous, previous.length - 1);
+}
+
 /** Emit a line, breaking its bracketed list up if it is over the print width. */
-function wrap(pieces: Piece[], level: number, options: FormatOptions): string[] {
-	const text = join(pieces);
+function wrap(
+	pieces: Piece[],
+	level: number,
+	options: FormatOptions,
+	leading_infix = false,
+): string[] {
+	const text = join(pieces, leading_infix);
 	const width = level * options.tab_width + text.length;
 	if (width <= options.print_width) return [indent(level, options) + text];
 
@@ -238,7 +258,7 @@ function wrap(pieces: Piece[], level: number, options: FormatOptions): string[] 
 	// comma (any written one is stripped on the closing line).
 	const trailing = options.trailing_comma && group.is_list;
 
-	const out = [indent(level, options) + join(pieces.slice(0, group.open + 1))];
+	const out = [indent(level, options) + join(pieces.slice(0, group.open + 1), leading_infix)];
 	items.forEach((item, index) => {
 		const last = index === items.length - 1;
 		const with_comma = !last || trailing ? [...item, comma_piece()] : [...item];

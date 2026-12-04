@@ -249,3 +249,30 @@ test("abandons formatting when it would change the tokens", () => {
 	expect(result.unsafe).toBeDefined();
 	expect(result.code).toBe(source);
 });
+
+test("a line opening with a binary operator continues the expression", () => {
+	const input = `func f = () {
+	const s = "a" + "b"
+	+"c"
+			+ "d"
+	const n = 1
+	- 2
+	const xs = [
+		-5,
+		-6,
+	]
+}
+`;
+	expect(format(input)).toBe(`func f = () {
+	const s = "a" + "b"
+		+ "c"
+		+ "d"
+	const n = 1
+		- 2
+	const xs = [
+		-5,
+		-6,
+	]
+}
+`);
+});

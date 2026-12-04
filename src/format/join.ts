@@ -76,8 +76,13 @@ const PREFIX_POSITIONS = new Set([
 	"!",
 ]);
 
-/** Render a line's pieces with normalized spacing. */
-export default function join(pieces: Piece[]): string {
+/**
+ * Render a line's pieces with normalized spacing. `leading_infix` marks a
+ * line whose first piece is a binary operator continuing the previous line
+ * (`+ "c"` under `const s = "a" + "b"`): a leading `+`/`-` there is the
+ * operator, not a sign, so it keeps its space.
+ */
+export default function join(pieces: Piece[], leading_infix = false): string {
 	let out = "";
 	for (let i = 0; i < pieces.length; i++) {
 		if (i > 0) {
@@ -86,7 +91,7 @@ export default function join(pieces: Piece[]): string {
 			// formatter must not collapse it to a single space.
 			if (pieces[i].kind === "comment") {
 				out += pieces[i].gap_before ?? (pieces[i].space_before ? " " : "");
-			} else if (needs_space(pieces, i)) {
+			} else if ((i === 1 && leading_infix) || needs_space(pieces, i)) {
 				out += " ";
 			}
 		}

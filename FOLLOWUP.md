@@ -905,14 +905,6 @@ Each is worked around in ../machine (the workaround sites say so).
   `Content-Type: application/x-www-form-urlencoded`, and there's no way to add
   headers such as `x-api-key` or `Authorization`, so JSON APIs need a
   hand-rolled request over `Tls`. Machine has one in src/http.nm.
-- **Formatter: continued `+` lines lose their indentation.** A multi-line
-  string concatenation inside a function, e.g.
-  `const request = "a" + "b"` followed by lines starting `+ "c"`, is
-  reformatted so the continuation lines start at the left margin with no
-  space after `+` (`+"Content-Length: …"`). It still compiles, but reads like
-  a unary plus.
-
-
 
 ## Loop bodies see first-iteration facts
 
