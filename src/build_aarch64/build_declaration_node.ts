@@ -108,6 +108,7 @@ import {
 	emit_var_store,
 	is_local_ref_var,
 } from "./utils/stack_var.ts";
+import { emit_string_global_store, string_global_storage } from "./utils/string_global.ts";
 import {
 	emit_pair_load_x29,
 	emit_pair_store_x29,
@@ -1297,6 +1298,16 @@ function build_declaration(
 	if (node.type?.name === "void" && node.value) {
 		build_node(node.value, status);
 		status.code += "\n";
+		return;
+	}
+
+	// A root `var string` global: module storage for the fat pair plus an
+	// owns flag; main's prologue stores the initial value (string_global.ts).
+	if (node.is_module_init && node.value && status.string_globals?.has(node.name)) {
+		emit_data(status, string_global_storage(node.name));
+		emit_string_global_store(node.name, node.value, status, () =>
+			emit_init_value(node.value!, nir_init, status),
+		);
 		return;
 	}
 

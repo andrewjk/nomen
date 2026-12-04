@@ -936,16 +936,6 @@ explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
-## aarch64: a root `var string` crashes when used
-
-A file-scope `var label = "ab"` is emitted as a bare `.asciz` label in the
-read-only text stream (build_declaration_node.ts, the `string_literal_names`
-branch), but code reads/writes it as a fat `(ptr, len)` string, so reading
-`label.length` or interpolating it dies with a bus error (C is fine). Scalar
-root `var`s were moved to `__DATA` (`emit_root_scalar`); a string global needs
-16 bytes of writable storage holding the rodata pair, with an owns flag so a
-reassignment doesn't free the literal.
-
 ## aarch64: returning `.copy()` of a nested list element leaks
 
 ```

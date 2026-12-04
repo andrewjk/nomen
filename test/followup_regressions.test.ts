@@ -1789,6 +1789,35 @@ var verbose = true
 		await build_and_check_output(input, "root_var_hoisted", "16 15\n", true, { js: true });
 	});
 
+	test("a root var string is read and reassigned from functions", async () => {
+		// aarch64 emitted the global as a read-only .asciz label (bus error on
+		// use), and C initialized it at file scope with a call (a clang
+		// error).
+		const input = `
+import System
+
+var label = "ab"
+var other = 5.to_string()
+
+func grow = () {
+	label = label + "cd"
+	label = label + "e"
+}
+
+pub func main = () {
+	Console.write_line("\\{label.length} \\{label} \\{other}")
+	grow()
+	Console.write_line("\\{label.length} \\{label}")
+	label = "lit"
+	Console.write_line(label)
+}
+`;
+		await build_and_check_output(input, "root_var_string", "2 ab 5\n5 abcde\nlit\n", true, {
+			audit: true,
+			js: true,
+		});
+	});
+
 	test("forwarding a null nullable struct keeps the null", async () => {
 		// aarch64 returned a non-null garbage value when \`glue\` forwarded
 		// \`classify\`'s null (fixed with the nullable-call-return forwarding).

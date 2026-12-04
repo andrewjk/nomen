@@ -60,6 +60,7 @@ import c_function_name from "./utils/c_function_name.ts";
 import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import { emit_string_global_store } from "./utils/string_global.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
@@ -98,6 +99,21 @@ export default function build_assignment_node(
 	nir_rhs?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	// A root `var string` global: the owns-flag store (string_global.ts).
+	if (
+		node.left_value.node_type === "value" &&
+		!node.operator &&
+		!node.swap &&
+		status.string_globals?.has((node.left_value as ValueNode).value) &&
+		!status.scoped_declarations?.some(
+			(d) => d.name === (node.left_value as ValueNode).value && !d.is_module_init,
+		)
+	) {
+		emit_string_global_store((node.left_value as ValueNode).value, node.right_value, status, (v) =>
+			emit_rhs_value(v, nir_rhs, status),
+		);
+		return;
+	}
 	// An owned heap `Array<T>` local store (`x = ys.copy()`, `x = mv ys`,
 	// `x = null`): build the new buffer first (it may read `x`), free the
 	// displaced one (null-guarded), then store.

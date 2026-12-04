@@ -27,6 +27,7 @@ import c_type from "./utils/c_type.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import emit_enum_in_order, { emit_enum_deps_for_struct } from "./utils/emit_enum_in_order.ts";
 import { should_emit_definition } from "./utils/is_system_definition.ts";
+import { declare_string_global, is_string_global_decl } from "./utils/string_global.ts";
 
 export default function build_block_node(
 	node: BlockNode,
@@ -98,6 +99,14 @@ export default function build_block_node(
 				const decl = child as DeclarationNode;
 				if (decl.declaration === "const") continue;
 				if (inlined_const_names.has(decl.name)) continue;
+				if (is_string_global_decl(decl)) {
+					// A string global: file-scope pair + owns flag, set by the
+					// prologue (string_global.ts), literal or not.
+					declare_string_global(decl.name, status);
+					decl.is_module_init = true;
+					module_init_statements.push(child);
+					continue;
+				}
 				if (is_literal_init(decl.value)) continue;
 				// A root-scope CLASS var must be a FILE-scope definition: other
 				// functions reference it, and a main-local copy shadows the

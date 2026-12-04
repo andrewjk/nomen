@@ -104,6 +104,7 @@ import {
 	emit_var_store,
 	is_local_ref_var,
 } from "./utils/stack_var.ts";
+import { emit_string_global_store } from "./utils/string_global.ts";
 import { emit_strdup_string } from "./utils/string_pair.ts";
 import {
 	emit_struct_copy,
@@ -231,6 +232,8 @@ function find_var_size(name: string, status: BuildStatus): number {
 	// fat slot, or only the ptr half would be stored).
 	const vt = status.variable_types?.get(name);
 	if (vt) return aarch64_size(vt.name);
+	// A root `var string` global (its declaration is in main's table).
+	if (status.string_globals?.has(name)) return 16;
 	return 8;
 }
 
@@ -1217,6 +1220,18 @@ export default function build_assignment_node(
 	nir_rhs?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	// A root `var string` global: the owns-flag store (string_global.ts).
+	if (
+		node.left_value.node_type === "value" &&
+		!node.operator &&
+		!node.swap &&
+		status.string_globals?.has((node.left_value as ValueNode).value)
+	) {
+		emit_string_global_store((node.left_value as ValueNode).value, node.right_value, status, () =>
+			emit_rhs_value(node.right_value, nir_rhs, status),
+		);
+		return;
+	}
 	// An owned heap `Array<T>` local store (`x = ys.copy()`, `x = mv ys`,
 	// `x = null`): build the new buffer first (it may read `x`), free the
 	// displaced one (null-guarded), then store.

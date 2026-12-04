@@ -268,6 +268,13 @@ export function emit_var_store(status: BuildStatus, reg: string, name: string, s
 		if (param_reg) {
 			emit_asm(status, `mov ${param_reg}, ${reg}\n`);
 		} else {
+			if ((size === 16 || status.string_globals?.has(name)) && /^x\d+$/.test(reg)) {
+				// A module-scope string global: store the fat pair.
+				const n = parseInt(reg.substring(1), 10);
+				emit_asm(status, `adr x9, ${name}\n`);
+				emit_asm(status, `stp ${reg}, x${n + 1}, [x9]\n`);
+				return;
+			}
 			emit_asm(status, `adr x1, ${name}\n`);
 			if (size === 1) {
 				emit_asm(status, `strb ${reg.replace("x", "w")}, [x1]\n`);

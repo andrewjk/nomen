@@ -73,6 +73,7 @@ import { ensure_closure_runtime, materialize_func_value } from "./utils/closure.
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
+import { emit_string_global_store } from "./utils/string_global.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, is_view_value } from "./utils/view_value.ts";
 
@@ -163,6 +164,12 @@ export default function build_declaration_node(
 	nir_init?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	// A root `var string` global: its storage is declared at file scope;
+	// main's prologue stores the initial value (string_global.ts).
+	if (node.is_module_init && node.value && status.string_globals?.has(node.name)) {
+		emit_string_global_store(node.name, node.value, status);
+		return;
+	}
 	// The ref sets are per function and keyed by name: a `ref def` bound in
 	// a loop body stayed in them, so a later plain `const def` was emitted as
 	// a pointer (`def->tag` on a struct value in C, a garbage deref on

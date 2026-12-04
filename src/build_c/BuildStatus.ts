@@ -392,6 +392,9 @@ export default interface BuildStatus {
 	 * instance and dereferences its first word as a vtable (crash).
 	 */
 	trait_class_globals?: Map<string, string>;
+	/** aarch64: root `var string` globals, whose module storage holds the
+	 *  16-byte fat pair (every store to one writes both halves). */
+	string_globals?: Set<string>;
 	/**
 	 * `ref` class parameters, emitted as double pointers (`struct T **`). The
 	 * call site passes the address of the caller's pointer slot so the callee

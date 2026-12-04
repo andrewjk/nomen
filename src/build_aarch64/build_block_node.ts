@@ -101,7 +101,15 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 					continue;
 				}
 				if (inlined_const_names.has(decl.name)) continue;
-				if (is_literal_init(decl.value)) continue;
+				// A `var string` global needs writable pair storage, so even a
+				// literal one is set by the prologue.
+				const string_global =
+					decl.type?.name === "string" && !decl.type.is_array && !decl.type.is_view;
+				if (is_literal_init(decl.value) && !string_global) continue;
+				if (string_global) {
+					if (!status.string_globals) status.string_globals = new Set();
+					status.string_globals.add(decl.name);
+				}
 				// The initializer runs as main's prologue, but the declaration
 				// keeps MODULE-scope storage (a data symbol) — other functions
 				// load it by symbol, and a main frame slot leaves those

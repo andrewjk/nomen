@@ -465,6 +465,9 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			const len = status.string_literal_lengths?.get(value) ?? 0;
 			emit_asm(status, `adr x0, ${value}\n`);
 			emit_asm(status, `mov x1, #${len}\n`);
+		} else if (type_name === "string" && !node.type?.is_view) {
+			// A module-scope string global: the fat pair lives at the symbol.
+			emit_asm(status, `adr x9, ${value}\nldp x0, x1, [x9]\n`);
 		} else {
 			const size =
 				type_name === "uint8" ||

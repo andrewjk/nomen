@@ -46,6 +46,7 @@ import emit_enum_in_order, { emit_enum_deps_for_struct } from "./utils/emit_enum
 import mark_unused_params from "./utils/mark_unused_params.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
+import { emit_string_global_frees } from "./utils/string_global.ts";
 
 /**
  * True when control cannot reach the end of `statements` — the last statement
@@ -796,6 +797,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// Fibers: run anything still queued (a cooperative fire-and-forget, or a
 	// fiber spawned but never waited on) so its allocations are freed before
 	// the audit check — mirrors the pool shutdown above.
+	if (is_entry_main) emit_string_global_frees(status);
 	if (is_entry_main && status.used_fibers) {
 		status.code += `\n__nomen_fiber_drain_all();\n`;
 		// Tear the netpoller down (join the poller thread, free its slots)

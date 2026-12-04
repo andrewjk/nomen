@@ -53,6 +53,7 @@ import {
 	emit_return_pair_save,
 } from "./utils/stack_var.ts";
 import { emit_deref_var_address, emit_var_address, is_local_ref_var } from "./utils/stack_var.ts";
+import { emit_string_global_frees } from "./utils/string_global.ts";
 import { get_enum_sret_size, get_field_offset, get_struct_size } from "./utils/struct_layout.ts";
 import { value_number_loops, type VnPlan } from "./value_number.ts";
 
@@ -1469,6 +1470,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	}
 	emit_asm(status, `${return_label}:\n`);
 	if (is_entry_main) {
+		emit_string_global_frees(status);
 		// In audit mode, call nomen_audit_check at main exit (linked from
 		// audit_runtime.c). If the pool was used (spawn was emitted), shut
 		// it down first so workers are joined and freed — otherwise the
