@@ -78,6 +78,15 @@ export default function tokenize(
 
 	for (status.i = 0; status.i < input.length; status.i++) {
 		if (!is_word_char(input, status.i)) {
+			// A signed exponent with no decimal point (`1e-5`): the word so far
+			// is `1e`, so take the sign and its digits into the number.
+			if (
+				(input[status.i] === "+" || input[status.i] === "-") &&
+				/^\d+[eE]$/.test(input.substring(status.start, status.i)) &&
+				is_number_char(input, status.i + 1)
+			) {
+				continue;
+			}
 			// Add the previous word
 			if (status.i > status.start) {
 				let value = input.substring(status.start, status.i);
@@ -296,22 +305,24 @@ export default function tokenize(
 									break;
 								}
 							}
-							// Check for scientific notation
-							if (
-								j < input.length &&
-								(input[j] === "e" || input[j] === "E") &&
-								j + 1 < input.length &&
-								(is_number_char(input, j + 1) ||
-									((input[j + 1] === "+" || input[j + 1] === "-") &&
-										j + 2 < input.length &&
-										is_number_char(input, j + 2)))
-							) {
-								j++;
-								if (input[j] === "+" || input[j] === "-") j++;
-								for (; j < input.length; j++) {
-									if (!is_number_char(input, j)) {
-										break;
-									}
+						}
+						// Check for scientific notation (with or without a
+						// decimal part: `-2.5e-3`, `-1e5`)
+						if (
+							j > status.i + 1 &&
+							j < input.length &&
+							(input[j] === "e" || input[j] === "E") &&
+							j + 1 < input.length &&
+							(is_number_char(input, j + 1) ||
+								((input[j + 1] === "+" || input[j + 1] === "-") &&
+									j + 2 < input.length &&
+									is_number_char(input, j + 2)))
+						) {
+							j++;
+							if (input[j] === "+" || input[j] === "-") j++;
+							for (; j < input.length; j++) {
+								if (!is_number_char(input, j)) {
+									break;
 								}
 							}
 						}

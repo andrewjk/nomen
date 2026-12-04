@@ -1932,6 +1932,33 @@ pub func main = () {
 		);
 	});
 
+	test("exponent float literals build on every backend", async () => {
+		// aarch64 emitted \`mov x0, #1e300\` (an assembler error), and a
+		// signed exponent with no decimal point (\`1e-1\`) didn't tokenize.
+		const input = `
+import System
+
+func half = (float x, out float) {
+	return x / 2e0
+}
+
+pub func main = () {
+	var f = 1e3
+	f = f * 2e2 + -1e-1
+	Console.write_line("\\{f:.1} \\{half(5e1):.1} \\{1e300 > 1e299} \\{2.5e-3:.4}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"exponent_float_literals",
+			"199999.9 25.0 true 0.0025\n",
+			true,
+			{
+				js: true,
+			},
+		);
+	});
+
 	test("forwarding a null nullable struct keeps the null", async () => {
 		// aarch64 returned a non-null garbage value when \`glue\` forwarded
 		// \`classify\`'s null (fixed with the nullable-call-return forwarding).

@@ -32,7 +32,9 @@ function emit_immediate(reg: string, value: string, status: BuildStatus) {
 	// Every arm below ends its line: a leaf emit that leaves the buffer
 	// unterminated glues onto the next emit (`mov x0, #90ldr x8, …` — the
 	// asm reader rejects it).
-	if (value.includes(".")) {
+	// A float literal: a decimal point, or an exponent (`1e300` — the
+	// checker types it float; `mov` can't take it).
+	if (value.includes(".") || /^[+-]?\d+[eE][+-]?\d+$/.test(value)) {
 		const label = `_float_lit_${string_counter++}`;
 		status.float_literals!.set(label, value);
 		emit_asm(status, `adr ${reg}, ${label}\n`);
@@ -57,6 +59,7 @@ function is_literal(value: string): boolean {
 	return (
 		is_int_literal(value) ||
 		/^(\+|-)*\d+.\d+([eE](\+|-)?\d+)?$/.test(value) ||
+		/^(\+|-)*\d+[eE](\+|-)?\d+$/.test(value) ||
 		value === "true" ||
 		value === "false"
 	);

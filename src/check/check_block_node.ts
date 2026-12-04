@@ -331,7 +331,8 @@ function infer_const_expr_type(
 		if (raw === "true" || raw === "false") return new Type("bool", true);
 		if (raw.startsWith("'") && raw.endsWith("'")) return new Type("char", true);
 		if (is_int_literal(raw)) return new Type("int", true);
-		if (/^(\+|-)*\d+.\d+([eE](\+|-)?\d+)?$/.test(raw)) return new Type("float", true);
+		if (/^(\+|-)*\d+.\d+([eE](\+|-)?\d+)?$/.test(raw) || /^(\+|-)*\d+[eE](\+|-)?\d+$/.test(raw))
+			return new Type("float", true);
 		const declared = known.get(raw);
 		if (declared) return declared;
 		return undefined;

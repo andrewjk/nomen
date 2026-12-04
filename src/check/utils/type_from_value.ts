@@ -92,7 +92,10 @@ export default function type_from_value(
 		return new Type("char", true);
 	} else if (is_int_literal(value)) {
 		return new Type("int", true);
-	} else if (/^(\+|-)*\d+.\d+([eE](\+|-)?\d+)?$/.test(value)) {
+	} else if (
+		/^(\+|-)*\d+.\d+([eE](\+|-)?\d+)?$/.test(value) ||
+		/^(\+|-)*\d+[eE](\+|-)?\d+$/.test(value)
+	) {
 		return new Type("float", true);
 	} else {
 		return new Type("");
