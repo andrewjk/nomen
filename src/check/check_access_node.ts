@@ -1505,7 +1505,7 @@ export function check_access_function_node(
 		struct.type_params.length === 0 &&
 		func &&
 		!func.return_type.name &&
-		returns_value(func)
+		function_returns_value(func)
 	) {
 		infer_return_type(func, status);
 	}
@@ -1849,6 +1849,21 @@ function resolve_type_from_expr(
 		}
 	}
 	return null;
+}
+
+// `returns_value(func)`, once per function: it runs for every call to a
+// method without a declared return type (void methods included), and its walk
+// follows every node-valued field — resolved-function links included — so
+// uncached it re-walked far beyond the body at every call site, a large
+// share of the check time for a program with many such calls.
+const returns_value_cache = new WeakMap<BaseNode, boolean>();
+function function_returns_value(func: BaseNode): boolean {
+	let result = returns_value_cache.get(func);
+	if (result === undefined) {
+		result = returns_value(func);
+		returns_value_cache.set(func, result);
+	}
+	return result;
 }
 
 // Whether a function body contains a `return <value>` statement (i.e. it has

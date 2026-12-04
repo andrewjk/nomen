@@ -1,4 +1,4 @@
-import { get_built_in_type } from "../built_in_types.ts";
+import { get_built_in_type, is_built_in_type } from "../built_in_types.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type Type from "../nodes/Type.ts";
@@ -108,10 +108,16 @@ export function layout_type_alignment(
 	// every other pointer-bearing value (checked before the struct lookup so
 	// a view OF a struct doesn't recurse into element layout rules).
 	if (type.is_view) return 8;
-	const struct = tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
+	// A primitive (`int`, `string`, …) is never a non-simple struct or an
+	// enum: skip the two whole-table scans, which every primitive field paid
+	// on every layout walk.
+	const primitive = is_built_in_type(type.name);
+	const struct = primitive
+		? undefined
+		: tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
 	if (type.is_ref || (struct && struct.is_class)) return 8;
 	if (struct) return 8;
-	const enum_node = tables.enums.find((e) => e.name === type.name);
+	const enum_node = primitive ? undefined : tables.enums.find((e) => e.name === type.name);
 	if (enum_node) return 8;
 	if (type.is_array) {
 		// The C target's fixed stack-array field is an inline C array — it
@@ -201,11 +207,18 @@ export function layout_type_size(
 	// ELEMENT name: an `Array<Node>` field inside `Node` would otherwise
 	// recurse into Node's own size forever.
 	if (is_dynamic_array(type)) return 8;
-	const struct = tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
+	// Primitives skip the struct/enum scans (see layout_type_alignment).
+	const primitive = is_built_in_type(type.name);
+	const struct = primitive
+		? undefined
+		: tables.structs.find((s) => s.name === type.name && !s.is_simple_type);
 	// A fixed-size array of structs or enums (`Body[3]`): the lookups below
 	// key on the ELEMENT name and would size the field as ONE element, so the
 	// next field (and a local's frame slot) overlapped elements 1..N-1.
-	if (is_fixed_array(type) && (struct || tables.enums.some((e) => e.name === type.name))) {
+	if (
+		is_fixed_array(type) &&
+		(struct || (!primitive && tables.enums.some((e) => e.name === type.name)))
+	) {
 		const length = parseInt((type.length as unknown as { value: string }).value || "0");
 		const element_size = struct
 			? struct.is_class
@@ -222,7 +235,7 @@ export function layout_type_size(
 	// its size must come from layout_enum_size, not the default 8 — otherwise
 	// struct field offsets and struct sizes under-count a 16-byte enum and
 	// the next field overlaps its payload.
-	const enum_node = tables.enums.find((e) => e.name === type.name);
+	const enum_node = primitive ? undefined : tables.enums.find((e) => e.name === type.name);
 	if (enum_node) {
 		return layout_enum_size(type.name, tables);
 	}

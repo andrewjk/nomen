@@ -2024,978 +2024,995 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 
 function build_struct_functions(node: StructNode, status: BuildStatus) {
 	for (const func of node.functions) {
-		// The #spawn construction marker (ASYNC.md): the
-		// construction is compiler-generated; the member never emits.
-		if (func.name === "#spawn") continue;
-		if (func.name === "#init" && !func.has_body) continue;
-		if (func.name === "#init" && func.has_body) {
-			if (!check_c_fallback(func, node.name, status)) {
-				build_custom_init_function(node, func, status);
-			}
-			continue;
-		}
-		if (func.name === "#destroy") continue;
-		// User-marked inline methods skip standalone emission — every call
-		// site splices. EXCEPTIONS (STRUCT_PLAN_3 B1 cutover): an OWNING-
-		// element Buffer primitive whose call sites now take the bl (the
-		// splice barrier in build_access_node) needs the specialized
-		// standalone body to exist — and so does an inline method that a
-		// conforming trait DECLARES: the struct's vtable entry for that
-		// trait function IS the method label (the per-trait table is emitted
-		// unconditionally), so skipping the body leaves a dangling symbol
-		// and the program fails to link. A MARKER trait declares no
-		// functions (e.g. `Viewable`), so its conformers' inline methods
-		// reference nothing and stay splice-only — emitting them would grow
-		// every container mono for no linkage need.
-		const referenced_by_vtable =
-			func.name !== "#init" &&
-			node.traits.some((trait_name) =>
-				(status.traits.find((t) => t.name === trait_name)?.functions ?? []).some(
-					(f) => f.name === func.name,
-				),
-			);
-		if (
-			func.is_inline &&
-			!referenced_by_vtable &&
-			!owns_specialized_primitive_for(node, func.name, status)
-		)
-			continue;
-		if (check_c_fallback(func, node.name, status)) continue;
-		if (func.is_foreign) {
-			build_foreign(func, status, node);
-			continue;
-		}
-
-		const old_scoped_declarations = status.scoped_declarations;
-		const old_heap_strings = status.heap_strings;
-		// variable_types is a per-body NAME→Type map (see build_function_node):
-		// it must be FRESH for every body, or a name reused across bodies
-		// inherits the earlier body's type — a float param named `v` picked up
-		// a view-string local `v` from an earlier build and the view-only
-		// `to_string`/`.length` arms mis-lowered it (garbage / crash).
-		const old_variable_types = status.variable_types;
-		status.variable_types = new Map();
-		// trait_class_frames is scope-keyed; reset per body so a trait-typed
-		// local in one monomorphized body cannot leak into later bodies.
-		const old_trait_class_frames = status.trait_class_frames;
-		status.trait_class_frames = undefined;
-		// `moved` is name-keyed; reset per body (mirrors build_function_node's
-		// save/clear). Without this, a bare `return x` of a heap-string local
-		// (or a `mv x` arg) in one method body marks the name for every
-		// LATER body in the struct — an unrelated same-named local in a later
-		// method then has its return-path free / destroy suppressed (leak).
-		const old_moved = status.moved;
-		(status.moved as Set<string> | undefined) = undefined;
-		// heap_string_fields ("var.field" records) is name-keyed like `moved`:
-		// reset per body so one method's seeded param records (or a leftover
-		// record from an earlier body / the enclosing build) cannot suppress or
-		// double-free another body's field releases. Mirrors
-		// build_function_node's save/reset/restore.
-		const old_heap_string_fields = status.heap_string_fields;
-		status.heap_string_fields = undefined;
-		const old_mv_owns_flag = status.mv_owns_flag;
-		status.mv_owns_flag = undefined;
-		const old_heap_string_arrays = status.heap_string_arrays;
-		status.heap_string_arrays = undefined;
-		const old_heap_class_arrays = status.heap_class_arrays;
-		status.heap_class_arrays = undefined;
-		const old_heap_array_vars = status.heap_array_vars;
-		status.heap_array_vars = undefined;
-		const old_owned_array_params = status.owned_array_params;
-		status.owned_array_params = undefined;
-		const old_stack_size = status.stack_size;
-		const old_stack_offsets = status.stack_offsets;
-		const old_param_regs = status.function_param_regs;
-		const old_param_vars = status.function_param_vars;
-		const old_return_label = status.function_return_label;
-		const old_force_heap = status.force_heap_strings;
-		const old_reassigned_vars = status.reassigned_vars;
-		const old_function_name = status.current_function_name;
-		// A struct declared INSIDE a function body builds its methods while
-		// the enclosing function's whole-function promotions are live. Clear
-		// both maps for the method build: a same-named method local must not
-		// read the enclosing function's register (emit_var_load checks
-		// register_allocations first), and the method's own loop promotions
-		// must not mutate the enclosing's claimed-reg set (its prologue saves
-		// are computed from it after the body). Restored below — previously
-		// this builder left callee_saved_regs_used CLEARED, dropping the
-		// enclosing function's prologue saves for its promoted registers.
-		const old_register_allocations = status.register_allocations;
-		const old_nir_site_allocs = status.nir_site_allocs;
-		const old_callee_saved_regs = status.callee_saved_regs_used;
-		const old_nir_caller_claimed = status.nir_caller_saved_claimed;
-		status.register_allocations = undefined;
-		status.nir_site_allocs = undefined;
-		status.callee_saved_regs_used = undefined;
-		status.nir_caller_saved_claimed = undefined;
-
-		status.scoped_declarations = [];
-		status.heap_strings = new Set<string>();
-		status.stack_size = 0;
-		status.stack_offsets = new Map();
-		// Reset the transient heap-string flag so it doesn't leak from the
-		// previous function's last statement (e.g. a move_T strdup in `pop`
-		// setting it true) into this function's return classification.
-		status.last_result_is_heap = false;
-
-		const func_label = is_overloaded(node, func.name)
-			? mangled_label(func, node.name)
-			: `${node.name}_${func.name.replace(/#/g, "")}`;
-		const return_label = `.return_${func_label}`;
-		status.function_return_label = return_label;
-
-		const stack_placeholder = `STACK_SIZE_${func_label}`;
-
-		emit_asm(status, `.p2align 2\n`);
-		emit_asm(status, `${func_label}:\n`);
-		emit_method_export(func_label, status);
-		emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
-
-		const is_self_param = func.params[0]?.is_self_param;
-		const self_is_var = is_self_param && func.params[0]?.declaration === "var";
-		const self_is_ref = is_self_param && !!(func.params[0].is_ref || func.params[0].type?.is_ref);
-		// A `string` struct's by-value self arrives as the (x0=ptr, x1=len)
-		// pair. Raw bodies read the pointer from x19 (the long-standing
-		// convention); the len half lives in x20 — `.length` on self is
-		// `mov x0, x20`, and fat rewrites of String.nm's raw bodies read it
-		// from there too.
-		const self_is_string = is_self_param && node.name === "string" && !self_is_var && !self_is_ref;
-		// `ref self` on a SIMPLE type (e.g. string.set) follows the by-ref
-		// convention: x0 arrives holding &receiver, while raw #arch: aarch64
-		// bodies expect x19 = the self VALUE (the same convention read-only
-		// self uses, e.g. string.at's `ldrb w0, [x19, x1]`). Load through the
-		// pointer so both agree. (For non-simple structs, ref self keeps the
-		// historical by-address x19 = x0 — the value/struct convention.)
-		const needs_x19 = is_self_param && (!self_is_var || (self_is_ref && node.is_simple_type));
-		const x19_through_ref = needs_x19 && self_is_var;
-		if (needs_x19) {
-			if (self_is_string) {
-				emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
-				emit_asm(status, x19_through_ref ? `ldr x19, [x0]\n` : `mov x19, x0\n`);
-				if (!x19_through_ref) emit_asm(status, `mov x20, x1\n`);
-			} else {
-				emit_asm(status, `str x19, [sp, #-16]!\n`);
-				emit_asm(status, x19_through_ref ? `ldr x19, [x0]\n` : `mov x19, x0\n`);
-			}
-		}
-
-		const param_regs = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
-		const callee_saved = ["x19", "x20", "x21", "x22"];
-		let callee_idx = 0;
-		if (needs_x19) {
-			callee_idx = 1;
-		}
-
-		const old_ref_params = status.function_ref_params;
-		const old_ref_slot_vars = status.ref_slot_vars;
-		const old_ref_class_slots = status.ref_class_slots;
-		const old_view_params = status.function_view_params;
-		const old_function_param_types = status.function_param_types;
-		const old_function_array_params = status.function_array_params;
-		// By-address struct params that miss the callee-saved pool spill
-		// their POINTER to a slot (second pass) — a fresh set per method.
-		const old_struct_param_slots = status.function_struct_param_slots;
-		status.function_struct_param_slots = new Set();
-
-		status.function_param_regs = new Map();
-		status.function_array_params = new Set();
-		status.function_param_vars = new Set();
-		status.function_ref_params = new Set();
-		status.ref_slot_vars = new Set();
-		status.ref_class_slots = new Map();
-		status.function_view_params = new Set();
-		status.function_param_types = new Map();
-		status.struct_return_buffer = undefined;
-
-		// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in
-		// x0 — never sret, even when the element type is a struct (the
-		// element name would otherwise match below). An enum-with-data return
-		// uses sret like a struct (a plain x0 return would hand the caller a
-		// pointer into this method's dead frame). A `ptr T` return is a bare
-		// machine word in x0 — the element-borrow primitive's shape
-		// (docs/HANDLERS.md Stage 4) — never sret either.
-		const return_struct =
-			!func.return_type?.is_array &&
-			!func.return_type?.is_pointer &&
-			(!!status.structs.find(
-				(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
-			) ||
-				get_enum_sret_size(func.return_type?.name, status) !== undefined);
-		// A nullable SCALAR return (`out int?`) also rides the x8 sret buffer
-		// (value + flag word) — a single x0 return cannot carry the flag.
-		const nullable_scalar_ret =
-			!!func.return_type &&
-			is_nullable_scalar_type(func.return_type, status) &&
-			!func.return_type.is_ref;
-		const uses_sret = return_struct || nullable_scalar_ret;
-		let return_buffer_stack_offset: number | undefined;
-		// Record the function name so build_return_node can register the
-		// function in heap_returning_functions and look up its return type
-		// (e.g. to strdup a move_T result in List<string>.pop).
-		// function_return_type is set only for struct (sret) returns below —
-		// setting it unconditionally changes the string-ownership analysis
-		// (literal-return strdup) for methods that were previously fine.
-		// STRUCT_PLAN_3 B1 cutover: CLEAR it for non-sret bodies (save around
-		// it). A nested struct's methods previously inherited the enclosing
-		// function's type (the synthetic wrapper main's void), so
-		// current_return_is_string's `if (rt)` short-circuited FALSE and the
-		// method string-return normalization silently missed them; the
-		// current_struct fallback below resolves the real type instead.
-		status.current_function_name = func.name;
-		const old_function_return_type = status.function_return_type;
-		if (uses_sret) {
-			status.function_return_type = func.return_type;
-			status.struct_return_buffer = "x8";
-		} else {
-			status.function_return_type = undefined;
-		}
-
-		// Register self→x19 only for the by-address convention (read-only
-		// self). A `ref self` on a simple type must stay OUT of the param-reg
-		// map: uses then route through the ref slot (function_ref_params), so
-		// `self = ...` writes back through to the caller's storage instead of
-		// silently reassigning the x19 copy. x19 still carries the loaded
-		// value for raw #arch bodies to read.
-		if (needs_x19 && !self_is_var) {
-			status.function_param_regs.set("self", "x19");
-		}
-
-		// Track the AAPCS64 register slot index. self takes slot 0 (whether
-		// moved to x19 or, for `var self`, treated as a regular struct param);
-		// variadics take 2 slots (count + ptr); every other param takes 1.
-		let slot_idx = 0;
-		// Entry AAPCS slot of each callee-saved-parked param (raw reload plan).
-		const callee_param_slots = new Map<string, number>();
-		for (let i = 0; i < func.params.length; i++) {
-			const param = func.params[i];
-			// Record every param's type up front (mirrors build_function_node):
-			// the assignment path resolves a `ref` param's referent type from
-			// this map — params are not in scoped_declarations.
-			status.function_param_types!.set(param.name, param.type);
-			if (param.is_self_param && !self_is_var) {
-				// A fat-string BY-VALUE self is a (ptr, len) pair — two AAPCS
-				// slots. (`ref self` on a simple type passes &slot — one.)
-				slot_idx += self_is_string ? 2 : 1;
+		// Each method builds into a fresh buffer, rejoined with one append (as
+		// build_function_node does for free functions): the exit passes —
+		// placeholder patching, peephole, prologue splices — then scan only this
+		// method instead of the whole file so far, which made a struct with
+		// many methods (a generated API client) quadratic to build. `finally`
+		// also runs on the `continue`s below.
+		const outer_code = status.code;
+		status.code = "";
+		try {
+			// The #spawn construction marker (ASYNC.md): the
+			// construction is compiler-generated; the member never emits.
+			if (func.name === "#spawn") continue;
+			if (func.name === "#init" && !func.has_body) continue;
+			if (func.name === "#init" && func.has_body) {
+				if (!check_c_fallback(func, node.name, status)) {
+					build_custom_init_function(node, func, status);
+				}
 				continue;
 			}
-			if (param.is_variadic) {
-				slot_idx += 2;
+			if (func.name === "#destroy") continue;
+			// User-marked inline methods skip standalone emission — every call
+			// site splices. EXCEPTIONS (STRUCT_PLAN_3 B1 cutover): an OWNING-
+			// element Buffer primitive whose call sites now take the bl (the
+			// splice barrier in build_access_node) needs the specialized
+			// standalone body to exist — and so does an inline method that a
+			// conforming trait DECLARES: the struct's vtable entry for that
+			// trait function IS the method label (the per-trait table is emitted
+			// unconditionally), so skipping the body leaves a dangling symbol
+			// and the program fails to link. A MARKER trait declares no
+			// functions (e.g. `Viewable`), so its conformers' inline methods
+			// reference nothing and stay splice-only — emitting them would grow
+			// every container mono for no linkage need.
+			const referenced_by_vtable =
+				func.name !== "#init" &&
+				node.traits.some((trait_name) =>
+					(status.traits.find((t) => t.name === trait_name)?.functions ?? []).some(
+						(f) => f.name === func.name,
+					),
+				);
+			if (
+				func.is_inline &&
+				!referenced_by_vtable &&
+				!owns_specialized_primitive_for(node, func.name, status)
+			)
+				continue;
+			if (check_c_fallback(func, node.name, status)) continue;
+			if (func.is_foreign) {
+				build_foreign(func, status, node);
+				continue;
+			}
+
+			const old_scoped_declarations = status.scoped_declarations;
+			const old_heap_strings = status.heap_strings;
+			// variable_types is a per-body NAME→Type map (see build_function_node):
+			// it must be FRESH for every body, or a name reused across bodies
+			// inherits the earlier body's type — a float param named `v` picked up
+			// a view-string local `v` from an earlier build and the view-only
+			// `to_string`/`.length` arms mis-lowered it (garbage / crash).
+			const old_variable_types = status.variable_types;
+			status.variable_types = new Map();
+			// trait_class_frames is scope-keyed; reset per body so a trait-typed
+			// local in one monomorphized body cannot leak into later bodies.
+			const old_trait_class_frames = status.trait_class_frames;
+			status.trait_class_frames = undefined;
+			// `moved` is name-keyed; reset per body (mirrors build_function_node's
+			// save/clear). Without this, a bare `return x` of a heap-string local
+			// (or a `mv x` arg) in one method body marks the name for every
+			// LATER body in the struct — an unrelated same-named local in a later
+			// method then has its return-path free / destroy suppressed (leak).
+			const old_moved = status.moved;
+			(status.moved as Set<string> | undefined) = undefined;
+			// heap_string_fields ("var.field" records) is name-keyed like `moved`:
+			// reset per body so one method's seeded param records (or a leftover
+			// record from an earlier body / the enclosing build) cannot suppress or
+			// double-free another body's field releases. Mirrors
+			// build_function_node's save/reset/restore.
+			const old_heap_string_fields = status.heap_string_fields;
+			status.heap_string_fields = undefined;
+			const old_mv_owns_flag = status.mv_owns_flag;
+			status.mv_owns_flag = undefined;
+			const old_heap_string_arrays = status.heap_string_arrays;
+			status.heap_string_arrays = undefined;
+			const old_heap_class_arrays = status.heap_class_arrays;
+			status.heap_class_arrays = undefined;
+			const old_heap_array_vars = status.heap_array_vars;
+			status.heap_array_vars = undefined;
+			const old_owned_array_params = status.owned_array_params;
+			status.owned_array_params = undefined;
+			const old_stack_size = status.stack_size;
+			const old_stack_offsets = status.stack_offsets;
+			const old_param_regs = status.function_param_regs;
+			const old_param_vars = status.function_param_vars;
+			const old_return_label = status.function_return_label;
+			const old_force_heap = status.force_heap_strings;
+			const old_reassigned_vars = status.reassigned_vars;
+			const old_function_name = status.current_function_name;
+			// A struct declared INSIDE a function body builds its methods while
+			// the enclosing function's whole-function promotions are live. Clear
+			// both maps for the method build: a same-named method local must not
+			// read the enclosing function's register (emit_var_load checks
+			// register_allocations first), and the method's own loop promotions
+			// must not mutate the enclosing's claimed-reg set (its prologue saves
+			// are computed from it after the body). Restored below — previously
+			// this builder left callee_saved_regs_used CLEARED, dropping the
+			// enclosing function's prologue saves for its promoted registers.
+			const old_register_allocations = status.register_allocations;
+			const old_nir_site_allocs = status.nir_site_allocs;
+			const old_callee_saved_regs = status.callee_saved_regs_used;
+			const old_nir_caller_claimed = status.nir_caller_saved_claimed;
+			status.register_allocations = undefined;
+			status.nir_site_allocs = undefined;
+			status.callee_saved_regs_used = undefined;
+			status.nir_caller_saved_claimed = undefined;
+
+			status.scoped_declarations = [];
+			status.heap_strings = new Set<string>();
+			status.stack_size = 0;
+			status.stack_offsets = new Map();
+			// Reset the transient heap-string flag so it doesn't leak from the
+			// previous function's last statement (e.g. a move_T strdup in `pop`
+			// setting it true) into this function's return classification.
+			status.last_result_is_heap = false;
+
+			const func_label = is_overloaded(node, func.name)
+				? mangled_label(func, node.name)
+				: `${node.name}_${func.name.replace(/#/g, "")}`;
+			const return_label = `.return_${func_label}`;
+			status.function_return_label = return_label;
+
+			const stack_placeholder = `STACK_SIZE_${func_label}`;
+
+			emit_asm(status, `.p2align 2\n`);
+			emit_asm(status, `${func_label}:\n`);
+			emit_method_export(func_label, status);
+			emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
+
+			const is_self_param = func.params[0]?.is_self_param;
+			const self_is_var = is_self_param && func.params[0]?.declaration === "var";
+			const self_is_ref = is_self_param && !!(func.params[0].is_ref || func.params[0].type?.is_ref);
+			// A `string` struct's by-value self arrives as the (x0=ptr, x1=len)
+			// pair. Raw bodies read the pointer from x19 (the long-standing
+			// convention); the len half lives in x20 — `.length` on self is
+			// `mov x0, x20`, and fat rewrites of String.nm's raw bodies read it
+			// from there too.
+			const self_is_string =
+				is_self_param && node.name === "string" && !self_is_var && !self_is_ref;
+			// `ref self` on a SIMPLE type (e.g. string.set) follows the by-ref
+			// convention: x0 arrives holding &receiver, while raw #arch: aarch64
+			// bodies expect x19 = the self VALUE (the same convention read-only
+			// self uses, e.g. string.at's `ldrb w0, [x19, x1]`). Load through the
+			// pointer so both agree. (For non-simple structs, ref self keeps the
+			// historical by-address x19 = x0 — the value/struct convention.)
+			const needs_x19 = is_self_param && (!self_is_var || (self_is_ref && node.is_simple_type));
+			const x19_through_ref = needs_x19 && self_is_var;
+			if (needs_x19) {
+				if (self_is_string) {
+					emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
+					emit_asm(status, x19_through_ref ? `ldr x19, [x0]\n` : `mov x19, x0\n`);
+					if (!x19_through_ref) emit_asm(status, `mov x20, x1\n`);
+				} else {
+					emit_asm(status, `str x19, [sp, #-16]!\n`);
+					emit_asm(status, x19_through_ref ? `ldr x19, [x0]\n` : `mov x19, x0\n`);
+				}
+			}
+
+			const param_regs = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+			const callee_saved = ["x19", "x20", "x21", "x22"];
+			let callee_idx = 0;
+			if (needs_x19) {
+				callee_idx = 1;
+			}
+
+			const old_ref_params = status.function_ref_params;
+			const old_ref_slot_vars = status.ref_slot_vars;
+			const old_ref_class_slots = status.ref_class_slots;
+			const old_view_params = status.function_view_params;
+			const old_function_param_types = status.function_param_types;
+			const old_function_array_params = status.function_array_params;
+			// By-address struct params that miss the callee-saved pool spill
+			// their POINTER to a slot (second pass) — a fresh set per method.
+			const old_struct_param_slots = status.function_struct_param_slots;
+			status.function_struct_param_slots = new Set();
+
+			status.function_param_regs = new Map();
+			status.function_array_params = new Set();
+			status.function_param_vars = new Set();
+			status.function_ref_params = new Set();
+			status.ref_slot_vars = new Set();
+			status.ref_class_slots = new Map();
+			status.function_view_params = new Set();
+			status.function_param_types = new Map();
+			status.struct_return_buffer = undefined;
+
+			// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in
+			// x0 — never sret, even when the element type is a struct (the
+			// element name would otherwise match below). An enum-with-data return
+			// uses sret like a struct (a plain x0 return would hand the caller a
+			// pointer into this method's dead frame). A `ptr T` return is a bare
+			// machine word in x0 — the element-borrow primitive's shape
+			// (docs/HANDLERS.md Stage 4) — never sret either.
+			const return_struct =
+				!func.return_type?.is_array &&
+				!func.return_type?.is_pointer &&
+				(!!status.structs.find(
+					(s) => s.name === func.return_type?.name && !s.is_simple_type && !s.is_class,
+				) ||
+					get_enum_sret_size(func.return_type?.name, status) !== undefined);
+			// A nullable SCALAR return (`out int?`) also rides the x8 sret buffer
+			// (value + flag word) — a single x0 return cannot carry the flag.
+			const nullable_scalar_ret =
+				!!func.return_type &&
+				is_nullable_scalar_type(func.return_type, status) &&
+				!func.return_type.is_ref;
+			const uses_sret = return_struct || nullable_scalar_ret;
+			let return_buffer_stack_offset: number | undefined;
+			// Record the function name so build_return_node can register the
+			// function in heap_returning_functions and look up its return type
+			// (e.g. to strdup a move_T result in List<string>.pop).
+			// function_return_type is set only for struct (sret) returns below —
+			// setting it unconditionally changes the string-ownership analysis
+			// (literal-return strdup) for methods that were previously fine.
+			// STRUCT_PLAN_3 B1 cutover: CLEAR it for non-sret bodies (save around
+			// it). A nested struct's methods previously inherited the enclosing
+			// function's type (the synthetic wrapper main's void), so
+			// current_return_is_string's `if (rt)` short-circuited FALSE and the
+			// method string-return normalization silently missed them; the
+			// current_struct fallback below resolves the real type instead.
+			status.current_function_name = func.name;
+			const old_function_return_type = status.function_return_type;
+			if (uses_sret) {
+				status.function_return_type = func.return_type;
+				status.struct_return_buffer = "x8";
+			} else {
+				status.function_return_type = undefined;
+			}
+
+			// Register self→x19 only for the by-address convention (read-only
+			// self). A `ref self` on a simple type must stay OUT of the param-reg
+			// map: uses then route through the ref slot (function_ref_params), so
+			// `self = ...` writes back through to the caller's storage instead of
+			// silently reassigning the x19 copy. x19 still carries the loaded
+			// value for raw #arch bodies to read.
+			if (needs_x19 && !self_is_var) {
+				status.function_param_regs.set("self", "x19");
+			}
+
+			// Track the AAPCS64 register slot index. self takes slot 0 (whether
+			// moved to x19 or, for `var self`, treated as a regular struct param);
+			// variadics take 2 slots (count + ptr); every other param takes 1.
+			let slot_idx = 0;
+			// Entry AAPCS slot of each callee-saved-parked param (raw reload plan).
+			const callee_param_slots = new Map<string, number>();
+			for (let i = 0; i < func.params.length; i++) {
+				const param = func.params[i];
+				// Record every param's type up front (mirrors build_function_node):
+				// the assignment path resolves a `ref` param's referent type from
+				// this map — params are not in scoped_declarations.
+				status.function_param_types!.set(param.name, param.type);
+				if (param.is_self_param && !self_is_var) {
+					// A fat-string BY-VALUE self is a (ptr, len) pair — two AAPCS
+					// slots. (`ref self` on a simple type passes &slot — one.)
+					slot_idx += self_is_string ? 2 : 1;
+					continue;
+				}
+				if (param.is_variadic) {
+					slot_idx += 2;
+					if (param.declaration === "var") {
+						status.function_param_vars.add(param.name);
+					}
+					if (param.type.is_ref) {
+						status.function_ref_params!.add(param.name);
+					}
+					continue;
+				}
+				// A fat `string` or `view T` param arrives as a (ptr, len)
+				// register pair — two AAPCS64 slots, not a by-address struct
+				// param. (`ref self` on the string struct is excluded: the
+				// caller passes &receiver as ONE slot — parse stamps is_ref on
+				// the param, not the type. An ordinary `ref string` param is
+				// excluded too — type.is_ref — it also arrives as one &slot;
+				// counting it as a pair shifts every trailing param's ABI
+				// slot, mirroring the second pass's ref handling.)
+				if (
+					param.type.is_view ||
+					(param.type.name === "string" &&
+						!param.type.is_ref &&
+						!param.type.is_array &&
+						!(param.is_self_param && param.is_ref))
+				) {
+					slot_idx += 2;
+					continue;
+				}
+				// A nullable SCALAR param (`int? x`) is a (value, flag) pair — two
+				// AAPCS64 slots (spilled in the second pass).
+				if (is_nullable_scalar_type(param.type, status) && !param.type.is_ref) {
+					if (param.declaration === "var") {
+						status.function_param_vars.add(param.name);
+					}
+					slot_idx += 2;
+					continue;
+				}
+				// Enum-with-data params arrive as a pointer to the 16-byte
+				// tag+payload blob (same convention as struct params) — mirrors
+				// the is_enum_with_data handling in build_function_node. A trait
+				// param is a pointer to the concrete struct (vtable at offset 0)
+				// and parks in the callee-saved register path like a struct param,
+				// so trait-typed dispatch reads the receiver from the register.
+				// A class param is a heap pointer the body reads as a value, so it
+				// stays in the callee-saved register path too (see
+				// build_function_node).
+				const is_struct_type =
+					!param.type.is_array_heap &&
+					(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+						!!(param.type.is_array
+							? undefined
+							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
+						!!status.traits.find((t) => t.name === param.type.name));
+				if (is_struct_type && callee_idx < callee_saved.length) {
+					const saved_reg = callee_saved[callee_idx++];
+					if (saved_reg !== "x19" || !needs_x19) {
+						emit_asm(status, `str ${saved_reg}, [sp, #-16]!\n`);
+					}
+					if (slot_idx < NUM_REG_ARGS) {
+						emit_asm(status, `mov ${saved_reg}, ${param_regs[slot_idx]}\n`);
+					} else {
+						// Overflow: arg arrived in the caller's outgoing stack
+						// area. After the push above, sp = caller_sp - 16 -
+						// 16*callee_idx (callee_idx already counts the self/x19
+						// push when needs_x19), so the k-th stack arg (slot 8+k)
+						// lives at [sp, #(16 + 16*callee_idx + k*8)].
+						const k = slot_idx - NUM_REG_ARGS;
+						emit_asm(status, `ldr ${saved_reg}, [sp, #${16 + 16 * callee_idx + k * 8}]\n`);
+					}
+					status.function_param_regs.set(param.name, saved_reg);
+					callee_param_slots.set(param.name, slot_idx);
+				} else {
+					// Non-struct params will be saved after stack allocation
+				}
 				if (param.declaration === "var") {
 					status.function_param_vars.add(param.name);
 				}
 				if (param.type.is_ref) {
 					status.function_ref_params!.add(param.name);
 				}
-				continue;
-			}
-			// A fat `string` or `view T` param arrives as a (ptr, len)
-			// register pair — two AAPCS64 slots, not a by-address struct
-			// param. (`ref self` on the string struct is excluded: the
-			// caller passes &receiver as ONE slot — parse stamps is_ref on
-			// the param, not the type. An ordinary `ref string` param is
-			// excluded too — type.is_ref — it also arrives as one &slot;
-			// counting it as a pair shifts every trailing param's ABI
-			// slot, mirroring the second pass's ref handling.)
-			if (
-				param.type.is_view ||
-				(param.type.name === "string" &&
+				// A heap-array param (a nested array's row `T` in a row-keyed
+				// Array mono) holds the row's buffer pointer: a value use loads it
+				// (mirrors build_function_node's `heap_array_vars` registration).
+				if (param.type.is_array_heap && !param.is_self_param && !param.is_variadic) {
+					if (!status.heap_array_vars) status.heap_array_vars = new Set();
+					status.heap_array_vars.add(param.name);
+				}
+				// A by-value fixed-size array param (`int[3] xs`) arrives as its
+				// element pointer, which the slot holds: register it like
+				// build_function_node does, or `.at`/`.set` read the slot itself
+				// as the elements.
+				if (
+					param.type.is_array &&
+					param.type.storage_kind === "stack_array" &&
+					!param.type.is_array_heap &&
 					!param.type.is_ref &&
-					!param.type.is_array &&
-					!(param.is_self_param && param.is_ref))
-			) {
-				slot_idx += 2;
-				continue;
-			}
-			// A nullable SCALAR param (`int? x`) is a (value, flag) pair — two
-			// AAPCS64 slots (spilled in the second pass).
-			if (is_nullable_scalar_type(param.type, status) && !param.type.is_ref) {
-				if (param.declaration === "var") {
-					status.function_param_vars.add(param.name);
+					!param.type.is_view &&
+					!param.type.elem &&
+					!param.is_self_param &&
+					!param.is_variadic
+				) {
+					status.function_array_params!.add(param.name);
 				}
-				slot_idx += 2;
-				continue;
-			}
-			// Enum-with-data params arrive as a pointer to the 16-byte
-			// tag+payload blob (same convention as struct params) — mirrors
-			// the is_enum_with_data handling in build_function_node. A trait
-			// param is a pointer to the concrete struct (vtable at offset 0)
-			// and parks in the callee-saved register path like a struct param,
-			// so trait-typed dispatch reads the receiver from the register.
-			// A class param is a heap pointer the body reads as a value, so it
-			// stays in the callee-saved register path too (see
-			// build_function_node).
-			const is_struct_type =
-				!param.type.is_array_heap &&
-				(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
-					!!(param.type.is_array
-						? undefined
-						: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
-					!!status.traits.find((t) => t.name === param.type.name));
-			if (is_struct_type && callee_idx < callee_saved.length) {
-				const saved_reg = callee_saved[callee_idx++];
-				if (saved_reg !== "x19" || !needs_x19) {
-					emit_asm(status, `str ${saved_reg}, [sp, #-16]!\n`);
+				const param_struct = status.structs.find((s) => s.name === param.type.name && s.is_class);
+				if (param_struct) {
+					status.function_ref_params!.add(param.name);
+					// Register class params in class_vars so value-access recognises
+					// them as classes and does NOT dereference the pointer (the
+					// pointer IS the value). Mirrors the C backend's prologue.
+					if (!status.class_vars) status.class_vars = new Set();
+					status.class_vars.add(param.name);
 				}
-				if (slot_idx < NUM_REG_ARGS) {
-					emit_asm(status, `mov ${saved_reg}, ${param_regs[slot_idx]}\n`);
-				} else {
-					// Overflow: arg arrived in the caller's outgoing stack
-					// area. After the push above, sp = caller_sp - 16 -
-					// 16*callee_idx (callee_idx already counts the self/x19
-					// push when needs_x19), so the k-th stack arg (slot 8+k)
-					// lives at [sp, #(16 + 16*callee_idx + k*8)].
-					const k = slot_idx - NUM_REG_ARGS;
-					emit_asm(status, `ldr ${saved_reg}, [sp, #${16 + 16 * callee_idx + k * 8}]\n`);
+				slot_idx++;
+			}
+			// A `mv Array<T>` param: the callee owns the buffer like a local
+			// (see build_function_node) — freed at exit unless moved out.
+			for (const param of func.params) {
+				if (
+					param.is_self_param ||
+					!param.is_moved ||
+					param.type.storage_kind !== "heap_array" ||
+					param.type.is_ref ||
+					param.type.is_view
+				) {
+					continue;
 				}
-				status.function_param_regs.set(param.name, saved_reg);
-				callee_param_slots.set(param.name, slot_idx);
-			} else {
-				// Non-struct params will be saved after stack allocation
-			}
-			if (param.declaration === "var") {
-				status.function_param_vars.add(param.name);
-			}
-			if (param.type.is_ref) {
-				status.function_ref_params!.add(param.name);
-			}
-			// A heap-array param (a nested array's row `T` in a row-keyed
-			// Array mono) holds the row's buffer pointer: a value use loads it
-			// (mirrors build_function_node's `heap_array_vars` registration).
-			if (param.type.is_array_heap && !param.is_self_param && !param.is_variadic) {
 				if (!status.heap_array_vars) status.heap_array_vars = new Set();
 				status.heap_array_vars.add(param.name);
+				if (!status.owned_array_params) status.owned_array_params = new Map();
+				status.owned_array_params.set(param.name, param.type);
+				status.scoped_declarations.push(
+					new DeclarationNode(param.start, "private", "var", param.name, param.type),
+				);
 			}
-			// A by-value fixed-size array param (`int[3] xs`) arrives as its
-			// element pointer, which the slot holds: register it like
-			// build_function_node does, or `.at`/`.set` read the slot itself
-			// as the elements.
-			if (
-				param.type.is_array &&
-				param.type.storage_kind === "stack_array" &&
-				!param.type.is_array_heap &&
-				!param.type.is_ref &&
-				!param.type.is_view &&
-				!param.type.elem &&
-				!param.is_self_param &&
-				!param.is_variadic
-			) {
-				status.function_array_params!.add(param.name);
-			}
-			const param_struct = status.structs.find((s) => s.name === param.type.name && s.is_class);
-			if (param_struct) {
-				status.function_ref_params!.add(param.name);
-				// Register class params in class_vars so value-access recognises
-				// them as classes and does NOT dereference the pointer (the
-				// pointer IS the value). Mirrors the C backend's prologue.
-				if (!status.class_vars) status.class_vars = new Set();
-				status.class_vars.add(param.name);
-			}
-			slot_idx++;
-		}
-		// A `mv Array<T>` param: the callee owns the buffer like a local
-		// (see build_function_node) — freed at exit unless moved out.
-		for (const param of func.params) {
-			if (
-				param.is_self_param ||
-				!param.is_moved ||
-				param.type.storage_kind !== "heap_array" ||
-				param.type.is_ref ||
-				param.type.is_view
-			) {
-				continue;
-			}
-			if (!status.heap_array_vars) status.heap_array_vars = new Set();
-			status.heap_array_vars.add(param.name);
-			if (!status.owned_array_params) status.owned_array_params = new Map();
-			status.owned_array_params.set(param.name, param.type);
-			status.scoped_declarations.push(
-				new DeclarationNode(param.start, "private", "var", param.name, param.type),
-			);
-		}
 
-		emit_asm(status, `sub sp, sp, #${stack_placeholder}\n`);
-		emit_asm(status, `mov x29, sp\n`);
+			emit_asm(status, `sub sp, sp, #${stack_placeholder}\n`);
+			emit_asm(status, `mov x29, sp\n`);
 
-		if (uses_sret) {
-			return_buffer_stack_offset = allocate_stack_space(status, 8, 8);
-			emit_asm(status, `str x8, [x29, #${return_buffer_stack_offset}]\n`);
-			status.return_buffer_stack_offset = return_buffer_stack_offset;
-		}
+			if (uses_sret) {
+				return_buffer_stack_offset = allocate_stack_space(status, 8, 8);
+				emit_asm(status, `str x8, [x29, #${return_buffer_stack_offset}]\n`);
+				status.return_buffer_stack_offset = return_buffer_stack_offset;
+			}
 
-		// Save non-struct params and ref self to stack now that x29 is set.
-		// Re-walk the param list with the same slot accounting as the first
-		// pass so overflow args (slot >= 8) are pulled from the caller's
-		// outgoing stack area via per-arg placeholders.
-		let second_slot_idx = 0;
-		// Raw `#arch: aarch64` reload plan (see utils/raw_reload.ts). self
-		// needs no entry: the needs_x19 convention parks it in callee-saved
-		// x19/x20 for the whole method. Variadic method params get no slot
-		// spill and no entry register past the pair count — no reload.
-		const raw_reloads: RawParamReloadLine[] = [];
-		for (let i = 0; i < func.params.length; i++) {
-			const param = func.params[i];
-			// Record every param's type up front (mirrors build_function_node):
-			// the assignment path resolves a `ref` param's referent type from
-			// this map — params are not in scoped_declarations.
-			status.function_param_types!.set(param.name, param.type);
-			if (param.is_self_param && !self_is_var) {
-				second_slot_idx += self_is_string ? 2 : 1;
-				continue;
-			}
-			if (param.is_variadic) {
-				second_slot_idx += 2;
-				continue;
-			}
-			// A `view T` param is a (ptr, len) pair: spill both halves into a
-			// 16-byte local (two register slots — matching the call site's
-			// pair passing), then skip the generic single-slot spill.
-			if (param.type.is_view) {
-				const offset = allocate_stack_space(status, 16, 16);
-				status.stack_offsets!.set(param.name, offset);
-				status.function_view_params!.add(param.name);
-				// Each half comes from its own register slot, or from the
-				// caller's outgoing stack area when its slot is past x7.
-				for (const half of [0, 1] as const) {
-					const p_slot = second_slot_idx + half;
-					if (p_slot < NUM_REG_ARGS) {
-						emit_asm(status, `str ${param_regs[p_slot]}, [x29, #${offset + half * 8}]\n`);
-						raw_reloads.push({
-							reg: param_regs[p_slot],
-							asm: `ldr ${param_regs[p_slot]}, [x29, #${offset + half * 8}]`,
-						});
-					} else {
-						const k = p_slot - NUM_REG_ARGS;
-						emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
-						emit_asm(status, `str x9, [x29, #${offset + half * 8}]\n`);
-					}
+			// Save non-struct params and ref self to stack now that x29 is set.
+			// Re-walk the param list with the same slot accounting as the first
+			// pass so overflow args (slot >= 8) are pulled from the caller's
+			// outgoing stack area via per-arg placeholders.
+			let second_slot_idx = 0;
+			// Raw `#arch: aarch64` reload plan (see utils/raw_reload.ts). self
+			// needs no entry: the needs_x19 convention parks it in callee-saved
+			// x19/x20 for the whole method. Variadic method params get no slot
+			// spill and no entry register past the pair count — no reload.
+			const raw_reloads: RawParamReloadLine[] = [];
+			for (let i = 0; i < func.params.length; i++) {
+				const param = func.params[i];
+				// Record every param's type up front (mirrors build_function_node):
+				// the assignment path resolves a `ref` param's referent type from
+				// this map — params are not in scoped_declarations.
+				status.function_param_types!.set(param.name, param.type);
+				if (param.is_self_param && !self_is_var) {
+					second_slot_idx += self_is_string ? 2 : 1;
+					continue;
 				}
-				second_slot_idx += 2;
-				continue;
-			}
-			// A fat `string` param is a (ptr, len) pair: spill both halves
-			// into a 16-byte local (two register slots — matching the call
-			// site's pair passing), then skip the generic single-slot spill.
-			// (`ref self` on the string struct is excluded — it arrives as
-			// ONE &receiver slot and is spilled by the ref path below; an
-			// ordinary `ref string` param likewise arrives as one &slot —
-			// the type.is_ref exclusion — and takes the generic ref path.)
-			if (
-				param.type.name === "string" &&
-				!param.type.is_ref &&
-				!(param.is_self_param && param.is_ref)
-			) {
-				const offset = allocate_stack_space(status, 16, 16);
-				status.stack_offsets!.set(param.name, offset);
-				// Each half comes from its own register slot, or from the
-				// caller's outgoing stack area when its slot is past x7.
-				for (const half of [0, 1] as const) {
-					const p_slot = second_slot_idx + half;
-					if (p_slot < NUM_REG_ARGS) {
-						emit_asm(status, `str ${param_regs[p_slot]}, [x29, #${offset + half * 8}]\n`);
-						raw_reloads.push({
-							reg: param_regs[p_slot],
-							asm: `ldr ${param_regs[p_slot]}, [x29, #${offset + half * 8}]`,
-						});
-					} else {
-						const k = p_slot - NUM_REG_ARGS;
-						emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
-						emit_asm(status, `str x9, [x29, #${offset + half * 8}]\n`);
-					}
+				if (param.is_variadic) {
+					second_slot_idx += 2;
+					continue;
 				}
-				second_slot_idx += 2;
-				continue;
-			}
-			// A nullable SCALAR param (`int? x`) is a (value, flag) pair:
-			// spill the value at its natural width and the flag as a word into
-			// a sibling `<name>_has` slot. Consumes two register slots.
-			if (is_nullable_scalar_type(param.type, status) && !param.type.is_ref) {
-				const size = aarch64_size(param.type.name);
-				const offset = allocate_stack_space(status, size, size);
-				status.stack_offsets!.set(param.name, offset);
-				const flag_offset = allocate_stack_space(status, 8, 8);
-				status.stack_offsets!.set(has_flag_name(param.name), flag_offset);
-				for (const half of [0, 1] as const) {
-					const p_slot = second_slot_idx + half;
-					if (p_slot < NUM_REG_ARGS) {
-						const reg = param_regs[p_slot];
-						if (half === 0) {
-							if (size === 1) {
-								emit_asm(status, `strb ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
-							} else if (size === 2) {
-								emit_asm(status, `strh ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
-							} else if (size === 4) {
-								emit_asm(status, `str ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
-							} else {
-								emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
-							}
-							raw_reloads.push({ reg, asm: raw_slot_reload_line(reg, offset, size) });
+				// A `view T` param is a (ptr, len) pair: spill both halves into a
+				// 16-byte local (two register slots — matching the call site's
+				// pair passing), then skip the generic single-slot spill.
+				if (param.type.is_view) {
+					const offset = allocate_stack_space(status, 16, 16);
+					status.stack_offsets!.set(param.name, offset);
+					status.function_view_params!.add(param.name);
+					// Each half comes from its own register slot, or from the
+					// caller's outgoing stack area when its slot is past x7.
+					for (const half of [0, 1] as const) {
+						const p_slot = second_slot_idx + half;
+						if (p_slot < NUM_REG_ARGS) {
+							emit_asm(status, `str ${param_regs[p_slot]}, [x29, #${offset + half * 8}]\n`);
+							raw_reloads.push({
+								reg: param_regs[p_slot],
+								asm: `ldr ${param_regs[p_slot]}, [x29, #${offset + half * 8}]`,
+							});
 						} else {
-							emit_asm(status, `str ${reg}, [x29, #${flag_offset}]\n`);
-							raw_reloads.push({ reg, asm: `ldr ${reg}, [x29, #${flag_offset}]` });
-						}
-					} else {
-						const k = p_slot - NUM_REG_ARGS;
-						emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
-						if (half === 0) {
-							if (size === 1) {
-								emit_asm(status, `strb w9, [x29, #${offset}]\n`);
-							} else if (size === 2) {
-								emit_asm(status, `strh w9, [x29, #${offset}]\n`);
-							} else if (size === 4) {
-								emit_asm(status, `str w9, [x29, #${offset}]\n`);
-							} else {
-								emit_asm(status, `str x9, [x29, #${offset}]\n`);
-							}
-						} else {
-							emit_asm(status, `str x9, [x29, #${flag_offset}]\n`);
+							const k = p_slot - NUM_REG_ARGS;
+							emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+							emit_asm(status, `str x9, [x29, #${offset + half * 8}]\n`);
 						}
 					}
+					second_slot_idx += 2;
+					continue;
 				}
-				second_slot_idx += 2;
-				continue;
-			}
-			const is_struct_type =
-				!param.type.is_array_heap &&
-				(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
-					!!(param.type.is_array
-						? undefined
-						: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
-					!!status.traits.find((t) => t.name === param.type.name));
-			if (!is_struct_type) {
-				// A `ref T` param receives an 8-byte pointer to the caller's
-				// storage regardless of T's size, so the local slot must
-				// always be 8 bytes (spilling `ref bool` as `strb` truncates
-				// the address). Mirrors build_function_node's prologue.
-				const is_ref = param.type.is_ref;
-				const size = is_ref ? 8 : aarch64_size(param.type.name);
-				const offset = allocate_stack_space(status, size, is_ref ? 8 : size);
-				status.stack_offsets!.set(param.name, offset);
-				if (param.is_self_param) {
-					// `var self` (= `ref self` here): self takes slot 0 (in
-					// x0) — not a stack arg. For `ref self` on a simple type
-					// the slot must hold the RAW incoming &receiver (x0); x19
-					// carries the dereferenced value for raw bodies only.
-					const save_reg = x19_through_ref ? "x0" : needs_x19 ? "x19" : param_regs[second_slot_idx];
-					emit_asm(status, `str ${save_reg}, [x29, #${offset}]\n`);
-					// needs_x19 parks self in callee-saved x19 (live for the
-					// whole method); the raw entry register is x0 either way.
+				// A fat `string` param is a (ptr, len) pair: spill both halves
+				// into a 16-byte local (two register slots — matching the call
+				// site's pair passing), then skip the generic single-slot spill.
+				// (`ref self` on the string struct is excluded — it arrives as
+				// ONE &receiver slot and is spilled by the ref path below; an
+				// ordinary `ref string` param likewise arrives as one &slot —
+				// the type.is_ref exclusion — and takes the generic ref path.)
+				if (
+					param.type.name === "string" &&
+					!param.type.is_ref &&
+					!(param.is_self_param && param.is_ref)
+				) {
+					const offset = allocate_stack_space(status, 16, 16);
+					status.stack_offsets!.set(param.name, offset);
+					// Each half comes from its own register slot, or from the
+					// caller's outgoing stack area when its slot is past x7.
+					for (const half of [0, 1] as const) {
+						const p_slot = second_slot_idx + half;
+						if (p_slot < NUM_REG_ARGS) {
+							emit_asm(status, `str ${param_regs[p_slot]}, [x29, #${offset + half * 8}]\n`);
+							raw_reloads.push({
+								reg: param_regs[p_slot],
+								asm: `ldr ${param_regs[p_slot]}, [x29, #${offset + half * 8}]`,
+							});
+						} else {
+							const k = p_slot - NUM_REG_ARGS;
+							emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+							emit_asm(status, `str x9, [x29, #${offset + half * 8}]\n`);
+						}
+					}
+					second_slot_idx += 2;
+					continue;
+				}
+				// A nullable SCALAR param (`int? x`) is a (value, flag) pair:
+				// spill the value at its natural width and the flag as a word into
+				// a sibling `<name>_has` slot. Consumes two register slots.
+				if (is_nullable_scalar_type(param.type, status) && !param.type.is_ref) {
+					const size = aarch64_size(param.type.name);
+					const offset = allocate_stack_space(status, size, size);
+					status.stack_offsets!.set(param.name, offset);
+					const flag_offset = allocate_stack_space(status, 8, 8);
+					status.stack_offsets!.set(has_flag_name(param.name), flag_offset);
+					for (const half of [0, 1] as const) {
+						const p_slot = second_slot_idx + half;
+						if (p_slot < NUM_REG_ARGS) {
+							const reg = param_regs[p_slot];
+							if (half === 0) {
+								if (size === 1) {
+									emit_asm(status, `strb ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+								} else if (size === 2) {
+									emit_asm(status, `strh ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+								} else if (size === 4) {
+									emit_asm(status, `str ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+								} else {
+									emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
+								}
+								raw_reloads.push({ reg, asm: raw_slot_reload_line(reg, offset, size) });
+							} else {
+								emit_asm(status, `str ${reg}, [x29, #${flag_offset}]\n`);
+								raw_reloads.push({ reg, asm: `ldr ${reg}, [x29, #${flag_offset}]` });
+							}
+						} else {
+							const k = p_slot - NUM_REG_ARGS;
+							emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+							if (half === 0) {
+								if (size === 1) {
+									emit_asm(status, `strb w9, [x29, #${offset}]\n`);
+								} else if (size === 2) {
+									emit_asm(status, `strh w9, [x29, #${offset}]\n`);
+								} else if (size === 4) {
+									emit_asm(status, `str w9, [x29, #${offset}]\n`);
+								} else {
+									emit_asm(status, `str x9, [x29, #${offset}]\n`);
+								}
+							} else {
+								emit_asm(status, `str x9, [x29, #${flag_offset}]\n`);
+							}
+						}
+					}
+					second_slot_idx += 2;
+					continue;
+				}
+				const is_struct_type =
+					!param.type.is_array_heap &&
+					(!!status.structs.find((s) => s.name === param.type.name && !s.is_simple_type) ||
+						!!(param.type.is_array
+							? undefined
+							: status.enums.find((e) => e.name === param.type.name && e.has_associated_data)) ||
+						!!status.traits.find((t) => t.name === param.type.name));
+				if (!is_struct_type) {
+					// A `ref T` param receives an 8-byte pointer to the caller's
+					// storage regardless of T's size, so the local slot must
+					// always be 8 bytes (spilling `ref bool` as `strb` truncates
+					// the address). Mirrors build_function_node's prologue.
+					const is_ref = param.type.is_ref;
+					const size = is_ref ? 8 : aarch64_size(param.type.name);
+					const offset = allocate_stack_space(status, size, is_ref ? 8 : size);
+					status.stack_offsets!.set(param.name, offset);
+					if (param.is_self_param) {
+						// `var self` (= `ref self` here): self takes slot 0 (in
+						// x0) — not a stack arg. For `ref self` on a simple type
+						// the slot must hold the RAW incoming &receiver (x0); x19
+						// carries the dereferenced value for raw bodies only.
+						const save_reg = x19_through_ref
+							? "x0"
+							: needs_x19
+								? "x19"
+								: param_regs[second_slot_idx];
+						emit_asm(status, `str ${save_reg}, [x29, #${offset}]\n`);
+						// needs_x19 parks self in callee-saved x19 (live for the
+						// whole method); the raw entry register is x0 either way.
+						if (second_slot_idx < NUM_REG_ARGS) {
+							raw_reloads.push({
+								reg: param_regs[second_slot_idx],
+								asm: raw_slot_reload_line(param_regs[second_slot_idx], offset, size),
+							});
+						}
+					} else if (second_slot_idx < NUM_REG_ARGS) {
+						const reg = param_regs[second_slot_idx];
+						if (size === 1) {
+							emit_asm(status, `strb ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+						} else if (size === 4) {
+							emit_asm(status, `str ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+						} else {
+							emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
+						}
+						raw_reloads.push({
+							reg,
+							asm: raw_slot_reload_line(reg, offset, size),
+						});
+					} else {
+						const k = second_slot_idx - NUM_REG_ARGS;
+						emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+						if (size === 1) {
+							emit_asm(status, `strb w9, [x29, #${offset}]\n`);
+						} else if (size === 4) {
+							emit_asm(status, `str w9, [x29, #${offset}]\n`);
+						} else {
+							emit_asm(status, `str x9, [x29, #${offset}]\n`);
+						}
+					}
+				} else if (!status.function_param_regs.has(param.name)) {
+					// A struct/trait/enum param that missed the callee-saved pool
+					// (more than four in one method) still follows the by-address
+					// convention: spill the entry POINTER and register the slot so
+					// emit_var_address loads it (mirrors build_function_node).
+					// Without the spill the name had no home at all and resolved
+					// as a global symbol.
+					const offset = allocate_stack_space(status, 8, 8);
+					status.stack_offsets!.set(param.name, offset);
+					if (!param.type.is_ref) status.function_struct_param_slots!.add(param.name);
 					if (second_slot_idx < NUM_REG_ARGS) {
-						raw_reloads.push({
-							reg: param_regs[second_slot_idx],
-							asm: raw_slot_reload_line(param_regs[second_slot_idx], offset, size),
-						});
-					}
-				} else if (second_slot_idx < NUM_REG_ARGS) {
-					const reg = param_regs[second_slot_idx];
-					if (size === 1) {
-						emit_asm(status, `strb ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
-					} else if (size === 4) {
-						emit_asm(status, `str ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
-					} else {
+						const reg = param_regs[second_slot_idx];
 						emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
-					}
-					raw_reloads.push({
-						reg,
-						asm: raw_slot_reload_line(reg, offset, size),
-					});
-				} else {
-					const k = second_slot_idx - NUM_REG_ARGS;
-					emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
-					if (size === 1) {
-						emit_asm(status, `strb w9, [x29, #${offset}]\n`);
-					} else if (size === 4) {
-						emit_asm(status, `str w9, [x29, #${offset}]\n`);
+						raw_reloads.push({ reg, asm: raw_slot_reload_line(reg, offset, 8) });
 					} else {
+						const k = second_slot_idx - NUM_REG_ARGS;
+						emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
 						emit_asm(status, `str x9, [x29, #${offset}]\n`);
 					}
-				}
-			} else if (!status.function_param_regs.has(param.name)) {
-				// A struct/trait/enum param that missed the callee-saved pool
-				// (more than four in one method) still follows the by-address
-				// convention: spill the entry POINTER and register the slot so
-				// emit_var_address loads it (mirrors build_function_node).
-				// Without the spill the name had no home at all and resolved
-				// as a global symbol.
-				const offset = allocate_stack_space(status, 8, 8);
-				status.stack_offsets!.set(param.name, offset);
-				if (!param.type.is_ref) status.function_struct_param_slots!.add(param.name);
-				if (second_slot_idx < NUM_REG_ARGS) {
-					const reg = param_regs[second_slot_idx];
-					emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
-					raw_reloads.push({ reg, asm: raw_slot_reload_line(reg, offset, 8) });
 				} else {
-					const k = second_slot_idx - NUM_REG_ARGS;
-					emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
-					emit_asm(status, `str x9, [x29, #${offset}]\n`);
-				}
-			} else {
-				// A `ref` class param's callee-saved register (assigned in the
-				// first pass) currently holds the ADDRESS of the caller's
-				// pointer slot. Field access expects the register to hold the
-				// instance, so dereference once — and save &slot separately (in
-				// a dedicated slot) for the reassignment write-back path.
-				// Mirrors build_function_node's top-level prologue.
-				if (param.type.is_ref) {
-					const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
-					if (is_class) {
-						const reg = status.function_param_regs.get(param.name);
-						if (reg) {
-							const ref_slot = allocate_stack_space(status, 8, 8);
-							emit_asm(status, `str ${reg}, [x29, #${ref_slot}]\n`);
-							emit_asm(status, `ldr ${reg}, [${reg}]\n`);
-							status.ref_class_slots!.set(param.name, ref_slot);
+					// A `ref` class param's callee-saved register (assigned in the
+					// first pass) currently holds the ADDRESS of the caller's
+					// pointer slot. Field access expects the register to hold the
+					// instance, so dereference once — and save &slot separately (in
+					// a dedicated slot) for the reassignment write-back path.
+					// Mirrors build_function_node's top-level prologue.
+					if (param.type.is_ref) {
+						const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
+						if (is_class) {
+							const reg = status.function_param_regs.get(param.name);
+							if (reg) {
+								const ref_slot = allocate_stack_space(status, 8, 8);
+								emit_asm(status, `str ${reg}, [x29, #${ref_slot}]\n`);
+								emit_asm(status, `ldr ${reg}, [${reg}]\n`);
+								status.ref_class_slots!.set(param.name, ref_slot);
+							}
+						}
+					}
+					// Callee-saved-parked struct/trait/enum param (first pass):
+					// the parked register still holds the entry value, except a
+					// `ref` class param's register was dereferenced to the
+					// instance — reload &caller-storage from its dedicated slot.
+					const abi_slot = callee_param_slots.get(param.name);
+					if (abi_slot !== undefined && abi_slot < NUM_REG_ARGS) {
+						const abi_reg = param_regs[abi_slot];
+						const saved_reg = status.function_param_regs.get(param.name);
+						const ref_class =
+							param.type.is_ref && saved_reg
+								? !!status.structs.find((s) => s.name === param.type.name && s.is_class)
+								: false;
+						const ref_slot = ref_class ? status.ref_class_slots?.get(param.name) : undefined;
+						if (ref_class && ref_slot !== undefined) {
+							raw_reloads.push({
+								reg: abi_reg,
+								asm: `ldr ${abi_reg}, [x29, #${ref_slot}]`,
+							});
+						} else if (saved_reg) {
+							raw_reloads.push({
+								reg: abi_reg,
+								asm: `mov ${abi_reg}, ${saved_reg}`,
+							});
 						}
 					}
 				}
-				// Callee-saved-parked struct/trait/enum param (first pass):
-				// the parked register still holds the entry value, except a
-				// `ref` class param's register was dereferenced to the
-				// instance — reload &caller-storage from its dedicated slot.
-				const abi_slot = callee_param_slots.get(param.name);
-				if (abi_slot !== undefined && abi_slot < NUM_REG_ARGS) {
-					const abi_reg = param_regs[abi_slot];
-					const saved_reg = status.function_param_regs.get(param.name);
-					const ref_class =
-						param.type.is_ref && saved_reg
-							? !!status.structs.find((s) => s.name === param.type.name && s.is_class)
-							: false;
-					const ref_slot = ref_class ? status.ref_class_slots?.get(param.name) : undefined;
-					if (ref_class && ref_slot !== undefined) {
-						raw_reloads.push({
-							reg: abi_reg,
-							asm: `ldr ${abi_reg}, [x29, #${ref_slot}]`,
-						});
-					} else if (saved_reg) {
-						raw_reloads.push({
-							reg: abi_reg,
-							asm: `mov ${abi_reg}, ${saved_reg}`,
-						});
-					}
-				}
+				second_slot_idx++;
 			}
-			second_slot_idx++;
-		}
 
-		// An sret return parks the caller's result buffer (x8) in its own slot
-		// so the return path can reload it — a mid-body raw block that stores
-		// through x8 needs the same reload.
-		if (return_struct && return_buffer_stack_offset !== undefined) {
-			raw_reloads.push({
-				reg: "x8",
-				asm: `ldr x8, [x29, #${return_buffer_stack_offset}]`,
-			});
-		}
-
-		// Save moved class param values for cleanup at return — mirrors
-		// build_function_node's top-level prologue (a method's `mv Box b` param
-		// is owned by the callee and must be reclaimed at its return label).
-		// A param with a callee-saved register needs a dedicated spill slot; one
-		// that missed the callee-saved pool already lives in its own param slot.
-		const moved_param_save_slots = new Map<
-			string,
-			{
-				offset: number;
-				type_name: string;
-				type_args?: Type[];
-				is_nullable?: boolean;
-				/** Set for a `mv` param of a mv VALUE-struct type: the
-				 *  slot holds the ADDRESS of the caller's storage, so the return
-				 *  path runs `<T>_destroy` on it (the fields' owned resources)
-				 *  and never frees the storage itself. */
-				value_struct_destroy_name?: string;
-			}
-		>();
-		for (const param of func.params) {
-			if (!param.is_moved || param.is_self_param) continue;
-			const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
-			// A mv VALUE-struct param rides by address (the caller's
-			// storage): the callee owns the CONTENTS, so the return path runs
-			// the field destroys on the saved address and never frees it.
-			// `struct_needs_destroy` (NOT the auto form): string-only structs
-			// have their own record machinery. Mirrors build_function_node's
-			// moved-param registration.
-			const vstruct = !is_class ? resolve_struct_type(param.type, status) : undefined;
-			const is_owning_value_struct =
-				!!vstruct &&
-				!vstruct.is_class &&
-				!param.type.is_nullable &&
-				(struct_needs_destroy(vstruct, status) ||
-					// B1 full cutover (mirrors build_function_node's gate): a
-					// string-only DECLARED-mv struct has no
-					// `struct_needs_destroy` footprint (that gate excludes
-					// strings) — but the transfer row makes the callee the
-					// field owner, so the teardown fires for it too (the seeded
-					// records release the string fields through the saved
-					// address at exit).
-					(vstruct.is_owning && direct_string_fields(vstruct).length > 0));
-			if (!is_class && !is_owning_value_struct) continue;
-			const reg = status.function_param_regs.get(param.name);
-			if (reg) {
-				const save_offset = allocate_stack_space(status, 8);
-				emit_asm(status, `str ${reg}, [x29, #${save_offset}]\n`);
-				moved_param_save_slots.set(param.name, {
-					offset: save_offset,
-					type_name: param.type.name,
-					type_args: param.type.type_args,
-					is_nullable: param.type.is_nullable,
-					value_struct_destroy_name: is_owning_value_struct ? vstruct!.name : undefined,
+			// An sret return parks the caller's result buffer (x8) in its own slot
+			// so the return path can reload it — a mid-body raw block that stores
+			// through x8 needs the same reload.
+			if (return_struct && return_buffer_stack_offset !== undefined) {
+				raw_reloads.push({
+					reg: "x8",
+					asm: `ldr x8, [x29, #${return_buffer_stack_offset}]`,
 				});
-			} else {
-				const offset = status.stack_offsets!.get(param.name);
-				if (offset !== undefined) {
+			}
+
+			// Save moved class param values for cleanup at return — mirrors
+			// build_function_node's top-level prologue (a method's `mv Box b` param
+			// is owned by the callee and must be reclaimed at its return label).
+			// A param with a callee-saved register needs a dedicated spill slot; one
+			// that missed the callee-saved pool already lives in its own param slot.
+			const moved_param_save_slots = new Map<
+				string,
+				{
+					offset: number;
+					type_name: string;
+					type_args?: Type[];
+					is_nullable?: boolean;
+					/** Set for a `mv` param of a mv VALUE-struct type: the
+					 *  slot holds the ADDRESS of the caller's storage, so the return
+					 *  path runs `<T>_destroy` on it (the fields' owned resources)
+					 *  and never frees the storage itself. */
+					value_struct_destroy_name?: string;
+				}
+			>();
+			for (const param of func.params) {
+				if (!param.is_moved || param.is_self_param) continue;
+				const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
+				// A mv VALUE-struct param rides by address (the caller's
+				// storage): the callee owns the CONTENTS, so the return path runs
+				// the field destroys on the saved address and never frees it.
+				// `struct_needs_destroy` (NOT the auto form): string-only structs
+				// have their own record machinery. Mirrors build_function_node's
+				// moved-param registration.
+				const vstruct = !is_class ? resolve_struct_type(param.type, status) : undefined;
+				const is_owning_value_struct =
+					!!vstruct &&
+					!vstruct.is_class &&
+					!param.type.is_nullable &&
+					(struct_needs_destroy(vstruct, status) ||
+						// B1 full cutover (mirrors build_function_node's gate): a
+						// string-only DECLARED-mv struct has no
+						// `struct_needs_destroy` footprint (that gate excludes
+						// strings) — but the transfer row makes the callee the
+						// field owner, so the teardown fires for it too (the seeded
+						// records release the string fields through the saved
+						// address at exit).
+						(vstruct.is_owning && direct_string_fields(vstruct).length > 0));
+				if (!is_class && !is_owning_value_struct) continue;
+				const reg = status.function_param_regs.get(param.name);
+				if (reg) {
+					const save_offset = allocate_stack_space(status, 8);
+					emit_asm(status, `str ${reg}, [x29, #${save_offset}]\n`);
 					moved_param_save_slots.set(param.name, {
-						offset,
+						offset: save_offset,
 						type_name: param.type.name,
 						type_args: param.type.type_args,
 						is_nullable: param.type.is_nullable,
 						value_struct_destroy_name: is_owning_value_struct ? vstruct!.name : undefined,
 					});
-				}
-			}
-			// Seed the transferred string fields' records so the return
-			// label's release_heap_string_fields sees them. THE MISSING HALF
-			// of the method-side registration: the free-function path seeds
-			// these, the method path never did, so an owning struct param's
-			// string fields were reclaimed by nothing — every `u.eat(mv src)`
-			// leaked the param's heap strings on this backend. Safe even when
-			// the destroy walk fires: emit_field_destroys SKIPS string fields
-			// (they may be rodata literals), so the records are the only
-			// reclaimer — a user `#destroy` owns the whole sequence and
-			// records stay unseeded there. Mirrors build_function_node's
-			// seeding.
-			if (vstruct && !has_destroy(vstruct)) {
-				if (!status.heap_string_fields) status.heap_string_fields = new Set();
-				for (const field of direct_string_fields(vstruct)) {
-					status.heap_string_fields.add(`${param.name}.${field.name}`);
-				}
-			}
-		}
-
-		status.force_heap_strings = scan_force_heap_strings(func.statements, status.structs);
-		status.reassigned_vars = scan_reassigned_vars(func.statements);
-		status.buffer_data_cache = undefined;
-		status.array_ptr_cache = undefined;
-		// Snapshot the moved set so the reclaim below can tell a param moved
-		// out WITHIN this body from a same-named variable already moved in an
-		// enclosing context.
-		const moved_before = new Set(status.moved ?? []);
-		// Specialize Buffer_<T> store_T / replace_T for mv value struct
-		// elements (deep-copy string fields, per-element destroy on replace).
-		// In the standalone context: x19 = self, x1 = i, x2 = val (the raw
-		// block's register convention — prologue copies but doesn't clobber).
-		// Array<string>'s raw T-generic `with`/`set` copy shared pointers;
-		// string slots must own deep copies (the C side guards this with
-		// T_NEEDS_STRDUP). Specialize before the raw body would emit.
-		if (
-			node.name === "Array_string" &&
-			(func.name === "with" ||
-				func.name === "set" ||
-				func.name === "at" ||
-				func.name === "first" ||
-				func.name === "at_end") &&
-			emit_owning_array_string_specialize(func.name, status)
-		) {
-			// specialized — skip the raw body
-		} else if (!emit_owning_buffer_standalone_aarch64(node, func.name, status)) {
-			// Tranche G stage 1 (ASM_PLAN_2): NIR-level function allocation
-			// for standalone method bodies — the maps were cleared above, so
-			// seed the plan (and the promoted-param prologue loads) right
-			// before the body builds. `self` stays excluded: the method ABI
-			// parks it in x19/x20 with its own conventions.
-			if (nir_regalloc_enabled()) {
-				seed_function_allocations(func, status, {
-					exclude_params: new Set(["self"]),
-				});
-			}
-			// Raw `#arch: aarch64` blocks spliced by this body reload their
-			// params from the plan (an inline expansion swaps in its own and
-			// the restore below brings back the enclosing function's).
-			const old_raw_param_reloads = status.raw_param_reloads;
-			install_raw_reload_plan(status, raw_reloads);
-			try {
-				build_body_with_cursor(func, status);
-			} finally {
-				status.raw_param_reloads = old_raw_param_reloads;
-			}
-		}
-
-		// The method's own loop-promotion claims (the enclosing function's set
-		// was cleared above); restore the enclosing state afterwards.
-		const method_claims = status.callee_saved_regs_used as Set<string> | undefined;
-		const loop_regs_used = method_claims ? [...method_claims].sort() : [];
-		status.callee_saved_regs_used = old_callee_saved_regs;
-		status.register_allocations = old_register_allocations;
-		status.nir_site_allocs = old_nir_site_allocs;
-		status.nir_caller_saved_claimed = old_nir_caller_claimed;
-		status.nir_alloc_shared = undefined;
-
-		if (loop_regs_used.length > 0) {
-			const label = `${func_label}:`;
-			const func_start = status.code.indexOf(label);
-			const after_prologue =
-				func_start !== -1
-					? status.code.indexOf(`sub sp, sp, #${stack_placeholder}`, func_start)
-					: -1;
-			if (after_prologue !== -1) {
-				let saves = "";
-				for (const reg of loop_regs_used) {
-					saves += `str ${reg}, [sp, #-16]!\n`;
-				}
-				status.code =
-					status.code.slice(0, after_prologue) + saves + status.code.slice(after_prologue);
-			}
-		}
-
-		emit_asm(status, `${return_label}:\n`);
-
-		// Reclaim moved class params at the return label (every return jumps
-		// here): #destroy + field destroys, then free — skipping params moved
-		// out within the body, and params whose ownership escapes into an
-		// outliving value (stored into a container, forwarded, returned —
-		// the shared consumed-scan mirrors the C backend's registration gate).
-		// Mirrors build_function_node's epilogue, including spilling a
-		// non-void return value across the frees (they clobber x0) and the
-		// equality guard for class returns (the returned instance may be the
-		// param itself).
-		if (moved_param_save_slots.size > 0) {
-			const ret_is_class =
-				!!func.return_type?.name &&
-				!!status.structs.find((s) => s.name === func.return_type!.name && s.is_class);
-			const need_save = !!func.return_type?.name;
-			// A string return rides the (x0, x1) fat pair — save BOTH halves
-			// around the reclaim calls (any `bl` may clobber x1; mirrors
-			// build_function_node's epilogue spill).
-			const returns_fat_pair = func.return_type?.name === "string" && !func.return_type.is_array;
-			const keep_prefix = `.Lkeep_mparam_${func_label.replace(/[^\w]/g, "_")}`;
-			let return_save: number | undefined;
-			if (ret_is_class || need_save) {
-				return_save = allocate_stack_space(status, returns_fat_pair ? 16 : 8);
-				if (returns_fat_pair) {
-					emit_return_pair_save(status, return_save);
 				} else {
-					emit_asm(status, `str x0, [x29, #${return_save}]\n`);
+					const offset = status.stack_offsets!.get(param.name);
+					if (offset !== undefined) {
+						moved_param_save_slots.set(param.name, {
+							offset,
+							type_name: param.type.name,
+							type_args: param.type.type_args,
+							is_nullable: param.type.is_nullable,
+							value_struct_destroy_name: is_owning_value_struct ? vstruct!.name : undefined,
+						});
+					}
+				}
+				// Seed the transferred string fields' records so the return
+				// label's release_heap_string_fields sees them. THE MISSING HALF
+				// of the method-side registration: the free-function path seeds
+				// these, the method path never did, so an owning struct param's
+				// string fields were reclaimed by nothing — every `u.eat(mv src)`
+				// leaked the param's heap strings on this backend. Safe even when
+				// the destroy walk fires: emit_field_destroys SKIPS string fields
+				// (they may be rodata literals), so the records are the only
+				// reclaimer — a user `#destroy` owns the whole sequence and
+				// records stay unseeded there. Mirrors build_function_node's
+				// seeding.
+				if (vstruct && !has_destroy(vstruct)) {
+					if (!status.heap_string_fields) status.heap_string_fields = new Set();
+					for (const field of direct_string_fields(vstruct)) {
+						status.heap_string_fields.add(`${param.name}.${field.name}`);
+					}
 				}
 			}
-			for (const [name, info] of moved_param_save_slots) {
-				if (status.moved?.has(name) && !moved_before.has(name)) continue;
-				if (moved_param_is_consumed(func, name, info.type_name, status.structs, status.traits))
-					continue;
-				if (ret_is_class) {
-					emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
-					emit_asm(status, `ldr x1, [x29, #${return_save!}]\n`);
-					emit_asm(status, `cmp x0, x1\n`);
-					emit_asm(status, `beq ${keep_prefix}_${name}\n`);
+
+			status.force_heap_strings = scan_force_heap_strings(func.statements, status.structs);
+			status.reassigned_vars = scan_reassigned_vars(func.statements);
+			status.buffer_data_cache = undefined;
+			status.array_ptr_cache = undefined;
+			// Snapshot the moved set so the reclaim below can tell a param moved
+			// out WITHIN this body from a same-named variable already moved in an
+			// enclosing context.
+			const moved_before = new Set(status.moved ?? []);
+			// Specialize Buffer_<T> store_T / replace_T for mv value struct
+			// elements (deep-copy string fields, per-element destroy on replace).
+			// In the standalone context: x19 = self, x1 = i, x2 = val (the raw
+			// block's register convention — prologue copies but doesn't clobber).
+			// Array<string>'s raw T-generic `with`/`set` copy shared pointers;
+			// string slots must own deep copies (the C side guards this with
+			// T_NEEDS_STRDUP). Specialize before the raw body would emit.
+			if (
+				node.name === "Array_string" &&
+				(func.name === "with" ||
+					func.name === "set" ||
+					func.name === "at" ||
+					func.name === "first" ||
+					func.name === "at_end") &&
+				emit_owning_array_string_specialize(func.name, status)
+			) {
+				// specialized — skip the raw body
+			} else if (!emit_owning_buffer_standalone_aarch64(node, func.name, status)) {
+				// Tranche G stage 1 (ASM_PLAN_2): NIR-level function allocation
+				// for standalone method bodies — the maps were cleared above, so
+				// seed the plan (and the promoted-param prologue loads) right
+				// before the body builds. `self` stays excluded: the method ABI
+				// parks it in x19/x20 with its own conventions.
+				if (nir_regalloc_enabled()) {
+					seed_function_allocations(func, status, {
+						exclude_params: new Set(["self"]),
+					});
 				}
-				if (info.value_struct_destroy_name) {
-					// Owning value-struct param: the storage is the caller's
-					// (never freed). Mirror emit_destroy_for_decl's LOCAL
-					// semantics: release the recorded heap string fields first,
-					// then the field destroys (strings skipped — they may be
-					// rodata literals); a user `#destroy` owns the whole
-					// sequence (`<T>_destroy` frees fields+strings).
-					const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
-					release_heap_string_fields(status, name, info.value_struct_destroy_name);
-					if (vstruct && has_destroy(vstruct)) {
-						emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
-						emit_asm(status, `bl ${info.value_struct_destroy_name}_destroy\n`);
-					} else if (vstruct) {
-						emit_field_destroys(status, vstruct, name, undefined, undefined, false);
+				// Raw `#arch: aarch64` blocks spliced by this body reload their
+				// params from the plan (an inline expansion swaps in its own and
+				// the restore below brings back the enclosing function's).
+				const old_raw_param_reloads = status.raw_param_reloads;
+				install_raw_reload_plan(status, raw_reloads);
+				try {
+					build_body_with_cursor(func, status);
+				} finally {
+					status.raw_param_reloads = old_raw_param_reloads;
+				}
+			}
+
+			// The method's own loop-promotion claims (the enclosing function's set
+			// was cleared above); restore the enclosing state afterwards.
+			const method_claims = status.callee_saved_regs_used as Set<string> | undefined;
+			const loop_regs_used = method_claims ? [...method_claims].sort() : [];
+			status.callee_saved_regs_used = old_callee_saved_regs;
+			status.register_allocations = old_register_allocations;
+			status.nir_site_allocs = old_nir_site_allocs;
+			status.nir_caller_saved_claimed = old_nir_caller_claimed;
+			status.nir_alloc_shared = undefined;
+
+			if (loop_regs_used.length > 0) {
+				const label = `${func_label}:`;
+				const func_start = status.code.indexOf(label);
+				const after_prologue =
+					func_start !== -1
+						? status.code.indexOf(`sub sp, sp, #${stack_placeholder}`, func_start)
+						: -1;
+				if (after_prologue !== -1) {
+					let saves = "";
+					for (const reg of loop_regs_used) {
+						saves += `str ${reg}, [sp, #-16]!\n`;
 					}
+					status.code =
+						status.code.slice(0, after_prologue) + saves + status.code.slice(after_prologue);
+				}
+			}
+
+			emit_asm(status, `${return_label}:\n`);
+
+			// Reclaim moved class params at the return label (every return jumps
+			// here): #destroy + field destroys, then free — skipping params moved
+			// out within the body, and params whose ownership escapes into an
+			// outliving value (stored into a container, forwarded, returned —
+			// the shared consumed-scan mirrors the C backend's registration gate).
+			// Mirrors build_function_node's epilogue, including spilling a
+			// non-void return value across the frees (they clobber x0) and the
+			// equality guard for class returns (the returned instance may be the
+			// param itself).
+			if (moved_param_save_slots.size > 0) {
+				const ret_is_class =
+					!!func.return_type?.name &&
+					!!status.structs.find((s) => s.name === func.return_type!.name && s.is_class);
+				const need_save = !!func.return_type?.name;
+				// A string return rides the (x0, x1) fat pair — save BOTH halves
+				// around the reclaim calls (any `bl` may clobber x1; mirrors
+				// build_function_node's epilogue spill).
+				const returns_fat_pair = func.return_type?.name === "string" && !func.return_type.is_array;
+				const keep_prefix = `.Lkeep_mparam_${func_label.replace(/[^\w]/g, "_")}`;
+				let return_save: number | undefined;
+				if (ret_is_class || need_save) {
+					return_save = allocate_stack_space(status, returns_fat_pair ? 16 : 8);
+					if (returns_fat_pair) {
+						emit_return_pair_save(status, return_save);
+					} else {
+						emit_asm(status, `str x0, [x29, #${return_save}]\n`);
+					}
+				}
+				for (const [name, info] of moved_param_save_slots) {
+					if (status.moved?.has(name) && !moved_before.has(name)) continue;
+					if (moved_param_is_consumed(func, name, info.type_name, status.structs, status.traits))
+						continue;
+					if (ret_is_class) {
+						emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
+						emit_asm(status, `ldr x1, [x29, #${return_save!}]\n`);
+						emit_asm(status, `cmp x0, x1\n`);
+						emit_asm(status, `beq ${keep_prefix}_${name}\n`);
+					}
+					if (info.value_struct_destroy_name) {
+						// Owning value-struct param: the storage is the caller's
+						// (never freed). Mirror emit_destroy_for_decl's LOCAL
+						// semantics: release the recorded heap string fields first,
+						// then the field destroys (strings skipped — they may be
+						// rodata literals); a user `#destroy` owns the whole
+						// sequence (`<T>_destroy` frees fields+strings).
+						const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
+						release_heap_string_fields(status, name, info.value_struct_destroy_name);
+						if (vstruct && has_destroy(vstruct)) {
+							emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
+							emit_asm(status, `bl ${info.value_struct_destroy_name}_destroy\n`);
+						} else if (vstruct) {
+							emit_field_destroys(status, vstruct, name, undefined, undefined, false);
+						}
+						if (ret_is_class) {
+							emit_asm(status, `${keep_prefix}_${name}:\n`);
+						}
+						continue;
+					}
+					emit_destroy_for_anchor_slot(
+						status,
+						info.offset,
+						info.type_name,
+						info.type_args,
+						info.is_nullable,
+					);
+					emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
+					emit_free(status);
 					if (ret_is_class) {
 						emit_asm(status, `${keep_prefix}_${name}:\n`);
 					}
-					continue;
 				}
-				emit_destroy_for_anchor_slot(
-					status,
-					info.offset,
-					info.type_name,
-					info.type_args,
-					info.is_nullable,
-				);
-				emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
-				emit_free(status);
-				if (ret_is_class) {
-					emit_asm(status, `${keep_prefix}_${name}:\n`);
+				if (ret_is_class || need_save) {
+					if (returns_fat_pair) {
+						emit_return_pair_restore(status, return_save!);
+					} else {
+						emit_asm(status, `ldr x0, [x29, #${return_save!}]\n`);
+					}
 				}
 			}
-			if (ret_is_class || need_save) {
-				if (returns_fat_pair) {
-					emit_return_pair_restore(status, return_save!);
+
+			const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
+			status.code = status.code.replace(
+				`sub sp, sp, #${stack_placeholder}`,
+				total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+			);
+			// Resolve overflow-arg placeholders emitted in the second pass. The
+			// count of `str xN, [sp, #-16]!` pushes between `stp x29, x30` and
+			// `sub sp, sp, #STACK_SIZE` is `callee_idx + loop_regs_used.length`
+			// (callee_idx already includes the self/x19 push when needs_x19).
+			status.code = patch_overflow_placeholders(
+				status.code,
+				func_label,
+				callee_idx + loop_regs_used.length,
+				total_stack,
+			);
+			status.code = peephole_function_body(status.code, func_label);
+			if (total_stack > 0) {
+				emit_asm(status, `add sp, sp, #${total_stack}\n`);
+			}
+
+			for (let i = loop_regs_used.length - 1; i >= 0; i--) {
+				emit_asm(status, `ldr ${loop_regs_used[i]}, [sp], #16\n`);
+			}
+
+			for (let ci = callee_idx - 1; ci >= 0; ci--) {
+				if (callee_saved[ci] === "x19" && needs_x19) continue;
+				emit_asm(status, `ldr ${callee_saved[ci]}, [sp], #16\n`);
+			}
+			if (needs_x19) {
+				if (self_is_string) {
+					emit_asm(status, `ldp x19, x20, [sp], #16\n`);
 				} else {
-					emit_asm(status, `ldr x0, [x29, #${return_save!}]\n`);
+					emit_asm(status, `ldr x19, [sp], #16\n`);
 				}
 			}
-		}
+			emit_asm(status, `ldp x29, x30, [sp], #16\n`);
+			emit_asm(status, `ret\n`);
 
-		const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
-		status.code = status.code.replace(
-			`sub sp, sp, #${stack_placeholder}`,
-			total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
-		);
-		// Resolve overflow-arg placeholders emitted in the second pass. The
-		// count of `str xN, [sp, #-16]!` pushes between `stp x29, x30` and
-		// `sub sp, sp, #STACK_SIZE` is `callee_idx + loop_regs_used.length`
-		// (callee_idx already includes the self/x19 push when needs_x19).
-		status.code = patch_overflow_placeholders(
-			status.code,
-			func_label,
-			callee_idx + loop_regs_used.length,
-			total_stack,
-		);
-		status.code = peephole_function_body(status.code, func_label);
-		if (total_stack > 0) {
-			emit_asm(status, `add sp, sp, #${total_stack}\n`);
+			status.scoped_declarations = old_scoped_declarations;
+			status.heap_strings = old_heap_strings;
+			status.heap_string_fields = old_heap_string_fields;
+			status.variable_types = old_variable_types;
+			status.trait_class_frames = old_trait_class_frames;
+			status.moved = old_moved;
+			status.mv_owns_flag = old_mv_owns_flag;
+			status.function_return_type = old_function_return_type;
+			status.heap_string_arrays = old_heap_string_arrays;
+			status.heap_class_arrays = old_heap_class_arrays;
+			status.owned_array_params = old_owned_array_params;
+			status.heap_array_vars = old_heap_array_vars;
+			status.function_param_regs = old_param_regs;
+			status.function_param_vars = old_param_vars;
+			status.function_ref_params = old_ref_params;
+			status.ref_slot_vars = old_ref_slot_vars;
+			status.ref_class_slots = old_ref_class_slots;
+			status.function_view_params = old_view_params;
+			status.function_param_types = old_function_param_types;
+			status.function_array_params = old_function_array_params;
+			status.function_struct_param_slots = old_struct_param_slots;
+			status.function_return_label = old_return_label;
+			status.force_heap_strings = old_force_heap;
+			status.reassigned_vars = old_reassigned_vars;
+			status.struct_return_buffer = undefined;
+			status.function_return_type = undefined;
+			status.current_function_name = old_function_name;
+			status.return_buffer_stack_offset = undefined;
+			status.stack_size = old_stack_size;
+			status.stack_offsets = old_stack_offsets;
+		} finally {
+			status.code = outer_code + status.code;
 		}
-
-		for (let i = loop_regs_used.length - 1; i >= 0; i--) {
-			emit_asm(status, `ldr ${loop_regs_used[i]}, [sp], #16\n`);
-		}
-
-		for (let ci = callee_idx - 1; ci >= 0; ci--) {
-			if (callee_saved[ci] === "x19" && needs_x19) continue;
-			emit_asm(status, `ldr ${callee_saved[ci]}, [sp], #16\n`);
-		}
-		if (needs_x19) {
-			if (self_is_string) {
-				emit_asm(status, `ldp x19, x20, [sp], #16\n`);
-			} else {
-				emit_asm(status, `ldr x19, [sp], #16\n`);
-			}
-		}
-		emit_asm(status, `ldp x29, x30, [sp], #16\n`);
-		emit_asm(status, `ret\n`);
-
-		status.scoped_declarations = old_scoped_declarations;
-		status.heap_strings = old_heap_strings;
-		status.heap_string_fields = old_heap_string_fields;
-		status.variable_types = old_variable_types;
-		status.trait_class_frames = old_trait_class_frames;
-		status.moved = old_moved;
-		status.mv_owns_flag = old_mv_owns_flag;
-		status.function_return_type = old_function_return_type;
-		status.heap_string_arrays = old_heap_string_arrays;
-		status.heap_class_arrays = old_heap_class_arrays;
-		status.owned_array_params = old_owned_array_params;
-		status.heap_array_vars = old_heap_array_vars;
-		status.function_param_regs = old_param_regs;
-		status.function_param_vars = old_param_vars;
-		status.function_ref_params = old_ref_params;
-		status.ref_slot_vars = old_ref_slot_vars;
-		status.ref_class_slots = old_ref_class_slots;
-		status.function_view_params = old_view_params;
-		status.function_param_types = old_function_param_types;
-		status.function_array_params = old_function_array_params;
-		status.function_struct_param_slots = old_struct_param_slots;
-		status.function_return_label = old_return_label;
-		status.force_heap_strings = old_force_heap;
-		status.reassigned_vars = old_reassigned_vars;
-		status.struct_return_buffer = undefined;
-		status.function_return_type = undefined;
-		status.current_function_name = old_function_name;
-		status.return_buffer_stack_offset = undefined;
-		status.stack_size = old_stack_size;
-		status.stack_offsets = old_stack_offsets;
 	}
 }
 

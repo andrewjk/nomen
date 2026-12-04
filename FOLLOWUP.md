@@ -897,8 +897,11 @@ noted.
 
 ### Namespaces, packages and tests
 
-- **Test compile time**: 20-40 s per test file for ~2,500 lines of library code; each
-  file recompiles the whole library.
+- **Test compile time** (partly fixed: the distilled suite went from 1,053 s to 253 s).
+  Each test file still recompiles the whole library, now in parallel on worker threads.
+  What remains per file is the always-on asm passes (`step`, ~23 s on the largest
+  smoke test), clang, and running the binary. Caching the checked library between
+  files, or compiling all test files into one binary, would cut the rest.
 
 ## Loop bodies see first-iteration facts
 

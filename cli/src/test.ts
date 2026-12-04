@@ -4,15 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
 
-import build, { default_platform } from "../../src/build.ts";
-import join from "../../src/join.ts";
-import { get_library } from "../../src/lib.ts";
+import { default_platform } from "../../src/build.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
-import parse from "../../src/parse.ts";
-import { error_location } from "./format_errors.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
 import { build_dir_for } from "./paths.ts";
+import { compile_test_file, type CompileRequest, type CompileResult } from "./test_compile.ts";
 
 const RECORD_PREFIX = "\\nomen|";
 
@@ -109,8 +107,10 @@ export function collect_test_files(root: string): string[] {
 		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
 			const full = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
-				// `.nomen/` holds dependency checkouts — their tests are not ours.
-				if (entry.name === "build" || entry.name === "node_modules" || entry.name === ".nomen") {
+				// Hidden dirs (`.git`, `.nomen/` dependency checkouts, editor
+				// worktrees) hold no tests of ours, and `.git` alone can be a
+				// large walk.
+				if (entry.name === "build" || entry.name === "node_modules" || entry.name.startsWith(".")) {
 					continue;
 				}
 				walk(full);
@@ -334,8 +334,9 @@ export async function run_test_file(
 	audit_runtime?: string,
 	release = false,
 	cwd?: string,
+	compile?: (request: CompileRequest) => Promise<PooledResult>,
 ): Promise<TestFileResult> {
-	const start = performance.now();
+	let start = performance.now();
 	const source_text = fs.readFileSync(entry_path, "utf8");
 	const tests = extract_test_functions(source_text);
 	const benches = extract_bench_functions(source_text);
@@ -354,43 +355,25 @@ export async function run_test_file(
 	};
 
 	const resolved = path.resolve(entry_path);
-	const input = join(resolved, lib_path);
-	const library = lib_path ? get_library(lib_path) : undefined;
-	// `harness` carries `import System`, so `parse` will resolve the library
-	// types (Tester, Buffer, Time, Math) and append them. The user source is
-	// already concatenated into `input` via `join`, which strips its `import`
-	// lines — `harness` re-supplies it so library resolution still triggers.
-	// The harness is the test file's own code: re-open the entry's file
-	// marker before it. Otherwise it is attributed to whatever file the joiner
-	// emitted last (a `src/` module file, whose namespace cannot see the test
-	// file's unmarked-namespace functions), and every call to a test function
-	// fails with "Namespace  is not imported".
-	const source = input + "\n// file://" + resolved + "\n" + harness;
-	const parsed = parse(source, library, resolved, { arch, platform: default_platform() });
-	if (parsed.errors.length) {
-		result.ok = false;
-		result.phase = "parse";
-		result.crashed = parsed.errors
-			.map((e) => `${e.message} (${error_location(parsed.source, e)})`)
-			.join("\n");
-		result.ms = performance.now() - start;
-		return result;
-	}
-
-	const buildResult = build(parsed.root, {
-		arch: arch as "aarch64" | "c",
+	const compiled: PooledResult = await (compile ?? compile_in_process)({
+		entry_path,
+		lib_path,
+		arch,
 		audit,
-		optimize: release,
+		release,
+		harness,
 	});
-	if (buildResult.errors && buildResult.errors.length) {
+	// A pooled compile may wait for a free worker: time the file from when
+	// its compile began, not from when it joined the queue.
+	if (compiled.started !== undefined) start = compiled.started;
+	if (!compiled.ok) {
 		result.ok = false;
-		result.phase = "build";
-		result.crashed = buildResult.errors
-			.map((e) => `${e.message} (${error_location(parsed.source, e)})`)
-			.join("\n");
+		result.phase = compiled.phase;
+		result.crashed = compiled.crashed;
 		result.ms = performance.now() - start;
 		return result;
 	}
+	const buildResult = compiled;
 
 	const buildDir = build_dir_for(resolved, true);
 	if (!fs.existsSync(buildDir)) fs.mkdirSync(buildDir, { recursive: true });
@@ -721,6 +704,108 @@ export function matches_filter(root: string, file: string, filter?: RegExp): boo
 	return filter.test(rel);
 }
 
+/** Compile on this thread (no worker bundle, or a single job). */
+async function compile_in_process(request: CompileRequest): Promise<CompileResult> {
+	return compile_test_file(request);
+}
+
+/**
+ * Worker threads that compile test files in parallel (test_worker.ts). The
+ * compile — parse, check, build — is CPU-bound and synchronous, so on the
+ * main thread it serialized every file's compile no matter how many jobs
+ * ran; the link and run were all that overlapped. Each worker holds its own
+ * compiler and System library, and a large program's compile peaks around
+ * 2.5 GB, so the pool is sized by memory as well as cores.
+ */
+/** A pooled compile's result, with when it left the queue for a worker. */
+type PooledResult = CompileResult & { started?: number };
+
+class CompilePool {
+	private workers: Worker[] = [];
+	private idle: Worker[] = [];
+	private queue: { request: CompileRequest; resolve: (r: PooledResult) => void }[] = [];
+	private pending = new Map<number, { resolve: (r: PooledResult) => void; started: number }>();
+	// The request each busy worker holds, so a worker that dies fails it.
+	private holding = new Map<Worker, number>();
+	private next_id = 0;
+
+	constructor(worker_url: URL, size: number) {
+		for (let i = 0; i < size; i++) {
+			const worker = new Worker(worker_url);
+			worker.on("message", (message: { id: number; result: CompileResult }) => {
+				const entry = this.pending.get(message.id);
+				this.pending.delete(message.id);
+				this.holding.delete(worker);
+				this.idle.push(worker);
+				this.dispatch();
+				entry?.resolve({ ...message.result, started: entry.started });
+			});
+			worker.on("error", (err: Error) => {
+				// A worker that dies (out of memory, say) fails the file it
+				// held and leaves the pool; the rest carry on.
+				const id = this.holding.get(worker);
+				this.holding.delete(worker);
+				if (id === undefined) return;
+				const entry = this.pending.get(id);
+				this.pending.delete(id);
+				entry?.resolve({
+					ok: false,
+					phase: "build",
+					crashed: `compile worker failed: ${err.message}`,
+					started: entry.started,
+				});
+				if (!this.idle.length && !this.holding.size) {
+					// No worker left: fail what is still queued rather than hang.
+					for (const queued of this.queue.splice(0)) {
+						queued.resolve({ ok: false, phase: "build", crashed: "no compile worker left" });
+					}
+				}
+			});
+			this.workers.push(worker);
+			this.idle.push(worker);
+		}
+	}
+
+	compile = (request: CompileRequest): Promise<PooledResult> =>
+		new Promise((resolve) => {
+			this.queue.push({ request, resolve });
+			this.dispatch();
+		});
+
+	private dispatch(): void {
+		while (this.idle.length && this.queue.length) {
+			const worker = this.idle.pop()!;
+			const { request, resolve } = this.queue.shift()!;
+			const id = this.next_id++;
+			this.pending.set(id, { resolve, started: performance.now() });
+			this.holding.set(worker, id);
+			worker.postMessage({ id, request });
+		}
+	}
+
+	async close(): Promise<void> {
+		await Promise.all(this.workers.map((w) => w.terminate()));
+	}
+}
+
+/** The bundled worker entry next to this module, when there is one (the
+ *  published CLI; not a run from TypeScript source). */
+function compile_worker_url(): URL | undefined {
+	const url = new URL("./test_worker.mjs", import.meta.url);
+	try {
+		return fs.existsSync(fileURLToPath(url)) ? url : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** How many compile workers to run: one per job, at most one per 4 GB of
+ *  memory (a large compile peaks around 2.5 GB), and none for a single file. */
+function compile_pool_size(jobs: number): number {
+	const by_memory = Math.max(1, Math.floor(os.totalmem() / (4 * 1024 ** 3)));
+	return Math.min(jobs, by_memory);
+}
+
 /** Discover, run, and report every `*.test.nm` under `root`. */
 export async function runTests(root: string, options: RunTestsOptions = {}): Promise<boolean> {
 	const arch = options.arch ?? "aarch64";
@@ -750,6 +835,9 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 	// with another worker's, and a slow file no longer hides the files that
 	// finished (or failed) before it.
 	const jobs = Math.max(1, Math.min(options.jobs ?? default_jobs(), files.length));
+	// Compiles run on worker threads when there is more than one to do at once.
+	const worker_url = jobs > 1 ? compile_worker_url() : undefined;
+	const pool = worker_url ? new CompilePool(worker_url, compile_pool_size(jobs)) : undefined;
 	const results: TestFileResult[] = Array.from<TestFileResult>({ length: files.length });
 	let next = 0;
 	let done = 0;
@@ -765,12 +853,17 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 				options.audit_runtime,
 				options.release,
 				binary_cwd,
+				pool?.compile,
 			);
 			done += 1;
 			report_file(results[i], `[${done}/${files.length}]`);
 		}
 	};
-	await Promise.all(Array.from({ length: jobs }, worker));
+	try {
+		await Promise.all(Array.from({ length: jobs }, worker));
+	} finally {
+		await pool?.close();
+	}
 
 	const elapsed = performance.now() - startTime;
 	const totalFiles = results.length;

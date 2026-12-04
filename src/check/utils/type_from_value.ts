@@ -16,6 +16,11 @@ export default function type_from_value(
 	// just need a type so the generic form of the body checks. Library-only:
 	// these expose core representation facts (element layout, string-ness),
 	// so a user generic's `T_SIZE` stays an unknown value.
+	// Literals first: they are the commonest values here, and every lookup
+	// below scans a whole table (every function, every enum) to miss them.
+	const literal = literal_type(value);
+	if (literal) return literal;
+
 	for (const tp of status.type_params) {
 		if (
 			value === `${tp}_SIZE` ||
@@ -63,16 +68,17 @@ export default function type_from_value(
 	}
 
 	// Is it an enum/bitset shorthand? (e.g. Direction_east)
-	for (const e of status.enums) {
-		if (value.startsWith(e.name + "_")) {
+	const may_be_case = value.includes("_");
+	for (const e of may_be_case ? status.enums : []) {
+		if (has_case_prefix(value, e.name)) {
 			const case_name = value.substring(e.name.length + 1);
 			if (e.cases.some((c) => c.name === case_name)) {
 				return new Type(e.name);
 			}
 		}
 	}
-	for (const b of status.bitsets) {
-		if (value.startsWith(b.name + "_")) {
+	for (const b of may_be_case ? status.bitsets : []) {
+		if (has_case_prefix(value, b.name)) {
 			const case_name = value.substring(b.name.length + 1);
 			if (b.cases.includes(case_name)) {
 				return new Type(b.name);
@@ -80,6 +86,12 @@ export default function type_from_value(
 		}
 	}
 
+	return new Type("");
+}
+
+/** The type of a literal (`null`, `true`, `"text"`, `'c'`, `42`, `1.5`), or
+ *  undefined for anything else. No declared name can look like one. */
+function literal_type(value: string): Type | undefined {
 	if (value === "null") {
 		const t = new Type("null", true);
 		t.is_nullable = true;
@@ -97,7 +109,15 @@ export default function type_from_value(
 		/^(\+|-)*\d+[eE](\+|-)?\d+$/.test(value)
 	) {
 		return new Type("float", true);
-	} else {
-		return new Type("");
 	}
+	return undefined;
+}
+
+/** Does `value` start with `name` followed by `_` (an enum/bitset case
+ *  shorthand like `Direction_east`)? Allocation-free: this runs once per
+ *  declared enum for every unresolved value. */
+function has_case_prefix(value: string, name: string): boolean {
+	return (
+		value.length > name.length + 1 && value.charCodeAt(name.length) === 95 && value.startsWith(name)
+	);
 }
