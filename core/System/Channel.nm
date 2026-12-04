@@ -378,10 +378,11 @@ pub mv struct Channel<T> {
 	 * waiting task is cancelled first.
 	 **/
 	pub func receive = (self, mv out T ! ChannelError) {
-		// Spelled out: a generic `T ! E` body does not yet lift a bare `.case`
-		// or a `T`-typed call result, and its specialized clone does not resolve
-		// enum cases consistently across backends (see FOLLOWUP.md) — so the
-		// error comes from a non-generic helper and `node` carries its type.
+		// Spelled out: a generic struct's method is specialized from its
+		// unchecked body and never re-checked, so its returns don't lift and
+		// enum shorthand doesn't resolve (FOLLOWUP.md, "Generic struct
+		// methods: `T ! E` returns") — the error comes from a non-generic
+		// helper and `node` carries its type.
 		const uint64 node = self.take()
 		if node < 2 {
 			return Result<T, ChannelError>.fail(channel_error(node))

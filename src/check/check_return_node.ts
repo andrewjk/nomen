@@ -1,5 +1,7 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { is_float_type, is_int_type } from "../built_in_types.ts";
+import { is_int_literal } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -24,6 +26,7 @@ import {
 	hoist_case_string_arg_temp,
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
+import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import {
 	borrowed_param_transfer_error,
 	is_owning_struct_type_requiring_move,
@@ -110,8 +113,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		const result_enum =
 			status.enums.findLast((e) => e.name === fn.return_type.name) ??
 			find_mono_enum(fn.return_type.name, status);
-		const is_result_like =
-			result_enum?.template_name === "Result" || result_enum?.template_name === "UnitResult";
+		const is_result_like = is_result_enum(result_enum);
 		const on_result = !!result_enum?.cases.some((c) => c.name === case_name);
 		if (is_result_like && !on_result) {
 			const owners = fn_members.filter((m) =>
@@ -405,12 +407,43 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			find_mono_enum(fn.return_type.name, status);
 		const ok_case = result_enum?.cases.find((c) => c.name === "ok");
 		const fail_case = result_enum?.cases.find((c) => c.name === "fail");
-		const is_result_like =
-			result_enum?.template_name === "Result" || result_enum?.template_name === "UnitResult";
+		const is_result_like = is_result_enum(result_enum);
 		if (is_result_like && fail_case?.params[0]) {
-			const value_name = mono_type_name(ret.type);
+			let value_name = mono_type_name(ret.type);
 			const has_ok_payload = !!ok_case?.params[0];
 			const ok_name = has_ok_payload ? mono_type_name(ok_case.params[0].type) : undefined;
+			if (has_ok_payload && value_name !== ok_name) {
+				const ok_type = ok_case.params[0].type;
+				// A bare numeric literal takes the success type, as it would in
+				// a typed declaration: `return 5` from an `out uint64 ! E`.
+				const literal =
+					ret.value.node_type === "value" ? (ret.value as ValueNode).value : undefined;
+				const literal_fits =
+					typeof literal === "string" &&
+					!ok_type.is_array &&
+					!ok_type.is_nullable &&
+					((is_int_type(ok_type.name) && is_int_literal(literal)) ||
+						(is_float_type(ok_type.name) && /^[+-]?\d[\d_]*\.\d[\d_]*$/.test(literal)));
+				if (literal_fits) {
+					(ret.value as ValueNode).type = new Type(ok_type.name, true);
+					ret.type = type_from_value_node(ret.value, status);
+					value_name = ok_name!;
+				}
+				// An array or nullable success type rides a wrapper payload
+				// (`int[] ! E` is `Result<_Wrap_Arr_int, E>`): the value goes
+				// through the wrapper's ctor, as a `!!` fallback does.
+				const inner = wrapped_type_arg(ok_type.name);
+				if (inner && mono_type_name(inner) === value_name) {
+					const wrapped = new FunctionCallNode(ret.value.start, ok_type.name, undefined, [
+						ret.value,
+					]);
+					if (check_node(wrapped, status)) {
+						ret.value = wrapped;
+						ret.type = type_from_value_node(wrapped, status);
+						value_name = ok_name!;
+					}
+				}
+			}
 			const fail_name = mono_type_name(fail_case.params[0].type);
 			const make_case_call = (
 				mono: string,
@@ -595,4 +628,18 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			}
 		}
 	}
+}
+
+/**
+ * A `T ! E` signature's Result: a mono of the core `Result`/`UnitResult`, or
+ * the generic template itself — the unspecialized body of a generic
+ * struct's method (`Channel<T>.receive`) is checked against
+ * `Result<T, ChannelError>`, and its returns lift the same way.
+ */
+function is_result_enum<T extends { name: string; template_name?: string; is_generic?: boolean }>(
+	e: T | undefined,
+): e is T {
+	if (!e) return false;
+	if (e.template_name === "Result" || e.template_name === "UnitResult") return true;
+	return !!e.is_generic && (e.name === "Result" || e.name === "UnitResult");
 }

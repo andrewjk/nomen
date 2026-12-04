@@ -550,6 +550,13 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.return_constraint = n.return_constraint ? clone_node(n.return_constraint) : undefined;
 			c.returns_move = n.returns_move;
 			c.foreign_copies_return = n.foreign_copies_return;
+			// The `T ! E` spelling's lifting (bare `return value`, `.case`
+			// shorthand into the fail side, unit fall-through) must survive
+			// monomorphization, or a specialized body reads like an explicit
+			// `out Result<T, E>` and nothing lifts.
+			c.returns_result = n.returns_result;
+			c.unit_result = n.unit_result;
+			c.result_error_types = n.result_error_types?.map(clone_type);
 			c.is_library = n.is_library;
 			// `inline` must survive monomorphization: the aarch64 backend
 			// skips standalone emission of inline funcs and splices their

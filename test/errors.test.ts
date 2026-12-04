@@ -2436,3 +2436,135 @@ pub func main = () {
 		]);
 	});
 });
+
+describe("errors: lifting returns into `T ! E`", () => {
+	test("a generic body lifts a bare error case", async () => {
+		const input = `import System
+
+error E {
+	case bad
+}
+
+func pick<T> = (T value, bool ok, out T ! E) {
+	if !ok {
+		return .bad
+	}
+	return value
+}
+
+pub func main = () {
+	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
+}
+`;
+		await build_and_check_output(input, "generic_lift_bare_case", "5 1\n", true);
+	});
+
+	test("a generic body lifts a qualified error case", async () => {
+		const input = `import System
+
+error E {
+	case bad
+}
+
+func pick<T> = (T value, bool ok, out T ! E) {
+	if !ok {
+		return E.bad
+	}
+	return value
+}
+
+pub func main = () {
+	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
+}
+`;
+		await build_and_check_output(input, "generic_lift_qualified_case", "5 1\n", true);
+	});
+
+	test("a generic body takes an explicit .fail(.case)", async () => {
+		const input = `import System
+
+error E {
+	case bad
+}
+
+func pick<T> = (T value, bool ok, out T ! E) {
+	if !ok {
+		return .fail(.bad)
+	}
+	return value
+}
+
+pub func main = () {
+	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
+}
+`;
+		await build_and_check_output(input, "generic_lift_fail_call", "5 1\n", true);
+	});
+
+	test("a generic body returns a typed error binding through .fail", async () => {
+		const input = `import System
+
+error E {
+	case bad
+}
+
+func pick<T> = (T value, bool ok, out T ! E) {
+	if !ok {
+		const E e = .bad
+		return .fail(e)
+	}
+	return value
+}
+
+pub func main = () {
+	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
+}
+`;
+		await build_and_check_output(input, "generic_lift_const_err", "5 1\n", true);
+	});
+
+	test("a numeric literal lifts into a wider success type", async () => {
+		const input = `import System
+
+error E {
+	case bad
+}
+
+func five = (out uint64 ! E) {
+	return 5
+}
+
+func half = (out float ! E) {
+	return 0.5
+}
+
+pub func main = () {
+	Console.write_line("\\{five() !! 0} \\{half() !! 1.0}")
+}
+`;
+		await build_and_check_output(input, "result_lift_literal", "5 0.5\n", true);
+	});
+
+	test("an array lifts into an array success type", async () => {
+		const input = `import System
+
+error E {
+	case bad
+}
+
+func get = (bool ok, out int[] ! E) {
+	if !ok {
+		return .bad
+	}
+	return [1, 2]
+}
+
+pub func main = () {
+	const a = get(true) !! [0]
+	const b = get(false) !! [0, 0, 0]
+	Console.write_line("\\{a.length} \\{b.length}")
+}
+`;
+		await build_and_check_output(input, "result_lift_array", "2 3\n", true);
+	});
+});

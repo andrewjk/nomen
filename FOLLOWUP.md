@@ -1168,21 +1168,25 @@ shape as an unused-result lint. The runtime alternative is for the Task's
 `#destroy` to report an unread fail Result, which needs the result slot's
 type at destroy time.
 
-## Generic `T ! E` bodies: lift and typing gaps
+## Generic struct methods: `T ! E` returns
 
-Writing `Channel.receive` (`core/System/Channel.nm`) as plain generic Nomen
-hit several gaps, worked around by a non-generic `channel_error` helper, an
-annotated `const uint64 node` and explicit `Result<T, ChannelError>.ok/.fail`:
+A generic STRUCT's method (`Channel<T>.receive`) is specialized from its
+unchecked body (`monomorphize` in `check_function_call_node.ts` clones the
+template before the struct's own file is checked) and the clone is never
+re-checked — only the re-derive passes run over it. So in such a body:
 
-- returning a bare `.closed` or `ChannelError.closed` from an
-  `out T ! ChannelError` generic does not lift to the fail case;
-- aarch64 emits `bl .fail` for `return .fail(.closed)` in a specialization;
-- the lift of `return self.unpack(node)` (a `T`) is treated as a Result;
-- the C specialization loses an inferred `const node = self.take()` type and
-  emits a raw `ChannelError.closed` token;
-- `const ChannelError e = .closed` in a generic body breaks aarch64;
-- a non-generic `out uint64 ! E` function's `return 5` fails the literal
-  lift.
+- a bare `return .closed` / `return value` doesn't lift (the generic check
+  lifts the template, but the clone was taken first): `.closed` reaches the
+  backends raw (aarch64 emits `adr x0, .closed`);
+- an inferred local from a call (`const node = self.take()`) loses its
+  type on the C specialization.
+
+`Channel.receive` spells its returns out (`Result<T, ChannelError>.fail(…)`,
+a non-generic `channel_error` helper, `const uint64 node`). Generic FREE
+functions are checked per specialization and lift normally, as do
+non-generic bodies. Fix direction: a `T ! E` return re-derive pass over
+mono method clones (wrap a shorthand error case in the fail ctor, a
+success-typed value in the ok ctor), or check the clone.
 
 ## A '!!' fallback's hoisted temps are evaluated eagerly
 

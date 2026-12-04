@@ -92,16 +92,14 @@ pub mv struct ChannelSet {
 	 * may be gone by the time this task receives — the receive then waits.
 	 **/
 	pub func wait = (self, out int ! ChannelError) {
-		// Spelled out like Channel.receive (see FOLLOWUP.md, "Generic `T ! E`
-		// bodies"): the error comes from the non-generic helper.
-		const int picked = self.pick()
+		const picked = self.pick()
 		if picked == -1 {
-			return Result<int, ChannelError>.fail(channel_error(0))
+			return .closed
 		}
 		if picked < 0 {
-			return Result<int, ChannelError>.fail(channel_error(1))
+			return .cancelled
 		}
-		return Result<int, ChannelError>.ok(picked)
+		return picked
 	}
 
 	// The runtime wait: an index, -1 (all closed) or -2 (cancelled).
