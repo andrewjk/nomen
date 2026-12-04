@@ -128,7 +128,11 @@ pub func main = (Init init) {
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "c" });
 		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).not.toMatch(/Rec_copy\(&/);
+		// Only main's push site: List<Rec>'s own methods (to_array) copy by design.
+		const code = result.code as string;
+		const main_body = code.slice(code.indexOf("\nint main("));
+		expect(main_body).toContain("List_Rec_push");
+		expect(main_body).not.toMatch(/Rec_copy\(&/);
 	});
 
 	test("field-store donor transfers instead of deep-copying", async () => {
