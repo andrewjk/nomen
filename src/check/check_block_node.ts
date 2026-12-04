@@ -229,7 +229,10 @@ function checked_type_display_name(en: EnumNode | BitsetNode, type: Type): strin
 /**
  * Push placeholder `status.values` entries for every top-level `const`
  * declaration (e.g. geometry-type constants like `DEFAULT_PARAMS`, or
- * primitive sentinels like `ALIGN_CENTER` / `INF`).
+ * primitive sentinels like `ALIGN_CENTER` / `INF`), and for every top-level
+ * `var` too: a function declared above a root `var` — including one in a
+ * child-namespace file, which is joined at its `import` line — must see the
+ * global like it sees a root function.
  *
  * These are the same declarations the build pass either inlines at every use
  * site (non-primitives; see `top_level_consts` in `BuildStatus`) or
@@ -256,7 +259,7 @@ function gather_top_level_consts(block: BlockNode, status: CheckStatus) {
 	for (const child of block.statements) {
 		if (child.node_type !== "declare") continue;
 		const decl = child as DeclarationNode;
-		if (decl.declaration !== "const") continue;
+		if (decl.declaration !== "const" && decl.declaration !== "var") continue;
 		if (!decl.name) continue;
 		if (seen.has(decl.name)) continue;
 		seen.add(decl.name);
@@ -267,12 +270,13 @@ function gather_top_level_consts(block: BlockNode, status: CheckStatus) {
 		if (!decl.type?.name) continue;
 		if (decl.type.is_array) continue;
 		status.values.push({
-			declaration: "const",
+			declaration: decl.declaration as "const" | "var",
 			name: decl.name,
 			type: decl.type,
 			is_set: !!decl.value,
 			start: decl.start,
 			is_global: true,
+			is_hoisted: true,
 		});
 	}
 }

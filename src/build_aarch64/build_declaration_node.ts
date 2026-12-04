@@ -404,6 +404,25 @@ function get_raw_value(node: ValueNode, status?: BuildStatus): string {
 	return val;
 }
 
+/**
+ * A file-scope scalar with a constant initializer. The aarch64 output is one
+ * __TEXT stream, where stores fault, so a root `var` (which functions may
+ * assign) goes to __DATA and back; a `const` stays in the read-only stream.
+ */
+function emit_root_scalar(
+	status: BuildStatus,
+	node: DeclarationNode,
+	directive: string,
+	value: string,
+	size: number,
+) {
+	const writable = node.declaration !== "const";
+	if (writable) emit_data(status, ".data\n.p2align 3\n");
+	emit_data(status, `${node.name}: ${directive} ${value}\n`);
+	if (size % 4 !== 0) emit_data(status, `.p2align 2\n`);
+	if (writable) emit_data(status, ".text\n");
+}
+
 function emit_data(status: BuildStatus, data: string) {
 	if (status.function_return_label) {
 		if (!status.function_data) status.function_data = "";
@@ -4166,10 +4185,7 @@ function build_declaration(
 					if (!status.string_literal_lengths) status.string_literal_lengths = new Map();
 					status.string_literal_lengths.set(node.name, string_literal_length(raw));
 				} else {
-					emit_data(status, `${node.name}: ${directive} ${raw}\n`);
-					if (size % 4 !== 0) {
-						emit_data(status, `.p2align 2\n`);
-					}
+					emit_root_scalar(status, node, directive, raw, size);
 				}
 			}
 		} else if (node.value.node_type === "array") {
@@ -4337,8 +4353,7 @@ function build_declaration(
 				// between functions (FOLLOWUP.md), so every read observed 0.
 				const folded = fold_const_scalar(node.value, status, new Set());
 				if (folded !== null) {
-					emit_data(status, `${node.name}: ${directive} ${folded}\n`);
-					if (size % 4 !== 0) emit_data(status, `.p2align 2\n`);
+					emit_root_scalar(status, node, directive, String(folded), size);
 					return;
 				}
 				emit_data(status, `${node.name}: .space ${size}\n`);

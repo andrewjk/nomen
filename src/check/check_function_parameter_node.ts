@@ -161,7 +161,10 @@ export default function check_function_parameter_node(
 	if (
 		status.values.some(
 			(v) =>
-				v.name === param.name && v.declaration !== "const" && !(is_library_scope && v.is_global),
+				v.name === param.name &&
+				v.declaration !== "const" &&
+				!v.is_hoisted &&
+				!(is_library_scope && v.is_global),
 		)
 	) {
 		add_error(status, `Parameter already declared: ${param.name}`, param.start);

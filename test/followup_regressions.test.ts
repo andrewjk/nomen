@@ -1764,4 +1764,30 @@ for f of found {
 			},
 		);
 	});
+
+	test("a function above a root var reads and writes it", async () => {
+		// "Unknown value: counter": root vars weren't hoisted like consts, so
+		// a function above the declaration (or in a child-namespace file,
+		// joined at its import line) couldn't see the global.
+		const input = `
+import System
+
+func bump = (int by, out int) {
+	counter += by
+	if verbose {
+		return counter + 1
+	}
+	return counter
+}
+
+pub func main = () {
+	const a = bump(5)
+	Console.write_line("\\{a} \\{counter}")
+}
+
+pub var counter = 10
+var verbose = true
+`;
+		await build_and_check_output(input, "root_var_hoisted", "16 15\n", true, { js: true });
+	});
 });

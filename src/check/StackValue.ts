@@ -146,6 +146,13 @@ export default interface StackValue {
 	 */
 	is_global?: boolean;
 	/**
+	 * A root declaration's hoisted placeholder (`gather_top_level_consts`),
+	 * pushed before the statement walk reaches the declaration itself. A
+	 * parameter may share its name: only a declaration already walked is in
+	 * scope for the "Parameter already declared" guard.
+	 */
+	is_hoisted?: boolean;
+	/**
 	 * For borrowed class references (taken from a field access): the scope depth
 	 * at which the borrow was created. The borrow may not be assigned/returned
 	 * to a variable declared at a shallower depth (decl_depth < borrow_depth).
