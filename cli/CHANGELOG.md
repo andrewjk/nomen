@@ -33,6 +33,61 @@
 
 
 
+
+## 0.17.1
+<sub>2026-12-04</sub>
+
+-  *(patch)* - Fix: aarch64 no longer reuses a variable's register when one statement reads and writes it
+-  *(patch)* - Fix: aarch64 returning from a match arm no longer double-frees a struct payload
+-  *(patch)* - Fix: a returned struct local used in a match arm or switch case no longer fails to link on aarch64
+-  *(patch)* - Fix: a function may share its name with an unexported System helper (`hex_digit`, `json_skip_value`)
+-  *(patch)* - Fix: a file whose strings or comments mention `func main` is no longer dropped from its module
+-  *(patch)* - Fix: an escaped quote directly before an interpolation (`"a\"\{x}"`) now parses
+-  *(patch)* - Fix: `!!` no longer rejects a result type whose first use was inside an `if` (`Process.run`)
+-  *(patch)* - Fix: a string missing its closing quote at a line break is now an error at the literal
+-  *(patch)* - Feat: faster aarch64 loops (more loop variables in registers, constant-index array addressing, fewer branches)
+-  *(patch)* - Fix: a fiber that yields or parks no longer crashes now and then when another worker resumes it
+-  *(patch)* - Fix: a local no longer loses its value across a string declaration or reassignment on aarch64
+-  *(patch)* - Fix: `Box<Trait>` fields and constructions are now "not supported yet" errors, not miscompiles
+-  *(patch)* - Fix: a name bound with `ref` in a loop and declared again after it no longer miscompiles
+-  *(patch)* - Fix: a function returning `List<S>` of a struct with inferred list fields no longer undersizes slots
+-  *(patch)* - Fix: a function named like a condition code (`hi`, `eq`, `lo`, ...) now builds on aarch64
+-  *(patch)* - Fix: an mv field named `error` (or another keyword) now reports the reserved word
+-  *(patch)* - Fix: overloaded calls like `sb.append(v.text)` pick the right overload for field and call arguments
+-  *(patch)* - Fix: `ref x = list.at_or_panic(i)` now suggests `.at(i)` instead of the Box<T> advice
+-  *(patch)* - Fix: a value a loop updates no longer proves a constraint from its pre-loop value after the loop
+-  *(patch)* - Fix: an mv struct holding a List of itself no longer overflows the compiler stack
+-  *(patch)* - Fix: a field defaulted by a static factory call (`Value.object()`) is typed before use
+-  *(patch)* - Fix: a custom `#init` with a `ref` struct param reads it through the reference (aarch64, JS)
+-  *(patch)* - Fix: a test file can `import` the program's own `src/` namespaces
+-  *(patch)* - Fix: `import A::B` also loads namespace `A`'s own files, and a child namespace can import its parent
+-  *(patch)* - Fix: `nomen test` build errors name the source file and its line, not the joined program's
+-  *(patch)* - Fix: `--arch c` emits an enum typedef before a hoisted struct that embeds it through another struct
+-  *(patch)* - Fix: returning a nullable struct from a method or function call keeps a null result null
+-  *(patch)* - Fix: `--arch c` makes a generic global (`pub var log = List<string>()`) visible to every function
+-  *(patch)* - Fix: `<`, `<=`, `>` and `>=` on strings compare bytes (`string.#op_cmp`), not pointers
+-  *(patch)* - Fix: `f(mv res)` of a `match` case binding is an error naming `res.copy()`, not a double free
+-  *(patch)* - Fix: functions above a root `var` (or in child namespaces) see it, and aarch64 can assign it
+-  *(patch)* - Fix: errors inside linked System library files name that file, not a line past the end of main.nm
+-  *(patch)* - Fix: `nomen test -f <regex>` matches the project-relative path, not the folders above the project
+-  *(patch)* - Fix: comparing an owned string temp to a view (`list.at_or_panic(i) == key`) no longer leaks it
+-  *(patch)* - Fix: JS: a struct declared below its first use in a function no longer throws a ReferenceError
+-  *(patch)* - Fix: storing a method result into an mv-struct field (`s.input = v.deep_copy()`) frees the old value
+-  *(patch)* - Fix: C backend: user globals and functions named like libc symbols (`log`, `exp`, `dup`) compile
+-  *(patch)* - Fix: a type named like a System one (`HttpRequest`) no longer breaks System code an import links in
+-  *(patch)* - Feat: `internal` is package-wide and unmarked items are visible to child namespaces
+-  *(patch)* - Feat: one type or function name may live in several namespaces; nearest wins, imported ties error
+-  *(patch)* - Fix: root `var string` globals work on aarch64 and C, and free what they own
+-  *(patch)* - Fix: a type named like a generic parameter (`struct T`) no longer breaks System generics
+-  *(patch)* - Fix: leaks returning a copy of a nested list element, or calling a method named `first` or `at`
+-  *(patch)* - Fix: concatenating a `view string` on the C backend no longer fails to compile
+-  *(patch)* - Fix: calls inside a generic function body are now checked for access like any other call
+-  *(patch)* - Fix: nomen format indents lines that continue an expression with a leading operator like `+`
+-  *(patch)* - Fix: a block comment that never closes is an error at the stray `/*`, instead of swallowing the file
+-  *(patch)* - Fix: exponent float literals (`1e300`, `1e-5`) build on aarch64 and tokenize without a decimal point
+-  *(patch)* - Fix: Json escapes control characters, decodes `\u`/`\b`/`\f` escapes, and stringify escapes strings
+-  *(patch)* - Fix: an inlined float-returning call no longer loses its result on aarch64
+
 ## 0.17.0
 <sub>2026-12-03</sub>
 
