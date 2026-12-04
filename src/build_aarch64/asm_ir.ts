@@ -309,6 +309,9 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 		],
 	},
 	fcvtzs: { shapes: [["r", "f"]] },
+	// FCVT: float precision change (`fcvt s0, d0` / `fcvt d0, s0`) — the
+	// float32 bit casts, whose values travel widened to doubles.
+	fcvt: { shapes: [["f", "f"]] },
 	cmp: {
 		shapes: [
 			["r", "r"],

@@ -138,6 +138,10 @@ function build_method_call(
 		if (target_type === "Array" && name === "with") return `__array_with(${args.join(", ")})`;
 		if (target_type === "int" && name === "parse") return `__parse_int(${args[0]})`;
 		if (target_type === "Time") return time_call(name, args);
+		if (name === "from_bits" && (target_type === "float" || target_type === "float64")) {
+			return `__float_from_bits(${args[0]})`;
+		}
+		if (name === "from_bits" && target_type === "float32") return `__float32_from_bits(${args[0]})`;
 		if (target_type === "Utf8") return utf8_call(name, args);
 		// The OS layer under System.Process: each primitive is a runtime
 		// function over Node's child_process (`__proc_*` in runtime.ts).
@@ -367,6 +371,13 @@ function build_method_call(
 		return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
 			library_method_call(library_struct, library_func, target, arg_exprs, status),
 		);
+	}
+
+	if (name === "to_bits" && (target_type === "float" || target_type === "float64")) {
+		return `__float_to_bits(${expr(target, status)})`;
+	}
+	if (name === "to_bits" && target_type === "float32") {
+		return `__float32_to_bits(${expr(target, status)})`;
 	}
 
 	if (name === "to_string") {

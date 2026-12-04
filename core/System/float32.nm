@@ -10,4 +10,54 @@ pub struct float32: Stringable {
 		const sci = float.shortest_scientific(self)
 		return float.format_scientific(sci)
 	}
+
+	/**
+	 * The value's IEEE 754 binary32 bit pattern: sign, 8-bit exponent, 23-bit fraction.
+	 * `(1.0 as float32).to_bits()` is 0x3F800000. The inverse of `float32.from_bits`.
+	 **/
+	pub func to_bits = (self, out uint32) {
+		return float32.bits_of(self)
+	}
+
+	/**
+	 * The float32 whose IEEE 754 binary32 bit pattern is `bits`. The inverse of `to_bits`.
+	 **/
+	pub func from_bits = (uint32 bits, out float32) {
+		#if META.arch == "c" {
+			#raw {
+				float x;
+				unsigned int b = (unsigned int)bits;
+				memcpy(&x, &b, sizeof(x));
+				return x;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// A float32 travels as its value widened to a double, in x0.
+				fmov s0, w0
+				fcvt d0, s0
+				fmov x0, d0
+			}
+		}
+	}
+
+	internal func bits_of = (float32 x, out uint32) {
+		#if META.arch == "c" {
+			#raw {
+				// A float32 travels as its value widened to a double.
+				float narrow = (float)x;
+				unsigned int bits;
+				memcpy(&bits, &narrow, sizeof(bits));
+				return bits;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// A float32 travels as its value widened to a double, in x0.
+				fmov d0, x0
+				fcvt s0, d0
+				fmov w0, s0
+			}
+		}
+	}
 }

@@ -3691,6 +3691,10 @@ Allowed casts:
 - `bool` ↔ `int`
 - `char` ↔ `int`
 
+`as` converts the value (`2.7 as int` is 2). To reinterpret a float's IEEE 754
+bits instead, use `x.to_bits()` and `float.from_bits(bits)`: `uint64` for
+`float`/`float64`, `uint32` for `float32`.
+
 #### Enum Case Casts
 
 A base enum value and its case-typed (`Enum.case`) form convert explicitly

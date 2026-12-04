@@ -902,8 +902,7 @@ noted.
 
 ### System library gaps
 
-- No float<->bits cast (needed for protobuf doubles) and no `string.split`. (Still so
-  on 2026-12-04.)
+- No `string.split`. (Still so on 2026-12-04.)
 ## Loop bodies see first-iteration facts
 
 `check_while_loop_node` / `check_for_loop_node` check the body once, in a

@@ -138,6 +138,29 @@ function __string_at_or(text, i, fallback) {
 	return text.at(index);
 }
 
+// float.to_bits / from_bits (and float32's): the IEEE 754 bit pattern.
+const __bits_view = new DataView(new ArrayBuffer(8));
+
+function __float_to_bits(x) {
+	__bits_view.setFloat64(0, x);
+	return __bits_view.getBigUint64(0);
+}
+
+function __float_from_bits(bits) {
+	__bits_view.setBigUint64(0, BigInt.asUintN(64, bits));
+	return __bits_view.getFloat64(0);
+}
+
+function __float32_to_bits(x) {
+	__bits_view.setFloat32(0, x);
+	return BigInt(__bits_view.getUint32(0));
+}
+
+function __float32_from_bits(bits) {
+	__bits_view.setUint32(0, Number(BigInt.asUintN(32, bits)));
+	return __bits_view.getFloat32(0);
+}
+
 function __char_code_at_or(text, i, fallback) {
 	const index = Number(i);
 	if (index < 0 || index >= text.length) return fallback;

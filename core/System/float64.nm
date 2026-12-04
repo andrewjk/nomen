@@ -10,4 +10,18 @@ pub struct float64: Stringable {
 		const sci = float.shortest_scientific(self)
 		return float.format_scientific(sci)
 	}
+
+	/**
+	 * The value's IEEE 754 binary64 bit pattern (see `float.to_bits`).
+	 **/
+	pub func to_bits = (self, out uint64) {
+		return float.bits_of(self)
+	}
+
+	/**
+	 * The float64 whose IEEE 754 binary64 bit pattern is `bits` (see `float.from_bits`).
+	 **/
+	pub func from_bits = (uint64 bits, out float64) {
+		return float.from_bits(bits)
+	}
 }

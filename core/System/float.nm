@@ -15,6 +15,51 @@ pub struct float: Stringable {
 	}
 
 	/**
+	 * The value's IEEE 754 binary64 bit pattern: sign, 11-bit exponent, 52-bit fraction.
+	 * `1.0.to_bits()` is 0x3FF0000000000000. The inverse of `float.from_bits`, for binary
+	 * formats such as protobuf doubles.
+	 **/
+	pub func to_bits = (self, out uint64) {
+		return float.bits_of(self)
+	}
+
+	/**
+	 * The float whose IEEE 754 binary64 bit pattern is `bits` (any pattern is a float;
+	 * some are NaNs). The inverse of `to_bits`.
+	 **/
+	pub func from_bits = (uint64 bits, out float) {
+		#if META.arch == "c" {
+			#raw {
+				double x;
+				memcpy(&x, &bits, sizeof(x));
+				return x;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// The bits arrive in x0, and a float result leaves in x0.
+				mov x0, x0
+			}
+		}
+	}
+
+	internal func bits_of = (float x, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long bits;
+				memcpy(&bits, &x, sizeof(bits));
+				return bits;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// A float argument arrives in x0 as its bits already.
+				mov x0, x0
+			}
+		}
+	}
+
+	/**
 	 * The value in C's `%.*e` form at the smallest precision that reads back exactly
 	 * (at most 17 significant digits), e.g. "1.5e+20", "-0e+00", "inf", "nan".
 	 **/
