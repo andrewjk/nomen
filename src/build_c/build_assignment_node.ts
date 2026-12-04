@@ -88,6 +88,10 @@ function emit_rhs_value(rhs: BaseNode, nir: NirExpr | null | undefined, status: 
 	build_node(rhs, status);
 }
 
+/** `ref` struct param stores whose displaced value is destroyed AFTER the
+ * store (the RHS reads the param), so the re-entry skips the early destroy. */
+const displaced_after = new WeakSet<AssignmentNode>();
+
 export default function build_assignment_node(
 	node: AssignmentNode,
 	status: BuildStatus,
@@ -2048,10 +2052,23 @@ export default function build_assignment_node(
 					destroy_struct &&
 					(has_destroy(destroy_struct) || struct_needs_auto_destroy(destroy_struct, status))
 				) {
+					if (rhs_references_var(node, lhs_name) && !displaced_after.has(node)) {
+						// The RHS reads the param (`body = body.field("x")`):
+						// destroying first would hand it freed fields. Keep
+						// the displaced bytes, store the new value, then
+						// destroy the kept copy.
+						const kept = `_displaced_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+						status.code += `struct ${mono} ${kept} = *${lhs_name};\n`;
+						displaced_after.add(node);
+						build_assignment_node(node, status, nir_rhs, nir_swap);
+						displaced_after.delete(node);
+						status.code += `;\n${mono}_destroy(&${kept})`;
+						return;
+					}
 					// The param IS the pointer to the caller's displaced
 					// instance — pass the pointer, not a by-value deref (a
 					// `struct T` does not convert to the destroy's `T *`).
-					status.code += `${mono}_destroy(${lhs_name});\n`;
+					if (!displaced_after.has(node)) status.code += `${mono}_destroy(${lhs_name});\n`;
 				}
 			}
 		}

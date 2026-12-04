@@ -989,3 +989,21 @@ branch), but code reads/writes it as a fat `(ptr, len)` string, so reading
 root `var`s were moved to `__DATA` (`emit_root_scalar`); a string global needs
 16 bytes of writable storage holding the rodata pair, with an owns flag so a
 reassignment doesn't free the literal.
+
+## aarch64: returning `.copy()` of a nested list element leaks
+
+```
+mv struct Value {
+	mv string name
+	mv List<Value> kids
+	pub func first = (self, out Value) {
+		return self.kids.at_or_panic(0).copy()
+	}
+}
+```
+
+With three levels (`root` → `data` → `leaf`), `const b = root.first()` leaks 3
+allocations under `--audit` (a free function `first_of(Value v)` leaks 2); C is
+clean. `root.kids.at_or_panic(0).copy()` inline in `main` doesn't leak, nor does
+the same shape when the copied element's own list is empty. Seen while checking
+`body = body.field("response")` (the copy in `field`, not the reassignment).

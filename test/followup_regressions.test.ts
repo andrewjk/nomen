@@ -1838,4 +1838,41 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("a ref struct param reassigned from its own method", async () => {
+		// C destroyed \`*body\` before evaluating \`body.wrap(...)\`, which then
+		// read freed fields (segfault).
+		const input = `
+import System
+
+mv struct Value {
+	mv string name
+	mv List<string> tags
+
+	pub func wrap = (self, view string tag, out Value) {
+		var tags = List<string>()
+		tags.push(self.name.copy())
+		return Value(tag.to_string() + "(" + self.name + ")", mv tags)
+	}
+}
+
+func unwrap = (ref Value body) {
+	body = body.wrap("response")
+	body = body.wrap("data")
+}
+
+pub func main = () {
+	var root = Value("root", List<string>())
+	unwrap(ref root)
+	Console.write_line(root.name + " " + root.tags.at_or_panic(0))
+}
+`;
+		await build_and_check_output(
+			input,
+			"ref_param_self_reassign",
+			"data(response(root)) response(root)\n",
+			true,
+			{ js: true },
+		);
+	});
 });
