@@ -397,6 +397,29 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	}
 
 	/**
+	 * The pieces of the string between occurrences of `separator`, in order:
+	 * `"a,b,,c".split(",")` is `["a", "b", "", "c"]`. There is always one more piece than
+	 * there are separators, so `"".split(",")` is `[""]` and `"a,".split(",")` is
+	 * `["a", ""]`. An empty `separator` doesn't split: the result is the whole string.
+	 **/
+	pub func split = (self, view string separator, out List<string>) {
+		var parts = List<string>()
+		if separator.length == 0 {
+			parts.push(self.substring(0, self.length))
+			return parts
+		}
+		var start = 0
+		var at = self.index_of_from(separator, 0)
+		while at >= 0 {
+			parts.push(self.substring(start, at))
+			start = at + separator.length
+			at = self.index_of_from(separator, start)
+		}
+		parts.push(self.substring(start, self.length))
+		return parts
+	}
+
+	/**
 	 * The byte index of the first occurrence of `needle`, or -1 when it is absent. An empty
 	 * `needle` matches at 0.
 	 **/

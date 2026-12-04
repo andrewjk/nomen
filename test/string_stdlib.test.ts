@@ -48,6 +48,40 @@ pub func main = () {
 		);
 	});
 
+	test("split", async () => {
+		const input = `import System
+
+pub func show = (List<string> parts, out string) {
+	var sb = StringBuilder()
+	sb.append("\\{parts.length}:")
+	for p of parts {
+		sb.append("[\\{p}]")
+	}
+	return sb.to_string()
+}
+
+pub func main = () {
+	Console.write_line(show("a,b,,c".split(",")))
+	Console.write_line(show("".split(",")))
+	Console.write_line(show("a,".split(",")))
+	Console.write_line(show("one::two::three".split("::")))
+	Console.write_line(show("abc".split("")))
+	const kv = "k=v".split("=")
+	Console.write_line("\\{kv.at_or(0, "")} -> \\{kv.at_or(1, "")}")
+	for word of "the quick fox".split(" ") {
+		Console.write_line(word)
+	}
+}
+`;
+		await build_and_check_output(
+			input,
+			"string_split",
+			"4:[a][b][][c]\n1:[]\n2:[a][]\n3:[one][two][three]\n1:[abc]\nk -> v\nthe\nquick\nfox\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
 	test("contains, starts_with, ends_with", async () => {
 		const input = `
 var bool a = "hello".contains("ell")

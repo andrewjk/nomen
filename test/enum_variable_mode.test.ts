@@ -632,13 +632,20 @@ pub func main = (Init init) {
 		const mono_parsed = parse_raw(body("Res.ok"), { arch: "aarch64" });
 		expect(mono_parsed.errors).toEqual([]);
 		const mono_code = build(mono_parsed.root, { arch: "aarch64" }).code;
-		expect(base_code).toContain("sub sp, sp, #112\n");
-		expect(mono_code).toContain("sub sp, sp, #96\n");
-		expect(mono_code).not.toContain("sub sp, sp, #112\n");
+		// Frame sizes are read from main alone: the library's own functions
+		// have frames of every size.
+		const main_of = (code: string) => {
+			const start = code.indexOf("\n_main:\n");
+			const end = code.indexOf(".p2align", start);
+			return code.slice(start, end < 0 ? undefined : end);
+		};
+		expect(main_of(base_code)).toContain("sub sp, sp, #112\n");
+		expect(main_of(mono_code)).toContain("sub sp, sp, #96\n");
+		expect(main_of(mono_code)).not.toContain("sub sp, sp, #112\n");
 		// The base copies tag + 2 payload words; the mono copies tag + 1.
-		expect(base_code).toContain("ldr x3, [x0, #8]\nstr x3, [x1, #8]\nldr x3, [x0, #16]\n");
-		expect(mono_code).toContain("ldr x3, [x0, #8]\nstr x3, [x1, #8]\nmov x0, #0\n");
-		expect(mono_code).not.toContain("ldr x3, [x0, #16]\n");
+		expect(main_of(base_code)).toContain("ldr x3, [x0, #8]\nstr x3, [x1, #8]\nldr x3, [x0, #16]\n");
+		expect(main_of(mono_code)).toContain("ldr x3, [x0, #8]\nstr x3, [x1, #8]\nmov x0, #0\n");
+		expect(main_of(mono_code)).not.toContain("ldr x3, [x0, #16]\n");
 	});
 
 	test("container stride follows the case size (C sizeof)", () => {

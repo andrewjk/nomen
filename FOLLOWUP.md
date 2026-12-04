@@ -900,9 +900,6 @@ noted.
 - **Test compile time**: 20-40 s per test file for ~2,500 lines of library code; each
   file recompiles the whole library.
 
-### System library gaps
-
-- No `string.split`. (Still so on 2026-12-04.)
 ## Loop bodies see first-iteration facts
 
 `check_while_loop_node` / `check_for_loop_node` check the body once, in a
