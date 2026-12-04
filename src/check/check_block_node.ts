@@ -28,7 +28,7 @@ import materialize_type from "./utils/materialize_type.ts";
 import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
-import { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
+import resolve_declared_type, { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -72,6 +72,11 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// source order, and regardless of whether the extend sits before or after
 	// the struct (or extends a library type appended after user source).
 	apply_extensions(node, status);
+
+	// Every type is registered and labelled now: resolve each signature's
+	// relabelled type names in its own namespace, so a call checked before
+	// its callee sees the declaration the callee means.
+	if (node.node_type === "root") resolve_signature_type_names(node, status);
 
 	// At the root, pre-register every top-level `const` so its name is visible
 	// to functions compiled earlier in statement order — mirroring how
@@ -929,6 +934,53 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
 			}
 			target.traits.push(ext.traits[i]);
 			target.trait_args.push(ext.trait_args[i]);
+		}
+	}
+}
+
+/**
+ * Resolve the type names in every root function's and method's signature to
+ * their declarations' emission labels. A type whose name collides across
+ * namespaces (a program `HttpRequest` beside System's) is labelled apart at
+ * gather time, but a signature is otherwise only resolved when its function
+ * is checked — so a call checked first (an earlier file) compared its
+ * argument against the bare source name and reported a mismatch. Only the
+ * relabelled source names are touched; type parameters are left alone.
+ */
+function resolve_signature_type_names(block: BlockNode, status: CheckStatus): void {
+	const relabelled = new Set<string>();
+	for (const list of [status.structs, status.enums, status.bitsets, status.traits]) {
+		for (const decl of list as readonly { name: string; source_name?: string }[]) {
+			if (decl.source_name && decl.source_name !== decl.name) relabelled.add(decl.source_name);
+		}
+	}
+	if (!relabelled.size) return;
+	const resolve = (type: Type | undefined, type_params: readonly string[]) => {
+		if (!type) return;
+		if (type.name && relabelled.has(type.name) && !type_params.includes(type.name)) {
+			const declared = resolve_declared_type(type.name, status, type.qualifier);
+			if (declared) type.name = declared.name;
+		}
+		for (const arg of type.type_args ?? []) resolve(arg, type_params);
+		for (const elem of type.tuple_types ?? []) resolve(elem, type_params);
+		if (type.elem) resolve(type.elem, type_params);
+	};
+	const resolve_function = (func: FunctionNode, owner?: BaseNode, owner_params: string[] = []) => {
+		const type_params = [...owner_params, ...(func.type_params ?? [])];
+		if (owner) status.stack.push(owner);
+		status.stack.push(func);
+		for (const param of func.params ?? []) resolve(param.type, type_params);
+		resolve(func.return_type, type_params);
+		status.stack.pop();
+		if (owner) status.stack.pop();
+	};
+	for (const child of block.statements) {
+		if (child.node_type === "func") {
+			resolve_function(child as FunctionNode);
+		} else if (child.node_type === "struct" || child.node_type === "trait") {
+			const owner = child as StructNode | TraitNode;
+			const owner_params = (owner as { type_params?: string[] }).type_params ?? [];
+			for (const func of owner.functions) resolve_function(func, owner, owner_params);
 		}
 	}
 }

@@ -181,4 +181,48 @@ pub func helper = (out int) {
 			"'helper' is ambiguous: it is a function in both Neon and Other — qualify it (`Neon::helper`)",
 		]);
 	});
+
+	test("a call before its callee sees the callee's relabelled param type", () => {
+		// The program's `HttpRequest` is labelled apart from System's; the
+		// callee's signature used to resolve only when it was checked, so
+		// the earlier call compared against the bare name.
+		const source = `// file://${dir}/main.nm
+import System
+import Neon
+
+pub func main = () {
+	Console.write_line(Neon::run())
+}
+// file://${dir}/Neon/a.nm
+import System
+import System::Stream
+
+pub func run = (out string) {
+	var r = HttpRequest()
+	r.url = "x".copy()
+	var t = Transport()
+	return head(ref r) + t.send(ref r)
+}
+
+func head = (ref HttpRequest req, out string) {
+	return req.url.copy()
+}
+// file://${dir}/Neon/b.nm
+import System
+
+pub mv struct HttpRequest {
+	pub mv url = ""
+}
+
+pub struct Transport {
+	pub var n = 0
+
+	pub func send = (self, ref HttpRequest req, out string) {
+		return req.url.copy()
+	}
+}
+`;
+		const errors = parse(source, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
+		expect(errors).toEqual([]);
+	});
 });

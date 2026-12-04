@@ -451,6 +451,11 @@ function build_copy(struct: StructNode, status: CheckStatus): FunctionNode {
 	// pass this `copy` is EXACTLY a fresh deep copy, so a call site that is
 	// the receiver's last use may be rewritten to a transfer (`mv`).
 	fn.is_synthesized_copy = true;
+	// The struct's namespace and file: names in the body (the struct's own
+	// type among them) resolve from where the struct is declared — without
+	// it, a program `HttpRequest` beside System's resolved to System's.
+	fn.namespace = struct.namespace;
+	fn.file_id = struct.file_id;
 	return fn;
 }
 
