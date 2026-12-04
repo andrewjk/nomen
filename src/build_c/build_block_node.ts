@@ -146,13 +146,13 @@ export default function build_block_node(
 						? status.traits.find((t) => t.name === decl.type.name)
 						: undefined;
 				if (cls && !decl.type.type_args?.length) {
-					status.headers += `struct ${cls.name} *${decl.name} = (void *)0;\n`;
+					status.headers += `struct ${cls.name} *${c_function_name(decl.name)} = (void *)0;\n`;
 					decl.is_module_init = true;
 				} else if (owning_global) {
-					status.headers += `struct ${owning_global.name} ${decl.name};\n`;
+					status.headers += `struct ${owning_global.name} ${c_function_name(decl.name)};\n`;
 					decl.is_module_init = true;
 				} else if (trait_global) {
-					status.headers += `void *${decl.name} = (void *)0;\n`;
+					status.headers += `void *${c_function_name(decl.name)} = (void *)0;\n`;
 					decl.is_module_init = true;
 					// A global's trait binding must be visible from every
 					// function (class_vars is reset per body): record it so

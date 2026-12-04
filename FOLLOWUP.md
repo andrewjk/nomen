@@ -947,15 +947,6 @@ HttpRequest.header" — all at joined lines inside the System Http code). A
 library body should resolve its own types first. Renaming the user type
 works around it.
 
-## C: a user global named like a libc symbol
-
-`--arch c` emits a user global under its Nomen name, so `pub var log =
-List<string>()` collides with libm's `log` ("redefinition of 'log' as
-different kind of symbol"); before globals were hoisted to file scope, the
-method's `log.push(...)` silently bound to the libm function and crashed.
-User globals (and probably functions) need a prefix or a reserved-name
-mangle on the C backend.
-
 ## aarch64: a root `var string` crashes when used
 
 A file-scope `var label = "ab"` is emitted as a bare `.asciz` label in the

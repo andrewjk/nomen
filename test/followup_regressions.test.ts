@@ -1962,4 +1962,38 @@ mv struct Value {
 		await build_and_check_output(input, "method_result_into_field", "6\n", true, { js: true });
 	});
 
+	test("user names that collide with libc symbols", async () => {
+		// C: a global \`log\` / \`exp\` or a function \`dup\` was a
+		// "redefinition of 'log' as different kind of symbol".
+		const input = `
+import System
+
+pub var log = List<string>()
+var exp = 3
+
+func note = (view string s) {
+	log.push(s.to_string())
+	exp += 1
+}
+
+func dup = (int x, out int) {
+	return x * 2
+}
+
+func scan = (int time, view string open, out int) {
+	var select = time * 2
+	for random of 0 .. 3 {
+		select += random
+	}
+	return select + open.length
+}
+
+pub func main = () {
+	note("a")
+	note("b")
+	Console.write_line("\\{log.length} \\{exp} \\{dup(4)} \\{scan(1, "abc")}")
+}
+`;
+		await build_and_check_output(input, "libc_named_globals", "2 5 8 8\n", true, { js: true });
+	});
 });
