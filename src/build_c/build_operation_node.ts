@@ -396,7 +396,15 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		const type = type_from_value_node(nullable_side);
 		// A nullable STRING is null iff its fat ptr half is NULL (the null
 		// value is the in-band {NULL, 0} zero, no `_has` companion).
-		if (type?.is_nullable && type.name === "string") {
+		if (type?.is_nullable && type.name === "string" && is_owned_heap_temp(nullable_side, status)) {
+			// A fresh heap string (`find(x) != null`): nothing else owns it,
+			// so test it, free it, and yield the test.
+			const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+			status.code += `({ nomen_string _nst_${id} = `;
+			build_node(nullable_side, status);
+			status.code += `; int _nsr_${id} = ${node.op === "==" ? "!" : ""}(_nst_${id}.ptr != 0); `;
+			status.code += `free(_nst_${id}.ptr); _nsr_${id}; })`;
+		} else if (type?.is_nullable && type.name === "string") {
 			if (node.op === "==") status.code += `(!(`;
 			else status.code += `((`;
 			build_node(nullable_side, status);

@@ -1864,6 +1864,26 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 			return;
 		}
 	}
+	// `x == null` / `x != null` on a fresh heap nullable string
+	// (`find(x) != null`): nothing else owns the string, so test its ptr
+	// half, free it, and yield the test.
+	if (
+		(node.op === "==" || node.op === "!=") &&
+		is_null_literal(node.left_value) !== is_null_literal(node.right_value)
+	) {
+		const side = is_null_literal(node.left_value) ? node.right_value : node.left_value;
+		const t = type_from_value_node(side);
+		if (t?.is_nullable && t.name === "string" && is_owned_heap_temp(side, status)) {
+			build_operand(side, "x0", status);
+			ensure_newline(status);
+			emit_asm(status, `cmp x0, #0\n`);
+			emit_asm(status, `cset x1, ${node.op === "==" ? "eq" : "ne"}\n`);
+			emit_asm(status, `str x1, [sp, #-16]!\n`);
+			emit_free(status);
+			emit_asm(status, `ldr x0, [sp], #16\n`);
+			return;
+		}
+	}
 	// `x == null` / `x != null` against a nullable struct or nullable scalar:
 	// compare its companion `_has` flag rather than the value (0/false are
 	// real scalar values, so an in-band compare would conflate them).

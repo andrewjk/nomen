@@ -2355,4 +2355,46 @@ pub func main = () {
 			},
 		);
 	});
+
+	// A fresh nullable string compared with null (`find(x) != null`) used to
+	// leak: the call's string was tested and never freed.
+	test("fresh nullable string compared with null is freed", async () => {
+		const input = `import System
+
+func find = (string name, out string?) {
+	if name == "x" {
+		return "found \\{name}"
+	}
+	return null
+}
+
+pub func main = () {
+	Console.write_line("\\{find("x") != null}")
+	Console.write_line("\\{find("y") == null} \\{find("x") == null} \\{null != find("x")}")
+	const ok = find("x") != null
+	if find("q") != null {
+		Console.write_line("no")
+	}
+	if find("x") != null {
+		Console.write_line("yes")
+	}
+	if find("x") == null || find("x") != null {
+		Console.write_line("or")
+	}
+	var n = 0
+	while find("x") != null && n < 2 {
+		n += 1
+	}
+	Console.write_line("\\{n}")
+	Console.write_line("\\{ok}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"nullable_string_null_cmp",
+			"true\ntrue false true\nyes\nor\n2\ntrue\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
