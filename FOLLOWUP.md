@@ -934,3 +934,42 @@ restore it.
 JSON number wants (inf/NaN still need a decision: JSON has no spelling for
 them). The serializer kept its fixed format because its hot path avoids
 snprintf, so switching it is a speed trade-off to measure.
+
+## Found while building Machine's sandbox (../machine)
+
+- **Docs: NOMEN_AGENTS.md says `view T` is a "read-only borrow", but on a
+  parameter it's a slice.** `func show = (view Box b, out string) => b.name.copy()`
+  fails with "'b' is a view of Box elements, not a Box", and `show(b)` with
+  "Type mismatch in param: Box (expected view Box)". A plain `Box b` parameter
+  is the read-only borrow (the caller keeps `b`). The memory-modifier table,
+  and the error message for a non-indexable `T`, should say so. I tripped on
+  this twice (`view Root`, `view List<string>`).
+
+## aarch64: write-only emitter temp slots stay in hot loops
+
+Emitter temporaries such as the `i + 1` index of `perm.at(i + 1)` are stored
+to frame slots every iteration and never read back (fannkuch's flip loop:
+`str x0, [x29, #744]` inside `L.while_33`). `asm_fp_dce.ts` already prices
+frame slots but deletes only FP-source stores, and it gives up on any
+function that keeps an `add xD, x29, #k` address live (every array local
+does). A text-level experiment that deleted GPR stores to slots no
+`[x29, #k]` load names — even restricted to functions with no frame address
+at all — changed the output of every bench tried, so these slots are read
+through paths a line scan cannot see; where it did apply, the instruction
+gain was small (pidigits −1.4%, most benches flat). A sound version needs
+object bounds from the emitter (`allocate_stack_space` knows each
+allocation's offset and size, so a derived pointer could only reach its own
+object) plus the FP-DCE liveness extended to GPR stores.
+
+## aarch64: x19–x22 as extra homes for hot slots — measured, no gain
+
+Prototype (bench `.s` post-pass): in a function where every x19–x22
+mention sits inside a balanced `stp/str … [sp, #-16]!` … `ldp/ldr …
+[sp], #16` wrapper (the emitter's scratch protocol, which preserves the
+register), move up to four loop-touched 64-bit `[x29, #k]` slots into the
+free registers, saving each register into its now-unused slot after
+`mov x29, sp` and restoring it before the epilogue. Outputs matched on 11
+benches, but instruction counts were flat (within ±1%): the hot kernels
+use x19–x22 unwrapped (method `self`, argument pointers, struct params), so
+the functions that qualify are the cold ones. A real gain needs the
+emitter's ABI/scratch use of x19–x22 moved elsewhere first.
