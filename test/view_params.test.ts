@@ -824,7 +824,7 @@ const p = P(1)
 const t = get(p)`);
 			expect(parsed.errors.map((e) => e.message)).toEqual([
 				"'ps' is a view of P elements, not a P --> read an element first ('ps.at(i).n'), or take a plain 'P' parameter",
-				"Type mismatch in param: P (expected view P)",
+				"Type mismatch in param: P (expected view P) --> a 'view P' is a slice of P elements: pass a slice ('xs.slice(a, b)'), or take a plain 'P' to borrow one P",
 			]);
 		});
 

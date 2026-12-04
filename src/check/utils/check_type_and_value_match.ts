@@ -97,8 +97,14 @@ export default function check_type_and_value_match(
 			!is_type_param(effective_target.name, status)
 		) {
 			// A single struct into a `view T` (a slice of T elements): pass a
-			// slice (`xs.slice(a, b)`) or the array itself.
-			add_error_message(status, i, node_type, type_name(value_type), type_name(effective_target));
+			// slice (`xs.slice(a, b)`) or the array itself. A plain `T`
+			// parameter is the read-only borrow of one value.
+			const name = type_name(value_type);
+			add_error(
+				status,
+				`Type mismatch in ${node_type}: ${name} (expected ${type_name(effective_target)}) --> a 'view ${effective_target.name}' is a slice of ${effective_target.name} elements: pass a slice ('xs.slice(a, b)'), or take a plain '${effective_target.name}' to borrow one ${name}`,
+				i,
+			);
 		} else if (!nested_elem_chains_match(effective_target, value_type)) {
 			// Nested-array element chains must agree in full depth and element
 			// name (`int[][]` is not `string[][]`, and neither is

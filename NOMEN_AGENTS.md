@@ -99,13 +99,16 @@ func safe = (string[] s, int i: i >= 0 && i < s.length, out string) {
 
 ### Memory modifiers
 
-| Modifier | Meaning                                              |
-| -------- | ---------------------------------------------------- |
-| `ref T`  | mutable borrow; caller must also write `ref`         |
-| `view T` | read-only borrow                                     |
-| `mv T`   | transfer ownership; caller writes `mv`               |
-| `out T`  | the return slot (written last in the parameter list) |
+| Modifier | Meaning                                               |
+| -------- | ----------------------------------------------------- |
+| `ref T`  | mutable borrow; caller must also write `ref`          |
+| `view T` | read-only slice of `T` elements (a plain `T` borrows) |
+| `mv T`   | transfer ownership; caller writes `mv`                |
+| `out T`  | the return slot (written last in the parameter list)  |
 
+A plain `T` parameter is the read-only borrow: the callee can't change it and
+the caller keeps it. `view T` takes a slice (`xs.slice(a, b)`) or an array of
+`T`, never a single `T`, except for `view string`, which borrows one string's chars.
 `const` values cannot be passed to `ref` — rebind the caller as `var` first.
 At local bindings the same keywords spell the binding's relationship to its
 initializer: `ref Box q = p` is a mv-struct ALIAS (a plain `var Box q = p`

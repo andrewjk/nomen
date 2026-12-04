@@ -935,16 +935,6 @@ JSON number wants (inf/NaN still need a decision: JSON has no spelling for
 them). The serializer kept its fixed format because its hot path avoids
 snprintf, so switching it is a speed trade-off to measure.
 
-## Found while building Machine's sandbox (../machine)
-
-- **Docs: NOMEN_AGENTS.md says `view T` is a "read-only borrow", but on a
-  parameter it's a slice.** `func show = (view Box b, out string) => b.name.copy()`
-  fails with "'b' is a view of Box elements, not a Box", and `show(b)` with
-  "Type mismatch in param: Box (expected view Box)". A plain `Box b` parameter
-  is the read-only borrow (the caller keeps `b`). The memory-modifier table,
-  and the error message for a non-indexable `T`, should say so. I tripped on
-  this twice (`view Root`, `view List<string>`).
-
 ## aarch64: write-only emitter temp slots stay in hot loops
 
 Emitter temporaries such as the `i + 1` index of `perm.at(i + 1)` are stored
