@@ -1232,16 +1232,6 @@ also the deadlock detector's `__nomen_timers_pending` check), so a
 `__nomen_fiber_waitq_park`. Until then, add the one channel to a
 `ChannelSet` and use `wait_for`.
 
-## C: interpolating a string parameter into a field inside `#init`
-
-`#init = (ref self, string prefix, int n = 1) { self.text = "\{prefix}\{n}" }`
-on an `mv struct` with `mv string text = ""` emits
-`nomen_string _nomen_strfield_1 = unsigned char _mv_owns__param_0 … = 0;`
-in the C init body: the interpolation's hoisted statements land inside the
-field temp's initializer, and clang rejects it. It needs no overload and no
-named arguments (`Label("p", 4)` fails the same way). Seen while writing
-test/named_args.test.ts, which now assigns `prefix.copy()` instead.
-
 ## Overload resolution ignores defaults for positional calls
 
 With `#init(int n)` and `#init(string prefix, int n = 1)`, `Label("q")`

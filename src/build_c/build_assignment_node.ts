@@ -65,6 +65,7 @@ import c_type from "./utils/c_type.ts";
 import { closure_dispose_arm } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
+import emit_allocations from "./utils/emit_allocations.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
@@ -967,6 +968,10 @@ function build_assignment_inner(
 			build_node(node.left_value, status);
 			const field_access = end_code_scratch(status, saved_len);
 			const temp = `_nomen_strfield_${string_field_counter++}`;
+			// The RHS's hoisted temps (an interpolation's `_param_N` copy of
+			// a string argument) are statements: surface them before the
+			// braced store, or they land inside the temp's initializer.
+			if (!rhs_is_null_value) emit_allocations(node.right_value, status);
 			// A branching RHS is a C `switch` statement, not an expression —
 			// it cannot ride as the temp's initializer. Declare the temp bare
 			// and join the branches into it through return_assign, every

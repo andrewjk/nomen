@@ -25,11 +25,13 @@ import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_auto_free, {
+	discard_string_field_records,
 	DESTROYS_IN_PROGRESS,
 	emit_heap_array_field_free,
 	emit_struct_destroys,
 } from "./build_auto_free.ts";
 import build_foreign from "./build_foreign.ts";
+import { statements_definitely_return } from "./build_function_node.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
 import build_node from "./build_node.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
@@ -383,9 +385,22 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			}
 			// Raw blocks inside a custom init see the same fat ABI as everywhere
 			// else (see docs/MEMORY.md) — no thin aliases, no text rewriting.
+			// The body is a scope of its own, like any function's: its temps
+			// (an interpolation's `_param_N` copy of a string argument) are
+			// freed before `return self`, not handed to whatever scope the
+			// struct is being built in.
+			const old_init_scope = status.scoped_declarations;
+			status.scoped_declarations = enter_c_scope(status);
 			for (let child of custom_init.statements) {
 				build_node(child, status, true);
 			}
+			if (statements_definitely_return(custom_init.statements)) {
+				discard_string_field_records(status, status.scoped_declarations);
+			} else {
+				build_auto_free(status);
+			}
+			leave_c_scope(status);
+			status.scoped_declarations = old_init_scope;
 			status.code += `return self;\n`;
 			status.code += `}\n`;
 			status.function_ref_params = old_ref_params;

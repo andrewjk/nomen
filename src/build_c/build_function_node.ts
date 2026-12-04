@@ -54,7 +54,7 @@ import { emit_string_global_frees } from "./utils/string_global.ts";
  * Used to suppress the fall-through auto-free: when no path falls through, the
  * epilogue reclaim is unreachable text after the last `return`.
  */
-function statements_definitely_return(statements?: BaseNode[]): boolean {
+export function statements_definitely_return(statements?: BaseNode[]): boolean {
 	if (!statements?.length) return false;
 	const last = statements[statements.length - 1];
 	if (last.node_type === "return") return true;
