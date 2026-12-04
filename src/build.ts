@@ -18,6 +18,7 @@ import {
 import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
 import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
+import { rotate_loops_lines } from "./build_aarch64/asm_loop_rotate.ts";
 import {
 	eliminate_dead_copy_moves_lines,
 	eliminate_redundant_widen_masks_lines,
@@ -812,6 +813,11 @@ export default function build(
 		// `b.!cc L2; L1:` (see asm_branch_invert.ts). Late, so the loop and
 		// cycle matchers above still see the emitted guard shapes.
 		step(invert_branch_over_branch_lines);
+		// Loop rotation — a top-tested loop's header is copied to the
+		// bottom so each iteration runs one inverted test instead of the
+		// test plus the back-edge `b` (see asm_loop_rotate.ts). After the
+		// inversion, which simplifies the exit tests it keys on.
+		step(rotate_loops_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the

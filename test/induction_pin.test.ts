@@ -1,16 +1,22 @@
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import {
 	loop_slot_promotion_enabled,
 	set_loop_slot_promotion_enabled,
 } from "../src/build_aarch64/asm_loop_promote";
+import { set_loop_rotate_enabled } from "../src/build_aarch64/asm_loop_rotate";
 import {
 	region_pool_enabled,
 	set_region_pool_enabled,
 } from "../src/build_aarch64/utils/nir_regalloc";
 import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
+
+// These tests slice loops by their structured labels (`.while_N:` …
+// `.end_while_N:`); loop rotation moves the header label to the bottom.
+beforeAll(() => set_loop_rotate_enabled(false));
+afterAll(() => set_loop_rotate_enabled(true));
 
 /**
  * Loop-induction pins in region brackets (ASM_PLAN_7 tranche 2).
