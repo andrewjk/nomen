@@ -426,6 +426,23 @@ func describe = (int id, out string) {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("a binding may end a ?? chain in an exit", () => {
+		const input = `
+func label = (int id, out string?) {
+    if id == 1 {
+        return "one"
+    }
+    return null
+}
+
+func pick = (int a, int b, out string) {
+    const name = label(a) ?? label(b) ?? return "none"
+    return name + "!"
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("a panic or todo exit stops the program", () => {
 		const input = `
 func lookup = (int id, out int?) {

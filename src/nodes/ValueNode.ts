@@ -10,6 +10,10 @@ export default class ValueNode extends BaseNode {
 	 *  (parse/utils/lower_early_exits.ts): an owning value transfers out of it
 	 *  into the target, as the original rvalue would have. */
 	early_exit_transfer?: boolean;
+	/** An operand of a `??` chain that ends in an early exit, read into the
+	 *  chain's hidden binding (`var __c_N = a`): a bare owning variable is
+	 *  copied there, not moved (see copy_early_exit_operand). */
+	early_exit_copy?: boolean;
 	value: string;
 	/** The namespace path a qualified reference was written with (`Neon::Sub`
 	 *  in `Neon::Sub::Pair`), used to pick among same-named declarations. */

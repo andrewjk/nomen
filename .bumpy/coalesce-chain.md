@@ -1,6 +1,6 @@
 ---
-nomen-lang: patch
-nomen: patch
+nomen-lang: minor
+nomen: minor
 ---
 
-Fix: `a ?? b ?? c` groups to the right; a `??` fallback that may be null is now an error
+Feat: `??` chains group right and may end in an early exit; a `??` fallback that may be null errors

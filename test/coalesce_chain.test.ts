@@ -75,3 +75,60 @@ func f = (int? p, out int) {
 }`);
 	expect(parsed.errors).toEqual([]);
 });
+
+test("a binding's ?? chain may end in an early exit", async () => {
+	await build_and_check_output(
+		`import System
+
+func num = (int i, out int?) {
+	if i > 0 {
+		return i * 10
+	}
+	return null
+}
+
+func pick = (int i, out string?) {
+	if i > 0 {
+		return "v\\{i}"
+	}
+	return null
+}
+
+func calls = (int x, int y, out string) {
+	const s = pick(x) ?? pick(y) ?? return "none"
+	return s + "!"
+}
+
+func vars = (string? a, string? b, out string) {
+	const s = a ?? b ?? return "none"
+	return s + "?"
+}
+
+func ints = (int x, int y, int z, out int) {
+	const int n = num(x) ?? num(y) ?? num(z) ?? return -1
+	return n + 1
+}
+
+func loop_sum = (out int) {
+	var total = 0
+	for i of 0..4 {
+		const n = num(i - 2) ?? num(i - 1) ?? continue
+		total += n
+	}
+	return total
+}
+
+pub func main = () {
+	const a = pick(0)
+	const b = pick(5)
+	Console.write_line("\\{calls(1, 0)} \\{calls(0, 2)} \\{calls(0, 0)}")
+	Console.write_line("\\{vars(a, b)} \\{vars(b, a)} \\{vars(a, a)} \\{b ?? "-"}")
+	Console.write_line("\\{ints(1, 0, 0)} \\{ints(0, 0, 3)} \\{ints(0, 0, 0)} \\{loop_sum()}")
+}
+`,
+		"coalesce_chain_exit",
+		"v1! v2! none\nv5? v5? none v5\n11 31 -1 20\n",
+		true,
+		{ audit: true, js: true },
+	);
+});

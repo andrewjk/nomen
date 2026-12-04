@@ -1948,11 +1948,29 @@ func describe = (int id, out string) {
 }
 ```
 
+A binding may end a `??` chain in an exit: each nullable is tried in turn,
+and the exit runs only when all of them are null. A variable operand is read,
+not taken (a string is copied into the binding):
+
+```
+func label = (int id, out string?) {
+    if id == 1 {
+        return "one"
+    }
+    return null
+}
+
+func pick = (int a, int b, out string) {
+    const name = label(a) ?? label(b) ?? return "none"
+    return name + "!"
+}
+```
+
 Hoisting it must not change what runs, so it stays an error, naming the
 binding spelling, after another call in the same statement (a string
 interpolation counts), in a position
-evaluated only conditionally (the right of `&&`, `||` or another `??`, after
-`?.`), and in a loop header. The left follows the operator's usual rule:
+evaluated only conditionally (the right of `&&`, `||` or another `??` outside
+a binding's chain, after `?.`), and in a loop header. The left follows the operator's usual rule:
 `??` needs a nullable, `!!` a `T ! E` result with a success value. A `??`
 binding stays the nullable type, narrowed non-null for the rest of the scope
 by the guard it stands for (`if v == null { return }`).

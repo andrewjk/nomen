@@ -30,6 +30,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
+import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
@@ -103,6 +104,10 @@ function track_ctor_null_paths(decl: DeclarationNode, status: CheckStatus) {
 }
 
 export default function check_declaration_node(decl: DeclarationNode, status: CheckStatus) {
+	if (decl.value) {
+		decl.value = copy_early_exit_operand(decl.value, status);
+		mark_early_exit_transfer(decl.value, status);
+	}
 	// A bare `_` binding is the deliberate-discard convention (`var _ = f()`,
 	// notably for checked enums). Several may appear in one scope, so give each
 	// a unique internal name: the C backend would otherwise emit duplicate

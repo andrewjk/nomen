@@ -38,6 +38,7 @@ import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { copy_early_exit_operand } from "./utils/early_exit_operand.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of, verify_field_effects_at_assignment } from "./utils/field_effects.ts";
@@ -308,6 +309,7 @@ export default function check_assignment_node(
 	assign: AssignmentNode,
 	status: CheckStatus,
 ): boolean {
+	assign.right_value = copy_early_exit_operand(assign.right_value, status);
 	// `x = f() ?? return` reads the hidden binding the exit was hoisted into
 	// (lower_early_exits.ts): an owner transfers out of it, as the original
 	// rvalue would have, instead of tripping the copy rule.

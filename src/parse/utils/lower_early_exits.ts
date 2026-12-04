@@ -1,6 +1,6 @@
 import add_error from "../../add_error.ts";
 import { clone_type } from "../../check/utils/tuple_struct.ts";
-import type AssignmentNode from "../../nodes/AssignmentNode.ts";
+import AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import BranchNode from "../../nodes/BranchNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
@@ -60,6 +60,10 @@ export default function lower_early_exits(root: BaseNode, status: ParseStatus) {
 function lower_statements(statements: BaseNode[], status: ParseStatus) {
 	for (let i = 0; i < statements.length; i++) {
 		const stmt = statements[i];
+		if (stmt.node_type === "declare" && coalesce_chain_exit((stmt as DeclarationNode).value)) {
+			i += lower_chain_exit(statements, i, status);
+			continue;
+		}
 		const whole_init =
 			stmt.node_type === "declare" && is_early_exit_op((stmt as DeclarationNode).value);
 		if (!whole_init) {
@@ -116,6 +120,95 @@ function lower_statements(statements: BaseNode[], status: ParseStatus) {
 			i += 2;
 		}
 	}
+}
+
+/**
+ * The operands of a `??` chain that ends in an early exit — `a ?? b ?? return
+ * R` groups to the right (`a ?? (b ?? return R)`), so the exit sits nested
+ * in the last `??`. Undefined for anything else (a plain `x ?? return` is the
+ * single-binding form above).
+ */
+function coalesce_chain_exit(
+	value: BaseNode | undefined,
+): { operands: BaseNode[]; exit: BranchNode; start: number } | undefined {
+	if (!value || value.node_type !== "op" || (value as OperationNode).op !== "??") return;
+	if (is_early_exit_op(value)) return;
+	const operands: BaseNode[] = [];
+	let node: BaseNode = value;
+	while (
+		node.node_type === "op" &&
+		(node as OperationNode).op === "??" &&
+		!is_early_exit_op(node)
+	) {
+		operands.push((node as OperationNode).left_value);
+		node = (node as OperationNode).right_value;
+	}
+	if (!is_early_exit_op(node)) return;
+	operands.push((node as OperationNode).left_value);
+	return {
+		operands,
+		exit: (node as OperationNode).right_value as BranchNode,
+		start: value.start,
+	};
+}
+
+/**
+ * Lower a binding initialized with a `??` chain that ends in an early exit
+ * into a hidden nullable that tries each operand in turn, then the guard:
+ *
+ *   const v = a ?? b ?? return R   →   var __c_N = a
+ *                                      if __c_N == null { __c_N = b }
+ *                                      if __c_N == null { return R }
+ *                                      const v = __c_N   (a transfer for owners)
+ *
+ * A bare variable operand is copied into the hidden binding (the chain reads
+ * it, it doesn't take it); see copy_early_exit_operand. Returns how many
+ * statements were inserted before `i`.
+ */
+function lower_chain_exit(statements: BaseNode[], i: number, status: ParseStatus): number {
+	const decl = statements[i] as DeclarationNode;
+	const chain = coalesce_chain_exit(decl.value)!;
+	const { operands, exit, start } = chain;
+	if (!decl.name) {
+		add_error(status, `'?? ${exit_keyword(exit)}' needs a named binding`, start);
+		return 0;
+	}
+	const temp = `__c_${exit_counter++}`;
+	const mark = (n: BaseNode) => {
+		if (n.node_type === "value") (n as ValueNode).early_exit_copy = true;
+		return n;
+	};
+	const temp_decl = new DeclarationNode(
+		start,
+		"private",
+		"var",
+		temp,
+		undefined,
+		mark(operands[0]),
+	);
+	// An annotated binding types the hidden nullable (`const int v = …` tries
+	// `int?` operands).
+	if (decl.type?.name) {
+		const t = clone_type(decl.type);
+		if (t.is_array) t.is_nullable_array = true;
+		else t.is_nullable = true;
+		temp_decl.type = t;
+	}
+	const is_null = () =>
+		new OperationNode(start, "==", new ValueNode(start, temp), new ValueNode(start, "null"));
+	const inserted: BaseNode[] = [temp_decl];
+	for (const operand of operands.slice(1)) {
+		const assign = new AssignmentNode(operand.start, new ValueNode(start, temp), mark(operand));
+		inserted.push(new IfElseNode(start, is_null(), new BranchNode(start, [assign])));
+	}
+	const guard = new IfElseNode(start, is_null(), exit);
+	guard.early_exit_binding = temp;
+	inserted.push(guard);
+	const read = new ValueNode(start, temp);
+	read.early_exit_transfer = true;
+	decl.value = read;
+	statements.splice(i, 0, ...inserted);
+	return inserted.length;
 }
 
 function exit_keyword(exit: BranchNode): string {
