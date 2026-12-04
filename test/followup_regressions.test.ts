@@ -1851,6 +1851,50 @@ pub func main = () {
 		});
 	});
 
+	test("returning a copy of a nested list element frees everything", async () => {
+		// A program method named \`first\` was taken for the container borrow
+		// accessor (the caller duplicated the returned name and leaked the
+		// original), and aarch64 returns skipped the borrowed element's
+		// deep-copied list.
+		const input = `
+import System
+
+mv struct Value {
+	mv string name
+	mv List<Value> kids
+
+	pub func first = (self, out Value) {
+		const c = self.kids.at_or_panic(0).copy()
+		return c
+	}
+
+	pub func head = (self, out Value) {
+		return self.kids.at_or_panic(0).copy()
+	}
+}
+
+func first_of = (Value v, out Value) {
+	return v.kids.at_or_panic(0).copy()
+}
+
+pub func main = () {
+	var leaf = Value("leaf", List<Value>())
+	var data = Value("data", List<Value>())
+	data.kids.push(mv leaf)
+	var root = Value("root", List<Value>())
+	root.kids.push(mv data)
+	const a = root.first()
+	const b = root.head()
+	const c = first_of(root)
+	Console.write_line("\\{a.name} \\{b.name} \\{c.name} \\{a.first().name}")
+}
+`;
+		await build_and_check_output(input, "nested_copy_return", "data data data leaf\n", true, {
+			audit: true,
+			js: true,
+		});
+	});
+
 	test("forwarding a null nullable struct keeps the null", async () => {
 		// aarch64 returned a non-null garbage value when \`glue\` forwarded
 		// \`classify\`'s null (fixed with the nullable-call-return forwarding).

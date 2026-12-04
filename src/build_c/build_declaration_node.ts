@@ -1461,6 +1461,7 @@ function build_declaration(
 							: undefined;
 					const borrowed_struct =
 						borrow_init?.node_type === "access_func" &&
+						!(borrow_init as { owned_return?: boolean }).owned_return &&
 						is_container_borrow_accessor_name(borrow_init.name ?? "")
 							? resolve_struct_type(node.type, status)
 							: undefined;
@@ -1948,7 +1949,8 @@ function build_declaration(
 						: undefined;
 				const is_borrow_accessor_init =
 					init_access?.node_type === "access_func" &&
-					(is_container_borrow_accessor_name(init_access.name ?? "") ||
+					((is_container_borrow_accessor_name(init_access.name ?? "") &&
+						!(init_access as { owned_return?: boolean }).owned_return) ||
 						// Plain `get` on a library container: the same slot byte-load
 						// its get_or sibling is (admitted by receiver type — see
 						// is_library_container_get).

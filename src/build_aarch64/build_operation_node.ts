@@ -40,6 +40,7 @@ import {
 	emit_destroy_for_decl,
 	emit_heap_slots_cleanup_for_return,
 	emit_moved_local_cleanup,
+	emit_borrow_carrier_exit_free,
 	is_field_struct_borrow,
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
@@ -1606,6 +1607,7 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 				emit_moved_local_cleanup(status, decl);
 				continue;
 			}
+			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
 			emit_destroy_for_decl(
 				status,

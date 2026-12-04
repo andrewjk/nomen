@@ -55,6 +55,7 @@ import {
 	emit_heap_slots_cleanup_for_return,
 	emit_moved_local_cleanup,
 	emit_string_field_strdups_at,
+	emit_borrow_carrier_exit_free,
 	is_field_struct_borrow,
 	mark_moved_if_struct,
 	release_heap_string_fields,
@@ -275,6 +276,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				emit_moved_local_cleanup(status, decl);
 				continue;
 			}
+			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
 			// The `List<Own>.at()` pure borrow is not destroyed — the load
 			// aliased destroy-worthy state the slot owns (see
@@ -311,6 +313,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				emit_moved_local_cleanup(status, decl);
 				continue;
 			}
+			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
 			if (is_pure_borrow_element_load(decl, status)) continue;
 			emit_destroy_for_decl(
@@ -348,6 +351,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				emit_moved_local_cleanup(status, decl);
 				continue;
 			}
+			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
 			emit_destroy_for_decl(
 				status,
@@ -392,6 +396,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 					emit_moved_local_cleanup(status, decl);
 					continue;
 				}
+				if (emit_borrow_carrier_exit_free(status, decl)) continue;
 				if (is_field_struct_borrow(decl)) continue;
 				// The `List<Own>.at()` pure borrow is not destroyed — see
 				// is_pure_borrow_element_load.
@@ -587,6 +592,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 					release_heap_string_fields(status, decl.name, decl.type.name, decl.type.is_nullable);
 					continue;
 				}
+				if (emit_borrow_carrier_exit_free(status, decl)) continue;
 				if (is_field_struct_borrow(decl)) continue;
 				// The `List<Own>.at()` pure borrow is not destroyed — see
 				// is_pure_borrow_element_load.
@@ -1512,6 +1518,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				emit_moved_local_cleanup(status, decl);
 				continue;
 			}
+			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
 			emit_destroy_for_decl(
 				status,

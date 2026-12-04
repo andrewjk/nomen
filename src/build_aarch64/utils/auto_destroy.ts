@@ -79,6 +79,24 @@ export function is_borrow_accessor_carrier_stamp(decl: { value?: unknown }): boo
 }
 
 /**
+ * An early exit's destroy walk (a `return`, a `!` propagation): a borrow
+ * carrier is skipped as a field borrow there, so reclaim the containers its
+ * load deep-copied first, as the scope-exit walk does. Returns whether `decl`
+ * is a carrier (the caller then skips it).
+ */
+export function emit_borrow_carrier_exit_free(
+	status: BuildStatus,
+	decl: { name: string; value?: unknown },
+): boolean {
+	if (!is_borrow_accessor_carrier_stamp(decl)) return false;
+	const carrier_struct = resolve_decl_struct(decl as never, status);
+	if (carrier_struct) {
+		emit_borrow_carrier_owned_free(status, carrier_struct.struct_type, decl.name);
+	}
+	return true;
+}
+
+/**
  * Reclaim the DEEP-COPIED container fields an expression-temp borrow-accessor
  * carrier owns. `load_T` deep-copies an element's `List`/`Buffer` fields
  * (`emit_load_deep_copy_fields`) so a BINDING's scope-exit destroy reclaims

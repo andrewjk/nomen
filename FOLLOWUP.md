@@ -936,24 +936,6 @@ explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
-## aarch64: returning `.copy()` of a nested list element leaks
-
-```
-mv struct Value {
-	mv string name
-	mv List<Value> kids
-	pub func first = (self, out Value) {
-		return self.kids.at_or_panic(0).copy()
-	}
-}
-```
-
-With three levels (`root` → `data` → `leaf`), `const b = root.first()` leaks 3
-allocations under `--audit` (a free function `first_of(Value v)` leaks 2); C is
-clean. `root.kids.at_or_panic(0).copy()` inline in `main` doesn't leak, nor does
-the same shape when the copied element's own list is empty. Seen while checking
-`body = body.field("response")` (the copy in `field`, not the reassignment).
-
 ## Private access isn't checked inside a generic body
 
 `pub func thrice<T> = (T x, out int) { return Neon::Codec::hex_digit(x) * 3 }` in
