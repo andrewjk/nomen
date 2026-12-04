@@ -14,7 +14,10 @@ import {
 	report_not_imported,
 	user_type_name,
 } from "./namespaces.ts";
-import resolve_declared_type from "./resolve_declared_type.ts";
+import resolve_declared_type, {
+	declared_type_candidates,
+	report_ambiguous_reference,
+} from "./resolve_declared_type.ts";
 import type_name from "./type_name.ts";
 
 /**
@@ -145,6 +148,15 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 					return false;
 				}
 			}
+		}
+		if (ctx && !type.qualifier) {
+			report_ambiguous_reference(
+				"type",
+				type.name,
+				declared_type_candidates(type.name, status),
+				status,
+				start as number,
+			);
 		}
 		type.name = declared.name;
 		// `?` on a payload-carrying enum: the tag word conflates null with the

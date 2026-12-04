@@ -74,7 +74,9 @@ import {
 } from "./utils/ownership.ts";
 import {
 	matches_qualifier,
+	declared_type_candidates,
 	nearest,
+	report_ambiguous_reference,
 	resolve_declared_struct,
 	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
@@ -246,6 +248,25 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		(v) => v.name === node.name && v.func_params !== undefined,
 	);
 	let func = callee_slot ? undefined : find_free_function(status, node.name, node.qualifier);
+	if (!node.qualifier && typeof node.start === "number" && node.start > 0) {
+		if (func) {
+			report_ambiguous_reference(
+				"function",
+				node.name,
+				status.functions.filter((f) => f.name === node.name && !f.params?.[0]?.is_self_param),
+				status,
+				node.start,
+			);
+		} else if (!callee_slot) {
+			report_ambiguous_reference(
+				"type",
+				node.name,
+				declared_type_candidates(node.name, status),
+				status,
+				node.start,
+			);
+		}
+	}
 
 	// A capturing closure's own name must NOT resolve as a direct call: a
 	// direct call cannot pass the env. Fall through to the func-VALUE path

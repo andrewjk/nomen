@@ -4121,7 +4121,10 @@ same name may be declared in several namespaces — a program's `Buffer`
 beside System's, a `Pair` in both `Neon` and `Neon::Sub`. A bare reference
 picks the **nearest** declaration it can reach: its own namespace first,
 then each parent outward, then imported namespaces. A qualified reference
-(`Neon::Pair`) picks the declaration in the namespace it names. Library code
+(`Neon::Pair`) picks the declaration in the namespace it names. When the
+name isn't in the own namespace or a parent and two imported namespaces both
+declare it, a bare reference is an error (`'Pair' is ambiguous`) — qualify it
+with the namespace you mean. Library code
 resolves the library's names first, so declaring a type or function that
 shares a name with a System internal never changes how System behaves.
 

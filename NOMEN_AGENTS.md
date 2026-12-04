@@ -155,7 +155,8 @@ program, the System library, or one dependency):
   it is an error pointing at the unmarked form.
 - Each namespace has its own names: the same type or function name may be
   declared in different namespaces. A bare name resolves nearest-first (own
-  namespace, parents, imports); `Neon::Pair` picks `Neon`'s. Shadowing a
+  namespace, parents, imports); `Neon::Pair` picks `Neon`'s. A name two
+  imports both declare must be qualified (ambiguous otherwise). Shadowing a
   System name never changes System's own code.
 
 Struct members default `pub`; trait members are exported with their contract.

@@ -942,11 +942,3 @@ Unmarked functions are namespace-scoped (see NOMEN_AGENTS.md), so same-named
 helpers in two files of one namespace collide with "Function already
 declared". Making them file-scoped would be a language change.
 
-## Same name imported from two namespaces resolves silently
-
-With per-namespace tables, a bare `Pair` in a file that imports both `Neon` and
-`Other` (each declaring a reachable `Pair`) picks the later declaration
-(`nearest` in src/check/utils/resolve_declared_type.ts — imported namespaces
-all share one rank). C# reports this as an ambiguous reference; Nomen should
-too, asking for `Neon::Pair` / `Other::Pair`. Same for free functions
-(`find_free_function`).

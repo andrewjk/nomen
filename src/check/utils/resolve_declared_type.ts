@@ -1,7 +1,9 @@
+import add_error from "../../add_error.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { accessor_context, decl_namespace, namespace_rank } from "./namespaces.ts";
+import is_namespace_visible from "./is_visible.ts";
+import { accessor_context, decl_namespace, namespace_rank, ns_chain } from "./namespaces.ts";
 
 /** A declared type node whose emission name may have been scope-labelled. */
 export interface DeclaredTypeNode {
@@ -123,4 +125,64 @@ export function resolve_type_arg_names(type: Type, status: CheckStatus): void {
 	if (declared) type.name = declared.name;
 	for (const arg of type.type_args ?? []) resolve_type_arg_names(arg, status);
 	for (const elem of type.tuple_types ?? []) resolve_type_arg_names(elem, status);
+}
+
+/**
+ * Report a bare reference that two imported namespaces both answer (C#'s
+ * ambiguous reference): every visible declaration of the name is reached
+ * through an import — none in the accessor's own namespace or its parents,
+ * which would win outright — and they come from different namespaces.
+ * Reported once per name and accessor namespace; resolution carries on with
+ * the `nearest` pick so later uses don't cascade.
+ */
+export function report_ambiguous_reference(
+	kind: "type" | "function",
+	name: string,
+	candidates: readonly object[],
+	status: CheckStatus,
+	start: number,
+): void {
+	if (candidates.length < 2 || status.allow_internal || status.is_mono_body_recheck) return;
+	const ctx = accessor_context(status);
+	if (!ctx) return;
+	const import_rank = ns_chain(ctx.ns, ctx.roots).length;
+	const namespaces = new Set<string>();
+	for (const c of candidates) {
+		const ns = decl_namespace(c);
+		if (ns === undefined) return;
+		const rank = namespace_rank(ns, ctx);
+		if (rank < import_rank) return;
+		if (rank !== import_rank) continue;
+		const vis = ((c as { visibility?: string }).visibility ?? "pub") as
+			| "pub"
+			| "private"
+			| "internal";
+		if (is_namespace_visible(ns, vis, ctx.ns, ctx.imports, ctx.roots)) namespaces.add(ns);
+	}
+	if (namespaces.size < 2) return;
+	const key = `ambiguous:${name}@${ctx.ns}`;
+	if (status.reported_scope_errors?.has(key)) return;
+	status.reported_scope_errors?.add(key);
+	const list = [...namespaces].sort();
+	add_error(
+		status,
+		`'${name}' is ambiguous: it is a ${kind} in both ${list.join(" and ")} — qualify it (\`${list[0]}::${name}\`)`,
+		start,
+	);
+}
+
+/** The top-level declared types whose source name is `name` (no monos). */
+export function declared_type_candidates(name: string, status: CheckStatus): object[] {
+	const all = [
+		...(status.structs as readonly DeclaredTypeNode[]),
+		...(status.enums as readonly DeclaredTypeNode[]),
+		...(status.bitsets as readonly DeclaredTypeNode[]),
+		...(status.traits as readonly DeclaredTypeNode[]),
+	];
+	return all.filter(
+		(n) =>
+			(n.source_name ?? n.name) === name &&
+			!n.emission_scope &&
+			!(n as { source_type_args?: unknown[] }).source_type_args?.length,
+	);
 }

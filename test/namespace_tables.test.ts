@@ -145,4 +145,40 @@ describe("per-namespace tables", () => {
 			js: true,
 		});
 	});
+
+	test("a name imported from two namespaces is ambiguous", () => {
+		const source = `// file://${dir}/main.nm
+import System
+import Neon
+import Other
+
+pub func main = () {
+	const p = Pair()
+	const q = Neon::Pair()
+	const r = Other::Pair()
+	Console.write_line("\\{p.a} \\{q.a} \\{r.a} \\{helper()} \\{Neon::helper()}")
+}
+// file://${dir}/Neon/a.nm
+pub struct Pair {
+	var a = 1
+}
+
+pub func helper = (out int) {
+	return 1
+}
+// file://${dir}/Other/b.nm
+pub struct Pair {
+	var a = 2
+}
+
+pub func helper = (out int) {
+	return 2
+}
+`;
+		const errors = parse(source, get_library(core), `${dir}/main.nm`).errors.map((e) => e.message);
+		expect(errors).toEqual([
+			"'Pair' is ambiguous: it is a type in both Neon and Other — qualify it (`Neon::Pair`)",
+			"'helper' is ambiguous: it is a function in both Neon and Other — qualify it (`Neon::helper`)",
+		]);
+	});
 });
