@@ -27,6 +27,12 @@ export default interface StackValue {
 	 * exactly once
 	 */
 	is_set?: boolean;
+	/**
+	 * A `match` case binding (`case .ok(res)`): what it borrows its payload
+	 * from — the scrutinee's name, or "the matched value" for a temporary.
+	 * The scrutinee still owns (and frees) the payload, so `mv res` is refused.
+	 */
+	case_binding_of?: string;
 	start?: number;
 	is_null?: boolean;
 	/**

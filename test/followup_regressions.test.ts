@@ -1424,4 +1424,87 @@ Console.write(seen)
 `;
 		await build_and_check_output(input, "string_ordering", "12345", false, { js: true });
 	});
+
+	test("mv of a case binding over a named scrutinee is refused", () => {
+		const parsed = parse_program(`
+mv struct Res {
+	mv text = ""
+}
+
+error RunError {
+	case failed
+}
+
+func run = (int n, out Res ! RunError) {
+	if n < 0 {
+		return RunError.failed
+	}
+	var r = Res()
+	r.text = "hi".copy()
+	return r
+}
+
+func take = (mv Res r, out int) {
+	return r.text.length
+}
+
+func go = (int n, out int) {
+	const x = run(n)
+	match x {
+		case .ok(res) {
+			return take(mv res)
+		}
+		case .fail(e) {
+			return -1
+		}
+	}
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"'res' borrows its payload from 'x', which still owns it, so it cannot be moved --> pass 'res.copy()'",
+		]);
+	});
+
+	test("a copied case binding moves into a call without a double free", async () => {
+		const input = `
+mv struct Res {
+	mv text = ""
+}
+
+error RunError {
+	case failed
+}
+
+func run = (int n, out Res ! RunError) {
+	if n < 0 {
+		return RunError.failed
+	}
+	var r = Res()
+	r.text = "hi".copy()
+	return r
+}
+
+func take = (mv Res r, out int) {
+	return r.text.length
+}
+
+func go = (int n, out int) {
+	const x = run(n)
+	match x {
+		case .ok(res) {
+			return take(res.copy())
+		}
+		case .fail(e) {
+			return -1
+		}
+	}
+}
+
+Console.write("\\{go(1)} \\{go(-1)}")
+`;
+		await build_and_check_output(input, "case_binding_copy_arg", "2 -1", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });

@@ -177,6 +177,10 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 						name: match_case.params![i],
 						type: enum_case.params[i].type,
 						is_set: true,
+						case_binding_of:
+							match_node.value.node_type === "value"
+								? `'${(match_node.value as ValueNode).value}'`
+								: "the matched value",
 					});
 				}
 				// A wrapped payload (`Option<int?>.some(v)`, generic_arg_wrap)

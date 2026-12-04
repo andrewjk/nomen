@@ -92,6 +92,7 @@ import {
 	is_owning_struct_type,
 	is_owning_struct_type_requiring_move,
 	is_pass_by_value_owning_struct,
+	type_owns_heap,
 } from "./utils/ownership.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1223,6 +1224,19 @@ export default function check_function_call(
 				add_error(
 					status,
 					`'${param_value}' is borrowed from the caller and cannot be moved --> declare the parameter \`mv\``,
+					param.start,
+				);
+			}
+		}
+		// `f(mv res)` of a match case binding: the scrutinee still owns the
+		// payload and frees it at its own scope exit, so the callee would
+		// free it a second time. (A bare `return res` transfers or copies.)
+		if (has_mov_keyword && param_value) {
+			const binding = status.values.findLast((v) => v.name === param_value);
+			if (binding?.case_binding_of && type_owns_heap(binding.type, status)) {
+				add_error(
+					status,
+					`'${param_value}' borrows its payload from ${binding.case_binding_of}, which still owns it, so it cannot be moved --> pass '${param_value}.copy()'`,
 					param.start,
 				);
 			}

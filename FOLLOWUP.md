@@ -893,14 +893,6 @@ wake race.
 
 Each is worked around in ../machine (the workaround sites say so).
 
-- **`mv` of a case binding over a named scrutinee double-frees.** With
-  `const x = run(n)` then `match x { case .ok(res) { return take(mv res) } … }`
-  (`res` an mv-struct payload), `x`'s scope exit frees the payload `take` now
-  owns (`--audit`: stale free, both backends). Over a call scrutinee the
-  match's temp would do the same. A bare `return res` is handled (the payload
-  moves out or is copied), `mv res` into a call isn't: it should mark the case
-  moved out of `x` (like `payload_moved_out`), or be refused with a `.copy()`
-  hint.
 - **`Json.serialize` leaves control characters raw.** Only `"`, `\`, `\n`,
   `\t` and `\r` are escaped, so a string holding ESC (terminal colour codes)
   or other bytes below 0x20 serialises to invalid JSON. They need `\u00XX`.
