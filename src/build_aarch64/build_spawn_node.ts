@@ -1232,6 +1232,8 @@ static int __nomen_deadlock_stuck_locked(int *parked_out) {
 	}
 	pthread_mutex_unlock(&__nomen_io_mu);
 	pthread_mutex_unlock(&__nomen_fq_mu);
+	// A timed park (ChannelSet.wait_for) will wake on its own.
+	if (__nomen_timers_pending()) stuck = 0;
 	*parked_out = parked;
 	return stuck;
 }

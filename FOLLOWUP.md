@@ -1222,11 +1222,12 @@ API is `ch.add_to(set)` (a method on the generic `Channel<T>`) rather than
 `set.add(ch)`. Fix direction: emit a System struct's specialized generic
 methods (and only those) into the user TU on both backends.
 
-## ChannelSet: wait with a timeout
+## Channel: receive with a timeout
 
-`ChannelSet.wait` (and `Channel.receive`) have no deadline form. The
-coroutine park (`__nomen_fiber_waitq_park`) has no timer hookup; a
-`wait_for(ms)` needs the scheduler to wake a parked coroutine at a deadline
-(the netpoller/timer machinery `Coroutine.sleep` uses, if any) and the
-non-coroutine path to use a `pthread_cond_timedwait` deadline instead of
-its 100ms slices.
+`ChannelSet.wait_for(ms)` has a deadline, but `Channel.receive` has no
+`receive_for(ms)` form. The timer machinery is in place
+(`__nomen_fiber_waitq_park_until` in `src/build_common/channel_set_runtime.ts`,
+also the deadlock detector's `__nomen_timers_pending` check), so a
+`receive_for` would call it from the channel's receive loop instead of
+`__nomen_fiber_waitq_park`. Until then, add the one channel to a
+`ChannelSet` and use `wait_for`.

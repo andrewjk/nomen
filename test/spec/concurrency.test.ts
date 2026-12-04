@@ -529,6 +529,19 @@ async {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("a ChannelSet waits with a deadline", () => {
+		const input = `
+var jobs = Channel<int>()
+var ready = ChannelSet()
+const from_jobs = jobs.add_to(ready)
+match ready.wait_for(50) {
+	case .ok(i) -> Console.write_line("job \\{jobs.receive() !! 0}")
+	case .fail(e) -> Console.write_line("nothing yet")
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("sending the wrong element type is an error", () => {
 		const input = `
 pub func main = () {

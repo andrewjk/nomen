@@ -315,7 +315,8 @@ export function stable_list_method(name: string, list: string, args: string[]): 
  *    a bounded channel's capacity is not enforced (a full send would wait
  *    for a receiver that can only run after it);
  *  - `ChannelSet.wait` picks a watched channel holding a message (taking turns),
- *    or `.fail(.closed)` when none does;
+ *    or `.fail(.closed)` when none does; `wait_for` gives `.fail(.timeout)`
+ *    instead while a watched channel is still open;
  *  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates.
  */
 export function concurrency_method(
@@ -372,6 +373,8 @@ export function concurrency_method(
 			switch (name) {
 				case "wait":
 					return `__select_wait(${self})`;
+				case "wait_for":
+					return `__select_wait_for(${self})`;
 			}
 			return undefined;
 		case "Mutex":

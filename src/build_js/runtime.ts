@@ -440,6 +440,15 @@ function __select_wait(select) {
 	return { $tag: 1, err: { $tag: 0 } };
 }
 
+// wait_for: as wait, but with nothing to wait for, an open channel with no
+// message times out at once (ChannelTimeoutError: timeout 0, closed 1).
+function __select_wait_for(select) {
+	const picked = __select_wait(select);
+	if (picked.$tag === 0) return picked;
+	const all_closed = select.chans.every((c) => c.closed);
+	return { $tag: 1, err: { $tag: all_closed ? 1 : 0 } };
+}
+
 function __atomic_fetch_add(atomic, value) {
 	const previous = atomic.word;
 	atomic.word = BigInt.asUintN(64, BigInt(previous) + BigInt(value));

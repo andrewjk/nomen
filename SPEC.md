@@ -5487,6 +5487,21 @@ async {
 `wait` says a message was ready. If other tasks receive from the same channel,
 it may be gone by the time this task receives, and that receive then waits.
 
+`set.wait_for(ms)` is `wait` with a deadline: it returns
+`int ! ChannelTimeoutError`, whose cases are `timeout` (no message within `ms`
+milliseconds), `closed` and `cancelled`. A negative `ms` checks once without
+waiting.
+
+```
+var jobs = Channel<int>()
+var ready = ChannelSet()
+const from_jobs = jobs.add_to(ready)
+match ready.wait_for(50) {
+    case .ok(i) -> Console.write_line("job \{jobs.receive() !! 0}")
+    case .fail(e) -> Console.write_line("nothing yet")
+}
+```
+
 ### Process
 
 `Process` runs other programs. Arguments are a list handed straight to the

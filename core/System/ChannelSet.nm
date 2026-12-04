@@ -12,7 +12,8 @@
  * types; the first added is index 0), then `wait` returns the index of one holding a message,
  * and the caller receives from it. Channels take turns, so a busy one cannot starve the others.
  * `wait` returns `.fail(ChannelError.closed)` once every channel is closed and drained,
- * and `.fail(ChannelError.cancelled)` if the waiting task is cancelled.
+ * and `.fail(ChannelError.cancelled)` if the waiting task is cancelled. `wait_for(ms)` also
+ * gives up after `ms` milliseconds.
  **/
 pub mv struct ChannelSet {
 	/**
@@ -100,6 +101,45 @@ pub mv struct ChannelSet {
 			return .cancelled
 		}
 		return picked
+	}
+
+	/**
+	 * Like `wait`, but gives up after `ms` milliseconds: returns `.fail(.timeout)` if no watched
+	 * channel holds a message by then. `wait_for(0)` only checks, without waiting.
+	 **/
+	pub func wait_for = (self, int ms, out int ! ChannelTimeoutError) {
+		// A negative time only checks, like 0 (the runtime reads it as no deadline).
+		var limit = ms
+		if limit < 0 {
+			limit = 0
+		}
+		const picked = self.pick_for(limit)
+		if picked == -1 {
+			return .closed
+		}
+		if picked == -2 {
+			return .cancelled
+		}
+		if picked < 0 {
+			return .timeout
+		}
+		return picked
+	}
+
+	// The runtime wait with a deadline: an index, -1 (all closed), -2
+	// (cancelled) or -3 (timed out).
+	internal func pick_for = (self, int ms, out int) {
+		#if META.arch == "c" {
+			#raw {
+				return (long)__nomen_select_wait_for((struct nomen_select *)self, (long long)ms);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
+				bl ___nomen_select_wait_for
+			}
+		}
 	}
 
 	// The runtime wait: an index, -1 (all closed) or -2 (cancelled).

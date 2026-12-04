@@ -159,4 +159,112 @@ pub func main = () {
 `;
 		await build_and_check_output(input, "channel_set_cancel", "3\n", true);
 	});
+
+	test("wait_for times out, sees a ready channel, and reports closed", async () => {
+		const input = `import System
+
+func name_of = (ChannelTimeoutError e, out string) {
+	return match e {
+		case .timeout -> "timeout"
+		case .closed -> "closed"
+		case .cancelled -> "cancelled"
+	}
+}
+
+func describe = (ChannelSet set, int ms, out string) {
+	return match set.wait_for(ms) {
+		case .ok(i) -> "ready \\{i}"
+		case .fail(e) -> name_of(e)
+	}
+}
+
+pub func main = () {
+	const a = Channel<int>()
+	const b = Channel<int>()
+	const set = ChannelSet()
+	a.add_to(set)
+	b.add_to(set)
+	Console.write_line(describe(set, 20))
+	b.send(7)
+	Console.write_line(describe(set, 0))
+	const got = b.receive() !! 0
+	a.close()
+	b.close()
+	Console.write_line("\\{got} \\{describe(set, 20)}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"channel_set_wait_for",
+			"timeout\nready 1\n7 closed\n",
+			true,
+			{
+				js: true,
+			},
+		);
+	});
+
+	test("wait_for in a thread wakes on a send before its deadline", async () => {
+		const input = `import System
+
+func late = (Channel<int> ch) {
+	Time.sleep_ms(20)
+	ch.send(5)
+}
+
+pub func main = () {
+	const ch = Channel<int>()
+	const set = ChannelSet()
+	ch.add_to(set)
+	async {
+		Thread(late(ch)).start()
+		const i = set.wait_for(5000) !! -1
+		Console.write_line("\\{i} \\{ch.receive() !! 0}")
+	}
+}
+`;
+		await build_and_check_output(input, "channel_set_wait_for_thread", "0 5\n", true);
+	});
+
+	test("a coroutine's wait_for parks until its deadline or a send", async () => {
+		const input = `import System
+
+func waiter = (Channel<int> ch, Channel<string> log) {
+	const set = ChannelSet()
+	ch.add_to(set)
+	match set.wait_for(30) {
+		case .ok(_) -> log.send("early")
+		case .fail(e) {
+			if e == .timeout {
+				log.send("timed out")
+			}
+		}
+	}
+	const i = set.wait_for(5000) !! -1
+	log.send("ready \\{i} \\{ch.receive() !! 0}")
+}
+
+func late = (Channel<int> ch) {
+	Time.sleep_ms(80)
+	ch.send(9)
+}
+
+pub func main = () {
+	const ch = Channel<int>()
+	const log = Channel<string>()
+	async {
+		Coroutine(waiter(ch, log)).start()
+		Coroutine(late(ch)).start()
+	}
+	Console.write_line(log.receive() !! "")
+	Console.write_line(log.receive() !! "")
+}
+`;
+		await build_and_check_output(
+			input,
+			"channel_set_wait_for_coroutine",
+			"timed out\nready 0 9\n",
+			true,
+		);
+	});
 });

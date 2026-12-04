@@ -58,7 +58,12 @@ targets.
   registers a channel, `set.wait()` returns the index of one holding a
   message (`int ! ChannelError`). While waiting, the set links itself into
   each open, empty channel's `selects` list; a send or close there signals
-  it (channel mutex, then set mutex). No timeout yet (see FOLLOWUP.md).
+  it (channel mutex, then set mutex). `set.wait_for(ms)` adds a deadline
+  (`int ! ChannelTimeoutError`): a thread waits in slices of at most 100ms
+  up to it; a coroutine parks with a `nomen_timer` on its stack, which a
+  lazily started timer thread fires by unlinking the coroutine from the
+  wait list and scheduling it. Pending timers keep the deadlock detector
+  quiet. `Channel.receive` has no deadline form yet (see FOLLOWUP.md).
 - **`Thread`** — the thread spawnable (`core/System/Thread.nm`), a plain
   library mv struct (STRUCT_PLAN_3 Phase R tranche 2 — the shape menu:
   handle fields only) whose launch surface is real methods, not compiler
