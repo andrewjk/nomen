@@ -86,6 +86,7 @@ import { bind_trait_defaults } from "./utils/trait_defaults.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import type_has_equality from "./utils/type_has_equality.ts";
 import type_name from "./utils/type_name.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
 
@@ -3121,6 +3122,14 @@ function substitute_raw_in_node(
 			if (vn.value === `${param}_ENUM_OWNS`) {
 				const en = tables.enums.find((e) => e.name === type && e.has_associated_data);
 				vn.value = en && (en as { is_owning?: boolean }).is_owning ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
+			// T_HAS_EQ: true when `==` is defined on the element, so a generic
+			// body can guard an equality search (`List.contains`) and every
+			// other instantiation folds that arm away.
+			if (vn.value === `${param}_HAS_EQ`) {
+				vn.value = type_has_equality(type, structs, tables) ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
 			}

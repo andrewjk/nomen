@@ -188,6 +188,25 @@ pub mv struct List<T>: Viewable {
 	}
 
 	/**
+	 * Whether the list holds an element equal (`==`) to `value`. The element type must
+	 * define `==` (built-ins, enums, and structs with `#op_eq` or `Equatable`).
+	 **/
+	// `T_HAS_EQ` folds the search away for an element without `==` (the call site
+	// rejects `contains` there), so every instantiation's body still compiles.
+	pub func contains = (self, T value, out bool) {
+		if T_HAS_EQ {
+			var i = 0
+			while i < self.length {
+				if self.items.load(i) == value {
+					return true
+				}
+				i += 1
+			}
+		}
+		return false
+	}
+
+	/**
 	 * Remove the element at index `i` and return it, shifting later elements down by one.
 	 * Panics with "index out of range" when `i` is outside `[0, length)`.
 	 *

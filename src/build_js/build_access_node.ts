@@ -303,6 +303,9 @@ function build_method_call(
 		if (name === "copy" && list_elements_are_boxes(target_stamp, status)) {
 			return `__copy(${expr(target, status)})`;
 		}
+		if (name === "contains" && access.params.length === 1) {
+			return list_contains(target_stamp, expr(target, status), access.params[0], status);
+		}
 		const mapped = list_method(name, expr(target, status), stored_args(access.params, status));
 		if (mapped !== undefined) return mapped;
 	}
@@ -478,6 +481,33 @@ function unsupported(what: string): string {
 
 /** Whether a `List<T>` receiver's elements are `Box<T>`s (the stamped
  *  type args, or the List mono's source args). */
+/**
+ * `List<T>.contains(v)`: a search with the element's `==` — the struct's own
+ * `eq`/`ne` (`#op_eq`, `Equatable`), tag + payload for an enum, and strict
+ * equality for the built-ins (bigint, string, bool).
+ */
+function list_contains(
+	list_type: Type | undefined,
+	list: string,
+	value: BaseNode,
+	status: BuildStatus,
+): string {
+	const structs = [...status.structs, ...status.library_structs];
+	const mono = list_type?.type_args?.length
+		? undefined
+		: structs.find((s) => s.name === list_type?.name);
+	const elem = (list_type?.type_args?.[0] ?? mono?.source_type_args?.[0])?.name ?? "";
+	const v = expr(value, status);
+	const struct = structs.find((s) => s.name === elem && !s.is_simple_type);
+	const eq = struct?.functions.find((f) => f.name === "eq");
+	const ne = struct?.functions.find((f) => f.name === "ne");
+	let test = "(__x === __v)";
+	if (eq) test = `${method_label(elem, "eq")}(__x, __v)`;
+	if (!eq && ne) test = `(!${method_label(elem, "ne")}(__x, __v))`;
+	if (status.enums.some((e) => e.name === elem)) test = "__enum_eq(__x, __v)";
+	return `((__v) => ${list}.some((__x) => ${test}))(${v})`;
+}
+
 function list_elements_are_boxes(list_type: Type | undefined, status: BuildStatus): boolean {
 	const structs = [...status.structs, ...status.library_structs];
 	const mono = list_type?.type_args?.length

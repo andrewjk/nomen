@@ -73,6 +73,7 @@ import { enforce_detach_owns_captures, enforce_root_not_frozen } from "./utils/s
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import type_has_equality from "./utils/type_has_equality.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { view_fields_invalidated } from "./utils/view_fields.ts";
 
@@ -1330,6 +1331,25 @@ export function check_access_function_node(
 					`the source and the copy — each list frees them on destroy (a double free). ` +
 					`Nomen has no auto-clone: keep one mv list and index into it, ` +
 					`or clone the elements into fresh instances.`,
+				node.start,
+			);
+			return false;
+		}
+	}
+
+	// `List<T>.contains` searches with `==`, so the element must define it
+	// (the body's `T_HAS_EQ` guard folds the search away otherwise).
+	if (node.name === "contains" && node.params.length === 1) {
+		const elem_name =
+			target_type.name === "List"
+				? target_type.type_args?.[0]?.name
+				: struct?.name.startsWith("List_")
+					? struct.source_type_args?.[0]?.name
+					: undefined;
+		if (elem_name && !type_has_equality(elem_name, status.structs, status)) {
+			add_error(
+				status,
+				`List<${elem_name}>.contains() compares elements with '==', which '${elem_name}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
 				node.start,
 			);
 			return false;

@@ -328,7 +328,8 @@ function is_unchecked_constant_condition(cond: BaseNode | undefined, status: Che
 			value === `${tp}_IS_NUMBER` ||
 			value === `${tp}_TAKES_OWNERSHIP` ||
 			value === `${tp}_ENUM_OWNS` ||
-			value === `${tp}_BOX_OWNS`
+			value === `${tp}_BOX_OWNS` ||
+			value === `${tp}_HAS_EQ`
 		)
 			return true;
 	}

@@ -30,7 +30,8 @@ export default function type_from_value(
 			value === `${tp}_IS_NUMBER` ||
 			value === `${tp}_TAKES_OWNERSHIP` ||
 			value === `${tp}_ENUM_OWNS` ||
-			value === `${tp}_BOX_OWNS`
+			value === `${tp}_BOX_OWNS` ||
+			value === `${tp}_HAS_EQ`
 		) {
 			const in_library = status.stack.some(
 				(n) => n.node_type === "func" && (n as { is_library?: boolean }).is_library,
