@@ -1790,4 +1790,52 @@ var verbose = true
 `;
 		await build_and_check_output(input, "root_var_hoisted", "16 15\n", true, { js: true });
 	});
+
+	test("forwarding a null nullable struct keeps the null", async () => {
+		// aarch64 returned a non-null garbage value when \`glue\` forwarded
+		// \`classify\`'s null (fixed with the nullable-call-return forwarding).
+		const input = `
+import System
+
+mv struct ApiError {
+	mv string code
+	mv string message
+	var int status
+}
+
+func classify = (int status, view string body, out ApiError?) {
+	if status >= 400 {
+		return ApiError(body.to_string(), "bad", status)
+	}
+	return null
+}
+
+func glue = (int status, view string body, bool stripe, out ApiError?) {
+	if stripe {
+		return classify(status, body)
+	}
+	return null
+}
+
+pub func main = () {
+	var i = 0
+	while i < 2; i += 1 {
+		const a = glue(200, "ok", true)
+		const b = glue(404, "nf", true)
+		const c = glue(500, "x", false)
+		Console.write_line("\\{a == null} \\{b == null} \\{c == null}")
+		if b != null {
+			Console.write_line(b.code + " \\{b.status}")
+		}
+	}
+}
+`;
+		await build_and_check_output(
+			input,
+			"forward_null_nullable",
+			"true false true\nnf 404\ntrue false true\nnf 404\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
