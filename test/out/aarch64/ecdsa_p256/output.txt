@@ -1,0 +1,6 @@
+supported true
+sec1 64 true false true
+pkcs8 64 true true
+openssl true false
+public key true
+malformed false false

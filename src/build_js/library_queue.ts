@@ -31,6 +31,7 @@ const NATIVE_TYPES = new Set([
 	"Buffer",
 	"Channel",
 	"Console",
+	"CryptoOs",
 	"Fiber",
 	"Format",
 	"List",

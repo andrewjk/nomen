@@ -37,10 +37,12 @@ const __exit = (code) => {
 	throw new Error("__nomen_exit:" + code);
 };
 // No processes in a browser: System.Process reports ProcessError.unsupported.
-const __node = null;`
+const __node = null;
+const __crypto = null;`
 			: `import { spawnSync } from "node:child_process";
 import { accessSync, constants as fs_constants, readFileSync, statSync } from "node:fs";
 import { constants as os_constants } from "node:os";
+import { createPrivateKey, createPublicKey, sign as crypto_sign, verify as crypto_verify } from "node:crypto";
 
 const __out = (s) => process.stdout.write(String(s));
 const __stderr = (s) => process.stderr.write(String(s));
@@ -53,7 +55,9 @@ const __read_stdin = () => {
 };
 const __exit = (code) => process.exit(code);
 // What System.Process needs from Node (null on the browser target).
-const __node = { spawnSync, accessSync, statSync, fs_constants, os_constants, env: process.env };`;
+const __node = { spawnSync, accessSync, statSync, fs_constants, os_constants, env: process.env };
+// What System::Crypto needs from Node (null on the browser target).
+const __crypto = { createPrivateKey, createPublicKey, sign: crypto_sign, verify: crypto_verify };`;
 
 	return `${header}
 
@@ -572,6 +576,33 @@ function __skip(what) {
 		__stderr("js backend: skipping unavailable feature: " + what + "\\n");
 	}
 	return undefined;
+}
+
+// --- Crypto (System.CryptoOs primitives) -----------------------------------
+// p256(op, key, message, signature): op 0 signs (DER signature), 1
+// verifies ("1" if valid), 2 asks whether crypto is available ("1"). The
+// key is the public point (65 bytes), then for signing the 32-byte scalar.
+// Strings are byte strings, one char per byte.
+function __crypto_p256(op, key, message, signature) {
+	if (!__crypto) return "";
+	const kind = Number(op);
+	if (kind === 2) return "1";
+	if (key.length < 65) return "";
+	const point = key.slice(0, 65);
+	const scalar = key.slice(65);
+	const b64url = (s) => Buffer.from(s, "latin1").toString("base64url");
+	const jwk = { kty: "EC", crv: "P-256", x: b64url(point.slice(1, 33)), y: b64url(point.slice(33)) };
+	try {
+		const data = Buffer.from(message, "latin1");
+		if (kind === 0) {
+			const key = __crypto.createPrivateKey({ key: { ...jwk, d: b64url(scalar) }, format: "jwk" });
+			return __crypto.sign("sha256", data, key).toString("latin1");
+		}
+		const key = __crypto.createPublicKey({ key: jwk, format: "jwk" });
+		return __crypto.verify("sha256", data, key, Buffer.from(signature, "latin1")) ? "1" : "";
+	} catch (e) {
+		return "";
+	}
 }
 
 // --- Process (System.ProcessOs primitives) ---------------------------------

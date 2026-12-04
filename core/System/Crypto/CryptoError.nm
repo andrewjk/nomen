@@ -1,0 +1,14 @@
+/**
+ * Why a System::Crypto operation failed.
+ *
+ * `invalid_key` — the key isn't a PEM-encoded P-256 key of the kind the call
+ * needs (or its PEM, DER or curve is wrong).
+ * `unsupported` — this target has no platform crypto to call (the browser
+ * JS target, or Linux without OpenSSL's libcrypto).
+ * `failed` — the platform crypto library refused the operation.
+ **/
+pub error CryptoError {
+	case invalid_key
+	case unsupported
+	case failed
+}

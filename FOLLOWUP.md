@@ -904,12 +904,6 @@ noted.
 
 - No float<->bits cast (needed for protobuf doubles) and no `string.split`. (Still so
   on 2026-12-04.)
-## distilled-nomen port: more issues (2026-12-04)
-
-Found while porting the remaining Distilled providers (~/Source/distilled-nomen).
-
-- **System gaps**: System::Crypto has no ECDSA (needed for Coinbase's JWT auth).
-
 ## Loop bodies see first-iteration facts
 
 `check_while_loop_node` / `check_for_loop_node` check the body once, in a
@@ -964,3 +958,15 @@ pub func main = () {
 ```
 
 `Env.has` binds first to avoid it.
+
+## aarch64: raw-C companion functions with more than eight argument registers crash
+
+`CryptoOs.p256` (core/System/Crypto/CryptoOs.nm) first took `(int op, string,
+string, string, string)`: nine argument registers once each string is its
+(ptr, len) pair. On aarch64 the body is compiled into the companion C file, and
+the call segfaulted inside it (`memmove` on a pointer of 0x46, which looks like
+a length landing in a pointer slot). The C and JS backends were fine. Packing
+the key into one string (three strings, seven registers) fixed it, so the
+asm-side call probably doesn't spill arguments to the stack the way AAPCS64
+(and the C compiler on the companion side) expects. Seen 2026-12-04, not
+reduced further: user code can't write `#raw`, so a repro needs a System probe.

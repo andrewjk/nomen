@@ -149,6 +149,9 @@ function build_method_call(
 				(arg_exprs) => `__proc_${name}(${arg_exprs.join(", ")})`,
 			);
 		}
+		// System::Crypto's platform primitive, over node:crypto
+		// (`__crypto_*` in runtime.ts).
+		if (target_type === "CryptoOs") return `__crypto_${name}(${args.join(", ")})`;
 		const static_concurrency = concurrency_method(
 			library_base_name(target_type),
 			name,

@@ -1,0 +1,419 @@
+// ECDSA over NIST P-256 with SHA-256 (JWS "ES256"). The keys are read from
+// PEM here, in Nomen; the signing itself is the platform's (CryptoOs):
+// Security.framework on macOS, OpenSSL's libcrypto on Linux, node:crypto on
+// the JS target. Signatures are the raw 64-byte r || s that JWS/JWT uses;
+// the DER form the platforms speak is converted at the boundary.
+
+/**
+ * ECDSA P-256 / SHA-256 signatures (JWS `ES256`) — `sign` with a PEM private key, `verify` with a PEM public key
+ *
+ *	const pem = "-----BEGIN EC PRIVATE KEY-----\n…\n-----END EC PRIVATE KEY-----\n"
+ *	const input = "\{header}.\{payload}"
+ *	match EcdsaP256.sign(pem, input) {
+ *		case .ok(signature) -> Console.write(input + "." + Base64.encode_url(signature))
+ *		case .fail(e) -> Console.write("can't sign")
+ *	}
+ *	if EcdsaP256.verify(public_pem, input, signature) {
+ *		Console.write("authentic")
+ *	}
+ *
+ * Private keys are PEM, either SEC1 (`BEGIN EC PRIVATE KEY`, what
+ * `openssl ecparam -genkey` and Coinbase's API keys use) or unencrypted
+ * PKCS#8 (`BEGIN PRIVATE KEY`), and must carry their public key (both
+ * tools write it). Public keys are PEM SubjectPublicKeyInfo
+ * (`BEGIN PUBLIC KEY`); `verify` also accepts a private key, checking with
+ * its public half. Messages and signatures are bytes in a `string`.
+ *
+ * ECDSA signatures are randomized: signing the same message twice gives
+ * different signatures, each of which verifies.
+ **/
+pub struct EcdsaP256 {
+	// Sign message with a PEM P-256 private key, returning the raw 64-byte
+	// r || s signature.
+	pub func sign = (view string private_key_pem, view string message, out string ! CryptoError) {
+		const key = ecdsa_private_key(private_key_pem)
+		if key.length != 97 {
+			return .invalid_key
+		}
+		const der = CryptoOs.p256(0, key, message.to_string(), "")
+		if der.length == 0 {
+			if !EcdsaP256.is_supported() {
+				return .unsupported
+			}
+			return .failed
+		}
+		const raw = ecdsa_der_to_raw(der)
+		if raw.length != 64 {
+			return .failed
+		}
+		return raw
+	}
+
+	// Is signature (raw 64-byte r || s) a valid signature of message under
+	// the PEM P-256 public key (or the public half of a private key)? False
+	// for a malformed key or signature, or a target without platform crypto.
+	pub func verify = (view string public_key_pem, view string message, view string signature, out bool) {
+		const point = ecdsa_public_point(public_key_pem)
+		if point.length != 65 {
+			return false
+		}
+		const der = ecdsa_raw_to_der(signature)
+		if der.length == 0 {
+			return false
+		}
+		return CryptoOs.p256(1, point, message.to_string(), der).length > 0
+	}
+
+	// Can this target sign and verify? False on the browser JS target, and
+	// on Linux without OpenSSL's libcrypto.
+	pub func is_supported = (out bool) {
+		return CryptoOs.p256(2, "", "", "").length > 0
+	}
+}
+
+// AlgorithmIdentifier contents for an EC key on P-256: the id-ecPublicKey
+// OID, then the prime256v1 OID.
+func ecdsa_p256_algorithm = (out string) {
+	return "\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07"
+}
+
+// The prime256v1 OID as a DER TLV.
+func ecdsa_p256_curve = (out string) {
+	return "\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07"
+}
+
+// The label of the first PEM block ("PUBLIC KEY", …), or "".
+func ecdsa_pem_label = (view string pem, out string) {
+	const begin = pem.index_of("-----BEGIN ")
+	if begin < 0 {
+		return ""
+	}
+	const stop = pem.index_of_from("-----", begin + 11)
+	if stop < 0 {
+		return ""
+	}
+	return pem.substring(begin + 11, stop)
+}
+
+// The DER bytes of the first PEM block, or "".
+func ecdsa_pem_der = (view string pem, out string) {
+	const begin = pem.index_of("-----BEGIN ")
+	if begin < 0 {
+		return ""
+	}
+	const body = pem.index_of_from("-----", begin + 11)
+	if body < 0 {
+		return ""
+	}
+	const end = pem.index_of_from("-----END", body + 5)
+	if end < 0 {
+		return ""
+	}
+	// Decode the base64, skipping line breaks; stop at the padding.
+	var sb = StringBuilder()
+	var acc = 0
+	var bits = 0
+	var i = body + 5
+	while i < end; i += 1 {
+		const c = pem.char_code_at_or(i, 0)
+		if c == 61 {
+			break
+		}
+		const v = ecdsa_base64_value(c)
+		if v == -2 {
+			return ""
+		}
+		if v >= 0 {
+			acc = ((acc << 6) | v) & 0xFFFF
+			bits += 6
+			if bits >= 8 {
+				bits -= 8
+				sb.append_char(((acc >> bits) & 0xFF) as char)
+			}
+		}
+	}
+	return sb.to_string()
+}
+
+// The value of a standard-alphabet base64 character: -1 for whitespace
+// (skipped), -2 for anything else.
+func ecdsa_base64_value = (int c, out int) {
+	switch {
+		case c >= 65 && c <= 90 {
+			return c - 65
+		}
+		case c >= 97 && c <= 122 {
+			return c - 71
+		}
+		case c >= 48 && c <= 57 {
+			return c + 4
+		}
+		case c == 43 {
+			return 62
+		}
+		case c == 47 {
+			return 63
+		}
+		case c <= 32 {
+			return -1
+		}
+	}
+	return -2
+}
+
+// The tag of the DER TLV at pos, or -1.
+func ecdsa_der_tag = (view string der, int pos, out int) {
+	if pos < 0 || pos >= der.length {
+		return -1
+	}
+	return der.char_code_at_or(pos, -1)
+}
+
+// Where the value of the DER TLV at pos starts, or -1 if the TLV is
+// malformed or runs past the end.
+func ecdsa_der_value = (view string der, int pos, out int) {
+	if pos < 0 || pos + 2 > der.length {
+		return -1
+	}
+	var len = der.char_code_at_or(pos + 1, 0)
+	var start = pos + 2
+	if len >= 0x80 {
+		const count = len & 0x7f
+		if count < 1 || count > 3 || start + count > der.length {
+			return -1
+		}
+		len = 0
+		while start < pos + 2 + count; start += 1 {
+			len = (len << 8) | der.char_code_at_or(start, 0)
+		}
+	}
+	if start + len > der.length {
+		return -1
+	}
+	return start
+}
+
+// Where the DER TLV at pos ends (the next TLV starts), or -1.
+func ecdsa_der_end = (view string der, int pos, out int) {
+	const start = ecdsa_der_value(der, pos)
+	if start < 0 {
+		return -1
+	}
+	var len = der.char_code_at_or(pos + 1, 0)
+	if len >= 0x80 {
+		len = 0
+		var i = pos + 2
+		while i < start; i += 1 {
+			len = (len << 8) | der.char_code_at_or(i, 0)
+		}
+	}
+	return start + len
+}
+
+// The uncompressed point (65 bytes, 04 || X || Y) in the DER BIT STRING at
+// pos, or "".
+func ecdsa_der_point = (view string der, int pos, out string) {
+	if ecdsa_der_tag(der, pos) != 0x03 {
+		return ""
+	}
+	const bits = ecdsa_der_value(der, pos)
+	const end = ecdsa_der_end(der, pos)
+	if bits < 0 || end - bits != 66 {
+		return ""
+	}
+	// No unused bits, then the uncompressed form.
+	if der.char_code_at_or(bits, 1) != 0 || der.char_code_at_or(bits + 1, 0) != 4 {
+		return ""
+	}
+	return der.substring(bits + 1, end)
+}
+
+// The P-256 key in a PEM private key: its public point (65 bytes) followed
+// by its scalar (32 bytes), or "".
+func ecdsa_private_key = (view string pem, out string) {
+	const label = ecdsa_pem_label(pem)
+	const der = ecdsa_pem_der(pem)
+	if der.length == 0 {
+		return ""
+	}
+	if label == "EC PRIVATE KEY" {
+		return ecdsa_sec1_key(der)
+	}
+	if label == "PRIVATE KEY" {
+		return ecdsa_pkcs8_key(der)
+	}
+	return ""
+}
+
+// PrivateKeyInfo ::= SEQUENCE { INTEGER 0, AlgorithmIdentifier,
+// OCTET STRING (an ECPrivateKey) }
+func ecdsa_pkcs8_key = (view string der, out string) {
+	const seq = ecdsa_der_value(der, 0)
+	if ecdsa_der_tag(der, 0) != 0x30 || ecdsa_der_tag(der, seq) != 0x02 {
+		return ""
+	}
+	const alg = ecdsa_der_end(der, seq)
+	const alg_value = ecdsa_der_value(der, alg)
+	const alg_end = ecdsa_der_end(der, alg)
+	if ecdsa_der_tag(der, alg) != 0x30 || alg_value < 0 {
+		return ""
+	}
+	if der.substring(alg_value, alg_end) != ecdsa_p256_algorithm() {
+		return ""
+	}
+	const inner = ecdsa_der_value(der, alg_end)
+	const inner_end = ecdsa_der_end(der, alg_end)
+	if ecdsa_der_tag(der, alg_end) != 0x04 || inner < 0 {
+		return ""
+	}
+	return ecdsa_sec1_key(der.substring(inner, inner_end))
+}
+
+// ECPrivateKey ::= SEQUENCE { INTEGER 1, OCTET STRING scalar,
+// [0] curve OPTIONAL, [1] BIT STRING point OPTIONAL }
+func ecdsa_sec1_key = (view string der, out string) {
+	const seq = ecdsa_der_value(der, 0)
+	const seq_end = ecdsa_der_end(der, 0)
+	if ecdsa_der_tag(der, 0) != 0x30 || ecdsa_der_tag(der, seq) != 0x02 {
+		return ""
+	}
+	const scalar_tlv = ecdsa_der_end(der, seq)
+	const scalar = ecdsa_der_value(der, scalar_tlv)
+	const scalar_end = ecdsa_der_end(der, scalar_tlv)
+	if ecdsa_der_tag(der, scalar_tlv) != 0x04 || scalar < 0 || scalar_end - scalar > 32 {
+		return ""
+	}
+	var point = ""
+	var pos = scalar_end
+	while pos < seq_end {
+		const tag = ecdsa_der_tag(der, pos)
+		const value = ecdsa_der_value(der, pos)
+		const next = ecdsa_der_end(der, pos)
+		if value < 0 {
+			return ""
+		}
+		if tag == 0xa0 && der.substring(value, next) != ecdsa_p256_curve() {
+			return ""
+		}
+		if tag == 0xa1 {
+			point = ecdsa_der_point(der, value)
+		}
+		pos = next
+	}
+	if point.length != 65 {
+		return ""
+	}
+	var sb = StringBuilder()
+	sb.append_string_view(point)
+	var pad = 32 - (scalar_end - scalar)
+	while pad > 0; pad -= 1 {
+		sb.append_char(0 as char)
+	}
+	sb.append_string(der.substring(scalar, scalar_end))
+	return sb.to_string()
+}
+
+// The public point (65 bytes) of a PEM public key (SubjectPublicKeyInfo
+// ::= SEQUENCE { AlgorithmIdentifier, BIT STRING }), or of a PEM private
+// key's public half; "" if it isn't a P-256 key.
+func ecdsa_public_point = (view string pem, out string) {
+	if ecdsa_pem_label(pem) != "PUBLIC KEY" {
+		const key = ecdsa_private_key(pem)
+		if key.length != 97 {
+			return ""
+		}
+		return key.substring(0, 65)
+	}
+	const der = ecdsa_pem_der(pem)
+	const alg = ecdsa_der_value(der, 0)
+	if ecdsa_der_tag(der, 0) != 0x30 || ecdsa_der_tag(der, alg) != 0x30 {
+		return ""
+	}
+	const alg_value = ecdsa_der_value(der, alg)
+	const alg_end = ecdsa_der_end(der, alg)
+	if alg_value < 0 || der.substring(alg_value, alg_end) != ecdsa_p256_algorithm() {
+		return ""
+	}
+	return ecdsa_der_point(der, alg_end)
+}
+
+// A DER ECDSA-Sig-Value (SEQUENCE { INTEGER r, INTEGER s }) as raw
+// r || s (64 bytes), or "".
+func ecdsa_der_to_raw = (view string der, out string) {
+	const r = ecdsa_der_value(der, 0)
+	if ecdsa_der_tag(der, 0) != 0x30 || ecdsa_der_tag(der, r) != 0x02 {
+		return ""
+	}
+	const s = ecdsa_der_end(der, r)
+	if ecdsa_der_tag(der, s) != 0x02 {
+		return ""
+	}
+	const r_bytes = ecdsa_fixed32(der, ecdsa_der_value(der, r), s)
+	const s_bytes = ecdsa_fixed32(der, ecdsa_der_value(der, s), ecdsa_der_end(der, s))
+	if r_bytes.length != 32 || s_bytes.length != 32 {
+		return ""
+	}
+	return r_bytes + s_bytes
+}
+
+// The big-endian number der[start..end] as exactly 32 bytes, or "" if it
+// doesn't fit.
+func ecdsa_fixed32 = (view string der, int start, int end, out string) {
+	if start < 0 || end < start {
+		return ""
+	}
+	var i = start
+	while i < end && der.char_code_at_or(i, 0) == 0; i += 1 {
+	}
+	if end - i > 32 {
+		return ""
+	}
+	var sb = StringBuilder()
+	var pad = 32 - (end - i)
+	while pad > 0; pad -= 1 {
+		sb.append_char(0 as char)
+	}
+	while i < end; i += 1 {
+		sb.append_char(der.char_code_at_or(i, 0) as char)
+	}
+	return sb.to_string()
+}
+
+// Raw r || s (64 bytes) as a DER ECDSA-Sig-Value, or "".
+func ecdsa_raw_to_der = (view string raw, out string) {
+	if raw.length != 64 {
+		return ""
+	}
+	const r = ecdsa_der_integer(raw, 0)
+	const s = ecdsa_der_integer(raw, 32)
+	var sb = StringBuilder()
+	sb.append_char(0x30 as char)
+	sb.append_char((r.length + s.length) as char)
+	sb.append_string_view(r)
+	sb.append_string_view(s)
+	return sb.to_string()
+}
+
+// The 32-byte big-endian number at raw[start..] as a minimal, positive DER
+// INTEGER.
+func ecdsa_der_integer = (view string raw, int start, out string) {
+	var i = start
+	while i < start + 31 && raw.char_code_at_or(i, 0) == 0; i += 1 {
+	}
+	// A leading zero byte keeps a high first bit from reading as negative.
+	const sign_pad = raw.char_code_at_or(i, 0) >= 0x80
+	var len = start + 32 - i
+	if sign_pad {
+		len += 1
+	}
+	var sb = StringBuilder()
+	sb.append_char(2 as char)
+	sb.append_char(len as char)
+	if sign_pad {
+		sb.append_char(0 as char)
+	}
+	while i < start + 32; i += 1 {
+		sb.append_char(raw.char_code_at_or(i, 0) as char)
+	}
+	return sb.to_string()
+}

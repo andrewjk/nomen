@@ -5031,6 +5031,7 @@ reference):
 | [Text::Hex](core/System/Text/Hex.nm)                   | hex (base16) `encode`/`decode` of bytes, e.g. digests                    |
 | [Crypto::Sha256](core/System/Crypto/Sha256.nm)         | SHA-256 digests — incremental `update`/`finish` or one-shot `hash`       |
 | [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm) | HMAC-SHA256 tags — one-shot `sign`/`verify`, or `update`/`finish`        |
+| [Crypto::EcdsaP256](core/System/Crypto/EcdsaP256.nm)   | ECDSA P-256 / SHA-256 (ES256) — `sign` with a PEM private key, `verify`  |
 | [Buffer](core/System/Buffer.nm)                        | internal growable slab — the backing store containers delegate to        |
 | [File](core/System/Stream/File.nm)                     | file handle for reading and writing, plus static one-shot helpers        |
 | [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                          |
