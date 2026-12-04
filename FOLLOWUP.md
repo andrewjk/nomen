@@ -936,17 +936,6 @@ explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
-## Private access isn't checked inside a generic body
-
-`pub func thrice<T> = (T x, out int) { return Neon::Codec::hex_digit(x) * 3 }` in
-`Neon` calls `Neon::Codec`'s unmarked `hex_digit` and compiles; the same call in a
-non-generic function is "Can't access private function". The generic's body is
-only checked as a specialization, and `is_mono_body_recheck` skips the scope gate
-(check_function_call.ts). Related: unmarked functions are namespace-scoped (see
-NOMEN_AGENTS.md), so same-named helpers in two files of one namespace collide
-with "Function already declared"; making them file-scoped would be a language
-change.
-
 ## Same name imported from two namespaces resolves silently
 
 With per-namespace tables, a bare `Pair` in a file that imports both `Neon` and

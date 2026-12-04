@@ -390,9 +390,13 @@ export default function check_function_call(
 	// package; unmarked functions only from the namespace and its descendants.
 	// Trusted (`allow_internal`) builds keep pre-scoping access to library
 	// internals.
-	if (!status.allow_internal && !status.is_mono_body_recheck) {
-		// A monomorphized body's substituted calls were gated at the call
-		// site — the generated body itself is compiler glue.
+	// A monomorphized body's METHOD calls go through the substituted type
+	// (gated at the instantiation site — the generated body is compiler
+	// glue), as do its constructions (`T()`, or a synthesized default);
+	// its other free-function calls name the same callee in every
+	// specialization, so they are gated like any other body's.
+	const free_call = node.node_type === "func_call" && !target_type && func.name !== "#init";
+	if (!status.allow_internal && (!status.is_mono_body_recheck || free_call)) {
 		const ctx = accessor_context(status);
 		if (ctx) {
 			const { ns: accessor_ns, imports, roots } = ctx;

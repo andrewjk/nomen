@@ -192,6 +192,30 @@ internal func widget_helper = (out int) {
 		expect(errors).toContain("Can't access private function: Secret");
 	});
 
+	test("a generic body's free calls are scope-checked", () => {
+		const dir = "/virtual/proj";
+		const main = `// file://${dir}/main.nm
+import System
+import Neon
+
+pub func main = () {
+	Console.write_line(Neon::thrice(2).to_string())
+}
+// file://${dir}/Neon/a.nm
+import Neon::Codec
+
+pub func thrice<T> = (T x, out int) {
+	return Neon::Codec::hex_digit(3) * 3
+}
+// file://${dir}/Neon/Codec/b.nm
+func hex_digit = (int x, out int) {
+	return x
+}
+`;
+		const errors = errors_of(main, `${dir}/main.nm`);
+		expect(errors.filter((e) => e === "Can't access private function: hex_digit")).toHaveLength(1);
+	});
+
 	test("a child namespace uses its parent's unmarked items", () => {
 		const dir = "/virtual/proj";
 		const main = `// file://${dir}/main.nm
