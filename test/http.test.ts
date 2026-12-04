@@ -182,6 +182,71 @@ pub func main = () {
 			audit: false,
 		});
 	});
+	test("set_header sends custom headers and a caller-chosen content type", async () => {
+		const input = `import System
+import System::Stream
+
+func serve_echo = (ref Tcp listener) {
+	var conn = listener.accept()
+	if conn.fd < 0 {
+		return
+	}
+	var req = ""
+	var done = false
+	while !done {
+		const chunk = conn.recv(512)
+		if chunk.length == 0 {
+			done = true
+		} else {
+			req = req + chunk
+			if req.contains("}") {
+				done = true
+			}
+		}
+	}
+	var lines = ""
+	for line of ["content-type: application/json", "x-api-key: k2", "authorization: bearer t", "x-gone: 1", "application/x-www-form"] {
+		if req.to_lowercase().contains(line) {
+			lines = lines + line + ";"
+		}
+	}
+	conn.send("HTTP/1.1 200 OK\\r\\nContent-Length: \\{lines.length}\\r\\n\\r\\n" + lines)
+	conn.close()
+}
+
+pub func main = () {
+	var listener = Tcp.listen(18095, 16)
+	if listener.fd < 0 {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		var handler = Fiber(serve_echo(ref listener)).start()
+		var h = Http()
+		h.set_header("Content-Type", "application/json")
+		h.set_header("X-Api-Key", "k1")
+		h.set_header("x-api-key", "k2")
+		h.set_header("Authorization", "Bearer t\\r\\nX-Evil: 1")
+		h.set_header("X-Gone", "1")
+		h.remove_header("x-gone")
+		match h.post("http://127.0.0.1:18095/v1", "{\\"a\\":1}") {
+			case .ok(body) -> Console.write_line(body)
+			case .fail(e) -> Console.write_line("error")
+		}
+		Console.write_line("\\{h.status} \\{h.has_header("content-type")} \\{h.has_header("x-gone")}")
+		handler.wait()
+	}
+	listener.close()
+}
+`;
+		await build_and_check_output(
+			input,
+			"http_custom_headers",
+			"content-type: application/json;x-api-key: k2;authorization: bearer t;\n200 true false\n",
+			true,
+			{ audit: true },
+		);
+	});
 });
 
 // https:// runs over Tls (System/Stream/Tls.nm) — the platform's TLS:

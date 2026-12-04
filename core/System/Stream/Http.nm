@@ -10,9 +10,19 @@
  *
  * URLs may carry an explicit port (`http://host:8080/path`); the default is
  * 80 (443 for `https://`) and the default path is `/`. `post` sends `body` with a
- * `Content-Type: application/x-www-form-urlencoded` header and a matching
- * `Content-Length`; only the response body (after the blank header/body
- * separator line) is returned.
+ * matching `Content-Length` and, unless a `Content-Type` header has been set, a
+ * `Content-Type: application/x-www-form-urlencoded` header; only the response body
+ * (after the blank header/body separator line) is returned.
+ *
+ * `set_header` adds a header to every later request (replacing one of the same name),
+ * so a JSON API call looks like:
+ *
+ * ```
+ * var h = Http()
+ * h.set_header("Content-Type", "application/json")
+ * h.set_header("Authorization", "Bearer \{token}")
+ * const reply = h.post("https://api.example.com/v1/items", "{\"name\":\"x\"}")
+ * ```
  *
  * ```
  * var h = Http()
@@ -24,7 +34,7 @@
  * ```
  **/
 // Every wait rides Tcp's netpoller hook (see ASYNC.md Phase 3).
-pub struct Http {
+pub mv struct Http {
 	/**
 	 * The HTTP status code of the most recent response (e.g. 200), or 0 when the request
 	 * failed.
@@ -40,6 +50,77 @@ pub struct Http {
 	// Mirrors Tcp's codes on the connect path; the Result-returning wrappers
 	// map it to HttpError.
 	internal var last_error = 0
+
+	/**
+	 * The headers `set_header` added, each line ending in CRLF (internal).
+	 **/
+	internal var mv string extra_headers = ""
+
+	/**
+	 * Send the header `name: value` with every later request, replacing any header of the
+	 * same name (matched without regard to case) set before. CR and LF characters are
+	 * dropped from both, so a value can't smuggle in another header.
+	 **/
+	pub func set_header = (ref self {extra_headers}, string name, string value) {
+		const line = Http.single_line(name) + ": " + Http.single_line(value) + "\r\n"
+		self.extra_headers = Http.without_header(self.extra_headers, name) + line
+	}
+
+	/**
+	 * Stop sending the header `name` (matched without regard to case).
+	 **/
+	pub func remove_header = (ref self {extra_headers}, string name) {
+		self.extra_headers = Http.without_header(self.extra_headers, name)
+	}
+
+	/**
+	 * Stop sending every header `set_header` added.
+	 **/
+	pub func clear_headers = (ref self {extra_headers}) {
+		self.extra_headers = ""
+	}
+
+	/**
+	 * Whether a header named `name` (matched without regard to case) has been set.
+	 **/
+	pub func has_header = (self, string name, out bool) {
+		return Http.without_header(self.extra_headers, name).length != self.extra_headers.length
+	}
+
+	/**
+	 * `text` with every CR and LF removed.
+	 **/
+	internal func single_line = (string text, mv out string) {
+		return text.replace_all("\r", "").replace_all("\n", "")
+	}
+
+	/**
+	 * `headers` (CRLF-terminated lines) without the lines whose name is `name`, matched
+	 * without regard to case.
+	 **/
+	internal func without_header = (string headers, string name, mv out string) {
+		const wanted = name.trim().to_lowercase()
+		var kept = ""
+		var start = 0
+		while start < headers.length {
+			var end = headers.index_of_from("\r\n", start)
+			if end < 0 {
+				end = headers.length
+			}
+			const colon = headers.index_of_from(":", start)
+			var keep = true
+			if colon > start && colon < end {
+				if headers.substring(start, colon).trim().to_lowercase() == wanted {
+					keep = false
+				}
+			}
+			if keep {
+				kept = kept + headers.substring(start, end) + "\r\n"
+			}
+			start = end + 2
+		}
+		return kept
+	}
 
 	/**
 	 * The `HttpError` case for an internal failure code.
@@ -111,9 +192,12 @@ pub struct Http {
 		}
 
 		// Build the request head.
-		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n"
+		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n" + self.extra_headers
 		if method.starts_with("P") {
-			request = request + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: \{body.length}\r\n\r\n" + body
+			if !self.has_header("Content-Type") {
+				request = request + "Content-Type: application/x-www-form-urlencoded\r\n"
+			}
+			request = request + "Content-Length: \{body.length}\r\n\r\n" + body
 		} else {
 			request = request + "\r\n"
 		}
@@ -183,7 +267,8 @@ pub struct Http {
 	}
 
 	/**
-	 * Send a POST request to `url` with `body` as a form-encoded payload. `.ok(body)` with
+	 * Send a POST request to `url` with `body` as its payload (form-encoded unless a
+	 * `Content-Type` header has been set). `.ok(body)` with
 	 * the response body (and `status` set), or `.fail(HttpError)` (with `status` 0).
 	 **/
 	pub func post = (ref self {}, string url, string body, out Result<string, HttpError>) {

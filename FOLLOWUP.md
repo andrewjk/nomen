@@ -889,15 +889,6 @@ reproduce under lldb (timing), and macOS wrote no crash report for it. 64
 client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
 wake race.
 
-## More issues found while building Machine's agent (../machine)
-
-Each is worked around in ../machine (the workaround sites say so).
-
-- **`Http` can't send custom headers or a non-form body.** `post` always sends
-  `Content-Type: application/x-www-form-urlencoded`, and there's no way to add
-  headers such as `x-api-key` or `Authorization`, so JSON APIs need a
-  hand-rolled request over `Tls`. Machine has one in src/http.nm.
-
 ## Issues found while building Machine's apps (../machine)
 
 - **`foreign func` is System-only, and System has no `getppid`/`getpid`.**
