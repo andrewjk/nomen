@@ -203,6 +203,23 @@ const d = a ?? 0
 		expect(compile_main(input).map((e) => e.message)).toEqual(["Variable 'a' may be null"]);
 	});
 
+	test("?? chains group to the right and end in a non-null fallback", () => {
+		const input = `
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+const e = find(2) ?? find(1) ?? 0
+const f = find(2) ?? find(1)
+`;
+		expect(compile_main(input).map((e) => e.message)).toEqual([
+			"the '??' fallback may be null — end the chain with a non-null fallback ('a ?? b ?? default')",
+		]);
+	});
+
 	test("nullable arrays", () => {
 		const input = `
 var Array<int>? xs = null

@@ -297,6 +297,22 @@ if a != null {
 const d = a ?? 0         // OK
 ```
 
+`??` groups to the right, so a chain tries each nullable in turn:
+`a ?? b ?? 0` is `a ?? (b ?? 0)`. The fallback itself must not be null
+(the result is non-null), so a chain ends in a non-null value:
+
+```
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+const e = find(2) ?? find(1) ?? 0   // 10
+const f = find(2) ?? find(1)        // Error: the '??' fallback may be null
+```
+
 A heap array can be nullable too: `Array<int>?` is an array that may be
 `null` (unlike `Array<int?>`, whose elements may be). It is a pointer, so
 `null` costs nothing extra. Test it with `== null` / `!= null` (which

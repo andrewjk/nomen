@@ -51,10 +51,15 @@ function restructure_op(
 	expression: OperationNode,
 ): OperationNode {
 	const expression_precedence = operator_precedence(expression.op);
-	if (current_prec <= expression_precedence) {
+	// `??` groups to the right: `a ?? b ?? c` is `a ?? (b ?? c)`, so each
+	// nullable is tried in turn (grouped left, `a ?? b` would be non-nullable
+	// and the outer `??` would have no null to replace).
+	const right_assoc = current_op === "??" && expression.op === "??";
+	if (current_prec <= expression_precedence && !right_assoc) {
 		if (is_operation_node(expression.left_value)) {
-			const left_prec = operator_precedence((expression.left_value as OperationNode).op);
-			if (current_prec <= left_prec) {
+			const left_op = (expression.left_value as OperationNode).op;
+			const left_prec = operator_precedence(left_op);
+			if (current_prec <= left_prec && !(current_op === "??" && left_op === "??")) {
 				const restructured_left = restructure_op(
 					start,
 					current_op,

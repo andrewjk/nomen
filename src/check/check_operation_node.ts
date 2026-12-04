@@ -13,6 +13,7 @@ import type BranchNode from "../nodes/BranchNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
@@ -724,6 +725,19 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 				);
 				return false;
 			}
+			// The result is the left's type made non-null, so the fallback
+			// must not be null either: a nullable fallback would hand back an
+			// unchecked null (a garbage `int`, an empty `string`). `??` groups
+			// to the right, so a chain ends in its last fallback
+			// (`a ?? b ?? "c"` is `a ?? (b ?? "c")`).
+			if (fallback_may_be_null(op.right_value, right_type, status)) {
+				add_error(
+					status,
+					`the '??' fallback may be null — end the chain with a non-null fallback ('a ?? b ?? default')`,
+					op.right_value.start,
+				);
+				return false;
+			}
 			const result_type = new Type(
 				left_type.name,
 				left_type.is_static,
@@ -882,6 +896,28 @@ function rewrite_ordering_operator(
 }
 
 /** Is either side of `op` the literal `null`? */
+/**
+ * Whether a `??` fallback may be null: the `null` literal, a binding that may
+ * be null in this flow (a nullable parameter or call result not yet tested),
+ * or a call / `?.` chain that yields a nullable.
+ */
+function fallback_may_be_null(node: BaseNode, type: Type, status: CheckStatus): boolean {
+	if (node.node_type === "grouped") {
+		return fallback_may_be_null((node as GroupedNode).value, type, status);
+	}
+	if (node.node_type === "value") {
+		const name = (node as ValueNode).value;
+		if (name === "null") return true;
+		return !!status.values.findLast((v) => v.name === name)?.is_null;
+	}
+	if (!type.is_nullable || type.is_array) return false;
+	return (
+		node.node_type === "func_call" ||
+		node.node_type === "null_access" ||
+		(node.node_type === "access" && (node as AccessNode).access.node_type === "access_func")
+	);
+}
+
 function is_null_literal(op: OperationNode): boolean {
 	const left = op.left_value;
 	const right = op.right_value;
