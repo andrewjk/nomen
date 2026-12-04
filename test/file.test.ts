@@ -203,6 +203,35 @@ match File.delete("filetest_delete.txt") {
 		await build_and_check_output(input, "file_delete", "gone");
 	});
 
+	test("File.rename moves a file over another and reports a missing source", async () => {
+		const input = `
+var _ = File.write_all("filetest_rename_a.txt", "new")
+var _ = File.write_all("filetest_rename_b.txt", "old")
+match File.rename("filetest_rename_a.txt", "filetest_rename_b.txt") {
+	case .ok(did) {
+		match File.read_all("filetest_rename_b.txt") {
+			case .ok(text) -> Console.write("\\{text} \\{File.exists("filetest_rename_a.txt")} ")
+			case .fail(e) -> Console.write("read failed ")
+		}
+	}
+	case .fail(e) {
+		Console.write("rename failed ")
+	}
+}
+match File.rename("filetest_rename_missing.txt", "filetest_rename_c.txt") {
+	case .ok(did) -> Console.write("renamed?!")
+	case .fail(e) {
+		match e {
+			case .not_found -> Console.write("not_found")
+			case _ -> Console.write("other")
+		}
+	}
+}
+var _ = File.delete("filetest_rename_b.txt")
+`;
+		await build_and_check_output(input, "file_rename", "new false not_found");
+	});
+
 	test("File.open on a missing path reports not_found and later reads report not_open", async () => {
 		const input = `
 var File f = File()

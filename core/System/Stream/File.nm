@@ -638,6 +638,53 @@ pub mv struct File {
 	}
 
 	/**
+	 * Low-level `rename`: returns the errno (0 on success) instead of a `Result`.
+	 **/
+	internal func raw_rename = (string from, string to, out int) {
+		#if META.arch == "c" {
+			#raw {
+				if (rename(from.ptr, to.ptr)) return errno;
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x1, x2
+				bl _rename
+				cbz w0, .Lfile_rename_ok
+				bl ___error
+				ldr w0, [x0]
+				b .return_File_raw_rename
+				.Lfile_rename_ok:
+				mov x0, #0
+				b .return_File_raw_rename
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * Rename (move) the file at `from` to `to`, replacing any file already at `to`.
+	 * Within one filesystem the replacement is atomic, which makes this the way to
+	 * update a file safely: write the new contents to a temporary name, then rename it
+	 * over the real one, and readers see the old file or the new one, never part of a
+	 * write. `.ok(true)`, or `.fail(FileError)` (`not_found` when `from` doesn't exist;
+	 * moving across filesystems fails with `other`).
+	 *
+	 * ```
+	 * var _ = File.write_all("config.json.tmp", text)
+	 * var _ = File.rename("config.json.tmp", "config.json")
+	 * ```
+	 **/
+	pub func rename = (string from, string to, out Result<bool, FileError>) {
+		const int err = File.raw_rename(from, to)
+		if err == 0 {
+			return Result.ok(true)
+		}
+		return Result.fail(File.error_of(err))
+	}
+
+	/**
 	 * Read the whole file at `path` in one call (open, read, close). `.ok(text)`, or
 	 * `.fail(FileError)`.
 	 **/

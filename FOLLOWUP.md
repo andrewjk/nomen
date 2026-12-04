@@ -889,11 +889,6 @@ reproduce under lldb (timing), and macOS wrote no crash report for it. 64
 client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
 wake race.
 
-## Issues found while building Machine's apps (../machine)
-
-- **No file rename.** `File` has no `rename`/`move`, so writing a file
-  atomically (temp name, then rename) needs `Process("mv", …)`.
-
 ## Found porting distilled to Nomen (~/Source/distilled-nomen)
 
 Issues hit while writing the distilled-nomen runtime (`src/Distilled/` there) with the
