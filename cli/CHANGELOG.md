@@ -34,6 +34,30 @@
 
 
 
+
+## 0.17.2
+<sub>2026-12-04</sub>
+
+-  *(patch)*
+  Feat: Http.set_header sends custom headers, and post honours a caller-set Content-Type
+  BREAKING: Http is now an mv struct; move it (`mv h`) where you copied it before
+-  *(patch)* - Feat: programs can declare foreign funcs; Process.id() and Process.parent_id() return the process ids
+-  *(patch)* - Feat: File.rename moves a file, replacing any file at the destination atomically
+-  *(patch)*
+  Feat: floats print as their shortest round-trip text (0.1, 3.0, 1e-05), not six fixed decimals
+  BREAKING: float.to_string and float interpolation are no longer %f; use \{x:.6} for six decimals
+-  *(patch)* - Feat: Http.send/put/patch/delete, response_header, and chunked response decoding
+-  *(patch)* - Feat: Env.get/has/set/remove read and change this program's environment variables
+-  *(patch)*
+  Feat: timeout_ms on Tcp, Tls and Http, and Tcp/Tls.connect(host, port, timeout_ms)
+  BREAKING: HttpError has a new timeout case; exhaustive matches on HttpError need a case for it
+-  *(patch)* - Feat: string.last_index_of and last_index_of_from
+-  *(patch)* - Feat: System::Crypto EcdsaP256 — ES256 sign/verify with PEM keys, via the platform's crypto
+-  *(patch)* - Feat: float/float64/float32 `to_bits()` and `from_bits(bits)` for IEEE 754 bit patterns
+-  *(patch)* - Feat: `string.split(separator)` returns the pieces between separators as a `List<string>`
+-  *(patch)* - Fix: comparing a fresh nullable string with null (`find(x) != null`) no longer leaks it
+-  *(patch)* - Fix: faster compiles of large programs; `nomen test` compiles test files in parallel
+
 ## 0.17.1
 <sub>2026-12-04</sub>
 
