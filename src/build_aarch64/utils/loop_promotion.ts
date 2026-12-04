@@ -252,12 +252,24 @@ export function promote_loop_locals(
 			if (n.node_type === "declare") {
 				const dn = n as unknown as {
 					name?: string;
-					type?: { name?: string };
+					type?: {
+						name?: string;
+						is_nullable?: boolean;
+						is_array?: boolean;
+						is_view?: boolean;
+						is_ref?: boolean;
+					};
 					is_ref_binding?: boolean;
 				};
 				if (dn.name) {
 					body_decl_count.set(dn.name, (body_decl_count.get(dn.name) ?? 0) + 1);
-					if (!body_decl_type.has(dn.name)) body_decl_type.set(dn.name, dn.type?.name ?? "");
+					// Only a clean scalar is register-classable: a nullable `int?`
+					// keeps its flag (and a call result's sret value) in the slot
+					// pair, so a register copy of the value half goes stale.
+					const t = dn.type;
+					const clean = !!t && !t.is_nullable && !t.is_array && !t.is_view && !t.is_ref;
+					if (!body_decl_type.has(dn.name))
+						body_decl_type.set(dn.name, clean ? (t.name ?? "") : "");
 					// An ELEMENT/instance BORROW declared inside the loop (`ref
 					// row = rows.at(i)`) registers its alias BEFORE promotion
 					// scans eligibility: the slot holds a pointer to the

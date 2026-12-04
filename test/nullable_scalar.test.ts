@@ -329,3 +329,40 @@ var [.ok(int), .err]? r = null
 		]);
 	});
 });
+
+describe("nullable scalar loop locals", () => {
+	// A nullable local declared in a loop body keeps its value and flag in the
+	// slot pair (a call result writes both through the sret buffer), so the
+	// per-loop register promotion must not cache the value half in a register.
+	test("a reassigned int? in a loop body reads the call's value", async () => {
+		await build_and_check_output(
+			`import System
+
+func num = (int i, out int?) {
+	if i > 0 {
+		return i * 10
+	}
+	return null
+}
+
+pub func main = () {
+	var total = 0
+	for i of 0..4 {
+		var c = num(i - 2)
+		if c == null {
+			c = num(i - 1)
+		}
+		if c != null {
+			total += c
+		}
+	}
+	Console.write_line("\\{total}")
+}
+`,
+			"nullable_loop_local",
+			"20\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+});
