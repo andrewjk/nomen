@@ -936,6 +936,12 @@ explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
+## Unmarked helpers collide across files of one namespace
+
+Unmarked functions are namespace-scoped (see NOMEN_AGENTS.md), so same-named
+helpers in two files of one namespace collide with "Function already
+declared". Making them file-scoped would be a language change.
+
 ## Same name imported from two namespaces resolves silently
 
 With per-namespace tables, a bare `Pair` in a file that imports both `Neon` and
