@@ -904,8 +904,6 @@ noted.
 
 - No float<->bits cast (needed for protobuf doubles) and no `string.split`. (Still so
   on 2026-12-04.)
-- `Http` has no request headers, no methods besides GET/POST, no response headers and
-  no chunked decoding (distilled-nomen has its own HTTP/1.1 client over `Tcp`/`Tls`).
 - No environment-variable API, and `foreign func` is reserved to System, so user code
   can't call `getenv` (distilled-nomen runs `printenv`).
 - `Tcp`/`Tls` have no timeouts (a hung server hangs the call).

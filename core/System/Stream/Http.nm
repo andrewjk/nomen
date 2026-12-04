@@ -14,6 +14,10 @@
  * `Content-Type: application/x-www-form-urlencoded` header; only the response body
  * (after the blank header/body separator line) is returned.
  *
+ * `put`, `patch`, `delete` and `send` (any method) work the same way. After a request,
+ * `response_header` reads the response's headers; a `Transfer-Encoding: chunked` body is
+ * decoded before it is returned.
+ *
  * `set_header` adds a header to every later request (replacing one of the same name),
  * so a JSON API call looks like:
  *
@@ -55,6 +59,97 @@ pub mv struct Http {
 	 * The headers `set_header` added, each line ending in CRLF (internal).
 	 **/
 	internal var mv string extra_headers = ""
+
+	/**
+	 * The most recent response's header lines, each ending in CRLF (internal; read them
+	 * with `response_header`).
+	 **/
+	internal var mv string response_headers = ""
+
+	/**
+	 * The value of the most recent response's header `name` (matched without regard to
+	 * case), with surrounding spaces trimmed, or null when the response had no such header
+	 * (or the request failed).
+	 **/
+	pub func response_header = (self, string name, out string?) {
+		return Http.header_in(self.response_headers, name)
+	}
+
+	/**
+	 * The value of the header `name` in `headers` (CRLF-terminated lines), or null.
+	 **/
+	internal func header_in = (string headers, string name, out string?) {
+		const wanted = name.trim().to_lowercase()
+		var start = 0
+		while start < headers.length {
+			var end = headers.index_of_from("\r\n", start)
+			if end < 0 {
+				end = headers.length
+			}
+			const colon = headers.index_of_from(":", start)
+			if colon > start && colon < end {
+				if headers.substring(start, colon).trim().to_lowercase() == wanted {
+					return headers.substring(colon + 1, end).trim()
+				}
+			}
+			start = end + 2
+		}
+		return null
+	}
+
+	/**
+	 * A `Transfer-Encoding: chunked` body decoded: each chunk is a hex size line then
+	 * that many bytes; a zero size (or a malformed line) ends it.
+	 **/
+	internal func decode_chunked = (string body, mv out string) {
+		var sb = StringBuilder()
+		var pos = 0
+		var done = false
+		while !done && pos < body.length {
+			const line_end = body.index_of_from("\r\n", pos)
+			var size = 0
+			var digits = 0
+			if line_end > pos {
+				var i = pos
+				var reading = true
+				while reading && i < line_end {
+					const code = body.char_code_at_or(i, 0)
+					var digit = -1
+					switch {
+						case code >= 48 && code <= 57 {
+							digit = code - 48
+						}
+						case code >= 97 && code <= 102 {
+							digit = code - 87
+						}
+						case code >= 65 && code <= 70 {
+							digit = code - 55
+						}
+						case _ {}
+					}
+					if digit < 0 {
+						reading = false
+					} else {
+						size = size * 16 + digit
+						digits += 1
+						i += 1
+					}
+				}
+			}
+			if line_end < 0 || digits == 0 || size == 0 {
+				done = true
+			} else {
+				const start = line_end + 2
+				var end = start + size
+				if end > body.length {
+					end = body.length
+				}
+				sb.append(body.substring(start, end))
+				pos = end + 2
+			}
+		}
+		return sb.to_string()
+	}
 
 	/**
 	 * Send the header `name: value` with every later request, replacing any header of the
@@ -146,15 +241,13 @@ pub mv struct Http {
 	}
 
 	/**
-	 * Low-level request shared by `get` and `post`: sets `status` and `last_error` and
-	 * returns the response body ("" on failure).
+	 * Low-level request shared by every method: sets `status`, `last_error` and the
+	 * response headers, and returns the response body ("" on failure).
 	 **/
-	// Shared socket round-trip used by get/post. `method` is the request
-	// method string ("GET" / "POST"); a leading 'P' selects POST semantics
-	// (sends `body` and the Content-* headers). Sets self->status (0 on
-	// failure) and self->last_error, and returns the response body (empty string
-	// on failure).
-	internal func raw_exchange = (ref self {}, string method, string url, string body, mv out string) {
+	// `body` and its Content-* headers are sent when the body is non-empty or the
+	// method is POST, PUT or PATCH (which always carry one, if only empty).
+	internal func raw_exchange = (ref self {response_headers}, string method, string url, string body, mv out string) {
+		self.response_headers = ""
 		// Parse the URL: [http[s]://]host[:port][/path]
 		var host_start = 0
 		var secure = false
@@ -193,7 +286,8 @@ pub mv struct Http {
 
 		// Build the request head.
 		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n" + self.extra_headers
-		if method.starts_with("P") {
+		const verb = method.to_uppercase()
+		if body.length > 0 || verb == "POST" || verb == "PUT" || verb == "PATCH" {
 			if !self.has_header("Content-Type") {
 				request = request + "Content-Type: application/x-www-form-urlencoded\r\n"
 			}
@@ -246,19 +340,29 @@ pub mv struct Http {
 			self.status = 0
 		}
 
-		// Body starts after the blank header/body separator line.
+		// Headers run from after the status line to the blank separator line;
+		// the body follows it.
 		var int sep = wire.index_of("\r\n\r\n")
-		if sep >= 0 {
-			return wire.substring(sep + 4, wire.length)
+		if sep < 0 {
+			return wire
 		}
-		return wire
+		const line_end = wire.index_of("\r\n")
+		if line_end >= 0 && line_end < sep {
+			self.response_headers = wire.substring(line_end + 2, sep + 2)
+		}
+		const body_text = wire.substring(sep + 4, wire.length)
+		const encoding = self.response_header("Transfer-Encoding") ?? ""
+		if encoding.to_lowercase().contains("chunked") {
+			return Http.decode_chunked(body_text)
+		}
+		return body_text
 	}
 
 	/**
 	 * Send a GET request to `url`. `.ok(body)` with the response body (and `status` set),
 	 * or `.fail(HttpError)` (with `status` 0).
 	 **/
-	pub func get = (ref self {}, string url, out Result<string, HttpError>) {
+	pub func get = (ref self {response_headers}, string url, out Result<string, HttpError>) {
 		const string response = self.raw_exchange("GET", url, "")
 		if self.last_error == 0 {
 			return Result.ok(response)
@@ -271,11 +375,46 @@ pub mv struct Http {
 	 * `Content-Type` header has been set). `.ok(body)` with
 	 * the response body (and `status` set), or `.fail(HttpError)` (with `status` 0).
 	 **/
-	pub func post = (ref self {}, string url, string body, out Result<string, HttpError>) {
+	pub func post = (ref self {response_headers}, string url, string body, out Result<string, HttpError>) {
 		const string response = self.raw_exchange("POST", url, body)
 		if self.last_error == 0 {
 			return Result.ok(response)
 		}
 		return Result.fail(Http.error_of(self.last_error))
+	}
+
+	/**
+	 * Send a request with any `method` (e.g. "PUT", "DELETE", "HEAD") to `url`, with `body`
+	 * as its payload ("" for none; a body, or a POST, PUT or PATCH, gets a
+	 * `Content-Length` and the default form `Content-Type` unless one has been set).
+	 * `.ok(body)` with the response body (and `status` set), or `.fail(HttpError)`.
+	 **/
+	pub func send = (ref self {response_headers}, string method, string url, string body, out Result<string, HttpError>) {
+		const string response = self.raw_exchange(method, url, body)
+		if self.last_error == 0 {
+			return Result.ok(response)
+		}
+		return Result.fail(Http.error_of(self.last_error))
+	}
+
+	/**
+	 * Send a PUT request to `url` with `body` as its payload (see `send`).
+	 **/
+	pub func put = (ref self {response_headers}, string url, string body, out Result<string, HttpError>) {
+		return self.send("PUT", url, body)
+	}
+
+	/**
+	 * Send a PATCH request to `url` with `body` as its payload (see `send`).
+	 **/
+	pub func patch = (ref self {response_headers}, string url, string body, out Result<string, HttpError>) {
+		return self.send("PATCH", url, body)
+	}
+
+	/**
+	 * Send a DELETE request to `url` (see `send`).
+	 **/
+	pub func delete = (ref self {response_headers}, string url, out Result<string, HttpError>) {
+		return self.send("DELETE", url, "")
 	}
 }

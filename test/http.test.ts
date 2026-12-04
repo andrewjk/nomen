@@ -247,6 +247,88 @@ pub func main = () {
 			{ audit: true },
 		);
 	});
+	test("put, patch, delete and send; response headers; chunked bodies", async () => {
+		const input = `import System
+import System::Stream
+
+func serve = (ref Tcp listener, int count) {
+	var n = 0
+	while n < count; n += 1 {
+		var conn = listener.accept()
+		if conn.fd < 0 {
+			return
+		}
+		var req = ""
+		var done = false
+		while !done {
+			const chunk = conn.recv(512)
+			if chunk.length == 0 {
+				done = true
+			} else {
+				req = req + chunk
+				const head_end = req.index_of("\\r\\n\\r\\n")
+				if head_end >= 0 {
+					const lower = req.to_lowercase()
+					const at = lower.index_of("content-length: ")
+					if at < 0 {
+						done = true
+					} else {
+						const cl_end = lower.index_of_from("\\r", at)
+						const want = int.parse(lower.substring(at + 16, cl_end))
+						if req.length >= head_end + 4 + want {
+							done = true
+						}
+					}
+				}
+			}
+		}
+		const line = req.substring(0, req.index_of("\\r\\n"))
+		const body = req.substring(req.index_of("\\r\\n\\r\\n") + 4, req.length)
+		const a = line + "|"
+		const b = body + "!"
+		conn.send("HTTP/1.1 200 OK\\r\\nX-Served-By: loop\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n")
+		conn.send("\\{a.length:x}\\r\\n\\{a}\\r\\n\\{b.length:x};ext=1\\r\\n\\{b}\\r\\n0\\r\\n\\r\\n")
+		conn.close()
+	}
+}
+
+func show = (ref Http h, Result<string, HttpError> r) {
+	match r {
+		case .ok(body) -> Console.write_line("\\{h.status} \\{body} \\{h.response_header("x-served-by") ?? "-"} \\{h.response_header("missing") ?? "-"}")
+		case .fail(e) -> Console.write_line("error")
+	}
+}
+
+pub func main = () {
+	var listener = Tcp.listen(18096, 16)
+	if listener.fd < 0 {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		const handler = Fiber(serve(ref listener, 4)).start()
+		var h = Http()
+		h.set_header("Content-Type", "application/json")
+		show(ref h, h.put("http://127.0.0.1:18096/items/1", "{\\"a\\":1}"))
+		show(ref h, h.patch("http://127.0.0.1:18096/items/1", "{}"))
+		show(ref h, h.delete("http://127.0.0.1:18096/items/1"))
+		show(ref h, h.send("OPTIONS", "http://127.0.0.1:18096/", ""))
+		handler.wait()
+	}
+	listener.close()
+}
+`;
+		await build_and_check_output(
+			input,
+			"http_methods_chunked",
+			'200 PUT /items/1 HTTP/1.1|{"a":1}! loop -\n' +
+				"200 PATCH /items/1 HTTP/1.1|{}! loop -\n" +
+				"200 DELETE /items/1 HTTP/1.1|! loop -\n" +
+				"200 OPTIONS / HTTP/1.1|! loop -\n",
+			true,
+			{ audit: true },
+		);
+	});
 });
 
 // https:// runs over Tls (System/Stream/Tls.nm) — the platform's TLS:
