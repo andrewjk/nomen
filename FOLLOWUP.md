@@ -1205,12 +1205,6 @@ assigns `a = {0L};` in each arm, which C rejects; the success arm meanwhile
 yields a heap `struct Array_int*`. The arm literal needs heap
 materialization when the match's type is a heap `Array<T>`. aarch64 is fine.
 
-## aarch64: a float `!!` fallback prints with `%f` in interpolation
-
-`Console.write_line("\{r !! 2.5}")` on an `out float ! E` prints `2.500000`
-on aarch64 (C prints `2.5`). Pre-existing: it happens with or without the
-`!!` literal-fallback typing in `check_operation_node.ts`.
-
 ## Generic methods on System structs don't link in split builds
 
 A generic method on a non-generic System struct (`func add<T> = (self,
