@@ -1558,4 +1558,104 @@ for o of s.options {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("rebinding an mv local while walking a boxed tree", async () => {
+		const input = `
+mv struct Node {
+	mv text = ""
+	mv items = List<Box<Node>>()
+	mv keys = List<string>()
+
+	pub func set = (ref self, view string key, mv Node v) {
+		self.keys.push(key.to_string())
+		self.items.push(Box<Node>(mv v))
+	}
+
+	pub func index_of = (self, view string key, out int) {
+		var i = 0
+		while i < self.keys.length; i += 1 {
+			if self.keys.at(i) == key {
+				return i
+			}
+		}
+		return -1
+	}
+
+	pub func deep_copy = (self, out Node) {
+		var v = Node()
+		v.text = self.text.copy()
+		var i = 0
+		while i < self.keys.length; i += 1 {
+			v.keys.push(self.keys.at_or_panic(i).copy())
+		}
+		i = 0
+		while i < self.items.length; i += 1 {
+			ref b = self.items.at_or_panic(i)
+			v.items.push(Box<Node>(b.deep_copy()))
+		}
+		return v
+	}
+
+	pub func get = (self, view string key, out Node?) {
+		const at = self.index_of(key)
+		if at < 0 || at >= self.items.length {
+			return null
+		}
+		ref b = self.items.at_or_panic(at)
+		return b.deep_copy()
+	}
+}
+
+func at_pointer = (Node v, view string pointer, out Node?) {
+	const p = pointer.to_string()
+	if !p.starts_with("/") {
+		return null
+	}
+	var cur = v.deep_copy()
+	var start = 1
+	while start <= p.length {
+		var end = p.index_of_from("/", start)
+		if end < 0 {
+			end = p.length
+		}
+		const step = p.substring(start, end)
+		const next = cur.get(step) ?? return null
+		cur = mv next
+		start = end + 1
+	}
+	return cur
+}
+
+func first_text = (ref Node v, ref List<string> ptrs, out string) {
+	for ptr of ptrs {
+		const x = at_pointer(v, ptr)
+		if x != null {
+			return x.text.copy()
+		}
+	}
+	return "none".copy()
+}
+
+var leaf = Node()
+leaf.text = "deep".copy()
+var inner = Node()
+inner.set("c", mv leaf)
+var mid = Node()
+mid.set("b", mv inner)
+var root = Node()
+root.set("a", mv mid)
+var ptrs = List<string>()
+ptrs.push("/a/zz".copy())
+ptrs.push("q".copy())
+ptrs.push("/a/b/c".copy())
+Console.write(first_text(ref root, ref ptrs) + " ")
+var none = List<string>()
+none.push("/x/y".copy())
+Console.write(first_text(ref root, ref none))
+`;
+		await build_and_check_output(input, "rebind_mv_tree_walk", "deep none", false, {
+			audit: true,
+			js: true,
+		});
+	});
 });
