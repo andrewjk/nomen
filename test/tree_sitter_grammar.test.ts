@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,12 +16,21 @@ import { expect, test } from "vite-plus/test";
 const grammar_dir = path.resolve("tree-sitter");
 const cli = path.join(grammar_dir, "node_modules", ".bin", "tree-sitter");
 const TIMEOUT = 120_000;
+// The CLI compiles the parser into one shared cache (~/.cache/tree-sitter/lib)
+// and rebuilds it only when src/parser.c is newer than the cached library, so
+// worktrees with different grammars loaded each other's parser. Each checkout
+// gets its own cache (parse-all.mjs derives the same directory).
+const libdir = path.join(
+	os.tmpdir(),
+	`nomen-tree-sitter-${createHash("sha1").update(grammar_dir).digest("hex").slice(0, 12)}`,
+);
 
 function run(command: string, args: string[]): { status: number | null; output: string } {
 	const result = spawnSync(command, args, {
 		cwd: grammar_dir,
 		encoding: "utf8",
 		maxBuffer: 1 << 30,
+		env: { ...process.env, TREE_SITTER_LIBDIR: libdir },
 	});
 	return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }

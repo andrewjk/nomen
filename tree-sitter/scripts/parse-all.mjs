@@ -14,6 +14,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +25,17 @@ const grammar_dir = path.resolve(here, "..");
 const repo_root = path.resolve(grammar_dir, "..");
 const cli = path.join(grammar_dir, "node_modules", ".bin", "tree-sitter");
 const verbose = process.argv.includes("--verbose");
+
+// The CLI compiles the parser into one shared cache (~/.cache/tree-sitter/lib)
+// and rebuilds it only when src/parser.c is newer than the cached library, so
+// two checkouts with different grammars (git worktrees) would load each
+// other's parser. Give each checkout its own cache unless one is set.
+const libdir =
+	process.env.TREE_SITTER_LIBDIR ??
+	path.join(
+		os.tmpdir(),
+		`nomen-tree-sitter-${createHash("sha1").update(grammar_dir).digest("hex").slice(0, 12)}`,
+	);
 
 /**
  * Inputs that are known not to parse, with the reason. Keys are the
@@ -94,6 +106,7 @@ function run(args) {
 			encoding: "utf8",
 			maxBuffer: 1 << 30,
 			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...process.env, TREE_SITTER_LIBDIR: libdir },
 		});
 	} catch (error) {
 		// `tree-sitter parse` exits 1 when any file has errors.
