@@ -584,12 +584,38 @@ export function resolve_linked_types(source: string, library: Library, file_path
 
 	const needed = new Set<string>(BASE_TYPES);
 
-	// Add types from explicitly imported namespaces
+	// Add types from explicitly imported namespaces. A type that needs one
+	// the program shadows is left out: `import System::Stream` in a package
+	// declaring its own `HttpRequest` would link System's HttpConnection,
+	// whose `HttpRequest` uses then resolve to the package's type. Naming
+	// such a type directly still links it (and reports the clash).
+	const shadow_deps = new Map<string, boolean>();
+	const needs_shadowed = (name: string): boolean => {
+		const known = shadow_deps.get(name);
+		if (known !== undefined) return known;
+		shadow_deps.set(name, false);
+		const entry = library.types.get(name);
+		let result = user_defined.has(name);
+		if (!result && entry) {
+			// Library files mostly name their dependencies without importing
+			// them, so look at the identifiers the file uses.
+			const code = entry.source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+			for (const word of new Set(code.match(/[A-Za-z_]\w*/g) ?? [])) {
+				if (word === name || !library.types.has(word)) continue;
+				if (needs_shadowed(word)) {
+					result = true;
+					break;
+				}
+			}
+		}
+		shadow_deps.set(name, result);
+		return result;
+	};
 	for (const ns of namespace_imports) {
 		const ns_types = library.namespaces.get(ns);
 		if (ns_types) {
 			for (const name of ns_types) {
-				if (!user_defined.has(name)) {
+				if (!user_defined.has(name) && !needs_shadowed(name)) {
 					needed.add(name);
 				}
 			}

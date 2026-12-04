@@ -1917,6 +1917,28 @@ pub func main = () {
 		});
 	});
 
+	test("a program's own type named like a System::Stream type", async () => {
+		// \`import System::Stream\` linked System's HttpConnection, whose
+		// \`HttpRequest\` uses then resolved to the program's own HttpRequest
+		// ("Too many parameters for function: HttpRequest" inside System).
+		const input = `
+import System
+import System::Stream
+
+mv struct HttpRequest {
+	mv string path
+	var int tries
+}
+
+pub func main = () {
+	const r = HttpRequest("/v1/x", 2)
+	Console.write_line(r.path + " \\{r.tries}")
+}
+`;
+		await build_and_check_output(input, "user_type_shadows_stream", "/v1/x 2\n", true, {
+			js: true,
+		});
+	});
 
 	test("a method result stored into an mv field reclaims the old value", async () => {
 		// \`s.input = v.deep_copy()\` skipped the displaced-value destroy (only

@@ -936,17 +936,6 @@ explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
-## A System type name hijacks a user type of the same name in a namespace
-
-Since System gained `HttpRequest` (f3ec6ab2, HttpServer), distilled-nomen's
-own `pub mv struct HttpRequest` in `src/Distilled/Http.nm` breaks the build:
-the System library's references to ITS `HttpRequest` resolve to
-`Distilled::HttpRequest` ("Namespace Distilled is not imported: HttpRequest",
-"Too many parameters for function: HttpRequest", "Function not found:
-HttpRequest.header" — all at joined lines inside the System Http code). A
-library body should resolve its own types first. Renaming the user type
-works around it.
-
 ## aarch64: a root `var string` crashes when used
 
 A file-scope `var label = "ab"` is emitted as a bare `.asciz` label in the
