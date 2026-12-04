@@ -1232,12 +1232,13 @@ also the deadlock detector's `__nomen_timers_pending` check), so a
 `__nomen_fiber_waitq_park`. Until then, add the one channel to a
 `ChannelSet` and use `wait_for`.
 
-## Overload resolution ignores defaults for positional calls
+## JS: overloaded methods share one name
 
-With `#init(int n)` and `#init(string prefix, int n = 1)`, `Label("q")`
-picks `#init(int n)` (the only one-argument arity) and reports a type
-mismatch: `find_function_by_params` matches by exact argument count, so a
-defaulted trailing parameter never makes a candidate fit. Named calls go
-through `named_arg_slots`, which does allow defaults (`Label(prefix = "q")`
-works), so the positional path could reuse it: a candidate fits when the
-arguments fill its leading parameters and the rest have defaults.
+Two methods with the same name on a struct (`func show = (self, int times)`
+and `func show = (self, string sep, int times = 2)`) both emit as
+`function Label_show(...)` on the JS backend, and Node rejects the module
+("Identifier 'Label_show' has already been declared"). Overloaded `#init`s
+work there. The C and aarch64 backends use `mangled_label`
+(`Label_show__int` / `Label_show__string_int`); the JS backend needs the same
+for methods. Seen with test/overload_defaults.test.ts, whose method-overload
+test runs on the native backends only for now.

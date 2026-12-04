@@ -97,7 +97,17 @@ export function find_function_by_params(
 		if (match) return func;
 	}
 
-	// No exact match: prefer an overload whose arity fits, so the full
+	// No exact match: an overload whose extra trailing parameters all have
+	// defaults fits a shorter call (`Label("q")` against
+	// `#init(string prefix, int n = 1)`); the call check fills the defaults.
+	for (const func of candidates) {
+		const params = func.params.filter((p) => !p.is_self_param);
+		if (params.length <= arg_types.length || params.some((p) => p.is_variadic)) continue;
+		if (typeof named_arg_slots(params, [], arg_types.length, name) === "string") continue;
+		if (arg_types.every((t, i) => types_match(params[i].type, t))) return func;
+	}
+
+	// Still nothing: prefer an overload whose arity fits, so the full
 	// argument check reports a type error against the right signature
 	// instead of "Too many parameters" against another one.
 	const same_arity = candidates.filter(
