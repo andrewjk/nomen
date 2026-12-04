@@ -4,7 +4,7 @@ import type StructNode from "../nodes/StructNode.ts";
 import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.ts";
 import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
-import { init_body_label, init_label, js_name, method_label, type_label } from "./names.ts";
+import { init_body_label, init_label, js_name, type_label, user_method_label } from "./names.ts";
 import { copy_if_value_struct } from "./types.ts";
 
 /**
@@ -53,11 +53,16 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 	emit(status, "}");
 
 	const methods: string[] = [];
+	// The method table is keyed by source name (trait dispatch): an overloaded
+	// name keeps its first overload there; direct calls use the mangled label.
+	const table_names = new Set<string>();
 	for (const func of node.functions) {
 		if (!func.has_body || func.is_generic) continue;
 		if (func.name.startsWith("#")) continue;
 		emit_method(node, func, status);
-		methods.push(`${js_name(func.name)}: ${method_label(node.name, func.name)}`);
+		if (table_names.has(func.name)) continue;
+		table_names.add(func.name);
+		methods.push(`${js_name(func.name)}: ${user_method_label(node, func)}`);
 	}
 	emit(status, `const ${type_label(node.name)} = { ${methods.join(", ")} };`);
 
@@ -79,7 +84,7 @@ function emit_method(
 	const old_ref_params = status.ref_params;
 	status.ref_params = new Set();
 	const params = func.params.map((param) => boxed_param_signature(param, status)).join(", ");
-	emit(status, `function ${label ?? method_label(struct.name, func.name)}(${params}) {`);
+	emit(status, `function ${label ?? user_method_label(struct, func)}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
 	emit_function_statements(func.statements, status);

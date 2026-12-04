@@ -23,7 +23,7 @@ import {
 	string_builder_method,
 } from "./library.ts";
 import { is_native_library_type, library_method, library_method_call } from "./library_queue.ts";
-import { method_label } from "./names.ts";
+import { user_call_label, user_method_label } from "./names.ts";
 import { copy_if_value_struct, stamped_type } from "./types.ts";
 import { kind_of, type_name_of } from "./types.ts";
 
@@ -178,7 +178,8 @@ function build_method_call(
 				status,
 				access.params,
 				access.ref_param_indices,
-				(arg_exprs) => `${method_label(target_type, name)}(${arg_exprs.join(", ")})`,
+				(arg_exprs) =>
+					`${user_call_label(struct, target_type, name, access.mangled_name)}(${arg_exprs.join(", ")})`,
 			);
 		}
 		// A System-library struct's static method, lowered from its Nomen body.
@@ -367,7 +368,7 @@ function build_method_call(
 			access.params,
 			access.ref_param_indices,
 			(arg_exprs) =>
-				`${method_label(receiver_class, name)}(${[expr(target, status), ...arg_exprs].join(", ")})`,
+				`${user_call_label(struct, receiver_class, name, access.mangled_name)}(${[expr(target, status), ...arg_exprs].join(", ")})`,
 		);
 	}
 
@@ -513,8 +514,8 @@ function list_contains(
 	const eq = struct?.functions.find((f) => f.name === "eq");
 	const ne = struct?.functions.find((f) => f.name === "ne");
 	let test = "(__x === __v)";
-	if (eq) test = `${method_label(elem, "eq")}(__x, __v)`;
-	if (!eq && ne) test = `(!${method_label(elem, "ne")}(__x, __v))`;
+	if (eq) test = `${user_method_label(struct!, eq)}(__x, __v)`;
+	if (!eq && ne) test = `(!${user_method_label(struct!, ne)}(__x, __v))`;
 	if (status.enums.some((e) => e.name === elem)) test = "__enum_eq(__x, __v)";
 	return `((__v) => ${list}.some((__x) => ${test}))(${v})`;
 }

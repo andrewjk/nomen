@@ -3,7 +3,7 @@ import type CastNode from "../nodes/CastNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
 import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
-import { method_label } from "./names.ts";
+import { user_call_label } from "./names.ts";
 import { kind_of } from "./types.ts";
 
 /** Emit a JS expression for an `as` cast between the numeric/bool/char
@@ -21,12 +21,12 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 
 	// A struct's custom cast (`func #op_as`) — the checker resolved the target
 	// method; call it.
-	if (
-		node.operator_func &&
-		status.structs.some((s) => s.name === node.operator_func?.struct_name)
-	) {
-		const { struct_name, func_name } = node.operator_func;
-		return `${method_label(struct_name, func_name)}(${value})`;
+	const cast_struct = node.operator_func
+		? status.structs.find((s) => s.name === node.operator_func?.struct_name)
+		: undefined;
+	if (node.operator_func && cast_struct) {
+		const { struct_name, func_name, mangled_name } = node.operator_func;
+		return `${user_call_label(cast_struct, struct_name, func_name, mangled_name)}(${value})`;
 	}
 
 	// Enum base ↔ case conversions share the object representation; the

@@ -1231,14 +1231,3 @@ also the deadlock detector's `__nomen_timers_pending` check), so a
 `receive_for` would call it from the channel's receive loop instead of
 `__nomen_fiber_waitq_park`. Until then, add the one channel to a
 `ChannelSet` and use `wait_for`.
-
-## JS: overloaded methods share one name
-
-Two methods with the same name on a struct (`func show = (self, int times)`
-and `func show = (self, string sep, int times = 2)`) both emit as
-`function Label_show(...)` on the JS backend, and Node rejects the module
-("Identifier 'Label_show' has already been declared"). Overloaded `#init`s
-work there. The C and aarch64 backends use `mangled_label`
-(`Label_show__int` / `Label_show__string_int`); the JS backend needs the same
-for methods. Seen with test/overload_defaults.test.ts, whose method-overload
-test runs on the native backends only for now.

@@ -1,7 +1,7 @@
 import type OperationNode from "../nodes/OperationNode.ts";
 import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
-import { method_label } from "./names.ts";
+import { user_call_label } from "./names.ts";
 import { kind_of, stamped_type, wrap_int_expression } from "./types.ts";
 
 /** Emit a JS expression for a Nomen operator node. Ints are bigints and
@@ -61,9 +61,10 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// checker resolved the method; call it. Library structs (string) keep the
 	// native lowering above — their Nomen bodies are not emitted.
 	if (node.operator_func && !node.operator_func.deferred) {
-		const { struct_name, func_name, invert } = node.operator_func;
-		if (status.structs.some((s) => s.name === struct_name)) {
-			const call = `${method_label(struct_name, func_name)}(${left}, ${right})`;
+		const { struct_name, func_name, invert, mangled_name } = node.operator_func;
+		const struct = status.structs.find((s) => s.name === struct_name);
+		if (struct) {
+			const call = `${user_call_label(struct, struct_name, func_name, mangled_name)}(${left}, ${right})`;
 			return invert ? `(!${call})` : `(${call})`;
 		}
 	}
