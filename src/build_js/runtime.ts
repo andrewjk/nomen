@@ -57,13 +57,40 @@ const __node = { spawnSync, accessSync, statSync, fs_constants, os_constants, en
 
 	return `${header}
 
-// printf "%f" (six decimals). toFixed matches for the magnitudes demos use;
-// note the >1e21 divergence (printf keeps expanding, toFixed goes exponent).
+// float.to_string: the shortest text that reads back as the same value, in
+// the native backends' layout (core/System/float.nm format_scientific):
+// fixed with at least one decimal for exponents -4..15, else d.ddde±XX.
+// toExponential rounds ties up where C rounds them to even, but a tie never
+// reads back exactly, so both settle on the same precision.
 function __fmt_f(x) {
 	if (Number.isNaN(x)) return "nan";
 	if (x === Infinity) return "inf";
 	if (x === -Infinity) return "-inf";
-	return x.toFixed(6);
+	let sci = "";
+	for (let p = 0; p <= 16; p++) {
+		sci = x.toExponential(p);
+		if (Number(sci) === x) break;
+	}
+	let neg = sci.startsWith("-") || Object.is(x, -0);
+	if (sci.startsWith("-")) sci = sci.slice(1);
+	const at = sci.indexOf("e");
+	let digits = sci.slice(0, at).replace(".", "");
+	const exp = Number(sci.slice(at + 1));
+	while (digits.length > 1 && digits.endsWith("0")) digits = digits.slice(0, -1);
+	let text;
+	if (exp >= 16 || exp < -4) {
+		const mag = String(Math.abs(exp)).padStart(2, "0");
+		text = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "") + (exp < 0 ? "e-" : "e+") + mag;
+	} else if (exp >= 0) {
+		const whole = exp + 1;
+		text =
+			digits.length > whole
+				? digits.slice(0, whole) + "." + digits.slice(whole)
+				: digits + "0".repeat(whole - digits.length) + ".0";
+	} else {
+		text = "0." + "0".repeat(-exp - 1) + digits;
+	}
+	return (neg ? "-" : "") + text;
 }
 
 function __to_string(v) {

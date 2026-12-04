@@ -8,10 +8,11 @@ import parse_with_imports from "./parse_with_imports";
 // `\{expr}` whose expression is a numeric scalar no longer lowers through
 // `<expr>.to_string()` (one malloc per argument). The checker strips the wrap
 // and suffixes the helper with per-argument kinds (`s` string, `i` signed
-// int, `u` unsigned int, `f` float); the mixed helper renders each numeric
-// argument into its own frame scratch — the append_int digit loop, ONE
-// snprintf `%f` per float — and then walks every argument as a (ptr, len)
-// pair, the all-string helper's copy walk unchanged.
+// int, `u` unsigned int); the mixed helper renders each integer argument into
+// its own frame scratch with the append_int digit loop, then walks every
+// argument as a (ptr, len) pair, the all-string helper's copy walk unchanged.
+// A float keeps its `to_string` (the shortest round-trip text is library
+// code), so it rides as an `s` argument.
 
 const KINDS_PROGRAM = `
 mv struct S {
@@ -61,13 +62,13 @@ describe("writer-form interpolation", () => {
 				"u=18446744073709551615\n" +
 				"small=-3 small16=-300 small32=-70000\n" +
 				"usmall=250 uwide=3405705229\n" +
-				"fv=1.500000 fneg=-2.250000\n" +
-				"mix n 42 1.500000!\n" +
+				"fv=1.5 fneg=-2.25\n" +
+				"mix n 42 1.5!\n" +
 				"empty[] 42\n" +
-				"expr 84 -2 3.000000\n" +
+				"expr 84 -2 3.0\n" +
 				"pct 100% of 42\n" +
 				"struct field 5\n" +
-				"high n 42 1.500000 n -7 -2.250000 n 5\n",
+				"high n 42 1.5 n -7 -2.25 n 5\n",
 		);
 	});
 
@@ -81,19 +82,19 @@ describe("writer-form interpolation", () => {
 		// Mixed helpers exist on both backends...
 		expect(a64).toContain("_string_interpolate_1_i:");
 		expect(a64).toContain("_string_interpolate_3_iii:");
-		expect(a64).toContain("_string_interpolate_3_sif:");
-		expect(a64).toContain("_string_interpolate_2_ff:");
-		expect(a64).toContain("_string_interpolate_8_sifsifsi:");
+		expect(a64).toContain("_string_interpolate_3_sis:");
+		expect(a64).not.toContain("_string_interpolate_2_ff:");
+		expect(a64).toContain("_string_interpolate_8_sississi:");
 		expect(c).toContain("_string_interpolate_3_iii(");
-		expect(c).toContain("_string_interpolate_3_sif(");
+		expect(c).toContain("_string_interpolate_3_sis(");
 		// ...and the numeric arguments no longer call a to_string conversion:
 		// the pattern/numeric call has no `${int|uint|float*}*_to_string`
 		// around an interpolation site.
 		const call = c.match(/_string_interpolate_[0-9]+_i+\([^;]*/)?.[0] ?? "";
 		expect(call).not.toContain("_to_string(");
-		// The C helper takes the typed parameters (long long / double).
+		// The C helper takes the typed parameters (long long / nomen_string).
 		expect(c).toContain(
-			"_string_interpolate_3_iif(nomen_string pattern, long long arg1, long long arg2, double arg3)",
+			"_string_interpolate_3_iis(nomen_string pattern, long long arg1, long long arg2, nomen_string arg3)",
 		);
 	});
 
@@ -124,16 +125,14 @@ Console.write("\\{i} \\{u} \\{f}")
 		);
 		expect(parsed.errors).toEqual([]);
 		const code = build(parsed.root, { arch: "aarch64", audit: false, optimize: true }).code;
-		// The call site is conversion-free: no `<T>_to_string` call feeds the
-		// helper (each would have been one malloc).
-		const call_idx = code.indexOf("bl _string_interpolate_3_iuf");
+		// The integer arguments are conversion-free: the only `<T>_to_string`
+		// feeding the helper is the float's (its text is library code).
+		const call_idx = code.indexOf("bl _string_interpolate_3_ius");
 		expect(call_idx).toBeGreaterThan(-1);
 		const before_call = code.slice(Math.max(0, call_idx - 400), call_idx);
-		expect(before_call).not.toMatch(/bl \w*_to_string\b/);
-		// The digit renderer and the float snprintf live in the helper (one
-		// result malloc, no per-argument allocation).
-		expect(code).toContain(".Lsi_digit_string_interpolate_3_iuf_0");
-		expect(code).toContain("bl _snprintf");
-		expect(code).toContain('.Lsi_ffmt_string_interpolate_3_iuf: .asciz "%f"');
+		expect(before_call).not.toMatch(/bl \w*(int|uint64)\w*_to_string\b/);
+		// The digit renderer lives in the helper (no per-argument allocation
+		// for the integers).
+		expect(code).toContain(".Lsi_digit_string_interpolate_3_ius_0");
 	});
 });

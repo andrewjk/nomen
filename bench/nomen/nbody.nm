@@ -140,7 +140,7 @@ pub func main = (Init init) {
 	offset_momentum(ref bodies)
 
 	var float e = energy(ref bodies)
-	Console.write(e.to_string())
+	Console.write("\{e:.9}")
 	Console.write("\n")
 
 	var n = 1000
@@ -153,6 +153,6 @@ pub func main = (Init init) {
 	}
 
 	e = energy(ref bodies)
-	Console.write(e.to_string())
+	Console.write("\{e:.9}")
 	Console.write("\n")
 }

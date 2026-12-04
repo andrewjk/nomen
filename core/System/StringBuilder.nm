@@ -220,90 +220,11 @@ pub mv struct StringBuilder {
 	}
 
 	/**
-	 * Append `f` with the same text `float.to_string` produces, without creating an
-	 * intermediate string.
+	 * Append `f` with the same text `float.to_string` produces.
 	 **/
-	// One snprintf into a stack scratch, then a bulk copy into the buffer — no sizing
-	// pass and no intermediate string allocation.
-	pub inline func append_float = (ref self {}, float f) {
-		#if META.arch == "c" {
-			#raw {
-				char tmp[360];
-				int sl = snprintf(tmp, sizeof(tmp), "%f", f);
-				long idx = self->len;
-				if (idx + sl + 1 > self->cap) {
-					long nc = self->cap;
-					if (nc == 0) nc = 16;
-					while (nc < idx + sl + 1) nc *= 2;
-					self->data = (unsigned long long)realloc((void*)(unsigned long long)self->data, nc);
-					self->cap = nc;
-				}
-				memcpy((void*)((unsigned long long)self->data + (unsigned long long)idx), tmp, (size_t)sl);
-				self->len = idx + sl;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x19 = self, x1 = f (raw bits — float params ride integer
-				// registers). Scratch [sp+16..sp+376); [sp+0] is snprintf's
-				// variadic slot, reused after the call for `sl`; [sp+8] = idx across
-				// the grow call; [sp+376] = new_cap.
-				sub sp, sp, #384
-				fmov d0, x1                // f bits (capture before x1 is reused)
-				str d0, [sp, #0]           // variadic double slot
-				add x0, sp, #16
-				mov x1, #360
-				adr x2, .Lsb_af_fmt
-				bl _snprintf
-				str x0, [sp, #0]           // sl
-				ldr x2, [x19, #16]         // idx = len
-				add x3, x2, x0
-				add x3, x3, #1             // needed
-				ldr x4, [x19, #24]         // cap
-				cmp x4, x3
-				b.ge .Lsb_af_copy
-				mov x5, #16
-				cmp x4, #0
-				csel x5, x5, x4, eq
-				.Lsb_af_grow:
-				cmp x5, x3
-				b.ge .Lsb_af_realloc
-				lsl x5, x5, #1
-				b .Lsb_af_grow
-				.Lsb_af_realloc:
-				str x2, [sp, #8]           // idx
-				str x5, [sp, #376]         // new_cap (above the scratch)
-				ldr x0, [x19, #8]
-				mov x1, x5
-				bl _realloc
-				str x0, [x19, #8]
-				ldr x5, [sp, #376]
-				str x5, [x19, #24]
-				ldr x2, [sp, #8]
-				.Lsb_af_copy:
-				ldr x0, [x19, #8]          // data
-				add x0, x0, x2             // dst = data + idx
-				add x4, sp, #16            // src = scratch
-				ldr x1, [sp, #0]           // sl
-				mov x3, x1
-				.Lsb_af_cl:
-				cbz x3, .Lsb_af_done
-				ldrb w5, [x4]
-				strb w5, [x0]
-				add x4, x4, #1
-				add x0, x0, #1
-				sub x3, x3, #1
-				b .Lsb_af_cl
-				.Lsb_af_done:
-				add x2, x2, x1             // len += sl
-				str x2, [x19, #16]
-				add sp, sp, #384
-				b .Lsb_af_after
-				.Lsb_af_fmt: .asciz "%f"
-				.p2align 2
-				.Lsb_af_after:
-			}
-		}
+	pub func append_float = (ref self {}, float f) {
+		const text = f.to_string()
+		self.append_string_view(text)
 	}
 
 	/**

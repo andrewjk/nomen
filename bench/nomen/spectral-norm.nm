@@ -97,7 +97,7 @@ pub func main = (Init init) {
 		}
 
 		const float result = Math.sqrt(vbv / vv)
-		Console.write(result.to_string())
+		Console.write("\{result:.9}")
 		Console.write("\n")
 	}
 }

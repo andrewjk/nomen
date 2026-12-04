@@ -89,7 +89,10 @@ export function interp_arg_rewrite(param: BaseNode, status: CheckStatus): Interp
 	if (t.is_array || t.is_view || t.is_ref || t.is_pointer) return none;
 	const info = get_built_in_type(t.name);
 	if (!info) return none;
-	if (info.kind === "float") return { kind: "f", target };
+	// A float keeps its `to_string` body: the shortest round-trip text is
+	// library code, not a one-snprintf render (the mixed helpers' `f` kind
+	// is no longer produced).
+	if (info.kind === "float") return none;
 	if (info.kind !== "int") return none;
 	return { kind: info.signed ? "i" : "u", target };
 }

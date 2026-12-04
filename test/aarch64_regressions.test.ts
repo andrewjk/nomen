@@ -471,11 +471,7 @@ Console.write("\\{r1} \\{r2} \\{r3} \\{r4} \\{n}")
 `;
 	// 3+2=5, 4*2=8, 0.5+2=2.5, 8*2=16, n stays 2 (multi-arg interpolation
 	// formats floats with %f).
-	await build_and_check_output(
-		input,
-		"inline_param_no_alias_promoted_reg",
-		"5.000000 8.000000 2.500000 16.000000 2.000000",
-	);
+	await build_and_check_output(input, "inline_param_no_alias_promoted_reg", "5.0 8.0 2.5 16.0 2.0");
 });
 
 // An int16/uint16 param spills into a 2-byte slot; the store must be `strh`
@@ -1085,7 +1081,7 @@ pub func main = (Init init) {
 	Console.write_line("v=\\{h.get()}")
 }
 `;
-	await build_and_check_output(input, "float_field_default", "v=2.500000\n", true);
+	await build_and_check_output(input, "float_field_default", "v=2.5\n", true);
 });
 
 // A float PARAM on an mv-struct method used to look broken — the failures
@@ -1112,7 +1108,7 @@ pub func main = (Init init) {
 	Console.write_line("got=\\{h.get()}")
 }
 `;
-	await build_and_check_output(input, "float_param_method", "got=1.250000\n", true);
+	await build_and_check_output(input, "float_param_method", "got=1.25\n", true);
 });
 
 // A string with 8+ `\{expr}` placeholders mis-lowered on aarch64: the
@@ -1191,7 +1187,7 @@ pub func main = () {
 	await build_and_check_output(
 		input,
 		"ref_scalar_receiver_value",
-		"a=41 flag=true ratio=2.500000\n",
+		"a=41 flag=true ratio=2.5\n",
 		true,
 	);
 });

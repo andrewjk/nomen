@@ -35,7 +35,7 @@ Console.write("\\{x * 2} is double")
 var f = 1.5
 Console.write("\\{f * 2.0}\\n")
 `;
-		await build_and_check_output(input, "interpolate_float_literal", "3.000000\n");
+		await build_and_check_output(input, "interpolate_float_literal", "3.0\n");
 	});
 
 	test("interpolation with string variable", async () => {

@@ -183,7 +183,7 @@ test("pair-fused binaries still produce correct output on both backends", async 
 	// P(1,2,3), P(4,5,6), P(7,8,9), P(10,11,12); dt = 0.5 — one full
 	// advance-like pass, then ps.at(1) reads back (4.75, 5.75). Both
 	// backends must agree (the C backend is untouched by this pass).
-	await build_and_check_output(PAIR_PROGRAM, "slp_pair_behavior", "4.750000\n5.750000\n", true);
+	await build_and_check_output(PAIR_PROGRAM, "slp_pair_behavior", "4.75\n5.75\n", true);
 });
 
 test("a real call in a nested loop disables pairs (foreign-sqrt nbody receipt)", async () => {
@@ -196,7 +196,12 @@ test("a real call in a nested loop disables pairs (foreign-sqrt nbody receipt)",
 	// `-0.359333` (C correct throughout). Pairs only form in call-free
 	// scopes now, so both backends agree.
 	const source = read_bench_source("nbody").replaceAll("Math.sqrt", "Math.log");
-	await build_and_check_output(source, "slp_pair_nested_call", "-0.402864\n-0.359333\n", true);
+	await build_and_check_output(
+		source,
+		"slp_pair_nested_call",
+		"-0.402863690\n-0.359333406\n",
+		true,
+	);
 });
 
 test("scalar float field RMW skips the spill and x0 protocol", () => {

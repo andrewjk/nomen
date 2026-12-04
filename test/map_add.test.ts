@@ -44,7 +44,7 @@ sums.add("x", 1.5)
 sums.add("x", 2.25)
 Console.write("\\{sums.get_or("x", 0.0)}")
 `;
-	await build_and_check_output(input, "map_add_float", "3.750000");
+	await build_and_check_output(input, "map_add_float", "3.75");
 });
 
 test("Map.add leaves non-number maps buildable", async () => {

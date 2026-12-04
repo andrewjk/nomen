@@ -3766,6 +3766,17 @@ const arr = [1, 2, 3]
 Console.write("\{arr}")             // Arrays stringify element-by-element
 ```
 
+A float renders as the shortest decimal text that reads back as exactly the
+same value: `0.1` is `0.1`, `3.0` is `3.0` (whole values keep a `.0`), and
+`1.0 / 3.0` is `0.3333333333333333`. Values below `1e-4`, or from `1e16`
+up, use exponent form (`1e-05`, `1.5e+20`); infinities and NaN are `inf`,
+`-inf` and `nan`. `float.to_string()` gives the same text. Use a precision
+(`\{x:.2}`, below) for a fixed number of decimals.
+
+```
+Console.write_line("\{0.1} \{3.0} \{1.0 / 3.0} \{0.00001}")   // 0.1 3.0 0.3333333333333333 1e-05
+```
+
 A format spec after the expression — `\{expr:spec}` — pads, aligns, or
 re-bases the rendering. The spec is checked at compile time: each part is
 validated against the expression's type, and an invalid spec or a type

@@ -902,9 +902,8 @@ noted.
 
 ### System library gaps
 
-- `float.to_string()` is `%f`: six decimals, so small doubles print as `0.000000`
-  and large ones with dozens of digits. There is also no float<->bits cast (needed for
-  protobuf doubles) and no `string.split`. (All still so on 2026-12-04.)
+- No float<->bits cast (needed for protobuf doubles) and no `string.split`. (Still so
+  on 2026-12-04.)
 - `Http` has no request headers, no methods besides GET/POST, no response headers and
   no chunked decoding (distilled-nomen has its own HTTP/1.1 client over `Tcp`/`Tls`).
 - No environment-variable API, and `foreign func` is reserved to System, so user code
@@ -939,3 +938,13 @@ only knows `j >= 3`, so `ps.at(j)` on a `P[4]` after the loop needs an
 explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
+
+## JSON encodes floats with six fixed decimals
+
+`json_append_float` (core/System/Text/Json.nm) writes every float as
+`whole.ffffff` with integer math, so `1e-9` encodes as `0.000000` and
+`0.1 + 0.2` loses digits; it also has no exponent form for large values.
+`float.to_string` now gives the shortest round-trip text, which is what a
+JSON number wants (inf/NaN still need a decision: JSON has no spelling for
+them). The serializer kept its fixed format because its hot path avoids
+snprintf, so switching it is a speed trade-off to measure.

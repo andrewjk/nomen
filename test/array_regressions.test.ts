@@ -360,20 +360,16 @@ pub func main = () {
 			`var a = [1.5, 2.5]
 	a.set(0, 9.5)
 	Console.write("\\{a.at(0)} \\{a.at(1)}")`,
-			"9.500000 2.500000",
+			"9.5 2.5",
 		],
-		[
-			"const",
-			`const a = [1.5, 2.5]\n\tConsole.write("\\{a.at(0)} \\{a.at(1)}")`,
-			"1.500000 2.500000",
-		],
-		["float32", `var float32[2] a = [1.5, 2.5]\n\tConsole.write("\\{a.at(1)}")`, "2.500000"],
+		["const", `const a = [1.5, 2.5]\n\tConsole.write("\\{a.at(0)} \\{a.at(1)}")`, "1.5 2.5"],
+		["float32", `var float32[2] a = [1.5, 2.5]\n\tConsole.write("\\{a.at(1)}")`, "2.5"],
 		[
 			"mixed",
 			`const x = 0.25
 	var a = [x, 2.5, -1.0]
 	Console.write("\\{a.at(0)} \\{a.at(2)}")`,
-			"0.250000 -1.000000",
+			"0.25 -1.0",
 		],
 		[
 			"for",
@@ -386,10 +382,10 @@ pub func main = () {
 		n += v
 	}
 	Console.write("\\{s} \\{n}")`,
-			"4.000000 6",
+			"4.0 6",
 		],
-		["arg", `Console.write("\\{sum([1.5, 2.5])}")`, "4.000000", sum_floats],
-		["interp", `Console.write("\\{1.5} \\{2} \\{2.5} \\{-3}")`, "1.500000 2 2.500000 -3"],
+		["arg", `Console.write("\\{sum([1.5, 2.5])}")`, "4.0", sum_floats],
+		["interp", `Console.write("\\{1.5} \\{2} \\{2.5} \\{-3}")`, "1.5 2 2.5 -3"],
 	];
 
 	for (const [name, body, out, prelude] of cases) {

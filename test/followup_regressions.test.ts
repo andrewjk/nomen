@@ -2251,12 +2251,7 @@ pub func main = () {
 	Console.write_line("\\{f} \\{g} \\{h}")
 }
 `;
-		await build_and_check_output(
-			input,
-			"inline_float_result",
-			"3.000000 3.000000 16.000000\n",
-			true,
-		);
+		await build_and_check_output(input, "inline_float_result", "3.0 3.0 16.0\n", true);
 	});
 
 	test("a ref binding followed by a same-named var", async () => {
@@ -2328,5 +2323,36 @@ pub mv struct Decoded {
 			audit: true,
 			file_path: `${dir}/main.nm`,
 		});
+	});
+
+	test("floats print as their shortest round-trip text", async () => {
+		const input = `import System
+
+pub func main = () {
+	const vals = [0.1, 3.0, 1.0 / 3.0, 1e-9, 1e20, 123456.789, 0.0001, 0.00001, 1e16, 2.5, -0.0, -1.5, 100.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 5e-324]
+	var sb = StringBuilder()
+	for v of vals {
+		Console.write("\\{v} ")
+		sb.append_float(v)
+		sb.append(" ")
+	}
+	Console.write_line("")
+	Console.write_line(sb.to_string())
+	const f = 2.25
+	Console.write_line(f.to_string() + " \\{f:.3}")
+}
+`;
+		const line =
+			"0.1 3.0 0.3333333333333333 1e-09 1e+20 123456.789 0.0001 1e-05 1e+16 2.5 -0.0 -1.5 100.0 inf -inf nan 5e-324 ";
+		await build_and_check_output(
+			input,
+			"float_shortest_text",
+			`${line}\n${line}\n2.25 2.250\n`,
+			true,
+			{
+				audit: true,
+				js: true,
+			},
+		);
 	});
 });

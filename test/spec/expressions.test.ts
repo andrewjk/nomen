@@ -308,6 +308,13 @@ Console.write("\\{arr}")
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("floats render as their shortest round-trip text", () => {
+		const input = `
+Console.write_line("\\{0.1} \\{3.0} \\{1.0 / 3.0} \\{0.00001}")
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
 	test("format specs: precision, width, zero-pad, base, grouping, exponential", () => {
 		const input = `
 var price = 9.5

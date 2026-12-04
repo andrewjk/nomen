@@ -11,7 +11,7 @@
 // takes its intrinsic width).
 //
 // `set_value` drives both controls: the stepper holds the value, the text
-// mirrors it (whole values as ints, fractions via the float's %f rendering).
+// mirrors it (the float's shortest round-trip text, e.g. "2.5").
 // Stepper clicks update the stepper — but free-typed text is NOT parsed back in
 // v1 (no string→float round-trip yet), so editing the text only changes the
 // display until the next nudge. Hit-test the box and stepper through their
@@ -47,7 +47,7 @@ pub mv struct NumberInput {
 	 * Set the value, updating both the stepper and the text.
 	 **/
 	// Drive BOTH controls: the stepper holds the value, the text mirrors it
-	// (the float's %f rendering).
+	// (the float's shortest round-trip text).
 	pub func set_value = (ref self {}, float v) {
 		self.step.set_value(v)
 		var text = v.to_string()

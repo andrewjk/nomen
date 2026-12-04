@@ -153,7 +153,7 @@ var float g = 7.5
 g /= 2.5
 Console.write("\\{g}")
 `;
-		await build_and_check_output(input, "op_scalar_float_div_compound", "3.000000 3.000000");
+		await build_and_check_output(input, "op_scalar_float_div_compound", "3.0 3.0");
 	});
 
 	test("scalar float % and %= lower to fmod", async () => {
@@ -171,11 +171,7 @@ var float b = -17.5
 var float c = 5.0
 Console.write("\\{b % c} \\{(-b) % c}")
 `;
-		await build_and_check_output(
-			input,
-			"op_scalar_float_mod",
-			"2.500000 2.500000 -2.500000 2.500000",
-		);
+		await build_and_check_output(input, "op_scalar_float_mod", "2.5 2.5 -2.5 2.5");
 	});
 
 	test("float % with call operands and nesting", async () => {
@@ -190,11 +186,7 @@ var float c = (17.5 % 5.0) + 1.0
 var float d = 10.0 / (17.5 % 5.0)
 Console.write("\\{a} \\{b} \\{c} \\{d}")
 `;
-		await build_and_check_output(
-			input,
-			"op_scalar_float_mod_exprs",
-			"3.750000 0.000000 3.500000 4.000000",
-		);
+		await build_and_check_output(input, "op_scalar_float_mod_exprs", "3.75 0.0 3.5 4.0");
 	});
 
 	test("no operator function: struct %= is a check error", () => {

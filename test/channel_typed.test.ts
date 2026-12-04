@@ -109,7 +109,7 @@ Console.write_line("\\{g.a} \\{g.b} \\{g.c} \\{g.d} \\{t.on}")
 		await build_and_check_output(
 			input,
 			"channel_typed_float_struct",
-			"1.500000 -2.250000 2.500000\n1 2 3 4\n5 6 7 8.500000 true\n",
+			"1.5 -2.25 2.5\n1 2 3 4\n5 6 7 8.5 true\n",
 			false,
 			{ audit: true, js: true },
 		);
@@ -143,7 +143,7 @@ for i of 0..3 {
 }
 Console.write_line("\\{stamps} \\{sum}")
 `;
-		await build_and_check_output(input, "channel_typed_struct_thread", "306 1.500000\n", false, {
+		await build_and_check_output(input, "channel_typed_struct_thread", "306 1.5\n", false, {
 			audit: true,
 			js: true,
 		});

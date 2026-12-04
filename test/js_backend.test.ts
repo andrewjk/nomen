@@ -66,7 +66,7 @@ var int n = 42
 var float f = 1.5
 Console.write("\\{name} \\{n} \\{f}\\n")
 `,
-			"nomen 42 1.500000\n",
+			"nomen 42 1.5\n",
 		);
 	});
 
@@ -185,7 +185,7 @@ var int i = f as int
 var float back = i as float
 Console.write("\\{i} \\{back}\\n")
 `,
-			"3 3.000000\n",
+			"3 3.0\n",
 		);
 	});
 

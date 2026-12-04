@@ -164,7 +164,7 @@ const CASES: SnippetCase[] = [
 	Console.write(" \\{stars.value()}/\\{stars.max()}")
 	Console.write("\\n")
 `,
-		expected: "0.000000 3.000000/5.000000 7.500000/5.000000\n",
+		expected: "0.0 3.0/5.0 7.5/5.0\n",
 	},
 	// list_view: rows round-trip through the data source bridge
 	{
@@ -234,7 +234,7 @@ const CASES: SnippetCase[] = [
 	num.set_value(2.5)
 	Console.write("half=\\{num.box.get_text()}\\n")
 `,
-		expected: "v=3.000000 text=3.000000 half=2.500000\n",
+		expected: "v=3.0 text=3.0 half=2.5\n",
 	},
 	// number_input: add_to wires the pair into the caller's grid
 	{
@@ -365,7 +365,7 @@ const CASES: SnippetCase[] = [
 	Console.write(" \\{bar.value()}")
 	Console.write("\\n")
 `,
-		expected: "0.000000 0.250000 bar spin 1.000000\n",
+		expected: "0.0 0.25 bar spin 1.0\n",
 	},
 	// radio: Nomen-level group: selecting one unchecks the other
 	{
@@ -587,7 +587,7 @@ const CASES: SnippetCase[] = [
 	Console.write(" \\{sl.value()}")
 	Console.write("\\n")
 `,
-		expected: "0.000000 50.000000 100.000000 10.000000\n",
+		expected: "0.0 50.0 100.0 10.0\n",
 	},
 	// spinner: start / stop flips is_spinning
 	{
@@ -647,7 +647,7 @@ const CASES: SnippetCase[] = [
 	Console.write(" \\{step.value()}")
 	Console.write("\\n")
 `,
-		expected: "4.000000 10.000000\n",
+		expected: "4.0 10.0\n",
 	},
 	// switch: set_checked / is_checked round trip through NSSwitch
 	{

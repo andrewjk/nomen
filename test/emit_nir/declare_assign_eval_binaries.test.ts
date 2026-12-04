@@ -6,7 +6,7 @@ import { test } from "vite-plus/test";
 test("NIR-native declare/assign/eval binaries run correctly", async () => {
 	// Behavioral belt-and-braces for the tranche-4 paths. base: 10 → bump →
 	// 11 → +=2 → 13; scaled=30, grp=12, wide=10 at declaration time;
-	// ratio 0.5+0.25 → "0.750000"; greeting "hi there" + "!";
+	// ratio 0.5+0.25 → "0.75"; greeting "hi there" + "!";
 	// c.count 10+4=14; nums[0]=9. (Console.write adds no newline.)
 	const { default: build_and_check_output } = await import("../build_and_check_output");
 	await build_and_check_output(
@@ -45,7 +45,7 @@ pub func main = () {
 }
 `,
 		"emit_nir_decl_assign_eval",
-		"13 0.750000 hi there! 14 set 9 13",
+		"13 0.75 hi there! 14 set 9 13",
 		true,
 	);
 });

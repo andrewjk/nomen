@@ -114,7 +114,7 @@ pub func main = (Init init) {
 `;
 		const parsed = parse(input, system);
 		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "composite_variable_types_leak", "2.500000", true, {
+		await build_and_check_output(input, "composite_variable_types_leak", "2.5", true, {
 			platform: "macos",
 			audit: false,
 		});

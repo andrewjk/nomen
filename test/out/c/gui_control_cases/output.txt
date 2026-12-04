@@ -14,7 +14,7 @@
 
 [gui_image_view] 010
 
-[gui_level_indicator] 0.000000 3.000000/5.000000 7.500000/5.000000
+[gui_level_indicator] 0.0 3.0/5.0 7.5/5.0
 
 [gui_list_view] count=3 r1=beta up=beta! after=2
 
@@ -22,7 +22,7 @@
 
 [gui_menu] items=4 clicked=-1 still=-1
 
-[gui_number_input] v=3.000000 text=3.000000 half=2.500000
+[gui_number_input] v=3.0 text=3.0 half=2.5
 
 [gui_number_input_grid] laid out
 
@@ -38,7 +38,7 @@
 
 [gui_popover] 200x120 false 240x180
 
-[gui_progress] 0.000000 0.250000 bar spin 1.000000
+[gui_progress] 0.0 0.25 bar spin 1.0
 
 [gui_radio] 10 01
 
@@ -60,13 +60,13 @@
 
 [gui_sheet] 'Settings' false hosted
 
-[gui_slider] 0.000000 50.000000 100.000000 10.000000
+[gui_slider] 0.0 50.0 100.0 10.0
 
 [gui_spinner] idle spin idle
 
 [gui_split_view] count=2 pos=100
 
-[gui_stepper] 4.000000 10.000000
+[gui_stepper] 4.0 10.0
 
 [gui_switch] off on off
 

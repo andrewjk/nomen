@@ -104,6 +104,6 @@ if -x < x { Console.write("neg_lt\\n") }
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "aarch64" });
 		expect(result.errors ?? []).toEqual([]);
-		await check_output("fneg_var", result, "-2.500000\nneg_lt\n", { arch: "aarch64" });
+		await check_output("fneg_var", result, "-2.5\nneg_lt\n", { arch: "aarch64" });
 	});
 });

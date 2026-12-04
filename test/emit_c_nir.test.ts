@@ -689,7 +689,7 @@ pub func main = () {
 
 test("C binaries built through the expression seam run correctly", async () => {
 	// Behavioral belt-and-braces for the expression-seam tranche: base 10 →
-	// bump → 11 → +=2 → 13; ratio 0.5+0.25 → 0.750000; greeting "hi there" +
+	// bump → 11 → +=2 → 13; ratio 0.5+0.25 → 0.75; greeting "hi there" +
 	// "!"; c.count 10+4=14; c.label "set"; nums[0]=9, nums[1]=13; a = b swap
 	// 99 → a=2 (b's old value), b=99; var Pt c = mv w.pt swap Pt(5,5) →
 	// c.x=4, w.pt.x=5 → 45. (Console.write adds no newline.)
@@ -751,7 +751,7 @@ pub func main = () {
 }
 `,
 		"emit_c_nir_expr_seam_behavior",
-		"13 0.750000 hi there! 14 set 9 13 27 45",
+		"13 0.75 hi there! 14 set 9 13 27 45",
 		true,
 	);
 });

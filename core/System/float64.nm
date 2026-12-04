@@ -3,49 +3,11 @@
  **/
 pub struct float64: Stringable {
 	/**
-	 * The value as a decimal string with six digits after the point (`printf`'s `%f`), e.g.
-	 * "3.140000".
+	 * The value as the shortest decimal text that reads back as exactly the same value
+	 * (see `float.to_string`), e.g. "0.1", "3.0", "1e-05".
 	 **/
 	pub func to_string = (self, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				int length = snprintf(NULL, 0, "%f", self);
-				char* str = malloc(length + 1);
-				snprintf(str, length + 1, "%f", self);
-				// Fat-string ABI: snprintf already counted the bytes.
-				return (nomen_string){ str, length };
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				sub sp, sp, #128
-				str x0, [sp, #0]
-				str x1, [sp, #8]
-				str x2, [sp, #16]
-				str x3, [sp, #24]
-				str d0, [sp, #64]
-				mov x0, xzr
-				mov x1, xzr
-				adr x2, .Lfmt_float64_f
-				fmov d0, x19
-				bl _snprintf
-				add x0, x0, #1
-				str x0, [sp, #64]
-				bl _malloc
-				str x0, [sp, #72]
-				ldr x0, [sp, #72]
-				ldr x1, [sp, #64]
-				adr x2, .Lfmt_float64_f
-				fmov d0, x19
-				bl _snprintf
-				mov x1, x0
-				ldr x0, [sp, #72]
-				add sp, sp, #128
-				b .Lend_float64_to_string
-				.Lfmt_float64_f: .asciz "%f"
-				.p2align 2
-				.Lend_float64_to_string:
-			}
-		}
+		const sci = float.shortest_scientific(self)
+		return float.format_scientific(sci)
 	}
 }

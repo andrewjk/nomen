@@ -195,7 +195,7 @@ pub func main = (Init init) {
 }
 `,
 		"const_remat",
-		"4.000000\n",
+		"4.0\n",
 		true,
 	);
 });

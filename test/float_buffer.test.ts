@@ -32,7 +32,7 @@ var float a = buf.load_float(0) * buf.load_float(1)
 var float b = buf.load_float(2) + buf.load_float(3)
 Console.write("\\{a} \\{b}\\n")
 `;
-		await build_and_check_output(input, "float_buf_expr", "3.000000 3.500000\n");
+		await build_and_check_output(input, "float_buf_expr", "3.0 3.5\n");
 	});
 
 	test("store_float persists the correct value (not a stale d0)", async () => {
@@ -52,7 +52,7 @@ buf.store_float(2, 4.25)
 n = n + 1
 Console.write("\\{buf.load_float(0)} \\{buf.load_float(1)} \\{buf.load_float(2)} \\{n}\\n")
 `;
-		await build_and_check_output(input, "float_buf_store", "1.000000 2.500000 4.250000 3\n");
+		await build_and_check_output(input, "float_buf_store", "1.0 2.5 4.25 3\n");
 	});
 
 	test("spectral-norm-style accumulation over a float buffer", async () => {
@@ -78,7 +78,7 @@ while i < 5 {
 }
 Console.write("\\{dot}\\n")
 `;
-		await build_and_check_output(input, "float_buf_dot", "70.000000\n");
+		await build_and_check_output(input, "float_buf_dot", "70.0\n");
 	});
 
 	test("load_float as a direct statement-level value", async () => {
@@ -94,6 +94,6 @@ buf.store_float(2, 3.3)
 var float x = buf.load_float(1)
 Console.write("\\{x}\\n")
 `;
-		await build_and_check_output(input, "float_buf_load_direct", "2.200000\n");
+		await build_and_check_output(input, "float_buf_load_direct", "2.2\n");
 	});
 });

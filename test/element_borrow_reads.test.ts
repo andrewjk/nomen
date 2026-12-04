@@ -488,7 +488,7 @@ pub func main = (Init init) {
 }
 `,
 			"generic_float_element_borrow",
-			"3.750000",
+			"3.75",
 			true,
 		);
 	});

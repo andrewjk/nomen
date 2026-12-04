@@ -234,7 +234,7 @@ describe("bench/nomen/nbody.nm", () => {
 	});
 
 	test("produces correct output on both backends", async () => {
-		await build_and_check_bench("nbody", "-0.169075\n-0.169088\n");
+		await build_and_check_bench("nbody", "-0.169075164\n-0.169087605\n");
 	});
 });
 
@@ -300,6 +300,6 @@ describe("bench/nomen/spectral-norm.nm", () => {
 	});
 
 	test("produces correct output on both backends", async () => {
-		await build_and_check_bench("spectral-norm", "1.274220\n");
+		await build_and_check_bench("spectral-norm", "1.274219991\n");
 	});
 });

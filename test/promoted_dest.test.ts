@@ -276,7 +276,7 @@ pub func main = () {
 }
 `,
 		"float_forward_pipeline",
-		"5.000000\n5.000000",
+		"5.0\n5.0",
 		true,
 	);
 });

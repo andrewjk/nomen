@@ -66,6 +66,6 @@ Console.write(" \\{scale(2.0)} \\{scale(0.5)}")
 Console.write(" \\{greet("world")} \\{greet("bob")}")
 `,
 		"emit_nir_returns",
-		"5 0 40 0 9 14 -9 5.000000 0.750000 hi world bob",
+		"5 0 40 0 9 14 -9 5.0 0.75 hi world bob",
 	);
 });

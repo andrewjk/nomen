@@ -28,7 +28,7 @@ Console.write_line(json_encode(ref p))
 	await build_and_check_output(
 		input,
 		"json_serde_flat",
-		"Ada\n36\n9.500000\ntrue\n" + '{"name":"Ada","age":36,"score":9.500000,"active":true}\n',
+		"Ada\n36\n9.5\ntrue\n" + '{"name":"Ada","age":36,"score":9.500000,"active":true}\n',
 	);
 });
 

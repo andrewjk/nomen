@@ -42,7 +42,7 @@ sb.append("|")
 sb.append("tail")
 Console.write(sb.to_string())`,
 			"sb_append_overloads",
-			"0|42|-9001|z|1.500000|tail",
+			"0|42|-9001|z|1.5|tail",
 		);
 	});
 
@@ -85,7 +85,7 @@ var string s = "abc"
 var int n = -123
 Console.write("\\{s}:\\{n}:\\{s.length}:\\{1.25}")`,
 			"interp_mixed",
-			"abc:-123:3:1.250000",
+			"abc:-123:3:1.25",
 		);
 	});
 

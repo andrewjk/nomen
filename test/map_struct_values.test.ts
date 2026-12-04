@@ -157,7 +157,7 @@ pub func main = (Init init) {
 		await build_and_check_output(
 			input,
 			"map_struct_values_mixed_kinds",
-			"true x 1.500000 ok true deep 3",
+			"true x 1.5 ok true deep 3",
 			true,
 		);
 	});

@@ -169,6 +169,6 @@ while i < 3; i += 1 {
 Console.write("\\{acc}")
 `,
 		"call_marshal_promoted_float_operand",
-		"4.000000",
+		"4.0",
 	);
 });

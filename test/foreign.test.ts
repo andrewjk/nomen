@@ -38,7 +38,7 @@ Console.write("\\{r}")
 Console.write("\\n")
 Console.write("\\{l}")
 `;
-		const expected = "2.000000\n0.000000";
+		const expected = "2.0\n0.0";
 		await build_and_check_output(input, "foreign_sqrt_log", expected);
 	});
 
