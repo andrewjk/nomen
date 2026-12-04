@@ -1507,4 +1507,55 @@ Console.write("\\{go(1)} \\{go(-1)}")
 			js: true,
 		});
 	});
+
+	test("a nine-register auto-init builds in every call shape", async () => {
+		// self + 3 fat strings + 2 bools: the arguments spill past x7.
+		const input = `
+pub mv struct OptionDef {
+	pub mv string name
+	pub mv string default_value
+	pub mv string env
+	pub var bool required
+	pub var bool secret
+}
+
+func env_of = (view string n, out string) {
+	return "E_" + n.to_string()
+}
+
+func make = (view string name, view string d, view string env, bool r, bool s, mv out OptionDef) {
+	return OptionDef(name.to_string(), d.to_string(), env.to_string(), r, s)
+}
+
+pub mv struct Spec {
+	pub mv options = List<OptionDef>()
+
+	pub func add = (ref self, view string name, int k) {
+		if k > 0 {
+			self.options.push(OptionDef(name.to_string(), "", env_of(name), k > 1, k > 2))
+		}
+		var i = 0
+		while i < k; i += 1 {
+			self.options.push(OptionDef("\\{name}\\{i}", "d".copy(), env_of(name), i == 0, false))
+		}
+		const d = OptionDef(name.to_string(), "\\{name}-default", "U".copy(), false, true)
+		self.options.push(mv d)
+	}
+}
+
+var s = Spec()
+s.add("api", 2)
+s.options.push(make("m", "d", "e", false, true))
+for o of s.options {
+	Console.write(o.name + "=" + o.default_value + "/" + o.env + " ")
+}
+`;
+		await build_and_check_output(
+			input,
+			"nine_register_auto_init",
+			"api=/E_api api0=d/E_api api1=d/E_api api=api-default/U m=d/e ",
+			false,
+			{ audit: true, js: true },
+		);
+	});
 });
