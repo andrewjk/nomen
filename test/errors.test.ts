@@ -98,6 +98,72 @@ var _ = fetch()
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("an if/switch/match expression's Result arms are its value, not discards", async () => {
+		const input = `import System
+
+error FetchError {
+	case notfound
+}
+
+func fetch = (int n, out Result<int, FetchError>) {
+	if n > 0 {
+		return .ok(n)
+	}
+	return .fail(.notfound)
+}
+
+func show = (Result<int, FetchError> r) {
+	match r {
+		case .ok(v) -> Console.write("\\{v} ")
+		case .fail(e) -> Console.write("none ")
+	}
+}
+
+pub func main = () {
+	const flag = true
+	const a = if flag -> fetch(1) else -> fetch(0)
+	const b = switch {
+		case !flag -> fetch(2)
+		case _ -> fetch(0)
+	}
+	const c = match flag {
+		case true -> fetch(3)
+		case false -> fetch(0)
+	}
+	show(a)
+	show(b)
+	show(c)
+}
+`;
+		await build_and_check_output(input, "errors_result_expression_arms", "1 none 3 ", true, {
+			audit: true,
+			js: true,
+		});
+	});
+
+	test("a statement-position if still discards its Result arms", () => {
+		const input = `import System
+
+error FetchError {
+	case notfound
+}
+
+func fetch = (out Result<int, FetchError>) {
+	return .ok(5)
+}
+
+pub func main = () {
+	const flag = true
+	if flag -> fetch() else -> fetch()
+}
+`;
+		const parsed = parse(input, core, undefined, { allow_internal: true });
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Value of checked enum Result<int, FetchError> is discarded; bind it (e.g. `var _ = …`) or match on it",
+			"Value of checked enum Result<int, FetchError> is discarded; bind it (e.g. `var _ = …`) or match on it",
+		]);
+	});
+
 	test("`error` is a reserved word", () => {
 		const input = `import System
 

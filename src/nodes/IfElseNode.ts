@@ -15,6 +15,9 @@ export default class IfElseNode extends BaseNode implements ReturningNode {
 	 * report a non-nullable left in the coalesce's own terms.
 	 */
 	early_exit_binding?: string;
+	/** Parsed on its own line (parser-stamped): the arms' `->` values are
+	 *  discarded. Otherwise the if is an expression and they are its value. */
+	in_statement_position?: boolean;
 
 	constructor(
 		start: number,

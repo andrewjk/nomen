@@ -134,6 +134,18 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// skipped here; the specialization's pass handles it.
 	rewrite_meta_name_chains(node.statements, status);
 
+	// The arm of an if/switch/match EXPRESSION yields its last `let`
+	// statement (a `->` value): that value is used — bound, returned,
+	// passed — not discarded.
+	const parent = status.stack[status.stack.length - 1] as
+		| { node_type: string; is_statement?: boolean; in_statement_position?: boolean }
+		| undefined;
+	const yields_last =
+		node.node_type === "branch" &&
+		((parent?.node_type === "switch" && !parent.is_statement) ||
+			((parent?.node_type === "if" || parent?.node_type === "match") &&
+				!parent.in_statement_position));
+	const last = node.statements[node.statements.length - 1];
 	status.scope_depth++;
 	status.stack.push(node);
 	for (let child of node.statements) {
@@ -152,7 +164,9 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 			const keys = [...hoisted.keys()];
 			for (const key of keys.slice(borrows_before)) hoisted.delete(key);
 		}
-		check_checked_enum_discard(child, status);
+		if (!(yields_last && child === last && child.node_type === "let")) {
+			check_checked_enum_discard(child, status);
+		}
 	}
 	status.stack.pop();
 	status.scope_depth--;

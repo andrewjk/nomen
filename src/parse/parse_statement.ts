@@ -411,11 +411,13 @@ export default function parse_statement(status: ParseStatus) {
 			}
 			case "if": {
 				const if_else = parse_if_else(status);
+				if_else.in_statement_position = true;
 				add_to_parent(if_else, "If expression", status);
 				break;
 			}
 			case "match": {
 				const match_node = parse_match(status);
+				match_node.in_statement_position = true;
 				add_to_parent(match_node, "Match expression", status);
 				break;
 			}

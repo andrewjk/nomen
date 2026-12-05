@@ -49,6 +49,9 @@ export default class MatchNode extends BaseNode implements ReturningNode {
 	 *  expression position a unit result is still rejected (its ok path would
 	 *  leave the expression unassigned). */
 	is_statement?: boolean;
+	/** Parsed on its own line (parser-stamped): the arms' `->` values are
+	 *  discarded. Otherwise the match is an expression and they are its value. */
+	in_statement_position?: boolean;
 	/** Case names whose payload TRANSFERS OUT as the match's own value (the
 	 *  synthesized `try/catch` success arm). The scrutinee-temp cleanup must
 	 *  not free their payloads — the match result owns them now — and the
