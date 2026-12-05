@@ -67,6 +67,8 @@ describe("JSON string/number parse bulk appends", () => {
 		const end = code.indexOf("json_parse_number:", start);
 		const body = code.slice(start, end > start ? end : undefined);
 		expect(body).toContain("bl StringBuilder_append_string_view");
+		// A string with no escapes skips the builder: one copy into the node.
+		expect(body).toContain("bl JsonTree_copy_text");
 		// The only single-byte appends left are the escape decode's (`\"` and
 		// the unknown-escape fallback) — never the plain-run scan.
 		expect((body.match(/bl StringBuilder_append_char/g) ?? []).length).toBeLessThanOrEqual(2);
@@ -84,7 +86,27 @@ describe("JSON string/number parse bulk appends", () => {
 		const num_start = code.indexOf("long json_parse_number", start);
 		const num_end = code.indexOf("// Func json_parse_literal", num_start);
 		const num_body = code.slice(num_start, num_end > num_start ? num_end : undefined);
-		expect(num_body).toContain("StringBuilder_append_string_view");
-		expect(num_body).not.toContain("StringBuilder_append_char");
+		// A number's bytes are one exact-size copy into the node: no builder.
+		expect(num_body).toContain("JsonTree_copy_text");
+		expect(num_body).not.toContain("StringBuilder");
+	});
+
+	test("typed decode copies plain strings and decodes escaped ones", async () => {
+		// Plain and empty values take the one-copy fast path; the escaped one
+		// (an escaped quote and backslash) falls back to the builder path.
+		await build_and_check_output(
+			`
+mv struct Item {
+	mv a = ""
+	mv b = ""
+	mv c = ""
+}
+var item = Item()
+json_decode_into("{\\"a\\": \\"plain\\", \\"b\\": \\"x\\\\\\"y\\\\\\\\z\\", \\"c\\": \\"\\"}", ref item)
+Console.write("[\\{item.a}] [\\{item.b}] [\\{item.c}]\\n")
+`,
+			"json_parse_bulk_typed",
+			'[plain] [x"y\\z] []\n',
+		);
 	});
 });

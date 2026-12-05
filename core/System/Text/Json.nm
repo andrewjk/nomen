@@ -111,6 +111,24 @@ func json_skip_ws = (string s, ref int pos, int len) {
 func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
 	var int i = pos
 	i += 1
+	// Fast path: a string with no escapes is one copy of its bytes, with no
+	// StringBuilder at all.
+	const first = i
+	while i < len {
+		const code = s.at(i) as int
+		if code == 34 || code == 92 {
+			break
+		}
+		i += 1
+	}
+	if i < len && s.at(i) as int == 34 {
+		pos = i + 1
+		var int n = tree.alloc_node()
+		tree.set_kind(n, 3)
+		tree.copy_text(n, s.slice(first, i))
+		return n
+	}
+	i = first
 	var sb = StringBuilder()
 	while i < len {
 		// Scan-to-next-escape fast path: copy the run of plain bytes in ONE
@@ -161,13 +179,11 @@ func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { no
 		}
 	}
 	pos = i
-	var sb = StringBuilder()
-	// One bulk append for the whole run of number bytes (the scan above
-	// already found its end) — no per-byte append_char.
-	sb.append_string_view(s.slice(start, i))
+	// One exact-size copy of the number's bytes (the scan above already found
+	// its end): no StringBuilder to build, grow, finalize and destroy.
 	var int n = tree.alloc_node()
 	tree.set_kind(n, 2)
-	tree.take_text(n, ref sb)
+	tree.copy_text(n, s.slice(start, i))
 	return n
 }
 
@@ -635,6 +651,21 @@ func json_read_quoted = (string s, ref int pos, int len, out string) {
 }
 
 func json_read_string_value = (string s, ref int pos, int len, out string) {
+	// Fast path: a string with no escapes is one copy of the bytes between its
+	// quotes, instead of a per-byte re-quote and a per-byte deserialize.
+	const first = pos + 1
+	var i = first
+	while i < len {
+		const code = s.at(i) as int
+		if code == 34 || code == 92 {
+			break
+		}
+		i += 1
+	}
+	if i < len && s.at(i) as int == 34 {
+		pos = i + 1
+		return s.slice(first, i).copy()
+	}
 	var quoted = json_read_quoted(s, ref pos, len)
 	return Json.deserialize(quoted)
 }

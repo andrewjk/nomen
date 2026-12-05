@@ -83,6 +83,19 @@ pub mv struct JsonTree {
 	}
 
 	/**
+	 * Set node `idx`'s text to a copy of `text`'s bytes.
+	 **/
+	// The parse path's store for a token with no escapes: one exact-size copy of
+	// the slice, with no StringBuilder to construct, grow, finalize and destroy.
+	internal func copy_text = (ref self {}, int idx, view string text) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		n.text = text.copy()
+	}
+
+	/**
 	 * Set node `idx`'s text to the contents of `sb`, taking the builder's buffer without a
 	 * copy (the builder is left empty).
 	 **/
