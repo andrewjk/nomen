@@ -24,6 +24,13 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 * keeps the receiver's `elem` chain).
 	 */
 	deep_array_copy?: boolean;
+	/**
+	 * `List.to_array()` on a list instantiated on a generic-argument wrapper
+	 * (`List<int[]>`): the result is the array of the wrapped values
+	 * (`int[][]`). The native body packs the
+	 * wrapper slots down to their `value`s; JS maps each to it.
+	 */
+	unwrap_to_array?: boolean;
 	ref_param_indices?: number[];
 	move_param_indices?: number[];
 	/**

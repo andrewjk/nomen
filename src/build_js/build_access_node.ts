@@ -308,6 +308,11 @@ function build_method_call(
 		if ((name === "copy" || name === "to_array") && list_elements_are_boxes(target_stamp, status)) {
 			return `__copy(${expr(target, status)})`;
 		}
+		// A list on a generic-argument wrapper (`List<string?>`): its slots
+		// hold wrapper objects, the array their values.
+		if (name === "to_array" && access.unwrap_to_array) {
+			return `${expr(target, status)}.map((w) => __copy(w.value))`;
+		}
 		if (name === "contains" && access.params.length === 1) {
 			return list_contains(target_stamp, expr(target, status), access.params[0], status);
 		}

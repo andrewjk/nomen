@@ -91,14 +91,44 @@ const arr = ns.to_array()`);
 	]);
 });
 
-test("to_array rejects nullable and array elements", () => {
-	const parsed = parse_with_imports(`var a = List<int?>()
+test("to_array of array elements gives a nested array", async () => {
+	await build_and_check_output(
+		`var b = List<int[]>()
+b.push([1, 2])
+b.push([3])
+var rows = b.to_array()
+b.set(0, [9, 9, 9])
+for r of rows {
+	Console.write("\\{r.length}:\\{r.at_or(0, -1)} ")
+}
+var names = List<string[]>()
+names.push(["p", "q"])
+const grid = names.to_array()
+for r of grid {
+	Console.write(r.at_or(1, "?"))
+}
+`,
+		"list_to_array_wrapped",
+		"2:1 1:3 q",
+		false,
+		{ audit: true, js: true },
+	);
+});
+
+test("to_array rejects nullable elements", () => {
+	const parsed = parse_with_imports(`mv struct Named {
+	mv string name
+}
+var a = List<int?>()
 a.push(1)
 const xs = a.to_array()
-var b = List<string[]>()
-const ys = b.to_array()`);
+var b = List<Named?>()
+const ys = b.to_array()
+var c = List<string?>()
+const zs = c.to_array()`);
 	expect(parsed.errors.map((e) => e.message)).toEqual([
-		"List<int?>.to_array() is not available for a nullable or array element type — build the array from the list's elements instead.",
-		"List<Array<string>>.to_array() is not available for a nullable or array element type — build the array from the list's elements instead.",
+		"List<int?>.to_array() is not available — an array can't hold 'int?' elements.",
+		"List<Named?>.to_array() is not available — an array can't hold 'Named?' elements.",
+		"List<string?>.to_array() is not available — an array can't hold 'string?' elements.",
 	]);
 });

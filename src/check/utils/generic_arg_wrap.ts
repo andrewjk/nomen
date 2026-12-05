@@ -123,6 +123,31 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	return struct;
 }
 
+/**
+ * Whether `List.to_array()` on a list instantiated on wrapper `name` can
+ * return the array of the wrapped values: the wrapper copies (so each slot
+ * gets its own value) and its `value` is laid out exactly like that array's
+ * element, right after the wrapper's vtable word — a non-nullable heap array
+ * (a row pointer, so `List<int[]>` gives `int[][]`). A nullable element has
+ * no array form: arrays can't hold nullable values.
+ */
+export function wrapper_unwraps_to_array(name: string | undefined, structs: StructNode[]): boolean {
+	const inner = wrapped_type_arg(name);
+	if (!inner || !element_copy_struct(name, structs)) return false;
+	return inner.storage_kind === "heap_array" && !inner.is_nullable && !inner.is_nullable_array;
+}
+
+/** The array type `List.to_array()` returns for a wrapper the list is
+ *  instantiated on (see wrapper_unwraps_to_array): `T[][]` for `T[]`. */
+export function unwrapped_array_type(name: string): Type {
+	const row = clone_type(wrapped_type_arg(name)!);
+	row.is_ref = false;
+	const outer = new Type(row.name);
+	outer.storage_kind = "heap_array";
+	outer.elem = row;
+	return outer;
+}
+
 /** Whether a wrapper's `value` of type `inner` has a deep `.copy()`: a
  *  string, an `Array<T>` whose elements copy, or a struct with its own
  *  `copy()` — present or behind a `?`. */

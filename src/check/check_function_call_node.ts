@@ -58,6 +58,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
+import { wrapper_unwraps_to_array } from "./utils/generic_arg_wrap.ts";
 import {
 	unwrap_generic_call,
 	wrap_args_for_params,
@@ -3381,6 +3382,13 @@ function substitute_raw_in_node(
 			// element so the copy owns its own heap state.
 			const copy_struct = element_copy_struct(type, structs);
 			value = value.replace(new RegExp(`\\b${param}_HAS_COPY\\b`, "g"), copy_struct ? "1" : "0");
+			// T_UNWRAP: 1 when T is a generic-argument wrapper whose `value`
+			// is laid out like an array element (an `int[]` row):
+			// `List.to_array()` packs the copied slots down to their values.
+			value = value.replace(
+				new RegExp(`\\b${param}_UNWRAP\\b`, "g"),
+				wrapper_unwraps_to_array(type, structs) ? "1" : "0",
+			);
 			// Without one the call sits in a dead arm (C `#if 0`, an asm
 			// branch fold_asm_constants skips but leaves in place), so it
 			// names a symbol that always links.

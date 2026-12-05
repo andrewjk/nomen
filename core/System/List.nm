@@ -238,6 +238,15 @@ pub mv struct List<T>: Viewable {
 						_data[i] = _src[i];
 					#endif
 				}
+				#if T_UNWRAP
+					// A generic-argument wrapper of an array (`int[]`): keep each
+					// copied slot's `value` (after the 8-byte vtable word), packed
+					// to the element stride.
+					for (long i = 0; i < _len; i++) {
+						memmove((char*)_data + i * (T_SIZE - 8), (char*)_data + i * T_SIZE + 8,
+							T_SIZE - 8);
+					}
+				#endif
 				return _result;
 			}
 		}
@@ -347,6 +356,27 @@ pub mv struct List<T>: Viewable {
 				add x22, x22, #1
 				b .Llist_to_array_box_loop
 				.Llist_to_array_box_done:
+				// T_UNWRAP (a generic-argument wrapper of an array, `int[]`):
+				// keep each copied slot's `value` (after the 8-byte vtable
+				// word), packed to the element stride.
+				mov x7, #T_UNWRAP
+				cbz x7, .Llist_to_array_unwrap_done
+				mov x22, #0
+				.Llist_to_array_unwrap_loop:
+				cmp x22, x21
+				b.ge .Llist_to_array_unwrap_done
+				mov x2, #T_SIZE
+				mul x1, x22, x2
+				add x1, x1, x20
+				add x1, x1, #16             // &slot[i].value
+				sub x2, x2, #8
+				mul x0, x22, x2
+				add x0, x0, x20
+				add x0, x0, #8              // &out[i]
+				bl _memmove
+				add x22, x22, #1
+				b .Llist_to_array_unwrap_loop
+				.Llist_to_array_unwrap_done:
 				mov x0, x20                 // return heap pointer
 				ldp x24, x25, [sp], #16
 				ldp x22, x23, [sp], #16

@@ -53,8 +53,10 @@ import {
 import {
 	unwrap_generic_access,
 	wrap_args_for_params,
+	unwrapped_array_type,
 	wrap_type_arg,
 	wrapped_type_arg,
+	wrapper_unwraps_to_array,
 } from "./utils/generic_arg_wrap.ts";
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
@@ -1352,16 +1354,21 @@ export function check_access_function_node(
 		const elem_name = wrapper ?? elem_arg?.name ?? source_arg?.name;
 		const shown = user_arg ? type_name(user_arg) : elem_name;
 		if (wrapper && node.name === "to_array") {
-			// The result would be an array of the wrapper struct, which no
-			// source can name, and its slots don't share the layout of a
-			// `T?[]` / `T[][]` element.
-			add_error(
-				status,
-				`List<${shown}>.to_array() is not available for a nullable or array element type — ` +
-					`build the array from the list's elements instead.`,
-				node.start,
-			);
-			return false;
+			// The result is the array of the wrapped values (`int[][]`): the
+			// native body packs each copied wrapper slot down to its `value`.
+			// A nullable element has no array form.
+			if (!wrapper_unwraps_to_array(wrapper, status.structs)) {
+				const inner = wrapped_type_arg(wrapper);
+				add_error(
+					status,
+					inner?.is_nullable && !inner.is_array
+						? `List<${shown}>.to_array() is not available — an array can't hold '${shown}' elements.`
+						: `List<${shown}>.to_array() is not available — its elements can't be copied.`,
+					node.start,
+				);
+				return false;
+			}
+			node.unwrap_to_array = true;
 		}
 		const elem_mono = elem_name
 			? (wrapper ?? mono_type_name(elem_arg ?? new Type(elem_name)))
@@ -1734,6 +1741,18 @@ export function check_access_function_node(
 				const name = node.type.name;
 				if (status.structs.some((s) => s.name === name && !s.is_generic)) {
 					instantiate_generic_type(heap, status);
+				}
+			}
+			// `to_array()` of a wrapped element: the array of the wrapped values.
+			if (node.unwrap_to_array && wrapped_type_arg(node.type.name)) {
+				node.type = unwrapped_array_type(node.type.name);
+				const leaf_name = node.type.name;
+				for (let level: Type | undefined = node.type; level; level = level.elem) {
+					if (!status.structs.some((s) => s.name === leaf_name && !s.is_generic)) break;
+					const leaf = new Type(level.name);
+					leaf.is_array = true;
+					leaf.is_array_heap = true;
+					instantiate_generic_type(leaf, status);
 				}
 			}
 			// `copy()` of a nested array returns the same nesting (a fresh
