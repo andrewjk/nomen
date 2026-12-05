@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Feat: faster BigInt multiplication (one multiply-add per limb in the schoolbook loop)
+Feat: faster BigInt multiplication (two-row schoolbook multiply-add, carry-chain add/sub kernels)

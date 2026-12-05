@@ -210,6 +210,8 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	// `adds` set; `adcs` also sets it for a following `adc`.
 	adc: { shapes: [["r", "r", "r"]], readsFlags: true },
 	adcs: { shapes: [["r", "r", "r"]], readsFlags: true, setsFlags: true },
+	// Subtract with borrow (BigInt.sub_n's limb loop): reads and sets C.
+	sbcs: { shapes: [["r", "r", "r"]], readsFlags: true, setsFlags: true },
 	// Conditional increment: `cinc xN, xN, cc` = xN + 1 when cond — the
 	// register-home `x += 1` tail of the fused carry compare.
 	cinc: { shapes: [["r", "r", "c"]], readsFlags: true },

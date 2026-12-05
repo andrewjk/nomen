@@ -198,3 +198,48 @@ Console.write("\\n")
 		await build_and_check_output(input, "bigint_bz_div", "111111\n");
 	});
 });
+
+describe("BigInt multiply carry chains", () => {
+	// x = 2^(64k) - 1 is all-ones limbs, the worst case for every carry and
+	// borrow: x*x must equal (x+1)^2 - 2(x+1) + 1, whose operands are a single
+	// set limb. Every k up to 140 crosses the paired-row schoolbook (odd and
+	// even row counts) and the Karatsuba recombination (add_n / sub_n); the
+	// sizes past 600 cross Toom-3.
+	test("all-ones squares match for every limb count", async () => {
+		const input = `
+var BigInt one = BigInt()
+one.set_u64(1)
+var BigInt base = BigInt()
+base.set_u64(18446744073709551615)
+base.add_to(base, one)
+var BigInt x = BigInt()
+x.set_u64(18446744073709551615)
+var BigInt p = BigInt()
+var BigInt sq1 = BigInt()
+var BigInt sq2 = BigInt()
+var BigInt scratch = BigInt()
+var int bad = 0
+var int checked = 0
+var int k = 1
+while k <= 700; k += 1 {
+	if k <= 140 || k == 333 || k == 650 || k == 700 {
+		sq1.mul_to(x, x, ref scratch)
+		p.add_to(x, one)
+		sq2.mul_to(p, p, ref scratch)
+		sq2.sub_to(sq2, p)
+		sq2.sub_to(sq2, p)
+		sq2.add_to(sq2, one)
+		if sq1.cmp(sq2) != 0 {
+			bad += 1
+		}
+		checked += 1
+	}
+	p.add_to(x, one)
+	x.mul_to(p, base, ref scratch)
+	x.sub_to(x, one)
+}
+Console.write("checked=\\{checked} bad=\\{bad}\\n")
+`;
+		await build_and_check_output(input, "bigint_all_ones_squares", "checked=143 bad=0\n");
+	});
+});

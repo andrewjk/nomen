@@ -232,32 +232,34 @@ pub mv struct BigInt {
 	 **/
 	internal func add_at = (ref self { digits }, BigInt other, int shift) {
 		self.ensure(other.len + shift + 1)
-		var carry = 0
-		var i = 0
-		while i < other.len || carry != 0; i += 1 {
-			var uint64 a_val = 0
-			if i + shift < self.len {
-				a_val = self.get(i + shift)
-			}
-			var uint64 b_val = 0
-			if i < other.len {
-				b_val = other.get(i)
-			}
-			var uint64 sum = a_val + b_val
-			var c1 = 0
-			if sum < a_val {
-				c1 = 1
-			}
-			const uint64 sum2 = sum + carry
-			var c2 = 0
-			if sum2 < sum {
-				c2 = 1
-			}
-			self.set(i + shift, sum2)
-			carry = c1 + c2
+		const int n = other.len
+		// Limbs the sum reaches past the current length read as zero.
+		var z = self.len
+		while z < shift + n; z += 1 {
+			self.set(z, 0)
 		}
-		if i + shift > self.len {
-			self.len = i + shift
+		if self.len < shift + n {
+			self.len = shift + n
+		}
+		var uint64 carry = 0
+		if n > 0 {
+			const uint64 dst = self.data_ptr() + ((shift * 8) as uint64)
+			carry = self.add_n(dst, other.data_ptr(), n)
+		}
+		var i = shift + n
+		while carry != 0; i += 1 {
+			var uint64 a_val = 0
+			if i < self.len {
+				a_val = self.get(i)
+			}
+			const uint64 sum = a_val + 1
+			self.set(i, sum)
+			if sum != 0 {
+				carry = 0
+			}
+		}
+		if i > self.len {
+			self.len = i
 		}
 	}
 
@@ -265,39 +267,102 @@ pub mv struct BigInt {
 	 * Internal: subtract `other` shifted up by `shift` limbs from this magnitude.
 	 **/
 	internal func sub_at = (ref self {}, BigInt other, int shift) {
-		var borrow = 0
-		var i = 0
-		while i < other.len; i += 1 {
-			const uint64 a_val = self.get(i + shift)
-			const uint64 b_val = other.get(i)
-			const uint64 diff = a_val - borrow
-			var new_borrow = 0
-			if diff > a_val {
-				new_borrow = 1
-			}
-			const uint64 diff2 = diff - b_val
-			if diff2 > diff {
-				borrow = new_borrow + 1
-			} else {
-				borrow = new_borrow
-			}
-			self.set(i + shift, diff2)
+		const int n = other.len
+		var uint64 borrow = 0
+		if n > 0 {
+			const uint64 dst = self.data_ptr() + ((shift * 8) as uint64)
+			borrow = self.sub_n(dst, other.data_ptr(), n)
 		}
+		var i = shift + n
 		while borrow != 0; i += 1 {
-			const uint64 a_val = self.get(i + shift)
-			const uint64 diff = a_val - borrow
-			if diff > a_val {
-				borrow = 1
-			} else {
+			const uint64 a_val = self.get(i)
+			self.set(i, a_val - 1)
+			if a_val != 0 {
 				borrow = 0
 			}
-			self.set(i + shift, diff)
 		}
 		while self.len > 1 {
 			if self.get(self.len - 1) != 0 {
 				break
 			}
 			self.len = self.len - 1
+		}
+	}
+
+	/**
+	 * Internal: `dst[0..n) += src[0..n)`, returning the carry-out (0 or 1).
+	 **/
+	// One add-with-carry per limb (GMP's add_n): the carry stays in the C
+	// flag across the loop (the loop control is `sub` + `cbnz`, which leave
+	// the flags alone).
+	internal func add_n = (self, uint64 dst, uint64 src, int n, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
+				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
+				unsigned long long c = 0;
+				for (long i = 0; i < n; i++) {
+					unsigned __int128 t = (unsigned __int128)d[i] + s[i] + c;
+					d[i] = (unsigned long long)t;
+					c = (unsigned long long)(t >> 64);
+				}
+				return c;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = dst, x2 = src, x3 = n; the carry rides C
+				cmn xzr, xzr
+				cbz x3, .Lbi_an_done
+				.Lbi_an_loop:
+				ldr x6, [x1]
+				ldr x7, [x2], #8
+				adcs x6, x6, x7
+				str x6, [x1], #8
+				sub x3, x3, #1
+				cbnz x3, .Lbi_an_loop
+				.Lbi_an_done:
+				cset x0, hs
+			}
+		}
+	}
+
+	/**
+	 * Internal: `dst[0..n) -= src[0..n)`, returning the borrow-out (0 or 1).
+	 **/
+	// The subtract twin of add_n: AArch64's C flag is NOT-borrow, so the
+	// loop starts with C set and the borrow-out is C clear.
+	internal func sub_n = (self, uint64 dst, uint64 src, int n, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
+				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
+				unsigned long long b = 0;
+				for (long i = 0; i < n; i++) {
+					unsigned long long a = d[i];
+					unsigned long long x = s[i];
+					unsigned long long r = a - x - b;
+					b = (a < x) || (a - x < b);
+					d[i] = r;
+				}
+				return b;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = dst, x2 = src, x3 = n; NOT-borrow rides C
+				cmp xzr, xzr
+				cbz x3, .Lbi_sn_done
+				.Lbi_sn_loop:
+				ldr x6, [x1]
+				ldr x7, [x2], #8
+				sbcs x6, x6, x7
+				str x6, [x1], #8
+				sub x3, x3, #1
+				cbnz x3, .Lbi_sn_loop
+				.Lbi_sn_done:
+				cset x0, lo
+			}
 		}
 	}
 
@@ -512,6 +577,74 @@ pub mv struct BigInt {
 				b.ne .Lbi_am_loop
 				.Lbi_am_done:
 				mov x0, x5
+			}
+		}
+	}
+
+	/**
+	 * Internal: `dst[0..n+2) += src[0..n) * (m0 + m1 * 2^64)`, where `dst[n]`
+	 * and `dst[n + 1]` start at zero. Writes `dst[0..n]` and returns the
+	 * limb for `dst[n + 1]`.
+	 **/
+	// Two schoolbook rows per pass (GMP's addmul_2): each step does row 0's
+	// multiply-add at limb j and row 1's at limb j + 1, with independent
+	// carries (c0, c1). The two carry chains overlap, so a limb product costs
+	// about half the latency of addmul_row's single chain, and `dst` is read
+	// and written once per two rows. Row 1's sum at j + 1 rides a register
+	// (nx) into row 0's step at j + 1.
+	internal func addmul_2 = (self, uint64 dst, uint64 src, int n, uint64 m0, uint64 m1, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
+				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
+				unsigned long long a0 = (unsigned long long)m0;
+				unsigned long long a1 = (unsigned long long)m1;
+				unsigned long long c0 = 0, c1 = 0, nx = d[0];
+				for (long j = 0; j < n; j++) {
+					unsigned long long x = s[j];
+					unsigned __int128 t0 = (unsigned __int128)x * a0 + nx + c0;
+					d[j] = (unsigned long long)t0;
+					c0 = (unsigned long long)(t0 >> 64);
+					unsigned __int128 t1 = (unsigned __int128)x * a1 + d[j + 1] + c1;
+					nx = (unsigned long long)t1;
+					c1 = (unsigned long long)(t1 >> 64);
+				}
+				unsigned __int128 t = (unsigned __int128)nx + c0;
+				d[n] = (unsigned long long)t;
+				return c1 + (unsigned long long)(t >> 64);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = dst, x2 = src, x3 = n, x4 = m0, x5 = m1;
+				// c0 in x6, c1 in x7, nx in x8
+				mov x6, xzr
+				mov x7, xzr
+				ldr x8, [x1]
+				cmp x3, #0
+				b.le .Lbi_a2_done
+				.Lbi_a2_loop:
+				ldr x9, [x2], #8
+				ldr x10, [x1, #8]
+				mul x11, x9, x4
+				umulh x12, x9, x4
+				mul x13, x9, x5
+				umulh x14, x9, x5
+				adds x11, x11, x8
+				adc x12, x12, xzr
+				adds x11, x11, x6
+				adc x6, x12, xzr
+				str x11, [x1], #8
+				adds x13, x13, x10
+				adc x14, x14, xzr
+				adds x8, x13, x7
+				adc x7, x14, xzr
+				subs x3, x3, #1
+				b.ne .Lbi_a2_loop
+				.Lbi_a2_done:
+				adds x8, x8, x6
+				str x8, [x1]
+				adc x0, x7, xzr
 			}
 		}
 	}
@@ -972,11 +1105,20 @@ pub mv struct BigInt {
 			const uint64 bp = b.data_ptr()
 			const uint64 scratchp = scratch.data_ptr()
 			const int b_len = b.len
-			// Row i adds a[i] * b into limbs [i, i + b_len); limb i + b_len is
-			// still zero (earlier rows reached at most i + b_len - 1), so the
-			// row's carry-out is stored there directly.
+			// Rows go in pairs: rows i and i + 1 add (a[i] + a[i+1] * 2^64) * b
+			// into limbs [i, i + b_len + 2); limbs i + b_len and i + b_len + 1
+			// are still zero (earlier pairs reached at most i + b_len - 1).
+			// An odd last row takes the single-row kernel, whose carry-out
+			// goes straight into its (zero) limb i + b_len.
 			var i = 0
-			while i < a.len; i += 1 {
+			while i + 1 < a.len; i += 2 {
+				const uint64 ai = a.get_at(ap, i)
+				const uint64 ai1 = a.get_at(ap, i + 1)
+				const uint64 row = scratchp + ((i * 8) as uint64)
+				const uint64 top = scratch.addmul_2(row, bp, b_len, ai, ai1)
+				scratch.set_at(scratchp, i + b_len + 1, top)
+			}
+			if i < a.len {
 				const uint64 ai = a.get_at(ap, i)
 				const uint64 row = scratchp + ((i * 8) as uint64)
 				const uint64 carry = scratch.addmul_row(row, bp, b_len, ai)
