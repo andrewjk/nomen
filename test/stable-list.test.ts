@@ -210,6 +210,41 @@ Console.write("\\{first} \\{total} \\{names.length}")
 `;
 		await build_and_check_output(input, "stable_list_strings_300", "xy 600 300");
 	});
+
+	// Past chunk 0 (index >= 256) the element load is a raw tail path: a
+	// float element must come back in d0 (it used to land in x0 only, so
+	// aarch64 read garbage), and a 3-word struct through the sret buffer.
+	test("floats and structs past chunk 0 read back", async () => {
+		const input = `
+struct Q {
+	pub var int a
+	pub var int b
+	pub var int c
+}
+
+var fl = StableList<float>()
+var qs = StableList<Q>()
+var i = 0
+while i < 300; i += 1 {
+	fl.push((i as float) * 0.5)
+	qs.push(Q(i, i * 2, i * 3))
+}
+var fs = 0.0
+var qt = 0
+for f of fl {
+	fs += f
+}
+for q of qs {
+	qt += q.a + q.b + q.c
+}
+Console.write("\\{fs} \\{fl.at_or(290, 0.0)} \\{qt} \\{qs.at_or(299, Q(0, 0, 0)).c}")
+`;
+		await build_and_check_output(
+			input,
+			"stable_list_floats_structs_300",
+			"22425.0 145.0 269100 897",
+		);
+	});
 });
 
 describe("StableList borrow rules that still apply", () => {
