@@ -1,4 +1,6 @@
 import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
+import { analyze_function_at_lines } from "./asm_cycle_dead_moves.ts";
+import { compute_live_in, live_before, mask_from_names, xw_live } from "./asm_liveness.ts";
 /**
  * Splice parameter re-homing.
  *
@@ -70,6 +72,28 @@ function reg_re(reg: string): RegExp {
 
 function reg_re_g(reg: string): RegExp {
 	return new RegExp(`\\b([xw])${reg.slice(1)}\\b`, "g");
+}
+
+/** A spare not named in lines (i, j) and dead just after the push at i,
+ *  by exact liveness over the function as it now stands. */
+function dead_spare(lines: string[], i: number, j: number): string | undefined {
+	const candidates = SPARE_REGS.filter((r) => {
+		const re = reg_re(r);
+		for (let k = i + 1; k < j; k++) if (re.test(lines[k])) return false;
+		return true;
+	});
+	if (candidates.length === 0) return undefined;
+	const entry = analyze_function_at_lines(lines, i);
+	if (!entry) return undefined;
+	if ((entry.a.line_block?.[i - entry.offset] ?? -1) < 0) return undefined;
+	// The call model reads x0–x8 at every `bl`; the arg slots here are
+	// never written for the call (the emitter loads args right before it),
+	// so exclude the candidate from those adds — staging-elide's verdict.
+	return candidates.find((r) => {
+		const exclude = mask_from_names([r]);
+		const live_in = compute_live_in(entry.a, exclude);
+		return !xw_live(live_before(entry.a, live_in, i - entry.offset, exclude), r);
+	});
 }
 
 /** Rewrite one function's lines [start, end). Returns whether it changed.
@@ -152,9 +176,15 @@ function rehome_function(
 			break;
 		}
 		if (first < 0) continue;
-		const spare = SPARE_REGS.find(
+		let spare = SPARE_REGS.find(
 			(r) => !used.has(r) && !(taken.get(r) ?? []).some(([a, b]) => a <= j && i <= b),
 		);
+		// Every spare is named somewhere in the function: one that the
+		// region never names and that is dead where the region starts
+		// still works — single entry/exit and no mention inside mean its
+		// value at the pop is its value at the push, so dead before is
+		// dead after too.
+		if (!spare) spare = dead_spare(lines, i, j);
 		if (!spare) continue;
 		const spans = taken.get(spare);
 		if (spans) spans.push([i, j]);

@@ -116,6 +116,8 @@ interface ElideCandidate {
 	use_idx: number;
 	xS: string;
 	xV: string;
+	/** Region form: the staging mov stays (the body may read xS). */
+	keep_mov: boolean;
 }
 
 /** One plain pair candidate (no staging mov — the value may come from a
@@ -270,11 +272,109 @@ export function find_recompute_pairs(lines: string[]): RecomputeCandidate[] {
 	return out;
 }
 
+/** The region form of a staging candidate: the push and pop bracket a
+ *  whole spliced body (labels, branches, nested push/pop pairs, calls)
+ *  rather than a straight-line run. The pair still deletes and the
+ *  consumer still reads xV, but the staging mov STAYS (the body may read
+ *  xS before writing it; a dead mov goes to the later dead-move passes).
+ *  Exact when:
+ *
+ * - every sp mention inside is a `[sp, #-16]!` push or `[sp], #16` pop
+ *   (offsets into the stack would shift once this pair goes), balanced so
+ *   the depth-0 pop is `ldr xS, [sp], #16`;
+ * - the region is single-entry/single-exit: no branch from outside to a
+ *   label inside, every branch inside lands on a label inside, no
+ *   `ret`/`br`;
+ * - nothing inside defines xV (either view), and if anything inside calls,
+ *   xV is callee-saved (x19–x28), so the call preserves it. */
+const MAX_REGION = 600;
+
+function find_region_pop(
+	lines: string[],
+	parsed: (AsmInstruction | null)[],
+	from: number,
+	xS: string,
+	xV: string,
+	jumps_to: () => Map<string, number[]>,
+): number {
+	const xV_w = sibling_reg(xV);
+	const callee_saved = /^x(19|2[0-8])$/.test(xV);
+	const inside = new Set<string>();
+	const targets: string[] = [];
+	let depth = 0;
+	let stop = -1;
+	for (let k = from; k < parsed.length && k < from + MAX_REGION; k++) {
+		const t = lines[k].trim();
+		const mid = parsed[k];
+		if (!mid) {
+			const lm = LABEL_LINE_RE.exec(t);
+			if (lm) inside.add(lm[1]);
+			continue;
+		}
+		if (is_push(mid, "*")) {
+			depth++;
+			continue;
+		}
+		if (mid.op === "ldr" && mid.operands.length === 2) {
+			const mem = mid.operands[1];
+			if (mem.kind === "mem" && mem.base === "sp" && mem.writeback === "post") {
+				if (depth === 0) {
+					if (is_pop(mid, xS)) stop = k;
+					break;
+				}
+				const dst = mid.operands[0];
+				if (dst.kind === "reg" && (dst.name === xV || dst.name === xV_w)) return -1;
+				if (mem.postOffset !== 16n || mem.offset || mem.scale) return -1;
+				depth--;
+				continue;
+			}
+		}
+		if (mid.op === "ret" || mid.op === "br" || mid.op === "svc") return -1;
+		if ((mid.op === "bl" || mid.op === "blr") && !callee_saved) return -1;
+		if (instr_regs(mid).includes("sp")) return -1;
+		const defs = exact_defs(mid);
+		if (defs.includes(xV) || defs.includes(xV_w)) return -1;
+		if (is_control_transfer(mid.op) && mid.op !== "bl" && mid.op !== "blr") {
+			for (const o of mid.operands) if (o.kind === "label") targets.push(o.name);
+		}
+	}
+	if (stop < 0) return -1;
+	for (const t of targets) if (!inside.has(t)) return -1;
+	const jt = jumps_to();
+	for (const l of inside) {
+		for (const f of jt.get(l) ?? []) if (f < from || f > stop) return -1;
+	}
+	return stop;
+}
+
+/** Every line that names each label (branch, adr, data word): a label
+ *  inside a region with a reference from outside is a second entry. */
+function label_refs(lines: string[], parsed: (AsmInstruction | null)[]): Map<string, number[]> {
+	const out = new Map<string, number[]>();
+	const add = (name: string, i: number) => {
+		const l = out.get(name);
+		if (l) l.push(i);
+		else out.set(name, [i]);
+	};
+	for (let i = 0; i < lines.length; i++) {
+		const instr = parsed[i];
+		if (instr) {
+			for (const o of instr.operands) if (o.kind === "label") add(o.name, i);
+			continue;
+		}
+		for (const m of lines[i].matchAll(/(?:=|\.(?:quad|word|xword)\s+)([A-Za-z_.$][\w.$]*)/g)) {
+			add(m[1], -1);
+		}
+	}
+	return out;
+}
+
 export function find_candidates(lines: string[]): ElideCandidate[] {
 	const parsed: (AsmInstruction | null)[] = lines.map((l, i) =>
 		parse_asm_instruction_shared(l, i + 1),
 	);
 	const out: ElideCandidate[] = [];
+	let refs: Map<string, number[]> | undefined;
 	for (let i = 0; i < parsed.length - 4; i++) {
 		const mov = parsed[i];
 		if (!mov || mov.op !== "mov" || mov.operands.length !== 2) continue;
@@ -286,8 +386,16 @@ export function find_candidates(lines: string[]): ElideCandidate[] {
 		if (!parsed[i + 1] || !is_push(parsed[i + 1]!, xS)) continue;
 		// Middle: clean linear region between the push and the pop, and no
 		// xV definition inside it (w-siblings share the register).
-		const { stop, clean } = scan_middle(lines, parsed, i + 2, xS);
-		if (!clean || stop <= i + 2) continue;
+		let { stop, clean } = scan_middle(lines, parsed, i + 2, xS);
+		let keep_mov = false;
+		if (!clean || stop <= i + 2) {
+			stop = find_region_pop(lines, parsed, i + 2, xS, xV, () => {
+				refs ??= label_refs(lines, parsed);
+				return refs;
+			});
+			if (stop < 0) continue;
+			keep_mov = true;
+		}
 		const xV_w = sibling_reg(xV);
 		let defines_xv = false;
 		for (let m = i + 2; m < stop && !defines_xv; m++) {
@@ -315,7 +423,15 @@ export function find_candidates(lines: string[]): ElideCandidate[] {
 		// never redefined — but redefining it there would strand the read).
 		const use_defs = exact_defs(use);
 		if (use_defs.includes(xV) || use_defs.includes(xV_w)) continue;
-		out.push({ mov_idx: i, push_idx: i + 1, pop_idx: stop, use_idx: stop + 1, xS, xV });
+		out.push({
+			mov_idx: i,
+			push_idx: i + 1,
+			pop_idx: stop,
+			use_idx: stop + 1,
+			xS,
+			xV,
+			keep_mov,
+		});
 	}
 	return out;
 }
@@ -348,7 +464,7 @@ function apply_winners(
 	const drop = new Set<number>();
 	const rename_at = new Map<number, { instr: AsmInstruction; xS: string; xV: string }>();
 	for (const c of winners) {
-		drop.add(c.mov_idx);
+		if (!c.keep_mov) drop.add(c.mov_idx);
 		drop.add(c.push_idx);
 		drop.add(c.pop_idx);
 		rename_at.set(c.use_idx, { instr: parsed[c.use_idx]!, xS: c.xS, xV: c.xV });
@@ -399,6 +515,10 @@ export function elide_stack_staging_lines(input: string[]): string[] {
 		for (const c of cands) {
 			const key = `${function_chunk_start(lines, c.mov_idx)}:${c.xS}`;
 			if (seen_xs.has(key)) continue;
+			// A region candidate spans whole bodies: never share a round
+			// with a candidate inside (or around) it — the verdicts would
+			// each miss the other's deletions.
+			if (selected.some((d) => d.mov_idx <= c.use_idx && c.mov_idx <= d.use_idx)) continue;
 			selected.push(c);
 			seen_xs.add(key);
 		}
@@ -414,10 +534,10 @@ export function elide_stack_staging_lines(input: string[]): string[] {
 			// The trial deleted this candidate's own mov/push/pop (all above
 			// its consumer) plus every other selected candidate's lines
 			// below it.
-			let f = c.use_idx - 3;
+			let f = c.use_idx - (c.keep_mov ? 2 : 3);
 			for (const d of selected) {
 				if (d === c) continue;
-				if (d.mov_idx < c.use_idx) f--;
+				if (!d.keep_mov && d.mov_idx < c.use_idx) f--;
 				if (d.push_idx < c.use_idx) f--;
 				if (d.pop_idx < c.use_idx) f--;
 			}

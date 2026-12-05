@@ -171,3 +171,63 @@ Console.write("\\{m.length} \\{total}")
 `;
 	await build_and_check_output(input, "splice_regs_map", "333 86834");
 });
+
+test("a region whose spares are all named elsewhere takes one dead at its start", () => {
+	// Every spare appears somewhere in the function; x15–x6 are live across
+	// the region, but x5 is dead where it starts (only redefined later), so
+	// the region takes x5.
+	const asm = fn([
+		"mov x15, #1",
+		"mov x14, #1",
+		"mov x13, #1",
+		"mov x12, #1",
+		"mov x7, #1",
+		"mov x6, #1",
+		"str x19, [sp, #-16]!",
+		"mov x19, x1",
+		"add x0, x0, x19",
+		"ldr x19, [sp], #16",
+		"add x0, x15, x14",
+		"add x0, x0, x13",
+		"add x0, x0, x12",
+		"add x0, x0, x7",
+		"add x0, x0, x6",
+		"mov x5, #2",
+		"mov x4, #2",
+		"mov x3, #2",
+		"add x0, x0, x5",
+		"add x0, x0, x4",
+		"add x0, x0, x3",
+	]);
+	const out = lines(rehome_splice_registers(asm));
+	expect(out).not.toContain("str x19, [sp, #-16]!");
+	expect(out).toContain("mov x5, x1");
+	expect(out).toContain("add x0, x0, x5");
+});
+
+test("a spare live across the region is not taken", () => {
+	const asm = fn([
+		"mov x15, #1",
+		"mov x14, #1",
+		"mov x13, #1",
+		"mov x12, #1",
+		"mov x7, #1",
+		"mov x6, #1",
+		"mov x5, #1",
+		"mov x4, #1",
+		"mov x3, #1",
+		"str x19, [sp, #-16]!",
+		"mov x19, x1",
+		"add x0, x0, x19",
+		"ldr x19, [sp], #16",
+		"add x0, x15, x14",
+		"add x0, x0, x13",
+		"add x0, x0, x12",
+		"add x0, x0, x7",
+		"add x0, x0, x6",
+		"add x0, x0, x5",
+		"add x0, x0, x4",
+		"add x0, x0, x3",
+	]);
+	expect(rehome_splice_registers(asm)).toBe(asm);
+});

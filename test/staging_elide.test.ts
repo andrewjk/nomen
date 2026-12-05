@@ -314,3 +314,57 @@ test("an address push stays when the base changes or a label is a target", () =>
 	]).join("\n");
 	expect(joined).toContain("str x0, [sp, #-16]!");
 });
+
+test("a staging pair around a whole spliced body elides (the Map get_or receipt)", () => {
+	// `sum = sum + m.get_or(k, d)`: the caller's sum is staged around an
+	// inlined body with labels, branches and its own push/pop pair. The
+	// pair goes, the consumer reads x25, and the mov stays for the body.
+	const out = elide([
+		"f:",
+		"mov x1, x25",
+		"str x1, [sp, #-16]!",
+		"str x20, [sp, #-16]!",
+		"mov x20, x0",
+		"ldr x0, [x20, #8]",
+		"cbnz x0, .Lskip",
+		"mov x0, x1",
+		"b .inline_ret_1",
+		".Lskip:",
+		"add x0, x20, #1",
+		".inline_ret_1:",
+		"ldr x20, [sp], #16",
+		"ldr x1, [sp], #16",
+		"add x0, x1, x0",
+		"mov x25, x0",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("str x1, [sp, #-16]!");
+	expect(text).not.toContain("ldr x1, [sp], #16");
+	expect(text).toContain("add x0, x25, x0");
+	// The body's read of x1 still sees the staged value.
+	expect(text).toContain("mov x1, x25");
+	expect(text).toContain("str x20, [sp, #-16]!");
+});
+
+test("a spliced body with a jump out, an sp access, or an xV write keeps the pair", () => {
+	const body = (middle: string[]): string[] => [
+		"f:",
+		"mov x1, x25",
+		"str x1, [sp, #-16]!",
+		...middle,
+		"ldr x1, [sp], #16",
+		"add x0, x1, x0",
+		"mov x25, x0",
+		".Lout:",
+		"ret",
+	];
+	for (const middle of [
+		["cbz x0, .Lout", "mov x0, #1"],
+		["ldr x0, [sp, #16]", "cbz x0, .Lin", ".Lin:"],
+		["cbz x0, .Lin", "add x25, x25, #1", ".Lin:"],
+	]) {
+		const text = elide(body(middle)).join("\n");
+		expect(text).toContain("ldr x1, [sp], #16");
+	}
+});
