@@ -179,4 +179,8 @@ function emit_struct_enum_field_dep(type: Type, status: BuildStatus): void {
 	if (dep_enum) {
 		emit_enum_in_order(dep_enum, status);
 	}
+	// A bitset field (a `Perm?[]` element's wrapper slot, say) needs its
+	// typedef first too; the emission is idempotent.
+	const dep_bitset = status.bitsets.find((b) => b.name === name);
+	if (dep_bitset) build_bitset_node(dep_bitset, status);
 }

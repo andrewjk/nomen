@@ -244,6 +244,33 @@ const c = xs?.copy()
 	});
 });
 
+describe("spec: nullable array elements", () => {
+	test("nullable elements read back as nullable", () => {
+		const input = `
+var int?[] scores = [90, null, 75]
+scores.set(1, 60)
+for s of scores {
+    Console.write_line("\\{s ?? 0}")
+}
+const names = ["ann", null]
+const first = names.at_or(0, null) ?? "nobody"
+var bool?[3] flags
+flags.set(0, false)
+const filled = Array<int?>.with(null, 4)
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("an array literal of only null needs its element type", () => {
+		const input = `
+const a = [null, null]
+`;
+		expect(compile_main(input).map((e) => e.message)).toContain(
+			"Can't infer the element type of an array literal holding null — declare it (e.g. 'int?[]')",
+		);
+	});
+});
+
 describe("spec: reference types", () => {
 	test("ref type declarations", () => {
 		const input = `

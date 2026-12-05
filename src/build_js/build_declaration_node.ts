@@ -5,6 +5,7 @@ import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { emit, expr, next_temp } from "./build_node.ts";
+import { struct_zero_object } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { js_name } from "./names.ts";
 import { copy_for_owner, wrap_for_type } from "./types.ts";
@@ -17,7 +18,7 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	if (emit_value_slot_alias(node, status)) return;
 	const keyword = node.declaration === "const" ? "const" : "let";
 	const name = js_name(node.name);
-	const raw = node.value ? expr(node.value, status) : zero_value(node.type);
+	const raw = node.value ? expr(node.value, status) : zero_value(node.type, status);
 	// An owning binding of a `mv` struct array element (checker-stamped
 	// `copy_on_bind`) is a deep copy here too: a JS read aliases the object.
 	// A `ref` binding (`ref v = map.get_or_panic(k)`) is the element itself.
@@ -31,15 +32,22 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	emit(status, `${keyword} ${name} = ${value};`);
 }
 
-function zero_value(type: Type | undefined): string {
+function zero_value(type: Type | undefined, status: BuildStatus): string {
 	if (!type) return "null";
 	if (type.is_array) {
 		// A fixed-size scalar array (`var int[3] a`) starts as N zero
-		// elements, as on the native backends.
+		// elements, as on the native backends; a value-struct element (a
+		// nullable-element wrapper slot, `var int?[4] a`) as N zeroed structs.
 		const n =
 			type.length?.node_type === "value" ? String((type.length as ValueNode).value) : undefined;
 		if (n && /^\d+$/.test(n) && !type.elem && get_built_in_type(type.name)) {
-			return `Array.from({ length: ${n} }, () => ${zero_value(new Type(type.name))})`;
+			return `Array.from({ length: ${n} }, () => ${zero_value(new Type(type.name), status)})`;
+		}
+		const struct = status.structs.find(
+			(s) => s.name === type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		);
+		if (n && /^\d+$/.test(n) && !type.elem && struct) {
+			return `Array.from({ length: ${n} }, () => (${struct_zero_object(struct, status)}))`;
 		}
 		return "[]";
 	}

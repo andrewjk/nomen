@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
-import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
 
 // Nullable SCALAR values (`bool?`, `int?`, …) carry a companion `_has` flag
@@ -241,59 +240,33 @@ if checked == null { Console.write("CK2 BUG\\n") } else { Console.write("checked
 	});
 });
 
-// Corners where a nullable flag slot does not exist are REJECTED instead of
-// silently using the old in-band `null == 0` representation: raw container /
-// array element slots, and enums with associated data (the tag word conflates
-// null with the first case).
-describe("nullable corner rejections", () => {
-	test("nullable scalar container element", () => {
+// Container and array element slots carry the null flag too: a `List<int?>`
+// is instantiated on a wrapper struct, and an `int?[]` stores the same
+// wrapper per slot, so `0` reads back as `0`, not `null`.
+describe("nullable scalar elements", () => {
+	test("container and array elements distinguish 0 from null", async () => {
 		const input = `
-var List<int?> l
-`;
-		// parse_with_imports wraps the source (`\nimport System\npub func main
-		// = () {\n...`), so error positions are relative to the wrapped text.
-		const wrapped = `\nimport System\npub func main = () {\n${input}\n}\n`;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([
-			test_error(
-				wrapped,
-				"Nullable element type 'int?' is not supported in 'List<...>': container element storage has no per-element null flag",
-				5,
-				5,
-			),
-		]);
-	});
-
-	test("nullable scalar heap array element", () => {
-		const input = `
-var Array<int?> a
-`;
-		const parsed = parse(input);
-		expect(parsed.errors).toEqual([
-			test_error(
-				input,
-				"Nullable element type 'int?' is not supported in an array: element storage has no per-element null flag",
-				2,
-				5,
-			),
-		]);
-	});
-
-	test("nullable scalar stack array element", () => {
-		const input = `
+var List<int?> l = List<int?>()
+l.push(0)
+l.push(null)
+var Array<int?> a = [0, null]
 var int?[4] slots
+slots.set(0, 0)
+Console.write("\\{l.at_or(0, null) == 0} \\{l.at_or(1, 5) == null} \\{a.at(0) == 0} \\{a.at(1) == null} \\{slots.at(0) == 0} \\{slots.at(1) == null}\\n")
 `;
-		const parsed = parse(input);
-		expect(parsed.errors).toEqual([
-			test_error(
-				input,
-				"Nullable element type 'int?' is not supported in an array: element storage has no per-element null flag",
-				2,
-				5,
-			),
-		]);
+		await build_and_check_output(
+			input,
+			"nullable_scalar_elements",
+			"true true true true true true\n",
+			false,
+			{ audit: true, js: true },
+		);
 	});
+});
 
+// Enums with associated data have no flag slot: the tag word conflates null
+// with the first case, so `?` on them is REJECTED.
+describe("nullable corner rejections", () => {
 	test("nullable enum with associated data", () => {
 		const input = `
 enum Shape {

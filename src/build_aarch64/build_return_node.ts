@@ -482,7 +482,13 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 						: undefined;
 				emit_return_value(value, nir_elem, status);
 				ensure_newline(status);
-				emit_asm(status, `str x0, [x29, #${slot}]\n`);
+				if (struct_element && !struct_element.is_class) {
+					// A value-struct element leaves x0 at its temp: the slot
+					// holds the struct's bytes, not the temp's address.
+					emit_struct_copy("x0", "x29", slot, element_size, status);
+				} else {
+					emit_asm(status, `str x0, [x29, #${slot}]\n`);
+				}
 			}
 		});
 	}
@@ -1411,20 +1417,25 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				var_name && array_literal_len === 0
 					? status.scoped_declarations?.find((d) => d.name === var_name)
 					: undefined;
-			const array_len = nested_return
-				? 0
-				: array_literal_len > 0
-					? array_literal_len
-					: decl?.value?.node_type === "array"
-						? (decl.value as any).values.length
-						: decl?.type?.length &&
-							  decl.type.storage_kind !== "heap_array" &&
-							  // A fixed-array local bound from a call (`var o = make()`)
-							  // or a copy is already a heap `Array<T>` buffer: x0 holds
-							  // its base, so transfer it like any heap array (below).
-							  !status.heap_array_vars?.has(var_name)
-							? parseInt((decl.type.length as any).value || "0")
-							: 0;
+			// A variable already holding a heap `Array<T>` buffer (a struct
+			// element literal is materialized on the heap at its binding)
+			// transfers like any heap array (below), never copied.
+			const heap_var = array_literal_len === 0 && !!status.heap_array_vars?.has(var_name);
+			const array_len =
+				nested_return || heap_var
+					? 0
+					: array_literal_len > 0
+						? array_literal_len
+						: decl?.value?.node_type === "array"
+							? (decl.value as any).values.length
+							: decl?.type?.length &&
+								  decl.type.storage_kind !== "heap_array" &&
+								  // A fixed-array local bound from a call (`var o = make()`)
+								  // or a copy is already a heap `Array<T>` buffer: x0 holds
+								  // its base, so transfer it like any heap array (below).
+								  !status.heap_array_vars?.has(var_name)
+								? parseInt((decl.type.length as any).value || "0")
+								: 0;
 			if (array_literal_len > 0 && !status.stack_offsets?.has("_return_array")) {
 				if (!status.stack_offsets) status.stack_offsets = new Map();
 				status.stack_offsets.set("_return_array", array_literal_offset);

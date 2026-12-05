@@ -1,12 +1,9 @@
 import add_error from "../../add_error.ts";
-import {
-	is_nullable_flagged_type,
-	is_nullable_scalar_name,
-} from "../../build_common/nullable_scalar.ts";
 import built_in_types from "../../built_in_types.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { resolve_case_enum_type } from "./case_enum.ts";
+import { wrap_nested_nullable_elements, wrap_nullable_array_elements } from "./generic_arg_wrap.ts";
 import is_visible from "./is_visible.ts";
 import {
 	accessor_context,
@@ -14,48 +11,45 @@ import {
 	report_not_imported,
 	user_type_name,
 } from "./namespaces.ts";
+import { type_owns_heap } from "./ownership.ts";
 import resolve_declared_type, {
 	declared_type_candidates,
 	report_ambiguous_reference,
 } from "./resolve_declared_type.ts";
 import type_name from "./type_name.ts";
 
-/**
- * Containers whose elements live in raw T-sized slots (the `#arch` generic
- * bodies size each slot from the type name alone). A flagged-nullable
- * element type (`List<int?>`) has no per-slot null flag there, so `0`/`false`
- * would read back as null — rejected instead of silently misbehaving.
- * Element types with an in-band null (`string?`, class/trait `?`) stay legal.
- */
-const RAW_ELEMENT_CONTAINERS = new Set([
-	"Array",
-	"Buffer",
-	"List",
-	"Set",
-	"Map",
-	"Graph",
-	"LinkedList",
-	"Tree",
-	"Arena",
-]);
-
 export default function check_type_exists(type: Type, status: CheckStatus, start: number): boolean {
-	// A raw `T[]`/`T[N]` array (or the parse-rewritten `Array<T>` heap form,
-	// whose type carries the ELEMENT's name + nullability) with a
-	// flagged-nullable element: element slots carry no null flag, so
-	// `int?[]` would read 0 back as null. Rejected instead.
-	if (
-		type.is_nullable &&
-		type.is_array &&
-		!type.is_ref &&
-		!type.is_pointer &&
-		is_nullable_scalar_name(type.name, status)
-	) {
-		add_error(
-			status,
-			`Nullable element type '${type.name}?' is not supported in an array: element storage has no per-element null flag`,
-			start,
+	// A nested array's nullable leaf is checked like a flat array's (below),
+	// then each level takes its row's slot name.
+	if (type.is_array && type.elem && !type.is_pointer) {
+		let leaf = type.elem;
+		while (leaf.elem) leaf = leaf.elem;
+		if (leaf.is_nullable && !check_type_exists(leaf, status, start)) return false;
+		wrap_nested_nullable_elements(type, status);
+	}
+	// Nullable array elements (`int?[]`, `Array<string?>`) are stored in
+	// wrapper slots that carry the null flag (generic_arg_wrap.ts). The
+	// element type is validated first, so an unknown name still reports.
+	if (type.is_array && type.is_nullable && !type.elem && !type.is_pointer) {
+		const elem = new Type(type.name);
+		elem.qualifier = type.qualifier;
+		elem.is_nullable = true;
+		elem.type_args = type.type_args;
+		if (!check_type_exists(elem, status, start)) return false;
+		type.name = elem.name;
+		// A nullable struct that owns heap memory has no sound slot yet:
+		// reading it back out shares (and double-frees) its resources.
+		const owning = status.structs.findLast(
+			(s) => s.name === elem.name && !s.is_class && !s.is_simple_type,
 		);
+		if (owning && type_owns_heap(elem_value_type(elem), status)) {
+			add_error(
+				status,
+				`Nullable element type '${type_name(elem)}' is not supported in an array yet: '${elem.name}' owns heap memory`,
+				start,
+			);
+		}
+		wrap_nullable_array_elements(type, status);
 	}
 	// Tuple types are validated element-by-element; the auto-generated struct
 	// is materialized later (see materialize_tuple_type).
@@ -185,19 +179,6 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		}
 	}
 	if (type.type_args) {
-		// Raw-element container slots carry no per-element null flag (see
-		// RAW_ELEMENT_CONTAINERS): reject a flagged-nullable element type.
-		if (RAW_ELEMENT_CONTAINERS.has(type.name)) {
-			for (const arg of type.type_args) {
-				if (is_nullable_flagged_type(arg, status)) {
-					add_error(
-						status,
-						`Nullable element type '${type_name(arg)}' is not supported in '${type.name}<...>': container element storage has no per-element null flag`,
-						start,
-					);
-				}
-			}
-		}
 		for (const arg of type.type_args) {
 			// A func value is a one-word closure descriptor; containers and
 			// other generic instantiations have no layout for one
@@ -236,4 +217,11 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		}
 	}
 	return true;
+}
+
+/** `elem` without its `?`, for the ownership query. */
+function elem_value_type(elem: Type): Type {
+	const t = new Type(elem.name);
+	t.type_args = elem.type_args;
+	return t;
 }

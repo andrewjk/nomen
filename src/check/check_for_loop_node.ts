@@ -21,7 +21,7 @@ import clone_status from "./utils/clone_status.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import { expr_to_string, forget_loop_assigned_bounds } from "./utils/flow_bounds.ts";
-import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
+import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -165,7 +165,15 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			// inline nested-array handling in check_access_node, so no
 			// `Array_<elem>` mono is required. Requires a compile-time outer
 			// length (a raw nested PARAM has no `.length` to bound the loop).
-			desugar_array_for_loop(for_loop, list_type, list_type.elem, status);
+			// A nullable-element array binds the element (`int?`): the `.at`
+			// read unwraps its wrapper slot (generic_arg_wrap.ts).
+			const slot_elem = nullable_slot_element(list_type);
+			desugar_array_for_loop(
+				for_loop,
+				list_type,
+				list_type.elem ?? (slot_elem ? clone_type(slot_elem) : undefined),
+				status,
+			);
 			for_loop.item_is_ref = false;
 			check_for_loop_node(for_loop, status);
 			return;
@@ -355,6 +363,31 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				for_loop.item.type = new Type("int", true);
 			} else {
 				for_loop.item.type = new Type(list_type.name);
+				// A raw nullable-element array (`int?[]` param) iterates its
+				// wrapper slots: bind the slot to a hidden name and open the
+				// body with `const x = <slot>.value` (generic_arg_wrap.ts).
+				const slot_elem = nullable_slot_element(list_type);
+				if (slot_elem && for_loop.item_is_ref) {
+					add_error(
+						for_status,
+						`'ref' iteration is not supported over an array of nullable elements — index explicitly (for i of 0..xs.length) and use .set to write back`,
+						for_loop.item.start,
+					);
+				} else if (slot_elem) {
+					const item = for_loop.item;
+					const hidden = `_wrapped_${status.var_name_counter.value++}`;
+					const field = new AccessFieldNode(item.start, "value", clone_type(slot_elem));
+					field.generic_unwrap = true;
+					const read = new AccessNode(
+						item.start,
+						new ValueNode(item.start, hidden, new Type(list_type.name)),
+						field,
+					);
+					for_loop.statements.unshift(
+						new DeclarationNode(item.start, "private", "const", item.value, undefined, read),
+					);
+					item.value = hidden;
+				}
 			}
 
 			let range_lower: number | undefined;

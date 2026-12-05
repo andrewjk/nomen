@@ -249,7 +249,13 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	} else if (ret_type?.is_array && node.value.node_type === "value") {
 		return_array_var = (node.value as ValueNode).value;
 		const decl = status.scoped_declarations.find((d) => d.name === return_array_var);
-		if (decl?.value?.node_type === "array") {
+		// A variable already holding a heap `Array<T>` buffer (a struct
+		// element literal is materialized on the heap at its binding) is
+		// returned as is, never copied.
+		const heap_var = !!status.heap_array_vars?.has(c_function_name(return_array_var));
+		if (heap_var) {
+			return_array_len = 0;
+		} else if (decl?.value?.node_type === "array") {
 			return_array_len = (decl.value as ArrayValuesNode).values.length;
 		} else if (
 			decl?.type?.length &&

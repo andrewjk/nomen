@@ -12,6 +12,8 @@ import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import check_type_exists from "./utils/check_type_exists.ts";
+import { nullable_slot_element, wrap_slot_value } from "./utils/generic_arg_wrap.ts";
 import { is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import {
@@ -29,6 +31,16 @@ export default function check_array_values_node(
 	array: ArrayValuesNode,
 	status: CheckStatus,
 ): boolean {
+	// `Array<int?>(1, null)` names its nullable element itself (the parse
+	// stamps it on the literal): check against it like an expected type.
+	if (array.type.is_array && array.type.is_nullable && !status.expected_type?.is_array) {
+		if (!check_type_exists(array.type, status, array.start)) return false;
+		const old_expected = status.expected_type;
+		status.expected_type = clone_type(array.type);
+		const ok = check_array_values_node(array, status);
+		status.expected_type = old_expected;
+		return ok;
+	}
 	// Detect whether the expected type is a tuple (either an unmaterialized
 	// tuple type `[T1, T2]` or an already-materialized `_Tuple_...` struct).
 	const expected = status.expected_type;
@@ -93,9 +105,44 @@ export default function check_array_values_node(
 		}
 	}
 
+	// A nullable-element array (`int?[]`) stores wrapper slots: each value
+	// is wrapped (`null` → `_Wrap_int_opt(null)`), see generic_arg_wrap.ts.
+	if (expected && nullable_slot_element(expected)) {
+		for (let i = 0; i < array.values.length; i++) {
+			array.values[i] = wrap_slot_value(array.values[i], expected.name);
+		}
+	}
+
 	// Otherwise, this is either a regular array OR a heterogeneous tuple
 	// inferred from value types. We need to check each value once, then decide.
 	return check_as_array_or_inferred_tuple(array, status);
+}
+
+/**
+ * The nullable array type a literal mixing `null` with values of one plain
+ * type infers (`[1, null]` → `int?[]`), or undefined. Restricted to simple
+ * values (literals, names, enum cases), which re-check without side effects.
+ */
+function inferred_nullable_element(array: ArrayValuesNode, value_types: Type[]): Type | undefined {
+	if (value_types.length !== array.values.length) return undefined;
+	const is_null = (v: BaseNode) => v.node_type === "value" && (v as ValueNode).value === "null";
+	if (!array.values.some(is_null)) return undefined;
+	const simple = (v: BaseNode) =>
+		v.node_type === "value" ||
+		(v.node_type === "access" &&
+			(v as AccessNode).target.node_type === "value" &&
+			(v as AccessNode).access.node_type === "access_field");
+	if (!array.values.every(simple)) return undefined;
+	const meaningful = value_types.filter((t, i) => !is_null(array.values[i]));
+	const first = meaningful[0];
+	if (!first?.name || first.name === "null" || first.is_array || first.is_view) return undefined;
+	if (first.tuple_types?.length || first.is_nullable_array) return undefined;
+	if (!meaningful.every((t) => same_type_shape(t, first) && !t.is_array)) return undefined;
+	const type = new Type(first.name);
+	type.type_args = first.type_args;
+	type.is_nullable = true;
+	type.is_array = true;
+	return type;
 }
 
 /**
@@ -606,6 +653,7 @@ function check_as_array_or_inferred_tuple(
 
 	let result = true;
 	const value_types: Type[] = [];
+	const errors_before = status.errors.length;
 	for (let value of array.values) {
 		if (!check_node(value, status)) {
 			result = false;
@@ -615,6 +663,34 @@ function check_as_array_or_inferred_tuple(
 	}
 
 	status.expected_type = old_expected;
+
+	// `[1, null, 3]` with no declared type: the element is the values'
+	// type made nullable (`int?[]`). Only simple values (literals, names,
+	// enum cases) are re-checked against it — anything else needs the
+	// declared element type.
+	if (!has_outer_expected && !forced_tuple_types && result) {
+		const inferred = inferred_nullable_element(array, value_types);
+		if (inferred && check_type_exists(inferred, status, array.start)) {
+			status.errors.length = errors_before;
+			status.expected_type = inferred;
+			const ok = check_array_values_node(array, status);
+			status.expected_type = old_expected;
+			return ok;
+		}
+		// Any other literal holding `null` needs its element type spelled.
+		const first_null = array.values.find(
+			(v) => v.node_type === "value" && (v as ValueNode).value === "null",
+		);
+		if (first_null) {
+			const shown = value_types.find((t) => t.name && t.name !== "null");
+			add_error(
+				status,
+				`Can't infer the element type of an array literal holding null — declare it (e.g. '${shown ? type_name(shown) : "int"}?[]')`,
+				first_null.start,
+			);
+			return false;
+		}
+	}
 
 	if (forced_tuple_types) {
 		// Caller asked for a tuple of this shape but arity mismatched — emit

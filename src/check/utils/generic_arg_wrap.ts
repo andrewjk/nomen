@@ -14,13 +14,20 @@ import type RootNode from "../../nodes/RootNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
-import { bind_and_check_trait_defaults, check_late_method } from "../check_function_call_node.ts";
+import {
+	bind_and_check_trait_defaults,
+	check_late_method,
+	monomorphize,
+} from "../check_function_call_node.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { array_elements_copyable } from "./copy_synthesis.ts";
 import { declares_mv_shallow, slot_requires_mv } from "./mv_rule.ts";
 import { type_owns_heap } from "./ownership.ts";
 import { clone_type } from "./tuple_struct.ts";
+import { WRAPPED, wrapped_type_arg } from "./wrapped_args.ts";
+
+export { wrapped_type_arg };
 
 /**
  * Nullable and array type arguments (`List<int?>`, `Channel<string[]>`).
@@ -41,9 +48,6 @@ import { clone_type } from "./tuple_struct.ts";
  * `const v = list.at(0)` (an `int?`) read as written.
  */
 
-/** Wrapper struct name → the type argument it wraps. */
-const WRAPPED = new Map<string, Type>();
-
 /** Wrapper struct names whose field owns heap memory (an `mv` wrapper). */
 const OWNING = new Set<string>();
 
@@ -52,6 +56,12 @@ const OWNING = new Set<string>();
  * struct's type for a nullable or array argument, `arg` itself otherwise.
  */
 export function wrap_type_arg(generic_name: string, arg: Type, status: CheckStatus): Type {
+	// `Array<int?>` stores wrapper slots (wrap_nullable_array_elements); any
+	// other Array argument is the element itself.
+	if (generic_name === "Array") {
+		if (!arg.is_nullable || arg.is_array || !nullable_element_needs_slot(arg, status)) return arg;
+		return wrap_type_arg("List", arg, status);
+	}
 	if (!type_arg_needs_wrapper(generic_name, arg)) return arg;
 	const inner = clone_type(arg);
 	inner.is_ref = false;
@@ -169,23 +179,121 @@ function build_wrapper_copy(struct: StructNode, inner: Type): FunctionNode {
 	const copied = nullable
 		? new NullAccessNode(-1, value, new AccessFunctionCallNode(-1, "copy"))
 		: new AccessNode(-1, value, new AccessFunctionCallNode(-1, "copy"));
+	// A nullable copy is bound first and moved in explicitly: the null
+	// chain's fresh array is otherwise a temp the backends also free.
+	const statements: BaseNode[] = [];
 	const ctor = new FunctionCallNode(-1, struct.name, new Type(struct.name), [copied]);
-	const fn = new FunctionNode(
-		-1,
-		"pub",
-		"copy",
-		new Type(struct.name),
-		[self],
-		[new ReturnNode(-1, ctor)],
-	);
+	if (nullable) {
+		statements.push(new DeclarationNode(-1, "private", "const", "_copied", undefined, copied));
+		const moved = new ValueNode(-1, "_copied");
+		moved.is_moved = true;
+		ctor.params = [moved];
+		ctor.move_param_indices = [0];
+	}
+	statements.push(new ReturnNode(-1, ctor));
+	const fn = new FunctionNode(-1, "pub", "copy", new Type(struct.name), [self], statements);
 	fn.namespace = struct.namespace;
 	fn.file_id = struct.file_id;
 	return fn;
 }
 
-/** The type argument a wrapper struct stands for, if `name` is one. */
-export function wrapped_type_arg(name: string | undefined): Type | undefined {
-	return name ? WRAPPED.get(name) : undefined;
+/**
+ * Nullable array ELEMENTS (`int?[]`, `Array<string?>`, `Color?[4]`). An array
+ * slot is one `T`, but a nullable scalar, enum, struct or string is a value
+ * plus a null flag, so the array is stored as an array of the same wrapper
+ * struct a `List<int?>` is instantiated on (`_Wrap_int_opt { var int? value }`).
+ * Every backend already lays out, copies and frees struct-element arrays; the
+ * checker wraps values going into a slot (literals, `set`, `with`) and unwraps
+ * reads (`at`, `for … of`), so the user only ever sees `int?`.
+ *
+ * Rewrites `type` in place (idempotent): its element name becomes the
+ * wrapper and its element `?` is dropped. A class or trait element keeps its
+ * in-band null (a null pointer), as does a `func?`.
+ */
+export function wrap_nullable_array_elements(type: Type, status: CheckStatus): void {
+	if (!type.is_array || !type.is_nullable || type.is_pointer || type.elem) return;
+	if (!nullable_element_needs_slot(type, status)) return;
+	const elem = new Type(type.name);
+	elem.is_nullable = true;
+	if (type.type_args?.length) elem.type_args = type.type_args.map((a) => clone_type(a));
+	const wrapper = wrap_type_arg("List", elem, status);
+	type.name = wrapper.name;
+	type.is_nullable = false;
+	type.type_args = undefined;
+	materialize_slot_array(wrapper.name, status);
+}
+
+/** The `Array_<wrapper>` mono serves the slot reads (`at`, `for … of`)
+ *  whatever the array's storage, so it is materialized with the type. */
+function materialize_slot_array(wrapper: string, status: CheckStatus): void {
+	const array_struct = status.structs.find((s) => s.name === "Array");
+	if (array_struct?.is_generic) monomorphize(array_struct, [new Type(wrapper)], status);
+}
+
+/**
+ * A NESTED array's nullable elements: a nullable leaf (`int?[][]`, the
+ * innermost row `Array<int?>`) stores wrapper slots like a flat array, and a
+ * nullable ROW (`Array<Array<int>?>`) makes its level an array of row
+ * wrappers (`_Wrap_Arr_int_opt { var Array<int>? value }`), which a struct
+ * array already lays out, copies and frees. Rewrites the chain in place.
+ */
+export function wrap_nested_nullable_elements(type: Type, status: CheckStatus): void {
+	const elem = type.elem;
+	if (!type.is_array || !elem) return;
+	if (elem.elem) wrap_nested_nullable_elements(elem, status);
+	else wrap_nullable_array_elements(elem, status);
+	if (elem.is_nullable_array) {
+		const row = clone_type(elem);
+		row.is_ref = false;
+		row.is_const_ref = false;
+		const wrapper = wrap_type_arg("List", row, status);
+		type.name = wrapper.name;
+		type.elem = undefined;
+		type.type_args = undefined;
+		type.is_nullable = undefined;
+		materialize_slot_array(wrapper.name, status);
+		return;
+	}
+	type.name = elem.name;
+	type.type_args = elem.type_args;
+}
+
+/** Whether a nullable array element of `type`'s element name is stored in a
+ *  wrapper slot (see wrap_nullable_array_elements). */
+function nullable_element_needs_slot(type: Type, status: CheckStatus): boolean {
+	const name = type.name;
+	if (!name || name === "func" || name === "null" || name === "tuple" || name === "anon_enum") {
+		return false;
+	}
+	if (type.tuple_types?.length || WRAPPED.has(name)) return false;
+	if (status.traits.some((t) => t.name === name)) return false;
+	const struct = status.structs.findLast((s) => s.name === name);
+	if (struct) return !struct.is_class;
+	return true;
+}
+
+/** The element type an array of wrapper slots stands for (`int?` for
+ *  `_Wrap_int_opt[]`), or undefined for any other type. */
+export function nullable_slot_element(type: Type | undefined): Type | undefined {
+	if (!type?.is_array || type.elem || type.is_nullable) return undefined;
+	const inner = WRAPPED.get(type.name);
+	if (inner?.is_nullable_array) return inner;
+	return inner?.is_nullable && !inner.is_array ? inner : undefined;
+}
+
+/**
+ * Wrap a value going into a nullable-element array slot (a literal element,
+ * see wrap_nullable_array_elements): `null` → `_Wrap_int_opt(null)`. The
+ * wrapper's constructor checks the value against the element type, and an
+ * `mv` on it moves into the wrapper.
+ */
+export function wrap_slot_value(value: BaseNode, wrapper: string): BaseNode {
+	if (value.node_type === "func_call" && (value as FunctionCallNode).name === wrapper) return value;
+	const wrapped = new FunctionCallNode(value.start, wrapper, undefined, [value]);
+	if (OWNING.has(wrapper) && value.node_type === "value" && (value as ValueNode).is_moved) {
+		wrapped.move_param_indices = [0];
+	}
+	return wrapped;
 }
 
 /**
@@ -417,7 +525,12 @@ function place_wrapper(
 	inner: Type,
 	status: CheckStatus,
 ): void {
-	const target = status.structs.find((s) => s.name === inner.name && !s.is_library);
+	// A bitset or enum element is declared the same way: the wrapper's C
+	// typedef must follow the element's.
+	const target: BaseNode | undefined =
+		status.structs.find((s) => s.name === inner.name && !s.is_library) ??
+		(status.bitsets.find((b) => b.name === inner.name && !b.is_library) as BaseNode | undefined) ??
+		(status.enums.find((e) => e.name === inner.name && !e.is_library) as BaseNode | undefined);
 	const visit = (list: BaseNode[]): boolean => {
 		const i = target ? list.indexOf(target) : -1;
 		if (i >= 0) {

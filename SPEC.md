@@ -341,6 +341,40 @@ const first = xs?.at_or(0, -1)   // int?, null
 const c = xs?.copy()             // Array<int>?, null
 ```
 
+Array elements can be nullable too: `int?[]`, `Array<string?>` and
+`Color?[4]` hold values or `null`. Reads (`at`, `at_or`, `first`, a
+`for … of` binding) are nullable, so test or coalesce them before use. A
+literal mixing `null` with values of one type infers the nullable element
+type, and a fixed-length array with no initializer starts out all `null`:
+
+```
+var int?[] scores = [90, null, 75]
+scores.set(1, 60)
+for s of scores {
+    Console.write_line("\{s ?? 0}")
+}
+const names = ["ann", null]            // Array<string?>
+const first = names.at_or(0, null) ?? "nobody"
+var bool?[3] flags                     // [null, null, null]
+flags.set(0, false)
+const filled = Array<int?>.with(null, 4)
+```
+
+`null` is never a stand-in for `0` or `false`: each slot stores its value
+alongside a null flag (a nullable string uses the same slot shape). Nested
+arrays may have nullable elements (`int?[][]`) or nullable rows
+(`Array<Array<int>?>`), and `copy()`, `+` and `*` copy nullable elements
+like any other. An array literal holding only `null`, or `null` beside
+values more complex than literals and names, needs the element type
+spelled:
+
+```
+const a = [null, null]   // Error: Can't infer the element type of an array literal holding null
+```
+
+A `List` of nullable elements converts the same way:
+`List<int?>.to_array()` returns an `Array<int?>`.
+
 ### Nullable Chaining
 
 `a?.b` reads a member only when the nullable target holds a value: the result is

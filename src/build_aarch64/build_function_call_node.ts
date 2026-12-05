@@ -1692,13 +1692,18 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		} else if (is_struct && !is_struct.is_class) {
 			emit_asm(status, `add x0, x29, #${value_struct_dest_offset}\n`);
 		} else if (!is_struct && node.type?.name && !status.call_x8_preset) {
-			const return_struct = status.structs.find(
-				(s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class,
-			);
+			// An ARRAY, view or pointer result is one word (x0/x1) even when
+			// its element is a struct — never sret (build_function_node).
+			const word_result = !!(node.type.is_array || node.type.is_view || node.type.is_pointer);
+			const return_struct =
+				!word_result &&
+				status.structs.find((s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class);
 			// An enum-with-data return rides the same sret convention (see
 			// build_function_node) — preset x8 with a caller-owned temp so the
 			// result blob lands in THIS frame instead of the callee's dead one.
-			const return_enum_size = get_enum_sret_size(node.type?.name, status);
+			const return_enum_size = word_result
+				? undefined
+				: get_enum_sret_size(node.type?.name, status);
 			// A nullable SCALAR return (`out int?`) also rides sret: the
 			// buffer holds the value (padded to a word) + the `_has` flag
 			// word, so the callee can write the null/non-null bit.
@@ -1933,7 +1938,14 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			emit_asm(status, `ldr x0, [sp], #16\n`);
 		}
 
-		if (!is_struct && node.type?.name && !status.call_x8_preset) {
+		if (
+			!is_struct &&
+			node.type?.name &&
+			!status.call_x8_preset &&
+			!node.type.is_array &&
+			!node.type.is_view &&
+			!node.type.is_pointer
+		) {
 			const return_struct = status.structs.find(
 				(s) => s.name === node.type!.name && !s.is_simple_type && !s.is_class,
 			);

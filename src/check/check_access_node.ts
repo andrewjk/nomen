@@ -51,6 +51,7 @@ import {
 	mangled_label,
 } from "./utils/function_overload.ts";
 import {
+	nullable_slot_element,
 	unwrap_generic_access,
 	wrap_args_for_params,
 	unwrapped_array_type,
@@ -72,6 +73,7 @@ import {
 	is_class_type,
 	is_owning_ref_type,
 	is_owning_struct_type_requiring_move,
+	type_owns_heap,
 } from "./utils/ownership.ts";
 import {
 	resolve_declared_struct,
@@ -1002,7 +1004,14 @@ export function check_access_function_node(
 				// (`var Array<string> filled = …`). Left unresolved, the call
 				// bound to whichever Array mono happened to be listed first.
 				const expected = status.expected_type;
-				if (
+				// `null` names no element type.
+				if (arg_type.name === "null") arg_type = new Type("");
+				// A nullable-element array (`var Array<int?> a = Array.with(5, 2)`)
+				// takes its wrapper slot from the declared type: the value alone
+				// would pick the plain `int` array.
+				if (expected && nullable_slot_element(expected)) {
+					arg_type = new Type(expected.name);
+				} else if (
 					!arg_type.name &&
 					expected?.name &&
 					!expected.elem &&
@@ -1357,18 +1366,34 @@ export function check_access_function_node(
 			// The result is the array of the wrapped values (`int[][]`): the
 			// native body packs each copied wrapper slot down to its `value`.
 			// A nullable element has no array form.
-			if (!wrapper_unwraps_to_array(wrapper, status.structs)) {
-				const inner = wrapped_type_arg(wrapper);
+			// A nullable element's array stores the same wrapper slots
+			// (`int?[]`), so the copied slots ARE the array: no unwrap.
+			const inner = wrapped_type_arg(wrapper);
+			const slot_array = !!inner?.is_nullable && !inner.is_array;
+			// A nullable struct that owns heap memory has no array form yet
+			// (check_type_exists rejects `Named?[]` too).
+			if (
+				slot_array &&
+				inner.name !== "string" &&
+				status.structs.some((s) => s.name === inner.name && !s.is_class && !s.is_simple_type) &&
+				type_owns_heap(new Type(inner.name), status)
+			) {
 				add_error(
 					status,
-					inner?.is_nullable && !inner.is_array
-						? `List<${shown}>.to_array() is not available — an array can't hold '${shown}' elements.`
-						: `List<${shown}>.to_array() is not available — its elements can't be copied.`,
+					`List<${shown}>.to_array() is not available — an array can't hold '${shown}' elements yet.`,
 					node.start,
 				);
 				return false;
 			}
-			node.unwrap_to_array = true;
+			if (!slot_array && !wrapper_unwraps_to_array(wrapper, status.structs)) {
+				add_error(
+					status,
+					`List<${shown}>.to_array() is not available — its elements can't be copied.`,
+					node.start,
+				);
+				return false;
+			}
+			if (!slot_array) node.unwrap_to_array = true;
 		}
 		const elem_mono = elem_name
 			? (wrapper ?? mono_type_name(elem_arg ?? new Type(elem_name)))

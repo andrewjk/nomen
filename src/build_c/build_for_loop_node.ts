@@ -222,7 +222,12 @@ export default function build_for_loop_node(
 					emit_list_ref();
 					status.code += ` + sizeof(struct Array_${element_type})))[${idx_var}];\n`;
 				} else {
+					// A struct-element array parameter is already the element
+					// pointer: index it, don't deref it as a struct value.
+					const old_suppress = status.suppress_dereference;
+					status.suppress_dereference = node.list.node_type === "value";
 					emit_list_ref();
+					status.suppress_dereference = old_suppress;
 					status.code += `[${idx_var}];\n`;
 				}
 			}

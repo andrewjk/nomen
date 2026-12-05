@@ -3399,9 +3399,15 @@ function build_declaration(
 				return;
 			}
 			const array_length = node.type.length ? parseInt((node.type.length as ValueNode).value) : 0;
-			const array_size = size * array_length;
+			// A value-struct element (a nullable-element wrapper slot, say)
+			// is the struct's full width, not one word.
+			const value_struct_elem = status.structs.find(
+				(s) => s.name === node.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+			);
+			const elem_size = value_struct_elem ? get_struct_size(node.type.name, status) : size;
+			const array_size = elem_size * array_length;
 			if (status.function_return_label && node.declaration === "var") {
-				const offset = alloc_array_with_prefix(status, array_length, size);
+				const offset = alloc_array_with_prefix(status, array_length, elem_size);
 				status.stack_offsets!.set(node.name, offset);
 				// No initializer (`var int[3] a`): the elements start zeroed,
 				// as in C and JS (the frame slot otherwise holds stale stack).

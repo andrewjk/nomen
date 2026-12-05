@@ -100,6 +100,7 @@ import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { struct_has_view_fields } from "./utils/view_fields.ts";
 
@@ -1075,12 +1076,14 @@ export default function check_function_call(
 				param.node_type === "value" && !param_type.is_view && !!param_type.length;
 			const arg_is_literal = param.node_type === "array" || param.node_type === "range";
 			const elem_struct = status.structs.find((s) => s.name === param_type.name);
+			// The element as written (`string?` for a nullable-element slot).
+			const elem_shown = type_name(param_type).replace(/^Array<(.*)>\??$/, "$1");
 			if (func_param.type.is_ref && (arg_is_stack_array_var || arg_is_literal)) {
 				add_error(
 					status,
-					`Cannot pass a stack array to 'ref Array<${param_type.name}>' parameter '${func_param.name}' — ` +
+					`Cannot pass a stack array to 'ref Array<${elem_shown}>' parameter '${func_param.name}' — ` +
 						`it would be materialised into a heap copy whose mutation cannot propagate back. ` +
-						`Use a 'ref ${param_type.name}[]' parameter, or pass a heap 'Array<${param_type.name}>' variable`,
+						`Use a 'ref ${elem_shown}[]' parameter, or pass a heap 'Array<${elem_shown}>' variable`,
 					param.start,
 				);
 			} else if (
@@ -1091,9 +1094,9 @@ export default function check_function_call(
 			) {
 				add_error(
 					status,
-					`Cannot pass a stack array of mv '${param_type.name}' instances to 'Array<${param_type.name}>' parameter '${func_param.name}' — ` +
+					`Cannot pass a stack array of mv '${elem_shown}' instances to 'Array<${elem_shown}>' parameter '${func_param.name}' — ` +
 						`the materialised heap copy would share the instances with the caller's array (double free). ` +
-						`Build the heap array from fresh instances: pass an array literal, or use 'var Array<${param_type.name}>'`,
+						`Build the heap array from fresh instances: pass an array literal, or use 'var Array<${elem_shown}>'`,
 					param.start,
 				);
 			} else if (
@@ -1106,9 +1109,9 @@ export default function check_function_call(
 			) {
 				add_error(
 					status,
-					`Cannot pass an array of mv value struct '${param_type.name}' (string fields) to 'Array<${param_type.name}>' parameter '${func_param.name}' — ` +
+					`Cannot pass an array of mv value struct '${elem_shown}' (string fields) to 'Array<${elem_shown}>' parameter '${func_param.name}' — ` +
 						`the materialised heap copy would share the element strings. ` +
-						`Use 'List<${param_type.name}>' instead: its Buffer deep-copies mv elements soundly`,
+						`Use 'List<${elem_shown}>' instead: its Buffer deep-copies mv elements soundly`,
 					param.start,
 				);
 			}

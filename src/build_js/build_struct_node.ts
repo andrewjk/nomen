@@ -100,7 +100,9 @@ export function struct_zero_object(
 		if (!field.name) continue;
 		const value = field.value
 			? copy_if_value_struct(expr(field.value, status), field.type?.name, status)
-			: zero_value(field.type?.name ?? "");
+			: field.type?.is_nullable && !field.type.is_array
+				? "null"
+				: zero_value(field.type?.name ?? "");
 		parts.push(`${field.name}: ${value}`);
 	}
 	return `{ ${parts.join(", ")} }`;

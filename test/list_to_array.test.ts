@@ -115,20 +115,13 @@ for r of grid {
 	);
 });
 
-test("to_array rejects nullable elements", () => {
+test("to_array of a nullable owning struct is rejected", () => {
 	const parsed = parse_with_imports(`mv struct Named {
 	mv string name
 }
-var a = List<int?>()
-a.push(1)
-const xs = a.to_array()
 var b = List<Named?>()
-const ys = b.to_array()
-var c = List<string?>()
-const zs = c.to_array()`);
+const ys = b.to_array()`);
 	expect(parsed.errors.map((e) => e.message)).toEqual([
-		"List<int?>.to_array() is not available — an array can't hold 'int?' elements.",
-		"List<Named?>.to_array() is not available — an array can't hold 'Named?' elements.",
-		"List<string?>.to_array() is not available — an array can't hold 'string?' elements.",
+		"List<Named?>.to_array() is not available — an array can't hold 'Named?' elements yet.",
 	]);
 });

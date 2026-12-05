@@ -19,7 +19,7 @@ import OperationNode, { type Operator } from "../nodes/OperationNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
-import type Type from "../nodes/Type.ts";
+import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import parse_access from "./parse_access.ts";
 import parse_array_value from "./parse_array_value.ts";
@@ -502,6 +502,16 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 							// Convert Array<T>(...) into ArrayValuesNode (array literal)
 							if (name === "Array") {
 								const arr = new ArrayValuesNode(start);
+								// `Array<int?>(1, null)`: a nullable element can't be
+								// inferred from the values, so the literal carries it.
+								const elem = type_args?.length === 1 ? type_args[0] : undefined;
+								if (elem?.is_nullable && !elem.is_array) {
+									arr.type = new Type(elem.name);
+									arr.type.type_args = elem.type_args;
+									arr.type.is_nullable = true;
+									arr.type.is_array = true;
+									arr.type.is_array_heap = true;
+								}
 								if (peek_current(status) !== ")") {
 									parse_array_value(arr, status);
 								}

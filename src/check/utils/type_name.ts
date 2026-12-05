@@ -1,4 +1,5 @@
 import Type from "../../nodes/Type.ts";
+import { wrapped_type_arg } from "./wrapped_args.ts";
 
 export default function type_name(type: Type): string {
 	const prefix = type_modifier(type);
@@ -30,12 +31,19 @@ export default function type_name(type: Type): string {
 	if (type.is_array) {
 		// A nested array renders through its element type (`int[][]` →
 		// `Array<Array<int>>`), so hovers and errors show the full shape.
-		const opt = type.is_nullable || type.is_nullable_array ? "?" : "";
+		// On an array type `is_nullable` is the ELEMENT's `?` (`Array<int?>`)
+		// and `is_nullable_array` the array's own (`Array<int>?`).
+		const opt = type.is_nullable_array ? "?" : "";
 		if (type.elem) {
 			return `Array<${type_name(type.elem)}>${opt}`;
 		}
+		// A nullable element stored in a wrapper slot renders as written.
+		const slot = wrapped_type_arg(type.name);
+		if ((slot?.is_nullable && !slot.is_array) || slot?.is_nullable_array) {
+			return `Array<${type_name(slot)}>${opt}`;
+		}
 		const elem = type_name_without_array(type);
-		return `Array<${elem}>${opt}`;
+		return `Array<${elem}${type.is_nullable ? "?" : ""}>${opt}`;
 	}
 	const args = type.type_args?.length
 		? `<${type.type_args.map((t: Type) => type_name(t)).join(", ")}>`

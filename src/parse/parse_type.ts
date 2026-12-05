@@ -329,6 +329,14 @@ function apply_array_suffix(type: Type, status: ParseStatus): void {
 		// length (checked against literal counts) but lowers as a pointer.
 		type.is_array_heap = true;
 	}
+	// `int?[][]`: the `?` is the innermost ELEMENT's, so it belongs on the
+	// innermost row (as `Array<Array<int?>>` spells it).
+	if (type.elem && type.is_nullable) {
+		let row = type.elem;
+		while (row.elem) row = row.elem;
+		row.is_nullable = true;
+		type.is_nullable = undefined;
+	}
 }
 
 /** How many `elem` links a type's nested-array chain carries (0 = flat). */
