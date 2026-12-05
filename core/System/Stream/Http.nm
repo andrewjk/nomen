@@ -11,8 +11,9 @@
  * URLs may carry an explicit port (`http://host:8080/path`); the default is
  * 80 (443 for `https://`) and the default path is `/`. `post` sends `body` with a
  * matching `Content-Length` and, unless a `Content-Type` header has been set, a
- * `Content-Type: application/x-www-form-urlencoded` header; only the response body
- * (after the blank header/body separator line) is returned.
+ * `Content-Type: application/x-www-form-urlencoded` header (set `default_content_type`
+ * to false to send none); only the response body (after the blank header/body
+ * separator line) is returned.
  *
  * `put`, `patch`, `delete` and `send` (any method) work the same way. After a request,
  * `response_header` reads the response's headers (`response_header_list` lists them all); a `Transfer-Encoding: chunked` body is
@@ -61,6 +62,13 @@ pub mv struct Http {
 	 * limit. A request that runs out of time fails with `HttpError.timeout`.
 	 **/
 	pub var timeout_ms = 0
+
+	/**
+	 * Whether a request with a body and no `Content-Type` header set sends
+	 * `Content-Type: application/x-www-form-urlencoded` (the default); false sends no
+	 * `Content-Type` at all unless `set_header` adds one.
+	 **/
+	pub var default_content_type = true
 
 	/**
 	 * The headers `set_header` added, each line ending in CRLF (internal).
@@ -329,7 +337,7 @@ pub mv struct Http {
 		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host_field + "\r\nConnection: close\r\n" + self.extra_headers
 		const verb = method.to_uppercase()
 		if body.length > 0 || verb == "POST" || verb == "PUT" || verb == "PATCH" {
-			if !self.has_header("Content-Type") {
+			if self.default_content_type && !self.has_header("Content-Type") {
 				request = request + "Content-Type: application/x-www-form-urlencoded\r\n"
 			}
 			request = request + "Content-Length: \{body.length}\r\n\r\n" + body

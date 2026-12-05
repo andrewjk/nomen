@@ -252,6 +252,58 @@ pub func main = () {
 			{ audit: true },
 		);
 	});
+	test("default_content_type = false sends a body without a Content-Type", async () => {
+		const input = `import System
+import System::Stream
+
+func serve_echo = (ref Tcp listener) {
+	var conn = listener.accept()
+	if conn.fd < 0 {
+		return
+	}
+	var req = ""
+	var done = false
+	while !done {
+		const chunk = conn.recv(512)
+		if chunk.length == 0 {
+			done = true
+		} else {
+			req = req + chunk
+			if req.contains("payload") {
+				done = true
+			}
+		}
+	}
+	const has_type = req.to_lowercase().contains("content-type")
+	const reply = "type=\\{has_type}"
+	conn.send("HTTP/1.1 200 OK\\r\\nContent-Length: \\{reply.length}\\r\\n\\r\\n" + reply)
+	conn.close()
+}
+
+pub func main = () {
+	var listener = Tcp.listen(18098, 16)
+	if listener.fd < 0 {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		var handler = Fiber(serve_echo(ref listener)).start()
+		var h = Http()
+		h.default_content_type = false
+		match h.post("http://127.0.0.1:18098/raw", "payload") {
+			case .ok(body) -> Console.write_line(body)
+			case .fail(e) -> Console.write_line("error")
+		}
+		handler.wait()
+	}
+	listener.close()
+}
+`;
+		await build_and_check_output(input, "http_no_content_type", "type=false\n", true, {
+			audit: true,
+		});
+	});
+
 	test("put, patch, delete and send; response headers; chunked bodies", async () => {
 		const input = `import System
 import System::Stream
