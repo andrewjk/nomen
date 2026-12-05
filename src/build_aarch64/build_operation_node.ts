@@ -613,6 +613,12 @@ export function emit_cond_branch(
 	on_true: boolean,
 	status: BuildStatus,
 ) {
+	// Parentheses only group: `a || (b && c)` branches like `a || b && c`
+	// instead of materializing the group's 0/1 and testing it (build_node
+	// builds a group as its inner value).
+	while (node.node_type === "grouped") {
+		node = (node as unknown as { value: BaseNode }).value;
+	}
 	if (node.node_type === "op") {
 		const op_node = node as OperationNode;
 		const op = op_node.op;

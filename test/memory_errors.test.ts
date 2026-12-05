@@ -31,7 +31,9 @@ Console.write("\\{v}")
 var List<int> a = List<int>()
 a.push(1)
 a.push(2)
-if true {
+// A runtime condition: with \`if true\` the code after the if is
+// unreachable and the jump threading pass removes it (and the jump).
+if a.length > 1 {
 	return
 }
 a.push(3)

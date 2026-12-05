@@ -9,6 +9,7 @@ import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mo
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
 import { eliminate_dead_fp_values_lines } from "./build_aarch64/asm_fp_dce.ts";
 import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
+import { thread_jumps_lines } from "./build_aarch64/asm_jump_thread.ts";
 import { rewrite_large_frame_offsets_lines } from "./build_aarch64/asm_large_frame.ts";
 import { inline_tiny_leaf_calls_lines } from "./build_aarch64/asm_leaf_call_inline.ts";
 import { keep_leaf_slots_in_registers_lines } from "./build_aarch64/asm_leaf_param_regs.ts";
@@ -800,7 +801,12 @@ export default function build(
 		// Unreferenced local labels go first: the block-local and in-loop
 		// passes below stop at every label, live or not (see
 		// asm_dead_labels.ts).
+		// Jump threading (a branch to a lone `b X` goes to X; unreachable
+		// code and jumps to the next line go) around the label drop, whose
+		// removals open more unreachable runs (see asm_jump_thread.ts).
+		step(thread_jumps_lines);
 		step(drop_dead_labels_lines);
+		step(thread_jumps_lines);
 		step(fold_constant_indexes_lines);
 		// Store-to-load forwarding — a load from the exact address the
 		// last store wrote (no memory write, label or branch between)
