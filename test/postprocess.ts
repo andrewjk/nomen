@@ -33,7 +33,7 @@ export function postprocess_macos(code: string, audit = false, arch: string = "c
 /**
  * Postprocess the USER translation unit of an aarch64 split build. Identical
  * to postprocess_macos, then rewrites every reference to a System function
- * name to its exported `_NAME` alias. `\b`-anchoring skips already-underscored
+ * name the TU doesn't define itself to its exported `_NAME` alias. `\b`-anchoring skips already-underscored
  * references (audit wrappers, the `_string_interpolate_N` helpers which are
  * already `_`-prefixed) and local `.L…` labels, so there's no double-underscore
  * or corruption.
@@ -49,7 +49,18 @@ export function postprocess_macos_for_user(
 	system_fn_names: string[],
 ): string {
 	code = postprocess_macos(code, audit, "aarch64");
+	// A name the user TU defines itself (`func rotr` beside System's unexported
+	// `rotr`, which the program can't see) is the user's own function. In a
+	// whole-program build only imported namespaces are compiled, so the two
+	// never meet; here system.o exports every System symbol, so give the
+	// user's copy (label, `_` alias and calls) a name of its own instead.
+	const defined = new Set<string>();
+	for (const m of code.matchAll(/^([A-Za-z_][\w.$]*):$/gm)) defined.add(m[1]);
 	for (const name of system_fn_names) {
+		if (defined.has(name)) {
+			code = code.replace(new RegExp(`\\b(_?)${name}\\b`, "g"), `$1user__${name}`);
+			continue;
+		}
 		code = code.replace(new RegExp(`\\b${name}\\b`, "g"), `_${name}`);
 		// `adr xN, _NAME` — function address of an external (system) symbol.
 		// (Local `.L…` data labels and `_str_N` literals don't match: they

@@ -167,6 +167,22 @@ export default async function check_output(
 	} else {
 		code = postprocess_macos(built.code, audit, arch);
 	}
+	let headers = built.headers;
+	if (arch === "c" && system_lib && fs.existsSync(system.h)) {
+		// The C twin of postprocess_macos_for_user's clash rename: a function the
+		// user TU defines under a name system.h also declares (System's
+		// unexported `rotr`) gets a name of its own in the user TU.
+		const system_h = fs.readFileSync(system.h, "utf8");
+		// Only a definition emitted under the bare name: when the checker saw
+		// both, it already gave the user's copy a label of its own.
+		for (const m of built.code.matchAll(/^\/\/ Func (\w+)\n[^\n(]*\b(\w+)\(/gm)) {
+			const name = m[1];
+			if (m[2] !== name || !system_h.includes(`// Func ${name}\n`)) continue;
+			const re = new RegExp(`\\b${name}\\b`, "g");
+			code = code.replace(re, `user__${name}`);
+			if (headers) headers = headers.replace(re, `user__${name}`);
+		}
+	}
 
 	const has_companion = !!built.companion;
 	if (has_companion) {
@@ -174,8 +190,8 @@ export default async function check_output(
 	}
 
 	const headerfile = path.join(folder, "main.h");
-	if (built.headers) {
-		fs.writeFileSync(headerfile, built.headers);
+	if (headers) {
+		fs.writeFileSync(headerfile, headers);
 	}
 
 	// When linking the precompiled system object, the user TU's main.h does
