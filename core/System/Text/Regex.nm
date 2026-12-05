@@ -243,6 +243,10 @@ pub struct Regex {
 		var p = RxProg()
 		var caps = RxCaps()
 		if rx_compile(pattern, ref p) >= 0 {
+			var sa = Buffer<int>()
+			if rx_shift_and(ref p, ref sa) > 0 {
+				return rx_shift_and_count(ref sa, input)
+			}
 			caps.slots.alloc_int(p.ngroups * 3 + 3)
 			while pos < len {
 				if clen > 0 {
@@ -311,6 +315,11 @@ pub struct Regex {
 		var p = RxProg()
 		var caps = RxCaps()
 		if rx_compile(pattern, ref p) >= 0 {
+			var sa = Buffer<int>()
+			var int mlen = rx_shift_and(ref p, ref sa)
+			if mlen > 0 {
+				return rx_shift_and_replace(ref sa, mlen, input, replacement)
+			}
 			caps.slots.alloc_int(p.ngroups * 3 + 3)
 			while pos < len {
 				if clen > 0 {
@@ -2522,6 +2531,152 @@ func rx_class_has = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, ns
 	var int code = b as int
 	var int word = p.bits.load_int(cls * 4 + (code >> 6))
 	return ((word >> (code & 63)) & 1) == 1
+}
+
+// ── Shift-and fast path ──────────────────────────────────────────────────────
+// Patterns whose alternatives are equal-length runs of literal bytes and
+// classes (no quantifier, group, anchor or wildcard) — regex-redux's
+// `agggtaaa|tttaccct` and `tHa[Nt]` shapes. State bit a*len+k means
+// "alternative a has matched its first k+1 atoms", so one shift, or and and
+// per input byte replace a backtracking trial at every position. Equal
+// lengths keep leftmost-first semantics: the first match to END is also the
+// first to START, and every alternative that matches there is that match.
+
+const RX_SA_STARTS = 256
+const RX_SA_FINALS = 257
+const RX_SA_WORDS = 258
+
+// Fill `t` (256 byte masks, then the start and final masks) and return the
+// common alternative length, or 0 when the pattern doesn't have the shape.
+func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int) {
+	var int na = p.seq_nalt.load_int(0)
+	var int alt = p.seq_alt0.load_int(0)
+	var len = -1
+	var k = 0
+	while k < na; k += 1 {
+		if alt < 0 || alt >= p.nsteps.cap {
+			return 0
+		}
+		var int ns = p.nsteps.load_int(alt)
+		if ns < 1 || (len >= 0 && ns != len) {
+			return 0
+		}
+		len = ns
+		var int s0 = p.step0.load_int(alt)
+		var st = s0
+		while st < s0 + ns; st += 1 {
+			if st < 0 || st >= p.step_q.cap || st >= p.step_atom.cap {
+				return 0
+			}
+			if p.step_q.load_int(st) != RX_Q_NONE {
+				return 0
+			}
+			var int atom = p.step_atom.load_int(st)
+			if atom < 0 || atom >= p.atom_kind.cap {
+				return 0
+			}
+			var int kind = p.atom_kind.load_int(atom)
+			if kind != RX_A_LIT && kind != RX_A_CLASS {
+				return 0
+			}
+		}
+		alt = rx_next_alt(ref p, alt)
+	}
+	if len < 1 || na * len > 63 {
+		return 0
+	}
+	t.alloc_int(RX_SA_WORDS)
+	var w = 0
+	while w < RX_SA_WORDS; w += 1 {
+		t.store_int(w, 0)
+	}
+	var starts = 0
+	var finals = 0
+	alt = p.seq_alt0.load_int(0)
+	k = 0
+	while k < na; k += 1 {
+		// Not `s0`: a second `var int s0` in this sibling loop miscompiles on
+		// aarch64 (FOLLOWUP.md, "Same-named locals in sibling loops").
+		var int first = p.step0.load_int(alt)
+		var j = 0
+		while j < len; j += 1 {
+			const bit = 1 << (k * len + j)
+			var int atom = p.step_atom.load_int(first + j)
+			var int v = p.atom_v0.load_int(atom)
+			if p.atom_kind.load_int(atom) == RX_A_LIT {
+				if v >= 0 && v < 256 {
+					t.store_int(v, t.load_int(v) | bit)
+				}
+			} else {
+				var code = 0
+				while code < 256; code += 1 {
+					var int word = p.bits.load_int(v * 4 + (code >> 6))
+					if ((word >> (code & 63)) & 1) == 1 {
+						t.store_int(code, t.load_int(code) | bit)
+					}
+				}
+			}
+		}
+		starts = starts | (1 << (k * len))
+		finals = finals | (1 << (k * len + len - 1))
+		alt = rx_next_alt(ref p, alt)
+	}
+	t.store_int(RX_SA_STARTS, starts)
+	t.store_int(RX_SA_FINALS, finals)
+	return len
+}
+
+// The number of non-overlapping matches, by the shift-and table.
+func rx_shift_and_count = (ref Buffer<int> t {}, string input, out int) {
+	var int starts = t.load_int(RX_SA_STARTS)
+	var int finals = t.load_int(RX_SA_FINALS)
+	var int len = input.length
+	var total = 0
+	var d = 0
+	var i = 0
+	while i >= 0 && i < len {
+		const code = input.at(i) as int
+		if code >= 0 && code < t.cap {
+			d = ((d << 1) | starts) & t.load_int(code)
+		}
+		if (d & finals) != 0 {
+			total += 1
+			d = 0
+		}
+		i += 1
+	}
+	return total
+}
+
+// `replace_all` by the shift-and table (`mlen` is the match length).
+func rx_shift_and_replace = (ref Buffer<int> t {}, int mlen, string input, string replacement, out string) {
+	var sb = StringBuilder()
+	var int starts = t.load_int(RX_SA_STARTS)
+	var int finals = t.load_int(RX_SA_FINALS)
+	var int len = input.length
+	var run_start = 0
+	var d = 0
+	var i = 0
+	while i >= 0 && i < len {
+		const code = input.at(i) as int
+		if code >= 0 && code < t.cap {
+			d = ((d << 1) | starts) & t.load_int(code)
+		}
+		if (d & finals) != 0 {
+			const start = i + 1 - mlen
+			if start >= run_start && start <= len {
+				sb.append_string_view(input.slice(run_start, start))
+			}
+			sb.append_string(replacement)
+			run_start = i + 1
+			d = 0
+		}
+		i += 1
+	}
+	if run_start <= len {
+		sb.append_string_view(input.slice(run_start, len))
+	}
+	return sb.to_string()
 }
 
 // ── The VM: each function translates its string-walking counterpart ─────────

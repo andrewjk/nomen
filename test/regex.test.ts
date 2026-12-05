@@ -1064,6 +1064,30 @@ Console.write("\\{Regex.test_ci("\\\\w", "!")}\\n")
 `,
 		expected: "[77]\nfalse\n",
 	},
+	// ── shift-and fast path: equal-length alternatives of literals/classes
+	{
+		name: "regex_shift_and_count",
+		source: `
+Console.write("\\{Regex.count("agggtaaa|tttaccct", "agggtaaatttaccctxxagggtaaa")} ")
+Console.write("\\{Regex.count("[cgt]gggtaaa|tttaccc[acg]", "cgggtaaatttacccaggggtaaa")} ")
+Console.write("\\{Regex.count("aa", "aaaaa")} ")
+Console.write("\\{Regex.count("ab|c", "abcab")} ")
+Console.write("\\{Regex.count("\\\\.\\\\.", "a...b....")} ")
+Console.write("\\{Regex.count("[^a]b", "abxbbb")}\\n")
+`,
+		expected: "3 3 2 3 3 2\n",
+	},
+	{
+		name: "regex_shift_and_replace",
+		source: `
+Console.write(Regex.replace_all("a[NSt]|BY", "xaNyBYzat", "<2>") + "\\n")
+Console.write(Regex.replace_all("tHa[Nt]", "tHaNtHat", "<4>") + "\\n")
+Console.write(Regex.replace_all("bc", "abc", "!") + "\\n")
+Console.write(Regex.replace_all("zz", "abc", "!") + "\\n")
+Console.write(Regex.replace_all_ci("ab", "xAbyaB", "-") + "\\n")
+`,
+		expected: "x<2>y<2>z<2>\n<4><4>\na!\nabc\nx-y-\n",
+	},
 ];
 
 test("regex cases (one program)", async () => {

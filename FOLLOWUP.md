@@ -971,3 +971,22 @@ An `int?[]` slot is the wrapper struct, so it carries every struct's leading
 compiler-generated structs that never dispatch through a vtable would cut the
 slot to `{ value, value_has }`; the aarch64 field-offset walk and the C
 `build_struct_body` both assume the word today.
+
+## Same-named locals in sibling loops lose a definition (aarch64)
+
+Seen while adding the shift-and fast path to `core/System/Text/Regex.nm`
+(`rx_shift_and`). The function had two sibling `while k < na` loops, each
+declaring `var int s0 = p.step0.load_int(alt)`; the second loop's inner loop
+reads `p.step_atom.load_int(s0 + j)`. On aarch64 the second `s0`'s load was
+emitted (`ldr x0, [x9, x24, lsl #3]`) but never stored or moved anywhere; the
+inner loop's region-pool base fold then read the FIRST `s0`'s register
+(`str x14, [x29, #136]` / `ldr x10, [x29, #136]` / `add x8, x14, x10, lsl #3`),
+so every step read the first alternative's atoms. The C backend was correct.
+
+- Goes away with `region_pool_on`, `nir_site_promotion_on` or `nir_regalloc_on`
+  off (nir_regalloc.ts), or by renaming the second `s0` (the shipped fix).
+- Repro: rename `first` back to `s0` in `rx_shift_and`, then
+  `Regex.count("ag|ta", "xxagtaag")` prints 1 instead of 3 on aarch64.
+- A user-level copy of the same loop shape over a struct of Buffers did NOT
+  reproduce, so the trigger needs more of the function (the nested class loop,
+  the `p` field count, or the region pool's register pressure).

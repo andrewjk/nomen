@@ -175,3 +175,11 @@ aNbNNcNNN
 [regex_shorthand_ci] [77]
 false
 
+[regex_shift_and_count] 3 3 2 3 3 2
+
+[regex_shift_and_replace] x<2>y<2>z<2>
+<4><4>
+a!
+abc
+x-y-
+
