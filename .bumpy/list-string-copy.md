@@ -3,4 +3,4 @@ nomen-lang: minor
 nomen: minor
 ---
 
-Feat: `List<string>.copy()` is allowed; each copy owns its own strings
+Feat: `List.copy()` works for string, nullable, array and copyable struct elements

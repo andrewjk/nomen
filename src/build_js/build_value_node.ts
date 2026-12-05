@@ -78,7 +78,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus): 
 	// JS has no ownership distinction, so the copying arms are correct, and
 	// the size constants are only read inside raw bodies (never lowered).
 	if (
-		/^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT)$/.test(
+		/^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|HAS_COPY|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT)$/.test(
 			value,
 		)
 	)

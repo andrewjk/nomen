@@ -386,20 +386,58 @@ pub mv struct List<T>: Viewable {
 	// rely on check-time call-arg hoisting for struct element types.
 	// A `Box<T>` element (T_BOX_OWNS) is a handle each list frees on destroy, so the copy pushes
 	// a clone of every wrapper instead (`box_clone_at`).
+	// A struct element with its own `copy()` (T_HAS_COPY) — a nullable or array element's
+	// wrapper among them — is rebuilt through it (`copy_at`): a byte copy would share the
+	// slot's heap state.
 	pub func copy = (self, out List<T>) {
 		var dst = List<T>()
 		var i = 0
 		while i < self.length {
-			if T_BOX_OWNS {
-				var T c = self.box_clone_at(i)
-				dst.push(mv c)
-			} else {
-				var T v = self.at(i)
-				dst.push(v)
+			switch {
+				case T_BOX_OWNS {
+					var T c = self.box_clone_at(i)
+					dst.push(mv c)
+				}
+				case T_HAS_COPY {
+					var T copied = self.copy_at(i)
+					dst.push(copied)
+				}
+				case _ {
+					var T v = self.at(i)
+					dst.push(v)
+				}
 			}
 			i += 1
 		}
 		return dst
+	}
+
+	// An independent copy of the struct in slot `i` through its own `copy()` (T_HAS_COPY
+	// only). Offsets mirror the mono layout (items.data @24).
+	internal func copy_at = (self, int i: i >= 0 && i < self.length, out T) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_HAS_COPY
+					return T_copy(&((T*)(unsigned long long)self->items.data)[i]);
+				#else
+					// Never called (copy() folds the call away).
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i, x8 = the return buffer (a struct always
+				// returns through it). T_copy takes x0 = &slot, x8 = &result.
+				mov x7, #T_HAS_COPY
+				cbz x7, .Llist_copy_at_done
+				ldr x9, [x19, #24]
+				mov x10, #T_SIZE
+				madd x0, x1, x10, x9
+				bl T_copy
+				.Llist_copy_at_done:
+			}
+		}
 	}
 
 	// An independent clone of the `Box<T>` wrapper in slot `i` (T_BOX_OWNS only): a fresh

@@ -627,14 +627,9 @@ mv struct Person {
 var List<Person> a = List<Person>()
 a.push(Person("Alice", 30))
 a.push(Person("Bob", 25))
-// B1 cutover: List<Person>.copy() is rejected — the copy would share the
-// stored mv instances. The deep copy is element-wise: clone each element
-// into a fresh instance.
-var List<Person> b = List<Person>()
-for i of 0 .. a.length {
-  var Person p = a.at(i)
-  b.push(Person(p.name.copy(), p.age))
-}
+// Person has a (synthesized) copy(), so each slot is rebuilt through it:
+// the copy owns its own names.
+var b = a.copy()
 if a.length > 1 {
   a.set(1, Person("Carol", 40))
 }
@@ -647,7 +642,42 @@ for i of 0 .. a.length {
   Console.write("\\{p.name} ")
 }
 `;
-		await build_and_check_output(input, "list_copy_owning_struct", "Alice Bob Alice Carol ");
+		await build_and_check_output(
+			input,
+			"list_copy_owning_struct",
+			"Alice Bob Alice Carol ",
+			false,
+			{
+				audit: true,
+				js: true,
+			},
+		);
+	});
+
+	test("copy of nullable and array elements copies each value", async () => {
+		const input = `
+var a = List<string?>()
+a.push("x")
+a.push(null)
+a.push("y")
+var b = a.copy()
+a.set(0, "z")
+for i of 0 .. b.length {
+  Console.write("\\{b.at(i) ?? "-"} ")
+}
+var d = List<int[]>()
+d.push([1, 2])
+d.push([3])
+var e = d.copy()
+d.set(0, [9, 9, 9])
+for r of e {
+  Console.write("\\{r.length}.")
+}
+`;
+		await build_and_check_output(input, "list_copy_wrapped", "x - y 2.1.", false, {
+			audit: true,
+			js: true,
+		});
 	});
 
 	test("copy of a List field (the mv-field escape hatch)", async () => {

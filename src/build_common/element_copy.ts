@@ -31,14 +31,22 @@ export function element_copy_struct(
 }
 
 /** True for `xs.copy()` — or `xs.add(ys)` / `xs.mul(n)`, which `+` / `*`
- *  lower to — on a heap `Array<T>`: the result owns its elements (fresh
- *  strings, rows, and struct copies), so its cleanup destroys them like a
- *  literal-built array's. */
+ *  lower to — on a heap `Array<T>`, and for `List.to_array()`: the result
+ *  owns its elements (fresh strings, rows, and struct copies), so its
+ *  cleanup destroys them like a literal-built array's. */
 export function is_array_copy_call(node: BaseNode | undefined): boolean {
 	if (!node || node.node_type !== "access") return false;
 	const af = (node as AccessNode).access;
 	if (af.node_type !== "access_func") return false;
 	const call = af as AccessFunctionCallNode;
+	if (call.name === "to_array") {
+		const target = ((node as AccessNode).target as { type?: { name?: string } }).type?.name;
+		return (
+			call.params.length === 0 &&
+			(target === "List" || !!target?.startsWith("List_")) &&
+			!!call.resolved_function?.return_type?.is_array
+		);
+	}
 	// The library mono's lowered signature returns a `T` array (its
 	// `out Array<T>`), which tells it apart from another type's `copy`.
 	const arity = call.name === "copy" ? 0 : call.name === "add" || call.name === "mul" ? 1 : -1;

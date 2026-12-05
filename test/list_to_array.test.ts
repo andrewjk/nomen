@@ -57,14 +57,48 @@ pub func main = () {
 	);
 });
 
+test("to_array copies struct elements through their copy()", async () => {
+	await build_and_check_output(
+		`mv struct Person {
+	mv string name
+	var int age
+}
+var a = List<Person>()
+a.push(Person("Alice", 30))
+a.push(Person("Bob", 25))
+var arr = a.to_array()
+a.set(0, Person("Carol", 40))
+for p of arr {
+	Console.write("\\{p.name} ")
+}
+`,
+		"list_to_array_struct",
+		"Alice Bob ",
+		false,
+		{ audit: true, js: true },
+	);
+});
+
 test("to_array rejects elements the array would share", () => {
 	const parsed = parse_with_imports(`mv struct Named {
-	mv string name
+	mv Box<int> b
 }
 var ns = List<Named>()
-ns.push(Named("x"))
+ns.push(Named(Box(1)))
 const arr = ns.to_array()`);
 	expect(parsed.errors.map((e) => e.message)).toEqual([
 		"List<Named>.to_array() would share the stored Named instances between the source and the array — both free them on destroy (a double free). Nomen has no auto-clone: keep one mv list and index into it, or clone the elements into fresh instances.",
+	]);
+});
+
+test("to_array rejects nullable and array elements", () => {
+	const parsed = parse_with_imports(`var a = List<int?>()
+a.push(1)
+const xs = a.to_array()
+var b = List<string[]>()
+const ys = b.to_array()`);
+	expect(parsed.errors.map((e) => e.message)).toEqual([
+		"List<int?>.to_array() is not available for a nullable or array element type — build the array from the list's elements instead.",
+		"List<Array<string>>.to_array() is not available for a nullable or array element type — build the array from the list's elements instead.",
 	]);
 });

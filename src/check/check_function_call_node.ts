@@ -1283,30 +1283,7 @@ export function monomorphize(
 	synthesize_copy_method(mono_struct, status);
 	const mono_copy = mono_struct.functions.find((f) => f.name === "copy");
 	if (mono_copy && !mono_copy.checked) {
-		mono_copy.scope = mono_struct;
-		const copy_status: CheckStatus = {
-			stack: status.stack,
-			scope_depth: status.scope_depth,
-			types: status.types,
-			values: [],
-			function_value_base: 0,
-			structs: status.structs,
-			traits: status.traits,
-			enums: status.enums,
-			bitsets: status.bitsets,
-			functions: status.functions,
-			allocations: [],
-			var_name_counter: status.var_name_counter,
-			type_params: [],
-			errors: status.errors,
-			function_emission_names: status.function_emission_names,
-			allow_internal: status.allow_internal,
-			library_boundary: status.library_boundary,
-			arch: status.arch,
-			is_mono_body_recheck: true,
-			comptime_type_bindings: mono_type_bindings,
-		};
-		check_function_node(mono_copy, copy_status);
+		check_late_method(mono_copy, mono_struct, status, mono_type_bindings);
 	}
 
 	// The mono struct was registered in status.structs/types above, before
@@ -1322,6 +1299,43 @@ export function monomorphize(
 	}
 
 	return mono_struct;
+}
+
+/**
+ * Check a method added to `struct` after the struct's own check ran (a mono
+ * struct's synthesized `copy`, a generic-argument wrapper's): it gets its own
+ * status over the shared tables, as a re-checked mono body.
+ */
+export function check_late_method(
+	func: FunctionNode,
+	struct: StructNode,
+	status: CheckStatus,
+	mono_type_bindings?: CheckStatus["comptime_type_bindings"],
+): void {
+	func.scope = struct;
+	const copy_status: CheckStatus = {
+		stack: status.stack,
+		scope_depth: status.scope_depth,
+		types: status.types,
+		values: [],
+		function_value_base: 0,
+		structs: status.structs,
+		traits: status.traits,
+		enums: status.enums,
+		bitsets: status.bitsets,
+		functions: status.functions,
+		allocations: [],
+		var_name_counter: status.var_name_counter,
+		type_params: [],
+		errors: status.errors,
+		function_emission_names: status.function_emission_names,
+		allow_internal: status.allow_internal,
+		library_boundary: status.library_boundary,
+		arch: status.arch,
+		is_mono_body_recheck: true,
+		comptime_type_bindings: mono_type_bindings,
+	};
+	check_function_node(func, copy_status);
 }
 
 /**
@@ -2918,6 +2932,33 @@ function fold_substituted_constant_ifs(statements: BaseNode[]) {
 			);
 			continue;
 		}
+		// A loop body holds constant arms too (`List.copy`'s per-slot dispatch).
+		if (stmt.node_type === "while" || stmt.node_type === "for") {
+			fold_substituted_constant_ifs((stmt as unknown as { statements: BaseNode[] }).statements);
+			continue;
+		}
+		// A `switch` whose every case is a substituted constant folds to its
+		// first true arm (or the `case _` arm) — the multi-way form of the
+		// constant `if`, so a body can dispatch on several flags without an
+		// `else { if }` chain.
+		if (stmt.node_type === "switch") {
+			const sw = stmt as import("../nodes/SwitchNode.ts").default;
+			for (const c of sw.cases) fold_substituted_constant_ifs(c.branch.statements);
+			if (sw.else_branch) fold_substituted_constant_ifs(sw.else_branch.statements);
+			const constant = (n: BaseNode) =>
+				n.node_type === "value" &&
+				((n as ValueNode).value === "true" || (n as ValueNode).value === "false");
+			if (!sw.cases.every((c) => constant(c.condition))) continue;
+			const hit = sw.cases.find((c) => (c.condition as ValueNode).value === "true");
+			const keep = hit ? hit.branch : sw.else_branch;
+			const kept: BaseNode[] = keep ? [...keep.statements] : [];
+			if (sw.allocations?.length && kept[0]) {
+				kept[0].allocations ??= [];
+				kept[0].allocations.push(...sw.allocations);
+			}
+			statements.splice(i, 1, ...kept);
+			continue;
+		}
 		if (stmt.node_type !== "if") continue;
 		const if_else = stmt as import("../nodes/IfElseNode.ts").default;
 		if (if_else.if_branch) fold_substituted_constant_ifs(if_else.if_branch.statements);
@@ -3137,6 +3178,13 @@ function substitute_raw_in_node(
 			// its wrapper: copies clone it, slots destroy and free their own).
 			if (vn.value === `${param}_BOX_OWNS`) {
 				vn.value = is_box_type(type, structs) ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
+			// T_HAS_COPY: true when the element struct has its own `copy()`
+			// (element_copy_struct) — `List.copy()` rebuilds each slot with it.
+			if (vn.value === `${param}_HAS_COPY`) {
+				vn.value = element_copy_struct(type, structs) ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
 			}

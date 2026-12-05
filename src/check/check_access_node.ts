@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
-import { mono_type_name } from "../build_common/mono_name.ts";
+import { element_copy_struct } from "../build_common/element_copy.ts";
+import { mono_type_name, type_arg_needs_wrapper } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_container_borrow_accessor_name } from "../build_common/string_return_analysis.ts";
 import built_in_types from "../built_in_types.ts";
@@ -49,7 +50,12 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
-import { unwrap_generic_access, wrap_args_for_params } from "./utils/generic_arg_wrap.ts";
+import {
+	unwrap_generic_access,
+	wrap_args_for_params,
+	wrap_type_arg,
+	wrapped_type_arg,
+} from "./utils/generic_arg_wrap.ts";
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import is_visible from "./utils/is_visible.ts";
@@ -74,6 +80,7 @@ import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
+import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { view_fields_invalidated } from "./utils/view_fields.ts";
 
@@ -81,8 +88,30 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 	const ok = check_access_node_inner(node, status);
 	// A `T` read out of a nullable or array type argument's instantiation is
 	// its wrapper struct: unwrap it to the real type (generic_arg_wrap.ts).
-	if (ok) unwrap_generic_access(node, status);
+	if (ok) {
+		restore_wrapped_type_args(node);
+		unwrap_generic_access(node, status);
+	}
 	return ok;
+}
+
+/**
+ * A method result typed as an instantiation on a wrapper (`List<T>.copy()`
+ * on a `List<string?>` returns `List<_Wrap_string_opt>`) is spelled with the
+ * argument the user wrote again: both name the same mono, and the user-facing
+ * spelling is what later reads of the value (`b.at(i) ?? "-"`) expect.
+ */
+function restore_wrapped_type_args(node: AccessNode): void {
+	const type = node.access.type;
+	if (!type?.type_args?.some((a) => wrapped_type_arg(a.name) && !a.is_array && !a.is_nullable)) {
+		return;
+	}
+	const restored = clone_type(type);
+	restored.type_args = type.type_args.map((a) => {
+		const inner = !a.is_array && !a.is_nullable ? wrapped_type_arg(a.name) : undefined;
+		return inner ? clone_type(inner) : a;
+	});
+	node.access.type = restored;
 }
 
 function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean {
@@ -1309,30 +1338,56 @@ export function check_access_function_node(
 	// `to_array()` copies the same way, with the same hazard.
 	if ((node.name === "copy" || node.name === "to_array") && node.params.length === 0) {
 		const elem_arg = target_type.name === "List" ? target_type.type_args?.[0] : undefined;
-		const elem_name =
-			elem_arg?.name ??
-			(struct?.name.startsWith("List_") ? struct.source_type_args?.[0]?.name : undefined);
-		const elem_is_owning_value = elem_name
-			? is_owning_struct_type_requiring_move(
-					new Type(mono_type_name(elem_arg ?? new Type(elem_name))),
-					status,
-				)
+		const source_arg = struct?.name.startsWith("List_") ? struct.source_type_args?.[0] : undefined;
+		// A nullable or array element instantiates List on its wrapper struct
+		// (generic_arg_wrap.ts): the copy story is the wrapper's.
+		const arg = elem_arg ?? source_arg;
+		const user_arg = (arg && wrapped_type_arg(arg.name)) ?? arg;
+		const wrapper =
+			elem_arg && type_arg_needs_wrapper("List", elem_arg)
+				? wrap_type_arg("List", elem_arg, status).name
+				: arg && wrapped_type_arg(arg.name)
+					? arg.name
+					: undefined;
+		const elem_name = wrapper ?? elem_arg?.name ?? source_arg?.name;
+		const shown = user_arg ? type_name(user_arg) : elem_name;
+		if (wrapper && node.name === "to_array") {
+			// The result would be an array of the wrapper struct, which no
+			// source can name, and its slots don't share the layout of a
+			// `T?[]` / `T[][]` element.
+			add_error(
+				status,
+				`List<${shown}>.to_array() is not available for a nullable or array element type — ` +
+					`build the array from the list's elements instead.`,
+				node.start,
+			);
+			return false;
+		}
+		const elem_mono = elem_name
+			? (wrapper ?? mono_type_name(elem_arg ?? new Type(elem_name)))
+			: undefined;
+		const elem_is_owning_value = elem_mono
+			? is_owning_struct_type_requiring_move(new Type(elem_mono), status)
 			: false;
 		// A `Box<T>` element is cloned per slot (`List.box_clone_at`), so the
 		// copy owns its own wrappers. A `string` element gets its own bytes too:
 		// `copy()` pushes each slot through the copying store and `to_array()`'s
 		// raw body strdups every slot.
 		const elem_is_box = is_box_type(elem_name, status.structs);
+		// An element struct with its own `copy()` (synthesized, written, or a
+		// wrapper's) is copied through it per slot, so the copy owns its own.
+		const elem_has_copy = !!element_copy_struct(elem_mono, status.structs);
 		if (
 			elem_name &&
 			elem_name !== "string" &&
 			!elem_is_box &&
+			!elem_has_copy &&
 			(is_owning_ref_type(elem_name, status) || elem_is_owning_value)
 		) {
 			const result = node.name === "copy" ? "copy" : "array";
 			add_error(
 				status,
-				`List<${elem_name}>.${node.name}() would share the stored ${elem_name} instances between ` +
+				`List<${shown}>.${node.name}() would share the stored ${shown} instances between ` +
 					`the source and the ${result} — ${node.name === "copy" ? "each list frees" : "both free"} them on destroy (a double free). ` +
 					`Nomen has no auto-clone: keep one mv list and index into it, ` +
 					`or clone the elements into fresh instances.`,
@@ -1667,6 +1722,19 @@ export function check_access_function_node(
 			}
 			if (node.inferred_array_length && node.type.is_array) {
 				node.type.length = new ValueNode(-1, node.inferred_array_length, new Type("int"));
+			}
+			// Materialize the `Array_<elem>` mono for a heap-array result: a raw
+			// library body (`List.to_array`) returns one without naming it.
+			if (node.type.is_array && !node.type.elem && node.type.storage_kind === "heap_array") {
+				const heap = new Type(node.type.name);
+				heap.is_array = true;
+				heap.is_array_heap = true;
+				// Only a concrete struct element: a bare receiver's result
+				// (`Array.with`) is still typed on the type parameter here.
+				const name = node.type.name;
+				if (status.structs.some((s) => s.name === name && !s.is_generic)) {
+					instantiate_generic_type(heap, status);
+				}
 			}
 			// `copy()` of a nested array returns the same nesting (a fresh
 			// heap buffer at every level): the backends copy each row level

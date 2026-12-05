@@ -1,6 +1,7 @@
+import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { type_arg_needs_wrapper, type_arg_wrapper_name } from "../../build_common/mono_name.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
-import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
+import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -8,13 +9,15 @@ import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import NullAccessNode from "../../nodes/NullAccessNode.ts";
 import ParameterNode from "../../nodes/ParameterNode.ts";
+import ReturnNode from "../../nodes/ReturnNode.ts";
 import type RootNode from "../../nodes/RootNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
-import { bind_and_check_trait_defaults } from "../check_function_call_node.ts";
+import { bind_and_check_trait_defaults, check_late_method } from "../check_function_call_node.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { array_elements_copyable } from "./copy_synthesis.ts";
 import { declares_mv_shallow, slot_requires_mv } from "./mv_rule.ts";
 import { type_owns_heap } from "./ownership.ts";
 import { clone_type } from "./tuple_struct.ts";
@@ -106,7 +109,53 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 		struct.traits.push(...DERIVES);
 		bind_and_check_trait_defaults(struct, status);
 	}
+	// An owning wrapper deep-copies its value, so a container of it can copy
+	// its slots (`List<string?>.copy()` rebuilds each through `T_copy`).
+	if (
+		owns &&
+		!struct.functions.some((f) => f.name === "copy") &&
+		wrapped_value_copyable(inner, status)
+	) {
+		const copy = build_wrapper_copy(struct, inner);
+		struct.functions.push(copy);
+		check_late_method(copy, struct, status);
+	}
 	return struct;
+}
+
+/** Whether a wrapper's `value` of type `inner` has a deep `.copy()`: a
+ *  string, an `Array<T>` whose elements copy, or a struct with its own
+ *  `copy()` — present or behind a `?`. */
+function wrapped_value_copyable(inner: Type, status: CheckStatus): boolean {
+	if (inner.elem) return false;
+	if (inner.storage_kind === "heap_array") return array_elements_copyable(inner, status);
+	if (inner.is_array) return false;
+	if (inner.name === "string") return true;
+	return !!element_copy_struct(inner.name, status.structs);
+}
+
+/** `pub func copy = (self, out _Wrap_X) { return _Wrap_X(self.value.copy()) }`,
+ *  with `?.copy()` for a nullable value (null copies to null). */
+function build_wrapper_copy(struct: StructNode, inner: Type): FunctionNode {
+	const self = new ParameterNode(-1, "self", new Type(struct.name));
+	self.is_self_param = true;
+	const value = new AccessNode(-1, new ValueNode(-1, "self"), new AccessFieldNode(-1, "value"));
+	const nullable = inner.is_nullable || inner.is_nullable_array;
+	const copied = nullable
+		? new NullAccessNode(-1, value, new AccessFunctionCallNode(-1, "copy"))
+		: new AccessNode(-1, value, new AccessFunctionCallNode(-1, "copy"));
+	const ctor = new FunctionCallNode(-1, struct.name, new Type(struct.name), [copied]);
+	const fn = new FunctionNode(
+		-1,
+		"pub",
+		"copy",
+		new Type(struct.name),
+		[self],
+		[new ReturnNode(-1, ctor)],
+	);
+	fn.namespace = struct.namespace;
+	fn.file_id = struct.file_id;
+	return fn;
 }
 
 /** The type argument a wrapper struct stands for, if `name` is one. */
