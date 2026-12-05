@@ -420,6 +420,20 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	}
 
 	/**
+	 * The string written `count` times in a row: `"ab".repeat(3)` is `"ababab"`, and a
+	 * `count` of 0 or less gives `""`.
+	 **/
+	pub func repeat = (self, int count, out string) {
+		var sb = StringBuilder()
+		var i = 0
+		while i < count {
+			sb.append_string_view(self.slice(0, self.length))
+			i += 1
+		}
+		return sb.to_string()
+	}
+
+	/**
 	 * The byte index of the first occurrence of `needle`, or -1 when it is absent. An empty
 	 * `needle` matches at 0.
 	 **/

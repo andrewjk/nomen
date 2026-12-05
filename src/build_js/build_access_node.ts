@@ -236,6 +236,8 @@ function build_method_call(
 				return `BigInt(${text}.indexOf(${args[0]}, Number(${args[1]})))`;
 			case "split":
 				return `((s, sep) => (sep === "" ? [s] : s.split(sep)))(${text}, ${args[0]})`;
+			case "repeat":
+				return `${text}.repeat(Math.max(0, Number(${args[0]})))`;
 			case "last_index_of":
 				return `BigInt(${text}.lastIndexOf(${args[0]}))`;
 			case "last_index_of_from":

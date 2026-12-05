@@ -82,6 +82,32 @@ pub func main = () {
 		);
 	});
 
+	test("repeat", async () => {
+		const input = `import System
+
+func bar = (int n, out string) {
+	return "=".repeat(n)
+}
+
+pub func main = () {
+	Console.write_line("[\\{"ab".repeat(3)}]")
+	Console.write_line("[\\{"ab".repeat(0)}]")
+	Console.write_line("[\\{"".repeat(4)}]")
+	Console.write_line("[\\{"x".repeat(-2)}]")
+	Console.write_line("[\\{bar(5)}]")
+	const word = "na"
+	Console.write_line(word.repeat(4) + " batman")
+}
+`;
+		await build_and_check_output(
+			input,
+			"string_repeat",
+			"[ababab]\n[]\n[]\n[]\n[=====]\nnananana batman\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
 	test("contains, starts_with, ends_with", async () => {
 		const input = `
 var bool a = "hello".contains("ell")
