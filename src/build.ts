@@ -1,3 +1,4 @@
+import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts";
 import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
@@ -780,6 +781,8 @@ export default function build(
 		// staged 0x80000000 would otherwise cost movz+movk+orr after the
 		// large-immediate expansion below); the mov goes when xK is dead.
 		step(fold_logical_immediates_lines);
+		// Address arithmetic into addressing modes (asm_addr_fold.ts).
+		step(fold_address_arithmetic_lines);
 		// ×2 loop unrolling (ASM_PLAN_7 tranche 8) — validated straight-line
 		// cycles duplicate [body, guard] with the header label hoisted below
 		// a pre-guard copy: identical guard evaluations at identical

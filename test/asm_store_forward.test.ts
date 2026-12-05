@@ -68,3 +68,24 @@ test("other plain loads between store and reload are fine", () => {
 	const out = run(["str x3, [x29, #16]", "ldr x6, [x29, #24]", "ldr x5, [x29, #16]"]);
 	expect(out).toContain("mov x5, x3");
 });
+
+test("a frame-slot reload sees past stores to other frame slots", () => {
+	// Argument staging: the slot-176 value is stored, another slot is
+	// written, then 176 is reloaded for the call. Disjoint frame slots
+	// cannot alias, so the reload still forwards.
+	const out = run([
+		"str x19, [x29, #176]",
+		"str x0, [x29, #160]",
+		"stp x0, x1, [x29, #192]",
+		"ldr x4, [x29, #176]",
+	]);
+	expect(out).toContain("mov x4, x19");
+	expect(out).not.toContain("ldr x4, [x29, #176]");
+});
+
+test("an overlapping frame store or a non-frame store still blocks forwarding", () => {
+	for (const mid of ["stp x0, x1, [x29, #168]", "str w0, [x29, #180]", "str x0, [x9]"]) {
+		const lines = ["str x19, [x29, #176]", mid, "ldr x4, [x29, #176]"];
+		expect(run(lines)).toEqual(lines);
+	}
+});

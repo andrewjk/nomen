@@ -71,6 +71,35 @@ function writes_any(instr: AsmInstruction, watched: Set<string>): boolean {
 	return false;
 }
 
+/** Bytes per register for a frame store's data operand. */
+function reg_bytes(name: string): number {
+	if (/^[xd]\d+$/.test(name) || name === "xzr") return 8;
+	if (/^[ws]\d+$/.test(name) || name === "wzr") return 4;
+	if (/^q\d+$/.test(name)) return 16;
+	return 0;
+}
+
+/** The byte range `[lo, hi)` a store writes when it addresses the frame as
+ *  `[x29, #k]` (no write-back, no register offset); undefined otherwise.
+ *  Two frame stores at disjoint ranges cannot alias: x29 is fixed for the
+ *  whole body. */
+function frame_store_range(ins: AsmInstruction): [number, number] | undefined {
+	const op = ins.op;
+	if (!/^(str|strb|strh|stur|stp)$/.test(op)) return undefined;
+	const mem = ins.operands.find((o) => o.kind === "mem");
+	if (!mem || mem.kind !== "mem" || mem.base !== "x29" || mem.writeback !== undefined) {
+		return undefined;
+	}
+	if (mem.scale || (mem.offset !== undefined && mem.offset.kind !== "imm")) return undefined;
+	const k = mem.offset?.kind === "imm" ? Number(mem.offset.value) : 0;
+	const r0 = ins.operands[0];
+	if (r0.kind !== "reg") return undefined;
+	let w = op === "strb" ? 1 : op === "strh" ? 2 : reg_bytes(r0.name);
+	if (w === 0) return undefined;
+	if (op === "stp") w *= 2;
+	return [k, k + w];
+}
+
 /** The replacement for `load` of a value `store` just wrote, or null. */
 function forward(
 	st_op: string,
@@ -111,6 +140,9 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 		const st = parse_asm_instruction_shared(input[i], i + 1);
 		if (!st) continue;
 		const watched = new Set<string>([family(`${cls}${t}`)]);
+		// A frame-slot store's range: later stores to disjoint frame slots
+		// leave it intact.
+		const own = frame_store_range(st);
 		for (const o of st.operands) {
 			if (o.kind !== "mem") continue;
 			watched.add(o.base);
@@ -132,7 +164,10 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 			const ins = parse_asm_instruction_shared((out ?? input)[j], j + 1);
 			if (!ins) break;
 			const mem = ins.operands.some((o) => o.kind === "mem");
-			if (mem && !PLAIN_LOADS.has(ins.op)) break;
+			if (mem && !PLAIN_LOADS.has(ins.op)) {
+				const other = own ? frame_store_range(ins) : undefined;
+				if (!own || !other || (other[0] < own[1] && own[0] < other[1])) break;
+			}
 			if (writes_any(ins, watched)) break;
 		}
 	}

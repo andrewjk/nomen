@@ -231,3 +231,41 @@ test("a spare live across the region is not taken", () => {
 	]);
 	expect(rehome_splice_registers(asm)).toBe(asm);
 });
+
+test("a panic's exit call in the region does not pin the spares", () => {
+	// The bounds-check panic ends in `svc` (exit). The liveness model reads
+	// x0–x17 at an svc; only the syscall argument registers really are, so
+	// x15 is still free for the region (it's named elsewhere, dead here).
+	const asm = fn([
+		"mov x15, #1",
+		"mov x14, #1",
+		"mov x13, #1",
+		"mov x12, #1",
+		"mov x7, #1",
+		"mov x6, #1",
+		"mov x5, #1",
+		"mov x4, #1",
+		"mov x3, #1",
+		"add x0, x15, x14",
+		"add x0, x0, x13",
+		"add x0, x0, x12",
+		"add x0, x0, x7",
+		"add x0, x0, x6",
+		"add x0, x0, x5",
+		"add x0, x0, x4",
+		"add x0, x0, x3",
+		"str x19, [sp, #-16]!",
+		"mov x19, x1",
+		"cmp x19, #0",
+		"b.ge .Lok",
+		"mov x0, #1",
+		"mov x16, #1",
+		"svc #0x80",
+		".Lok:",
+		"add x0, x0, x19",
+		"ldr x19, [sp], #16",
+	]);
+	const out = lines(rehome_splice_registers(asm));
+	expect(out).not.toContain("str x19, [sp, #-16]!");
+	expect(out).toContain("mov x15, x1");
+});

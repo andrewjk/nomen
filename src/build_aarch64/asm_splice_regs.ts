@@ -89,10 +89,14 @@ function dead_spare(lines: string[], i: number, j: number): string | undefined {
 	// The call model reads x0–x8 at every `bl`; the arg slots here are
 	// never written for the call (the emitter loads args right before it),
 	// so exclude the candidate from those adds — staging-elide's verdict.
+	// Likewise `svc` reads x0–x17 in the model, but the kernel reads only
+	// the syscall argument registers (x0–x5, x16): a panic's exit call in
+	// the body must not pin x6/x7/x12–x15.
 	return candidates.find((r) => {
 		const exclude = mask_from_names([r]);
-		const live_in = compute_live_in(entry.a, exclude);
-		return !xw_live(live_before(entry.a, live_in, i - entry.offset, exclude), r);
+		const reads = /^x[345]$/.test(r) ? undefined : exclude;
+		const live_in = compute_live_in(entry.a, exclude, reads);
+		return !xw_live(live_before(entry.a, live_in, i - entry.offset, exclude, reads), r);
 	});
 }
 
