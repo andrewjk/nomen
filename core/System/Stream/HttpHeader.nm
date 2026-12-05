@@ -1,0 +1,20 @@
+/**
+ * One header of an HTTP response — `Http.response_header_list` gives them all
+ *
+ *	for header of http.response_header_list() {
+ *		if header.name.to_lowercase().starts_with("x-amz-meta-") {
+ *			Console.write_line("\{header.name}: \{header.value}")
+ *		}
+ *	}
+ **/
+pub mv struct HttpHeader {
+	/**
+	 * The header's name as the server sent it (compare names without regard to case).
+	 **/
+	pub mv string name
+
+	/**
+	 * The header's value, with surrounding spaces trimmed.
+	 **/
+	pub mv string value
+}

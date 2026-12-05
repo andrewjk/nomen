@@ -297,9 +297,17 @@ func serve = (ref Tcp listener, int count) {
 	}
 }
 
+func listed = (ref Http h, out string) {
+	var sb = StringBuilder()
+	for header of h.response_header_list() {
+		sb.append("[\\{header.name}=\\{header.value}]")
+	}
+	return sb.to_string()
+}
+
 func show = (ref Http h, Result<string, HttpError> r) {
 	match r {
-		case .ok(body) -> Console.write_line("\\{h.status} \\{body} \\{h.response_header("x-served-by") ?? "-"} \\{h.response_header("missing") ?? "-"}")
+		case .ok(body) -> Console.write_line("\\{h.status} \\{body} \\{h.response_header("x-served-by") ?? "-"} \\{h.response_header("missing") ?? "-"} \\{listed(ref h)}")
 		case .fail(e) -> Console.write_line("error")
 	}
 }
@@ -326,10 +334,10 @@ pub func main = () {
 		await build_and_check_output(
 			input,
 			"http_methods_chunked",
-			'200 PUT /items/1 HTTP/1.1|{"a":1}! loop -\n' +
-				"200 PATCH /items/1 HTTP/1.1|{}! loop -\n" +
-				"200 DELETE /items/1 HTTP/1.1|! loop -\n" +
-				"200 OPTIONS / HTTP/1.1|! loop -\n",
+			'200 PUT /items/1 HTTP/1.1|{"a":1}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n' +
+				"200 PATCH /items/1 HTTP/1.1|{}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n" +
+				"200 DELETE /items/1 HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n" +
+				"200 OPTIONS / HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n",
 			true,
 			{ audit: true },
 		);

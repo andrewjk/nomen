@@ -15,7 +15,7 @@
  * (after the blank header/body separator line) is returned.
  *
  * `put`, `patch`, `delete` and `send` (any method) work the same way. After a request,
- * `response_header` reads the response's headers; a `Transfer-Encoding: chunked` body is
+ * `response_header` reads the response's headers (`response_header_list` lists them all); a `Transfer-Encoding: chunked` body is
  * decoded before it is returned.
  *
  * `set_header` adds a header to every later request (replacing one of the same name),
@@ -80,6 +80,30 @@ pub mv struct Http {
 	 **/
 	pub func response_header = (self, string name, out string?) {
 		return Http.header_in(self.response_headers, name)
+	}
+
+	/**
+	 * Every header of the most recent response, in the order the server sent them (empty
+	 * when the request failed): for headers `response_header` can't single out, such as a
+	 * repeated `Set-Cookie` or all the `x-amz-meta-` headers.
+	 **/
+	pub func response_header_list = (self, out List<HttpHeader>) {
+		var list = List<HttpHeader>()
+		var start = 0
+		while start < self.response_headers.length {
+			var end = self.response_headers.index_of_from("\r\n", start)
+			if end < 0 {
+				end = self.response_headers.length
+			}
+			const colon = self.response_headers.index_of_from(":", start)
+			if colon > start && colon < end {
+				const name = self.response_headers.substring(start, colon).trim()
+				const value = self.response_headers.substring(colon + 1, end).trim()
+				list.push(HttpHeader(mv name, mv value))
+			}
+			start = end + 2
+		}
+		return list
 	}
 
 	/**

@@ -1,4 +1,4 @@
-200 PUT /items/1 HTTP/1.1|{"a":1}! loop -
-200 PATCH /items/1 HTTP/1.1|{}! loop -
-200 DELETE /items/1 HTTP/1.1|! loop -
-200 OPTIONS / HTTP/1.1|! loop -
+200 PUT /items/1 HTTP/1.1|{"a":1}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+200 PATCH /items/1 HTTP/1.1|{}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+200 DELETE /items/1 HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
+200 OPTIONS / HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]
