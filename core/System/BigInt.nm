@@ -471,6 +471,51 @@ pub mv struct BigInt {
 	}
 
 	/**
+	 * Internal: `dst[0..n) += src[0..n) * m`, returning the carry-out limb.
+	 **/
+	// The schoolbook row (GMP's addmul_1): one multiply-accumulate per limb
+	// with the carry kept in a register, instead of the two compare-and-branch
+	// carry checks the plain-Nomen row paid per limb.
+	internal func addmul_row = (self, uint64 dst, uint64 src, int n, uint64 m, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
+				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
+				unsigned long long mm = (unsigned long long)m;
+				unsigned __int128 c = 0;
+				for (long i = 0; i < n; i++) {
+					c += (unsigned __int128)s[i] * mm + d[i];
+					d[i] = (unsigned long long)c;
+					c >>= 64;
+				}
+				return (unsigned long long)c;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = dst, x2 = src, x3 = n, x4 = m; carry in x5
+				mov x5, xzr
+				cmp x3, #0
+				b.le .Lbi_am_done
+				.Lbi_am_loop:
+				ldr x6, [x2], #8
+				ldr x7, [x1]
+				mul x8, x6, x4
+				umulh x9, x6, x4
+				adds x8, x8, x7
+				adc x9, x9, xzr
+				adds x8, x8, x5
+				adc x5, x9, xzr
+				str x8, [x1], #8
+				subs x3, x3, #1
+				b.ne .Lbi_am_loop
+				.Lbi_am_done:
+				mov x0, x5
+			}
+		}
+	}
+
+	/**
 	 * Compare with `other`: -1 when this is smaller, 0 when equal, 1 when larger.
 	 **/
 	pub func cmp = (self, BigInt other, out int) {
@@ -923,40 +968,15 @@ pub mv struct BigInt {
 			const uint64 bp = b.data_ptr()
 			const uint64 scratchp = scratch.data_ptr()
 			const int b_len = b.len
+			// Row i adds a[i] * b into limbs [i, i + b_len); limb i + b_len is
+			// still zero (earlier rows reached at most i + b_len - 1), so the
+			// row's carry-out is stored there directly.
 			var i = 0
 			while i < a.len; i += 1 {
 				const uint64 ai = a.get_at(ap, i)
-				var uint64 carry = 0
-				var j = 0
-				while j < b_len; j += 1 {
-					const uint64 bj = b.get_at(bp, j)
-					const uint64 old = scratch.get_at(scratchp, j + i)
-					const uint64 lo_prod = ai * bj
-					const uint64 hi_prod = scratch.mul_wide_hi(ai, bj)
-					const uint64 cur = old + carry
-					var c1 = 0
-					if cur < old {
-						c1 = 1
-					}
-					const uint64 cur2 = cur + lo_prod
-					var c2 = 0
-					if cur2 < cur {
-						c2 = 1
-					}
-					carry = c1 + c2 + hi_prod as int
-					scratch.set_at(scratchp, j + i, cur2)
-				}
-				// Carry tail: propagate into the row's higher limbs.
-				while carry != 0; j += 1 {
-					const uint64 old = scratch.get_at(scratchp, j + i)
-					const uint64 cur = old + carry
-					var uint64 c1 = 0
-					if cur < old {
-						c1 = 1
-					}
-					carry = c1
-					scratch.set_at(scratchp, j + i, cur)
-				}
+				const uint64 row = scratchp + ((i * 8) as uint64)
+				const uint64 carry = scratch.addmul_row(row, bp, b_len, ai)
+				scratch.set_at(scratchp, i + b_len, carry)
 			}
 			self.ensure(new_len)
 			const uint64 sp = self.data_ptr()
