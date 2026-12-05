@@ -172,7 +172,8 @@ func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { no
 	var int start = i
 	while i < len {
 		var int code = s.at(i) as int
-		if code == 45 || code == 43 || code == 46 || code == 101 || code == 69 || (code >= 48 && code <= 57) {
+		// Digits first: they are nearly every byte of a number.
+		if (code >= 48 && code <= 57) || code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
 			i += 1
 		} else {
 			break
@@ -240,82 +241,108 @@ func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nod
 	return json_parse_number(s, ref pos, len, ref tree)
 }
 
+// A loop, not recursion: one frame for the whole array however long it is.
+// Each element links to the next (a fresh node's `next` is already -1).
 func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
-	json_skip_ws(s, ref pos, len)
-	var int i = pos
-	if i >= len {
-		return -1
-	}
-	if (s.at(i) as int) == 93 {
-		pos = i + 1
-		return -1
-	}
-	var int elem = json_parse_value(s, ref pos, len, ref tree)
-	json_skip_ws(s, ref pos, len)
-	var int i2 = pos
-	if i2 < len {
-		if (s.at(i2) as int) == 44 {
-			pos = i2 + 1
+	var first = -1
+	var prev = -1
+	while true {
+		json_skip_ws(s, ref pos, len)
+		var int i = pos
+		if i >= len {
+			break
+		}
+		if (s.at(i) as int) == 93 {
+			pos = i + 1
+			break
+		}
+		var int elem = json_parse_value(s, ref pos, len, ref tree)
+		if prev < 0 {
+			first = elem
+		} else {
+			tree.set_next(prev, elem)
+		}
+		prev = elem
+		json_skip_ws(s, ref pos, len)
+		var int i2 = pos
+		if i2 < len {
+			if (s.at(i2) as int) == 44 {
+				pos = i2 + 1
+			}
 		}
 	}
-	tree.set_next(elem, json_parse_elements(s, ref pos, len, ref tree))
-	return elem
+	return first
 }
 
+// A loop like json_parse_elements: each key links to the next.
 func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
-	json_skip_ws(s, ref pos, len)
-	var int i = pos
-	if i >= len {
-		return -1
-	}
-	if (s.at(i) as int) == 125 {
-		pos = i + 1
-		return -1
-	}
-	json_skip_ws(s, ref pos, len)
-	var int key = json_parse_string(s, ref pos, len, ref tree)
-	json_skip_ws(s, ref pos, len)
-	var int i2 = pos
-	if i2 < len {
-		if (s.at(i2) as int) == 58 {
-			pos = i2 + 1
+	var first = -1
+	var prev = -1
+	while true {
+		json_skip_ws(s, ref pos, len)
+		var int i = pos
+		if i >= len {
+			break
+		}
+		if (s.at(i) as int) == 125 {
+			pos = i + 1
+			break
+		}
+		var int key = json_parse_string(s, ref pos, len, ref tree)
+		json_skip_ws(s, ref pos, len)
+		var int i2 = pos
+		if i2 < len {
+			if (s.at(i2) as int) == 58 {
+				pos = i2 + 1
+			}
+		}
+		var int v = json_parse_value(s, ref pos, len, ref tree)
+		tree.set_val(key, v)
+		if prev < 0 {
+			first = key
+		} else {
+			tree.set_next(prev, key)
+		}
+		prev = key
+		json_skip_ws(s, ref pos, len)
+		var int i3 = pos
+		if i3 < len {
+			if (s.at(i3) as int) == 44 {
+				pos = i3 + 1
+			}
 		}
 	}
-	var int v = json_parse_value(s, ref pos, len, ref tree)
-	tree.set_val(key, v)
-	json_skip_ws(s, ref pos, len)
-	var int i3 = pos
-	if i3 < len {
-		if (s.at(i3) as int) == 44 {
-			pos = i3 + 1
-		}
-	}
-	tree.set_next(key, json_parse_pairs(s, ref pos, len, ref tree))
-	return key
+	return first
 }
 
 func json_ser_list = (ref JsonTree tree { nodes }, int first, ref StringBuilder sb {}) {
-	json_ser_value(ref tree, first, ref sb)
-	var int next = tree.get_next(first)
-	if next >= 0 {
+	var n = first
+	while true {
+		json_ser_value(ref tree, n, ref sb)
+		n = tree.get_next(n)
+		if n < 0 {
+			break
+		}
 		sb.append_char(',')
-		json_ser_list(ref tree, next, ref sb)
 	}
 }
 
 func json_ser_pairs = (ref JsonTree tree { nodes }, int first, ref StringBuilder sb {}) {
-	json_append_quoted_view(ref sb, tree.get_text_view(first))
-	sb.append_char(':')
-	var int v = tree.get_val(first)
-	if v < 0 {
-		sb.append_string("null")
-	} else {
-		json_ser_value(ref tree, v, ref sb)
-	}
-	var int next = tree.get_next(first)
-	if next >= 0 {
+	var n = first
+	while true {
+		json_append_quoted_view(ref sb, tree.get_text_view(n))
+		sb.append_char(':')
+		var int v = tree.get_val(n)
+		if v < 0 {
+			sb.append_string("null")
+		} else {
+			json_ser_value(ref tree, v, ref sb)
+		}
+		n = tree.get_next(n)
+		if n < 0 {
+			break
+		}
 		sb.append_char(',')
-		json_ser_pairs(ref tree, next, ref sb)
 	}
 }
 
