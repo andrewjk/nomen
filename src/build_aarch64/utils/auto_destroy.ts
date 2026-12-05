@@ -16,6 +16,7 @@ import {
 	owns_strings_uniformly,
 } from "../../build_common/has_string_fields.ts";
 import { mono_type_name, resolve_struct_type } from "../../build_common/mono_name.ts";
+import { is_generic_unwrap_chain } from "../../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
 import { packed_own_fields } from "../../build_common/struct_packing.ts";
 import { superseded_param_temp_names } from "../../build_common/temp_anchor_consolidation.ts";
@@ -61,6 +62,9 @@ export function is_field_struct_borrow(decl: { value?: unknown }): boolean {
 	if ((decl as unknown as { enum_payload_binding?: boolean }).enum_payload_binding) return true;
 	if (!decl.value || typeof decl.value !== "object") return false;
 	const value = decl.value as AccessNode & { is_moved?: boolean };
+	if (is_generic_unwrap_chain(value)) {
+		return (decl as { type?: { name?: string } }).type?.name !== "string";
+	}
 	return (
 		value.node_type === "access" && value.access.node_type === "access_field" && !value.is_moved
 	);
@@ -2229,7 +2233,10 @@ export function emit_field_destroys(
 					// companion `_has` flag is set — a null field's bytes are
 					// stale garbage, so destroying them frees junk.
 					if (is_nullable_struct_type(field.type, status)) {
-						const has_off = get_field_has_offset(struct_type.name, field.name, status);
+						// The flag is relative to the struct, which sits at
+						// base_offset (an array element's slot) like the value.
+						const has_off =
+							(base_offset ?? 0) + get_field_has_offset(struct_type.name, field.name, status);
 						const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 						const skip = `.Lskip_nullable_destroy_${id}`;
 						if (decl_name) {
@@ -3180,8 +3187,9 @@ export function emit_owning_field_strdups_at(
 		// The mv load_T deep-copy (field_load_deep_copy) already replaced this
 		// field with an independent `<Inner>_copy` — its strings are heap
 		// bytes the binding owns outright; strdup'ing again would orphan the
-		// first copy (a per-binding leak).
-		if (field_load_deep_copy(field_struct, status)) continue;
+		// first copy (a per-binding leak). The load skips a nullable field
+		// (its bytes may be garbage), so that one still detaches here.
+		if (!field.type.is_nullable && field_load_deep_copy(field_struct, status)) continue;
 		const nested_frees_strings = has_destroy(field_struct)
 			? owns_strings_uniformly(field_struct)
 			: struct_needs_auto_destroy(field_struct, status);
@@ -3193,14 +3201,16 @@ export function emit_owning_field_strdups_at(
 		// branch only wraps them.
 		const nested_off = base_offset + get_field_offset(struct_name, field.name, status);
 		if (is_nullable_struct_type(field.type, status)) {
-			const has_off = get_field_has_offset(struct_name, field.name, status);
+			// The flag sits in the struct at base_offset; the skip lands on
+			// the pop, so both paths restore base_reg and the stack.
+			const has_off = base_offset + get_field_has_offset(struct_name, field.name, status);
 			const skip = `.Lskip_nested_hsa_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 			emit_asm(status, `str ${base_reg}, [sp, #-16]!\n`);
 			emit_asm(status, `ldrb w9, [${base_reg}, #${has_off}]\n`);
 			emit_asm(status, `cbz w9, ${skip}\n`);
 			emit_owning_field_strdups_at(status, field_struct.name, base_reg, nested_off);
-			emit_asm(status, `ldr ${base_reg}, [sp], #16\n`);
 			emit_asm(status, `${skip}:\n`);
+			emit_asm(status, `ldr ${base_reg}, [sp], #16\n`);
 			continue;
 		}
 		emit_owning_field_strdups_at(status, field_struct.name, base_reg, nested_off);

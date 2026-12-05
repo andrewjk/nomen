@@ -106,7 +106,12 @@ export default function flatten_null_chain(
 			// A nullable-array hop reached through an earlier `?.`
 			// (`p?.xs?.length`): the checked access targets the chain node;
 			// re-root it at the plain path (`p.xs`), which the hops guard.
-			if (na.call.target !== base_path && type_of(na.call.target)?.is_nullable_array) {
+			// Likewise a method on a chained member (`a?.b?.copy()`): the
+			// checked call targets the inner chain node.
+			if (
+				na.call.target !== base_path &&
+				(type_of(na.call.target)?.is_nullable_array || na.call.target === na.target)
+			) {
 				const rooted = new AccessNode(na.start, base_path, na.call.access);
 				return rooted;
 			}
@@ -166,4 +171,17 @@ export function null_chain_base(expr: BaseNode): ValueNode | undefined {
 		return null_chain_base((expr as NullAccessNode).target);
 	}
 	return undefined;
+}
+
+/**
+ * Whether `value` is the null-chain read of a generic wrapper's value
+ * (`<_unwrap_N>?.value`, generic_arg_wrap — `list.at_or_null(0)` on a
+ * `List<Named?>`): a struct binding of it aliases the temp's bytes, a view
+ * exactly like the non-null `<_unwrap_N>.value` field read, so the temp
+ * alone reclaims them.
+ */
+export function is_generic_unwrap_chain(value: BaseNode | undefined): boolean {
+	if (value?.node_type !== "null_access") return false;
+	const access = (value as NullAccessNode).access;
+	return access?.node_type === "access_field" && !!(access as AccessFieldNode).generic_unwrap;
 }

@@ -115,13 +115,25 @@ for r of grid {
 	);
 });
 
-test("to_array of a nullable owning struct is rejected", () => {
-	const parsed = parse_with_imports(`mv struct Named {
+test("to_array of nullable owning structs", async () => {
+	await build_and_check_output(
+		`import System
+mv struct Named {
 	mv string name
 }
-var b = List<Named?>()
-const ys = b.to_array()`);
-	expect(parsed.errors.map((e) => e.message)).toEqual([
-		"List<Named?>.to_array() is not available — an array can't hold 'Named?' elements yet.",
-	]);
+pub func main = () {
+	var b = List<Named?>()
+	b.push(Named("a" + "b"))
+	b.push(null)
+	const ys = b.to_array()
+	for y of ys {
+		Console.write("\\{y?.name ?? "-"} ")
+	}
+}
+`,
+		"list_to_array_nullable_owning",
+		"ab - ",
+		true,
+		{ audit: true, js: true },
+	);
 });

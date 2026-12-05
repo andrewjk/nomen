@@ -148,8 +148,9 @@ function borrow_string_dup_lines(
 		// replaced this field with an independent
 		// `<Inner>_copy` — its strings are heap bytes the
 		// binding owns outright; strdup'ing again would
-		// orphan the first copy (a per-binding leak).
-		if (field_load_deep_copy(field_struct, status)) continue;
+		// orphan the first copy (a per-binding leak). The load skips a
+		// nullable field, so that one still detaches here.
+		if (!field.type.is_nullable && field_load_deep_copy(field_struct, status)) continue;
 		if (!owns_strings_uniformly(field_struct)) continue;
 		const nested_guard = is_nullable_struct_type(field.type, status) ? `${lhs}_has` : undefined;
 		lines.push(...borrow_string_dup_lines(field_struct, path, safe_name, status, nested_guard));

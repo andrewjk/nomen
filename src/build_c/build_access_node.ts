@@ -31,7 +31,7 @@ import type FunctionNode from "../nodes/FunctionNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { string_transfer_donor_owns_heap } from "./build_assignment_node.ts";
-import { emit_row_free } from "./build_auto_free.ts";
+import { emit_row_free, emit_struct_destroys } from "./build_auto_free.ts";
 import { ensure_enum_case_take_c } from "./build_enum_node.ts";
 import { emit_nullable_arg_flag } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
@@ -990,6 +990,35 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							status.code += `)`;
 						}
 						status.code += `; free(${slot}->ptr); *${slot} = ${val}; })`;
+						break;
+					}
+					// An owning value-struct slot (`Named[]`, `Named?[]`'s
+					// wrapper): the stored value moves in, so the displaced
+					// element is destroyed first — a raw store leaked it.
+					const slot_struct = target_type.elem
+						? undefined
+						: status.structs.find(
+								(st) =>
+									st.name === target_type.name &&
+									!st.is_class &&
+									!st.is_simple_type &&
+									!st.is_generic,
+							);
+					if (slot_struct && struct_needs_destroy(slot_struct, status)) {
+						const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+						const slot = `_sset_${id}`;
+						const val = `_sset_v_${id}`;
+						status.code += `({ struct ${slot_struct.name}* ${slot} = &`;
+						status.suppress_dereference = true;
+						build_node(node.target, status);
+						status.suppress_dereference = false;
+						status.code += `[`;
+						build_node(access_func.params[0], status);
+						status.code += `]; struct ${slot_struct.name} ${val} = `;
+						build_node(access_func.params[1], status);
+						status.code += `; `;
+						emit_struct_destroys(status, slot_struct, `(*${slot})`);
+						status.code += ` *${slot} = ${val}; })`;
 						break;
 					}
 					status.suppress_dereference = true;

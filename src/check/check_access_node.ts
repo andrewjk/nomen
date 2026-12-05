@@ -73,7 +73,6 @@ import {
 	is_class_type,
 	is_owning_ref_type,
 	is_owning_struct_type_requiring_move,
-	type_owns_heap,
 } from "./utils/ownership.ts";
 import {
 	resolve_declared_struct,
@@ -1365,26 +1364,10 @@ export function check_access_function_node(
 		if (wrapper && node.name === "to_array") {
 			// The result is the array of the wrapped values (`int[][]`): the
 			// native body packs each copied wrapper slot down to its `value`.
-			// A nullable element has no array form.
 			// A nullable element's array stores the same wrapper slots
 			// (`int?[]`), so the copied slots ARE the array: no unwrap.
 			const inner = wrapped_type_arg(wrapper);
 			const slot_array = !!inner?.is_nullable && !inner.is_array;
-			// A nullable struct that owns heap memory has no array form yet
-			// (check_type_exists rejects `Named?[]` too).
-			if (
-				slot_array &&
-				inner.name !== "string" &&
-				status.structs.some((s) => s.name === inner.name && !s.is_class && !s.is_simple_type) &&
-				type_owns_heap(new Type(inner.name), status)
-			) {
-				add_error(
-					status,
-					`List<${shown}>.to_array() is not available — an array can't hold '${shown}' elements yet.`,
-					node.start,
-				);
-				return false;
-			}
 			if (!slot_array && !wrapper_unwraps_to_array(wrapper, status.structs)) {
 				add_error(
 					status,

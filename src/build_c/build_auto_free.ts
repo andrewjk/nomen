@@ -12,6 +12,7 @@ import {
 } from "../build_common/element_copy.ts";
 import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
+import { is_generic_unwrap_chain } from "../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
 	is_borrow_accessor_carrier,
@@ -387,6 +388,8 @@ export function free_scoped_declarations(
 				// displaced/freed by the base copy before the override runs) — it
 				// is not a view and must be freed.
 				dec.force_owned_string !== true) ||
+			// `<_unwrap_N>?.value` aliases the temp like the plain field read.
+			(is_generic_unwrap_chain(dec.value) && dec.type.name !== "string") ||
 			// STRUCT_PLAN_3 B1 cutover: the checker-hoisted `_recv_N` carrier of
 			// a container borrow accessor keeps the slot's alias — no strdup, no
 			// destroy (the aliased strings belong to the slot's owner; a `return
@@ -1130,11 +1133,10 @@ function capture_destroys(
 			status.code += `if (${field_expr}) { ${field_struct.name}_destroy(${field_expr}); free(${field_expr}); } `;
 		} else if (is_nullable_struct_type(field.type, status)) {
 			if (struct_needs_destroy(field_struct, status)) {
-				// Recurse into the nullable field's value, guarded by its flag.
-				const inner_saved = begin_code_scratch(status);
-				capture_destroys(status, field_struct, field_expr, accessor);
-				const inner_body = end_code_scratch(status, inner_saved).trim();
-				status.code += `if (${field_expr}_has) { ${inner_body} } `;
+				// Recurse into the nullable field's value, guarded by its flag
+				// (capture_destroys returns its body — it scratches itself).
+				const inner_body = capture_destroys(status, field_struct, field_expr, accessor);
+				if (inner_body) status.code += `if (${field_expr}_has) { ${inner_body} } `;
 			}
 		} else {
 			// A plain value-struct field: its destroys were CAPTURED by the

@@ -246,6 +246,42 @@ pub func main = () {
 			opts,
 		);
 	});
+
+	test("nullable structs that own heap memory", async () => {
+		const input = `import System
+mv struct Named {
+	mv string name
+}
+pub func main = () {
+	var Named?[] ns = [Named("a" + "b"), null, Named("cd")]
+	for n of ns {
+		Console.write("\\{n?.name ?? "-"} ")
+	}
+	const first = ns.at_or(0, null)
+	Console.write("\\{first?.name ?? "-"} | ")
+	ns.set(1, Named("gh"))
+	ns.set(0, null)
+	Console.write("\\{ns.at_or(0, null)?.name ?? "-"} \\{ns.at_or(1, null)?.name ?? "-"} | ")
+	var l = List<Named?>()
+	l.push(Named("ef"))
+	l.push(null)
+	const a = l.at_or(0, null)
+	const b = l.at_or(1, null)
+	const c = l.at_or_null(0)
+	Console.write("\\{a?.name ?? "-"} \\{b?.name ?? "-"} \\{c?.name ?? "-"} | ")
+	const arr = l.to_array()
+	const dup = l.copy()
+	Console.write("\\{arr.length} \\{arr.at_or(0, null)?.name ?? "-"} \\{dup.at_or(0, null)?.name ?? "-"}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"nullable_elems_owning_struct",
+			"ab - cd ab | - gh | ef - ef | 2 ef ef",
+			true,
+			opts,
+		);
+	});
 });
 
 describe("nullable array element errors", () => {
@@ -264,18 +300,6 @@ for ref v of c {
 `);
 		expect(parsed.errors.map((e) => e.message)).toEqual([
 			"'ref' iteration is not supported over an array of nullable elements — index explicitly (for i of 0..xs.length) and use .set to write back",
-		]);
-	});
-
-	test("a nullable struct that owns heap memory is rejected", () => {
-		const parsed = parse_with_imports(`
-mv struct Named {
-	mv string name
-}
-var Named?[] ns = [Named("a"), null]
-`);
-		expect(parsed.errors.map((e) => e.message)).toEqual([
-			"Nullable element type 'Named?' is not supported in an array yet: 'Named' owns heap memory",
 		]);
 	});
 

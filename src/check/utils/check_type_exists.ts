@@ -11,7 +11,6 @@ import {
 	report_not_imported,
 	user_type_name,
 } from "./namespaces.ts";
-import { type_owns_heap } from "./ownership.ts";
 import resolve_declared_type, {
 	declared_type_candidates,
 	report_ambiguous_reference,
@@ -37,18 +36,6 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		elem.type_args = type.type_args;
 		if (!check_type_exists(elem, status, start)) return false;
 		type.name = elem.name;
-		// A nullable struct that owns heap memory has no sound slot yet:
-		// reading it back out shares (and double-frees) its resources.
-		const owning = status.structs.findLast(
-			(s) => s.name === elem.name && !s.is_class && !s.is_simple_type,
-		);
-		if (owning && type_owns_heap(elem_value_type(elem), status)) {
-			add_error(
-				status,
-				`Nullable element type '${type_name(elem)}' is not supported in an array yet: '${elem.name}' owns heap memory`,
-				start,
-			);
-		}
 		wrap_nullable_array_elements(type, status);
 	}
 	// Tuple types are validated element-by-element; the auto-generated struct
@@ -217,11 +204,4 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		}
 	}
 	return true;
-}
-
-/** `elem` without its `?`, for the ownership query. */
-function elem_value_type(elem: Type): Type {
-	const t = new Type(elem.name);
-	t.type_args = elem.type_args;
-	return t;
 }

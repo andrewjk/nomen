@@ -2428,4 +2428,61 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	// `h?.p` with `p` a nullable inline struct field: aarch64 read the field
+	// as a pointer word and copied through it (segfault).
+	test("chained read of a nullable struct field", async () => {
+		await build_and_check_output(
+			`import System
+struct P {
+	var int x
+	var int y
+}
+struct H {
+	var P? p
+}
+func get = (bool b, P? p, out H?) {
+	if b {
+		return H(p)
+	}
+	return null
+}
+pub func main = () {
+	const h = get(true, P(3, 4))
+	const q = h?.p
+	const e = get(true, null)?.p
+	const n = get(false, P(1, 2))?.p
+	var l = List<P?>()
+	l.push(P(5, 6))
+	const f = l.at_or_null(0)
+	Console.write("\\{q?.y ?? -1} \\{e?.y ?? -1} \\{n?.y ?? -1} \\{f?.y ?? -1}")
+}
+`,
+			"null_chain_nullable_struct_field",
+			"4 -1 -1 6",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
+	// `.set` on a stack array of owning structs overwrote the slot without
+	// destroying the displaced element (C leak).
+	test("set on a stack array of owning structs", async () => {
+		await build_and_check_output(
+			`import System
+mv struct Named {
+	mv string name
+}
+pub func main = () {
+	var ns = [Named("a" + "b"), Named("cd")]
+	ns.set(0, Named("ef"))
+	Console.write("\\{ns.at(0).name} \\{ns.at(1).name}")
+}
+`,
+			"stack_array_set_owning_struct",
+			"ef cd",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

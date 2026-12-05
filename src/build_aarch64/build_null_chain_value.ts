@@ -1,8 +1,10 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import flatten_null_chain from "../build_common/null_chain.ts";
+import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type NullAccessNode from "../nodes/NullAccessNode.ts";
+import Type from "../nodes/Type.ts";
 import { build_operand, emit_null_hop_tests } from "./build_operation_node.ts";
 import { emit_typed_store } from "./build_struct_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
@@ -52,6 +54,22 @@ export function emit_null_chain_value_a64(
 			? t.name
 			: undefined
 		: undefined;
+	// A nullable inline struct member (`h?.p`, `p: P?`): its `_has` flag is
+	// already a hop (flatten_null_chain), so the guarded read is the plain
+	// struct — read through its address, not as a nullable field word.
+	if (struct_name && flat.value.node_type === "access") {
+		const an = flat.value as AccessNode;
+		const field_t =
+			an.access.node_type === "access_field" ? (an.access as AccessFieldNode).type : undefined;
+		if (field_t?.is_nullable && !field_t.is_array && !field_t.is_ref) {
+			const plain = Object.assign(new Type(field_t.name), field_t, { is_nullable: false });
+			flat.value = new AccessNode(
+				an.start,
+				an.target,
+				new AccessFieldNode(an.access.start, (an.access as AccessFieldNode).name, plain),
+			);
+		}
+	}
 	const value_is_producer =
 		flat.value.node_type === "func_call" ||
 		(flat.value.node_type === "access" &&
