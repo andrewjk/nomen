@@ -445,3 +445,62 @@ test("a jump from outside into the loop body refuses promotion", () => {
 	]);
 	expect(out).not.toContain("x16");
 });
+
+// A read-only slot the loop scans through (the string pointer of a
+// fat-string parameter) — `ldp` reads it around calls outside the loop.
+function scan_loop(inner: string[]): string[] {
+	return [
+		"_f:",
+		"ldp x0, x1, [x29, #0]",
+		".while_0:",
+		"cmp x24, x25",
+		"b.ge .end_while_0",
+		"ldr x0, [x29, #0]",
+		"ldrb w0, [x0, x24]",
+		...inner,
+		"cmp x0, #57",
+		"b.gt .end_while_0",
+		"add x24, x24, #1",
+		"b .while_0",
+		".end_while_0:",
+		"ret",
+	];
+}
+
+test("a read-only slot promotes despite an ldp read outside the loop", () => {
+	const out = promote(scan_loop([]));
+	expect(out).toContain("ldr x16, [x29, #0]");
+	expect(out).toContain("mov x0, x16");
+});
+
+test("an in-loop write overlapping a read-only slot refuses it", () => {
+	expect(promote(scan_loop(["strb w3, [x29, #4]"]))).toContain("ldr x0, [x29, #0]");
+	expect(promote(scan_loop(["str x3, [sp, #8]"]))).toContain("ldr x0, [x29, #0]");
+});
+
+test("an in-loop sub-width read of a shape-dirty slot refuses it", () => {
+	expect(promote(scan_loop(["ldr w3, [x29, #0]"]))).toContain("ldr x0, [x29, #0]");
+});
+
+test("another function's access shapes do not disqualify a slot", () => {
+	const out = promote([
+		"_g:",
+		"strb w5, [x29, #288]",
+		"ret",
+		".p2align 2",
+		"_f:",
+		".while_0:",
+		"cmp x28, x23",
+		"b.ge .end_while_0",
+		"ldr x0, [x29, #288]",
+		"add x0, x0, #1",
+		"str x0, [x29, #288]",
+		"add x28, x28, #1",
+		"b .while_0",
+		".end_while_0:",
+		"ret",
+	]);
+	expect(out).toContain("ldr x16, [x29, #288]");
+	// The other function keeps its own access.
+	expect(out).toContain("strb w5, [x29, #288]");
+});

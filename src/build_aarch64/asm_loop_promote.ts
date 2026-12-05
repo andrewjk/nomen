@@ -31,10 +31,10 @@
  *
  * Soundness model:
  *
- * - Cycles are [label L … `b L`] ranges whose body contains NO other
- *   label (innermost only — the structured lowering emits branch-free
- *   bodies for the flag-form loops) and no `bl`/`blr`/`svc`/`ret` (calls
- *   clobber x16/x17).
+ * - Cycles are [label L … `b L`] ranges with no `bl`/`blr`/`svc`/`ret`
+ *   (calls clobber x16/x17). Inner labels and branches are fine (the
+ *   provenance rule below keeps outside jumps out); a cycle containing an
+ *   already-promoted one is skipped, so promotion is innermost-first.
  * - Single entry: every jump to the header label — or to any label
  *   inside the cycle — must originate inside the cycle. Exits are every
  *   jump from inside to a label outside, conditional or not (a `break`
@@ -42,10 +42,12 @@
  *   jump to an exit-target label must originate inside the cycle, so the
  *   sync store can never run with a stale register (other entries would
  *   need their own sync).
- * - Candidate slots are 64-bit `ldr`/`str`-only `[x29, #imm]` accesses
+ * - Write candidates are 64-bit `ldr`/`str`-only `[x29, #imm]` accesses
  *   with at least one store in the cycle; ANY other access shape anywhere
  *   in the function (sub-width load/store, ldp/stp, or an
- *   `add xK, x29, #imm` address escape) disqualifies the slot.
+ *   `add xK, x29, #imm` address escape) disqualifies the slot. Read-only
+ *   candidates tolerate other shapes outside the cycle (see below); an
+ *   address escape still disqualifies them.
  * - The promotion register must appear nowhere in the cycle (the panic
  *   nodes use x16, but only in terminal panic paths that never join the
  *   promoted region — a use inside the cycle is the conservative
@@ -59,7 +61,7 @@
  */
 
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
-import { analyze_function_at_lines } from "./asm_cycle_dead_moves.ts";
+import { analyze_function_at_lines, function_chunk_bounds } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
 import { exact_defs, reads_of, xw_live } from "./asm_liveness.ts";
@@ -142,6 +144,67 @@ function mem_slot(instr: AsmInstruction): { base: string; off: string; form: str
 	return null;
 }
 
+/** Bytes an access moves: by mnemonic and its first register's width. */
+function access_bytes(instr: AsmInstruction): number {
+	const op = instr.op;
+	if (op.endsWith("b")) return 1;
+	if (op.endsWith("h")) return 2;
+	const r = instr.operands[0];
+	const name = r?.kind === "reg" ? r.name : "x";
+	const one = name[0] === "q" ? 16 : name[0] === "w" || name[0] === "s" ? 4 : 8;
+	return op === "stp" || op === "ldp" ? one * 2 : one;
+}
+
+/** The [lo, hi) frame byte ranges the cycle's stores write, or null when
+ *  some store could reach the frame at an unknown offset (`[x29, xR]`, or
+ *  a non-pushing `[sp, …]` store: sp may sit below x29 here). */
+function cycle_frame_writes(
+	parsed: (AsmInstruction | null)[],
+	head: number,
+	end: number,
+): [number, number][] | null {
+	const out: [number, number][] = [];
+	for (let j = head + 1; j < end; j++) {
+		const instr = parsed[j];
+		if (!instr || !instr.op.startsWith("st")) continue;
+		for (const o of instr.operands) {
+			if (o.kind !== "mem") continue;
+			if (o.base === "sp") {
+				const pushes =
+					o.writeback !== undefined && o.offset?.kind === "imm" && Number(o.offset.value) < 0;
+				if (!pushes) return null;
+				continue;
+			}
+			if (o.base !== "x29") continue;
+			if (o.writeback !== undefined || o.offset?.kind !== "imm") return null;
+			const lo = Number(o.offset.value);
+			out.push([lo, lo + access_bytes(instr)]);
+		}
+	}
+	return out;
+}
+
+/** Every in-cycle access to `[x29, #off]` is a 64-bit `ldr x` (the only
+ *  shape the renamer rewrites). */
+function only_plain_x_loads(
+	parsed: (AsmInstruction | null)[],
+	head: number,
+	end: number,
+	off: string,
+): boolean {
+	for (let j = head + 1; j < end; j++) {
+		const instr = parsed[j];
+		if (!instr) continue;
+		const m = mem_slot(instr);
+		if (!m || m.base !== "x29" || m.off !== off) continue;
+		const d = instr.operands[0];
+		if (instr.op !== "ldr" || d?.kind !== "reg" || !d.name.startsWith("x") || d.width !== 64) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /** The 64-bit x-register store/load forms eligible for renaming. */
 const RENAME_FORMS = new Set(["ldr", "str"]);
 
@@ -157,6 +220,21 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 	const parsed: (AsmInstruction | null)[] = [];
 	const labels = new Map<string, number>();
 	const jumps: { from: number; target: string; cond: boolean }[] = [];
+	// Slot facts are per FUNCTION (`chunk:off` keys): frame offsets are
+	// function-local, so another function's `ldp x0, x1, [x29, #0]` says
+	// nothing about this one's slot #0.
+	const chunk_of = new Int32Array(lines.length);
+	{
+		let c = 0;
+		for (const [a, b] of function_chunk_bounds(lines)) {
+			for (let k = a; k < b; k++) chunk_of[k] = c;
+			c++;
+		}
+	}
+	const key = (line: number, off: string): string => `${chunk_of[line]}:${off}`;
+	/** Slots whose address escapes (`add xK, x29, #off`): never promoted. */
+	const escaped_slots = new Set<string>();
+	/** Slots with any access the renamer cannot handle (sub-width, pair). */
 	const dirty_slots = new Set<string>();
 	/** x29-relative accesses by offset inside the whole file, per line. */
 	const slot_ops: { off: string; read: boolean; line: number }[] = [];
@@ -209,7 +287,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 				instr.operands[2].kind === "imm" &&
 				!address_dies_unread(lines, i, instr.operands[0].name, label_pos)
 			) {
-				dirty_slots.add(instr.operands[2].value.toString());
+				escaped_slots.add(key(i, instr.operands[2].value.toString()));
 			}
 		}
 		if (op === "ldr" || op === "str") {
@@ -223,12 +301,12 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 				) {
 					slot_ops.push({ off: m.off, read: op === "ldr", line: i });
 				} else {
-					dirty_slots.add(m.off);
+					dirty_slots.add(key(i, m.off));
 				}
 			}
 		} else {
 			const m = mem_slot(instr);
-			if (m && m.base === "x29") dirty_slots.add(m.off);
+			if (m && m.base === "x29") dirty_slots.add(key(i, m.off));
 		}
 	}
 
@@ -256,7 +334,10 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 	jumps_by_at.sort((a, b) => a.at - b.at);
 	const slot_reads = slot_ops.filter((op) => op.read);
 	const total_reads = new Map<string, number>();
-	for (const op of slot_reads) total_reads.set(op.off, (total_reads.get(op.off) ?? 0) + 1);
+	for (const op of slot_reads) {
+		const k = key(op.line, op.off);
+		total_reads.set(k, (total_reads.get(k) ?? 0) + 1);
+	}
 	const lower_bound = <T>(arr: T[], key: (x: T) => number, v: number): number => {
 		let lo = 0;
 		let hi = arr.length;
@@ -365,12 +446,17 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 				const off = slot_reads[k].off;
 				inside.set(off, (inside.get(off) ?? 0) + 1);
 			}
-			for (const [off, n] of total_reads) {
+			const prefix = `${chunk_of[headIdx]}:`;
+			for (const [k, n] of total_reads) {
+				if (!k.startsWith(prefix)) continue;
+				const off = k.slice(prefix.length);
 				if (n > (inside.get(off) ?? 0)) read_outside.add(off);
 			}
 		}
 		// Candidate slots: 64-bit ldr AND str on the same offset, no dirty
-		// history anywhere in the file.
+		// history anywhere in the function.
+		const dirty = (off: string): boolean =>
+			dirty_slots.has(key(headIdx, off)) || escaped_slots.has(key(headIdx, off));
 		const reads = new Set<string>();
 		const writes = new Set<string>();
 		for (let j = headIdx + 1; j < end; j++) {
@@ -384,7 +470,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		const candidates: string[] = [];
 		for (const off of writes) {
 			if (!reads.has(off)) continue;
-			if (dirty_slots.has(off)) continue;
+			if (dirty(off)) continue;
 			// A carry read after the loop needs its sync stores, which every
 			// exit must be safe for.
 			if (read_outside.has(off) && !exits_sync_safe) continue;
@@ -400,10 +486,26 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		// overlap guard skips any cycle containing an already-promoted
 		// inner one, so an outer write-promotion around this cycle never
 		// exists.)
+		//
+		// A read-only slot that is only "dirty" because of its access SHAPE
+		// elsewhere in the function (the fat-string pair's `ldp x0, x1,
+		// [x29, #0]` around a call) still promotes when the cycle itself
+		// leaves its bytes alone: no in-cycle write overlaps them, and every
+		// in-cycle access to the slot is a renamable 64-bit `ldr x`. Memory
+		// stays authoritative outside the cycle, so outside shapes are
+		// irrelevant. An escaped address still refuses (a store through the
+		// register could write it).
+		const cycle_writes = cycle_frame_writes(parsed, headIdx, end);
 		const readonly_candidates: string[] = [];
 		for (const off of reads) {
 			if (writes.has(off)) continue;
-			if (dirty_slots.has(off)) continue;
+			if (escaped_slots.has(key(headIdx, off))) continue;
+			if (dirty_slots.has(key(headIdx, off))) {
+				if (cycle_writes === null) continue;
+				const lo = Number(off);
+				if (cycle_writes.some(([a, b]) => a < lo + 8 && lo < b)) continue;
+				if (!only_plain_x_loads(parsed, headIdx, end, off)) continue;
+			}
 			readonly_candidates.push(off);
 		}
 
