@@ -553,4 +553,46 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	// A `ref T[N]` parameter forwarded to a by-value `T[N]` one: aarch64 passed
+	// the address of the param's slot, and C dereferenced it (`first(*p)`).
+	test("forwarding a ref fixed-array param by value", async () => {
+		await build_and_check_output(
+			`import System
+
+func gf = (out int[4]) {
+	return [0, 0, 0, 0]
+}
+
+func first = (int[4] a, out int) {
+	return a.at(0) * 10 + a.at(3)
+}
+
+func bump = (ref int[4] o) {
+	o.set(0, o.at(0) + 1)
+}
+
+func through_ref = (ref int[4] p, out int) {
+	bump(ref p)
+	return first(p)
+}
+
+func through_value = (int[4] p, out int) {
+	return first(p)
+}
+
+pub func main = () {
+	var x = gf()
+	x.set(0, 5)
+	x.set(3, 2)
+	var int[4] y = [7, 0, 0, 3]
+	Console.write_line("\\{through_ref(ref x)} \\{through_value(x)} \\{through_ref(ref y)} \\{x.at(0)}")
+}
+`,
+			"fixed_array_forward_ref",
+			"62 62 83 6\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

@@ -15,9 +15,9 @@ import { emit_var_load } from "./stack_var.ts";
  *   which binds `a.copy()`): the slot holds the `Array_<T>` struct pointer,
  *   whose elements follow its 8-byte length header. Passing the struct
  *   pointer aliased the callee's element 0 with the length word.
- * - A by-value fixed-array parameter (`function_array_params`) forwarded
- *   to another by-value one: the slot already holds the element pointer,
- *   which the value builder would pass by address.
+ * - A fixed-array parameter (`function_array_params`, by value or `ref`)
+ *   forwarded to a by-value one: the slot already holds the element
+ *   pointer, which the value builder would pass by address.
  */
 export function fixed_array_arg_kind(
 	arg: BaseNode,
@@ -52,11 +52,9 @@ export function fixed_array_arg_kind(
 	) {
 		return "heap";
 	}
-	if (
-		!is_ref &&
-		status.function_array_params?.has(name) &&
-		!status.function_ref_params?.has(name)
-	) {
+	// A `ref T[N]` parameter's slot holds the element pointer too (a fixed-array
+	// ref passes the address of element 0, not of the caller's slot).
+	if (!is_ref && status.function_array_params?.has(name)) {
 		return "param";
 	}
 	return undefined;

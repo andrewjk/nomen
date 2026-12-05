@@ -670,6 +670,20 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				status.code += heap_elems;
 				continue;
 			}
+			// A `ref T[N]` parameter forwarded by value is already the element
+			// pointer: suppress build_value_node's ref-param `*`.
+			const arg = node.params[i];
+			if (
+				!is_ref_param &&
+				arg.node_type === "value" &&
+				status.function_ref_params?.has(c_function_name((arg as ValueNode).value)) &&
+				is_decaying_array_arg(arg, param_type, status)
+			) {
+				status.suppress_dereference = true;
+				build_node(arg, status);
+				status.suppress_dereference = false;
+				continue;
+			}
 		}
 		// A `ref` fixed-size array argument passes the array itself — it
 		// decays to the element pointer the callee's `T *` parameter takes
