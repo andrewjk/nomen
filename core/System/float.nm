@@ -43,6 +43,31 @@ pub struct float: Stringable {
 		}
 	}
 
+	/**
+	 * Parse a decimal number from the start of `s`, like C's `strtod`: leading whitespace,
+	 * a sign, digits with an optional point, and an exponent (`"-1.5e3"` is -1500.0), or
+	 * `inf`/`nan`. Parsing stops at the first character that can't continue the number,
+	 * and a string that doesn't start with one gives 0.0. `float.parse(x.to_string())` is
+	 * exactly `x`.
+	 **/
+	pub func parse = (string s, out float) {
+		#if META.arch == "c" {
+			#raw {
+				return strtod(s.ptr, NULL);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// Fat-string ABI: s = (x0 ptr, x1 len); strtod takes the ptr half and an
+				// end pointer (none). The double comes back in d0, and a float result
+				// leaves in x0.
+				mov x1, #0
+				bl _strtod
+				fmov x0, d0
+			}
+		}
+	}
+
 	internal func bits_of = (float x, out uint64) {
 		#if META.arch == "c" {
 			#raw {

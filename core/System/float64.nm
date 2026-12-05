@@ -24,4 +24,11 @@ pub struct float64: Stringable {
 	pub func from_bits = (uint64 bits, out float64) {
 		return float.from_bits(bits)
 	}
+
+	/**
+	 * Parse a decimal number from the start of `s` (see `float.parse`), e.g. "-1.5e3".
+	 **/
+	pub func parse = (string s, out float64) {
+		return float.parse(s)
+	}
 }

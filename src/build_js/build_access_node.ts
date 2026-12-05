@@ -137,6 +137,9 @@ function build_method_call(
 		if (target_type === "Math" && name === "power") return `__math_power(${args.join(", ")})`;
 		if (target_type === "Array" && name === "with") return `__array_with(${args.join(", ")})`;
 		if (target_type === "int" && name === "parse") return `__parse_int(${args[0]})`;
+		if (name === "parse" && (target_type === "float" || target_type === "float64")) {
+			return `__parse_float(${args[0]})`;
+		}
 		if (target_type === "Time") return time_call(name, args);
 		if (name === "from_bits" && (target_type === "float" || target_type === "float64")) {
 			return `__float_from_bits(${args[0]})`;

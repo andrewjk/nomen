@@ -211,6 +211,15 @@ function __parse_int(text) {
 	return BigInt(text);
 }
 
+// float.parse, like C's strtod: the longest decimal prefix (after leading
+// whitespace), inf/infinity/nan in any case, 0 when there is none.
+function __parse_float(text) {
+	const m = /^\\s*([+-]?)(inf(inity)?|nan)/i.exec(text);
+	if (m) return m[2].toLowerCase() === "nan" ? NaN : m[1] === "-" ? -Infinity : Infinity;
+	const v = parseFloat(text);
+	return Number.isNaN(v) ? 0 : v;
+}
+
 function __dispatch(self, name, ...args) {
 	const table = self && self.$type;
 	const fn = table && table[name];

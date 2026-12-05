@@ -29,4 +29,27 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("float.parse reads decimal text like strtod", async () => {
+		const input = `import System
+
+func half = (string text, out float) {
+	return float.parse(text) / 2.0
+}
+
+pub func main = () {
+	Console.write_line("\\{float.parse("1.5")} \\{float.parse("-0.25")} \\{float.parse("  42")} \\{float.parse("1e3")} \\{float.parse("2.5E-2")}")
+	Console.write_line("\\{float.parse("3.14abc")} \\{float.parse("abc")} \\{float.parse("")} \\{float.parse("-inf")} \\{float.parse("nan")}")
+	const x = 1.0 / 3.0
+	Console.write_line("\\{float.parse(x.to_string()) == x} \\{half("7")} \\{float64.parse("0.1")}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"float_parse",
+			"1.5 -0.25 42.0 1000.0 0.025\n3.14 0.0 0.0 -inf nan\ntrue 3.5 0.1\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
