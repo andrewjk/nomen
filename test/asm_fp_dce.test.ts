@@ -108,6 +108,53 @@ test("an escaping frame address keeps every frame store", () => {
 	expect(out).toContain("fmov d1, #2.0");
 });
 
+test("never-read GPR frame stores die; read ones stay", () => {
+	const out = run([
+		...PROLOGUE,
+		"str x0, [x29, #0]",
+		"str x1, [x29, #8]",
+		"str xzr, [x29, #24]",
+		"bl _work",
+		"ldr x0, [x29, #8]",
+		...EPILOGUE,
+	]);
+	expect(out).not.toContain("str x0, [x29, #0]");
+	expect(out).not.toContain("str xzr, [x29, #24]");
+	expect(out).toContain("str x1, [x29, #8]");
+});
+
+test("an escape at k keeps stores from k - 8 up and frees the slots below", () => {
+	const out = run([
+		...PROLOGUE,
+		"str x2, [x29, #0]",
+		// A stack array's length word, read as [ptr, #-8].
+		"str x5, [x29, #8]",
+		"str x3, [x29, #16]",
+		"str x4, [x29, #24]",
+		"add x0, x29, #16",
+		"bl _consume",
+		...EPILOGUE,
+	]);
+	expect(out).not.toContain("str x2, [x29, #0]");
+	expect(out).toContain("str x5, [x29, #8]");
+	expect(out).toContain("str x3, [x29, #16]");
+	expect(out).toContain("str x4, [x29, #24]");
+});
+
+test("a frame address redefined before any read does not escape", () => {
+	const out = run([
+		...PROLOGUE,
+		"str x2, [x29, #16]",
+		"add x0, x29, #16",
+		"str x1, [x29, #8]",
+		"ldp x0, x1, [x29, #0]",
+		"bl _consume",
+		...EPILOGUE,
+	]);
+	expect(out).not.toContain("str x2, [x29, #16]");
+	expect(out).toContain("str x1, [x29, #8]");
+});
+
 test("a function without its own frame keeps [x29] stores (the caller's frame)", () => {
 	const out = run(["f:", "fmov d1, #2.0", "str d1, [x29, #16]", "ret"]);
 	expect(out).toContain("str d1, [x29, #16]");

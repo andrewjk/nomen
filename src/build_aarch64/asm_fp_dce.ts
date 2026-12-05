@@ -33,14 +33,20 @@
  *   `ldr d8, [sp], #16` restores kill the callee-saved ones).
  * - Frame slots are tracked only when the chunk sets up exactly one frame
  *   (`mov x29, sp`) before any `[x29, …]` access, and the frame address
- *   never escapes: x29 appears only as an immediate-offset memory base, in
- *   the frame setup/teardown, or as `add xD, x29, #k` immediately
- *   overwritten; no non-writeback `[sp, …]` access, no `mov/add xD, sp`.
- *   Then nothing outside this function can read a slot, and the frame dies
- *   at `ret` (no slot is live at exit). Partial stores (`strb`, an
- *   unaligned range) kill nothing; a load reads every granule it overlaps.
- * - Only FP-source stores are deleted (GPR frame stores keep their text and
- *   still kill), bounding the change to FP code.
+ *   is otherwise kept in: x29 appears only as an immediate-offset memory
+ *   base, in the frame setup/teardown, or as `add xD, x29, #k`; no
+ *   non-writeback `[sp, …]` access, no `mov/add xD, sp`. An `add xD, x29,
+ *   #k` whose result is redefined unread is inert; any other hands out the
+ *   object at k, and every byte from k - 8 up counts as escaped (a callee
+ *   reaches the object's fields, and an array's length word just below its
+ *   data, never the slots further down). Then nothing
+ *   outside this function can read a slot below the lowest escape, and the
+ *   frame dies at `ret` (no slot is live at exit). Partial stores (`strb`,
+ *   an unaligned range) kill nothing; a load reads every granule it
+ *   overlaps.
+ * - Dead frame stores go whatever their source (FP or GPR: per-statement
+ *   lowering spills every argument and inlined-call operand to a fresh
+ *   slot, most never read back), but only below the lowest escape.
  *
  * Kill-switch: `NOMEN_FP_DCE=0` (or `set_fp_dce_enabled(false)`) returns
  * the text unchanged.
@@ -243,13 +249,15 @@ function effect_of(instr: AsmInstruction | null, text: string): Effect {
 	const mem_idx = ops.findIndex((o) => o.kind === "mem");
 	if (STORE_OPS.has(op) && mem_idx > 0) {
 		const use_fp: number[] = [];
-		let all_fp = true;
+		let all_regs = mem_idx > 0;
 		for (let k = 0; k < mem_idx; k++) {
 			const o = ops[k];
-			if (o.kind !== "reg") continue;
+			if (o.kind !== "reg") {
+				all_regs = false;
+				continue;
+			}
 			const u = fp_unit(o.name);
 			if (u >= 0) use_fp.push(u);
-			else all_fp = false;
 		}
 		const off = frame_imm(ops[mem_idx]);
 		if (off === null) return { ...none, use_fp };
@@ -258,7 +266,7 @@ function effect_of(instr: AsmInstruction | null, text: string): Effect {
 			...none,
 			use_fp,
 			kill_slot: [off, size],
-			deletable: all_fp && use_fp.length > 0 ? "store" : null,
+			deletable: all_regs ? "store" : null,
 		};
 	}
 	if (LOAD_OPS.has(op) && mem_idx > 0) {
@@ -307,8 +315,47 @@ function effect_of(instr: AsmInstruction | null, text: string): Effect {
 	return { ...none, use_fp: text_fp_units(text) };
 }
 
-/** Does the chunk keep its frame private? (see the soundness model) */
-function frame_is_private(lines: string[], parsed: (AsmInstruction | null)[]): boolean {
+/** An array value points at its first element; its length is the word
+ *  below (`ldr x0, [x0, #-8]`), so a handed-out address exposes it too. */
+const ARRAY_HEADER_BYTES = 8;
+
+/** Same GPR, either view (`x3` / `w3`). */
+function gpr_num(name: string): number {
+	const g = /^[xw](\d+)$/.exec(name);
+	return g ? Number(g[1]) : -1;
+}
+
+/** Is `dest`, just defined at line i, redefined before anything reads it
+ *  (straight-line, within the block)? */
+function add_result_dead(
+	lines: string[],
+	parsed: (AsmInstruction | null)[],
+	i: number,
+	dest: string,
+): boolean {
+	const n = gpr_num(dest);
+	if (n < 0) return false;
+	for (let j = i + 1; j < lines.length; j++) {
+		const t = lines[j].trim();
+		if (t === "" || t.startsWith("//")) continue;
+		const nx = parsed[j];
+		if (!nx) return false;
+		if (nx.op === "ret" || nx.op.startsWith("b") || nx.op === "svc") return false;
+		if (reads_of(nx).some((r) => gpr_num(r) === n)) return false;
+		if (exact_defs(nx).some((d) => gpr_num(d) === n)) return true;
+	}
+	return false;
+}
+
+/**
+ * Does the chunk keep its frame private? (see the soundness model) Returns
+ * null when not, else the lowest frame offset whose address escapes
+ * (Infinity for none): an `add xD, x29, #k` whose result is used hands out
+ * the object at k, and everything from k - 8 (an array's length word) up is
+ * treated as reachable.
+ */
+function frame_privacy(lines: string[], parsed: (AsmInstruction | null)[]): number | null {
+	let escape_from = Infinity;
 	let frame_setups = 0;
 	for (let i = 0; i < lines.length; i++) {
 		const t = lines[i].trim();
@@ -319,7 +366,7 @@ function frame_is_private(lines: string[], parsed: (AsmInstruction | null)[]): b
 			// instruction that does is beyond the model.
 			if (/^([A-Za-z_.$][\w.$]*|\d+):$/.test(t) || t.startsWith(".") || t.startsWith("//"))
 				continue;
-			return false;
+			return null;
 		}
 		const ops = instr.operands;
 		if (t === "mov x29, sp") {
@@ -366,30 +413,27 @@ function frame_is_private(lines: string[], parsed: (AsmInstruction | null)[]): b
 				ok = false;
 			}
 			if (o.name === "x29" || o.name === "fp") {
-				// `add xD, x29, #k` immediately overwritten (no read) is inert.
-				if (instr.op === "add" && k === 1 && ops[0].kind === "reg") {
-					const dest = ops[0].name;
-					let j = i + 1;
-					while (j < lines.length && lines[j].trim() === "") j++;
-					const nx = parsed[j];
-					if (
-						nx &&
-						exact_defs(nx).includes(dest) &&
-						!reads_of(nx).includes(dest) &&
-						!nx.operands.some(
-							(p) =>
-								p.kind === "mem" &&
-								(p.base === dest || (p.offset?.kind === "reg" && p.offset.name === dest)),
-						)
-					)
-						continue;
+				// `add xD, x29, #k`: inert when the result is redefined
+				// unread; otherwise the frame from k up escapes.
+				if (
+					instr.op === "add" &&
+					k === 1 &&
+					ops.length === 3 &&
+					ops[0].kind === "reg" &&
+					ops[2].kind === "imm"
+				) {
+					if (!add_result_dead(lines, parsed, i, ops[0].name)) {
+						// An array's length word sits just below its data.
+						escape_from = Math.min(escape_from, Number(ops[2].value) - ARRAY_HEADER_BYTES);
+					}
+					continue;
 				}
 				ok = false;
 			}
 		}
-		if (!ok) return false;
+		if (!ok) return null;
 	}
-	return frame_setups === 1;
+	return frame_setups === 1 ? escape_from : null;
 }
 
 /** Bit-set over FP units (0–31) + frame granules (32+). */
@@ -431,6 +475,8 @@ interface ChunkModel {
 	blocks: { start: number; end: number; succ: number[] }[];
 	effects: Effect[];
 	track_slots: boolean;
+	/** Frame offsets from here up have escaped: stores there stay. */
+	escape_from: number;
 	granule: Map<number, number>;
 	nbits: number;
 }
@@ -453,7 +499,8 @@ function build_model(chunk: string): ChunkModel | null {
 	const effects = a.lines.map((t, i) =>
 		a.kind[i] === "instr" ? effect_of(a.parsed[i], t) : (null as unknown as Effect),
 	);
-	const track_slots = frame_is_private(a.lines, a.parsed);
+	const privacy = frame_privacy(a.lines, a.parsed);
+	const track_slots = privacy !== null;
 	const granule = new Map<number, number>();
 	let nbits = 32;
 	if (track_slots) {
@@ -474,6 +521,7 @@ function build_model(chunk: string): ChunkModel | null {
 		blocks: a.blocks,
 		effects,
 		track_slots,
+		escape_from: privacy ?? -Infinity,
 		granule,
 		nbits,
 	};
@@ -488,7 +536,12 @@ function step(m: ChunkModel, i: number, live: Live, deleted: boolean[]): boolean
 	const slot_bits = (gs: number[]): number[] =>
 		gs.map((g) => m.granule.get(g)).filter((b): b is number => b !== undefined);
 	if (e.deletable === "fp" && e.kill_fp.every((u) => !live.has(u))) return true;
-	if (e.deletable === "store" && m.track_slots && e.kill_slot) {
+	if (
+		e.deletable === "store" &&
+		m.track_slots &&
+		e.kill_slot &&
+		e.kill_slot[0] + e.kill_slot[1] <= m.escape_from
+	) {
 		if (slot_bits(granules_overlapping(e.kill_slot)).every((b) => !live.has(b))) return true;
 	}
 	for (const u of e.kill_fp) live.del(u);
@@ -680,9 +733,10 @@ function rename_sources(text: string, op: string, from: string, to: string): str
 }
 
 const HAS_FP_RE = /\b[vqd]\d+\b/;
+const HAS_FRAME_STORE_RE = /\b(?:stn?p|stu?r[bh]?) [^\n]*\[x29\b/;
 
 function optimize_chunk(chunk: string): string {
-	if (!HAS_FP_RE.test(chunk)) return chunk;
+	if (!HAS_FP_RE.test(chunk) && !HAS_FRAME_STORE_RE.test(chunk)) return chunk;
 	const m = build_model(chunk);
 	if (!m) return chunk;
 	const deleted: boolean[] = m.lines.map(() => false);

@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_access_staging_enabled } from "../src/build_aarch64/access_staging";
+import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
 import { set_region_pool_enabled } from "../src/build_aarch64/utils/nir_regalloc";
 import { parse_raw } from "./parse_with_imports";
 
@@ -91,6 +92,8 @@ test("repeated accesses reuse an index pin and one data pointer derivation", () 
 
 test("kill-switch restores the hoisted-temp slot staging", () => {
 	set_access_staging_enabled(false);
+	// The dead-frame-store pass would delete the never-read staging store.
+	set_fp_dce_enabled(false);
 	try {
 		const off = compile(LOAD_LOAD_STORE);
 		const body = first_loop_body(off, "f");
@@ -100,6 +103,7 @@ test("kill-switch restores the hoisted-temp slot staging", () => {
 		expect(body).toMatch(/str x\d+, \[x29, #\d+\]\n/);
 	} finally {
 		set_access_staging_enabled(true);
+		set_fp_dce_enabled(true);
 	}
 });
 
