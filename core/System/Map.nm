@@ -82,9 +82,13 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		// The key is already present: an owning duplicate key is still ours
 		// to free (it arrived `mv`), so it takes the key slot and the old
 		// equal key is reclaimed. The value replaces as below.
-		if self.used.load_u32(idx) != 0 && TK_TAKES_OWNERSHIP {
-			self.keys.destroy_at(idx)
-			self.keys.store_take(idx, key)
+		// The constant test is outermost so it folds away (with the load)
+		// for keys that own nothing.
+		if TK_TAKES_OWNERSHIP {
+			if self.used.load_u32(idx) != 0 {
+				self.keys.destroy_at(idx)
+				self.keys.store_take(idx, key)
+			}
 		}
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)

@@ -71,6 +71,46 @@ export function is_logical_imm64(value: bigint): boolean {
 // emitter uses for anything wider than 16 bits.
 const MOV_RE = /^(\s*)(?:mov\s+(x\d+),\s*#|ldr\s+(x\d+),\s*=)(-?(?:0x[0-9a-fA-F]+|\d+))\s*$/;
 const LOGIC_RE = /^(\s*)(and|orr|eor)\s+(x\d+),\s*(x\d+),\s*(x\d+)\s*$/;
+const ARITH_RE = /^(\s*)(add|sub)\s+(x\d+),\s*(x\d+),\s*(x\d+)\s*$/;
+const CMP_RE = /^(\s*)cmp\s+(x\d+),\s*(x\d+)\s*$/;
+
+/** The rewrite of `op` with xK = imm folded in, or undefined. add/sub take
+ *  a 12-bit unsigned immediate (a negative one flips the op); `cmp` folds
+ *  only a non-negative one (its flags are then bit-identical). */
+function fold_one(line: string, xK: string, imm: bigint): string | undefined {
+	const l = LOGIC_RE.exec(line);
+	if (l) {
+		if (!is_logical_imm64(imm)) return undefined;
+		const [, indent, op, xD, s1, s2] = l;
+		let xN: string | undefined;
+		if (s2 === xK && s1 !== xK) xN = s1;
+		if (s1 === xK && s2 !== xK) xN = s2;
+		if (xN === undefined || xN === "sp" || xD === "sp") return undefined;
+		const u = ((imm % (1n << 64n)) + (1n << 64n)) & MASK64;
+		return `${indent}${op} ${xD}, ${xN}, #${u.toString()}`;
+	}
+	const a = ARITH_RE.exec(line);
+	if (a) {
+		const [, indent, op, xD, s1, s2] = a;
+		let xN: string | undefined;
+		if (s2 === xK && s1 !== xK) xN = s1;
+		if (op === "add" && s1 === xK && s2 !== xK) xN = s2;
+		if (xN === undefined || xN === "sp" || xD === "sp") return undefined;
+		const mag = imm < 0n ? -imm : imm;
+		if (mag > 4095n) return undefined;
+		const flip = imm < 0n;
+		const out_op = flip ? (op === "add" ? "sub" : "add") : op;
+		return `${indent}${out_op} ${xD}, ${xN}, #${mag.toString()}`;
+	}
+	const c = CMP_RE.exec(line);
+	if (c) {
+		const [, indent, xN, s2] = c;
+		if (s2 !== xK || xN === xK || xN === "sp") return undefined;
+		if (imm < 0n || imm > 4095n) return undefined;
+		return `${indent}cmp ${xN}, #${imm.toString()}`;
+	}
+	return undefined;
+}
 
 export function fold_logical_immediates(code: string): string {
 	return join_lines(fold_logical_immediates_lines(split_lines(code)));
@@ -82,7 +122,10 @@ export function fold_logical_immediates_lines(input: string[]): string[] {
 	if (
 		!lines_include(input, "orr x") &&
 		!lines_include(input, "and x") &&
-		!lines_include(input, "eor x")
+		!lines_include(input, "eor x") &&
+		!lines_include(input, "add x") &&
+		!lines_include(input, "sub x") &&
+		!lines_include(input, "cmp x")
 	) {
 		return input;
 	}
@@ -95,7 +138,6 @@ export function fold_logical_immediates_lines(input: string[]): string[] {
 		if (!m) continue;
 		const xK = m[2] ?? m[3];
 		const imm = BigInt(m[4]);
-		if (!is_logical_imm64(imm)) continue;
 		let k = i + 1;
 		while (k < lines.length) {
 			const t = lines[k].trim();
@@ -103,15 +145,10 @@ export function fold_logical_immediates_lines(input: string[]): string[] {
 			k++;
 		}
 		if (k >= lines.length) continue;
-		const l = LOGIC_RE.exec(lines[k]);
-		if (!l) continue;
-		const [, indent, op, xD, s1, s2] = l;
-		let xN: string | undefined;
-		if (s2 === xK && s1 !== xK) xN = s1;
-		if (s1 === xK && s2 !== xK) xN = s2;
-		if (xN === undefined || xN === "sp" || xD === "sp") continue;
-		const u = ((imm % (1n << 64n)) + (1n << 64n)) & MASK64;
-		replace.set(k, `${indent}${op} ${xD}, ${xN}, #${u.toString()}`);
+		const folded = fold_one(lines[k], xK, imm);
+		if (folded === undefined) continue;
+		replace.set(k, folded);
+		const xD = /^\s*(?:cmp\s|\w+\s+(x\d+),)/.exec(lines[k])?.[1];
 		if (xD === xK) {
 			drop.add(i);
 			continue;

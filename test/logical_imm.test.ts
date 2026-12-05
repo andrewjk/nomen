@@ -70,3 +70,40 @@ test("a live staging register keeps its mov; unencodable values are left alone",
 		set_logical_imm_enabled(saved);
 	}
 });
+
+test("a staged small literal folds into add/sub/cmp", () => {
+	const out = fold([
+		"f:",
+		"mov x2, #1",
+		"sub x0, x23, x2",
+		"mov x2, #0",
+		"cmp x0, x2",
+		"b.eq .Ldone",
+		"mov x3, #-8",
+		"add x0, x0, x3",
+		"mov x0, #5",
+		"add x0, x1, x0",
+		".Ldone:",
+		"ret",
+	]);
+	expect(out).toContain("sub x0, x23, #1");
+	expect(out).toContain("cmp x0, #0");
+	expect(out).toContain("sub x0, x0, #8");
+	expect(out).toContain("add x0, x1, #5");
+	expect(out).not.toContain("mov x2, #1");
+	expect(out).not.toContain("mov x0, #5");
+});
+
+test("out-of-range, negative-cmp and first-operand sub literals stay", () => {
+	const lines = [
+		"f:",
+		"mov x2, #5000",
+		"add x0, x1, x2",
+		"mov x2, #-1",
+		"cmp x0, x2",
+		"mov x2, #3",
+		"sub x0, x2, x1",
+		"ret",
+	];
+	expect(fold(lines)).toEqual(lines);
+});

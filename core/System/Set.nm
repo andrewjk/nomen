@@ -53,10 +53,14 @@ pub mv struct Set<T: Hashable + Equatable> {
 		// An equal value is already present: an owning duplicate is still
 		// ours to free (it arrived `mv`), so it takes the slot and the old
 		// equal value is reclaimed — a non-owning one just drops.
-		if self.used.load_u32(idx) != 0 && T_TAKES_OWNERSHIP {
-			self.slots.destroy_at(idx)
-			self.slots.store_take(idx, value)
-			return
+		// The constant test is outermost so it folds away (with the load)
+		// for values that own nothing.
+		if T_TAKES_OWNERSHIP {
+			if self.used.load_u32(idx) != 0 {
+				self.slots.destroy_at(idx)
+				self.slots.store_take(idx, value)
+				return
+			}
 		}
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)
