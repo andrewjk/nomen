@@ -4,6 +4,7 @@
 // Measured crossover on this codegen: Karatsuba wins to ~300 limbs, parity
 // near 750, Toom-3 ~1.15x by 1500 (squaring, aarch64 -O2).
 const TOOM3_MIN_LIMBS = 600
+const KARATSUBA_MIN_LIMBS = 64
 // Divisions whose divisor and quotient both have at least this many limbs
 // go through recursive Burnikel–Ziegler division (div_bz), which turns
 // the work into a few multiplications on the Karatsuba/Toom-3 path; the
@@ -959,7 +960,10 @@ pub mv struct BigInt {
 			self.mul_toom3(a, b, ref scratch)
 			return
 		}
-		if a.len < 32 && b.len < 32 {
+		// Schoolbook below 64 limbs on either side: the addmul_row kernel
+		// makes a row cheap, and a short operand against a long one would
+		// otherwise split into Karatsuba halves that do extra multiplies.
+		if a.len < KARATSUBA_MIN_LIMBS || b.len < KARATSUBA_MIN_LIMBS {
 			// Schoolbook for small operands
 			scratch.ensure(new_len)
 			scratch.clear(new_len)
