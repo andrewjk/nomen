@@ -595,4 +595,51 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	// A whole-array store into a `ref T[N]` parameter must copy the elements
+	// into the caller's array: aarch64 wrote a pointer into element 0 (and
+	// leaked a call's buffer, or emitted unparseable asm for a literal), and C
+	// didn't compile (`*o = gf()`).
+	test("assigning a whole array to a ref fixed-array param", async () => {
+		await build_and_check_output(
+			`import System
+
+func gf = (out int[4]) {
+	return [1, 2, 3, 4]
+}
+
+func reset = (ref int[4] o) {
+	o = gf()
+}
+
+func reset_lit = (ref int[4] o) {
+	o = [5, 6, 7, 8]
+}
+
+func reset_from = (ref int[4] o, int[4] src) {
+	o = src
+}
+
+pub func main = () {
+	var int[4] x = [9, 9, 9, 9]
+	reset(ref x)
+	Console.write("\\{x.at(0)} \\{x.at(3)} ")
+	reset_lit(ref x)
+	Console.write("\\{x.at(0)} \\{x.at(3)} ")
+	var y = gf()
+	reset_lit(ref y)
+	Console.write("\\{y.at(0)} \\{y.at(3)} ")
+	reset(ref y)
+	Console.write("\\{y.at(0)} \\{y.at(3)} ")
+	const z = [10, 0, 0, 40]
+	reset_from(ref x, z)
+	Console.write_line("\\{x.at(0)} \\{x.at(3)}")
+}
+`,
+			"fixed_array_ref_store",
+			"1 4 5 8 5 8 1 4 10 40\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

@@ -37,6 +37,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
+import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -46,6 +47,7 @@ import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { build_vtable_target } from "./build_access_node.ts";
+import build_array_values_node from "./build_array_values_node.ts";
 import {
 	emit_heap_array_field_free,
 	emit_struct_destroys,
@@ -60,6 +62,7 @@ import c_function_name from "./utils/c_function_name.ts";
 import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
@@ -114,6 +117,10 @@ export default function build_assignment_node(
 		);
 		return;
 	}
+	// A whole-array store into a `ref T[N]` parameter (`o = gf()`, `o = [..]`,
+	// `o = src`): the parameter is the caller's element pointer, so copy the
+	// new elements through it.
+	if (emit_ref_fixed_array_store(node, status)) return;
 	// An owned heap `Array<T>` local store (`x = ys.copy()`, `x = mv ys`,
 	// `x = null`): build the new buffer first (it may read `x`), free the
 	// displaced one (null-guarded), then store.
@@ -2585,4 +2592,66 @@ function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | 
 	}
 	splice_decl_from_c_scopes(status, name);
 	return undefined;
+}
+
+/**
+ * `o = rhs` where `o` is a `ref T[N]` parameter of plain (non-owning) elements:
+ * memcpy the N elements into the caller's array. Returns false (emitting
+ * nothing) for every other assignment.
+ */
+function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): boolean {
+	if (node.left_value.node_type !== "value" || node.operator || node.swap) return false;
+	const name = c_function_name((node.left_value as ValueNode).value);
+	if (!status.function_ref_params?.has(name)) return false;
+	const lhs_type = type_from_value_node(node.left_value);
+	const length = lhs_type?.length
+		? parseInt((lhs_type.length as unknown as ValueNode).value || "0")
+		: 0;
+	const elem = lhs_type?.name;
+	if (
+		!lhs_type?.is_array ||
+		lhs_type.elem ||
+		lhs_type.is_nullable ||
+		lhs_type.storage_kind !== "stack_array" ||
+		!(length > 0) ||
+		!elem ||
+		elem === "string" ||
+		status.structs.some((s) => s.name === elem && !s.is_simple_type)
+	) {
+		return false;
+	}
+	const elem_c = c_type(elem);
+	const bytes = `${length} * sizeof(${elem_c})`;
+	const rhs = node.right_value;
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const temp = `_rfa_${id}`;
+	if (rhs.node_type === "array") {
+		if ((rhs as ArrayValuesNode).values.length !== length) return false;
+		status.code += `{ ${elem_c} ${temp}[${length}] = `;
+		build_array_values_node(rhs as ArrayValuesNode, status);
+		status.code += `; memcpy(${name}, ${temp}, ${bytes}); }\n`;
+		return true;
+	}
+	if (rhs.node_type === "func_call") {
+		// The call returns a fresh heap `Array_<T>` buffer: copy, then free it.
+		const array_struct = `Array_${mono_type_name(lhs_type)}`;
+		status.code += `{ struct ${array_struct} *${temp} = `;
+		build_node(rhs, status);
+		status.code += `; memcpy(${name}, (char *)${temp} + sizeof(struct ${array_struct}), ${bytes}); free(${temp}); }\n`;
+		return true;
+	}
+	if (rhs.node_type === "value") {
+		status.code += `memcpy(${name}, `;
+		const heap_elems = heap_array_ref_arg(rhs, type_from_value_node(rhs), status);
+		if (heap_elems) {
+			status.code += heap_elems;
+		} else {
+			status.suppress_dereference = true;
+			build_node(rhs, status);
+			status.suppress_dereference = false;
+		}
+		status.code += `, ${bytes});\n`;
+		return true;
+	}
+	return false;
 }

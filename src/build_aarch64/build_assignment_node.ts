@@ -36,6 +36,7 @@ import type { NirExpr } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
+import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -95,6 +96,7 @@ import {
 } from "./utils/auto_destroy.ts";
 import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
 import { emit_index_address, emit_index_store, pointer_element_size } from "./utils/ptr_access.ts";
 import {
 	allocate_stack_space,
@@ -1232,6 +1234,10 @@ export default function build_assignment_node(
 		);
 		return;
 	}
+	// A whole-array store into a `ref T[N]` parameter (`o = gf()`, `o = [..]`,
+	// `o = src`): the slot holds the caller's element pointer, so copy the
+	// new elements through it rather than overwriting the slot.
+	if (emit_ref_fixed_array_store(node, status)) return;
 	// An owned heap `Array<T>` local store (`x = ys.copy()`, `x = mv ys`,
 	// `x = null`): build the new buffer first (it may read `x`), free the
 	// displaced one (null-guarded), then store.
@@ -4034,4 +4040,83 @@ function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | 
 	}
 	decl.moved_to_owner = true;
 	return undefined;
+}
+
+/**
+ * `o = rhs` where `o` is a `ref T[N]` parameter of plain (non-owning) elements:
+ * copy the N elements into the caller's array through the slot's element
+ * pointer. Returns false (emitting nothing) for every other assignment.
+ */
+function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): boolean {
+	if (node.left_value.node_type !== "value" || node.operator || node.swap) return false;
+	const name = (node.left_value as ValueNode).value;
+	if (!status.function_array_params?.has(name) || !status.function_ref_params?.has(name)) {
+		return false;
+	}
+	const lhs_type = type_from_value_node(node.left_value);
+	const length = lhs_type?.length
+		? parseInt((lhs_type.length as unknown as ValueNode).value || "0")
+		: 0;
+	const elem = lhs_type?.name;
+	if (
+		!lhs_type?.is_array ||
+		lhs_type.elem ||
+		lhs_type.storage_kind === "heap_array" ||
+		!(length > 0) ||
+		!elem ||
+		elem === "string" ||
+		status.structs.some((s) => s.name === elem && !s.is_simple_type)
+	) {
+		return false;
+	}
+	const bytes = length * aarch64_size(elem);
+	const rhs = node.right_value;
+	if (rhs.node_type === "array") {
+		// Evaluate every element first (they may read `o`), then store them.
+		const values = (rhs as ArrayValuesNode).values;
+		if (values.length !== length) return false;
+		for (const v of values) {
+			build_node(v, status);
+			ensure_newline(status);
+			emit_asm(status, `str x0, [sp, #-16]!\n`);
+		}
+		emit_var_load(status, "x1", name, 8);
+		const size = aarch64_size(elem);
+		const store_op = get_store_instruction(size);
+		const store_reg = get_store_reg("x0", size);
+		for (let i = length - 1; i >= 0; i--) {
+			emit_asm(status, `ldr x0, [sp], #16\n`);
+			emit_asm(status, `${store_op} ${store_reg}, [x1, #${i * size}]\n`);
+		}
+		return true;
+	}
+	// The source's element pointer in x0; `owned` when it is a call's fresh
+	// heap buffer (freed after the copy).
+	let owned = false;
+	if (rhs.node_type === "value") {
+		if (!emit_fixed_array_arg(rhs, lhs_type, false, status)) {
+			build_node(rhs, status);
+			ensure_newline(status);
+		}
+	} else if (rhs.node_type === "func_call") {
+		build_node(rhs, status);
+		ensure_newline(status);
+		owned = true;
+	} else {
+		return false;
+	}
+	if (owned) {
+		emit_asm(status, `str x0, [sp, #-16]!\n`);
+		emit_asm(status, `add x1, x0, #8\n`);
+	} else {
+		emit_asm(status, `mov x1, x0\n`);
+	}
+	emit_var_load(status, "x0", name, 8);
+	emit_asm(status, `mov x2, #${bytes}\n`);
+	emit_asm(status, `bl _memcpy\n`);
+	if (owned) {
+		emit_asm(status, `ldr x0, [sp], #16\n`);
+		emit_free(status);
+	}
+	return true;
 }
