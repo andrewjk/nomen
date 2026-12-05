@@ -35,6 +35,34 @@
 
 
 
+
+## 0.17.3
+<sub>2026-12-05</sub>
+
+-  *(patch)* - Feat: fewer redundant reloads in aarch64 output (a reload after a store reuses the register)
+-  *(patch)* - Feat: faster aarch64 loops (the loop test moves to the bottom: one branch per iteration, not two)
+-  *(patch)* - Fix: passing one struct to a `view T` parameter now explains that a view is a slice
+-  *(patch)* - Fix: an int literal on the left of sized-int arithmetic (`3 * x` with `x` an `int64`) adapts
+-  *(patch)* - Feat: `??` chains group right and may end in an early exit; a `??` fallback that may be null errors
+-  *(patch)* - Fix: a `ref string` (or other non-struct) parameter no longer gets field-set advice it cannot follow
+-  *(patch)* - Fix: `Http` sends the port in the `Host` header when it is not the scheme default
+-  *(patch)* - Feat: `List.contains(value)` searches with `==`; `List.to_array()` copies a list into an array
+-  *(patch)* - Fix: a `List` (or other container) of a plain enum or bitset compiles on the C backend
+-  *(patch)* - Fix: aarch64: a nullable local reassigned in a loop body no longer reads a stale value
+-  *(patch)* - Fix: C: `const s = mv c` frees the moved string at scope exit
+-  *(patch)* - Feat: `List.copy()` works for string, nullable, array and copyable struct elements
+-  *(patch)* - Fix: aarch64 crash calling `split` (or another struct-returning method) on a temporary string
+-  *(patch)* - Feat: `string.repeat(count)` writes a string `count` times in a row
+-  *(patch)* - Feat: `float.parse(text)` reads a decimal number, like C's `strtod`
+-  *(patch)* - Feat: `Http.response_header_list()` lists every header of the last response as `HttpHeader`s
+-  *(patch)* - Feat: tighter aarch64 branches (parenthesised conditions branch directly; jump chains are threaded)
+-  *(patch)* - Fix: returning a fixed-array local bound from a call (`var o = make()`) on C and aarch64
+-  *(patch)* - Fix: passing a `ref T[N]` parameter on to a by-value `T[N]` parameter on C and aarch64
+-  *(patch)* - Feat: `Crypto::Ed25519` signs and verifies Ed25519 (RFC 8032) on every target
+-  *(patch)* - Feat: `Crypto::Sha512` SHA-512 digests, one-shot or incremental
+-  *(patch)* - Fix: assigning a whole array to a `ref T[N]` parameter copies it into the caller's array
+-  *(patch)* - Feat: faster aarch64 loops (more loop values stay in registers instead of reloading from the stack)
+
 ## 0.17.2
 <sub>2026-12-04</sub>
 
