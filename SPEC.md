@@ -5068,8 +5068,10 @@ reference):
 | [Text::Base64](core/System/Text/Base64.nm)             | RFC 4648 base64, standard and URL-safe — `encode`/`decode` (`T ! E`)     |
 | [Text::Hex](core/System/Text/Hex.nm)                   | hex (base16) `encode`/`decode` of bytes, e.g. digests                    |
 | [Crypto::Sha256](core/System/Crypto/Sha256.nm)         | SHA-256 digests — incremental `update`/`finish` or one-shot `hash`       |
+| [Crypto::Sha512](core/System/Crypto/Sha512.nm)         | SHA-512 digests — incremental `update`/`finish` or one-shot `hash`       |
 | [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm) | HMAC-SHA256 tags — one-shot `sign`/`verify`, or `update`/`finish`        |
 | [Crypto::EcdsaP256](core/System/Crypto/EcdsaP256.nm)   | ECDSA P-256 / SHA-256 (ES256) — `sign` with a PEM private key, `verify`  |
+| [Crypto::Ed25519](core/System/Crypto/Ed25519.nm)       | Ed25519 (EdDSA) — `sign` with a seed or PEM private key, `verify`        |
 | [Buffer](core/System/Buffer.nm)                        | internal growable slab — the backing store containers delegate to        |
 | [File](core/System/Stream/File.nm)                     | file handle for reading and writing, plus static one-shot helpers        |
 | [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                          |

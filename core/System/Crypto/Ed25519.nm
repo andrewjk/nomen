@@ -1,0 +1,651 @@
+// Ed25519 signatures (RFC 8032), in pure Nomen: no platform has a C API for
+// it on every target (macOS only offers it through Swift's CryptoKit), so the
+// curve arithmetic is a port of TweetNaCl's (public domain).
+//
+// A field element mod p = 2^255 - 19 is sixteen 16-bit limbs in an `int[16]`
+// (limbs go negative and past 16 bits between carries; every intermediate
+// fits in 64 bits). A point is four field elements: extended coordinates
+// (X, Y, Z, T) with x = X/Z, y = Y/Z, xy = T/Z. Scalars and encodings are
+// little-endian bytes in `int[32]` / `int[64]`. Unproven indexes read with
+// `at_or` and write through the guarded helpers at the bottom.
+
+// d = -121665/121666, the curve constant, and 2d.
+const int[16] ED_D = [
+	0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070,
+	0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203,
+]
+const int[16] ED_D2 = [
+	0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0,
+	0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406,
+]
+// The base point's x and y (y = 4/5).
+const int[16] ED_X = [
+	0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c,
+	0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169,
+]
+const int[16] ED_Y = [
+	0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
+	0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
+]
+// sqrt(-1) mod p.
+const int[16] ED_I = [
+	0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43,
+	0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83,
+]
+// The group order L = 2^252 + 27742317777372353535851937790883648493.
+const int[32] ED_L = [
+	0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+]
+
+/**
+ * Ed25519 signatures (RFC 8032, EdDSA) — `sign` with a private key, `verify` with a public key
+ *
+ *	const seed = Base64.decode(secret)              // 32 bytes (or 64: seed + public key)
+ *	match Ed25519.sign(seed, message) {
+ *		case .ok(signature) -> Console.write(Base64.encode_url(signature))
+ *		case .fail(e) -> Console.write("can't sign")
+ *	}
+ *	if Ed25519.verify(public_key, message, signature) {
+ *		Console.write("authentic")
+ *	}
+ *
+ * A private key is the 32-byte seed, the 64-byte seed-then-public-key form
+ * that NaCl, libsodium and Coinbase's API keys use, or an unencrypted PKCS#8
+ * PEM (`BEGIN PRIVATE KEY`, what `openssl genpkey -algorithm ed25519`
+ * writes). A public key is 32 bytes or a SubjectPublicKeyInfo PEM
+ * (`BEGIN PUBLIC KEY`). Keys, messages and signatures are bytes in a
+ * `string`; signatures are 64 bytes.
+ *
+ * Signing is deterministic: the same key and message always give the same
+ * signature. The arithmetic is pure Nomen, so it works on every target.
+ **/
+pub struct Ed25519 {
+	// Sign message with a private key, returning the 64-byte signature.
+	pub func sign = (view string private_key, view string message, out string ! CryptoError) {
+		const seed = ed_seed(private_key)
+		if seed.length != 32 {
+			return .invalid_key
+		}
+		const d = ed_bytes64(Sha512.hash(seed), 0)
+		const a = ed_clamp(d)
+		const public_key = ed_encode_base(a)
+		// r = H(prefix || message) mod L; R = rB.
+		var hasher = Sha512()
+		hasher.update(ed_string64(d).substring(32, 64))
+		hasher.update(message)
+		const r = ed_reduce(ed_bytes64(hasher.finish(), 0))
+		const big_r = ed_encode_base(r)
+		// k = H(R || A || message) mod L; S = r + k * a mod L.
+		hasher.update(ed_string32(big_r))
+		hasher.update(ed_string32(public_key))
+		hasher.update(message)
+		const k = ed_reduce(ed_bytes64(hasher.finish(), 0))
+		var x = ed_zero64()
+		for i of 0 .. 32 {
+			x.set(i, r.at(i))
+		}
+		for i of 0 .. 32 {
+			for j of 0 .. 32 {
+				ed_add_at64(ref x, i + j, k.at(i) * a.at(j))
+			}
+		}
+		const s = ed_mod_l(ref x)
+		return ed_string32(big_r) + ed_string32(s)
+	}
+
+	// The 32-byte public key of a private key.
+	pub func public_key = (view string private_key, out string ! CryptoError) {
+		const seed = ed_seed(private_key)
+		if seed.length != 32 {
+			return .invalid_key
+		}
+		const a = ed_clamp(ed_bytes64(Sha512.hash(seed), 0))
+		return ed_string32(ed_encode_base(a))
+	}
+
+	// Is signature a valid signature of message under public_key? False for a
+	// malformed key or signature.
+	pub func verify = (view string public_key, view string message, view string signature, out bool) {
+		const key = ed_public_bytes(public_key)
+		if key.length != 32 || signature.length != 64 {
+			return false
+		}
+		// S must be below L (RFC 8032 5.1.7), or signatures are malleable.
+		const s = ed_bytes32(signature, 32)
+		if !ed_below_l(s) {
+			return false
+		}
+		var q0 = ed_gf()
+		var q1 = ed_gf()
+		var q2 = ed_gf()
+		var q3 = ed_gf()
+		const encoded = ed_bytes32(key, 0)
+		if !ed_unpack_neg(ref q0, ref q1, ref q2, ref q3, encoded) {
+			return false
+		}
+		var hasher = Sha512()
+		hasher.update(signature.slice(0, 32))
+		hasher.update(key)
+		hasher.update(message)
+		const k = ed_reduce(ed_bytes64(hasher.finish(), 0))
+		// Check that SB - kA encodes to R.
+		var p0 = ed_gf()
+		var p1 = ed_gf()
+		var p2 = ed_gf()
+		var p3 = ed_gf()
+		ed_scalar_mult(ref p0, ref p1, ref p2, ref p3, ref q0, ref q1, ref q2, ref q3, k)
+		var b0 = ed_gf()
+		var b1 = ed_gf()
+		var b2 = ed_gf()
+		var b3 = ed_gf()
+		ed_scalar_base(ref b0, ref b1, ref b2, ref b3, s)
+		ed_add(ref p0, ref p1, ref p2, ref p3, b0, b1, b2, b3)
+		const t = ed_pack(p0, p1, p2, p3)
+		var diff = 0
+		for i of 0 .. 32 {
+			diff = diff | (t.at(i) ^ signature.char_code_at_or(i, 0))
+		}
+		return diff == 0
+	}
+}
+
+// The 32-byte seed of a private key (raw seed, seed + public key, or PKCS#8
+// PEM), or "" when it isn't one.
+func ed_seed = (view string private_key, out string) {
+	if private_key.starts_with("-----BEGIN ") {
+		if ecdsa_pem_label(private_key) != "PRIVATE KEY" {
+			return ""
+		}
+		const der = ecdsa_pem_der(private_key)
+		// SEQUENCE { version 0, AlgorithmIdentifier { 1.3.101.112 }, OCTET STRING { OCTET STRING seed } }
+		const prefix = "\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20"
+		if der.length != 48 || !der.starts_with(prefix) {
+			return ""
+		}
+		return der.substring(16, 48)
+	}
+	if private_key.length == 32 {
+		return private_key.to_string()
+	}
+	if private_key.length == 64 {
+		// The second half must be the seed's public key.
+		const seed = private_key.substring(0, 32)
+		const a = ed_clamp(ed_bytes64(Sha512.hash(seed), 0))
+		const expected = ed_string32(ed_encode_base(a))
+		if expected != private_key.substring(32, 64) {
+			return ""
+		}
+		return seed
+	}
+	return ""
+}
+
+// The 32 bytes of a public key (raw, or SubjectPublicKeyInfo PEM), or "".
+func ed_public_bytes = (view string public_key, out string) {
+	if public_key.starts_with("-----BEGIN ") {
+		if ecdsa_pem_label(public_key) != "PUBLIC KEY" {
+			return ""
+		}
+		const der = ecdsa_pem_der(public_key)
+		// SEQUENCE { AlgorithmIdentifier { 1.3.101.112 }, BIT STRING { key } }
+		const prefix = "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00"
+		if der.length != 44 || !der.starts_with(prefix) {
+			return ""
+		}
+		return der.substring(12, 44)
+	}
+	if public_key.length == 32 {
+		return public_key.to_string()
+	}
+	return ""
+}
+
+// The secret scalar: the low half of H(seed), clamped (RFC 8032 5.1.5).
+func ed_clamp = (int[64] d, out int[32]) {
+	var a = ed_zero32()
+	for i of 0 .. 32 {
+		a.set(i, d.at(i))
+	}
+	a.set(0, a.at(0) & 248)
+	a.set(31, (a.at(31) & 127) | 64)
+	return a
+}
+
+// The encoding of scalar * B.
+func ed_encode_base = (int[32] scalar, out int[32]) {
+	var p0 = ed_gf()
+	var p1 = ed_gf()
+	var p2 = ed_gf()
+	var p3 = ed_gf()
+	ed_scalar_base(ref p0, ref p1, ref p2, ref p3, scalar)
+	return ed_pack(p0, p1, p2, p3)
+}
+
+// Is the little-endian scalar s below L?
+func ed_below_l = (int[32] s, out bool) {
+	var i = 31
+	while i >= 0; i -= 1 {
+		const a = s.at_or(i, 0)
+		const b = ED_L.at_or(i, 0)
+		if a < b {
+			return true
+		}
+		if a > b {
+			return false
+		}
+	}
+	return false
+}
+
+// ---- Field arithmetic mod 2^255 - 19 ----
+
+func ed_gf = (out int[16]) {
+	return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+func ed_gf1 = (out int[16]) {
+	return [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+// Carry every limb into 16 bits, folding the top carry back in times 38
+// (2^256 = 38 mod p).
+func ed_car = (ref int[16] o) {
+	for i of 0 .. 16 {
+		o.set(i, o.at(i) + 65536)
+		const c = o.at(i) >> 16
+		if i < 15 {
+			ed_add_at16(ref o, i + 1, c - 1)
+		} else {
+			o.set(0, o.at(0) + 38 * (c - 1))
+		}
+		o.set(i, o.at(i) - c * 65536)
+	}
+}
+
+// Swap p and q when b is 1, in constant time.
+func ed_sel = (ref int[16] p, ref int[16] q, int b) {
+	const c = 0 - b
+	for i of 0 .. 16 {
+		const t = c & (p.at(i) ^ q.at(i))
+		p.set(i, p.at(i) ^ t)
+		q.set(i, q.at(i) ^ t)
+	}
+}
+
+// The canonical 32-byte encoding of n.
+func ed_pack25519 = (int[16] n, out int[32]) {
+	var t = ed_gf()
+	for i of 0 .. 16 {
+		t.set(i, n.at(i))
+	}
+	ed_car(ref t)
+	ed_car(ref t)
+	ed_car(ref t)
+	var m = ed_gf()
+	for pass of 0 .. 2 {
+		// m = t - p, borrowing down the limbs; keep t when that went negative.
+		m.set(0, t.at(0) - 0xffed)
+		for i of 1 .. 15 {
+			m.set(i, t.at(i) - 0xffff - ((m.at_or(i - 1, 0) >> 16) & 1))
+		}
+		m.set(15, t.at(15) - 0x7fff - ((m.at(14) >> 16) & 1))
+		const b = (m.at(15) >> 16) & 1
+		for i of 0 .. 15 {
+			m.set(i, m.at(i) & 0xffff)
+		}
+		ed_sel(ref t, ref m, 1 - b)
+	}
+	var o = ed_zero32()
+	for k of 0 .. 32 {
+		const limb = t.at_or(k / 2, 0)
+		if k % 2 == 0 {
+			o.set(k, limb & 0xff)
+		} else {
+			o.set(k, (limb >> 8) & 0xff)
+		}
+	}
+	return o
+}
+
+// Do a and b differ mod p?
+func ed_neq = (int[16] a, int[16] b, out bool) {
+	const x = ed_pack25519(a)
+	const y = ed_pack25519(b)
+	var diff = 0
+	for i of 0 .. 32 {
+		diff = diff | (x.at(i) ^ y.at(i))
+	}
+	return diff != 0
+}
+
+// The low bit of a's canonical form (the "sign" of x in an encoding).
+func ed_par = (int[16] a, out int) {
+	return ed_pack25519(a).at(0) & 1
+}
+
+// The field element encoded by 32 bytes (the top bit ignored).
+func ed_unpack25519 = (int[32] n, out int[16]) {
+	var o = ed_gf()
+	for i of 0 .. 16 {
+		o.set(i, n.at_or(i * 2, 0) + n.at_or(i * 2 + 1, 0) * 256)
+	}
+	o.set(15, o.at(15) & 0x7fff)
+	return o
+}
+
+// o = a, element by element (o is the caller's storage).
+func ed_copy = (ref int[16] o, int[16] a) {
+	for i of 0 .. 16 {
+		o.set(i, a.at(i))
+	}
+}
+
+func ed_fadd = (ref int[16] o, int[16] a, int[16] b) {
+	for i of 0 .. 16 {
+		o.set(i, a.at(i) + b.at(i))
+	}
+}
+
+func ed_fsub = (ref int[16] o, int[16] a, int[16] b) {
+	for i of 0 .. 16 {
+		o.set(i, a.at(i) - b.at(i))
+	}
+}
+
+// o = a * b. o may be a or b: the product builds in t first.
+func ed_fmul = (ref int[16] o, int[16] a, int[16] b) {
+	var int[31] t = [
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	]
+	for i of 0 .. 16 {
+		const ai = a.at(i)
+		for j of 0 .. 16 {
+			const k = i + j
+			if k >= 0 && k < 31 {
+				t.set(k, t.at(k) + ai * b.at(j))
+			}
+		}
+	}
+	for i of 0 .. 15 {
+		t.set(i, t.at(i) + 38 * t.at_or(i + 16, 0))
+	}
+	for i of 0 .. 16 {
+		o.set(i, t.at(i))
+	}
+	ed_car(ref o)
+	ed_car(ref o)
+}
+
+// a^(p - 2) = 1/a.
+func ed_inv = (int[16] a, out int[16]) {
+	var c = ed_gf()
+	for i of 0 .. 16 {
+		c.set(i, a.at(i))
+	}
+	var n = 253
+	while n >= 0; n -= 1 {
+		ed_fmul(ref c, c, c)
+		if n != 2 && n != 4 {
+			ed_fmul(ref c, c, a)
+		}
+	}
+	return c
+}
+
+// a^((p - 5) / 8), for the square root in decoding.
+func ed_pow2523 = (int[16] a, out int[16]) {
+	var c = ed_gf()
+	for i of 0 .. 16 {
+		c.set(i, a.at(i))
+	}
+	var n = 250
+	while n >= 0; n -= 1 {
+		ed_fmul(ref c, c, c)
+		if n != 1 {
+			ed_fmul(ref c, c, a)
+		}
+	}
+	return c
+}
+
+// ---- Points ----
+
+// p += q (the unified addition law; q may be p).
+func ed_add = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, int[16] q0, int[16] q1, int[16] q2, int[16] q3) {
+	var a = ed_gf()
+	var b = ed_gf()
+	var c = ed_gf()
+	var d = ed_gf()
+	var t = ed_gf()
+	var e = ed_gf()
+	var f = ed_gf()
+	var g = ed_gf()
+	var h = ed_gf()
+	ed_fsub(ref a, p1, p0)
+	ed_fsub(ref t, q1, q0)
+	ed_fmul(ref a, a, t)
+	ed_fadd(ref b, p0, p1)
+	ed_fadd(ref t, q0, q1)
+	ed_fmul(ref b, b, t)
+	ed_fmul(ref c, p3, q3)
+	ed_fmul(ref c, c, ED_D2)
+	ed_fmul(ref d, p2, q2)
+	ed_fadd(ref d, d, d)
+	ed_fsub(ref e, b, a)
+	ed_fsub(ref f, d, c)
+	ed_fadd(ref g, d, c)
+	ed_fadd(ref h, b, a)
+	ed_fmul(ref p0, e, f)
+	ed_fmul(ref p1, h, g)
+	ed_fmul(ref p2, g, f)
+	ed_fmul(ref p3, e, h)
+}
+
+// Swap points p and q when b is 1, in constant time.
+func ed_cswap = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, ref int[16] q0, ref int[16] q1, ref int[16] q2, ref int[16] q3, int b) {
+	ed_sel(ref p0, ref q0, b)
+	ed_sel(ref p1, ref q1, b)
+	ed_sel(ref p2, ref q2, b)
+	ed_sel(ref p3, ref q3, b)
+}
+
+// The 32-byte encoding of a point: y, with x's low bit in the top bit.
+func ed_pack = (int[16] p0, int[16] p1, int[16] p2, int[16] p3, out int[32]) {
+	const zi = ed_inv(p2)
+	var tx = ed_gf()
+	var ty = ed_gf()
+	ed_fmul(ref tx, p0, zi)
+	ed_fmul(ref ty, p1, zi)
+	var r = ed_pack25519(ty)
+	r.set(31, r.at(31) ^ (ed_par(tx) * 128))
+	return r
+}
+
+// p = s * q (a constant-time ladder over all 256 bits; q is clobbered).
+func ed_scalar_mult = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, ref int[16] q0, ref int[16] q1, ref int[16] q2, ref int[16] q3, int[32] s) {
+	ed_copy(ref p0, ed_gf())
+	ed_copy(ref p1, ed_gf1())
+	ed_copy(ref p2, ed_gf1())
+	ed_copy(ref p3, ed_gf())
+	var i = 255
+	while i >= 0; i -= 1 {
+		const b = (s.at_or(i / 8, 0) >> (i % 8)) & 1
+		ed_cswap(ref p0, ref p1, ref p2, ref p3, ref q0, ref q1, ref q2, ref q3, b)
+		ed_add(ref q0, ref q1, ref q2, ref q3, p0, p1, p2, p3)
+		ed_add(ref p0, ref p1, ref p2, ref p3, p0, p1, p2, p3)
+		ed_cswap(ref p0, ref p1, ref p2, ref p3, ref q0, ref q1, ref q2, ref q3, b)
+	}
+}
+
+// p = s * B, the base point.
+func ed_scalar_base = (ref int[16] p0, ref int[16] p1, ref int[16] p2, ref int[16] p3, int[32] s) {
+	var q0 = ed_gf()
+	var q1 = ed_gf()
+	var q2 = ed_gf1()
+	var q3 = ed_gf()
+	for i of 0 .. 16 {
+		q0.set(i, ED_X.at(i))
+		q1.set(i, ED_Y.at(i))
+	}
+	ed_fmul(ref q3, ED_X, ED_Y)
+	ed_scalar_mult(ref p0, ref p1, ref p2, ref p3, ref q0, ref q1, ref q2, ref q3, s)
+}
+
+// Decode a point and negate it (verification needs -A); false when the
+// bytes don't encode a curve point.
+func ed_unpack_neg = (ref int[16] r0, ref int[16] r1, ref int[16] r2, ref int[16] r3, int[32] p, out bool) {
+	var t = ed_gf()
+	var chk = ed_gf()
+	var num = ed_gf()
+	var den = ed_gf()
+	var den2 = ed_gf()
+	var den4 = ed_gf()
+	var den6 = ed_gf()
+	ed_copy(ref r2, ed_gf1())
+	ed_copy(ref r1, ed_unpack25519(p))
+	// x^2 = (y^2 - 1) / (d y^2 + 1)
+	ed_fmul(ref num, r1, r1)
+	ed_fmul(ref den, num, ED_D)
+	ed_fsub(ref num, num, r2)
+	ed_fadd(ref den, r2, den)
+	ed_fmul(ref den2, den, den)
+	ed_fmul(ref den4, den2, den2)
+	ed_fmul(ref den6, den4, den2)
+	ed_fmul(ref t, den6, num)
+	ed_fmul(ref t, t, den)
+	ed_copy(ref t, ed_pow2523(t))
+	ed_fmul(ref t, t, num)
+	ed_fmul(ref t, t, den)
+	ed_fmul(ref t, t, den)
+	ed_fmul(ref r0, t, den)
+	ed_fmul(ref chk, r0, r0)
+	ed_fmul(ref chk, chk, den)
+	if ed_neq(chk, num) {
+		ed_fmul(ref r0, r0, ED_I)
+	}
+	ed_fmul(ref chk, r0, r0)
+	ed_fmul(ref chk, chk, den)
+	if ed_neq(chk, num) {
+		return false
+	}
+	if ed_par(r0) == ((p.at(31) >> 7) & 1) {
+		ed_fsub(ref r0, ed_gf(), r0)
+	}
+	ed_fmul(ref r3, r0, r1)
+	return true
+}
+
+// ---- Scalars mod L ----
+
+// x (64 little-endian limbs, each small) mod L, as 32 bytes. Clobbers x.
+func ed_mod_l = (ref int[64] x, out int[32]) {
+	var i = 63
+	while i >= 32; i -= 1 {
+		var carry = 0
+		const xi = x.at_or(i, 0)
+		var j = i - 32
+		while j < i - 12; j += 1 {
+			const v = x.at_or(j, 0) + carry - 16 * xi * ED_L.at_or(j - (i - 32), 0)
+			carry = (v + 128) >> 8
+			ed_set_at64(ref x, j, v - carry * 256)
+		}
+		ed_add_at64(ref x, j, carry)
+		ed_set_at64(ref x, i, 0)
+	}
+	var carry = 0
+	for j of 0 .. 32 {
+		const v = x.at(j) + carry - (x.at(31) >> 4) * ED_L.at(j)
+		carry = v >> 8
+		x.set(j, v & 255)
+	}
+	for j of 0 .. 32 {
+		x.set(j, x.at(j) - carry * ED_L.at(j))
+	}
+	var r = ed_zero32()
+	for k of 0 .. 32 {
+		ed_add_at64(ref x, k + 1, x.at(k) >> 8)
+		r.set(k, x.at(k) & 255)
+	}
+	return r
+}
+
+// A 64-byte hash as a scalar mod L.
+func ed_reduce = (int[64] h, out int[32]) {
+	var x = ed_zero64()
+	for i of 0 .. 64 {
+		x.set(i, h.at(i))
+	}
+	return ed_mod_l(ref x)
+}
+
+// ---- Bytes and guarded writes ----
+
+func ed_zero32 = (out int[32]) {
+	return [
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	]
+}
+
+func ed_zero64 = (out int[64]) {
+	return [
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	]
+}
+
+// The 32 bytes of s from offset (0 past the end).
+func ed_bytes32 = (view string s, int offset, out int[32]) {
+	var o = ed_zero32()
+	for i of 0 .. 32 {
+		o.set(i, s.char_code_at_or(offset + i, 0))
+	}
+	return o
+}
+
+// The 64 bytes of s from offset (0 past the end).
+func ed_bytes64 = (view string s, int offset, out int[64]) {
+	var o = ed_zero64()
+	for i of 0 .. 64 {
+		o.set(i, s.char_code_at_or(offset + i, 0))
+	}
+	return o
+}
+
+func ed_string32 = (int[32] b, out string) {
+	var sb = StringBuilder()
+	for i of 0 .. 32 {
+		sb.append_char(b.at(i) as char)
+	}
+	return sb.to_string()
+}
+
+func ed_string64 = (int[64] b, out string) {
+	var sb = StringBuilder()
+	for i of 0 .. 64 {
+		sb.append_char(b.at(i) as char)
+	}
+	return sb.to_string()
+}
+
+func ed_add_at16 = (ref int[16] o, int k, int v) {
+	if k >= 0 && k < 16 {
+		o.set(k, o.at(k) + v)
+	}
+}
+
+func ed_add_at64 = (ref int[64] x, int k, int v) {
+	if k >= 0 && k < 64 {
+		x.set(k, x.at(k) + v)
+	}
+}
+
+func ed_set_at64 = (ref int[64] x, int k, int v) {
+	if k >= 0 && k < 64 {
+		x.set(k, v)
+	}
+}
