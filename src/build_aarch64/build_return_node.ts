@@ -1417,7 +1417,12 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 					? array_literal_len
 					: decl?.value?.node_type === "array"
 						? (decl.value as any).values.length
-						: decl?.type?.length && decl.type.storage_kind !== "heap_array"
+						: decl?.type?.length &&
+							  decl.type.storage_kind !== "heap_array" &&
+							  // A fixed-array local bound from a call (`var o = make()`)
+							  // or a copy is already a heap `Array<T>` buffer: x0 holds
+							  // its base, so transfer it like any heap array (below).
+							  !status.heap_array_vars?.has(var_name)
 							? parseInt((decl.type.length as any).value || "0")
 							: 0;
 			if (array_literal_len > 0 && !status.stack_offsets?.has("_return_array")) {

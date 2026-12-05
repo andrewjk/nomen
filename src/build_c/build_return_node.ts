@@ -37,6 +37,7 @@ import { is_owned_heap_temp } from "./build_operation_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_expr_from_nir, nir_array_elements } from "./emit_nir.ts";
 import array_elem_c_type from "./utils/array_elem_c_type.ts";
+import c_function_name from "./utils/c_function_name.ts";
 import { reclaim_all_c_scopes } from "./utils/c_scope.ts";
 import { c_typedef_name } from "./utils/c_type.ts";
 import c_type from "./utils/c_type.ts";
@@ -250,7 +251,14 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		const decl = status.scoped_declarations.find((d) => d.name === return_array_var);
 		if (decl?.value?.node_type === "array") {
 			return_array_len = (decl.value as ArrayValuesNode).values.length;
-		} else if (decl?.type?.length && decl.type.storage_kind !== "heap_array") {
+		} else if (
+			decl?.type?.length &&
+			decl.type.storage_kind !== "heap_array" &&
+			// A fixed-array local bound from a call (`var o = make()`) or a copy
+			// is already a heap `Array<T>` buffer, not a stack `T[N]`: return it
+			// as is, like a heap `Array<T>`.
+			!status.heap_array_vars?.has(c_function_name(return_array_var))
+		) {
 			// (A heap `Array<T>` — an owned `mv` param — is returned as is.)
 			try {
 				return_array_len = parseInt((decl.type.length as unknown as ValueNode).value || "0");

@@ -509,4 +509,48 @@ pub func main = (Init init) {
 			);
 		});
 	});
+
+	// A fixed-array local bound from a call (`var o = make()`) is a heap
+	// `Array<int>` buffer. Returning it copied it as if it were a stack `T[N]`:
+	// C didn't compile, aarch64 copied the length word in as element 0 (and
+	// leaked the buffer).
+	test("returning a fixed-array local bound from a call", async () => {
+		await build_and_check_output(
+			`import System
+
+const int[4] TABLE = [7, 8, 9, 10]
+
+func make = (out int[4]) {
+	return [7, 8, 9, 10]
+}
+
+func built = (out int[4]) {
+	var o = make()
+	o.set(0, 7)
+	return o
+}
+
+func built_from = (int[4] src, out int[4]) {
+	var o = make()
+	for i of 0 .. 4 {
+		o.set(i, src.at(i) + 1)
+	}
+	return o
+}
+
+func first = (int[4] xs, out int) {
+	return xs.at(0) * 1000 + xs.at(3)
+}
+
+pub func main = () {
+	const held = built()
+	Console.write_line("\\{first(held)} \\{first(built())} \\{first(built_from(TABLE))}")
+}
+`,
+			"fixed_array_return_call_local",
+			"7010 7010 8011\n",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
