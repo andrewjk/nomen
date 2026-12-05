@@ -60,13 +60,15 @@ func advance = (ref Body[5] bodies, float dt) {
 			const float dist = Math.sqrt(d_sq)
 			const float mag = dt / (d_sq * dist)
 
-			vx = vx - dx * bj_mass * mag
-			vy = vy - dy * bj_mass * mag
-			vz = vz - dz * bj_mass * mag
+			const bj_mass_mag = bj_mass * mag
+			vx = vx - dx * bj_mass_mag
+			vy = vy - dy * bj_mass_mag
+			vz = vz - dz * bj_mass_mag
 
-			bodies.at(j).vx = bodies.at(j).vx + dx * mass_i * mag
-			bodies.at(j).vy = bodies.at(j).vy + dy * mass_i * mag
-			bodies.at(j).vz = bodies.at(j).vz + dz * mass_i * mag
+			const bi_mass_mag = mass_i * mag
+			bodies.at(j).vx = bodies.at(j).vx + dx * bi_mass_mag
+			bodies.at(j).vy = bodies.at(j).vy + dy * bi_mass_mag
+			bodies.at(j).vz = bodies.at(j).vz + dz * bi_mass_mag
 		}
 
 		bodies.at(i).vx = vx

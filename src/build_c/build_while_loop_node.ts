@@ -2,9 +2,13 @@ import collect_allocations from "../build_common/collect_allocations.ts";
 import discarded_owned_result_type from "../build_common/discarded_update_result.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import type { NirStmt } from "../nir/nir.ts";
+import type AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
+import type OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import build_auto_free, { emit_struct_destroys } from "./build_auto_free.ts";
 import build_node from "./build_node.ts";
@@ -34,6 +38,52 @@ function is_reevaluatable(alloc: BaseNode): boolean {
 	if ((decl as unknown as { is_heap_array_literal?: boolean }).is_heap_array_literal) return false;
 	if ((decl as unknown as { is_heap_array_copy?: boolean }).is_heap_array_copy) return false;
 	return true;
+}
+
+/** The most iterations a counted loop may have to get the full-unroll hint. */
+const MAX_UNROLL_TRIPS = 8;
+/** The most AST nodes its body may hold (trips × nodes bounds the growth). */
+const MAX_UNROLL_NODES = 1600;
+
+function count_nodes(node: BaseNode | BaseNode[] | null | undefined, limit: number): number {
+	if (!node || typeof node !== "object") return 0;
+	if (Array.isArray(node)) {
+		let n = 0;
+		for (const item of node) {
+			n += count_nodes(item, limit - n);
+			if (n > limit) break;
+		}
+		return n;
+	}
+	let n = 1;
+	for (const child of child_nodes(node)) {
+		n += count_nodes(child as BaseNode, limit - n);
+		if (n > limit) break;
+	}
+	return n;
+}
+
+/**
+ * `while i < N; i += 1` with N a small integer literal (nbody's pair loop):
+ * at most N trips, so a full unroll is bounded. Clang only unrolls when it
+ * can prove the trip count; otherwise the hint is ignored.
+ */
+function is_small_counted_loop(node: WhileLoopNode): boolean {
+	const cond = node.condition as OperationNode;
+	if (cond?.node_type !== "op" || (cond.op !== "<" && cond.op !== "<=")) return false;
+	const left = cond.left_value as ValueNode;
+	const right = cond.right_value as ValueNode;
+	if (left?.node_type !== "value" || right?.node_type !== "value") return false;
+	if (!/^\d+$/.test(right.value)) return false;
+	const trips = Number(right.value) + (cond.op === "<=" ? 1 : 0);
+	if (trips < 2 || trips > MAX_UNROLL_TRIPS) return false;
+	const update = node.update as AssignmentNode;
+	if (update?.node_type !== "assign" || update.operator !== "+=") return false;
+	const target = update.left_value as ValueNode;
+	const step = update.right_value as ValueNode;
+	if (target?.node_type !== "value" || target.value !== left.value) return false;
+	if (step?.node_type !== "value" || step.value !== "1") return false;
+	return count_nodes(node.statements, MAX_UNROLL_NODES / trips) * trips <= MAX_UNROLL_NODES;
 }
 
 export default function build_while_loop_node(
@@ -157,6 +207,7 @@ export default function build_while_loop_node(
 		status.code += ` })`;
 	};
 	if (node.update) {
+		if (is_small_counted_loop(node)) status.code += `NOMEN_UNROLL\n`;
 		status.code += `for (; `;
 		const has_reeval = emit_condition_reeval();
 		build_condition(node.condition, status);

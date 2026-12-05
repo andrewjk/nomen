@@ -36,6 +36,16 @@ export default function build_root_node(node: RootNode, status: BuildStatus) {
 #define _XOPEN_SOURCE 600
 #endif
 #pragma STDC FP_CONTRACT OFF
+// Full-unroll hint for counted loops with a small constant bound (see
+// build_while_loop_node): clang then keeps the iterations in registers and
+// can vectorize across them. A loop it can't unroll just stays a loop, so
+// the "unable to unroll" diagnostic is silenced.
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Wpass-failed"
+#define NOMEN_UNROLL _Pragma("clang loop unroll(full)")
+#else
+#define NOMEN_UNROLL
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
