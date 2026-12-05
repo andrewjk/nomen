@@ -63,7 +63,8 @@ targets.
   up to it; a coroutine parks with a `nomen_timer` on its stack, which a
   lazily started timer thread fires by unlinking the coroutine from the
   wait list and scheduling it. Pending timers keep the deadlock detector
-  quiet. `Channel.receive` has no deadline form yet (see FOLLOWUP.md).
+  quiet. `ch.receive_for(ms)` is the one-channel form: it parks on the
+  channel's own wait list with the same timer (`__nomen_channel_take_for`).
 - **`Thread`** — the thread spawnable (`core/System/Thread.nm`), a plain
   library mv struct (STRUCT_PLAN_3 Phase R tranche 2 — the shape menu:
   handle fields only) whose launch surface is real methods, not compiler

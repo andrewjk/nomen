@@ -48,7 +48,8 @@
  * struct.
  * `receive` waits until a message arrives (inside a coroutine it parks rather than blocking)
  * and returns it as a `Result`: `.fail(ChannelError.closed)` once the channel is closed and drained,
- * `.fail(ChannelError.cancelled)` if the waiting task is cancelled. Channels are the preferred way for
+ * `.fail(ChannelError.cancelled)` if the waiting task is cancelled; `receive_for(ms)` also gives
+ * up after `ms` milliseconds. Channels are the preferred way for
  * tasks to communicate.
  **/
 pub mv struct Channel<T> {
@@ -388,6 +389,40 @@ pub mv struct Channel<T> {
 			return Result<T, ChannelError>.fail(channel_error(node))
 		}
 		return Result<T, ChannelError>.ok(self.unpack(node))
+	}
+
+	/**
+	 * Like `receive`, but gives up after `ms` milliseconds: returns `.fail(.timeout)` if no
+	 * message arrives by then. `receive_for(0)` only checks, without waiting.
+	 **/
+	pub func receive_for = (self, int ms, mv out T ! ChannelTimeoutError) {
+		// A negative time only checks, like 0. Typed for the same reason as
+		// `node` in `receive` (the specialized body is never re-checked).
+		var int limit = ms
+		if limit < 0 {
+			limit = 0
+		}
+		const uint64 node = self.take_for(limit)
+		if node < 3 {
+			return Result<T, ChannelTimeoutError>.fail(channel_timeout_error(node))
+		}
+		return Result<T, ChannelTimeoutError>.ok(self.unpack(node))
+	}
+
+	// take with a deadline: the node, or 0 (closed and drained), 1 (cancelled)
+	// or 2 (timed out). The runtime lives in src/build_common/channel_set_runtime.ts.
+	internal func take_for = (self, int ms, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				return __nomen_channel_take_for((struct nomen_channel_hdr *)self, (long long)ms);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x0, x19
+				bl ___nomen_channel_take_for
+			}
+		}
 	}
 
 	/**

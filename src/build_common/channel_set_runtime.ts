@@ -321,6 +321,44 @@ ${linkage}long long __nomen_select_wait_for(struct nomen_select *s, long long ms
 	if (found >= 0) s->start = (unsigned long long)found + 1;
 	return found;
 }
+// Channel.receive_for's wait: unlink and return the head node, or 0 when the
+// channel is closed and drained, 1 when the waiting task is cancelled, or 2
+// when ms (>= 0) passed first (a node is a malloc'd pointer, never 0-2).
+${linkage}unsigned long long __nomen_channel_take_for(struct nomen_channel_hdr *c, long long ms) {
+	long long deadline = __nomen_timer_now_ms() + (ms > 0 ? ms : 0);
+	pthread_mutex_lock((pthread_mutex_t *)c->mu);
+	while (!c->head) {
+		if (c->closed) {
+			pthread_mutex_unlock((pthread_mutex_t *)c->mu);
+			return 0;
+		}
+		int r = __nomen_fiber_waitq_park_until(
+			(struct nomen_fiber **)&c->waiters, (void *)c->mu, (void *)c->not_empty_cv, deadline);
+		if (r == 0) {
+			pthread_mutex_unlock((pthread_mutex_t *)c->mu);
+			return 1;
+		}
+		// Timed out: a message that raced the deadline still wins.
+		if (r == 2 && !c->head) {
+			unsigned long long code = c->closed ? 0 : 2;
+			pthread_mutex_unlock((pthread_mutex_t *)c->mu);
+			return code;
+		}
+	}
+	struct nomen_channel_node_hdr {
+		struct nomen_channel_node_hdr *next;
+	} *n = (struct nomen_channel_node_hdr *)c->head;
+	c->head = (unsigned long long)n->next;
+	if (!c->head) c->tail = 0;
+	c->count--;
+	if (c->capacity) {
+		// Room for a waiting sender.
+		pthread_cond_signal((pthread_cond_t *)c->not_full_cv);
+		__nomen_fiber_waitq_wake((struct nomen_fiber **)&c->send_waiters);
+	}
+	pthread_mutex_unlock((pthread_mutex_t *)c->mu);
+	return (unsigned long long)n;
+}
 ${linkage}long long __nomen_select_wait(struct nomen_select *s) {
 	return __nomen_select_wait_for(s, -1);
 }

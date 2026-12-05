@@ -314,6 +314,7 @@ export function stable_list_method(name: string, list: string, args: string[]): 
  *    `.fail(.closed)` (every producer has already run), and `close` marks it;
  *    a bounded channel's capacity is not enforced (a full send would wait
  *    for a receiver that can only run after it);
+ *  - `Channel.receive_for` gives `.fail(.timeout)` on an empty open channel;
  *  - `ChannelSet.wait` picks a watched channel holding a message (taking turns),
  *    or `.fail(.closed)` when none does; `wait_for` gives `.fail(.timeout)`
  *    instead while a watched channel is still open;
@@ -363,6 +364,8 @@ export function concurrency_method(
 					return `__channel_send(${self}, __copy(${args[0]}))`;
 				case "receive":
 					return `__channel_receive(${self})`;
+				case "receive_for":
+					return `__channel_receive_for(${self})`;
 				case "close":
 					return `(${self}.closed = true, undefined)`;
 				case "add_to":

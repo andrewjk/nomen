@@ -542,6 +542,17 @@ match ready.wait_for(50) {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("receive_for waits on one channel with a deadline", () => {
+		const input = `
+var jobs = Channel<int>()
+match jobs.receive_for(50) {
+	case .ok(job) -> Console.write_line("job \\{job}")
+	case .fail(e) -> Console.write_line("nothing yet")
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("sending the wrong element type is an error", () => {
 		const input = `
 pub func main = () {

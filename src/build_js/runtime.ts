@@ -420,6 +420,13 @@ function __channel_receive(channel) {
 	return { $tag: 1, err: { $tag: 0 } };
 }
 
+// receive_for: with nothing to wait for, an empty open channel times out at
+// once (ChannelTimeoutError: timeout 0, closed 1).
+function __channel_receive_for(channel) {
+	if (channel.values.length) return { $tag: 0, value: channel.values.shift() };
+	return { $tag: 1, err: { $tag: channel.closed ? 1 : 0 } };
+}
+
 function __select_add(select, channel) {
 	select.chans.push(channel);
 	return BigInt(select.chans.length - 1);

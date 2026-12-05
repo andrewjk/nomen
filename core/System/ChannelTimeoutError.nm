@@ -1,5 +1,5 @@
 /**
- * Why `ChannelSet.wait_for` returned no channel.
+ * Why `ChannelSet.wait_for` returned no channel, or `Channel.receive_for` no message.
  *
  * ```
  * match set.wait_for(100) {
@@ -32,4 +32,16 @@ pub error ChannelTimeoutError {
 	 * The waiting task was cancelled before a message arrived.
 	 **/
 	case cancelled
+}
+
+// The ChannelTimeoutError for a `Channel.take_for` sentinel: 0 = closed,
+// 1 = cancelled, 2 = timed out.
+func channel_timeout_error = (uint64 code, out ChannelTimeoutError) {
+	if code == 0 {
+		return .closed
+	}
+	if code == 1 {
+		return .cancelled
+	}
+	return .timeout
 }
