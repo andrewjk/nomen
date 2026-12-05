@@ -200,6 +200,10 @@ function construct_into_frame_slot(
 		// Fat strings return in x0/x1 (no sret): store the pair into the slot.
 		build_node(arg, status);
 		ensure_newline(status);
+		// A callee that returns a borrow (a string literal's rodata bytes,
+		// say) hands back memory the slot must not own: the container frees
+		// its elements, so give the slot its own copy.
+		if (!status.last_result_is_heap) emit_asm(status, `bl string_copy\n`);
 		emit_asm(status, `ldr x10, [x29, #${slot}]\n`);
 		emit_asm(status, `str x0, [x10]\n`);
 		emit_asm(status, `str x1, [x10, #8]\n`);

@@ -2397,4 +2397,35 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	// Machine's tabs: `push(f())` builds the call's result straight into the
+	// list slot; a callee returning a string literal handed the list rodata
+	// bytes it then freed (aarch64 double free at exit).
+	test("pushing a call that returns a string literal", async () => {
+		await build_and_check_output(
+			`import System
+func main_name = (out string) => "main"
+func block_name = (out string) {
+	return "block"
+}
+func shout = (string s, out string) => s + "!"
+
+pub func main = () {
+	var names = List<string>()
+	names.push(main_name())
+	names.push(block_name())
+	names.push(shout("hey"))
+	names.set(0, main_name())
+	names.set(1, shout("yo"))
+	for n of names {
+		Console.write("\\{n} ")
+	}
+}
+`,
+			"push_literal_returning_call",
+			"main yo! hey! ",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
