@@ -62,11 +62,13 @@ describe("JSON string/number parse bulk appends", () => {
 		// json_parse_string and json_parse_number both bulk-append; the only
 		// single-byte append left in the string scanner is the decoded `\"`
 		// escape (one byte by definition).
-		expect(code).toContain("bl StringBuilder_append_string_view");
 		const start = code.indexOf("json_parse_string:");
 		const end = code.indexOf("json_parse_number:", start);
 		const body = code.slice(start, end > start ? end : undefined);
-		expect(body).toContain("bl StringBuilder_append_string_view");
+		// The bulk append is spliced in (the borrowed `view string` param is
+		// homed in a frame slot): one memcpy per run, no call to the method.
+		expect(body).not.toContain("bl StringBuilder_append_string_view");
+		expect(body).toContain("bl foreign_memcpy");
 		// A string with no escapes skips the builder: one copy into the node.
 		expect(body).toContain("bl JsonTree_copy_text");
 		// The only single-byte appends left are the escape decode's (`\"` and

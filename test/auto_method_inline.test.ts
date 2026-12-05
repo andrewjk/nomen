@@ -189,3 +189,61 @@ test("behavioral: spliced ref-self mutation is exact (both backends)", async () 
 		set_auto_method_inline_enabled(false);
 	}
 });
+
+// Borrowed `string` / `view string` params: the splice homes the (ptr, len)
+// pair in a frame slot, and the params after it arrive one register on.
+// `grow`'s bare `return` types it `void`, which admits like no return type
+// (StringBuilder.ensure's shape, so append_string_view splices too).
+const STRING_PARAMS = `
+import System
+
+mv struct Acc {
+	var total = 0
+	var count = 0
+
+	func grow = (ref self {}, int n) {
+		if n == 0 {
+			return
+		}
+		self.count += n
+	}
+
+	func add_len = (ref self {}, view string s, int scale) {
+		self.total += s.length * scale
+		self.grow(1)
+	}
+
+	func add_two = (ref self {}, string a, view string b) {
+		self.total += a.length + b.length * 10
+	}
+}
+
+pub func main = (Init init) {
+	var acc = Acc()
+	const text = "hello world"
+	acc.add_len(text.slice(0, 5), 2)
+	acc.add_len(text.slice(6, 11), 3)
+	acc.add_two("ab", text.slice(0, 3))
+	var sb = StringBuilder()
+	sb.append_string_view(text.slice(0, 5))
+	sb.append_string_view(text.slice(5, 11))
+	Console.write("\\{acc.total} \\{acc.count} \\{sb.to_string()}\\n")
+}
+`;
+
+test("ON: methods with borrowed string params splice", () => {
+	const on = compile(STRING_PARAMS, true);
+	const main = on.slice(on.indexOf("\nmain:"));
+	expect(main).not.toContain("bl Acc_add_len");
+	expect(main).not.toContain("bl Acc_add_two");
+	expect(main).not.toContain("bl StringBuilder_append_string_view");
+});
+
+test("behavioral: spliced string params read the right pair (all backends)", async () => {
+	await build_and_check_output(
+		STRING_PARAMS,
+		"auto_method_inline_string_params",
+		"57 2 hello world\n",
+		true,
+	);
+});

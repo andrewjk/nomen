@@ -369,10 +369,29 @@ export default function build_inline_method(
 	}
 
 	const saved_stack_slots: string[] = [];
+	// Frame slots homing borrowed `string` params, for the splice-slot marker.
+	const homed_slots: number[] = [];
+	// ABI register index: a fat `string` param takes two (ptr, len), so the
+	// params after it arrive one register further on.
+	let abi = 0;
 
-	for (let i = 0; i < func.params.length; i++) {
-		const param = func.params[i];
+	for (let pi = 0; pi < func.params.length; pi++) {
+		const param = func.params[pi];
+		const i = abi++;
 		if (param.is_self_param && !self_is_var) continue;
+		// A borrowed `string` (or `view string`) is homed in a frame slot,
+		// exactly as the standalone prologue homes it: the body then reads
+		// `s.length` / `s as ptr char` through the slot (the free-function
+		// splice does the same).
+		if (param.type.name === "string" && !param.type.is_ref && !param.type.is_array) {
+			abi++;
+			const offset = allocate_stack_space(status, 16, 16);
+			status.stack_offsets.set(param.name, offset);
+			emit_asm(status, `str ${param_regs[i]}, [x29, #${offset}]\n`);
+			emit_asm(status, `str ${param_regs[i + 1]}, [x29, #${offset + 8}]\n`);
+			homed_slots.push(offset, offset + 8);
+			continue;
+		}
 		// Enum-with-data args arrive as a pointer to the tag+payload blob —
 		// same convention as struct args. A class arg is a heap pointer the
 		// body reads as a value, so it stays in the callee-saved register path
@@ -479,6 +498,10 @@ export default function build_inline_method(
 	}
 	const old_raw_param_reloads = status.raw_param_reloads;
 	install_raw_reload_plan(status, inline_reloads);
+
+	if (homed_slots.length > 0) {
+		emit_asm(status, `// splice_slots ${return_label} ${homed_slots.join(" ")}\n`);
+	}
 
 	build_body_with_cursor(func, status);
 

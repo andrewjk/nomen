@@ -224,6 +224,8 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 	// reads fell back to global-address emission.
 	if (func.params.length > MAX_AUTO_METHOD_PARAMS) return false;
 
+	// Argument registers the params take (self counts one, a fat string two).
+	let abi_regs = 0;
 	for (const param of func.params) {
 		// The splice's self parking is a struct-receiver contract: a scalar
 		// receiver (`char.is_digit` — the receiver is a bare w-register
@@ -233,20 +235,32 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 		if (param.is_self_param) {
 			if (!param.type?.name || param.type.name === "string") return false;
 			if (SIMPLE_TYPES.includes(param.type.name)) return false;
+			abi_regs++;
 			continue;
 		}
 		if (param.is_variadic || param.is_variadic_tuple) return false;
+		if (param.is_moved) return false;
+		if (param.declaration === "var") return false;
+		// A borrowed `string` / `view string` (the append_string_view shape):
+		// the splice homes its (ptr, len) pair in a frame slot, as the
+		// standalone prologue does. A raw statement would read the pair
+		// from the arg registers, which the reload plan doesn't model.
+		if (is_borrowed_string_param(param.type)) {
+			if (contains_raw(func.statements)) return false;
+			abi_regs += 2;
+			continue;
+		}
+		abi_regs++;
 		if (!SIMPLE_TYPES.includes(param.type.name)) return false;
 		if (param.type.is_array || param.type.is_view) return false;
 		if (param.type.is_ref) return false;
-		if (param.is_moved) return false;
-		if (param.declaration === "var") return false;
 		// A nullable scalar param rides the (value, flag) pair ABI and a
 		// nullable scalar return the x8 sret buffer; the inline splice parks
 		// params in callee-saved registers as plain scalars, which corrupts
 		// both. Keep such functions on the real `bl` path.
 		if (param.type.is_nullable) return false;
 	}
+	if (abi_regs > 8) return false;
 	// Param shadowing corrupts the inline path the same way it corrupts
 	// the flat path (params park in registers that shadowed locals would
 	// grab) — a body redeclaring a param name refuses.
@@ -258,6 +272,7 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 	// the struct sret its element name would suggest.
 	if (
 		func.return_type?.name &&
+		func.return_type.name !== "void" &&
 		!func.return_type.is_pointer &&
 		!SIMPLE_TYPES.includes(func.return_type.name)
 	) {
@@ -305,6 +320,24 @@ function is_spliceable_raw_body(func: FunctionNode): boolean {
 		}
 	}
 	return true;
+}
+
+/** A by-value `string` or `view string` param: a (ptr, len) pair the caller
+ *  keeps alive for the call (not `ref`, not an array, not nullable). */
+function is_borrowed_string_param(type: {
+	name: string;
+	is_ref?: boolean;
+	is_array?: boolean;
+	is_nullable?: boolean;
+}): boolean {
+	return type.name === "string" && !type.is_ref && !type.is_array && !type.is_nullable;
+}
+
+function contains_raw(node: BaseNode | BaseNode[] | null | undefined): boolean {
+	if (!node || typeof node !== "object") return false;
+	if (Array.isArray(node)) return node.some((n) => contains_raw(n));
+	if ((node as any).node_type === "raw") return true;
+	return child_nodes(node).some((c) => contains_raw(c as BaseNode));
 }
 
 function body_calls(node: BaseNode | BaseNode[] | null | undefined): boolean {
