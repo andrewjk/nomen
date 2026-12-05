@@ -600,13 +600,8 @@ for i of 0 .. b.length {
 var List<string> a = List<string>()
 a.push("hello")
 a.push("world")
-// D3 cutover: List<string>.copy() is rejected — the copy would share the
-// stored string instances. The deep copy is element-wise: clone each element
-// into a fresh instance.
-var List<string> b = List<string>()
-for i of 0 .. a.length {
-  b.push(a.at(i).copy())
-}
+// Each slot of the copy owns its own bytes: changing the source leaves it alone.
+var b = a.copy()
 if a.length > 0 {
   a.set(0, "changed")
 }
@@ -617,7 +612,10 @@ for i of 0 .. a.length {
   Console.write("\\{a.at(i)} ")
 }
 `;
-		await build_and_check_output(input, "list_copy_string", "hello world changed world ");
+		await build_and_check_output(input, "list_copy_string", "hello world changed world ", false, {
+			audit: true,
+			js: true,
+		});
 	});
 
 	test("mv value struct list copy deep-copies elements", async () => {

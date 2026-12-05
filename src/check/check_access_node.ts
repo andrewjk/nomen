@@ -1319,13 +1319,13 @@ export function check_access_function_node(
 				)
 			: false;
 		// A `Box<T>` element is cloned per slot (`List.box_clone_at`), so the
-		// copy owns its own wrappers. `to_array()` also gives each `string` its
-		// own bytes (its raw body strdups every slot); `copy()` keeps the D3
-		// rejection.
+		// copy owns its own wrappers. A `string` element gets its own bytes too:
+		// `copy()` pushes each slot through the copying store and `to_array()`'s
+		// raw body strdups every slot.
 		const elem_is_box = is_box_type(elem_name, status.structs);
 		if (
 			elem_name &&
-			!(elem_name === "string" && node.name === "to_array") &&
+			elem_name !== "string" &&
 			!elem_is_box &&
 			(is_owning_ref_type(elem_name, status) || elem_is_owning_value)
 		) {
