@@ -94,16 +94,18 @@ pub struct Json {
 	}
 }
 
+// Scans with a local index and writes `pos` once: going through the ref
+// every iteration reloads and stores it per byte.
 func json_skip_ws = (string s, ref int pos, int len) {
-	while pos < len {
-		var int i = pos
-		var int code = s.at(i) as int
-		if code == 32 || code == 9 || code == 10 || code == 13 {
-			pos = i + 1
-		} else {
-			return
+	var i = pos
+	while i < len {
+		const code = s.at(i) as int
+		if code != 32 && code != 9 && code != 10 && code != 13 {
+			break
 		}
+		i += 1
 	}
+	pos = i
 }
 
 func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
