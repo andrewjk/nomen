@@ -963,3 +963,23 @@ benches, but instruction counts were flat (within ±1%): the hot kernels
 use x19–x22 unwrapped (method `self`, argument pointers, struct params), so
 the functions that qualify are the cold ones. A real gain needs the
 emitter's ABI/scratch use of x19–x22 moved elsewhere first.
+
+## Inferred binding of a `ref` struct parameter aliases it
+
+Seen while fixing the scalar case (`var i = pos` over `ref int pos` now
+copies — `drop_inferred_scalar_ref` in `src/check/check_declaration_node.ts`).
+The struct case is still an alias on both backends:
+
+```
+func bump_struct = (ref P p, out int) {
+	var c = p
+	c.x += 1
+	return c.x * 100 + p.x   // prints 606 with p.x = 5; a copy gives 605
+}
+```
+
+The inferred type keeps `is_ref`, so `c` binds the caller's struct. A copy
+(or, for `mv` structs, the "copy must be spelled" error that element reads
+get) is presumably the intended semantics; the scalar fix was limited to
+scalars because a struct copy needs the copy_on_bind / owned-field
+machinery decided per struct kind.

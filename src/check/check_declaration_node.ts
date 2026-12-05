@@ -103,6 +103,18 @@ function track_ctor_null_paths(decl: DeclarationNode, status: CheckStatus) {
 	}
 }
 
+/**
+ * An inferred plain binding of a `ref` scalar (`var i = pos` over `ref int
+ * pos`) is a copy of the value, exactly like the annotated `var int i =
+ * pos`: the inferred type must not inherit the source's `ref`, or the
+ * binding becomes an alias (and on aarch64 holds the pointer as its value).
+ */
+function drop_inferred_scalar_ref(decl: DeclarationNode, is_ref_keyword: boolean): void {
+	if (is_ref_keyword || !decl.type.is_ref || !is_scalar_type(decl.type.name)) return;
+	decl.type = clone_type(decl.type);
+	decl.type.is_ref = false;
+}
+
 export default function check_declaration_node(decl: DeclarationNode, status: CheckStatus) {
 	if (decl.value) {
 		decl.value = copy_early_exit_operand(decl.value, status);
@@ -371,6 +383,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
+				drop_inferred_scalar_ref(decl, is_ref_keyword);
 			} else if (decl.type.is_array && decl.value.node_type === "array") {
 				const value_type = type_from_value_node(decl.value, status);
 				if (value_type.is_array && value_type.length) {
@@ -640,6 +653,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
+				drop_inferred_scalar_ref(decl, is_ref_keyword);
 				// A constructor call inside a generic body defers (see the
 				// type_params deferral in check_function_call_node), leaving the
 				// call's type unstamped — so inference would come up empty. Stamp
