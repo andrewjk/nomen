@@ -3420,6 +3420,12 @@ function build_access_method(
 		}
 		emit_asm(status, `add x8, x29, #${temp_offset}\n`);
 	}
+	// x8 is caller-saved: building the receiver or an argument may itself make a
+	// call (`text.to_string().split(...)` runs `string_copy` first), which leaves
+	// x8 pointing anywhere. Point it at the result temp again right before the call.
+	const reload_sret_x8 = (): void => {
+		if (temp_addr) emit_asm(status, `add x8, x29, #${temp_offset}\n`);
+	};
 
 	// A fat-STRING receiver is a (ptr, len) value: build it into the x0/x1
 	// pair and start argument registers at slot 2 (the pair occupies slots
@@ -3491,6 +3497,7 @@ function build_access_method(
 		}
 		const ncp_id = (status.label_counter = (status.label_counter ?? 0) + 1);
 		emit_asm(status, `cbz x0, .Lncp_${ncp_id}_null\n`);
+		reload_sret_x8();
 		emit_asm(status, `bl ${method_name}\n`);
 		emit_asm(status, `b .Lncp_${ncp_id}_done\n`);
 		emit_asm(status, `.Lncp_${ncp_id}_null:\n`);
@@ -4269,10 +4276,12 @@ function build_access_method(
 				!inline_splice_active(devirt_struct.name, access_func.name) &&
 				!owns_specialized_primitive(devirt_struct, access_func.name, status)
 			) {
+				reload_sret_x8();
 				begin_inline_splice(devirt_struct.name, access_func.name);
 				build_inline_method(devirt_struct, devirt_inline_func, status);
 				end_inline_splice(devirt_struct.name, access_func.name);
 			} else {
+				reload_sret_x8();
 				emit_asm(status, `bl ${devirt_label}\n`);
 			}
 		} else {
@@ -4280,6 +4289,7 @@ function build_access_method(
 			// +1 to skip the destroy slot at vtable[0].
 			emit_asm(status, `ldr x10, [x10, #${(trait_index + 1) * 8}]\n`);
 			emit_asm(status, `ldr x10, [x10, #${func_index * 8}]\n`);
+			reload_sret_x8();
 			emit_asm(status, `blr x10\n`);
 		}
 		// A float-returning trait method hands its result back in d0 (the d0
@@ -4345,10 +4355,12 @@ function build_access_method(
 		// elements, while the emitted specialized method (owning_buffer_
 		// specialize) runs the strdup/transfer/reclaim dance the uniform-heap
 		// contract needs. The bl lands in the specialization.
+		reload_sret_x8();
 		begin_inline_splice(mono_struct_name, access_func.name);
 		build_inline_method(target_struct!, inline_func, status);
 		end_inline_splice(mono_struct_name, access_func.name);
 	} else {
+		reload_sret_x8();
 		emit_asm(status, `bl ${method_name}\n`);
 		// A float-returning method hands its result back in d0 (the d0
 		// return convention) — bit-cast to x0 for the generic consumers.
