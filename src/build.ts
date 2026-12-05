@@ -3,6 +3,7 @@ import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
+import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
@@ -796,6 +797,10 @@ export default function build(
 		// (and a frame base `add x9, x29, #off`) fold to the immediate form
 		// `[x29, #off+8k]`; the staging defs go when exact liveness says
 		// their registers die (see asm_const_index.ts).
+		// Unreferenced local labels go first: the block-local and in-loop
+		// passes below stop at every label, live or not (see
+		// asm_dead_labels.ts).
+		step(drop_dead_labels_lines);
 		step(fold_constant_indexes_lines);
 		// Store-to-load forwarding — a load from the exact address the
 		// last store wrote (no memory write, label or branch between)
@@ -818,6 +823,10 @@ export default function build(
 		// test plus the back-edge `b` (see asm_loop_rotate.ts). After the
 		// inversion, which simplifies the exit tests it keys on.
 		step(rotate_loops_lines);
+		// A second forwarding round: the dead-move, FP-DCE and rotation
+		// passes above leave store/reload pairs adjacent that were not when
+		// the first round ran.
+		step(forward_stores_to_loads_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the
