@@ -70,7 +70,7 @@ describe("JSON string/number parse bulk appends", () => {
 		expect(body).not.toContain("bl StringBuilder_append_string_view");
 		expect(body).toContain("bl foreign_memcpy");
 		// A string with no escapes skips the builder: one copy into the node.
-		expect(body).toContain("bl JsonTree_copy_text");
+		expect(body).toContain("bl JsonTree_alloc_text");
 		// The only single-byte appends left are the escape decode's (`\"` and
 		// the unknown-escape fallback) — never the plain-run scan.
 		expect((body.match(/bl StringBuilder_append_char/g) ?? []).length).toBeLessThanOrEqual(2);
@@ -89,7 +89,7 @@ describe("JSON string/number parse bulk appends", () => {
 		const num_end = code.indexOf("// Func json_parse_literal", num_start);
 		const num_body = code.slice(num_start, num_end > num_start ? num_end : undefined);
 		// A number's bytes are one exact-size copy into the node: no builder.
-		expect(num_body).toContain("JsonTree_copy_text");
+		expect(num_body).toContain("JsonTree_alloc_text");
 		expect(num_body).not.toContain("StringBuilder");
 	});
 

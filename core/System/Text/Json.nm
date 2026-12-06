@@ -94,20 +94,6 @@ pub struct Json {
 	}
 }
 
-// Scans with a local index and writes `pos` once: going through the ref
-// every iteration reloads and stores it per byte.
-func json_skip_ws = (string s, ref int pos, int len) {
-	var i = pos
-	while i < len {
-		const code = s.at(i) as int
-		if code != 32 && code != 9 && code != 10 && code != 13 {
-			break
-		}
-		i += 1
-	}
-	pos = i
-}
-
 // The index of the first non-whitespace byte at or after `pos` — the cursor
 // by value, so a caller's scan stays in registers (a `ref int` cursor is a
 // store and a reload at every step). Everything above a space ends the run
@@ -140,10 +126,7 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { no
 	}
 	if i < len && s.at(i) as int == 34 {
 		pos = i + 1
-		var int n = tree.alloc_node()
-		tree.set_kind(n, 3)
-		tree.copy_text(n, s.slice(first, i))
-		return n
+		return tree.alloc_text(3, s.slice(first, i))
 	}
 	i = first
 	var sb = StringBuilder()
@@ -178,8 +161,7 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { no
 		}
 	}
 	pos = i
-	var int n = tree.alloc_node()
-	tree.set_kind(n, 3)
+	var int n = tree.alloc_kind(3)
 	tree.take_text(n, ref sb)
 	return n
 }
@@ -199,37 +181,29 @@ func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { no
 	pos = i
 	// One exact-size copy of the number's bytes (the scan above already found
 	// its end): no StringBuilder to build, grow, finalize and destroy.
-	var int n = tree.alloc_node()
-	tree.set_kind(n, 2)
-	tree.copy_text(n, s.slice(start, i))
-	return n
+	return tree.alloc_text(2, s.slice(start, i))
 }
 
 func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
 	var int i = pos
 	var int code = s.at(i) as int
-	var int n = tree.alloc_node()
+	var kind = 0
 	var adv = 4
 	switch {
 		case code == 116 {
-			tree.set_kind(n, 1)
-			adv = 4
+			kind = 1
 		}
 		case code == 102 {
-			tree.set_kind(n, 6)
+			kind = 6
 			adv = 5
 		}
-		case _ {
-		tree.set_kind(n, 0)
-		adv = 4
-	}
 	}
 	pos = i + adv
-	return n
+	return tree.alloc_kind(kind)
 }
 
 func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
-	json_skip_ws(s, ref pos, len)
+	pos = json_ws_end(s, pos, len)
 	var int i = pos
 	if i >= len {
 		return tree.alloc_node()
@@ -237,15 +211,13 @@ func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nod
 	var int code = s.at(i) as int
 	if code == 123 {
 		pos = i + 1
-		var int n = tree.alloc_node()
-		tree.set_kind(n, 5)
+		var int n = tree.alloc_kind(5)
 		tree.set_child(n, json_parse_pairs(s, ref pos, len, ref tree))
 		return n
 	}
 	if code == 91 {
 		pos = i + 1
-		var int n = tree.alloc_node()
-		tree.set_kind(n, 4)
+		var int n = tree.alloc_kind(4)
 		tree.set_child(n, json_parse_elements(s, ref pos, len, ref tree))
 		return n
 	}
@@ -264,7 +236,7 @@ func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { 
 	var first = -1
 	var prev = -1
 	while true {
-		json_skip_ws(s, ref pos, len)
+		pos = json_ws_end(s, pos, len)
 		var int i = pos
 		if i >= len {
 			break
@@ -280,7 +252,7 @@ func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { 
 			tree.set_next(prev, elem)
 		}
 		prev = elem
-		json_skip_ws(s, ref pos, len)
+		pos = json_ws_end(s, pos, len)
 		var int i2 = pos
 		if i2 < len {
 			if (s.at(i2) as int) == 44 {
@@ -296,7 +268,7 @@ func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nod
 	var first = -1
 	var prev = -1
 	while true {
-		json_skip_ws(s, ref pos, len)
+		pos = json_ws_end(s, pos, len)
 		var int i = pos
 		if i >= len {
 			break
@@ -306,7 +278,7 @@ func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nod
 			break
 		}
 		var int key = json_parse_string(s, ref pos, len, ref tree)
-		json_skip_ws(s, ref pos, len)
+		pos = json_ws_end(s, pos, len)
 		var int i2 = pos
 		if i2 < len {
 			if (s.at(i2) as int) == 58 {
@@ -321,7 +293,7 @@ func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nod
 			tree.set_next(prev, key)
 		}
 		prev = key
-		json_skip_ws(s, ref pos, len)
+		pos = json_ws_end(s, pos, len)
 		var int i3 = pos
 		if i3 < len {
 			if (s.at(i3) as int) == 44 {
@@ -967,7 +939,7 @@ func json_read_bool = (string s, ref int pos, int len, out bool) {
 // Skip one JSON value (unknown keys): strings to the closing quote,
 // objects/arrays by depth, everything else to a delimiter.
 func json_skip_value = (string s, ref int pos, int len) {
-	json_skip_ws(s, ref pos, len)
+	pos = json_ws_end(s, pos, len)
 	var int i = pos
 	if i >= len {
 		return

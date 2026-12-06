@@ -55,6 +55,27 @@ pub mv struct JsonTree {
 		return self.nodes.length - 1
 	}
 
+	// A fresh node of `kind`: one call where the parser used to make two (alloc_node,
+	// set_kind), each with its own bounds check and slot lookup.
+	internal func alloc_kind = (ref self { nodes }, int kind, out int) {
+		self.nodes.push(JsonNode())
+		const idx = self.nodes.length - 1
+		ref JsonNode n = self.nodes.at(idx)
+		n.kind = kind
+		return idx
+	}
+
+	// A fresh node of `kind` holding one exact-size copy of `text`'s bytes: the parse
+	// path's store for a number or a string with no escapes (no StringBuilder).
+	internal func alloc_text = (ref self { nodes }, int kind, view string text, out int) {
+		self.nodes.push(JsonNode())
+		const idx = self.nodes.length - 1
+		ref JsonNode n = self.nodes.at(idx)
+		n.kind = kind
+		n.text = text.copy()
+		return idx
+	}
+
 	/**
 	 * Discard every node, leaving an empty tree. `Json.parse` calls this itself.
 	 **/
@@ -80,19 +101,6 @@ pub mv struct JsonTree {
 		}
 		ref JsonNode n = self.nodes.at(idx)
 		n.text = mv text
-	}
-
-	/**
-	 * Set node `idx`'s text to a copy of `text`'s bytes.
-	 **/
-	// The parse path's store for a token with no escapes: one exact-size copy of
-	// the slice, with no StringBuilder to construct, grow, finalize and destroy.
-	internal func copy_text = (ref self {}, int idx, view string text) {
-		if idx < 0 || idx >= self.nodes.length {
-			panic("index out of range")
-		}
-		ref JsonNode n = self.nodes.at(idx)
-		n.text = text.copy()
 	}
 
 	/**
