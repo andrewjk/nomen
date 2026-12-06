@@ -507,4 +507,57 @@ func eat = (mv User u) {
 			{ audit: true },
 		);
 	});
+
+	test("10: an early `return a` still destroys the other owners", async () => {
+		await build_and_check_output(
+			program(
+				`	const p = pick(1)
+	const q = pick(2)
+	const r = pick(9)
+	Console.write("\\{p.name}\\{q.name}\\{r.name}\\{r.tags.length} ")
+	const d = choose(false)
+	Console.write("got \\{d.id} end: ")
+	const e = choose(true)
+	Console.write("got \\{e.id} end: ")`,
+				`mv struct R {
+	var int id
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+func choose = (bool f, mv out R) {
+	const a = R(1)
+	const b = R(2)
+	if f {
+		return a
+	}
+	return b
+}
+mv struct User {
+	mv string name
+	mv List<string> tags = List<string>()
+}
+func pick = (int n, mv out User) {
+	var a = User("a")
+	a.tags.push("ta")
+	var b = User("b")
+	b.tags.push("tb")
+	if n == 1 {
+		return a
+	}
+	for i of 0..3 {
+		if i == n {
+			return b
+		}
+	}
+	return a
+}
+`,
+			),
+			"fable_10_early_return_destroys_others",
+			"aba1 ~1 got 2 end: ~2 got 1 end: ~2 ~1 ",
+			true,
+			{ audit: true },
+		);
+	});
 });

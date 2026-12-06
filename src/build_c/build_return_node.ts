@@ -300,13 +300,23 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	if (node.value.node_type === "value") {
 		const value = (node.value as ValueNode).value;
 		returned_value_decl = find_decl_across_scopes(value, status);
-		moved_string_flag =
-			returned_value_decl &&
-			returned_value_decl.type?.name === "string" &&
+		// An owning `mv` struct local carries the same flag: a `return a`
+		// in a branch must leave `a` in its frame, or the paths that return
+		// something else never destroy it.
+		const returned_struct = returned_value_decl?.type?.is_array
+			? undefined
+			: status.structs.find(
+					(s) => s.name === returned_value_decl?.type?.name && !s.is_class && !s.is_generic,
+				);
+		const returns_flagged_local =
+			!!returned_value_decl &&
 			!returned_value_decl.type?.is_array &&
-			!returned_value_decl.type?.is_view
-				? status.c_mv_owns_flags?.get(value)
-				: undefined;
+			!returned_value_decl.type?.is_view &&
+			(returned_value_decl.type?.name === "string" ||
+				(returned_struct?.is_owning === true &&
+					!returned_struct.name.startsWith("_Tuple_") &&
+					!returned_struct.name.startsWith("_Anon_")));
+		moved_string_flag = returns_flagged_local ? status.c_mv_owns_flags?.get(value) : undefined;
 		// Splice the returned declaration from whichever scope frame holds it
 		// — a return inside an if/while body references enclosing-frame
 		// locals, and leaving it there would have the return-path reclaim

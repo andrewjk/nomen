@@ -38,7 +38,6 @@ diagnostic problem, or a doc mismatch.
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
 | 9   | High     | aarch64        | Nullable `mv struct`: `= null` skips `#destroy`; reassignment double-frees |
-| 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
@@ -210,27 +209,6 @@ func main = () {
 
 aarch64 reports `AUDIT-STALE-FREE: 1 pointer(s) freed that were not live audit
 allocations`. C is clean.
-
-### 10. C: an early `return a` leaves the other owner undestroyed
-
-```
-func choose = (bool f, mv out R) {
-	const a = R(1)
-	const b = R(2)
-	if f {
-		return a
-	}
-	return b
-}
-
-func main = () {
-	const d = choose(false)
-	Console.write("got \{d.id} end: ")
-}
-```
-
-aarch64 prints `~1 got 2 end: ~2`. C prints `got 2 end: ~2`: `a` is never destroyed
-when the function returns `b`. `choose(true)` destroys `b` correctly on both.
 
 ### 11. `List` element mutation has three behaviors
 
