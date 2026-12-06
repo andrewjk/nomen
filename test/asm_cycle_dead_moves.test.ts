@@ -3,6 +3,7 @@ import { expect, test } from "vite-plus/test";
 import {
 	eliminate_dead_cycle_moves,
 	set_cycle_dead_moves_enabled,
+	set_function_dead_moves_enabled,
 } from "../src/build_aarch64/asm_cycle_dead_moves";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
 
@@ -147,6 +148,9 @@ test("a w-sibling read keeps the x-def staging mov", () => {
 });
 
 test("a call inside the cycle refuses the whole cycle", () => {
+	// Cycle-only mode: with the function-wide sweep on, the exact liveness
+	// (the call clobbers x11) deletes the move anyway.
+	set_function_dead_moves_enabled(false);
 	const out = prune([
 		"f:",
 		"stp x29, x30, [sp, #-16]!",
@@ -160,6 +164,7 @@ test("a call inside the cycle refuses the whole cycle", () => {
 		".end_while_0:",
 		"ret",
 	]);
+	set_function_dead_moves_enabled(true);
 	expect(out.join("\n")).toContain("mov x11, x9");
 });
 
@@ -191,6 +196,7 @@ test("fall-through marker labels inside the cycle do not block pruning", () => {
 });
 
 test("an interior label targeted from outside the loop blocks the cycle", () => {
+	set_function_dead_moves_enabled(false);
 	const out = prune([
 		"f:",
 		"stp x29, x30, [sp, #-16]!",
@@ -206,6 +212,7 @@ test("an interior label targeted from outside the loop blocks the cycle", () => 
 		".end_while_0:",
 		"ret",
 	]);
+	set_function_dead_moves_enabled(true);
 	expect(out.join("\n")).toContain("mov x11, x9");
 });
 
@@ -401,4 +408,39 @@ test("a frame address register written otherwise in the cycle stays put", () => 
 	const text = out.join("\n");
 	expect(text).toMatch(/\.while_0:\ncmp x27, x15\nb\.ge \.end_while_0\nadd x9, x29, #328/);
 	expect(text).toContain("add x9, x29, #64");
+});
+
+test("dead moves outside a cycle go too; a move a call or the return reads stays", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x9, x19",
+		"mov x2, x20",
+		"mov x1, x21",
+		"bl g",
+		"mov x3, x0",
+		"mov x1, x22",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	// x9 is no argument register and is clobbered by the call; x3 is never
+	// read. x2 and x1 feed the call, and the last x1 is a return register.
+	expect(out).not.toContain("mov x9, x19");
+	expect(out).not.toContain("mov x3, x0");
+	expect(out).toContain("mov x2, x20");
+	expect(out).toContain("mov x1, x21");
+	expect(out).toContain("mov x1, x22");
+});
+
+test("an atomic add reads its operand register", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x1, x20",
+		"add x8, x19, #8",
+		"ldaddal x1, x0, [x8]",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out).toContain("mov x1, x20");
 });

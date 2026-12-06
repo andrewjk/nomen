@@ -64,6 +64,12 @@ import {
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 let cycle_dead_moves_on = true;
+// Dead reg-reg moves outside validated cycles too (same exact liveness).
+let function_dead_moves_on = true;
+
+export function set_function_dead_moves_enabled(enabled: boolean): void {
+	function_dead_moves_on = enabled;
+}
 
 export function cycle_dead_moves_enabled(): boolean {
 	return cycle_dead_moves_on;
@@ -750,7 +756,7 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 						mask_or(live, ALL_MASK);
 						continue;
 					}
-					if (in_cycle[i]) {
+					if (in_cycle[i] || function_dead_moves_on) {
 						const dst = mov_dest(instr);
 						// The w-sibling shares the def's fate: a `str w2` below
 						// consumes the x2 def's low half, so the mov is only

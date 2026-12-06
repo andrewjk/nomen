@@ -129,11 +129,20 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		case "sturb":
 		case "sturh":
 		case "stp":
+		case "stlr":
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "fcmp":
 		case "ret":
 			return [];
+		// LSE atomics `op xS, xT, [xN]`: xS is the operand (read), xT
+		// receives the old memory value.
+		case "ldaddal":
+		case "swpal": {
+			const t = instr.operands[1];
+			return t && t.kind === "reg" ? [t.name] : [];
+		}
 		case "ldp": {
 			const defs: string[] = [];
 			for (const o of instr.operands) {
@@ -169,9 +178,11 @@ export function reads_of(instr: AsmInstruction): string[] {
 		case "sturb":
 		case "sturh":
 		case "stp":
+		case "stlr":
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "fcmp":
 		case "blr":
 		case "br":
 		case "cbz":
@@ -197,6 +208,12 @@ export function reads_of(instr: AsmInstruction): string[] {
 			break;
 	}
 	const out: string[] = [];
+	if (instr.op === "ldaddal" || instr.op === "swpal") {
+		const [src, , mem] = instr.operands;
+		if (src?.kind === "reg") out.push(src.name);
+		if (mem?.kind === "mem") out.push(mem.base);
+		return out;
+	}
 	let reg_seen = 0;
 	for (const o of instr.operands) {
 		if (o.kind === "reg") {
