@@ -387,3 +387,35 @@ show("{\\"n\\\\")
 		["x 5", "z 2", "none 3", "none 0", "none 0", ""].join("\n"),
 	);
 });
+
+// A list element its reader can't read (`0x10` or `x` for a number, `tru`
+// for a bool) consumes nothing: the list loop used to read it forever. The
+// decode now keeps the elements before it and stops.
+test("json serde -- an unreadable list element stops the decode instead of hanging", async () => {
+	const input = `
+import System
+import System::Text
+
+mv struct P {
+	mv xs = StableList<float>()
+	mv ns = StableList<int>()
+	mv bs = StableList<bool>()
+	mv name = ""
+}
+
+pub func main = () {
+	var p = P()
+	json_decode_into("{\\"xs\\":[0x10,5],\\"name\\":\\"a\\"}", ref p)
+	Console.write("\\{p.xs.length} ")
+	var q = P()
+	json_decode_into("{\\"ns\\":[1 x],\\"bs\\":[tru]}", ref q)
+	Console.write("\\{q.ns.length} \\{q.bs.length} ")
+	var r = P()
+	json_decode_into("{\\"bs\\":[true, false],\\"ns\\":[1,2,3],\\"name\\":\\"ok\\"}", ref r)
+	Console.write("\\{r.bs.length} \\{r.ns.length} \\{r.name}")
+}
+`;
+	await build_and_check_output(input, "json_serde_list_no_progress", "1 1 0 2 3 ok", true, {
+		audit: true,
+	});
+});

@@ -543,6 +543,7 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 			p += 1
 			continue
 		}
+		const elem_start = p
 		if META.name(E) != "float" {
 			pos = p
 		}
@@ -614,6 +615,14 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 		}
 		if META.name(E) != "float" {
 			p = pos
+		}
+		// An element its reader can't read (`[1 x]`, `[0x10]`, `[tru]`)
+		// consumes nothing, and the loop would read it forever: drop the
+		// element and stop decoding.
+		if p == elem_start {
+			list.truncate(idx)
+			pos = len
+			return
 		}
 		idx += 1
 	}
