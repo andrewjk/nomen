@@ -1,0 +1,147 @@
+import { set_tail_targets, tail_targets } from "./asm_liveness.ts";
+
+/**
+ * Tail calls.
+ *
+ * A call whose result (or nothing) is all that remains to return —
+ *
+ *     bl Map_int_int_add_insert
+ *   L.return_Map_int_int_add:
+ *     add sp, sp, #64
+ *     ldr x19, [sp], #16
+ *     ldp x29, x30, [sp], #16
+ *     ret
+ *
+ * — becomes the epilogue followed by a jump, `… ldp x29, x30, [sp], #16;
+ * b Map_int_int_add_insert`: the callee returns straight to our caller.
+ * The function is then call-free, so the leaf passes (asm_leaf_param_regs.ts
+ * and its neighbours) may keep its parameters in caller-saved registers
+ * instead of frame slots, and the hit path of a function whose only call is
+ * its slow path (Map.add) runs without reloads.
+ *
+ * Soundness:
+ * - only the epilogue (the local-area pop, callee-saved restores, the
+ *   frame-record pop) runs between the call and `ret`, possibly through unconditional
+ *   jumps to the function's own labels — x0/x1/d0 pass through unchanged;
+ * - the callee is defined in the module text, so it is ordinary Nomen code;
+ * - nothing the callee receives can point into our frame: the function never
+ *   copies x29 or sp into a register (`add xN, x29, #k`, `mov xN, sp`) and
+ *   passes nothing on the stack (no store to `[sp, #k]` other than a
+ *   pre-indexed push) — the frame is gone by the time the callee runs.
+ *
+ * The jump targets are registered (asm_liveness.ts `tail_targets`) so the
+ * CFG analysis treats `b F` as an exit and liveness as reading F's
+ * arguments, as a `bl` does.
+ */
+
+// Epilogue lines: the local-area pop and restores of callee-saved registers
+// (x19–x28, d8–d15) or the frame record. A pop into any other register is
+// the body's own (a value parked across the call), not the epilogue.
+const CS = "(?:x19|x2[0-8]|d(?:[89]|1[0-5]))";
+const EPILOGUE_RE = new RegExp(
+	`^(add sp, sp, #\\d+|ldr ${CS}, \\[sp\\], #\\d+|ldp ${CS}, ${CS}, \\[sp\\], #\\d+|ldp x29, x30, \\[sp\\], #16)$`,
+);
+const LOCAL_B_RE = /^b ([\w.$]+)$/;
+const LABEL_RE = /^([\w.$]+):$/;
+
+function code(line: string): string {
+	const t = line.trim();
+	const c = t.indexOf("//");
+	return c < 0 ? t : t.slice(0, c).trim();
+}
+
+export function tail_calls_lines(input: string[]): string[] {
+	// Functions: a `name:` label whose previous non-blank line is `.p2align`
+	// or a `.globl`/alias header, up to the next `.p2align`/section line.
+	const defined = new Set<string>();
+	for (const l of input) {
+		const m = /^\s*\.globl\s+(\S+)/.exec(l);
+		if (m) defined.add(m[1]);
+	}
+	for (let i = 0; i < input.length; i++) {
+		const m = LABEL_RE.exec(code(input[i]));
+		if (!m) continue;
+		let q = i - 1;
+		while (q >= 0 && code(input[q]) === "") q--;
+		if (q >= 0 && code(input[q]).startsWith(".p2align")) defined.add(m[1]);
+	}
+	let out: string[] | null = null;
+	let start = 0;
+	while (start < input.length) {
+		let end = start + 1;
+		while (end < input.length) {
+			const t = code(input[end]);
+			if (t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text")) break;
+			end++;
+		}
+		const res = rewrite_function(input, start, end, defined);
+		if (res) {
+			out ??= input.slice();
+			for (const [k, text] of res) out[k] = text;
+		}
+		start = end;
+	}
+	return out ?? input;
+}
+
+function rewrite_function(
+	lines: string[],
+	start: number,
+	end: number,
+	defined: Set<string>,
+): Map<number, string> | null {
+	const labels = new Map<string, number>();
+	const calls: number[] = [];
+	let framed = false;
+	for (let i = start; i < end; i++) {
+		const t = code(lines[i]);
+		if (!t) continue;
+		const lm = LABEL_RE.exec(t);
+		if (lm) {
+			labels.set(lm[1], i);
+			continue;
+		}
+		if (t === "stp x29, x30, [sp, #-16]!") framed = true;
+		if (t === "mov x29, sp") continue;
+		// The frame must not escape into a register or onto the stack.
+		if (/^(add|sub|mov|adds|subs)\s+[xw]\d+, (x29|sp|fp)\b/.test(t)) return null;
+		if (/^st\w*\s.*\[sp(, #-?\d+)?\]$/.test(t)) return null;
+		if (/^st\w*\s.*\[sp, #-?\d+\]!$/.test(t) && !/\[sp, #-\d+\]!$/.test(t)) return null;
+		if (/^(blr|br|svc)\b/.test(t)) return null;
+		const bm = /^bl ([\w.$]+)$/.exec(t);
+		if (bm && defined.has(bm[1])) calls.push(i);
+	}
+	if (!framed || calls.length === 0) return null;
+	const edits = new Map<number, string>();
+	for (const c of calls) {
+		const target = /^bl ([\w.$]+)$/.exec(code(lines[c]))![1];
+		const epi: string[] = [];
+		let i = c + 1;
+		let ok = false;
+		for (let steps = 0; steps < 64; steps++, i++) {
+			if (i >= end) break;
+			const t = code(lines[i]);
+			if (!t || LABEL_RE.test(t)) continue;
+			if (t === "ret") {
+				ok = true;
+				break;
+			}
+			if (EPILOGUE_RE.test(t)) {
+				epi.push(t);
+				continue;
+			}
+			const b = LOCAL_B_RE.exec(t);
+			if (b && labels.has(b[1])) {
+				i = labels.get(b[1])!;
+				continue;
+			}
+			break;
+		}
+		if (!ok || !epi.includes("ldp x29, x30, [sp], #16")) continue;
+		edits.set(c, [...epi, `b ${target}`].join("\n"));
+		tail_targets().add(target);
+	}
+	return edits.size > 0 ? edits : null;
+}
+
+export { set_tail_targets };

@@ -55,6 +55,7 @@ import {
 	ALL_MASK,
 	compute_live_in,
 	exact_defs,
+	is_tail_jump,
 	MASK_WORDS,
 	mask_or,
 	type RegMask,
@@ -548,6 +549,7 @@ function analyze(code: string): Analysis | null {
 		if (is_branch_op(instr.op)) {
 			const target = instr.operands.find((o) => o.kind === "label");
 			if (!target || target.kind !== "label") return null;
+			if (is_tail_jump(instr)) continue;
 			raw_jumps.push({ from: i, token: (target as { name: string }).name, cond: instr.op !== "b" });
 		}
 	}
@@ -619,6 +621,14 @@ function analyze(code: string): Analysis | null {
 		if (!end_instr) continue;
 		if (end_instr.op === "ret") continue;
 		if (!is_branch_op(end_instr.op)) continue;
+		if (is_tail_jump(end_instr)) {
+			// A tail call leaves the function; a conditional one falls through.
+			if (end_instr.op !== "b") {
+				if (line_block[blk.end] + 1 >= blocks.length) return null;
+				blk.succ.push(line_block[blk.end] + 1);
+			}
+			continue;
+		}
 		if (end_instr.op === "b") {
 			const target = end_instr.operands.find((o) => o.kind === "label");
 			const pos = resolve_target((target as { name: string }).name, blk.end);

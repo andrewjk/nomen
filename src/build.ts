@@ -15,7 +15,11 @@ import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_co
 import { thread_jumps_lines } from "./build_aarch64/asm_jump_thread.ts";
 import { rewrite_large_frame_offsets_lines } from "./build_aarch64/asm_large_frame.ts";
 import { inline_tiny_leaf_calls_lines } from "./build_aarch64/asm_leaf_call_inline.ts";
-import { keep_leaf_slots_in_registers_lines } from "./build_aarch64/asm_leaf_param_regs.ts";
+import {
+	drop_leaf_frames_lines,
+	drop_self_moves_lines,
+	keep_leaf_slots_in_registers_lines,
+} from "./build_aarch64/asm_leaf_param_regs.ts";
 import {
 	convert_float_selects_lines,
 	eliminate_duplicate_fpr_loads_lines,
@@ -39,6 +43,7 @@ import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.t
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
 import { forward_stores_to_loads_lines } from "./build_aarch64/asm_store_forward.ts";
+import { set_tail_targets, tail_calls_lines } from "./build_aarch64/asm_tail_calls.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
@@ -665,6 +670,7 @@ export default function build(
 			const next = pass(asm);
 			if (next !== asm) asm = flat_lines(next);
 		};
+		set_tail_targets(new Set());
 		step(rewrite_large_frame_offsets_lines);
 		// Release mode: run the optimization pipeline over the whole
 		// aarch64 program (constant folding/propagation, dead-branch folding,
@@ -846,8 +852,16 @@ export default function build(
 		// frame addresses (`add xK, x29, #k` left by an inlined `ref`) were
 		// dropped, which it has to treat as the frame escaping. The
 		// coalescer and the dead-move sweep then fold the new moves.
+		// Tail calls — a call followed only by the epilogue becomes the
+		// epilogue and a jump, so its function is call-free for the leaf
+		// round after it (asm_tail_calls.ts). Here, once the dead frame
+		// addresses that would read as the frame escaping are gone.
+		step(tail_calls_lines);
+		step(keep_leaf_slots_in_registers_lines);
 		step(keep_call_slots_in_registers_lines);
 		step(coalesce_copies_lines);
+		step(eliminate_dead_cycle_moves_lines);
+		step(fold_address_arithmetic_lines);
 		step(eliminate_dead_cycle_moves_lines);
 		// The forwarding and register rounds above leave stores nothing reads.
 		step(eliminate_dead_fp_values_lines);
@@ -891,11 +905,13 @@ export default function build(
 		step(forward_stores_to_loads_lines);
 		step(copy_fold_lines);
 		step(zero_branch_lines);
+		step(drop_leaf_frames_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one
 		// `stp`, their pops one `ldp` (see asm_pair_saves.ts). Last, so
 		// every pass above still sees one push per line.
 		step(pair_saves_lines);
+		step(drop_self_moves_lines);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).
@@ -1144,6 +1160,7 @@ export default function build(
 				a64_lines = flat_lines(eliminate_dead_fp_values_lines(a64_lines));
 				a64_lines = flat_lines(eliminate_dead_cycle_moves_lines(a64_lines));
 				a64_lines = flat_lines(copy_fold_lines(a64_lines));
+				a64_lines = flat_lines(drop_self_moves_lines(a64_lines));
 			}
 		}
 		status.code = join_lines(a64_lines);

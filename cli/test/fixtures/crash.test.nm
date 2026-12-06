@@ -2,9 +2,10 @@ import System
 import System::Test
 
 // An unbounded recursion: the binary dies with a stack-overflow SIGSEGV
-// mid-suite, after `test_first` has already reported.
-func dive = (int n) {
-	dive(n + 1)
+// mid-suite, after `test_first` has already reported. The `+ 1` keeps the
+// call out of tail position (a tail call would loop forever instead).
+func dive = (int n, out int) {
+	return dive(n + 1) + 1
 }
 
 pub func test_first = (ref Tester t) {
@@ -13,5 +14,5 @@ pub func test_first = (ref Tester t) {
 }
 
 pub func test_crashes = (ref Tester t) {
-	dive(0)
+	t.expect(dive(0) > 0, "never gets here")
 }

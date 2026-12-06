@@ -69,10 +69,11 @@ pub func main = () {
 test("scalar field write with a callee-saved receiver skips the push/pop", () => {
 	const code = compile(WRITE_SHAPE);
 	const body = fn_body(code, "Counter_set_len");
-	// The store goes straight through the receiver's register. Copy
-	// coalescing may substitute the stored value's register (the arg's
-	// arrival register read directly), so only the base is pinned.
-	expect(body).toMatch(/str x\d+, \[x19, #\d+\]\n/);
+	// The store goes straight through the receiver's register (x19, or the
+	// spare a frameless leaf renames it to). Copy coalescing may substitute
+	// the stored value's register (the arg's arrival register read
+	// directly), so only a register base is pinned.
+	expect(body).toMatch(/str x\d+, \[x\d+, #\d+\]\n/);
 	// No base push/pop pair around the RHS.
 	expect(body).not.toMatch(/str x0, \[sp, #-16\]!\n[\s\S]*ldr x0, \[sp\], #16\n/);
 });

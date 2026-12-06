@@ -56,14 +56,21 @@ test("a function that calls keeps its slots", () => {
 	expect(keep_leaf_slots_in_registers(asm)).toBe(asm);
 });
 
-test("a second store to the slot keeps it", () => {
-	const asm = fn(["str x0, [x29, #0]", ".L1:", "ldr x1, [x29, #0]", "str x1, [x29, #0]"]);
-	expect(keep_leaf_slots_in_registers(asm)).toBe(asm);
+test("a slot stored more than once becomes the register too", () => {
+	const out = lines(
+		keep_leaf_slots_in_registers(
+			fn(["str x0, [x29, #0]", ".L1:", "ldr x1, [x29, #0]", "str x1, [x29, #0]"]),
+		),
+	);
+	// Every store writes the spare and every load reads it.
+	expect(out).toEqual(lines(fn(["mov x15, x0", ".L1:", "mov x1, x15", "mov x15, x1"])));
 });
 
-test("a store after a label keeps the slot", () => {
-	const asm = fn([".L1:", "str x0, [x29, #0]", "ldr x1, [x29, #0]"]);
-	expect(keep_leaf_slots_in_registers(asm)).toBe(asm);
+test("a store after a label becomes the register too", () => {
+	const out = lines(
+		keep_leaf_slots_in_registers(fn([".L1:", "str x0, [x29, #0]", "ldr x1, [x29, #0]"])),
+	);
+	expect(out).toEqual(lines(fn([".L1:", "mov x15, x0", "mov x1, x15"])));
 });
 
 test("an overlapping pair access keeps the slot", () => {
@@ -81,12 +88,12 @@ test("an x29 address escape keeps every slot", () => {
 	expect(keep_leaf_slots_in_registers(asm)).toBe(asm);
 });
 
-test("a source register rewritten before its store keeps the slot", () => {
-	const asm = fn(["mov x0, #3", "str x0, [x29, #0]", "ldr x2, [x29, #0]"]);
-	// x0 no longer holds the argument, but the store still captures x0's
-	// current value: the rename is only sound when nothing between entry and
-	// the store writes the source.
-	expect(keep_leaf_slots_in_registers(asm)).toBe(asm);
+test("a source register rewritten before its store is copied where the store was", () => {
+	// The `mov` sits where the store did, so it captures the same value.
+	const out = lines(
+		keep_leaf_slots_in_registers(fn(["mov x0, #3", "str x0, [x29, #0]", "ldr x2, [x29, #0]"])),
+	);
+	expect(out).toEqual(lines(fn(["mov x0, #3", "mov x15, x0", "mov x2, x15"])));
 });
 
 test("a register the function already names is not a spare", () => {

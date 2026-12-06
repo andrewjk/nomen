@@ -87,8 +87,9 @@ test("ON: the ensure→grow chain splices with no bl at the hot site", () => {
 	const on = compile(STORE_SHAPE, { auto: true, calling: true });
 	expect(on).not.toContain("bl Store_ensure");
 	// grow_to is still called — once, from ensure's STANDALONE body (the
-	// hot site spliced through to grow_to's expansion directly).
-	expect(on.split("bl Store_grow_to").length - 1).toBe(1);
+	// hot site spliced through to grow_to's expansion directly); a tail
+	// call there is a `b`.
+	expect(on.match(/\bbl? Store_grow_to\n/g)?.length).toBe(1);
 	// The standalone bodies are still emitted (trait dispatch, method
 	// values, and overflow-arg call sites keep taking the bl).
 	expect(on).toMatch(/Store_ensure:/);
@@ -98,8 +99,9 @@ test("ON: the ensure→grow chain splices with no bl at the hot site", () => {
 test("the call kill switch restores the leaf-only dispatch (off arm)", () => {
 	const off = compile(STORE_SHAPE, { auto: true, calling: false });
 	expect(off).toContain("bl Store_ensure");
-	// The hot site takes the bl; ensure's standalone body still forwards.
-	expect(off.split("bl Store_grow_to").length - 1).toBe(1);
+	// The hot site takes the bl; ensure's standalone body still forwards
+	// (as a tail call, a `b`).
+	expect(off.match(/\bbl? Store_grow_to\n/g)?.length).toBe(1);
 	expect(off).toMatch(/Store_grow_to:/);
 });
 

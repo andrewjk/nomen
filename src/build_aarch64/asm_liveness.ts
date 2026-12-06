@@ -277,6 +277,26 @@ export function reads_mask(instr: AsmInstruction): RegMask {
  *  the fixpoints ran, with the read-adds refinable by an exclusion mask
  *  (`exclude_args`: remat's unwritten-bl-arg-slot rule; `exclude_reads`:
  *  staging-elide's staging-slot rule, which also gates `svc`/`ret`). */
+/** Functions a tail call jumps to (asm_tail_calls.ts): `b F` to one of
+ *  them leaves the function like `ret` and reads F's arguments like `bl`. */
+let tail_set = new Set<string>();
+
+export function tail_targets(): Set<string> {
+	return tail_set;
+}
+
+export function set_tail_targets(s: Set<string>): void {
+	tail_set = s;
+}
+
+/** Whether `instr` is a tail call: a `b` / `b.cc` to a registered target. */
+export function is_tail_jump(instr: AsmInstruction): boolean {
+	if (tail_set.size === 0) return false;
+	if (instr.op !== "b" && !instr.op.startsWith("b.")) return false;
+	const t = instr.operands[0];
+	return !!t && t.kind === "label" && tail_set.has(t.name);
+}
+
 export function transfer_mask(
 	instr: AsmInstruction,
 	live: RegMask,
@@ -295,6 +315,18 @@ export function transfer_mask(
 		}
 		// An indirect call reads its target register.
 		if (op === "blr") mask_or(live, reads_mask(instr));
+		return;
+	}
+	if ((op === "b" || op.startsWith("b.")) && is_tail_jump(instr)) {
+		// Taken, the callee reads its arguments and nothing of ours lives
+		// on; a conditional one also falls through.
+		if (op === "b") {
+			live[0] = BL_ARG[0];
+			live[1] = BL_ARG[1];
+			live[2] = BL_ARG[2];
+		} else {
+			mask_or(live, BL_ARG);
+		}
 		return;
 	}
 	if (op === "svc") {
