@@ -83,3 +83,15 @@ test("an access into another register folds when the address dies", () => {
 	const live = ["f:", "add x0, x5, #16", "ldr x8, [x0, #8]", "ldr x9, [x0, #16]", "ret"];
 	expect(fold(live)).toEqual(live);
 });
+
+test("an address the next instruction overwrites unread is dropped", () => {
+	const out = fold(["f:", "add x0, x29, #16", "ldr x0, [x29, #16]", "ret"]);
+	expect(out).toEqual(["f:", "ldr x0, [x29, #16]", "ret"]);
+	const reads = ["f:", "add x0, x29, #16", "ldr x0, [x0]", "ret"];
+	expect(fold(reads)).toEqual(reads);
+	const label = ["f:", "add x0, x29, #16", "L1:", "ldr x0, [x29, #16]", "ret"];
+	expect(fold(label)).toEqual(label);
+	const wb = ["f:", "add x0, x29, #16", "ldr x0, [x1], #8", "ret"];
+	// Write-back forms are left alone (conservative).
+	expect(fold(wb)).toEqual(wb);
+});

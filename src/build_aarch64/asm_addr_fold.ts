@@ -93,6 +93,20 @@ function may_write(line: string, reg: string): boolean {
 	return false;
 }
 
+// Instructions that write their first operand outright, with no
+// write-back: a full (x) or zero-extending (w) definition.
+const PLAIN_DEF_RE =
+	/^\s*(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|adrp|adr|csel|cset) ([xw])(\d+), (.*)$/;
+
+/** Whether `line` defines `reg` without reading it first. */
+function overwrites_unread(line: string, reg: string): boolean {
+	const m = PLAIN_DEF_RE.exec(line);
+	if (!m || m[3] !== reg.slice(1)) return false;
+	const rest = m[4];
+	if (/!\s*$|\], #/.test(rest)) return false;
+	return !mentions(rest, reg);
+}
+
 function offset_ok(bytes: number, k: number, op: string): boolean {
 	if (k >= 0 && k % bytes === 0 && k / bytes < 4096) return true;
 	// Unscaled form (ldur/stur) for a misaligned or small negative offset.
@@ -186,6 +200,14 @@ export function fold_address_arithmetic_lines(input: string[]): string[] {
 		const m = ADD_IMM_RE.exec(t);
 		if (!m) continue;
 		const [, , xA, xB, k1s] = m;
+		// An address the next instruction overwrites without reading
+		// (`add x0, x29, #16` then `ldr x0, [x29, #16]`) is dead outright.
+		const n = next_code(lines, i + 1);
+		if (n >= 0 && xA !== xB && overwrites_unread(lines[n], xA)) {
+			lines[i] = "";
+			changed = true;
+			continue;
+		}
 		if (xB === "sp" || xA === xB || xB === "x29") continue;
 		let k = i + 1;
 		let steps = 0;
