@@ -40,7 +40,6 @@ diagnostic problem, or a doc mismatch.
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
 | 31  | Low      | checker        | A func-typed variable can't be reassigned from a call                      |
-| 32  | Low      | checker        | `s?.length` on a `string?` is "Field not found"                            |
 | 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
 | 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
 | 35  | Low      | JS             | Format specs and string methods differ from native                         |
@@ -196,14 +195,6 @@ g = make_adder(2)        // Error: Expected a function name
 
 `g = (x, out int) => x * 2` is accepted. SPEC "Anonymous Functions" describes
 assigning a func-typed binding as a transfer.
-
-### 32. `s?.length` on a `string?`
-
-```
-var string? s = null
-s = ids("abc")
-Console.write("\{s?.length ?? -1}\n")    // Error: Field not found: length
-```
 
 ### 33. `List<func (int, out int)>()` reports an error inside `core/`
 

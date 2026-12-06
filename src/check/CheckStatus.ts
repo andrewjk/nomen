@@ -386,6 +386,9 @@ export default interface CheckStatus {
 	 * parameters through it.
 	 */
 	current_function?: FunctionNode;
+	/** Set while the guarded member read of a `?.` hop is checked: its base
+	 *  may be null by construction (the hop tests it first). */
+	in_null_chain_guard?: boolean;
 
 	/**
 	 * The struct/trait/enum/bitset whose members are currently being checked

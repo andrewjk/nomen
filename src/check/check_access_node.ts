@@ -162,7 +162,9 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 	if (
 		target_type.is_nullable &&
 		!is_nullable_scalar_type(target_type, status) &&
-		node.target.node_type !== "value"
+		node.target.node_type !== "value" &&
+		// The guarded read of a `?.` hop tolerates the null (its point).
+		!status.in_null_chain_guard
 	) {
 		const base_path = expr_to_string(node.target);
 		if (base_path && status.null_paths?.has(base_path)) {

@@ -48,10 +48,18 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 	// A nullable ARRAY (`Array<T>?` — null is the null pointer): every
 	// member (`.length`, `.at_or(i, d)`) is checked as an ordinary access on
 	// the non-null path, like a method-call hop.
-	if (target_type.is_nullable_array) {
+	// `s?.length` on a `string?` reads the built-in member the same way.
+	const nullable_string_member =
+		target_type.name === "string" &&
+		!!target_type.is_nullable &&
+		!target_type.is_array &&
+		node.access.node_type === "access_field";
+	if (target_type.is_nullable_array || nullable_string_member) {
 		const guarded = new AccessNode(node.start, node.target, node.access);
 		status.allow_null_value = true;
+		status.in_null_chain_guard = true;
 		const ok = check_access_node(guarded, status);
+		status.in_null_chain_guard = false;
 		status.allow_null_value = old_allow_null;
 		if (!ok) return false;
 		const member_type = node.access.type;

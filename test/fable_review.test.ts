@@ -681,4 +681,26 @@ func grow = (int n, out int[]) {
 			"Type mismatch in declaration: int (expected uint)",
 		]);
 	});
+
+	test("32: `s?.length` on a `string?`", async () => {
+		await build_and_check_output(
+			program(
+				`	var string? s = null
+	Console.write("\\{s?.length ?? -1} ")
+	s = ids("abc")
+	Console.write("\\{s?.length ?? -1} ")
+	const p = P(null)
+	const q = P("hello")
+	Console.write("\\{p.nick?.length ?? -1} \\{q.nick?.length ?? -1}")`,
+				`mv struct P {
+	mv string? nick
+}
+`,
+			),
+			"fable_32_nullable_string_length",
+			"-1 3 -1 5",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
