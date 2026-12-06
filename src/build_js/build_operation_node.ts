@@ -49,7 +49,7 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	}
 
 	if (op === "*" && kind_of(node.left_value) === "string") {
-		return `(${left}.repeat(Number(${right})))`;
+		return `(${left}.repeat(Math.max(0, Number(${right}))))`;
 	}
 
 	// Array concatenation (`[1, 2] + [3, 4]`) — JS `+` would stringify.

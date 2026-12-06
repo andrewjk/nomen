@@ -48,7 +48,6 @@ diagnostic problem, or a doc mismatch.
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
 | 13  | High     | library        | JSON decode drops the rest of an object after `1.5` or `2e3`               |
 | 14  | High     | aarch64, C     | `p?.nick ?? "none"` returns `""` when `nick` is null                       |
-| 15  | Medium   | aarch64, C, JS | `"ab" * n` with negative `n` crashes or hangs                              |
 | 16  | Medium   | aarch64        | `uint as float` converts as signed                                         |
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
 | 18  | Medium   | aarch64, C     | Interpolating a computed or nested array fails to link                     |
@@ -458,19 +457,6 @@ JS prints `[none]`; aarch64 and C print `[]`. SPEC "Nullable Chaining" says a fi
 member that is itself nullable joins the chain's null test.
 
 ## Medium
-
-### 15. `"ab" * n` with a negative `n`
-
-```
-const n = id(-2)
-const s = "ab" * n
-```
-
-Both native binaries die (SIGBUS on C); JS throws `RangeError: Invalid count value`.
-In `string.#op_mul` ([String.nm:297](../core/System/String.nm:297)) the C arm computes
-`str_len * (size_t)count + 1`, and the aarch64 arm loops on `cbz x22`, which a
-negative count never reaches. `string.repeat` already treats a count below 1 as `""`,
-and the SPEC says the same for array `*`.
 
 ### 16. aarch64: `uint as float` converts as signed
 

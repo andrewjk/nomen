@@ -293,12 +293,14 @@ pub mv struct string: Stringable, Hashable, Equatable {
 
 	/**
 	 * `s * count`: a new string holding `count` copies of `s` back to back.
+	 * A count below 1 gives `""`, like `repeat`.
 	 **/
 	pub func #op_mul = (self, int count, out string) {
 		#if META.arch == "c" {
 			#raw {
 				// Fat-string ABI: memcpy loop of the tracked stride. No strlen.
 				size_t str_len = self.len;
+				if (count < 0) count = 0;
 				size_t total = str_len * (size_t)count + 1;
 				char* buf = malloc(total);
 				char* p = buf;
@@ -319,6 +321,8 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				stp x24, x25, [sp, #-16]!
 				mov x21, x20            // self len (stride)
 				mov x22, x2             // count
+				cmp x22, #0
+				csel x22, x22, xzr, gt  // a count below 1 is 0
 				mul x23, x21, x22       // total bytes
 				add x0, x23, #1
 				bl _malloc
