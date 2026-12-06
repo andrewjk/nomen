@@ -362,6 +362,13 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 			return parse_switch(status);
 		}
 		case "{": {
+			// A missing condition (`if {`): the body's own brace, which the
+			// statement parser reports ("Expected {").
+			const before = status.tokens[status.i - 1]?.value;
+			if (before === "if" || before === "while" || before === "match" || before === "switch") {
+				const v = consume(status);
+				return new ValueNode(start, v);
+			}
 			// A brace can't start a value (there are no object literals).
 			// Skip the braced group so the rest of the file still parses as
 			// written, and stand a literal in for it.
