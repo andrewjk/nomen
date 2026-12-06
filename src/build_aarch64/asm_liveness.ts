@@ -289,6 +289,41 @@ export function set_tail_targets(s: Set<string>): void {
 	tail_set = s;
 }
 
+/** Per-function argument reads (asm_leaf_param_regs.ts's interprocedural
+ *  fixpoint), consulted by `bl F` / tail `b F` while it is set; null
+ *  otherwise (every argument register read). */
+let call_reads: Map<string, RegMask> | null = null;
+
+export function set_call_reads(m: Map<string, RegMask> | null): void {
+	call_reads = m;
+}
+
+/** Argument registers of symbols outside the text, as their `foreign func`
+ *  adapters pass them (build_foreign.ts registers them during codegen). */
+let foreign_reads = new Map<string, RegMask>();
+
+export function foreign_arg_reads(): Map<string, RegMask> {
+	return foreign_reads;
+}
+
+export function reset_foreign_arg_reads(): void {
+	foreign_reads = new Map();
+}
+
+/** Record that `symbol` reads `names` (merged with any earlier record). */
+export function register_foreign_arg_reads(symbol: string, names: string[]): void {
+	const m = mask_from_names(names);
+	const prev = foreign_reads.get(symbol);
+	if (prev) mask_or(prev, m);
+	else foreign_reads.set(symbol, m);
+}
+
+function args_of(instr: AsmInstruction): RegMask {
+	if (!call_reads) return BL_ARG;
+	const t = instr.operands[0];
+	return (t && t.kind === "label" && call_reads.get(t.name)) || BL_ARG;
+}
+
 /** Whether `instr` is a tail call: a `b` / `b.cc` to a registered target. */
 export function is_tail_jump(instr: AsmInstruction): boolean {
 	if (tail_set.size === 0) return false;
@@ -306,12 +341,13 @@ export function transfer_mask(
 	const op = instr.op;
 	if (op === "bl" || op === "blr") {
 		mask_andnot(live, BL_KILL);
+		const args = op === "bl" ? args_of(instr) : BL_ARG;
 		if (exclude_args) {
-			live[0] |= BL_ARG[0] & ~exclude_args[0];
-			live[1] |= BL_ARG[1] & ~exclude_args[1];
-			live[2] |= BL_ARG[2] & ~exclude_args[2];
+			live[0] |= args[0] & ~exclude_args[0];
+			live[1] |= args[1] & ~exclude_args[1];
+			live[2] |= args[2] & ~exclude_args[2];
 		} else {
-			mask_or(live, BL_ARG);
+			mask_or(live, args);
 		}
 		// An indirect call reads its target register.
 		if (op === "blr") mask_or(live, reads_mask(instr));
@@ -320,12 +356,13 @@ export function transfer_mask(
 	if ((op === "b" || op.startsWith("b.")) && is_tail_jump(instr)) {
 		// Taken, the callee reads its arguments and nothing of ours lives
 		// on; a conditional one also falls through.
+		const args = args_of(instr);
 		if (op === "b") {
-			live[0] = BL_ARG[0];
-			live[1] = BL_ARG[1];
-			live[2] = BL_ARG[2];
+			live[0] = args[0];
+			live[1] = args[1];
+			live[2] = args[2];
 		} else {
-			mask_or(live, BL_ARG);
+			mask_or(live, args);
 		}
 		return;
 	}

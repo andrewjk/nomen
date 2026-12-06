@@ -1,5 +1,15 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
-import { tail_targets } from "./asm_liveness.ts";
+import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
+import {
+	compute_live_in,
+	foreign_arg_reads,
+	MASK_WORDS,
+	mask_from_names,
+	type RegMask,
+	set_call_reads,
+	tail_targets,
+	xw_live,
+} from "./asm_liveness.ts";
 /**
  * Leaf read-only slot registers.
  *
@@ -67,20 +77,102 @@ const SPARE_REGS = [
 ];
 const SAVE_RE = /^str (x2[3-8]), \[sp, #-16\]!$/;
 
-/** Whether [start, end) holds a tail call. Its callee may read an argument
- *  register (x0–x8) the function passes through without naming, so those
- *  are no spares there. */
-function has_tail_call(lines: string[], start: number, end: number): boolean {
+const ARG_REGS = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"];
+const ALL_ARGS = mask_from_names([...ARG_REGS, ...ARG_REGS.map((r) => `d${r.slice(1)}`)]);
+const FP_ARGS = mask_from_names(ARG_REGS.map((r) => `d${r.slice(1)}`));
+
+/** The argument registers (x0–x8) a tail call in [start, end) may hand its
+ *  callee untouched: those the callee may read (module_arg_reads). The
+ *  function must not use them as spares — it may pass one through without
+ *  naming it. */
+function tail_arg_reads(lines: string[], start: number, end: number): string[] {
 	const targets = tail_targets();
-	if (targets.size === 0) return false;
+	if (targets.size === 0) return [];
+	const out = new Set<string>();
 	for (let i = start; i < end; i++) {
 		const m = /^b ([\w.$]+)$/.exec(lines[i].trim());
-		if (m && targets.has(m[1])) return true;
+		if (!m || !targets.has(m[1])) continue;
+		const reads = module_arg_reads(lines).get(m[1]);
+		for (const r of reads ?? ARG_REGS) out.add(r);
 	}
-	return false;
+	return [...out];
 }
 
-const ARG_REGS = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"];
+// Per program text: the passes edit lines in place, never shifting them, and
+// renaming a function's spares changes none of the argument registers it
+// reads.
+const arg_reads_cache = new WeakMap<string[], Map<string, string[]>>();
+
+/**
+ * The argument registers each function in the text may read: the least
+ * fixpoint of its entry liveness with each `bl F` / tail `b F` reading F's
+ * current set — every function starts reading none, and the sets grow until
+ * they agree. A call outside the text, `blr`, and a body the CFG can't model
+ * read every argument register; FP arguments are always taken as read.
+ */
+function module_arg_reads(lines: string[]): Map<string, string[]> {
+	const cached = arg_reads_cache.get(lines);
+	if (cached) return cached;
+	const funcs: { name: string; a: ReturnType<typeof analyze_cfg> }[] = [];
+	for (let i = 1; i < lines.length; i++) {
+		const m = /^([\w.$]+):$/.exec(lines[i].trim());
+		if (!m) continue;
+		// A function entry: `.p2align` above it, past `.globl` lines.
+		let q = i - 1;
+		while (q > 0 && (lines[q].trim() === "" || lines[q].trim().startsWith(".globl"))) q--;
+		if (!lines[q].trim().startsWith(".p2align")) continue;
+		let end = i + 1;
+		while (end < lines.length) {
+			const t = lines[end].trim();
+			if (t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text")) break;
+			end++;
+		}
+		funcs.push({ name: m[1], a: analyze_cfg(lines.slice(i, end).join("\n")) });
+	}
+	const masks = new Map<string, RegMask>();
+	for (const f of funcs) {
+		const m = new Uint32Array(MASK_WORDS);
+		if (f.a && f.a.blocks.length > 0) m[2] = FP_ARGS[2];
+		else m.set(ALL_ARGS);
+		masks.set(f.name, m);
+	}
+	// Symbols outside the text with a known signature (foreign adapters'
+	// targets); any other outside callee reads every argument register.
+	for (const [name, m] of foreign_arg_reads()) {
+		if (!masks.has(name)) masks.set(name, m.slice());
+	}
+	set_call_reads(masks);
+	try {
+		let changed = true;
+		for (let round = 0; changed; round++) {
+			if (round > 30) {
+				for (const m of masks.values()) m.set(ALL_ARGS);
+				break;
+			}
+			changed = false;
+			for (const f of funcs) {
+				if (!f.a || f.a.blocks.length === 0) continue;
+				const li = compute_live_in(f.a)[0];
+				const m = masks.get(f.name)!;
+				const x = (li[0] | li[1]) & ALL_ARGS[0];
+				if ((m[0] | x) !== m[0]) {
+					m[0] |= x;
+					changed = true;
+				}
+			}
+		}
+	} finally {
+		set_call_reads(null);
+	}
+	const out = new Map<string, string[]>();
+	for (const [name, m] of masks)
+		out.set(
+			name,
+			ARG_REGS.filter((r) => xw_live(m, r)),
+		);
+	arg_reads_cache.set(lines, out);
+	return out;
+}
 const MEM_RE = /\[x29(?:, #(-?\d+))?\]/;
 
 /** Byte width of a memory access through its first register operand. */
@@ -107,7 +199,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		if (/^(add|sub|mov)\s+[xw]\d+, x29\b/.test(t)) return false;
 		for (const m of t.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
 	}
-	if (has_tail_call(lines, start, end)) for (const r of ARG_REGS) used.add(r);
+	for (const r of tail_arg_reads(lines, start, end)) used.add(r);
 	// Slot accesses: offset → line indices, with the access shape.
 	type Access = {
 		line: number;
@@ -366,7 +458,7 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 		for (const m of t.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
 	}
 	if (depth !== 0) return false;
-	if (has_tail_call(lines, start, end)) for (const r of ARG_REGS) used.add(r);
+	for (const r of tail_arg_reads(lines, start, end)) used.add(r);
 	// A spare for every saved register.
 	const rename = new Map<string, string>();
 	// x16/x17 join the pool: this runs after loop promotion, the pass that

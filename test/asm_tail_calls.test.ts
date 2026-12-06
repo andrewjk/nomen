@@ -4,7 +4,12 @@ import {
 	drop_leaf_frames_lines,
 	drop_self_moves_lines,
 } from "../src/build_aarch64/asm_leaf_param_regs";
-import { set_tail_targets, tail_targets } from "../src/build_aarch64/asm_liveness";
+import {
+	register_foreign_arg_reads,
+	reset_foreign_arg_reads,
+	set_tail_targets,
+	tail_targets,
+} from "../src/build_aarch64/asm_liveness";
 import { tail_calls_lines } from "../src/build_aarch64/asm_tail_calls";
 import build_and_check_output from "./build_and_check_output";
 
@@ -12,7 +17,10 @@ import build_and_check_output from "./build_and_check_output";
 // (asm_tail_calls.ts); a call-free function with no frame slot left drops
 // its frame (asm_leaf_param_regs.ts drop_leaf_frames_lines).
 
-afterEach(() => set_tail_targets(new Set()));
+afterEach(() => {
+	set_tail_targets(new Set());
+	reset_foreign_arg_reads();
+});
 
 const CALLEE = [".p2align 2", "g:", "ret"];
 
@@ -84,6 +92,55 @@ test("frameless leaves -- a slot-free leaf drops its frame and renames its park"
 	expect(f).toContain("ldr x0, [x15, #8]");
 	expect(f).toContain("b g");
 	expect(f).toContain("ret");
+});
+
+// A frameless tail-calling leaf whose callee is `g2`, with `g2`'s body given.
+function with_callee(callee: string[]): string[] {
+	const lines = [
+		".p2align 2",
+		".globl f",
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"str x19, [sp, #-16]!",
+		"mov x19, x0",
+		"mov x29, sp",
+		"mov x15, #1",
+		"mov x14, #1",
+		"mov x13, #1",
+		"mov x12, #1",
+		"mov x11, #1",
+		"mov x10, #1",
+		"mov x9, #1",
+		"mov x16, #1",
+		"mov x17, #1",
+		"mov x0, x19",
+		"ldr x19, [sp], #16",
+		"ldp x29, x30, [sp], #16",
+		"b g2",
+		".p2align 2",
+		"g2:",
+		...callee,
+	];
+	tail_targets().add("g2");
+	return code(drop_leaf_frames_lines(lines));
+}
+
+test("frameless leaves -- an argument register the callee never reads is a spare", () => {
+	// x9–x17 are taken; g2 reads only x0, so x7 (the first argument-register
+	// spare) may park \`self\`.
+	const out = with_callee(["add x0, x0, #1", "ret"]);
+	expect(out).toContain("mov x7, x0");
+	expect(out.join("\n")).not.toMatch(/x19|x29/);
+});
+
+test("frameless leaves -- an argument the callee passes on stays reserved", () => {
+	// g2 hands x0–x7 to a foreign symbol: f might pass them through unnamed,
+	// so they are no spares, but x8 is.
+	register_foreign_arg_reads("_ext", ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]);
+	expect(with_callee(["bl _ext", "ret"])).toContain("mov x8, x0");
+	// An unknown outside callee reads every argument register: no spare left.
+	reset_foreign_arg_reads();
+	expect(with_callee(["bl _unknown", "ret"])).toContain("str x19, [sp, #-16]!");
 });
 
 test("frameless leaves -- a frame slot, a call or an FP save keeps the frame", () => {

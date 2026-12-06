@@ -3,6 +3,7 @@ import emission_label from "../build_common/emission_label.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import StructNode from "../nodes/StructNode.ts";
+import { register_foreign_arg_reads } from "./asm_liveness.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 
 /**
@@ -67,6 +68,21 @@ export default function build_foreign(
 	}
 	emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
 	emit_asm(status, `mov x29, sp\n`);
+
+	// What the wrapped symbol reads, for the asm passes' call liveness
+	// (asm_leaf_param_regs.ts): a variadic one may read anything.
+	if (!node.params.some((p) => p.is_variadic)) {
+		const reads = use_float
+			? ["d0"]
+			: node.params
+					.map((_p, i) => `x${i}`)
+					.concat(
+						node.params.some((p) => p.type.name.startsWith("float"))
+							? ["d0", "d1", "d2", "d3"]
+							: [],
+					);
+		register_foreign_arg_reads(symbol, reads);
+	}
 
 	if (use_float) {
 		// (float x) -> symbol(d0); bits arrive in x0.

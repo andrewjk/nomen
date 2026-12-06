@@ -20,6 +20,7 @@ import {
 	drop_self_moves_lines,
 	keep_leaf_slots_in_registers_lines,
 } from "./build_aarch64/asm_leaf_param_regs.ts";
+import { reset_foreign_arg_reads } from "./build_aarch64/asm_liveness.ts";
 import {
 	convert_float_selects_lines,
 	eliminate_duplicate_fpr_loads_lines,
@@ -127,6 +128,7 @@ export default function build(
 		system_defines_weak_runtime?: boolean;
 	} = {},
 ): BuildResult {
+	reset_foreign_arg_reads();
 	const checked_arch = (root as RootNode).checked_arch;
 	if (checked_arch && checked_arch !== (options.arch ?? "c")) {
 		throw new Error(
