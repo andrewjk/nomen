@@ -32,12 +32,11 @@ diagnostic problem, or a doc mismatch.
 
 ## Summary
 
-| #   | Severity | Backends       | Finding                                                                    |
-| --- | -------- | -------------- | -------------------------------------------------------------------------- |
+| #   | Severity | Backends | Finding |
+| --- | -------- | -------- | ------- |
 
 ## High
 
 ## Medium
 
 ## Low
-
