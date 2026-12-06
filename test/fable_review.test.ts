@@ -739,4 +739,26 @@ func run = (func (int, out int) f, out int) {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("28: generic `T[]` parameter takes a named array", async () => {
+		await build_and_check_output(
+			program(
+				`	const xs = [id(7), 8]
+	const fs = [1.5, 2.5]
+	const ps = [P(id(3)), P(4)]
+	const p = first(ps, P(0))
+	Console.write("\\{first(xs, 0)} \\{first(fs, 0.0)} \\{p.x} \\{first([9, 8], 0)} \\{count(xs)} \\{count(ps)}")`,
+				`struct P {
+	var int x
+}
+func first<T> = (T[] xs, T fallback, out T) => xs.at_or(0, fallback)
+func count<T> = (T[] xs, out int) => xs.length
+`,
+			),
+			"fable_28_generic_array_param",
+			"7 1.5 3 9 2 2",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

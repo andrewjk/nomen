@@ -3821,7 +3821,12 @@ function specialize_function(
 				generic_func.type_params.includes(param.type.name) &&
 				!substitution.has(param.type.name)
 			) {
-				const arg_type = infer_arg_type(arg, status);
+				let arg_type = infer_arg_type(arg, status);
+				// A `T[]` slot binds T to the ELEMENT of an array argument
+				// (`first(xs, 0)` for `const xs = [7, 8]`), not to the array.
+				if (param.type.is_array && arg_type.is_array) {
+					arg_type = array_element_type(arg_type);
+				}
 				if (arg_type.name && !type_contains_unresolved_param(arg_type, status)) {
 					// Flatten a container argument to its mono name
 					// (`StableList<Item>` -> `StableList_Item`): a bare `T`
@@ -4776,4 +4781,13 @@ export function bind_and_check_trait_defaults(
 		bound.scope = struct;
 		check_function_node(bound, bound_status);
 	}
+}
+
+/** The element type of an array type: the inner array for a nested one. */
+function array_element_type(type: Type): Type {
+	if (type.elem) return type.elem;
+	const elem = new Type(type.name);
+	elem.type_args = type.type_args;
+	elem.is_nullable = type.is_nullable;
+	return elem;
 }

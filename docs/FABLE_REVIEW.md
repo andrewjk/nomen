@@ -37,7 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
-| 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
 | 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
 | 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
@@ -157,21 +156,6 @@ checker should reject the `List` form or the backends should agree.
 ## Medium
 
 ## Low
-
-### 28. Generic `T[]` parameter mis-infers `T` from a named array
-
-```
-func first<T> = (T[] xs, T fallback, out T) => xs.at_or(0, fallback)
-
-func main = () {
-	const xs = [7, 8]
-	const f = first(xs, 0)
-}
-```
-
-`Type mismatch in return: Array<int> (expected _Wrap_Arr_int)`, plus three more errors
-that name the internal `_Wrap_Arr_int`. Passing the literal directly
-(`first([7, 8], 0)`) compiles.
 
 ### 29. `List<[int, string]>` can't take a `[int, string]`
 
