@@ -131,6 +131,31 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	// numbers here, so the store is a copy (no ownership to transfer).
 	// `TV_IS_NUMBER` is a per-instantiation constant like `TV_TAKES_OWNERSHIP`.
 	pub func add = (ref self { keys, used, values }, mv TK key, TV amount) {
+		// The hit path makes no call: a key already present is probed and
+		// its value bumped in place. Everything that can call (the first
+		// allocation, growth, the insert) is `add_insert`, reached last, so
+		// key and amount never have to survive a call here.
+		const int cap = self.keys.cap
+		if cap > 0 {
+			var uint32 h = (key.hash() as uint32) | 2147483648
+			var int idx = self.find_slot(key, h, cap)
+			if self.used.load_u32(idx) != 0 {
+				// Folded per instantiation: a map whose values aren't numbers
+				// keeps only the panic arm, so its C/asm never mentions `+`
+				// on them.
+				if TV_IS_NUMBER {
+					self.values.store(idx, self.values.load(idx) + amount)
+				} else {
+					panic("Map.add needs number values")
+				}
+				return
+			}
+		}
+		self.add_insert(mv key, amount)
+	}
+
+	// `add`'s miss path: the same preamble and key insert as `set`.
+	internal func add_insert = (ref self { keys, used, values }, mv TK key, TV amount) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			cap = self.keys.alloc(8)
@@ -143,24 +168,14 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		}
 		var uint32 h = (key.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(key, h, cap)
-		if self.used.load_u32(idx) == 0 {
-			self.used.store_u32(idx, h)
-			if TK_TAKES_OWNERSHIP {
-				self.keys.store_take(idx, key)
-			} else {
-				self.keys.store(idx, key)
-			}
-			self.values.store(idx, amount)
-			self.length += 1
+		self.used.store_u32(idx, h)
+		if TK_TAKES_OWNERSHIP {
+			self.keys.store_take(idx, key)
 		} else {
-			// Folded per instantiation: a map whose values aren't numbers keeps
-			// only the panic arm, so its C/asm never mentions `+` on them.
-			if TV_IS_NUMBER {
-				self.values.store(idx, self.values.load(idx) + amount)
-			} else {
-				panic("Map.add needs number values")
-			}
+			self.keys.store(idx, key)
 		}
+		self.values.store(idx, amount)
+		self.length += 1
 	}
 
 	// The IN-PLACE STORE primitive — the write-side sibling of `get_ptr`.
