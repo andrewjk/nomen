@@ -54,6 +54,7 @@ import {
 import { hoist_heap_array_literal, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import is_place from "./utils/is_place.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
+import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
 	borrowed_param_transfer_error,
 	deref_value_struct,
@@ -1076,6 +1077,11 @@ export default function check_assignment_node(
 	// EXCEPTION: a store into an OWNING-TYPED field (`self.art = owned`) is a
 	// TRANSFER — ownership follows the field's type (B5) — so the copy rule
 	// does not apply; the borrow rejection below governs instead.
+	// A null chain ending in an owning field (`r = h?.q`) copies it out.
+	if (!is_compound && !assign.swap) {
+		const chain_message = null_chain_field_copy_error(assign.right_value, status);
+		if (chain_message) add_error(status, chain_message, assign.right_value.start);
+	}
 	const lhs_is_owning_field_store =
 		assign.left_value.node_type === "access" &&
 		(assign.left_value as AccessNode).access.node_type === "access_field" &&

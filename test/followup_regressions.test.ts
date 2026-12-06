@@ -2485,4 +2485,57 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	// `h?.p` on an owning field copied its bytes out (the plain `h.p` is
+	// rejected), so both the copy and `h` freed them. It must be spelled.
+	describe("null chain through an owning field", () => {
+		const decls = `mv struct Named {
+	mv string name
+}
+mv struct H {
+	mv Named? p
+	mv Named q
+	mv string s
+}
+func get = (bool b, out H?) {
+	if b {
+		return H(Named("a" + "b"), Named("c" + "d"), "e" + "f")
+	}
+	return null
+}
+`;
+		test("the copy is rejected", () => {
+			const parsed = parse_program(`${decls}func f = () {
+	const h = get(true)
+	const p = h?.p
+	var r = Named("x")
+	r = h?.q
+}`);
+			expect(parsed.errors.map((e) => e.message)).toEqual([
+				"cannot copy 'Named' out of field 'p' by value — it owns heap resources; use ?.copy()",
+				"cannot copy 'Named' out of field 'q' by value — it owns heap resources; use ?.copy()",
+			]);
+		});
+
+		test("?.copy() reads it out", async () => {
+			await build_and_check_output(
+				`import System
+${decls}
+pub func main = () {
+	const h = get(true)
+	const p = h?.p?.copy()
+	const q = h?.q?.copy()
+	const s = h?.s
+	const g = get(false)
+	const n = g?.p?.copy()
+	Console.write("\\{p?.name ?? "-"} \\{q?.name ?? "-"} \\{s ?? "-"} \\{n?.name ?? "-"}")
+}
+`,
+				"null_chain_owning_field_copy",
+				"ab cd ef -",
+				true,
+				{ audit: true, js: true },
+			);
+		});
+	});
 });

@@ -45,6 +45,7 @@ import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
+import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
 	borrowed_param_transfer_error,
 	deref_value_struct,
@@ -998,6 +999,12 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					decl.value.start,
 				);
 			}
+		}
+		// The chained form (`const q = h?.p`) copies the field out just the
+		// same; it has no swap, so the copy must be spelled (`h?.p?.copy()`).
+		if (!is_ref_keyword) {
+			const chain_message = null_chain_field_copy_error(decl.value, status);
+			if (chain_message) add_error(status, chain_message, decl.value!.start);
 		}
 		// Copying a mv struct out of a field (`var X b = obj.field`)
 		// duplicates the backing pointer; the field must be moved out with a swap

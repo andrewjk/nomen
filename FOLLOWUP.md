@@ -964,45 +964,6 @@ use x19–x22 unwrapped (method `self`, argument pointers, struct params), so
 the functions that qualify are the cold ones. A real gain needs the
 emitter's ABI/scratch use of x19–x22 moved elsewhere first.
 
-## Inferred binding of a `ref` struct parameter aliases it
-
-Seen while fixing the scalar case (`var i = pos` over `ref int pos` now
-copies — `drop_inferred_scalar_ref` in `src/check/check_declaration_node.ts`).
-The struct case is still an alias on both backends:
-
-```
-func bump_struct = (ref P p, out int) {
-	var c = p
-	c.x += 1
-	return c.x * 100 + p.x   // prints 606 with p.x = 5; a copy gives 605
-}
-```
-
-The inferred type keeps `is_ref`, so `c` binds the caller's struct. A copy
-(or, for `mv` structs, the "copy must be spelled" error that element reads
-get) is presumably the intended semantics; the scalar fix was limited to
-scalars because a struct copy needs the copy_on_bind / owned-field
-machinery decided per struct kind.
-
-## Nullable owning structs as array elements (`Named?[]`)
-
-Arrays of nullable elements store the `_Wrap_<T>_opt` wrapper struct per
-slot (`wrap_nullable_array_elements` in `src/check/utils/generic_arg_wrap.ts`).
-A nullable struct that owns heap memory (`mv struct Named { mv string name }`)
-is rejected there (and in `List<Named?>.to_array()`), because two wrapper
-paths are unsound for it:
-
-- reading one back out stale-frees on aarch64: `const n = l.at_or(0, null)`
-  on a `List<Named?>` (or an `Array<Named?>`), then `n?.name`, frees the
-  slot's string twice;
-- an aarch64 stack-array literal of them (`var Named?[] ns = [Named("ab"), null]`)
-  crashes: the per-element nullable-field destroy reads every element's
-  `value_has` at the first element's offset, and the folded `"a" + "b"`
-  argument reaches `Named_init` as a rodata pointer.
-
-Value structs, strings, scalars, enums and bitsets are fine. Fix the two
-paths, then drop the `type_owns_heap` rejections.
-
 ## Nullable-element slots carry a vtable word
 
 An `int?[]` slot is the wrapper struct, so it carries every struct's leading
