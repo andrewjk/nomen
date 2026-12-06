@@ -4673,8 +4673,8 @@ function build_int_array_to_string(node: AccessNode, target_type: Type, status: 
 		// Load element
 		const offset = i * element_size;
 		if (element_size === 1) {
+			// `ldrb` zero-extends into x0 already.
 			emit_asm(status, `ldrb w0, [x19, #${offset}]\n`);
-			emit_asm(status, `uxtb w0, w0\n`);
 		} else {
 			emit_asm(status, `ldr x0, [x19, #${offset}]\n`);
 		}

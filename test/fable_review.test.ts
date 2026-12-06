@@ -236,4 +236,15 @@ func u32 = (uint32 x, out uint32) => x
 			{ audit: true, js: true },
 		);
 	});
+
+	test("20: interpolating a bool[]", async () => {
+		await build_and_check_output(
+			program(`	const bl = [true, false]
+	Console.write("\\{bl}")`),
+			"fable_20_bool_array_interpolation",
+			"truefalse",
+			true,
+			{ audit: true },
+		);
+	});
 });

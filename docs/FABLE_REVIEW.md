@@ -47,7 +47,6 @@ diagnostic problem, or a doc mismatch.
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
 | 18  | Medium   | aarch64, C     | Interpolating a computed or nested array fails to link                     |
 | 19  | Medium   | aarch64, C     | Array literal inside an interpolation fails to build                       |
-| 20  | Medium   | aarch64        | Interpolating a `bool[]` emits an unknown mnemonic                         |
 | 21  | Medium   | aarch64        | Exponent float literal inside an interpolation fails to assemble           |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
@@ -374,17 +373,6 @@ Console.write("\{[1.5, 2.5]} \{["x", "yy"]} \{['a', 'b']}\n")
 
 C emits `float_to_string({1.5, 2.5}[_i])` ("expected expression"). aarch64 reports
 `asm: unparseable instruction [in _main] — 1.5, 2.5`.
-
-### 20. aarch64: interpolating a `bool[]`
-
-```
-const bl = [true, false]
-Console.write("\{bl}\n")
-```
-
-`asm: unknown mnemonic 'uxtb' [in _main] — uxtb w0, w0`. The instruction is emitted at
-[build_access_node.ts:4677](../src/build_aarch64/build_access_node.ts:4677) but the
-built-in assembler doesn't know it. C prints `truefalse`.
 
 ### 21. aarch64: exponent float literal inside an interpolation
 
