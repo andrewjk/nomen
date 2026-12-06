@@ -338,3 +338,22 @@ export function borrowed_param_transfer_error(
 		`'mv' at the call site), or .copy() it`
 	);
 }
+
+/** A value struct (not a class or simple type): bound and assigned by copy. */
+export function is_value_struct(type: Type, status: CheckStatus): boolean {
+	const name = type.type_args?.length ? mono_type_name(type) : type.name;
+	const st = status.structs.findLast((s) => s.name === name || s.name === type.name);
+	return !!st && !st.is_class && !st.is_simple_type;
+}
+
+/**
+ * `type` without its `ref` when it names a value struct: a plain binding or
+ * assignment from a `ref` source (`var c = p` over `ref Named p`) is a copy,
+ * so the owning-copy rules see the struct itself.
+ */
+export function deref_value_struct(type: Type, status: CheckStatus): Type {
+	if (!type.is_ref || type.is_array || !is_value_struct(type, status)) return type;
+	const t = Object.assign(new Type(type.name), type);
+	t.is_ref = false;
+	return t;
+}

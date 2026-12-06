@@ -1,6 +1,7 @@
-import { test } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import parse_with_imports from "./parse_with_imports";
 
 // An inferred binding of a `ref` scalar parameter (`var i = pos` over
 // `ref int pos`) copies the value, like the annotated `var int i = pos`.
@@ -58,4 +59,47 @@ pub func main = () {
 		true,
 		{ js: true, audit: true },
 	);
+});
+
+// The same holds for a value struct (`var c = p` over `ref P p`); an owning
+// struct's copy from a `ref` source must be spelled, like any bare copy.
+test("an inferred copy of a ref struct is a value copy", async () => {
+	await build_and_check_output(
+		`import System
+
+struct P {
+	var int x
+}
+
+func bump = (ref P p, out int) {
+	var c = p
+	c.x += 1
+	return c.x * 100 + p.x
+}
+
+pub func main = () {
+	var p = P(5)
+	Console.write_line(bump(ref p).to_string())
+}
+`,
+		"ref_struct_inferred_copy",
+		"605\n",
+		true,
+		{ js: true, audit: true },
+	);
+});
+
+test("copying an owning struct out of a ref param must be spelled", () => {
+	const parsed = parse_with_imports(`mv struct Named {
+	mv string name
+}
+func f = (ref Named n) {
+	var a = n
+	var Named b = n
+	var c = Named("x")
+	c = n
+	var d = n.copy()
+}`);
+	const msg = "cannot copy 'Named' by value — it owns heap resources; use .copy() or mv";
+	expect(parsed.errors.map((e) => e.message)).toEqual([msg, msg, msg]);
 });

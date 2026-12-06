@@ -47,10 +47,12 @@ import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import {
 	borrowed_param_transfer_error,
+	deref_value_struct,
 	enclosing_function_param,
 	is_class_type,
 	is_owning_struct_type,
 	is_owning_struct_type_requiring_move,
+	is_value_struct,
 } from "./utils/ownership.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -104,13 +106,20 @@ function track_ctor_null_paths(decl: DeclarationNode, status: CheckStatus) {
 }
 
 /**
- * An inferred plain binding of a `ref` scalar (`var i = pos` over `ref int
- * pos`) is a copy of the value, exactly like the annotated `var int i =
- * pos`: the inferred type must not inherit the source's `ref`, or the
- * binding becomes an alias (and on aarch64 holds the pointer as its value).
+ * An inferred plain binding of a `ref` scalar or value struct (`var i = pos`
+ * over `ref int pos`, `var c = p` over `ref P p`) is a copy of the value,
+ * exactly like the annotated `var int i = pos`: the inferred type must not
+ * inherit the source's `ref`, or the binding becomes an alias (and on
+ * aarch64 holds the pointer as its value). An owning struct's copy is then
+ * rejected like any other bare copy ("use .copy() or mv").
  */
-function drop_inferred_scalar_ref(decl: DeclarationNode, is_ref_keyword: boolean): void {
-	if (is_ref_keyword || !decl.type.is_ref || !is_scalar_type(decl.type.name)) return;
+function drop_inferred_value_ref(
+	decl: DeclarationNode,
+	is_ref_keyword: boolean,
+	status: CheckStatus,
+): void {
+	if (is_ref_keyword || !decl.type.is_ref || decl.type.is_array) return;
+	if (!is_scalar_type(decl.type.name) && !is_value_struct(decl.type, status)) return;
 	decl.type = clone_type(decl.type);
 	decl.type.is_ref = false;
 }
@@ -383,7 +392,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
-				drop_inferred_scalar_ref(decl, is_ref_keyword);
+				drop_inferred_value_ref(decl, is_ref_keyword, status);
 			} else if (decl.type.is_array && decl.value.node_type === "array") {
 				const value_type = type_from_value_node(decl.value, status);
 				if (value_type.is_array && value_type.length) {
@@ -653,7 +662,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
-				drop_inferred_scalar_ref(decl, is_ref_keyword);
+				drop_inferred_value_ref(decl, is_ref_keyword, status);
 				// A constructor call inside a generic body defers (see the
 				// type_params deferral in check_function_call_node), leaving the
 				// call's type unstamped — so inference would come up empty. Stamp
@@ -947,7 +956,9 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		// A `ref` binding is an alias, spelled (Phase A) — never a copy; the
 		// alias classification below owns it.
 		if (decl.value?.node_type === "value" && !decl.value.is_moved && !is_ref_keyword) {
-			const val_type = type_from_value_node(decl.value, status);
+			// A `ref` source (`var c = p` over `ref Named p`) is copied all
+			// the same: the binding is not an alias (drop_inferred_value_ref).
+			const val_type = deref_value_struct(type_from_value_node(decl.value, status), status);
 			// D3: a string LITERAL (or null) is a fresh value, not a copy of an
 			// existing binding — the mv-type copy rule below must not fire
 			// on it. (For structs this shape is unreachable: a constructor is a

@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: `var i = pos` over a `ref int` (or other scalar) param copies the value instead of aliasing it
+Fix: `var c = p` over a `ref` param copies instead of aliasing (owning structs need `.copy()`)

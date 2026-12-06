@@ -56,6 +56,7 @@ import is_place from "./utils/is_place.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import {
 	borrowed_param_transfer_error,
+	deref_value_struct,
 	enclosing_function_param,
 	is_class_type,
 	is_owning_struct_type,
@@ -1086,7 +1087,8 @@ export default function check_assignment_node(
 		assign.right_value.node_type === "value" &&
 		!assign.right_value.is_moved
 	) {
-		const rhs_type = type_from_value_node(assign.right_value, status);
+		// A `ref` source is copied all the same (deref_value_struct).
+		const rhs_type = deref_value_struct(type_from_value_node(assign.right_value, status), status);
 		// D3: a string LITERAL (or null) RHS is a fresh value, not a copy of
 		// an existing binding — the mv-type copy rule must not fire on it.
 		const raw = (assign.right_value as ValueNode).value;
