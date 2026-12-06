@@ -39,6 +39,7 @@ import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts"
 import { forward_stores_to_loads_lines } from "./build_aarch64/asm_store_forward.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
+import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
 import { reset_decl_const_counters } from "./build_aarch64/build_declaration_node.ts";
@@ -846,6 +847,8 @@ export default function build(
 		step(keep_call_slots_in_registers_lines);
 		step(coalesce_copies_lines);
 		step(eliminate_dead_cycle_moves_lines);
+		// The forwarding and register rounds above leave stores nothing reads.
+		step(eliminate_dead_fp_values_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the
@@ -873,6 +876,11 @@ export default function build(
 		// register the passes above left with no use (loop-promotion claims
 		// that coalescing and dead-move removal emptied) drops with its
 		// restores. Runs last, once the final register uses are known.
+		// Compare-with-zero branches — `cmp xN, #0` + `b.eq` → `cbz`, a
+		// single-bit mask → `tbz`, and a constant that runs into a zero test
+		// takes that test's branch (see asm_zero_branch.ts). After every
+		// pass that reads the cmp/b.cond shape.
+		step(zero_branch_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one
 		// `stp`, their pops one `ldp` (see asm_pair_saves.ts). Last, so

@@ -52,8 +52,8 @@ test("a write to an address register ends the scan", () => {
 	expect(run(wb)).toEqual(wb);
 });
 
-test("labels, calls and branches end the scan", () => {
-	for (const mid of ["L1:", "bl _f", "b.eq L2", "cbz x7, L2", "ret"]) {
+test("labels, calls and unconditional branches end the scan", () => {
+	for (const mid of ["L1:", "bl _f", "b L2", "ret"]) {
 		const lines = ["str x3, [x29, #16]", mid, "ldr x5, [x29, #16]"];
 		expect(run(lines)).toEqual(lines);
 	}
@@ -88,4 +88,38 @@ test("an overlapping frame store or a non-frame store still blocks forwarding", 
 		const lines = ["str x19, [x29, #176]", mid, "ldr x4, [x29, #176]"];
 		expect(run(lines)).toEqual(lines);
 	}
+});
+
+test("the scan goes down a conditional branch's fall-through", () => {
+	const lines = [
+		"f:",
+		"str x0, [x29, #136]",
+		"cmp x0, #9",
+		"b.ls L1",
+		"ldr x1, [x29, #136]",
+		"cmp x1, #46",
+		"beq L1",
+		"ldr x1, [x29, #136]",
+		"cbz x2, L1",
+		"ldr x3, [x29, #136]",
+		"L1:",
+		"ldr x4, [x29, #136]",
+		"ret",
+	];
+	const out = run(lines);
+	expect(out).toEqual([
+		"f:",
+		"str x0, [x29, #136]",
+		"cmp x0, #9",
+		"b.ls L1",
+		"mov x1, x0",
+		"cmp x1, #46",
+		"beq L1",
+		"mov x1, x0",
+		"cbz x2, L1",
+		"mov x3, x0",
+		"L1:",
+		"ldr x4, [x29, #136]",
+		"ret",
+	]);
 });

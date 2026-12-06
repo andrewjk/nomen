@@ -20,8 +20,9 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  * - the store's register and every register in the address keep their
  *   values (exact defs, write-back bases included), so the address names
  *   the same location and the register still holds the stored bits;
- * - control stays on the straight line: labels, directives, branches,
- *   returns and unparsed lines end the scan.
+ * - control stays on the straight line: labels, directives, unconditional
+ *   branches, returns and unparsed lines end the scan. A conditional
+ *   branch does not: its fall-through is the same straight line.
  * Width: the load must match the store's width and register family, and
  * the replacement reproduces the load's extension exactly — `mov wD, wT`
  * and the byte/half `and` masks zero-extend like `ldr w`/`ldrb`/`ldrh`;
@@ -41,7 +42,10 @@ export function set_store_forward_enabled(enabled: boolean): void {
 
 const STORE_RE = /^(str|strb|strh) ([wxds])(\d+), (\[[^\]!]*\])$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
-const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|eret|brk|hlt)\b|^b\./;
+const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|eret|brk|hlt)\b/;
+// A conditional branch that is not taken changes nothing: the scan goes on
+// down its fall-through, which nothing else enters before the next label.
+const COND_BRANCH_RE = /^(?:cbz|cbnz|tbz|tbnz)\b|^b\./;
 const PLAIN_LOADS = new Set([
 	"ldr",
 	"ldrb",
@@ -151,6 +155,7 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 		for (let j = i + 1; j < input.length; j++) {
 			const line = (out ?? input)[j].trim();
 			if (line === "" || line.startsWith("//")) continue;
+			if (COND_BRANCH_RE.test(line)) continue;
 			if (LABEL_RE.test(line) || line.startsWith(".") || FLOW_RE.test(line)) break;
 			const rep = forward(st_op, cls, t, line, addr);
 			if (rep !== undefined) {

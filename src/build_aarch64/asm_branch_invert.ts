@@ -22,8 +22,8 @@
  * Range: `b.cond` / `cbz` / `cbnz` reach ±1 MiB where `b` reaches
  * ±128 MiB, so L2 must be defined within MAX_LINE_DISTANCE lines of the
  * branch (a few hundred KiB of code at most) — a far target or one not
- * defined in this text keeps the original pair. `tbz` / `tbnz` (±32 KiB)
- * never invert.
+ * defined in this text keeps the original pair. `tbz` / `tbnz` reach only
+ * ±32 KiB, so they invert when L2 is within MAX_BIT_TEST_DISTANCE lines.
  */
 
 let branch_invert_on = true;
@@ -37,6 +37,8 @@ export function set_branch_invert_enabled(enabled: boolean): void {
 }
 
 const MAX_LINE_DISTANCE = 20000;
+// `tbz` / `tbnz` reach ±32 KiB: a few KiB of lines at most.
+const MAX_BIT_TEST_DISTANCE = 1500;
 
 const INVERSE: Record<string, string> = {
 	eq: "ne",
@@ -59,6 +61,7 @@ const INVERSE: Record<string, string> = {
 
 const COND_B_RE = /^b\.(\w+) (\S+)$/;
 const CB_RE = /^(cbz|cbnz) ([wx]\d+), (\S+)$/;
+const TB_RE = /^(tbz|tbnz) ([wx]\d+, #\d+), (\S+)$/;
 const B_RE = /^b (\S+)$/;
 const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
 
@@ -74,13 +77,16 @@ export function invert_branch_over_branch_lines(input: string[]): string[] {
 		const t = input[i].trim();
 		const m = LABEL_RE.exec(t);
 		if (m) label_line.set(m[1], i);
-		else if (!candidates && (t.startsWith("b.") || t.startsWith("cb"))) candidates = true;
+		else if (!candidates && (t.startsWith("b.") || t.startsWith("cb") || t.startsWith("tb"))) {
+			candidates = true;
+		}
 	}
 	if (!candidates) return input;
 	let out: string[] | null = null;
 	for (let i = 0; i < input.length; i++) {
 		const t = input[i].trim();
 		let inverted: ((target: string) => string) | null = null;
+		let reach = MAX_LINE_DISTANCE;
 		let own_target: string;
 		const cm = COND_B_RE.exec(t);
 		if (cm) {
@@ -90,10 +96,17 @@ export function invert_branch_over_branch_lines(input: string[]): string[] {
 			inverted = (target) => `b.${inv} ${target}`;
 		} else {
 			const cb = CB_RE.exec(t);
-			if (!cb) continue;
-			own_target = cb[3];
-			const op = cb[1] === "cbz" ? "cbnz" : "cbz";
-			inverted = (target) => `${op} ${cb[2]}, ${target}`;
+			const tb = cb ? null : TB_RE.exec(t);
+			if (cb) {
+				own_target = cb[3];
+				const op = cb[1] === "cbz" ? "cbnz" : "cbz";
+				inverted = (target) => `${op} ${cb[2]}, ${target}`;
+			} else if (tb) {
+				own_target = tb[3];
+				const op = tb[1] === "tbz" ? "tbnz" : "tbz";
+				inverted = (target) => `${op} ${tb[2]}, ${target}`;
+				reach = MAX_BIT_TEST_DISTANCE;
+			} else continue;
 		}
 		let j = i + 1;
 		while (j < input.length && skip(input[j].trim())) j++;
@@ -116,7 +129,7 @@ export function invert_branch_over_branch_lines(input: string[]): string[] {
 		}
 		if (!found) continue;
 		const def = label_line.get(far);
-		if (def === undefined || Math.abs(def - i) > MAX_LINE_DISTANCE) continue;
+		if (def === undefined || Math.abs(def - i) > reach) continue;
 		out ??= input.slice();
 		out[i] = inverted(far);
 		out[j] = "";

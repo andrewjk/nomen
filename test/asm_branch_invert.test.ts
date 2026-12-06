@@ -22,9 +22,17 @@ test("cbz and cbnz swap", () => {
 	expect(out).toContain("cbnz x3, L.out");
 });
 
-test("tbz is left alone (its range is too short to retarget)", () => {
-	const lines = ["L.out:", "tbz x3, #0, Lskip", "b L.out", "Lskip:", "ret"];
+test("tbz and tbnz swap when the far target is close", () => {
+	const out = run(["L.out:", "tbz x3, #0, Lskip", "b L.out", "Lskip:", "ret"]);
+	expect(out).toEqual(["L.out:", "tbnz x3, #0, L.out", "Lskip:", "ret"]);
+});
+
+test("tbz is left alone past its short reach", () => {
+	const pad = Array.from({ length: 1600 }, () => "add x1, x1, #1");
+	const lines = ["L.out:", ...pad, "tbz x3, #0, Lskip", "b L.out", "Lskip:", "ret"];
 	expect(run(lines)).toEqual(lines);
+	const near = ["L.out:", ...pad, "cbz x3, Lskip", "b L.out", "Lskip:", "ret"];
+	expect(run(near)).toContain("cbnz x3, L.out");
 });
 
 test("an instruction between the b and the label blocks the rewrite", () => {
