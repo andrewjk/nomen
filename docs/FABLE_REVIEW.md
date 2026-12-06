@@ -34,59 +34,10 @@ diagnostic problem, or a doc mismatch.
 
 | #   | Severity | Backends       | Finding                                                                    |
 | --- | -------- | -------------- | -------------------------------------------------------------------------- |
-| 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 
 ## High
-
-### 1. `mv` inside a loop, `if` or `match` arm isn't tracked
-
-Straight-line use-after-move is rejected, but a move inside a nested block doesn't
-invalidate the variable for later iterations or later statements.
-
-```
-mv struct R {
-	var int id
-	func #destroy = (self) {
-		Console.write("~\{self.id} ")
-	}
-}
-func mk = (int n, mv out R) => R(n)
-func take = (mv R r) {
-	Console.write("take\{r.id} ")
-}
-func eat = (mv string s) {
-	Console.write("eat \{s} ")
-}
-
-func main = () {
-	var x = mk(1)
-	for i of 0..2 {
-		take(mv x)          // accepted; prints "take1 ~1 take1 ~1"
-	}
-
-	var y = mk(2)
-	if id(1) == 1 {
-		take(mv y)
-	}
-	Console.write("\{y.id}")   // accepted; reads y after its #destroy ran
-
-	var s = ids("hello")
-	for i of 0..3 {
-		eat(mv s)           // accepted
-	}
-}
-```
-
-The string loop prints `eat hello eat eat` and the audit runtime reports
-`AUDIT-STALE-FREE: 2 pointer(s) freed that were not live audit allocations` on both
-native backends. The same holds for a move in one `match` arm followed by a second
-move after the `match`. `docs/MEMORY.md` says a runtime owns-flag "keeps conditional
-moves honest" for `mv string` parameters; the loop case shows it doesn't, and there is
-no such flag for `mv struct` values.
-
-Expected: "used after mv" at the second use, or at the move for a loop body.
 
 ### 2. aarch64: array of payload enums reads garbage
 

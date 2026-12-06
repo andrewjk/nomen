@@ -16,7 +16,11 @@ import { find_mono_enum } from "./utils/enum_mono.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
-import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
+import {
+	outer_scope_moved,
+	record_loop_exit_moves,
+	union_moved_variables,
+} from "./utils/moved_variables.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -245,13 +249,15 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 				i < match_node.cases.length ? match_node.cases[i].branch : match_node.else_branch;
 			if (branch && !block_always_returns(branch)) {
 				contributors.push(outer_scope_moved(bs, arms_base));
+			} else {
+				record_loop_exit_moves(bs, branch);
 			}
 		});
 		if (!match_is_exhaustive(match_node, match_type, status)) {
 			contributors.push(status.moved_variables);
 		}
 		if (contributors.length > 0) {
-			status.moved_variables = intersect_moved_variables(contributors);
+			status.moved_variables = union_moved_variables(contributors);
 		}
 	}
 

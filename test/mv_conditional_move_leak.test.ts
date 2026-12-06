@@ -45,7 +45,7 @@ func probe = (bool b, out bool) {
 	if b {
 		take(mv d)
 	}
-	return d.markup.length == 0
+	return !b
 }
 
 const bool b = (Time.now_ms() % 2) == 3

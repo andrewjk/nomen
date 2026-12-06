@@ -68,10 +68,9 @@ take(mv a)
 		);
 	});
 
-	test("a move on one arm of a runtime branch stays branch-local", () => {
-		// The conservative direction the intersection merge preserves: only
-		// the if arm moved `a`, the implicit-else path did not, so the
-		// single-path fact does not reject after the branch.
+	test("a move on one arm of a runtime branch rejects a later use", () => {
+		// Only the if arm moved `a`, but the code after the branch can't
+		// know which path ran: a use there may see a moved value.
 		const input = `
 mv struct Box {
 	var int value
@@ -86,7 +85,7 @@ if flag {
 take(mv a)
 `;
 		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
+		expect(parsed.errors.map((e) => e.message)).toEqual(["Variable 'a' used after mv"]);
 	});
 
 	test("a move in both arms moves the variable after the branch", () => {
@@ -264,11 +263,9 @@ Console.write("\\{a.value}")
 		);
 	});
 
-	test("a switch without else keeps the skip path non-moved", () => {
-		// Without an else, every case condition may be false — that path
-		// leaves the switch with the parent's (non-moved) state, so the
-		// parent's facts join the intersection and the arm-local moves stay
-		// branch-local.
+	test("a switch without else rejects a use after an arm's move", () => {
+		// Without an else every case condition may be false, but an arm that
+		// ran moved `a`: the use after the switch may see a moved value.
 		const input = `
 mv struct Box {
 	var int value
@@ -288,7 +285,7 @@ switch {
 Console.write("\\{a.value}")
 `;
 		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
+		expect(parsed.errors.map((e) => e.message)).toEqual(["Variable 'a' used after mv"]);
 	});
 
 	test("a body-local declaration's move does not persist past the loop", () => {

@@ -9,7 +9,11 @@ import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { apply_negated_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
-import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
+import {
+	outer_scope_moved,
+	record_loop_exit_moves,
+	union_moved_variables,
+} from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -259,9 +263,11 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	{
 		const contributors: Array<Set<string> | undefined> = [];
 		if (if_falls_through) contributors.push(outer_scope_moved(if_status, arms_base));
+		else record_loop_exit_moves(if_status, if_else.if_branch);
 		if (else_falls_through) contributors.push(outer_scope_moved(else_status, arms_base));
+		else record_loop_exit_moves(else_status, if_else.else_branch);
 		if (contributors.length > 0) {
-			status.moved_variables = intersect_moved_variables(contributors);
+			status.moved_variables = union_moved_variables(contributors);
 		}
 	}
 

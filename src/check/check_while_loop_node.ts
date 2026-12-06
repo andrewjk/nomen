@@ -6,7 +6,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import { apply_negated_bounds, forget_loop_assigned_bounds } from "./utils/flow_bounds.ts";
-import { outer_scope_moved, persist_moved_variables } from "./utils/moved_variables.ts";
+import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { bool_condition_error } from "./utils/type_name.ts";
@@ -17,6 +17,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// are body-local (a fresh local or a shadow) and must not persist.
 	const body_base = status.values.length;
 	let while_status = clone_status(status);
+	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
 
 	check_node(while_loop.condition, while_status);
 	const condition_type = type_from_value_node(while_loop.condition, while_status);
@@ -52,7 +53,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// name the parent had moved (zero iterations leave it moved), so this is
 	// a one-way union, never a copy-back — and body-local declarations
 	// (shadows or fresh locals) never persist their moves.
-	persist_moved_variables(status, outer_scope_moved(while_status, body_base));
+	reconcile_loop_moves(status, while_status, while_loop, body_base);
 
 	// Variables the body (or update) assigns may hold any iteration's value
 	// after the loop. (The body itself is still checked from the pre-loop

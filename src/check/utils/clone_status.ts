@@ -115,6 +115,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// Parent facts stay VISIBLE inside the clone: using a variable moved
 		// before the branch is an error inside it too.
 		moved_variables: status.moved_variables ? new Set(status.moved_variables) : undefined,
+		loop_exit_moves: status.loop_exit_moves,
 		// Deferred return-bounds: deep-copy — an entry recorded inside a
 		// branch is consumed by the declaration in that same branch; an
 		// unconsumed entry dies with the clone instead of feeding a later,

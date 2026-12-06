@@ -9,7 +9,11 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import { apply_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
-import { intersect_moved_variables, outer_scope_moved } from "./utils/moved_variables.ts";
+import {
+	outer_scope_moved,
+	record_loop_exit_moves,
+	union_moved_variables,
+} from "./utils/moved_variables.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { bool_condition_error } from "./utils/type_name.ts";
 
@@ -138,18 +142,22 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		switch_node.cases.forEach((switch_case, i) => {
 			if (!block_always_returns(switch_case.branch)) {
 				contributors.push(outer_scope_moved(branch_statuses[i], arms_base));
+			} else {
+				record_loop_exit_moves(branch_statuses[i], switch_case.branch);
 			}
 		});
 		if (switch_node.else_branch) {
 			const else_bs = branch_statuses[switch_node.cases.length];
 			if (else_bs && !block_always_returns(switch_node.else_branch)) {
 				contributors.push(outer_scope_moved(else_bs, arms_base));
+			} else if (else_bs) {
+				record_loop_exit_moves(else_bs, switch_node.else_branch);
 			}
 		} else {
 			contributors.push(status.moved_variables);
 		}
 		if (contributors.length > 0) {
-			status.moved_variables = intersect_moved_variables(contributors);
+			status.moved_variables = union_moved_variables(contributors);
 		}
 	}
 

@@ -867,4 +867,105 @@ func main = () {
 		expect(rendered).toContain("Error: assembler failed");
 		expect(rendered).not.toContain("File:");
 	});
+
+	test("1: `mv` inside a loop, `if` or `match` arm is tracked", async () => {
+		const decls = `mv struct R {
+	var int id
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+func mk = (int n, mv out R) => R(n)
+func take = (mv R r) {
+	Console.write("take\\{r.id} ")
+}
+func eat = (mv string s) {
+	Console.write("eat \\{s} ")
+}
+`;
+		const parsed = parse_with_imports(
+			program(
+				`	const x = mk(1)
+	for i of 0..2 {
+		take(mv x)
+	}
+	const y = mk(2)
+	if id(1) == 1 {
+		take(mv y)
+	}
+	Console.write("\\{y.id}")
+	const s = ids("hello")
+	for i of 0..3 {
+		eat(mv s)
+	}
+	const w = mk(4)
+	for i of 0..3 {
+		if i == 1 {
+			take(mv w)
+			break
+		}
+	}
+	Console.write("\\{w.id}")
+	const v = mk(5)
+	var n = 0
+	while n < 3; n += 1 {
+		if n == 1 {
+			take(mv v)
+			continue
+		}
+	}
+	const u = mk(6)
+	match id(1) {
+		case 1 -> take(mv u)
+		case _ -> Console.write("no")
+	}
+	take(mv u)`,
+				decls,
+			).replace("import System\n\n", ""),
+		);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Variable 'x' is moved inside a loop — the next iteration would use it after mv",
+			"Variable 'y' used after mv",
+			"Variable 's' is moved inside a loop — the next iteration would use it after mv",
+			"Variable 'w' used after mv",
+			"Variable 'v' is moved inside a loop — the next iteration would use it after mv",
+			"Variable 'u' used after mv",
+		]);
+		// Conditional moves with no later use, a move that leaves the loop,
+		// and a move re-initialized before the next iteration stay valid.
+		await build_and_check_output(
+			program(
+				`	const y = mk(2)
+	if id(1) == 1 {
+		take(mv y)
+	}
+	const z = mk(3)
+	if id(1) == 2 {
+		take(mv z)
+	}
+	const s = ids("hello")
+	if id(1) == 1 {
+		eat(mv s)
+	}
+	const w = mk(4)
+	for i of 0..3 {
+		if i == 1 {
+			take(mv w)
+			break
+		}
+	}
+	var r = mk(5)
+	for i of 0..2 {
+		take(mv r)
+		r = mk(6 + i)
+	}
+	Console.write("end ")`,
+				decls,
+			),
+			"fable_1_mv_in_branches",
+			"take2 ~2 eat hello take4 ~4 take5 ~5 take6 ~6 end ~3 ~7 ",
+			true,
+			{ audit: true },
+		);
+	});
 });

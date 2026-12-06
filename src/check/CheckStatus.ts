@@ -145,6 +145,8 @@ export default interface CheckStatus {
 	 * Variables that have been moved via `mv` and can no longer be used
 	 */
 	moved_variables?: Set<string>;
+	/** The enclosing loop's early-exit moves (utils/moved_variables.ts). */
+	loop_exit_moves?: import("./utils/moved_variables.ts").LoopExitMoves;
 
 	/**
 	 * Dotted access paths (`o.inner`, `box.next`) that MAY BE NULL in the
