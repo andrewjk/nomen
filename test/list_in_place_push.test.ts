@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build";
+import { set_leaf_call_inline_enabled } from "../src/build_aarch64/asm_leaf_call_inline";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
 
@@ -650,7 +651,10 @@ pub func main = (Init init) {
 }
 `;
 		const parsed = parse_raw(input, { arch: "aarch64" });
+		// Pins the real calls: tiny leaf inlining would splice them.
+		set_leaf_call_inline_enabled(false);
 		const result = build(parsed.root, { arch: "aarch64" });
+		set_leaf_call_inline_enabled(true);
 		expect(result.errors ?? []).toEqual([]);
 		const code = result.code ?? "";
 		const main_start = code.indexOf("\n_main:\n");
@@ -1165,7 +1169,10 @@ pub func main = (Init init) {
 }
 `;
 		const parsed = parse_raw(input, { arch: "aarch64" });
+		// Pins the real calls: tiny leaf inlining would splice them.
+		set_leaf_call_inline_enabled(false);
 		const result = build(parsed.root, { arch: "aarch64" });
+		set_leaf_call_inline_enabled(true);
 		expect(result.errors ?? []).toEqual([]);
 		const code = result.code ?? "";
 		const start = code.indexOf("\nApp_run:\n");
@@ -1285,7 +1292,10 @@ pub func main = (Init init) {
 }
 `;
 		const parsed = parse_raw(input, { arch: "aarch64" });
+		// Pins the real calls: tiny leaf inlining would splice them.
+		set_leaf_call_inline_enabled(false);
 		const result = build(parsed.root, { arch: "aarch64" });
+		set_leaf_call_inline_enabled(true);
 		expect(result.errors ?? []).toEqual([]);
 		const code = result.code ?? "";
 		const start = code.indexOf("\nTree_add:\n");

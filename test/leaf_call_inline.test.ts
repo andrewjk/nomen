@@ -70,13 +70,69 @@ test("a body that calls, branches or touches the frame keeps the call", () => {
 	for (const body of [
 		["bl _malloc"],
 		["cbz x0, .L1", ".L1:"],
-		["str x1, [x29, #16]"],
+		["ldr x1, [x29, #16]"],
+		["str x1, [x29, #16]", "ldr x2, [x29, #16]"],
 		["mov x20, x1"],
 		["fmov d8, x1"],
 	]) {
 		const asm = program(body);
 		expect(inline_tiny_leaf_calls(asm)).toBe(asm);
 	}
+});
+
+test("stores into the callee's own frame are dropped when nothing reads it", () => {
+	const out = lines(
+		inline_tiny_leaf_calls(
+			program(["str x1, [x29, #16]", "mov x9, #1", "str x9, [x0]"], ["sub sp, sp, #16"]),
+		),
+	);
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).not.toContain("bl Thing_init");
+	expect(main.join("\n")).not.toContain("[x29, #16]");
+	expect(main).toContain("str x9, [x0]");
+});
+
+test("a string self (x19, x20) becomes x0, x1, and a body may write x0 last", () => {
+	const callee = [
+		"string_slice:",
+		"stp x29, x30, [sp, #-16]!",
+		"stp x19, x20, [sp, #-16]!",
+		"mov x19, x0",
+		"mov x20, x1",
+		"sub sp, sp, #16",
+		"mov x29, sp",
+		"str x2, [x29, #0]",
+		"add x0, x19, x2",
+		"str x3, [x29, #8]",
+		"sub x1, x3, x2",
+		".return_string_slice:",
+		"add sp, sp, #16",
+		"ldp x19, x20, [sp], #16",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	];
+	const caller = [
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"bl string_slice",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	];
+	const out = lines(inline_tiny_leaf_calls([...callee, ...caller].join("\n")));
+	expect(out.slice(out.indexOf("f:"))).toEqual([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"add x0, x0, x2",
+		"sub x1, x3, x2",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	// Reading the parked length after the body overwrote x1 keeps the call.
+	const late = callee.map((l) => (l === "sub x1, x3, x2" ? "mov x1, #0\nadd x0, x20, x2" : l));
+	const asm = [...late, ...caller].join("\n");
+	expect(inline_tiny_leaf_calls(asm)).toBe(asm);
 });
 
 test("a body over the size limit keeps the call", () => {

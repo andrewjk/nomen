@@ -38,28 +38,42 @@ import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 const MAX_BODY = 10;
 const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 // Prologue lines between the frame-record push and `mov x29, sp`.
-const PROLOGUE_RE = /^(str x(19|2[0-8]), \[sp, #-16\]!|sub sp, sp, #\d+)$/;
+// (A method on a string saves the x19/x20 pair its fat self may use.)
+const PROLOGUE_RE =
+	/^(str x(19|2[0-8]), \[sp, #-16\]!|stp x19, x20, \[sp, #-16\]!|sub sp, sp, #\d+)$/;
 // Epilogue lines after the body.
-const EPILOGUE_RE = /^(add sp, sp, #\d+|ldr x(19|2[0-8]), \[sp\], #16|ldp x29, x30, \[sp\], #16)$/;
+const EPILOGUE_RE =
+	/^(add sp, sp, #\d+|ldr x(19|2[0-8]), \[sp\], #16|ldp x19, x20, \[sp\], #16|ldp x29, x30, \[sp\], #16)$/;
 // v8–v15 (d8–d15) are callee-saved too.
 const FORBIDDEN_REG_RE = /\b(sp|x29|x30|[xw]18|[xw]19|[xw]2[0-8]|fp|lr|[vqdshb](8|9|1[0-5]))\b/;
+const FRAME_STORE_RE = /^(str|strb|strh|stp|stur)\s+[^[]*\[x29(, #\d+)?\]$/;
 const BRANCH_RE = /^(b|bl|blr|br|ret|svc|cbn?z|tbn?z|b\.\w+)\b/;
 
 function strip(line: string): string {
 	return line.replace(/\/\/.*$/, "").trim();
 }
 
-/** x19 (the parked self) → x0, when nothing in the body writes either:
- *  then x0 still holds self wherever the body reads x19, and the value it
- *  leaves in x0 is self, exactly as the standalone call would return. */
-function rename_self(body: string[]): string[] | undefined {
+/** A parked register → the argument register it was parked from (x19 →
+ *  x0 for self, x20 → x1 for a string self's length), when nothing in the
+ *  body writes the parked register and nothing reads it after the body
+ *  first writes the argument register: then the argument register still
+ *  holds the parked value wherever the body reads it. The value left in
+ *  the argument register is the body's own (or the parked value, when the
+ *  body never writes it), exactly as the standalone call would leave it. */
+function rename_park(body: string[], parked: string, arg: string): string[] | undefined {
+	const parked_re = new RegExp(`\\b[xw]${parked}\\b`);
+	let arg_written = false;
 	for (const line of body) {
 		const m = /^(\w+)\s+([xw]\d+)(?:, ([xw]\d+))?/.exec(line);
+		if (arg_written && parked_re.test(line)) return undefined;
 		if (!m || /^(str\w*|stp|stur\w*|cmp|cmn|tst|ccmp|ccmn|prfm)$/.test(m[1])) continue;
 		const dests = [m[2], m[1] === "ldp" ? m[3] : undefined];
-		if (dests.some((d) => d !== undefined && /^[xw](0|19)$/.test(d))) return undefined;
+		if (dests.some((d) => d !== undefined && d.slice(1) === parked)) return undefined;
+		if (dests.some((d) => d !== undefined && d.slice(1) === arg)) arg_written = true;
 	}
-	return body.map((l) => l.replace(/\b([xw])19\b/g, (_m, p) => `${p}0`));
+	return body.map((l) =>
+		l.replace(new RegExp(`\\b([xw])${parked}\\b`, "g"), (_m, p) => `${p}${arg}`),
+	);
 }
 
 /** The straight-line body of the function whose frame push is at `p`, or
@@ -69,12 +83,18 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 	// A method prologue parks self: `mov x19, x0`. The body may then read
 	// x19 as self, which becomes x0 at the call site (checked below).
 	let self_park = false;
+	// A string self also parks its length: `mov x20, x1`.
+	let len_park = false;
 	for (; i < lines.length; i++) {
 		const t = strip(lines[i]);
 		if (t === "") continue;
 		if (t === "mov x29, sp") break;
 		if (t === "mov x19, x0") {
 			self_park = true;
+			continue;
+		}
+		if (t === "mov x20, x1" && self_park) {
+			len_park = true;
 			continue;
 		}
 		if (!PROLOGUE_RE.test(t)) return undefined;
@@ -91,7 +111,14 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 		if (EPILOGUE_RE.test(t)) break;
 		if (t.endsWith(":") || t.startsWith(".")) return undefined;
 		if (BRANCH_RE.test(t)) return undefined;
-		if (FORBIDDEN_REG_RE.test(self_park ? t.replace(/\b[xw]19\b/g, "") : t)) return undefined;
+		// A store into the callee's own frame is dead once the frame is gone
+		// (the argument spills the emitter makes before a later pass drops
+		// them); any other use of x29, a load included, is refused below.
+		if (FRAME_STORE_RE.test(t)) continue;
+		let probe = t;
+		if (self_park) probe = probe.replace(/\b[xw]19\b/g, "");
+		if (len_park) probe = probe.replace(/\b[xw]20\b/g, "");
+		if (FORBIDDEN_REG_RE.test(probe)) return undefined;
 		body.push(t);
 		if (body.length > MAX_BODY) return undefined;
 	}
@@ -99,7 +126,12 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 	for (; i < lines.length; i++) {
 		const t = strip(lines[i]);
 		if (t === "" || /^\.return_[\w.$]*:$/.test(t)) continue;
-		if (t === "ret") return self_park ? rename_self(body) : body;
+		if (t === "ret") {
+			let out: string[] | undefined = body;
+			if (self_park) out = rename_park(out, "19", "0");
+			if (out && len_park) out = rename_park(out, "20", "1");
+			return out;
+		}
 		if (!EPILOGUE_RE.test(t)) return undefined;
 	}
 	return undefined;
@@ -138,12 +170,20 @@ function zero_stores(body: string[]): string[] {
 	return out;
 }
 
+let leaf_inline_on = true;
+
+/** Kill-switch, for tests that pin a call's marshalling shape. */
+export function set_leaf_call_inline_enabled(enabled: boolean): void {
+	leaf_inline_on = enabled;
+}
+
 export function inline_tiny_leaf_calls(code: string): string {
 	return join_lines(inline_tiny_leaf_calls_lines(split_lines(code)));
 }
 
 /** inline_tiny_leaf_calls over lines: returns `input` itself when nothing changed. */
 export function inline_tiny_leaf_calls_lines(input: string[]): string[] {
+	if (!leaf_inline_on) return input;
 	if (!input.some((l, i) => i > 0 && l.startsWith("bl "))) return input;
 	const lines = input.slice();
 	// Name (and its `_name` alias) → body, for every qualifying function.

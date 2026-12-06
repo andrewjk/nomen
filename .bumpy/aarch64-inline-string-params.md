@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Feat: faster aarch64 code (small methods taking strings, like append_string_view, are inlined)
+Feat: faster aarch64 code (small string methods such as append_string_view and slice are inlined)
