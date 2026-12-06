@@ -125,6 +125,19 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		}
 	}
 
+	// `x as bool` is `x != 0`: a bool is a byte in C, so the plain cast would
+	// keep the integer's low bits (`5 as bool` != `true`, `256 as bool` false).
+	if (
+		node.target_type.name === "bool" &&
+		value_type.name !== "bool" &&
+		!node.target_type.is_array
+	) {
+		status.code += `((`;
+		build_node(node.value, status);
+		status.code += `) != 0)`;
+		return;
+	}
+
 	status.code += `(${prefix}${c_type(node.target_type.name)})`;
 	build_node(node.value, status);
 }

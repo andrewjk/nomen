@@ -135,6 +135,15 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 	const is_from_float = is_float_type(from);
 	const is_to_float = is_float_type(to);
 
+	// `x as bool` is `x != 0`: keeping the integer's bits would make two true
+	// values compare unequal and an exhaustive `match` run no arm.
+	// (The checker rejects a float source.)
+	if (to === "bool" && from !== "bool" && !is_from_float) {
+		emit_asm(status, `cmp x0, #0\n`);
+		emit_asm(status, `cset x0, ne\n`);
+		return;
+	}
+
 	if (is_from_float && !is_to_float) {
 		// The operand rides x0 as BITS (the float value convention — unary
 		// minus and int→float materialize the same way). Convert the BITS,

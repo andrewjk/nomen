@@ -36,7 +36,6 @@ diagnostic problem, or a doc mismatch.
 | --- | -------- | -------------- | -------------------------------------------------------------------------- |
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
-| 3   | High     | aarch64, C     | `int as bool` isn't normalized: `== true` false, `match` runs no arm       |
 | 4   | High     | aarch64, JS    | Sized integers don't wrap in a loop update: infinite loop                  |
 | 5   | High     | aarch64, C     | Sized arithmetic isn't truncated before a comparison                       |
 | 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
@@ -148,26 +147,6 @@ func main = () {
 
 A single enum value passed directly (`area(Shape.rect(3, 4))`) is correct, so the
 fault is in the element read or the array literal layout.
-
-### 3. Native: `int as bool` isn't normalized
-
-```
-const t = id(5) as bool
-const u = id(1) as bool
-Console.write("\{t == u} \{t == true} \{t as int}\n")
-match t {
-	case true -> Console.write("m true\n")
-	case false -> Console.write("m false\n")
-}
-```
-
-| Backend    | Output                                       |
-| ---------- | -------------------------------------------- |
-| JS         | `true true 1`, then `m true`                 |
-| aarch64, C | `false false 5`, and **no `match` arm runs** |
-
-The cast keeps the integer's bits, so two true values compare unequal and an
-exhaustive `match` falls through. The cast should lower to `!= 0`.
 
 ### 4. aarch64 and JS: sized integers don't wrap in a loop update
 

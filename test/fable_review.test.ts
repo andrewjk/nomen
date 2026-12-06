@@ -91,4 +91,20 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("3: int as bool is != 0", async () => {
+		await build_and_check_output(
+			program(`	const t = id(5) as bool
+	const u = id(1) as bool
+	Console.write("\\{t == u} \\{t == true} \\{t as int} \\{id(0) as bool} \\{id(256) as bool} ")
+	match t {
+		case true -> Console.write("m true")
+		case false -> Console.write("m false")
+	}`),
+			"fable_3_int_as_bool",
+			"true true 1 false true m true",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
