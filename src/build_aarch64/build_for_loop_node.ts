@@ -26,7 +26,7 @@ import {
 	emit_var_load,
 	emit_var_store,
 } from "./utils/stack_var.ts";
-import { get_struct_size } from "./utils/struct_layout.ts";
+import { get_enum_size, get_struct_size } from "./utils/struct_layout.ts";
 
 let label_counter = 0;
 
@@ -266,13 +266,19 @@ export default function build_for_loop_node(
 		const type = type_from_value_node(node.list);
 		const length = type.length ? (type.length as any).value : "0";
 		const struct_type = status.structs.find((s) => s.name === type.name && !s.is_simple_type);
+		// An enum carrying payloads is stored by value (tag, then payload
+		// words): the item is a copy of the whole element, like a struct's.
+		const payload_enum_elem =
+			!type.elem && status.enums.some((e) => e.name === type.name && e.has_associated_data);
 		const element_size = struct_type
 			? struct_type.is_class
 				? 8
 				: get_struct_size(type.name, status)
-			: type.name
-				? aarch64_size(type.name)
-				: 8;
+			: payload_enum_elem
+				? get_enum_size(type.name, status)
+				: type.name
+					? aarch64_size(type.name)
+					: 8;
 		// A fat `string` element is a (ptr, len) pair (16 bytes) that must be
 		// copied with a PAIR load into a 16-byte item slot — a single `ldr`
 		// (and an 8-byte slot) dropped the length half (the loop index leaked
@@ -288,7 +294,10 @@ export default function build_for_loop_node(
 			// find_var_size can't see it).
 			if (!status.variable_types) status.variable_types = new Map();
 			status.variable_types.set(item_name, type);
-		} else if ((struct_type || is_fat_string_elem) && status.function_return_label) {
+		} else if (
+			(struct_type || is_fat_string_elem || payload_enum_elem) &&
+			status.function_return_label
+		) {
 			const struct_size = element_size;
 			const item_offset = allocate_stack_space(status, struct_size);
 			status.stack_offsets!.set(item_name, item_offset);
@@ -434,7 +443,7 @@ export default function build_for_loop_node(
 				saved_in_borrow_set = status.loop_ref_borrow_items.has(item_name);
 				status.loop_ref_borrow_items.add(item_name);
 			}
-		} else if (struct_type || is_fat_string_elem) {
+		} else if (struct_type || is_fat_string_elem || payload_enum_elem) {
 			const item_offset = status.stack_offsets!.get(item_name);
 			if (item_offset !== undefined) {
 				const words = Math.ceil(element_size / 8);

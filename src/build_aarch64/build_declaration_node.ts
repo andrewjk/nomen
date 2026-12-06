@@ -2511,11 +2511,18 @@ function build_declaration(
 			const struct_element = nested_slots
 				? undefined
 				: status.structs.find((s) => s.name === node.type.name && !s.is_simple_type);
+			// An enum carrying payloads is stored by value, tag then payload
+			// words, like the heap arrays `Array<T>.with` builds.
+			const payload_enum_element =
+				!nested_slots &&
+				status.enums.some((e) => e.name === node.type.name && e.has_associated_data);
 			const element_size = struct_element
 				? struct_element.is_class
 					? 8
 					: get_struct_size(node.type.name, status)
-				: size;
+				: payload_enum_element
+					? get_enum_size(node.type.name, status)
+					: size;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			// A hoisted nested-array inner temp is OWNED BY THE OUTER ARRAY
 			// (which frees each inner buffer at scope exit), so it is not

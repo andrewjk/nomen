@@ -1010,4 +1010,42 @@ func eat = (mv string s) {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("2: array of payload enums", async () => {
+		await build_and_check_output(
+			program(
+				`	const shapes = [Shape.circle(id(2)), Shape.rect(3, 4), Shape.empty]
+	for s of shapes {
+		Console.write("\\{area(s)} ")
+	}
+	var more = [Shape.empty, Shape.circle(1)]
+	more.set(0, Shape.rect(2, id(5)))
+	Console.write("\\{area(shapes.at(0))} \\{area(shapes.at(1))} \\{shapes.length} \\{total(shapes)} \\{area(more.at(0))} \\{area(more.at(1))}")`,
+				`enum Shape {
+	case circle(int radius)
+	case rect(int width, int height)
+	case empty
+}
+func area = (Shape s, out int) {
+	return match s {
+		case .circle(r) -> 3 * r * r
+		case .rect(w, h) -> w * h
+		case .empty -> 0
+	}
+}
+func total = (Shape[] xs, out int) {
+	var t = 0
+	for s of xs {
+		t += area(s)
+	}
+	return t
+}
+`,
+			),
+			"fable_2_payload_enum_array",
+			"12 12 0 12 12 3 24 10 3",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

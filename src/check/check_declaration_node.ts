@@ -1868,17 +1868,30 @@ function generic_unwrap_source(value: BaseNode): BaseNode {
  */
 function promote_reassigned_array(decl: DeclarationNode, status: CheckStatus): void {
 	if (
-		decl.declaration !== "var" ||
 		decl.value?.node_type !== "array" ||
 		decl.type.storage_kind !== "stack_array" ||
 		decl.type.elem ||
-		!status.current_function ||
-		!reassigned_with_other_length(status.current_function, decl, false)
+		!status.current_function
+	) {
+		return;
+	}
+	// aarch64 keeps fixed array storage in 8-byte slots (or a struct's
+	// size), which an enum carrying payloads doesn't fit; its heap arrays
+	// size their elements, so a literal of such enums is one.
+	const payload_enum_elements =
+		status.arch === "aarch64" &&
+		status.enums.some((e) => e.name === decl.type.name && e.has_associated_data);
+	if (
+		!payload_enum_elements &&
+		(decl.declaration !== "var" ||
+			!reassigned_with_other_length(status.current_function, decl, false))
 	) {
 		return;
 	}
 	decl.type = clone_type(decl.type);
 	decl.type.storage_kind = "heap_array";
-	decl.type.length = undefined;
+	// A reassigned array's length varies; a literal that is only stored on
+	// the heap keeps the length it was written with.
+	if (!payload_enum_elements) decl.type.length = undefined;
 	decl.is_heap_array_literal = true;
 }

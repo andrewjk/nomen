@@ -34,42 +34,8 @@ diagnostic problem, or a doc mismatch.
 
 | #   | Severity | Backends       | Finding                                                                    |
 | --- | -------- | -------------- | -------------------------------------------------------------------------- |
-| 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 
 ## High
-
-### 2. aarch64: array of payload enums reads garbage
-
-```
-enum Shape {
-	case circle(int radius)
-	case rect(int width, int height)
-	case empty
-}
-func area = (Shape s, out int) {
-	return match s {
-		case .circle(r) -> 3 * r * r
-		case .rect(w, h) -> w * h
-		case .empty -> 0
-	}
-}
-
-func main = () {
-	const shapes = [Shape.circle(2), Shape.rect(3, 4), Shape.empty]
-	for s of shapes {
-		Console.write("\{area(s)} ")
-	}
-	Console.write("\n\{area(shapes.at(0))} \{area(shapes.at(1))}\n")
-}
-```
-
-| Backend | Output                                                         |
-| ------- | -------------------------------------------------------------- |
-| C, JS   | `12 12 0` then `12 12`                                         |
-| aarch64 | `0 1 0` then `6171091536 12` (the first value changes per run) |
-
-A single enum value passed directly (`area(Shape.rect(3, 4))`) is correct, so the
-fault is in the element read or the array literal layout.
 
 ## Medium
 
