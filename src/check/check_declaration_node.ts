@@ -469,7 +469,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			!decl.type.is_view &&
 			!decl.type.is_ref &&
 			status.current_function &&
-			reassigned_with_other_length(status.current_function, decl)
+			reassigned_with_other_length(status.current_function, decl, true)
 		) {
 			decl.type.storage_kind = "heap_array";
 		}
@@ -1867,7 +1867,7 @@ function promote_reassigned_array(decl: DeclarationNode, status: CheckStatus): v
 		decl.type.storage_kind !== "stack_array" ||
 		decl.type.elem ||
 		!status.current_function ||
-		!reassigned_with_other_length(status.current_function, decl)
+		!reassigned_with_other_length(status.current_function, decl, false)
 	) {
 		return;
 	}

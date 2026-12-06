@@ -48,14 +48,15 @@ function whole_assignments(func: FunctionNode): Map<string, BaseNode[]> {
 /**
  * Whether `func` later assigns the array local `decl` a value whose length
  * can differ from its initializer's: a call result (`b = grow(n)`), a
- * concatenation or repeat (`b = b + [1]`), or a literal with another element
- * count. Such a local can't live in fixed storage sized by its first value.
+ * concatenation or repeat (`b = b + [1]`), or (for a binding declared `T[]`)
+ * a literal with another element count. Such a local can't live in fixed storage sized by its first value.
  * A same-length literal, a copy or a move of another array keeps the fixed
  * form (and its compile-time length).
  */
 export default function reassigned_with_other_length(
 	func: FunctionNode,
 	decl: DeclarationNode,
+	declared_unsized: boolean,
 ): boolean {
 	const initial =
 		decl.value?.node_type === "array" ? (decl.value as ArrayValuesNode).values.length : undefined;
@@ -67,7 +68,10 @@ export default function reassigned_with_other_length(
 			case "op":
 				return true;
 			case "array":
-				return (value as ArrayValuesNode).values.length !== initial;
+				// Only for a binding declared `T[]`: an inferred one takes
+				// its literal's length as its type, and a literal of another
+				// length is the "lengths must match" error.
+				return declared_unsized && (value as ArrayValuesNode).values.length !== initial;
 			case "access": {
 				const access = (value as AccessNode).access as { node_type: string; name?: string };
 				return access.node_type === "access_func" && access.name !== "copy";
