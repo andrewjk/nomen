@@ -733,12 +733,12 @@ func json_append_quoted = (ref StringBuilder sb {}, string value) {
 // exponent characters, so the cursor never stops in the middle of one.
 func json_number_end = (string s, int pos, int len, out int) {
 	var int i = pos
-	while i < len; i += 1 {
+	while i < len {
 		const code = s.at(i) as int
-		const digit = code >= 48 && code <= 57
-		// '+', '-', '.', 'E', 'e'
-		const mark = code == 43 || code == 45 || code == 46 || code == 69 || code == 101
-		if !digit && !mark {
+		// Digits first (nearly every byte), then '.', '-', 'e', 'E', '+'.
+		if (code >= 48 && code <= 57) || code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
+			i += 1
+		} else {
 			break
 		}
 	}
@@ -793,10 +793,39 @@ func json_read_int = (string s, ref int pos, int len, out int) {
 // A float field: the number's text is parsed whole (`strtod`), so `0.3` is
 // the nearest double and exponents (`2e3`, `1.5E-7`) are honored.
 func json_read_float = (string s, ref int pos, int len, out float) {
-	const end = json_number_end(s, pos, len)
-	const text = s.substring(pos, end)
+	const start = pos
+	const end = json_number_end(s, start, len)
 	pos = end
-	return float.parse(text)
+	// A byte follows the number inside `s` (the usual case: ',' ']' '}'),
+	// and it is not a number character, so `strtod` stops there: parse in
+	// place, with no copy. A number that ends the text is copied out, since
+	// nothing in `s` terminates it.
+	#if META.arch != "js" {
+		if end < len {
+			return json_strtod_at(s, start)
+		}
+	}
+	return float.parse(s.substring(start, end))
+}
+
+// `strtod` at byte `at` of `s`. The caller guarantees a non-number byte
+// follows the number within `s`.
+func json_strtod_at = (string s, int at, out float) {
+	#if META.arch == "c" {
+		#raw {
+			return strtod(s.ptr + at, NULL);
+		}
+	}
+	#if META.arch == "aarch64" {
+		#raw {
+			// s = (x0 ptr, x1 len), at = x2. The double comes back in d0; a
+			// float result leaves in x0.
+			add x0, x0, x2
+			mov x1, #0
+			bl _strtod
+			fmov x0, d0
+		}
+	}
 }
 
 func json_read_bool = (string s, ref int pos, int len, out bool) {

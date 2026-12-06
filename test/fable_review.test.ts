@@ -31,6 +31,32 @@ describe("fable review", () => {
 		);
 	});
 
+	// A float is parsed in place when a byte follows it in the text; one that
+	// ends the text is copied out first.
+	test("13: a JSON float that ends its text", async () => {
+		await build_and_check_output(
+			`import System
+import System::Text
+
+mv struct R {
+	var ratio = 0.0
+}
+
+pub func main = () {
+	var r = R()
+	json_decode_into("{\\"ratio\\": 1.25", ref r)
+	var w = R()
+	json_decode_into("{\\"ratio\\": -1.2599e2}", ref w)
+	Console.write("\\{r.ratio} \\{w.ratio}")
+}
+`,
+			"fable_13_json_float_text_end",
+			"1.25 -125.99",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
 	test("13: JSON numbers with fractions and exponents", async () => {
 		await build_and_check_output(
 			`import System

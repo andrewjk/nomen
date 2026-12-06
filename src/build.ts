@@ -1091,6 +1091,17 @@ export default function build(
 	if (a64_lines) {
 		if (options.local_labels) {
 			a64_lines = localize_labels_lines(a64_lines, options.platform ?? default_platform());
+			if (options.optimize) {
+				// The dead-label drop keys on the localized `L` names, so the
+				// labels inversion and rotation left unreferenced only go
+				// here — and with them the unreachable `else` arm and the
+				// jump over it to the next line.
+				for (let round = 0; round < 2; round++) {
+					a64_lines = flat_lines(drop_dead_labels_lines(a64_lines));
+					a64_lines = flat_lines(thread_jumps_lines(a64_lines));
+				}
+				a64_lines = flat_lines(drop_dead_labels_lines(a64_lines));
+			}
 		}
 		status.code = join_lines(a64_lines);
 	}

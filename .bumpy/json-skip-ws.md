@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Feat: faster Json.parse, Json serialization and json_decode_into (loops, not recursion; fewer copies)
+Feat: faster Json.parse, serialization and json_decode_into (loops, fewer copies, in-place floats)
