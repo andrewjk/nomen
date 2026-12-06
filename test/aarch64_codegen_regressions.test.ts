@@ -455,3 +455,45 @@ pub func main = () {
 		await build_and_check_output(input, "logical_value_branches", "8 4 6 41\n", true);
 	});
 });
+
+describe("a break under an || condition", () => {
+	// `if a || b { break }`: the body label between the two tests is dropped
+	// late, which used to leave `b.cc Lnext; b Lend; Lnext:` in the loop — a
+	// branch over a branch. The final cleanup inverts it.
+	test("no branch over a branch is left in the loop", async () => {
+		const input = `
+import System
+func span = (string s, int stop, out int) {
+	var i = 0
+	while i < s.length {
+		const code = s.at(i) as int
+		if code == stop || code == 93 {
+			break
+		}
+		i += 1
+	}
+	return i
+}
+pub func main = () {
+	const a = span("12,3]", 44)
+	const b = span("12,3]", 0)
+	const c = span("abc", 44)
+	Console.write_line("\\{a} \\{b} \\{c}")
+}
+`;
+		const parsed = parse_raw(input, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "aarch64", optimize: true });
+		const lines = result.code
+			.split("\n")
+			.map((l) => l.trim())
+			.filter((l) => l !== "" && !l.startsWith("//"));
+		for (let i = 0; i + 2 < lines.length; i++) {
+			const over = /^b\.\w+ (\S+)$/.exec(lines[i]);
+			if (over && /^b \S+$/.test(lines[i + 1])) {
+				expect(lines[i + 2]).not.toBe(`${over[1]}:`);
+			}
+		}
+		await build_and_check_output(input, "break_under_or", "2 4 3\n", true);
+	});
+});

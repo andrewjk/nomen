@@ -29,6 +29,7 @@ import {
 	optimize_frame_slots_lines,
 	run_float_forwarding_lines,
 } from "./build_aarch64/asm_opt.ts";
+import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
@@ -873,6 +874,10 @@ export default function build(
 		// that coalescing and dead-move removal emptied) drops with its
 		// restores. Runs last, once the final register uses are known.
 		step(elide_unused_saves_lines);
+		// Paired saves — two neighbouring callee-saved pushes become one
+		// `stp`, their pops one `ldp` (see asm_pair_saves.ts). Last, so
+		// every pass above still sees one push per line.
+		step(pair_saves_lines);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).
@@ -1105,6 +1110,9 @@ export default function build(
 				// jump over it to the next line.
 				for (let round = 0; round < 2; round++) {
 					a64_lines = flat_lines(drop_dead_labels_lines(a64_lines));
+					// A dropped label can leave `b.cc L1; b L2; L1:` adjacent
+					// (an `||` condition's body label sat between them).
+					a64_lines = flat_lines(invert_branch_over_branch_lines(a64_lines));
 					a64_lines = flat_lines(thread_jumps_lines(a64_lines));
 				}
 				a64_lines = flat_lines(drop_dead_labels_lines(a64_lines));
