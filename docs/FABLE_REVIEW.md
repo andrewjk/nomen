@@ -37,7 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
-| 9   | High     | aarch64        | Nullable `mv struct`: `= null` skips `#destroy`; reassignment double-frees |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
@@ -164,51 +163,6 @@ func main = () {
 reads past the buffer. Related: with the same declaration, `b = [7, 8]` is rejected
 with `Type mismatch in assignment: int[2] (expected int[5])` even though `b` was
 declared `int[]`. The variable takes its initializer's fixed length as its type.
-
-### 9. aarch64: nullable `mv struct` lifecycle
-
-```
-var R? n = mk(20)
-n = null
-Console.write("| ")
-var R? k = null
-k = mk(21)
-k = mk(22)
-Console.write("| ")
-k = null
-Console.write("end: ")
-```
-
-| Backend | Output                   |
-| ------- | ------------------------ |
-| C       | `~20 \| ~21 \| ~22 end:` |
-| aarch64 | `\| ~21 \| end:`         |
-
-Assigning `null` never runs the destructor on aarch64. When the struct owns heap
-fields, reassignment double-frees instead:
-
-```
-mv struct User {
-	mv string name
-	var int age
-	mv List<string> tags = List<string>()
-}
-func make = (int n, mv out User) {
-	var u = User("user\{n}", n)
-	u.tags.push("t\{n}")
-	return u
-}
-
-func main = () {
-	var User? nu = null
-	nu = make(7)
-	nu = make(8)
-	Console.write("\{nu?.name ?? "none"}\n")
-}
-```
-
-aarch64 reports `AUDIT-STALE-FREE: 1 pointer(s) freed that were not live audit
-allocations`. C is clean.
 
 ### 11. `List` element mutation has three behaviors
 

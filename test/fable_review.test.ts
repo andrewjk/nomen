@@ -560,4 +560,55 @@ func pick = (int n, mv out User) {
 			{ audit: true },
 		);
 	});
+
+	test("9: a nullable `mv struct` local is destroyed on reassignment and `= null`", async () => {
+		await build_and_check_output(
+			program(
+				`	var R? n = mk(20)
+	n = null
+	Console.write("| ")
+	var R? k = null
+	k = mk(21)
+	k = mk(22)
+	Console.write("| ")
+	k = null
+	Console.write("end: ")
+	var User? nu = null
+	nu = make(7)
+	nu = make(8)
+	Console.write("\\{nu?.name ?? "none"} ")
+	nu = null
+	Console.write("\\{nu?.name ?? "none"} ")
+	for i of 0..3 {
+		nu = make(i)
+		if i == 1 {
+			nu = null
+		}
+	}
+	Console.write("\\{nu?.name ?? "none"}")`,
+				`mv struct R {
+	var int id
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+func mk = (int n, mv out R) => R(n)
+mv struct User {
+	mv string name
+	var int age
+	mv List<string> tags = List<string>()
+}
+func make = (int n, mv out User) {
+	var u = User("user\\{n}", n)
+	u.tags.push("t\\{n}")
+	return u
+}
+`,
+			),
+			"fable_9_nullable_mv_struct_lifecycle",
+			"~20 | ~21 | ~22 end: user8 none user2",
+			true,
+			{ audit: true },
+		);
+	});
 });

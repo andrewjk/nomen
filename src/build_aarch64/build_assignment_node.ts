@@ -538,7 +538,7 @@ function build_nullable_struct_assignment(
 		// ownership; null, constructors (rodata borrows on this backend) and
 		// variable copies own nothing — the same rule the declaration path
 		// uses to decide whether to record.
-		const reclaimable =
+		const has_field_records =
 			!rhs_is_same_var &&
 			!!status.heap_string_fields?.size &&
 			Array.from(status.heap_string_fields).some((k) => k.startsWith(`${name}.`));
@@ -554,6 +554,12 @@ function build_nullable_struct_assignment(
 				const st = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
 				return !!st && struct_needs_destroy(st, status);
 			})();
+		// An OWNING struct's destroy frees its string fields itself, so the
+		// recorded-field reclaim would free them a second time.
+		const destroy_frees_fields =
+			displaced_needs_destroy &&
+			!!status.structs.find((s) => s.name === type_name && !s.is_simple_type)?.is_owning;
+		const reclaimable = has_field_records && !destroy_frees_fields;
 		const emit_displaced_destroy = () => {
 			if (!displaced_needs_destroy) return;
 			const dst_offset = status.stack_offsets?.get(name);
@@ -574,6 +580,8 @@ function build_nullable_struct_assignment(
 			if (reclaimable) {
 				emit_recorded_field_reclaim_for_slot(status, name, type_name);
 			}
+			// `n = null` ends the displaced value's life too.
+			emit_displaced_destroy();
 			emit_var_store(status, "xzr", flag_name, 8);
 			drop_heap_string_field_records(status, name);
 			return;
