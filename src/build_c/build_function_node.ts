@@ -224,6 +224,10 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	} else if (is_entry_main) {
 		status.code += `int main(`;
 	} else {
+		if (status.local_functions && !node.is_library) {
+			status.code += `NOMEN_LOCAL `;
+			status.local_functions_used = true;
+		}
 		if (node.return_type.name) {
 			if (node.return_type.is_pointer) {
 				// A `ptr T` return is a bare machine word (`T*`).

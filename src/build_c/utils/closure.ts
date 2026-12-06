@@ -114,7 +114,10 @@ function materialize_named_function_descriptor(func: FunctionNode, status: Build
 	// A zero-param target has an empty sig — the env parameter must not
 	// leave a trailing comma (e.g. `void *f(void *_nomen_env)`).
 	const thunk_params = sig ? `void *_nomen_env, ${sig}` : `void *_nomen_env`;
-	status.headers += `${ret} ${target}(${sig});\n`;
+	// A release build's user functions are `NOMEN_LOCAL`: this may be the
+	// first declaration, so it carries the linkage.
+	const local = status.local_functions && !func.is_library ? "NOMEN_LOCAL " : "";
+	status.headers += `${local}${ret} ${target}(${sig});\n`;
 	status.headers += `${ret} ${thunk}(${thunk_params});\n`;
 	status.headers += `static struct nomen_closure ${descriptor} = { (void *)${thunk}, NULL, 0, NULL };\n\n`;
 

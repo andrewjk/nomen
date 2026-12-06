@@ -977,6 +977,13 @@ export default function build(
 		// unchanged. See `set_c_typedef_mangling` / `c_typedef_name`. Mirrors
 		// the aarch64 companion's strategy. Off for every non-GUI program.
 		set_c_typedef_mangling(build_needs_objc(root, status.platform));
+		// Internal linkage for user functions in release builds: the System
+		// TU never calls user code, and a GUI build's ObjC companion might,
+		// so it keeps external linkage there.
+		status.local_functions =
+			!!options.optimize &&
+			status.emit_mode !== "system" &&
+			!build_needs_objc(root, status.platform);
 		build_c_node(root, status);
 		// Split-build runtime definitions: the system TU defines the shared
 		// concurrency runtime with external linkage (ensure_concurrency_runtime
@@ -1140,6 +1147,13 @@ export default function build(
 			}
 		}
 		status.code = join_lines(a64_lines);
+	}
+	if (status.local_functions_used) {
+		// A companion is a second translation unit that may call any of
+		// them, so they keep external linkage when there is one.
+		status.headers =
+			`#ifndef NOMEN_LOCAL\n#define NOMEN_LOCAL${companion ? "" : " static"}\n#endif\n` +
+			status.headers;
 	}
 	return {
 		headers: status.headers,

@@ -148,6 +148,14 @@ export default interface BuildStatus {
 	 * `bridge_c_abi` relocates the C body under a `_c` label so the aarch64
 	 * side can emit an ABI thunk under the bare name (floats x↔d file).
 	 */
+	/**
+	 * Release C builds: user functions are declared `NOMEN_LOCAL` (internal
+	 * linkage when the program is one translation unit), so clang may
+	 * inline a single-call function and drop it. `local_functions_used`
+	 * records that a declaration took the prefix.
+	 */
+	local_functions?: boolean;
+	local_functions_used?: boolean;
 	c_companion_functions?: {
 		func: FunctionNode;
 		struct_name?: string;

@@ -239,7 +239,10 @@ export function emit_spawn_task_body(
 	// method (e.g. a monomorphized generic body) emits its trampoline ahead
 	// of any free function declared after the generic struct. A compatible
 	// redeclaration is legal C, so emitting this unconditionally is safe.
-	let header = `${c_ret_type} ${func_name}(${arg_c_types_with_owned.join(", ")});\n`;
+	// A release build declares user functions `NOMEN_LOCAL` (internal
+	// linkage); the redeclaration must agree.
+	const local = status.local_functions && call.resolved_function?.is_library !== true;
+	let header = `${local ? "NOMEN_LOCAL " : ""}${c_ret_type} ${func_name}(${arg_c_types_with_owned.join(", ")});\n`;
 
 	header += `struct ${struct_name} {\n`;
 	for (let i = 0; i < arg_c_types_with_owned.length; i++) {
