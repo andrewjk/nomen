@@ -139,4 +139,18 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("27: float to int casts saturate", async () => {
+		await build_and_check_output(
+			program(
+				`	Console.write("\\{fl(1e30) as int} \\{(fl(0.0) / fl(0.0)) as int} \\{fl(300.7) as uint8} \\{fl(-1.0) as uint} ")
+	Console.write("\\{fl(-1e30) as int} \\{fl(-2.9) as int} \\{fl(2.9) as int32} \\{1e30 as int}")`,
+				`func fl = (float x, out float) => x\n`,
+			),
+			"fable_27_float_to_int",
+			"9223372036854775807 0 44 18446744073709551615 -9223372036854775808 -2 2 9223372036854775807",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

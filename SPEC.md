@@ -3759,7 +3759,10 @@ Allowed casts:
 - `bool` ↔ `int`
 - `char` ↔ `int`
 
-`as` converts the value (`2.7 as int` is 2). To reinterpret a float's IEEE 754
+`as` converts the value (`2.7 as int` is 2). A float to int cast truncates
+toward zero and saturates at the 64-bit signed range (`1e30 as int` is the
+largest `int`, and NaN is 0); the result then narrows to the target like an
+int cast (`300.7 as uint8` is 44). To reinterpret a float's IEEE 754
 bits instead, use `x.to_bits()` and `float.from_bits(bits)`: `uint64` for
 `float`/`float64`, `uint32` for `float32`.
 

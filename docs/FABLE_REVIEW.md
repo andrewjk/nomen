@@ -53,7 +53,6 @@ diagnostic problem, or a doc mismatch.
 | 21  | Medium   | aarch64        | Exponent float literal inside an interpolation fails to assemble           |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
-| 27  | Medium   | C, JS          | Float-to-int casts out of range: garbage on C, exception on JS             |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
 | 30  | Low      | checker        | Minimum-value literals rejected (`int8 = -128`, `uint` max)                |
@@ -485,21 +484,6 @@ func main = () {
 
 `LEAK: 1 allocation(s)` on both native backends. The non-generic equivalent
 (`xs.at_or(5, "zz")` on a local `string[]`) is clean.
-
-### 27. Float-to-int casts out of range
-
-```
-Console.write("\{1e30 as int} \{(0.0 / 0.0) as int} \{300.7 as uint8} \{-1.0 as uint}\n")
-```
-
-| Backend | Output                                                                      |
-| ------- | --------------------------------------------------------------------------- |
-| aarch64 | `9223372036854775807 0 44 18446744073709551615`                             |
-| C       | `4296181600 4296181600 29 4296181600` (undefined behavior in the emitted C) |
-| JS      | throws `RangeError: The number NaN cannot be converted to a BigInt`         |
-
-The SPEC doesn't define these casts; the three backends should at least agree, and
-the C output is arbitrary.
 
 ## Low
 

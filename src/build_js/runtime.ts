@@ -188,6 +188,13 @@ function __string_hash(text) {
 	return h;
 }
 
+function __float_to_int(value) {
+	if (Number.isNaN(value)) return 0n;
+	if (value >= 9223372036854775807) return 9223372036854775807n;
+	if (value <= -9223372036854775808) return -9223372036854775808n;
+	return BigInt(Math.trunc(value));
+}
+
 function __char_from_code(code) {
 	return String.fromCharCode(Number(code) & 0xff);
 }

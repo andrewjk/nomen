@@ -1,3 +1,4 @@
+import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import { CASE_CAST_PANIC_MESSAGE } from "../check/utils/case_enum.ts";
 import CastNode from "../nodes/CastNode.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
@@ -135,6 +136,26 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		status.code += `((`;
 		build_node(node.value, status);
 		status.code += `) != 0)`;
+		return;
+	}
+
+	// Float to int truncates toward zero and saturates at the 64-bit signed
+	// range (NaN is 0), then narrows like an int cast — C's own conversion is
+	// undefined out of range. A statement expression, so function scope only.
+	if (
+		status.current_function &&
+		is_float_type(value_type.name) &&
+		!value_type.is_array &&
+		get_built_in_type(node.target_type.name)?.kind === "int"
+	) {
+		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+		const f = `_f2i_${id}`;
+		status.code += `({ double ${f} = `;
+		build_node(node.value, status);
+		status.code +=
+			`; (${c_type(node.target_type.name)})(${f} != ${f} ? 0L : ` +
+			`${f} >= 9223372036854775807.0 ? 9223372036854775807L : ` +
+			`${f} <= -9223372036854775808.0 ? (-9223372036854775807L - 1) : (long)${f}); })`;
 		return;
 	}
 

@@ -56,7 +56,17 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 	if (from === to) return value;
 
 	if (to === "float") return `Number(${value})`;
-	if (to === "int" && from === "float") return `BigInt(Math.trunc(${value}))`;
+	if (to === "int" && from === "float") {
+		// Truncate, saturate at the 64-bit signed range (NaN is 0), then wrap
+		// to the target like an int cast — the native backends' conversion.
+		const info = get_built_in_type(target.name);
+		const bits = (info?.bytes ?? 8) * 8;
+		const wide = `__float_to_int(${value})`;
+		if (bits === 64 && info?.signed !== false) return wide;
+		return info?.signed === false
+			? `BigInt.asUintN(${bits}, ${wide})`
+			: `BigInt.asIntN(${bits}, ${wide})`;
+	}
 	if (to === "int" && from === "char") return `BigInt(${value}.charCodeAt(0))`;
 	if (to === "int" && from === "bool") return `(${value} ? 1n : 0n)`;
 	if (to === "bool" && from === "int") return `(${value} !== 0n)`;
