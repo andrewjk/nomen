@@ -47,7 +47,6 @@ diagnostic problem, or a doc mismatch.
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
 | 18  | Medium   | aarch64, C     | Interpolating a computed or nested array fails to link                     |
 | 19  | Medium   | aarch64, C     | Array literal inside an interpolation fails to build                       |
-| 21  | Medium   | aarch64        | Exponent float literal inside an interpolation fails to assemble           |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
@@ -373,15 +372,6 @@ Console.write("\{[1.5, 2.5]} \{["x", "yy"]} \{['a', 'b']}\n")
 
 C emits `float_to_string({1.5, 2.5}[_i])` ("expected expression"). aarch64 reports
 `asm: unparseable instruction [in _main] — 1.5, 2.5`.
-
-### 21. aarch64: exponent float literal inside an interpolation
-
-```
-Console.write("\{1e20} \{1.5e3}\n")
-```
-
-`asm: malformed operand(s) for 'adr' [in _main] — adr x0, 1e20`. Binding the literal
-first (`const a = 1e20`) works, and C and JS print `1e+20 1500.0`.
 
 ### 22. `f(a)(b)` is accepted and the second call is dropped
 

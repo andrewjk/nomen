@@ -3549,7 +3549,8 @@ function build_access_method(
 			const name = (node.target as ValueNode).value;
 			const paramReg = get_param_reg(name, status);
 			const is_literal_value =
-				/^(\+|-)?\d+(\.\d+)?$/.test(name) || name === "true" || name === "false";
+				// (An exponent form too: `1e20`, `1.5e3`.)
+				/^(\+|-)?\d+(\.\d+)?([eE](\+|-)?\d+)?$/.test(name) || name === "true" || name === "false";
 			if (paramReg) {
 				// Callee-saved param registers survive argument evaluation —
 				// defer the self load past the arg loop (no push/pop).

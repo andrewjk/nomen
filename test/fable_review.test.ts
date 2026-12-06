@@ -247,4 +247,14 @@ func u32 = (uint32 x, out uint32) => x
 			{ audit: true },
 		);
 	});
+
+	test("21: exponent float literal in an interpolation", async () => {
+		await build_and_check_output(
+			program(`	Console.write("\\{1e20} \\{1.5e3} \\{2.5} \\{-1e3}")`),
+			"fable_21_exponent_literal_interpolation",
+			"1e+20 1500.0 2.5 -1000.0",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
