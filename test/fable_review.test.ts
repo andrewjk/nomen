@@ -792,4 +792,19 @@ func count<T> = (T[] xs, out int) => xs.length
 			{ audit: true, js: true },
 		);
 	});
+
+	test("35: JS format specs and string methods match native", async () => {
+		await build_and_check_output(
+			program(
+				`	Console.write("\\{idf(0.5):0.##}|\\{idf(2.5):.0}|\\{idf(-0.5):.0}|\\{idf(-1.5):08.2}|\\{idf(3.5):.0}|\\{idf(0.125):.2}|\\{idf(-2.25):0.0}|")
+	Console.write("\\{"hello".substring(-3, 2)}|\\{"abc".replace_all("", "x")}|\\{"abc".replace_first("", "x")}|\\{"a.b".replace_all(".", "$&")}|\\{"hello".substring(3, 99)}|\\{"hello".substring(4, 1)}|")`,
+				`func idf = (float x, out float) => x
+`,
+			),
+			"fable_35_js_format_and_strings",
+			"0.5|2|-0|-0001.50|4|0.12|-2.2|he|abc|abc|a$&b|lo||",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

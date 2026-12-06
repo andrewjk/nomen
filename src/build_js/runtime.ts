@@ -126,6 +126,27 @@ function __interp(pattern, kinds, ...args) {
 	return out;
 }
 
+// \`substring\` clamps its bounds (String.nm); \`slice\` is bounds-checked.
+function __substring(text, start, end) {
+	let a = Number(start);
+	let b = Number(end);
+	if (a < 0) a = 0;
+	if (a > text.length) a = text.length;
+	if (b > text.length) b = text.length;
+	if (b < a) b = a;
+	return text.slice(a, b);
+}
+
+// An empty needle matches nothing, and the replacement is literal text
+// (no \`$&\` patterns).
+function __replace_first(text, needle, replacement) {
+	return needle === "" ? text : text.replace(needle, () => replacement);
+}
+
+function __replace_all(text, needle, replacement) {
+	return needle === "" ? text : text.replaceAll(needle, () => replacement);
+}
+
 function __string_at(text, i) {
 	const index = Number(i);
 	if (index < 0 || index >= text.length) __panic("index out of range");
@@ -926,6 +947,37 @@ function Format_uint_base(value, base, upper, width, zero, group) {
 	return __int_base(false, value, base, upper, width, zero, group);
 }
 
+// printf's fixed rounding: half-to-even on the double's exact value (toFixed
+// rounds an exact tie away from zero), and a negative zero keeps its sign.
+const __f64 = new Float64Array(1);
+const __u64 = new BigUint64Array(__f64.buffer);
+function __to_fixed(value, places) {
+	if (!Number.isFinite(value)) return value.toFixed(places);
+	__f64[0] = value;
+	const bits = __u64[0];
+	const negative = bits >> 63n === 1n;
+	const exp = (bits >> 52n) & 0x7ffn;
+	const frac = bits & 0xfffffffffffffn;
+	const mant = exp === 0n ? frac : frac | (1n << 52n);
+	const shift = (exp === 0n ? 1n : exp) - 1075n;
+	let scaled = mant * 10n ** BigInt(places);
+	if (shift >= 0n) {
+		scaled <<= shift;
+	} else {
+		const den = 1n << -shift;
+		const rem = scaled % den;
+		scaled /= den;
+		const twice = rem * 2n;
+		if (twice > den || (twice === den && (scaled & 1n) === 1n)) scaled += 1n;
+	}
+	let digits = scaled.toString();
+	if (places > 0) {
+		digits = digits.padStart(places + 1, "0");
+		digits = digits.slice(0, -places) + "." + digits.slice(-places);
+	}
+	return (negative ? "-" : "") + digits;
+}
+
 // A printf float directive built by the checker: %[0][-][width][.places][fFeE]
 function Format_float_fixed(value, spec) {
 	const m = /^%(0)?(-)?(\\d+)?(?:\\.(\\d+))?([fFeE])$/.exec(spec);
@@ -937,7 +989,7 @@ function Format_float_fixed(value, spec) {
 	const letter = m[5];
 	let body;
 	if (letter === "f") {
-		body = value.toFixed(places);
+		body = __to_fixed(value, places);
 	} else {
 		body = value.toExponential(places);
 		// printf pads the exponent to at least two digits (1.50e+00).
@@ -945,11 +997,11 @@ function Format_float_fixed(value, spec) {
 		if (letter === "E") body = body.replace("e", "E");
 	}
 	if (width === 0n) return body;
-	return __pad_to(body, left ? -width : width, zero, false);
+	return __pad_to(body, left ? -width : width, zero, body[0] === "-");
 }
 
 function Format_float_grouped(value, places) {
-	const text = value.toFixed(Number(places));
+	const text = __to_fixed(value, Number(places));
 	const dot = text.indexOf(".");
 	const head = dot === -1 ? text : text.slice(0, dot);
 	const tail = dot === -1 ? "" : text.slice(dot);
@@ -1031,7 +1083,7 @@ function __pat_shape_frac(fracRaw, fracSlots, fracMin) {
 	let n = kept.length;
 	while (n > fracMin) {
 		if (kept[n - 1] === "0") n -= 1;
-		else { n = fracMin; break; }
+		else break;
 	}
 	kept = kept.slice(0, n);
 	if (kept.length < fracMin) kept += "0".repeat(fracMin - kept.length);
@@ -1127,7 +1179,7 @@ function Format_float_pattern(value, pattern) {
 	let mag = negative ? -value : value;
 	if (__pat_has_percent(pattern)) mag = mag * 100;
 	const maxFrac = __pat_max_frac(pattern);
-	const rendered = mag.toFixed(maxFrac);
+	const rendered = __to_fixed(Math.abs(mag), maxFrac);
 	const dot = rendered.indexOf(".");
 	const intDigits = dot === -1 ? rendered : rendered.slice(0, dot);
 	const frac = dot === -1 ? "" : rendered.slice(dot + 1);

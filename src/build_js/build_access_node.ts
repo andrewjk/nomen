@@ -209,8 +209,9 @@ function build_method_call(
 			case "at_or_null":
 				return `__at_or_null(${text}, ${args[0]})`;
 			case "slice":
-			case "substring":
 				return `${text}.slice(Number(${args[0]}), Number(${args[1]}))`;
+			case "substring":
+				return `__substring(${text}, ${args[0]}, ${args[1]})`;
 			case "copy":
 				return text;
 			case "trim":
@@ -246,9 +247,9 @@ function build_method_call(
 			case "last_index_of_from":
 				return `BigInt(${text}.lastIndexOf(${args[0]}, Number(${args[1]})))`;
 			case "replace_first":
-				return `${text}.replace(${args[0]}, ${args[1]})`;
+				return `__replace_first(${text}, ${args[0]}, ${args[1]})`;
 			case "replace_all":
-				return `${text}.replaceAll(${args[0]}, ${args[1]})`;
+				return `__replace_all(${text}, ${args[0]}, ${args[1]})`;
 			case "char_code_at":
 				return `BigInt(${text}.charCodeAt(Number(${args[0]})))`;
 			case "char_code_at_or":

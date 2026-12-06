@@ -39,7 +39,6 @@ diagnostic problem, or a doc mismatch.
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
 | 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
-| 35  | Low      | JS             | Format specs and string methods differ from native                         |
 
 ## High
 
@@ -178,13 +177,3 @@ derails the parser, and the error is attributed to a library file.
   `Unknown value: Console` and `Function not found: string.copy` at unrelated lines.
 - aarch64 assembler errors (findings 19 to 21) are reported at `File: :0:1`.
 
-### 35. JS: format specs and string methods differ from native
-
-| Expression                   | Native     | JS         |
-| ---------------------------- | ---------- | ---------- |
-| `\{0.5:0.##}`                | `0.5`      | `0`        |
-| `\{2.5:.0}`                  | `2`        | `3`        |
-| `\{-0.5:.0}`                 | `-0`       | `-1`       |
-| `\{-1.5:08.2}`               | `-0001.50` | `000-1.50` |
-| `"hello".substring(-3, 2)`   | `he`       | (empty)    |
-| `"abc".replace_all("", "x")` | `abc`      | `xaxbxcx`  |
