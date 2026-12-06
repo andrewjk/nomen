@@ -316,7 +316,15 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				(returned_struct?.is_owning === true &&
 					!returned_struct.name.startsWith("_Tuple_") &&
 					!returned_struct.name.startsWith("_Anon_")));
-		moved_string_flag = returns_flagged_local ? status.c_mv_owns_flags?.get(value) : undefined;
+		// A struct local declared in the frame the return sits in needs no
+		// flag (no sibling path can reach its cleanup): keep the plain splice.
+		const struct_in_return_frame =
+			returned_value_decl?.type?.name !== "string" &&
+			status.scoped_declarations.includes(returned_value_decl as DeclarationNode);
+		moved_string_flag =
+			returns_flagged_local && !struct_in_return_frame
+				? status.c_mv_owns_flags?.get(value)
+				: undefined;
 		// Splice the returned declaration from whichever scope frame holds it
 		// — a return inside an if/while body references enclosing-frame
 		// locals, and leaving it there would have the return-path reclaim

@@ -2,7 +2,7 @@ import {
 	box_ctor_direct_call_arg,
 	box_ctor_direct_ctor_arg,
 } from "../build_common/box_ctor_in_place.ts";
-import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
+import { has_destroy, struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { find_enum_for_case } from "../build_common/find_enum.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
@@ -1054,6 +1054,14 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			const temp = (param as ValueNode).value;
 			const temp_flag = temp.startsWith("_param_") ? status.c_mv_owns_flags?.get(temp) : undefined;
 			if (temp_flag === undefined) continue;
+			// Only a struct with a user `#destroy` and no owned fields: the
+			// init copies its bytes as they are. Strings (and structs that
+			// own them) are detached by the init, so their temps still free
+			// the originals.
+			const temp_type = (param as ValueNode).type?.name;
+			const temp_struct = status.structs.find((s) => s.name === temp_type && !s.is_class);
+			if (!temp_struct || !has_destroy(temp_struct)) continue;
+			if (direct_string_fields(temp_struct).length > 0) continue;
 			if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
 			status.pending_mv_owns_sets.push(`${temp_flag} = 1;`);
 		}
