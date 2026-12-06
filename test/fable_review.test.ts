@@ -450,4 +450,61 @@ func pick = (List<string> xs, int i, out string) => xs.at_or(i, "none")
 			{ audit: true, js: true },
 		);
 	});
+
+	test("7, 8: `#destroy` runs once across a reassignment after `mv`", async () => {
+		await build_and_check_output(
+			program(
+				`	var x = mk(1)
+	take(mv x)
+	x = mk(3)
+	var y = mk(5)
+	if id(1) == 1 {
+		take(mv y)
+	}
+	y = mk(6)
+	y = mk(7)
+	var z = mk(8)
+	if id(1) == 2 {
+		take(mv z)
+	}
+	z = mk(9)
+	var u = make(1)
+	if id(1) == 1 {
+		eat(mv u)
+	}
+	u = make(2)
+	u = make(3)
+	const t = [mk(50), "s" + "t"]
+	Console.write("\\{u.name} \\{t._1} end: ")`,
+				`mv struct R {
+	var int id
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+func mk = (int n, mv out R) => R(n)
+func take = (mv R r) {
+	Console.write("take\\{r.id} ")
+}
+mv struct User {
+	mv string name
+	var int age
+	mv List<string> tags = List<string>()
+}
+func make = (int n, mv out User) {
+	var u = User("user\\{n}", n)
+	u.tags.push("t\\{n}")
+	return u
+}
+func eat = (mv User u) {
+	Console.write("eat \\{u.name} ")
+}
+`,
+			),
+			"fable_7_destroy_once_after_mv",
+			"take1 ~1 take5 ~5 ~6 ~8 eat user1 user3 st end: ~3 ~7 ~9 ~50 ",
+			true,
+			{ audit: true },
+		);
+	});
 });

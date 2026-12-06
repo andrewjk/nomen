@@ -1044,6 +1044,20 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	// temporary like `_param_N`) is passed with `mv`, ownership transfers
 	// to the callee. Remove it from scoped_declarations so auto_free won't
 	// free it at scope exit (would double-free or UAF).
+	// A tuple literal's element that was hoisted to a temp (`[mk(50), "x"]`
+	// binds the call to `_param_N`) now belongs to the tuple, whose
+	// scope-exit walk destroys it: flag the temp moved so its own destroy
+	// doesn't run as well.
+	if (node.name.startsWith("_Tuple_")) {
+		for (const param of node.params) {
+			if (param.node_type !== "value") continue;
+			const temp = (param as ValueNode).value;
+			const temp_flag = temp.startsWith("_param_") ? status.c_mv_owns_flags?.get(temp) : undefined;
+			if (temp_flag === undefined) continue;
+			if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
+			status.pending_mv_owns_sets.push(`${temp_flag} = 1;`);
+		}
+	}
 	if (node.move_param_indices) {
 		for (const idx of node.move_param_indices) {
 			const param = node.params[idx];

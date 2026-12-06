@@ -1785,7 +1785,7 @@ export default function build_assignment_node(
 					if (move_struct_type) {
 						release_recorded_string_fields(status, move_struct_type, lhs_name);
 						if (struct_needs_destroy_by_name(move_struct_type.name, status)) {
-							emit_struct_destroys(status, move_struct_type, lhs_name);
+							emit_displaced_destroys(status, move_struct_type, lhs_name);
 						}
 					}
 					// An owning value-struct donor with a runtime moved flag
@@ -1837,7 +1837,7 @@ export default function build_assignment_node(
 							!rhs_references_var(node, lhs_name) &&
 							struct_needs_destroy_by_name(struct_type.name, status)
 						) {
-							emit_struct_destroys(status, struct_type, lhs_name);
+							emit_displaced_destroys(status, struct_type, lhs_name);
 						}
 					}
 					// A `mv` base (`m = [ .. mv x, f = v ]`) transfers the
@@ -1922,7 +1922,7 @@ export default function build_assignment_node(
 							emit_rhs_value(node.right_value, nir_rhs, status);
 							status.code += `;\n`;
 							release_recorded_string_fields(status, struct_type!, lhs_name);
-							if (needs_destroy) emit_struct_destroys(status, struct_type!, lhs_name);
+							if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
 							status.code += `${lhs_name} = ${temp};\n}\n`;
 							if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 							return;
@@ -1954,7 +1954,7 @@ export default function build_assignment_node(
 								);
 							}
 						}
-						if (needs_destroy) emit_struct_destroys(status, struct_type!, lhs_name);
+						if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
 					} else if (is_self_method_call(node, lhs_name)) {
 						// `a = a.new(...)`: the method reuses/reallocs the
 						// variable's own buffer in place, so KEEP the variable
@@ -1968,7 +1968,7 @@ export default function build_assignment_node(
 						// value, then DROP `lhs` from its scope frame so
 						// scope-exit doesn't double-free the shared (aliased)
 						// buffer.
-						if (needs_destroy) emit_struct_destroys(status, struct_type!, lhs_name);
+						if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
 						if (lhs_hit) lhs_hit.frame.splice(lhs_hit.index, 1);
 					} else {
 						// Method/func call that references `lhs` as an argument
@@ -2654,4 +2654,21 @@ function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): 
 		return true;
 	}
 	return false;
+}
+
+/**
+ * Destroy the value a reassignment of local `name` displaces. An owning
+ * `mv` struct local carries a moved-out flag (c_mv_owns_flags): a value
+ * already moved out (`take(mv x)`, then `x = mk(3)`) is not the local's to
+ * destroy, and the store that follows makes the local an owner again.
+ */
+function emit_displaced_destroys(status: BuildStatus, struct: StructNode, name: string): void {
+	const flag = status.c_mv_owns_flags?.get(name);
+	if (!flag) {
+		emit_struct_destroys(status, struct, name);
+		return;
+	}
+	status.code += `if (!${flag}) {\n`;
+	emit_struct_destroys(status, struct, name);
+	status.code += `}\n${flag} = 0;\n`;
 }

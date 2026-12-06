@@ -37,8 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
-| 7   | High     | C              | `#destroy` runs twice (reassign after `mv`; owning tuple)                  |
-| 8   | High     | aarch64, C     | `#destroy` never runs for a variable reassigned after `mv`                 |
 | 9   | High     | aarch64        | Nullable `mv struct`: `= null` skips `#destroy`; reassignment double-frees |
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
@@ -167,32 +165,6 @@ func main = () {
 reads past the buffer. Related: with the same declaration, `b = [7, 8]` is rejected
 with `Type mismatch in assignment: int[2] (expected int[5])` even though `b` was
 declared `int[]`. The variable takes its initializer's fixed length as its type.
-
-### 7. C: `#destroy` runs twice
-
-Using `R`, `mk` and `take` from finding 1:
-
-```
-var x = mk(1)
-take(mv x)
-x = mk(3)
-```
-
-C prints `take1 ~1 ~1`: the reassignment destroys the value that was already moved
-out. aarch64 prints `take1 ~1`.
-
-An owning tuple does the same at scope exit:
-
-```
-const t = [mk(50), "s" + "t"]
-```
-
-C prints `~50 ~50`; aarch64 prints `~50`.
-
-### 8. Native: no `#destroy` for a variable reassigned after `mv`
-
-In the first snippet of finding 7, neither native backend ever prints `~3`. The value
-assigned after the move is not destroyed when the scope ends.
 
 ### 9. aarch64: nullable `mv struct` lifecycle
 

@@ -78,6 +78,7 @@ import {
 	drop_heap_string_field_records,
 	emit_destroy_for_anchor_slot,
 	emit_destroy_for_decl,
+	emit_moved_local_cleanup,
 	emit_enum_payload_frees,
 	emit_enum_payload_frees_at,
 	emit_enum_payload_strdups_at,
@@ -2105,7 +2106,19 @@ export default function build_assignment_node(
 			// treatment (expressed here through the sret temp the call already
 			// produced).
 			const rhs_reads_lhs = rhs_references_var(node.right_value, name);
-			if (needs_pre_destroy && !rhs_reads_lhs) {
+			// A local that was moved out on some path (`take(mv x)`, then
+			// `x = mk(3)`) carries a runtime moved flag: the displaced value
+			// is destroyed only when the local still owns it, and the store
+			// makes the local an owner again — clear the flag so later
+			// reassignments and the scope exit destroy the new value.
+			const displaced_flag =
+				status.moved?.has(name) && lhs_decl_type ? status.mv_owns_flag?.get(name) : undefined;
+			const emit_displaced_local_destroy = () => {
+				if (displaced_flag !== undefined) {
+					emit_moved_local_cleanup(status, { name, type: lhs_decl_type! });
+					emit_asm(status, `str xzr, [x29, #${displaced_flag}]\n`);
+					return;
+				}
 				emit_destroy_for_decl(
 					status,
 					name,
@@ -2114,6 +2127,9 @@ export default function build_assignment_node(
 					lhs_decl_type?.type_args,
 					lhs_decl_type?.is_nullable,
 				);
+			};
+			if (needs_pre_destroy && !rhs_reads_lhs) {
+				emit_displaced_local_destroy();
 			}
 			get_source_address(node.right_value, status, nir_rhs);
 			ensure_newline(status);
@@ -2122,14 +2138,7 @@ export default function build_assignment_node(
 				// displaced reclaim (the frees' `bl` clobbers x0–x18), then let
 				// the store below copy the result from x0.
 				emit_asm(status, `str x0, [sp, #-16]!\n`);
-				emit_destroy_for_decl(
-					status,
-					name,
-					lhs_type_name,
-					undefined,
-					lhs_decl_type?.type_args,
-					lhs_decl_type?.is_nullable,
-				);
+				emit_displaced_local_destroy();
 				emit_asm(status, `ldr x0, [sp], #16\n`);
 			}
 			if (paramReg && is_mutable_param(name, status)) {
