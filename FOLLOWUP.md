@@ -990,3 +990,23 @@ so every step read the first alternative's atoms. The C backend was correct.
 - A user-level copy of the same loop shape over a struct of Buffers did NOT
   reproduce, so the trigger needs more of the function (the nested class loop,
   the `p` field count, or the region pool's register pressure).
+
+## mandelbrot: aarch64 kernel is 1.2x C in cycles, cause not found
+
+`mbrot8` on aarch64 runs about 2.3x the instructions of the C build and about
+1.2x the cycles (all samples land in `mbrot8`). Three hand experiments on the
+generated assembly each left cycles unchanged within noise, so none of these is
+the cause:
+
+- removing the 12 vector register moves per kernel iteration (temps computed
+  straight into the carried registers; instructions -8%);
+- hoisting the 12 `ldr q16..q27` state reloads out of the block loop;
+- stripping the per-iteration pointer pins, the `mov/asr/bic` bound math and the
+  never-taken counted-loop and scalar-tail checks.
+
+Next step is an instruction-level profile of `mbrot8` (the zero-init loops, the
+min-reduction escape check and the scalar `accu` loop are the unexamined parts),
+not more guessing. Also seen while here: `drop_dead_labels` in the middle of the
+pipeline removes nothing, because it only matches `L`-prefixed labels and the
+prefix is added at the end; making it match the internal names was neutral on
+most benches and cost fannkuch about 3%, so it was left alone.
