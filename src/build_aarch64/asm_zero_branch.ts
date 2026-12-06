@@ -232,6 +232,23 @@ export function zero_branch_lines(input: string[]): string[] {
 		const j = next_code(i + 1);
 		if (j >= lines.length) break;
 		const tj = code(lines[j]);
+		// The test right after the move: it always goes one way.
+		const direct = CB_RE.exec(tj);
+		if (direct && direct[2] === mv[1]) {
+			const taken = (BigInt(mv[2]) === 0n) === (direct[1] === "cbz");
+			const probe = reg_probe(mv[1]);
+			if (taken) {
+				const target = labels.get(direct[3]);
+				if (target === undefined) continue;
+				lines[j] = `b ${direct[3]}`;
+				if (dead_from(lines, labels, target + 1, probe, 0)) lines[i] = "";
+			} else {
+				lines[j] = "";
+				if (dead_from(lines, labels, j + 1, probe, 0)) lines[i] = "";
+			}
+			changed = true;
+			continue;
+		}
 		const jump = B_RE.exec(tj);
 		const falls = LABEL_RE.exec(tj);
 		let at: number | undefined;

@@ -213,3 +213,28 @@ test("zero branch -- a constant that is still read keeps its move", () => {
 	]);
 	expect(out.slice(0, 3)).toEqual(["f:", "mov x0, #0", "b .Lskip"]);
 });
+
+test("zero branch -- a constant straight into its own test", () => {
+	expect(run(["f:", "mov x9, #1", "cbnz x9, .Ls", "bl g", ".Ls:", "ret"])).toEqual([
+		"f:",
+		"b .Ls",
+		"bl g",
+		".Ls:",
+		"ret",
+	]);
+	expect(run(["f:", "mov x9, #0", "cbnz x9, .Ls", "bl g", ".Ls:", "ret"])).toEqual([
+		"f:",
+		"bl g",
+		".Ls:",
+		"ret",
+	]);
+	// Still read where the branch lands: the move stays.
+	expect(run(["f:", "mov x0, #1", "cbnz x0, .Ls", "bl g", ".Ls:", "ret"])).toEqual([
+		"f:",
+		"mov x0, #1",
+		"b .Ls",
+		"bl g",
+		".Ls:",
+		"ret",
+	]);
+});

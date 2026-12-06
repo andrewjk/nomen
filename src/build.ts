@@ -1130,6 +1130,9 @@ export default function build(
 					a64_lines = flat_lines(thread_jumps_lines(a64_lines));
 				}
 				a64_lines = flat_lines(drop_dead_labels_lines(a64_lines));
+				a64_lines = flat_lines(eliminate_dead_fp_values_lines(a64_lines));
+				a64_lines = flat_lines(eliminate_dead_cycle_moves_lines(a64_lines));
+				a64_lines = flat_lines(copy_fold_lines(a64_lines));
 			}
 		}
 		status.code = join_lines(a64_lines);

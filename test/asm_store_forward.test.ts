@@ -154,3 +154,32 @@ test("a store, a call or a changed base ends a load's reach", () => {
 	const frame = ["ldr x2, [x29, #16]", "str x5, [x29, #24]", "ldr x3, [x29, #16]"];
 	expect(run(frame)).toEqual(["ldr x2, [x29, #16]", "str x5, [x29, #24]", "mov x3, x2"]);
 });
+
+test("a stored constant still forwards after its register is reused", () => {
+	const out = run([
+		"mov x9, #1",
+		"str x9, [x29, #40]",
+		"ldr x9, [sp], #16",
+		"str x0, [sp, #-16]!",
+		"ldr x9, [x29, #40]",
+	]);
+	expect(out.at(-1)).toBe("mov x9, #1");
+	// A later store to the slot is the value a reload sees.
+	const again = run([
+		"mov x9, #1",
+		"str x9, [x29, #40]",
+		"mov x9, #2",
+		"str x9, [x29, #40]",
+		"ldr x3, [x29, #40]",
+	]);
+	expect(again.at(-1)).toBe("mov x3, x9");
+	// A push through another base than sp may write the slot.
+	const other = [
+		"mov x9, #1",
+		"str x9, [x29, #40]",
+		"ldr x9, [sp], #16",
+		"str x0, [x10, #-16]!",
+		"ldr x9, [x29, #40]",
+	];
+	expect(run(other)).toEqual(other);
+});

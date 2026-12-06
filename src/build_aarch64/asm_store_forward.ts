@@ -120,6 +120,22 @@ function frame_load_range(ins: AsmInstruction): [number, number] | undefined {
 	return [k, k + 8];
 }
 
+/** A pre-indexed push (`str xA, [sp, #-16]!`) writes below sp, and sp
+ *  never rises above x29 inside a body: it cannot touch a `[x29, #k]`
+ *  slot. */
+function pushes_below_frame(ins: AsmInstruction): boolean {
+	const mem = ins.operands.find((o) => o.kind === "mem");
+	return (
+		!!mem &&
+		mem.kind === "mem" &&
+		mem.base === "sp" &&
+		mem.writeback === "pre" &&
+		mem.offset?.kind === "imm" &&
+		Number(mem.offset.value) < 0 &&
+		/^(str|stp)$/.test(ins.op)
+	);
+}
+
 function mem_names(o: Operand, reg: string): boolean {
 	if (o.kind !== "mem") return false;
 	return o.base === reg || (o.offset?.kind === "reg" && family(o.offset.name) === reg);
@@ -161,6 +177,19 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 		const sm = STORE_RE.exec(origin) ?? LOAD_ORIGIN_RE.exec(origin);
 		if (!sm) continue;
 		const [, st_op, cls, t, addr] = sm;
+		// A frame store of a known constant (`mov xT, #imm` just before it)
+		// keeps forwarding after xT is reused: the load becomes the `mov`.
+		let imm: string | undefined;
+		if (st_op === "str" && cls === "x" && /^\[x29(, #\d+)?\]$/.test(addr)) {
+			let k = i - 1;
+			while (k >= 0 && (out ?? input)[k].trim() === "") k--;
+			const mv =
+				k >= 0
+					? new RegExp(`^mov x${t}, (#-?(?:0x[0-9a-fA-F]+|\\d+))$`).exec((out ?? input)[k].trim())
+					: null;
+			if (mv) imm = mv[1];
+		}
+		let t_lost = false;
 		const is_load = st_op === "ldr";
 		// Byte/half stores come from w registers only.
 		if ((st_op === "strb" || st_op === "strh") && cls !== "w") continue;
@@ -184,7 +213,11 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 			if (line === "" || line.startsWith("//")) continue;
 			if (COND_BRANCH_RE.test(line)) continue;
 			if (LABEL_RE.test(line) || line.startsWith(".") || FLOW_RE.test(line)) break;
-			const rep = forward(is_load ? "str" : st_op, cls, t, line, addr);
+			let rep = forward(is_load ? "str" : st_op, cls, t, line, addr);
+			if (rep !== undefined && t_lost) {
+				const d = /^ldr x(\d+), /.exec(line);
+				rep = d ? `mov x${d[1]}, ${imm}` : null;
+			}
 			if (rep !== undefined) {
 				if (rep === null) break;
 				out ??= input.slice();
@@ -196,9 +229,16 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 			const ins = parse_asm_instruction_shared((out ?? input)[j], j + 1);
 			if (!ins) break;
 			const mem = ins.operands.some((o) => o.kind === "mem");
-			if (mem && !PLAIN_LOADS.has(ins.op)) {
+			if (mem && !PLAIN_LOADS.has(ins.op) && !(own && pushes_below_frame(ins))) {
 				const other = own ? frame_store_range(ins) : undefined;
 				if (!own || !other || (other[0] < own[1] && own[0] < other[1])) break;
+			}
+			if (imm !== undefined && !t_lost) {
+				const reg = new Set([`x${t}`]);
+				const rest = new Set([...watched].filter((r) => r !== `x${t}`));
+				if (writes_any(ins, rest)) break;
+				if (writes_any(ins, reg)) t_lost = true;
+				continue;
 			}
 			if (writes_any(ins, watched)) break;
 		}
