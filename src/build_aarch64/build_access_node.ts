@@ -4532,6 +4532,23 @@ function build_access_method(
 				// mv Buffer/List store_T deep-copies its string payloads,
 				// so the caller's temp must still be reclaimed at scope exit.
 				if (tname && status.enums.find((e) => e.name === tname && e.has_associated_data)) continue;
+				// A tuple's recorded heap string fields: a copying store
+				// (List/Buffer `store_T`) took its own copies, so the donor's
+				// are released now; a TRANSFER arg (the callee byte-copied the
+				// value into a box) hands them over.
+				const tuple_offsets = vname ? status.heap_string_tuple_fields?.get(vname) : undefined;
+				const var_offset = vname ? status.stack_offsets?.get(vname) : undefined;
+				if (tuple_offsets?.length && var_offset !== undefined && var_offset >= 0) {
+					if (!access_func.move_owned_param_indices?.includes(idx)) {
+						emit_asm(status, `str x0, [sp, #-16]!\n`);
+						for (const field_offset of tuple_offsets) {
+							emit_asm(status, `ldr x0, [x29, #${var_offset + field_offset}]\n`);
+							emit_free(status);
+						}
+						emit_asm(status, `ldr x0, [sp], #16\n`);
+					}
+					status.heap_string_tuple_fields!.delete(vname!);
+				}
 			}
 			if (param) {
 				mark_moved_if_struct(param, status);

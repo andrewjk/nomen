@@ -1037,15 +1037,3 @@ heap array of 4 (`Array<int>.with(3, 4)`) prints `2 2` on C (aarch64 and JS prin
 the heap caller's real length is ignored. Two fixed lengths are rejected ("one
 parameter serves one compile-time length"); a fixed length plus a heap array
 should be rejected the same way, or the C param should carry a runtime length.
-
-## aarch64: a tuple with an owned string pushed into a `List` leaks the string
-
-`pairs.push([3, ids("c")])` (or `pairs.push(mv p)` for a tuple local whose string
-element is heap-owned) into a `List<[int, string]>` leaks one allocation per push
-on aarch64; C is clean. The aarch64 `Buffer.store` specialization
-(`owning_buffer_specialize.ts`) strdups every string field of a non-owning struct
-element (it must, for static-text elements), so the donor's own heap string is
-orphaned: `push` moved the tuple on and nobody frees it. A tuple of literals
-(`pairs.push([2, "b"])`) is clean on both. Fix direction: have the store take a
-heap-owned field raw (the caller knows which fields are recorded in
-`heap_string_tuple_fields`), or free the donor's recorded fields after the call.

@@ -770,6 +770,9 @@ func count<T> = (T[] xs, out int) => xs.length
 	var pairs = List<[int, string]>()
 	pairs.push(mv p1)
 	pairs.push([2, "b"])
+	pairs.push([3, ids("c")])
+	const [int, string] p2 = [4, ids("d")]
+	pairs.push(mv p2)
 	for i of 0..pairs.length {
 		const pr = pairs.at_or_panic(i)
 		Console.write("\\{pr._0}\\{pr._1} ")
@@ -788,7 +791,7 @@ func count<T> = (T[] xs, out int) => xs.length
 `,
 			),
 			"fable_29_list_of_tuples",
-			"1a 2b 9 2 3c 4d 5e ",
+			"1a 2b 3c 4d 9 4 3c 4d 5e ",
 			true,
 			{ audit: true, js: true },
 		);
