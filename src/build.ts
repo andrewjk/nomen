@@ -34,6 +34,7 @@ import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
+import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
@@ -884,6 +885,9 @@ export default function build(
 		// One more forwarding round over the final register assignment, then
 		// the copies statement-at-a-time emission routes through x0 fold
 		// into their neighbours (see asm_copy_fold.ts).
+		// Reloads of single-store frame slots across labels take a register
+		// that still holds the value (see asm_slot_copies.ts).
+		step(slot_copies_lines);
 		step(forward_stores_to_loads_lines);
 		step(copy_fold_lines);
 		step(zero_branch_lines);
