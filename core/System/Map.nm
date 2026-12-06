@@ -135,7 +135,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 		// its value bumped in place. Everything that can call (the first
 		// allocation, growth, the insert) is `add_insert`, reached last, so
 		// key and amount never have to survive a call here.
-		const int cap = self.keys.cap
+		const cap = self.keys.cap
 		if cap > 0 {
 			var uint32 h = (key.hash() as uint32) | 2147483648
 			var int idx = self.find_slot(key, h, cap)

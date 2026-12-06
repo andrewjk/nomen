@@ -1033,15 +1033,6 @@ line up with `otool -tv`. Samples pile on the instruction waiting to retire, so
 a hot spot right after a load or at a loop's first instruction usually means a
 slow dependency chain or a mispredicted exit, not that instruction.
 
-## C backend: inferred `const` from a generic struct's field loses its type
-
-In a method of a generic struct (`Map<TK, TV>`), `const cap = self.keys.cap`
-(no annotation) emits C with no type: ` cap = self->keys.cap;`, and clang
-rejects the later uses ("use of undeclared identifier 'cap'"). The aarch64
-backend builds it fine. `Map.add` spells `const int cap` to avoid it; the
-inferred form should work there too (the declaration builder seems to miss
-the field type when the receiver's struct is a monomorphized generic).
-
 ## A capture-free lambda `var` can't be reassigned
 
 `var func (int, out int) s = (int x, out int) => x - 1` followed by

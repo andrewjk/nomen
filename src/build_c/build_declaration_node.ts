@@ -47,6 +47,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode, {
 	closure_needs_flag,
 	owns_its_closures,
@@ -184,6 +185,14 @@ export default function build_declaration_node(
 			status.function_ref_params?.delete(name);
 			status.ref_local_vars?.delete(name);
 		}
+	}
+	// A mono method clone is never re-checked: an inferred local whose type
+	// the generic check left unfilled takes it from the initializer's
+	// stamped node types (`const cap = self.keys.cap` in a `Map<TK, TV>`
+	// method), or the C declaration would come out with no type.
+	if (!node.type?.name && node.value && !node.func_params && !node.type?.is_view) {
+		const inferred = type_from_value_node(node.value);
+		if (inferred?.name) node.type = clone_type(inferred);
 	}
 	build_declaration(node, status, nir_init, nir_swap);
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
