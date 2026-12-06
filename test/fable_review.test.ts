@@ -122,4 +122,21 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("16: uint as float converts unsigned", async () => {
+		await build_and_check_output(
+			program(
+				`	var uint big = 0
+	big -= 1
+	var uint64 big2 = 0
+	big2 -= 1
+	Console.write("\\{(u(big) as float) > 1.0} \\{(u64(big2) as float) > 1.0} \\{u(7) as float} \\{id(-3) as float}")`,
+				`func u = (uint x, out uint) => x\nfunc u64 = (uint64 x, out uint64) => x\n`,
+			),
+			"fable_16_uint_as_float",
+			"true true 7.0 -3.0",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

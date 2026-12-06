@@ -46,7 +46,6 @@ diagnostic problem, or a doc mismatch.
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
 | 14  | High     | aarch64, C     | `p?.nick ?? "none"` returns `""` when `nick` is null                       |
-| 16  | Medium   | aarch64        | `uint as float` converts as signed                                         |
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
 | 18  | Medium   | aarch64, C     | Interpolating a computed or nested array fails to link                     |
 | 19  | Medium   | aarch64, C     | Array literal inside an interpolation fails to build                       |
@@ -400,20 +399,6 @@ JS prints `[none]`; aarch64 and C print `[]`. SPEC "Nullable Chaining" says a fi
 member that is itself nullable joins the chain's null test.
 
 ## Medium
-
-### 16. aarch64: `uint as float` converts as signed
-
-```
-func u = (uint x, out uint) => x
-
-func main = () {
-	var uint big = 0
-	big -= 1
-	Console.write("\{(u(big) as float) > 1.0}\n")
-}
-```
-
-C and JS print `true`; aarch64 prints `false`.
 
 ### 17. C: `.length` after a `mv` binding inside a block
 

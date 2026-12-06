@@ -314,6 +314,13 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 			["f", "f"],
 		],
 	},
+	// UCVTF: the unsigned form (`uint as float`), same shapes.
+	ucvtf: {
+		shapes: [
+			["f", "r"],
+			["f", "f"],
+		],
+	},
 	fcvtzs: { shapes: [["r", "f"]] },
 	// FCVT: float precision change (`fcvt s0, d0` / `fcvt d0, s0`) — the
 	// float32 bit casts, whose values travel widened to doubles.
