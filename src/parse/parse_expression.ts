@@ -41,6 +41,7 @@ import expect from "./utils/expect.ts";
 import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
 import parse_embed_file from "./utils/parse_embed_file.ts";
+import { parse_type_argument } from "./utils/parse_func_type.ts";
 import parse_qualified_name from "./utils/parse_qualified_name.ts";
 import peek_current from "./utils/peek_current.ts";
 
@@ -146,10 +147,10 @@ export function try_parse_generic_args(
 	}
 	const type_args: Type[] = [];
 	try {
-		type_args.push(parse_type(status));
+		type_args.push(parse_type_argument(status));
 		while (peek_current(status) === ",") {
 			accept(",", status);
-			type_args.push(parse_type(status));
+			type_args.push(parse_type_argument(status));
 		}
 		if (!expect_close_angle(status)) throw new Error("no close angle");
 	} catch {

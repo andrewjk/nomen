@@ -3,6 +3,7 @@ import ParameterNode from "../nodes/ParameterNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import type ParseStatus from "./ParseStatus.ts";
+import { parse_type_argument } from "./utils/parse_func_type.ts";
 
 /** Does `value` start like a type name (word-shaped)? Used to disambiguate
  *  the `ptr T` pointer marker from a local variable named `ptr`. */
@@ -120,9 +121,9 @@ function parse_type_base(status: ParseStatus): Type {
 	if (is_view) type.is_view = true;
 	if (is_ref) type.is_ref = true;
 	if (accept("<", status)) {
-		type.type_args = [parse_type(status)];
+		type.type_args = [parse_type_argument(status)];
 		while (accept(",", status)) {
-			type.type_args.push(parse_type(status));
+			type.type_args.push(parse_type_argument(status));
 		}
 		expect_close_angle(status);
 	}
@@ -185,7 +186,7 @@ function parse_type_base(status: ParseStatus): Type {
 		if (type.is_nullable) {
 			type.is_nullable_array = true;
 		}
-		if (elem.name === "func") {
+		if (elem.name === "func" && elem.func_params === undefined) {
 			add_error(status, `a func type cannot be an array or container element type`, start);
 		}
 		if (elem.is_array) {

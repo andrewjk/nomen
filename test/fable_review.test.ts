@@ -807,4 +807,19 @@ func count<T> = (T[] xs, out int) => xs.length
 			{ audit: true, js: true },
 		);
 	});
+
+	test("33: a func type as a generic argument is one clear error", () => {
+		const parsed = parse_with_imports(`struct Holder {
+	var List<func (int, out int)> fs
+}
+func main = () {
+	var fs = List<func (int, out int)>()
+	Console.write("\\{fs.length}")
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"a func type cannot be an array or container element type",
+			"a func type cannot be an array or container element type",
+		]);
+	});
 });

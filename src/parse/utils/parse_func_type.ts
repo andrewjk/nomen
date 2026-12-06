@@ -155,3 +155,21 @@ export function parse_signature_params(params: ParameterNode[], status: ParseSta
 		parse_signature_params(params, status);
 	}
 }
+
+/**
+ * One argument of a generic type (`List<...>`). A func type is parsed, so
+ * the rest of the line still reads as written, and rejected: containers
+ * can't hold func values.
+ */
+export function parse_type_argument(status: ParseStatus): Type {
+	if (at_func_type(status)) {
+		add_error(
+			status,
+			`a func type cannot be an array or container element type`,
+			get_index(status),
+		);
+		consume(status);
+		return parse_func_type(status);
+	}
+	return parse_type(status);
+}

@@ -37,7 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
-| 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
 | 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
 
 ## High
@@ -154,16 +153,6 @@ checker should reject the `List` form or the backends should agree.
 ## Medium
 
 ## Low
-
-### 33. `List<func (int, out int)>()` reports an error inside `core/`
-
-```
-var fs = List<func (int, out int)>()
-```
-
-Two errors: `Missing return` at an unrelated later line of the user's file, and
-`Expected token` at `core/System/Range.nm:50:1`. A func type as a generic argument
-derails the parser, and the error is attributed to a library file.
 
 ### 34. Diagnostics
 
