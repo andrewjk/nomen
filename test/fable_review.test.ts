@@ -407,4 +407,47 @@ func pick = (List<string> xs, int i, out string) => xs.at_or(i, "none")
 			{ audit: true, js: true },
 		);
 	});
+
+	test("12: `continue` runs a `for … of` update clause", async () => {
+		await build_and_check_output(
+			program(`	const items = [1, 2, 3]
+	var total = 0
+	for item of items; total += item {
+		if item == 2 {
+			continue
+		}
+		total += 100
+	}
+	var n = 0
+	for i of 0..5; n += 10 {
+		var k = 0
+		while k < 3; k += 1 {
+			if k == 1 {
+				continue
+			}
+			n += 1
+		}
+		if i == 1 {
+			continue
+		}
+		if i == 3 {
+			break
+		}
+	}
+	var m = 0
+	var xs = [1, 2, 3]
+	for ref x of xs; m += x {
+		x += 1
+		if x == 3 {
+			continue
+		}
+		m += 100
+	}
+	Console.write("\\{total} \\{n} \\{m}")`),
+			"fable_12_for_of_continue_update",
+			"206 38 209",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

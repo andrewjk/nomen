@@ -240,7 +240,9 @@ export default function build_for_loop_node(
 	if (!status.loop_writebacks) status.loop_writebacks = [];
 	status.loop_writebacks.push(undefined);
 
+	(status.loop_updates ??= []).push(node.update);
 	build_block_with_cursor(node, nir?.body, status);
+	status.loop_updates.pop();
 
 	// Emit the update expression at the end of each iteration
 	if (node.update) {

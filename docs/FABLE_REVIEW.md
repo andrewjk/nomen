@@ -42,7 +42,6 @@ diagnostic problem, or a doc mismatch.
 | 9   | High     | aarch64        | Nullable `mv struct`: `= null` skips `#destroy`; reassignment double-frees |
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
-| 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
 | 30  | Low      | checker        | Minimum-value literals rejected (`int8 = -128`, `uint` max)                |
@@ -288,23 +287,6 @@ func main = () {
 
 The same statements on a `Point[]` array mutate the element on all three. Either the
 checker should reject the `List` form or the backends should agree.
-
-### 12. C and JS: `continue` skips a `for … of` update clause
-
-```
-const items = [1, 2, 3]
-var total = 0
-for item of items; total += item {
-	if item == 2 {
-		continue
-	}
-	total += 100
-}
-Console.write("\{total}\n")
-```
-
-aarch64 prints `206`; C and JS print `204`. A `while cond; update` loop runs its
-update after `continue` on all three, so `for … of` on C and JS is the odd one out.
 
 ## Medium
 

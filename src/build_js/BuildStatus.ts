@@ -17,6 +17,9 @@ export default interface BuildStatus {
 	code: string;
 	/** Current indentation depth (tabs). */
 	indent: number;
+	/** Per enclosing loop, the `for … of` update clause a `continue` must run
+	 *  before jumping (undefined for loops whose header already runs it). */
+	loop_updates?: (string | undefined)[];
 	/** How many value-branch IIFEs (capture_expression) enclose the current
 	 *  position. */
 	value_iife_depth?: number;

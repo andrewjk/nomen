@@ -25,8 +25,7 @@ export default function build_for_loop_node(node: ForLoopNode, status: BuildStat
 			)}; ${item_name} < __end; ${increment}) {`,
 		);
 		status.indent += 1;
-		for (const statement of node.statements) stmt(statement, status);
-		if (update) emit(status, `${update};`);
+		build_body(node, update, status);
 		status.indent -= 1;
 		emit(status, "}");
 		return;
@@ -49,8 +48,7 @@ export default function build_for_loop_node(node: ForLoopNode, status: BuildStat
 		emit(status, `let ${item_name} = ${array}[Number(${index})];`);
 		emit(status, "try {");
 		status.indent += 1;
-		for (const statement of node.statements) stmt(statement, status);
-		if (update) emit(status, `${update};`);
+		build_body(node, update, status);
 		status.indent -= 1;
 		emit(status, "} finally {");
 		status.indent += 1;
@@ -72,8 +70,7 @@ export default function build_for_loop_node(node: ForLoopNode, status: BuildStat
 		);
 		status.indent += 1;
 		emit(status, `const ${item_name} = ${list}[Number(${index_name})];`);
-		for (const statement of node.statements) stmt(statement, status);
-		if (update) emit(status, `${update};`);
+		build_body(node, update, status);
 		status.indent -= 1;
 		emit(status, "}");
 		return;
@@ -81,8 +78,16 @@ export default function build_for_loop_node(node: ForLoopNode, status: BuildStat
 
 	emit(status, `for (const ${item_name} of ${list}) {`);
 	status.indent += 1;
-	for (const statement of node.statements) stmt(statement, status);
-	if (update) emit(status, `${update};`);
+	build_body(node, update, status);
 	status.indent -= 1;
 	emit(status, "}");
+}
+
+/** The loop body, then the update clause. The clause is also recorded so a
+ *  `continue` in the body runs it before jumping. */
+function build_body(node: ForLoopNode, update: string | undefined, status: BuildStatus): void {
+	(status.loop_updates ??= []).push(update);
+	for (const statement of node.statements) stmt(statement, status);
+	status.loop_updates.pop();
+	if (update) emit(status, `${update};`);
 }

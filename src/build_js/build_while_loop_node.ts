@@ -19,7 +19,10 @@ export default function build_while_loop_node(node: WhileLoopNode, status: Build
 		emit(status, `while (${condition}) {`);
 	}
 	status.indent += 1;
+	// The header runs this loop's own update, `continue` included.
+	(status.loop_updates ??= []).push(undefined);
 	for (const statement of node.statements) stmt(statement, status);
+	status.loop_updates.pop();
 	status.indent -= 1;
 	emit(status, "}");
 }

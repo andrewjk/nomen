@@ -201,6 +201,12 @@ export default interface BuildStatus {
 	 */
 	loop_writebacks?: ((() => void) | undefined)[];
 	/**
+	 * Per enclosing loop, the `for … of` update clause a `continue` must run
+	 * before jumping: it is emitted at the end of the body, which `continue`
+	 * skips. undefined for `while` loops (their C `for` header runs it).
+	 */
+	loop_updates?: (BaseNode | undefined)[];
+	/**
 	 * `for ref` item names currently borrowing their array slot (a true
 	 * element borrow — the item is a `T*` to the slot, registered in
 	 * function_ref_params). A string store through such an item must

@@ -1,4 +1,5 @@
 import ContinueNode from "../nodes/ContinueNode.ts";
+import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { reclaim_to_loop_body } from "./utils/c_scope.ts";
 
@@ -7,6 +8,11 @@ export default function build_continue_node(node: ContinueNode, status: BuildSta
 	// loop's body frame before jumping — `continue` skips the loop body's
 	// scope-exit auto_free, so those declarations would otherwise leak each
 	// iteration. Mirrors aarch64's emit_cleanup_to_loop_depth.
+	const update = status.loop_updates?.[status.loop_updates.length - 1];
+	if (update) {
+		build_node(update, status);
+		status.code += ";\n";
+	}
 	reclaim_to_loop_body(status);
 	// Persist any mutated `for ref x` loop variable before continuing.
 	status.loop_writebacks?.[status.loop_writebacks.length - 1]?.();

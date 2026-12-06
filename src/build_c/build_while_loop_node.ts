@@ -223,7 +223,9 @@ export default function build_while_loop_node(
 		status.code += `) {\n`;
 	}
 
+	(status.loop_updates ??= []).push(undefined);
 	build_block_with_cursor(node, nir?.body, status);
+	status.loop_updates.pop();
 
 	build_auto_free(status);
 
