@@ -107,4 +107,19 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("26: int casts wrap at the target width", async () => {
+		await build_and_check_output(
+			program(
+				`	const x = id(300)
+	Console.write("\\{x as int8} \\{x as uint8} \\{id(-1) as uint} \\{(id(-100) as int8) as uint8} ")
+	Console.write("\\{u32(4294967295) as int32} \\{id(-1) as int16} \\{id(70000) as uint16} \\{x as int}")`,
+				`func u32 = (uint32 x, out uint32) => x\n`,
+			),
+			"fable_26_int_casts_wrap",
+			"44 44 18446744073709551615 156 -1 -1 4464 300",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

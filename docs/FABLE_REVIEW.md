@@ -54,7 +54,6 @@ diagnostic problem, or a doc mismatch.
 | 21  | Medium   | aarch64        | Exponent float literal inside an interpolation fails to assemble           |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
-| 26  | Medium   | JS             | `as` casts to sized or unsigned ints don't truncate                        |
 | 27  | Medium   | C, JS          | Float-to-int casts out of range: garbage on C, exception on JS             |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
@@ -501,18 +500,6 @@ func main = () {
 
 `LEAK: 1 allocation(s)` on both native backends. The non-generic equivalent
 (`xs.at_or(5, "zz")` on a local `string[]`) is clean.
-
-### 26. JS: `as` casts to sized or unsigned ints don't truncate
-
-```
-const x = id(300)
-Console.write("\{x as int8} \{x as uint8} \{id(-1) as uint}\n")
-```
-
-Native prints `44 44 18446744073709551615`; JS prints `300 300 -1`. Likewise
-`(-100 as int8) as uint8` is `156` natively and `-100` on JS, and a `uint32` max cast
-to `int32` is `-1` natively and `4294967295` on JS. `docs/JS.md` says integers wrap at
-their declared width.
 
 ### 27. Float-to-int casts out of range
 

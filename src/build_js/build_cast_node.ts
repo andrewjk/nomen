@@ -42,6 +42,17 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 		return value;
 	}
 
+	// Int to int wraps at the target's width and signedness (`300 as uint8` is
+	// 44, `-1 as uint` is 2^64 - 1) — before the same-kind shortcut below.
+	if (to === "int" && from === "int") {
+		const info = get_built_in_type(target.name);
+		// The storage width (`bits` is the literal range: 32 for `int`).
+		const bits = (info?.bytes ?? 8) * 8;
+		return info?.signed === false
+			? `BigInt.asUintN(${bits}, ${value})`
+			: `BigInt.asIntN(${bits}, ${value})`;
+	}
+
 	if (from === to) return value;
 
 	if (to === "float") return `Number(${value})`;
@@ -52,13 +63,6 @@ export default function build_cast_node(node: CastNode, status: BuildStatus): st
 	if (to === "char" && from === "int") return `String.fromCharCode(Number(${value}))`;
 	if (to === "char" && from === "bool") return `(${value} ? "\\x01" : "\\x00")`;
 	if (to === "string" && from !== "string") return `__to_string(${value})`;
-
-	if (to === "int" && from === "int") {
-		const info = get_built_in_type(target.name);
-		const bits = info?.bits ?? 64;
-		if (bits >= 64) return value;
-		return info?.signed ? `BigInt.asIntN(${bits}, ${value})` : `BigInt.asUintN(${bits}, ${value})`;
-	}
 
 	// Same-family no-ops (e.g. int32 → int, float32 → float) already returned
 	// above; anything else is outside the JS subset.
