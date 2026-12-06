@@ -43,7 +43,6 @@ diagnostic problem, or a doc mismatch.
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
-| 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
@@ -310,19 +309,6 @@ aarch64 prints `206`; C and JS print `204`. A `while cond; update` loop runs its
 update after `continue` on all three, so `for … of` on C and JS is the odd one out.
 
 ## Medium
-
-### 17. C: `.length` after a `mv` binding inside a block
-
-```
-var a = [1, 2, 3]
-if id(1) == 1 {
-	const m = mv a
-	Console.write("\{m.length}\n")
-}
-```
-
-C prints `1`. The generated code is `long *m = a;` followed by
-`sizeof(m) / sizeof(long)`, and clang warns about it. aarch64 and JS print `3`.
 
 ### 22. `f(a)(b)` is accepted and the second call is dropped
 

@@ -326,4 +326,36 @@ func find = (int n, mv out Profile?) {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("17: a fixed array bound by `mv` keeps its length and elements", async () => {
+		await build_and_check_output(
+			program(
+				`	var a = [1, 2, 3]
+	a.set(0, 5)
+	if id(1) == 1 {
+		var m = mv a
+		m.set(2, 9)
+		const k = mv m
+		Console.write("\\{k.length} \\{k.at(0)} \\{k.at(1)} \\{k.at(2)} \\{total([4, 5])}\\n")
+	}
+	var s = ["x", "yy"]
+	s.set(0, "\\{s.length}q")
+	const s2 = mv s
+	Console.write("\\{s2.at(0)} \\{s2.at(1)} \\{s2.length}")`,
+				`func total = (int[] xs, out int) {
+	const taken = mv xs
+	var t = 0
+	for x of taken {
+		t += x
+	}
+	return t
+}
+`,
+			),
+			"fable_17_moved_array_length",
+			"3 5 2 9 9\n2q yy 2",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

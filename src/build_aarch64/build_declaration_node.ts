@@ -3406,7 +3406,10 @@ function build_declaration(
 			);
 			const elem_size = value_struct_elem ? get_struct_size(node.type.name, status) : size;
 			const array_size = elem_size * array_length;
-			if (status.function_return_label && node.declaration === "var") {
+			// A binding initialized from another array is filled at run time
+			// (below), so it needs writable frame storage even when `const`.
+			const filled_from_array = node.value?.node_type === "value";
+			if (status.function_return_label && (node.declaration === "var" || filled_from_array)) {
 				const offset = alloc_array_with_prefix(status, array_length, elem_size);
 				status.stack_offsets!.set(node.name, offset);
 				// No initializer (`var int[3] a`): the elements start zeroed,
@@ -3427,6 +3430,32 @@ function build_declaration(
 			} else {
 				emit_asm(status, `.quad ${array_length}\n`);
 				emit_asm(status, `${node.name}: .space ${array_size}\n.p2align 2\n`);
+			}
+			// Initialized from another fixed array (`const m = mv a`): the
+			// new binding has its own storage, so carry the elements over.
+			if (
+				status.function_return_label &&
+				node.value?.node_type === "value" &&
+				array_size > 0 &&
+				!status.heap_array_vars?.has((node.value as ValueNode).value) &&
+				type_from_value_node(node.value)?.is_array &&
+				!!type_from_value_node(node.value)?.length
+			) {
+				const source = (node.value as ValueNode).value;
+				// An array parameter holds the caller's element pointer, in
+				// its register or spilled to its slot.
+				const source_reg = status.function_param_regs?.get(source);
+				const source_is_param = !!status.function_array_params?.has(source);
+				if (source_reg) {
+					emit_asm(status, `mov x1, ${source_reg}\n`);
+				} else if (source_is_param) {
+					emit_var_load(status, "x1", source, 8);
+				} else {
+					emit_var_address(status, "x1", source);
+				}
+				emit_var_address(status, "x0", node.name);
+				emit_asm(status, `mov x2, #${array_size}\n`);
+				emit_asm(status, `bl _memcpy\n`);
 			}
 		}
 	} else if (struct_type) {

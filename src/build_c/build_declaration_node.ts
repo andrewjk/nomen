@@ -1133,6 +1133,16 @@ function build_declaration(
 			!moved_string_donor
 		) {
 			splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
+			// A moved fixed array (`const m = mv a`, a pointer alias in C)
+			// takes over the element cleanup its source was registered for.
+			const moved_source = (node.value as ValueNode).value;
+			if (node.type.is_array && status.stack_array_vars?.has(moved_source)) {
+				status.stack_array_vars.add(safe_name);
+				status.stack_array_lengths?.set(
+					safe_name,
+					status.stack_array_lengths.get(moved_source) ?? "0",
+				);
+			}
 			// An `mv u = t` string declaration owns the transferred pair
 			// exclusively: record it so later `s = mv u` sites see the
 			// ownership the splice-based transfer carries (the bare-value

@@ -508,6 +508,17 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					status.code += `0L`;
 					return;
 				}
+				// A binding that took the array by `mv` is a pointer in C
+				// (`long *m = a`), so `sizeof` would measure the pointer:
+				// use the compile-time length the checker carried over.
+				if (
+					node.target.node_type === "value" &&
+					target_type.length?.node_type === "value" &&
+					/^\d+$/.test((target_type.length as ValueNode).value)
+				) {
+					build_node(target_type.length, status);
+					return;
+				}
 				// Cast to Nomen's `int` (long): the bare quotient is size_t,
 				// and `i < xs.length` would be a signed/unsigned compare.
 				const type = c_type(target_type.name);
