@@ -68,10 +68,15 @@ pub struct int: Stringable, Hashable, Equatable {
 				.Lit_pos:
 				add x11, sp, #48
 				mov x12, x11
+				movz x13, #0xCCCD          // ceil(2^67 / 10): v / 10 = umulh(v, m) >> 3
+				movk x13, #0xCCCC, lsl #16
+				movk x13, #0xCCCC, lsl #32
+				movk x13, #0xCCCC, lsl #48
 				.Lit_digit:
-				mov x13, #10
-				udiv x14, x10, x13
-				msub x15, x14, x13, x10
+				umulh x14, x10, x13
+				lsr x14, x14, #3
+				add x15, x14, x14, lsl #2
+				sub x15, x10, x15, lsl #1  // rem = v - q*10
 				add x15, x15, #48
 				sub x12, x12, #1
 				strb w15, [x12]

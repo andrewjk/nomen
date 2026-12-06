@@ -61,6 +61,30 @@ Console.write(sb.to_string())`,
 		);
 	});
 
+	// The aarch64 kernel builds the digits in three registers (1-8, 9-16,
+	// 17-20) and lays them down with 8-byte stores: every digit count, both
+	// signs, and a buffer that has to grow mid-way.
+	test("append_int renders every digit count", async () => {
+		const values: bigint[] = [0n];
+		let p = 1n;
+		for (let d = 1; d <= 18; d++) {
+			values.push(p, p * 10n - 1n, -p, -(p * 10n - 1n));
+			p *= 10n;
+		}
+		// 19 digits: 10^18 up to the int64 extremes.
+		values.push(p, -p, 9223372036854775807n, -9223372036854775807n);
+		const lines = values.map((v) => `sb.append_int(${v})\nsb.append_char(' ')`).join("\n");
+		await build_and_check_output(
+			`
+var sb = StringBuilder()
+${lines}
+sb.append_int(-9223372036854775807 - 1)
+Console.write(sb.to_string())`,
+			"sb_append_int_digit_counts",
+			`${values.map((v) => v.toString()).join(" ")} -9223372036854775808`,
+		);
+	});
+
 	test("direct append_int / append_float primitives agree with append", async () => {
 		await build_and_check_output(
 			`
@@ -161,7 +185,9 @@ sb.append_int(7)`,
 		const rest = code.slice(start);
 		const body = rest.slice(0, rest.indexOf("\n.p2align"));
 		expect(body).not.toContain("bl _snprintf");
-		expect(body).toMatch(/sub x12, x12, #1/);
+		// Division by 10 is a multiply by the reciprocal, not a `udiv`.
+		expect(body).toMatch(/umulh x14, x10, x13/);
+		expect(body).not.toMatch(/\budiv\b/);
 	});
 });
 
