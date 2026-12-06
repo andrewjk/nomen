@@ -45,7 +45,6 @@ diagnostic problem, or a doc mismatch.
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
 | 14  | High     | aarch64, C     | `p?.nick ?? "none"` returns `""` when `nick` is null                       |
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
-| 18  | Medium   | aarch64, C     | Interpolating a computed or nested array fails to link                     |
 | 19  | Medium   | aarch64, C     | Array literal inside an interpolation fails to build                       |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
@@ -349,20 +348,6 @@ if id(1) == 1 {
 
 C prints `1`. The generated code is `long *m = a;` followed by
 `sizeof(m) / sizeof(long)`, and clang warns about it. aarch64 and JS print `3`.
-
-### 18. Native: interpolating a computed or nested array fails to link
-
-```
-const a = [3, 1, 2]
-const c = a * 2
-Console.write("\{c}\n")
-```
-
-Both native backends reference an `Array_int_to_string` that is never emitted (C:
-"call to undeclared function"; aarch64: "Undefined symbols"). The same happens for
-`grid.copy()` and for a nested literal such as `[[1], [2, 3]] + [[4]]`, where the call
-is also made with the wrong element type. Interpolating a plain `int[]` literal
-binding works.
 
 ### 19. Native: array literal inside an interpolation
 

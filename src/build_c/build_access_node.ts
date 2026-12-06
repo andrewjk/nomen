@@ -1188,16 +1188,31 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				const is_heap = !!target_name && !!status.heap_array_vars?.has(target_name);
 				// Pre-size for the scalar case (an int/bool to_string fits in
 				// 21 bytes); the geometric grow covers longer elements.
-				status.code += `({ long _ts_c = ${len} * 21 + 1; char* _ts_r = (char*)malloc(_ts_c); long _ts_n = 0; for (long _i = 0; _i < ${len}; _i++) { nomen_string _s = ${to_string_fn}(`;
+				// A nested array's elements are heap-array pointers.
+				const elem_c = target_type.elem ? `struct Array_${elem_name}*` : c_type(elem_name);
+				status.code += `({ long _ts_c = ${len} * 21 + 1; char* _ts_r = (char*)malloc(_ts_c); long _ts_n = 0; for (long _i = 0; _i < ${len}; _i++) { nomen_string _s = `;
+				status.code += target_type.elem ? `({ ${elem_c} _ts_e = ` : `${to_string_fn}(`;
 				if (is_heap) {
-					status.code += `((${c_type(elem_name)}*)((char*)`;
+					status.code += `((${elem_c}*)((char*)`;
 					build_node(node.target, status);
 					status.code += ` + sizeof(struct Array_${elem_name})))[_i]`;
 				} else {
 					build_node(node.target, status);
 					status.code += `[_i]`;
 				}
-				status.code += `); if (_ts_n + _s.len + 1 > _ts_c) { while (_ts_c < _ts_n + _s.len + 1) _ts_c *= 2; _ts_r = (char*)realloc(_ts_r, _ts_c); } memcpy(_ts_r + _ts_n, _s.ptr, _s.len); _ts_n += _s.len; free(_s.ptr); } _ts_r[_ts_n] = 0; (nomen_string){ _ts_r, _ts_n }; })`;
+				status.code += target_type.elem
+					? `; ${heap_array_to_string("_ts_e", target_type.elem, 0)}; })`
+					: `)`;
+				status.code += `; if (_ts_n + _s.len + 1 > _ts_c) { while (_ts_c < _ts_n + _s.len + 1) _ts_c *= 2; _ts_r = (char*)realloc(_ts_r, _ts_c); } memcpy(_ts_r + _ts_n, _s.ptr, _s.len); _ts_n += _s.len; free(_s.ptr); } _ts_r[_ts_n] = 0; (nomen_string){ _ts_r, _ts_n }; })`;
+				status.last_result_is_heap = true;
+				break;
+			}
+			// The same for a heap array whose length is only known at run
+			// time (`a * 2`, `grid.copy()`): read it from the header.
+			if (access_func.name === "to_string" && target_type.is_array && !target_type.length) {
+				status.code += `({ struct Array_${target_type.name}* _ts_t = `;
+				build_node(node.target, status);
+				status.code += `; ${heap_array_to_string("_ts_t", target_type, 0)}; })`;
 				status.last_result_is_heap = true;
 				break;
 			}
@@ -2570,4 +2585,18 @@ function resolve_receiver_type(node: BaseNode, status: BuildStatus): Type | null
 		return type_from_value_node(node);
 	}
 	return null;
+}
+
+// A C expression for the `to_string` of the heap array `arr` (a
+// `struct Array_T*`): each element's string appended at a write cursor.
+// A nested array's elements are heap-array pointers, so it recurses.
+function heap_array_to_string(arr: string, type: Type, depth: number): string {
+	const name = type.name;
+	const d = `_${depth}`;
+	const elem_c = type.elem ? `struct Array_${name}*` : c_type(name);
+	const elem = `((${elem_c}*)((char*)${arr} + sizeof(struct Array_${name})))[_i${d}]`;
+	const elem_string = type.elem
+		? `({ ${elem_c} _ts_a${d} = ${elem}; ${heap_array_to_string(`_ts_a${d}`, type.elem, depth + 1)}; })`
+		: `${name}_to_string(${elem})`;
+	return `({ long _ts_l${d} = ${arr}->length; long _ts_c${d} = _ts_l${d} * 21 + 1; char* _ts_r${d} = (char*)malloc(_ts_c${d}); long _ts_n${d} = 0; for (long _i${d} = 0; _i${d} < _ts_l${d}; _i${d}++) { nomen_string _s${d} = ${elem_string}; if (_ts_n${d} + _s${d}.len + 1 > _ts_c${d}) { while (_ts_c${d} < _ts_n${d} + _s${d}.len + 1) _ts_c${d} *= 2; _ts_r${d} = (char*)realloc(_ts_r${d}, _ts_c${d}); } memcpy(_ts_r${d} + _ts_n${d}, _s${d}.ptr, _s${d}.len); _ts_n${d} += _s${d}.len; free(_s${d}.ptr); } _ts_r${d}[_ts_n${d}] = 0; (nomen_string){ _ts_r${d}, _ts_n${d} }; })`;
 }

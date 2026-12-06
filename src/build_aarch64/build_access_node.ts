@@ -2426,6 +2426,14 @@ function build_access_method(
 		return;
 	}
 
+	// A heap array whose length is only known at run time (`a * 2`,
+	// `grid.copy()`): the same per-element append, as a counted loop.
+	if (access_func.name === "to_string" && target_type.is_array && !target_type.length) {
+		build_heap_array_to_string(node, target_type, status);
+		status.last_result_is_heap = true;
+		return;
+	}
+
 	// Inline array .at() and .set() to use element-size-aware load/store
 	// Only inline for: value targets (not class arrays) and fixed-size struct field targets
 	if (target_type.is_array && (access_func.name === "at" || access_func.name === "set")) {
@@ -4299,7 +4307,11 @@ function build_access_method(
 		// `slot_ptr` primitive — the type NAME is the pointee's) returns the
 		// ADDRESS in x0; the pointer flag gates this marshal or the address
 		// is destroyed before the alias store reads it.
-		if (is_float_type(access_func.type.name) && !access_func.type.is_pointer) {
+		if (
+			is_float_type(access_func.type.name) &&
+			!access_func.type.is_pointer &&
+			!access_func.type.is_array
+		) {
 			emit_asm(status, `fmov x0, d0\n`);
 		}
 		// STRUCT_PLAN_3 B1 cutover: a dispatched method's plain-string return
@@ -4369,7 +4381,11 @@ function build_access_method(
 		// `slot_ptr` primitive) returns the ADDRESS in x0 — the pointer
 		// flag gates this marshal or the address is destroyed before the
 		// alias store reads it.
-		if (is_float_type(access_func.type.name) && !access_func.type.is_pointer) {
+		if (
+			is_float_type(access_func.type.name) &&
+			!access_func.type.is_pointer &&
+			!access_func.type.is_array
+		) {
 			emit_asm(status, `fmov x0, d0\n`);
 		}
 		// STRUCT_PLAN_3 B1 cutover: a method's plain-string return is
@@ -4622,7 +4638,8 @@ function build_access_method(
 
 function build_int_array_to_string(node: AccessNode, target_type: Type, status: BuildStatus) {
 	const length = parseInt((target_type.length as ValueNode).value);
-	const element_size = aarch64_size(target_type.name);
+	// A nested array's elements are heap-array pointers.
+	const element_size = target_type.elem ? 8 : aarch64_size(target_type.name);
 
 	// Get array base address into x19
 	if (node.target.node_type === "value") {
@@ -4676,13 +4693,20 @@ function build_int_array_to_string(node: AccessNode, target_type: Type, status: 
 		if (element_size === 1) {
 			// `ldrb` zero-extends into x0 already.
 			emit_asm(status, `ldrb w0, [x19, #${offset}]\n`);
+		} else if (target_type.name === "string" && !target_type.elem) {
+			// A string element is the (ptr, len) pair.
+			emit_asm(status, `add x0, x19, #${offset}\n`);
+			emit_asm(status, `ldp x0, x1, [x0]\n`);
 		} else {
 			emit_asm(status, `ldr x0, [x19, #${offset}]\n`);
 		}
 
 		// Call int_to_string (or appropriate to_string): x0 = ptr, x1 = len
-		const to_string_fn = `${target_type.name}_to_string`;
-		emit_asm(status, `bl ${to_string_fn}\n`);
+		if (target_type.elem) {
+			emit_heap_array_to_string(target_type.elem, status);
+		} else {
+			emit_asm(status, `bl ${target_type.name}_to_string\n`);
+		}
 
 		// Append at the write cursor (memcpy of the known length). The old
 		// body did strcat(x20, x0) — strcat rescans the whole accumulator,
@@ -4698,6 +4722,7 @@ function build_int_array_to_string(node: AccessNode, target_type: Type, status: 
 		emit_asm(status, `cmp x22, x2\n`);
 		emit_asm(status, `b.lt ${grow}\n`);
 		emit_asm(status, `mov x0, x20\n`);
+		emit_asm(status, `mov x1, x22\n`);
 		emit_asm(status, `bl _realloc\n`);
 		emit_asm(status, `mov x20, x0\n`);
 		emit_asm(status, `${ok}:\n`);
@@ -4721,6 +4746,92 @@ function build_int_array_to_string(node: AccessNode, target_type: Type, status: 
 	emit_asm(status, `ldr x21, [sp], #16\n`);
 	emit_asm(status, `ldr x20, [sp], #16\n`);
 	emit_asm(status, `ldr x19, [sp], #16\n`);
+}
+
+// `to_string` on a heap array with a run-time length: the value is a pointer
+// to an 8-byte length prefix followed by the elements.
+function build_heap_array_to_string(node: AccessNode, target_type: Type, status: BuildStatus) {
+	build_node(node.target, status);
+	ensure_newline(status);
+	emit_heap_array_to_string(target_type, status);
+}
+
+// x0 = the array pointer on entry; leaves the (ptr, len) string in x0/x1.
+// A nested array's elements are themselves heap-array pointers, so the
+// element step recurses (each level saves and restores its registers).
+function emit_heap_array_to_string(target_type: Type, status: BuildStatus) {
+	const element_size = target_type.elem ? 8 : aarch64_size(target_type.name);
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const loop = `.Lhts_loop_${id}`;
+	const done = `.Lhts_done_${id}`;
+	const grow = `.Lhts_grow_${id}`;
+	const ok = `.Lhts_ok_${id}`;
+
+	// x19 = element base, x20 = result buffer, x21 = write cursor,
+	// x22 = capacity, x23 = length, x24 = index.
+	emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
+	emit_asm(status, `stp x21, x22, [sp, #-16]!\n`);
+	emit_asm(status, `stp x23, x24, [sp, #-16]!\n`);
+	emit_asm(status, `ldr x23, [x0]\n`);
+	emit_asm(status, `add x19, x0, #8\n`);
+	emit_asm(status, `mov x24, #0\n`);
+	emit_asm(status, `mov x22, #21\n`);
+	emit_asm(status, `mul x22, x23, x22\n`);
+	emit_asm(status, `add x22, x22, #32\n`);
+	emit_asm(status, `mov x0, x22\n`);
+	emit_malloc(status);
+	emit_asm(status, `mov x20, x0\n`);
+	emit_asm(status, `mov x21, #0\n`);
+
+	emit_asm(status, `${loop}:\n`);
+	emit_asm(status, `cmp x24, x23\n`);
+	emit_asm(status, `b.ge ${done}\n`);
+	if (element_size === 1 && !target_type.elem) {
+		emit_asm(status, `ldrb w0, [x19, x24]\n`);
+	} else if (target_type.name === "string" && !target_type.elem) {
+		emit_asm(status, `add x0, x19, x24, lsl #4\n`);
+		emit_asm(status, `ldp x0, x1, [x0]\n`);
+	} else {
+		emit_asm(status, `mov x0, #${element_size}\n`);
+		emit_asm(status, `madd x0, x24, x0, x19\n`);
+		emit_asm(status, `ldr x0, [x0]\n`);
+	}
+	if (target_type.elem) {
+		emit_heap_array_to_string(target_type.elem, status);
+	} else {
+		emit_asm(status, `bl ${target_type.name}_to_string\n`);
+	}
+	emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+	emit_asm(status, `add x2, x21, x1\n`);
+	emit_asm(status, `add x2, x2, #1\n`);
+	emit_asm(status, `cmp x2, x22\n`);
+	emit_asm(status, `b.lt ${ok}\n`);
+	emit_asm(status, `${grow}:\n`);
+	emit_asm(status, `lsl x22, x22, #1\n`);
+	emit_asm(status, `cmp x22, x2\n`);
+	emit_asm(status, `b.lt ${grow}\n`);
+	emit_asm(status, `mov x0, x20\n`);
+	emit_asm(status, `mov x1, x22\n`);
+	emit_asm(status, `bl _realloc\n`);
+	emit_asm(status, `mov x20, x0\n`);
+	emit_asm(status, `${ok}:\n`);
+	emit_asm(status, `ldp x1, x2, [sp]\n`);
+	emit_asm(status, `add x0, x20, x21\n`);
+	emit_asm(status, `add x21, x21, x2\n`);
+	emit_asm(status, `bl _memcpy\n`);
+	emit_asm(status, `ldp x0, x1, [sp], #16\n`);
+	emit_free(status);
+	emit_asm(status, `add x24, x24, #1\n`);
+	emit_asm(status, `b ${loop}\n`);
+	emit_asm(status, `${done}:\n`);
+
+	emit_asm(status, `add x0, x20, x21\n`);
+	emit_asm(status, `strb wzr, [x0]\n`);
+	emit_asm(status, `mov x0, x20\n`);
+	emit_asm(status, `mov x1, x21\n`);
+	emit_asm(status, `ldp x23, x24, [sp], #16\n`);
+	emit_asm(status, `ldp x21, x22, [sp], #16\n`);
+	emit_asm(status, `ldp x19, x20, [sp], #16\n`);
 }
 
 function build_char_array_to_string(node: AccessNode, length: string, status: BuildStatus) {

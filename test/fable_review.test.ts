@@ -257,4 +257,29 @@ func u32 = (uint32 x, out uint32) => x
 			{ audit: true, js: true },
 		);
 	});
+
+	test("18: interpolating a computed or nested array", async () => {
+		await build_and_check_output(
+			program(`	const a = [3, 1, 2]
+	const c = a * 2
+	const e = c.copy()
+	const f = [1.5, 2.5]
+	const f2 = f * 2
+	const b = [true, false] * 2
+	const s = ["ab", "c"]
+	const s2 = s * 2
+	const lg = ["a long string that outgrows the first buffer", "and another one just like it"]
+	Console.write("\\{c} \\{e} \\{f.copy()} \\{f2} \\{b} \\{s} \\{s2}\\n")
+	Console.write("\\{lg}\\n")
+	const grid = [[1], [2, 3]]
+	const g2 = grid.copy()
+	const g3 = [[1], [2, 3]] + [[4]]
+	const names = [["a", "bc"], ["d"]]
+	Console.write("\\{grid} \\{g2} \\{g3} \\{names} \\{names.copy()}")`),
+			"fable_18_computed_array_interpolation",
+			"312312 312312 1.52.5 1.52.51.52.5 truefalsetruefalse abc abcabc\na long string that outgrows the first bufferand another one just like it\n123 123 1234 abcd abcd",
+			true,
+			{ audit: true },
+		);
+	});
 });
