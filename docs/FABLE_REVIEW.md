@@ -43,7 +43,6 @@ diagnostic problem, or a doc mismatch.
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
-| 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
 | 30  | Low      | checker        | Minimum-value literals rejected (`int8 = -128`, `uint` max)                |
@@ -308,19 +307,6 @@ aarch64 prints `206`; C and JS print `204`. A `while cond; update` loop runs its
 update after `continue` on all three, so `for … of` on C and JS is the odd one out.
 
 ## Medium
-
-### 23. Native: generic `at_or` on a `string[]` leaks
-
-```
-func first<T> = (T[] xs, T fallback, out T) => xs.at_or(0, fallback)
-
-func main = () {
-	Console.write("\{first(["x"], "d")}\n")
-}
-```
-
-`LEAK: 1 allocation(s)` on both native backends. The non-generic equivalent
-(`xs.at_or(5, "zz")` on a local `string[]`) is clean.
 
 ## Low
 

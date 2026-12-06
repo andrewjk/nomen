@@ -752,7 +752,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				// `string_to_string` is the identity exception that stays a borrow).
 				let concrete_method_owned = false;
 				if (recv_name && !recv_is_trait && fn.name && fn.name !== "to_string") {
-					let struct_name = recv_name;
+					// An array receiver's methods live on its `Array_<T>` mono.
+					let struct_name = recv_type?.is_array ? `Array_${recv_name}` : recv_name;
 					if (recv_type?.type_args?.length) {
 						const mono = mono_type_name(recv_type);
 						if (status.structs.find((s) => s.name === mono)) struct_name = mono;

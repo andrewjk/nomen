@@ -386,4 +386,25 @@ func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("23: returning `at_or` on a string array doesn't leak", async () => {
+		await build_and_check_output(
+			program(
+				`	var l = List<string>()
+	l.push("p")
+	Console.write("\\{first(["x"], "d")} \\{nth(["x", "y"], 5, "d")} \\{first([4], 0)}")
+	Console.write(" \\{head(["h"])} \\{head_or(["o"], "d")} \\{pick(l, 0)} \\{pick(l, 3)}")`,
+				`func first<T> = (T[] xs, T fallback, out T) => xs.at_or(0, fallback)
+func nth<T> = (T[] xs, int i, T fallback, out T) => xs.at_or(i, fallback)
+func head = (string[] xs, out string) => xs.at_or_panic(0)
+func head_or = (string[] xs, string d, out string) => xs.at_or(0, d)
+func pick = (List<string> xs, int i, out string) => xs.at_or(i, "none")
+`,
+			),
+			"fable_23_generic_at_or_leak",
+			"x d 4 h o p none",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

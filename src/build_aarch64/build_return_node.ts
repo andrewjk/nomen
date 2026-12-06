@@ -962,10 +962,12 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			) {
 				needs_borrow_strdup = true;
 			}
-		} else if (is_container_borrow_access(node.value)) {
+		} else if (is_container_borrow_access(node.value) && !status.last_result_is_heap) {
 			// `return xs.at(i)` / `.first()` / `.slice(...)` / `load_T` — a
 			// view into the receiver's storage (or rodata for a stored
-			// literal element).
+			// literal element). An accessor that is itself a method call
+			// handing back an owned copy (`xs.at_or(i, d)` on an array) is
+			// already the caller's: a second copy would leak the first.
 			needs_borrow_strdup = true;
 		} else if (
 			node.value.node_type === "access" &&
