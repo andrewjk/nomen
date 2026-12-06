@@ -1,6 +1,7 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import parse_with_imports from "./parse_with_imports";
 
 // Bugs from the black-box review in docs/FABLE_REVIEW.md (one test per
 // finding, named by its number there).
@@ -354,6 +355,33 @@ func find = (int n, mv out Profile?) {
 			),
 			"fable_17_moved_array_length",
 			"3 5 2 9 9\n2q yy 2",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
+	test("22: calling a call's result is rejected", () => {
+		const parsed = parse_with_imports(`func make_adder = (int n, out func (int, out int)) {
+	return (int x, out int) => x + n
+}
+func main = () {
+	const v = make_adder(3)(1)
+	make_adder(3)(1)
+}`);
+		const msg = "Cannot call the result of a call directly; bind it to a name first";
+		expect(parsed.errors.map((e) => e.message)).toEqual([msg, msg]);
+	});
+
+	test("22: a `(` on a new line after a call starts a statement", async () => {
+		await build_and_check_output(
+			program(`	const a = id(1)
+	Console.write("x")
+	(a + 1).to_string()
+	const s = a.to_string()
+	(a + 2).to_string()
+	Console.write(s)`),
+			"fable_22_paren_statement_after_call",
+			"x1",
 			true,
 			{ audit: true, js: true },
 		);

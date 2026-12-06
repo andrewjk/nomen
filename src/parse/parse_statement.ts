@@ -20,7 +20,7 @@ import parse_break_or_continue from "./parse_break_or_continue.ts";
 import parse_declaration from "./parse_declaration.ts";
 import parse_destroy from "./parse_destroy.ts";
 import parse_enum from "./parse_enum.ts";
-import parse_expression from "./parse_expression.ts";
+import parse_expression, { paren_after_call } from "./parse_expression.ts";
 import parse_extend from "./parse_extend.ts";
 import parse_for_loop from "./parse_for_loop.ts";
 import parse_function from "./parse_function.ts";
@@ -599,6 +599,10 @@ function parse_statement_start(status: ParseStatus) {
 				break;
 			}
 			case "(": {
+				if (paren_after_call(node, status)) {
+					add_to_parent(node, node_name(node), status);
+					return;
+				}
 				accept("(", status);
 				// Use the parsed ValueNode's value as the call name when it
 				// differs from the initial peek (e.g. shorthand `.fixed(50)`).

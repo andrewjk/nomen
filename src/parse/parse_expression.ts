@@ -1,3 +1,4 @@
+import add_error from "../add_error.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -209,6 +210,30 @@ function parse_anon_struct(start: number, status: ParseStatus, base?: BaseNode):
 	const node = new AnonStructNode(start, fields);
 	node.base = base;
 	return node;
+}
+
+/**
+ * A `(` right after a call (`f(a)(b)`). On a new line it starts the next
+ * statement: returns true and the caller ends its expression there. On the
+ * same line it is a call of the call's result, which isn't supported (and
+ * used to drop the first call silently): reports that and returns false.
+ */
+export function paren_after_call(node: BaseNode, status: ParseStatus): boolean {
+	const is_call =
+		node.node_type === "func_call" ||
+		(node.node_type === "access" && (node as AccessNode).access.node_type === "access_func");
+	if (!is_call) return false;
+	const previous = status.tokens[status.i - 1];
+	const paren = status.tokens[status.i];
+	if (previous && paren && status.source?.slice(previous.i, paren.i).includes("\n")) {
+		return true;
+	}
+	add_error(
+		status,
+		"Cannot call the result of a call directly; bind it to a name first",
+		get_index(status),
+	);
+	return false;
 }
 
 function parse_postfix_chain(status: ParseStatus, node: BaseNode, leading_value: string): BaseNode {
@@ -440,6 +465,12 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				break;
 			}
 			case "(": {
+				// `f(a)(b)`: calling a call's result isn't supported, and
+				// used to drop the first call silently.
+				if (paren_after_call(node, status)) {
+					if (is_move) node.is_moved = true;
+					return node;
+				}
 				accept("(", status);
 				// Convert `Array(...)` calls into ArrayValuesNode (array literal)
 				if (node.node_type === "value" && (node as ValueNode).value === "Array") {

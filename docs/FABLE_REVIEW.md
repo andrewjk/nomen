@@ -43,7 +43,6 @@ diagnostic problem, or a doc mismatch.
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
-| 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
@@ -309,23 +308,6 @@ aarch64 prints `206`; C and JS print `204`. A `while cond; update` loop runs its
 update after `continue` on all three, so `for … of` on C and JS is the odd one out.
 
 ## Medium
-
-### 22. `f(a)(b)` is accepted and the second call is dropped
-
-```
-func make_adder = (int n, out func (int, out int)) {
-	return (int x, out int) => x + n
-}
-
-func main = () {
-	const v = make_adder(3)(1)
-	Console.write("\{v}\n")
-}
-```
-
-The checker accepts it. JS binds `v` to the closure and prints the function's source.
-Both native backends fail to link on an undefined `func_to_string`. Either support the
-call or reject it.
 
 ### 23. Native: generic `at_or` on a `string[]` leaks
 
