@@ -1,6 +1,7 @@
 #! /usr/bin/env node
 import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import chokidar from "chokidar";
@@ -257,14 +258,38 @@ try {
 					processFile(args.in, config, mode, args.program_args);
 				}
 			} else {
-				console.log("Unsupported file type: " + extname);
+				console.error("Unsupported file type: " + extname);
+				process.exitCode = 1;
 			}
 		}
 	} else {
-		console.log("Path not found: " + args.in);
+		console.error("Path not found: " + args.in);
+		process.exitCode = 1;
 	}
 } catch (err) {
-	console.log("UH", err);
+	console.error(err instanceof Error ? err.message : err);
+	process.exitCode = 1;
+}
+
+/**
+ * Run the compiled program with inherited stdio. A non-zero exit or a signal
+ * becomes the CLI's own exit status (128 + signal number for a signal, as a
+ * shell reports it). Returns whether the program succeeded.
+ */
+function run_program(file: string, args: string[]): boolean {
+	try {
+		execFileSync(file, args, { stdio: "inherit" });
+		return true;
+	} catch (err) {
+		const e = err as { status?: number | null; signal?: NodeJS.Signals | null };
+		if (e.signal) {
+			console.error(`Program terminated by ${e.signal}`);
+			process.exitCode = 128 + (os.constants.signals[e.signal] ?? 0);
+		} else {
+			process.exitCode = e.status || 1;
+		}
+		return false;
+	}
 }
 
 /**
@@ -434,7 +459,8 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	let errors = parsed.errors;
 
 	if (errors.length) {
-		console.log(render_errors(parsed.source, errors));
+		console.error(render_errors(parsed.source, errors));
+		process.exitCode = 1;
 		return;
 	}
 
@@ -458,7 +484,8 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	});
 
 	if (result.errors && result.errors.length > 0) {
-		console.log(render_errors(parsed.source, result.errors));
+		console.error(render_errors(parsed.source, result.errors));
+		process.exitCode = 1;
 		return;
 	}
 
@@ -475,7 +502,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		fs.writeFileSync(jsfile, result.code);
 		console.log(`Created ${jsfile} in ${(performance.now() - startTime).toFixed(2)}ms`);
 		if (mode === "run") {
-			execFileSync(process.env.NODE ?? "node", [jsfile, ...program_args], { stdio: "inherit" });
+			if (!run_program(process.env.NODE ?? "node", [jsfile, ...program_args])) return;
 			console.log(`Completed in ${(performance.now() - startTime).toFixed(2)}ms`);
 		}
 		return;
@@ -528,7 +555,14 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// The aarch64 .s itself is assembled verbatim — its optimizations are
 	// the codegen passes enabled via `optimize` above.
 	const opt_flags = config.release ? " -O3" : "";
-	execSync(`clang${opt_flags} -o ${outfile} ${link_inputs}${framework_flags}`);
+	try {
+		execSync(`clang${opt_flags} -o ${outfile} ${link_inputs}${framework_flags}`);
+	} catch {
+		// clang has already printed its diagnostics to stderr.
+		console.error(`Failed to compile or link ${codefile}`);
+		process.exitCode = 1;
+		return;
+	}
 
 	if (mode === "build") {
 		const buildTime = performance.now();
@@ -541,7 +575,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// binary directly (no shell), so the args are passed as real argv without
 	// shell-escaping concerns.
 	if (mode === "run") {
-		execFileSync(outfile, program_args, { stdio: "inherit" });
+		if (!run_program(outfile, program_args)) return;
 
 		const runTime = performance.now();
 		console.log("");

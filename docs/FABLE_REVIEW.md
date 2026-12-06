@@ -56,7 +56,6 @@ diagnostic problem, or a doc mismatch.
 | 21  | Medium   | aarch64        | Exponent float literal inside an interpolation fails to assemble           |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
-| 24  | Medium   | CLI            | `nomen run/build/check` exit 0 on compile errors and crashes               |
 | 25  | Medium   | library        | JSON encodes `inf`, `nan` and large floats as wrong numbers                |
 | 26  | Medium   | JS             | `as` casts to sized or unsigned ints don't truncate                        |
 | 27  | Medium   | C, JS          | Float-to-int casts out of range: garbage on C, exception on JS             |
@@ -556,21 +555,6 @@ func main = () {
 
 `LEAK: 1 allocation(s)` on both native backends. The non-generic equivalent
 (`xs.at_or(5, "zz")` on a local `string[]`) is clean.
-
-### 24. CLI: exit code is always 0
-
-`processFile` in [cli/src/index.ts](../cli/src/index.ts) prints parse and build errors
-and returns (around lines 438 and 459), and the top-level handler is
-`catch (err) { console.log("UH", err) }` (around line 266). As a result
-`nomen run`, `nomen build` and `nomen check` exit 0 when:
-
-- the program has compile errors,
-- clang fails to compile or link the output,
-- the compiled program crashes or exits non-zero (the Node error object is dumped
-  after `UH`),
-- the `--in` path doesn't exist ("Path not found").
-
-Errors also go to stdout. Scripts and CI can't detect failure from the status.
 
 ### 25. JSON encode of non-finite and large floats
 
