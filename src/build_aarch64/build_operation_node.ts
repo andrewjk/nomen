@@ -596,6 +596,26 @@ function map_float_cmp(op: string): string {
 }
 
 /**
+ * A `&&` / `||` / `!` expression used as a VALUE (`return a && b`,
+ * `ok = !(x || y)`): branch through it exactly like a condition
+ * (emit_cond_branch — short-circuit order, compare-and-branch per leaf,
+ * range folds) and load 1 or 0 at the two ends, instead of materializing
+ * every leaf's 0/1 with `cset` and re-testing it at each level.
+ */
+function emit_logical_value(node: BaseNode, status: BuildStatus) {
+	const id = sc_counter++;
+	const is_false = `.Lsc_skip_${id}`;
+	const done = `.Lsc_done_${id}`;
+	emit_cond_branch(node, is_false, false, status);
+	ensure_newline(status);
+	emit_asm(status, `mov x0, #1\n`);
+	emit_asm(status, `b ${done}\n`);
+	emit_asm(status, `${is_false}:\n`);
+	emit_asm(status, `mov x0, #0\n`);
+	emit_asm(status, `${done}:\n`);
+}
+
+/**
  * Branch-aware condition lowering for `if` heads and `while` conditions.
  * Emits code that branches to `target` exactly when `node` evaluates to
  * `on_true`, else falls through. This replaces the generic
@@ -1530,6 +1550,17 @@ function build_operation_node_root(
 	}
 
 	if (node.op === "!") {
+		// `!(a && b)` / `!(a || b)`: branch on the group like a condition
+		// (below) instead of materializing its 0/1 and inverting it.
+		let inner: BaseNode | undefined = node.right_value;
+		while (inner?.node_type === "grouped") {
+			inner = (inner as unknown as { value: BaseNode }).value;
+		}
+		const inner_op = inner?.node_type === "op" ? (inner as OperationNode).op : undefined;
+		if (inner_op === "&&" || inner_op === "||") {
+			emit_logical_value(node, status);
+			return;
+		}
 		build_node(node.right_value, status);
 		ensure_newline(status);
 		emit_asm(status, `cmp x0, #0\n`);
@@ -2673,25 +2704,7 @@ function build_operation_node_root(
 	// right unconditionally reads past the end on the loop-exit iteration).
 	// Mirrors C's && / || semantics, which the C backend inherits for free.
 	if (node.op === "&&" || node.op === "||") {
-		const id = sc_counter++;
-		const skip_right = `.Lsc_skip_${id}`;
-		const done = `.Lsc_done_${id}`;
-		build_operand(node.left_value, "x0", status);
-		ensure_newline(status);
-		emit_asm(status, `cmp x0, #0\n`);
-		emit_asm(status, node.op === "&&" ? `b.eq ${skip_right}\n` : `b.ne ${skip_right}\n`);
-		build_operand(node.right_value, "x0", status);
-		ensure_newline(status);
-		emit_asm(status, `cmp x0, #0\n`);
-		emit_asm(status, `cset x0, ne\n`);
-		emit_asm(status, `b ${done}\n`);
-		emit_asm(status, `${skip_right}:\n`);
-		if (node.op === "&&") {
-			emit_asm(status, `mov x0, #0\n`);
-		} else {
-			emit_asm(status, `mov x0, #1\n`);
-		}
-		emit_asm(status, `${done}:\n`);
+		emit_logical_value(node, status);
 		return;
 	}
 

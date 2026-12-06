@@ -393,3 +393,65 @@ pub func main = () {
 		await build_and_check_output(input, "dest_hint_modulo_root", "155995402 5\n", true);
 	});
 });
+
+describe("logical expressions as values", () => {
+	// `return a && b`, `x = !(a || b)`: the value form branches through the
+	// expression like a condition and loads 1 or 0 at the ends. Short-circuit
+	// order and the `!` over a group must survive.
+	test("&&, || and ! as returned and assigned values", async () => {
+		const input = `
+import System
+func tick = (ref int n, bool v, out bool) {
+	n += 1
+	return v
+}
+func ends_number = (int c, out bool) {
+	return !((c >= 48 && c <= 57) || c == 46 || c == 45)
+}
+func both = (int a, int b, out bool) {
+	return a > 0 && b > 0
+}
+func either = (int a, int b, out bool) {
+	return a > 0 || (b > 0 && a == 0)
+}
+pub func main = () {
+	var ends = 0
+	var c = 40
+	while c < 60; c += 1 {
+		if ends_number(c) {
+			ends += 1
+		}
+	}
+	var n = 0
+	const x = tick(ref n, false) && tick(ref n, true)
+	const y = tick(ref n, true) || tick(ref n, true)
+	const z = !(tick(ref n, false) || tick(ref n, false))
+	var bits = 0
+	if x {
+		bits += 1
+	}
+	if y {
+		bits += 2
+	}
+	if z {
+		bits += 4
+	}
+	var m = 0
+	var a = -1
+	while a <= 1; a += 1 {
+		var b = -1
+		while b <= 1; b += 1 {
+			if both(a, b) {
+				m += 1
+			}
+			if either(a, b) {
+				m += 10
+			}
+		}
+	}
+	Console.write("\\{ends} \\{n} \\{bits} \\{m}\\n")
+}
+`;
+		await build_and_check_output(input, "logical_value_branches", "8 4 6 41\n", true);
+	});
+});
