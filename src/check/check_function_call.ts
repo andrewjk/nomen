@@ -1523,7 +1523,44 @@ export default function check_function_call(
 			}
 		}
 
-		if (param_type.is_array && param_type.length && !func_param.is_variadic) {
+		// A RAW `T[]` param given an array with no compile-time length (a heap
+		// array) reads its length from the heap header on C, while a
+		// length-stamped param bakes the stamp in. One param can't serve both
+		// kinds of caller: the stamp would misread the heap array's length (or
+		// the header read would run off a stack array). Reject the mix in
+		// either order.
+		const raw_array_param =
+			func_param.type.is_array && !is_heap_array_type(func_param.type) && !func_param.is_variadic;
+		if (raw_array_param && param_type.is_array && !param_type.length) {
+			if (func_param.type.length) {
+				add_error(
+					status,
+					`Call passes an array of unknown length to array parameter '${func_param.name}' ` +
+						`whose compile-time length is ` +
+						`${String((func_param.type.length as ValueNode).value)} — the raw array ABI ` +
+						`carries no runtime length, so one parameter serves one compile-time length; ` +
+						`use Array<${func_param.type.name}> for varying lengths`,
+					param.start,
+				);
+			} else {
+				func_param.unsized_array_caller = true;
+			}
+		}
+		if (
+			raw_array_param &&
+			param_type.is_array &&
+			param_type.length &&
+			func_param.unsized_array_caller
+		) {
+			add_error(
+				status,
+				`Call passes ${String((param_type.length as ValueNode).value)} elements to array ` +
+					`parameter '${func_param.name}', which another call passes an array of unknown ` +
+					`length — the raw array ABI carries no runtime length, so one parameter serves ` +
+					`one compile-time length; use Array<${func_param.type.name}> for varying lengths`,
+				param.start,
+			);
+		} else if (param_type.is_array && param_type.length && !func_param.is_variadic) {
 			// Stamp the caller's compile-time `length` onto the callee param so
 			// field/constructor length knowledge propagates (e.g. `c.items`
 			// after `Container(Array("a","b"))` → `c.items.length == 2`, which

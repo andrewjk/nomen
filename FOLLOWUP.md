@@ -1018,12 +1018,3 @@ correctly on the C backend but `--audit` reports `LEAK: 2 allocation(s)`;
 renaming the binding (`lg`) is clean, and aarch64 is clean either way. Seen
 while testing array interpolation (FABLE_REVIEW 18). Probably the keyword
 mangling of the name and the scope-exit cleanup disagree on the identifier.
-
-## C: a heap array passed to a length-stamped `T[]` parameter reads the stamp
-
-`func count = (int[] xs, out int) => xs.length` called with `[7, 8]` and with a
-heap array of 4 (`Array<int>.with(3, 4)`) prints `2 2` on C (aarch64 and JS print
-`2 4`): the parameter's compile-time length comes from the fixed-length call, and
-the heap caller's real length is ignored. Two fixed lengths are rejected ("one
-parameter serves one compile-time length"); a fixed length plus a heap array
-should be rejected the same way, or the C param should carry a runtime length.

@@ -93,3 +93,43 @@ pub func main = (Init init) {
 `;
 	await build_and_check_output(input, "array_param_varying_lengths_int", "a=3\nb=10\n", true);
 });
+
+// A raw `T[]` param given a heap array (no compile-time length) reads the
+// length from the heap header on C, so it can't also take a length-stamped
+// stack array: C used the stamp for the heap array and printed `2 2`.
+const MIXED_FUNCS = `
+func count = (int[] xs, out int) => xs.length
+func grow = (int n, out int[]) {
+	return Array<int>.with(n, 4)
+}
+`;
+
+test("raw T[] given a stamped array then a heap array is rejected", () => {
+	const parsed = parse_with_imports(`
+${MIXED_FUNCS}
+pub func main = () {
+	const xs = [7, 8]
+	const hs = grow(3)
+	Console.write("\\{count(xs)} \\{count(hs)}\\n")
+}
+`);
+	expect(
+		parsed.errors.some((e) =>
+			e.message.includes("passes an array of unknown length to array parameter 'xs'"),
+		),
+	).toBe(true);
+});
+
+test("raw T[] given a heap array then a stamped array is rejected", () => {
+	const parsed = parse_with_imports(`
+${MIXED_FUNCS}
+pub func main = () {
+	const hs = grow(3)
+	const xs = [7, 8]
+	Console.write("\\{count(hs)} \\{count(xs)}\\n")
+}
+`);
+	expect(
+		parsed.errors.some((e) => e.message.includes("which another call passes an array of unknown")),
+	).toBe(true);
+});

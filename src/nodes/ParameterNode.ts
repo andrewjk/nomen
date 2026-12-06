@@ -29,6 +29,10 @@ export default class ParameterNode extends BaseNode {
 	 */
 	is_comptime_type?: boolean;
 	is_variadic?: boolean;
+	/** A call passed this raw `T[]` param an array with no compile-time length
+	 * (a heap array). Such a param reads its length from the heap header on C,
+	 * so it can never also take a length-stamped stack array. */
+	unsized_array_caller?: boolean;
 	/**
 	 * Declared field set (FIELD_EFFECTS.md): the fields of this `ref`
 	 * parameter the function may displace or free, written as a bare brace
