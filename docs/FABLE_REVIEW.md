@@ -37,7 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
-| 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
 
 ## High
 
@@ -153,16 +152,4 @@ checker should reject the `List` form or the backends should agree.
 ## Medium
 
 ## Low
-
-### 34. Diagnostics
-
-- Capturing a func parameter in a returned lambda reports
-  `Cannot capture 'f' in a closure: capturing a function parameter by mv comes later`
-  at `File: :1:1` with the source line shown as `// file://main.nm`.
-- `return (x, out int) => x + n` from a function declared
-  `out func (int, out int)` reports `Unknown value: x`. The lambda's parameter type
-  isn't inferred from the return type, and the message doesn't say so.
-- A syntax error in `main` (for example `{ name: "n" }`) produces a cascade of
-  `Unknown value: Console` and `Function not found: string.copy` at unrelated lines.
-- aarch64 assembler errors (findings 19 to 21) are reported at `File: :0:1`.
 

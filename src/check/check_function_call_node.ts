@@ -510,7 +510,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			// capture (CLOSURE.md Phase 2c): resolve it through the funnel
 			// so the enclosing closure records it (a nested capturing closure
 			// is mv-captured; a capture-free one needs no env).
-			maybe_record_capture(node.name, param_value, param_index, status);
+			maybe_record_capture(node.name, param_value, param_index, status, node.start);
 			func = new FunctionNode(
 				0,
 				"pub",

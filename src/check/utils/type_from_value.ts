@@ -8,6 +8,7 @@ export default function type_from_value(
 	value: string,
 	status: CheckStatus,
 	qualifier?: string,
+	start?: number,
 ): Type {
 	// `unsafe`-code generic constants: inside a generic struct's method, the
 	// per-instantiation element size and representation flags are compile-time
@@ -52,7 +53,7 @@ export default function type_from_value(
 		// A reference to an ENCLOSING function's value from a closure lambda is
 		// a capture; recording here covers every reference form (reads, method
 		// receivers, assignment targets) — see check/utils/captures.ts.
-		maybe_record_capture(value, decl_value, decl_index, status);
+		maybe_record_capture(value, decl_value, decl_index, status, start);
 		return decl_value.type;
 	}
 

@@ -362,8 +362,21 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 			return parse_switch(status);
 		}
 		case "{": {
-			const v = consume(status);
-			return new ValueNode(start, v);
+			// A brace can't start a value (there are no object literals).
+			// Skip the braced group so the rest of the file still parses as
+			// written, and stand a literal in for it.
+			add_error(
+				status,
+				`Unexpected '{' — a value was expected here; construct a struct with its name, e.g. Point(1, 2)`,
+				start,
+			);
+			let depth = 0;
+			while (status.i < status.tokens.length) {
+				const token = consume(status);
+				if (token === "{") depth += 1;
+				if (token === "}" && --depth === 0) break;
+			}
+			return new ValueNode(start, "0");
 		}
 		default: {
 			// The keyword form of an anonymous function value —

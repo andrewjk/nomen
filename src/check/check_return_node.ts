@@ -183,6 +183,21 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	// A returned range is an array value (check_range_node turns a
 	// runtime-bound one into an allocated array).
 	if (ret.value.node_type === "range") (ret.value as RangeNode).is_array_value = true;
+	// A lambda returned from an `out func (...)` function takes its
+	// parameter types from that signature before its body is checked
+	// (`return (x, out int) => x + n`).
+	if (ret.value.node_type === "func" && func?.return_type?.name === "func") {
+		const lambda = ret.value as FunctionNode;
+		const sig_params = func.return_type.func_params;
+		if (sig_params?.length === lambda.params.length) {
+			for (let i = 0; i < lambda.params.length; i++) {
+				if (!lambda.params[i].type.name && sig_params[i].type.name) {
+					lambda.params[i].type = sig_params[i].type;
+					lambda.params[i].type_start = sig_params[i].type_start;
+				}
+			}
+		}
+	}
 	if (!check_node(ret.value, status)) {
 		status.expected_type = old_expected_type;
 		status.allow_null_value = old_allow_null;

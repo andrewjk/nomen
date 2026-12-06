@@ -162,6 +162,7 @@ export function maybe_record_capture(
 	decl_value: StackValue,
 	decl_index: number,
 	status: CheckStatus,
+	use_start?: number,
 ): boolean {
 	if (decl_index >= status.function_value_base || decl_value.is_global) return false;
 	const lambda = status.enclosing_closure as FunctionNode | undefined;
@@ -177,7 +178,9 @@ export function maybe_record_capture(
 			add_error(
 				status,
 				`Cannot capture '${name}' in a closure: ${unsupported}`,
-				decl_value.start ?? 0,
+				// At the reference in the lambda; a parameter has no
+				// declaration position of its own.
+				use_start ?? lambda.start ?? decl_value.start ?? 0,
 			);
 		}
 		return true;

@@ -106,6 +106,14 @@ function render_messages(
 		// Map the joined-source line back to the originating file + in-file line.
 		const { rel_path, file_line } = locate(message.line);
 
+		// No source position (a failure from the assembler or linker, not
+		// from a line of the program): the message alone, rather than a
+		// `File: :0:1` pointing at nothing.
+		if (markers.length > 0 && rel_path === "") {
+			blocks.push(`${severity}: ${message.message}`);
+			continue;
+		}
+
 		const gutter = " ".repeat(String(file_line).length);
 		const col = Math.max(1, message.column);
 		const display_line = line_text.replace(/\t/g, " ".repeat(TAB_WIDTH));

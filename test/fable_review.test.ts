@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
+import render_errors from "../cli/src/format_errors";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
 
@@ -821,5 +822,49 @@ func main = () {
 			"a func type cannot be an array or container element type",
 			"a func type cannot be an array or container element type",
 		]);
+	});
+
+	test("34: diagnostics point at the code and don't cascade", async () => {
+		// A returned lambda takes its parameter types from the return type.
+		await build_and_check_output(
+			program(
+				`	const g = make_adder(2)
+	Console.write("\\{g(1)}")`,
+				`func make_adder = (int n, out func (int, out int)) {
+	return (x, out int) => x + n
+}
+`,
+			),
+			"fable_34_returned_lambda_params",
+			"3",
+			true,
+			{ audit: true, js: true },
+		);
+		// An unsupported capture is reported at the reference.
+		const capture =
+			parse_with_imports(`func wrap = (func (int, out int) f, out func (int, out int)) {
+	return (int x, out int) => f(x) + 1
+}
+`);
+		expect(capture.errors.map((e) => e.message)).toEqual([
+			"Cannot capture 'f' in a closure: capturing a function parameter by mv comes later",
+		]);
+		expect(capture.source.slice(capture.errors[0].start).startsWith("f(x) + 1")).toBe(true);
+		// A stray brace in value position is one error, not a cascade.
+		const brace = parse_with_imports(`func main = () {
+	const s = "abc".copy()
+	const p = { name: "n" }
+	Console.write("\\{s} \\{p}")
+}
+`);
+		expect(brace.errors.map((e) => e.message)).toEqual([
+			"Unexpected '{' — a value was expected here; construct a struct with its name, e.g. Point(1, 2)",
+		]);
+		// An error with no source position prints without a location.
+		const rendered = render_errors("// file:///tmp/main.nm\nfunc main = () { }\n", [
+			{ message: "assembler failed", start: 0, line: 0, column: 1 },
+		]);
+		expect(rendered).toContain("Error: assembler failed");
+		expect(rendered).not.toContain("File:");
 	});
 });
