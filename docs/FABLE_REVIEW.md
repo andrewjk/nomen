@@ -37,7 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 4   | High     | aarch64, JS    | Sized integers don't wrap in a loop update: infinite loop                  |
-| 5   | High     | aarch64, C     | Sized arithmetic isn't truncated before a comparison                       |
 | 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
 | 7   | High     | C              | `#destroy` runs twice (reassign after `mv`; owning tuple)                  |
 | 8   | High     | aarch64, C     | `#destroy` never runs for a variable reassigned after `mv`                 |
@@ -173,35 +172,6 @@ Without the `cnt < 1000` bound both loops never end on aarch64 and JS. On aarch6
 value is truncated only when printed; on JS it isn't truncated at all (a `uint8` holds
 1250). A `uint8` `+=` inside a `for` body, outside the loop header, wraps correctly on
 all three.
-
-### 5. Native: sized arithmetic isn't truncated before a comparison
-
-SPEC "Integer Overflow" says sized arithmetic wraps. The printed value does, but a
-comparison sees the wide result.
-
-```
-func u8 = (uint8 x, out uint8) => x
-func i32 = (int32 x, out int32) => x
-func u32 = (uint32 x, out uint32) => x
-
-func main = () {
-	const uint8 a = 200
-	const uint8 b = 100
-	const int32 m = 2147483647
-	const uint32 um = 4294967295
-	Console.write("\{u8(a) + u8(b)} \{(u8(a) + u8(b)) > u8(b)}\n")
-	Console.write("\{(i32(m) + i32(1)) < i32(0)}\n")
-	Console.write("\{(u32(um) + u32(1)) == u32(0)} \{u32(um) * u32(um)}\n")
-}
-```
-
-| Line                          | JS       | C        | aarch64                      |
-| ----------------------------- | -------- | -------- | ---------------------------- |
-| `44`, then `44 > 100`         | `false`  | `true`   | `true`                       |
-| `(i32 max + 1) < 0`           | `true`   | `true`   | `false`                      |
-| `(u32 max + 1) == 0`, product | `true 1` | `true 1` | `false 18446744065119617025` |
-
-C gets the 8-bit case wrong through integer promotion; aarch64 gets every width wrong.
 
 ### 6. Native: a reassigned `int[]` keeps the old length
 

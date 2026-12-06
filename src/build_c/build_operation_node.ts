@@ -22,7 +22,34 @@ import { enum_with_data_side, static_enum_case } from "./utils/enum_eq.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
+/** Sized integer types narrower than C's `int`, and their C spellings. */
+const PROMOTED_SIZED: Record<string, string> = {
+	int8: "signed char",
+	uint8: "unsigned char",
+	int16: "short",
+	uint16: "unsigned short",
+};
+
 export default function build_operation_node(node: OperationNode, status: BuildStatus) {
+	// C promotes 8- and 16-bit operands to `int`, so `uint8 200 + 100` is 300
+	// until it is stored: cast the result back so a comparison or a wider use
+	// sees the wrapped value (SPEC "Integer Overflow").
+	const narrow =
+		(node.op === "+" ||
+			node.op === "-" ||
+			node.op === "*" ||
+			node.op === "<<" ||
+			node.op === "u-") &&
+		!node.operator_func &&
+		!node.type?.is_array
+			? PROMOTED_SIZED[node.type?.name ?? ""]
+			: undefined;
+	if (narrow) status.code += `((${narrow})(`;
+	build_operation_node_inner(node, status);
+	if (narrow) status.code += `))`;
+}
+
+function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 	// Resolve a deferred == / != operator (set during generic-body checking
 	// when the operands were unresolved type params) against the now-concrete
 	// operand type. If the struct defines `eq`/`ne`, dispatch to it; otherwise

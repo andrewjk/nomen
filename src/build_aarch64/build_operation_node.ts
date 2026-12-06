@@ -510,6 +510,7 @@ function build_int_tree_inner(
 			ensure_newline(status);
 			const unsigned = is_unsigned_type(op.left_value) || is_unsigned_type(op.right_value);
 			emit_asm(status, `${map_op(op.op, unsigned)} ${dest}, ${lreg}, ${rreg}\n`);
+			if (WRAPPING_OPS.has(op.op)) emit_sized_wrap(dest, op.type?.name, status);
 			return dest;
 		}
 	}
@@ -1445,6 +1446,49 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	status.int_dest_hint = undefined;
 	build_operation_node_root(node, status, root);
 	if (!root.used && root.hint !== undefined) status.int_dest_hint = root.hint;
+	if (WRAPPING_OPS.has(node.op)) {
+		// The root emits into the hint register when it took one (the same
+		// test the int direct-source path applies), else x0.
+		const dest = root.used && root.hint && /^x(1[2-5]|2[3-8])$/.test(root.hint) ? root.hint : "x0";
+		emit_sized_wrap(dest, node.type?.name, status);
+	}
+}
+
+/** The ops whose result can leave a sized integer's range. */
+const WRAPPING_OPS = new Set<string>(["+", "-", "*", "<<", "u-"]);
+
+/**
+ * Wrap `reg` to a sized integer type's width (SPEC "Integer Overflow"):
+ * registers are 64-bit, so `uint8 200 + 100` computes 300 — a comparison or
+ * a wider use would see it unless the result is narrowed here, the way a
+ * store to the variable's slot narrows it.
+ */
+export function emit_sized_wrap(reg: string, type_name: string | undefined, status: BuildStatus) {
+	const w = `w${reg.slice(1)}`;
+	let line: string | undefined;
+	switch (type_name) {
+		case "uint8":
+			line = `and ${reg}, ${reg}, #0xFF`;
+			break;
+		case "int8":
+			line = `sxtb ${reg}, ${w}`;
+			break;
+		case "uint16":
+			line = `and ${reg}, ${reg}, #0xFFFF`;
+			break;
+		case "int16":
+			line = `sxth ${reg}, ${w}`;
+			break;
+		case "uint32":
+			line = `and ${reg}, ${reg}, #0xFFFFFFFF`;
+			break;
+		case "int32":
+			line = `sxtw ${reg}, ${w}`;
+			break;
+	}
+	if (!line) return;
+	ensure_newline(status);
+	emit_asm(status, `${line}\n`);
 }
 
 function build_operation_node_root(

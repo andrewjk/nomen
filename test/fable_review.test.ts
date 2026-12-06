@@ -153,4 +153,25 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("5: sized arithmetic wraps before a comparison", async () => {
+		await build_and_check_output(
+			program(
+				`	const uint8 a = 200
+	const uint8 b = 100
+	const int32 m = 2147483647
+	const uint32 um = 4294967295
+	Console.write("\\{u8(a) + u8(b)} \\{(u8(a) + u8(b)) > u8(b)} \\{(i32(m) + i32(1)) < i32(0)} ")
+	Console.write("\\{(u32(um) + u32(1)) == u32(0)} \\{u32(um) * u32(um)}")`,
+				`func u8 = (uint8 x, out uint8) => x
+func i32 = (int32 x, out int32) => x
+func u32 = (uint32 x, out uint32) => x
+`,
+			),
+			"fable_5_sized_arithmetic_compare",
+			"44 false true true 1",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
