@@ -1,0 +1,304 @@
+import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+/**
+ * Read-only frame slots in callee-saved registers, for functions that call.
+ *
+ * keep_leaf_slots_in_registers keeps a leaf's read-only parameter slots in
+ * caller-saved spares. A function that calls cannot: the call clobbers
+ * them. So a loop such as json_parse_elements' — `string s` and `ref int
+ * pos` homed in the frame, a call to json_parse_value every iteration —
+ * reloads the pointer pair and the `ref` address from the frame several
+ * times per iteration:
+ *
+ *     ldp x0, x1, [x29, #0]       ; s
+ *     ldr x2, [x29, #16]          ; &pos
+ *     bl json_parse_value
+ *
+ * A callee-saved register survives the call. When the function never names
+ * one (x19–x28), the slot's value can live there for the whole body, at
+ * the price of one save in the prologue and one restore per epilogue:
+ *
+ * - the slot's only write is one 64-bit `str xA, [x29, #N]` in the
+ *   prologue (before any label or branch) with xA still its entry value;
+ *   no other store touches its bytes, and x29 never escapes as an address
+ *   (an `add xK, x29, #k` the next instruction overwrites unread is dead
+ *   and doesn't count);
+ * - the store STAYS (any other read of the slot still sees its value) and
+ *   gains a `mov xR, xA`; each plain `ldr xD, [x29, #N]` becomes
+ *   `mov xD, xR`, and an `ldp` over two promoted slots two moves;
+ * - the frame has the standard shape (`stp x29, x30` entry, pushes,
+ *   `sub sp, sp, #F`, `mov x29, sp`), every `ret` follows the frame
+ *   restore `ldp x29, x30, [sp], #16`, no branch leaves the function, and
+ *   no access reaches at or above F (incoming stack arguments would move
+ *   with the extra push);
+ * - it pays: at least one load sits inside a loop (between a label and a
+ *   later backward branch to it), and at least two loads in all.
+ *
+ * Runs before the copy coalescer, which folds the moves into their uses.
+ * Kill-switch: `set_call_slot_regs_enabled(false)`.
+ */
+
+let call_slot_regs_on = true;
+
+export function call_slot_regs_enabled(): boolean {
+	return call_slot_regs_on;
+}
+
+export function set_call_slot_regs_enabled(enabled: boolean): void {
+	call_slot_regs_on = enabled;
+}
+
+const STP_FRAME = "stp x29, x30, [sp, #-16]!";
+const LDP_FRAME = "ldp x29, x30, [sp], #16";
+// Highest first: the method ABI parks self and params in x19–x22.
+const CALLEE_SAVED = ["x28", "x27", "x26", "x25", "x24", "x23", "x22", "x21", "x20", "x19"];
+const MEM_RE = /\[x29(?:, #(-?\d+))?\]/;
+const LABEL_RE = /^([\w.$]+):$/;
+const PLAIN_DEF_RE =
+	/^(ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|adrp|adr|csel|cset) [xw](\d+), (.*)$/;
+
+function mentions(text: string, num: string): boolean {
+	return new RegExp(`\\b[xw]${num}\\b`).test(text);
+}
+
+/** `add xK, x29, #k` whose next code line overwrites xK without reading it. */
+function dead_frame_address(lines: string[], i: number, end: number): boolean {
+	const m = /^(?:add|sub) x(\d+), x29, #\d+$/.exec(lines[i].trim());
+	if (!m) return false;
+	for (let k = i + 1; k < end; k++) {
+		const t = lines[k].trim();
+		if (t === "" || t.startsWith("//")) continue;
+		const d = PLAIN_DEF_RE.exec(t);
+		if (!d || d[2] !== m[1]) return false;
+		if (/!\s*$|\], #/.test(d[3])) return false;
+		return !mentions(d[3], m[1]);
+	}
+	return false;
+}
+
+function store_bytes(op: string, reg: string): number {
+	const pair = op === "stp" || op === "stnp";
+	let size: number;
+	if (op.endsWith("b")) size = 1;
+	else if (op.endsWith("h")) size = 2;
+	else if (reg[0] === "w" || reg[0] === "s") size = 4;
+	else if (reg[0] === "q") size = 16;
+	else size = 8;
+	return pair ? size * 2 : size;
+}
+
+function branch_target(t: string): string | undefined {
+	const m = /^(?:b|bl|b\.\w+|cbn?z|tbn?z)\s+(.*)$/.exec(t);
+	if (!m) return undefined;
+	const parts = m[1].split(",");
+	return parts[parts.length - 1].trim();
+}
+
+function rewrite_function(lines: string[], start: number, end: number): boolean {
+	const text = (i: number): string => lines[i].trim();
+	// Frame shape.
+	let frame = -1;
+	let body = -1;
+	for (let i = start + 1; i < end && i < start + 40; i++) {
+		const t = text(i);
+		if (t === "mov x29, sp") {
+			body = i + 1;
+			break;
+		}
+		const sm = /^sub sp, sp, #(\d+)$/.exec(t);
+		if (sm) frame = Number(sm[1]);
+		if (LABEL_RE.test(t) || /^(b|b\.\w+|cbn?z|tbn?z|br|ret|bl|blr)\b/.test(t)) return false;
+	}
+	if (frame < 0 || body < 0) return false;
+	const used = new Set<string>();
+	const labels = new Map<string, number>();
+	for (let i = start; i < end; i++) {
+		const m = LABEL_RE.exec(text(i));
+		if (m) labels.set(m[1], i);
+	}
+	let has_call = false;
+	let rets = 0;
+	const loop_ranges: [number, number][] = [];
+	let prev_code = "";
+	for (let i = start + 1; i < end; i++) {
+		const t = text(i);
+		if (t === "" || t.startsWith("//")) continue;
+		for (const m of t.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
+		if (/^(br|blr)\b/.test(t)) return false;
+		if (t === STP_FRAME && i !== start) return false;
+		if (/^bl\b/.test(t)) has_call = true;
+		if (t === "ret") {
+			if (prev_code !== LDP_FRAME) return false;
+			rets++;
+		}
+		const target = branch_target(t);
+		if (target && !/^bl\b/.test(t)) {
+			const at = labels.get(target);
+			if (at === undefined) return false;
+			if (at < i) loop_ranges.push([at, i]);
+		}
+		if (/^(add|sub|mov)\s+[xw]\d+, x29\b/.test(t) && !dead_frame_address(lines, i, end)) {
+			return false;
+		}
+		const mm = MEM_RE.exec(t);
+		if (mm) {
+			if (/\[x29[^\]]*\]!/.test(t) || /\[x29\],/.test(t)) return false;
+			const off = mm[1] === undefined ? 0 : Number(mm[1]);
+			if (off < 0 || off >= frame) return false;
+		}
+		prev_code = t;
+	}
+	if (!has_call || rets === 0) return false;
+	const ldp_frames: number[] = [];
+	for (let i = start + 1; i < end; i++) if (text(i) === LDP_FRAME) ldp_frames.push(i);
+	if (ldp_frames.length !== rets) return false;
+
+	// The prologue: lines before the first label or branch.
+	let prologue_end = end;
+	for (let i = body; i < end; i++) {
+		const t = text(i);
+		if (LABEL_RE.test(t) || /^(b|b\.\w+|cbn?z|tbn?z|br|ret|bl|blr|svc)\b/.test(t)) {
+			prologue_end = i;
+			break;
+		}
+	}
+	// Frame stores: offset ranges written, and the candidate prologue stores.
+	const writes: { line: number; off: number; size: number }[] = [];
+	const loads = new Map<number, number[]>();
+	const ldps: { line: number; off: number; a: string; b: string }[] = [];
+	for (let i = body; i < end; i++) {
+		const t = text(i);
+		const mm = MEM_RE.exec(t);
+		if (!mm) continue;
+		const off = mm[1] === undefined ? 0 : Number(mm[1]);
+		const m = /^(\w+)\s+([xwsdqb]\d+|xzr|wzr)(?:, ([xwsdqb]\d+|xzr|wzr))?/.exec(t);
+		if (!m) return false;
+		if (m[1].startsWith("st")) {
+			writes.push({ line: i, off, size: store_bytes(m[1], m[2]) });
+			continue;
+		}
+		if (t === `ldr ${m[2]}, [x29, #${off}]` && m[2][0] === "x") {
+			const list = loads.get(off);
+			if (list) list.push(i);
+			else loads.set(off, [i]);
+		}
+		if (t === `ldp ${m[2]}, ${m[3]}, [x29, #${off}]` && m[2][0] === "x" && m[3]?.[0] === "x") {
+			ldps.push({ line: i, off, a: m[2], b: m[3] });
+		}
+	}
+	const in_loop = (i: number): boolean => loop_ranges.some(([a, b]) => a < i && i < b);
+	type Cand = { off: number; store: number; src: string; reg?: string };
+	const cands = new Map<number, Cand>();
+	for (const w of writes) {
+		if (w.size !== 8 || w.line >= prologue_end) continue;
+		const t = text(w.line);
+		const m = /^str (x\d+), \[x29, #(\d+)\]$/.exec(t);
+		if (!m || Number(m[2]) !== w.off) continue;
+		// The only write to the slot's bytes.
+		if (writes.some((o) => o !== w && o.off < w.off + 8 && w.off < o.off + o.size)) continue;
+		// xA still holds its entry value at the store.
+		const num = m[1].slice(1);
+		let clobbered = false;
+		for (let i = start + 1; i < w.line; i++) {
+			const ti = text(i);
+			const d = /^(\w+)\s+([xw]\d+)(?:, ([xw]\d+))?/.exec(ti);
+			if (!d) continue;
+			if (/^(str\w*|stp|cmp|cmn|tst|ccmp)$/.test(d[1])) continue;
+			if (d[2].slice(1) === num || (d[1] === "ldp" && d[3]?.slice(1) === num)) {
+				clobbered = true;
+				break;
+			}
+		}
+		if (clobbered) continue;
+		cands.set(w.off, { off: w.off, store: w.line, src: m[1] });
+	}
+	// Profitability per slot: count its loads (an ldp over two candidates
+	// counts for both).
+	const uses = new Map<number, { total: number; looped: number }>();
+	const bump = (off: number, line: number): void => {
+		const u = uses.get(off) ?? { total: 0, looped: 0 };
+		u.total++;
+		if (in_loop(line)) u.looped++;
+		uses.set(off, u);
+	};
+	for (const [off, list] of loads) {
+		if (!cands.has(off)) continue;
+		for (const l of list) bump(off, l);
+	}
+	for (const p of ldps) {
+		if (cands.has(p.off) && cands.has(p.off + 8)) {
+			bump(p.off, p.line);
+			bump(p.off + 8, p.line);
+		}
+	}
+	const chosen: Cand[] = [];
+	for (const c of cands.values()) {
+		const u = uses.get(c.off);
+		if (!u || u.looped === 0 || u.total < 2) continue;
+		const reg = CALLEE_SAVED.find((r) => !used.has(r));
+		if (!reg) break;
+		used.add(reg);
+		c.reg = reg;
+		chosen.push(c);
+	}
+	if (chosen.length === 0) return false;
+	const by_off = new Map(chosen.map((c) => [c.off, c]));
+	// Rewrite loads (they all sit after their prologue store).
+	for (const [off, list] of loads) {
+		const c = by_off.get(off);
+		if (!c) continue;
+		for (const l of list) {
+			if (l < c.store) continue;
+			const m = /^ldr (x\d+), /.exec(text(l))!;
+			lines[l] = `mov ${m[1]}, ${c.reg}`;
+		}
+	}
+	for (const p of ldps) {
+		const ca = by_off.get(p.off);
+		const cb = by_off.get(p.off + 8);
+		if (!ca || !cb || p.line < ca.store || p.line < cb.store) continue;
+		lines[p.line] = `mov ${p.a}, ${ca.reg}\nmov ${p.b}, ${cb.reg}`;
+	}
+	for (const c of chosen) {
+		lines[c.store] = `${text(c.store)}\nmov ${c.reg}, ${c.src}`;
+	}
+	// Saves after the frame record push, restores before each frame pop
+	// (reverse order).
+	const saves = chosen.map((c) => `str ${c.reg}, [sp, #-16]!`).join("\n");
+	const restores = chosen
+		.slice()
+		.reverse()
+		.map((c) => `ldr ${c.reg}, [sp], #16`)
+		.join("\n");
+	lines[start] = `${text(start)}\n${saves}`;
+	for (const l of ldp_frames) lines[l] = `${restores}\n${text(l)}`;
+	return true;
+}
+
+export function keep_call_slots_in_registers(code: string): string {
+	return join_lines(keep_call_slots_in_registers_lines(split_lines(code)));
+}
+
+/** keep_call_slots_in_registers over lines: returns `input` itself when nothing changed. */
+export function keep_call_slots_in_registers_lines(input: string[]): string[] {
+	if (!call_slot_regs_on) return input;
+	const lines = input.slice();
+	const entries: number[] = [];
+	let prev = "";
+	for (let i = 0; i < lines.length; i++) {
+		const t = lines[i].trim();
+		if (t === "") continue;
+		if (
+			t === STP_FRAME &&
+			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
+		) {
+			entries.push(i);
+		}
+		prev = t;
+	}
+	let any = false;
+	for (let c = 0; c < entries.length; c++) {
+		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
+		if (rewrite_function(lines, entries[c], end)) any = true;
+	}
+	return any ? lines : input;
+}

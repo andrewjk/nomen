@@ -1,5 +1,6 @@
 import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts";
 import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
+import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
@@ -724,6 +725,7 @@ export default function build(
 		// never-rewritten slot rides a spare caller-saved register for the
 		// whole body (asm_leaf_param_regs.ts).
 		step(keep_leaf_slots_in_registers_lines);
+		step(keep_call_slots_in_registers_lines);
 		step(promote_loop_slots_lines);
 		// Copy coalescing + derivation memoization — substitutes read
 		// operands through register copies (the x0 staging protocol's
