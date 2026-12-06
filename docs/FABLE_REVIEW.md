@@ -36,7 +36,6 @@ diagnostic problem, or a doc mismatch.
 | --- | -------- | -------------- | -------------------------------------------------------------------------- |
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
-| 4   | High     | aarch64, JS    | Sized integers don't wrap in a loop update: infinite loop                  |
 | 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
 | 7   | High     | C              | `#destroy` runs twice (reassign after `mv`; owning tuple)                  |
 | 8   | High     | aarch64, C     | `#destroy` never runs for a variable reassigned after `mv`                 |
@@ -143,35 +142,6 @@ func main = () {
 
 A single enum value passed directly (`area(Shape.rect(3, 4))`) is correct, so the
 fault is in the element read or the array literal layout.
-
-### 4. aarch64 and JS: sized integers don't wrap in a loop update
-
-```
-var uint8 loop = 250
-var cnt = 0
-while loop != 4 && cnt < 1000; loop += 1 {
-	cnt += 1
-}
-Console.write("\{cnt} \{loop}\n")
-
-var int8 s = 120
-var c2 = 0
-while s > 0 && c2 < 1000; s += 1 {
-	c2 += 1
-}
-Console.write("\{c2} \{s}\n")
-```
-
-| Backend | Output                      |
-| ------- | --------------------------- |
-| C       | `10 4` and `8 -128`         |
-| aarch64 | `1000 226` and `1000 96`    |
-| JS      | `1000 1250` and `1000 1120` |
-
-Without the `cnt < 1000` bound both loops never end on aarch64 and JS. On aarch64 the
-value is truncated only when printed; on JS it isn't truncated at all (a `uint8` holds
-1250). A `uint8` `+=` inside a `for` body, outside the loop header, wraps correctly on
-all three.
 
 ### 6. Native: a reassigned `int[]` keeps the old length
 

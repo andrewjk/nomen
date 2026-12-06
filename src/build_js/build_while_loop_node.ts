@@ -2,6 +2,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import { emit, expr, stmt } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { stamped_type, wrap_for_type, wrap_int_expression } from "./types.ts";
 
 /** Emit a while loop. The optional `; update` clause runs after each body
  *  iteration — including on `continue`, so it lowers to a `for (; cond;
@@ -32,10 +33,18 @@ export function update_expression(node: BaseNode | undefined, status: BuildStatu
 			right_value: Parameters<typeof expr>[0];
 			operator?: string;
 		};
-		return `${expr(assign.left_value, status)} ${assign.operator ?? "="} ${expr(
-			assign.right_value,
-			status,
-		)}`;
+		// Like a statement assignment (build_assignment_node), the stored
+		// value wraps at the target's width: a `uint8` counter stepping past
+		// 255 must come back to 0, or the loop never meets its bound.
+		const left = expr(assign.left_value, status);
+		const right = expr(assign.right_value, status);
+		const target = stamped_type(assign.left_value);
+		const operator = assign.operator ?? "=";
+		if (operator !== "=" && operator.endsWith("=")) {
+			const combined = `(${left} ${operator.slice(0, -1)} ${right})`;
+			return `${left} = ${wrap_int_expression(combined, target?.name)}`;
+		}
+		return `${left} = ${wrap_for_type(right, target)}`;
 	}
 	return expr(node, status);
 }

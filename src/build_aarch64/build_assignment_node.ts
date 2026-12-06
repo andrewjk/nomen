@@ -54,7 +54,7 @@ import {
 import { build_constructor_params, is_magic_spawn_ctor } from "./build_declaration_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
-import { is_owned_heap_temp, load_nullable_has } from "./build_operation_node.ts";
+import { emit_sized_wrap, is_owned_heap_temp, load_nullable_has } from "./build_operation_node.ts";
 import {
 	build_float_tree,
 	build_int_tree,
@@ -2564,6 +2564,9 @@ export default function build_assignment_node(
 					if (mag !== null && mag >= 0n && mag <= 4095n) {
 						const mn = arith_op === "+" ? "add" : "sub";
 						emit_asm(status, `${mn} ${alloc_reg_op}, ${alloc_reg_op}, #${mag.toString()}\n`);
+						// A register holds 64 bits: wrap a sized target here, as
+						// a store to its slot would.
+						emit_sized_wrap(alloc_reg_op, lhs_type_name, status);
 						build_swap(node, status, nir_swap);
 						return;
 					}
@@ -2589,6 +2592,7 @@ export default function build_assignment_node(
 					emit_asm(status, `fmov ${alloc_reg_op}, x0\n`);
 				} else {
 					emit_asm(status, `mov ${alloc_reg_op}, x0\n`);
+					emit_sized_wrap(alloc_reg_op, lhs_type_name, status);
 				}
 			} else {
 				emit_var_address(status, "x1", name);

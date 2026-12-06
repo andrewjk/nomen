@@ -174,4 +174,40 @@ func u32 = (uint32 x, out uint32) => x
 			{ audit: true, js: true },
 		);
 	});
+
+	test("4: sized integers wrap in a loop update", async () => {
+		await build_and_check_output(
+			program(`	var uint8 loop = 250
+	var cnt = 0
+	while loop != 4 && cnt < 1000; loop += 1 {
+		cnt += 1
+	}
+	var int8 s = 120
+	var c2 = 0
+	while s > 0 && c2 < 1000; s += 1 {
+		c2 += 1
+	}
+	var uint16 w = 65530
+	var c3 = 0
+	while w != 2 && c3 < 1000 {
+		w += 1
+		c3 += 1
+	}
+	var int32 q = 2147483600
+	var c4 = 0
+	while q > 0 && c4 < 1000; q += 16 {
+		c4 += 1
+	}
+	var uint8 d = 3
+	var c5 = 0
+	while d != 250 && c5 < 1000; d -= 1 {
+		c5 += 1
+	}
+	Console.write("\\{cnt} \\{loop} \\{c2} \\{s} \\{c3} \\{w} \\{c4} \\{q} \\{c5} \\{d}")`),
+			"fable_4_sized_loop_update",
+			"10 4 8 -128 8 2 3 -2147483648 9 250",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
