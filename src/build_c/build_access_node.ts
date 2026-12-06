@@ -2071,7 +2071,16 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							// `make().sum()`) has no address: materialize it as a
 							// one-element compound literal, a block-scoped lvalue
 							// that decays to the `struct T *` self expects.
+							// An array's `at(i)` is the element itself, an lvalue
+							// (`xs.at(0).bump()` changes the element): its address,
+							// not a copy.
+							const target_is_array_element =
+								node.target.node_type === "access" &&
+								(node.target as AccessNode).access.node_type === "access_func" &&
+								((node.target as AccessNode).access as AccessFunctionCallNode).name === "at" &&
+								!!type_from_value_node((node.target as AccessNode).target)?.is_array;
 							const target_is_rvalue_struct =
+								!target_is_array_element &&
 								(node.target.node_type === "func_call" ||
 									(node.target.node_type === "access" &&
 										(node.target as AccessNode).access.node_type === "access_func")) &&

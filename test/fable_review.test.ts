@@ -968,4 +968,46 @@ func eat = (mv string s) {
 			{ audit: true },
 		);
 	});
+
+	test("11: `List` element mutation through `at` is rejected; `ref` works", async () => {
+		const decls = `struct Point {
+	var int x
+	func bump = (ref self) {
+		self.x += 1
+	}
+}
+`;
+		const parsed = parse_with_imports(
+			program(
+				`	var l = List<Point>()
+	l.push(Point(5))
+	l.at(0).bump()
+	l.at(0).x += 10
+	Console.write("\\{l.at_or_panic(0).x}")`,
+				decls,
+			).replace("import System\n\n", ""),
+		);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Cannot call mutating method 'bump' here: '.at(...)' returns a copy of the element; borrow it first ('ref Point item = list.at(...)') and change that",
+			"Cannot assign to a field here: '.at(...)' returns a copy of the element; borrow it first ('ref Point item = list.at(...)') and change that",
+		]);
+		await build_and_check_output(
+			program(
+				`	var l = List<Point>()
+	l.push(Point(id(5)))
+	ref Point p = l.at(0)
+	p.bump()
+	p.x += 10
+	var ps = [Point(id(1)), Point(2)]
+	ps.at(0).bump()
+	ps.at(0).x += 10
+	Console.write("\\{l.at_or_panic(0).x} \\{ps.at(0).x}")`,
+				decls,
+			),
+			"fable_11_list_element_mutation",
+			"16 12",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

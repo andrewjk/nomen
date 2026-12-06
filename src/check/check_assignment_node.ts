@@ -39,6 +39,7 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { copy_early_exit_operand } from "./utils/early_exit_operand.ts";
+import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of, verify_field_effects_at_assignment } from "./utils/field_effects.ts";
@@ -348,6 +349,27 @@ export default function check_assignment_node(
 		return false;
 	}
 	status.is_assignment_target = false;
+
+	// A field store through a container's element accessor (`l.at(0).x += 1`
+	// on a `List<Point>`) would write a copy of the element.
+	{
+		let base = assign.left_value;
+		while (
+			base.node_type === "access" &&
+			(base as AccessNode).access.node_type === "access_field"
+		) {
+			base = (base as AccessNode).target;
+		}
+		const copied_by = base !== assign.left_value ? element_copy_accessor(base, status) : undefined;
+		if (copied_by) {
+			add_error(
+				status,
+				`Cannot assign to a field here: ${element_copy_advice(type_from_value_node(base, status).name, copied_by)}`,
+				assign.left_value.start,
+			);
+			return false;
+		}
+	}
 
 	if (!is_compound && copy_fixed_array_assignment(assign, status)) return true;
 	if (element_set_assignment(assign, status)) return true;

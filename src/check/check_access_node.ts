@@ -33,6 +33,7 @@ import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
+import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
 import { is_array_element_borrow } from "./utils/element_read_copy.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import {
@@ -1492,6 +1493,15 @@ export function check_access_function_node(
 		// temp, so the mutation writes a copy exactly as it did before the
 		// hoist aliased the slot.
 		const temp_base = value_from_value_node(target);
+		const copied_by = element_copy_accessor(target, status);
+		if (copied_by) {
+			add_error(
+				status,
+				`Cannot call mutating method '${node.name}' here: ${element_copy_advice(target_type.name, copied_by)}`,
+				node.start,
+			);
+			return false;
+		}
 		if (status.hoisted_element_borrows?.has(temp_base)) {
 			revert_hoisted_element_borrows(status, "", temp_base);
 		} else if (owner) {

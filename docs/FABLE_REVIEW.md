@@ -35,7 +35,6 @@ diagnostic problem, or a doc mismatch.
 | #   | Severity | Backends       | Finding                                                                    |
 | --- | -------- | -------------- | -------------------------------------------------------------------------- |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
-| 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 
 ## High
 
@@ -71,34 +70,6 @@ func main = () {
 
 A single enum value passed directly (`area(Shape.rect(3, 4))`) is correct, so the
 fault is in the element read or the array literal layout.
-
-### 11. `List` element mutation has three behaviors
-
-```
-struct Point {
-	var int x
-	func bump = (ref self) {
-		self.x += 1
-	}
-}
-
-func main = () {
-	var l = List<Point>()
-	l.push(Point(5))
-	l.at(0).bump()
-	l.at(0).x += 10
-	Console.write("\{l.at_or_panic(0).x}\n")
-}
-```
-
-| Backend | Result                                                               |
-| ------- | -------------------------------------------------------------------- |
-| JS      | `16` (mutates the element)                                           |
-| aarch64 | `5` (silently mutates a copy)                                        |
-| C       | does not compile: `List_Point_at(&l, 0L).x += 10L` is not assignable |
-
-The same statements on a `Point[]` array mutate the element on all three. Either the
-checker should reject the `List` form or the backends should agree.
 
 ## Medium
 
