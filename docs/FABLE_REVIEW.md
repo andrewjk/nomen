@@ -68,7 +68,6 @@ diagnostic problem, or a doc mismatch.
 | 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
 | 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
 | 35  | Low      | JS             | Format specs and string methods differ from native                         |
-| 36  | Low      | library docs   | `substring` says reversed bounds are swapped; they aren't                  |
 
 ## High
 
@@ -706,8 +705,3 @@ derails the parser, and the error is attributed to a library file.
 | `"hello".substring(-3, 2)`   | `he`       | (empty)    |
 | `"abc".replace_all("", "x")` | `abc`      | `xaxbxcx`  |
 
-### 36. `substring` doc and behavior disagree
-
-The doc comment at [String.nm:567](../core/System/String.nm:567) says "a reversed pair
-is swapped (like JavaScript's `substring`)". The code raises `end` to `start` instead,
-so `"hello".substring(4, 1)` is `""` on every backend, not `"ell"`.

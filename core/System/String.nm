@@ -566,7 +566,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 
 	/**
 	 * A copy of the bytes in `[start, end)`. Never panics: both bounds are clamped into
-	 * `[0, length]`, and a reversed pair is swapped (like JavaScript's `substring`).
+	 * `[0, length]`, and a reversed pair (`end` before `start`) gives `""`.
 	 **/
 	pub func substring = (self, int start, int end, out string) {
 		var int a = start
