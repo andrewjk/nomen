@@ -1173,13 +1173,9 @@ pub func main = (Init init) {
 		const seq = code.slice(start, end);
 		// The class hop LOADS the wrapper pointer the engine field holds
 		// (offset 8); the inline hops sum (`__value` at 8 + `events` at 8).
-		expect(seq).toContain(
-			"mov x0, x19\nldr x0, [x0, #8]\nadd x0, x0, #16\nmov x1, #1\nbl List_string_reserve",
-		);
-		expect(seq).toContain(
-			"mov x0, x19\nldr x0, [x0, #8]\nadd x0, x0, #16\nbl List_string_append_slot_ptr",
-		);
-		expect(seq).toContain("mov x9, x19\nldr x9, [x9, #8]\nadd x9, x9, #16");
+		expect(seq).toContain("ldr x0, [x19, #8]\nadd x0, x0, #16\nmov x1, #1\nbl List_string_reserve");
+		expect(seq).toContain("ldr x0, [x19, #8]\nadd x0, x0, #16\nbl List_string_append_slot_ptr");
+		expect(seq).toContain("ldr x9, [x19, #8]\nadd x9, x9, #16");
 		expect(seq).toContain("str x10, [x9, #8]");
 		expect(seq).not.toContain("bl List_string_push");
 		expect(seq).not.toContain("_param_");

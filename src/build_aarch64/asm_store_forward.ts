@@ -1,4 +1,4 @@
-import type { AsmInstruction } from "./asm_ir.ts";
+import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { exact_defs } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
@@ -41,6 +41,11 @@ export function set_store_forward_enabled(enabled: boolean): void {
 }
 
 const STORE_RE = /^(str|strb|strh) ([wxds])(\d+), (\[[^\]!]*\])$/;
+// A 64-bit load is an origin too: a later load of the same address takes
+// its register (x only — a d register does not survive a call's
+// caller-saved clobber any differently, but the float side has its own
+// duplicate-load pass).
+const LOAD_ORIGIN_RE = /^(ldr) (x)(\d+), (\[[^\]!]*\])$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
 const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|eret|brk|hlt)\b/;
 // A conditional branch that is not taken changes nothing: the scan goes on
@@ -104,6 +109,22 @@ function frame_store_range(ins: AsmInstruction): [number, number] | undefined {
 	return [k, k + w];
 }
 
+/** The frame bytes a 64-bit `ldr` reads, as frame_store_range gives a store's. */
+function frame_load_range(ins: AsmInstruction): [number, number] | undefined {
+	const mem = ins.operands.find((o) => o.kind === "mem");
+	if (!mem || mem.kind !== "mem" || mem.base !== "x29" || mem.writeback !== undefined) {
+		return undefined;
+	}
+	if (mem.scale || (mem.offset !== undefined && mem.offset.kind !== "imm")) return undefined;
+	const k = mem.offset?.kind === "imm" ? Number(mem.offset.value) : 0;
+	return [k, k + 8];
+}
+
+function mem_names(o: Operand, reg: string): boolean {
+	if (o.kind !== "mem") return false;
+	return o.base === reg || (o.offset?.kind === "reg" && family(o.offset.name) === reg);
+}
+
 /** The replacement for `load` of a value `store` just wrote, or null. */
 function forward(
 	st_op: string,
@@ -136,17 +157,23 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 	if (!store_forward_on) return input;
 	let out: string[] | null = null;
 	for (let i = 0; i < input.length; i++) {
-		const sm = STORE_RE.exec(input[i].trim());
+		const origin = (out ?? input)[i].trim();
+		const sm = STORE_RE.exec(origin) ?? LOAD_ORIGIN_RE.exec(origin);
 		if (!sm) continue;
 		const [, st_op, cls, t, addr] = sm;
+		const is_load = st_op === "ldr";
 		// Byte/half stores come from w registers only.
 		if ((st_op === "strb" || st_op === "strh") && cls !== "w") continue;
-		const st = parse_asm_instruction_shared(input[i], i + 1);
+		const st = parse_asm_instruction_shared((out ?? input)[i], i + 1);
 		if (!st) continue;
+		// A load leaves the same fact a store does — the register holds
+		// what the address holds — unless it overwrote part of its own
+		// address.
+		if (is_load && st.operands.some((o) => o.kind === "mem" && mem_names(o, `x${t}`))) continue;
 		const watched = new Set<string>([family(`${cls}${t}`)]);
 		// A frame-slot store's range: later stores to disjoint frame slots
 		// leave it intact.
-		const own = frame_store_range(st);
+		const own = is_load ? frame_load_range(st) : frame_store_range(st);
 		for (const o of st.operands) {
 			if (o.kind !== "mem") continue;
 			watched.add(o.base);
@@ -157,7 +184,7 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 			if (line === "" || line.startsWith("//")) continue;
 			if (COND_BRANCH_RE.test(line)) continue;
 			if (LABEL_RE.test(line) || line.startsWith(".") || FLOW_RE.test(line)) break;
-			const rep = forward(st_op, cls, t, line, addr);
+			const rep = forward(is_load ? "str" : st_op, cls, t, line, addr);
 			if (rep !== undefined) {
 				if (rep === null) break;
 				out ??= input.slice();

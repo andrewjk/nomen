@@ -1,6 +1,8 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_copy_fold_enabled } from "../src/build_aarch64/asm_copy_fold";
+import { set_store_forward_enabled } from "../src/build_aarch64/asm_store_forward";
 import { set_forwarding_enabled } from "../src/build_aarch64/forward";
 import { parse_raw } from "./parse_with_imports";
 
@@ -29,11 +31,16 @@ function compile(source: string): string {
 }
 
 function compile_both(source: string): { off: string; on: string } {
+	// The late asm passes fold part of the same slot traffic: off in both
+	// arms, so the shapes this pass removes are still there to anchor.
+	set_copy_fold_enabled(false);
+	set_store_forward_enabled(false);
 	set_forwarding_enabled(false);
 	const off = compile(source);
 	set_forwarding_enabled(true);
 	const on = compile(source);
-	set_forwarding_enabled(true);
+	set_copy_fold_enabled(true);
+	set_store_forward_enabled(true);
 	return { off, on };
 }
 
@@ -103,8 +110,13 @@ test("kill switch restores the pre-tranche output byte-for-byte", () => {
 	expect(on === off).toBe(false);
 	// ...and the flag is a pure toggle: ON after OFF reproduces ON.
 	const on_again = (() => {
+		set_copy_fold_enabled(false);
+		set_store_forward_enabled(false);
 		set_forwarding_enabled(true);
-		return compile(`${ESTIMATE}`);
+		const code = compile(`${ESTIMATE}`);
+		set_copy_fold_enabled(true);
+		set_store_forward_enabled(true);
+		return code;
 	})();
 	expect(on_again).toEqual(on);
 });

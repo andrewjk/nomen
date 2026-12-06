@@ -94,7 +94,7 @@ pub func main = () {}
 `);
 	const fn = code.slice(code.indexOf("\nneg:"), code.indexOf("\n_main:"));
 	expect(fn).toContain(`cset x0, lo\n`);
-	expect(fn).toContain(`eor x0, x0, #1\n`);
+	expect(fn).toMatch(/eor x\d+, x0, #1\n/);
 });
 
 test("compound conditions keep their branches", () => {

@@ -123,7 +123,7 @@ test("kill-switch restores the per-iteration derivation", () => {
 	const loop_off = hot_loop(off);
 	// With the fallback off, the inner loop re-derives the receiver's
 	// data pointer every iteration (the pre-tranche behavior).
-	expect(loop_off.body).toContain("ldr x9, [x9, #8]");
+	expect(loop_off.body).toMatch(/ldr x9, \[x\d+, #8\]/);
 	expect(loop_off.body).not.toMatch(/ldr x0, \[x[4-8], x\d+, lsl #3\]/);
 	// And the fallback actually fired when on.
 	expect(loop_on.body).not.toContain("ldr x9, [x9, #8]");
@@ -139,7 +139,7 @@ test("a real call in the inner loop refuses the fallback", () => {
 	const loop = hot_loop(code);
 	// A real call clobbers the scratch set (args ride x0–x7), so the
 	// plan refuses the loop outright: the derivation stays in the body.
-	expect(loop.body).toContain("ldr x9, [x9, #8]");
+	expect(loop.body).toMatch(/ldr x9, \[x\d+, #8\]/);
 	expect(loop.body).not.toMatch(/ldr x0, \[x[4-8], x\d+, lsl #3\]/);
 });
 

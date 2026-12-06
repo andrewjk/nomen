@@ -60,7 +60,7 @@ const B_EQ_NE_RE = /^b\.?(eq|ne) (\S+)$/;
 const COND_B_OP_RE = /^b\.?(?:eq|ne|lt|le|gt|ge|hi|ls|hs|lo|cs|cc|mi|pl|vs|vc)$/;
 const AND_BIT_RE = /^and (x\d+), (x\d+), #(0x[0-9a-fA-F]+|\d+)$/;
 const CB_RE = /^(cbz|cbnz) (x\d+), (\S+)$/;
-const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
+export const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
 const TEST_BRANCH_RE = /^(?:cbz|cbnz|tbz|tbnz) .*?(\S+)$/;
 const B_RE = /^b (\S+)$/;
 const LDP_RE = /^ldp x\d+, x\d+, (\[.*)$/;
@@ -87,10 +87,10 @@ function code(line: string): string {
 	return (at < 0 ? line : line.slice(0, at)).trim();
 }
 
-type Probe = (t: string, op: string) => "dead" | "live" | "on";
+export type Probe = (t: string, op: string) => "dead" | "live" | "on";
 
 /** Whether the probed thing is dead on every path from line `from`. */
-function dead_from(
+export function dead_from(
 	lines: string[],
 	labels: Map<string, number>,
 	from: number,
@@ -134,7 +134,7 @@ const flags_probe: Probe = (t, op) => {
 	return "on";
 };
 
-function reg_probe(reg: string): Probe {
+export function reg_probe(reg: string): Probe {
 	const n = Number(reg.slice(1));
 	const names = new RegExp(`\\b[xw]${n}\\b`);
 	const full_write = new RegExp(

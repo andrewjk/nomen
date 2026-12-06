@@ -123,3 +123,34 @@ test("the scan goes down a conditional branch's fall-through", () => {
 		"ret",
 	]);
 });
+
+test("a load seeds later loads of the same address", () => {
+	const out = run([
+		"ldr x2, [x19, #192]",
+		"cmp x23, x2",
+		"b.ge L1",
+		"ldr x3, [x19, #192]",
+		"ldr x2, [x19, #192]",
+		"L1:",
+		"ldr x4, [x19, #192]",
+	]);
+	expect(out).toEqual([
+		"ldr x2, [x19, #192]",
+		"cmp x23, x2",
+		"b.ge L1",
+		"mov x3, x2",
+		"L1:",
+		"ldr x4, [x19, #192]",
+	]);
+});
+
+test("a store, a call or a changed base ends a load's reach", () => {
+	for (const mid of ["str x5, [x9, #8]", "bl _f", "add x19, x19, #8", "mov x2, #0"]) {
+		const lines = ["ldr x2, [x19, #192]", mid, "ldr x3, [x19, #192]"];
+		expect(run(lines)).toEqual(lines);
+	}
+	const own = ["ldr x0, [x0, #8]", "ldr x1, [x0, #8]"];
+	expect(run(own)).toEqual(own);
+	const frame = ["ldr x2, [x29, #16]", "str x5, [x29, #24]", "ldr x3, [x29, #16]"];
+	expect(run(frame)).toEqual(["ldr x2, [x29, #16]", "str x5, [x29, #24]", "mov x3, x2"]);
+});

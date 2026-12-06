@@ -3,6 +3,7 @@ import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_inve
 import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
+import { copy_fold_lines } from "./build_aarch64/asm_copy_fold.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
 import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
@@ -880,6 +881,11 @@ export default function build(
 		// single-bit mask → `tbz`, and a constant that runs into a zero test
 		// takes that test's branch (see asm_zero_branch.ts). After every
 		// pass that reads the cmp/b.cond shape.
+		// One more forwarding round over the final register assignment, then
+		// the copies statement-at-a-time emission routes through x0 fold
+		// into their neighbours (see asm_copy_fold.ts).
+		step(forward_stores_to_loads_lines);
+		step(copy_fold_lines);
 		step(zero_branch_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one

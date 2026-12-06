@@ -302,7 +302,7 @@ test("the splitmix body carries all three folds", () => {
 	expect(body).toContain("ldr x2, .LC64_1");
 	expect(body).toContain("ldr x2, .LC64_2");
 	// field-value forwarding — the store is not followed by a reload
-	expect(body).toContain("str x0, [x19, #8]");
+	expect(body).toMatch(/str x\d+, \[x19, #8\]/);
 	expect(body).not.toContain("ldr x0, [x0, #8]");
 	// the pool sits after the epilogue's ret
 	const pool = code.slice(code.indexOf("\t.LC64_0:"));

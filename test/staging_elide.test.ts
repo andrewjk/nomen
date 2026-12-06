@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_copy_fold_enabled } from "../src/build_aarch64/asm_copy_fold";
 import {
 	elide_stack_staging,
 	set_staging_elide_enabled,
@@ -218,9 +219,13 @@ pub func main = (Init init) {
 		return result.code;
 	};
 	const on = compile();
+	// The copy fold drops an untouched push/pop pair too: off for the
+	// baseline, so the pairs this pass removes are still there to count.
 	set_staging_elide_enabled(false);
+	set_copy_fold_enabled(false);
 	const off = compile();
 	set_staging_elide_enabled(true);
+	set_copy_fold_enabled(true);
 	// Both arm pairs are gone; prologue/callee-saved spills (here and in
 	// the library) stay.
 	const pushes = (code: string): number => (code.match(/\[sp, #-16\]!/g) ?? []).length;
