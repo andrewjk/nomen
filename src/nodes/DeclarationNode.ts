@@ -12,6 +12,12 @@ export default class DeclarationNode extends BaseNode {
 	 */
 	closure_owner?: boolean;
 	closure_borrower?: boolean;
+	/**
+	 * Whether the local is given a new closure after its closure was (maybe)
+	 * moved out. The move may be conditional and the new store may sit in a
+	 * nested block or loop, so ownership is tracked by the runtime flag.
+	 */
+	closure_reinit?: boolean;
 	/** Whether the first value is one the local owns. */
 	closure_init_owned?: boolean;
 	/**
@@ -257,8 +263,9 @@ export function owns_its_closures(decl: DeclarationNode | undefined): boolean {
 
 /**
  * A func local that holds owned closures at some points and borrowed ones at
- * others: which it holds is only known at run time, so it carries a flag.
+ * others, or that is given a new closure after a move out: which it holds is
+ * only known at run time, so it carries a flag. A move out clears the flag.
  */
 export function closure_needs_flag(decl: DeclarationNode | undefined): boolean {
-	return !!decl?.closure_owner && !!decl.closure_borrower;
+	return !!decl?.closure_owner && (!!decl.closure_borrower || !!decl.closure_reinit);
 }

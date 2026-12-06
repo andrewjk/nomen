@@ -1307,6 +1307,19 @@ export function emit_moved_local_cleanup(
 		emit_fixed_array_local_destroys(status, decl as DeclarationNode);
 		return;
 	}
+	// A func local with an owned flag: the move cleared the flag at run
+	// time, and the local may since have been given a closure it owns (in a
+	// nested block or a loop), so the flag decides.
+	if (
+		decl.type.name === "func" &&
+		status.stack_offsets?.get(closure_owned_slot(decl.name)) !== undefined
+	) {
+		const had = !!status.moved?.has(decl.name);
+		status.moved?.delete(decl.name);
+		emit_destroy_for_decl(status, decl.name, "func");
+		if (had) status.moved?.add(decl.name);
+		return;
+	}
 	const owns_flag = status.mv_owns_flag?.get(decl.name);
 	// A plain owning `string` local: the same conditional-move contract as
 	// the mv-struct arm below. A `return <local>` inside a branch sets the
@@ -3055,6 +3068,11 @@ export function consolidate_temp_anchors(
  * skips the moved path and still reclaims the not-moved path.
  */
 export function mark_local_moved_flag(status: BuildStatus, name: string) {
+	// A func local's owned flag (1 = owns) is cleared by a move out.
+	const closure_flag = status.stack_offsets?.get(closure_owned_slot(name));
+	if (closure_flag !== undefined) {
+		emit_asm(status, `str xzr, [x29, #${closure_flag}]\n`);
+	}
 	const flag = status.mv_owns_flag?.get(name);
 	if (flag !== undefined) {
 		// x9 may be live at the call site (e.g. a `mv` field-store holds the

@@ -43,3 +43,69 @@ pub func main = () {
 	});
 	expect(true).toBe(true);
 });
+
+// A func local whose closure was moved out frees the closure it is given
+// next even when that store sits in a nested block or a loop, or the move
+// itself was conditional: the move clears the local's runtime owned flag
+// and every store sets it, so scope exit frees exactly what the local owns.
+test("func local reassigned in a nested block after a move frees it", async () => {
+	const input = `import System
+
+func id = (int x, out int) => x
+func make_adder = (int n, out func (int, out int)) {
+	return (int x, out int) => x + n
+}
+
+func pick = (int n, out func (int, out int)) {
+	var g = make_adder(1)
+	const k = g
+	Console.write("\\{k(1)} ")
+	if n > 0 {
+		g = make_adder(n)
+		return g
+	}
+	return make_adder(100)
+}
+
+pub func main = () {
+	var g = make_adder(1)
+	const k = g
+	if id(1) == 1 {
+		g = make_adder(3)
+		Console.write("\\{g(1)} ")
+	}
+	var e = make_adder(1)
+	const ek = e
+	if id(1) == 1 {
+		e = make_adder(3)
+	} else {
+		e = make_adder(5)
+	}
+	Console.write("\\{e(1)} \\{ek(1)} ")
+	var w = make_adder(0)
+	var i = 0
+	while i < id(3); i += 1 {
+		const wk = w
+		Console.write("\\{wk(10)} ")
+		w = make_adder(i + 1)
+	}
+	var c = make_adder(1)
+	if id(1) == 2 {
+		const ck = c
+		Console.write("\\{ck(1)} ")
+	}
+	c = make_adder(7)
+	const a = pick(id(5))
+	const b = pick(id(0))
+	Console.write("\\{k(1)} \\{w(10)} \\{c(1)} \\{a(1)} \\{b(1)}")
+}
+`;
+	await build_and_check_output(
+		input,
+		"closure_owns_flag_nested",
+		"4 4 2 10 11 12 2 2 2 13 8 6 101",
+		true,
+		{ audit: true, js: true },
+	);
+	expect(true).toBe(true);
+});

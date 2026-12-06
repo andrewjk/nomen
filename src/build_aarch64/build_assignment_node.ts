@@ -1264,7 +1264,9 @@ export default function build_assignment_node(
 		emit_asm(status, `mov x9, #${node.closure_rhs_owned ? 1 : 0}\n`);
 		emit_asm(status, `str x9, [x29, #${flag_slot}]\n`);
 	};
-	if (status.moved?.has(name)) {
+	// (A flagged local's move cleared its flag: the flagged path below
+	// frees nothing that was moved out.)
+	if (status.moved?.has(name) && flag_slot === undefined) {
 		// Its closure was moved out: the old value is someone else's. The
 		// new one is the local's to free at scope exit — unless this store is
 		// in a nested block, whose run can't be known there.

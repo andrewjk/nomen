@@ -67,7 +67,18 @@ export function splice_decl_from_c_scopes(
 	name: string,
 ): DeclarationNode | undefined {
 	const hit = find_decl_in_c_scopes(status, name);
-	return hit ? hit.frame.splice(hit.index, 1)[0] : undefined;
+	if (!hit) return undefined;
+	// A func local with a runtime owned flag keeps its scope-exit
+	// registration: the move may be conditional, and the local may be given a
+	// new closure later (in a nested block or a loop), so the move clears the
+	// flag (at the statement boundary, or before a `return`'s reclaim)
+	// instead of dropping the cleanup.
+	const flag = hit.frame[hit.index].closure_owned_flag;
+	if (flag) {
+		(status.pending_mv_owns_sets ??= []).push(`${flag} = 0;`);
+		return hit.frame[hit.index];
+	}
+	return hit.frame.splice(hit.index, 1)[0];
 }
 
 /**

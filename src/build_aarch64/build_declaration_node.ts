@@ -1606,6 +1606,7 @@ function build_declaration(
 			if (val_is_moved) {
 				if (!status.moved) status.moved = new Set();
 				status.moved.add((node.value as ValueNode).value);
+				mark_local_moved_flag(status, (node.value as ValueNode).value);
 			}
 			// A local that starts on a static descriptor and is later given
 			// a closure it owns (`g = make_adder(2)`) frees that one too.

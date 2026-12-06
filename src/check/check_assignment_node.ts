@@ -334,12 +334,14 @@ export default function check_assignment_node(
 	// revalidates it: drop it from the moved set before the left value is
 	// checked, so the read of the target here is not itself flagged. A field
 	// assignment (`a.field = ...`) does NOT revalidate `a` and is left to error.
+	let reinit_after_move = false;
 	if (
 		!is_compound &&
 		assign.left_value.node_type === "value" &&
 		status.moved_variables?.has((assign.left_value as ValueNode).value)
 	) {
 		status.moved_variables.delete((assign.left_value as ValueNode).value);
+		reinit_after_move = true;
 	}
 	for (let n = assign.left_value; n?.node_type === "access"; n = (n as AccessNode).target) {
 		(n as AccessNode).is_assign_lhs = true;
@@ -1195,6 +1197,9 @@ export default function check_assignment_node(
 		lhs_value.owns_closure = rhs_owned;
 		if (rhs_owned) {
 			lhs_value.closure_decl.closure_owner = true;
+			// Given a new closure after a move out: track ownership at run
+			// time (DeclarationNode.closure_reinit).
+			if (reinit_after_move) lhs_value.closure_decl.closure_reinit = true;
 		}
 		if (borrows_closure(rhs, status)) {
 			lhs_value.closure_decl.closure_borrower = true;

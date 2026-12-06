@@ -57,6 +57,7 @@ import {
 	emit_string_field_strdups_at,
 	emit_borrow_carrier_exit_free,
 	is_field_struct_borrow,
+	mark_local_moved_flag,
 	mark_moved_if_struct,
 	release_heap_string_fields,
 } from "./utils/auto_destroy.ts";
@@ -1504,6 +1505,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			if (ret_decl) {
 				if (!status.moved) status.moved = new Set();
 				status.moved.add(ret_name);
+				mark_local_moved_flag(status, ret_name);
 			}
 		}
 		const finalized = status.moved ?? new Set<string>();
