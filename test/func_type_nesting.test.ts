@@ -495,7 +495,8 @@ pub func main = (Init init) {
 func takes_string = (string s, out int) => s.length
 func make = (out func (int, out int)) { return takes_string }
 pub func main = (Init init) {
-	Console.write_line("\\{make()(1)}")
+	const f = make()
+	Console.write_line("\\{f(1)}")
 }
 `,
 			"parameter 1 is string, expected int",
@@ -508,7 +509,8 @@ pub func main = (Init init) {
 func two = (int a, int b, out int) { return a + b }
 func make = (out func (out int)) { return two }
 pub func main = (Init init) {
-	Console.write_line("\\{make()()}")
+	const f = make()
+	Console.write_line("\\{f()}")
 }
 `,
 			"expected 0 parameter(s)",
