@@ -781,6 +781,8 @@ export function free_scoped_declarations(
 			}
 			if (null_guard) status.code += `}\n`;
 		}
+		// (`stack_array_vars` is keyed by the Nomen name, not the C one, like
+		// every lookup of it.)
 		// Stack (fixed-size) C arrays: the backing array is not malloc'd, but
 		// each element may own heap data (string / class / struct needing
 		// destroy). Free each element element-by-element at scope exit. The

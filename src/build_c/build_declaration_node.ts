@@ -1140,9 +1140,9 @@ function build_declaration(
 			// takes over the element cleanup its source was registered for.
 			const moved_source = (node.value as ValueNode).value;
 			if (node.type.is_array && status.stack_array_vars?.has(moved_source)) {
-				status.stack_array_vars.add(safe_name);
+				status.stack_array_vars.add(node.name);
 				status.stack_array_lengths?.set(
-					safe_name,
+					node.name,
 					status.stack_array_lengths.get(moved_source) ?? "0",
 				);
 			}
@@ -1393,7 +1393,7 @@ function build_declaration(
 				struct_needs_destroy_by_name(elem_name, status);
 			if (elem_is_string || elem_is_class || elem_struct_needs_destroy) {
 				if (!status.stack_array_vars) status.stack_array_vars = new Set();
-				status.stack_array_vars.add(safe_name);
+				status.stack_array_vars.add(node.name);
 				if (!status.stack_array_lengths) status.stack_array_lengths = new Map();
 				// Capture the element-count expression text. `node.type.length`
 				// is set for array-literal-backed stack arrays (e.g. the `3` in
@@ -1406,7 +1406,7 @@ function build_declaration(
 				} else if (node.value?.node_type === "array") {
 					len_text = String((node.value as ArrayValuesNode).values.length);
 				}
-				status.stack_array_lengths.set(safe_name, len_text);
+				status.stack_array_lengths.set(node.name, len_text);
 			}
 		}
 		// Nullable struct value-type / nullable scalar local: the value is

@@ -1010,11 +1010,3 @@ not more guessing. Also seen while here: `drop_dead_labels` in the middle of the
 pipeline removes nothing, because it only matches `L`-prefixed labels and the
 prefix is added at the end; making it match the internal names was neutral on
 most benches and cost fannkuch about 3%, so it was left alone.
-
-## C: a string array named after a C keyword leaks
-
-`const long = ["a long string…", "another"]` followed by `"\{long}"` runs
-correctly on the C backend but `--audit` reports `LEAK: 2 allocation(s)`;
-renaming the binding (`lg`) is clean, and aarch64 is clean either way. Seen
-while testing array interpolation (FABLE_REVIEW 18). Probably the keyword
-mangling of the name and the scope-exit cleanup disagree on the identifier.
