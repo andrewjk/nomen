@@ -55,6 +55,7 @@ import {
 	is_owning_struct_type_requiring_move,
 	is_value_struct,
 } from "./utils/ownership.ts";
+import reassigned_with_other_length from "./utils/reassigned_array.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import {
@@ -394,6 +395,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
 				drop_inferred_value_ref(decl, is_ref_keyword, status);
+				promote_reassigned_array(decl, status);
 			} else if (decl.type.is_array && decl.value.node_type === "array") {
 				const value_type = type_from_value_node(decl.value, status);
 				if (value_type.is_array && value_type.length) {
@@ -456,6 +458,21 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			record_fresh_list_length(decl.name, decl.value, status);
 		}
 	} else {
+		// `var int[] b = [1, 2, 3]` that is later assigned as a whole
+		// (`b = grow(n)`) can't live in fixed storage sized by its first
+		// value: it is the heap array `Array<int>` names.
+		if (
+			declaration === "var" &&
+			decl.type.storage_kind === "stack_array" &&
+			!decl.type.length &&
+			!decl.type.elem &&
+			!decl.type.is_view &&
+			!decl.type.is_ref &&
+			status.current_function &&
+			reassigned_with_other_length(status.current_function, decl)
+		) {
+			decl.type.storage_kind = "heap_array";
+		}
 		if (decl.type.name) {
 			check_type_exists(decl.type, status, decl.type_start!);
 		}
@@ -664,6 +681,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			if (!decl.type.name) {
 				decl.type = type_from_value_node(decl.value, status);
 				drop_inferred_value_ref(decl, is_ref_keyword, status);
+				promote_reassigned_array(decl, status);
 				// A constructor call inside a generic body defers (see the
 				// type_params deferral in check_function_call_node), leaving the
 				// call's type unstamped — so inference would come up empty. Stamp
@@ -1834,4 +1852,27 @@ function generic_unwrap_source(value: BaseNode): BaseNode {
 	if (access.access.node_type !== "access_field") return value;
 	if (!(access.access as AccessFieldNode).generic_unwrap) return value;
 	return (access.target as ValueNode).unwrap_source ?? value;
+}
+
+/**
+ * The inferred form of the reassigned-array rule (`var b = [1, 2, 3]`, then
+ * `b = grow(n)`): a literal-initialized `var` array that the function later
+ * assigns as a whole is a heap array, not fixed storage of the literal's
+ * length.
+ */
+function promote_reassigned_array(decl: DeclarationNode, status: CheckStatus): void {
+	if (
+		decl.declaration !== "var" ||
+		decl.value?.node_type !== "array" ||
+		decl.type.storage_kind !== "stack_array" ||
+		decl.type.elem ||
+		!status.current_function ||
+		!reassigned_with_other_length(status.current_function, decl)
+	) {
+		return;
+	}
+	decl.type = clone_type(decl.type);
+	decl.type.storage_kind = "heap_array";
+	decl.type.length = undefined;
+	decl.is_heap_array_literal = true;
 }

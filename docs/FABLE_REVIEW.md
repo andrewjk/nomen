@@ -36,7 +36,6 @@ diagnostic problem, or a doc mismatch.
 | --- | -------- | -------------- | -------------------------------------------------------------------------- |
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
-| 6   | High     | aarch64, C     | Reassigned `int[]` keeps the old length                                    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
@@ -129,40 +128,6 @@ func main = () {
 
 A single enum value passed directly (`area(Shape.rect(3, 4))`) is correct, so the
 fault is in the element read or the array literal layout.
-
-### 6. Native: a reassigned `int[]` keeps the old length
-
-```
-func len_of = (int[] xs, out int) => xs.length
-func grow = (int n, out int[]) {
-	var l = List<int>()
-	for i of 0..n {
-		l.push(i)
-	}
-	return l.to_array()
-}
-
-func main = () {
-	var int[] b = [1, 2, 3, 4, 5]
-	b = grow(id(2))
-	Console.write("\{b.length} \{len_of(b)}\n")
-	var int[] d = []
-	d = d + [1]
-	d = d + [2, 3]
-	Console.write("\{d.length} \{len_of(d)}\n")
-}
-```
-
-| Backend | Output                                                     |
-| ------- | ---------------------------------------------------------- |
-| JS      | `2 2` and `3 3`                                            |
-| aarch64 | `5 5` and `0 0`, plus `LEAK: 3 allocation(s)`              |
-| C       | does not compile: `array type 'long[1]' is not assignable` |
-
-`b` holds two elements but reports five, so `b.at(4)` passes its bounds contract and
-reads past the buffer. Related: with the same declaration, `b = [7, 8]` is rejected
-with `Type mismatch in assignment: int[2] (expected int[5])` even though `b` was
-declared `int[]`. The variable takes its initializer's fixed length as its type.
 
 ### 11. `List` element mutation has three behaviors
 

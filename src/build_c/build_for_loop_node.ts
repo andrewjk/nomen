@@ -158,9 +158,16 @@ export default function build_for_loop_node(
 				build_node(list_type.length, status);
 			} else {
 				// A raw `T[]` param takes its length from its callers' stamps
-				// (check_function_call); a function nobody calls has none, and
-				// its loop can never run.
-				status.code += "0";
+				// (check_function_call). With none, every caller passes a
+				// heap array (its data pointer, the header just before it) —
+				// or nobody calls the function and its loop never runs.
+				if (status.structs.some((s) => s.name === `Array_${element_type}`)) {
+					status.code += `((struct Array_${element_type}*)((char*)(`;
+					emit_list_ref();
+					status.code += `) - sizeof(struct Array_${element_type})))->length`;
+				} else {
+					status.code += "0";
+				}
 			}
 			status.code += `; ${idx_var}++)\n{\n`;
 			// Class-typed elements are pointers — emit `struct T *item`

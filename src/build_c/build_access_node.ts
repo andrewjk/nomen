@@ -504,8 +504,17 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				}
 				// No stamp: an uncalled function (see build_for_loop_node).
 				// `sizeof` of the decayed pointer would be meaningless.
+				// With no stamp, every caller passes a heap array (its data
+				// pointer, the header just before it).
 				if (target_is_param && !target_type.is_array_heap) {
-					status.code += `0L`;
+					const header = `struct Array_${target_type.name}`;
+					if (status.structs.some((s) => s.name === `Array_${target_type.name}`)) {
+						status.code += `((${header}*)((char*)(`;
+						build_node(node.target, status);
+						status.code += `) - sizeof(${header})))->length`;
+					} else {
+						status.code += `0L`;
+					}
 					return;
 				}
 				// A binding that took the array by `mv` is a pointer in C

@@ -611,4 +611,47 @@ func make = (int n, mv out User) {
 			{ audit: true },
 		);
 	});
+
+	test("6: a reassigned `int[]` takes its new length", async () => {
+		await build_and_check_output(
+			program(
+				`	var int[] b = [1, 2, 3, 4, 5]
+	b = grow(id(2))
+	Console.write("\\{b.length} \\{len_of(b)} ")
+	var int[] d = []
+	d = d + [1]
+	d = d + [2, 3]
+	Console.write("\\{d.length} \\{len_of(d)} \\{sum(d)} ")
+	var int[] e = [1, 2, 3]
+	e = [7, 8]
+	var k = [1, 2]
+	k = grow(id(4))
+	var s = ["a"]
+	s = s + ["bc", "d"]
+	var int[] keep = [1, 2, 3]
+	keep.set(0, 9)
+	Console.write("\\{e.length} \\{e.at_or(1, 0)} \\{k.length} \\{s.length} \\{keep.at(0)}")`,
+				`func len_of = (int[] xs, out int) => xs.length
+func sum = (int[] xs, out int) {
+	var t = 0
+	for x of xs {
+		t += x
+	}
+	return t
+}
+func grow = (int n, out int[]) {
+	var l = List<int>()
+	for i of 0..n {
+		l.push(i)
+	}
+	return l.to_array()
+}
+`,
+			),
+			"fable_6_reassigned_array_length",
+			"2 2 3 3 6 2 8 4 3 9",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });
