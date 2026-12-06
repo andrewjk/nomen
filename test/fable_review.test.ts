@@ -654,4 +654,31 @@ func grow = (int n, out int[]) {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("30: minimum and maximum literals are in range", async () => {
+		await build_and_check_output(
+			program(`	const int8 c = -128
+	const int16 d = -32768
+	const int32 e = -2147483648
+	const int64 f = -9223372036854775808
+	const uint b = 18446744073709551615
+	Console.write("\\{c} \\{d} \\{e} \\{f} \\{b}")`),
+			"fable_30_min_max_literals",
+			"-128 -32768 -2147483648 -9223372036854775808 18446744073709551615",
+			true,
+			{ audit: true, js: true },
+		);
+		const parsed = parse_with_imports(`func main = () {
+	const int8 c = -129
+	const int16 d = -32769
+	const uint8 e = 256
+	const uint f = -1
+}`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Type mismatch in declaration: int (expected int8)",
+			"Type mismatch in declaration: int (expected int16)",
+			"Type mismatch in declaration: int (expected uint8)",
+			"Type mismatch in declaration: int (expected uint)",
+		]);
+	});
 });

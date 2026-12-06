@@ -39,7 +39,6 @@ diagnostic problem, or a doc mismatch.
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
 | 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
-| 30  | Low      | checker        | Minimum-value literals rejected (`int8 = -128`, `uint` max)                |
 | 31  | Low      | checker        | A func-typed variable can't be reassigned from a call                      |
 | 32  | Low      | checker        | `s?.length` on a `string?` is "Field not found"                            |
 | 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
@@ -187,18 +186,6 @@ pairs.push(p1)
 `Type mismatch in param: [int, string] (expected tuple)`. Passing the literal
 `pairs.push([1, "a"])` reports `Array<int> (expected tuple)` instead, and reading
 `pr._0` from an element is "Field not found".
-
-### 30. Minimum-value and maximum-value literals rejected
-
-```
-const int8 c = -128                      // Type mismatch in declaration: int (expected int8)
-const int16 d = -32768                   // same, expected int16
-const uint b = 18446744073709551615      // Type mismatch in declaration: int (expected uint)
-```
-
-`-127` is accepted, and so are `const uint64 a = 9223372036854775808` and
-`0xFFFFFFFFFFFFFFFF`. The negative literal is probably range-checked as `128` before
-the sign is applied.
 
 ### 31. A func-typed variable can't be reassigned from a call
 

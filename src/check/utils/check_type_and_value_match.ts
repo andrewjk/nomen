@@ -179,7 +179,9 @@ function can_coerce(target_type: string, value_type: string, value: string | und
 	}
 	const num = parse_int_literal(value);
 	if (!Number.isNaN(num) && is_int_type(target_type)) {
-		const bits = type_bits(target_type);
+		// `int` and `uint` are 64 bits wide (their `bits` is the width an
+		// untyped literal defaults to, not their range).
+		const bits = target_type === "int" || target_type === "uint" ? 64 : type_bits(target_type);
 		// 64-bit range checks use BigInt so values near 2^63/2^64 (e.g.
 		// 0xFFFFFFFFFFFFFFFF) aren't rounded by JS's double and wrongly rejected.
 		if (bits === 64) {
@@ -204,7 +206,7 @@ function is_numeric_literal(value: string): boolean {
 function int64_is_valid(value: string): boolean {
 	const n = parse_int_literal_bigint(value);
 	if (n === null) return false;
-	return n > -(2n ** 63n) && n < 2n ** 63n;
+	return n >= -(2n ** 63n) && n < 2n ** 63n;
 }
 
 function uint64_is_valid(value: string): boolean {
@@ -215,7 +217,7 @@ function uint64_is_valid(value: string): boolean {
 
 function int_is_valid(int: number, bits: number) {
 	const max = Math.pow(2, bits - 1);
-	return int > -1 * max && int < max;
+	return int >= -1 * max && int < max;
 }
 
 function uint_is_valid(uint: number, bits: number) {
