@@ -1846,7 +1846,16 @@ function build_operation_node_root(
 					emit_asm(status, `str x0, [x29, #${slot}]\n`);
 				}
 			};
-			emit_null_hop_tests(flat_chain.hops, fallback_label, status);
+			// A final member that is itself nullable joins the null test
+			// (a field read only: a call would run twice).
+			const final_is_field =
+				flat_chain.value.node_type === "access" &&
+				(flat_chain.value as AccessNode).access.node_type === "access_field";
+			emit_null_hop_tests(
+				final_is_field ? [...flat_chain.hops, flat_chain.value] : flat_chain.hops,
+				fallback_label,
+				status,
+			);
 			emit_arm(flat_chain.value, value_is_producer);
 			emit_asm(status, `b ${done_label}\n`);
 			emit_asm(status, `${fallback_label}:\n`);

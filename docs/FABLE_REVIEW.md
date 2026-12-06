@@ -43,7 +43,6 @@ diagnostic problem, or a doc mismatch.
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
-| 14  | High     | aarch64, C     | `p?.nick ?? "none"` returns `""` when `nick` is null                       |
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
@@ -309,29 +308,6 @@ Console.write("\{total}\n")
 
 aarch64 prints `206`; C and JS print `204`. A `while cond; update` loop runs its
 update after `continue` on all three, so `for … of` on C and JS is the odd one out.
-
-### 14. Native: `p?.nick ?? "none"` returns `""` for a null final field
-
-```
-mv struct Profile {
-	var int score
-	mv string? nick
-}
-func find = (int n, mv out Profile?) {
-	if n == 2 {
-		return Profile(0, null)
-	}
-	return null
-}
-
-func main = () {
-	const p = find(2)
-	Console.write("[\{p?.nick ?? "none"}]\n")
-}
-```
-
-JS prints `[none]`; aarch64 and C print `[]`. SPEC "Nullable Chaining" says a final
-member that is itself nullable joins the chain's null test.
 
 ## Medium
 

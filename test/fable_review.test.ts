@@ -294,4 +294,36 @@ func u32 = (uint32 x, out uint32) => x
 			{ audit: true },
 		);
 	});
+
+	test("14: a null final field in a `?.` chain takes the `??` fallback", async () => {
+		await build_and_check_output(
+			program(
+				`	const p = find(2)
+	Console.write("[\\{p?.nick ?? "none"} \\{p?.age ?? -1} \\{p?.score ?? -1}]")
+	const q = find(3)
+	Console.write("[\\{q?.nick ?? "none"} \\{q?.age ?? -1} \\{q?.score ?? -1}]")
+	const r = find(1)
+	Console.write("[\\{r?.nick ?? "none"} \\{r?.age ?? -1} \\{r?.score ?? -1}]")`,
+				`mv struct Profile {
+	var int score
+	mv string? nick
+	var int? age
+}
+func find = (int n, mv out Profile?) {
+	if n == 2 {
+		return Profile(0, null, null)
+	}
+	if n == 3 {
+		return Profile(1, "bob", 30)
+	}
+	return null
+}
+`,
+			),
+			"fable_14_null_final_field_coalesce",
+			"[none -1 0][bob 30 1][none -1 -1]",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

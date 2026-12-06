@@ -269,7 +269,15 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 				(node.right_value.node_type === "access" &&
 					(node.right_value as AccessNode).access.node_type === "access_func");
 			status.code += `({ ${c_t} _nsc_${id}; if (`;
-			status.code += emit_chain_tests(flat_chain.hops, status);
+			// A final member that is itself nullable joins the null test
+			// (a field read only: a call would run twice).
+			const final_is_field =
+				flat_chain.value.node_type === "access" &&
+				(flat_chain.value as AccessNode).access.node_type === "access_field";
+			status.code += emit_chain_tests(
+				final_is_field ? [...flat_chain.hops, flat_chain.value] : flat_chain.hops,
+				status,
+			);
 			status.code += `) { _nsc_${id} = `;
 			if (is_str && !value_is_producer) status.code += `nomen_str_dup(`;
 			build_node(flat_chain.value, status);
