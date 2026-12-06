@@ -1010,3 +1010,25 @@ not more guessing. Also seen while here: `drop_dead_labels` in the middle of the
 pipeline removes nothing, because it only matches `L`-prefixed labels and the
 prefix is added at the end; making it match the internal names was neutral on
 most benches and cost fannkuch about 3%, so it was left alone.
+
+## json_decode_into hangs on a non-number where a float (or int) element is expected
+
+`json_decode_into("{\"xs\":[0x10,5]}", ref p)` with `xs` a `StableList<float>`
+never returns, on both backends (seen before and after the in-place float
+change, so it is not new). The list loop reads `0`, then sits on `x`: it is
+neither `]` nor `,`, the element reader consumes nothing (`json_number_end`
+returns its start), and the loop pushes a `0.0` forever. Any stray byte in a
+scalar list does it (`[1 x]`, `[tru]` for a float list). The list and object
+loops in `core/System/Text/Json.nm` need a no-progress check: when a reader
+leaves the cursor where it was, skip the value or stop decoding.
+
+## Per-instruction profiles: xctrace works where `sample` and lldb don't
+
+`sample` collapses offsets within a function, and an lldb interrupt loop is too
+slow. `xcrun xctrace record --template 'Time Profiler' --time-limit 6s --launch -- <bin> <args>`
+then `xctrace export --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'`
+gives one row per sample with frame addresses; subtracting the load slide (a
+page multiple that puts a named frame inside its `nm` symbol) gives offsets to
+line up with `otool -tv`. Samples pile on the instruction waiting to retire, so
+a hot spot right after a load or at a loop's first instruction usually means a
+slow dependency chain or a mispredicted exit, not that instruction.
