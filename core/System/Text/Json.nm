@@ -702,65 +702,74 @@ func json_append_quoted = (ref StringBuilder sb {}, string value) {
 	sb.append_char('"')
 }
 
-func json_read_int = (string s, ref int pos, int len, out int) {
+// The end of the number starting at `pos`: its sign, digits, fraction and
+// exponent characters, so the cursor never stops in the middle of one.
+func json_number_end = (string s, int pos, int len, out int) {
 	var int i = pos
-	var int sign = 1
-	if (s.at(i) as int) == 45 {
-		sign = -1
+	while i < len; i += 1 {
+		const code = s.at(i) as int
+		const digit = code >= 48 && code <= 57
+		// '+', '-', '.', 'E', 'e'
+		const mark = code == 43 || code == 45 || code == 46 || code == 69 || code == 101
+		if !digit && !mark {
+			break
+		}
+	}
+	return i
+}
+
+// An integer field: a plain integer clamps to the int range instead of
+// wrapping, and a number with a fraction or exponent (`1.5`, `2e3`) is read
+// as a float and truncated.
+func json_read_int = (string s, ref int pos, int len, out int) {
+	const end = json_number_end(s, pos, len)
+	var int i = pos
+	var negative = false
+	if i < end && (s.at(i) as int) == 45 {
+		negative = true
 		i += 1
 	}
 	var int value = 0
-	while i < len; i += 1 {
-		var int code = s.at(i) as int
-		if code < 48 {
+	var overflow = false
+	while i < end; i += 1 {
+		const code = s.at(i) as int
+		if code < 48 || code > 57 {
 			break
 		}
-		if code > 57 {
-			break
+		const digit = code - 48
+		if value > (9223372036854775807 - digit) / 10 {
+			overflow = true
 		}
-		value = value * 10 + (code - 48)
+		if !overflow {
+			value = value * 10 + digit
+		}
 	}
-	pos = i
-	return sign * value
+	if i < end {
+		const f = json_read_float(s, ref pos, len)
+		return f as int
+	}
+	pos = end
+	switch {
+		case overflow && negative {
+			return -9223372036854775807 - 1
+		}
+		case overflow {
+			return 9223372036854775807
+		}
+		case negative {
+			return -value
+		}
+	}
+	return value
 }
 
+// A float field: the number's text is parsed whole (`strtod`), so `0.3` is
+// the nearest double and exponents (`2e3`, `1.5E-7`) are honored.
 func json_read_float = (string s, ref int pos, int len, out float) {
-	var int i = pos
-	var float sign = 1.0
-	if (s.at(i) as int) == 45 {
-		sign = -1.0
-		i += 1
-	}
-	var float value = 0.0
-	while i < len; i += 1 {
-		var int code = s.at(i) as int
-		if code < 48 {
-			break
-		}
-		if code > 57 {
-			break
-		}
-		value = value * 10.0 + ((code - 48) as float)
-	}
-	if i < len {
-		if (s.at(i) as int) == 46 {
-			i += 1
-			var float scale = 0.1
-			while i < len; i += 1 {
-				var int code = s.at(i) as int
-				if code < 48 {
-					break
-				}
-				if code > 57 {
-					break
-				}
-				value = value + ((code - 48) as float) * scale
-				scale = scale / 10.0
-			}
-		}
-	}
-	pos = i
-	return sign * value
+	const end = json_number_end(s, pos, len)
+	const text = s.substring(pos, end)
+	pos = end
+	return float.parse(text)
 }
 
 func json_read_bool = (string s, ref int pos, int len, out bool) {

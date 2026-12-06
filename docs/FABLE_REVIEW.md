@@ -46,7 +46,6 @@ diagnostic problem, or a doc mismatch.
 | 10  | High     | C              | Early `return a` leaves the other owner undestroyed on the fall-through    |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
-| 13  | High     | library        | JSON decode drops the rest of an object after `1.5` or `2e3`               |
 | 14  | High     | aarch64, C     | `p?.nick ?? "none"` returns `""` when `nick` is null                       |
 | 16  | Medium   | aarch64        | `uint as float` converts as signed                                         |
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
@@ -399,37 +398,6 @@ Console.write("\{total}\n")
 
 aarch64 prints `206`; C and JS print `204`. A `while cond; update` loop runs its
 update after `continue` on all three, so `for … of` on C and JS is the odd one out.
-
-### 13. JSON decode drops the rest of an object after some numbers
-
-```
-import System::Text
-
-mv struct A {
-	var count = 0
-	var ratio = 0.0
-	mv user = ""
-}
-
-func main = () {
-	var a = A()
-	json_decode_into("{\"count\": 1.5, \"user\": \"x\"}", ref a)
-	Console.write("\{a.count} [\{a.user}]\n")       // 1 []
-	var b = A()
-	json_decode_into("{\"ratio\": 2e3, \"user\": \"y\"}", ref b)
-	Console.write("\{b.ratio} [\{b.user}]\n")       // 2.0 []
-}
-```
-
-`json_read_int` ([Json.nm:705](../core/System/Text/Json.nm:705)) stops at `.`, and
-`json_read_float` ([Json.nm:727](../core/System/Text/Json.nm:727)) has no exponent
-handling. Both leave the cursor in the middle of the number, and the object decoder
-then abandons every later key without any signal. So `2e3` decodes as `2.0` and
-`user` stays empty. Same result on all backends.
-
-Two smaller problems in the same functions: `0.3` decodes to `0.30000000000000004`
-(the fraction is summed with a repeatedly divided `scale`), and an integer too large
-for `int` wraps silently (`99999999999999999999` becomes `7766279631452241919`).
 
 ### 14. Native: `p?.nick ?? "none"` returns `""` for a null final field
 
