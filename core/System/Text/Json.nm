@@ -920,6 +920,21 @@ func json_encode_element<T> = (ref T value, ref StringBuilder sb {}) {
 // whole/fraction split (the serializer's hot path).
 func json_append_float = (ref StringBuilder sb {}, float v) {
 	var float f = v
+	// JSON has no `inf` or `nan`: they encode as `null`. A magnitude past the
+	// int range can't take the fixed-decimal path below, so it is written in
+	// the float's own form (`1e+19`).
+	var magnitude = v
+	if magnitude < 0.0 {
+		magnitude = 0.0 - magnitude
+	}
+	if v != v || magnitude > 1.7976931348623157e308 {
+		sb.append_string("null")
+		return
+	}
+	if magnitude >= 9000000000000000000.0 {
+		sb.append_string(v.to_string())
+		return
+	}
 	if f < 0.0 {
 		sb.append_char('-')
 		f = 0.0 - f

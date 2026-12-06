@@ -1,0 +1,1 @@
+{"ratio":null} {"ratio":null} {"ratio":1e+19} {"ratio":-2.5e+30} {"ratio":-1.500000}

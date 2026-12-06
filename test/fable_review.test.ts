@@ -60,4 +60,35 @@ pub func main = () {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("25: JSON encodes non-finite and huge floats", async () => {
+		await build_and_check_output(
+			`import System
+import System::Text
+
+mv struct A {
+	var ratio = 0.0
+}
+func fl = (float x, out float) => x
+
+pub func main = () {
+	var a = A()
+	a.ratio = fl(1.0) / fl(0.0)
+	Console.write("\\{json_encode(ref a)} ")
+	a.ratio = fl(0.0) / fl(0.0)
+	Console.write("\\{json_encode(ref a)} ")
+	a.ratio = fl(1e19)
+	Console.write("\\{json_encode(ref a)} ")
+	a.ratio = fl(-2.5e30)
+	Console.write("\\{json_encode(ref a)} ")
+	a.ratio = fl(-1.5)
+	Console.write("\\{json_encode(ref a)}")
+}
+`,
+			"fable_25_json_float_encode",
+			'{"ratio":null} {"ratio":null} {"ratio":1e+19} {"ratio":-2.5e+30} {"ratio":-1.500000}',
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

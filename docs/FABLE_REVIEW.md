@@ -55,7 +55,6 @@ diagnostic problem, or a doc mismatch.
 | 21  | Medium   | aarch64        | Exponent float literal inside an interpolation fails to assemble           |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
-| 25  | Medium   | library        | JSON encodes `inf`, `nan` and large floats as wrong numbers                |
 | 26  | Medium   | JS             | `as` casts to sized or unsigned ints don't truncate                        |
 | 27  | Medium   | C, JS          | Float-to-int casts out of range: garbage on C, exception on JS             |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
@@ -523,20 +522,6 @@ func main = () {
 
 `LEAK: 1 allocation(s)` on both native backends. The non-generic equivalent
 (`xs.at_or(5, "zz")` on a local `string[]`) is clean.
-
-### 25. JSON encode of non-finite and large floats
-
-`json_append_float` ([Json.nm:885](../core/System/Text/Json.nm:885)) casts the value to
-`int`. With the `A` struct from finding 13:
-
-| `ratio`     | Encoded                       |
-| ----------- | ----------------------------- |
-| `1.0 / 0.0` | `-9223372036854775808.000000` |
-| `1e19`      | `-9223372036854775808.000000` |
-| `0.0 / 0.0` | `0.000000`                    |
-
-On JS the same call throws `RangeError: The number Infinity cannot be converted to a
-BigInt`.
 
 ### 26. JS: `as` casts to sized or unsigned ints don't truncate
 
