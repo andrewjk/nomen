@@ -325,3 +325,41 @@ Console.write(a.tag + " " + b.tag + " [" + c.tag + "] \\{b.retryable}")
 		},
 	);
 });
+
+// A float is parsed where it stands and `strtod` reports where it ends (no
+// scan of the number first); a number that ends the text, or that `strtod`
+// would read differently (`-.5`, `+3`), takes the scan-and-copy path. Both
+// consume the same token, malformed ones included.
+test("json serde -- floats: in place, at the end of the text, and malformed", async () => {
+	const input = `
+mv struct P {
+	mv xs = StableList<float>()
+	var r = 0.0
+	var k = 0
+}
+func show = (string text) {
+	var p = P()
+	json_decode_into(text, ref p)
+	Console.write_line(json_encode(ref p))
+}
+show("{\\"xs\\":[1.5, -2.25,3e2 ,0.5e-1,7 , -0,\\t12345678.125\\n],\\"r\\":12.5,\\"k\\":3}")
+show("{\\"xs\\":[1.5.7,2e,4],\\"r\\":1e,\\"k\\":9}")
+show("{\\"xs\\":[-.5,+3,.25],\\"r\\":00012.50,\\"k\\":1}")
+show("{\\"k\\":4,\\"r\\":0.1,\\"xs\\":[0.1,0.2,0.30000000000000004]}")
+show("{\\"xs\\":[1,2.5")
+show("{\\"r\\":3.75")
+`;
+	await build_and_check_output(
+		input,
+		"json_serde_float_forms",
+		[
+			'{"xs":[1.500000,-2.250000,300.000000,0.050000,7.000000,0.000000,12345678.125000],"r":12.500000,"k":3}',
+			'{"xs":[1.500000,2.000000,4.000000],"r":1.000000,"k":9}',
+			'{"xs":[-0.500000,3.000000,0.250000],"r":12.500000,"k":1}',
+			'{"xs":[0.100000,0.200000,0.300000],"r":0.100000,"k":4}',
+			'{"xs":[1.000000,2.500000],"r":0.000000,"k":0}',
+			'{"xs":[],"r":3.750000,"k":0}',
+			"",
+		].join("\n"),
+	);
+});

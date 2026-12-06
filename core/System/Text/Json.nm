@@ -108,6 +108,22 @@ func json_skip_ws = (string s, ref int pos, int len) {
 	pos = i
 }
 
+// The index of the first non-whitespace byte at or after `pos` — the cursor
+// by value, so a caller's scan stays in registers (a `ref int` cursor is a
+// store and a reload at every step). Everything above a space ends the run
+// in one test; below it, a bit set of space, tab, LF and CR.
+func json_ws_end = (string s, int pos, int len, out int) {
+	var i = pos
+	while i < len {
+		const code = s.at(i) as int
+		if code > 32 || ((1 << code) & 0x100002600) == 0 {
+			break
+		}
+		i += 1
+	}
+	return i
+}
+
 func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
 	var int i = pos
 	i += 1
@@ -434,35 +450,36 @@ pub func json_encode<T> = (ref T value, out string) {
 // see FOLLOWUP); struct and container fields recurse by `ref`. Reached
 // with plain-struct T only.
 func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target) {
-	var int open = pos
-	json_skip_ws(s, ref pos, len)
-	open = pos
-	if open >= len {
+	// `p` is the cursor between values: a local, written back to `pos`
+	// only where a reader takes over and on the way out.
+	var p = json_ws_end(s, pos, len)
+	pos = p
+	if p >= len {
 		return
 	}
-	if (s.at(open) as int) != 123 {
+	if (s.at(p) as int) != 123 {
 		return
 	}
-	pos = open + 1
+	p += 1
 	while true {
-		json_skip_ws(s, ref pos, len)
-		var int i = pos
-		if i >= len {
+		p = json_ws_end(s, p, len)
+		pos = p
+		if p >= len {
 			return
 		}
-		var int c = s.at(i) as int
+		var int c = s.at(p) as int
 		if c == 125 {
-			pos = i + 1
+			pos = p + 1
 			return
 		}
 		if c == 44 {
-			pos = i + 1
+			p += 1
 			continue
 		}
 		var key = json_read_key_span(s, ref pos, len)
-		json_skip_ws(s, ref pos, len)
-		pos = pos + 1
-		json_skip_ws(s, ref pos, len)
+		p = json_ws_end(s, pos, len) + 1
+		p = json_ws_end(s, p, len)
+		pos = p
 		var bool matched = false
 		#for field of META.info(T).fields {
 			var bool skip_field = false
@@ -500,6 +517,7 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 		if !matched {
 			json_skip_value(s, ref pos, len)
 		}
+		p = pos
 	}
 }
 
@@ -515,32 +533,38 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 // slab per nested array. Assigning an owned value through a `ref`
 // parameter leaks, so fresh elements still decode into a LOCAL.
 func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<E> list) {
-	json_skip_ws(s, ref pos, len)
-	var int open = pos
-	if open >= len {
+	// `p` is the cursor between elements: a local, written back to `pos`
+	// only where a reader takes over and on the way out. Floats never
+	// leave it — their span is scanned and parsed by value.
+	var p = json_ws_end(s, pos, len)
+	pos = p
+	if p >= len {
 		return
 	}
-	if (s.at(open) as int) != 91 {
+	if (s.at(p) as int) != 91 {
 		return
 	}
-	pos = open + 1
+	p += 1
 	var int idx = 0
 	while true {
-		json_skip_ws(s, ref pos, len)
-		var int i = pos
-		if i >= len {
+		p = json_ws_end(s, p, len)
+		if p >= len {
+			pos = p
 			list.truncate(idx)
 			return
 		}
-		var int c = s.at(i) as int
+		var int c = s.at(p) as int
 		if c == 93 {
-			pos = i + 1
+			pos = p + 1
 			list.truncate(idx)
 			return
 		}
 		if c == 44 {
-			pos = i + 1
+			p += 1
 			continue
+		}
+		if META.name(E) != "float" {
+			pos = p
 		}
 		if idx < list.length {
 			// REFILL the slot at idx — the comptime dispatch folds to one
@@ -552,7 +576,9 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 				list.set(idx, json_read_int(s, ref pos, len))
 			}
 			if META.name(E) == "float" {
-				list.set(idx, json_read_float(s, ref pos, len))
+				var end = p
+				list.set(idx, json_float_at(s, p, len, ref end))
+				p = end
 			}
 			if META.name(E) == "bool" {
 				list.set(idx, json_read_bool(s, ref pos, len))
@@ -574,7 +600,9 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 				item = json_read_int(s, ref pos, len)
 			}
 			if META.name(E) == "float" {
-				item = json_read_float(s, ref pos, len)
+				var end = p
+				item = json_float_at(s, p, len, ref end)
+				p = end
 			}
 			if META.name(E) == "bool" {
 				item = json_read_bool(s, ref pos, len)
@@ -603,6 +631,9 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 			if META.name(E) == "bool" {
 				list.push(item)
 			}
+		}
+		if META.name(E) != "float" {
+			p = pos
 		}
 		idx += 1
 	}
@@ -733,13 +764,25 @@ func json_append_quoted = (ref StringBuilder sb {}, string value) {
 // exponent characters, so the cursor never stops in the middle of one.
 func json_number_end = (string s, int pos, int len, out int) {
 	var int i = pos
-	while i < len {
-		const code = s.at(i) as int
-		// Digits first (nearly every byte), then '.', '-', 'e', 'E', '+'.
-		if (code >= 48 && code <= 57) || code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
+	var more = true
+	while more {
+		// A run of digits (nearly every byte) is its own tight loop: one
+		// taken branch per digit.
+		while i < len {
+			const digit = s.at(i) as int
+			if digit < 48 || digit > 57 {
+				break
+			}
 			i += 1
-		} else {
-			break
+		}
+		// '.', '-', 'e', 'E', '+' continue the number; anything else ends it.
+		more = false
+		if i < len {
+			const code = s.at(i) as int
+			if code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
+				i += 1
+				more = true
+			}
 		}
 	}
 	return i
@@ -793,9 +836,33 @@ func json_read_int = (string s, ref int pos, int len, out int) {
 // A float field: the number's text is parsed whole (`strtod`), so `0.3` is
 // the nearest double and exponents (`2e3`, `1.5E-7`) are honored.
 func json_read_float = (string s, ref int pos, int len, out float) {
-	const start = pos
-	const end = json_number_end(s, start, len)
+	var end = pos
+	const value = json_float_at(s, pos, len, ref end)
 	pos = end
+	return value
+}
+
+// The float at `start`, with `end` set just past its text.
+func json_float_at = (string s, int start, int len, ref int end, out float) {
+	#if META.arch != "js" {
+		if json_number_in_place(s, start, len) {
+			const value = json_strtod_end(s, start, ref end)
+			// Number characters `strtod` left behind (`1.5.7`, `2e`) still
+			// belong to this token, as they do on the path below. It stops
+			// only at a non-digit.
+			const code = s.at(end) as int
+			if code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
+				end = json_number_end(s, end, len)
+			}
+			return value
+		}
+	}
+	end = json_number_end(s, start, len)
+	return json_float_span(s, start, end, len)
+}
+
+// The float whose text is `s[start..end)`.
+func json_float_span = (string s, int start, int end, int len, out float) {
 	// A byte follows the number inside `s` (the usual case: ',' ']' '}'),
 	// and it is not a number character, so `strtod` stops there: parse in
 	// place, with no copy. A number that ends the text is copied out, since
@@ -806,6 +873,62 @@ func json_read_float = (string s, ref int pos, int len, out float) {
 		}
 	}
 	return float.parse(s.substring(start, end))
+}
+
+// `strtod` at byte `at` of `s`, with `end` set to the index just past the
+// number it read. The caller guarantees the number stops within `s`.
+func json_strtod_end = (string s, int at, ref int end, out float) {
+	#if META.arch == "c" {
+		#raw {
+			char *stop;
+			double value = strtod(s.ptr + at, &stop);
+			*end = (long long)(stop - s.ptr);
+			return value;
+		}
+	}
+	#if META.arch == "aarch64" {
+		#raw {
+			// s = (x0 ptr, x1 len), at = x2, end = x3 (the int's address).
+			// [sp] = end, [sp+8] = s.ptr, [sp+16] = the stop pointer strtod writes.
+			sub sp, sp, #32
+			str x3, [sp, #0]
+			str x0, [sp, #8]
+			add x0, x0, x2
+			add x1, sp, #16
+			bl _strtod
+			ldr x1, [sp, #16]
+			ldr x2, [sp, #8]
+			sub x1, x1, x2
+			ldr x3, [sp, #0]
+			str x1, [x3]
+			add sp, sp, #32
+			fmov x0, d0
+		}
+	}
+}
+
+// Whether the number at `start` can be parsed where it stands, by `strtod`
+// alone: it opens with a digit (after an optional '-') and is not a `0x`
+// hex literal, so `strtod` reads decimal number characters only, and the
+// text's last byte is not one of them, so the number stops inside `s`.
+func json_number_in_place = (string s, int start, int len, out bool) {
+	var i = start
+	if i < len && (s.at(i) as int) == 45 {
+		i += 1
+	}
+	if i + 1 >= len {
+		return false
+	}
+	const first = s.at(i) as int
+	if first < 48 || first > 57 {
+		return false
+	}
+	const second = s.at(i + 1) as int
+	if second == 120 || second == 88 {
+		return false
+	}
+	const last = s.at(len - 1) as int
+	return !((last >= 48 && last <= 57) || last == 46 || last == 45 || last == 101 || last == 69 || last == 43)
 }
 
 // `strtod` at byte `at` of `s`. The caller guarantees a non-number byte
