@@ -100,8 +100,10 @@ test("pool-refused inner-loop receivers hoist into scratch registers", () => {
 	const loop = hot_loop(code);
 	// The bracket entry derives both receivers' data pointers into
 	// scratch registers before the header (loaded straight into the scratch
-	// register when the staging x9 dies at the copy — the cycle fold).
-	expect(loop.pre).toMatch(/mov x[4-8], x9\n|ldr x[4-8], \[x9, #8\]\n/);
+	// register when the staging x9 dies at the copy — the cycle fold — and
+	// straight off the receiver's own register once the late coalescer
+	// folds the staging copy away).
+	expect(loop.pre).toMatch(/mov x[4-8], x9\n|ldr x[4-8], \[x(9|19|2\d), #8\]\n/);
 	// The body walks the load pointer post-index (ASM_PLAN_7 tranche 6
 	// composes on the brackets: the single scaled u-access becomes
 	// `u.data + j·8` materialized once, then `ldr [w], #8`); the store

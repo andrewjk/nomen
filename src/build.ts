@@ -838,6 +838,13 @@ export default function build(
 		// passes above leave store/reload pairs adjacent that were not when
 		// the first round ran.
 		step(forward_stores_to_loads_lines);
+		// A second slot-to-register round: the first ran before the dead
+		// frame addresses (`add xK, x29, #k` left by an inlined `ref`) were
+		// dropped, which it has to treat as the frame escaping. The
+		// coalescer and the dead-move sweep then fold the new moves.
+		step(keep_call_slots_in_registers_lines);
+		step(coalesce_copies_lines);
+		step(eliminate_dead_cycle_moves_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the

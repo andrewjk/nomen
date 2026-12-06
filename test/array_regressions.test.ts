@@ -151,11 +151,14 @@ Console.write("\\{arr.at(2)} \\{arr.length}\\n")
 			// the slot — no hoisted temp strdup.
 			const start = code.indexOf("bl main_make");
 			expect(start).toBeGreaterThan(-1);
+			// The slot pointer rides a register across the two calls (a
+			// callee-saved one: it is a loop local that survives them).
 			const before = code.slice(Math.max(0, start - 400), start);
-			expect(before).toContain("stp xzr, xzr, [x10]");
+			const slot = /stp xzr, xzr, \[(x\d+)\]/.exec(before)?.[1];
+			expect(slot).toBeDefined();
 			const after = code.slice(start, start + 120);
-			expect(after).toContain("str x0, [x10]");
-			expect(after).toContain("str x1, [x10, #8]");
+			expect(after).toContain(`str x0, [${slot}]`);
+			expect(after).toContain(`str x1, [${slot}, #8]`);
 		});
 
 		test("the C set splice assigns the producer result to the slot", () => {

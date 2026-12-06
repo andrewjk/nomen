@@ -28,8 +28,8 @@ import { join_lines, split_lines } from "../build_common/asm_lines.ts";
  * - the frame has the standard shape (`stp x29, x30` entry, pushes,
  *   `sub sp, sp, #F`, `mov x29, sp`), every `ret` follows the frame
  *   restore `ldp x29, x30, [sp], #16`, no branch leaves the function, and
- *   no access reaches at or above F (incoming stack arguments would move
- *   with the extra push);
+ *   no access reaches at or above F or reads sp in the prologue (incoming
+ *   stack arguments would move with the extra push);
  * - it pays: at least one load sits inside a loop (between a label and a
  *   later backward branch to it), and at least two loads in all.
  *
@@ -38,6 +38,11 @@ import { join_lines, split_lines } from "../build_common/asm_lines.ts";
  */
 
 let call_slot_regs_on = true;
+let mutable_slots_on = true;
+
+export function set_call_slot_locals_enabled(enabled: boolean): void {
+	mutable_slots_on = enabled;
+}
 
 export function call_slot_regs_enabled(): boolean {
 	return call_slot_regs_on;
@@ -93,6 +98,89 @@ function branch_target(t: string): string | undefined {
 	return parts[parts.length - 1].trim();
 }
 
+type Local = { off: number; lines: number[]; reg?: string };
+
+/** Bytes a frame access covers, from its mnemonic and first register. */
+function access_bytes(op: string, reg: string): number {
+	if (/^(ldp|stp|ldnp|stnp|ldpsw)$/.test(op)) return store_bytes("stp", reg);
+	if (/^(ldrb|ldrsb|ldurb|strb|sturb)$/.test(op)) return 1;
+	if (/^(ldrh|ldrsh|ldurh|strh|sturh)$/.test(op)) return 2;
+	if (/^(ldrsw|ldursw)$/.test(op)) return 4;
+	return store_bytes("str", reg);
+}
+
+/**
+ * Slots whose every access is `str xN|xzr, [x29, #off]` or
+ * `ldr xN, [x29, #off]`: no other frame access overlaps their eight bytes.
+ */
+function local_slots(lines: string[], body: number, end: number): Local[] {
+	const plain = new Map<number, number[]>();
+	const other: [number, number][] = [];
+	for (let i = body; i < end; i++) {
+		const t = lines[i].trim();
+		const mm = MEM_RE.exec(t);
+		if (!mm) continue;
+		const off = mm[1] === undefined ? 0 : Number(mm[1]);
+		const m = /^(\w+)\s+([xwsdqbh]\d+|xzr|wzr)\b/.exec(t);
+		if (!m) return [];
+		if (/^(?:str (?:x\d+|xzr)|ldr x\d+), \[x29, #\d+\]$/.test(t)) {
+			const list = plain.get(off);
+			if (list) list.push(i);
+			else plain.set(off, [i]);
+			continue;
+		}
+		other.push([off, off + access_bytes(m[1], m[2])]);
+	}
+	const out: Local[] = [];
+	for (const [off, list] of plain) {
+		if (other.some(([lo, hi]) => lo < off + 8 && off < hi)) continue;
+		let clash = false;
+		for (const o of plain.keys()) if (o !== off && Math.abs(o - off) < 8) clash = true;
+		if (!clash) out.push({ off, lines: list });
+	}
+	return out;
+}
+
+/**
+ * Whether the frame slots are reachable only as `[x29, #k]`: x29 appears
+ * nowhere else in the body, and no sp-relative access or address reaches
+ * up into the frame (sp sits below x29 by whatever the code has pushed or
+ * reserved, tracked along the text).
+ */
+function frame_is_private(lines: string[], start: number, body: number, end: number): boolean {
+	let depth = 0;
+	for (let i = body; i < end; i++) {
+		const t = lines[i].trim();
+		if (t === "" || t.startsWith("//")) continue;
+		const code = t.replace(/\s*\/\/.*$/, "");
+		if (code === LDP_FRAME) continue;
+		if (/\bx29\b/.test(code.replace(/\[x29(?:, #\d+)?\]/g, ""))) return false;
+		if (!/\bw?sp\b/.test(code)) continue;
+		let m: RegExpExecArray | null;
+		if ((m = /^sub sp, sp, #(\d+)$/.exec(code))) {
+			depth += Number(m[1]);
+		} else if ((m = /^add sp, sp, #(\d+)$/.exec(code))) {
+			depth -= Number(m[1]);
+			// The function's own frame release, before the saved registers pop.
+			if (depth < 0) depth = 0;
+		} else if ((m = /\[sp, #-(\d+)\]!$/.exec(code))) {
+			depth += Number(m[1]);
+		} else if ((m = /\[sp\], #(\d+)$/.exec(code))) {
+			depth -= Number(m[1]);
+			if (depth < 0) depth = 0;
+		} else if ((m = /\[sp(?:, #(\d+))?\]$/.exec(code))) {
+			const k = m[1] === undefined ? 0 : Number(m[1]);
+			if (k + 16 > depth) return false;
+		} else if ((m = /^add x\d+, sp, #(\d+)$/.exec(code))) {
+			// An address into the pushed area: assume it spans to its top.
+			if (Number(m[1]) >= depth) return false;
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
 function rewrite_function(lines: string[], start: number, end: number): boolean {
 	const text = (i: number): string => lines[i].trim();
 	// Frame shape.
@@ -106,6 +194,10 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		}
 		const sm = /^sub sp, sp, #(\d+)$/.exec(t);
 		if (sm) frame = Number(sm[1]);
+		// An incoming stack argument read off sp (`ldr x20, [sp, #48]`): its
+		// offset counts the pushes so far, and the saves added here would
+		// shift it.
+		if (/\[sp(?:, #\d+)?\]$/.test(t)) return false;
 		if (LABEL_RE.test(t) || /^(b|b\.\w+|cbn?z|tbn?z|br|ret|bl|blr)\b/.test(t)) return false;
 	}
 	if (frame < 0 || body < 0) return false;
@@ -240,7 +332,34 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		c.reg = reg;
 		chosen.push(c);
 	}
-	if (chosen.length === 0) return false;
+	// Written locals: a slot whose every access is a whole 64-bit
+	// `str`/`ldr` lives in the register outright (no store kept).
+	const locals: Local[] = [];
+	if (mutable_slots_on && frame_is_private(lines, start, body, end)) {
+		const taken = new Set(chosen.map((c) => c.off));
+		const found = local_slots(lines, body, end).filter((l) => !taken.has(l.off));
+		// One save and one restore per call of the function: worth it only
+		// for a slot a loop keeps coming back to (accesses on a straight
+		// path are often a rarely-run arm, such as a buffer's grow path).
+		const score = (l: Local): number => l.lines.filter((i) => in_loop(i)).length;
+		found.sort((a, b) => score(b) - score(a));
+		for (const l of found) {
+			if (score(l) < 2) break;
+			const reg = CALLEE_SAVED.find((r) => !used.has(r));
+			if (!reg) break;
+			used.add(reg);
+			l.reg = reg;
+			locals.push(l);
+		}
+	}
+	if (chosen.length === 0 && locals.length === 0) return false;
+	for (const l of locals) {
+		for (const i of l.lines) {
+			const m = /^(str|ldr) (x\d+|xzr), /.exec(text(i))!;
+			if (m[1] === "ldr") lines[i] = `mov ${m[2]}, ${l.reg}`;
+			else lines[i] = m[2] === "xzr" ? `mov ${l.reg}, #0` : `mov ${l.reg}, ${m[2]}`;
+		}
+	}
 	const by_off = new Map(chosen.map((c) => [c.off, c]));
 	// Rewrite loads (they all sit after their prologue store).
 	for (const [off, list] of loads) {
@@ -263,11 +382,12 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	}
 	// Saves after the frame record push, restores before each frame pop
 	// (reverse order).
-	const saves = chosen.map((c) => `str ${c.reg}, [sp, #-16]!`).join("\n");
-	const restores = chosen
+	const regs = [...chosen.map((c) => c.reg!), ...locals.map((l) => l.reg!)];
+	const saves = regs.map((r) => `str ${r}, [sp, #-16]!`).join("\n");
+	const restores = regs
 		.slice()
 		.reverse()
-		.map((c) => `ldr ${c.reg}, [sp], #16`)
+		.map((r) => `ldr ${r}, [sp], #16`)
 		.join("\n");
 	lines[start] = `${text(start)}\n${saves}`;
 	for (const l of ldp_frames) lines[l] = `${restores}\n${text(l)}`;

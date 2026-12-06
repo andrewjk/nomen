@@ -1298,7 +1298,9 @@ pub func main = (Init init) {
 		// `nodes` sits at offset 8 (the VT word precedes it): the receiver
 		// address is x19 (the method receiver) plus the static offset, both
 		// for the reserve/append calls and for the re-derived length bump.
-		expect(seq).toContain("add x0, x19, #8\nmov x1, #1\nbl List_Node_reserve");
+		// The first use still has the receiver in x0 (x19's source), and the
+		// copy coalescer reads it from there.
+		expect(seq).toMatch(/add x0, (x19|x0), #8\n+mov x1, #1\nbl List_Node_reserve/);
 		expect(seq).toContain("add x0, x19, #8\nbl List_Node_append_slot_ptr");
 		// The slot pointer goes straight to the init's result register (the
 		// frame spill and its reload are dead and dropped).

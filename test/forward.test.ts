@@ -88,12 +88,12 @@ test("single-use temps forward: def stores and use loads disappear", () => {
 });
 
 test("write-only cset pairs lose their cmp/cset/store tail", () => {
-	const { off, on } = compile_both(`${ESTIMATE}`);
-	const fn_off = off.slice(off.indexOf("\nestimate:"), off.indexOf("\n_main:"));
+	const { on } = compile_both(`${ESTIMATE}`);
 	const fn_on = on.slice(on.indexOf("\nestimate:"), on.indexOf("\n_main:"));
-	// Pre-tranche: both flags fuse into cmp/cset pairs (tranche B).
-	expect(fn_off).toContain("cset x0, lo");
-	// The flags are never read: post-tranche the whole tail is gone.
+	// The flags are never read: the whole tail is gone. (With forwarding
+	// off the flags still fuse into cmp/cset pairs, tranche B, but the late
+	// dead-store and dead-def sweeps now drop those too, so the off build
+	// no longer shows them.)
 	expect(fn_on).not.toContain("cset");
 	expect(fn_on).not.toMatch(/b\.lo end_\d+/);
 });
