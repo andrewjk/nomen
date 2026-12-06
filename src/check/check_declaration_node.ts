@@ -10,6 +10,7 @@ import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
+import type ParameterNode from "../nodes/ParameterNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
@@ -205,6 +206,34 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			decl.type.func_return_type = fn.return_type;
 			decl.func_params = params;
 			decl.func_return_type = fn.return_type;
+		}
+	}
+
+	// An inferred binding of another func-typed LOCAL (`var k = g`) or of a
+	// call returning one (`var g = make_adder(1)`) is a func binding too:
+	// it owns, moves and frees its closure like the annotated spelling.
+	if (!decl.type.name && !decl.func_params && decl.value && !is_view_keyword && !is_ref_keyword) {
+		let source: { func_params?: ParameterNode[]; func_return_type?: Type } | undefined;
+		if (decl.value.node_type === "value") {
+			const sv = status.values.findLast((v) => v.name === (decl.value as ValueNode).value);
+			if (sv?.func_params) {
+				source = {
+					func_params: sv.func_params as ParameterNode[],
+					func_return_type: sv.func_return_type,
+				};
+			}
+		} else if (decl.value.node_type === "func_call") {
+			const fn = status.functions.findLast((f) => f.name === (decl.value as FunctionCallNode).name);
+			const ret = fn?.return_type;
+			if (ret?.name === "func" && ret.func_params && !ret.is_nullable && !fn?.type_params?.length) {
+				source = { func_params: ret.func_params, func_return_type: ret.func_return_type };
+			}
+		}
+		if (source) {
+			// The type stays unwritten, as in the `var func (...) g = ...`
+			// spelling: the binding's signature is all it carries.
+			decl.func_params = source.func_params;
+			decl.func_return_type = source.func_return_type;
 		}
 	}
 
@@ -451,6 +480,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		const pushed = status.values[status.values.length - 1];
 		pushed.closure_decl = decl;
 		decl.closure_owner = !!pushed.owns_closure;
+		decl.closure_init_owned = !!pushed.owns_closure;
 		decl.closure_borrower = borrows_closure(decl.value, status);
 		if (decl.value) {
 			move_closure_source(decl.value, status);

@@ -48,7 +48,10 @@ import AnonStructNode from "../nodes/AnonStructNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import CastNode from "../nodes/CastNode.ts";
-import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
+import DeclarationNode, {
+	closure_needs_flag,
+	owns_its_closures,
+} from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -94,6 +97,7 @@ import {
 	set_trait_class_local,
 	track_struct_decl,
 	transfer_string_donor,
+	closure_owned_slot,
 } from "./utils/auto_destroy.ts";
 import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
@@ -1582,15 +1586,7 @@ function build_declaration(
 			// func arm). A capture-free lambda points at a static descriptor
 			// and owns nothing.
 			if ((node.value as FunctionNode).captures?.length) {
-				status.scoped_declarations.push(
-					new DeclarationNode(
-						node.start,
-						node.visibility,
-						node.declaration,
-						node.name,
-						new Type("func"),
-					),
-				);
+				register_closure_local(node, status);
 			}
 		} else if (node.value) {
 			emit_init_value(node.value, nir_init, status);
@@ -1613,16 +1609,14 @@ function build_declaration(
 			}
 			// A local that starts on a static descriptor and is later given
 			// a closure it owns (`g = make_adder(2)`) frees that one too.
-			if (val_is_capturing || val_is_moved || val_is_owned_expr || owns_its_closures(node)) {
-				status.scoped_declarations.push(
-					new DeclarationNode(
-						node.start,
-						node.visibility,
-						node.declaration,
-						node.name,
-						new Type("func"),
-					),
-				);
+			if (
+				val_is_capturing ||
+				val_is_moved ||
+				val_is_owned_expr ||
+				owns_its_closures(node) ||
+				closure_needs_flag(node)
+			) {
+				register_closure_local(node, status);
 			}
 		}
 		return;
@@ -4698,5 +4692,22 @@ function register_owned_array_elements(name: string, type: Type, status: BuildSt
 	} else if (!element.is_generic && struct_needs_destroy(element, status)) {
 		if (!status.heap_struct_arrays) status.heap_struct_arrays = new Map();
 		status.heap_struct_arrays.set(name, element.name);
+	}
+}
+
+/**
+ * Register a func local for its scope-exit free. One that holds owned and
+ * borrowed closures at different points also gets a frame-slot flag saying
+ * which it holds now; the free is guarded on it.
+ */
+function register_closure_local(node: DeclarationNode, status: BuildStatus): void {
+	status.scoped_declarations.push(
+		new DeclarationNode(node.start, node.visibility, node.declaration, node.name, new Type("func")),
+	);
+	if (closure_needs_flag(node) && status.function_return_label) {
+		const slot = allocate_stack_space(status, 8);
+		status.stack_offsets!.set(closure_owned_slot(node.name), slot);
+		emit_asm(status, `mov x9, #${node.closure_init_owned ? 1 : 0}\n`);
+		emit_asm(status, `str x9, [x29, #${slot}]\n`);
 	}
 }

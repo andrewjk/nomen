@@ -1189,9 +1189,12 @@ export default function check_assignment_node(
 			rhs.node_type === "access" ||
 			value_owns_closure(rhs, status);
 		assign.closure_decl = lhs_value.closure_decl;
+		assign.closure_rhs_owned = rhs_owned;
+		// What the local holds from here on: a borrowed value isn't its to
+		// move on (`var k = g` copies it, and neither frees it).
+		lhs_value.owns_closure = rhs_owned;
 		if (rhs_owned) {
 			lhs_value.closure_decl.closure_owner = true;
-			lhs_value.owns_closure = true;
 		}
 		if (borrows_closure(rhs, status)) {
 			lhs_value.closure_decl.closure_borrower = true;

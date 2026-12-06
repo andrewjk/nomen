@@ -348,7 +348,8 @@ export function free_scoped_declarations(
 				status.code += "\n// Auto-free\n";
 				commented = true;
 			}
-			status.code += `if (${cname} && ${cname}->owned) { if (${cname}->destroy_env) ${cname}->destroy_env(${cname}->env); free(${cname}->env); free(${cname}); }\n`;
+			const owned_flag = dec.closure_owned_flag ? `${dec.closure_owned_flag} && ` : "";
+			status.code += `if (${owned_flag}${cname} && ${cname}->owned) { if (${cname}->destroy_env) ${cname}->destroy_env(${cname}->env); free(${cname}->env); free(${cname}); }\n`;
 			continue;
 		}
 		// Call dispose() if it has the Disposable trait

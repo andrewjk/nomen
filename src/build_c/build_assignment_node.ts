@@ -54,6 +54,7 @@ import {
 	release_recorded_string_fields,
 	struct_needs_destroy_by_name,
 } from "./build_auto_free.ts";
+import { closure_registrations } from "./build_declaration_node.ts";
 import build_node from "./build_node.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -113,21 +114,50 @@ export default function build_assignment_node(
 		node.left_value.node_type === "value" ? (node.left_value as ValueNode).value : undefined;
 	const same_source =
 		node.right_value.node_type === "value" && (node.right_value as ValueNode).value === name;
-	const hit = name ? find_decl_in_c_scopes(status, name) : undefined;
+	const decl_node = node.closure_decl;
+	const registration = decl_node ? closure_registrations.get(decl_node) : undefined;
 	if (
-		name &&
-		!node.operator &&
-		!node.swap &&
-		!same_source &&
-		owns_its_closures(node.closure_decl) &&
-		hit?.frame[hit.index].type?.name === "func"
+		!name ||
+		node.operator ||
+		node.swap ||
+		same_source ||
+		!decl_node?.closure_owner ||
+		!registration
 	) {
-		const parked = `_displaced_closure_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
-		status.code += `struct nomen_closure *${parked} = ${name};\n`;
-		if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
-		status.pending_mv_owns_sets.push(`if (${parked}) { ${closure_dispose_arm(parked)} }`);
+		build_assignment_inner(node, status, nir_rhs, nir_swap);
+		return;
+	}
+	const flag = registration.decl.closure_owned_flag;
+	const set_flag = flag ? `${flag} = ${node.closure_rhs_owned ? 1 : 0};` : undefined;
+	const hit = find_decl_in_c_scopes(status, name);
+	status.pending_mv_owns_sets ??= [];
+	if (!hit || hit.frame[hit.index] !== registration.decl) {
+		// Its closure was moved out (the registration was spliced away): the
+		// old value is someone else's. The new one is the local's to free —
+		// unless this store is in a nested block, whose run can't be known
+		// at scope exit.
+		build_assignment_inner(node, status, nir_rhs, nir_swap);
+		if (registration.frame === status.scoped_declarations) {
+			registration.frame.push(registration.decl);
+			if (set_flag) status.pending_mv_owns_sets!.push(set_flag);
+		}
+		return;
+	}
+	if (!flag && !owns_its_closures(decl_node)) {
+		build_assignment_inner(node, status, nir_rhs, nir_swap);
+		return;
+	}
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const parked = `_displaced_closure_${id}`;
+	status.code += `struct nomen_closure *${parked} = ${name};\n`;
+	let guard = parked;
+	if (flag) {
+		status.code += `unsigned char _displaced_owned_${id} = ${flag};\n`;
+		guard = `_displaced_owned_${id} && ${parked}`;
 	}
 	build_assignment_inner(node, status, nir_rhs, nir_swap);
+	if (set_flag) status.pending_mv_owns_sets!.push(set_flag);
+	status.pending_mv_owns_sets!.push(`if (${guard}) { ${closure_dispose_arm(parked)} }`);
 }
 
 function build_assignment_inner(

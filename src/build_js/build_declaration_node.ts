@@ -28,7 +28,9 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 			: node.copy_on_bind
 				? `__copy(${raw})`
 				: copy_for_owner(raw, node.value, node.type?.name, status);
-	const value = node.value ? wrap_for_type(copied, node.type) : copied;
+	// A func-typed binding's type is its call's return type: no int wrap.
+	const value =
+		node.value && node.func_params === undefined ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
 }
 

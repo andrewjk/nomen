@@ -12,6 +12,14 @@ export default class DeclarationNode extends BaseNode {
 	 */
 	closure_owner?: boolean;
 	closure_borrower?: boolean;
+	/** Whether the first value is one the local owns. */
+	closure_init_owned?: boolean;
+	/**
+	 * Build-time: on a scope-exit registration of a func local that both
+	 * owns and borrows, the runtime flag saying whether it owns what it
+	 * holds now (a C variable, or the aarch64 frame-slot name).
+	 */
+	closure_owned_flag?: string;
 	visibility: "pub" | "private" | "internal";
 	declaration: "const" | "var" | "mv" | "view" | "ref";
 	/**
@@ -245,4 +253,12 @@ export default class DeclarationNode extends BaseNode {
 /** A func local that frees the closure it holds (on reassignment, at scope exit). */
 export function owns_its_closures(decl: DeclarationNode | undefined): boolean {
 	return !!decl?.closure_owner && !decl.closure_borrower;
+}
+
+/**
+ * A func local that holds owned closures at some points and borrowed ones at
+ * others: which it holds is only known at run time, so it carries a flag.
+ */
+export function closure_needs_flag(decl: DeclarationNode | undefined): boolean {
+	return !!decl?.closure_owner && !!decl.closure_borrower;
 }

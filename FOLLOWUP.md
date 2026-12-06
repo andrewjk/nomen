@@ -1019,16 +1019,6 @@ renaming the binding (`lg`) is clean, and aarch64 is clean either way. Seen
 while testing array interpolation (FABLE_REVIEW 18). Probably the keyword
 mangling of the name and the scope-exit cleanup disagree on the identifier.
 
-## A func local that both owns and borrows a closure leaks
-
-`var func (int, out int) g = f` (a func parameter `f`, borrowed) followed by
-`g = make_adder(100)` leaks the call's closure on both native backends: the
-checker stamps the local as a borrower (`DeclarationNode.closure_borrower`), so
-neither the displaced value nor the final one is freed (freeing would risk the
-caller's closure). The same holds for a func local reassigned after its closure
-was moved out. A per-variable runtime owns flag, like the `_mv_owns_` flags for
-strings, would close it.
-
 ## C: a heap array passed to a length-stamped `T[]` parameter reads the stamp
 
 `func count = (int[] xs, out int) => xs.length` called with `[7, 8]` and with a

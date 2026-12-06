@@ -47,7 +47,10 @@ import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
-import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
+import DeclarationNode, {
+	closure_needs_flag,
+	owns_its_closures,
+} from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
@@ -2118,6 +2121,13 @@ function consolidate_temp_anchors(
 }
 
 function build_function_type_declaration(node: DeclarationNode, status: BuildStatus) {
+	// The owns flag goes ahead of the local's own declaration, which may
+	// still be open (its initializer is emitted after this).
+	let owned_flag: string | undefined;
+	if (closure_needs_flag(node) && status.current_function) {
+		owned_flag = `_closure_owned_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+		status.code += `unsigned char ${owned_flag} = ${node.closure_init_owned ? 1 : 0};\n`;
+	}
 	// If the value is a FunctionNode (a lambda), build it as a regular
 	// function definition at file scope (hoisted out of the expression —
 	// see build_lambda_value). The "declaration" is the definition itself:
@@ -2136,15 +2146,7 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 			status.code += `struct nomen_closure *${node.name} = `;
 			build_lambda_value(lambda, status, true);
 			status.code += `;\n`;
-			status.scoped_declarations.push(
-				new DeclarationNode(
-					node.start,
-					node.visibility,
-					node.declaration,
-					node.name,
-					new Type("func"),
-				),
-			);
+			register_closure_local(node, status, owned_flag);
 			return;
 		}
 		build_lambda_value(lambda, status, false);
@@ -2181,25 +2183,50 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 	const value_is_owned_expr = !!node.value && node.value.node_type !== "value";
 	// A local that starts on a static descriptor and is later given a closure
 	// it owns (`g = make_adder(2)`) frees that one at scope exit too.
+	if (value_is_moved_closure) {
+		splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
+	}
 	if (
 		value_is_capturing_lambda ||
 		value_is_moved_closure ||
 		value_is_owned_expr ||
-		owns_its_closures(node)
+		owns_its_closures(node) ||
+		closure_needs_flag(node)
 	) {
-		if (value_is_moved_closure) {
-			splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
-		}
-		status.scoped_declarations.push(
-			new DeclarationNode(
-				node.start,
-				node.visibility,
-				node.declaration,
-				node.name,
-				new Type("func"),
-			),
-		);
+		register_closure_local(node, status, owned_flag);
 	}
+}
+
+/**
+ * The scope-exit registration of each func local, by declaration: a local
+ * whose closure was moved out is re-registered when it is given a new one
+ * (build_assignment_node).
+ */
+export const closure_registrations = new WeakMap<
+	DeclarationNode,
+	{ frame: DeclarationNode[]; decl: DeclarationNode }
+>();
+
+/**
+ * Register a func local for its scope-exit free. One that holds owned and
+ * borrowed closures at different points also gets a flag saying which it
+ * holds now, and the free is guarded on it.
+ */
+function register_closure_local(
+	node: DeclarationNode,
+	status: BuildStatus,
+	owned_flag: string | undefined,
+): void {
+	const decl = new DeclarationNode(
+		node.start,
+		node.visibility,
+		node.declaration,
+		node.name,
+		new Type("func"),
+	);
+	decl.closure_owned_flag = owned_flag;
+	status.scoped_declarations.push(decl);
+	closure_registrations.set(node, { frame: status.scoped_declarations, decl });
 }
 
 /**

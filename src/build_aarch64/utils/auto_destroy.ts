@@ -1888,6 +1888,13 @@ export function emit_destroy_for_decl(
 	if (decl_type_name === "func" && status.stack_offsets?.has(decl_name)) {
 		const skip = `.Lclosure_free_done_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 		const no_destroy = `.Lclosure_no_destroy_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+		// A local that holds owned and borrowed closures at different points
+		// frees only while its flag says it owns (build_declaration_node).
+		const owned_flag = status.stack_offsets.get(closure_owned_slot(decl_name));
+		if (owned_flag !== undefined) {
+			emit_asm(status, `ldr x9, [x29, #${owned_flag}]\n`);
+			emit_asm(status, `cbz x9, ${skip}\n`);
+		}
 		emit_var_load(status, "x0", decl_name, 8);
 		emit_asm(
 			status,
@@ -3259,4 +3266,9 @@ export function emit_string_field_strdups_at(
 			emit_pair_store_to(status, base_reg, off, "x13", "x1");
 		}
 	}
+}
+
+/** The frame-slot name of a func local's runtime "owns its closure" flag. */
+export function closure_owned_slot(name: string): string {
+	return `_closure_owned_${name}`;
 }

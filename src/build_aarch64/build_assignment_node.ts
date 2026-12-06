@@ -73,6 +73,7 @@ import { emit_free, emit_strdup } from "./utils/audit.ts";
 import {
 	all_scope_frames,
 	anchor_heap_pointer,
+	closure_owned_slot,
 	clear_heap_string_fields,
 	consume_anchor_slot,
 	defer_anchor_destroy,
@@ -1244,16 +1245,38 @@ export default function build_assignment_node(
 	const name = target?.value;
 	const same_source =
 		node.right_value.node_type === "value" && (node.right_value as ValueNode).value === name;
+	const decl_node = node.closure_decl;
 	if (
 		!name ||
 		node.operator ||
 		node.swap ||
 		same_source ||
 		!status.function_return_label ||
-		!owns_its_closures(node.closure_decl) ||
-		status.moved?.has(name) ||
+		!decl_node?.closure_owner ||
 		!status.stack_offsets?.has(name)
 	) {
+		build_assignment_inner(node, status, nir_rhs, nir_swap);
+		return;
+	}
+	const flag_slot = status.stack_offsets.get(closure_owned_slot(name));
+	const store_flag = (): void => {
+		if (flag_slot === undefined) return;
+		emit_asm(status, `mov x9, #${node.closure_rhs_owned ? 1 : 0}\n`);
+		emit_asm(status, `str x9, [x29, #${flag_slot}]\n`);
+	};
+	if (status.moved?.has(name)) {
+		// Its closure was moved out: the old value is someone else's. The
+		// new one is the local's to free at scope exit — unless this store is
+		// in a nested block, whose run can't be known there.
+		build_assignment_inner(node, status, nir_rhs, nir_swap);
+		ensure_newline(status);
+		if (status.scoped_declarations.some((d) => d.name === name && d.type?.name === "func")) {
+			status.moved.delete(name);
+			store_flag();
+		}
+		return;
+	}
+	if (flag_slot === undefined && !owns_its_closures(decl_node)) {
 		build_assignment_inner(node, status, nir_rhs, nir_swap);
 		return;
 	}
@@ -1262,9 +1285,24 @@ export default function build_assignment_node(
 	status.stack_offsets.set(parked, slot);
 	emit_var_load(status, "x0", name, 8);
 	emit_asm(status, `str x0, [x29, #${slot}]\n`);
+	let parked_flag: number | undefined;
+	if (flag_slot !== undefined) {
+		parked_flag = allocate_stack_space(status, 8);
+		emit_asm(status, `ldr x9, [x29, #${flag_slot}]\n`);
+		emit_asm(status, `str x9, [x29, #${parked_flag}]\n`);
+	}
 	build_assignment_inner(node, status, nir_rhs, nir_swap);
 	ensure_newline(status);
-	emit_destroy_for_decl(status, parked, "func");
+	store_flag();
+	if (parked_flag !== undefined) {
+		const skip = `.Ldisplaced_borrowed_${displaced_closure_counter++}`;
+		emit_asm(status, `ldr x9, [x29, #${parked_flag}]\n`);
+		emit_asm(status, `cbz x9, ${skip}\n`);
+		emit_destroy_for_decl(status, parked, "func");
+		emit_asm(status, `${skip}:\n`);
+	} else {
+		emit_destroy_for_decl(status, parked, "func");
+	}
 }
 
 function build_assignment_inner(
