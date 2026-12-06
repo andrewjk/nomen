@@ -67,6 +67,7 @@ import {
 } from "./utils/generic_arg_wrap.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
+import materialize_type from "./utils/materialize_type.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
 import {
 	is_class_type,
@@ -724,6 +725,14 @@ export function monomorphize(
 	// (which has no emitted body and previously hung the checker).
 	// A nullable or array argument instantiates on its wrapper struct
 	// (generic_arg_wrap.ts); anything else flattens a nested instantiation.
+	// A tuple argument (`List<[int, string]>`) instantiates on its generated
+	// struct, in place so every holder of the argument names the same type.
+	for (let i = 0; i < type_args.length; i++) {
+		const t = type_args[i];
+		if (t.name === "tuple" && t.tuple_types?.length && !t.is_array) {
+			type_args[i] = materialize_type(t, status);
+		}
+	}
 	const flat_args = type_args.map((t) =>
 		flatten_nested_generic_arg(wrap_type_arg(generic_struct.name, t, status), status),
 	);

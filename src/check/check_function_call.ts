@@ -2170,6 +2170,15 @@ export default function check_function_call(
 			!call.is_thread_ctor &&
 			!call.is_fiber_ctor &&
 			!call.is_awaitable_ctor &&
+			// A tuple literal's string elements aren't uniformly owned (a
+			// literal element is static text): the hoisted path copies them
+			// at the move, an in-place construction would store them raw.
+			!(
+				call.name.startsWith("_Tuple_") &&
+				status.structs
+					.find((s) => s.name === call.name)
+					?.fields.some((f) => f.type.name === "string")
+			) &&
 			// Non-ctor callees keep the struct-name exclusion; a ctor of the
 			// element type is the sanctioned shape (its result type IS the
 			// element type — checker-enforced by the param match above).

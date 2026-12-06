@@ -37,7 +37,6 @@ diagnostic problem, or a doc mismatch.
 | 1   | High     | checker        | `mv` inside a loop, `if` or `match` arm isn't tracked: double free         |
 | 2   | High     | aarch64        | Array of payload enums reads garbage                                       |
 | 11  | High     | aarch64, C, JS | `List` element mutation `l.at(0).x += 1` has three different behaviors     |
-| 29  | Low      | checker        | `List<[int, string]>` can't take a `[int, string]`                         |
 | 33  | Low      | parser         | `List<func (int, out int)>()` reports an error inside `core/`              |
 | 34  | Low      | diagnostics    | Errors with no location, cascades, leaked internal names                   |
 | 35  | Low      | JS             | Format specs and string methods differ from native                         |
@@ -156,18 +155,6 @@ checker should reject the `List` form or the backends should agree.
 ## Medium
 
 ## Low
-
-### 29. `List<[int, string]>` can't take a `[int, string]`
-
-```
-const [int, string] p1 = [1, "a"]
-var pairs = List<[int, string]>()
-pairs.push(p1)
-```
-
-`Type mismatch in param: [int, string] (expected tuple)`. Passing the literal
-`pairs.push([1, "a"])` reports `Array<int> (expected tuple)` instead, and reading
-`pr._0` from an element is "Field not found".
 
 ### 33. `List<func (int, out int)>()` reports an error inside `core/`
 

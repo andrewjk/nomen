@@ -1423,9 +1423,20 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						all_scope_frames(status)
 							.flat()
 							.some((d) => d.name === transfer_var_name);
+					// A hoisted tuple literal (`take([2, "b"])`) is the
+					// exception: its literal string elements are rodata the
+					// callee would free. Not for a constructor, which stores
+					// the tuple as it is.
+					const donor_is_tuple_temp =
+						!!transfer_var_name &&
+						!status.structs.some((s) => s.name === node.name) &&
+						is_compiler_temp_name(transfer_var_name) &&
+						all_scope_frames(status)
+							.flat()
+							.some((d) => d.name === transfer_var_name && !!d.type?.name?.startsWith("_Tuple_"));
 					if (
 						(node.move_owned_param_indices?.includes(i) ||
-							(callee_param_moved && donor_is_named)) &&
+							(callee_param_moved && (donor_is_named || donor_is_tuple_temp))) &&
 						node.params[i].node_type === "value"
 					) {
 						const transfer_struct = status.structs.find(
@@ -1459,6 +1470,16 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 							for (const key of status.heap_string_fields ?? []) {
 								if (key.startsWith(`${transfer_var}.`)) {
 									recorded.add(key.slice(transfer_var.length + 1));
+								}
+							}
+							// A tuple local records its owned string fields by
+							// offset (build_declaration_node).
+							const tuple_offsets = status.heap_string_tuple_fields?.get(transfer_var);
+							for (const f of tuple_offsets ? direct_string_fields(transfer_struct) : []) {
+								if (
+									tuple_offsets!.includes(get_field_offset(transfer_struct.name, f.name, status))
+								) {
+									recorded.add(f.name);
 								}
 							}
 							const unrecorded = direct_string_fields(transfer_struct).filter(

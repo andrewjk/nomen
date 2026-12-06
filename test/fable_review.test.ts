@@ -761,4 +761,35 @@ func count<T> = (T[] xs, out int) => xs.length
 			{ audit: true, js: true },
 		);
 	});
+
+	test("29: `List<[int, string]>` takes a tuple", async () => {
+		await build_and_check_output(
+			program(
+				`	const [int, string] p1 = [id(1), "a"]
+	var pairs = List<[int, string]>()
+	pairs.push(mv p1)
+	pairs.push([2, "b"])
+	for i of 0..pairs.length {
+		const pr = pairs.at_or_panic(i)
+		Console.write("\\{pr._0}\\{pr._1} ")
+	}
+	var nums = List<[int, int]>()
+	nums.push([4, id(5)])
+	const n = nums.at_or_panic(0)
+	Console.write("\\{n._0 + n._1} \\{pairs.length} ")
+	const [int, string] owned = [3, ids("c")]
+	take(mv owned)
+	take([4, ids("d")])
+	take([5, "e"])`,
+				`func take = (mv [int, string] t) {
+	Console.write("\\{t._0}\\{t._1} ")
+}
+`,
+			),
+			"fable_29_list_of_tuples",
+			"1a 2b 9 2 3c 4d 5e ",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

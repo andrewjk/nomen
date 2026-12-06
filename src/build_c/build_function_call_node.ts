@@ -509,8 +509,19 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			[status.scoped_declarations, ...(status.c_scope_stack ?? [])].some((frame) =>
 				frame.some((d) => d.name === donor_name),
 			);
+		// A hoisted tuple literal (`take([2, "b"])`) is the exception: its
+		// literal string elements are rodata the callee would free. Not for
+		// a constructor, which stores the tuple as it is.
+		const donor_is_tuple_temp =
+			!!donor_name &&
+			!status.structs.some((s) => s.name === node.name) &&
+			is_compiler_temp_name(donor_name) &&
+			[status.scoped_declarations, ...(status.c_scope_stack ?? [])].some((frame) =>
+				frame.some((d) => d.name === donor_name && !!d.type?.name?.startsWith("_Tuple_")),
+			);
 		const transfer_row =
-			node.move_owned_param_indices?.includes(i) || (callee_param_moved && donor_is_named);
+			node.move_owned_param_indices?.includes(i) ||
+			(callee_param_moved && (donor_is_named || donor_is_tuple_temp));
 		if (transfer_row && node.params[i].node_type === "value") {
 			const transfer_struct = status.structs.find(
 				(st) =>
