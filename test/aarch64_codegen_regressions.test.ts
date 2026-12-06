@@ -360,3 +360,36 @@ pub func main = (Init init) {
 		});
 	});
 });
+
+describe("destination hint under a non-hinting root", () => {
+	// `t = (t * 3 + k(c)) % m` with `t` in a callee-saved register: the `%`
+	// root doesn't emit into the target register, and its destination hint
+	// once leaked to the inner `+`, which wrote `t` directly while the `%`
+	// result was dropped.
+	test("a modulo of a sum assigns the modulo", async () => {
+		const input = `
+import System
+func k = (int c, out int) {
+	return c & 7
+}
+pub func main = () {
+	var tot = 0
+	var c = -3
+	while c <= 60; c += 1 {
+		tot = (tot * 3 + k(c)) % 1000000007
+	}
+	var lt = false
+	var below = 0
+	var d = 0
+	while d < 10; d += 1 {
+		lt = (d * 3 + k(d)) < 20
+		if lt {
+			below += 1
+		}
+	}
+	Console.write("\\{tot} \\{below}\\n")
+}
+`;
+		await build_and_check_output(input, "dest_hint_modulo_root", "155995402 5\n", true);
+	});
+});

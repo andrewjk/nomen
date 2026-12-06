@@ -1353,6 +1353,23 @@ export function emit_null_hop_tests(hops: BaseNode[], fail_label: string, status
 }
 
 export default function build_operation_node(node: OperationNode, status: BuildStatus) {
+	// The assignment's destination hint belongs to THIS (root) op only: take
+	// it now, so a root that doesn't use it (`%`, a comparison, a
+	// short-circuit) can't leave it for a nested operand — `t = (t * 3 + k)
+	// % m` once emitted the inner `+` into t's register and dropped the `%`.
+	// An unused hint is re-armed afterwards: the assignment reads a hint
+	// still set as "not consumed" and emits its writeback mov.
+	const root = { hint: status.int_dest_hint, used: false };
+	status.int_dest_hint = undefined;
+	build_operation_node_root(node, status, root);
+	if (!root.used && root.hint !== undefined) status.int_dest_hint = root.hint;
+}
+
+function build_operation_node_root(
+	node: OperationNode,
+	status: BuildStatus,
+	root: { hint: string | undefined; used: boolean },
+) {
 	// Resolve a deferred == / != operator (set during generic-body checking
 	// when the operands were unresolved type params) against the now-concrete
 	// operand type. If the struct defines `eq`/`ne`, dispatch to it; otherwise
@@ -2553,11 +2570,8 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// before this root reads its sources). Comparisons (cset), `%` (msub
 	// needs a fourth register) and short-circuits keep the x0 path.
 	if (!is_float && !is_comparison(node.op) && node.op !== "%") {
-		const hint =
-			status.int_dest_hint && /^x(1[2-5]|2[3-8])$/.test(status.int_dest_hint)
-				? status.int_dest_hint
-				: undefined;
-		status.int_dest_hint = undefined;
+		const hint = root.hint && /^x(1[2-5]|2[3-8])$/.test(root.hint) ? root.hint : undefined;
+		root.used = true;
 		const int_source = (side: BaseNode | undefined): string | null => {
 			if (!side || side.node_type !== "value") return null;
 			const name = (side as ValueNode).value;
