@@ -626,6 +626,9 @@ export function emit_cond_branch(
 			emit_cond_branch(op_node.right_value, target, !on_true, status);
 			return;
 		}
+		if ((op === "&&" || op === "||") && emit_range_cond_branch(op_node, target, on_true, status)) {
+			return;
+		}
 		if (op === "&&" && op_node.left_value && op_node.right_value) {
 			if (!on_true) {
 				// False if either side is false: branch out on the first
@@ -760,6 +763,85 @@ export function emit_cond_branch(
 	ensure_newline(status);
 	emit_asm(status, `cmp x0, #0\n`);
 	emit_asm(status, `${on_true ? "bne" : "beq"} ${target}\n`);
+}
+
+/** One side of a range test: a bare integer variable against an integer
+ *  literal, normalized to `x op k` (op ∈ <, <=, >, >=). */
+function range_bound(
+	node: BaseNode | undefined,
+): { name: string; node: BaseNode; op: string; k: bigint } | null {
+	while (node?.node_type === "grouped") {
+		node = (node as unknown as { value: BaseNode }).value;
+	}
+	if (node?.node_type !== "op") return null;
+	const o = node as OperationNode;
+	if (!["<", "<=", ">", ">="].includes(o.op)) return null;
+	const lv = o.left_value;
+	const rv = o.right_value;
+	if (lv?.node_type !== "value" || rv?.node_type !== "value") return null;
+	const l_lit = is_int_literal((lv as ValueNode).value);
+	const r_lit = is_int_literal((rv as ValueNode).value);
+	if (l_lit === r_lit) return null;
+	const var_node = (l_lit ? rv : lv) as ValueNode;
+	if (!/^[A-Za-z_]\w*$/.test(var_node.value) || var_node.value === "self") return null;
+	const type = type_from_value_node(var_node);
+	if (!type || type.is_nullable || is_float_type(var_node) || !is_scalar_type(type.name))
+		return null;
+	const k = parse_int_literal_bigint(((l_lit ? lv : rv) as ValueNode).value);
+	if (k === undefined || k === null) return null;
+	return { name: var_node.value, node: var_node, op: l_lit ? SWAPPED_CMP[o.op] : o.op, k };
+}
+
+/**
+ * Range tests on one variable fold to a single unsigned compare, as C
+ * compilers do: `x >= lo && x <= hi` is `(x - lo) <=u (hi - lo)` for every
+ * 64-bit x (the subtraction wraps values below lo past hi - lo), and
+ * `x < lo || x > hi` is its negation. Bounds are literals with
+ * 0 ≤ lo ≤ hi and both differences encodable as 12-bit immediates.
+ */
+function emit_range_cond_branch(
+	op_node: OperationNode,
+	target: string,
+	on_true: boolean,
+	status: BuildStatus,
+): boolean {
+	const a = range_bound(op_node.left_value);
+	const b = range_bound(op_node.right_value);
+	if (!a || !b || a.name !== b.name) return false;
+	// Inclusive bounds: `x > k` is `x >= k + 1`, `x < k` is `x <= k - 1`.
+	const lower = (r: typeof a): bigint | null =>
+		r.op === ">=" ? r.k : r.op === ">" ? r.k + 1n : null;
+	const upper = (r: typeof a): bigint | null =>
+		r.op === "<=" ? r.k : r.op === "<" ? r.k - 1n : null;
+	let lo: bigint | null;
+	let hi: bigint | null;
+	if (op_node.op === "&&") {
+		lo = lower(a) ?? lower(b);
+		hi = upper(a) ?? upper(b);
+		if (lower(a) !== null && lower(b) !== null) return false;
+	} else {
+		// `x < lo || x > hi`: the outside of [lo, hi].
+		const below = (r: typeof a): bigint | null =>
+			r.op === "<" ? r.k : r.op === "<=" ? r.k + 1n : null;
+		const above = (r: typeof a): bigint | null =>
+			r.op === ">" ? r.k : r.op === ">=" ? r.k - 1n : null;
+		if (below(a) !== null && below(b) !== null) return false;
+		lo = below(a) ?? below(b);
+		hi = above(a) ?? above(b);
+	}
+	if (lo === null || hi === null || lo < 0n || hi < lo || lo > 4095n || hi - lo > 4095n) {
+		return false;
+	}
+	const unsigned = is_unsigned_type(a.node);
+	if (!unsigned && hi > 0x7fffffffffffffffn) return false;
+	build_operand(a.node, "x1", status);
+	ensure_newline(status);
+	if (lo > 0n) emit_asm(status, `sub x1, x1, #${lo}\n`);
+	emit_asm(status, `cmp x1, #${hi - lo}\n`);
+	// In range ⇔ `ls`; the `||` form is true outside the range.
+	const in_range = op_node.op === "&&" ? on_true : !on_true;
+	emit_asm(status, `b.${in_range ? "ls" : "hi"} ${target}\n`);
+	return true;
 }
 
 // A comparison with its operands swapped: `5 < x` is `x > 5`.

@@ -92,3 +92,68 @@ pub func main = () {
 `;
 	await build_and_check_output(input, "literal_cond_branch_signs", "1011 10000 1110\n", true);
 });
+
+// Range tests on one variable fold to one unsigned compare on aarch64
+// (emit_range_cond_branch): `x >= lo && x <= hi` is `(x - lo) <=u (hi - lo)`.
+const range_probe = `
+import System
+func classify = (int c, out int) {
+	var r = 0
+	if c >= 48 && c <= 57 {
+		r += 1
+	}
+	if c < 10 || c > 20 {
+		r += 2
+	}
+	if 0 <= c && c < 5 {
+		r += 4
+	}
+	if c > 3 && c < 7 {
+		r += 8
+	}
+	if !(c >= 1 && c <= 2) {
+		r += 16
+	}
+	return r
+}
+func digits = (out int) {
+	var w = 0
+	var c = -3
+	while c <= 60; c += 1 {
+		const d = c >= 48 && c <= 57
+		if d {
+			w += c
+		}
+	}
+	return w
+}
+pub func main = () {
+	var tot = 0
+	var c = -3
+	while c <= 60; c += 1 {
+		tot = (tot * 3 + classify(c)) % 1000000007
+	}
+	var u = 0
+	var uint64 v = 0
+	while v < 9; v += 1 {
+		if v >= 2 && v <= 4 {
+			u += 1
+		}
+	}
+	Console.write_line("\\{tot} \\{u} \\{digits()}")
+}
+`;
+
+test("range tests fold to one unsigned compare", () => {
+	const parsed = parse_raw(range_probe, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const built = build(parsed.root, { arch: "aarch64" });
+	const fn = body_of(built.code, "classify");
+	expect(fn).toMatch(/sub x\d+, x\d+, #48\ncmp x\d+, #9\nb\.hi /);
+	expect(fn).toMatch(/sub x\d+, x\d+, #10\ncmp x\d+, #10\nb\.ls /);
+	expect(fn).toMatch(/cmp x\d+, #4\nb\.hi /);
+});
+
+test("behavioral: range tests (both backends)", async () => {
+	await build_and_check_output(range_probe, "range_cond_branch", "377659455 3 525\n", true);
+});
