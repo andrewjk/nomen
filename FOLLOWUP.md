@@ -1010,3 +1010,42 @@ not more guessing. Also seen while here: `drop_dead_labels` in the middle of the
 pipeline removes nothing, because it only matches `L`-prefixed labels and the
 prefix is added at the end; making it match the internal names was neutral on
 most benches and cost fannkuch about 3%, so it was left alone.
+
+## C: a string array named after a C keyword leaks
+
+`const long = ["a long string…", "another"]` followed by `"\{long}"` runs
+correctly on the C backend but `--audit` reports `LEAK: 2 allocation(s)`;
+renaming the binding (`lg`) is clean, and aarch64 is clean either way. Seen
+while testing array interpolation (FABLE_REVIEW 18). Probably the keyword
+mangling of the name and the scope-exit cleanup disagree on the identifier.
+
+## A func local that both owns and borrows a closure leaks
+
+`var func (int, out int) g = f` (a func parameter `f`, borrowed) followed by
+`g = make_adder(100)` leaks the call's closure on both native backends: the
+checker stamps the local as a borrower (`DeclarationNode.closure_borrower`), so
+neither the displaced value nor the final one is freed (freeing would risk the
+caller's closure). The same holds for a func local reassigned after its closure
+was moved out. A per-variable runtime owns flag, like the `_mv_owns_` flags for
+strings, would close it.
+
+## C: a heap array passed to a length-stamped `T[]` parameter reads the stamp
+
+`func count = (int[] xs, out int) => xs.length` called with `[7, 8]` and with a
+heap array of 4 (`Array<int>.with(3, 4)`) prints `2 2` on C (aarch64 and JS print
+`2 4`): the parameter's compile-time length comes from the fixed-length call, and
+the heap caller's real length is ignored. Two fixed lengths are rejected ("one
+parameter serves one compile-time length"); a fixed length plus a heap array
+should be rejected the same way, or the C param should carry a runtime length.
+
+## aarch64: a tuple with an owned string pushed into a `List` leaks the string
+
+`pairs.push([3, ids("c")])` (or `pairs.push(mv p)` for a tuple local whose string
+element is heap-owned) into a `List<[int, string]>` leaks one allocation per push
+on aarch64; C is clean. The aarch64 `Buffer.store` specialization
+(`owning_buffer_specialize.ts`) strdups every string field of a non-owning struct
+element (it must, for static-text elements), so the donor's own heap string is
+orphaned: `push` moved the tuple on and nobody frees it. A tuple of literals
+(`pairs.push([2, "b"])`) is clean on both. Fix direction: have the store take a
+heap-owned field raw (the caller knows which fields are recorded in
+`heap_string_tuple_fields`), or free the donor's recorded fields after the call.
