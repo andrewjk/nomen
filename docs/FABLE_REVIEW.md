@@ -45,7 +45,6 @@ diagnostic problem, or a doc mismatch.
 | 12  | High     | C, JS          | `continue` skips a `for … of` update clause                                |
 | 14  | High     | aarch64, C     | `p?.nick ?? "none"` returns `""` when `nick` is null                       |
 | 17  | Medium   | C              | `.length` of an array bound with `mv` inside a block is 1                  |
-| 19  | Medium   | aarch64, C     | Array literal inside an interpolation fails to build                       |
 | 22  | Medium   | all            | `f(a)(b)` is accepted and the second call is dropped                       |
 | 23  | Medium   | aarch64, C     | Generic `at_or` on a `string[]` leaks                                      |
 | 28  | Low      | checker        | Generic `T[]` parameter mis-infers `T` from a named array                  |
@@ -349,15 +348,6 @@ if id(1) == 1 {
 C prints `1`. The generated code is `long *m = a;` followed by
 `sizeof(m) / sizeof(long)`, and clang warns about it. aarch64 and JS print `3`.
 
-### 19. Native: array literal inside an interpolation
-
-```
-Console.write("\{[1.5, 2.5]} \{["x", "yy"]} \{['a', 'b']}\n")
-```
-
-C emits `float_to_string({1.5, 2.5}[_i])` ("expected expression"). aarch64 reports
-`asm: unparseable instruction [in _main] — 1.5, 2.5`.
-
 ### 22. `f(a)(b)` is accepted and the second call is dropped
 
 ```
@@ -479,4 +469,3 @@ derails the parser, and the error is attributed to a library file.
 | `\{-1.5:08.2}`               | `-0001.50` | `000-1.50` |
 | `"hello".substring(-3, 2)`   | `he`       | (empty)    |
 | `"abc".replace_all("", "x")` | `abc`      | `xaxbxcx`  |
-

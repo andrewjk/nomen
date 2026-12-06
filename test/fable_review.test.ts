@@ -282,4 +282,16 @@ func u32 = (uint32 x, out uint32) => x
 			{ audit: true },
 		);
 	});
+
+	test("19: array literal inside an interpolation", async () => {
+		await build_and_check_output(
+			program(`	const n = id(4)
+	Console.write("\\{[1.5, 2.5]} \\{["x", "yy"]} \\{['a', 'b']} \\{[1, 2]} \\{[true]}")
+	Console.write(" \\{[n, n + 1]} \\{[1, 2, 3].length} \\{[[1], [2]]}")`),
+			"fable_19_array_literal_interpolation",
+			"1.52.5 xyy ab 12 true 45 3 12",
+			true,
+			{ audit: true },
+		);
+	});
 });

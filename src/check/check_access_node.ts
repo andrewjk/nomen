@@ -60,7 +60,7 @@ import {
 	wrapper_unwraps_to_array,
 } from "./utils/generic_arg_wrap.ts";
 import { try_check_handler_registration } from "./utils/handlers.ts";
-import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
+import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import is_visible from "./utils/is_visible.ts";
 import {
 	accessor_context,
@@ -480,6 +480,11 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			// `make().length`, `(xs + ys).at(0)`: read off a named temp, which
 			// gives the backends a home for the array and frees it after use.
 			if (target_type.is_array && is_owned_array_call(node.target)) {
+				node.target = hoist_array_temp(node.target, target_type, status);
+			}
+			// A literal read in place (`"\{[1.5, 2.5]}"`, `[1, 2].length`): the
+			// backends only materialize a literal at a declaration.
+			if (target_type.is_array && ungroup(node.target).node_type === "array") {
 				node.target = hoist_array_temp(node.target, target_type, status);
 			}
 			if (node.access.node_type === "access_field") {

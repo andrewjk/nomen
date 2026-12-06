@@ -72,7 +72,7 @@ export function hoist_heap_array_literal(
 }
 
 /** `(expr)` → `expr`. */
-function ungroup(node: BaseNode): BaseNode {
+export function ungroup(node: BaseNode): BaseNode {
 	while (node.node_type === "grouped") node = (node as GroupedNode).value;
 	return node;
 }
