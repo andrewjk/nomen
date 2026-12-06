@@ -1,0 +1,5 @@
+x 5
+z 2
+none 3
+none 0
+none 0

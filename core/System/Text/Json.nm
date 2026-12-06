@@ -113,10 +113,11 @@ func json_skip_ws = (string s, ref int pos, int len) {
 // store and a reload at every step). Everything above a space ends the run
 // in one test; below it, a bit set of space, tab, LF and CR.
 func json_ws_end = (string s, int pos, int len, out int) {
+	const blank = 0x100002600
 	var i = pos
 	while i < len {
 		const code = s.at(i) as int
-		if code > 32 || ((1 << code) & 0x100002600) == 0 {
+		if code > 32 || ((blank >> code) & 1) == 0 {
 			break
 		}
 		i += 1
@@ -476,8 +477,15 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 			p += 1
 			continue
 		}
-		var key = json_read_key_span(s, ref pos, len)
-		p = json_ws_end(s, pos, len) + 1
+		// The key's inner span, compared byte-for-byte below (no string is
+		// built for it); `p` moves past its closing quote.
+		const key_start = p + 1
+		const key_end = json_key_end(s, key_start, len)
+		p = key_end
+		if p < len {
+			p += 1
+		}
+		p = json_ws_end(s, p, len) + 1
 		p = json_ws_end(s, p, len)
 		pos = p
 		var bool matched = false
@@ -488,9 +496,9 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 			}
 			var bool hit = false
 			if field.has_attr("rename") {
-				hit = json_key_eq(s, key.start, key.end, field.attr("rename"))
+				hit = json_key_eq(s, key_start, key_end, field.attr("rename"))
 			} else {
-				hit = json_key_eq(s, key.start, key.end, field.name)
+				hit = json_key_eq(s, key_start, key_end, field.name)
 			}
 			if hit && !skip_field {
 				matched = true
@@ -639,35 +647,26 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 	}
 }
 
-// A key's span in the source, so keys compare byte-for-byte without
-// materializing a string (the decoder's hot path).
-mv struct JsonKeySpan {
-	var start = 0
-	var end = 0
-}
-
-// Scan the quoted key at the cursor, returning its INNER span. Escapes are
-// kept raw: comparisons against plain names are exact for unescaped keys.
-func json_read_key_span = (string s, ref int pos, int len, out JsonKeySpan) {
-	var span = JsonKeySpan()
-	var int i = pos
-	i += 1
-	span.start = i
-	while i < len; i += 1 {
-		var int code = s.at(i) as int
+// The index of the quote that closes the key whose first inner byte is at
+// `start` (`len` when it never closes). Escapes are kept raw: comparisons
+// against plain names are exact for unescaped keys.
+func json_key_end = (string s, int start, int len, out int) {
+	var i = start
+	while i < len {
+		const code = s.at(i) as int
+		if code == 34 {
+			break
+		}
+		// A backslash takes the next byte with it.
 		if code == 92 {
 			i += 1
-			continue
 		}
-		if code == 34 {
-			span.end = i
-			pos = i + 1
-			return span
-		}
+		i += 1
 	}
-	span.end = i
-	pos = i
-	return span
+	if i > len {
+		i = len
+	}
+	return i
 }
 
 func json_key_eq = (string s, int start, int end, string expected, out bool) {

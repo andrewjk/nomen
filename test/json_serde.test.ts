@@ -363,3 +363,27 @@ show("{\\"r\\":3.75")
 		].join("\n"),
 	);
 });
+
+test("json serde -- keys: spaced, escaped, and cut short", async () => {
+	const input = `
+mv struct K {
+	mv string name = "none"
+	var n = 0
+}
+func show = (string text) {
+	var k = K()
+	json_decode_into(text, ref k)
+	Console.write_line(k.name + " " + k.n.to_string())
+}
+show("{ \\"n\\" : 5 ,\\n\\t\\"name\\" : \\"x\\" }")
+show("{\\"a\\\\\\"n\\":1,\\"n\\":2,\\"nam\\":\\"y\\",\\"name\\":\\"z\\"}")
+show("{\\"n\\":3,\\"na")
+show("{\\"n")
+show("{\\"n\\\\")
+`;
+	await build_and_check_output(
+		input,
+		"json_serde_key_forms",
+		["x 5", "z 2", "none 3", "none 0", "none 0", ""].join("\n"),
+	);
+});
