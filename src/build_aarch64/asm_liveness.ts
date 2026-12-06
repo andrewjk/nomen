@@ -293,6 +293,8 @@ export function transfer_mask(
 		} else {
 			mask_or(live, BL_ARG);
 		}
+		// An indirect call reads its target register.
+		if (op === "blr") mask_or(live, reads_mask(instr));
 		return;
 	}
 	if (op === "svc") {

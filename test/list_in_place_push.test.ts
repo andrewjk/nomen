@@ -1300,7 +1300,9 @@ pub func main = (Init init) {
 		// for the reserve/append calls and for the re-derived length bump.
 		expect(seq).toContain("add x0, x19, #8\nmov x1, #1\nbl List_Node_reserve");
 		expect(seq).toContain("add x0, x19, #8\nbl List_Node_append_slot_ptr");
-		expect(seq).toContain("str x0, [x29, #");
+		// The slot pointer goes straight to the init's result register (the
+		// frame spill and its reload are dead and dropped).
+		expect(seq).toContain("mov x8, x0\nbl Node_init");
 		expect(seq).toContain("add x9, x19, #8");
 		expect(seq).toContain("str x10, [x9, #8]");
 		expect(seq).toContain("bl Node_init");

@@ -444,3 +444,37 @@ test("an atomic add reads its operand register", () => {
 	]);
 	expect(out).toContain("mov x1, x20");
 });
+
+test("an indirect call reads its target; a dead load or constant goes", () => {
+	const out = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"ldr x10, [x19]",
+		"ldr x10, [x10, #8]",
+		"ldr x3, [x19, #16]",
+		"lsl x4, x20, #3",
+		"mov x0, x19",
+		"blr x10",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out).toContain("ldr x10, [x19]");
+	expect(out).toContain("ldr x10, [x10, #8]");
+	// x3 and x4 are argument registers a call may read: they stay.
+	expect(out).toContain("ldr x3, [x19, #16]");
+	const dead = prune([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"ldr x11, [x19, #16]",
+		"lsl x12, x20, #3",
+		"ldr x9, [x19], #8",
+		"mov x0, x19",
+		"bl g",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(dead).not.toContain("ldr x11, [x19, #16]");
+	expect(dead).not.toContain("lsl x12, x20, #3");
+	// A write-back load also moves its base: it stays.
+	expect(dead).toContain("ldr x9, [x19], #8");
+});

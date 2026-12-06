@@ -94,6 +94,59 @@ function is_branch_op(op: string): boolean {
  *  `mov xD, xS`, `mov xD, #imm`, or `add xD, xS, #imm|xM` (the address
  *  staging `add x0, x29, #8` that a folded load no longer reads). fp/lr/sp
  *  are excluded as destinations. */
+const PURE_DEF_OPS = new Set([
+	"sub",
+	"and",
+	"orr",
+	"eor",
+	"bic",
+	"lsl",
+	"lsr",
+	"asr",
+	"mul",
+	"madd",
+	"msub",
+	"umulh",
+	"neg",
+	"mvn",
+	"movz",
+	"movn",
+	"sxtb",
+	"sxth",
+	"sxtw",
+	"cset",
+	"csel",
+	"cinc",
+	"adr",
+	"adrp",
+	"ldr",
+	"ldur",
+	"ldrb",
+	"ldrh",
+	"ldrsb",
+	"ldrsh",
+	"ldrsw",
+]);
+
+/** Function-wide candidates beyond the moves: any flag-neutral ALU op or
+ *  plain load (no write-back) into a general register. A dead load that
+ *  would have faulted simply doesn't run. */
+function pure_def_dest(instr: AsmInstruction): string | null {
+	if (!PURE_DEF_OPS.has(instr.op)) return null;
+	const d = instr.operands[0];
+	if (!d || d.kind !== "reg" || !/^[xw]\d+$/.test(d.name)) return null;
+	const n = d.name.slice(1);
+	if (n === "29" || n === "30") return null;
+	for (let k = 1; k < instr.operands.length; k++) {
+		const o = instr.operands[k];
+		if (o.kind === "mem" && o.writeback) return null;
+		// A general register only: `ldr d0`/`fmov` shapes never reach here,
+		// but an operand outside x/w/sp would be outside the model.
+		if (o.kind === "reg" && !/^([xw]\d+|sp|xzr|wzr)$/.test(o.name)) return null;
+	}
+	return `x${n}`;
+}
+
 function mov_dest(instr: AsmInstruction): string | null {
 	if (instr.op === "add" && instr.operands.length === 3) {
 		const d = instr.operands[0];
@@ -757,7 +810,7 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 						continue;
 					}
 					if (in_cycle[i] || function_dead_moves_on) {
-						const dst = mov_dest(instr);
+						const dst = mov_dest(instr) ?? (function_dead_moves_on ? pure_def_dest(instr) : null);
 						// The w-sibling shares the def's fate: a `str w2` below
 						// consumes the x2 def's low half, so the mov is only
 						// dead when NEITHER view is read (the buffer_uint32
