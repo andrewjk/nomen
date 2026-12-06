@@ -214,9 +214,8 @@ pub mv struct BigInt {
 	 **/
 	internal func copy_range_from = (ref self { digits }, BigInt src, int start, int count) {
 		self.ensure(count)
-		var i = 0
-		while i < count; i += 1 {
-			self.set(i, src.get(start + i))
+		if count > 0 {
+			memcpy(self.data_ptr(), src.data_ptr() + ((start * 8) as uint64), count * 8)
 		}
 		self.len = count
 		while self.len > 1 {
@@ -548,13 +547,19 @@ pub mv struct BigInt {
 				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
 				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
 				unsigned long long mm = (unsigned long long)m;
-				unsigned __int128 c = 0;
+				unsigned long long cc = 0;
 				for (long i = 0; i < n; i++) {
-					c += (unsigned __int128)s[i] * mm + d[i];
-					d[i] = (unsigned long long)c;
-					c >>= 64;
+					unsigned __int128 p = (unsigned __int128)s[i] * mm;
+					unsigned long long l = (unsigned long long)p;
+					unsigned long long h = (unsigned long long)(p >> 64);
+					unsigned long long u = d[i];
+					l += u;
+					h += l < u;
+					l += cc;
+					cc = h + (l < cc);
+					d[i] = l;
 				}
-				return (unsigned long long)c;
+				return cc;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -582,6 +587,55 @@ pub mv struct BigInt {
 	}
 
 	/**
+	 * Internal: `dst[0..n) -= src[0..n) * m`, returning the borrow-out limb.
+	 **/
+	// The division step (GMP's submul_1): one multiply-subtract per limb,
+	// the product's high half and the subtraction's borrow riding one
+	// register. The caller keeps m small enough that the borrow fits in a
+	// limb (div_school: q_hat <= B - 2).
+	internal func submul_row = (self, uint64 dst, uint64 src, int n, uint64 m, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
+				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
+				unsigned long long mm = (unsigned long long)m;
+				unsigned long long b = 0;
+				for (long i = 0; i < n; i++) {
+					unsigned __int128 t = (unsigned __int128)s[i] * mm + b;
+					unsigned long long tl = (unsigned long long)t;
+					unsigned long long ul = d[i];
+					d[i] = ul - tl;
+					b = (unsigned long long)(t >> 64) + (ul < tl);
+				}
+				return b;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = dst, x2 = src, x3 = n, x4 = m; borrow in x5
+				mov x5, xzr
+				cmp x3, #0
+				b.le .Lbi_sm_done
+				.Lbi_sm_loop:
+				ldr x6, [x2], #8
+				ldr x7, [x1]
+				mul x8, x6, x4
+				umulh x9, x6, x4
+				adds x8, x8, x5
+				adc x9, x9, xzr
+				subs x10, x7, x8
+				cset x11, lo
+				add x5, x9, x11
+				str x10, [x1], #8
+				subs x3, x3, #1
+				b.ne .Lbi_sm_loop
+				.Lbi_sm_done:
+				mov x0, x5
+			}
+		}
+	}
+
+	/**
 	 * Internal: `dst[0..n+2) += src[0..n) * (m0 + m1 * 2^64)`, where `dst[n]`
 	 * and `dst[n + 1]` start at zero. Writes `dst[0..n]` and returns the
 	 * limb for `dst[n + 1]`.
@@ -600,14 +654,29 @@ pub mv struct BigInt {
 				unsigned long long a0 = (unsigned long long)m0;
 				unsigned long long a1 = (unsigned long long)m1;
 				unsigned long long c0 = 0, c1 = 0, nx = d[0];
+				// Each row adds its product and the limb under it first, the
+				// carry from the previous limb last: the carry chain is then one
+				// add and one carry-in per limb (clang otherwise orders the
+				// three-way sum carry-first, a twice-as-long chain).
 				for (long j = 0; j < n; j++) {
 					unsigned long long x = s[j];
-					unsigned __int128 t0 = (unsigned __int128)x * a0 + nx + c0;
-					d[j] = (unsigned long long)t0;
-					c0 = (unsigned long long)(t0 >> 64);
-					unsigned __int128 t1 = (unsigned __int128)x * a1 + d[j + 1] + c1;
-					nx = (unsigned long long)t1;
-					c1 = (unsigned long long)(t1 >> 64);
+					unsigned __int128 p0 = (unsigned __int128)x * a0;
+					unsigned long long l0 = (unsigned long long)p0;
+					unsigned long long h0 = (unsigned long long)(p0 >> 64);
+					l0 += nx;
+					h0 += l0 < nx;
+					l0 += c0;
+					c0 = h0 + (l0 < c0);
+					d[j] = l0;
+					unsigned __int128 p1 = (unsigned __int128)x * a1;
+					unsigned long long l1 = (unsigned long long)p1;
+					unsigned long long h1 = (unsigned long long)(p1 >> 64);
+					unsigned long long u1 = d[j + 1];
+					l1 += u1;
+					h1 += l1 < u1;
+					l1 += c1;
+					c1 = h1 + (l1 < c1);
+					nx = l1;
 				}
 				unsigned __int128 t = (unsigned __int128)nx + c0;
 				d[n] = (unsigned long long)t;
@@ -1097,14 +1166,27 @@ pub mv struct BigInt {
 		// makes a row cheap, and a short operand against a long one would
 		// otherwise split into Karatsuba halves that do extra multiplies.
 		if a.len < KARATSUBA_MIN_LIMBS || b.len < KARATSUBA_MIN_LIMBS {
-			// Schoolbook for small operands
-			scratch.ensure(new_len)
-			scratch.clear(new_len)
-			scratch.len = new_len
+			// Schoolbook for small operands. The product builds straight into
+			// self unless self shares storage with an operand (`x.mul_to(x, y)`),
+			// when it builds in scratch and is copied over at the end.
+			const in_place = self.data_ptr() != a.data_ptr() && self.data_ptr() != b.data_ptr()
+			var uint64 scratchp = 0
+			if in_place {
+				self.ensure(new_len)
+				scratchp = self.data_ptr()
+			} else {
+				scratch.ensure(new_len)
+				scratch.len = new_len
+				scratchp = scratch.data_ptr()
+			}
 			const uint64 ap = a.data_ptr()
 			const uint64 bp = b.data_ptr()
-			const uint64 scratchp = scratch.data_ptr()
 			const int b_len = b.len
+			// Only limbs the first row pair reads start at zero: [0, b_len]
+			// (a.len >= 2 here, so the product has room). Each later pair
+			// finds [i, i + b_len) written by the pairs before it and zeroes
+			// limb i + b_len, the one new limb it reads.
+			memset(scratchp, 0, (b_len + 1) * 8)
 			// Rows go in pairs: rows i and i + 1 add (a[i] + a[i+1] * 2^64) * b
 			// into limbs [i, i + b_len + 2); limbs i + b_len and i + b_len + 1
 			// are still zero (earlier pairs reached at most i + b_len - 1).
@@ -1115,6 +1197,9 @@ pub mv struct BigInt {
 				const uint64 ai = a.get_at(ap, i)
 				const uint64 ai1 = a.get_at(ap, i + 1)
 				const uint64 row = scratchp + ((i * 8) as uint64)
+				if i > 0 {
+					scratch.set_at(scratchp, i + b_len, 0)
+				}
 				const uint64 top = scratch.addmul_2(row, bp, b_len, ai, ai1)
 				scratch.set_at(scratchp, i + b_len + 1, top)
 			}
@@ -1124,12 +1209,11 @@ pub mv struct BigInt {
 				const uint64 carry = scratch.addmul_row(row, bp, b_len, ai)
 				scratch.set_at(scratchp, i + b_len, carry)
 			}
-			self.ensure(new_len)
-			const uint64 sp = self.data_ptr()
-			var k = 0
-			while k < new_len; k += 1 {
-				self.set_at(sp, k, scratch.get_at(scratchp, k))
+			if !in_place {
+				self.ensure(new_len)
+				memcpy(self.data_ptr(), scratchp, new_len * 8)
 			}
+			const uint64 sp = self.data_ptr()
 			self.len = new_len
 			self.trim_len(sp)
 			self.finish_sign(mul_sign)
@@ -1192,13 +1276,25 @@ pub mv struct BigInt {
 		z1.sub_at(z0, 0)
 		z1.sub_at(z2, 0)
 
-		// Combine: self = z0 + z1 << m + z2 << (2*m)
+		// Combine: self = z0 + z1 << m + z2 << (2*m). z0 fills limbs [0, 2m)
+		// and z2 limbs [2m, new_len) — they never overlap (z2 exists only
+		// when both low halves are m limbs) — so both copy straight in, the
+		// gaps zeroed, and only z1 is added.
 		self.ensure(new_len)
-		self.clear(new_len)
+		const uint64 cp = self.data_ptr()
+		const int z0_len = z0.len
+		memcpy(cp, z0.data_ptr(), z0_len * 8)
+		var int top = m + m
+		if a1_len > 0 && b1_len > 0 {
+			memset(cp + ((z0_len * 8) as uint64), 0, (m + m - z0_len) * 8)
+			memcpy(cp + ((top * 8) as uint64), z2.data_ptr(), z2.len * 8)
+			top = top + z2.len
+		} else {
+			top = z0_len
+		}
+		memset(cp + ((top * 8) as uint64), 0, (new_len - top) * 8)
 		self.len = new_len
-		self.add_at(z0, 0)
 		self.add_at(z1, m)
-		self.add_at(z2, m + m)
 		while self.len > 1 {
 			if self.get(self.len - 1) != 0 {
 				break
@@ -1614,7 +1710,7 @@ pub mv struct BigInt {
 
 			// Two D4 shapes per digit, selected per compile target:
 			//
-			// - FULL (aarch64/js, and C's rare saturated digits): the
+			// - FULL (js, and the rare saturated digits): the
 			//   full-product correction loop — every tested q_hat candidate
 			//   materializes q_hat * v, so when the loop settles the buffer
 			//   holds the D4 product (top limb in hv_carry) and the subtract
@@ -1622,7 +1718,7 @@ pub mv struct BigInt {
 			//   n-limb passes; each body fits the aarch64 register-promotion
 			//   pool. Measured faster than the fused shape on this codegen
 			//   (the fused body's wider live set spills).
-			// - FUSED (C backend only): a two-limb q_hat refinement (one
+			// - FUSED (C and aarch64, through the submul_row kernel): a two-limb q_hat refinement (one
 			//   multiply — the classic Hacker's Delight test `q_hat * v[n-2] >
 			//   (r_hat:u_mid)`, at most two decrements for a normalized
 			//   divisor) replaces the product compare entirely, then one
@@ -1637,7 +1733,7 @@ pub mv struct BigInt {
 			// shape when u_hi >= v_n1-1 — at most one digit per division.
 			var int need_add_back = 0
 			var int use_full = 1
-			#if META.arch == "c" {
+			#if META.arch != "js" {
 				if u_hi < v_n1 - 1 {
 					use_full = 0
 				}
@@ -1752,24 +1848,29 @@ pub mv struct BigInt {
 				// most B-2 (u_hi <= v_n1-2 above), hi(q*v) <= q_hat-1, so
 				// every accumulated borrow stays below 2^64.
 				var uint64 sub = 0
-				var mi = 0
-				while mi < n; mi += 1 {
-					const uint64 vv = remainder.digits.load_int(mi) as uint64
-					const uint64 ul = remainder.digits.load_int(wd_off + j + mi) as uint64
-					const uint64 pl = q_hat * vv
-					const uint64 ph = self.mul_wide_hi(q_hat, vv)
-					const uint64 t = pl + sub
-					var uint64 th = ph
-					if t < pl {
-						th += 1
+				#if META.arch != "js" {
+					const uint64 wp = remainder.data_ptr()
+					sub = self.submul_row(wp + (((wd_off + j) * 8) as uint64), wp, n, q_hat)
+				} else {
+					var mi = 0
+					while mi < n; mi += 1 {
+						const uint64 vv = remainder.digits.load_int(mi) as uint64
+						const uint64 ul = remainder.digits.load_int(wd_off + j + mi) as uint64
+						const uint64 pl = q_hat * vv
+						const uint64 ph = self.mul_wide_hi(q_hat, vv)
+						const uint64 t = pl + sub
+						var uint64 th = ph
+						if t < pl {
+							th += 1
+						}
+						const uint64 diff = ul - t
+						var uint64 nb = 0
+						if diff > ul {
+							nb = 1
+						}
+						sub = th + nb
+						remainder.digits.store_int(wd_off + j + mi, diff as int)
 					}
-					const uint64 diff = ul - t
-					var uint64 nb = 0
-					if diff > ul {
-						nb = 1
-					}
-					sub = th + nb
-					remainder.digits.store_int(wd_off + j + mi, diff as int)
 				}
 				const uint64 u_top = remainder.digits.load_int(wd_off + j + n) as uint64
 				remainder.digits.store_int(wd_off + j + n, (u_top - sub) as int)
@@ -1869,9 +1970,10 @@ pub mv struct BigInt {
 	pub func copy_from = (ref self { digits }, BigInt other) {
 		self.ensure(other.len)
 		self.len = other.len
-		var i = 0
-		while i < other.len; i += 1 {
-			self.set(i, other.get(i))
+		const uint64 dst = self.data_ptr()
+		const uint64 src = other.data_ptr()
+		if dst != src && other.len > 0 {
+			memcpy(dst, src, other.len * 8)
 		}
 		// The copied value's canonical sign — 0 for a copied zero, ±1 from
 		// the source otherwise (never the raw stored field).

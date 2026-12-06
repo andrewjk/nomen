@@ -243,3 +243,95 @@ Console.write("checked=\\{checked} bad=\\{bad}\\n")
 		await build_and_check_output(input, "bigint_all_ones_squares", "checked=143 bad=0\n");
 	});
 });
+
+describe("BigInt products in place, unbalanced splits and fused division", () => {
+	// The schoolbook product builds straight into its destination unless the
+	// destination is an operand; Karatsuba copies z0 and z2 into their own
+	// limb ranges (z2 absent when one operand has no high half); Knuth
+	// division subtracts q_hat * v in one fused pass. Each check is an
+	// identity against an independent product or quotient.
+	test("aliased products, a missing high half, and dividing back", async () => {
+		const input = `
+func grow = (ref BigInt x { digits }, int limbs, uint64 seed) {
+	var m = BigInt()
+	m.set_u64(18446744073709551557)
+	var s = BigInt()
+	s.set_u64(seed)
+	var t = BigInt()
+	var scratch = BigInt()
+	x.set_u64(seed)
+	while x.len < limbs {
+		t.mul_to(x, m, ref scratch)
+		x.add_to(t, s)
+	}
+}
+
+func divides_back = (BigInt p, BigInt d, BigInt want, out int) {
+	var q = BigInt()
+	var r = BigInt()
+	q.div_to(p, d, ref r)
+	var zero = BigInt(0)
+	if q.cmp(want) == 0 && r.cmp(zero) == 0 {
+		return 1
+	}
+	return 0
+}
+
+var ok = 0
+var sc = BigInt()
+var x = BigInt()
+var y = BigInt()
+var want = BigInt()
+
+grow(ref x, 21, 7)
+grow(ref y, 30, 11)
+want.mul_to(x, y, ref sc)
+x.mul_to(x, y, ref sc)
+if x.cmp(want) == 0 {
+	ok += 1
+}
+grow(ref x, 21, 7)
+y.mul_to(x, y, ref sc)
+if y.cmp(want) == 0 {
+	ok += 1
+}
+grow(ref x, 25, 3)
+want.mul_to(x, x, ref sc)
+x.mul_to(x, x, ref sc)
+if x.cmp(want) == 0 {
+	ok += 1
+}
+
+var a = BigInt()
+var b = BigInt()
+var p = BigInt()
+grow(ref a, 70, 5)
+grow(ref b, 301, 9)
+p.mul_to(a, b, ref sc)
+ok += divides_back(p, a, b)
+ok += divides_back(p, b, a)
+var p2 = BigInt()
+p2.mul_to(b, a, ref sc)
+if p2.cmp(p) == 0 {
+	ok += 1
+}
+
+grow(ref a, 100, 13)
+grow(ref b, 97, 17)
+p.mul_to(a, b, ref sc)
+ok += divides_back(p, a, b)
+ok += divides_back(p, b, a)
+var one = BigInt(1)
+var p1 = BigInt()
+p1.add_to(p, one)
+var q = BigInt()
+var r = BigInt()
+q.div_to(p1, a, ref r)
+if q.cmp(b) == 0 && r.cmp(one) == 0 {
+	ok += 1
+}
+Console.write("ok=\\{ok}\\n")
+`;
+		await build_and_check_output(input, "bigint_inplace_unbalanced", "ok=9\n");
+	});
+});
