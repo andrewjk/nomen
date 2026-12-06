@@ -39,6 +39,7 @@ import AnonStructNode from "../nodes/AnonStructNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -1225,7 +1226,48 @@ export function reset_assign_join_counter() {
 	assign_join_counter = 0;
 }
 
+let displaced_closure_counter = 0;
+
+/**
+ * Reassigning a func-typed local (`g = make_adder(2)`, `g = (x) => ...`)
+ * displaces the closure it held: park the old descriptor, run the store,
+ * then free it if it was an owned (capturing) one — after the store, since
+ * the new value may call through the old.
+ */
 export default function build_assignment_node(
+	node: AssignmentNode,
+	status: BuildStatus,
+	nir_rhs?: NirExpr | null,
+	nir_swap?: NirExpr | null,
+) {
+	const target = node.left_value.node_type === "value" ? (node.left_value as ValueNode) : undefined;
+	const name = target?.value;
+	const same_source =
+		node.right_value.node_type === "value" && (node.right_value as ValueNode).value === name;
+	if (
+		!name ||
+		node.operator ||
+		node.swap ||
+		same_source ||
+		!status.function_return_label ||
+		!owns_its_closures(node.closure_decl) ||
+		status.moved?.has(name) ||
+		!status.stack_offsets?.has(name)
+	) {
+		build_assignment_inner(node, status, nir_rhs, nir_swap);
+		return;
+	}
+	const parked = `_displaced_closure_${displaced_closure_counter++}`;
+	const slot = allocate_stack_space(status, 8);
+	status.stack_offsets.set(parked, slot);
+	emit_var_load(status, "x0", name, 8);
+	emit_asm(status, `str x0, [x29, #${slot}]\n`);
+	build_assignment_inner(node, status, nir_rhs, nir_swap);
+	ensure_newline(status);
+	emit_destroy_for_decl(status, parked, "func");
+}
+
+function build_assignment_inner(
 	node: AssignmentNode,
 	status: BuildStatus,
 	nir_rhs?: NirExpr | null,

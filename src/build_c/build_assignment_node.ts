@@ -40,7 +40,7 @@ import AnonStructNode from "../nodes/AnonStructNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
-import DeclarationNode from "../nodes/DeclarationNode.ts";
+import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
@@ -61,6 +61,7 @@ import { emit_expr_from_nir } from "./emit_nir.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
+import { closure_dispose_arm } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
@@ -96,7 +97,40 @@ function emit_rhs_value(rhs: BaseNode, nir: NirExpr | null | undefined, status: 
  * store (the RHS reads the param), so the re-entry skips the early destroy. */
 const displaced_after = new WeakSet<AssignmentNode>();
 
+/**
+ * Reassigning a func-typed local (`g = make_adder(2)`, `g = (x) => ...`)
+ * displaces the closure it held: park the old descriptor ahead of the store
+ * and free it, if it was an owned (capturing) one, at the statement boundary
+ * — after the store, since the new value may call through the old.
+ */
 export default function build_assignment_node(
+	node: AssignmentNode,
+	status: BuildStatus,
+	nir_rhs?: NirExpr | null,
+	nir_swap?: NirExpr | null,
+) {
+	const name =
+		node.left_value.node_type === "value" ? (node.left_value as ValueNode).value : undefined;
+	const same_source =
+		node.right_value.node_type === "value" && (node.right_value as ValueNode).value === name;
+	const hit = name ? find_decl_in_c_scopes(status, name) : undefined;
+	if (
+		name &&
+		!node.operator &&
+		!node.swap &&
+		!same_source &&
+		owns_its_closures(node.closure_decl) &&
+		hit?.frame[hit.index].type?.name === "func"
+	) {
+		const parked = `_displaced_closure_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+		status.code += `struct nomen_closure *${parked} = ${name};\n`;
+		if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
+		status.pending_mv_owns_sets.push(`if (${parked}) { ${closure_dispose_arm(parked)} }`);
+	}
+	build_assignment_inner(node, status, nir_rhs, nir_swap);
+}
+
+function build_assignment_inner(
 	node: AssignmentNode,
 	status: BuildStatus,
 	nir_rhs?: NirExpr | null,

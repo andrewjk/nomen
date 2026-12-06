@@ -48,7 +48,7 @@ import AnonStructNode from "../nodes/AnonStructNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import CastNode from "../nodes/CastNode.ts";
-import DeclarationNode from "../nodes/DeclarationNode.ts";
+import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -1611,7 +1611,9 @@ function build_declaration(
 				if (!status.moved) status.moved = new Set();
 				status.moved.add((node.value as ValueNode).value);
 			}
-			if (val_is_capturing || val_is_moved || val_is_owned_expr) {
+			// A local that starts on a static descriptor and is later given
+			// a closure it owns (`g = make_adder(2)`) frees that one too.
+			if (val_is_capturing || val_is_moved || val_is_owned_expr || owns_its_closures(node)) {
 				status.scoped_declarations.push(
 					new DeclarationNode(
 						node.start,

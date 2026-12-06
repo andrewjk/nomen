@@ -42,6 +42,17 @@ export function value_owns_closure(node: BaseNode | undefined, status: CheckStat
 }
 
 /**
+ * Whether a func-typed initializer/RHS is another binding's closure, held
+ * without owning it (`var g = f` for a func parameter `f`): the holder must
+ * not free it. A function's own name is not a binding.
+ */
+export function borrows_closure(node: BaseNode | undefined, status: CheckStatus): boolean {
+	if (!node || node.node_type !== "value") return false;
+	const sv = status.values.findLast((v) => v.name === (node as { value?: string }).value);
+	return !!sv && is_func_value(sv) && !sv.owns_closure;
+}
+
+/**
  * If `node` is a bare reference to a func-typed local that owns a capturing
  * closure, mark it moved (transferring the descriptor to the new owner). The
  * capture donor-local machinery already handles the capture case.

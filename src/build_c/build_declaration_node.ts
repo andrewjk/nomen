@@ -47,7 +47,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
-import DeclarationNode from "../nodes/DeclarationNode.ts";
+import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
@@ -2179,7 +2179,14 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 	const value_is_moved_closure =
 		node.value?.node_type === "value" && !!(node.value as ValueNode).is_moved;
 	const value_is_owned_expr = !!node.value && node.value.node_type !== "value";
-	if (value_is_capturing_lambda || value_is_moved_closure || value_is_owned_expr) {
+	// A local that starts on a static descriptor and is later given a closure
+	// it owns (`g = make_adder(2)`) frees that one at scope exit too.
+	if (
+		value_is_capturing_lambda ||
+		value_is_moved_closure ||
+		value_is_owned_expr ||
+		owns_its_closures(node)
+	) {
 		if (value_is_moved_closure) {
 			splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
 		}

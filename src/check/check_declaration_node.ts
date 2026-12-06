@@ -23,7 +23,7 @@ import {
 	is_element_borrow_value,
 } from "./utils/borrow.ts";
 import { is_box_type } from "./utils/box.ts";
-import { move_closure_source, value_owns_closure } from "./utils/captures.ts";
+import { borrows_closure, move_closure_source, value_owns_closure } from "./utils/captures.ts";
 import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
@@ -446,6 +446,12 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					decl.func_params !== undefined) ||
 				undefined,
 		});
+		// The ownership stamps the backends free by: this binding's first
+		// value, then every assignment to it (check_assignment_node).
+		const pushed = status.values[status.values.length - 1];
+		pushed.closure_decl = decl;
+		decl.closure_owner = !!pushed.owns_closure;
+		decl.closure_borrower = borrows_closure(decl.value, status);
 		if (decl.value) {
 			move_closure_source(decl.value, status);
 			// Shadowing a name that offset facts reference (`j < n - d`, now

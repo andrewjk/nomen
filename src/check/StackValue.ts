@@ -268,6 +268,8 @@ export default interface StackValue {
 	 * returning, assigning, or mv-capturing it invalidates the source.
 	 */
 	owns_closure?: boolean;
+	/** For a func-typed local: its declaration (carries the ownership stamps). */
+	closure_decl?: import("../nodes/DeclarationNode.ts").default;
 	/**
 	 * For function-typed variables: the parameter types from the declared
 	 * function signature. Used to infer parameter types on a lambda assigned

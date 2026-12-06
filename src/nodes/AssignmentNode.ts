@@ -1,6 +1,8 @@
 import BaseNode from "./BaseNode.ts";
 
 export default class AssignmentNode extends BaseNode {
+	/** For an assignment to a func-typed local: that local's declaration. */
+	closure_decl?: import("./DeclarationNode.ts").default;
 	left_value: BaseNode;
 	right_value: BaseNode;
 	operator?: string;

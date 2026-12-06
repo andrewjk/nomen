@@ -703,4 +703,40 @@ func grow = (int n, out int[]) {
 			{ audit: true, js: true },
 		);
 	});
+
+	test("31: func variable reassigned from a call", async () => {
+		await build_and_check_output(
+			program(
+				`	var func (int, out int) g = twice
+	Console.write("\\{g(4)} ")
+	g = make_adder(2)
+	Console.write("\\{g(1)} ")
+	for i of 0..3 {
+		g = make_adder(i * 10)
+	}
+	Console.write("\\{g(1)} ")
+	g = twice
+	Console.write("\\{g(3)} ")
+	const k = id(7)
+	g = (int x, out int) => x + k
+	Console.write("\\{g(1)} ")
+	const h = make_adder(50)
+	Console.write("\\{run(h)} \\{h(1)}")`,
+				`func make_adder = (int n, out func (int, out int)) {
+	return (int x, out int) => x + n
+}
+func twice = (int x, out int) => x * 2
+func run = (func (int, out int) f, out int) {
+	var func (int, out int) g = make_adder(100)
+	g = make_adder(200)
+	return f(1) + g(1)
+}
+`,
+			),
+			"fable_31_func_var_reassigned",
+			"8 3 21 6 8 252 51",
+			true,
+			{ audit: true, js: true },
+		);
+	});
 });

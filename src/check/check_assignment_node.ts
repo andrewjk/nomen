@@ -33,7 +33,7 @@ import {
 	revert_hoisted_element_borrows,
 } from "./utils/borrow.ts";
 import { is_box_type } from "./utils/box.ts";
-import { value_owns_closure } from "./utils/captures.ts";
+import { borrows_closure, value_owns_closure } from "./utils/captures.ts";
 import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
@@ -953,7 +953,14 @@ export default function check_assignment_node(
 		(rhs_is_func_marker || rhs_is_lambda || rhs_is_func_binding)
 	) {
 		if (!rhs_is_lambda && !rhs_is_func_binding) {
-			if (assign.right_value.node_type !== "value") {
+			const rhs_is_call =
+				assign.right_value.node_type === "func_call" ||
+				(assign.right_value.node_type === "access" &&
+					(assign.right_value as AccessNode).access.node_type === "access_func");
+			if (rhs_is_call) {
+				// A call returning a func value (`g = make_adder(2)`): the
+				// result transfers, like the declaration form.
+			} else if (assign.right_value.node_type !== "value") {
 				add_error(status, `Expected a function name`, assign.right_value.start);
 			} else {
 				// Stamp the resolution: the build materializes the closure
@@ -1147,6 +1154,25 @@ export default function check_assignment_node(
 				if (!status.moved_variables) status.moved_variables = new Set();
 				status.moved_variables.add((assign.right_value as ValueNode).value);
 			}
+		}
+	}
+
+	// A func local keeps its ownership stamps current across assignments:
+	// the backends free a displaced closure only for a local that owns what
+	// it holds and never borrows (DeclarationNode.closure_owner).
+	if (lhs_value?.closure_decl && assign.left_value.node_type === "value" && !assign.operator) {
+		const rhs = assign.right_value;
+		const rhs_owned =
+			rhs.node_type === "func_call" ||
+			rhs.node_type === "access" ||
+			value_owns_closure(rhs, status);
+		assign.closure_decl = lhs_value.closure_decl;
+		if (rhs_owned) {
+			lhs_value.closure_decl.closure_owner = true;
+			lhs_value.owns_closure = true;
+		}
+		if (borrows_closure(rhs, status)) {
+			lhs_value.closure_decl.closure_borrower = true;
 		}
 	}
 

@@ -3,6 +3,15 @@ import ParameterNode from "./ParameterNode.ts";
 import Type from "./Type.ts";
 
 export default class DeclarationNode extends BaseNode {
+	/**
+	 * For a func-typed local: whether it is ever given a closure it owns (a
+	 * call result, a capturing lambda, a moved closure) and whether it is
+	 * ever given one it only borrows (another binding's, such as a
+	 * parameter's). Set by the checker across the declaration and every
+	 * assignment; a local that owns and never borrows frees what it holds.
+	 */
+	closure_owner?: boolean;
+	closure_borrower?: boolean;
 	visibility: "pub" | "private" | "internal";
 	declaration: "const" | "var" | "mv" | "view" | "ref";
 	/**
@@ -231,4 +240,9 @@ export default class DeclarationNode extends BaseNode {
 		this.type = type || new Type("");
 		this.value = value;
 	}
+}
+
+/** A func local that frees the closure it holds (on reassignment, at scope exit). */
+export function owns_its_closures(decl: DeclarationNode | undefined): boolean {
+	return !!decl?.closure_owner && !decl.closure_borrower;
 }
