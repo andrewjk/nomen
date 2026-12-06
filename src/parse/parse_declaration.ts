@@ -232,8 +232,13 @@ export default function parse_declaration(
 		}
 
 		if (accept("=", status)) {
+			// An inferred binding (`const h = (int x, out int) => x * 2`)
+			// names its lambda the same way: the checker gives it the
+			// lambda's own signature when every part is typed.
+			const is_inferred_binding =
+				!decl.type.name && !decl.type.is_view && !decl.type.is_ref && !decl.comptime_name;
 			if (
-				is_func_alias &&
+				(is_func_alias || is_inferred_binding) &&
 				(peek_current(status) === "func" ||
 					(peek_current(status) === "(" && anonymous_function_body_start(status) === "=>"))
 			) {

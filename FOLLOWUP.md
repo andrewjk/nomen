@@ -1042,11 +1042,11 @@ backend builds it fine. `Map.add` spells `const int cap` to avoid it; the
 inferred form should work there too (the declaration builder seems to miss
 the field type when the receiver's struct is a monomorphized generic).
 
-## A lambda local declared in a nested block can't be called
+## A capture-free lambda `var` can't be reassigned
 
-`if id(1) == 1 { const h = (int x, out int) => x * 2; const r = h(1) }` fails
-to check with "Function not found: h" on every backend; the same lambda
-declared at function scope works. Inside a nested block the call resolves `h`
-against the function table instead of the local. Seen while testing closure
-reassignment in nested blocks (also blocks reassigning an inferred lambda
-local inside an `if`, `g = (int x, out int) => ...`, then calling it there).
+`var func (int, out int) s = (int x, out int) => x - 1` followed by
+`s = (int x, out int) => x - 2` fails to check with "Unknown variable: s" on
+every backend (the inferred `var s = (int x, out int) => ...` spelling too). A
+capture-free declaration-lambda returns early from check_declaration_node
+without pushing a StackValue (it resolves as a direct function), so the
+assignment finds no variable. A capturing lambda is reassignable.

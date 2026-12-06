@@ -222,6 +222,19 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					func_return_type: sv.func_return_type,
 				};
 			}
+		} else if (decl.value.node_type === "func") {
+			// A self-typed lambda (`const h = (int x, out int) => x * 2`):
+			// every parameter typed and the return declared, so it carries
+			// the whole signature the annotated spelling would. (An arrow
+			// whose return is inferred from its body has none yet.)
+			const lambda = decl.value as FunctionNode;
+			if (
+				lambda.return_type?.name &&
+				!lambda.type_params?.length &&
+				lambda.params.every((p) => !!p.type.name)
+			) {
+				source = { func_params: lambda.params, func_return_type: lambda.return_type };
+			}
 		} else if (decl.value.node_type === "func_call") {
 			const fn = status.functions.findLast((f) => f.name === (decl.value as FunctionCallNode).name);
 			const ret = fn?.return_type;
