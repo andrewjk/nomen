@@ -157,6 +157,37 @@ export function reg_probe(reg: string): Probe {
 	};
 }
 
+const CMP_REG_RE = /^cmp (x\d+), (x\d+)$/;
+
+/** Whether `reg` holds zero at line `at`: walking back inside the block,
+ *  its last write is `mov reg, #0` (or `xzr`). Anything else that names it
+ *  as a destination, a label, a branch or a call ends the walk with no. */
+function zero_before(lines: string[], at: number, reg: string): boolean {
+	const n = reg.slice(1);
+	const named = new RegExp(`\\b[xw]${n}\\b`);
+	for (let k = at - 1, steps = 0; k >= 0 && steps < 16; k--) {
+		const t = code(lines[k]);
+		if (t === "") continue;
+		steps++;
+		if (t.endsWith(":") || t.startsWith(".")) return false;
+		const sp = t.indexOf(" ");
+		const op = sp < 0 ? t : t.slice(0, sp);
+		if (op === "bl" || op === "blr" || op === "br" || op === "ret" || op === "svc") return false;
+		if (COND_B_OP_RE.test(op) || op === "b" || /^(cbn?z|tbn?z)$/.test(op)) return false;
+		if (t === `mov ${reg}, #0` || t === `mov ${reg}, xzr`) return true;
+		if (!named.test(t)) continue;
+		// Named as a source only (str/cmp/a later operand): keep walking.
+		const ops = t.slice(sp + 1);
+		const first = ops.split(",")[0]?.trim() ?? "";
+		const stores = /^(st|cmp|cmn|tst|ccmp|fcmp)/.test(op);
+		const writes_back = /\]!|\], #/.test(ops) && new RegExp(`\\[[xw]${n}\\b`).test(ops);
+		if (writes_back) return false;
+		if (!stores && named.test(first)) return false;
+		if (op === "ldp" && named.test(ops.split(",")[1] ?? "")) return false;
+	}
+	return false;
+}
+
 /** zero_branch over lines: returns `input` itself when nothing changed. */
 export function zero_branch_lines(input: string[]): string[] {
 	if (!zero_branch_on) return input;
@@ -187,6 +218,16 @@ export function zero_branch_lines(input: string[]): string[] {
 		return j;
 	};
 	let changed = false;
+	// cmp xA, xB where xB was just set to zero  →  cmp xA, #0 (the null
+	// and zero tests stage their constant through a register).
+	for (let i = 0; i < lines.length; i++) {
+		const c = CMP_REG_RE.exec(code(lines[i]));
+		if (!c || c[1] === c[2]) continue;
+		if (zero_before(lines, i, c[2])) {
+			lines[i] = lines[i].replace(code(lines[i]), `cmp ${c[1]}, #0`);
+			changed = true;
+		}
+	}
 	// cmp xN, #0 ; b.eq/b.ne L  →  cbz/cbnz xN, L
 	for (let i = 0; i < lines.length; i++) {
 		const c = CMP_ZERO_RE.exec(code(lines[i]));

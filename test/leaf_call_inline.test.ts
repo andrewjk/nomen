@@ -223,3 +223,67 @@ Console.write("\\{count_tree(make(6))} \\{total}")
 `;
 	await build_and_check_output(input, "leaf_call_inline", "127 155");
 });
+
+test("a constructor over the limit until its zero stores fold still inlines", () => {
+	// Twelve body lines; `mov x1, #0` + store pairs (byte stores included)
+	// fold to `xzr` stores, leaving seven.
+	const callee = [
+		"str xzr, [x0]",
+		"mov x1, #0",
+		"str x1, [x0, #8]",
+		"mov x1, #0",
+		"str x1, [x0, #16]",
+		"mov x1, #0",
+		"strb w1, [x0, #40]",
+		"mov x1, #0",
+		"strb w1, [x0, #41]",
+		"mov x1, #0",
+		"str x1, [x0, #24]",
+		"mov x1, #0",
+		"str x1, [x0, #32]",
+	];
+	const out = lines(inline_tiny_leaf_calls(program(callee, [])));
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).not.toContain("bl Thing_init");
+	expect(main).toContain("strb wzr, [x0, #41]");
+	expect(main).toContain("str xzr, [x0, #32]");
+});
+
+test("a frameless leaf replaces its call", () => {
+	const asm = [
+		"Thing_init:",
+		"// no stack needed",
+		"str xzr, [x0]",
+		"mov x9, #1",
+		"str x9, [x0, #8]",
+		"ret",
+		"main:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"add x0, x29, #16",
+		"bl Thing_init",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	].join("\n");
+	const out = lines(inline_tiny_leaf_calls(asm));
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).not.toContain("bl Thing_init");
+	expect(main).toContain("str x9, [x0, #8]");
+});
+
+test("a frameless function with a branch keeps its call", () => {
+	const asm = [
+		"Thing_init:",
+		"cbz x0, 1f",
+		"str xzr, [x0]",
+		"1:",
+		"ret",
+		"main:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"bl Thing_init",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	].join("\n");
+	expect(lines(inline_tiny_leaf_calls(asm))).toContain("bl Thing_init");
+});

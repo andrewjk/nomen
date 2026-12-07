@@ -238,3 +238,39 @@ test("zero branch -- a constant straight into its own test", () => {
 		"ret",
 	]);
 });
+
+test("zero branch -- a register just set to zero compares as #0", () => {
+	const out = run([
+		"f:",
+		"mov x0, #0",
+		"mov x2, x0",
+		"cmp x1, x0",
+		"b.eq L1",
+		"mov x0, #1",
+		"ret",
+		"L1:",
+		"mov x0, #2",
+		"ret",
+	]);
+	expect(out).toContain("cbz x1, L1");
+	expect(out).not.toContain("cmp x1, x0");
+});
+
+test("zero branch -- a write between the zero and the compare keeps it", () => {
+	const out = run([
+		"f:",
+		"mov x0, #0",
+		"ldr x0, [x3]",
+		"cmp x1, x0",
+		"b.eq L1",
+		"ret",
+		"L1:",
+		"ret",
+	]);
+	expect(out).toContain("cmp x1, x0");
+});
+
+test("zero branch -- a label between the zero and the compare keeps it", () => {
+	const out = run(["f:", "mov x0, #0", "L0:", "cmp x1, x0", "b.eq L1", "b L0", "L1:", "ret"]);
+	expect(out).toContain("cmp x1, x0");
+});

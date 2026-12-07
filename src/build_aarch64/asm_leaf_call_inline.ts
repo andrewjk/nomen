@@ -120,7 +120,9 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 		if (len_park) probe = probe.replace(/\b[xw]20\b/g, "");
 		if (FORBIDDEN_REG_RE.test(probe)) return undefined;
 		body.push(t);
-		if (body.length > MAX_BODY) return undefined;
+		// (The limit applies after zero_stores below; a constructor's
+		// `mov x1, #0` / `str x1, ..` pairs each fold to one store.)
+		if (body.length > 2 * MAX_BODY) return undefined;
 	}
 	// The rest must be a clean epilogue ending in `ret`.
 	for (; i < lines.length; i++) {
@@ -130,9 +132,31 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 			let out: string[] | undefined = body;
 			if (self_park) out = rename_park(out, "19", "0");
 			if (out && len_park) out = rename_park(out, "20", "1");
-			return out;
+			if (out) out = zero_stores(out);
+			return out && out.length <= MAX_BODY ? out : undefined;
 		}
 		if (!EPILOGUE_RE.test(t)) return undefined;
+	}
+	return undefined;
+}
+
+/** The body of a function emitted without a frame (`// no stack needed`):
+ *  straight-line instructions from line `i` to its `ret`, under the same
+ *  rules as leaf_body; undefined when it doesn't qualify. */
+function frameless_body(lines: string[], i: number): string[] | undefined {
+	const body: string[] = [];
+	for (; i < lines.length; i++) {
+		const t = strip(lines[i]);
+		if (t === "" || /^\.return_[\w.$]*:$/.test(t)) continue;
+		if (/^b \.return_[\w.$]*$/.test(t)) continue;
+		if (t === "ret") {
+			const out = zero_stores(body);
+			return out.length <= MAX_BODY ? out : undefined;
+		}
+		if (t.endsWith(":") || t.startsWith(".")) return undefined;
+		if (BRANCH_RE.test(t) || FORBIDDEN_REG_RE.test(t)) return undefined;
+		body.push(t);
+		if (body.length > 2 * MAX_BODY) return undefined;
 	}
 	return undefined;
 }
@@ -158,9 +182,10 @@ function zero_stores(body: string[]): string[] {
 		const next = body[k + 1];
 		if (m && next !== undefined) {
 			const reg_re = new RegExp(`\\b[xw]${m[2]}\\b`);
-			const st = new RegExp(`^(str|strb|strh) ${m[1]}${m[2]}, (\\[.*)$`).exec(next);
-			if (st && !reg_re.test(st[2]) && !read_later(body, k + 2, m[2], reg_re)) {
-				out.push(`${st[1]} ${m[1]}zr, ${st[2]}`);
+			// Either view of the register (`mov x1, #0` / `strb w1, ..`).
+			const st = new RegExp(`^(str|strb|strh) ([xw])${m[2]}, (\\[.*)$`).exec(next);
+			if (st && !reg_re.test(st[3]) && !read_later(body, k + 2, m[2], reg_re)) {
+				out.push(`${st[1]} ${st[2]}zr, ${st[3]}`);
 				k++;
 				continue;
 			}
@@ -205,8 +230,9 @@ export function inline_tiny_leaf_calls_lines(input: string[]): string[] {
 			continue;
 		}
 		if (t.startsWith(".globl") || t.startsWith(".p2align") || t.startsWith(".align")) continue;
-		if (t === STP_FRAME && names.length > 0) {
-			const body = leaf_body(lines, i);
+		if (t.startsWith("//")) continue;
+		if (names.length > 0) {
+			const body = t === STP_FRAME ? leaf_body(lines, i) : frameless_body(lines, i);
 			if (body) for (const n of names) bodies.set(n, body);
 		}
 		names = [];
@@ -220,7 +246,7 @@ export function inline_tiny_leaf_calls_lines(input: string[]): string[] {
 		// A name defined twice (local labels reused per function) is
 		// ambiguous: leave the call.
 		if (!body || (defined.get(m[1]) ?? 1) > 1) continue;
-		lines[i] = zero_stores(body).join("\n");
+		lines[i] = body.join("\n");
 		changed = true;
 	}
 	return changed ? lines : input;
