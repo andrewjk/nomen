@@ -1222,13 +1222,28 @@ API is `ch.add_to(set)` (a method on the generic `Channel<T>`) rather than
 `set.add(ch)`. Fix direction: emit a System struct's specialized generic
 methods (and only those) into the user TU on both backends.
 
-## Coroutine Mutex: a pthread mutex unlocked from another thread
+## ref Atomic argument to a spawn crashes on aarch64
 
-`__nomen_mutex_lock` (both runtimes' FIBER_HEADER) takes the underlying
-`pthread_mutex_t` with `trylock` on the worker the coroutine is running on.
-If the coroutine then parks while holding the Mutex (waits on a channel, a
-task, a sleep), it can resume on another worker and unlock it there.
-Unlocking a pthread mutex from a thread that does not own it is undefined
-(an error-checking mutex returns EPERM; the default one happens to work on
-macOS and glibc). A fiber-owned mutex should not be a pthread mutex: an
-atomic owner word plus the existing wait list would do.
+Passing an Atomic by `ref` into a spawned task segfaults on aarch64
+(Thread and Coroutine alike, debug builds; the C backend is
+fine). Found while writing `test/coroutine_mutex.test.ts`, which uses
+file-scope Atomics instead. Repro:
+
+```
+import System
+
+func worker = (ref Atomic<int> done) {
+	done.fetch_add(1)
+}
+
+pub func main = () {
+	var done = Atomic<int>()
+	async {
+		Thread(worker(ref done)).start()
+	}
+	Console.write_line("done \{done.load()}")
+}
+```
+
+Calling `worker(ref done)` directly works, so the bug is in how the spawn
+trampoline passes the `ref` struct argument.

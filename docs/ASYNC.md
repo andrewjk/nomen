@@ -26,7 +26,9 @@ targets.
   notice a finished task without parking the UI thread; see `demos/async`),
   `cancel()`, `current_cancelled()` (static, thread-local).
   Monomorphized per instantiation (e.g. `Task_uint64`).
-- **`Mutex`** — pthread-backed lock; `#destroy` releases the resource. An
+- **`Mutex`** — an atomic lock word with wait lists (not a pthread mutex: a
+  holder that parks can resume and unlock on another worker; see
+  `src/build_common/fiber_mutex.ts`); `#destroy` releases the resource. An
   **mv struct** (STRUCT_PLAN_3 Phase R tranche 3 — the shape menu: the
   handle field makes it movable, `#destroy` closes what the handle names). In
   cooperative mode a fiber try-locks and yields (the holder runs on the same
@@ -511,7 +513,12 @@ even at -O0). Code that can run across a park therefore reads and writes the
 task thread-locals only through non-inlined helpers (`__nomen_cancelled`,
 `__nomen_set_cancel_flag`, `__nomen_fiber_pause`), or reads them once before
 the first park. Before this rule, a coroutine finishing on a new worker
-cleared the cancel cell of whatever task its first worker was running.
+cleared the cancel cell of whatever task its first worker was running. The
+rule covers every runtime helper a coroutine can call that reads
+`__nomen_current_fiber` (the wait-list park, yield, sleep, future and I/O
+waits, `Mutex.lock`): release builds inline the runtime into user code, so
+one such helper inlined into a loop that parked reads the old worker's
+slot. `Mutex.lock` crashed that way in release C builds.
 
 Two distinct concerns, both parameter-free:
 

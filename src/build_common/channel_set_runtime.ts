@@ -178,7 +178,7 @@ ${linkage}int __nomen_timers_pending(void) {
 }
 // __nomen_fiber_waitq_park with a deadline (monotonic ms). Returns 0 when
 // cancelled, 1 when woken, 2 when the deadline passed first.
-${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu, void *cv, long long deadline) {
+${linkage}__attribute__((noinline)) int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu, void *cv, long long deadline) {
 	if (__nomen_cancelled()) return 0;
 	long long left = deadline - __nomen_timer_now_ms();
 	if (left <= 0) return 2;
@@ -239,7 +239,7 @@ ${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu
 // fibers meanwhile); a thread task sleeps in slices of at most 100 ms. Either
 // way, a cancelled task stops sleeping early. Cooperative mode and code
 // outside any task sleep the plain way.
-${linkage}void __nomen_sleep_ms(unsigned long long ms) {
+${linkage}__attribute__((noinline)) void __nomen_sleep_ms(unsigned long long ms) {
 	if (__nomen_current_fiber && !__nomen_fiber_coop) {
 		pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 		struct nomen_fiber *head = NULL;

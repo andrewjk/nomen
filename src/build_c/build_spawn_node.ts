@@ -1,5 +1,6 @@
 import { cancel_cell_runtime, cancel_wake_runtime } from "../build_common/cancel_tree_runtime.ts";
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
+import { fiber_mutex } from "../build_common/fiber_mutex.ts";
 import { fiber_runqueue_decls, fiber_runqueue_runtime } from "../build_common/fiber_runqueue.ts";
 import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
@@ -290,7 +291,7 @@ static pthread_cond_t __nomen_pool_cv;
 // worker's wait loop (pool mutex held) when some thread is blocked.
 static void __nomen_deadlock_check(const char *site);
 static int __nomen_deadlock_check_worker(void);
-static void __nomen_future_wait_mode(struct nomen_future *f, int join) {
+static __attribute__((noinline)) void __nomen_future_wait_mode(struct nomen_future *f, int join) {
 	// Inside a fiber: park the fiber instead of blocking the worker thread.
 	// The park happens under the future's mutex (park-before-signal), so a
 	// concurrent completion either sees us on fiber_waiters and schedules
@@ -673,7 +674,7 @@ static void *__nomen_detached_run(void *p) {
 static void __nomen_daemon_exit(void) {
 	if (__atomic_load_n(&__nomen_detached_live, __ATOMIC_SEQ_CST) > 0) exit(0);
 }
-static void __nomen_task_detach(struct nomen_closure *task, unsigned long long *cell) {
+static __attribute__((noinline)) void __nomen_task_detach(struct nomen_closure *task, unsigned long long *cell) {
 	struct nomen_detached_start *d =
 		(struct nomen_detached_start *)malloc(sizeof(struct nomen_detached_start));
 	d->task = task;
@@ -827,7 +828,7 @@ static void __nomen_fiber_wake_waiters(struct nomen_fiber *w) {
 // PARKED happens under the future's mutex — park-before-signal — so a
 // concurrent __nomen_future_complete either has us on fiber_waiters (and
 // schedules us) or has already set done (we never park).
-static void __nomen_fiber_park_on_future(struct nomen_future *f, int join) {
+static __attribute__((noinline)) void __nomen_fiber_park_on_future(struct nomen_future *f, int join) {
 	struct nomen_fiber *self = __nomen_current_fiber;
 	pthread_mutex_lock(&f->mu);
 	// Until the task finishes (or this one is cancelled, unless joining): a
@@ -904,7 +905,7 @@ static void __nomen_fiber_entry(uint32_t lo, uint32_t hi) {
 // whole list already). Returns 0 when the fiber has been cancelled (it
 // resumes from the park to observe that — the cooperative contract), 1
 // otherwise. Outside a fiber it blocks on the condvar exactly as before.
-static int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *cv) {
+static __attribute__((noinline)) int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *cv) {
 	if (__nomen_cancelled()) return 0;
 	struct nomen_fiber *self = __nomen_current_fiber;
 	if (!self) {
@@ -968,95 +969,7 @@ static void __nomen_fiber_waitq_wake(struct nomen_fiber **head) {
 	}
 }
 ${channel_set_runtime("static ")}static void __nomen_fiber_yield(void);
-// Nomen Mutex layout — one allocation handed to the Mutex class raw bodies
-// (which call the helpers below; the class never dereferences the handle
-// itself). wmu guards the fiber wait list and is deliberately NOT the lock:
-// a holder may park mid-critical-section, and a waiter must be able to
-// register on the wait list without blocking behind it. Defined under a
-// guard because the runtime header and the Mutex class body compile into
-// the same TU in single-TU builds.
-#ifndef NOMEN_MUTEX_STRUCT
-#define NOMEN_MUTEX_STRUCT
-struct nomen_mutex {
-	pthread_mutex_t mu;   // the lock
-	pthread_mutex_t wmu;  // wait-list guard (held only for bookkeeping)
-	struct nomen_fiber *waiters;
-	void *owner;  // current holder (fiber handle; NULL for a non-fiber task) —
-	              // deadlock-dump diagnostics only, read without its own lock
-};
-#endif
-// Allocate and initialize a Mutex handle (Mutex.#init).
-static void *__nomen_mutex_create(void) {
-	struct nomen_mutex *m = (struct nomen_mutex *)malloc(sizeof(struct nomen_mutex));
-	pthread_mutex_init(&m->mu, NULL);
-	pthread_mutex_init(&m->wmu, NULL);
-	m->waiters = NULL;
-	m->owner = NULL;
-	return m;
-}
-// Unlock and wake fibers parked on the mutex (Mutex.unlock).
-static void __nomen_mutex_unlock_wake(void *mp) {
-	struct nomen_mutex *m = (struct nomen_mutex *)mp;
-	m->owner = NULL;
-	pthread_mutex_unlock(&m->mu);
-	pthread_mutex_lock(&m->wmu);
-	__nomen_fiber_waitq_wake(&m->waiters);
-	pthread_mutex_unlock(&m->wmu);
-}
-// Destroy and free the Mutex handle (Mutex.#destroy).
-static void __nomen_mutex_dispose(void *mp) {
-	struct nomen_mutex *m = (struct nomen_mutex *)mp;
-	pthread_mutex_destroy(&m->mu);
-	pthread_mutex_destroy(&m->wmu);
-	free(m);
-}
-// Lock a Nomen mutex. In cooperative mode a fiber try-locks and yields (the
-// holder runs on this thread). In the threaded model a fiber PARKS on the
-// mutex's wait list instead of blocking its worker; unlock wakes the list.
-// Cancellation while waiting does not return without the lock — the
-// caller's matching unlock would be unsound — so a cancelled waiter keeps
-// waiting (parked, not spinning) and observes the cancel flag at its next
-// checkpoint after acquiring. Non-fibers block on the pthread lock exactly
-// as before.
-static void __nomen_mutex_lock(void *mp) {
-	struct nomen_mutex *m = (struct nomen_mutex *)mp;
-	// Read once: after a park this coroutine may be on another thread (see
-	// __nomen_set_cancel_flag).
-	struct nomen_fiber *self = __nomen_current_fiber;
-	if (self && __nomen_fiber_coop) {
-		while (pthread_mutex_trylock(&m->mu) != 0) {
-			__nomen_fiber_yield();
-		}
-		m->owner = self;
-		return;
-	}
-	if (self) {
-		for (;;) {
-			if (pthread_mutex_trylock(&m->mu) == 0) {
-				m->owner = self;
-				return;
-			}
-			pthread_mutex_lock(&m->wmu);
-			// Re-check under the guard: the holder may have unlocked and
-			// woken (and cleared) the wait list before we registered.
-			if (pthread_mutex_trylock(&m->mu) == 0) {
-				pthread_mutex_unlock(&m->wmu);
-				m->owner = self;
-				return;
-			}
-			// The cv argument is unused here: waitq_park's non-fiber
-			// branch is unreachable (a fiber is parked on this thread).
-			__nomen_fiber_waitq_park(&m->waiters, &m->wmu, NULL);
-			pthread_mutex_unlock(&m->wmu);
-			if (__nomen_cancelled()) {
-				__nomen_fiber_yield();
-			}
-		}
-	}
-	pthread_mutex_lock(&m->mu);
-	m->owner = NULL;
-}
-static void __nomen_fiber_yield(void) {
+${fiber_mutex("static ")}static __attribute__((noinline)) void __nomen_fiber_yield(void) {
 	struct nomen_fiber *self = __nomen_current_fiber;
 	if (!self) return;
 	// A yield is transient (we requeue ourselves immediately); the park
@@ -1084,7 +997,7 @@ static void __nomen_fiber_drain_all(void) {
 static void __nomen_fiber_coop_drain(void) {
 	__nomen_fiber_drain_all();
 }
-static int __nomen_fiber_is_active(void) {
+static __attribute__((noinline)) int __nomen_fiber_is_active(void) {
 	return __nomen_current_fiber != NULL;
 }
 static void __nomen_fiber_set_cooperative(int on) {
@@ -1384,7 +1297,7 @@ static void __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
 // (monotonic ms from __nomen_io_now_ms; 0 waits as long as it takes).
 // Returns 1 when ready, 0 when the current task was cancelled while waiting,
 // and -1 when the deadline passed first.
-static int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
+static __attribute__((noinline)) int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
 	if (__nomen_cancelled()) return 0;
 	if (__nomen_current_fiber) {
 		struct nomen_fiber *self = __nomen_current_fiber;
@@ -1519,7 +1432,7 @@ static void __nomen_deadlock_dump(const char *site) {
 // Commit-point check: a non-fiber thread is about to condvar-wait forever
 // (future mutex held). Fire when the runtime is fully idle with parked
 // fibers; otherwise sleep-and-reverify catches wakes mid-delivery.
-static void __nomen_deadlock_check(const char *site) {
+static __attribute__((noinline)) void __nomen_deadlock_check(const char *site) {
 	if (__nomen_current_fiber) return;
 	int parked = 0;
 	pthread_mutex_lock(&__nomen_pool_mu);

@@ -1,4 +1,4 @@
-// Mutex — pthread-backed lock for shared mutable state.
+// Mutex — a lock for shared mutable state.
 //
 // Default stance in Nomen is "no shared mutable state" — communicate by moving
 // Sendable values (or via Channel<T>). Mutex exists for when you genuinely
@@ -56,8 +56,8 @@ pub mv struct Mutex {
 	pub func lock = (self) {
 	#if META.arch == "c" {
 		#raw {
-			// Coroutines park instead of blocking the worker (both models); other
-			// contexts take the pthread lock directly.
+			// Coroutines park instead of blocking the worker (both models); plain
+			// threads wait on the lock's condition variable.
 			__nomen_mutex_lock((void *)self->handle);
 		}
 	}

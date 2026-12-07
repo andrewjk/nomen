@@ -1,0 +1,39 @@
+import System
+import System::Test
+
+// Regression fixture for the coroutine Mutex in release builds. Each worker
+// holds the lock across a sleep, so contenders park on it and holders resume
+// on whichever worker is free. Release C used to inline the runtime's park
+// helpers into Mutex.lock and reuse a thread-local address cached before a
+// park, reading another worker's current coroutine (NULL) and crashing.
+
+var inside = Atomic<int>()
+var bad = Atomic<int>()
+var done = Atomic<int>()
+
+func worker = (Mutex m, int rounds) {
+	for i of 0..rounds {
+		m.lock()
+		if inside.fetch_add(1) != 0 {
+			bad.fetch_add(1)
+		}
+		Time.sleep_ms(1)
+		inside.fetch_add(-1)
+		m.unlock()
+		done.fetch_add(1)
+	}
+}
+
+pub func test_mutex_park = (ref Tester t) {
+	var m = Mutex()
+	async {
+		for c of 0..6 {
+			Coroutine(worker(m, 10)).start()
+		}
+		for th of 0..2 {
+			Thread(worker(m, 10)).start()
+		}
+	}
+	t.expect(done.load() == 80, "every round should finish")
+	t.expect(bad.load() == 0, "only one task should hold the lock")
+}
