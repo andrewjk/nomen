@@ -5861,11 +5861,14 @@ at the call site — primitives by value, pointers by pointer.
 `Coroutine(fn(args)).start()` is the lightweight sibling of `Thread(...).start()`:
 a `Thread` is an OS thread, a `Coroutine` is not. Same call shape, same
 `Task<T>` handle, but the wrapped call runs on a _stackful coroutine_ — a
-heap-allocated stack (~64 KB) multiplexed over the worker pool. A coroutine
+heap-allocated stack multiplexed over the worker pool. A coroutine
 that waits (`Task.result`, `Task.wait`, `Channel.receive`) **parks**: it frees
 its worker to run other coroutines instead of blocking the thread. Thousands
 of waiting coroutines therefore cost stacks, not threads. The stack has a
-fixed size, so deep recursion or large locals belong on a `Thread`. A coroutine
+fixed size: 1 MB by default, of which only the pages a coroutine touches use
+memory. `Coroutine.set_stack_size(kb)`, called before the first coroutine
+starts, changes it for every coroutine (it returns 0 once one has run); very
+deep recursion still belongs on a `Thread`. A coroutine
 that overflows its stack stops the program with "coroutine stack overflow"; it
 cannot run on into other memory.
 Like `Thread`, the construction is a storable value — and an unstarted one

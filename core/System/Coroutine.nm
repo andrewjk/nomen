@@ -1,7 +1,8 @@
 // Coroutine — a stackful coroutine (ASYNC.md Phase 1). Coroutines multiplex
 // over the worker pool's threads: a parked coroutine frees its worker instead of
-// blocking it, so thousands of waiting tasks cost stacks (~64 KB each), not
-// threads (~MB each).
+// blocking it, so thousands of waiting tasks cost stacks, not threads. A stack
+// is 1 MB of address space (set_stack_size), but only the pages a coroutine
+// touches use memory.
 //
 // `Coroutine(fn(args)).start()` mirrors `Thread(fn(args)).start()` — same eager
 // arg packing into a task closure, same future, same Task<T> handle — but
@@ -263,6 +264,26 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 		#if META.arch == "aarch64" {
 			#raw {
 				bl ___nomen_fiber_set_cooperative
+			}
+		}
+	}
+
+	/**
+	 * Set the stack size of every coroutine, in KB (1024 by default; rounded up to whole 16 KB
+	 * pages). Only pages a coroutine touches use memory, so a larger size costs address space,
+	 * not RAM: raise it for deep recursion, lower it for millions of coroutines. Call it before
+	 * the first coroutine starts; returns 1 if the size was set and 0 if it was too late or `kb`
+	 * is outside 1..1048576.
+	 **/
+	pub func set_stack_size = (int kb, out int) {
+		#if META.arch == "c" {
+			#raw {
+				return __nomen_fiber_set_stack_kb((long long)kb);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				bl ___nomen_fiber_set_stack_kb
 			}
 		}
 	}

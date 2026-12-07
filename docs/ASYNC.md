@@ -95,8 +95,11 @@ targets.
   and registration works through an indirect (e.g. trait-typed) receiver.
 - **`Coroutine`** — stackful coroutines over the worker pool
   (`core/System/Coroutine.nm`). `Coroutine(fn(args)).start()` returns the same
-  `Task<T>` handle as a thread spawn, but the call runs on a ~64 KB
-  coroutine stack (mmap'd above a 64 KB `PROT_NONE` guard region, so an
+  `Task<T>` handle as a thread spawn, but the call runs on a 1 MB
+  coroutine stack (`Coroutine.set_stack_size` before the first spawn; mmap'd
+  with `MAP_NORESERVE`, so only touched pages use memory — measured at one
+  16 KB page per idle coroutine on Apple Silicon, whatever the size — and
+  above a 64 KB `PROT_NONE` guard region, so an
   overflow faults and a SIGSEGV/SIGBUS handler on a per-thread alternate
   signal stack reports "coroutine stack overflow" and exits with code 134 —
   `src/build_common/fiber_stack_guard.ts`); a fiber that waits (`Task.result`/`wait`) **parks** —
@@ -481,6 +484,14 @@ join-before-exit contract holds inside a cancelled task too. `Time.sleep_ms`
 parks a coroutine on the timer (a thread task sleeps in cancel-checked
 slices), so a sleeping task observes cancellation.
 
+A coroutine can resume on a different worker thread than it parked on, and
+compilers compute a thread-local's address once per function (clang does it
+even at -O0). Code that can run across a park therefore reads and writes the
+task thread-locals only through non-inlined helpers (`__nomen_cancelled`,
+`__nomen_set_cancel_flag`, `__nomen_fiber_pause`), or reads them once before
+the first park. Before this rule, a coroutine finishing on a new worker
+cleared the cancel cell of whatever task its first worker was running.
+
 Two distinct concerns, both parameter-free:
 
 ### Resource cleanup is automatic via `#destroy`
@@ -587,11 +598,13 @@ checked borrow (inside a nursery) or a mediated `Mutex`/`Atomic` slot.
 The coroutine-scale arc (fibers, park-aware blocking, the netpoller) is
 shipped; what remains, in rough value order:
 
-- **Coroutine stack growth.** Stacks are fixed at 64 KB (~16k tasks/GB). 8 KB
-  initial stacks with growth need either guard-page SIGSEGV handling
-  (the guard region and fault handler already exist, but reporting an
-  overflow is far from resuming after one) or compiler-inserted stack-limit
-  checks (small codegen change). The scale lever: millions of tasks.
+- **Coroutine stack growth.** Mostly addressed by lazy commit: stacks are 1 MB
+  of address space (configurable) and cost only their touched pages, so a
+  million idle coroutines fit in about 16 GB of RAM (one 16 KB page each).
+  True growth (relocating stacks) needs stack maps and is not planned. On
+  Linux, each stack is two mappings (stack + guard), so
+  `vm.max_map_count` (65530 by default) caps live coroutines near 32k; a
+  slab of stacks per mapping, or dropping the guard, would lift it.
 - **10k-connection acceptance run.** The netpoller is validated to N = 64
   concurrent connections (`test/tcp.test.ts`); the coroutine-scale
   acceptance target has not been attempted.

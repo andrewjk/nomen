@@ -333,7 +333,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// packed args ride in env. Disposal happens at the future's last release.
 	c += `static void ${tramp_name}(struct nomen_closure *_c) {\n`;
 	c += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_c->env;\n`;
-	c += `\t__nomen_current_cancel_flag = a->cancel_flag;\n`;
+	c += `\t__nomen_set_cancel_flag(a->cancel_flag);\n`;
 	if (returns_value) {
 		c += `\t${c_ret_type} _r = ${func_name}(`;
 	} else {
@@ -347,7 +347,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	if (returns_value) {
 		c += `\t*(a->result_slot) = _r;\n`;
 	}
-	c += `\t__nomen_current_cancel_flag = NULL;\n`;
+	c += `\t__nomen_set_cancel_flag(NULL);\n`;
 	c += `\t__nomen_future_complete(a->future);\n`;
 	c += `\t__nomen_future_release(a->future);\n`;
 	c += `}\n`;
@@ -675,7 +675,7 @@ function build_fn_value_ctor_a64(
 	c += `};\n`;
 	c += `static void ${tramp_name}(struct nomen_closure *_c) {\n`;
 	c += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_c->env;\n`;
-	c += `\t__nomen_current_cancel_flag = a->cancel_flag;\n`;
+	c += `\t__nomen_set_cancel_flag(a->cancel_flag);\n`;
 	if (returns_value && fn_sret_wrapper) {
 		c += `\t${c_ret_type} _r = ((${fn_sret_wrapper.type} (*)(void *))a->fn->code)(a->fn->env).v;\n`;
 		c += `\t${result_store}\n`;
@@ -685,7 +685,7 @@ function build_fn_value_ctor_a64(
 	} else {
 		c += `\t((void (*)(void *))a->fn->code)(a->fn->env);\n`;
 	}
-	c += `\t__nomen_current_cancel_flag = NULL;\n`;
+	c += `\t__nomen_set_cancel_flag(NULL);\n`;
 	if (dispose_fn) c += `\t__nomen_closure_dispose(a->fn);\n`;
 	c += `\t__nomen_future_complete(a->future);\n`;
 	c += `\t__nomen_future_release(a->future);\n`;

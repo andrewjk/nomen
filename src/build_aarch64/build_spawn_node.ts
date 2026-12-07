@@ -361,7 +361,8 @@ void __nomen_pool_submit(struct nomen_closure *task) {
 	pthread_mutex_unlock(&__nomen_pool_mu);
 }
 void __nomen_future_cancel(struct nomen_future *f) {
-	if (f->cancel_flag) __atomic_store_n(f->cancel_flag, 1, __ATOMIC_RELEASE);
+	if (f->cancel_flag) __atomic_store_n(f->cancel_flag, 1, __ATOMIC_SEQ_CST);
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 	// A parked fiber is not running, so the flag alone would never be
 	// observed — requeue any fiber waiting on this future so it resumes and
 	// sees the cancellation at its next checkpoint.
@@ -527,7 +528,6 @@ export const FIBER_HEADER_C = `
 #include <stdio.h>
 #include <stddef.h>
 #include <stdlib.h>
-#define NOMEN_FIBER_STACK_SIZE (64 * 1024)
 enum { NOMEN_FIBER_READY, NOMEN_FIBER_RUNNING, NOMEN_FIBER_PARKED, NOMEN_FIBER_DONE };
 // 13 saved words: x19-x28 (callee-saved), x29 (FP), x30 (LR), and SP.
 typedef struct { void *regs[13]; } nomen_fiber_ctx;
@@ -576,10 +576,15 @@ void __nomen_fiber_schedule(struct nomen_fiber *f) {
 	// Only a parked fiber is queued (see the C backend's header): spawn,
 	// yield, and park set PARKED first, so a second wake is a no-op and
 	// stale waitq entries are harmless.
-	if (f->state != NOMEN_FIBER_PARKED) return;
+	pthread_mutex_lock(&__nomen_fq_mu);
+	// Checked under the lock: a cancel (__nomen_cancel_wake_tree) or a
+	// self-requeue may race this wake, and only one may queue the fiber.
+	if (f->state != NOMEN_FIBER_PARKED) {
+		pthread_mutex_unlock(&__nomen_fq_mu);
+		return;
+	}
 	f->state = NOMEN_FIBER_READY;
 	f->next = NULL;
-	pthread_mutex_lock(&__nomen_fq_mu);
 	if (__nomen_fq_tail) __nomen_fq_tail->next = f;
 	else __nomen_fq_head = f;
 	__nomen_fq_tail = f;
@@ -641,9 +646,18 @@ void nomen_fiber_run_body(struct nomen_fiber *self) {
 }
 // Suspend the current fiber: its continuation lands in self->ctx (state is
 // set by the caller BEFORE suspending — see the C backend's FIBER_HEADER).
-void __nomen_fiber_pause(void) {
+__attribute__((noinline)) void __nomen_fiber_pause(void) {
 	struct nomen_fiber *self = __nomen_current_fiber;
 	___nomen_fiber_switch(&self->ctx, __nomen_fiber_ret);
+}
+// Pause for a wait that cancellation interrupts. The caller has just set
+// PARKED; a cancel that set the flag before that saw no parked fiber to wake,
+// so check again (the fences pair with __nomen_future_cancel's) and, if
+// cancelled, queue this fiber so the pause comes straight back.
+static __attribute__((noinline)) void __nomen_fiber_pause_cancellable(void) {
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	if (__nomen_cancelled()) __nomen_fiber_schedule(__nomen_current_fiber);
+	__nomen_fiber_pause();
 }
 // Wake a list of fibers collected by __nomen_future_complete: requeue each
 // onto the run queue. Defined here (not in the pool text) because walking
@@ -670,7 +684,8 @@ static void __nomen_fiber_park_on_future(struct nomen_future *f, int join) {
 		self->park_obj = f;
 		self->state = NOMEN_FIBER_PARKED;
 		pthread_mutex_unlock(&f->mu);
-		__nomen_fiber_pause();
+		if (join) __nomen_fiber_pause();
+		else __nomen_fiber_pause_cancellable();
 		self->park_kind = NULL;
 		pthread_mutex_lock(&f->mu);
 		// Still listed when the wake was not the completion's: unlink.
@@ -751,7 +766,7 @@ int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *cv) {
 	self->park_obj = head;
 	self->state = NOMEN_FIBER_PARKED;
 	pthread_mutex_unlock((pthread_mutex_t *)mu);
-	__nomen_fiber_pause();
+	__nomen_fiber_pause_cancellable();
 	pthread_mutex_lock((pthread_mutex_t *)mu);
 	if (self->park_head) {
 		struct nomen_fiber **p = self->park_head;
@@ -828,23 +843,26 @@ void __nomen_mutex_dispose(void *mp) {
 // waiting rather than returning without the lock.
 void __nomen_mutex_lock(void *mp) {
 	struct nomen_mutex *m = (struct nomen_mutex *)mp;
-	if (__nomen_current_fiber && __nomen_fiber_coop) {
+	// Read once: after a park this coroutine may be on another thread (see
+	// __nomen_set_cancel_flag).
+	struct nomen_fiber *self = __nomen_current_fiber;
+	if (self && __nomen_fiber_coop) {
 		while (pthread_mutex_trylock(&m->mu) != 0) {
 			__nomen_fiber_yield();
 		}
-		m->owner = __nomen_current_fiber;
+		m->owner = self;
 		return;
 	}
-	if (__nomen_current_fiber) {
+	if (self) {
 		for (;;) {
 			if (pthread_mutex_trylock(&m->mu) == 0) {
-				m->owner = __nomen_current_fiber;
+				m->owner = self;
 				return;
 			}
 			pthread_mutex_lock(&m->wmu);
 			if (pthread_mutex_trylock(&m->mu) == 0) {
 				pthread_mutex_unlock(&m->wmu);
-				m->owner = __nomen_current_fiber;
+				m->owner = self;
 				return;
 			}
 			__nomen_fiber_waitq_park(&m->waiters, &m->wmu, NULL);
@@ -909,7 +927,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->stack = __nomen_stack_alloc();
 	// Build the initial frame: 16-byte-aligned top, fiber pointer at [sp],
 	// zeroed callee-saved registers, FP = 0 (ends backtraces), LR = entry.
-	void *stack_top = (void *)((uintptr_t)f->stack + NOMEN_FIBER_STACK_SIZE);
+	void *stack_top = (void *)((uintptr_t)f->stack + __nomen_fiber_stack_size);
 	uintptr_t sp = ((uintptr_t)stack_top) & ~(uintptr_t)15;
 	sp -= 16;
 	*(void **)sp = f;
@@ -1192,7 +1210,7 @@ int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
 		struct nomen_io_waiter *w = __nomen_io_register(fd, want_write, self, deadline);
 		self->park_kind = "io";
 		self->park_obj = (void *)(intptr_t)fd;
-		__nomen_fiber_pause();
+		__nomen_fiber_pause_cancellable();
 		self->park_kind = NULL;
 		__nomen_io_unregister(fd, w);
 		if (__nomen_cancelled()) return 0;

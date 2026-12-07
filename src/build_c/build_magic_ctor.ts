@@ -293,7 +293,7 @@ export function emit_spawn_task_body(
 	// the future's last release (owner_args), not here.
 	header += `static void ${tramp_name}(struct nomen_closure *_c) {\n`;
 	header += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_c->env;\n`;
-	header += `\t__nomen_current_cancel_flag = a->cancel_flag;\n`;
+	header += `\t__nomen_set_cancel_flag(a->cancel_flag);\n`;
 	if (returns_value) {
 		header += `\t${c_ret_type} _r = ${func_name}(`;
 	} else {
@@ -307,7 +307,7 @@ export function emit_spawn_task_body(
 	if (returns_value) {
 		header += `\t*(a->result_slot) = _r;\n`;
 	}
-	header += `\t__nomen_current_cancel_flag = NULL;\n`;
+	header += `\t__nomen_set_cancel_flag(NULL);\n`;
 	header += `\t__nomen_future_complete(a->future);\n`;
 	// The trampoline holds one future reference for the duration of the run —
 	// release it only after signaling, so the future (and the result slot it
@@ -633,14 +633,14 @@ function build_fn_value_ctor(
 	header += `};\n`;
 	header += `static void ${tramp_name}(struct nomen_closure *_c) {\n`;
 	header += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_c->env;\n`;
-	header += `\t__nomen_current_cancel_flag = a->cancel_flag;\n`;
+	header += `\t__nomen_set_cancel_flag(a->cancel_flag);\n`;
 	if (returns_value) {
 		header += `\t${c_ret_type} _r = ((${c_ret_type} (*)(void *))a->fn->code)(a->fn->env);\n`;
 		header += `\t${result_store}\n`;
 	} else {
 		header += `\t((void (*)(void *))a->fn->code)(a->fn->env);\n`;
 	}
-	header += `\t__nomen_current_cancel_flag = NULL;\n`;
+	header += `\t__nomen_set_cancel_flag(NULL);\n`;
 	if (
 		!returns_value ||
 		dup_result ||

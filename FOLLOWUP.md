@@ -1221,3 +1221,14 @@ aarch64 link fails with an undefined `ChannelSet_add_int`. That is why the
 API is `ch.add_to(set)` (a method on the generic `Channel<T>`) rather than
 `set.add(ch)`. Fix direction: emit a System struct's specialized generic
 methods (and only those) into the user TU on both backends.
+
+## Coroutine Mutex: a pthread mutex unlocked from another thread
+
+`__nomen_mutex_lock` (both runtimes' FIBER_HEADER) takes the underlying
+`pthread_mutex_t` with `trylock` on the worker the coroutine is running on.
+If the coroutine then parks while holding the Mutex (waits on a channel, a
+task, a sleep), it can resume on another worker and unlock it there.
+Unlocking a pthread mutex from a thread that does not own it is undefined
+(an error-checking mutex returns EPERM; the default one happens to work on
+macOS and glibc). A fiber-owned mutex should not be a pthread mutex: an
+atomic owner word plus the existing wait list would do.

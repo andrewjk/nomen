@@ -208,7 +208,7 @@ ${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu
 	self->state = NOMEN_FIBER_PARKED;
 	pthread_mutex_unlock((pthread_mutex_t *)mu);
 	__nomen_timer_add(&t);
-	__nomen_fiber_pause();
+	__nomen_fiber_pause_cancellable();
 	pthread_mutex_lock(&__nomen_timer_mu);
 	if (t.linked) {
 		struct nomen_timer **p = &__nomen_timers;

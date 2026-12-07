@@ -39,8 +39,17 @@ static int __nomen_cancel_cell_set(unsigned long long *c) {
 	}
 	return 0;
 }
+// Thread-locals and coroutines: a coroutine may resume on another worker
+// thread, but a compiler may compute a thread-local's address once per
+// function and reuse it after a call that parked (clang does, even at -O0).
+// So code that can run across a park touches the task thread-locals only
+// through these non-inlined functions, which find the address afresh on
+// whichever thread is running.
+static __attribute__((noinline)) void __nomen_set_cancel_flag(unsigned long long *c) {
+	__nomen_current_cancel_flag = c;
+}
 // Whether the running task, or a task above it, has been cancelled.
-static int __nomen_cancelled(void) {
+static __attribute__((noinline)) int __nomen_cancelled(void) {
 	return __nomen_cancel_cell_set(__nomen_current_cancel_flag);
 }
 `;
