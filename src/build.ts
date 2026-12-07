@@ -42,6 +42,7 @@ import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts"
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
+import { keep_slots_in_scratch_lines } from "./build_aarch64/asm_slot_scratch.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
@@ -741,6 +742,9 @@ export default function build(
 		step(keep_leaf_slots_in_registers_lines);
 		step(keep_call_slots_in_registers_lines);
 		step(promote_loop_slots_lines);
+		// Remaining whole-word slots ride a scratch register over their
+		// call-free live ranges (asm_slot_scratch.ts).
+		step(keep_slots_in_scratch_lines);
 		// Copy coalescing + derivation memoization — substitutes read
 		// operands through register copies (the x0 staging protocol's
 		// writeback moves) and deletes redundant receiver-path
@@ -866,6 +870,7 @@ export default function build(
 		step(tail_calls_lines);
 		step(keep_leaf_slots_in_registers_lines);
 		step(keep_call_slots_in_registers_lines);
+		step(keep_slots_in_scratch_lines);
 		step(coalesce_copies_lines);
 		step(eliminate_dead_cycle_moves_lines);
 		step(fold_address_arithmetic_lines);

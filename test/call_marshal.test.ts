@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates";
 import { parse_raw } from "./parse_with_imports";
 
@@ -98,7 +99,11 @@ Console.write("\\{apply(4, multiply)}")
 });
 
 test("slot var args read their slot directly (no x0 round-trip)", () => {
-	const code = compile(`
+	// Slot scratch would move k into a register: this pins the slot read.
+	set_slot_scratch_enabled(false);
+	let code: string;
+	try {
+		code = compile(`
 import System
 
 pub func main = () {
@@ -106,6 +111,9 @@ pub func main = () {
 	Console.write("\\{k + 1}")
 }
 `);
+	} finally {
+		set_slot_scratch_enabled(true);
+	}
 	const main = code.slice(code.indexOf("_main:"), code.indexOf("_string_interpolate"));
 	// k loads straight into the operand register.
 	expect(main).toMatch(/ldr x[0-9]+, \[x29, #[0-9]+\]\n/);

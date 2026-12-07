@@ -113,7 +113,7 @@ function access_bytes(op: string, reg: string): number {
  * Slots whose every access is `str xN|xzr, [x29, #off]` or
  * `ldr xN, [x29, #off]`: no other frame access overlaps their eight bytes.
  */
-function local_slots(lines: string[], body: number, end: number): Local[] {
+export function local_slots(lines: string[], body: number, end: number): Local[] {
 	const plain = new Map<number, number[]>();
 	const other: [number, number][] = [];
 	for (let i = body; i < end; i++) {
@@ -147,7 +147,12 @@ function local_slots(lines: string[], body: number, end: number): Local[] {
  * up into the frame (sp sits below x29 by whatever the code has pushed or
  * reserved, tracked along the text).
  */
-function frame_is_private(lines: string[], start: number, body: number, end: number): boolean {
+export function frame_is_private(
+	lines: string[],
+	start: number,
+	body: number,
+	end: number,
+): boolean {
 	let depth = 0;
 	for (let i = body; i < end; i++) {
 		const t = lines[i].trim();

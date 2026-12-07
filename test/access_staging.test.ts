@@ -3,6 +3,7 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_access_staging_enabled } from "../src/build_aarch64/access_staging";
 import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
+import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_region_pool_enabled } from "../src/build_aarch64/utils/nir_regalloc";
 import { parse_raw } from "./parse_with_imports";
 
@@ -94,6 +95,8 @@ test("kill-switch restores the hoisted-temp slot staging", () => {
 	set_access_staging_enabled(false);
 	// The dead-frame-store pass would delete the never-read staging store.
 	set_fp_dce_enabled(false);
+	// (So would slot scratch: it moves the staging slot into a register.)
+	set_slot_scratch_enabled(false);
 	try {
 		const off = compile(LOAD_LOAD_STORE);
 		const body = first_loop_body(off, "f");
@@ -104,6 +107,7 @@ test("kill-switch restores the hoisted-temp slot staging", () => {
 	} finally {
 		set_access_staging_enabled(true);
 		set_fp_dce_enabled(true);
+		set_slot_scratch_enabled(true);
 	}
 });
 
