@@ -1232,15 +1232,3 @@ Unlocking a pthread mutex from a thread that does not own it is undefined
 (an error-checking mutex returns EPERM; the default one happens to work on
 macOS and glibc). A fiber-owned mutex should not be a pthread mutex: an
 atomic owner word plus the existing wait list would do.
-
-## Coroutine spawn: reuse stacks
-
-Each coroutine spawn maps its stack (`mmap` + a guard `mprotect`) and each
-exit unmaps it (`__nomen_stack_alloc` / `__nomen_stack_free` in
-`src/build_common/fiber_stack_guard.ts`). In a spawn-heavy profile (100k
-short coroutines) `munmap` is the largest single cost after the scheduler
-waits; it also shoots down TLB entries on every worker. A small cache of
-freed stacks (a bounded free list, or one per worker) would skip both
-syscalls for most spawns. A reused stack keeps the pages a previous
-coroutine touched, so the cache should be bounded (or `madvise` freed
-pages) to keep lazy commit's memory win.

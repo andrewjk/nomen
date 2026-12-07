@@ -105,8 +105,11 @@ targets.
   `src/build_common/fiber_stack_guard.ts`); a fiber that waits (`Task.result`/`wait`) **parks** —
   freeing its worker — and the completion wakes it (park-before-signal under
   the future's mutex, kept in a per-future waiter list; the resumer frees
-  the stack at DONE). Like `Thread`, the construction is a storable value
-  with must-start `#destroy`, `.start()` is a real method over the same
+  the stack at DONE). Freed stacks go to a 64-entry cache the next spawn
+  takes from, skipping mmap/mprotect/munmap; everything below a cached
+  stack's top 64 KB is madvise'd back first, so the cache pins at most
+  4 MB however deep its last coroutines recursed. Like `Thread`, the
+  construction is a storable value with must-start `#destroy`, `.start()` is a real method over the same
   seam, and `Coroutine.detach()` is the fire-and-forget form (launch and drop
   the handle). `Coroutine.yield()` yields cooperatively,
   and `Coroutine.is_coroutine()` reports fiber context. (`start_on(buf)`, a

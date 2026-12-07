@@ -18,6 +18,16 @@
  * `MAP_NORESERVE` keeps the reservation out of Linux's overcommit
  * accounting.
  *
+ * Freed stacks go to a small cache (`NOMEN_STACK_CACHE_MAX`) that the next
+ * spawn takes from, skipping the mmap/mprotect/munmap syscalls and the TLB
+ * shootdown munmap costs every worker. The cache is one mutex-guarded array
+ * rather than per-worker lists: a spawn-heavy program usually spawns on one
+ * thread and frees on others. A cached stack keeps the pages its last
+ * coroutine touched, so before caching, everything below the top
+ * `NOMEN_STACK_KEEP` bytes is handed back with madvise — a deep recursion
+ * doesn't pin a megabyte per cached stack, and the cache holds at most
+ * `NOMEN_STACK_CACHE_MAX * NOMEN_STACK_KEEP` of memory.
+ *
  * Needs `struct nomen_fiber` (with `stack`) and
  * `__nomen_current_fiber` declared before it. `linkage` is "static " for
  * the C backend's blob and "" for the aarch64 blob, which exports
@@ -29,6 +39,8 @@ export function fiber_stack_guard(linkage: string): string {
 #include <sys/mman.h>
 #include <unistd.h>
 #define NOMEN_FIBER_GUARD_SIZE (64 * 1024)
+#define NOMEN_STACK_CACHE_MAX 64
+#define NOMEN_STACK_KEEP (64 * 1024)
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
@@ -90,7 +102,21 @@ ${linkage}void __nomen_altstack_ensure(void) {
 	ss.ss_flags = 0;
 	if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
 }
+${linkage}pthread_mutex_t __nomen_stack_cache_mu = PTHREAD_MUTEX_INITIALIZER;
+${linkage}void *__nomen_stack_cache[NOMEN_STACK_CACHE_MAX];
+${linkage}int __nomen_stack_cache_count = 0;
 ${linkage}void *__nomen_stack_alloc(void) {
+	if (__atomic_load_n(&__nomen_stack_cache_count, __ATOMIC_RELAXED) > 0) {
+		void *cached = NULL;
+		pthread_mutex_lock(&__nomen_stack_cache_mu);
+		int n = __nomen_stack_cache_count;
+		if (n > 0) {
+			cached = __nomen_stack_cache[n - 1];
+			__atomic_store_n(&__nomen_stack_cache_count, n - 1, __ATOMIC_RELAXED);
+		}
+		pthread_mutex_unlock(&__nomen_stack_cache_mu);
+		if (cached) return cached;
+	}
 	__nomen_stack_guard_install();
 	__atomic_store_n(&__nomen_fiber_stack_size_fixed, 1, __ATOMIC_RELEASE);
 	size_t total = NOMEN_FIBER_GUARD_SIZE + __nomen_fiber_stack_size;
@@ -103,6 +129,25 @@ ${linkage}void *__nomen_stack_alloc(void) {
 	return base + NOMEN_FIBER_GUARD_SIZE;
 }
 ${linkage}void __nomen_stack_free(void *stack) {
+	if (__atomic_load_n(&__nomen_stack_cache_count, __ATOMIC_RELAXED) < NOMEN_STACK_CACHE_MAX) {
+		if (__nomen_fiber_stack_size > NOMEN_STACK_KEEP) {
+#ifdef MADV_FREE
+			madvise(stack, __nomen_fiber_stack_size - NOMEN_STACK_KEEP, MADV_FREE);
+#else
+			madvise(stack, __nomen_fiber_stack_size - NOMEN_STACK_KEEP, MADV_DONTNEED);
+#endif
+		}
+		int cached = 0;
+		pthread_mutex_lock(&__nomen_stack_cache_mu);
+		int n = __nomen_stack_cache_count;
+		if (n < NOMEN_STACK_CACHE_MAX) {
+			__nomen_stack_cache[n] = stack;
+			__atomic_store_n(&__nomen_stack_cache_count, n + 1, __ATOMIC_RELAXED);
+			cached = 1;
+		}
+		pthread_mutex_unlock(&__nomen_stack_cache_mu);
+		if (cached) return;
+	}
 	munmap((char *)stack - NOMEN_FIBER_GUARD_SIZE, NOMEN_FIBER_GUARD_SIZE + __nomen_fiber_stack_size);
 }
 `;
