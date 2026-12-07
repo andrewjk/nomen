@@ -441,20 +441,22 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   through any opaque callee. By design: no exact tracking is sound here, so
   a guard before the read is the spelling (the same posture as any storage
   an opaque callee can reach).
-- **Guard-fact staleness on unmodeled mutators**: guard-derived bounds on a
-  receiver survive `ref self` calls the model doesn't know (only the exact
-  fact dies); the length-effect model covers List's
-  push/pop/remove_at_or_panic and the count containers' `add` + link
-  setters. Closing that means a mutation-precision pass
-  (refine-vs-invalidate per callee effect) — worth doing only with concrete
-  blocked shapes.
-- **`StableList` is outside the length model**: its `at`/`set`/`truncate`
+- **Guard-fact staleness on unmodeled mutators** (partly closed): an
+  unmodeled `ref self` call on a List, StableList or count container now
+  drops every guard-derived length fact on the receiver (bare, field-path
+  and global), and List's pop erodes globals' facts too. Still open: a
+  USER container's guard facts survive its own mutators (the model only
+  knows the library containers), and so do facts on a list handed to an
+  opaque callee by `ref`. Closing those means declared length effects on
+  the mutator (a postcondition or attribute) — see
+  docs/HARDCODED_NAMES.md §4.
+- **`StableList` has no exact length**: its `at`/`set`/`truncate`
   contracts (`i < self.length`, `n <= self.length`) discharge only from
   guard/range facts — a literal after N pushes ("push a, push b,
-  truncate(1)") cannot be proven, because `is_list_type_name` /
-  `apply_list_length_effect` cover `List` and the count containers, not
-  `StableList` (fresh = 0, push = +1, truncate(n) = exactly n would be the
-  mirror). Callers guard today (`if xs.length > 1 { xs.truncate(1) }`);
+  truncate(1)") cannot be proven, because `record_fresh_list_length` and
+  `known_length` cover `List` and the count containers, not `StableList`
+  (fresh = 0, push = +1, truncate(n) = exactly n would be the mirror; its
+  guard facts already follow push/set/truncate in `apply_list_length_effect`). Callers guard today (`if xs.length > 1 { xs.truncate(1) }`);
   extend the model with the first concrete churn complaint, as with the
   scalar-`set` exemption above.
 

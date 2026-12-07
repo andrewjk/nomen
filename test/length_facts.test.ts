@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
-import parse_with_imports from "./parse_with_imports";
+import parse_with_imports, { parse_program } from "./parse_with_imports";
 
 // Exact-length facts for List<T> (`known_length` flow tracking) and the
 // contract-discharge extensions built on them. The verifier now models the
@@ -159,6 +159,38 @@ describe("List length facts discharge the at() contract", () => {
 	});
 });
 
+describe("StableList guard facts survive growth and set", () => {
+	test("guard>2, push, at(2) still verifies", () => {
+		expect(
+			errors_of(`
+			var xs = StableList<int>()
+			xs.push(1)
+			xs.push(2)
+			xs.push(3)
+			if xs.length > 2 {
+				xs.push(4)
+				var int y = xs.at(2)
+			}
+		`),
+		).toEqual([]);
+	});
+
+	test("guard>2, set, at(2) still verifies", () => {
+		expect(
+			errors_of(`
+			var xs = StableList<int>()
+			xs.push(1)
+			xs.push(2)
+			xs.push(3)
+			if xs.length > 2 {
+				xs.set(0, 9)
+				var int y = xs.at(2)
+			}
+		`),
+		).toEqual([]);
+	});
+});
+
 describe("length facts keep rejecting out-of-bounds shapes", () => {
 	test("at(0) on an empty list is provably unsatisfied", () => {
 		const errs = errors_of(`
@@ -206,6 +238,65 @@ describe("length facts keep rejecting out-of-bounds shapes", () => {
 			var int y = x.at(0)
 		`);
 		expect(errs.join(" ")).toContain("cannot be verified");
+	});
+
+	// A mutator the length model doesn't list may shrink the receiver by any
+	// amount: StableList.truncate(0) leaves no guard fact standing.
+	test("guard>2, StableList truncate, at(2) is rejected", () => {
+		const errs = errors_of(`
+			var xs = StableList<int>()
+			xs.push(1)
+			xs.push(2)
+			xs.push(3)
+			if xs.length > 2 {
+				xs.truncate(0)
+				var int y = xs.at(2)
+			}
+		`);
+		expect(errs.join(" ")).toContain("cannot be verified");
+	});
+
+	test("guard>2 on a field path, truncate, at(2) is rejected", () => {
+		const errs = errors_of(`
+			mv struct Holder {
+				mv xs = StableList<int>()
+			}
+			var h = Holder()
+			h.xs.push(1)
+			h.xs.push(2)
+			h.xs.push(3)
+			if h.xs.length > 2 {
+				h.xs.truncate(0)
+				var int y = h.xs.at(2)
+			}
+		`);
+		expect(errs.length).toBeGreaterThan(0);
+	});
+
+	// Globals keep no exact length, but their guard facts still erode. (A
+	// whole program, so `g` really is a global: the default harness wraps
+	// the snippet in `main`.)
+	test("guard>2 on a global, pop, at(2) is rejected", () => {
+		const program = (body: string) => `
+import System
+
+var List<int> g = List<int>()
+
+func f = () {
+	if g.length > 2 {
+		${body}
+		var int y = g.at(2)
+	}
+}
+
+pub func main = () {
+	f()
+}
+`;
+		const errs = (body: string) => parse_program(program(body)).errors.map((e) => e.message);
+		// The guard alone proves the read; the pop takes that away.
+		expect(errs("")).toEqual([]);
+		expect(errs("g.pop()").join(" ")).toContain("cannot be verified");
 	});
 
 	test("weak guard does not admit a bigger literal index", () => {

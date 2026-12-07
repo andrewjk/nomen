@@ -1717,34 +1717,40 @@ function narrow_lower_bounds(arr?: string[]): string[] | undefined {
 }
 
 /**
- * Model the checked List method's effect on the receiver's exact length
- * (`known_length`) and, for the shrinking mutators, on every length fact
- * derived from the pre-call state.
+ * Model the checked container method's effect on the receiver's exact
+ * length (`known_length`) and on every length fact derived from the
+ * pre-call state (guard bounds on the receiver, path bounds under
+ * `<path>.length`, and length-snapshot aliases).
  *
- * Modeled exactly: push appends one element; pop / remove_at_or_panic
- * remove one (pop on an empty list leaves the length at 0 — the floor).
- * set / set_or_panic / reserve never change the length. Any other
- * `ref self` method is an UNMODELED mutator: the exact-length fact dies
- * (it stays sound), though guard-derived lower bounds keep today's
- * behavior (they already survived calls — see the FOLLOWUP note).
+ * - Grows: List / StableList `push`, and the count containers' `add`. Lower
+ *   bounds stay sound; the exact length (bare locals) goes up by one.
+ * - No change: `set` / `set_or_panic` / `reserve`, and the count
+ *   containers' link setters.
+ * - Shrinks by one: List `pop` / `remove_at_or_panic` — each literal lower
+ *   bound erodes by one, symbolic ones die.
+ * - Anything else on `ref self` (StableList `truncate`, any mutator the
+ *   model doesn't list) may shrink by any amount: every lower bound on the
+ *   receiver's length dies, along with the exact length.
  *
- * Bare-variable receivers get the exact fact (`known_length`). FIELD-PATH
- * receivers (`f.ships`) keep path-keyed GUARD facts (path_bounds under
- * `f.ships.length` on the base variable): the modeled shrinking mutators
- * narrow those entries exactly like the bare branch (a pop erodes each
- * lower bound by one, and length-snapshot aliases of the path follow), so
- * `if f.ships.length > 1 { f.ships.at(0) }` discharges and stays sound
- * across pops — while the exact fact itself stays bare-locals-only.
+ * Bare-variable receivers get the exact fact (`known_length`), and only
+ * for locals: a global's length can change behind the caller's back
+ * through any opaque callee. FIELD-PATH receivers (`f.ships`) and globals
+ * still keep guard facts, so the shrinking effects apply to them too.
  */
 export function apply_list_length_effect(
 	self_path: string | undefined,
 	target_type_name: string | undefined,
-	func: { name: string; params: { is_self_param?: boolean; type: { is_ref?: boolean } }[] },
+	func: {
+		name: string;
+		params: { is_self_param?: boolean; is_ref?: boolean; type: { is_ref?: boolean } }[];
+	},
 	status: CheckStatus,
 ) {
 	if (!self_path || self_path === "?") return;
 	const count_container = is_count_container_name(target_type_name);
-	if (!is_list_type_name(target_type_name) && !count_container) return;
+	const stable_list = is_stable_list_type_name(target_type_name);
+	const list = is_list_type_name(target_type_name);
+	if (!list && !stable_list && !count_container) return;
 	const self_param = func.params[0];
 	if (!self_param?.is_self_param) return;
 	const dotted = self_path.includes(".");
@@ -1752,82 +1758,50 @@ export function apply_list_length_effect(
 		(v) => v.name === (dotted ? self_path.split(".")[0] : self_path),
 	);
 	if (!decl) return;
-	// Exact tracking is LOCALS-only (see record_fresh_list_length): a
-	// global's length can change behind the caller's back through any
-	// opaque callee, so its facts stay guard-derived.
-	if (decl.is_global) return;
+	const exact = !dotted && !decl.is_global;
+	const len_path = `${self_path}.${count_container ? "count" : "length"}`;
 
-	if (dotted) {
-		// Path-keyed guard facts: only the shrinking mutators need modeling
-		// (a shrink erodes every lower bound by one); push keeps lower
-		// bounds sound (growth), set/reserve change nothing, and unmodeled
-		// mutators keep the documented today-posture (bounds survive).
-		if (func.name === "pop" || func.name === "remove_at_or_panic") {
-			const len_path = `${self_path}.length`;
-			const pb = decl.path_bounds?.get(len_path);
-			if (pb) {
-				pb.lower = narrow_lower_bounds(pb.lower);
-				pb.lower_inclusive = narrow_lower_bounds(pb.lower_inclusive);
-				if (pb.range_lower !== undefined) {
-					pb.range_lower = pb.range_lower > 1 ? pb.range_lower - 1 : undefined;
-				}
-			}
-			invalidate_token_facts(len_path, status);
-			for (const v of status.values) {
-				if (v.alias_of && v.alias_of.startsWith(`${self_path}.`)) {
-					v.lower_bound_exprs = narrow_lower_bounds(v.lower_bound_exprs);
-					v.lower_bound_inclusive_exprs = narrow_lower_bounds(v.lower_bound_inclusive_exprs);
-					v.lower_bound_expr = undefined;
-					if (v.range_lower !== undefined) {
-						v.range_lower = v.range_lower > 1 ? v.range_lower - 1 : undefined;
-					}
-				}
-			}
+	// Erode every length fact derived before the call: `shrink` maps a
+	// lower-bound list to what survives (one-step narrowing, or nothing).
+	const erode = (shrink: (arr?: string[]) => string[] | undefined, by_one: boolean) => {
+		const lower_range = (r: number | undefined) =>
+			by_one && r !== undefined && r > 1 ? r - 1 : undefined;
+		if (!dotted) {
+			decl.lower_bound_exprs = shrink(decl.lower_bound_exprs);
+			decl.lower_bound_inclusive_exprs = shrink(decl.lower_bound_inclusive_exprs);
+			decl.lower_bound_expr = undefined;
+			decl.range_lower = lower_range(decl.range_lower);
 		}
-		return;
-	}
-
-	if (func.name === "push" || (count_container && func.name === "add")) {
-		if (decl.known_length !== undefined) decl.known_length += 1;
-		return;
-	}
-
-	if (func.name === "pop" || func.name === "remove_at_or_panic") {
-		if (decl.known_length !== undefined) {
-			decl.known_length = Math.max(0, decl.known_length - 1);
-		}
-		// A shrinking call invalidates every lower bound proven before it:
-		// decrement literal bounds by one (dropping the trivial < 1 floor),
-		// drop symbolic ones, and sweep facts referencing the path on other
-		// values (e.g. a `var n = x.length` alias). Without this, a
-		// `if x.length > 1 { x.pop(); x.at(1) }` shape verifies against a
-		// stale fact and reads out of bounds at runtime.
-		decl.lower_bound_exprs = narrow_lower_bounds(decl.lower_bound_exprs);
-		decl.lower_bound_inclusive_exprs = narrow_lower_bounds(decl.lower_bound_inclusive_exprs);
-		decl.lower_bound_expr = undefined;
-		if (decl.range_lower !== undefined) {
-			decl.range_lower = decl.range_lower > 1 ? decl.range_lower - 1 : undefined;
-		}
-		const len_path = `${self_path}.length`;
 		const pb = decl.path_bounds?.get(len_path);
 		if (pb) {
-			pb.lower = narrow_lower_bounds(pb.lower);
-			pb.lower_inclusive = narrow_lower_bounds(pb.lower_inclusive);
-			if (pb.range_lower !== undefined) {
-				pb.range_lower = pb.range_lower > 1 ? pb.range_lower - 1 : undefined;
-			}
+			pb.lower = shrink(pb.lower);
+			pb.lower_inclusive = shrink(pb.lower_inclusive);
+			pb.range_lower = lower_range(pb.range_lower);
 		}
 		invalidate_token_facts(len_path, status);
 		for (const v of status.values) {
 			if (v.alias_of && v.alias_of.startsWith(`${self_path}.`)) {
-				v.lower_bound_exprs = narrow_lower_bounds(v.lower_bound_exprs);
-				v.lower_bound_inclusive_exprs = narrow_lower_bounds(v.lower_bound_inclusive_exprs);
+				v.lower_bound_exprs = shrink(v.lower_bound_exprs);
+				v.lower_bound_inclusive_exprs = shrink(v.lower_bound_inclusive_exprs);
 				v.lower_bound_expr = undefined;
-				if (v.range_lower !== undefined) {
-					v.range_lower = v.range_lower > 1 ? v.range_lower - 1 : undefined;
-				}
+				v.range_lower = lower_range(v.range_lower);
 			}
 		}
+	};
+
+	const grows = func.name === "push" || (count_container && func.name === "add");
+	if (grows && (list || stable_list || count_container)) {
+		if (exact && decl.known_length !== undefined) decl.known_length += 1;
+		return;
+	}
+
+	if (list && (func.name === "pop" || func.name === "remove_at_or_panic")) {
+		if (exact && decl.known_length !== undefined) {
+			decl.known_length = Math.max(0, decl.known_length - 1);
+		}
+		// Without this, a `if x.length > 1 { x.pop(); x.at(1) }` shape
+		// verifies against a stale fact and reads out of bounds at runtime.
+		erode(narrow_lower_bounds, true);
 		return;
 	}
 
@@ -1844,10 +1818,20 @@ export function apply_list_length_effect(
 		return; // link rewires never change the node count
 	}
 
-	// Any other `ref self` method is an unmodeled mutator.
-	if (self_param.type?.is_ref) {
-		decl.known_length = undefined;
+	// Any other `ref self` method is an unmodeled mutator: it may shrink
+	// the receiver by any amount (StableList.truncate(0)), so no length
+	// fact from before the call survives.
+	// (`ref self` carries its ref-ness on the param; the Type is the struct.)
+	if (self_param.is_ref || self_param.type?.is_ref) {
+		if (exact) decl.known_length = undefined;
+		erode(() => undefined, false);
 	}
+}
+
+/** StableList and its monomorphizations. Outside the exact-length model
+ *  (no fresh = 0 fact), but its mutators still erode guard facts. */
+function is_stable_list_type_name(name: string | undefined): boolean {
+	return !!name && (name === "StableList" || name.startsWith("StableList_"));
 }
 
 /**

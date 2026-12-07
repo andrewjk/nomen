@@ -12,7 +12,7 @@ field names, `"match"`/`"spawn"` as node types) is left out below.
 
 Each finding is graded:
 
-- **Fine** — the name *is* the contract: a trait method, an operator
+- **Fine** — the name _is_ the contract: a trait method, an operator
   overload, or a documented intrinsic.
 - **Brittle** — works today, but a new library method with the same meaning
   and a different name (`to_int_array`, `last`, `clear`) is silently treated
@@ -22,19 +22,19 @@ Each finding is graded:
 
 ## 1. Ownership of a call's result decided by method name — Brittle/Unsound
 
-The biggest cluster. Whether a call's result is a *borrow of the receiver's
-storage* or a *fresh owned value* drives destroys, frees and copy insertion,
+The biggest cluster. Whether a call's result is a _borrow of the receiver's
+storage_ or a _fresh owned value_ drives destroys, frees and copy insertion,
 and it is decided from a list of names:
 
-| Where | Names |
-|---|---|
+| Where                                                                           | Names                                                                                                       |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `build_common/string_return_analysis.ts:38` `is_container_borrow_accessor_name` | `at`, `at_or`, `at_or_panic`, `at_or_null`, `first`, `slice`, `get_or`, `get_or_panic`, `load`, `load_tail` |
-| `build_common/string_return_analysis.ts:111` `is_call_site_borrow_accessor` | `at`, `first`, `load` (a *different*, shorter list) |
-| `build_common/string_return_analysis.ts:62` `is_library_container_get` | `get`, admitted by receiver type `Map`/`List`/`Buffer`/`StableList`/`HandleBuffer`/`Arena` |
-| `build_common/destroy_analysis.ts:379` `is_pure_borrow_element_load` | the first list again, minus `load_tail` (a third copy) |
-| `build_common/element_copy.ts:96` `is_array_element_read_value` | `at`, `at_or_panic`, `first`, `last` (a fourth list; `last` isn't in the others) |
-| `check/check_declaration_node.ts:1780,1813` | `at_or_panic`/`at_or`/`at_or_null` → `slot_ptr`; `at`/`get_or_panic` → `slot_ptr`/`get_ptr` |
-| `build_common/scan_force_heap_strings.ts:171` | `to_string` always yields a heap string |
+| `build_common/string_return_analysis.ts:111` `is_call_site_borrow_accessor`     | `at`, `first`, `load` (a _different_, shorter list)                                                         |
+| `build_common/string_return_analysis.ts:62` `is_library_container_get`          | `get`, admitted by receiver type `Map`/`List`/`Buffer`/`StableList`/`HandleBuffer`/`Arena`                  |
+| `build_common/destroy_analysis.ts:379` `is_pure_borrow_element_load`            | the first list again, minus `load_tail` (a third copy)                                                      |
+| `build_common/element_copy.ts:96` `is_array_element_read_value`                 | `at`, `at_or_panic`, `first`, `last` (a fourth list; `last` isn't in the others)                            |
+| `check/check_declaration_node.ts:1780,1813`                                     | `at_or_panic`/`at_or`/`at_or_null` → `slot_ptr`; `at`/`get_or_panic` → `slot_ptr`/`get_ptr`                 |
+| `build_common/scan_force_heap_strings.ts:171`                                   | `to_string` always yields a heap string                                                                     |
 
 Problems:
 
@@ -54,18 +54,18 @@ What would replace it: the signature already distinguishes some of this.
 `mv out T` is owned (`owned_return`), and `out view T` (`List.slice`) is a
 borrow. The gap is a plain `out T` from a container accessor, which today
 means "borrow" for library containers and "owned" for user code. A return
-mode that says *borrow* (e.g. `out ref T` / `out view T` for element
+mode that says _borrow_ (e.g. `out ref T` / `out view T` for element
 accessors, or an `@borrows` attribute) would let every list above become one
 check on `resolved_function.return_type`.
 
 ## 2. Fresh-array results decided by name — Brittle (the `to_array` case)
 
-| Where | What |
-|---|---|
+| Where                                                  | What                                                                                 |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | `build_common/element_copy.ts:42` `is_array_copy_call` | `to_array` on a `List` receiver; `copy` / `add` / `mul` with arity 0/1/1 on an array |
-| `build_common/element_copy.ts:69` `is_array_with_call` | `with` with 2 params |
-| `check/check_access_node.ts:1357` | the element-copyability error for `copy` and `to_array` only |
-| `check/check_function_call.ts:363,377` | the same error for `Array.copy` and `Array.with` |
+| `build_common/element_copy.ts:69` `is_array_with_call` | `with` with 2 params                                                                 |
+| `check/check_access_node.ts:1357`                      | the element-copyability error for `copy` and `to_array` only                         |
+| `check/check_function_call.ts:363,377`                 | the same error for `Array.copy` and `Array.with`                                     |
 
 `is_array_copy_call` already half-does the right thing — it checks
 `resolved_function.return_type.is_array` — but only after the name gate. A
@@ -75,7 +75,7 @@ wouldn't get its elements destroyed like `to_array`'s.
 Replacement: "a call (not a borrow accessor, see §1) whose resolved return
 type is a heap array owns its elements" is a type rule; the name gate can go.
 The copyability error ("would share the elements' heap memory") likewise
-belongs to *any* library function that byte-copies elements, which could be
+belongs to _any_ library function that byte-copies elements, which could be
 marked on the declaration rather than listed.
 
 ## 3. Array-length inference re-derived by name — Brittle
@@ -94,7 +94,14 @@ pub func to_array = (self, out Array<T>: out.length == self.length)   // List
 Evaluating the `out.length == …` postcondition generically would cover all
 four (and any future one) and delete the special cases.
 
-## 4. Length tracking: mutators listed by name — Unsound
+## 4. Length tracking: mutators listed by name — Unsound (fixed for the library containers)
+
+> **Fixed:** an unlisted `ref self` mutator on a List, StableList or count
+> container now drops every guard-derived length fact on the receiver, and
+> globals' facts erode too. The `truncate` shape below now reports
+> "Parameter constraint cannot be verified". User containers are still
+> outside the model (see FOLLOWUP.md). The text below describes the
+> behaviour before the fix.
 
 `check/utils/flow_bounds.ts:1746–1850` (`apply_list_length_effect`) keeps an
 exact length for `List`/`StableList`/`LinkedList`/`Tree` locals and proven
@@ -129,7 +136,7 @@ treated as length properties (`:13`, `:138`, `:413`, `:1139`, `:1368`), and
 `is_count_container_name` (`:1662`) naming `LinkedList` and `Tree`.
 
 Replacement: the safe default for an unlisted `ref self` mutator is to drop
-*all* length facts on the receiver, not just the exact length. Longer term,
+_all_ length facts on the receiver, not just the exact length. Longer term,
 a postcondition on the mutator (`push`: `self.length == old.length + 1`) or
 an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 
