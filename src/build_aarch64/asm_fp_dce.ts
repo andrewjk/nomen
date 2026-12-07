@@ -823,6 +823,111 @@ function fold_vector_copies(m: ChunkModel, deleted: boolean[]): Map<number, stri
 	return out;
 }
 
+/**
+ * F4: FP frame slots in dead FP registers. A whole-word slot (every access
+ * a single 8-byte `str`/`ldr` of a d- or x-register at its exact offset,
+ * at least one of them a d-register, below the lowest escape) that is not
+ * live at entry rides a caller-saved FP register R over its live range —
+ * the lines after which the slot is live — when no call or unparsed line
+ * sits on the range, R is live after none of them, and none of them names
+ * R in any spelling (lane writes and accumulators write without killing).
+ * Live stores become `fmov dR, src`, loads `fmov dst, dR`; a store nothing
+ * reads goes. Unrolled copies spill their float locals this way, and the
+ * staging folds then forward the fmovs.
+ */
+let fp_slot_promotion_on = true;
+
+/** Kill-switch for F4 (shape tests that pin the allocator's slot traffic). */
+export function set_fp_slot_promotion_enabled(enabled: boolean): void {
+	fp_slot_promotion_on = enabled;
+}
+
+const FP_SCRATCH = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 7, 6, 5, 4];
+const SLOT_STR_RE = /^(?:str|stur) ([dx]\d+|xzr), \[x29, #(\d+)\]$/;
+const SLOT_LDR_RE = /^(?:ldr|ldur) ([dx]\d+), \[x29, #(\d+)\]$/;
+
+function promote_fp_slots(m: ChunkModel, deleted: boolean[]): Map<number, string> {
+	const out = new Map<number, string>();
+	if (!fp_slot_promotion_on || !m.track_slots || m.blocks.length === 0) return out;
+	// Per granule: its accesses, or null once anything else touches it.
+	const acc = new Map<number, { i: number; st: boolean; reg: string }[] | null>();
+	for (let i = 0; i < m.lines.length; i++) {
+		if (m.kind[i] !== "instr" || deleted[i]) continue;
+		const e = m.effects[i];
+		if (!e) continue;
+		const t = m.lines[i].trim();
+		const sm = SLOT_STR_RE.exec(t);
+		const lm = sm ? null : SLOT_LDR_RE.exec(t);
+		const plain = sm ?? lm;
+		for (const r of [e.use_slot, e.kill_slot]) {
+			if (!r) continue;
+			for (const g of granules_overlapping(r)) {
+				if (plain && Number(plain[2]) === g * 8 && r[1] === 8) {
+					const list = acc.get(g);
+					if (list === null) continue;
+					const entry = { i, st: !!sm, reg: plain[1] };
+					if (list) {
+						if (!list.some((x) => x.i === i)) list.push(entry);
+					} else acc.set(g, [entry]);
+				} else {
+					acc.set(g, null);
+				}
+			}
+		}
+	}
+	let after: (Live | null)[] | null = null;
+	let live_in: Live[] | null = null;
+	const taken = new Map<number, Set<number>>();
+	for (const [g, list] of acc) {
+		if (!list || !list.some((x) => x.reg.startsWith("d"))) continue;
+		if ((g + 1) * 8 > m.escape_from) continue;
+		const bit = m.granule.get(g);
+		if (bit === undefined) continue;
+		after ??= live_after(m, deleted);
+		live_in ??= block_live_in(m, deleted);
+		if (live_in[0].has(bit)) continue;
+		const range: number[] = [];
+		let ok = true;
+		for (let i = 0; i < m.lines.length && ok; i++) {
+			const la = after[i];
+			if (!la || !la.has(bit)) continue;
+			range.push(i);
+			const p = m.parsed[i];
+			if (!p || p.op === "bl" || p.op === "blr" || p.op === "svc" || p.op === "ret") ok = false;
+		}
+		if (!ok || range.length === 0) continue;
+		const own = new Set(list.map((x) => x.i));
+		const r = FP_SCRATCH.find((u) => {
+			const busy = taken.get(u);
+			for (const i of range) {
+				if (busy?.has(i)) return false;
+				if (after![i]!.has(u)) return false;
+				if (own.has(i)) continue;
+				if (text_fp_units(m.lines[i]).includes(u)) return false;
+			}
+			return true;
+		});
+		if (r === undefined) continue;
+		const set = taken.get(r) ?? new Set<number>();
+		for (const i of range) set.add(i);
+		taken.set(r, set);
+		const live_set = new Set(range);
+		for (const x of list) {
+			const indent = m.lines[x.i].match(/^\s*/)?.[0] ?? "";
+			if (x.st) {
+				if (!live_set.has(x.i)) {
+					deleted[x.i] = true;
+					continue;
+				}
+				out.set(x.i, `${indent}fmov d${r}, ${x.reg}`);
+			} else {
+				out.set(x.i, `${indent}fmov ${x.reg}, d${r}`);
+			}
+		}
+	}
+	return out;
+}
+
 function split_operands(text: string, op: string): { indent: string; args: string[] } {
 	const indent = text.match(/^\s*/)?.[0] ?? "";
 	const body = text.trim().slice(op.length).trim();
@@ -858,6 +963,8 @@ function optimize_chunk(chunk: string): string {
 		const rewrites = fold(m, deleted);
 		if (rewrites.size === 0)
 			for (const [k, t] of fold_vector_copies(m, deleted)) rewrites.set(k, t);
+		if (rewrites.size === 0 && !changed)
+			for (const [k, t] of promote_fp_slots(m, deleted)) rewrites.set(k, t);
 		if (rewrites.size > 0) {
 			changed = true;
 			for (const [i, t] of rewrites) {

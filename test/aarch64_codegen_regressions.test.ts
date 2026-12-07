@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_fp_slot_promotion_enabled } from "../src/build_aarch64/asm_fp_dce";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
 
@@ -208,7 +209,15 @@ pub func main = () {
 `;
 
 	test("float params promote into the float pool, not the int pool", () => {
-		const code = compile(FLOAT_PARAM_SHAPE);
+		// The late FP slot promotion would move these slots into registers
+		// too; the allocator's own choice is what this pins.
+		set_fp_slot_promotion_enabled(false);
+		let code: string;
+		try {
+			code = compile(FLOAT_PARAM_SHAPE);
+		} finally {
+			set_fp_slot_promotion_enabled(true);
+		}
 		const fn = code.slice(code.indexOf("\nmbrot:"), code.indexOf("\n_main:"));
 		// cr (slot #0) and ci (slot #8) must be claimed by the FLOAT pool: their
 		// loop-entry cache fills are FP loads into claimed d-registers.

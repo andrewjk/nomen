@@ -317,3 +317,79 @@ test("d4-d7 are dead at ret (no HFA returns past four members)", () => {
 	// d3 may still carry a four-member HFA return.
 	expect(out).toContain("fadd v3.2d, v1.2d, v2.2d");
 });
+
+// F4: FP frame slots ride a dead caller-saved FP register over their
+// call-free live range.
+const LEAF = ["f:", "stp x29, x30, [sp, #-16]!", "sub sp, sp, #32", "mov x29, sp"];
+const LEAF_END = ["add sp, sp, #32", "ldp x29, x30, [sp], #16", "ret"];
+
+test("a spilled float reloaded before any call rides v16", () => {
+	const out = run([
+		...LEAF,
+		"ldr d0, [x0]",
+		"str d0, [x29, #8]",
+		"fmul d1, d0, d0",
+		"ldr d2, [x29, #8]",
+		"fadd d0, d1, d2",
+		...LEAF_END,
+	]);
+	expect(out.join("\n")).not.toContain("[x29, #8]");
+	expect(out.join("\n")).toMatch(/d16/);
+});
+
+test("a float slot live across a call stays in the frame", () => {
+	const out = run([
+		...LEAF,
+		"ldr d0, [x0]",
+		"str d0, [x29, #8]",
+		"bl g",
+		"ldr d1, [x29, #8]",
+		"fadd d0, d0, d1",
+		...LEAF_END,
+	]);
+	expect(out).toContain("str d0, [x29, #8]");
+});
+
+test("a register named on the range is skipped (lane writes kill nothing)", () => {
+	const out = run([
+		...LEAF,
+		"ldr d0, [x0]",
+		"str d0, [x29, #8]",
+		"ldr d16, [x1]",
+		"mov v16.d[1], v0.d[0]",
+		"str q16, [x2]",
+		"ldr d2, [x29, #8]",
+		"fadd d0, d0, d2",
+		...LEAF_END,
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("[x29, #8]");
+	expect(text).toMatch(/fmov d17, d0|d17/);
+	expect(text).toContain("mov v16.d[1], v0.d[0]");
+});
+
+test("a GPR-staged float slot converts through fmov", () => {
+	const out = run([
+		...LEAF,
+		"ldr d0, [x0]",
+		"fmov x3, d0",
+		"str x3, [x29, #8]",
+		"fmul d0, d0, d0",
+		"ldr d1, [x29, #8]",
+		"fadd d0, d0, d1",
+		...LEAF_END,
+	]);
+	expect(out.join("\n")).not.toContain("[x29, #8]");
+});
+
+test("a float slot read before any store stays", () => {
+	const out = run([
+		...LEAF,
+		"ldr d1, [x29, #8]",
+		"fadd d1, d1, d1",
+		"str d1, [x29, #8]",
+		"ldr d0, [x29, #8]",
+		...LEAF_END,
+	]);
+	expect(out).toContain("ldr d1, [x29, #8]");
+});
