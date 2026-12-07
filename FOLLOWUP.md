@@ -125,9 +125,9 @@ Nursery cancel/timeout wakes a parked fiber and the fiber exits
 cooperatively by polling `Task.current_cancelled()` at its checkpoints —
 or by `Channel.receive` returning the zero value once cancelled.
 
-A task that NEVER observes cancellation (one long
-unobservable raw sleep, a tight CAS loop, a raw blocking FFI call) now
-hangs its nursery's join instead of corrupting memory — the
+A task that NEVER observes cancellation (a long raw blocking call such
+as a `nanosleep` in a raw body, a tight CAS loop, a raw blocking FFI call)
+now hangs its nursery's join instead of corrupting memory — the
 join-before-exit contract holds, liveness doesn't. The full fix is the
 kill trampoline: push a teardown frame onto the parked stack, switch to
 it, and let normal scope-exit `#destroy` unwinding run every live frame.

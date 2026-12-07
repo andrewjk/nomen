@@ -179,7 +179,7 @@ ${linkage}int __nomen_timers_pending(void) {
 // __nomen_fiber_waitq_park with a deadline (monotonic ms). Returns 0 when
 // cancelled, 1 when woken, 2 when the deadline passed first.
 ${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu, void *cv, long long deadline) {
-	if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+	if (__nomen_cancelled()) return 0;
 	long long left = deadline - __nomen_timer_now_ms();
 	if (left <= 0) return 2;
 	struct nomen_fiber *self = __nomen_current_fiber;
@@ -189,7 +189,7 @@ ${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu
 		struct timespec ts;
 		__nomen_timer_abs(&ts, left < 100 ? left : 100);
 		pthread_cond_timedwait((pthread_cond_t *)cv, (pthread_mutex_t *)mu, &ts);
-		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+		if (__nomen_cancelled()) return 0;
 		return __nomen_timer_now_ms() >= deadline ? 2 : 1;
 	}
 	struct nomen_timer t;
@@ -203,7 +203,7 @@ ${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu
 	self->wait_next = *head;
 	*head = self;
 	self->park_head = head;
-	self->park_kind = cv ? "channel" : "mutex";
+	self->park_kind = cv ? "channel" : "sleep";
 	self->park_obj = head;
 	self->state = NOMEN_FIBER_PARKED;
 	pthread_mutex_unlock((pthread_mutex_t *)mu);
@@ -232,8 +232,39 @@ ${linkage}int __nomen_fiber_waitq_park_until(struct nomen_fiber **head, void *mu
 	}
 	self->wait_next = NULL;
 	self->park_kind = NULL;
-	if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+	if (__nomen_cancelled()) return 0;
 	return fired ? 2 : 1;
+}
+// Time.sleep_ms: a coroutine parks on the timer (its worker runs other
+// fibers meanwhile); a thread task sleeps in slices of at most 100 ms. Either
+// way, a cancelled task stops sleeping early. Cooperative mode and code
+// outside any task sleep the plain way.
+${linkage}void __nomen_sleep_ms(unsigned long long ms) {
+	if (__nomen_current_fiber && !__nomen_fiber_coop) {
+		pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+		struct nomen_fiber *head = NULL;
+		long long deadline = __nomen_timer_now_ms() + (long long)ms;
+		pthread_mutex_lock(&mu);
+		// 1: woken before the deadline with nothing to wake for — park again.
+		while (__nomen_fiber_waitq_park_until(&head, (void *)&mu, NULL, deadline) == 1) {
+		}
+		pthread_mutex_unlock(&mu);
+		pthread_mutex_destroy(&mu);
+		return;
+	}
+	if (__nomen_current_cancel_flag) {
+		long long deadline = __nomen_timer_now_ms() + (long long)ms;
+		for (;;) {
+			if (__nomen_cancelled()) return;
+			long long left = deadline - __nomen_timer_now_ms();
+			if (left <= 0) return;
+			if (left > 100) left = 100;
+			struct timespec ts = {(time_t)(left / 1000), (long)(left % 1000) * 1000000};
+			nanosleep(&ts, NULL);
+		}
+	}
+	struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
+	nanosleep(&ts, NULL);
 }
 // The index of a watched channel holding a message (scanning from the one
 // after the last pick, so no channel starves), -1 when every watched channel

@@ -1,0 +1,82 @@
+/**
+ * Cancellation that reaches the whole task tree, shared by the C and aarch64
+ * runtimes (both spliced into their POOL_HEADER / FIBER_HEADER texts).
+ *
+ * A task's cancel cell is three words: { flag, parent cell, refs }. The
+ * parent is the cell of the task that constructed this one
+ * (`__nomen_current_cancel_flag` at construction; NULL outside any task),
+ * so cancelling a task is seen by everything it started, and by what those
+ * started in turn: a cancel check walks the chain up. A cell holds a
+ * reference on its parent, so the chain stays readable even when a parent
+ * task finishes (and releases its own future) before a descendant does.
+ */
+
+/** The cell helpers: spliced right after `__nomen_current_cancel_flag`. */
+export function cancel_cell_runtime(): string {
+	return `// A new task's cancel cell { flag, parent cell, refs }, parented on the
+// constructing task's cell.
+static unsigned long long *__nomen_cancel_cell_new(void) {
+	unsigned long long *c = (unsigned long long *)malloc(3 * sizeof(unsigned long long));
+	unsigned long long *parent = __nomen_current_cancel_flag;
+	c[0] = 0;
+	c[1] = (unsigned long long)parent;
+	c[2] = 1;
+	if (parent) __atomic_fetch_add(&parent[2], 1, __ATOMIC_SEQ_CST);
+	return c;
+}
+// Drop a reference to a cell; the last one frees it and drops its parent's.
+static void __nomen_cancel_cell_release(unsigned long long *c) {
+	while (c && __atomic_sub_fetch(&c[2], 1, __ATOMIC_ACQ_REL) == 0) {
+		unsigned long long *parent = (unsigned long long *)c[1];
+		free(c);
+		c = parent;
+	}
+}
+// Whether a cell, or any cell above it, has been cancelled.
+static int __nomen_cancel_cell_set(unsigned long long *c) {
+	for (; c; c = (unsigned long long *)c[1]) {
+		if (__atomic_load_n(&c[0], __ATOMIC_ACQUIRE)) return 1;
+	}
+	return 0;
+}
+// Whether the running task, or a task above it, has been cancelled.
+static int __nomen_cancelled(void) {
+	return __nomen_cancel_cell_set(__nomen_current_cancel_flag);
+}
+`;
+}
+
+/**
+ * The wake half: spliced after the fiber registry and run queue. A cancelled
+ * task's fiber, and every descendant's, may be parked; requeue each so it
+ * resumes and observes the cancellation. It runs under the run-queue mutex,
+ * which also guards the all-fibers registry, so no fiber is freed mid-walk
+ * (the runner unlinks a finished fiber under the same mutex before freeing
+ * it). Every park re-checks its condition on resume and unlinks itself, so
+ * waking a fiber from any wait is safe.
+ */
+export function cancel_wake_runtime(): string {
+	return `static void __nomen_cancel_wake_tree(unsigned long long *cell) {
+	int woke = 0;
+	pthread_mutex_lock(&__nomen_fq_mu);
+	for (struct nomen_fiber *f = __nomen_fiber_all; f; f = f->all_next) {
+		if (f->state != NOMEN_FIBER_PARKED || !f->owning_future) continue;
+		unsigned long long *c = f->owning_future->cancel_flag;
+		while (c && c != cell) c = (unsigned long long *)c[1];
+		if (!c) continue;
+		f->state = NOMEN_FIBER_READY;
+		f->next = NULL;
+		if (__nomen_fq_tail) __nomen_fq_tail->next = f;
+		else __nomen_fq_head = f;
+		__nomen_fq_tail = f;
+		woke = 1;
+	}
+	pthread_mutex_unlock(&__nomen_fq_mu);
+	if (woke) {
+		pthread_mutex_lock(&__nomen_pool_mu);
+		pthread_cond_broadcast(&__nomen_pool_cv);
+		pthread_mutex_unlock(&__nomen_pool_mu);
+	}
+}
+`;
+}

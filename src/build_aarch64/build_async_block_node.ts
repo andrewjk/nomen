@@ -201,7 +201,7 @@ export function emit_nursery_join_a64(status: BuildStatus, id: number, label_pre
 		// (FOLLOWUP.md), not a soundness hole.
 		emit_asm(status, `bl ___nomen_future_cancel\n`);
 		emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`);
-		emit_asm(status, `bl ___nomen_future_wait\n`);
+		emit_asm(status, `bl ___nomen_future_join\n`);
 	} else if (deadline_off !== undefined) {
 		emit_asm(status, `ldr x1, [x29, #${deadline_off}]\n`);
 		emit_asm(status, `bl ___nomen_future_timedwait\n`);
@@ -213,9 +213,9 @@ export function emit_nursery_join_a64(status: BuildStatus, id: number, label_pre
 		emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`); // reload future
 		emit_asm(status, `bl ___nomen_future_cancel\n`);
 		emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`);
-		emit_asm(status, `bl ___nomen_future_wait\n`);
+		emit_asm(status, `bl ___nomen_future_join\n`);
 	} else {
-		emit_asm(status, `bl ___nomen_future_wait\n`);
+		emit_asm(status, `bl ___nomen_future_join\n`);
 	}
 	emit_asm(status, `${loop_release}:\n`);
 	// Load future pointer again for release.

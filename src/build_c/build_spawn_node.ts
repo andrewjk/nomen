@@ -1,3 +1,4 @@
+import { cancel_cell_runtime, cancel_wake_runtime } from "../build_common/cancel_tree_runtime.ts";
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
 import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
@@ -226,7 +227,7 @@ void __nomen_channel_send_closed_abort(void) {
 	abort();
 }
 static __thread unsigned long long *__nomen_current_cancel_flag = NULL;
-// Coroutine runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
+${cancel_cell_runtime()}// Coroutine runtime (ASYNC.md Phase 1). The pool and the fiber scheduler
 // share one header text: this block owns the future machinery and declares
 // the fiber seam; FIBER_HEADER (appended immediately after) defines the
 // scheduler. A worker drains runnable fibers between pool tasks, so a
@@ -265,8 +266,9 @@ struct nomen_future {
 // here — after struct nomen_future is complete — so the prototypes bind to
 // the file-scope type.
 static void __nomen_fiber_schedule(struct nomen_fiber *f);
-static void __nomen_fiber_park_on_future(struct nomen_future *f);
+static void __nomen_fiber_park_on_future(struct nomen_future *f, int join);
 static void __nomen_fiber_wake_waiters(struct nomen_fiber *w);
+static void __nomen_cancel_wake_tree(unsigned long long *cell);
 static void __nomen_fiber_coop_drain(void);
 // Tentative; the fiber header defines it with an initializer.
 static int __nomen_fiber_coop;
@@ -287,13 +289,13 @@ static pthread_cond_t __nomen_pool_cv;
 // worker's wait loop (pool mutex held) when some thread is blocked.
 static void __nomen_deadlock_check(const char *site);
 static int __nomen_deadlock_check_worker(void);
-static void __nomen_future_wait(struct nomen_future *f) {
+static void __nomen_future_wait_mode(struct nomen_future *f, int join) {
 	// Inside a fiber: park the fiber instead of blocking the worker thread.
 	// The park happens under the future's mutex (park-before-signal), so a
 	// concurrent completion either sees us on fiber_waiters and schedules
 	// us, or is already done and we return immediately.
 	if (__nomen_current_fiber) {
-		__nomen_fiber_park_on_future(f);
+		__nomen_fiber_park_on_future(f, join);
 		return;
 	}
 	// Cooperative mode: no worker threads exist, so pending fibers are the
@@ -301,7 +303,7 @@ static void __nomen_future_wait(struct nomen_future *f) {
 	if (__nomen_fiber_coop) __nomen_fiber_coop_drain();
 	pthread_mutex_lock(&f->mu);
 	while (!f->done) {
-		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) {
+		if (!join && __nomen_cancelled()) {
 			pthread_mutex_unlock(&f->mu);
 			return;
 		}
@@ -318,6 +320,17 @@ static void __nomen_future_wait(struct nomen_future *f) {
 		pthread_mutex_unlock(&__nomen_pool_mu);
 	}
 	pthread_mutex_unlock(&f->mu);
+}
+// Task.wait / Task.result: a cancelled task stops waiting (it observes the
+// cancellation instead).
+static void __nomen_future_wait(struct nomen_future *f) {
+	__nomen_future_wait_mode(f, 0);
+}
+// A nursery join waits for the task to finish even when the joining task is
+// cancelled: the join-before-exit contract. The children are descendants, so
+// that cancellation has reached them too.
+static void __nomen_future_join(struct nomen_future *f) {
+	__nomen_future_wait_mode(f, 1);
 }
 // Mark the future done and wake every fiber parked on it. Called by the
 // generated trampolines (and future-release paths) instead of the inline
@@ -338,7 +351,7 @@ static int __nomen_future_timedwait(struct nomen_future *f, long long deadline_m
 	pthread_mutex_lock(&f->mu);
 	if (deadline_ms < 0) {
 		while (!f->done) {
-			if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) {
+			if (__nomen_cancelled()) {
 				pthread_mutex_unlock(&f->mu);
 				return 0;
 			}
@@ -363,7 +376,7 @@ static int __nomen_future_timedwait(struct nomen_future *f, long long deadline_m
 	ts.tv_sec = (time_t)(deadline_ms / 1000);
 	ts.tv_nsec = (long)((deadline_ms % 1000) * 1000000);
 	while (!f->done) {
-		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) {
+		if (__nomen_cancelled()) {
 			pthread_mutex_unlock(&f->mu);
 			return 0;
 		}
@@ -384,7 +397,7 @@ static void __nomen_future_release(struct nomen_future *f) {
 	if (last) {
 		pthread_mutex_destroy(&f->mu);
 		pthread_cond_destroy(&f->cv);
-		free(f->cancel_flag);
+		__nomen_cancel_cell_release(f->cancel_flag);
 		// An unconsumed fat-string result: free the buffer the trampoline
 		// stored (race-mode and fire-and-forget tasks never hand it to a
 		// consumer). Every consumer path zeroes the cell first — result()
@@ -519,7 +532,7 @@ static void __nomen_pool_submit(struct nomen_closure *task) {
 // is done, 0 if the deadline hit. Polls every 1ms — the latency/cost
 // tradeoff favors simplicity over a signaling mechanism.
 static void __nomen_future_cancel(struct nomen_future *f) {
-	if (f->cancel_flag) *(f->cancel_flag) = 1;
+	if (f->cancel_flag) __atomic_store_n(f->cancel_flag, 1, __ATOMIC_RELEASE);
 	// A parked fiber is not running, so the flag alone would never be
 	// observed — requeue any fiber waiting on this future so it resumes and
 	// sees the cancellation at its next checkpoint. (The C backend's pool
@@ -532,7 +545,7 @@ static void __nomen_future_cancel(struct nomen_future *f) {
 	// The fiber that owns this task may be parked on a primitive waitq
 	// (Channel.receive); schedule it so it resumes and observes the flag.
 	// schedule() only queues PARKED fibers, so a double wake is harmless.
-	if (f->owning_fiber) __nomen_fiber_schedule(f->owning_fiber);
+	if (f->cancel_flag) __nomen_cancel_wake_tree(f->cancel_flag);
 }
 // Non-blocking completion peek (Task.is_done): 1 once the future's task has
 // finished, 0 while it may still be running (and for a NULL — a consumed or
@@ -714,6 +727,9 @@ struct nomen_fiber {
 	// queues itself, a park unlocks first), so another worker can pop it
 	// while its context is half-saved; run_here waits for this to clear.
 	int on_worker;
+	// Future-waiter link (fiber_waiters), apart from the run-queue link: a
+	// cancel may requeue a fiber while it is still on a future's list.
+	struct nomen_fiber *fwait_next;
 };
 ${fiber_stack_guard("static ")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
@@ -758,7 +774,7 @@ static struct nomen_fiber *__nomen_fiber_try_pop(void) {
 	pthread_mutex_unlock(&__nomen_fq_mu);
 	return f;
 }
-// Suspend the current fiber: its continuation lands in f->ctx and the
+${cancel_wake_runtime()}// Suspend the current fiber: its continuation lands in f->ctx and the
 // runner's frame resumes. The state is set by the caller BEFORE suspending
 // (PARKED under the future's mutex for park-before-signal; DONE in the
 // entry trampoline; the runner frees DONE fibers when it observes them).
@@ -771,8 +787,8 @@ static void __nomen_fiber_pause(void) {
 // the list needs the full nomen_fiber type.
 static void __nomen_fiber_wake_waiters(struct nomen_fiber *w) {
 	while (w) {
-		struct nomen_fiber *next = w->next;
-		w->next = NULL;
+		struct nomen_fiber *next = w->fwait_next;
+		w->fwait_next = NULL;
 		__nomen_fiber_schedule(w);
 		w = next;
 	}
@@ -782,21 +798,28 @@ static void __nomen_fiber_wake_waiters(struct nomen_fiber *w) {
 // PARKED happens under the future's mutex — park-before-signal — so a
 // concurrent __nomen_future_complete either has us on fiber_waiters (and
 // schedules us) or has already set done (we never park).
-static void __nomen_fiber_park_on_future(struct nomen_future *f) {
+static void __nomen_fiber_park_on_future(struct nomen_future *f, int join) {
 	struct nomen_fiber *self = __nomen_current_fiber;
 	pthread_mutex_lock(&f->mu);
-	if (f->done) {
+	// Until the task finishes (or this one is cancelled, unless joining): a
+	// cancel elsewhere in the tree may requeue this fiber meanwhile.
+	while (!f->done && (join || !__nomen_cancelled())) {
+		self->fwait_next = f->fiber_waiters;
+		f->fiber_waiters = self;
+		self->park_kind = "future";
+		self->park_obj = f;
+		self->state = NOMEN_FIBER_PARKED;
 		pthread_mutex_unlock(&f->mu);
-		return;
+		__nomen_fiber_pause();
+		self->park_kind = NULL;
+		pthread_mutex_lock(&f->mu);
+		// Still listed when the wake was not the completion's: unlink.
+		struct nomen_fiber **p = &f->fiber_waiters;
+		while (*p && *p != self) p = &(*p)->fwait_next;
+		if (*p) *p = self->fwait_next;
+		self->fwait_next = NULL;
 	}
-	self->next = f->fiber_waiters;
-	f->fiber_waiters = self;
-	self->park_kind = "future";
-	self->park_obj = f;
-	self->state = NOMEN_FIBER_PARKED;
 	pthread_mutex_unlock(&f->mu);
-	__nomen_fiber_pause();
-	self->park_kind = NULL;
 }
 static void __nomen_fiber_entry(uint32_t lo, uint32_t hi);
 // Run a fiber on the calling thread until it suspends or finishes. Counted
@@ -856,7 +879,7 @@ static void __nomen_fiber_entry(uint32_t lo, uint32_t hi) {
 // resumes from the park to observe that — the cooperative contract), 1
 // otherwise. Outside a fiber it blocks on the condvar exactly as before.
 static int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *cv) {
-	if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+	if (__nomen_cancelled()) return 0;
 	struct nomen_fiber *self = __nomen_current_fiber;
 	if (!self) {
 		// A plain thread task: block in bounded slices so a cancellation it
@@ -865,7 +888,7 @@ static int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *c
 		// unbounded cond_wait here would hold the task's future past the
 		// nursery join's grace period while the block exit tears the
 		// channel down under the still-blocked task.
-		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+		if (__nomen_cancelled()) return 0;
 		struct timespec ts;
 		clock_gettime(CLOCK_REALTIME, &ts);
 		ts.tv_nsec += 100 * 1000 * 1000;
@@ -874,7 +897,7 @@ static int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *c
 			ts.tv_nsec -= 1000000000L;
 		}
 		pthread_cond_timedwait((pthread_cond_t *)cv, (pthread_mutex_t *)mu, &ts);
-		return __nomen_current_cancel_flag && *__nomen_current_cancel_flag ? 0 : 1;
+		return __nomen_cancelled() ? 0 : 1;
 	}
 	self->wait_next = *head;
 	*head = self;
@@ -902,7 +925,7 @@ static int __nomen_fiber_waitq_park(struct nomen_fiber **head, void *mu, void *c
 	}
 	self->wait_next = NULL;
 	self->park_kind = NULL;
-	return __nomen_current_cancel_flag && *__nomen_current_cancel_flag ? 0 : 1;
+	return __nomen_cancelled() ? 0 : 1;
 }
 // Wake every fiber parked on a wait queue. The caller holds the primitive's
 // mutex (the same one the parkers released). Schedule() is idempotent, so a
@@ -996,7 +1019,7 @@ static void __nomen_mutex_lock(void *mp) {
 			// branch is unreachable (a fiber is parked on this thread).
 			__nomen_fiber_waitq_park(&m->waiters, &m->wmu, NULL);
 			pthread_mutex_unlock(&m->wmu);
-			if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) {
+			if (__nomen_cancelled()) {
 				__nomen_fiber_yield();
 			}
 		}
@@ -1048,6 +1071,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->state = NOMEN_FIBER_PARKED;   // schedule() queues PARKED fibers
 	f->next = NULL;
 	f->wait_next = NULL;
+	f->fwait_next = NULL;
 	f->park_head = NULL;
 	f->park_kind = NULL;             // parked-without-a-kind = transient
 	f->park_obj = NULL;
@@ -1328,7 +1352,7 @@ static void __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
 // Returns 1 when ready, 0 when the current task was cancelled while waiting,
 // and -1 when the deadline passed first.
 static int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
-	if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+	if (__nomen_cancelled()) return 0;
 	if (__nomen_current_fiber) {
 		struct nomen_fiber *self = __nomen_current_fiber;
 		// Park BEFORE registering: the poller can fire as soon as the fd is
@@ -1344,7 +1368,7 @@ static int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
 		__nomen_fiber_pause();
 		self->park_kind = NULL;
 		__nomen_io_unregister(fd, w);
-		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+		if (__nomen_cancelled()) return 0;
 		return w->timed_out ? -1 : 1;
 	}
 	struct pollfd p;
@@ -1360,7 +1384,7 @@ static int __nomen_io_wait_until(int fd, int want_write, long long deadline) {
 		}
 		int r = poll(&p, 1, slice);
 		if (r > 0) return 1;
-		if (__nomen_current_cancel_flag && *__nomen_current_cancel_flag) return 0;
+		if (__nomen_cancelled()) return 0;
 	}
 }
 // Wait with no deadline: 1 when ready, 0 when cancelled.

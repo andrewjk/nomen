@@ -97,32 +97,20 @@ pub struct Time {
 	}
 
 	/**
-	 * Pause the calling task for `ms` milliseconds.
+	 * Pause the calling task for `ms` milliseconds. Inside a coroutine it parks, so its worker
+	 * runs other coroutines meanwhile. A cancelled task stops sleeping early.
 	 **/
-	// Uses nanosleep, so it is not capped at the 32-bit usleep range.
+	// The runtime sleep (src/build_common/channel_set_runtime.ts) parks a
+	// coroutine on the timer and sleeps a thread in cancel-checked slices.
 	pub func sleep_ms = (uint64 ms) {
 		#if META.arch == "c" {
 			#raw {
-				struct timespec ts;
-				ts.tv_sec = ms / 1000;
-				ts.tv_nsec = (long)(ms % 1000) * 1000000;
-				nanosleep(&ts, NULL);
+				__nomen_sleep_ms(ms);
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				sub sp, sp, #16
-				mov x1, #1000
-				udiv x2, x0, x1
-				msub x3, x2, x1, x0
-				str x2, [sp, #0]
-				mul x3, x3, x1
-				mul x3, x3, x1
-				str x3, [sp, #8]
-				mov x0, sp
-				mov x1, #0
-				bl _nanosleep
-				add sp, sp, #16
+				bl ___nomen_sleep_ms
 			}
 		}
 	}

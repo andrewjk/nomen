@@ -478,8 +478,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		status.code += `\tmemset(_result_ptr, 0, 16);\n`;
 	}
 	status.code += `\t_args->result_slot = _result_ptr;\n`;
-	status.code += `\tunsigned long long *_cancel_ptr = (unsigned long long *)malloc(sizeof(unsigned long long));\n`;
-	status.code += `\t*_cancel_ptr = 0;\n`;
+	status.code += `\tunsigned long long *_cancel_ptr = __nomen_cancel_cell_new();\n`;
 	status.code += `\t_args->cancel_flag = _cancel_ptr;\n`;
 	status.code += `\tstruct nomen_future *_future = (struct nomen_future *)malloc(sizeof(struct nomen_future));\n`;
 	status.code += `\tpthread_mutex_init(&_future->mu, NULL);\n`;
@@ -684,8 +683,7 @@ function build_fn_value_ctor(
 	}
 	status.code += `\t${slot_c_type} *_result_ptr = (${slot_c_type} *)${returns_value ? `malloc(sizeof(${slot_c_type}))` : "malloc(16)"};\n`;
 	status.code += `\tmemset(_result_ptr, 0, ${returns_value ? `sizeof(${slot_c_type})` : "16"});\n`;
-	status.code += `\tunsigned long long *_cancel_ptr = (unsigned long long *)malloc(sizeof(unsigned long long));\n`;
-	status.code += `\t*_cancel_ptr = 0;\n`;
+	status.code += `\tunsigned long long *_cancel_ptr = __nomen_cancel_cell_new();\n`;
 	status.code += `\tstruct nomen_future *_future = (struct nomen_future *)malloc(sizeof(struct nomen_future));\n`;
 	status.code += `\tpthread_mutex_init(&_future->mu, NULL);\n`;
 	status.code += `\tpthread_cond_init(&_future->cv, NULL);\n`;

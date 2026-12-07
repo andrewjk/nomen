@@ -469,8 +469,17 @@ async pool {
 ## Cancellation
 
 Cancellation is **ambient**, not threaded through parameters. A task queries
-its own cancellation state via `Task.current_cancelled()`; the nursery
-propagates cancellation down the task tree automatically.
+its own cancellation state via `Task.current_cancelled()`; cancellation
+reaches the whole task tree automatically.
+
+Each task's cancel cell records the cell of the task that constructed it
+(`src/build_common/cancel_tree_runtime.ts`), so a cancel check walks the
+chain up, and `__nomen_future_cancel` requeues every parked fiber below the
+cancelled task. A cancelled task's `result()`/`wait()` stops waiting, but a
+nursery join (`__nomen_future_join`) waits for its tasks regardless — the
+join-before-exit contract holds inside a cancelled task too. `Time.sleep_ms`
+parks a coroutine on the timer (a thread task sleeps in cancel-checked
+slices), so a sleeping task observes cancellation.
 
 Two distinct concerns, both parameter-free:
 

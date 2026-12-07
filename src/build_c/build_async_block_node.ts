@@ -143,7 +143,7 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_p
 		// Cancel anything still running, then wait+release with a generous
 		// extended deadline so cancelled tasks actually exit before release.
 		status.code += `\t\t__nomen_future_cancel(_f);\n`;
-		status.code += `\t\t__nomen_future_wait(_f);\n`;
+		status.code += `\t\t__nomen_future_join(_f);\n`;
 	} else if (deadline_var) {
 		status.code += `\t\tint _done = __nomen_future_timedwait(_f, ${deadline_var});\n`;
 		status.code += `\t\tif (!_done) {\n`;
@@ -157,10 +157,10 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_p
 		// cancellation hangs the join, which is the documented
 		// kill-trampoline gap (FOLLOWUP.md), not a soundness hole.
 		status.code += `\t\t\t__nomen_future_cancel(_f);\n`;
-		status.code += `\t\t\t__nomen_future_wait(_f);\n`;
+		status.code += `\t\t\t__nomen_future_join(_f);\n`;
 		status.code += `\t\t}\n`;
 	} else {
-		status.code += `\t\t__nomen_future_wait(_f);\n`;
+		status.code += `\t\t__nomen_future_join(_f);\n`;
 	}
 	status.code += `\t\t__nomen_future_release(_f);\n`;
 	status.code += `\t}\n`;

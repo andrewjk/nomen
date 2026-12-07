@@ -5967,9 +5967,9 @@ received inside the block, or the consumer passed in.
 
 A nursery can have a timeout: `async(timeout = N) { ... }` where `N` is the
 timeout in milliseconds. The deadline is computed before the nursery body
-runs. When the deadline expires, remaining tasks are cancelled cooperatively
-(their `cancel_flag` is set), and the nursery waits briefly for them to observe
-the cancellation before joining.
+runs. When the deadline expires, remaining tasks are cancelled cooperatively,
+along with every task they started, and the nursery waits for them to observe
+the cancellation and finish.
 
 ```
 async(timeout = 500) {
@@ -6090,6 +6090,12 @@ pub mv struct Task<T> : Awaitable {
 - `current_cancelled()` (static) returns whether the currently-running task
   has been asked to cancel. Returns `false` when called from outside any
   spawned task (e.g. the main thread).
+
+Cancelling a task also cancels every task it started, and every task those
+started: `current_cancelled()` is true inside all of them. A cancelled task
+that waits on a task's `result()` or `wait()` stops waiting (it gets the zero
+value), but its nurseries still wait for their own tasks to finish before the
+block exits. `Time.sleep_ms` in a cancelled task returns early.
 
 Cancellation is cooperative — the runtime never preempts. Long-running tasks
 poll `current_cancelled()` at their own checkpoints:

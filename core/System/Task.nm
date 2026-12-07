@@ -289,12 +289,12 @@ pub mv struct Task<T> : Awaitable {
 	pub func current_cancelled = (out bool) {
 		#if META.arch == "c" {
 			#raw {
-				return __nomen_current_cancel_flag && *__nomen_current_cancel_flag;
+				return __nomen_cancelled();
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw("c") {
-				return __nomen_current_cancel_flag && *__nomen_current_cancel_flag;
+				return __nomen_cancelled();
 			}
 		}
 	}
