@@ -1149,3 +1149,15 @@ fmsub computes `d2 - d0*dN = zi*zi - zr*zr`, the negation of the source
 (FMSUB is `a - n*m`; `n*m - a` is FNMSUB). It shows with or without the
 new forwarding passes. Check it with a runtime test under `fast_math`
 before changing the contraction.
+
+## aarch64: explicit `inline` splice mishandles `mv` scalar params
+
+Marking `Map.add` (`ref self { keys, used, values }, mv TK key, TV amount`)
+as `pub inline func` makes knucleotide segfault on aarch64. In the spliced
+`count_all`, the moved `int` key is read as an address (`ldr x2, [x23]`
+where x23 holds the key value), and the body runs out of frame slots
+instead of registers. The auto-inline gate rejects `is_moved` params, so
+only explicit `inline` reaches this. Fixing the splice for moved scalars
+would let `Map.add`'s hit path inline into hot loops: C inlines it into
+`count_all` and runs knucleotide at ~25 instructions per window against
+aarch64's ~50 with the call.
