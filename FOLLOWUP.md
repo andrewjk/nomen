@@ -1030,3 +1030,112 @@ compiles on aarch64 but the link fails: the interpolation calls an undefined
 It should be a compile error (a function value has no `to_string`), or
 interpolate as something defined. Seen while writing
 `test/asm_copy_rebind.test.ts`.
+
+## Packed structs and odd-width integers
+
+Nomen's integers stop at the 8/16/32/64-bit sizes, and `bitset` only covers
+flags, so tagged pointers, NaN boxing and other compact layouts mean hand-
+written shifts and masks over a `uint64`. Zig's packed structs with
+arbitrary-width integers (`u3`, `u61`) express these directly; the Rust
+equivalent needs bitfield crates, and zackoverflow's "Zig vs Rust in 2026"
+names this as a Zig advantage (an Objective-C tagged NSNumber pointer read
+cleanly as a packed struct, but took raw shifts and masks in Rust).
+
+A possible shape:
+
+```
+packed struct Tagged {
+    var uint3 tag
+    var uint61 payload
+}
+```
+
+lowering to a single backing integer (here `uint64`) with field reads and
+writes compiled to shift/mask sequences on both backends, and `as` casts to
+and from the backing integer for interop. Open questions: whether odd-width
+integers exist outside packed structs (arithmetic, overflow rules, literal
+coercion), field ordering (LSB-first like Zig), the backing type's maximum
+width, how `META.size_of`/`offset_of` report bit fields, and whether
+`#for` reflection exposes bit offsets. Needs parser, checker, both backends,
+the JS backend, tree-sitter grammar and SPEC coverage.
+
+## Loops as values: `break` with a value and a loop `else`
+
+`break` carries no value and `for`/`while` have no `else`, so "find the first
+match" needs a nullable variable plus a flag or an early `return` — the shape
+where "forgot to set it" and off-by-one bugs live. Zig lets a loop yield a
+value through `break` and gives it an `else` arm that runs when the loop ends
+without breaking (matklad, "Zig's Lovely Syntax"). It fits Nomen's existing
+`->`/`let` branch values:
+
+```
+const hit = for b of boxes {
+    if b.contains(p) {
+        break b
+    }
+} else -> null
+```
+
+Open questions: the loop's value type is the join of every `break` value and
+the `else` arm (a `null` arm makes it nullable); whether a value loop without
+an `else` is an error (like a `switch` expression without `case _`); whether
+`while` gets the same form; how a moved (`mv`) break value is owned and
+destroyed on the paths that don't take it. Needs checker, both backends, the
+JS backend, tree-sitter grammar and SPEC coverage. Pairs with labeled breaks
+(next section), which could carry a value too.
+
+## Labeled `break` / `continue`
+
+There's no way to leave or continue an outer loop from an inner one, so nested
+loops need a flag or a helper function. Zig spells it `break :outer` on a
+labeled loop. A possible Nomen shape (syntax not settled):
+
+```
+outer: for row of grid {
+    for cell of row {
+        if cell == target {
+            break outer
+        }
+    }
+}
+```
+
+Auto-free already cleans up intermediate scopes on `break`/`continue`; a
+labeled jump must run the destroys of every scope it leaves, not just the
+innermost loop's. Small on its own; if loop values (previous section) land,
+`break outer value` should work too.
+
+## Errors in generic bodies don't name the call that caused them
+
+A type argument that doesn't fit a generic function is reported inside the
+body, with nothing pointing at the call:
+
+```
+func describe_all<T> = (T a, T b, out string) {
+    return a.to_string() + ", " + b.to_string()
+}
+
+describe_all(Cat(), Cat())   // the bad call (line 13)
+```
+
+reports `Function not found: Cat.to_string` at line 8 only. In a large or
+agent-written program that sends the reader to the wrong place (Renato
+Athaydes, "Zig comptime: does anything come close?", makes the same point
+about Zig vs Rust). Errors raised while checking a specialized generic body
+should carry a note naming the instantiation, e.g. `note: instantiated with
+T = Cat at main.nm:13:24` — the pattern `#for` already uses ("note: spawned
+by '#for' at …"). Nested instantiations should chain the notes. Small, and
+it helps every generic, bounded or not.
+
+## Trait bounds on generic function type parameters
+
+Only struct type parameters may carry trait bounds (docs/GENERICS.md); a
+generic function's `T` is unconstrained, so a misfit surfaces inside the
+body (previous section). Allowing `func describe_all<T: Stringable> = ...`
+would check conformance at the call ("Cat does not conform to Stringable",
+at the call site) and check the body against the trait's methods once,
+independent of any instantiation. Reuses the struct-parameter bound check;
+open questions are `+`-joined multiple bounds (as on structs), bounds on
+`type T` parameters, and whether the body may still call methods outside the
+bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
+tree-sitter coverage.
