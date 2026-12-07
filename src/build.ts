@@ -43,6 +43,7 @@ import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_fun
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
+import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
 import { keep_slots_in_scratch_lines } from "./build_aarch64/asm_slot_scratch.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
@@ -953,6 +954,9 @@ export default function build(
 		// into their neighbours (see asm_copy_fold.ts).
 		// Reloads of single-store frame slots across labels take a register
 		// that still holds the value (see asm_slot_copies.ts).
+		// A pushed value that is a fresh frame-slot reload pops as a reload
+		// of the slot instead (asm_slot_push.ts).
+		step(rewrite_slot_pushes_lines);
 		step(slot_copies_lines);
 		step(forward_stores_to_loads_lines);
 		step(copy_fold_lines);
