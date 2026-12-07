@@ -199,3 +199,22 @@ Console.write("\\{a.total} \\{a.count} \\{sb.length()} \\{m.length} \\{m.get_or(
 		"44850 300 300 40 491",
 	);
 });
+
+test("global copy prop -- a shifted-register operand reads the copy's source", () => {
+	const out = code(
+		global_copy_prop_lines(
+			func([
+				"mov x9, x20",
+				"mov x3, #0",
+				"L.loop:",
+				"add x7, x9, x3, lsl #6",
+				"ldr x2, [x7, #8]",
+				"add x3, x3, #1",
+				"cmp x3, #5",
+				"b.lt L.loop",
+			]),
+		),
+	);
+	// (x20 is itself a copy of x1, so the chain may resolve to x1)
+	expect(out.join("\n")).toMatch(/add x7, x(1|20), x3, lsl #6/);
+});

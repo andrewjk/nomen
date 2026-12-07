@@ -45,7 +45,7 @@ test("repeated .at(i) reads pin one element address and reuse it", () => {
 	const fn = code.slice(code.indexOf("\nsum_pairs:"), code.indexOf("\n_main:"));
 	// Exactly one fill: the pinned element address (pow2 struct size → the
 	// shifted-register add form).
-	const fills = fn.match(/add x\d+, x9, x1, lsl #\d+/g) ?? [];
+	const fills = fn.match(/add x\d+, x\d+, x\d+, lsl #\d+/g) ?? [];
 	expect(fills).toHaveLength(1);
 	const reg = fills[0]!.split(",")[0]!.replace("add ", "");
 	// Both field loads ride the SAME pinned register — no second address
@@ -98,7 +98,7 @@ pub func main = () {}
 	const fn = code.slice(code.indexOf("\ntail_read:"), code.indexOf("\n_main:"));
 	// The loop's `j += 1` update invalidates the pinned address, so the
 	// post-loop access must derive a fresh one: two fill sites in the text.
-	const fills = fn.match(/add x\d+, x9, x1, lsl #\d+/g) ?? [];
+	const fills = fn.match(/add x\d+, x\d+, x\d+, lsl #\d+/g) ?? [];
 	expect(fills).toHaveLength(2);
 });
 
@@ -121,7 +121,7 @@ func scale = (ref P[3] ps, float k) {
 pub func main = () {}
 `);
 	const fn = code.slice(code.indexOf("\nscale:"), code.indexOf("\n_main:"));
-	const fills = fn.match(/add x\d+, x9, x1, lsl #\d+/g) ?? [];
+	const fills = fn.match(/add x\d+, x\d+, x\d+, lsl #\d+/g) ?? [];
 	expect(fills).toHaveLength(1);
 	const reg = fills[0]!.split(",")[0]!.replace("add ", "");
 	// The RHS read and the store both go through the pinned register, and

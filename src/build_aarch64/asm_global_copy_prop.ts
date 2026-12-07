@@ -131,6 +131,8 @@ function step(
 				changed = true;
 			}
 			if (changed) out = render(instr, indent);
+		} else {
+			out = substitute_shifted(text, copies);
 		}
 	}
 	for (const d of defs) kill(copies, d);
@@ -149,6 +151,22 @@ function step(
 		copies.set(mv.dst, copies.get(mv.src) ?? mv.src);
 	}
 	return out;
+}
+
+/** Shifted- and extended-register ALU forms (`add x7, x9, x1, lsl #6`),
+ *  which the structured renderer can't reproduce: every register after
+ *  the destination is a read (all of them for the flag-only forms), so
+ *  the x names there are substituted as text. */
+const SHIFTED_ALU_RE = /^(\s*)(add|adds|sub|subs|and|ands|orr|eor|bic|orn|eon) (x\d+), ([^[/]*)$/;
+const SHIFTED_CMP_RE = /^(\s*)(cmp|cmn|tst) ([^[/]*)$/;
+
+function substitute_shifted(text: string, copies: Map<string, string>): string {
+	const sub = (rest: string): string => rest.replace(/\bx\d+\b/g, (r) => copies.get(r) ?? r);
+	const a = SHIFTED_ALU_RE.exec(text);
+	if (a) return `${a[1]}${a[2]} ${a[3]}, ${sub(a[4])}`;
+	const c = SHIFTED_CMP_RE.exec(text);
+	if (c) return `${c[1]}${c[2]} ${sub(c[3])}`;
+	return text;
 }
 
 function propagate(lines: string[], start: number, end: number): boolean {
