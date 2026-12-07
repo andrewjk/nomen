@@ -1,8 +1,13 @@
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_array_licm_enabled } from "../src/build_aarch64/array_licm";
+import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
 import { parse_raw } from "./parse_with_imports";
+
+// These pin the rolled loop's shape; literal-bound loops would unroll.
+beforeAll(() => set_loop_unrolling_enabled(false));
+afterAll(() => set_loop_unrolling_enabled(true));
 
 /**
  * Fixed-array element-address pipeline (ASM_PLAN_3 tranche A): `.at(i).field`

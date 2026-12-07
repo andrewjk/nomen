@@ -6,11 +6,16 @@ import {
 	set_loop_slot_promotion_enabled,
 } from "../src/build_aarch64/asm_loop_promote";
 import { set_loop_rotate_enabled } from "../src/build_aarch64/asm_loop_rotate";
+import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
 import {
 	region_pool_enabled,
 	set_region_pool_enabled,
 } from "../src/build_aarch64/utils/nir_regalloc";
 import { parse_raw } from "./parse_with_imports";
+
+// These pin the rolled loop's shape; literal-bound loops would unroll.
+beforeAll(() => set_loop_unrolling_enabled(false));
+afterAll(() => set_loop_unrolling_enabled(true));
 
 // These tests slice loops by their structured labels (`.while_N:` …
 // `.end_while_N:`); loop rotation moves the header label to the bottom.

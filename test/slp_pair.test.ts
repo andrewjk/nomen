@@ -217,7 +217,9 @@ test("scalar float field RMW skips the spill and x0 protocol", () => {
 	set_slp_pair_enabled(true);
 	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
 	const advance = code.slice(code.indexOf("\nadvance:"), code.indexOf("\noffset_momentum:"));
-	expect(advance).toMatch(/fadd d0, d0, d1\nstr d0, \[x\d+, #48\]/);
+	// (The loops unroll, so the vz field sits at #48 + 56 * j.)
+	expect(advance).toMatch(/fadd d0, d0, d1\nstr d0, \[x\d+, #\d+\]/);
+	expect(advance).not.toMatch(/fmov x0, d0/);
 	// the generic shape's spill fingerprint must be gone from advance
 	expect(advance).not.toMatch(/str d0, \[sp, #-16\]!/);
 	// (With the tranche off, the late float forwarding now turns the old

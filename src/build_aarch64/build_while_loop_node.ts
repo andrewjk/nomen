@@ -208,6 +208,11 @@ export default function build_while_loop_node(
 		status.induction_const = new Map(saved_induction_const ?? []);
 		for (let k = 0; k < unroll.trip; k++) {
 			status.induction_const.set(induction, unroll.init + k);
+			// Not every read goes through the immediate substitution (a
+			// method receiver like `i.to_string()` reads the home), so the
+			// home carries the copy's value too; the dead-store passes drop
+			// it when every read was substituted.
+			mov_immediate_x0_and_store(status, induction, unroll.init + k);
 			// Allocations (checker-hoisted `_param_N` call-arg temps,
 			// interpolation temps, …) are deduped per BUILD via
 			// `emitted_allocations`. The same alloc NODE recurs in every

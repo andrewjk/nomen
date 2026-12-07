@@ -4040,7 +4040,10 @@ function build_declaration(
 			} else if (str_result !== null) {
 				if (!status.string_literal_lengths) status.string_literal_lengths = new Map();
 				status.string_literal_lengths.set(node.name, string_literal_length(str_result));
-				if (status.function_return_label) {
+				if (status.string_literal_names?.has(node.name)) {
+					// Already emitted: an unrolled loop builds the same
+					// declaration once per copy, and the label is the same.
+				} else if (status.function_return_label) {
 					emit_data(status, `${node.name}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
 				} else {
 					emit_asm(status, `${node.name}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
@@ -4231,7 +4234,10 @@ function build_declaration(
 				}
 			} else {
 				if (node.type.name === "string" && raw.startsWith('"')) {
-					emit_data(status, `${node.name}: .asciz ${escape_asciz(raw)}\n.p2align 2\n`);
+					// (An unrolled copy rebuilds the same declaration: one label.)
+					if (!status.string_literal_names?.has(node.name)) {
+						emit_data(status, `${node.name}: .asciz ${escape_asciz(raw)}\n.p2align 2\n`);
+					}
 					status.string_literal_names!.add(node.name);
 					if (!status.string_literal_lengths) status.string_literal_lengths = new Map();
 					status.string_literal_lengths.set(node.name, string_literal_length(raw));

@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Feat: faster aarch64 code (register copies carry across loops, inlined methods skip saves)
+Feat: faster aarch64 code (copies carry across loops, small fixed loops unroll, fewer reloads)

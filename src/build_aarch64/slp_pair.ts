@@ -58,7 +58,7 @@ import { get_field_offset } from "./utils/struct_layout.ts";
  * Declines (scalar path unchanged) whenever any gate fails: registers
  * unavailable, a leaf without a promoted d-home, more than one field
  * receiver, more than 2 simultaneous temps, an offset outside `ldur`'s
- * simm9 reach, index-constant unrolling (copies share AST keys),
+ * simm9 reach,
  * non-float fields, swaps, or an unpinnable `.at()` receiver.
  * Kill-switch `set_slp_pair_enabled(false)` restores the exact prior
  * allocation and emission (byte-identical).
@@ -829,7 +829,6 @@ export function try_emit_slp_pair(
 	status: BuildStatus,
 ): number {
 	if (!slp_pair_on) return 1;
-	if (status.induction_const?.size) return 1;
 	const kind = ctx_stmts[index]?.kind;
 	if (!kind || ctx_stmts[index + 1]?.kind !== kind) return 1;
 	if (kind !== "declare" && kind !== "assign") return 1;

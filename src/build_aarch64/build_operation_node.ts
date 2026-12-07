@@ -345,10 +345,9 @@ export function build_float_tree(
 			// vN.d[1]) squares both lanes with one fmul.2d and reduces with
 			// faddp — bit-identical to the scalar form (faddp computes
 			// v.d[0] + v.d[1], the same left+right operand order).
-			// Not inside an index-constant unrolled copy: the pair declares
-			// that would fill Y's lane decline to fuse there (try_emit_slp_pair),
-			// so Y lives in its slot and the lane holds garbage.
-			if (slp_pair_enabled() && op.op === "+" && !status.induction_const?.size) {
+			// Unrolled copies plan pairs too (try_emit_slp_pair), so Y's lane
+			// is filled whenever the pair is planned.
+			if (slp_pair_enabled() && op.op === "+") {
 				const square_name = (n: BaseNode | undefined): string | null => {
 					if (!n || n.node_type !== "op") return null;
 					const m = n as OperationNode;

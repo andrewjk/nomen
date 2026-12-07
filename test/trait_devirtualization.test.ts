@@ -1,8 +1,9 @@
 import path from "node:path";
 
-import { describe, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
 import check from "../src/check";
 import { collect_rebound_names } from "../src/check/utils/devirtualize";
 import { get_library } from "../src/lib";
@@ -10,6 +11,10 @@ import type FunctionNode from "../src/nodes/FunctionNode";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
+
+// These pin the rolled loop's shape; literal-bound loops would unroll.
+beforeAll(() => set_loop_unrolling_enabled(false));
+afterAll(() => set_loop_unrolling_enabled(true));
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 

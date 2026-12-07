@@ -289,6 +289,11 @@ export default function build_inline_method(
 	// method was called inside the block).
 	const old_function_nursery_depth = status.function_nursery_depth;
 	status.function_nursery_depth = status.nursery_stack?.length ?? 0;
+	// An unrolled caller's induction constants name the CALLER's locals:
+	// a same-named local in the inlined body (`var int i = pos`) is not
+	// the induction. (Arguments still see the copy's value in its home.)
+	const old_induction_const = status.induction_const;
+	status.induction_const = undefined;
 
 	const return_label = `.inline_ret_${inline_counter++}`;
 	status.function_return_label = return_label;
@@ -560,6 +565,7 @@ export default function build_inline_method(
 	status.join_needs_owned_string = old_join_needs_owned_string;
 	status.emitted_allocations = old_emitted_allocations;
 	status.function_nursery_depth = old_function_nursery_depth;
+	status.induction_const = old_induction_const;
 }
 
 let inline_fn_depth = 0;
@@ -637,6 +643,11 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	// method was called inside the block).
 	const old_function_nursery_depth = status.function_nursery_depth;
 	status.function_nursery_depth = status.nursery_stack?.length ?? 0;
+	// An unrolled caller's induction constants name the CALLER's locals:
+	// a same-named local in the inlined body (`var int i = pos`) is not
+	// the induction. (Arguments still see the copy's value in its home.)
+	const old_induction_const = status.induction_const;
+	status.induction_const = undefined;
 
 	const return_label = `.inline_fn_ret_${inline_counter++}`;
 	// Free functions have no `current_struct` for the return node to recover
@@ -881,6 +892,7 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.join_needs_owned_string = old_join_needs_owned_string;
 	status.emitted_allocations = old_emitted_allocations;
 	status.function_nursery_depth = old_function_nursery_depth;
+	status.induction_const = old_induction_const;
 
 	inline_fn_depth--;
 	return true;

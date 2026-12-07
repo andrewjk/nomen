@@ -1,9 +1,14 @@
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_cycle_dead_moves_enabled } from "../src/build_aarch64/asm_cycle_dead_moves";
+import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
 import { set_value_numbering_enabled } from "../src/build_aarch64/value_number";
 import { parse_raw } from "./parse_with_imports";
+
+// These pin the rolled loop's shape; literal-bound loops would unroll.
+beforeAll(() => set_loop_unrolling_enabled(false));
+afterAll(() => set_loop_unrolling_enabled(true));
 
 /**
  * Loop value numbering (ASM_PLAN_3 tranche M): the invariant summands of a

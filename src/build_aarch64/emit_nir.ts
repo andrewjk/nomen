@@ -178,7 +178,12 @@ function emit_stmt_dispatch(
 				} else if (neon_vectorization_enabled()) {
 					neon_plan = plan_vector_loop(nstmt, index, ctx.stmts, status);
 				}
-				const unroll_plan = plan_full_unroll(nstmt, index, ctx.stmts, status.induction_const);
+				// A vector plan wins over full unrolling: the builder would take
+				// the unroll path first, and a resident kernel's wrapper keeps
+				// the lane state in registers the scalar copies never update.
+				const unroll_plan = neon_plan
+					? null
+					: plan_full_unroll(nstmt, index, ctx.stmts, status.induction_const);
 				// Region-scoped pool claims (ASM_PLAN_5): borrow a pool
 				// register whose function-wide occupants are dead in this
 				// loop and materialize the loop's invariant Buffer receiver

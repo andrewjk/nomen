@@ -34,11 +34,11 @@ import { is_increment, scan_init } from "./neon_plan.ts";
  * Every rejected shape returns null and the loop emits exactly as before.
  */
 
-// Default OFF (measured: unrolling alone is neutral-to-negative on serial
-// FP dependence chains — mandelbrot n=1000 +8% before the spill fix,
-// neutral after). Sound, tested, and available for shapes where copies are
-// independent or compose (see plan_full_unroll).
-let loop_unrolling_on = false;
+// Default ON. Unrolling alone was neutral on serial FP chains (mandelbrot);
+// with SLP pairs planned inside the copies and the memory forwarding in
+// asm_fp_dce.ts it cuts nbody's instructions by a quarter. A vector plan
+// still wins over unrolling (emit_nir.ts).
+let loop_unrolling_on = true;
 
 export function loop_unrolling_enabled(): boolean {
 	return loop_unrolling_on;
