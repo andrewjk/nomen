@@ -1,5 +1,9 @@
 import add_error from "../../add_error.ts";
-import { mono_type_name } from "../../build_common/mono_name.ts";
+import {
+	mono_type_name,
+	type_arg_needs_wrapper,
+	type_arg_wrapper_name,
+} from "../../build_common/mono_name.ts";
 import {
 	ALL_INT_TYPES,
 	UINT_TYPES,
@@ -10,10 +14,12 @@ import {
 	type_bits,
 } from "../../built_in_types.ts";
 import { parse_int_literal, parse_int_literal_bigint } from "../../int_literal.ts";
+import { clone_type } from "../../nodes/clone_node.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { find_result_enum } from "./result_display.ts";
 import type_name from "./type_name.ts";
+import { wrapped_type_arg } from "./wrapped_args.ts";
 
 export default function check_type_and_value_match(
 	target_type: Type,
@@ -145,8 +151,86 @@ export default function check_type_and_value_match(
 			}
 
 			add_error_message(status, i, node_type, type_name(value_type), type_name(effective_target));
+		} else if (!type_args_match(effective_target, value_type, status)) {
+			// Same generic, different instantiation: `Box<float>` is not
+			// `Box<int>` (the field layouts differ), and `Point<Screen>` is not
+			// `Point<World>` even when the parameter appears in no field.
+			add_error_message(
+				status,
+				i,
+				node_type,
+				type_name(source_level_type(value_type, status)),
+				type_name(source_level_type(effective_target, status)),
+			);
 		}
 	}
+}
+
+/**
+ * A copy of `type` whose type arguments are spelled as written: an inferred
+ * argument may already be materialized to its mono struct (`Box_float`) or
+ * nullable wrapper (`_Wrap_int_opt`), which would leak into a diagnostic.
+ */
+function source_level_type(type: Type, status: CheckStatus, depth = 0): Type {
+	if (!type.type_args?.length || depth > 8) return type;
+	const out = clone_type(type);
+	out.type_args = type.type_args.map((arg) => source_level_arg(arg, status, depth + 1));
+	return out;
+}
+
+function source_level_arg(arg: Type, status: CheckStatus, depth: number): Type {
+	const wrapped = wrapped_type_arg(arg.name);
+	if (wrapped) return source_level_type(wrapped, status, depth);
+	if (!arg.type_args?.length) {
+		const mono = status.structs.find(
+			(s) => s.name === arg.name && s.generic_name && s.source_type_args?.length,
+		);
+		if (mono) {
+			const spelled = clone_type(arg);
+			spelled.name = mono.generic_name!;
+			spelled.type_args = mono.source_type_args;
+			return source_level_type(spelled, status, depth);
+		}
+	}
+	return source_level_type(arg, status, depth);
+}
+
+/**
+ * Pairwise agreement of two same-named generic types' type arguments,
+ * recursing into nested instantiations. Lenient wherever an argument isn't
+ * known concretely: an unresolved (`?`/empty) argument, a type parameter of
+ * an enclosing generic, or one side carrying no arguments at all.
+ */
+function type_args_match(target: Type, value: Type, status: CheckStatus): boolean {
+	const t_args = target.type_args;
+	const v_args = value.type_args;
+	if (!t_args?.length || !v_args?.length || t_args.length !== v_args.length) return true;
+	return t_args.every((t, n) => type_arg_matches(target.name, t, v_args[n], status));
+}
+
+/** A type argument's name as the monomorphizer spells it in context
+ *  (`int?` in `List<int?>` → `_Wrap_int_opt`, `List<int>` → `List_int`). */
+function canonical_arg_name(generic_name: string, arg: Type): string {
+	return type_arg_needs_wrapper(generic_name, arg)
+		? type_arg_wrapper_name(arg)
+		: mono_type_name(arg);
+}
+
+function type_arg_matches(generic_name: string, t: Type, v: Type, status: CheckStatus): boolean {
+	if (!t?.name || !v?.name || t.name === "?" || v.name === "?") return true;
+	if (is_type_param(t.name, status) || is_type_param(v.name, status)) return true;
+	// An already-materialized argument (a wrapper or mono struct name) on
+	// one side agrees with the source-level spelling on the other.
+	const t_canon = canonical_arg_name(generic_name, t);
+	const v_canon = canonical_arg_name(generic_name, v);
+	if (t_canon === v_canon && (t.name !== v.name || t.type_args?.length !== v.type_args?.length)) {
+		return true;
+	}
+	if (t.name !== v.name && t_canon !== v_canon) return false;
+	if (!!t.is_array !== !!v.is_array) return false;
+	if (!!t.is_nullable !== !!v.is_nullable) return false;
+	if (!!t.is_nullable_array !== !!v.is_nullable_array) return false;
+	return type_args_match(t, v, status);
 }
 
 function add_error_message(

@@ -695,3 +695,88 @@ Console.write_line(items.length.to_string())
 `;
 	expect(parse_with_imports(input).errors).toEqual([]);
 });
+
+test("generics -- different instantiations of one generic don't mix", () => {
+	// `Box<float>` is not `Box<int>`: the checker used to compare only the
+	// base name, so the float's bits were read as an int at run time.
+	const input = `
+struct Box<T> {
+    var T value
+}
+
+func take = (Box<int> b, out int) {
+    return b.value
+}
+
+const f = Box<float>(2.5)
+const n = take(f)
+const Box<int> d = f
+`;
+	expect(parse_with_imports(input).errors.map((e) => e.message)).toEqual([
+		"Type mismatch in param: Box<float> (expected Box<int>)",
+		"Type mismatch in declaration: Box<float> (expected Box<int>)",
+	]);
+});
+
+test("generics -- nested type arguments are compared", () => {
+	const input = `
+struct Box<T> {
+    var T value
+}
+
+func take = (Box<Box<int>> b, out int) {
+    return b.value.value
+}
+
+const inner = Box<float>(2.5)
+const outer = Box<Box<float>>(inner)
+const n = take(outer)
+`;
+	expect(parse_with_imports(input).errors.map((e) => e.message)).toEqual([
+		// The inferred inner argument is already materialized (`Box_float`);
+		// the message spells it as written.
+		"Type mismatch in param: Box<Box<float>> (expected Box<Box<int>>)",
+	]);
+});
+
+test("generics -- an unused type parameter tags distinct types", () => {
+	// A type parameter that appears in no field still distinguishes the
+	// instantiations, so `Point<Screen>` can't stand in for `Point<World>`.
+	const input = `
+struct World { }
+struct Screen { }
+
+struct Point<Space> {
+    var float x
+    var float y
+}
+
+func add = (Point<World> a, Point<World> b, out Point<World>) {
+    return Point<World>(a.x + b.x, a.y + b.y)
+}
+
+const a = Point<World>(1.0, 2.0)
+const b = Point<World>(3.0, 4.0)
+const c = add(a, b)
+const s = Point<Screen>(5.0, 6.0)
+const bad = add(a, s)
+`;
+	expect(parse_with_imports(input).errors.map((e) => e.message)).toEqual([
+		"Type mismatch in param: Point<Screen> (expected Point<World>)",
+	]);
+});
+
+test("generics -- a nullable type argument mismatch reads as written", () => {
+	const input = `
+func take = (List<int?> xs, out int) {
+    return xs.length
+}
+
+var xs = List<float?>()
+xs.push(null)
+const n = take(xs)
+`;
+	expect(parse_with_imports(input).errors.map((e) => e.message)).toEqual([
+		"Type mismatch in param: List<float?> (expected List<int?>)",
+	]);
+});

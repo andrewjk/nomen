@@ -1014,6 +1014,30 @@ Type parameters can be used in:
 
 Within the struct body, type parameters match any concrete type during type checking. At the call site, the type argument (`<int>`) ensures the correct types are enforced.
 
+Each instantiation is its own type: a `List<float>` can't be passed where a
+`List<int>` is expected. That holds even for a type parameter no field uses,
+so a marker type can keep values that share a layout apart, such as points in
+two coordinate spaces:
+
+```
+struct World { }
+struct Screen { }
+
+struct Point<Space> {
+    var float x
+    var float y
+}
+
+func to_screen = (Point<World> p, out Point<Screen>) {
+    return Point<Screen>(p.x * 2.0, p.y * 2.0)
+}
+
+const world = Point<World>(1.0, 2.0)
+const screen = to_screen(world)
+const again = to_screen(screen)
+// Error: Type mismatch in param: Point<Screen> (expected Point<World>)
+```
+
 Inside a generic body, `T()` **constructs** the bound type. The call defers
 at declaration and rewrites at specialization: a struct becomes its default
 constructor, a scalar becomes its zero value (`int` → `0`, `float` → `0.0`,

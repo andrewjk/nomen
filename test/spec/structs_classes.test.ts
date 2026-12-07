@@ -313,6 +313,29 @@ Console.write_line("\\{seen.length}") // 2
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("each instantiation is its own type, even for an unused parameter", () => {
+		const errors = compile_module(`
+struct World { }
+struct Screen { }
+
+struct Point<Space> {
+    var float x
+    var float y
+}
+
+func to_screen = (Point<World> p, out Point<Screen>) {
+    return Point<Screen>(p.x * 2.0, p.y * 2.0)
+}
+
+const world = Point<World>(1.0, 2.0)
+const screen = to_screen(world)
+const again = to_screen(screen)
+`);
+		expect(errors.map((e) => e.message)).toEqual([
+			"Type mismatch in param: Point<Screen> (expected Point<World>)",
+		]);
+	});
+
 	test("an array type argument is not a hashed key", () => {
 		const errors = compile_module(`
 var seen = Set<int[]>()
