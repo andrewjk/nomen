@@ -1,11 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
+
+// These inspect functions the test programs never call.
+beforeAll(() => set_prune_functions_enabled(false));
+afterAll(() => set_prune_functions_enabled(true));
 
 // Regression (FOLLOWUP): `T_SIZE` was unresolved in unsafe-Nomen foreign-call
 // ARGS. The monomorphizer's ValueNode substitution walked an if's CONDITION

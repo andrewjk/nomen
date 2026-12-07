@@ -39,6 +39,7 @@ import {
 } from "./build_aarch64/asm_opt.ts";
 import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
+import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_functions.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
@@ -99,6 +100,25 @@ import { child_nodes } from "./nodes/child_nodes.ts";
 import RawNode from "./nodes/RawNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
 import type BuildResult from "./types/BuildResult.ts";
+
+/** Labels of the program's own (non-library) top-level functions, and the
+ *  label prefixes of its structs' methods (`Point_` for `Point.len`). */
+function user_symbols(root: BaseNode): { names: Set<string>; prefixes: string[] } {
+	const names = new Set<string>();
+	const prefixes: string[] = [];
+	for (const st of (root as RootNode).statements ?? []) {
+		const node = st as BaseNode & { name?: string; is_library?: boolean; value?: BaseNode };
+		if (node.is_library) continue;
+		if (node.node_type === "func" && node.name) names.add(node.name);
+		if (node.node_type === "declare" && node.name && node.value?.node_type === "func") {
+			names.add(node.name);
+		}
+		if ((node.node_type === "struct" || node.node_type === "enum") && node.name) {
+			prefixes.push(`${node.name}_`);
+		}
+	}
+	return { names, prefixes };
+}
 
 export default function build(
 	root: BaseNode,
@@ -676,6 +696,23 @@ export default function build(
 			if (next !== asm) asm = flat_lines(next);
 		};
 		set_tail_targets(new Set());
+		// Drop the functions `main` can't reach before anything analyzes
+		// them (asm_prune_functions.ts). Whole programs only: a split build's
+		// halves call each other, and a GUI build's ObjC companion may call
+		// any of its functions.
+		if (status.emit_mode === "all" && !build_needs_objc(root, status.platform)) {
+			const roots =
+				(status.file_scope_c ?? "") +
+				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");
+			// The program's own functions stay whether or not main calls
+			// them; only library code is pruned.
+			const user = user_symbols(root);
+			const is_user = (label: string): boolean =>
+				user.names.has(label) || user.prefixes.some((p) => label.startsWith(p));
+			step(function prune_unreachable(lines: string[]): string[] {
+				return prune_unreachable_functions_lines(lines, roots, is_user);
+			});
+		}
 		step(rewrite_large_frame_offsets_lines);
 		// Release mode: run the optimization pipeline over the whole
 		// aarch64 program (constant folding/propagation, dead-branch folding,

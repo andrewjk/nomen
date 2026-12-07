@@ -1,6 +1,7 @@
-import { describe, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import {
 	packed_own_fields,
 	packing_alignment,
@@ -11,6 +12,10 @@ import type FunctionNode from "../src/nodes/FunctionNode";
 import type Type from "../src/nodes/Type";
 import build_and_check_output from "./build_and_check_output";
 import { parse_program } from "./parse_with_imports";
+
+// These inspect functions the test programs never call.
+beforeAll(() => set_prune_functions_enabled(false));
+afterAll(() => set_prune_functions_enabled(true));
 
 // Struct field-order packing (PERF_PLAN item 12). Fields historically laid
 // out in DECLARATION order carry alignment padding (`{ int64 a; bool f;

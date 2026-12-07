@@ -1,6 +1,7 @@
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import {
 	auto_calling_inline_enabled,
 	auto_method_inline_enabled,
@@ -9,6 +10,10 @@ import {
 } from "../src/build_aarch64/utils/scan_inline_candidates";
 import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
+
+// These inspect functions the test programs never call.
+beforeAll(() => set_prune_functions_enabled(false));
+afterAll(() => set_prune_functions_enabled(true));
 
 /**
  * Call-bearing auto inlining (the ASM_PLAN_7 follow-up). An auto

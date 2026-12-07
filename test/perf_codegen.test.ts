@@ -1,7 +1,12 @@
-import { describe, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import parse_with_imports from "./parse_with_imports";
+
+// These inspect functions the test programs never call.
+beforeAll(() => set_prune_functions_enabled(false));
+afterAll(() => set_prune_functions_enabled(true));
 
 // Codegen shape tests for the PERF.md Part 2 fixes, on the aarch64 backend:
 //  - the monomorphized element-width dispatch (`cmp xN, #8 / b.gt …` chains

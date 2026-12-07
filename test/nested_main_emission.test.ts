@@ -3,12 +3,17 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import { validate_stack_balance } from "../src/build_aarch64/lift_asm";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
+
+// These inspect functions the test programs never call.
+beforeAll(() => set_prune_functions_enabled(false));
+afterAll(() => set_prune_functions_enabled(true));
 
 // A `main` declared inside another function body (the parse_with_imports
 // harness wrapping a pasted full program — the shape behind the retired
