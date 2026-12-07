@@ -58,6 +58,7 @@ import { analyze_cfg, function_chunk_bounds } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { exact_defs, reads_of } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
+import { chunk_memo, new_chunk_memo } from "./memo.ts";
 
 let fp_dce_on = process.env.NOMEN_FP_DCE !== "0";
 let mem_forward_on = process.env.NOMEN_MEMFWD !== "0";
@@ -1425,6 +1426,8 @@ function optimize_chunk(chunk: string): string {
 	return m.lines.filter((_, i) => !deleted[i]).join("\n");
 }
 
+const fp_memo = new_chunk_memo();
+
 export function eliminate_dead_fp_values(code: string): string {
 	return join_lines(eliminate_dead_fp_values_lines(split_lines(code)));
 }
@@ -1434,8 +1437,21 @@ export function eliminate_dead_fp_values_lines(input: string[]): string[] {
 	if (!fp_dce_on) return input;
 	const lines = input.slice();
 	const out: string[] = [];
+	// The pass runs several times per build: a function unchanged since an
+	// earlier run gets that run's answer (memo.ts).
+	const memo = chunk_memo(fp_memo);
+	const flags = `${mem_forward_on ? 1 : 0}${fp_slot_promotion_on ? 1 : 0}`;
 	for (const [s, e] of function_chunk_bounds(lines)) {
-		out.push(optimize_chunk(lines.slice(s, e).join("\n")));
+		const chunk = lines.slice(s, e).join("\n");
+		const key = flags + chunk;
+		const hit = memo.get(key);
+		if (hit !== undefined) {
+			out.push(hit ?? chunk);
+			continue;
+		}
+		const result = optimize_chunk(chunk);
+		memo.set(key, result === chunk ? null : result);
+		out.push(result);
 	}
 	return out;
 }

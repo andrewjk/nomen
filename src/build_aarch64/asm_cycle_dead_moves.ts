@@ -63,6 +63,7 @@ import {
 	xw_live,
 } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
+import { chunk_memo, new_chunk_memo } from "./memo.ts";
 
 let cycle_dead_moves_on = true;
 // Dead reg-reg moves outside validated cycles too (same exact liveness).
@@ -658,10 +659,18 @@ function analyze(code: string): Analysis | null {
 	// label of either spelling, no bl/blr/br/svc/ret, header provenance
 	// from inside.
 	const cycles: { head: number; end: number }[] = [];
+	// Jumps by target line (the same lists, in the same order, the scans
+	// over every jump visited).
+	const into = new Map<number, { from: number; target: number; cond: boolean }[]>();
+	for (const j of jumps) {
+		const list = into.get(j.target);
+		if (list) list.push(j);
+		else into.set(j.target, [j]);
+	}
 	for (const [, ps] of labels) {
 		for (const head of ps) {
-			for (const j of jumps) {
-				if (j.target !== head || j.cond || j.from <= head) continue;
+			for (const j of into.get(head) ?? []) {
+				if (j.cond || j.from <= head) continue;
 				const end = j.from;
 				let ok = true;
 				for (let k = head + 1; k < end && ok; k++) {
@@ -672,7 +681,7 @@ function analyze(code: string): Analysis | null {
 						// join of a guarded `if` or an inner loop): the region is
 						// then a natural loop, and the exact CFG liveness prices
 						// its branches. A jump in from outside breaks it.
-						if (jumps.some((j3) => j3.target === k && !(j3.from > head && j3.from <= end))) {
+						if ((into.get(k) ?? []).some((j3) => !(j3.from > head && j3.from <= end))) {
 							ok = false;
 						}
 					} else if (parsed[k]) {
@@ -685,8 +694,8 @@ function analyze(code: string): Analysis | null {
 					}
 				}
 				if (ok) {
-					for (const j2 of jumps) {
-						if (j2.target === head && !(j2.from > head && j2.from <= end)) {
+					for (const j2 of into.get(head) ?? []) {
+						if (!(j2.from > head && j2.from <= end)) {
 							ok = false;
 							break;
 						}
@@ -756,6 +765,8 @@ export function eliminate_dead_cycle_moves(code: string): string {
 }
 
 /** eliminate_dead_cycle_moves over lines: returns `input` itself when nothing changed. */
+const cycle_memo = new_chunk_memo();
+
 export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 	if (!cycle_dead_moves_on) return input;
 	// Function chunks, split ONCE. Control flow cannot cross a `ret`, so
@@ -784,10 +795,25 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 	}
 	let any_change = false;
 	const chunks: string[] = [];
+	const memo = chunk_memo(cycle_memo);
 	for (let c = 0; c < starts.length; c++) {
 		const start = starts[c];
 		const end = c + 1 < starts.length ? starts[c + 1] : lines.length;
 		let chunk_text = lines.slice(start, end).join("\n");
+		// The pass runs several times per build; a function no pass touched
+		// since its last run gets the same answer (memo.ts).
+		const key = (function_dead_moves_on ? "1" : "0") + chunk_text;
+		const hit = memo.get(key);
+		if (hit !== undefined) {
+			if (hit === null) {
+				if (start === end) chunks.push("");
+				else for (let k = start; k < end; k++) chunks.push(lines[k]);
+			} else {
+				for (const l of hit.split("\n")) chunks.push(l);
+				any_change = true;
+			}
+			continue;
+		}
 		let chunk_changed = false;
 		for (let round = 0; round < 8; round++) {
 			const a = analyze(chunk_text);
@@ -848,6 +874,7 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 		}
 		// The hoist inserts lines, so chunks are reassembled by text.
 		// (Flat: each chunk's own lines, as the old join + re-split produced.)
+		memo.set(key, chunk_changed ? chunk_text : null);
 		if (chunk_changed) for (const l of chunk_text.split("\n")) chunks.push(l);
 		else if (start === end) chunks.push("");
 		else for (let k = start; k < end; k++) chunks.push(lines[k]);

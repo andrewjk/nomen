@@ -38,7 +38,22 @@ const LABEL_RE = /^([\w.$]+):$/;
 const BRANCH_RE = /^(?:b|b\.\w+|bl|cbn?z\s+[xw]\d+,|tbn?z\s+[xw]\d+, #\d+,)\s*([\w.$]+)$/;
 
 function code_of(line: string): string {
-	return line.replace(/\s*\/\/.*$/, "").trim();
+	return line.indexOf("//") < 0 ? line.trim() : line.replace(/\s*\/\/.*$/, "").trim();
+}
+
+/** Label → the lines that branch to it. The rewrites below only rename
+ *  registers and blank the push/move/restore, so branch targets (and the
+ *  lines holding them) never change during the pass. */
+function branch_refs(lines: string[]): Map<string, number[]> {
+	const refs = new Map<string, number[]>();
+	for (let q = 0; q < lines.length; q++) {
+		const b = BRANCH_RE.exec(code_of(lines[q]));
+		if (!b) continue;
+		const list = refs.get(b[1]);
+		if (list) list.push(q);
+		else refs.set(b[1], [q]);
+	}
+	return refs;
 }
 
 function writes(t: string, num: string): boolean {
@@ -69,7 +84,7 @@ function writes(t: string, num: string): boolean {
 	return false;
 }
 
-function try_region(lines: string[], i: number): boolean {
+function try_region(lines: string[], i: number, refs: Map<string, number[]>): boolean {
 	const push = PUSH_RE.exec(code_of(lines[i]));
 	if (!push) return false;
 	const r = push[1];
@@ -126,11 +141,9 @@ function try_region(lines: string[], i: number): boolean {
 		const b = BRANCH_RE.exec(t);
 		if (b && !/^bl\b/.test(t) && !inside.has(b[1])) return false;
 	}
-	if (inside.size > 0) {
-		for (let q = 0; q < lines.length; q++) {
-			if (q > mi && q < j) continue;
-			const b = BRANCH_RE.exec(code_of(lines[q]));
-			if (b && inside.has(b[1])) return false;
+	for (const label of inside) {
+		for (const q of refs.get(label) ?? []) {
+			if (q <= mi || q >= j) return false;
 		}
 	}
 	let target = k;
@@ -264,6 +277,7 @@ export function remove_inline_rebinds_lines(input: string[]): string[] {
 	if (!enabled) return input;
 	added = new Map();
 	let lines: string[] | null = null;
+	const refs = branch_refs(input);
 	// Innermost first: walk pushes from the bottom up, repeating while a
 	// removal unblocks an outer rebinding.
 	for (let round = 0; round < 4; round++) {
@@ -272,7 +286,7 @@ export function remove_inline_rebinds_lines(input: string[]): string[] {
 		for (let i = cur.length - 1; i >= 0; i--) {
 			if (!PUSH_RE.test(code_of(cur[i]))) continue;
 			if (!lines) lines = input.slice();
-			if (try_region(lines, i)) changed = true;
+			if (try_region(lines, i, refs)) changed = true;
 		}
 		if (!changed) break;
 	}

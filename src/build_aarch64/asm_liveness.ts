@@ -281,12 +281,26 @@ export function reads_mask(instr: AsmInstruction): RegMask {
  *  them leaves the function like `ret` and reads F's arguments like `bl`. */
 let tail_set = new Set<string>();
 
+/** Bumped whenever the global facts liveness reads change (tail targets,
+ *  call and foreign argument reads): a per-function result memoized under
+ *  one epoch is only reused under the same epoch. */
+let epoch = 0;
+
+export function liveness_epoch(): number {
+	return epoch;
+}
+
+export function bump_liveness_epoch(): void {
+	epoch++;
+}
+
 export function tail_targets(): Set<string> {
 	return tail_set;
 }
 
 export function set_tail_targets(s: Set<string>): void {
 	tail_set = s;
+	epoch++;
 }
 
 /** Per-function argument reads (asm_leaf_param_regs.ts's interprocedural
@@ -296,6 +310,7 @@ let call_reads: Map<string, RegMask> | null = null;
 
 export function set_call_reads(m: Map<string, RegMask> | null): void {
 	call_reads = m;
+	epoch++;
 }
 
 /** Argument registers of symbols outside the text, as their `foreign func`
@@ -308,11 +323,13 @@ export function foreign_arg_reads(): Map<string, RegMask> {
 
 export function reset_foreign_arg_reads(): void {
 	foreign_reads = new Map();
+	epoch++;
 }
 
 /** Record that `symbol` reads `names` (merged with any earlier record). */
 export function register_foreign_arg_reads(symbol: string, names: string[]): void {
 	const m = mask_from_names(names);
+	epoch++;
 	const prev = foreign_reads.get(symbol);
 	if (prev) mask_or(prev, m);
 	else foreign_reads.set(symbol, m);

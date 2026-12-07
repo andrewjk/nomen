@@ -1,4 +1,4 @@
-import { set_tail_targets, tail_targets } from "./asm_liveness.ts";
+import { bump_liveness_epoch, set_tail_targets, tail_targets } from "./asm_liveness.ts";
 
 /**
  * Tail calls.
@@ -140,6 +140,7 @@ function rewrite_function(
 		if (!ok || !epi.includes("ldp x29, x30, [sp], #16")) continue;
 		edits.set(c, [...epi, `b ${target}`].join("\n"));
 		tail_targets().add(target);
+		bump_liveness_epoch();
 	}
 	return edits.size > 0 ? edits : null;
 }
