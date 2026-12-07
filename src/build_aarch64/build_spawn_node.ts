@@ -3,6 +3,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { cancel_cell_runtime, cancel_wake_runtime } from "../build_common/cancel_tree_runtime.ts";
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
+import { fiber_runqueue_decls, fiber_runqueue_runtime } from "../build_common/fiber_runqueue.ts";
 import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
@@ -77,7 +78,7 @@ struct nomen_fiber;
 static __thread struct nomen_fiber *__nomen_current_fiber = NULL;
 static struct nomen_fiber *__nomen_fiber_try_pop(void);
 static int __nomen_fiber_pending(void);
-static void __nomen_fiber_run_here(struct nomen_fiber *f);
+${fiber_runqueue_decls("")}static void __nomen_fiber_run_here(struct nomen_fiber *f);
 struct nomen_future {
 	pthread_mutex_t mu;
 	pthread_cond_t cv;
@@ -275,43 +276,86 @@ int __nomen_pool_busy = 0;
 int __nomen_pool_init = 0;
 int __nomen_pool_quitting = 0;
 static void *__nomen_pool_worker(void *arg) {
-	(void)arg;
+	// Worker identity (fiber_runqueue.ts): its own run queue, and the
+	// steal bookkeeping on this stack. The worker loop never runs on a
+	// coroutine stack, so these thread-locals are safe to touch here.
+	int self = (int)(intptr_t)arg;
+	unsigned long seen[NOMEN_RUNQ_MAX];
+	for (int i = 0; i < NOMEN_RUNQ_MAX; i++) seen[i] = (unsigned long)-1;
+	__nomen_worker_index = self;
+	__nomen_steal_seen = seen;
+	int watch = 0;  // watch periods left while this worker is the watcher
 	while (1) {
 		// Fibers first: a runnable fiber means some task parked or a fiber
 		// was spawned; running it here keeps workers busy instead of idle.
 		struct nomen_fiber *fiber = __nomen_fiber_try_pop();
 		if (fiber) {
+			if (watch) {
+				watch = 0;
+				__atomic_fetch_sub(&__nomen_pool_watching, 1, __ATOMIC_SEQ_CST);
+			}
 			__nomen_fiber_run_here(fiber);
 			continue;
 		}
 		pthread_mutex_lock(&__nomen_pool_mu);
+		__atomic_fetch_add(&__nomen_pool_idle, 1, __ATOMIC_SEQ_CST);
 		while (!__nomen_pool_head && !__nomen_fiber_pending() && !__nomen_pool_quitting) {
-			// Worker-side deadlock check — see the C backend's pool worker.
-			// A 1 return means the pool state moved while the detector
-			// slept; re-run the predicate instead of condvar-waiting past
-			// the signal that arrived during the release.
+			// Every thread is accounted for: the queues are empty, this
+			// worker is idle, and if a non-fiber thread is committed to a
+			// blocking wait (__nomen_block_waiters), only a parked fiber
+			// could make progress — the detector judges whether anything
+			// ever will. A 1 return means the pool state moved while the
+			// detector slept; re-run the predicate instead of
+			// condvar-waiting past the signal that arrived meanwhile.
 			if (__nomen_deadlock_check_worker()) continue;
+			// Coroutines queued on busy workers: one idle worker watches,
+			// waking every millisecond to steal from an owner that is stuck
+			// in one fiber (see fiber_runqueue.ts).
+			if (!watch && __atomic_load_n(&__nomen_runnable, __ATOMIC_SEQ_CST) > 0) {
+				int none = 0;
+				if (__atomic_compare_exchange_n(&__nomen_pool_watching, &none, 1, 0,
+						__ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+					watch = NOMEN_WATCH_PERIODS;
+				}
+			}
+			if (watch) {
+				struct timespec ts;
+				clock_gettime(CLOCK_REALTIME, &ts);
+				ts.tv_nsec += 1000 * 1000;
+				if (ts.tv_nsec >= 1000000000L) {
+					ts.tv_sec += 1;
+					ts.tv_nsec -= 1000000000L;
+				}
+				if (pthread_cond_timedwait(&__nomen_pool_cv, &__nomen_pool_mu, &ts) != 0 &&
+				    --watch == 0) {
+					__atomic_fetch_sub(&__nomen_pool_watching, 1, __ATOMIC_SEQ_CST);
+				}
+				break;
+			}
 			pthread_cond_wait(&__nomen_pool_cv, &__nomen_pool_mu);
+			// A wake may be for surplus on another worker's queue, which
+			// this predicate does not see: go look.
+			break;
 		}
+		__atomic_fetch_sub(&__nomen_pool_idle, 1, __ATOMIC_SEQ_CST);
 		if (__nomen_pool_quitting && !__nomen_pool_head) {
+			if (watch) __atomic_fetch_sub(&__nomen_pool_watching, 1, __ATOMIC_SEQ_CST);
 			pthread_mutex_unlock(&__nomen_pool_mu);
 			return NULL;
 		}
 		if (!__nomen_pool_head) {
-			// A fiber was queued while we waited — loop and run it.
+			// Woken, or a fiber was queued while we waited — loop and look.
 			pthread_mutex_unlock(&__nomen_pool_mu);
 			continue;
 		}
 		struct nomen_pool_task *t = __nomen_pool_head;
 		__nomen_pool_head = t->next;
 		if (!__nomen_pool_head) __nomen_pool_tail = NULL;
-		__nomen_pool_busy++;
+		__atomic_fetch_add(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
 		pthread_mutex_unlock(&__nomen_pool_mu);
 		((void (*)(struct nomen_closure *))t->task->code)(t->task);
 		free(t);
-		pthread_mutex_lock(&__nomen_pool_mu);
-		__nomen_pool_busy--;
-		pthread_mutex_unlock(&__nomen_pool_mu);
+		__atomic_fetch_sub(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
 	}
 	return NULL;
 }
@@ -335,9 +379,11 @@ void __nomen_pool_ensure(void) {
 	if (__nomen_pool_init) return;
 	__nomen_pool_init = 1;
 	__nomen_pool_workers = (pthread_t *)malloc(sizeof(pthread_t) * ECHO_POOL_MAX_SIZE);
+	__nomen_runq_init_all();
 	for (int i = 0; i < __nomen_pool_size; i++) {
-		pthread_create(&__nomen_pool_workers[__nomen_pool_nworkers], NULL, __nomen_pool_worker, NULL);
-		__nomen_pool_nworkers++;
+		int n = __nomen_pool_nworkers;
+		pthread_create(&__nomen_pool_workers[n], NULL, __nomen_pool_worker, (void *)(intptr_t)n);
+		__atomic_store_n(&__nomen_pool_nworkers, n + 1, __ATOMIC_RELEASE);
 	}
 	atexit(__nomen_pool_shutdown);
 }
@@ -347,9 +393,11 @@ void __nomen_pool_submit(struct nomen_closure *task) {
 	t->task = task;
 	t->next = NULL;
 	pthread_mutex_lock(&__nomen_pool_mu);
-	if (__nomen_pool_busy >= __nomen_pool_nworkers && __nomen_pool_nworkers < ECHO_POOL_MAX_SIZE) {
-		pthread_create(&__nomen_pool_workers[__nomen_pool_nworkers], NULL, __nomen_pool_worker, NULL);
-		__nomen_pool_nworkers++;
+	if (__atomic_load_n(&__nomen_pool_busy, __ATOMIC_SEQ_CST) >= __nomen_pool_nworkers &&
+	    __nomen_pool_nworkers < ECHO_POOL_MAX_SIZE) {
+		int n = __nomen_pool_nworkers;
+		pthread_create(&__nomen_pool_workers[n], NULL, __nomen_pool_worker, (void *)(intptr_t)n);
+		__atomic_store_n(&__nomen_pool_nworkers, n + 1, __ATOMIC_RELEASE);
 	}
 	if (__nomen_pool_tail) {
 		__nomen_pool_tail->next = t;
@@ -412,6 +460,9 @@ void __nomen_nursery_track(void **slots, int *count, int *cap, struct nomen_futu
 // the generated body (that was a double free before the closure ABI).
 struct nomen_detached_start {
 	struct nomen_closure *task;
+	// The task's cancel cell: the daemon holds its own reference, because
+	// detach releases the (unused) future, and with it the future's.
+	unsigned long long *cell;
 };
 // Daemons still running. main's exit path checks it (__nomen_daemon_exit)
 // before its scope-exit frees: a live daemon may still be reading a global
@@ -422,6 +473,7 @@ static void *__nomen_detached_run(void *p) {
 	__nomen_current_cancel_flag = NULL;
 	((void (*)(struct nomen_closure *))d->task->code)(d->task);
 	__nomen_closure_dispose(d->task);
+	__nomen_cancel_cell_release(d->cell);
 	free(d);
 	__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 	return NULL;
@@ -434,10 +486,12 @@ void __nomen_daemon_exit(void) {
 	if (__atomic_load_n(&__nomen_detached_live, __ATOMIC_SEQ_CST) > 0) exit(0);
 }
 // Non-static: raw asm (Thread.nm's #destroy/detach bodies) branches into it.
-void __nomen_task_detach(struct nomen_closure *task) {
+void __nomen_task_detach(struct nomen_closure *task, unsigned long long *cell) {
 	struct nomen_detached_start *d =
 		(struct nomen_detached_start *)malloc(sizeof(struct nomen_detached_start));
 	d->task = task;
+	d->cell = cell;
+	if (cell) __atomic_fetch_add(&cell[2], 1, __ATOMIC_SEQ_CST);
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
@@ -446,6 +500,7 @@ void __nomen_task_detach(struct nomen_closure *task) {
 	if (pthread_create(&t, &attr, __nomen_detached_run, d) != 0) {
 		__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 		__nomen_closure_dispose(task);
+		__nomen_cancel_cell_release(cell);
 		free(d);
 		fprintf(stderr, "warning: Thread(fn(args)).detach() could not start a thread\\n");
 	}
@@ -566,44 +621,7 @@ static struct nomen_fiber *__nomen_fiber_all = NULL;
 static int __nomen_fiber_coop = 0;
 static __thread int __nomen_coop_running = 0;
 static __thread nomen_fiber_ctx *__nomen_fiber_ret = NULL;
-int __nomen_fiber_pending(void) {
-	pthread_mutex_lock(&__nomen_fq_mu);
-	int pending = __nomen_fq_head != NULL;
-	pthread_mutex_unlock(&__nomen_fq_mu);
-	return pending;
-}
-void __nomen_fiber_schedule(struct nomen_fiber *f) {
-	// Only a parked fiber is queued (see the C backend's header): spawn,
-	// yield, and park set PARKED first, so a second wake is a no-op and
-	// stale waitq entries are harmless.
-	pthread_mutex_lock(&__nomen_fq_mu);
-	// Checked under the lock: a cancel (__nomen_cancel_wake_tree) or a
-	// self-requeue may race this wake, and only one may queue the fiber.
-	if (f->state != NOMEN_FIBER_PARKED) {
-		pthread_mutex_unlock(&__nomen_fq_mu);
-		return;
-	}
-	f->state = NOMEN_FIBER_READY;
-	f->next = NULL;
-	if (__nomen_fq_tail) __nomen_fq_tail->next = f;
-	else __nomen_fq_head = f;
-	__nomen_fq_tail = f;
-	pthread_mutex_unlock(&__nomen_fq_mu);
-	pthread_mutex_lock(&__nomen_pool_mu);
-	pthread_cond_signal(&__nomen_pool_cv);
-	pthread_mutex_unlock(&__nomen_pool_mu);
-}
-static struct nomen_fiber *__nomen_fiber_try_pop(void) {
-	pthread_mutex_lock(&__nomen_fq_mu);
-	struct nomen_fiber *f = __nomen_fq_head;
-	if (f) {
-		__nomen_fq_head = f->next;
-		if (!__nomen_fq_head) __nomen_fq_tail = NULL;
-	}
-	pthread_mutex_unlock(&__nomen_fq_mu);
-	return f;
-}
-${cancel_wake_runtime()}// Switch: save the current context into *from, restore *to, and return into
+${fiber_runqueue_runtime("")}${cancel_wake_runtime()}// Switch: save the current context into *from, restore *to, and return into
 // it (ret branches through the restored LR). Suspension overwrites the
 // fiber's own context slot — the resume point after the first suspension.
 __attribute__((naked)) void ___nomen_fiber_switch(nomen_fiber_ctx *from, nomen_fiber_ctx *to) {
@@ -638,11 +656,15 @@ __attribute__((naked)) void ___nomen_fiber_entry(void) {
 }
 // Non-static: its only reference is the textual branch in the naked entry
 // asm, so the compiler must always emit the symbol.
+__attribute__((noinline)) void __nomen_fiber_pause(void);
 void nomen_fiber_run_body(struct nomen_fiber *self) {
 	__nomen_current_fiber = self;
 	((void (*)(struct nomen_closure *))self->task->code)(self->task);
 	self->state = NOMEN_FIBER_DONE;
-	___nomen_fiber_switch(&self->ctx, __nomen_fiber_ret);
+	// Through the noinline pause: the body may have moved this fiber to
+	// another worker, and a __nomen_fiber_ret read here could reuse the TLS
+	// address computed on entry (the first worker's slot).
+	__nomen_fiber_pause();
 }
 // Suspend the current fiber: its continuation lands in self->ctx (state is
 // set by the caller BEFORE suspending — see the C backend's FIBER_HEADER).
@@ -699,9 +721,7 @@ static void __nomen_fiber_park_on_future(struct nomen_future *f, int join) {
 // Run a fiber on the calling thread until it suspends or finishes. Counted
 // as pool-busy so nested Thread spawns grow the pool instead of deadlocking.
 static void __nomen_fiber_run_here(struct nomen_fiber *f) {
-	pthread_mutex_lock(&__nomen_pool_mu);
-	__nomen_pool_busy++;
-	pthread_mutex_unlock(&__nomen_pool_mu);
+	__atomic_fetch_add(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
 	__nomen_altstack_ensure();
 	// Wait out the worker that is still switching away from this fiber
 	// (see on_worker): resuming before its context is saved jumps into
@@ -733,9 +753,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 		__nomen_stack_free(f->stack);
 		free(f);
 	}
-	pthread_mutex_lock(&__nomen_pool_mu);
-	__nomen_pool_busy--;
-	pthread_mutex_unlock(&__nomen_pool_mu);
+	__atomic_fetch_sub(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
 }
 // Park the current fiber on a primitive's wait queue — see the C backend's
 // FIBER_HEADER for the park-before-signal contract and the return value.
@@ -1258,10 +1276,14 @@ static int __nomen_deadlock_fired = 0;
 // the pool counters under fq_mu (+ io_mu), and count parked fibers.
 static int __nomen_deadlock_stuck_locked(int *parked_out) {
 	pthread_mutex_lock(&__nomen_fq_mu);
-	int stuck = __nomen_fq_head == NULL;
+	int stuck = __atomic_load_n(&__nomen_runnable, __ATOMIC_SEQ_CST) == 0;
 	int parked = 0;
 	for (struct nomen_fiber *f = __nomen_fiber_all; f; f = f->all_next) {
 		if (f->state == NOMEN_FIBER_PARKED && f->park_kind) parked++;
+		// A READY fiber is queued or held by a worker between its pop and
+		// run_here's busy count (which may wait on the pool mutex the
+		// detector holds), so it will run: not stuck.
+		if (f->state == NOMEN_FIBER_READY || f->state == NOMEN_FIBER_RUNNING) stuck = 0;
 	}
 	pthread_mutex_lock(&__nomen_io_mu);
 	if (__nomen_io_slots) {
@@ -1325,7 +1347,7 @@ static void __nomen_deadlock_check(const char *site) {
 		pthread_mutex_unlock(&__nomen_pool_mu);
 		return;
 	}
-	if (__nomen_pool_head || __nomen_pool_busy ||
+	if (__nomen_pool_head || __atomic_load_n(&__nomen_pool_busy, __ATOMIC_SEQ_CST) ||
 	    !__nomen_deadlock_stuck_locked(&parked) || parked == 0) {
 		pthread_mutex_unlock(&__nomen_pool_mu);
 		return;
@@ -1337,7 +1359,7 @@ static void __nomen_deadlock_check(const char *site) {
 	nanosleep(&ts, NULL);
 	pthread_mutex_lock(&__nomen_pool_mu);
 	if (__nomen_deadlock_fired ||
-	    __nomen_pool_head || __nomen_pool_busy ||
+	    __nomen_pool_head || __atomic_load_n(&__nomen_pool_busy, __ATOMIC_SEQ_CST) ||
 	    !__nomen_deadlock_stuck_locked(&parked) || parked == 0) {
 		pthread_mutex_unlock(&__nomen_pool_mu);
 		return;
@@ -1360,7 +1382,7 @@ static void __nomen_deadlock_check(const char *site) {
 // predicate instead of condvar-waiting past a lost signal.
 static int __nomen_deadlock_check_worker(void) {
 	if (__nomen_block_waiters == 0) return 0;
-	if (__nomen_pool_head || __nomen_pool_busy || __nomen_deadlock_fired) return 0;
+	if (__nomen_pool_head || __atomic_load_n(&__nomen_pool_busy, __ATOMIC_SEQ_CST) || __nomen_deadlock_fired) return 0;
 	int parked = 0;
 	if (!__nomen_deadlock_stuck_locked(&parked) || parked == 0) return 0;
 	// Same re-verify discipline as the commit-point check. The pool mutex
@@ -1370,7 +1392,7 @@ static int __nomen_deadlock_check_worker(void) {
 	nanosleep(&ts, NULL);
 	pthread_mutex_lock(&__nomen_pool_mu);
 	if (__nomen_block_waiters == 0) return 1;
-	if (__nomen_pool_head || __nomen_pool_busy || __nomen_pool_quitting ||
+	if (__nomen_pool_head || __atomic_load_n(&__nomen_pool_busy, __ATOMIC_SEQ_CST) || __nomen_pool_quitting ||
 	    __nomen_deadlock_fired) {
 		return 1;
 	}

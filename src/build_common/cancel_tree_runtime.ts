@@ -73,11 +73,8 @@ export function cancel_wake_runtime(): string {
 		unsigned long long *c = f->owning_future->cancel_flag;
 		while (c && c != cell) c = (unsigned long long *)c[1];
 		if (!c) continue;
-		f->state = NOMEN_FIBER_READY;
-		f->next = NULL;
-		if (__nomen_fq_tail) __nomen_fq_tail->next = f;
-		else __nomen_fq_head = f;
-		__nomen_fq_tail = f;
+		if (!__nomen_fiber_claim(f)) continue;
+		__nomen_runq_push_global_locked(f);
 		woke = 1;
 	}
 	pthread_mutex_unlock(&__nomen_fq_mu);

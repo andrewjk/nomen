@@ -217,6 +217,24 @@ targets.
   `Task.set_pool_size(n)` before the first spawn) and grows on demand up to 64 workers when every worker is busy, preventing deadlocks from nested
   spawns. Drains and joins all workers at process exit;
   `Task.shutdown_pool()` does this explicitly.
+- **Coroutine scheduling** (`src/build_common/fiber_runqueue.ts`) — each
+  worker owns a run queue. A coroutine woken by another one (a send, an
+  unlock, a finished task) goes on the waker's worker queue and usually
+  runs next on that thread, when the waker parks; a ping-pong pair stays on
+  one thread instead of bouncing between cores. Spawns and wakes from
+  outside a coroutine (main, a timer, the netpoller, cancellation) go on a
+  global queue, which a worker checks after its own (and first, every 61st
+  pick, so a busy worker cannot starve it). An idle worker steals half of a
+  queue holding two or more coroutines. A lone queued coroutine is left for
+  its owner unless the owner is stuck: one idle worker "watches" in 1 ms
+  slices while coroutines are queued, and takes a lone coroutine whose
+  owner has not moved on since its last look. So a coroutine woken by one
+  that then computes for a long time waits about a millisecond, not until
+  the computation ends. Idle workers are signalled only for surplus work or
+  when no watcher is awake, which keeps a wake from costing a cross-thread
+  handoff. A wake claims the coroutine with an atomic PARKED → READY
+  exchange, so of several racing wakers (a send, a cancel, a timer) exactly
+  one queues it.
 - **Cancellation scopes** — `async(timeout = N)` where N is milliseconds.
   Deadline computed before the nursery body runs; `__nomen_future_timedwait()`
   uses `pthread_cond_timedwait` with an absolute deadline. On expiry,
@@ -544,9 +562,10 @@ fatal error: all tasks are asleep - deadlock! (waiting on a task)
 The check runs at the moments a thread commits to blocking forever — an
 indefinite task wait (`Task.result`/`wait`, the nursery join on a raw
 thread) and an idle pool worker's wait when some thread is so committed. It
-fires only when nothing can run: the fiber run queue is empty, no pool task
-is queued or executing, no fd is registered with the netpoller, and at
-least one fiber is parked. Both check paths re-verify after a short sleep,
+fires only when nothing can run: every run queue is empty and no
+coroutine is ready (one a worker has just taken off a queue is still ready
+until it runs), no pool task is queued or executing, no fd is registered
+with the netpoller, and at least one fiber is parked. Both check paths re-verify after a short sleep,
 so a wake mid-delivery is never misjudged; each parked fiber is dumped with
 its park site (future / channel / mutex / io) and, for a mutex, the
 current holder.

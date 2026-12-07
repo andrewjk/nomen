@@ -202,12 +202,13 @@ pub mv struct Thread<T> : Spawnable<T> {
 				// Single-launch contract (see .start): a consumed construction has
 				// zeroed handles, and detaching the null closure would crash a worker.
 				if (self->started) __nomen_spawn_double_start_abort();
+				// Start the daemon (it takes its own reference to the cancel
+				// cell) before releasing the unused future, which drops the
+				// future's reference.
 				struct nomen_future *_uf = (struct nomen_future *)self->future;
-				if (_uf) {
-					_uf->owner_args = NULL;
-					__nomen_future_release(_uf);
-				}
-				__nomen_task_detach((struct nomen_closure *)self->task);
+				if (_uf) _uf->owner_args = NULL;
+				__nomen_task_detach((struct nomen_closure *)self->task, (unsigned long long *)self->cancel_flag);
+				if (_uf) __nomen_future_release(_uf);
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -215,15 +216,20 @@ pub mv struct Thread<T> : Spawnable<T> {
 				// Single-launch contract first (see .start): started at #40.
 				ldrb w9, [x19, #40]
 				cbnz w9, .Lnomen_detach_double
-				// if (self->future) { owner_args = NULL; release it }
+				// if (self->future) owner_args = NULL
 				ldr x0, [x19, #32]
 				cbz x0, .Lnomen_detach_nofut
 				str xzr, [x0, #136]
-				bl ___nomen_future_release
 				.Lnomen_detach_nofut:
-				// __nomen_task_detach(self->task)
+				// __nomen_task_detach(self->task, self->cancel_flag): the
+				// daemon takes its own cancel-cell reference first...
 				ldr x0, [x19, #8]
+				ldr x1, [x19, #24]
 				bl ___nomen_task_detach
+				// ...then the unused future (and its reference) goes.
+				ldr x0, [x19, #32]
+				cbz x0, .Lnomen_detach_done
+				bl ___nomen_future_release
 				b .Lnomen_detach_done
 				.Lnomen_detach_double:
 				bl ___nomen_spawn_double_start_abort

@@ -65,7 +65,9 @@ export function globalize_runtime(text: string): string {
 			// bare forward declaration, and the one-line enum. Anything else
 			// starting with struct/enum is a local declaration inside a
 			// function body and must be kept.
-			if (line.endsWith("{")) {
+			// (A line with a parameter list is a function returning a
+			// struct pointer, not a type shape.)
+			if (line.endsWith("{") && !line.includes("(")) {
 				drop_depth += delta;
 				continue;
 			}
@@ -138,8 +140,9 @@ export function runtime_declarations(text: string = POOL_HEADER + FIBER_HEADER):
 		}
 		if (line.startsWith("struct ") || line.startsWith("enum ")) {
 			const is_type_shape =
-				// body-opening form (`struct X {`)
-				line.endsWith("{") ||
+				// body-opening form (`struct X {`; not a function returning a
+				// struct pointer)
+				(line.endsWith("{") && !line.includes("(")) ||
 				// bare forward declaration (`struct X;`)
 				/^(struct|enum) \w+;$/.test(line) ||
 				// one-line enum (`enum { A, B };`)
