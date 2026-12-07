@@ -37,6 +37,27 @@ Console.write("\\{counts.length} \\{total} \\{counts.get_or(5, 0)}")
 	await build_and_check_output(input, "map_add_rehash", "97 499500 5390");
 });
 
+// Mostly-new string keys: the miss path inserts at the slot `add` already
+// probed, and re-probes only when the table grows under it.
+test("Map.add inserts new string keys through growth", async () => {
+	const input = `
+var counts = Map<string, int>()
+var i = 0
+while i < 300; i += 1 {
+	counts.add("k" + (i % 150).to_string(), 1)
+}
+var ok = 0
+var k = 0
+while k < 150; k += 1 {
+	if counts.get_or("k" + k.to_string(), 0) == 2 {
+		ok += 1
+	}
+}
+Console.write("\\{counts.length} \\{ok}")
+`;
+	await build_and_check_output(input, "map_add_new_string_keys", "150 150");
+});
+
 test("Map.add with float values", async () => {
 	const input = `
 var sums = Map<string, float>()
