@@ -11,7 +11,9 @@ import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.t
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
 import { eliminate_dead_fp_values_lines } from "./build_aarch64/asm_fp_dce.ts";
+import { global_copy_prop_lines } from "./build_aarch64/asm_global_copy_prop.ts";
 import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
+import { remove_inline_rebinds_lines } from "./build_aarch64/asm_inline_rebind.ts";
 import { thread_jumps_lines } from "./build_aarch64/asm_jump_thread.ts";
 import { rewrite_large_frame_offsets_lines } from "./build_aarch64/asm_large_frame.ts";
 import { inline_tiny_leaf_calls_lines } from "./build_aarch64/asm_leaf_call_inline.ts";
@@ -858,12 +860,18 @@ export default function build(
 		// epilogue and a jump, so its function is call-free for the leaf
 		// round after it (asm_tail_calls.ts). Here, once the dead frame
 		// addresses that would read as the frame escaping are gone.
+		step(remove_inline_rebinds_lines);
+		step(global_copy_prop_lines);
+		step(eliminate_dead_cycle_moves_lines);
 		step(tail_calls_lines);
 		step(keep_leaf_slots_in_registers_lines);
 		step(keep_call_slots_in_registers_lines);
 		step(coalesce_copies_lines);
 		step(eliminate_dead_cycle_moves_lines);
 		step(fold_address_arithmetic_lines);
+		step(eliminate_dead_cycle_moves_lines);
+		// Float results the late passes stage through x0 for a store.
+		step(run_float_forwarding_lines);
 		step(eliminate_dead_cycle_moves_lines);
 		// The forwarding and register rounds above leave stores nothing reads.
 		step(eliminate_dead_fp_values_lines);

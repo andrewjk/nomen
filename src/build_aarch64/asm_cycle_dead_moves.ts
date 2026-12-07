@@ -133,6 +133,14 @@ const PURE_DEF_OPS = new Set([
  *  plain load (no write-back) into a general register. A dead load that
  *  would have faulted simply doesn't run. */
 function pure_def_dest(instr: AsmInstruction): string | null {
+	// `fmov xN, dM`: a float's bits copied into a general register (the
+	// staging of a float result through x0) — dead when xN is.
+	if (instr.op === "fmov" && instr.operands.length === 2) {
+		const [d, s] = instr.operands;
+		if (d.kind !== "reg" || s.kind !== "reg") return null;
+		if (!/^x\d+$/.test(d.name) || d.name === "x29" || d.name === "x30") return null;
+		return /^d\d+$/.test(s.name) ? d.name : null;
+	}
 	if (!PURE_DEF_OPS.has(instr.op)) return null;
 	const d = instr.operands[0];
 	if (!d || d.kind !== "reg" || !/^[xw]\d+$/.test(d.name)) return null;

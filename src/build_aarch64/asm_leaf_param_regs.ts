@@ -197,7 +197,9 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		if (/^(bl|blr|svc)\b/.test(t)) return false;
 		// x29 as an address source: the slot could escape through a pointer.
 		if (/^(add|sub|mov)\s+[xw]\d+, x29\b/.test(t)) return false;
-		for (const m of t.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
+		// Comments name registers too (`// x8 = return buf`): not uses.
+		const code = t.replace(/\s*\/\/.*$/, "");
+		for (const m of code.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
 	}
 	for (const r of tail_arg_reads(lines, start, end)) used.add(r);
 	// Slot accesses: offset → line indices, with the access shape.

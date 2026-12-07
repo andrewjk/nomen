@@ -127,7 +127,7 @@ pub func main = () {}
 	// The RHS read and the store both go through the pinned register, and
 	// the store path skips the historical base push/pop pair.
 	expect(fn).toContain(`ldr d0, [${reg}, #8]`);
-	expect(fn).toMatch(new RegExp(`str x\\d+, \\[${reg}, #8\\]`));
+	expect(fn).toMatch(new RegExp(`str [xd]\\d+, \\[${reg}, #8\\]`));
 	expect(fn).not.toContain(`str x0, [sp, #-16]!`);
 });
 

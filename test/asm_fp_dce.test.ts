@@ -242,6 +242,11 @@ test("nbody advance: no home-slot or lane-sync frame stores remain", () => {
 	expect(parsed.errors).toEqual([]);
 	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
 	const advance = code.slice(code.indexOf("\nadvance:"), code.indexOf("\noffset_momentum:"));
-	expect(advance).not.toMatch(/str d\d+, \[x29, #\d+\]/);
+	// A float frame store stays only for a slot the function reads back
+	// (mass_i, staged once per outer iteration): none is a dead home-slot
+	// or lane sync.
+	for (const m of advance.matchAll(/str d\d+, \[x29, #(\d+)\]/g)) {
+		expect(advance).toMatch(new RegExp(`ldr d\\d+, \\[x29, #${m[1]}\\]`));
+	}
 	expect(advance).not.toMatch(/ldr d0, \[x\d+, #\d+\]\n+fmov d\d+, d0\n/);
 });

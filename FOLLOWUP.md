@@ -1021,3 +1021,12 @@ page multiple that puts a named frame inside its `nm` symbol) gives offsets to
 line up with `otool -tv`. Samples pile on the instruction waiting to retire, so
 a hot spot right after a load or at a loop's first instruction usually means a
 slow dependency chain or a mispredicted exit, not that instruction.
+
+## Interpolating a method reference fails at link time
+
+`Console.write("\{sb.length}")` (a method named without its call parentheses)
+compiles on aarch64 but the link fails: the interpolation calls an undefined
+`func_to_string` on the closure value (`_nomen_closure_desc_StringBuilder_length`).
+It should be a compile error (a function value has no `to_string`), or
+interpolate as something defined. Seen while writing
+`test/asm_copy_rebind.test.ts`.

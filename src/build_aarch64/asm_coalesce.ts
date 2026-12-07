@@ -85,17 +85,17 @@ function is_cond_branch_op(op: string): boolean {
 /** Registers never tracked as copies and never substituted. */
 const FIXED_REGS = new Set(["sp", "x29", "xzr", "wsp", "wzr"]);
 
-function sibling_reg(name: string): string | null {
+export function sibling_reg(name: string): string | null {
 	if (/^w\d+$/.test(name)) return `x${name.slice(1)}`;
 	if (/^x\d+$/.test(name)) return `w${name.slice(1)}`;
 	return null;
 }
 
-function is_xfam(name: string): boolean {
+export function is_xfam(name: string): boolean {
 	return /^x\d+$/.test(name) || /^w\d+$/.test(name);
 }
 
-function mov_copy_operands(instr: AsmInstruction): { dst: string; src: string } | null {
+export function mov_copy_operands(instr: AsmInstruction): { dst: string; src: string } | null {
 	if (instr.op !== "mov" || instr.operands.length !== 2) return null;
 	const d = instr.operands[0];
 	const s = instr.operands[1];
@@ -107,7 +107,7 @@ function mov_copy_operands(instr: AsmInstruction): { dst: string; src: string } 
 }
 
 /** Registers an instruction WRITES (exact, dest-first). */
-function exact_defs(instr: AsmInstruction): string[] {
+export function exact_defs(instr: AsmInstruction): string[] {
 	switch (instr.op) {
 		case "str":
 		case "strb":
@@ -160,7 +160,7 @@ interface RegRead {
  *  x24, x23`) reads its own old value at the source position and MUST
  *  count — name-matching against the def set would hide it and let a
  *  load-bearing copy of that register be deleted. */
-function reads_of(instr: AsmInstruction): RegRead[] {
+export function reads_of(instr: AsmInstruction): RegRead[] {
 	let skip: number;
 	switch (instr.op) {
 		case "str":
@@ -216,13 +216,13 @@ function store_bases(instr: AsmInstruction): string[] {
 	return bases;
 }
 
-function has_writeback_mem(instr: AsmInstruction): boolean {
+export function has_writeback_mem(instr: AsmInstruction): boolean {
 	return instr.operands.some((o) => o.kind === "mem" && o.writeback !== undefined);
 }
 
 /** Re-render an instruction from its parsed form (only called for lines
  *  where at least one register operand was substituted). */
-function render(instr: AsmInstruction, indent: string): string {
+export function render(instr: AsmInstruction, indent: string): string {
 	const parts = instr.operands.map(render_operand);
 	return `${indent}${instr.op} ${parts.join(", ")}`;
 }
@@ -809,7 +809,7 @@ export function coalesce_copies_lines(input: string[]): string[] {
  *  token positionally would need operand-position awareness the simple
  *  read walk does not track. (The recognizer's own `ldr xA, [xA, #off]`
  *  reaches substitution with no active copy on xA, so it is unaffected.) */
-function has_substitution_conflict(instr: AsmInstruction, defs: string[]): boolean {
+export function has_substitution_conflict(instr: AsmInstruction, defs: string[]): boolean {
 	if (defs.length === 0) return false;
 	for (const o of instr.operands) {
 		if (o.kind === "mem") {

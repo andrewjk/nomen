@@ -69,38 +69,37 @@ pub mv struct StringBuilder {
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self, w1 = c (low byte)
-				// Save c across the ensure/grow call.
-				sub sp, sp, #16
-				str w1, [sp, #0]
-				ldr x1, [x19, #16]        // len
-				add x1, x1, #2            // need len + 2 bytes (char + null terminator room)
-				// inline ensure
-				ldr x2, [x19, #24]        // cap
-				cmp x2, x1
+				// x19 = self, w1 = c (low byte). c stays in w1; only the
+				// grow path saves it, across the realloc call (a push, not
+				// a sub-sp slot: an sp-relative slot hides the frame from
+				// the dead-store pass in every function this inlines into).
+				ldr x2, [x19, #16]        // len
+				add x3, x2, #2            // need len + 2 bytes (char + null terminator room)
+				ldr x0, [x19, #24]        // cap
+				cmp x0, x3
 				b.ge .Lsb_ac_store
-				mov x3, #16
-				cmp x2, #0
-				csel x3, x3, x2, eq
+				cmp x0, #0
+				mov x2, #16
+				csel x0, x2, x0, eq
 				.Lsb_ac_loop:
-				cmp x3, x1
+				cmp x0, x3
 				b.ge .Lsb_ac_grow
-				lsl x3, x3, #1
+				lsl x0, x0, #1
 				b .Lsb_ac_loop
 				.Lsb_ac_grow:
-				str x3, [x19, #24]        // cap = new_cap
+				str x0, [x19, #24]        // cap = new_cap
+				str x1, [sp, #-16]!       // save c
+				mov x1, x0
 				ldr x0, [x19, #8]
-				mov x1, x3
 				bl _realloc
 				str x0, [x19, #8]
-				.Lsb_ac_store:
-				ldr w1, [sp, #0]          // c
-				ldr x0, [x19, #8]         // data
+				ldr x1, [sp], #16         // c
 				ldr x2, [x19, #16]        // len
+				.Lsb_ac_store:
+				ldr x0, [x19, #8]         // data
 				strb w1, [x0, x2]
 				add x2, x2, #1
 				str x2, [x19, #16]        // len = len + 1
-				add sp, sp, #16
 			}
 		}
 	}
@@ -162,17 +161,13 @@ pub mv struct StringBuilder {
 				lsl x5, x5, #1
 				b .Lsb_ai_grow
 				.Lsb_ai_realloc:
-				sub sp, sp, #16
-				str x1, [sp, #0]           // n
-				str x5, [sp, #8]           // new_cap
+				stp x1, x5, [sp, #-16]!    // n, new_cap
 				ldr x0, [x19, #8]
 				mov x1, x5
 				bl _realloc
 				str x0, [x19, #8]
-				ldr x5, [sp, #8]
+				ldp x1, x5, [sp], #16
 				str x5, [x19, #24]
-				ldr x1, [sp, #0]
-				add sp, sp, #16
 				ldr x2, [x19, #16]
 				.Lsb_ai_fmt:
 				ldr x0, [x19, #8]          // data

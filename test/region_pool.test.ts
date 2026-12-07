@@ -102,12 +102,14 @@ test("loop receiver derivation is hoisted above the loop header", () => {
 	const pre = code.slice(0, code.indexOf(`.while_${w}:`, m0));
 	// The receiver derivation runs once, BEFORE the header (the hoisted
 	// form: receiver struct address + data-pointer load + pin copy).
-	expect(pre).toMatch(/add x9, x\d+, #\d+\nldr x9, \[x9, #8\]\nmov x2[0-8], x9\n$/m);
+	// (copy propagation may read x9 itself in a call-free loop, and the
+	// pin copy then goes)
+	expect(pre).toMatch(/add x9, x\d+, #\d+\nldr x9, \[x9, #8\]\n(mov x2[0-8], x9\n)?$/m);
 	// The in-loop accesses read the pinned register — no per-iteration
 	// derivation, no x9 staging copies.
 	expect(loop).not.toContain("add x9,");
 	expect(loop).not.toContain("ldr x9, [x9, #8]");
-	expect(loop).toMatch(/x2[0-8], x\d+, lsl #3/);
+	expect(loop).toMatch(/x(2[0-8]|9), x\d+, lsl #3/);
 	// A loop with NO pool occupants borrows a register with nothing to
 	// spill (main's locals are slot-resident) — displaced-occupant
 	// spill/reload coverage rides the BigInt benches' corpus runs.

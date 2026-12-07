@@ -597,9 +597,10 @@ export function set_float_forwarding_enabled(enabled: boolean): void {
  * provenance) and on any redefinition of xN (calls clobber the
  * caller-saved set, xN included).
  *
- * Deliberately narrow: only the d-form (64-bit) on both ends, only
- * `fmov dK, xN` consumers — `str xN` bit-stores and s/d-width moves keep
- * their explicit form.
+ * Deliberately narrow: only the d-form (64-bit) on both ends, and only
+ * `fmov dK, xN` and plain `str xN, [mem]` consumers (the store becomes
+ * `str dM, [mem]`: the same 8 bytes) — s/d-width moves keep their
+ * explicit form.
  */
 export function optimize_float_forwarding(code: string): string {
 	return join_lines(optimize_float_forwarding_lines(split_lines(code)));
@@ -668,6 +669,20 @@ export function optimize_float_forwarding_lines(input: string[]): string[] {
 					out.push(`${indent}fmov ${dst.name}, ${dreg}`);
 					// dK now holds the same bits — and xN's record stays valid
 					// (xN was not redefined; it may feed more consumers).
+					continue;
+				}
+			}
+		}
+
+		// Store consumer: `str xN, [mem]` writes the same 8 bytes as
+		// `str dM, [mem]` — the fmov producer is then dead when xN is.
+		if (op === "str" && instr.operands.length === 2) {
+			const src = instr.operands[0];
+			const mem = instr.operands[1];
+			if (src.kind === "reg" && mem.kind === "mem" && mem.writeback === undefined) {
+				const dreg = held.get(src.name);
+				if (dreg && /^x\d+$/.test(src.name) && mem.base !== src.name) {
+					out.push(text.replace(/\bstr x\d+,/, `str ${dreg},`));
 					continue;
 				}
 			}

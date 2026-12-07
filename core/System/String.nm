@@ -73,17 +73,15 @@ pub mv struct string: Stringable, Hashable, Equatable {
 			#raw {
 				// x19/x20 = self (ptr, len). malloc + memcpy of known length;
 				// memcpy returns the dst in x0, which becomes the return ptr half.
-				sub sp, sp, #16
-				str x20, [sp, #0]
+				str x20, [sp, #-16]!
 				add x0, x20, #1
 				bl _malloc
 				mov x1, x19
 				mov x2, x20
 				bl _memcpy
-				ldr x1, [sp, #0]
+				ldr x1, [sp], #16
 				add x2, x0, x1
 				strb wzr, [x2]            // NUL-terminate for libc consumers
-				add sp, sp, #16
 			}
 		}
 	}
