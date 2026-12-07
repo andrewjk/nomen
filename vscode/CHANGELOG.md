@@ -20,6 +20,96 @@
 
 
 
+
+## 0.17.4
+<sub>2026-12-07</sub>
+
+-  *(patch)* - Feat: arrays can hold nullable elements (`int?[]`, `Array<string?>`, `Color?[4]`)
+-  *(patch)* - Feat: faster aarch64 code (stack stores that are never read back are dropped)
+-  *(patch)* - Feat: faster Json.parse, serialization and json_decode_into (loops, fewer copies, in-place lists)
+-  *(patch)* - Fix: `var c = p` over a `ref` param copies instead of aliasing (owning structs need `.copy()`)
+-  *(patch)* - Fix: a Result-returning arm of an if, switch or match expression no longer counts as discarded
+-  *(patch)* - Feat: `Http.default_content_type = false` sends a request body without a Content-Type
+-  *(patch)* - Fix: pushing a call that returns a string literal no longer double-frees on aarch64
+-  *(patch)* - Feat: faster aarch64 code (small string methods such as append_string_view and slice are inlined)
+-  *(patch)* - Feat: faster C-backend code (loops with a small fixed count, like `while i < 5`, are unrolled)
+-  *(patch)* - Fix: `h?.p` of a nullable struct field (aarch64 crash) and `.set` leak on struct arrays (C)
+-  *(patch)* - Feat: faster BigInt multiply and divide (two-row multiply-add, in-place products, fused division)
+-  *(patch)* - Feat: much faster Regex.count and replace_all for literal patterns like `ag[act]gt|tac[agt]t` or `cat|horse`
+-  *(patch)* - Feat: faster aarch64 inlined method calls (fewer stack saves around the spliced body)
+-  *(patch)* - Feat: faster Map.set and Set.add, and aarch64 add/sub/cmp with small literals use immediates
+-  *(patch)* - Fix: StableList<float> reads past index 255 are correct on aarch64, and tail reads are faster
+-  *(patch)* - Feat: faster aarch64 code (address arithmetic folds into loads and stores; fewer frame reloads)
+-  *(patch)* - Fix: `h?.p` on an owning struct field is rejected (use `?.copy()`) instead of double-freeing
+-  *(patch)* - Fix: `x = (a + b) % m` assigns the modulo on aarch64 (the sum was stored and the `%` dropped)
+-  *(patch)* - Feat: range tests like `c >= 48 && c <= 57` compile to a single compare on aarch64
+-  *(patch)* - Fix: `"ab" * n` with a negative `n` gives `""` instead of crashing
+-  *(patch)* - Feat: aarch64 functions that call keep read-only parameters and loop locals in callee-saved registers
+-  *(patch)* - Fix: `nomen run/build/check` exit non-zero on compile errors, link failures and crashes
+-  *(patch)* - Fix: JSON decode reads fractions and exponents whole (`2e3`, `0.3`) and keeps the later keys
+-  *(patch)* - Fix: JSON encodes `inf`/`nan` as `null` and floats past the int range in exponent form
+-  *(patch)* - Fix: `x as bool` is `x != 0` on native backends, so true values compare equal and match
+-  *(patch)* - Fix: JS `as` casts to sized or unsigned ints wrap like the native backends
+-  *(patch)* - Fix: `uint as float` converts as unsigned on aarch64
+-  *(patch)* - Fix: float to int casts saturate the same way on every backend (NaN is 0)
+-  *(patch)* - Fix: sized integer arithmetic wraps before a comparison on the native backends
+-  *(patch)* - Fix: sized integers wrap in a loop update clause on aarch64 and JS
+-  *(patch)* - Fix: interpolating a `bool[]` builds on aarch64
+-  *(patch)* - Fix: an exponent float literal (`1e20`) inside an interpolation builds on aarch64
+-  *(patch)* - Fix: interpolating a computed, copied or nested array (and float[] method results on aarch64)
+-  *(patch)* - Fix: an array literal read in place, as in "\{[1.5, 2.5]}" or [1, 2].length (native)
+-  *(patch)* - Fix: `p?.nick ?? "none"` takes the fallback when the final nullable field is null (native)
+-  *(patch)* - Fix: a fixed array bound by `mv` keeps its length (C) and its elements (aarch64)
+-  *(patch)* - Fix: `f(a)(b)` is an error instead of silently dropping the first call
+-  *(patch)* - Feat: aarch64 builds drop dead moves, loads and arithmetic across whole functions, not just in loops
+-  *(patch)* - Fix: returning `xs.at_or(i, d)` on a string array from a function no longer leaks (native)
+-  *(patch)* - Fix: `continue` in a `for … of` loop runs its `; update` clause on the C and JS backends
+-  *(patch)* - Fix: a local reassigned after `mv` destroys each value exactly once (and owning tuples, on C)
+-  *(patch)* - Fix: returning one owning struct local from a branch still destroys the others (C)
+-  *(patch)* - Fix: a nullable `mv struct` local runs `#destroy` on `= null` and frees once on reassign (aarch64)
+-  *(patch)* - Fix: a `var` array reassigned to a value of another length takes the new length (native)
+-  *(patch)* - Fix: minimum-value literals (`-128` as int8) and the full `uint` range are accepted
+-  *(patch)* - Fix: `s?.length` on a `string?` (and on a nullable string field) type-checks
+-  *(patch)* - Fix: a func variable can be reassigned from a call, and frees the closure it held
+-  *(patch)* - Fix: a generic T[] parameter infers T from a named array, not just a literal
+-  *(patch)* - Fix: List<[int, string]> and other generics accept a tuple type argument
+-  *(patch)* - Fix: JS float format rounding and padding, substring and replace now match native
+-  *(patch)* - Fix: a func type as a generic argument reports one clear error where it is written
+-  *(patch)* - Fix: clearer errors for closure captures, returned lambdas, stray braces, toolchain failures
+-  *(patch)* - Feat: aarch64 builds branch through `&&`/`||`/`!` used as values instead of materializing each term
+-  *(patch)* - Feat: faster integer formatting on aarch64 (StringBuilder appends, int.to_string)
+-  *(patch)*
+  Fix: a mv inside an if, switch, match arm or loop body is tracked; later uses are rejected
+  BREAKING: using a variable after an if/switch/match arm moved it, or moving one in a loop body without re-initializing it, is now an error; re-initialize it or move it once.
+-  *(patch)*
+  Fix: changing a List element through at() is rejected; array at(i).method() works on C
+  BREAKING: `list.at(i).field = x` and `list.at(i).mutate()` on a value-struct element are now errors (they changed a copy); borrow with `ref T item = list.at(i)`.
+-  *(patch)* - Feat: aarch64 functions save and restore callee-saved registers in pairs
+-  *(patch)* - Fix: an array literal of enums with payloads reads the right values on aarch64
+-  *(patch)* - Feat: aarch64 tests against zero and single bits branch with cbz/tbz, without a separate compare
+-  *(patch)*
+  Fix: inferred func locals own their closures like annotated ones; JS no longer crashes copying one
+  BREAKING: `const k = g` for an inferred closure local `g` now moves it; a later use of `g` is an error.
+-  *(patch)*
+  Fix: reject passing a heap array and a fixed-length array to the same raw `T[]` parameter
+  BREAKING: one raw `T[]` parameter can no longer take both; declare it `Array<T>` instead.
+-  *(patch)* - Fix: C no longer leaks the strings of an array local named after a C keyword (e.g. `long`)
+-  *(patch)* - Feat: aarch64 folds copies through x0 into their neighbours and reuses repeated loads
+-  *(patch)* - Feat: faster aarch64 code (the dead cleanup after returning a moved local is dropped)
+-  *(patch)* - Feat: faster aarch64 code (reloads across loops and branches reuse a register holding the value)
+-  *(patch)* - Feat: faster C release builds (program functions are static, so clang can inline them)
+-  *(patch)* - Feat: faster Map.add and lookups (one tag load per probed slot; a present key updates with no call)
+-  *(patch)* - Feat: faster Json.parse (each node is created in one call, and whitespace skips stay in registers)
+-  *(patch)* - Fix: a closure local reassigned after a move (in a block, a loop, after a branch) no longer leaks
+-  *(patch)* - Feat: faster aarch64 code (tail calls, and call-free functions run without a stack frame)
+-  *(patch)* - Fix: a self-typed lambda local (`const d = (int x, out int) => x * 2`) is now callable
+-  *(patch)* - Fix: `json_decode_into` stops at an unreadable list element (`[1 x]`) instead of hanging
+-  *(patch)* - Fix: a `var` holding a capture-free lambda can be reassigned (was "Unknown variable")
+-  *(patch)* - Feat: faster aarch64 code (copies carry across loops, small fixed loops unroll, fewer reloads)
+-  *(patch)* - Feat: faster aarch64 fixed-width vector kernels (no loop setup or lane copies)
+-  *(patch)* - Fix: different instantiations of a generic (Box<float> vs Box<int>) no longer pass for each other
+-  *(patch)* - Fix: much faster aarch64 compiles (library functions a program never calls are skipped)
+
 ## 0.17.3
 <sub>2026-12-05</sub>
 
