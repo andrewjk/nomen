@@ -136,7 +136,7 @@ test("copy fold -- a value pushed and popped around untouched code stays put", (
 });
 
 test("copy fold -- a push whose register or stack is used in between stays", () => {
-	for (const mid of ["add x1, x1, #1", "ldr x2, [sp, #16]", "bl g", "L1:", "cbz x2, L9"]) {
+	for (const mid of ["add x1, x1, x2", "ldr x2, [sp, #16]", "bl g", "L1:", "cbz x2, L9"]) {
 		const lines = ["f:", "str x1, [sp, #-16]!", mid, "ldr x1, [sp], #16", "L9:", "ret"];
 		expect(copy_fold_lines(lines)).toBe(lines);
 	}
@@ -166,5 +166,63 @@ test("copy fold -- a pop straight back into a push reads the stack top", () => {
 
 test("copy fold -- a pop and a push of different registers stay", () => {
 	const asm = ["f:", "ldr x0, [sp], #16", "str x1, [sp, #-16]!", "bl g", "ret"];
+	expect(run(asm)).toEqual(asm);
+});
+
+test("copy fold -- a push read straight back keeps the push alone", () => {
+	const out = run([
+		"f:",
+		"str x0, [sp, #-16]!",
+		"ldr x0, [sp]",
+		"bl g",
+		"ldr x0, [sp], #16",
+		"ret",
+	]);
+	expect(out).toEqual(["f:", "str x0, [sp, #-16]!", "bl g", "ldr x0, [sp], #16", "ret"]);
+});
+
+test("copy fold -- a pushed address bump folds into its stores", () => {
+	const out = run([
+		"f:",
+		"str x0, [sp, #-16]!",
+		"add x0, x0, #8",
+		"mov x9, #1",
+		"str x9, [x0]",
+		"str xzr, [x0, #8]",
+		"strb wzr, [x0, #17]",
+		"ldr x0, [sp], #16",
+		"ret",
+	]);
+	expect(out).toEqual([
+		"f:",
+		"mov x9, #1",
+		"str x9, [x0, #8]",
+		"str xzr, [x0, #16]",
+		"strb wzr, [x0, #25]",
+		"ret",
+	]);
+});
+
+test("copy fold -- a pushed address bump read by a load stays", () => {
+	const asm = [
+		"f:",
+		"str x0, [sp, #-16]!",
+		"add x0, x0, #8",
+		"ldr x1, [x0]",
+		"ldr x0, [sp], #16",
+		"ret",
+	];
+	expect(run(asm)).toEqual(asm);
+});
+
+test("copy fold -- a pushed address bump storing its own register stays", () => {
+	const asm = [
+		"f:",
+		"str x0, [sp, #-16]!",
+		"add x0, x0, #8",
+		"str x0, [x0]",
+		"ldr x0, [sp], #16",
+		"ret",
+	];
 	expect(run(asm)).toEqual(asm);
 });

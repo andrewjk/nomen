@@ -15,7 +15,8 @@
  *
  * The push goes and the pop becomes a reload of the slot, when the region
  * between them is straight-line (calls allowed), balanced, touches `sp`
- * only through nested push/pop pairs, and never stores to the slot — and
+ * only through nested push/pop pairs (and plain `[sp]` reads/writes of
+ * a nested push's slot), and never stores to the slot — and
  * the function never takes a frame address at or below the slot (a callee
  * or a pointer store could then write it). The reload left before the push
  * stays; later dead-load passes drop it when nothing reads it.
@@ -32,6 +33,7 @@ const POP_RE = /^ldr (x\d+), \[sp\], #16$/;
 const SLOT_LOAD_RE = /^ldr (x\d+), \[x29, #(\d+)\]$/;
 const FRAME_STORE_RE = /^(?:str|strb|strh|stur|stp)\s.*\[x29, #(\d+)\]/;
 const FRAME_ADDR_RE = /^add x\d+, x29, #(\d+)$/;
+const TOP_ACCESS_RE = /^(?:ldr|str) x\d+, \[sp\]$/;
 const PROLOGUE = "mov x29, sp";
 const MAX_REGION = 200;
 
@@ -111,7 +113,9 @@ export function rewrite_slot_pushes_lines(input: string[]): string[] {
 			const sp = c.indexOf(" ");
 			const op = sp < 0 ? c : c.slice(0, sp);
 			if (is_branch(op)) break;
-			if (/\bsp\b/.test(c)) break;
+			// A plain `[sp]` access under a nested push reaches that push's
+			// slot, not ours; anything else naming sp ends the scan.
+			if (/\bsp\b/.test(c) && !(depth >= 2 && TOP_ACCESS_RE.test(c))) break;
 			const st = FRAME_STORE_RE.exec(c);
 			if (st) {
 				const off = Number(st[1]);

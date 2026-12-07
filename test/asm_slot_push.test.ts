@@ -91,3 +91,18 @@ test("an sp-relative read of the pushed value keeps the push", () => {
 	];
 	expect(run(asm)).toEqual(asm);
 });
+
+test("a nested push's top-of-stack read does not block the rewrite", () => {
+	const out = run([
+		...PROLOGUE,
+		"ldr x0, [x29, #16]",
+		"str x0, [sp, #-16]!",
+		"bl g",
+		"str x0, [sp, #-16]!",
+		"ldr x1, [sp]",
+		"ldr x2, [sp], #16",
+		"ldr x0, [sp], #16",
+	]);
+	expect(out[out.length - 1]).toBe("ldr x0, [x29, #16]");
+	expect(out).toContain("ldr x1, [sp]");
+});

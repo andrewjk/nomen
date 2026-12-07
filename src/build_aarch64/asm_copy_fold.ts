@@ -18,7 +18,10 @@
  * (`add x0, x19, #8` + `add x0, x0, #8` → `add x0, x19, #16`; the middle
  * value is overwritten unread), and a pop straight back into a push of
  * the same register (`ldr x0, [sp], #16` + `str x0, [sp, #-16]!` →
- * `ldr x0, [sp]`; same register value, same stack).
+ * `ldr x0, [sp]`; same register value, same stack). A push that only
+ * protects an address bump for a run of stores (`str x0, [sp, #-16]!`,
+ * `add x0, x0, #8`, stores through `[x0, #o]`, `ldr x0, [sp], #16`)
+ * folds the bump into the store offsets and drops all three.
  *
  * Soundness:
  * - Use of a copy: the second instruction is a pure definition of the
@@ -58,6 +61,8 @@ function code(line: string): string {
 const PUSH_RE = /^str x(\d+), \[sp, #-16\]!$/;
 const POP_RE = /^ldr x(\d+), \[sp\], #16$/;
 const ADD_IMM_RE = /^add x(\d+), (x\d+|sp), #(\d+)$/;
+const STORE_VIA_RE = /^(str|strb|strh) ([xw])(\d+|zr), \[x(\d+)(?:, #(\d+))?\]$/;
+const MOV_IMM_RE = /^mov [xw](\d+), #-?\d+$/;
 // Lines that only read their register operands and leave memory alone
 // apart from a plain store: nothing a retargeted result has to step over.
 const READ_ONLY_RE = /^(?:cmp|cmn|tst|str|strb|strh) [^!]*$/;
@@ -147,6 +152,56 @@ export function copy_fold_lines(input: string[]): string[] {
 		}
 		// str xA, [sp, #-16]! … ldr xA, [sp], #16  →  (nothing)
 		const push = PUSH_RE.exec(t);
+		// str xA, [sp, #-16]! ; ldr xA, [sp]  →  the push alone
+		if (push && u === `ldr x${push[1]}, [sp]`) {
+			lines[j] = "";
+			changed = true;
+			continue;
+		}
+		// str xA, [sp, #-16]! ; add xA, xA, #k ; stores via [xA, #o] ;
+		// ldr xA, [sp], #16  →  the stores at [xA, #o+k]
+		const bump = push ? ADD_IMM_RE.exec(u) : null;
+		if (push && bump && bump[1] === push[1] && bump[2] === `x${push[1]}`) {
+			const k = Number(bump[3]);
+			const stores: number[] = [];
+			let m = next_code(j + 1);
+			let pop_at = -1;
+			while (m < lines.length && stores.length <= 8) {
+				const v = code(lines[m]);
+				const pop = POP_RE.exec(v);
+				if (pop && pop[1] === push[1]) {
+					pop_at = m;
+					break;
+				}
+				const st = STORE_VIA_RE.exec(v);
+				if (st && st[4] === push[1] && st[3] !== push[1]) {
+					const size = st[1] === "strb" ? 1 : st[1] === "strh" ? 2 : st[2] === "x" ? 8 : 4;
+					const off = Number(st[5] ?? "0") + k;
+					if (off % size !== 0 || off / size >= 4096) break;
+					stores.push(m);
+					m = next_code(m + 1);
+					continue;
+				}
+				const imm = MOV_IMM_RE.exec(v);
+				if (imm && imm[1] !== push[1]) {
+					m = next_code(m + 1);
+					continue;
+				}
+				break;
+			}
+			if (pop_at >= 0) {
+				for (const s of stores) {
+					const st = STORE_VIA_RE.exec(code(lines[s]))!;
+					const off = Number(st[5] ?? "0") + k;
+					lines[s] = `${st[1]} ${st[2]}${st[3]}, [x${st[4]}, #${off}]`;
+				}
+				lines[i] = "";
+				lines[j] = "";
+				lines[pop_at] = "";
+				changed = true;
+				continue;
+			}
+		}
 		if (push) {
 			const names = new RegExp(`\\b[xw]${push[1]}\\b`);
 			let k = j;

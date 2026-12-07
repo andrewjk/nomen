@@ -826,7 +826,8 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 	emit_asm(status, `sub sp, sp, #${stack_placeholder}\n`);
 	emit_asm(status, `mov x29, sp\n`);
 
-	emit_asm(status, `str xzr, [x19]\n`);
+	// Word 0 is written exactly once: the traits table, the constructed
+	// stamp, or (a class, which carries neither) zero.
 
 	// If the struct conforms to any trait, install its vtable pointer at
 	// offset 0 (the reserved VT_SIZE slot) so trait-typed dispatch can resolve
@@ -846,6 +847,8 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 		// the inline counterpart of HandleBuffer's NULL pointer-slot guard.
 		emit_asm(status, `mov x9, #1\n`);
 		emit_asm(status, `str x9, [x19]\n`);
+	} else {
+		emit_asm(status, `str xzr, [x19]\n`);
 	}
 	const param_regs = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 	// Fat-string fields consume TWO AAPCS slots (ptr, len pair) — track the
