@@ -316,9 +316,8 @@ pub struct Regex {
 		var caps = RxCaps()
 		if rx_compile(pattern, ref p) >= 0 {
 			var sa = Buffer<int>()
-			var int mlen = rx_shift_and(ref p, ref sa)
-			if mlen > 0 {
-				return rx_shift_and_replace(ref sa, mlen, input, replacement)
+			if rx_shift_and(ref p, ref sa) > 0 {
+				return rx_shift_and_replace(ref sa, input, replacement)
 			}
 			caps.slots.alloc_int(p.ngroups * 3 + 3)
 			while pos < len {
@@ -2534,34 +2533,46 @@ func rx_class_has = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, ns
 }
 
 // ── Shift-and fast path ──────────────────────────────────────────────────────
-// Patterns whose alternatives are equal-length runs of literal bytes and
-// classes (no quantifier, group, anchor or wildcard) — regex-redux's
-// `agggtaaa|tttaccct` and `tHa[Nt]` shapes. State bit a*len+k means
-// "alternative a has matched its first k+1 atoms", so one shift, or and and
-// per input byte replace a backtracking trial at every position. Equal
-// lengths keep leftmost-first semantics: the first match to END is also the
-// first to START, and every alternative that matches there is that match.
+// Patterns whose alternatives are runs of literal bytes and classes (no
+// quantifier, group, anchor or wildcard), 63 atoms in all — `hello`,
+// `ag[act]gt|tac[agt]t`, `cat|horse`. Alternative a owns state bits
+// [off_a, off_a + len_a): bit off_a + k means "alternative a has matched its
+// first k+1 atoms", so one shift, or and and per input byte replace a
+// backtracking trial at every position. (The bit that leaves one
+// alternative's last atom lands on the next one's start bit, which the
+// start mask sets anyway.)
+//
+// Leftmost-first: a completed match is held until no partial match that
+// started earlier — or at the same byte in an earlier alternative — is
+// still alive, since that one wins if it completes. With equal lengths
+// nothing can be alive by then, so a match is taken as it completes.
 
 const RX_SA_STARTS = 256
 const RX_SA_FINALS = 257
-const RX_SA_WORDS = 258
+const RX_SA_NALT = 258
+// Then (offset, length) per alternative.
+const RX_SA_ALT0 = 259
 
-// Fill `t` (256 byte masks, then the start and final masks) and return the
-// common alternative length, or 0 when the pattern doesn't have the shape.
+// Fill `t` (256 byte masks, the start and final masks, then each
+// alternative's bit offset and length) and return 1, or 0 when the pattern
+// doesn't have the shape.
 func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int) {
 	var int na = p.seq_nalt.load_int(0)
 	var int alt = p.seq_alt0.load_int(0)
-	var len = -1
+	var total = 0
 	var k = 0
 	while k < na; k += 1 {
 		if alt < 0 || alt >= p.nsteps.cap {
 			return 0
 		}
 		var int ns = p.nsteps.load_int(alt)
-		if ns < 1 || (len >= 0 && ns != len) {
+		if ns < 1 {
 			return 0
 		}
-		len = ns
+		total += ns
+		if total > 63 {
+			return 0
+		}
 		var int s0 = p.step0.load_int(alt)
 		var st = s0
 		while st < s0 + ns; st += 1 {
@@ -2582,25 +2593,28 @@ func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int) {
 		}
 		alt = rx_next_alt(ref p, alt)
 	}
-	if len < 1 || na * len > 63 {
+	if na < 1 || total < 1 {
 		return 0
 	}
-	t.alloc_int(RX_SA_WORDS)
+	const words = RX_SA_ALT0 + 2 * na
+	t.alloc_int(words)
 	var w = 0
-	while w < RX_SA_WORDS; w += 1 {
+	while w < words; w += 1 {
 		t.store_int(w, 0)
 	}
 	var starts = 0
 	var finals = 0
+	var off = 0
 	alt = p.seq_alt0.load_int(0)
 	k = 0
 	while k < na; k += 1 {
 		// Not `s0`: a second `var int s0` in this sibling loop miscompiles on
 		// aarch64 (FOLLOWUP.md, "Same-named locals in sibling loops").
 		var int first = p.step0.load_int(alt)
+		var int alen = p.nsteps.load_int(alt)
 		var j = 0
-		while j < len; j += 1 {
-			const bit = 1 << (k * len + j)
+		while j < alen; j += 1 {
+			const bit = 1 << (off + j)
 			var int atom = p.step_atom.load_int(first + j)
 			var int v = p.atom_v0.load_int(atom)
 			if p.atom_kind.load_int(atom) == RX_A_LIT {
@@ -2617,65 +2631,121 @@ func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int) {
 				}
 			}
 		}
-		starts = starts | (1 << (k * len))
-		finals = finals | (1 << (k * len + len - 1))
+		starts = starts | (1 << off)
+		finals = finals | (1 << (off + alen - 1))
+		t.store_int(RX_SA_ALT0 + 2 * k, off)
+		t.store_int(RX_SA_ALT0 + 2 * k + 1, alen)
+		off += alen
 		alt = rx_next_alt(ref p, alt)
 	}
 	t.store_int(RX_SA_STARTS, starts)
 	t.store_int(RX_SA_FINALS, finals)
-	return len
+	t.store_int(RX_SA_NALT, na)
+	return 1
+}
+
+// The start of the leftmost-first match at or after `from` (-1 when there is
+// none), with `end` set just past it.
+func rx_shift_and_next = (ref Buffer<int> t {}, string input, int from, ref int end, out int) {
+	var int starts = t.load_int(RX_SA_STARTS)
+	var int finals = t.load_int(RX_SA_FINALS)
+	var int na = t.load_int(RX_SA_NALT)
+	var int len = input.length
+	// The best completed match so far (start -1: none yet).
+	var best = -1
+	var best_alt = 0
+	var best_end = 0
+	var d = 0
+	var i = from
+	while i >= 0 && i < len {
+		const code = input.at(i) as int
+		if code >= 0 && code < 256 {
+			d = ((d << 1) | starts) & t.load_int(code)
+		} else {
+			d = 0
+		}
+		if (d & finals) != 0 {
+			var a = 0
+			while a < na; a += 1 {
+				var int off = t.load_int(RX_SA_ALT0 + 2 * a)
+				var int alen = t.load_int(RX_SA_ALT0 + 2 * a + 1)
+				if ((d >> (off + alen - 1)) & 1) == 1 {
+					const s = i + 1 - alen
+					if best < 0 || s < best || (s == best && a < best_alt) {
+						best = s
+						best_alt = a
+						best_end = i + 1
+					}
+				}
+			}
+		}
+		if best >= 0 {
+			// A partial match of alternative a at progress k started at i - k.
+			// It still beats `best` when it started earlier (k > i - best),
+			// or at the same byte in an earlier alternative (k == i - best).
+			const m = i - best
+			var alive = false
+			var a = 0
+			while a < na && !alive; a += 1 {
+				var int off = t.load_int(RX_SA_ALT0 + 2 * a)
+				var int alen = t.load_int(RX_SA_ALT0 + 2 * a + 1)
+				var lo = m + 1
+				if a < best_alt {
+					lo = m
+				}
+				// Partial bits are progress 0 .. alen - 2.
+				if lo <= alen - 2 {
+					const mask = ((1 << (alen - 1 - lo)) - 1) << (off + lo)
+					if (d & mask) != 0 {
+						alive = true
+					}
+				}
+			}
+			if !alive {
+				end = best_end
+				return best
+			}
+		}
+		i += 1
+	}
+	if best >= 0 {
+		end = best_end
+	}
+	return best
 }
 
 // The number of non-overlapping matches, by the shift-and table.
 func rx_shift_and_count = (ref Buffer<int> t {}, string input, out int) {
-	var int starts = t.load_int(RX_SA_STARTS)
-	var int finals = t.load_int(RX_SA_FINALS)
-	var int len = input.length
 	var total = 0
-	var d = 0
-	var i = 0
-	while i >= 0 && i < len {
-		const code = input.at(i) as int
-		if code >= 0 && code < t.cap {
-			d = ((d << 1) | starts) & t.load_int(code)
+	var pos = 0
+	var end = 0
+	while true {
+		const start = rx_shift_and_next(ref t, input, pos, ref end)
+		if start < 0 {
+			break
 		}
-		if (d & finals) != 0 {
-			total += 1
-			d = 0
-		}
-		i += 1
+		total += 1
+		pos = end
 	}
 	return total
 }
 
-// `replace_all` by the shift-and table (`mlen` is the match length).
-func rx_shift_and_replace = (ref Buffer<int> t {}, int mlen, string input, string replacement, out string) {
+// `replace_all` by the shift-and table.
+func rx_shift_and_replace = (ref Buffer<int> t {}, string input, string replacement, out string) {
 	var sb = StringBuilder()
-	var int starts = t.load_int(RX_SA_STARTS)
-	var int finals = t.load_int(RX_SA_FINALS)
 	var int len = input.length
 	var run_start = 0
-	var d = 0
-	var i = 0
-	while i >= 0 && i < len {
-		const code = input.at(i) as int
-		if code >= 0 && code < t.cap {
-			d = ((d << 1) | starts) & t.load_int(code)
+	var end = 0
+	while true {
+		const start = rx_shift_and_next(ref t, input, run_start, ref end)
+		if start < 0 {
+			break
 		}
-		if (d & finals) != 0 {
-			const start = i + 1 - mlen
-			if start >= run_start && start <= len {
-				sb.append_string_view(input.slice(run_start, start))
-			}
-			sb.append_string(replacement)
-			run_start = i + 1
-			d = 0
-		}
-		i += 1
+		sb.append_string_view(input.slice(run_start, start))
+		sb.append_string(replacement)
+		run_start = end
 	}
-	if run_start <= len {
-		sb.append_string_view(input.slice(run_start, len))
-	}
+	sb.append_string_view(input.slice(run_start, len))
 	return sb.to_string()
 }
 

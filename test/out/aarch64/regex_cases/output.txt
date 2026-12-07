@@ -183,3 +183,12 @@ a!
 abc
 x-y-
 
+[regex_shift_and_unequal] 1 5
+a!!d
+-c-
+--
+!
+x!bz
+!bd !
+!bc
+

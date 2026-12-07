@@ -1088,6 +1088,23 @@ Console.write(Regex.replace_all_ci("ab", "xAbyaB", "-") + "\\n")
 `,
 		expected: "x<2>y<2>z<2>\n<4><4>\na!\nabc\nx-y-\n",
 	},
+	// ── shift-and with unequal-length alternatives: leftmost start first,
+	// then the earlier alternative at the same start
+	{
+		name: "regex_shift_and_unequal",
+		source: `
+Console.write("\\{Regex.count("abcd|bc", "abcd")} ")
+Console.write("\\{Regex.count("cat|horse|ox", "a horse, a cat and an ox; oxcat")}\\n")
+Console.write(Regex.replace_all("abcd|bc", "abcbcd", "!") + "\\n")
+Console.write(Regex.replace_all("ab|abc", "abcab", "-") + "\\n")
+Console.write(Regex.replace_all("abc|ab", "abcab", "-") + "\\n")
+Console.write(Regex.replace_all("xab|a", "xab", "!") + "\\n")
+Console.write(Regex.replace_all("xabq|a", "xabz", "!") + "\\n")
+Console.write(Regex.replace_all("abc|a", "abd abc", "!") + "\\n")
+Console.write(Regex.replace_all("a|abc", "abc", "!") + "\\n")
+`,
+		expected: "1 5\na!!d\n-c-\n--\n!\nx!bz\n!bd !\n!bc\n",
+	},
 ];
 
 test("regex cases (one program)", async () => {
