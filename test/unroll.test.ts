@@ -62,14 +62,26 @@ func kernel = (float cr, float ci, out int) {
 pub func main = () {}
 `;
 
-test("mandelbrot kernel composes: both loops unroll", () => {
+test("mandelbrot kernel: a 10-trip outer stays a loop around the unrolled inner", () => {
 	const code = compile(KERNEL);
+	const fn = code.slice(code.indexOf("kernel:"), code.indexOf("main:"));
+	// The outer runs 10 times, past the 8-trip cap (MAX_TRIP), so it keeps
+	// its loop; the 5-trip inner unrolls inside it.
+	const loops = (fn.match(/\.while_\d+:/g) ?? []).length;
+	expect(loops).toBe(1);
+	// 5 copies of the inner's 4-statement FP chain.
+	const fp = (fn.match(/^\s*f(mul|add|sub)/gm) ?? []).length;
+	expect(fp).toBeGreaterThanOrEqual(20);
+});
+
+test("mandelbrot kernel composes within the cap: both loops unroll", () => {
+	const code = compile(KERNEL.replace("outer < 10", "outer < 8"));
 	const fn = code.slice(code.indexOf("kernel:"), code.indexOf("main:"));
 	// Outer-first composition (tranche E addendum): the inner's init is a
 	// literal 0, so it plans under every outer copy → both loops are gone.
 	const loops = (fn.match(/\.while_\d+:/g) ?? []).length;
 	expect(loops).toBe(0);
-	// 10 × 5 × 4 FP ops of straight-line inner chain.
+	// 8 × 5 × 4 FP ops of straight-line inner chain.
 	const fp = (fn.match(/^\s*f(mul|add|sub)/gm) ?? []).length;
 	expect(fp).toBeGreaterThanOrEqual(35);
 });

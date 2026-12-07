@@ -29,7 +29,7 @@ import { is_increment, scan_init } from "./neon_plan.ts";
  *   `async_block` reject. Non-scalar declarations reject: each copy
  *   re-declares into the same scope, which is only kept sound for scalars
  *   (fresh slot per copy, no destroy/cleanup interactions).
- * - Code size: composed emission ≤ 500 statements, trip count ≤ 64.
+ * - Code size: composed emission ≤ 500 statements, trip count ≤ 8.
  *
  * Every rejected shape returns null and the loop emits exactly as before.
  */
@@ -48,7 +48,12 @@ export function set_loop_unrolling_enabled(enabled: boolean): void {
 	loop_unrolling_on = enabled;
 }
 
-const MAX_TRIP = 64;
+// Measured over bench/ and demos/: every loop that got faster unrolled
+// runs at most 5 times (nbody's pair loops, -17%). Loops of 9 to 64 trips
+// (spectral-norm's main, edigits, fannkuch-redux's chunk) only grew the
+// code, with no measurable speed-up. The C backend's unroll hint uses the
+// same limit (build_c/build_while_loop_node.ts).
+const MAX_TRIP = 8;
 const MAX_STMTS = 500;
 
 /** A successful unroll plan: the induction's compile-time loop-entry value,
