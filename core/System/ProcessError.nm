@@ -18,7 +18,8 @@
  * working directory set with `cwd` doesn't exist. `closed` — a write or read on a pipe that
  * was already closed (the child exited, or `close_stdin` was called). `not_running` — the
  * child has already been waited on or killed. `unsupported` — the target can't start
- * processes (the JS backend in a browser). `other(code)` — any other OS error, with its
+ * processes (the JS backend in a browser). `cancelled` — the task waiting on the child was
+ * cancelled. `other(code)` — any other OS error, with its
  * errno.
  **/
 pub error ProcessError {
@@ -46,6 +47,11 @@ pub error ProcessError {
 	 * This target can't start processes (the JS backend running in a browser).
 	 **/
 	case unsupported
+	/**
+	 * The task waiting on the child was cancelled. A child started by `output` or `status`
+	 * is killed and reaped first; one from `spawn` keeps running.
+	 **/
+	case cancelled
 	/**
 	 * Any other failure, carrying the OS error number.
 	 **/

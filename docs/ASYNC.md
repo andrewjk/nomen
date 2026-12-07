@@ -67,6 +67,16 @@ targets.
   wait list and scheduling it. Pending timers keep the deadlock detector
   quiet. `ch.receive_for(ms)` is the one-channel form: it parks on the
   channel's own wait list with the same timer (`__nomen_channel_take_for`).
+- **`Process` / `ChildProcess`** — child-process waits park a coroutine
+  (`core/System/ProcessOs.nm`). The parent's pipe ends are non-blocking and
+  every read, write and wait goes through the netpoller, as Tcp's do.
+  `wait_output` drains both streams by parking on one descriptor that stands
+  for them (a kqueue, an epoll set on Linux), and `wait` parks on the child's
+  exit (a kqueue `EVFILT_PROC`, a pidfd on Linux; before Linux 5.3 it falls
+  back to a blocking `waitpid`). On a thread the same waits block in poll().
+  A cancelled wait fails with `ProcessError.cancelled`; `output` and `status`
+  own their child and kill and reap it first, while a `spawn`ed child keeps
+  running.
 - **`Thread`** — the thread spawnable (`core/System/Thread.nm`), a plain
   library mv struct (STRUCT_PLAN_3 Phase R tranche 2 — the shape menu:
   handle fields only) whose launch surface is real methods, not compiler

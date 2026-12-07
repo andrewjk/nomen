@@ -821,18 +821,6 @@ Package dependencies (`package.jsonc` `dependencies`, `nomen install`/`update`,
   is, a dependency on `https://github.com/andrewjk/allmark` (folder `nomen`)
   fetches the old, non-compiling code from GitHub.
 
-## Process: park fibers instead of blocking
-
-`System.Process` / `ChildProcess` (core/System/ProcessOs.nm) block the calling
-thread in `read`, `poll` and `waitpid`, inside a `Coroutine` too. The netpoller
-hook Tcp uses (`__nomen_io_wait`, src/build_c/build_spawn_node.ts and the
-aarch64 twin) would let pipe reads park instead: put the parent's pipe ends in
-O_NONBLOCK and wait on EAGAIN. Two snags: `__nomen_io_wait` is `static` in the
-C runtime and only reachable from raw C (Tcp's aarch64 arms are companion C,
-which AGENTS.md now reserves for UI), so it needs a foreign-callable entry
-point; and child exit has no fd to poll — use a SIGCHLD self-pipe, or on macOS
-an EVFILT_PROC kqueue event, so `wait` can park too.
-
 ## Implicit copies that remain
 
 Owning an element read of a `mv` struct (`Array`, `List`, `Map.get_or_panic`)
@@ -1249,3 +1237,30 @@ pub func main = () {
 
 Calling `worker(ref done)` directly works, so the bug is in how the spawn
 trampoline passes the `ref` struct argument.
+
+## `return` inside `#if` plus a trailing `return` redeclares `_return_val` (C)
+
+Recorded 2026-12-08. A function whose body is
+
+```
+#if META.platform == "linux" {
+	return e == 11
+}
+return e == 35
+```
+
+builds on the selected target only when the `#if` folds away; when the arm is
+kept (`--arch c --platform linux`), the C backend declares `_return_val` for
+both returns in one scope and clang rejects the redefinition. Seen in
+`ProcessOs.would_block`, which now assigns a variable in the `#if` instead.
+
+## errno read across a park on Linux release builds
+
+Recorded 2026-12-08. glibc declares `__errno_location` `const`, so in a release
+build (runtime and library inlined into one TU) clang may hoist the errno
+address out of a loop that reads errno, parks (`__nomen_io_wait`), and reads it
+again: after the coroutine moves workers it would read the old thread's errno.
+The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
+`ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
+matters on Linux; untested there. A fix is reading errno through a noinline
+helper in the runtime.

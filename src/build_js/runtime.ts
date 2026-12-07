@@ -727,6 +727,10 @@ function __proc_bad_cwd_code() {
 	return -2n;
 }
 
+function __proc_cancelled_code() {
+	return -3n;
+}
+
 function __proc_getpid() {
 	return BigInt(process.pid);
 }

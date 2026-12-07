@@ -19,8 +19,13 @@
 //   NUL-terminated entries ("git\0status\0"), so every entry pointer the
 //   spawn hands the OS points straight into the packed buffer.
 // - Stdio modes: 0 inherit the parent's stream, 1 a pipe, 2 /dev/null.
-// - Everything blocks the calling thread; see FOLLOWUP.md for the
-//   coroutine-parking version.
+// - Waits park a Coroutine instead of blocking its worker: the parent's pipe
+//   ends are non-blocking and every wait goes through the runtime's
+//   netpoller (`__nomen_io_wait`), as Tcp's do. Waiting on both output
+//   streams at once, or on the child's exit, parks on one descriptor that
+//   stands for them (a kqueue, or an epoll set / pidfd on Linux). On a plain
+//   thread the same waits block in poll(). A cancelled task's wait returns
+//   `cancelled_code`.
 //
 // `internal`: the System library's own building block, not user surface.
 internal struct ProcessOs {
@@ -51,6 +56,59 @@ internal struct ProcessOs {
 	foreign func posix_spawn_file_actions_addopen = (uint64 actions, int fd, string path, int flags, int mode, out int)
 	foreign func posix_spawnattr_init = (uint64 attrs, out int)
 	foreign func posix_spawnattr_destroy = (uint64 attrs, out int)
+	#if META.arch == "aarch64" {
+		foreign func kqueue = (out int)
+		foreign func kevent = (int kq, uint64 changes, int nchanges, uint64 events, int nevents, uint64 timeout, out int)
+
+		/**
+		 * A kqueue watching `a` and `b` for reading and `pid` for exit (each -1 to skip),
+		 * or -1 when it can't be set up (the C arm's `readable_set` / `exit_watch`, here
+		 * built over libc: aarch64 targets macOS only).
+		 **/
+		func kqueue_watch = (int a, int b, int pid, out int) {
+			const q = ProcessOs.cint(ProcessOs.kqueue())
+			if q < 0 {
+				return -1
+			}
+			// Up to three struct kevent { uintptr ident; int16 filter; uint16 flags;
+			// uint32 fflags; intptr data; void *udata; } of 32 bytes each.
+			const changes = calloc(3, 32)
+			var n = 0
+			unsafe {
+				var ptr uint64 words = changes as ptr uint64
+				var ptr int16 halves = changes as ptr int16
+				var ptr uint32 quads = changes as ptr uint32
+				if a >= 0 {
+					words[n * 4] = a as uint64
+					// EVFILT_READ, EV_ADD.
+					halves[n * 16 + 4] = -1 as int16
+					halves[n * 16 + 5] = 1 as int16
+					n += 1
+				}
+				if b >= 0 {
+					words[n * 4] = b as uint64
+					halves[n * 16 + 4] = -1 as int16
+					halves[n * 16 + 5] = 1 as int16
+					n += 1
+				}
+				if pid >= 0 {
+					words[n * 4] = pid as uint64
+					// EVFILT_PROC, EV_ADD, NOTE_EXIT.
+					halves[n * 16 + 4] = -5 as int16
+					halves[n * 16 + 5] = 1 as int16
+					quads[n * 8 + 3] = 2147483648 as uint32
+					n += 1
+				}
+			}
+			const rc = ProcessOs.cint(ProcessOs.kevent(q, changes, n, 0, 0, 0))
+			free(changes)
+			if rc < 0 {
+				var _ = ProcessOs.close(q)
+				return -1
+			}
+			return q
+		}
+	}
 
 	/**
 	 * `spawn`'s code when this target can't start processes.
@@ -61,6 +119,133 @@ internal struct ProcessOs {
 	 * `spawn`'s code when the working directory doesn't exist.
 	 **/
 	internal func bad_cwd_code = (out int) => -2
+
+	/**
+	 * The code a read, write or wait returns when the task waiting was cancelled.
+	 **/
+	internal func cancelled_code = (out int) => -3
+
+	/**
+	 * Whether errno `e` means the non-blocking descriptor isn't ready yet (EAGAIN).
+	 **/
+	func would_block = (int e, out bool) {
+		var eagain = 35
+		#if META.platform == "linux" {
+			eagain = 11
+		}
+		return e == eagain
+	}
+
+	/**
+	 * Wait until `fd` is readable (`want_write` 0) or writable (1): parks a Coroutine on
+	 * the netpoller, blocks a plain thread. 1 when ready, 0 when the task was cancelled.
+	 **/
+	func io_wait = (int fd, int want_write, out int) {
+		#if META.arch == "c" {
+			#raw {
+				return __nomen_io_wait((int)fd, (int)want_write);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				bl ___nomen_io_wait
+				sxtw x0, w0
+				b .return_ProcessOs_io_wait
+			}
+		}
+		return 1
+	}
+
+	/**
+	 * Put the parent's end of a pipe in non-blocking mode, so reads and writes report
+	 * EAGAIN instead of blocking and the wait can park.
+	 **/
+	func set_nonblocking = (int fd) {
+		#if META.arch == "c" {
+			#raw {
+				fcntl((int)fd, F_SETFL, fcntl((int)fd, F_GETFL, 0) | O_NONBLOCK);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// fcntl(fd, F_SETFL, O_NONBLOCK): a fresh pipe end has no other status
+				// flags to keep. Apple's arm64 ABI passes the variadic third argument on
+				// the stack.
+				sub sp, sp, #16
+				mov x9, #4
+				str x9, [sp]
+				mov w1, #4
+				bl _fcntl
+				add sp, sp, #16
+			}
+		}
+	}
+
+	/**
+	 * A descriptor that is readable once `a` or `b` is (each -1 when closed), for parking
+	 * on both at once: a kqueue (an epoll set on Linux) the caller closes. -1 on failure.
+	 **/
+	func readable_set = (int a, int b, out int) {
+		#if META.arch == "c" {
+			#raw {
+				#ifdef __APPLE__
+				int q = kqueue();
+				if (q < 0) return -1;
+				struct kevent ch[2];
+				int n = 0;
+				if (a >= 0) { EV_SET(&ch[n], (int)a, EVFILT_READ, EV_ADD, 0, 0, NULL); n++; }
+				if (b >= 0) { EV_SET(&ch[n], (int)b, EVFILT_READ, EV_ADD, 0, 0, NULL); n++; }
+				if (kevent(q, ch, n, NULL, 0, NULL) < 0) { close(q); return -1; }
+				return q;
+				#else
+				int q = epoll_create1(EPOLL_CLOEXEC);
+				if (q < 0) return -1;
+				int fds[2] = { (int)a, (int)b };
+				for (int i = 0; i < 2; i++) {
+					if (fds[i] < 0) continue;
+					struct epoll_event ev;
+					ev.events = EPOLLIN;
+					ev.data.fd = fds[i];
+					if (epoll_ctl(q, EPOLL_CTL_ADD, fds[i], &ev) < 0) { close(q); return -1; }
+				}
+				return q;
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			return ProcessOs.kqueue_watch(a, b, -1)
+		}
+		return -1
+	}
+
+	/**
+	 * A descriptor that is readable once `pid` has exited, for parking until it does: a
+	 * kqueue (a pidfd on Linux) the caller closes. -1 when the child has already exited,
+	 * or the platform can't watch it (Linux before 5.3).
+	 **/
+	func exit_watch = (int pid, out int) {
+		#if META.arch == "c" {
+			#raw {
+				#ifdef __APPLE__
+				int q = kqueue();
+				if (q < 0) return -1;
+				struct kevent ch;
+				EV_SET(&ch, (int)pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+				if (kevent(q, &ch, 1, NULL, 0, NULL) < 0) { close(q); return -1; }
+				return q;
+				#else
+				#ifndef SYS_pidfd_open
+				#define SYS_pidfd_open 434
+				#endif
+				return (int)syscall(SYS_pidfd_open, (int)pid, 0);
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			return ProcessOs.kqueue_watch(-1, -1, pid)
+		}
+		return -1
+	}
 
 	/**
 	 * A C `int` result as a signed Nomen int.
@@ -86,6 +271,13 @@ internal struct ProcessOs {
 				#include <signal.h>
 				#include <spawn.h>
 				#include <sys/wait.h>
+				#ifdef __APPLE__
+				#include <sys/event.h>
+				#else
+				#include <sys/epoll.h>
+				#include <sys/syscall.h>
+				#include <unistd.h>
+				#endif
 				#ifdef __linux__
 				// glibc only declares this under _GNU_SOURCE (2.29+).
 				extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *);
@@ -371,6 +563,13 @@ internal struct ProcessOs {
 				in_fd = f[1] as int
 				out_fd = f[2] as int
 				err_fd = f[4] as int
+				// The parent's ends only: the child's are separate file descriptions,
+				// so it still sees ordinary blocking pipes.
+				for fd of [in_fd, out_fd, err_fd] {
+					if fd >= 0 {
+						ProcessOs.set_nonblocking(fd)
+					}
+				}
 			}
 		}
 		free(fds)
@@ -378,8 +577,9 @@ internal struct ProcessOs {
 	}
 
 	/**
-	 * Write all of `data` to `fd`. 0 or the errno (EPIPE once the reader is gone —
-	 * SIGPIPE is ignored so a dead child can't kill the parent).
+	 * Write all of `data` to `fd`, waiting whenever the pipe is full. 0 or the errno (EPIPE
+	 * once the reader is gone — SIGPIPE is ignored so a dead child can't kill the parent),
+	 * or `cancelled_code`.
 	 **/
 	internal func write_all = (int fd, view string data, out int) {
 		// SIG_IGN for SIGPIPE.
@@ -391,9 +591,16 @@ internal struct ProcessOs {
 				const n = ProcessOs.write(fd, base + done as uint64, data.length - done)
 				if n < 0 {
 					const err = ProcessOs.errno()
-					// EINTR: try again.
-					if err != 4 {
-						return err
+					switch {
+						case ProcessOs.would_block(err) {
+							if ProcessOs.io_wait(fd, 1) == 0 {
+								return ProcessOs.cancelled_code()
+							}
+						}
+						case err != 4 {
+							// EINTR tries again; anything else is the error.
+							return err
+						}
 					}
 				} else {
 					done += n
@@ -404,8 +611,8 @@ internal struct ProcessOs {
 	}
 
 	/**
-	 * Read up to `max` bytes from `fd`, blocking until some arrive. "" at end of stream;
-	 * on failure "" with `err` set to the errno (0 otherwise).
+	 * Read up to `max` bytes from `fd`, waiting until some arrive. "" at end of stream;
+	 * on failure "" with `err` set to the errno or `cancelled_code` (0 otherwise).
 	 **/
 	internal func read_some = (int fd, int max, ref int err, mv out string) {
 		err = 0
@@ -416,9 +623,17 @@ internal struct ProcessOs {
 			n = ProcessOs.read(fd, sb.data, max)
 			if n < 0 {
 				const e = ProcessOs.errno()
-				if e != 4 {
-					err = e
-					return ""
+				switch {
+					case ProcessOs.would_block(e) {
+						if ProcessOs.io_wait(fd, 0) == 0 {
+							err = ProcessOs.cancelled_code()
+							return ""
+						}
+					}
+					case e != 4 {
+						err = e
+						return ""
+					}
 				}
 			}
 		}
@@ -436,10 +651,60 @@ internal struct ProcessOs {
 	}
 
 	/**
-	 * Block until `a` or `b` is readable (or at end of stream). The result has bit 0 set
-	 * when `a` is ready and bit 1 when `b` is; a closed side (-1) is never reported.
+	 * Wait until `a` or `b` is readable (or at end of stream). The result has bit 0 set
+	 * when `a` is ready and bit 1 when `b` is; a closed side (-1) is never reported. -1
+	 * when the task was cancelled.
 	 **/
 	internal func wait_readable = (int a, int b, out int) {
+		var mask = ProcessOs.poll_readable(a, b)
+		while mask == 0 {
+			var ready = 1
+			switch {
+				case a < 0 || b < 0 {
+					// One stream left: park on it directly.
+					var fd = a
+					if fd < 0 {
+						fd = b
+					}
+					ready = ProcessOs.io_wait(fd, 0)
+				}
+				case _ {
+					const set = ProcessOs.readable_set(a, b)
+					if set < 0 {
+						return ProcessOs.poll_blocking(a, b)
+					}
+					ready = ProcessOs.io_wait(set, 0)
+					ProcessOs.close_fd(set)
+				}
+			}
+			if ready == 0 {
+				return -1
+			}
+			mask = ProcessOs.poll_readable(a, b)
+		}
+		return mask
+	}
+
+	/**
+	 * Which of `a` and `b` are readable right now, without waiting (bits as in
+	 * `wait_readable`).
+	 **/
+	func poll_readable = (int a, int b, out int) {
+		return ProcessOs.poll_mask(a, b, 0)
+	}
+
+	/**
+	 * Block the thread in poll() until `a` or `b` is readable (bits as in
+	 * `wait_readable`): the fallback when no descriptor set can be made.
+	 **/
+	func poll_blocking = (int a, int b, out int) {
+		return ProcessOs.poll_mask(a, b, -1)
+	}
+
+	/**
+	 * poll() `a` and `b` for reading with `timeout` ms (-1 forever), as a ready mask.
+	 **/
+	func poll_mask = (int a, int b, int timeout, out int) {
 		// Two struct pollfd { int fd; short events; short revents; }.
 		const fds = calloc(2, 8)
 		var mask = 0
@@ -453,7 +718,7 @@ internal struct ProcessOs {
 			halves[6] = 1 as int16
 			var rc = -1
 			while rc < 0 {
-				rc = ProcessOs.cint(ProcessOs.poll(fds, 2, -1))
+				rc = ProcessOs.cint(ProcessOs.poll(fds, 2, timeout))
 				if rc < 0 && ProcessOs.errno() != 4 {
 					rc = 0
 				}
@@ -470,25 +735,47 @@ internal struct ProcessOs {
 	}
 
 	/**
-	 * Wait for `pid` to exit (`block` false: only check). Returns 0 with `exit_code` set
-	 * when it has exited — the exit status, or 128 + the signal number when a signal ended
-	 * it — 1 when it is still running, or -errno.
+	 * Wait for `pid` to exit. `mode` 0 only checks; 1 waits, parking a Coroutine; 2 blocks
+	 * the thread whatever happens (reaping a child just killed). Returns 0 with
+	 * `exit_code` set when it has exited — the exit status, or 128 + the signal number when
+	 * a signal ended it — 1 when it is still running, 2 when the task was cancelled while
+	 * waiting, or -errno.
 	 **/
-	internal func wait_pid = (int pid, bool block, ref int exit_code, out int) {
+	internal func wait_pid = (int pid, int mode, ref int exit_code, out int) {
 		const status = calloc(1, 8)
-		var options = 1
-		if block {
-			options = 0
+		var options = 0
+		if mode != 2 {
+			// WNOHANG: mode 1 parks between checks instead.
+			options = 1
 		}
 		var result = 1
 		var rc = -1
-		while rc < 0 {
+		while rc <= 0 {
 			rc = ProcessOs.cint(ProcessOs.waitpid(pid, status, options))
 			if rc < 0 {
 				const e = ProcessOs.errno()
 				if e != 4 {
 					free(status)
 					return -e
+				}
+			}
+			if rc == 0 {
+				if mode == 0 {
+					rc = 1
+				} else {
+					// Still running: park until it exits. Without a watch (it exited in
+					// the meantime, or Linux before 5.3) the next check blocks.
+					const watch = ProcessOs.exit_watch(pid)
+					if watch < 0 {
+						options = 0
+					} else {
+						const ready = ProcessOs.io_wait(watch, 0)
+						ProcessOs.close_fd(watch)
+						if ready == 0 {
+							free(status)
+							return 2
+						}
+					}
 				}
 			}
 		}

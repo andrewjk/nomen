@@ -5558,7 +5558,8 @@ a non-zero exit code; a signal that ends it gives 128 plus the signal number
 (137 for a kill). `.fail` means it never ran: `ProcessError` is `not_found`,
 `access_denied`, `invalid_directory` (a bad `cwd`), `closed` (a pipe that is
 already closed), `not_running` (a child already waited on), `unsupported`
-(no processes on this target) or `other(code)` with the OS error number.
+(no processes on this target), `cancelled` (the waiting task was cancelled)
+or `other(code)` with the OS error number.
 
 Build a `Process` (`Process(program, args)`, or `Process(program)` with no
 arguments) to set the working directory and the environment, then start it. `output` waits and captures stdout and stderr (an `output(input)`
@@ -5610,7 +5611,11 @@ from untrusted text; `run` is the safe form.
 const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
 ```
 
-Reads and waits block the calling thread (inside a `Coroutine` too). On the JS
+Inside a `Coroutine`, writes, reads and waits park the coroutine instead of
+blocking its worker, so many coroutines can each run a child at once; on a
+thread they block. If the task is cancelled while waiting, the call fails with
+`cancelled`: `output` and `status` kill and reap their child first, and a
+`spawn`ed child keeps running. On the JS
 backend, processes run through Node's `child_process`: a child runs when its
 output or exit code is first needed, with everything written to it so far as
 its stdin, so writing and then reading works but a back-and-forth

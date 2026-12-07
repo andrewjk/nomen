@@ -15,7 +15,9 @@
  * }
  * ```
  *
- * Reads and waits block the calling thread. `wait` alone doesn't drain the pipes, so a child
+ * Inside a `Coroutine`, writes, reads and waits park the coroutine instead of blocking its
+ * worker; on a thread they block. A cancelled task's wait fails with `cancelled` and leaves
+ * the child running. `wait` alone doesn't drain the pipes, so a child
  * that writes more than a pipe holds (about 64 KB) would never finish: read its output
  * first, or use `wait_output`, which reads both streams while it waits.
  *
@@ -47,6 +49,11 @@ pub mv struct ChildProcess {
 	 * The exit code, once `reaped` (internal).
 	 **/
 	internal var code = 0
+	/**
+	 * Whether a cancelled wait kills and reaps the child (internal: `Process.output` and
+	 * `status` own their child, so it doesn't outlive them).
+	 **/
+	internal var kill_on_cancel = false
 
 	/**
 	 * Wrap a started child (internal: `Process.spawn` makes these).
@@ -68,6 +75,9 @@ pub mv struct ChildProcess {
 			}
 			case err == ProcessOs.bad_cwd_code() {
 				return ProcessError.invalid_directory
+			}
+			case err == ProcessOs.cancelled_code() {
+				return ProcessError.cancelled
 			}
 			case err == 2 {
 				return ProcessError.not_found
@@ -153,7 +163,11 @@ pub mv struct ChildProcess {
 			return self.code
 		}
 		var code = 0
-		const rc = ProcessOs.wait_pid(self.pid, true, ref code)
+		const rc = ProcessOs.wait_pid(self.pid, 1, ref code)
+		if rc == 2 {
+			self.cancelled()
+			return ProcessError.cancelled
+		}
 		if rc < 0 {
 			return ChildProcess.error_of(-rc)
 		}
@@ -171,7 +185,7 @@ pub mv struct ChildProcess {
 			return false
 		}
 		var code = 0
-		const rc = ProcessOs.wait_pid(self.pid, false, ref code)
+		const rc = ProcessOs.wait_pid(self.pid, 0, ref code)
 		if rc == 0 {
 			self.reaped = true
 			self.code = code
@@ -191,6 +205,10 @@ pub mv struct ChildProcess {
 		var failure = 0
 		while failure == 0 && (self.stdout_fd >= 0 || self.stderr_fd >= 0) {
 			const ready = ProcessOs.wait_readable(self.stdout_fd, self.stderr_fd)
+			if ready < 0 {
+				failure = ProcessOs.cancelled_code()
+				break
+			}
 			if (ready & 1) != 0 {
 				const chunk = ProcessOs.read_some(self.stdout_fd, 65536, ref failure)
 				if chunk.length == 0 {
@@ -209,6 +227,9 @@ pub mv struct ChildProcess {
 			}
 		}
 		if failure != 0 {
+			if failure == ProcessOs.cancelled_code() {
+				self.cancelled()
+			}
 			return ChildProcess.error_of(failure)
 		}
 		const code = self.wait()!
@@ -234,6 +255,21 @@ pub mv struct ChildProcess {
 		return
 	}
 
+	/**
+	 * A wait was cancelled: kill and reap the child when this handle owns it (internal).
+	 **/
+	internal func cancelled = (ref self) {
+		if !self.kill_on_cancel || self.reaped {
+			return
+		}
+		var _ = ProcessOs.send_signal(self.pid, 9)
+		var code = 0
+		if ProcessOs.wait_pid(self.pid, 2, ref code) == 0 {
+			self.reaped = true
+			self.code = code
+		}
+	}
+
 	// Close any pipes still open. The child keeps running; a child that has already
 	// exited is reaped so it doesn't linger as a zombie.
 	func #destroy = (ref self) {
@@ -245,7 +281,7 @@ pub mv struct ChildProcess {
 		self.stderr_fd = -1
 		if !self.reaped && self.pid > 0 {
 			var code = 0
-			var _ = ProcessOs.wait_pid(self.pid, false, ref code)
+			var _ = ProcessOs.wait_pid(self.pid, 0, ref code)
 		}
 	}
 }

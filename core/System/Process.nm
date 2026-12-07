@@ -27,6 +27,10 @@
  * const listing = p.output() !! ProcessOutput()
  * ```
  *
+ * Inside a `Coroutine` every wait parks the coroutine rather than blocking its worker, so
+ * many tasks can each run a child at once. If the task is cancelled, `output` and `status`
+ * kill the child and fail with `cancelled`.
+ *
  * Failures to start come back as a `ProcessError` (`not_found`, `access_denied`,
  * `invalid_directory`, …); a program that starts and then fails is a success with a
  * non-zero `exit_code`.
@@ -205,6 +209,7 @@ pub mv struct Process {
 	 **/
 	pub func output = (self, out ProcessOutput ! ProcessError) {
 		var child = self.start(2, 1, 1)!
+		child.kill_on_cancel = true
 		return child.wait_output()
 	}
 
@@ -214,6 +219,7 @@ pub mv struct Process {
 	 **/
 	pub func output = (self, view string input, out ProcessOutput ! ProcessError) {
 		var child = self.start(1, 1, 1)!
+		child.kill_on_cancel = true
 		// A child that exits without reading all its input is not an error here.
 		var _ = child.write(input)
 		return child.wait_output()
@@ -225,6 +231,7 @@ pub mv struct Process {
 	 **/
 	pub func status = (self, out int ! ProcessError) {
 		var child = self.start(0, 0, 0)!
+		child.kill_on_cancel = true
 		return child.wait()
 	}
 
