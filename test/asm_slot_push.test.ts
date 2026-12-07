@@ -106,3 +106,19 @@ test("a nested push's top-of-stack read does not block the rewrite", () => {
 	expect(out[out.length - 1]).toBe("ldr x0, [x29, #16]");
 	expect(out).toContain("ldr x1, [sp]");
 });
+
+test("an adjacent pair push and pop of the same registers goes", () => {
+	const out = run([...PROLOGUE, "stp x0, x1, [sp, #-16]!", "ldp x0, x1, [sp], #16", "bl g"]);
+	expect(out).toEqual([...PROLOGUE, "bl g"]);
+});
+
+test("a frame pair load narrows when its second register dies unread", () => {
+	const out = run([...PROLOGUE, "ldp x0, x1, [x29, #0]", "add x0, x0, x10", "mov x1, #2", "bl g"]);
+	expect(out).toContain("ldr x0, [x29, #0]");
+	expect(out).not.toContain("ldp x0, x1, [x29, #0]");
+});
+
+test("a frame pair load whose second register is read stays", () => {
+	const asm = [...PROLOGUE, "ldp x0, x1, [x29, #0]", "add x0, x0, x1", "bl g"];
+	expect(run(asm)).toEqual(asm);
+});

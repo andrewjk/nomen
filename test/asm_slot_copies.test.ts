@@ -66,3 +66,40 @@ test("slot copies -- an escaping frame or a second store keeps every reload", ()
 	const sp_store = fn(["str x3, [sp, #16]", ...LOOP, "ldr x0, [x29, #16]"]);
 	expect(run(sp_store)).toEqual(sp_store);
 });
+
+test("slot copies -- an unreachable stub does not thin the join", () => {
+	const out = run(
+		fn([
+			"cbz x9, L2",
+			...LOOP,
+			"b L2",
+			"Ldead:",
+			"mov x2, #0",
+			"b L2",
+			"L2:",
+			"ldr x0, [x29, #16]",
+			"ldr x0, [x0]",
+		]),
+	);
+	expect(out).toContain("mov x0, x2");
+	expect(out).not.toContain("ldr x0, [x29, #16]");
+});
+
+test("slot copies -- a tail branch out of the function is an exit", () => {
+	const out = run([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"sub sp, sp, #32",
+		"mov x29, sp",
+		"str x2, [x29, #16]",
+		"mov x7, x2",
+		...LOOP,
+		"ldr x0, [x29, #16]",
+		"add sp, sp, #32",
+		"ldp x29, x30, [sp], #16",
+		"b g",
+		"g:",
+		"ret",
+	]);
+	expect(out).toContain("mov x0, x2");
+});

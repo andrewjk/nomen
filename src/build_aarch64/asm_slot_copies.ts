@@ -120,7 +120,18 @@ function slot_copies_chunk(lines: string[]): Map<number, string> | null {
 		else if (t.endsWith(":")) has_label = true;
 	}
 	if (loads < 1 || !has_label) return null;
-	const a = analyze_cfg(lines.join("\n"));
+	// A tail branch (`b` to a label outside the chunk) leaves the function:
+	// to this analysis it is a `ret` (same line count, so indices hold).
+	const defined = new Set<string>();
+	for (const l of lines) {
+		const m = /^([\w.$]+):$/.exec(l.trim());
+		if (m) defined.add(m[1]);
+	}
+	const modeled = lines.map((l) => {
+		const m = /^b ([\w.$]+)$/.exec(l.trim());
+		return m && !defined.has(m[1]) ? "ret" : l;
+	});
+	const a = analyze_cfg(modeled.join("\n"));
 	if (!a || a.blocks.length < 2) return null;
 	const n = a.lines.length;
 	// Entry block: nothing may branch back into it.
@@ -199,12 +210,27 @@ function slot_copies_chunk(lines: string[]): Map<number, string> | null {
 	blocks.forEach((b, bi) => {
 		for (const s of b.succ) preds[s].push(bi);
 	});
+	// A block the entry can't reach never runs: its out-state must not
+	// thin a join (the emitter leaves dead `else_N: b …` stubs behind).
+	const reached = new Set<number>([0]);
+	const work = [0];
+	while (work.length > 0) {
+		for (const s of blocks[work.pop()!].succ) {
+			if (!reached.has(s)) {
+				reached.add(s);
+				work.push(s);
+			}
+		}
+	}
 	const outs = blocks.map(() => new Uint32Array(slots).fill(ALL));
 	const in_of = (bi: number): Uint32Array => {
 		const st = new Uint32Array(slots);
 		if (bi === 0 || preds[bi].length === 0) return st;
 		st.fill(ALL);
-		for (const p of preds[bi]) for (let s = 0; s < slots; s++) st[s] &= outs[p][s];
+		for (const p of preds[bi]) {
+			if (!reached.has(p)) continue;
+			for (let s = 0; s < slots; s++) st[s] &= outs[p][s];
+		}
 		return st;
 	};
 	let changed = true;

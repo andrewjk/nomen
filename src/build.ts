@@ -960,6 +960,9 @@ export default function build(
 		step(slot_copies_lines);
 		step(forward_stores_to_loads_lines);
 		step(copy_fold_lines);
+		// The slot passes above leave frame stores nothing reads: drop them
+		// before the frame drop looks at the function.
+		step(eliminate_dead_fp_values_lines);
 		step(zero_branch_lines);
 		step(drop_leaf_frames_lines);
 		step(elide_unused_saves_lines);

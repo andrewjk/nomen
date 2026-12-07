@@ -20,6 +20,9 @@
  * the function never takes a frame address at or below the slot (a callee
  * or a pointer store could then write it). The reload left before the push
  * stays; later dead-load passes drop it when nothing reads it.
+ *
+ * Also drops an adjacent pair push/pop of the same two registers, an
+ * identity the string-slice staging leaves behind.
  */
 
 let slot_push_on = true;
@@ -30,6 +33,8 @@ export function set_slot_push_enabled(enabled: boolean): void {
 
 const PUSH_RE = /^str (x\d+), \[sp, #-16\]!$/;
 const POP_RE = /^ldr (x\d+), \[sp\], #16$/;
+const FRAME_PAIR_LOAD_RE = /^ldp (x\d+), (x\d+), \[x29, #(\d+)\]$/;
+const PAIR_PUSH_RE = /^stp (x\d+), (x\d+), \[sp, #-16\]!$/;
 const SLOT_LOAD_RE = /^ldr (x\d+), \[x29, #(\d+)\]$/;
 const FRAME_STORE_RE = /^(?:str|strb|strh|stur|stp)\s.*\[x29, #(\d+)\]/;
 const FRAME_ADDR_RE = /^add x\d+, x29, #(\d+)$/;
@@ -81,6 +86,28 @@ export function rewrite_slot_pushes_lines(input: string[]): string[] {
 	fill(start, lines.length);
 
 	let changed = false;
+	// An adjacent pair push straight back into the same registers is an
+	// identity (`stp x0, x1, [sp, #-16]!` + `ldp x0, x1, [sp], #16`).
+	for (let i = 0; i + 1 < lines.length; i++) {
+		const push = PAIR_PUSH_RE.exec(codes[i]);
+		if (!push) continue;
+		let j = i + 1;
+		while (j < lines.length && codes[j] === "") j++;
+		if (j < lines.length && codes[j] === `ldp ${push[1]}, ${push[2]}, [sp], #16`) {
+			lines[i] = lines[j] = codes[i] = codes[j] = "";
+			changed = true;
+		}
+	}
+	// A frame pair load whose second register is overwritten unread
+	// before any label or branch loads only the first.
+	for (let i = 0; i < lines.length; i++) {
+		const ld = FRAME_PAIR_LOAD_RE.exec(codes[i]);
+		if (!ld || ld[1] === ld[2]) continue;
+		if (second_dead(codes, i + 1, ld[2].slice(1))) {
+			lines[i] = codes[i] = `ldr ${ld[1]}, [x29, #${ld[3]}]`;
+			changed = true;
+		}
+	}
 	for (let i = 0; i < lines.length; i++) {
 		const push = PUSH_RE.exec(codes[i]);
 		if (!push) continue;
@@ -131,4 +158,29 @@ export function rewrite_slot_pushes_lines(input: string[]): string[] {
 		changed = true;
 	}
 	return changed ? lines : input;
+}
+
+/**
+ * True when register number `num` (either view) is written without being
+ * read before any label, branch or call, scanning straight-line code from
+ * `from`. Only plain whole-register definitions (`op xN, …` with no
+ * write-back) count as the kill; anything unclear says live.
+ */
+function second_dead(codes: string[], from: number, num: string): boolean {
+	const name = new RegExp(`\\b[xw]${num}\\b`);
+	const def = new RegExp(
+		`^(?:mov|movz|movn|add|sub|and|orr|eor|lsl|lsr|asr|mul|ldr|ldrb|ldrh|ldrsw|adr|adrp|csel|cset) x${num}, (.*)$`,
+	);
+	for (let k = from; k < codes.length && k - from < 32; k++) {
+		const c = codes[k];
+		if (c === "" || (c.startsWith(".") && !c.endsWith(":"))) continue;
+		if (c.endsWith(":")) return false;
+		const sp = c.indexOf(" ");
+		const op = sp < 0 ? c : c.slice(0, sp);
+		if (is_branch(op) || op === "bl" || op === "blr" || op === "svc") return false;
+		const d = def.exec(c);
+		if (d) return !name.test(d[1]) && !/\]!|\], /.test(d[1]);
+		if (name.test(c)) return false;
+	}
+	return false;
 }
