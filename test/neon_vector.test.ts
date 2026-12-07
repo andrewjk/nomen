@@ -137,8 +137,13 @@ pub func main = () {}
 `);
 	expect(code).toContain(".Lneon_0:");
 	// temp def → lane register, then read back by the store's value.
-	expect(code).toContain("mov v4.16b, v0.16b");
-	expect(code).toContain("mov v0.16b, v4.16b");
+	// temp def → lane register, read back by the store's value. The
+	// staging copies fold away (fp_dce's vector-copy coalescing): group 0
+	// computes the temp and the stored value in v0 directly.
+	expect(code).toMatch(
+		/fmul v0\.2d, v0\.2d, v1\.2d\n(.*\n){2}fadd v0\.2d, v0\.2d, v1\.2d\nstr q0,/,
+	);
+	expect(code).not.toContain("mov v4.16b, v0.16b");
 });
 
 test("kill-switch restores scalar-only emission", () => {
@@ -1471,4 +1476,19 @@ pub func main = (Init init) {
 		].join("\n") + "\n",
 		true,
 	);
+});
+
+test("a literal bound that the peel covers drops the counted loop", () => {
+	// mandelbrot's 8-lane kernel: with `l < 8` the 4-group peel IS the
+	// whole vector part, so neither the guard branch nor the counted loop
+	// (nor its tail) is emitted — just the peel and the final induction.
+	const code = compile_aarch64(
+		PEEL_KERNEL.replace(", int lanes", "")
+			.replace(/lanes <= (\w+)\.cap/g, "$1.cap == 8")
+			.replace("l < lanes", "l < 8"),
+	);
+	const body = func_body(code, "step");
+	expect(body).toContain("str q15, [x13, #48]");
+	expect(body).not.toMatch(/\.Lneon_\d+_np/);
+	expect(body).not.toMatch(/b\.lt \.Lneon/);
 });

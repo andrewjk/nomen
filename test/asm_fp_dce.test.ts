@@ -250,3 +250,55 @@ test("nbody advance: no home-slot or lane-sync frame stores remain", () => {
 	}
 	expect(advance).not.toMatch(/ldr d0, \[x\d+, #\d+\]\n+fmov d\d+, d0\n/);
 });
+
+test("a vector copy folds into its source's def (loop-carried accumulator)", () => {
+	const out = run([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		".L1:",
+		"fadd v20.2d, v16.2d, v9.2d",
+		"mov v16.16b, v20.16b",
+		"subs x0, x0, #1",
+		"b.ne .L1",
+		"str q16, [x1]",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out).toContain("fadd v16.2d, v16.2d, v9.2d");
+	expect(out).not.toContain("mov v16.16b, v20.16b");
+});
+
+test("vector copy folding renames only the reads of a line that redefines the source", () => {
+	const out = run([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"fadd v20.2d, v17.2d, v9.2d",
+		"mov v16.16b, v20.16b",
+		"fmul v20.2d, v20.2d, v18.2d",
+		"str q20, [x0]",
+		"str q16, [x1]",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out).toContain("fadd v16.2d, v17.2d, v9.2d");
+	expect(out).toContain("fmul v20.2d, v16.2d, v18.2d");
+	expect(out).not.toContain("mov v16.16b, v20.16b");
+});
+
+test("a vector copy stays when the source is read after the copy's dest is rewritten", () => {
+	const lines = [
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"fadd v20.2d, v17.2d, v9.2d",
+		"mov v16.16b, v20.16b",
+		"fmul v16.2d, v16.2d, v18.2d",
+		"str q20, [x0]",
+		"str q16, [x1]",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	];
+	expect(run(lines)).toContain("mov v16.16b, v20.16b");
+});

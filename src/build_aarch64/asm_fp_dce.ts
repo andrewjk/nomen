@@ -713,6 +713,115 @@ function fold(m: ChunkModel, deleted: boolean[]): Map<number, string> {
 	return out;
 }
 
+/** Whole-register vector copy `mov vA.16b, vB.16b`. */
+const VCOPY_RE = /^mov v(\d+)\.16b, v(\d+)\.16b$/;
+
+function rename_unit(text: string, from: number, to: number): string {
+	return text.replace(new RegExp(`\\b([vqdshb])${from}\\b`, "g"), (_m, p) => `${p}${to}`);
+}
+
+/**
+ * F3: vector copy coalescing. `op vB, …` … `mov vA.16b, vB.16b` with A
+ * untouched in between and B dead once A is next written: `op` writes A
+ * directly, B's reads become A's, and the copy goes (the resident-kernel
+ * loops copy every new lane value into its carried register).
+ */
+function fold_vector_copies(m: ChunkModel, deleted: boolean[]): Map<number, string> {
+	const after = live_after(m, deleted);
+	const out = new Map<number, string>();
+	for (const blk of m.blocks) {
+		let last = -1;
+		for (let i = blk.end; i >= blk.start; i--) {
+			if (m.kind[i] === "instr" && !deleted[i]) {
+				last = i;
+				break;
+			}
+		}
+		if (last < 0) continue;
+		for (let mi = blk.start; mi <= blk.end; mi++) {
+			if (m.kind[mi] !== "instr" || deleted[mi] || out.has(mi)) continue;
+			const cm = VCOPY_RE.exec((out.get(mi) ?? m.lines[mi]).trim());
+			if (!cm) continue;
+			const a = Number(cm[1]);
+			const b = Number(cm[2]);
+			if (a === b) continue;
+			const eff = (k: number): Effect | null =>
+				m.kind[k] === "instr" && !deleted[k] ? m.effects[k] : null;
+			// B's def: the last instruction before the copy that names B.
+			let d = -1;
+			let ok = true;
+			for (let k = mi - 1; k >= blk.start; k--) {
+				const e = eff(k);
+				if (!e) continue;
+				if (out.has(k)) {
+					ok = false;
+					break;
+				}
+				const kills_b = e.kill_fp.includes(b);
+				const names_a = e.use_fp.includes(a) || e.kill_fp.includes(a);
+				if (kills_b) {
+					d = k;
+					break;
+				}
+				if (names_a) {
+					ok = false;
+					break;
+				}
+			}
+			if (!ok || d < 0) continue;
+			const de = m.effects[d];
+			const dp = m.parsed[d];
+			if (!dp || de.deletable !== "fp" || de.kill_fp.length !== 1 || !FOLDABLE_DEF_OPS.has(dp.op))
+				continue;
+			// The def may read A (read before write) but must not otherwise
+			// name it as a destination.
+			// After the copy: B's reads come before A's next write, and B is
+			// dead from its next def or the block's end on.
+			const renames: number[] = [];
+			let a_written = false;
+			let b_ends = false;
+			for (let k = mi + 1; k <= blk.end && ok; k++) {
+				const e = eff(k);
+				if (!e) continue;
+				if (out.has(k)) {
+					ok = false;
+					break;
+				}
+				if (e.use_fp.includes(b)) {
+					if (a_written) ok = false;
+					renames.push(k);
+				}
+				if (e.kill_fp.includes(b)) {
+					b_ends = true;
+					break;
+				}
+				if (e.kill_fp.includes(a) || e.ret) a_written = true;
+			}
+			if (!ok) continue;
+			if (!b_ends && after[last]!.has(b)) continue;
+			// Reads of B between its def and the copy.
+			for (let k = d + 1; k < mi; k++) if (eff(k)?.use_fp.includes(b)) renames.push(k);
+			const { indent, args } = split_operands(m.lines[d], dp.op);
+			args[0] = rename_unit(args[0], b, a);
+			out.set(d, `${indent}${dp.op} ${args.join(", ")}`);
+			for (const k of renames) {
+				// Only B's reads move: a defining line keeps its destination
+				// (stores and compares name B as a source in every slot).
+				const kp = m.parsed[k];
+				if (!kp || m.effects[k].kill_fp.length === 0) {
+					out.set(k, rename_unit(m.lines[k], b, a));
+					continue;
+				}
+				const sp = split_operands(m.lines[k], kp.op);
+				for (let q = 1; q < sp.args.length; q++) sp.args[q] = rename_unit(sp.args[q], b, a);
+				out.set(k, `${sp.indent}${kp.op} ${sp.args.join(", ")}`);
+			}
+			deleted[mi] = true;
+		}
+	}
+	return out;
+}
+
 function split_operands(text: string, op: string): { indent: string; args: string[] } {
 	const indent = text.match(/^\s*/)?.[0] ?? "";
 	const body = text.trim().slice(op.length).trim();
@@ -741,9 +850,13 @@ function optimize_chunk(chunk: string): string {
 	if (!m) return chunk;
 	const deleted: boolean[] = m.lines.map(() => false);
 	let any = false;
-	for (let round = 0; round < 8; round++) {
+	// Each round folds at most one copy per stretch of a block, so a
+	// resident kernel's dozen lane copies take a dozen rounds.
+	for (let round = 0; round < 32; round++) {
 		let changed = sweep(m, deleted) > 0;
 		const rewrites = fold(m, deleted);
+		if (rewrites.size === 0)
+			for (const [k, t] of fold_vector_copies(m, deleted)) rewrites.set(k, t);
 		if (rewrites.size > 0) {
 			changed = true;
 			for (const [i, t] of rewrites) {

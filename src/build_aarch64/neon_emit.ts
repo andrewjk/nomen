@@ -766,6 +766,25 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	// base + group - 1 + max_shift) inside the bound; negative bounds go
 	// more negative (floor via asr) and the vector loop exits immediately.
 	const label = `.Lneon_${neon_counter++}`;
+	// A literal bound the peel covers with less than a double group left
+	// over: the peel is the whole vector part. No guard, no counted loop —
+	// the induction resumes right after the peel (the mandelbrot kernel's
+	// resident 8-lane loop paid the dead loop's setup every j-iteration).
+	const lit = (plan.bound_node as ValueNode | undefined)?.value;
+	if (
+		plan.peel > 0 &&
+		plan.reductions.length === 0 &&
+		typeof lit === "string" &&
+		/^\d+$/.test(lit) &&
+		Number(lit) - plan.max_shift >= plan.peel * plan.elem.group_elems &&
+		(Math.floor((Number(lit) - plan.max_shift) / plan.elem.group_elems) & ~1) <= plan.peel
+	) {
+		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats);
+		emit_asm(status, `mov x0, #${plan.peel * plan.elem.group_elems}\n`);
+		emit_var_store(status, "x0", plan.induction, 8);
+		status.float_result_in_d0 = saved_d0;
+		return true;
+	}
 	build_node(plan.bound_node, status);
 	ensure_newline(status);
 	if (plan.max_shift > 0) emit_asm(status, `sub x0, x0, #${plan.max_shift}\n`);
