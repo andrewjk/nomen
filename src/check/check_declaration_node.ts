@@ -56,7 +56,7 @@ import {
 	is_owning_struct_type_requiring_move,
 	is_value_struct,
 } from "./utils/ownership.ts";
-import reassigned_with_other_length from "./utils/reassigned_array.ts";
+import reassigned_with_other_length, { is_whole_assigned } from "./utils/reassigned_array.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import {
@@ -342,7 +342,19 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			// `status.values`. A capture-free declaration-lambda keeps the
 			// Phase-1 shape — returning here leaves its name resolving as the
 			// direct function (`func`), which the arg type-check relies on.
-			if (!(decl.value as FunctionNode).captures?.length) return;
+			// A `var` the function reassigns (`s = (int x, out int) => ...`)
+			// is a func value too: it needs the StackValue to be assigned.
+			if (
+				!(decl.value as FunctionNode).captures?.length &&
+				!(
+					declaration === "var" &&
+					status.current_function &&
+					is_whole_assigned(status.current_function, decl.name)
+				)
+			) {
+				return;
+			}
+			if (!(decl.value as FunctionNode).captures?.length) decl.lambda_is_value = true;
 		} else if (decl.value) {
 			if (decl.value.node_type === "value") {
 				// Signature compatibility for a named-function initializer

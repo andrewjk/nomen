@@ -2143,8 +2143,8 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 	// no local is emitted, and uses of the name resolve to the function.
 	if (node.value && node.value.node_type === "func") {
 		const lambda = node.value as FunctionNode;
-		if (lambda.captures?.length) {
-			// A capturing declaration-lambda: the variable holds a heap
+		if (lambda.captures?.length || node.lambda_is_value) {
+			// A capturing (or reassigned) declaration-lambda: the variable holds a heap
 			// descriptor, because a direct call cannot pass the env (the
 			// checker re-routes calls to it through the value path). Rename
 			// the lambda's emission so it cannot collide with the slot's C

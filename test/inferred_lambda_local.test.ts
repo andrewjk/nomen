@@ -34,3 +34,37 @@ pub func main = () {
 	});
 	expect(true).toBe(true);
 });
+
+// A capture-free lambda bound to a `var` used to become a plain function, so
+// reassigning the `var` failed with "Unknown variable". A reassigned one is
+// now a func value like a capturing one.
+test("a capture-free lambda var can be reassigned", async () => {
+	const input = `import System
+
+func id = (int x, out int) => x
+func twice = (int x, out int) => x * 2
+func make_adder = (int n, out func (int, out int)) {
+	return (int x, out int) => x + n
+}
+
+pub func main = () {
+	var func (int, out int) s = (int x, out int) => x - 1
+	Console.write("\\{s(5)} ")
+	s = (int x, out int) => x - 2
+	Console.write("\\{s(5)} ")
+	var t = (int x, out int) => x * 10
+	if id(1) == 1 {
+		t = make_adder(7)
+	}
+	Console.write("\\{t(1)} ")
+	t = twice
+	const k = t
+	Console.write("\\{t(4)} \\{k(3)}")
+}
+`;
+	await build_and_check_output(input, "lambda_var_reassign", "4 3 8 8 6", true, {
+		audit: true,
+		js: true,
+	});
+	expect(true).toBe(true);
+});

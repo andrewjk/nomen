@@ -45,6 +45,11 @@ function whole_assignments(func: FunctionNode): Map<string, BaseNode[]> {
 	return assigned;
 }
 
+/** Whether `func` assigns the name as a whole anywhere (`s = ...`). */
+export function is_whole_assigned(func: FunctionNode, name: string): boolean {
+	return !!whole_assignments(func).get(name)?.length;
+}
+
 /**
  * Whether `func` later assigns the array local `decl` a value whose length
  * can differ from its initializer's: a call result (`b = grow(n)`), a

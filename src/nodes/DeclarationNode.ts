@@ -18,6 +18,12 @@ export default class DeclarationNode extends BaseNode {
 	 * nested block or loop, so ownership is tracked by the runtime flag.
 	 */
 	closure_reinit?: boolean;
+	/**
+	 * A capture-free lambda bound to a `var` the function reassigns: it is a
+	 * func value (a descriptor local), not the direct function a capture-free
+	 * declaration-lambda otherwise becomes.
+	 */
+	lambda_is_value?: boolean;
 	/** Whether the first value is one the local owns. */
 	closure_init_owned?: boolean;
 	/**

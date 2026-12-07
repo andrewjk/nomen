@@ -1021,12 +1021,3 @@ page multiple that puts a named frame inside its `nm` symbol) gives offsets to
 line up with `otool -tv`. Samples pile on the instruction waiting to retire, so
 a hot spot right after a load or at a loop's first instruction usually means a
 slow dependency chain or a mispredicted exit, not that instruction.
-
-## A capture-free lambda `var` can't be reassigned
-
-`var func (int, out int) s = (int x, out int) => x - 1` followed by
-`s = (int x, out int) => x - 2` fails to check with "Unknown variable: s" on
-every backend (the inferred `var s = (int x, out int) => ...` spelling too). A
-capture-free declaration-lambda returns early from check_declaration_node
-without pushing a StackValue (it resolves as a direct function), so the
-assignment finds no variable. A capturing lambda is reassignable.
