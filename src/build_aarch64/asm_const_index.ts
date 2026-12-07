@@ -51,6 +51,12 @@ export function set_const_index_enabled(enabled: boolean): void {
 const MEM_RE =
 	/^(ldr|str|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\d+), \[(x\d+|sp), (x\d+)(?:, lsl #(\d))?\]$/;
 const MOV_IMM_RE = /^mov (x\d+), #(\d+)$/;
+// A constant-indexed address: `add xD, xB, xI, lsl #s` with xI holding #k.
+const ADD_IDX_RE = /^add (x\d+), (x\d+), (x\d+)(?:, lsl #(\d))?$/;
+const ADD_IMM_RE = /^add (x\d+), (x\d+), #(\d+)$/;
+// Immediate-offset single-register access through a tracked base.
+const MEM_IMM_RE =
+	/^(ldr|str|ldur|stur|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\d+), \[(x\d+)(?:, #(-?\d+))?\]$/;
 const FRAME_ADD_RE = /^add (x\d+), x29, #(\d+)$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
 const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz)\b|^b\./;
@@ -93,17 +99,25 @@ function written_x(instr: AsmInstruction): string[] {
 function fold_chunk(out: string[], start: number, end: number): Set<number> {
 	const consts = new Map<string, { k: number; line: number }>();
 	const frames = new Map<string, { off: number; line: number }>();
+	// xD = xB + off (xB not x29/sp; killed when either register is written).
+	const addrs = new Map<string, { base: string; off: number; line: number }>();
 	const fed = new Set<number>();
 	const forget = (reg: string): void => {
 		consts.delete(reg);
 		frames.delete(reg);
+		addrs.delete(reg);
+		for (const [d, a] of addrs) if (a.base === reg) addrs.delete(d);
+	};
+	const clear = (): void => {
+		consts.clear();
+		frames.clear();
+		addrs.clear();
 	};
 	for (let i = start; i < end; i++) {
 		const t = out[i].trim();
 		if (t === "" || t.startsWith("//")) continue;
 		if (LABEL_RE.test(t) || t.startsWith(".") || FLOW_RE.test(t)) {
-			consts.clear();
-			frames.clear();
+			clear();
 			continue;
 		}
 		const m = MEM_RE.exec(t);
@@ -128,6 +142,48 @@ function fold_chunk(out: string[], start: number, end: number): Set<number> {
 				}
 			}
 		}
+		const mi = MEM_IMM_RE.exec(t);
+		if (mi) {
+			const [, op, rt, base, f] = mi;
+			const a = addrs.get(base);
+			if (a) {
+				const off = a.off + Number(f ?? "0");
+				const size = access_size(op, rt);
+				const plain = op.replace(/^(ld|st)ur/, "$1r");
+				const unscaled = plain.replace(/^(ld|st)r/, "$1ur");
+				let text: string | null = null;
+				if (off >= 0 && off % size === 0 && off / size <= 4095) {
+					text = `${plain} ${rt}, [${a.base}, #${off}]`;
+				} else if (off >= -256 && off <= 255) {
+					text = `${unscaled} ${rt}, [${a.base}, #${off}]`;
+				}
+				if (text) {
+					out[i] = text;
+					fed.add(a.line);
+				}
+			}
+		}
+		const ax = ADD_IDX_RE.exec(t);
+		if (ax && consts.has(ax[3]) && ax[2] !== "sp" && ax[2] !== "x29") {
+			const c = consts.get(ax[3])!;
+			const off = c.k * (1 << Number(ax[4] ?? "0"));
+			if (off <= 4095) {
+				out[i] = `add ${ax[1]}, ${ax[2]}, #${off}`;
+				fed.add(c.line);
+				const base = ax[2];
+				forget(ax[1]);
+				if (base !== ax[1]) addrs.set(ax[1], { base, off, line: i });
+				continue;
+			}
+		}
+		const ai = ADD_IMM_RE.exec(t);
+		if (ai && ai[2] !== "sp" && ai[2] !== "x29") {
+			const base = ai[2];
+			const off = Number(ai[3]);
+			forget(ai[1]);
+			if (base !== ai[1]) addrs.set(ai[1], { base, off, line: i });
+			continue;
+		}
 		const mv = MOV_IMM_RE.exec(t);
 		if (mv) {
 			forget(mv[1]);
@@ -140,11 +196,10 @@ function fold_chunk(out: string[], start: number, end: number): Set<number> {
 			frames.set(fa[1], { off: Number(fa[2]), line: i });
 			continue;
 		}
-		if (consts.size === 0 && frames.size === 0) continue;
+		if (consts.size === 0 && frames.size === 0 && addrs.size === 0) continue;
 		const ins = parse_asm_instruction_shared(out[i], i + 1);
 		if (!ins) {
-			consts.clear();
-			frames.clear();
+			clear();
 			continue;
 		}
 		for (const r of written_x(ins)) forget(r);
@@ -156,11 +211,12 @@ export function fold_constant_indexes_lines(input: string[]): string[] {
 	if (!const_index_on) return input;
 	let out: string[] | null = null;
 	for (const [start, end] of function_chunk_bounds(input)) {
-		// Cheap prefilter: a register-offset access somewhere in the chunk.
+		// Cheap prefilter: a register-offset access or a register-indexed
+		// add somewhere in the chunk.
 		let any = false;
 		for (let i = start; i < end; i++) {
 			const l = input[i];
-			if (l.includes("[") && MEM_RE.test(l.trim())) {
+			if ((l.includes("[") && MEM_RE.test(l.trim())) || ADD_IDX_RE.test(l.trim())) {
 				any = true;
 				break;
 			}
@@ -184,7 +240,7 @@ export function fold_constant_indexes_lines(input: string[]): string[] {
 			const la = after[rel];
 			if (!la) continue;
 			const t = work[line].trim();
-			const reg = (MOV_IMM_RE.exec(t) ?? FRAME_ADD_RE.exec(t))?.[1];
+			const reg = (MOV_IMM_RE.exec(t) ?? FRAME_ADD_RE.exec(t) ?? ADD_IMM_RE.exec(t))?.[1];
 			if (reg && !xw_live(la, reg)) work[line] = "";
 		}
 	}

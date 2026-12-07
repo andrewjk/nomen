@@ -300,7 +300,11 @@ test("a vector copy stays when the source is read after the copy's dest is rewri
 		"ldp x29, x30, [sp], #16",
 		"ret",
 	];
-	expect(run(lines)).toContain("mov v16.16b, v20.16b");
+	// The copy is forwarded instead: the fmul reads v20 and the copy dies.
+	const out = run(lines);
+	expect(out).toContain("fmul v16.2d, v20.2d, v18.2d");
+	expect(out).toContain("str q20, [x0]");
+	expect(out).not.toContain("mov v16.16b, v20.16b");
 });
 
 test("d4-d7 are dead at ret (no HFA returns past four members)", () => {
@@ -328,9 +332,9 @@ test("a spilled float reloaded before any call rides v16", () => {
 		...LEAF,
 		"ldr d0, [x0]",
 		"str d0, [x29, #8]",
-		"fmul d1, d0, d0",
+		"fmul d0, d0, d0",
 		"ldr d2, [x29, #8]",
-		"fadd d0, d1, d2",
+		"fadd d0, d0, d2",
 		...LEAF_END,
 	]);
 	expect(out.join("\n")).not.toContain("[x29, #8]");
@@ -358,6 +362,7 @@ test("a register named on the range is skipped (lane writes kill nothing)", () =
 		"ldr d16, [x1]",
 		"mov v16.d[1], v0.d[0]",
 		"str q16, [x2]",
+		"fmul d0, d0, d0",
 		"ldr d2, [x29, #8]",
 		"fadd d0, d0, d2",
 		...LEAF_END,
@@ -392,4 +397,76 @@ test("a float slot read before any store stays", () => {
 		...LEAF_END,
 	]);
 	expect(out).toContain("ldr d1, [x29, #8]");
+});
+
+// F5/F6: memory forwarding and dead stores over same-identity bases.
+const FN = ["f:", "stp x29, x30, [sp, #-16]!", "mov x29, sp"];
+const FN_END = ["ldp x29, x30, [sp], #16", "ret"];
+
+test("a reload through a copied base forwards the stored register", () => {
+	const out = run([
+		...FN,
+		"str d1, [x0, #8]",
+		"mov x3, x0",
+		"ldr d2, [x3, #8]",
+		"fadd d0, d2, d2",
+		...FN_END,
+	]);
+	expect(out).toContain("fmov d2, d1");
+	expect(out).not.toContain("ldr d2, [x3, #8]");
+});
+
+test("a reload through an offset base forwards the stored register", () => {
+	const out = run([
+		...FN,
+		"str d1, [x0, #8]",
+		"add x3, x0, #8",
+		"ldr d2, [x3]",
+		"fadd d0, d2, d2",
+		...FN_END,
+	]);
+	expect(out).toContain("fmov d2, d1");
+});
+
+test("a store through an unrelated base blocks forwarding", () => {
+	const out = run([
+		...FN,
+		"str d1, [x0, #8]",
+		"str d3, [x5]",
+		"ldr d2, [x0, #8]",
+		"fadd d0, d2, d2",
+		...FN_END,
+	]);
+	expect(out).toContain("ldr d2, [x0, #8]");
+});
+
+test("a store overwritten before any overlapping read dies", () => {
+	const out = run([
+		...FN,
+		"str d1, [x0, #8]",
+		"ldr d4, [x0, #16]",
+		"str d2, [x0, #8]",
+		"fadd d0, d4, d4",
+		...FN_END,
+	]);
+	expect(out).not.toContain("str d1, [x0, #8]");
+	expect(out).toContain("str d2, [x0, #8]");
+});
+
+test("a store read back before the overwrite forwards, then dies", () => {
+	const out = run([
+		...FN,
+		"str d1, [x0, #8]",
+		"ldr d4, [x0, #8]",
+		"str d2, [x0, #8]",
+		"fadd d0, d4, d4",
+		...FN_END,
+	]);
+	expect(out).toContain("fmov d4, d1");
+	expect(out).not.toContain("str d1, [x0, #8]");
+});
+
+test("a call between two stores keeps the first", () => {
+	const out = run([...FN, "str d1, [x0, #8]", "bl g", "str d2, [x0, #8]", ...FN_END]);
+	expect(out).toContain("str d1, [x0, #8]");
 });

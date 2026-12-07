@@ -79,7 +79,8 @@ pub func main = () {}
 `,
 		true,
 	);
-	expect(code).toContain("fmsub d0, d0, d1, d2");
+	// (Copy forwarding may hand the multiply its source register directly.)
+	expect(code).toMatch(/fmsub d0, d0, d\d+, d2/);
 	expect(code).toContain("fadd d0, d0, d1");
 });
 
@@ -101,7 +102,7 @@ pub func main = () {}
 		true,
 	);
 	expect(code).toContain(".Lneon_0:");
-	expect(code).toContain("fmla v8.2d, v0.2d, v1.2d");
+	expect(code).toMatch(/fmla v8\.2d, v\d+\.2d, v\d+\.2d/);
 });
 
 test("vector fmla contraction stays off without fast_math", () => {

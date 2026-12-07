@@ -60,6 +60,18 @@ import { exact_defs, reads_of } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 let fp_dce_on = process.env.NOMEN_FP_DCE !== "0";
+let mem_forward_on = process.env.NOMEN_MEMFWD !== "0";
+
+export function set_mem_forward_enabled(enabled: boolean): void {
+	mem_forward_on = enabled;
+}
+
+let fp_slot_promotion_on = true;
+
+/** Kill-switch for F4 (shape tests that pin the allocator's slot traffic). */
+export function set_fp_slot_promotion_enabled(enabled: boolean): void {
+	fp_slot_promotion_on = enabled;
+}
 
 export function fp_dce_enabled(): boolean {
 	return fp_dce_on;
@@ -835,13 +847,6 @@ function fold_vector_copies(m: ChunkModel, deleted: boolean[]): Map<number, stri
  * reads goes. Unrolled copies spill their float locals this way, and the
  * staging folds then forward the fmovs.
  */
-let fp_slot_promotion_on = true;
-
-/** Kill-switch for F4 (shape tests that pin the allocator's slot traffic). */
-export function set_fp_slot_promotion_enabled(enabled: boolean): void {
-	fp_slot_promotion_on = enabled;
-}
-
 const FP_SCRATCH = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 7, 6, 5, 4];
 const SLOT_STR_RE = /^(?:str|stur) ([dx]\d+|xzr), \[x29, #(\d+)\]$/;
 const SLOT_LDR_RE = /^(?:ldr|ldur) ([dx]\d+), \[x29, #(\d+)\]$/;
@@ -928,6 +933,438 @@ function promote_fp_slots(m: ChunkModel, deleted: boolean[]): Map<number, string
 	return out;
 }
 
+/**
+ * F5/F6: straight-line memory forwarding through a non-frame base. A plain
+ * single-register FP access `ldr|ldur|str|stur dN|qN, [xB, #k]` (xB not
+ * x29/sp) makes the bytes [k, k+size) of xB's object equal to register N.
+ * Facts die at a write of xB, a store through any other non-frame base
+ * (it may alias), a call or unparsed line, and an overlapping same-base
+ * store. A later load of the same bytes then reads the register instead:
+ *
+ * - when N is unchanged in between, the load becomes a register copy;
+ * - otherwise N's def (the store's feeding def, or the earlier load
+ *   itself) is renamed to a register R dead and unnamed over the whole
+ *   stretch — the load's own destination when possible, which deletes it.
+ *
+ * F6: a store that a later same-block, same-bytes store overwrites, with
+ * no load that could read it in between, goes.
+ */
+interface MemAccess {
+	store: boolean;
+	unit: number;
+	base: string;
+	off: number;
+	size: number;
+}
+
+const MEM_FWD_RE = /^(ldr|ldur|str|stur) ([dq])(\d+), \[(x\d+)(?:, #(-?\d+))?\]$/;
+
+function mem_access(text: string): MemAccess | null {
+	const mm = MEM_FWD_RE.exec(text.trim());
+	if (!mm || mm[4] === "x29") return null;
+	return {
+		store: mm[1] === "str" || mm[1] === "stur",
+		unit: Number(mm[3]),
+		base: mm[4],
+		off: Number(mm[5] ?? "0"),
+		size: mm[2] === "q" ? 16 : 8,
+	};
+}
+
+/** Does line k write FP unit u in any way (whole, lane, accumulate)? */
+function writes_unit(m: ChunkModel, k: number, u: number): boolean {
+	const e = m.effects[k];
+	if (!e) return false;
+	if (e.kill_fp.includes(u)) return true;
+	const p = m.parsed[k];
+	if (!p) return text_fp_units(m.lines[k]).includes(u);
+	if (STORE_OPS.has(p.op) || p.op.startsWith("fcmp") || p.op.startsWith("fccmp")) return false;
+	const first = p.operands[0];
+	if (first && first.kind === "reg" && fp_unit(first.name) === u) return true;
+	if (LOAD_OPS.has(p.op)) {
+		for (const o of p.operands) if (o.kind === "reg" && fp_unit(o.name) === u) return true;
+	}
+	return false;
+}
+
+/** GPRs line k writes (x-view), write-back bases included. */
+function gpr_writes(p: AsmInstruction): Set<string> {
+	const out = new Set<string>();
+	for (const d of exact_defs(p)) {
+		const n = gpr_num(d);
+		if (n >= 0) out.add(`x${n}`);
+	}
+	for (const o of p.operands) if (o.kind === "mem" && o.writeback !== undefined) out.add(o.base);
+	return out;
+}
+
+function is_frame_base(o: Operand | undefined): boolean {
+	return !!o && o.kind === "mem" && (o.base === "x29" || o.base === "sp");
+}
+
+/**
+ * Base identities for one block: every GPR maps to (identity, offset) —
+ * `mov xA, xB` shares xB's identity, `add xA, xB, #k` adds k, any other
+ * write mints a fresh identity. Returns each line's memory base as
+ * identity + offset (accesses through copies of one pointer compare
+ * equal; a redefined base never matches its old value).
+ */
+function base_identities(
+	m: ChunkModel,
+	deleted: boolean[],
+	blk: { start: number; end: number },
+): Map<number, { id: string; off: number }> {
+	const cur = new Map<string, { id: string; off: number }>();
+	let fresh = 0;
+	const get = (r: string): { id: string; off: number } => {
+		let v = cur.get(r);
+		if (!v) {
+			v = { id: `${r}@in`, off: 0 };
+			cur.set(r, v);
+		}
+		return v;
+	};
+	const out = new Map<number, { id: string; off: number }>();
+	for (let i = blk.start; i <= blk.end; i++) {
+		if (m.kind[i] !== "instr" || deleted[i]) continue;
+		const p = m.parsed[i];
+		if (!p) {
+			cur.clear();
+			fresh++;
+			continue;
+		}
+		const mem = p.operands.find((o) => o.kind === "mem");
+		if (mem && mem.kind === "mem" && mem.base !== "x29" && mem.base !== "sp") {
+			out.set(i, get(mem.base));
+		}
+		const t = m.lines[i].trim();
+		const mv = /^mov (x\d+), (x\d+)$/.exec(t);
+		const ad = /^add (x\d+), (x\d+), #(\d+)$/.exec(t);
+		if (mv && mv[2] !== "sp") {
+			cur.set(mv[1], get(mv[2]));
+			continue;
+		}
+		if (ad && ad[2] !== "sp" && ad[2] !== "x29") {
+			const b = get(ad[2]);
+			cur.set(ad[1], { id: b.id, off: b.off + Number(ad[3]) });
+			continue;
+		}
+		for (const g of gpr_writes(p)) cur.set(g, { id: `${g}@${++fresh}`, off: 0 });
+	}
+	return out;
+}
+
+function mem_key(a: MemAccess, b: { id: string; off: number }): { id: string; off: number } {
+	return { id: b.id, off: b.off + a.off };
+}
+
+function forward_memory(m: ChunkModel, deleted: boolean[]): Map<number, string> {
+	const out = new Map<number, string>();
+	if (!m.track_slots) return out;
+	let after: (Live | null)[] | null = null;
+	const touched = new Set<number>();
+	for (const blk of m.blocks) {
+		const ids = base_identities(m, deleted, blk);
+		// Available facts per canonical (identity, offset, size).
+		const avail = new Map<string, { line: number; a: MemAccess; id: string; off: number }>();
+		for (let i = blk.start; i <= blk.end; i++) {
+			if (m.kind[i] !== "instr" || deleted[i]) continue;
+			const p = m.parsed[i];
+			if (!p || p.op === "bl" || p.op === "blr" || p.op === "svc") {
+				avail.clear();
+				continue;
+			}
+			const a = mem_access(m.lines[i]);
+			const base = ids.get(i);
+			const k = a && base ? mem_key(a, base) : null;
+			const key = a && k ? `${k.id}#${k.off}#${a.size}` : "";
+			if (a && k && !a.store) {
+				const e = avail.get(key);
+				if (e && !touched.has(i)) {
+					after ??= live_after(m, deleted);
+					const r = try_forward(m, deleted, after, blk, e.line, e.a, i, a, touched);
+					if (r) {
+						for (const [kk, t] of r) out.set(kk, t);
+						break; // the block's facts are stale now; next round
+					}
+				}
+			}
+			const mem_idx = p.operands.findIndex((o) => o.kind === "mem");
+			if (STORE_OPS.has(p.op) && mem_idx > 0 && !is_frame_base(p.operands[mem_idx])) {
+				if (a && k) {
+					for (const [kk, v] of avail) {
+						if (v.id !== k.id) {
+							avail.delete(kk); // another object may alias
+							continue;
+						}
+						if (v.off < k.off + a.size && k.off < v.off + v.a.size) avail.delete(kk);
+					}
+				} else {
+					avail.clear();
+				}
+			} else if (
+				!STORE_OPS.has(p.op) &&
+				!LOAD_OPS.has(p.op) &&
+				p.operands.some((o) => o.kind === "mem")
+			) {
+				avail.clear();
+			}
+			if (a && k) avail.set(key, { line: i, a, id: k.id, off: k.off });
+		}
+	}
+	return out;
+}
+
+function try_forward(
+	m: ChunkModel,
+	deleted: boolean[],
+	after: (Live | null)[],
+	blk: { start: number; end: number },
+	pl: number,
+	pa: MemAccess,
+	L: number,
+	la: MemAccess,
+	touched: Set<number>,
+): Map<number, string> | null {
+	const u = pa.unit;
+	const D = la.unit;
+	const ind = (k: number): string => m.lines[k].match(/^\s*/)?.[0] ?? "";
+	const copy = (dst: number, src: number): string =>
+		la.size === 16 ? `mov v${dst}.16b, v${src}.16b` : `fmov d${dst}, d${src}`;
+	let changed = false;
+	for (let k = pl + 1; k < L; k++) {
+		if (m.kind[k] !== "instr" || deleted[k]) continue;
+		if (touched.has(k)) return null;
+		if (writes_unit(m, k, u)) {
+			changed = true;
+			break;
+		}
+	}
+	if (!changed) {
+		const res = new Map<number, string>();
+		if (D === u) {
+			deleted[L] = true;
+		} else {
+			res.set(L, `${ind(L)}${copy(D, u)}`);
+		}
+		touched.add(L);
+		return res;
+	}
+	// Rename u's def feeding the producer.
+	let d = -1;
+	if (!pa.store) {
+		d = pl;
+	} else {
+		for (let k = pl - 1; k >= blk.start; k--) {
+			if (m.kind[k] !== "instr" || deleted[k]) continue;
+			if (writes_unit(m, k, u)) {
+				d = k;
+				break;
+			}
+		}
+	}
+	if (d < 0 || touched.has(d)) return null;
+	const de = m.effects[d];
+	const dp = m.parsed[d];
+	if (!dp || de.deletable !== "fp" || de.kill_fp.length !== 1 || de.kill_fp[0] !== u) return null;
+	if (!FOLDABLE_DEF_OPS.has(dp.op)) return null;
+	// u's value from d: its reads until u is rewritten.
+	const renames: number[] = [];
+	let seg_end = -1;
+	const blk_end = blk.end;
+	for (let k = d + 1; k <= blk_end; k++) {
+		if (m.kind[k] !== "instr" || deleted[k]) continue;
+		const e = m.effects[k];
+		const reads = e.use_fp.includes(u);
+		const writes = writes_unit(m, k, u);
+		if (reads) renames.push(k);
+		if (writes) {
+			seg_end = k;
+			break;
+		}
+		if (e.ret) return null;
+	}
+	if (seg_end < 0) {
+		// u's value from d must die inside the block.
+		let lastk = blk_end;
+		while (lastk > d && (m.kind[lastk] !== "instr" || deleted[lastk])) lastk--;
+		const la_end = after[lastk];
+		if (!la_end || la_end.has(u)) return null;
+	}
+	const last = Math.max(L, ...renames);
+	const rename_set = new Set(renames);
+	const free = (R: number): boolean => {
+		if (R === u) return false;
+		for (let k = d; k <= last; k++) {
+			if (m.kind[k] !== "instr" || deleted[k]) continue;
+			if (touched.has(k)) return false;
+			if (k < last) {
+				const a = after[k];
+				if (!a || a.has(R)) return false;
+			}
+			if (k === d || k === L) continue;
+			if (text_fp_units(m.lines[k]).includes(R)) return false;
+		}
+		// The def itself must not read R.
+		if (m.effects[d].use_fp.includes(R)) return false;
+		return true;
+	};
+	const R = [D, ...FP_SCRATCH].find((r) => free(r));
+	if (R === undefined) return null;
+	const res = new Map<number, string>();
+	const { indent, args } = split_operands(m.lines[d], dp.op);
+	args[0] = rename_unit(args[0], u, R);
+	res.set(d, `${indent}${dp.op} ${args.join(", ")}`);
+	for (const k of rename_set) {
+		if (k === L) continue;
+		const kp = m.parsed[k];
+		if (!kp || !writes_unit(m, k, u) || STORE_OPS.has(kp.op)) {
+			res.set(k, rename_unit(m.lines[k], u, R));
+			continue;
+		}
+		const sp = split_operands(m.lines[k], kp.op);
+		for (let q = 1; q < sp.args.length; q++) sp.args[q] = rename_unit(sp.args[q], u, R);
+		res.set(k, `${sp.indent}${kp.op} ${sp.args.join(", ")}`);
+	}
+	if (R === D) deleted[L] = true;
+	else res.set(L, `${ind(L)}${copy(D, R)}`);
+	for (let k = d; k <= last; k++) touched.add(k);
+	return res;
+}
+
+function dead_memory_stores(m: ChunkModel, deleted: boolean[]): number {
+	if (!m.track_slots) return 0;
+	let n = 0;
+	for (const blk of m.blocks) {
+		const ids = base_identities(m, deleted, blk);
+		for (let i = blk.start; i <= blk.end; i++) {
+			if (m.kind[i] !== "instr" || deleted[i]) continue;
+			const a = mem_access(m.lines[i]);
+			const ab = ids.get(i);
+			if (!a || !a.store || !ab) continue;
+			const ka = mem_key(a, ab);
+			for (let k = i + 1; k <= blk.end; k++) {
+				if (m.kind[k] !== "instr" || deleted[k]) continue;
+				const p = m.parsed[k];
+				if (!p || p.op === "bl" || p.op === "blr" || p.op === "svc" || p.op === "ret") break;
+				const b = mem_access(m.lines[k]);
+				const bb = ids.get(k);
+				if (b && bb && b.store) {
+					const kb = mem_key(b, bb);
+					if (kb.id === ka.id && kb.off === ka.off && b.size >= a.size) {
+						deleted[i] = true;
+						n++;
+						break;
+					}
+				}
+				const mem_idx = p.operands.findIndex((o) => o.kind === "mem");
+				if (mem_idx >= 0 && !is_frame_base(p.operands[mem_idx]) && !STORE_OPS.has(p.op)) {
+					// A load of the same object's other bytes cannot read it.
+					if (b && bb && !b.store) {
+						const kb = mem_key(b, bb);
+						if (kb.id === ka.id && (kb.off + b.size <= ka.off || ka.off + a.size <= kb.off))
+							continue;
+					}
+					break; // a load (or anything else) that may read it
+				}
+			}
+		}
+	}
+	return n;
+}
+
+/**
+ * F7: forward a register copy into its readers. `mov vA.16b, vB.16b` (or
+ * `fmov dA, dB`) whose A is read later while B still holds the value: the
+ * reads of A up to A's next write become reads of B, when B is not written
+ * in between and A's copied value is not live past the block. The copy
+ * then dies. A scalar `fmov` zeroes A's upper half, so only scalar-spelled
+ * (d/s) reads are renamed for it.
+ */
+const SCALAR_COPY_RE = /^fmov d(\d+), d(\d+)$/;
+
+function forward_copies(m: ChunkModel, deleted: boolean[]): Map<number, string> {
+	const out = new Map<number, string>();
+	let after: (Live | null)[] | null = null;
+	const touched = new Set<number>();
+	for (const blk of m.blocks) {
+		for (let c = blk.start; c <= blk.end; c++) {
+			if (m.kind[c] !== "instr" || deleted[c] || touched.has(c)) continue;
+			const t = m.lines[c].trim();
+			const vm = VCOPY_RE.exec(t);
+			const sm = vm ? null : SCALAR_COPY_RE.exec(t);
+			const cm = vm ?? sm;
+			if (!cm) continue;
+			const A = Number(cm[1]);
+			const B = Number(cm[2]);
+			if (A === B) continue;
+			const reads: number[] = [];
+			let ok = true;
+			let ended = false;
+			for (let k = c + 1; k <= blk.end && ok; k++) {
+				if (m.kind[k] !== "instr" || deleted[k]) continue;
+				if (touched.has(k)) {
+					ok = false;
+					break;
+				}
+				const e = m.effects[k];
+				if (e.ret) {
+					ok = false;
+					break;
+				}
+				const rA = e.use_fp.includes(A);
+				const wA = writes_unit(m, k, A);
+				if (rA) {
+					if (
+						sm &&
+						/\b[vq]/.test(m.lines[k].replace(/\b[ds]\d+\b/g, "")) &&
+						new RegExp(`\\b[vq]${A}\\b`).test(m.lines[k])
+					) {
+						ok = false; // a vector read of a scalar copy
+						break;
+					}
+					reads.push(k);
+				}
+				if (wA) {
+					ended = true;
+					break;
+				}
+				if (writes_unit(m, k, B) && !wA) {
+					// B changes while A's copy may still be read later.
+					after ??= live_after(m, deleted);
+					const la = after[k];
+					if (!la || la.has(A)) ok = false;
+					ended = true;
+					break;
+				}
+			}
+			if (!ok || reads.length === 0) continue;
+			if (!ended) {
+				after ??= live_after(m, deleted);
+				let lastk = blk.end;
+				while (lastk > c && (m.kind[lastk] !== "instr" || deleted[lastk])) lastk--;
+				const la = after[lastk];
+				if (!la || la.has(A)) continue;
+			}
+			for (const k of reads) {
+				const kp = m.parsed[k];
+				let text: string;
+				if (kp && writes_unit(m, k, A) && !STORE_OPS.has(kp.op)) {
+					const sp = split_operands(m.lines[k], kp.op);
+					for (let q = 1; q < sp.args.length; q++) sp.args[q] = rename_unit(sp.args[q], A, B);
+					text = `${sp.indent}${kp.op} ${sp.args.join(", ")}`;
+				} else {
+					text = rename_unit(m.lines[k], A, B);
+				}
+				out.set(k, text);
+				touched.add(k);
+			}
+			touched.add(c);
+		}
+	}
+	return out;
+}
+
 function split_operands(text: string, op: string): { indent: string; args: string[] } {
 	const indent = text.match(/^\s*/)?.[0] ?? "";
 	const body = text.trim().slice(op.length).trim();
@@ -958,11 +1395,17 @@ function optimize_chunk(chunk: string): string {
 	let any = false;
 	// Each round folds at most one copy per stretch of a block, so a
 	// resident kernel's dozen lane copies take a dozen rounds.
-	for (let round = 0; round < 32; round++) {
+	for (let round = 0; round < 64; round++) {
 		let changed = sweep(m, deleted) > 0;
 		const rewrites = fold(m, deleted);
 		if (rewrites.size === 0)
 			for (const [k, t] of fold_vector_copies(m, deleted)) rewrites.set(k, t);
+		if (rewrites.size === 0 && !changed && mem_forward_on)
+			for (const [k, t] of forward_copies(m, deleted)) rewrites.set(k, t);
+		if (rewrites.size === 0 && !changed && mem_forward_on) {
+			for (const [k, t] of forward_memory(m, deleted)) rewrites.set(k, t);
+			if (dead_memory_stores(m, deleted) > 0) changed = true;
+		}
 		if (rewrites.size === 0 && !changed)
 			for (const [k, t] of promote_fp_slots(m, deleted)) rewrites.set(k, t);
 		if (rewrites.size > 0) {

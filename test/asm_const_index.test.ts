@@ -80,3 +80,21 @@ test("byte and halfword accesses scale by their own size", () => {
 	expect(out).toContain("strb w2, [x9, #5]");
 	expect(out).toContain("ldrh w3, [x9, #10]");
 });
+
+test("a constant-index address add folds into its memory users", () => {
+	const out = run(["mov x1, #3", "add x2, x9, x1, lsl #4", "ldr d0, [x2, #8]", "str d0, [x0]"]);
+	expect(out).toContain("ldr d0, [x9, #56]");
+	expect(out.some((l) => l.includes("add x2"))).toBe(false);
+});
+
+test("an address add read as a value stays, as an immediate add", () => {
+	const out = run(["mov x1, #3", "add x2, x9, x1, lsl #4", "ldr d0, [x2, #8]", "str x2, [x0]"]);
+	expect(out).toContain("add x2, x9, #48");
+	expect(out).toContain("ldr d0, [x9, #56]");
+});
+
+test("a folded offset no load form reaches keeps the add's base", () => {
+	const out = run(["mov x1, #40", "add x2, x9, x1, lsl #3", "ldr d0, [x2, #4]", "str d0, [x0]"]);
+	expect(out).toContain("add x2, x9, #320");
+	expect(out).toContain("ldr d0, [x2, #4]");
+});
