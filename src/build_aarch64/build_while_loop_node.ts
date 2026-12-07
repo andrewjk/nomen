@@ -6,7 +6,7 @@ import build_node from "./build_node.ts";
 import { emit_cond_branch } from "./build_operation_node.ts";
 import { tree_is_call_free } from "./build_operation_node.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
-import { emit_neon_vector_loop } from "./neon_emit.ts";
+import { emit_neon_vector_loop, emit_resident_splats } from "./neon_emit.ts";
 import type { NeonPlan } from "./neon_plan.ts";
 import type { UnrollPlan } from "./unroll.ts";
 import {
@@ -170,6 +170,14 @@ export default function build_while_loop_node(
 		}
 	}
 
+	// Resident-kernel splats hoisted to this (the enclosing) loop: after
+	// the promotion loads above, so a promoted scalar operand is current.
+	if (status.pending_resident_splats?.node === node) {
+		const { plan } = status.pending_resident_splats;
+		status.pending_resident_splats = undefined;
+		emit_resident_splats(plan, status);
+	}
+
 	let pushed_labels = false;
 	if (unroll) {
 		// The loop fully unrolls (no per-iteration condition check), so the
@@ -260,53 +268,58 @@ export default function build_while_loop_node(
 		// tail. The plan is computed only under an active NIR cursor (see
 		// emit_stmt_from_nir), so the AST path — and the byte-identity A/B
 		// harness — never sees it.
-		if (vector) {
-			emit_neon_vector_loop(vector, status);
-		}
+		// A "complete" vector emission left no element for the scalar loop
+		// (a literal bound the peel covers exactly), so it is skipped: the
+		// induction already holds the bound.
+		const complete = vector ? emit_neon_vector_loop(vector, status) === "complete" : false;
 
-		emit_asm(status, `${start_label}:\n`);
+		if (complete) {
+			emit_asm(status, `${end_label}:\n`);
+		} else {
+			emit_asm(status, `${start_label}:\n`);
 
-		// Re-emit the checker-hoisted condition (and update) temporaries at
-		// the loop head: the enclosing block no longer pre-emits them, and a
-		// temp capturing a loop-mutated variable would otherwise be FROZEN at
-		// its pre-loop value (infinite loop / early exit — e.g.
-		// `while is_num(code_at(src, i))` never re-reads `i`). The slot
-		// allocation is build-time state; the initializer stores emitted here
-		// run on every iteration, so the condition reads fresh values. The
-		// temp's scope-exit cleanup (registered by the declaration builder at
-		// this scope depth) reclaims the last value after the loop.
-		emit_allocations(node, status);
+			// Re-emit the checker-hoisted condition (and update) temporaries at
+			// the loop head: the enclosing block no longer pre-emits them, and a
+			// temp capturing a loop-mutated variable would otherwise be FROZEN at
+			// its pre-loop value (infinite loop / early exit — e.g.
+			// `while is_num(code_at(src, i))` never re-reads `i`). The slot
+			// allocation is build-time state; the initializer stores emitted here
+			// run on every iteration, so the condition reads fresh values. The
+			// temp's scope-exit cleanup (registered by the declaration builder at
+			// this scope depth) reclaims the last value after the loop.
+			emit_allocations(node, status);
 
-		const is_always_true =
-			node.condition.node_type === "value" && (node.condition as any).value === "true";
+			const is_always_true =
+				node.condition.node_type === "value" && (node.condition as any).value === "true";
 
-		if (!is_always_true) {
-			// Branch-aware condition lowering: comparisons branch directly off
-			// the operand `cmp` instead of materializing a 0/1 into x0 first.
-			emit_cond_branch(node.condition, end_label, false, status);
-			ensure_newline(status);
-		}
-
-		build_block_with_cursor(node, nir?.body, status);
-
-		if (node.update) {
-			emit_asm(status, `${continue_label}:\n`);
-			// An owned (`mv out T`) update result is created and discarded in
-			// the same expression — reclaim it in place, once per iteration
-			// (the bare-statement `_disc_N` hoist cannot run here: the update
-			// must re-evaluate every iteration, and hoisting it before the
-			// loop would run the call before the first condition check).
-			const owned_update = discarded_owned_result_type(node.update, status);
-			build_node(node.update, status);
-			if (owned_update) {
+			if (!is_always_true) {
+				// Branch-aware condition lowering: comparisons branch directly off
+				// the operand `cmp` instead of materializing a 0/1 into x0 first.
+				emit_cond_branch(node.condition, end_label, false, status);
 				ensure_newline(status);
-				emit_discarded_owned_result_free(status, owned_update);
 			}
-			ensure_newline(status);
-		}
 
-		emit_asm(status, `b ${start_label}\n`);
-		emit_asm(status, `${end_label}:\n`);
+			build_block_with_cursor(node, nir?.body, status);
+
+			if (node.update) {
+				emit_asm(status, `${continue_label}:\n`);
+				// An owned (`mv out T`) update result is created and discarded in
+				// the same expression — reclaim it in place, once per iteration
+				// (the bare-statement `_disc_N` hoist cannot run here: the update
+				// must re-evaluate every iteration, and hoisting it before the
+				// loop would run the call before the first condition check).
+				const owned_update = discarded_owned_result_type(node.update, status);
+				build_node(node.update, status);
+				if (owned_update) {
+					ensure_newline(status);
+					emit_discarded_owned_result_free(status, owned_update);
+				}
+				ensure_newline(status);
+			}
+
+			emit_asm(status, `b ${start_label}\n`);
+			emit_asm(status, `${end_label}:\n`);
+		}
 	}
 
 	for (const p of promoted) {

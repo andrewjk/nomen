@@ -302,3 +302,18 @@ test("a vector copy stays when the source is read after the copy's dest is rewri
 	];
 	expect(run(lines)).toContain("mov v16.16b, v20.16b");
 });
+
+test("d4-d7 are dead at ret (no HFA returns past four members)", () => {
+	const out = run([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"fadd v4.2d, v1.2d, v2.2d",
+		"fadd v3.2d, v1.2d, v2.2d",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out).not.toContain("fadd v4.2d, v1.2d, v2.2d");
+	// d3 may still carry a four-member HFA return.
+	expect(out).toContain("fadd v3.2d, v1.2d, v2.2d");
+});

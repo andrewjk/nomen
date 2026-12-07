@@ -719,6 +719,14 @@ export default interface BuildStatus {
 		node: import("../nodes/BaseNode.js").default;
 		plan: import("../build_aarch64/neon_plan.js").NeonPlan;
 	};
+	/** Resident-kernel splat hoist: the enclosing loop's builder emits the
+	 *  kernel's splats right after its promotion loads (a promoted scalar
+	 *  operand is loaded there, so a splat emitted any earlier would read
+	 *  the stale register). Keyed by the enclosing loop's AST node. */
+	pending_resident_splats?: {
+		node: import("../nodes/BaseNode.js").default;
+		plan: import("../build_aarch64/neon_plan.js").NeonPlan;
+	};
 	/** Loops whose bodies (transitively) contain a vector-plannable loop —
 	 *  their bracket promotions must keep off the NEON pin pool x11-x15
 	 *  (the pins are live across the whole body). Computed once per

@@ -28,9 +28,10 @@
  *   destination (AArch64 SIMD writes zero the unwritten upper bits);
  *   lane-indexed destinations, accumulating ops (`fmla`), and anything
  *   unparsed read every FP register they mention and kill nothing.
- * - `bl`/`blr`/`svc` read d0–d7 and kill nothing; `ret` reads d0–d15
- *   (the HFA return registers and the callee-saved set; the epilogue's
- *   `ldr d8, [sp], #16` restores kill the callee-saved ones).
+ * - `bl`/`blr`/`svc` read d0–d7 and kill nothing; `ret` reads d0–d3 and
+ *   d8–d15 (the HFA return registers — at most 4 members under AAPCS64 —
+ *   and the callee-saved set; the epilogue's `ldr d8, [sp], #16` restores
+ *   kill the callee-saved ones). d4–d7 are dead at `ret`.
  * - Frame slots are tracked only when the chunk sets up exactly one frame
  *   (`mov x29, sp`) before any `[x29, …]` access, and the frame address
  *   is otherwise kept in: x29 appears only as an immediate-offset memory
@@ -214,7 +215,7 @@ interface Effect {
 }
 
 const ARG_FP = [0, 1, 2, 3, 4, 5, 6, 7];
-const RET_FP = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+const RET_FP = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15];
 
 function text_fp_units(text: string): number[] {
 	const out: number[] = [];

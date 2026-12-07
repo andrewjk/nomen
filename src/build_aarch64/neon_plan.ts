@@ -312,6 +312,10 @@ export interface NeonPlan {
 	 *  one load-group in the preheader and one store-group after the loop
 	 *  (memory is coherent only at the enclosing loop's boundary). */
 	readonly resident?: readonly NeonResidentCarried[];
+	/** Resident mode: the plan's scalar operands are never written in the
+	 *  enclosing loop, so their splats (and the literal splats) are
+	 *  materialized once in the resident preheader, not per iteration. */
+	readonly resident_splats?: boolean;
 }
 
 /** One loop-carried buffer of a resident kernel: 4 v-registers (one per
@@ -319,6 +323,9 @@ export interface NeonPlan {
 export interface NeonResidentCarried {
 	readonly buffer: string;
 	readonly vregs: readonly [string, string, string, string];
+	/** Loaded but never stored by the kernel (mandelbrot's cr): the
+	 *  preheader loads it and the epilogue has nothing to write back. */
+	readonly read_only?: boolean;
 }
 
 /**
@@ -412,7 +419,62 @@ export function plan_resident_kernel(
 		slot += 4;
 	}
 	if (carried.length === 0) return null;
-	return { plan: { ...inner_plan, resident: carried }, inner_node: inner.node };
+	// Read-only buffers ride the leftover v-registers too: the enclosing
+	// body has no method calls (checked above), so nothing stores to them
+	// across its iterations.
+	for (const buffer of loaded) {
+		if (store_counts.has(buffer)) continue;
+		if (slot + 4 > 32) break;
+		carried.push({
+			buffer,
+			vregs: [`v${slot}`, `v${slot + 1}`, `v${slot + 2}`, `v${slot + 3}`],
+			read_only: true,
+		});
+		slot += 4;
+	}
+	// Splat hoisting: the splat registers (v9/v10) must hold across the
+	// whole enclosing loop, so its other statements may only step integer
+	// counters — the kernel's induction reset and the loop's own update.
+	// Anything else (a float statement, a declare, an eval) could reuse
+	// v9/v10 or rewrite a scalar operand mid-loop.
+	let splats_ok = true;
+	const int_lit = (e: NirExpr): boolean => {
+		if (e.kind !== "leaf" || e.name !== null) return false;
+		const v = node_value(e);
+		return v !== null && INT_LIT_RE.test(v);
+	};
+	const counter = (s: NirStmt | null): string | null =>
+		s && s.kind === "assign" && s.target.kind === "leaf" && s.target.name && int_lit(s.rhs)
+			? s.target.name
+			: null;
+	const step = counter(jstmt.update);
+	for (const s of jstmt.body) {
+		if (s === inner) continue;
+		const name = counter(s);
+		if (name === null || (name !== inner_plan.induction && name !== step)) splats_ok = false;
+	}
+	if (step === null && jstmt.update !== null) splats_ok = false;
+	// The loop condition: the counter against a literal (`j < 5`).
+	const c = jstmt.cond;
+	if (c.kind !== "binary" || c.left.kind !== "leaf" || c.left.name !== step || !int_lit(c.right)) {
+		splats_ok = false;
+	}
+	const scalars = new Set<string>();
+	const scan = (e: NeonLaneExpr): void => {
+		if (e.k === "scalar") scalars.add(e.name);
+		else if (e.k === "op") {
+			scan(e.left);
+			scan(e.right);
+		}
+	};
+	for (const lane of inner_plan.lanes) {
+		if (lane.kind === "store" || lane.kind === "temp_def") scan(lane.value);
+	}
+	if (scalars.has(inner_plan.induction) || (step !== null && scalars.has(step))) splats_ok = false;
+	return {
+		plan: { ...inner_plan, resident: carried, resident_splats: splats_ok },
+		inner_node: inner.node,
+	};
 }
 
 /** Whether ANY while loop in the body resident-plans (see

@@ -1492,3 +1492,103 @@ test("a literal bound that the peel covers drops the counted loop", () => {
 	expect(body).not.toMatch(/\.Lneon_\d+_np/);
 	expect(body).not.toMatch(/b\.lt \.Lneon/);
 });
+
+// --- Resident kernel: read-only buffers, hoisted splats, no scalar tail ---
+
+const RESIDENT_KERNEL = `
+import System
+
+func kern = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci) {
+	if zi.cap == 8 && zr.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		var l = 0
+		var j = 0
+		while j < 3; j += 1 {
+			l = 0
+			while l < 8; l += 1 {
+				const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
+				const float zr1 = d.load_float(l) + cr.load_float(l)
+				zi.store_float(l, zi1)
+				zr.store_float(l, zr1)
+				d.store_float(l, zr1 * zr1 - zi1 * zi1)
+			}
+		}
+	}
+}
+`;
+
+const RESIDENT_MAIN = `
+pub func main = () {
+	var zr = Buffer<float>()
+	var zi = Buffer<float>()
+	var d = Buffer<float>()
+	var cr = Buffer<float>()
+	zr.alloc_float(8)
+	zi.alloc_float(8)
+	d.alloc_float(8)
+	cr.alloc_float(8)
+	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		var i = 0
+		while i < 8; i += 1 {
+			zr.store_float(i, 0.0)
+			zi.store_float(i, 0.0)
+			d.store_float(i, 0.0)
+			cr.store_float(i, i as float * 0.25 - 1.0)
+		}
+		kern(ref zr, ref zi, ref d, ref cr, 0.5)
+		i = 0
+		while i < 8; i += 1 {
+			Console.write("\\{zr.load_float(i)},\\{zi.load_float(i)} ")
+		}
+	}
+}
+`;
+
+/** The resident j-loop's body: from its rotated label to its back-edge. */
+function resident_loop(body: string): string {
+	const m = /\n(\S*while_\d+_rot):\n/.exec(body);
+	expect(m).not.toBeNull();
+	const start = m!.index;
+	const end = body.indexOf(`b.lt ${m![1]}`, start);
+	expect(end).toBeGreaterThan(start);
+	return body.slice(start, end);
+}
+
+test("resident kernel keeps read-only buffers and splats out of the loop", () => {
+	const body = func_body(compile_aarch64(RESIDENT_KERNEL + "pub func main = () {}\n"), "kern");
+	const loop = resident_loop(body);
+	// cr (loaded, never stored) rides v28–v31: its four groups load once
+	// in the preheader and the loop reads the registers.
+	expect(body).toMatch(/ldr q28, \[x\d+, #0\]/);
+	expect(body).toMatch(/ldr q31, \[x\d+, #48\]/);
+	expect(loop).toContain("fadd v20.2d, v24.2d, v28.2d");
+	expect(loop).not.toMatch(/ldr [qx]/);
+	// The ci splat is materialized once, before the loop.
+	expect(body.match(/dup v9\.2d, v9\.d\[0\]/g)?.length).toBe(1);
+	expect(loop).not.toContain("dup ");
+	// The literal-bound peel covers all 8 lanes: no scalar tail loop is
+	// emitted inside the j-loop (its only rotated label is its own).
+	expect(loop.match(/_rot:/g)?.length).toBe(1);
+	// Read-only cr is never written back after the loop.
+	expect(body).not.toMatch(/str q2[89]|str q3[01]/);
+});
+
+test("resident splats stay in the loop when its body does more than count", () => {
+	// A float statement in the enclosing loop could reuse the splat
+	// registers, so the splat is rebuilt per iteration (the old shape).
+	const src = RESIDENT_KERNEL.replace(
+		"\t\t\tl = 0\n",
+		"\t\t\tl = 0\n\t\t\tconst float unused = ci * 2.0\n",
+	);
+	const body = func_body(compile_aarch64(src + "pub func main = () {}\n"), "kern");
+	expect(resident_loop(body)).toContain("dup v9.2d");
+});
+
+test("behavioral: resident kernel prints exact results", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	await build_and_check_output(
+		RESIDENT_KERNEL + RESIDENT_MAIN,
+		"neon_resident_kernel",
+		"-1.1875,0.75 -0.62109375,0.71875 -0.25,0.5 -0.12109375,0.28125 -0.1875,0.25 -0.30859375,0.59375 -0.25,1.5 0.31640625,3.15625 ",
+		true,
+	);
+});

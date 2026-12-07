@@ -158,8 +158,12 @@ function emit_stmt_dispatch(
 				if (resident) {
 					emit_resident_preheader(resident.plan, status);
 					status.pending_resident_plan = { node: resident.inner_node, plan: resident.plan };
+					if (resident.plan.resident_splats) {
+						status.pending_resident_splats = { node: child, plan: resident.plan };
+					}
 					build_while_loop_node(child as WhileLoopNode, status, nstmt, null, null);
 					status.pending_resident_plan = undefined;
+					status.pending_resident_splats = undefined;
 					emit_resident_epilogue(resident.plan, status);
 					return 1;
 				}

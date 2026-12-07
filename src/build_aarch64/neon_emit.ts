@@ -627,6 +627,59 @@ function emit_lane_stmt(
 	emit_asm(status, `str q0, [${reg}, ${idx}, lsl #4]\n`);
 }
 
+/** Resident plans whose splats were hoisted into the enclosing loop's
+ *  preheader (emit_resident_preheader → emit_neon_vector_loop). */
+const hoisted_splats = new WeakMap<NeonPlan, Map<string, string>>();
+
+// Preheader: materialize each distinct loop-invariant scalar operand
+// once (v9, v10) so in-loop references are a single mov. Collected in
+// first-use order; overflow falls back to per-reference materialization.
+// Peel plans pool their literals beside the scalars — a peel references
+// each literal once per group, so the splat pays for itself immediately.
+function materialize_splats(plan: NeonPlan, status: BuildStatus): Map<string, string> {
+	const splats = new Map<string, string>();
+	const scalars: Extract<NeonLaneExpr, { k: "scalar" }>[] = [];
+	const lits: Extract<NeonLaneExpr, { k: "lit" }>[] = [];
+	const visit = (e: NeonLaneExpr | undefined): void => {
+		if (!e) return;
+		if (e.k === "scalar") {
+			if (!scalars.some((s) => s.name === e.name)) scalars.push(e);
+		} else if (e.k === "lit") {
+			const key = `#${(e.node as ValueNode).value}`;
+			if (plan.peel > 0 && !lits.some((l) => `#${(l.node as ValueNode).value}` === key)) {
+				lits.push(e);
+			}
+		} else if (e.k === "op") {
+			visit(e.left);
+			visit(e.right);
+		}
+	};
+	for (const lane of plan.lanes) {
+		if (lane.kind === "store") visit(lane.value);
+		else if (lane.kind === "temp_def") visit(lane.value);
+		else if (lane.kind === "reduction") visit(lane.operand);
+	}
+	for (const e of scalars) scalar_splat_reg(e, splats);
+	for (const e of lits) {
+		if (splats.size >= SCALAR_SPLAT_REGS.length) break;
+		splats.set(`#${(e.node as ValueNode).value}`, SCALAR_SPLAT_REGS[splats.size]);
+	}
+	for (const [key, reg] of splats) {
+		const e = key.startsWith("#")
+			? lits.find((l) => `#${(l.node as ValueNode).value}` === key)!
+			: scalars.find((s) => s.name === key)!;
+		if (plan.elem.float) {
+			build_float_operand(e.node, d_of(reg), status);
+			emit_asm(status, `dup ${reg}.2d, ${reg}.d[0]\n`);
+		} else {
+			build_node(e.node, status);
+			ensure_newline(status);
+			emit_asm(status, `dup ${reg}.${plan.elem.arr}, ${plan.elem.arr === "2d" ? "x0" : "w0"}\n`);
+		}
+	}
+	return splats;
+}
+
 /**
  * Emit the vector loop for `plan` into `status.code`. Returns true (the
  * caller then emits the scalar loop as the tail). Assumes the planner
@@ -645,7 +698,7 @@ function emit_lane_stmt(
  * the pair-wise accumulation order differs from the sequential scalar
  * loop (last-ulp differences are the documented fast_math contract).
  */
-export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): boolean {
+export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): boolean | "complete" {
 	const saved_d0 = status.float_result_in_d0;
 	status.float_result_in_d0 = false;
 	const shift = plan.elem.shift;
@@ -713,53 +766,9 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 		acc_regs.set(r.name, reg);
 	});
 
-	// Preheader: materialize each distinct loop-invariant scalar operand
-	// once (v9, v10) so in-loop references are a single mov. Collected in
-	// first-use order; overflow falls back to per-reference materialization.
-	// Peel plans pool their literals beside the scalars — a peel references
-	// each literal once per group, so the splat pays for itself immediately.
-	const splats = new Map<string, string>();
-	{
-		const scalars: Extract<NeonLaneExpr, { k: "scalar" }>[] = [];
-		const lits: Extract<NeonLaneExpr, { k: "lit" }>[] = [];
-		const visit = (e: NeonLaneExpr | undefined): void => {
-			if (!e) return;
-			if (e.k === "scalar") {
-				if (!scalars.some((s) => s.name === e.name)) scalars.push(e);
-			} else if (e.k === "lit") {
-				const key = `#${(e.node as ValueNode).value}`;
-				if (plan.peel > 0 && !lits.some((l) => `#${(l.node as ValueNode).value}` === key)) {
-					lits.push(e);
-				}
-			} else if (e.k === "op") {
-				visit(e.left);
-				visit(e.right);
-			}
-		};
-		for (const lane of plan.lanes) {
-			if (lane.kind === "store") visit(lane.value);
-			else if (lane.kind === "temp_def") visit(lane.value);
-			else if (lane.kind === "reduction") visit(lane.operand);
-		}
-		for (const e of scalars) scalar_splat_reg(e, splats);
-		for (const e of lits) {
-			if (splats.size >= SCALAR_SPLAT_REGS.length) break;
-			splats.set(`#${(e.node as ValueNode).value}`, SCALAR_SPLAT_REGS[splats.size]);
-		}
-		for (const [key, reg] of splats) {
-			const e = key.startsWith("#")
-				? lits.find((l) => `#${(l.node as ValueNode).value}` === key)!
-				: scalars.find((s) => s.name === key)!;
-			if (plan.elem.float) {
-				build_float_operand(e.node, d_of(reg), status);
-				emit_asm(status, `dup ${reg}.2d, ${reg}.d[0]\n`);
-			} else {
-				build_node(e.node, status);
-				ensure_newline(status);
-				emit_asm(status, `dup ${reg}.${plan.elem.arr}, ${plan.elem.arr === "2d" ? "x0" : "w0"}\n`);
-			}
-		}
-	}
+	// Resident kernels with hoisted splats had them materialized once in
+	// the enclosing loop's preheader (emit_resident_preheader).
+	const splats = hoisted_splats.get(plan) ?? materialize_splats(plan, status);
 
 	// lim = floor((bound - max_shift) / group_elems) double-groups. The
 	// subtraction keeps every shifted read (last lane reads element
@@ -783,7 +792,8 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 		emit_asm(status, `mov x0, #${plan.peel * plan.elem.group_elems}\n`);
 		emit_var_store(status, "x0", plan.induction, 8);
 		status.float_result_in_d0 = saved_d0;
-		return true;
+		// No element left for the scalar loop: the caller skips it.
+		return Number(lit) === plan.peel * plan.elem.group_elems ? "complete" : true;
 	}
 	build_node(plan.bound_node, status);
 	ensure_newline(status);
@@ -893,6 +903,16 @@ export function emit_resident_preheader(plan: NeonPlan, status: BuildStatus): vo
 	}
 }
 
+/** The resident kernel's hoisted splats (plan.resident_splats), emitted by
+ *  the enclosing loop's builder after its promotion loads. */
+export function emit_resident_splats(plan: NeonPlan, status: BuildStatus): void {
+	const saved_d0 = status.float_result_in_d0;
+	status.float_result_in_d0 = false;
+	ensure_newline(status);
+	hoisted_splats.set(plan, materialize_splats(plan, status));
+	status.float_result_in_d0 = saved_d0;
+}
+
 export function emit_resident_epilogue(plan: NeonPlan, status: BuildStatus): void {
 	if (!plan.resident || plan.resident.length === 0) return;
 	const buffer_regs = new Map<string, string>();
@@ -903,6 +923,7 @@ export function emit_resident_epilogue(plan: NeonPlan, status: BuildStatus): voi
 		buffer_regs.set(b.name, reg);
 	});
 	for (const c of plan.resident) {
+		if (c.read_only) continue;
 		const base = buffer_regs.get(c.buffer) ?? "x11";
 		for (let g = 0; g < 4; g++) {
 			emit_asm(status, `str q${c.vregs[g].slice(1)}, [${base}, #${g * 16}]\n`);
