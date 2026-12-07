@@ -1261,8 +1261,11 @@ export function alloc_buffer_cache_reg(status: BuildStatus): string | null {
 	const used = new Set(status.register_allocations?.values() ?? []);
 	const cached_regs = new Set(status.buffer_data_cache?.values() ?? []);
 	const claimed = new Set(status.callee_saved_regs_used ?? []);
+	const pinned = new Set(status.array_ptr_cache?.values() ?? []);
+	const reusable = status.callee_saved_reusable;
 	for (const r of BUFFER_DATA_CACHE_REGS) {
-		if (used.has(r) || cached_regs.has(r) || claimed.has(r)) continue;
+		if (used.has(r) || cached_regs.has(r) || pinned.has(r)) continue;
+		if (claimed.has(r) && !reusable?.has(r)) continue;
 		if (status.buffer_data_cache) {
 			for (const [k, v] of status.buffer_data_cache) {
 				if (v === r) status.buffer_data_cache.delete(k);
@@ -1291,6 +1294,7 @@ function get_buffer_data_ptr(target: BaseNode, status: BuildStatus): string {
 			status.buffer_data_cache.set(key, cache_reg);
 			if (!status.callee_saved_regs_used) status.callee_saved_regs_used = new Set();
 			status.callee_saved_regs_used.add(cache_reg);
+			status.callee_saved_reusable?.delete(cache_reg);
 			return cache_reg;
 		}
 	}
@@ -1431,8 +1435,10 @@ function alloc_array_cache_reg(status: BuildStatus): string | null {
 	const cached = new Set(status.buffer_data_cache?.values() ?? []);
 	const mine = new Set(status.array_ptr_cache?.values() ?? []);
 	const claimed = new Set(status.callee_saved_regs_used ?? []);
+	const reusable = status.callee_saved_reusable;
 	for (const r of BUFFER_DATA_CACHE_REGS) {
-		if (used.has(r) || cached.has(r) || mine.has(r) || claimed.has(r)) continue;
+		if (used.has(r) || cached.has(r) || mine.has(r)) continue;
+		if (claimed.has(r) && !reusable?.has(r)) continue;
 		return r;
 	}
 	return null;
@@ -2815,6 +2821,8 @@ function build_access_method(
 						status.array_ptr_cache.set(licm_key, reg);
 						if (!status.callee_saved_regs_used) status.callee_saved_regs_used = new Set();
 						status.callee_saved_regs_used.add(reg);
+						// Taken: live until this unroll copy ends.
+						status.callee_saved_reusable?.delete(reg);
 						status.at_addr_reg = reg;
 						return;
 					}

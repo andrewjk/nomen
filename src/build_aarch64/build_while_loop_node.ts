@@ -206,6 +206,11 @@ export default function build_while_loop_node(
 		const induction = node_condition_name(node);
 		const saved_induction_const = status.induction_const;
 		status.induction_const = new Map(saved_induction_const ?? []);
+		// Reuse of a copy's released registers is scoped to this unroll's
+		// copies (see the claims note below).
+		const saved_reusable = status.callee_saved_reusable
+			? new Set(status.callee_saved_reusable)
+			: undefined;
 		for (let k = 0; k < unroll.trip; k++) {
 			status.induction_const.set(induction, unroll.init + k);
 			// Not every read goes through the immediate substitution (a
@@ -231,24 +236,37 @@ export default function build_while_loop_node(
 			// address. Give each copy a fresh map (seeded with the enclosing
 			// scope's pins — an outer copy's `bodies@i` stays valid: its
 			// constant is fixed for this whole copy) and release the
-			// register claims this copy added: the pins die with the copy,
-			// so the next copy re-fills into the SAME registers instead of
-			// exhausting the pool into generic fallbacks.
+			// register claims this copy added for reuse: the pins die with the
+			// copy, so the next copy re-fills into the SAME registers instead
+			// of exhausting the pool into generic fallbacks.
 			const saved_array_cache: Map<string, string> | undefined = status.array_ptr_cache;
 			const saved_claims = status.callee_saved_regs_used
 				? new Set(status.callee_saved_regs_used)
 				: undefined;
+			// A reusable register this copy takes is live until the copy
+			// ends (the allocators drop it from the set): restore the set the
+			// copy started with, plus the registers it claimed fresh.
+			const copy_reusable = status.callee_saved_reusable
+				? new Set(status.callee_saved_reusable)
+				: undefined;
 			status.array_ptr_cache = saved_array_cache ? new Map(saved_array_cache) : undefined;
 			build_block_with_cursor(node, nir!.body, status);
 			status.array_ptr_cache = saved_array_cache;
+			// The claims stay (the prologue saves every register the
+			// function wrote); the next copy may reuse them.
+			status.callee_saved_reusable = copy_reusable;
 			if (status.callee_saved_regs_used && saved_claims) {
-				for (const r of Array.from(status.callee_saved_regs_used)) {
-					if (!saved_claims.has(r)) status.callee_saved_regs_used.delete(r);
+				for (const r of status.callee_saved_regs_used) {
+					if (!saved_claims.has(r)) {
+						if (!status.callee_saved_reusable) status.callee_saved_reusable = new Set();
+						status.callee_saved_reusable.add(r);
+					}
 				}
 			}
 			status.emitted_allocations = saved_allocs;
 		}
 		status.induction_const = saved_induction_const;
+		status.callee_saved_reusable = saved_reusable;
 		mov_immediate_x0_and_store(status, induction, unroll.init + unroll.trip);
 	} else {
 		const label = next_while_label();

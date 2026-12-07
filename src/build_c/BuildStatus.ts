@@ -1064,6 +1064,13 @@ export default interface BuildStatus {
 	nir_site_allocs?: Map<string, { name: string; reg: string }>;
 	callee_saved_regs_used?: Set<string>;
 	/**
+	 * Callee-saved registers an earlier fully-unrolled loop copy claimed and
+	 * released: they stay in `callee_saved_regs_used` (the prologue must
+	 * still save them), but the cache allocators may hand them out again —
+	 * the next copy re-fills its pins into the same registers.
+	 */
+	callee_saved_reusable?: Set<string>;
+	/**
 	 * aarch64-only (ASM_PLAN_2 tranche G): caller-saved ext registers
 	 * (x12-x15) claimed by the NIR-level function allocator for
 	 * call-free-contained variable ranges. Unlike register_allocations —
