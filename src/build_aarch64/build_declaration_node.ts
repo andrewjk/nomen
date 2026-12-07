@@ -1360,6 +1360,14 @@ function build_declaration(
 			build_node(node.value, status);
 			status.call_x8_preset = old_preset;
 			status.call_x8_slot_offset = old_slot;
+			// Field uses (check/utils/nrvo_fields.ts) address the binding
+			// through this slot: it holds the sret pointer, the by-address
+			// struct-param convention emit_var_address already reads.
+			if (node.name) {
+				if (!status.stack_offsets) status.stack_offsets = new Map();
+				status.stack_offsets.set(node.name, slot);
+				status.function_struct_param_slots?.add(node.name);
+			}
 			return;
 		}
 	}

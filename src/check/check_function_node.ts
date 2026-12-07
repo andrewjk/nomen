@@ -18,6 +18,7 @@ import { collect_rebound_names } from "./utils/devirtualize.ts";
 import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field_effects.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { struct_has_view_fields } from "./utils/view_fields.ts";
 
 /** Param/return types an `foreign func` may marshal in this first cut. */
@@ -523,6 +524,12 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 				) {
 					decl.nrvo_sret = true;
 					for (const r of returns) r.nrvo_elided = true;
+				} else if (same_name && status.arch === "aarch64") {
+					const wide = nrvo_with_fields(func, name, ret_type.name);
+					if (wide) {
+						for (const d of wide) d.nrvo_sret = true;
+						for (const r of returns) r.nrvo_elided = true;
+					}
 				}
 			}
 		}
