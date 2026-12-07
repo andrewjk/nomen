@@ -1,0 +1,211 @@
+# Hard-coded library names in the compiler
+
+An audit of places where `src/` decides behaviour from a library method or
+type **name** (`"to_array"`, `"at"`, `"List"`, …) rather than from something
+the declaration says (its signature, its contracts, a trait, an attribute).
+
+Method: every `pub`/`internal func` name in `core/System` was matched against
+string literals in `src/` (comments excluded), then each hit was read in
+context. About 150 library method names appear as literals; most of the
+noise (`"add"`/`"cmp"`/`"mul"` as aarch64 mnemonics, `"value"`/`"left"` as
+field names, `"match"`/`"spawn"` as node types) is left out below.
+
+Each finding is graded:
+
+- **Fine** — the name *is* the contract: a trait method, an operator
+  overload, or a documented intrinsic.
+- **Brittle** — works today, but a new library method with the same meaning
+  and a different name (`to_int_array`, `last`, `clear`) is silently treated
+  differently, or a user method with the same name is mis-treated.
+- **Unsound** — the name list is a safety argument and a missing name
+  produces wrong code or a wrong "verified" verdict.
+
+## 1. Ownership of a call's result decided by method name — Brittle/Unsound
+
+The biggest cluster. Whether a call's result is a *borrow of the receiver's
+storage* or a *fresh owned value* drives destroys, frees and copy insertion,
+and it is decided from a list of names:
+
+| Where | Names |
+|---|---|
+| `build_common/string_return_analysis.ts:38` `is_container_borrow_accessor_name` | `at`, `at_or`, `at_or_panic`, `at_or_null`, `first`, `slice`, `get_or`, `get_or_panic`, `load`, `load_tail` |
+| `build_common/string_return_analysis.ts:111` `is_call_site_borrow_accessor` | `at`, `first`, `load` (a *different*, shorter list) |
+| `build_common/string_return_analysis.ts:62` `is_library_container_get` | `get`, admitted by receiver type `Map`/`List`/`Buffer`/`StableList`/`HandleBuffer`/`Arena` |
+| `build_common/destroy_analysis.ts:379` `is_pure_borrow_element_load` | the first list again, minus `load_tail` (a third copy) |
+| `build_common/element_copy.ts:96` `is_array_element_read_value` | `at`, `at_or_panic`, `first`, `last` (a fourth list; `last` isn't in the others) |
+| `check/check_declaration_node.ts:1780,1813` | `at_or_panic`/`at_or`/`at_or_null` → `slot_ptr`; `at`/`get_or_panic` → `slot_ptr`/`get_ptr` |
+| `build_common/scan_force_heap_strings.ts:171` | `to_string` always yields a heap string |
+
+Problems:
+
+- **Four diverging copies** of "which names borrow". `last` is a borrow in
+  one, absent from the rest; `load_tail` is in one; `at_or_null` is missing
+  from the call-site list. Adding a borrow accessor means finding all of them.
+- **User methods with these names are misclassified.** The comment on
+  `is_library_container_get` already says why `get` couldn't join the list:
+  "user code freely defines owning `get` methods". The same is true of `at`
+  and `first`: a user `func at = (self, int i, out string)` that builds a
+  fresh string is classified as a borrow, so the caller never frees it.
+- **A new library accessor is misclassified the other way** (`peek`,
+  `last`, `get_ref`, …): treated as owned, so the caller frees memory the
+  container still owns.
+
+What would replace it: the signature already distinguishes some of this.
+`mv out T` is owned (`owned_return`), and `out view T` (`List.slice`) is a
+borrow. The gap is a plain `out T` from a container accessor, which today
+means "borrow" for library containers and "owned" for user code. A return
+mode that says *borrow* (e.g. `out ref T` / `out view T` for element
+accessors, or an `@borrows` attribute) would let every list above become one
+check on `resolved_function.return_type`.
+
+## 2. Fresh-array results decided by name — Brittle (the `to_array` case)
+
+| Where | What |
+|---|---|
+| `build_common/element_copy.ts:42` `is_array_copy_call` | `to_array` on a `List` receiver; `copy` / `add` / `mul` with arity 0/1/1 on an array |
+| `build_common/element_copy.ts:69` `is_array_with_call` | `with` with 2 params |
+| `check/check_access_node.ts:1357` | the element-copyability error for `copy` and `to_array` only |
+| `check/check_function_call.ts:363,377` | the same error for `Array.copy` and `Array.with` |
+
+`is_array_copy_call` already half-does the right thing — it checks
+`resolved_function.return_type.is_array` — but only after the name gate. A
+`List.to_int_array()` or `Array.reversed()` returning a fresh `Array<T>`
+wouldn't get its elements destroyed like `to_array`'s.
+
+Replacement: "a call (not a borrow accessor, see §1) whose resolved return
+type is a heap array owns its elements" is a type rule; the name gate can go.
+The copyability error ("would share the elements' heap memory") likewise
+belongs to *any* library function that byte-copies elements, which could be
+marked on the declaration rather than listed.
+
+## 3. Array-length inference re-derived by name — Brittle
+
+`check/check_access_node.ts:1686` (`copy` keeps the receiver's literal
+length) and `:1694` (`add` sums two literal lengths) hand-code facts the
+library **already declares as contracts**:
+
+```
+pub func copy = (self, out Array<T>: out.length == self.length)
+pub func add  = (self, Array<T> other, out Array<T>: out.length == self.length + other.length)
+pub func with = (T value, int count: count >= 0, out Array<T>: out.length == count)
+pub func to_array = (self, out Array<T>: out.length == self.length)   // List
+```
+
+Evaluating the `out.length == …` postcondition generically would cover all
+four (and any future one) and delete the special cases.
+
+## 4. Length tracking: mutators listed by name — Unsound
+
+`check/utils/flow_bounds.ts:1746–1850` (`apply_list_length_effect`) keeps an
+exact length for `List`/`StableList`/`LinkedList`/`Tree` locals and proven
+lower bounds on `x.length`:
+
+- grows: `push`, and `add` on `LinkedList`/`Tree`
+- shrinks: `pop`, `remove_at_or_panic` (bounds narrowed by one)
+- no change: `set`, `set_or_panic`, `reserve`, `set_next`/`set_previous`/`set_left`/`set_right`
+- anything else on `ref self`: exact length forgotten
+
+The "anything else" branch only forgets `known_length`; **lower bounds
+proven by an earlier guard survive**. So a shrinking method that isn't in the
+list keeps a stale `length > 2` fact. `StableList.truncate` is one today.
+Checked with `parse_with_imports` on the current tree:
+
+```
+var xs = StableList<int>()
+xs.push(1)
+xs.push(2)
+xs.push(3)
+if xs.length > 2 {
+	xs.truncate(0)
+	Console.write(xs.at(2).to_string())   // checks clean: no error
+}
+```
+
+The same program with `List` and `xs.pop()` in place of `truncate(0)`
+correctly reports a parameter-constraint error on `xs.at(2)`.
+
+Related name lists in the same file: `["length", "size", "count", "cap"]`
+treated as length properties (`:13`, `:138`, `:413`, `:1139`, `:1368`), and
+`is_count_container_name` (`:1662`) naming `LinkedList` and `Tree`.
+
+Replacement: the safe default for an unlisted `ref self` mutator is to drop
+*all* length facts on the receiver, not just the exact length. Longer term,
+a postcondition on the mutator (`push`: `self.length == old.length + 1`) or
+an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
+
+## 5. Library type names in checker/backends — Brittle
+
+String literals for library types in `src/` (occurrences / files):
+`List` 72/32, `Array` 62/29, `Buffer` 47/18, `Map` 34/19, `Box` 29/12,
+`StableList` 22/10, `Set` 22/12, `Task` 21/11, `Thread` 20/11,
+`HandleBuffer` 19/8, `Nursery` 15/10, `Fiber` 14/8, `Channel` 10/5.
+
+Notable:
+
+- `check/check_for_loop_node.ts:48` — `for x of` over a struct only works for
+  `List`/`StableList` (by name), even though the comment describes the real
+  requirement: "a `length` field plus a bounds-contracted `.at`". A user
+  container with that shape falls through to the `Enumerable` path. The
+  shape test could replace the name test.
+- `check/check_access_node.ts:1425` — `contains` requires `==` on the element
+  only for `List`; `Set`/`StableList`/user `contains` don't get the check.
+- `check/check_access_node.ts:1595` — `set`/`set_or_panic` on a List type
+  invalidate element borrows; `check/check_access_node.ts:1851` — `push`
+  keeps borrows only on `StableList`. Both are "stable addresses" facts
+  about the container that could be a struct attribute.
+- `check/check_function_call.ts:1145` — `Channel.send` takes a string without
+  `mv` because the library body copies it; any other "copies its argument"
+  method can't say so.
+- `check/check_function_call.ts:2094` — the in-place `push` lowering is
+  already contract-based (needs `reserve`, `append_slot_ptr`, a `length`
+  field); it's still keyed on the name `push`.
+- `check/check_access_node.ts:2264` `ROW_MONO_METHODS` — nested-array
+  methods dispatched to the row mono, by name (`first`, `at_end`, `at_or*`,
+  `slice`).
+
+## 6. Fine: the name is the contract
+
+- **Trait methods.** `to_string` for `Stringable`, `hash` for `Hashable`
+  (`check/utils/enum_methods.ts:103–107` synthesizes them for enums that
+  declare the trait), `copy` as the element-copy protocol
+  (`build_common/element_copy.ts:28`, `destroy_analysis.ts:97`). These are
+  how the language is meant to work. One wrinkle: `copy` is a protocol by
+  convention, not a trait — a `Copyable` trait would make it checkable.
+- **Operator overloads.** `cmp`/`add`/`mul` come from `#op_cmp`/`#op_add`/
+  `#op_mul` (`parse/parse_function.ts:85–93`), so the name is generated by
+  the compiler itself.
+- **Enum/bitset `to_string`** delegating to `int.to_string`
+  (`check/check_access_node.ts:1216`, `build_aarch64/build_access_node.ts:2388`).
+- **Result `fail` case** (`check_operation_node.ts:83`, `check_return_node.ts`,
+  `check_match_node.ts:413`) — part of the language's error model.
+- **Documented intrinsics.** `Nursery.start` and `Fiber.start_on`
+  (`check_access_node.ts:857–875`, documented in ASYNC.md),
+  `System::range_array` for runtime ranges (`check_range_node.ts:72`),
+  `tick`/`id` in the generated UI handler pumps (`check/utils/handlers.ts`).
+- **Built-in `length`** on arrays, views and strings in every backend — a
+  language field, not a library method.
+- **Regex pattern lint** (`check/check_function_call.ts:2811`) — the list
+  matches every `pub func` in `Regex.nm` today and is gated to the library's
+  own `Regex` struct. A new entry point would just go unlinted.
+- **C name collisions** (`build_c/utils/c_function_name.ts`) — libc symbols
+  (`open`, `read`, `write`, …) that need mangling. Correct by nature.
+- **JS backend library map** (`build_js/library.ts`,
+  `build_js/build_access_node.ts`) — by design: the JS backend doesn't emit
+  the library's Nomen bodies, it maps each supported method to a JS
+  equivalent. Unmapped methods fall back to a warning stub. Expected to be a
+  name table; the risk is only that it drifts from the library.
+- **Buffer primitives** (`owning_buffer_specialize.ts`, `neon_plan.ts`:
+  `load`/`store`/`alloc`/`destroy_at`) — these are the raw primitives the
+  backends specialize; naming them is the point.
+
+## Suggested order
+
+1. §4 — make unlisted mutators drop lower bounds too (a small, local fix
+   that closes a soundness gap).
+2. §1 — merge the four borrow-accessor lists into one function, then decide
+   on a signature-level borrow marker so user `at`/`first` are classified by
+   what they return, not what they're called.
+3. §2/§3 — drive fresh-array ownership and length inference from the return
+   type and the `out.length == …` contracts.
+4. §5 — replace `List`/`StableList` name checks with the shape/attribute the
+   comments already describe.
