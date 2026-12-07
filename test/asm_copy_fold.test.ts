@@ -143,3 +143,28 @@ test("copy fold -- a push whose register or stack is used in between stays", () 
 	const other = ["f:", "str x1, [sp, #-16]!", "mov x3, #0", "ldr x2, [sp], #16", "ret"];
 	expect(copy_fold_lines(other)).toBe(other);
 });
+
+test("copy fold -- an immediate add chain becomes one add", () => {
+	const out = run(["f:", "add x0, x19, #8", "add x0, x0, #16", "bl g", "ret"]);
+	expect(out).toEqual(["f:", "add x0, x19, #24", "bl g", "ret"]);
+});
+
+test("copy fold -- an add chain past the immediate range stays", () => {
+	const asm = ["f:", "add x0, x19, #4000", "add x0, x0, #200", "bl g", "ret"];
+	expect(run(asm)).toEqual(asm);
+});
+
+test("copy fold -- an add chain into another register stays", () => {
+	const asm = ["f:", "add x0, x19, #8", "add x1, x0, #16", "bl g", "ret"];
+	expect(run(asm)).toEqual(asm);
+});
+
+test("copy fold -- a pop straight back into a push reads the stack top", () => {
+	const out = run(["f:", "ldr x0, [sp], #16", "str x0, [sp, #-16]!", "bl g", "ret"]);
+	expect(out).toEqual(["f:", "ldr x0, [sp]", "bl g", "ret"]);
+});
+
+test("copy fold -- a pop and a push of different registers stay", () => {
+	const asm = ["f:", "ldr x0, [sp], #16", "str x1, [sp, #-16]!", "bl g", "ret"];
+	expect(run(asm)).toEqual(asm);
+});

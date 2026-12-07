@@ -14,6 +14,12 @@
  *     add x0, x22, #1
  *     mov x22, x0            →   add x22, x22, #1      (x0 dead after)
  *
+ * Two neighbour folds ride along: an immediate add chain into one add
+ * (`add x0, x19, #8` + `add x0, x0, #8` → `add x0, x19, #16`; the middle
+ * value is overwritten unread), and a pop straight back into a push of
+ * the same register (`ldr x0, [sp], #16` + `str x0, [sp, #-16]!` →
+ * `ldr x0, [sp]`; same register value, same stack).
+ *
  * Soundness:
  * - Use of a copy: the second instruction is a pure definition of the
  *   whole of the copy's register (a `w` destination zeroes the upper
@@ -51,6 +57,7 @@ function code(line: string): string {
 
 const PUSH_RE = /^str x(\d+), \[sp, #-16\]!$/;
 const POP_RE = /^ldr x(\d+), \[sp\], #16$/;
+const ADD_IMM_RE = /^add x(\d+), (x\d+|sp), #(\d+)$/;
 // Lines that only read their register operands and leave memory alone
 // apart from a plain store: nothing a retargeted result has to step over.
 const READ_ONLY_RE = /^(?:cmp|cmn|tst|str|strb|strh) [^!]*$/;
@@ -111,6 +118,31 @@ export function copy_fold_lines(input: string[]): string[] {
 					changed = true;
 					continue;
 				}
+			}
+		}
+		// add xA, xB, #a ; add xA, xA, #b  →  add xA, xB, #(a+b)
+		const a1 = ADD_IMM_RE.exec(t);
+		if (a1 && !fixed(a1[1])) {
+			const a2 = ADD_IMM_RE.exec(u);
+			if (a2 && a2[1] === a1[1] && a2[2] === `x${a1[1]}`) {
+				const sum = Number(a1[3]) + Number(a2[3]);
+				if (sum < 4096) {
+					lines[i] = "";
+					lines[j] = `add x${a1[1]}, ${a1[2]}, #${sum}`;
+					changed = true;
+					continue;
+				}
+			}
+		}
+		// ldr xA, [sp], #16 ; str xA, [sp, #-16]!  →  ldr xA, [sp]
+		const popped = POP_RE.exec(t);
+		if (popped) {
+			const repush = PUSH_RE.exec(u);
+			if (repush && repush[1] === popped[1]) {
+				lines[i] = "";
+				lines[j] = `ldr x${popped[1]}, [sp]`;
+				changed = true;
+				continue;
 			}
 		}
 		// str xA, [sp, #-16]! … ldr xA, [sp], #16  →  (nothing)
