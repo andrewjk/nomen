@@ -514,8 +514,8 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 // parameter leaks, so fresh elements still decode into a LOCAL.
 func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<E> list) {
 	// `p` is the cursor between elements: a local, written back to `pos`
-	// only where a reader takes over and on the way out. Floats never
-	// leave it — their span is scanned and parsed by value.
+	// only where a reader takes over and on the way out. Numbers and bools
+	// never leave it — they are scanned and parsed by value.
 	var p = json_ws_end(s, pos, len)
 	pos = p
 	if p >= len {
@@ -544,17 +544,18 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 			continue
 		}
 		const elem_start = p
-		if META.name(E) != "float" {
-			pos = p
-		}
 		if idx < list.length {
 			// REFILL the slot at idx — the comptime dispatch folds to one
 			// arm per specialization, exactly like the fresh arms below.
 			if META.name(E) == "string" {
+				pos = p
 				list.set(idx, json_read_string_value(s, ref pos, len))
+				p = pos
 			}
 			if META.name(E) == "int" {
-				list.set(idx, json_read_int(s, ref pos, len))
+				var end = p
+				list.set(idx, json_int_at(s, p, len, ref end))
+				p = end
 			}
 			if META.name(E) == "float" {
 				var end = p
@@ -562,23 +563,33 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 				p = end
 			}
 			if META.name(E) == "bool" {
-				list.set(idx, json_read_bool(s, ref pos, len))
+				var end = p
+				list.set(idx, json_bool_at(s, p, len, ref end))
+				p = end
 			}
 			if META.is_container(E) {
 				ref elem = list.at(idx)
+				pos = p
 				json_decode_list_into(s, ref pos, len, ref elem)
+				p = pos
 			}
 			if META.is_struct(E) {
 				ref elem = list.at(idx)
+				pos = p
 				json_decode_object_into(s, ref pos, len, ref elem)
+				p = pos
 			}
 		} else {
 			var item = E()
 			if META.name(E) == "string" {
+				pos = p
 				item = json_read_string_value(s, ref pos, len)
+				p = pos
 			}
 			if META.name(E) == "int" {
-				item = json_read_int(s, ref pos, len)
+				var end = p
+				item = json_int_at(s, p, len, ref end)
+				p = end
 			}
 			if META.name(E) == "float" {
 				var end = p
@@ -586,13 +597,19 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 				p = end
 			}
 			if META.name(E) == "bool" {
-				item = json_read_bool(s, ref pos, len)
+				var end = p
+				item = json_bool_at(s, p, len, ref end)
+				p = end
 			}
 			if META.is_container(E) {
+				pos = p
 				json_decode_list_into(s, ref pos, len, ref item)
+				p = pos
 			}
 			if META.is_struct(E) {
+				pos = p
 				json_decode_object_into(s, ref pos, len, ref item)
+				p = pos
 			}
 			if META.is_struct(E) {
 				list.push(mv item)
@@ -612,9 +629,6 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 			if META.name(E) == "bool" {
 				list.push(item)
 			}
-		}
-		if META.name(E) != "float" {
-			p = pos
 		}
 		// An element its reader can't read (`[1 x]`, `[0x10]`, `[tru]`)
 		// consumes nothing, and the loop would read it forever: drop the
@@ -772,16 +786,24 @@ func json_number_end = (string s, int pos, int len, out int) {
 // wrapping, and a number with a fraction or exponent (`1.5`, `2e3`) is read
 // as a float and truncated.
 func json_read_int = (string s, ref int pos, int len, out int) {
-	const end = json_number_end(s, pos, len)
-	var int i = pos
+	var end = pos
+	const value = json_int_at(s, pos, len, ref end)
+	pos = end
+	return value
+}
+
+// The int at `start`, with `end` set just past its text.
+func json_int_at = (string s, int start, int len, ref int end, out int) {
+	const stop = json_number_end(s, start, len)
+	var i = start
 	var negative = false
-	if i < end && (s.at(i) as int) == 45 {
+	if i < stop && (s.at(i) as int) == 45 {
 		negative = true
 		i += 1
 	}
 	var int value = 0
 	var overflow = false
-	while i < end; i += 1 {
+	while i < stop; i += 1 {
 		const code = s.at(i) as int
 		if code < 48 || code > 57 {
 			break
@@ -794,11 +816,11 @@ func json_read_int = (string s, ref int pos, int len, out int) {
 			value = value * 10 + digit
 		}
 	}
-	if i < end {
-		const f = json_read_float(s, ref pos, len)
+	if i < stop {
+		const f = json_float_at(s, start, len, ref end)
 		return f as int
 	}
-	pos = end
+	end = stop
 	switch {
 		case overflow && negative {
 			return -9223372036854775807 - 1
@@ -932,15 +954,23 @@ func json_strtod_at = (string s, int at, out float) {
 }
 
 func json_read_bool = (string s, ref int pos, int len, out bool) {
-	var int i = pos
-	if i < len {
-		if (s.at(i) as int) == 116 {
-			pos = i + 4
+	var end = pos
+	const value = json_bool_at(s, pos, len, ref end)
+	pos = end
+	return value
+}
+
+// The bool at `start`, with `end` set just past its text (left at `start`
+// when there is no room for a `false`).
+func json_bool_at = (string s, int start, int len, ref int end, out bool) {
+	if start < len {
+		if (s.at(start) as int) == 116 {
+			end = start + 4
 			return true
 		}
 	}
-	if i + 4 < len {
-		pos = i + 5
+	if start + 4 < len {
+		end = start + 5
 	}
 	return false
 }

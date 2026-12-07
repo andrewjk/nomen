@@ -419,3 +419,38 @@ pub func main = () {
 		audit: true,
 	});
 });
+
+// Int and bool list elements are read by value from the list's own cursor
+// (as floats are): fresh and refilled slots, every number form, the end of
+// the text.
+test("json serde -- int and bool lists: forms, refill, and cut short", async () => {
+	const input = `
+mv struct Q {
+	mv ns = StableList<int>()
+	mv bs = StableList<bool>()
+	var k = 0
+}
+func show = (ref Q q, string text) {
+	json_decode_into(text, ref q)
+	Console.write_line(json_encode(ref q))
+}
+var q = Q()
+show(ref q, "{\\"ns\\":[1, -22,333 ,\\t4\\n,9223372036854775807,99999999999999999999,-99999999999999999999],\\"bs\\":[true,false , true],\\"k\\":1}")
+show(ref q, "{\\"ns\\":[2.5,7,1e2,-0],\\"bs\\":[false],\\"k\\":2}")
+show(ref q, "{\\"ns\\":[5,6,7,8,9,10,11,12],\\"bs\\":[true,true,false,true],\\"k\\":3}")
+show(ref q, "{\\"bs\\":[false,true")
+show(ref q, "{\\"ns\\":[4")
+`;
+	await build_and_check_output(
+		input,
+		"json_serde_int_bool_lists",
+		[
+			'{"ns":[1,-22,333,4,9223372036854775807,9223372036854775807,-9223372036854775808],"bs":[true,false,true],"k":1}',
+			'{"ns":[2,7,100,0],"bs":[false],"k":2}',
+			'{"ns":[5,6,7,8,9,10,11,12],"bs":[true,true,false,true],"k":3}',
+			'{"ns":[5,6,7,8,9,10,11,12],"bs":[false,true],"k":3}',
+			'{"ns":[4],"bs":[false,true],"k":3}',
+			"",
+		].join("\n"),
+	);
+});
