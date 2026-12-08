@@ -1262,28 +1262,3 @@ The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
 `ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
 matters on Linux; untested there. A fix is reading errno through a noinline
 helper in the runtime.
-
-## C: `break` inside a `match` arm only leaves the match
-
-Recorded 2026-12-08. The C backend lowers `match` to a C `switch`, so a `break`
-in an arm (directly, or nested in an `if` inside the arm, in a value or a
-statement match) exits the `switch` and the loop carries on:
-
-```
-var count = 0
-for b of 0 .. 5 {
-    match b {
-        case 2 {
-            break
-        }
-        case _ {
-            count += b
-        }
-    }
-}
-```
-
-C ends with `count == 8`; aarch64 and JS end with 1. `continue` is fine (C's
-`switch` doesn't capture it), and Nomen's `switch` lowers to an `if` chain, so
-it's fine too. A fix is a `goto` to a label after the loop when a `break` sits
-inside a lowered `switch`.

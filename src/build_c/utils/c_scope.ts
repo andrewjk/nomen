@@ -86,13 +86,28 @@ export function splice_decl_from_c_scopes(
  * the scope stack to reclaim. Call AFTER entering the loop body scope.
  */
 export function push_c_loop_frame(status: BuildStatus) {
+	(status.c_loop_breaks ??= []).push({ switch_base: status.c_switch_depth ?? 0 });
 	if (!status.c_scope_stack?.length) return;
 	if (!status.c_loop_frame_depth) status.c_loop_frame_depth = [];
 	status.c_loop_frame_depth.push(status.c_scope_stack.length - 1);
 }
 
+/** Call AFTER the loop's closing brace: places the label a `break` from
+ *  inside a lowered `switch` jumps to (c_loop_break). */
 export function pop_c_loop_frame(status: BuildStatus) {
 	status.c_loop_frame_depth?.pop();
+	const frame = status.c_loop_breaks?.pop();
+	if (frame?.label) status.code += `${frame.label}: ;\n`;
+}
+
+/** The C statement for a `break` out of the innermost loop: `break;`, or a
+ *  `goto` past the loop when a C `switch` (a lowered `match`) sits between
+ *  them and would catch a plain `break`. */
+export function c_loop_break(status: BuildStatus): string {
+	const frame = status.c_loop_breaks?.[status.c_loop_breaks.length - 1];
+	if (!frame || (status.c_switch_depth ?? 0) <= frame.switch_base) return "break;";
+	frame.label ??= `_loop_break_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	return `goto ${frame.label};`;
 }
 
 /**

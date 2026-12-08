@@ -118,6 +118,8 @@ export default function build_match_node(
 		status.code += is_bool ? "switch ((int)(" : "switch (";
 		status.code += value_expr_raw;
 		status.code += is_bool ? ")) {\n" : ") {\n";
+		// A `break` in an arm targets the enclosing loop, not this switch.
+		status.c_switch_depth = (status.c_switch_depth ?? 0) + 1;
 
 		for (const [match_case_index, match_case] of node.cases.entries()) {
 			status.scoped_declarations = enter_c_scope(status);
@@ -141,6 +143,7 @@ export default function build_match_node(
 			status.code += "break;\n}\n";
 		}
 
+		status.c_switch_depth -= 1;
 		status.code += "}\n";
 		status.scoped_declarations = old_scoped_declarations;
 		return;

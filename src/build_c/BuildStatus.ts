@@ -201,6 +201,15 @@ export default interface BuildStatus {
 	 */
 	c_loop_frame_depth?: number[];
 	/**
+	 * How many C `switch` statements (a lowered `match`) enclose the current
+	 * position, and per enclosing loop the count at its start plus the label
+	 * a `break` jumps to when a `switch` sits between it and the loop — a
+	 * plain C `break` there would only leave the `switch`. The loop emits
+	 * the label after its closing brace (pop_c_loop_frame).
+	 */
+	c_switch_depth?: number;
+	c_loop_breaks?: { switch_base: number; label?: string }[];
+	/**
 	 * Stack of write-back callbacks for enclosing `for ref x of arr` loops.
 	 * Each callback emits the code that persists the (possibly mutated) loop
 	 * variable back into its array slot. break/continue invoke the top entry
