@@ -2215,6 +2215,8 @@ func finish = () {
 }
 ```
 
+In either position a block arm may leave the function instead of producing a value — `case .notfound { return -1 }` returns from the enclosing function, as in any value branch (see [Branch Values](#branch-values)), and it holds even when every arm returns.
+
 An expression-position `try` still requires a `T ! E` result with a success value — propagate a unit result with `!`, discard it with `var _ =`, or match the result explicitly.
 
 In a composed set, arms may name the origin: `LoadError.timeout` is one case of one member, and `LoadError(err)` binds the whole member error (the inner match then resolves its cases):

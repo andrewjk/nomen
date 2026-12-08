@@ -8,6 +8,7 @@ import MatchNode from "../../nodes/MatchNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import block_always_returns from "./always_returns.ts";
 
 type MatchCase = MatchNode["cases"][number];
 type EnumLike = {
@@ -188,9 +189,24 @@ export default function rewrite_flat_error_arms(
 	}
 
 	const shorthand = (start: number, case_name: string) => new ValueNode(start, `.${case_name}`);
-	const branch_with = (node: BaseNode): BranchNode => {
+	// Branches whose every path leaves the function (a `return`, `panic`, …),
+	// including the synthesized wrappers built from such arms below.
+	const diverging = new Set<BranchNode>();
+	const arm_diverges = (arm: MatchCase): boolean =>
+		diverging.has(arm.branch) || block_always_returns(arm.branch);
+	// The inner match yields the arm's value with `let`. When EVERY inner arm
+	// diverges (`case .failed(info) { return }`) it yields nothing, and a `let`
+	// of a value-less match is a type error, so mount it as a statement — the
+	// same shape as a hand-written `case .fail(e) { return ... }` arm.
+	const branch_with = (node: MatchNode): BranchNode => {
 		const branch = new BranchNode(node.start);
-		branch.statements.push(new LetNode(node.start, node));
+		if (node.cases.length > 0 && node.cases.every(arm_diverges)) {
+			node.is_statement = true;
+			branch.statements.push(node);
+			diverging.add(branch);
+		} else {
+			branch.statements.push(new LetNode(node.start, node));
+		}
 		return branch;
 	};
 	const inner_match = (scrutinee: BaseNode, arms: { pattern: BaseNode; arm: MatchCase }[]) => {

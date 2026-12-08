@@ -1264,3 +1264,44 @@ The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
 `ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
 matters on Linux; untested there. A fix is reading errno through a noinline
 helper in the runtime.
+
+## aarch64: early return from a value match arm frees a stale pointer
+
+Recorded 2026-12-08. On aarch64 (C is clean), a value `match` or `try/catch`
+over a call that returns an owned struct ends with `AUDIT-STALE-FREE: 1
+pointer(s)` when an arm leaves the function with `return`:
+
+```
+mv struct Page {
+    pub mv string body
+}
+
+func show = (string url) {
+    const page = match fetch(url) {
+        case .ok(p) -> p
+        case .fail(e) {
+            Console.write("missing\n")
+            return
+        }
+    }
+    Console.write("\{page.body}\n")
+}
+```
+
+`fetch` returns `Page ! FetchError` built from `"content:" + url`. The same
+happens with `try fetch(url) catch { case .notfound { return } ... }` and with
+a string-returning arm (`return "early"`) next to a yielding one. The output is
+right; the reclaim on the arm's return path frees something it doesn't own
+(probably the not-yet-assigned binding or the scrutinee temp). The
+`errors_try_catch_return` test in `test/errors.test.ts` uses a copyable
+`Page` to stay clear of this; switch it to the owned form once fixed.
+
+## JS: a unit-result function that runs off its end returns `undefined`
+
+Recorded 2026-12-08. On the JS backend, a `func close = (string path, out !
+CloseError)` whose success path falls off the end emits a bare `return;`, so
+the caller's `try close(path) catch { ... }` (or any match on it) reads
+`undefined.$tag` and throws. SPEC's own unit-result `try/catch` example
+("Handling the Error Side") crashes this way under `--arch js`; C and aarch64
+are fine. The fall-through (and a bare `return`) should produce the ok value
+(`{ $tag: 0 }`).

@@ -1014,6 +1014,84 @@ Console.write("\\{describe("/offline")}\\n")
 		await build_and_check_output(input, "errors_try_single", "content:a\nmissing\noffline\n");
 	});
 
+	test("catch arms that all return leave the function", async () => {
+		const input = `
+error FetchError {
+	case notfound
+	case offline(int code)
+}
+
+error ParseError {
+	case syntax
+}
+
+struct Page {
+	pub var int size
+}
+
+func fetch = (string url, out Page ! FetchError) {
+	if url == "" {
+		return .notfound
+	}
+	if url == "/offline" {
+		return .offline(503)
+	}
+	return Page(url.length)
+}
+
+func fetch_len = (string url, out int ! FetchError, ParseError) {
+	if url == "" {
+		return .notfound
+	}
+	if url == "/bad" {
+		return .syntax
+	}
+	return url.length
+}
+
+func show = (string url) {
+	const page = try fetch(url) catch {
+		case .notfound {
+			Console.write("missing\\n")
+			return
+		}
+		case .offline(code) {
+			Console.write("offline \\{code}\\n")
+			return
+		}
+	}
+	Console.write("size \\{page.size}\\n")
+}
+
+func size = (string url, out int) {
+	const n = try fetch_len(url) catch {
+		case FetchError.notfound {
+			return -1
+		}
+		case FetchError.offline(code) {
+			return -code
+		}
+		case ParseError.syntax {
+			return -2
+		}
+	}
+	return n * 10
+}
+
+show("a")
+show("")
+show("/offline")
+Console.write("\\{size("abc")} \\{size("")} \\{size("/bad")}\\n")
+`;
+		await build_and_check_output(
+			input,
+			"errors_try_catch_return",
+			"size 1\nmissing\noffline 503\n30 -1 -2\n",
+			false,
+			{ js: true },
+		);
+	});
+
 	test("composed sets handle by origin, qualified and whole-member", async () => {
 		const input = `
 error LoadError {
