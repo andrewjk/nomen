@@ -546,6 +546,9 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.attrs = n.attrs;
 			c.is_arrow_body = n.is_arrow_body;
 			c.return_type_start = n.return_type_start;
+			c.params_end = n.params_end;
+			c.out_end = n.out_end;
+			c.out_has_contract = n.out_has_contract;
 			c.is_static = n.is_static;
 			c.scope = n.scope;
 			c.allocations = n.allocations?.map(clone_node);

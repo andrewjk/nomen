@@ -28,6 +28,14 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	has_return?: boolean;
 	is_arrow_body?: boolean;
 	return_type_start?: number;
+	/**
+	 * Source offsets for signature edits (quick fixes): `params_end` is the
+	 * parameter list's `)`; `out_end` the end of the `out` slot (its return
+	 * type, or its contract when it has one, `out_has_contract`).
+	 */
+	params_end?: number;
+	out_end?: number;
+	out_has_contract?: boolean;
 	is_static?: boolean;
 	/** Set on a function hoisted from (or derived for) an enum's body: the
 	 *  enum's name, with `method_name` the name it is called by

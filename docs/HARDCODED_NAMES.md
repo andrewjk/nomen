@@ -213,8 +213,9 @@ Notable:
 
 ## Suggested order
 
-1. §4 — make unlisted mutators drop lower bounds too (a small, local fix
-   that closes a soundness gap).
+1. ~~§4 — make unlisted mutators drop lower bounds too~~ (done: declared
+   effects; an undeclared `ref` call drops the facts on every field below
+   the receiver, apart from `const` fields and direct `readonly` ones).
 2. §1 — merge the four borrow-accessor lists into one function, then decide
    on a signature-level borrow marker so user `at`/`first` are classified by
    what they return, not what they're called.

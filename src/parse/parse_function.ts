@@ -198,6 +198,7 @@ export default function parse_function(
 
 		func.is_static = !func.params[0]?.is_self_param;
 
+		if (status.i < status.tokens.length) func.params_end = get_index(status);
 		if (expect(")", status)) {
 			if (is_foreign) {
 				// `foreign func` — declaration only, no body. The backends emit
@@ -296,6 +297,8 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		// that returns nothing (no return type between `out` and `:`).
 		if (!returns_move && accept(":", status)) {
 			parse_out_contract(func, status, true);
+			func.out_end = previous_token_end(status);
+			func.out_has_contract = true;
 			if (accept(",", status) && peek_current(status) !== ")") {
 				parse_function_parameter(parent, func, status);
 			}
@@ -355,8 +358,11 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 
 		// Optional return contract: `out TYPE: out >= 0 && out < cap`
 		// The placeholder `out` refers to the return value.
+		func.out_end = previous_token_end(status);
 		if (accept(":", status)) {
 			parse_out_contract(func, status);
+			func.out_end = previous_token_end(status);
+			func.out_has_contract = true;
 		}
 
 		if (accept(",", status) && peek_current(status) !== ")") {
@@ -732,4 +738,10 @@ function split_contract_terms(node: BaseNode, terms: BaseNode[]) {
 		}
 	}
 	terms.push(node);
+}
+
+/** The source offset just past the last consumed token. */
+function previous_token_end(status: ParseStatus): number | undefined {
+	const t = status.tokens[status.i - 1];
+	return t ? t.i + t.value.length : undefined;
 }

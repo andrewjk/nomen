@@ -111,7 +111,9 @@ struct Counter {
 	}
 }
 `;
-		expect(parse(input).errors).toEqual([
+		const errors = parse(input).errors;
+		expect(errors[0].quick_fix?.title).toBe("Declare `out: self.count += 1`");
+		expect(errors.map(({ quick_fix: _, ...e }) => e)).toEqual([
 			at(
 				input,
 				"self.count += 1",

@@ -19,6 +19,7 @@ import {
 	type LengthChange,
 	readonly_int_fields_of,
 } from "./utils/flow_bounds.ts";
+import type QuickFix from "./utils/QuickFix.ts";
 
 /**
  * Abstract state of one declared target (`self.length`) at a program point,
@@ -414,6 +415,7 @@ function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
 			status,
 			`'${func.name}' changes readonly field '${path}' without declaring it --> add 'out: ${path} = …' (or '+= k' / '-= k') to its signature`,
 			at,
+			declare_effect_quick_fix(func, path),
 		);
 	};
 	const visit = (node: BaseNode | undefined | null) => {
@@ -439,4 +441,51 @@ function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
 		for (const child of child_nodes(node)) visit(child);
 	};
 	for (const stmt of func.statements ?? []) visit(stmt);
+}
+
+/**
+ * The declaration the body actually meets for `target`, worked out by the
+ * same walk the body check uses: `= e` when every path ends with the field
+ * set to `e` (a literal, or an expression over the parameters), otherwise
+ * `+= k` / `-= k` from the smallest net change. Undefined when the change
+ * can't be pinned down (a store of a local, or an unknown call).
+ */
+export function infer_effect(func: FunctionNode, target: string): string | undefined {
+	const ctx: Ctx = { target, exits: [], loops: [] };
+	const end = walk_all(func.statements, { lo: 0, snaps: new Map() }, ctx);
+	if (end) ctx.exits.push(end);
+	if (ctx.exits.length === 0) return undefined;
+	const eq = ctx.exits[0].eq;
+	const names = new Set(func.params.map((p) => p.name).filter((n) => !!n));
+	if (
+		eq !== undefined &&
+		ctx.exits.every((x) => x.eq === eq) &&
+		[...eq.matchAll(/[A-Za-z_]\w*/g)].every((m) => names.has(m[0]))
+	) {
+		return `= ${eq}`;
+	}
+	const lo = Math.min(...ctx.exits.map((x) => x.lo));
+	if (lo === -Infinity) return undefined;
+	return lo < 0 ? `-= ${-lo}` : `+= ${lo}`;
+}
+
+/**
+ * The quick fix for an undeclared readonly change: add the inferred
+ * effect to the signature's `out` slot (` && …` after a contract, `: …`
+ * after a bare return type, or a new `, out: …` before the `)`).
+ */
+function declare_effect_quick_fix(func: FunctionNode, path: string): QuickFix | undefined {
+	const effect = infer_effect(func, path);
+	if (effect === undefined) return undefined;
+	const term = `${path} ${effect}`;
+	const title = `Declare \`out: ${term}\``;
+	if (func.out_end !== undefined) {
+		return {
+			title,
+			insert_offset: func.out_end,
+			insert_text: func.out_has_contract ? ` && ${term}` : `: ${term}`,
+		};
+	}
+	if (func.params_end === undefined) return undefined;
+	return { title, insert_offset: func.params_end, insert_text: `, out: ${term}` };
 }
