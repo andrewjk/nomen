@@ -1347,5 +1347,9 @@ allmark benchmark. Short literals stored into owning slots (`node.type =
 "text"`) still copy: `nomen_str_dup(nomen_str_lit(...))` on C, `emit_strdup`
 on aarch64. Sharing those means not copying a literal until it is written,
 which needs an owns-buffer bit per string (a flag or a tagged pointer) and is
-a change to the string ABI on both backends. The aarch64 `bl _strdup` sites
-(three, outside `emit_strdup`) still allocate for empty strings as well.
+a change to the string ABI on both backends.
+
+The thin-string `bl _strdup` arm in `build_struct_node.ts` (the else branch
+after the fat-string case) looks unreachable: every plain `string` field
+takes the fat-string branch and `continue`s. Delete it, or route it through
+`emit_strdup_string`.

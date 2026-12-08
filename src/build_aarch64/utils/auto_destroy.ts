@@ -1642,6 +1642,36 @@ function emit_heap_enum_array_elems_free(
 	emit_asm(status, `ldp x19, x20, [sp], #16\n`);
 }
 
+/**
+ * Free a HEAP string array local (base pointer in the var; length prefix at
+ * [base], fat-string slots at [base + 8 + j*16]): every slot's ptr half,
+ * then the buffer LAST (freeing it first would leave the walk reading a
+ * freed block). A NULL base — the local was moved out (`mv a` zeroes it) —
+ * skips the whole walk; each slot is NULL-guarded too (the audited free
+ * wrapper traps on a null pointer).
+ */
+function emit_heap_string_array_walk(
+	status: BuildStatus,
+	decl_name: string,
+	len: number,
+	label_id: number,
+): void {
+	const done = `.Lskip_hsa_${decl_name}_${label_id}_base`;
+	emit_var_load(status, "x0", decl_name, 8);
+	emit_asm(status, `cbz x0, ${done}\n`);
+	for (let j = 0; j < len; j++) {
+		emit_var_load(status, "x0", decl_name, 8);
+		emit_asm(status, `ldr x0, [x0, #${8 + j * 16}]\n`);
+		const skip = `.Lskip_hsa_${decl_name}_${label_id}_${j}`;
+		emit_asm(status, `cbz x0, ${skip}\n`);
+		emit_free(status);
+		emit_asm(status, `${skip}:\n`);
+	}
+	emit_var_load(status, "x0", decl_name, 8);
+	emit_free(status);
+	emit_asm(status, `${done}:\n`);
+}
+
 function emit_heap_array_decl_destroy_body(
 	status: BuildStatus,
 	decl_name: string,
@@ -1672,18 +1702,7 @@ function emit_heap_array_decl_destroy_body(
 		// prefix at [base], slots at [base + 8 + j*16]) — the same registry
 		// contract as emit_destroy_for_scope's walk.
 		if (registered > 0) {
-			for (let j = 0; j < len; j++) {
-				emit_var_load(status, "x0", decl_name, 8);
-				emit_asm(status, `ldr x0, [x0, #${8 + j * 16}]\n`);
-				const skip = `.Lskip_hsa_${decl_name}_${label_id}_${j}`;
-				emit_asm(status, `cbz x0, ${skip}\n`);
-				emit_free(status);
-				emit_asm(status, `${skip}:\n`);
-			}
-			// The buffer itself is freed LAST (freeing it first would leave
-			// the slot walk reading a freed block).
-			emit_var_load(status, "x0", decl_name, 8);
-			emit_free(status);
+			emit_heap_string_array_walk(status, decl_name, len, label_id);
 		} else {
 			for (let j = 0; j < len; j++) {
 				emit_var_address(status, "x0", decl_name);
@@ -2777,18 +2796,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			// registry, not the declaration node.
 			const heap_based = registered > 0;
 			if (heap_based) {
-				for (let j = 0; j < len; j++) {
-					emit_var_load(status, "x0", decl.name, 8);
-					emit_asm(status, `ldr x0, [x0, #${8 + j * 16}]\n`);
-					const skip = `.Lskip_hsa_${decl.name}_${skip_id}_${j}`;
-					emit_asm(status, `cbz x0, ${skip}\n`);
-					emit_free(status);
-					emit_asm(status, `${skip}:\n`);
-				}
-				// The buffer itself is freed LAST (freeing it first would
-				// leave the slot walk reading a freed block).
-				emit_var_load(status, "x0", decl.name, 8);
-				emit_free(status);
+				emit_heap_string_array_walk(status, decl.name, len, skip_id);
 			} else {
 				for (let j = 0; j < len; j++) {
 					emit_var_address(status, "x0", decl.name);

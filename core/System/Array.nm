@@ -358,10 +358,19 @@ pub struct Array<T>: Viewable {
 			b.ne .Larray_with_plain
 			ldr x0, [sp, #8]
 			cbz x0, .Larray_with_pair
+			// An empty seed shares the never-freed empty buffer: no
+			// allocation per slot (the frees skip it).
+			ldr x1, [sp]
+			cbz x1, .Larray_with_empty
 			bl _strdup
 			ldr x1, [sp]
 			str x0, [x5]
 			str x1, [x5, #8]
+			b .Larray_with_next
+			.Larray_with_empty:
+			adrp x0, _nomen_empty_buf@PAGE
+			add x0, x0, _nomen_empty_buf@PAGEOFF
+			stp x0, xzr, [x5]
 			b .Larray_with_next
 			.Larray_with_pair:
 			stp xzr, xzr, [x5]

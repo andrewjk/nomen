@@ -3,7 +3,7 @@ import { element_copy_struct } from "../build_common/element_copy.ts";
 import { mono_type_name, type_arg_needs_wrapper } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_container_borrow_accessor_name } from "../build_common/string_return_analysis.ts";
-import built_in_types from "../built_in_types.ts";
+import built_in_types, { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -12,6 +12,7 @@ import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type OperationNode from "../nodes/OperationNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -1024,12 +1025,20 @@ export function check_access_function_node(
 					arg_type = new Type(expected.name);
 					arg_type.type_args = expected.type_args;
 				}
-				// No declared type either (`const f = Array.with(a.to_string(), 2)`):
-				// type a probe copy of the argument. Its errors and hoisted temps
-				// are discarded — the real argument is checked with the call. Only a
-				// call is probed (other shapes, like a string `+`, leave ownership
-				// state behind), and never one holding a `mv` (the probe would
-				// record the move).
+				// No declared type either: a built-in operator expression
+				// (`Array.with("ab" + c, 2)`, `Array.with(n * 2, 3)`) takes its
+				// operator's result type, read without checking it.
+				if (!arg_type.name) {
+					const op_type = builtin_op_result_type(first, status);
+					if (op_type) arg_type = op_type;
+				}
+				// Nor a call (`const f = Array.with(a.to_string(), 2)`): type a
+				// probe copy of the argument. Its errors and hoisted temps are
+				// discarded — the real argument is checked with the call. Only a
+				// call is probed (checking an operator expression leaves state
+				// behind: a folded literal `+` hoists a temp, and the declaration
+				// loses its move facts), and never one holding a `mv` (the probe
+				// would record the move).
 				const first_is_call =
 					first.node_type === "func_call" ||
 					(first.node_type === "access" &&
@@ -2153,6 +2162,66 @@ function hoist_row_value(
  * slot). The backends lower it inline (`nested_with`); the result is a
  * nested heap array whose cleanup walks the rows.
  */
+/**
+ * The result type of an UNCHECKED built-in operator expression, read off its
+ * operator and operand types without checking anything (checking a copy
+ * leaves state behind — hoisted literal temps, move/ownership facts).
+ * Comparisons and logic give `bool`; `??` / `!!` give the left side's
+ * non-null type; arithmetic, bitwise and unary minus give the operands'
+ * type, with `string` winning a `+` and a typed side winning over a bare
+ * numeric literal (which adapts to it). Anything else — an operand that is
+ * a call, a struct (whose custom operator may return any type), or an
+ * operand with no type yet — is undefined, never a guess.
+ */
+function builtin_op_result_type(node: BaseNode, status: CheckStatus): Type | undefined {
+	const bare = ungroup(node);
+	if (bare.node_type === "value") {
+		const t = type_from_value_node(bare, status);
+		if (!t.name || t.name === "null" || t.is_array) return undefined;
+		if (t.name !== "string" && !is_scalar_type(t.name)) return undefined;
+		return t;
+	}
+	if (bare.node_type !== "op") return undefined;
+	const op = bare as OperationNode;
+	switch (op.op) {
+		case "==":
+		case "!=":
+		case ">":
+		case ">=":
+		case "<":
+		case "<=":
+		case "&&":
+		case "||":
+		case "!":
+			return new Type("bool");
+		case "??":
+		case "!!": {
+			const left = builtin_op_result_type(op.left_value, status);
+			if (!left) return undefined;
+			const t = new Type(left.name);
+			t.type_args = left.type_args;
+			return t;
+		}
+		case "u-":
+			return builtin_op_result_type(op.right_value, status);
+	}
+	const left = builtin_op_result_type(op.left_value, status);
+	const right = builtin_op_result_type(op.right_value, status);
+	if (!left || !right) return undefined;
+	if (op.op === "+" && (left.name === "string" || right.name === "string")) {
+		return new Type("string");
+	}
+	if (left.name === "string" || right.name === "string") return undefined;
+	if (is_numeric_literal(op.left_value) && !is_numeric_literal(op.right_value)) return right;
+	return left;
+}
+
+/** A bare numeric literal (`2`, `0.5`), whose type adapts to the other side. */
+function is_numeric_literal(node: BaseNode): boolean {
+	const bare = ungroup(node);
+	return bare.node_type === "value" && /^[0-9]/.test((bare as ValueNode).value);
+}
+
 function check_nested_with(
 	node: AccessFunctionCallNode,
 	row_arg: Type,
