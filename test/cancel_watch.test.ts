@@ -2,19 +2,17 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
 
-// A cancelled task that never checks
+// Cancellation is cooperative: a cancelled task that never checks
 // Task.current_cancelled() never finishes. The runtime's cancel watchdog
 // turns the hang of whatever waits for it into a report naming the task,
 // after NOMEN_CANCEL_GRACE_MS (set short here; the programs inherit it).
 process.env.NOMEN_CANCEL_GRACE_MS = "300";
 
-// A bounded `for` loop gets no cancellation checkpoint (a `while` would
-// unwind by itself — docs/CANCEL_UNWIND.md), so this one runs on, cancelled.
 const spin_decl = `
 func spin = (int n, out int) {
 	var i = n
-	for k of 0..2000000000000 {
-		i = (i + k) % 1000
+	while i >= 0 {
+		i = (i + 1) % 1000
 	}
 	return i
 }

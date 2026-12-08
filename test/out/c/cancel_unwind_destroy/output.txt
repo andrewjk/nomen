@@ -1,2 +1,0 @@
-destroyed 7
-result 0

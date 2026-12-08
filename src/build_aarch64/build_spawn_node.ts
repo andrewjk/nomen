@@ -450,13 +450,9 @@ void __nomen_pool_submit(struct nomen_closure *task) {
 	pthread_cond_signal(&__nomen_pool_cv);
 	pthread_mutex_unlock(&__nomen_pool_mu);
 }
-// Task.cancel on a handle with a cancel cell but no future.
-void __nomen_task_cancel_cell(unsigned long long *c) {
-	__nomen_cancel_cell_cancel(c);
-}
 void __nomen_future_cancel(struct nomen_future *f) {
 	__nomen_cwatch_start();
-	__nomen_cancel_cell_cancel(f->cancel_flag);
+	if (f->cancel_flag) __atomic_store_n(f->cancel_flag, 1, __ATOMIC_SEQ_CST);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 	// A parked fiber is not running, so the flag alone would never be
 	// observed — requeue any fiber waiting on this future so it resumes and

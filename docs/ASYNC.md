@@ -667,13 +667,15 @@ shipped; what remains, in rough value order:
   trait abstraction (custom schedulers without retrofitting) is not built.
 - **io_uring backend.** Linux completion-based I/O alongside the
   readiness-based kqueue/epoll poller.
-- **Implicit cancellation unwind.** Built (docs/CANCEL_UNWIND.md): the
-  compiler adds a checkpoint to each `while` loop of a spawn-reachable user
-  function and an early return after each call that may have unwound, so a
-  cancelled task stops without checking and every frame's `#destroy` runs.
-  What it can't reach (bounded `for` loops, raw/foreign blocking calls) is
-  reported by the cancel watchdog (`src/build_common/cancel_watch_runtime.ts`)
-  once something has waited on it past `NOMEN_CANCEL_GRACE_MS`.
+- **Forced-unwind kill trampoline.** Cancellation is cooperative; a task
+  that never polls its flag hangs its nursery's join. The full fix — push a
+  teardown frame onto the parked stack and let `#destroy` unwinding run —
+  needs forced stack unwinding of suspended frames (see FOLLOWUP.md).
+  Meanwhile the hang is reported: the first cancellation starts a watchdog
+  thread (`src/build_common/cancel_watch_runtime.ts`) that aborts, naming
+  the task, once a waiter — a thread in a future wait, or a coroutine parked
+  on a future — has waited on a cancelled, unfinished task past
+  `NOMEN_CANCEL_GRACE_MS` (default 10 s; 0 disables).
 - **FFI reentry.** An `foreign` C callback that calls back into Nomen gets
   no fiber context (Go's cgo problem).
 - **Windows.** x86-64 `switch_context` plus an IOCP-shaped

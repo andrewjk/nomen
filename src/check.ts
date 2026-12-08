@@ -1,7 +1,6 @@
 import built_in_types from "./built_in_types.ts";
 import check_node from "./check/check_node.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
-import lower_cancel_unwind from "./check/utils/cancel_unwind.ts";
 import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
 import { finalize_handler_hosts } from "./check/utils/handlers.ts";
 import { stamp_literal_element_moves } from "./check/utils/last_use.ts";
@@ -111,12 +110,6 @@ export default function check(
 	// tuple-element ownership rule consumes the stamp as an inferred `mv`
 	// when the element's type turns out to be a mv struct.
 	stamp_literal_element_moves(root);
-
-	// Implicit cancellation unwind (docs/CANCEL_UNWIND.md): checkpoints in
-	// the `while` loops of spawn-reachable user functions, and the early
-	// returns that carry the unwind up to the task's entry. Plain Nomen,
-	// inserted before checking.
-	lower_cancel_unwind(root);
 
 	check_node(root, status);
 

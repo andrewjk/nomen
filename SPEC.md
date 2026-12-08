@@ -6218,16 +6218,8 @@ that waits on a task's `result()` or `wait()` stops waiting (it gets the zero
 value), but its nurseries still wait for their own tasks to finish before the
 block exits. `Time.sleep_ms` in a cancelled task returns early.
 
-A cancelled task also stops on its own at the next iteration of any `while`
-loop in a function the task runs: the function returns early (its zero
-value — `0`, `""`, `false`, `null`, or success for an `out ! E` function),
-and so does every function above it up to the task's entry, each running
-its `#destroy`s like any other `return`. Code after that point in the task
-does not run, so cleanup belongs in `#destroy`. The check runs on one
-iteration in 1024 and only in functions a task can reach; `for` loops, code
-that never runs in a task, and functions whose zero value isn't one of
-those above keep the cooperative behavior. Tasks may still poll
-`current_cancelled()` at their own checkpoints to stop sooner:
+Cancellation is cooperative — the runtime never preempts. Long-running tasks
+poll `current_cancelled()` at their own checkpoints:
 
 ```
 func long_running = (uint64 arg) {

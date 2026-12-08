@@ -119,28 +119,26 @@ deliberately left:
   per-conformer knowledge would let mixed-set writes dup/free only for
   owning instances.
 
-## Implicit cancellation unwind: remaining gaps
+## Kill-trampoline teardown for parked fibers (deferred)
 
-The unwind (`src/check/utils/cancel_unwind.ts`, docs/CANCEL_UNWIND.md)
-covers `while` loops in spawn-reachable, non-generic user functions whose
-zero return is a scalar, `string`, nullable or (unit) result. Left
-cooperative, still reported by the cancel watchdog when waited on:
+Nursery cancel/timeout wakes a parked fiber and the fiber exits
+cooperatively by polling `Task.current_cancelled()` at its checkpoints —
+or by `Channel.receive` returning the zero value once cancelled.
 
-- bounded `for` loops, and raw/foreign blocking calls;
-- generic functions, methods of generic structs, lambdas, arrow bodies;
-- functions returning a struct, enum, array or class (no zero to spell
-  before checking — doing the insertion inside check, with
-  `zero_value_for_type`, would cover structs with an empty constructor and
-  enums with a payload-free case);
-- a `Mutex` locked by hand (`m.lock()` … `m.unlock()`) stays locked if the
-  unwind leaves between the two: only `#destroy` runs on the way out;
-- nursery deadlines in cooperative mode (see the draft's deadline
-  extension);
-- a call to a may-unwind function nested inside an expression runs the rest
-  of that statement with the zero value before the check after it fires.
-
-Cost: the loop checkpoint (an increment, a mask, a branch) stops clang
-vectorizing the loop — about 3× on a trivial C loop, 1.3× on aarch64.
+A task that NEVER observes cancellation (a long raw blocking call such
+as a `nanosleep` in a raw body, a tight CAS loop, a raw blocking FFI call)
+now hangs its nursery's join instead of corrupting memory — the
+join-before-exit contract holds, liveness doesn't. The full fix is the
+kill trampoline: push a teardown frame onto the parked stack, switch to
+it, and let normal scope-exit `#destroy` unwinding run every live frame.
+That needs forced stack unwinding of suspended frames (or a longjmp-style
+teardown entry), a substantial runtime feature; until then cancellation
+is cooperative only. The hang is at least reported now: the cancel
+watchdog (`src/build_common/cancel_watch_runtime.ts`) aborts with the
+task's name once a waiter has waited on it past `NOMEN_CANCEL_GRACE_MS`.
+It doesn't see a cooperative-mode (`__nomen_fiber_coop`) fiber spinning on
+the waiting thread itself, or a cancelled task nobody waits on until the
+exit-time pool drain.
 
 ## Advisory parking-lint content (remaining)
 
