@@ -106,7 +106,7 @@ four (and any future one) and delete the special cases.
 > `out T: self.length -= 1`, `out: self.length = n`), callers apply it
 > (`apply_length_effects`), and any undeclared `ref self` / `ref` call
 > drops the length facts on that receiver, user containers included.
-> Declarations are not yet verified against bodies (see FOLLOWUP.md). The
+> Each body is checked against its declaration (check_length_effects). The
 > text below describes the behaviour before both fixes.
 
 `check/utils/flow_bounds.ts:1746–1850` (`apply_list_length_effect`) keeps an

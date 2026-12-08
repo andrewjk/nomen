@@ -2693,7 +2693,7 @@ export default function check_function_call(
 	// function receiving a List argument can mutate it freely — the exact
 	// fact dies for that receiver too (guard-derived bounds keep today's
 	// behavior).
-	apply_length_effects(func, self_path, node.params, self_offset, status);
+	apply_length_effects(func, self_path, node.params, self_offset, status, node);
 	if (!func.params.some((p) => p.is_self_param)) {
 		for (const p of node.params) {
 			if (p.node_type !== "value") continue;

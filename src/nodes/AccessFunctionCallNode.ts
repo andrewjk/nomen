@@ -10,6 +10,8 @@ export default class AccessFunctionCallNode extends BaseNode {
 	type_args?: Type[];
 
 	is_static?: boolean;
+	/** See FunctionCallNode.length_changes. */
+	length_changes?: import("../check/utils/flow_bounds.ts").LengthChange[];
 	/**
 	 * `s.f(args)` where `f` is a func-typed FIELD (not a method): an indirect
 	 * call through the field's stored code pointer. Set by check_access_node;

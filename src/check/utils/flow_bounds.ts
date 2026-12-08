@@ -1851,7 +1851,9 @@ export function apply_length_effects(
 	args: BaseNode[],
 	self_offset: number,
 	status: CheckStatus,
+	call?: { length_changes?: LengthChange[] },
 ) {
+	const changes: LengthChange[] = [];
 	// Parameter name → the caller's path for that parameter (the receiver,
 	// or a named argument), and → the argument node for amount substitution.
 	const param_paths = new Map<string, string>();
@@ -1891,24 +1893,40 @@ export function apply_length_effects(
 		const path = base + root.slice(head.length);
 		const amount = substitute_constraint(effect.right_value, "_return", param_args);
 		const lit = int_literal(amount) ?? numeric_point(amount, status);
+		const len_path = `${path}.${field}`;
 		if (effect.operator === undefined) {
 			const expr = lit === undefined ? expr_to_string(amount, status) : undefined;
 			change_length(path, field, undefined, status, { literal: lit, expr });
+			changes.push({ path: len_path, set: lit !== undefined ? String(lit) : expr });
 		} else if (lit === undefined) {
 			change_length(path, field, undefined, status);
+			changes.push({ path: len_path });
 		} else {
-			change_length(path, field, effect.operator === "-=" ? -lit : lit, status);
+			const k = effect.operator === "-=" ? -lit : lit;
+			change_length(path, field, k, status);
+			changes.push({ path: len_path, k });
 		}
 	}
 
 	for (const name of ref_params) {
 		if (declared.has(name)) continue;
-		for (const len_path of length_paths_under(param_paths.get(name)!, status)) {
+		const path = param_paths.get(name)!;
+		for (const len_path of length_paths_under(path, status)) {
 			const dot = len_path.lastIndexOf(".");
 			change_length(len_path.slice(0, dot), len_path.slice(dot + 1), undefined, status);
 		}
+		changes.push({ path, under: true });
 	}
+	if (call) call.length_changes = changes.length > 0 ? changes : undefined;
 }
+
+/**
+ * What one call did to a caller-side length path, stamped on the call node
+ * for the body check of declared effects (check_length_effects): `k` is a
+ * declared floor shift, `set` a declared new value, neither an unknown
+ * change, and `under` an undeclared mutation of everything under `path`.
+ */
+export type LengthChange = { path: string; k?: number; set?: string; under?: boolean };
 
 /**
  * Every `.length` / `.count` path at or under `path` that some fact

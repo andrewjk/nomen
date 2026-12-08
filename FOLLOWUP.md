@@ -441,18 +441,16 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   through any opaque callee. By design: no exact tracking is sound here, so
   a guard before the read is the spelling (the same posture as any storage
   an opaque callee can reach).
-- **Declared length effects are trusted, not verified**: a method's
-  `out: self.length += k` / `-= k` / `= e` (SPEC, "Length Effects") is
-  applied at call sites (`apply_length_effects`) but its body is not
-  checked against it. The body check is the minimum net length change
-  across every path to each exit (a `+= 1` that one branch skips fails;
-  an extra conditional push is fine), with calls inside the body counting
-  their own declared effects. Until then a wrong declaration admits an
-  out-of-bounds read the runtime check catches. Also open: effects on
-  trait methods (a trait call doesn't apply its conformer's effects), and
-  `record_fresh_list_length` still names the library containers for the
-  fresh = 0 fact (a constructor-level `out: self.length = 0` would
-  replace it).
+- **Declared length effects: body-check gaps** (check_length_effects):
+  the check covers the declared targets only, so a method declaring
+  `out: self.items.length += 1` that also shrinks `self.other` passes,
+  and callers keep `self.other`'s facts (any declared effect on a
+  parameter marks it as declared). Raw (`#raw`) bodies are trusted.
+  Replacing the list outright (`self.items = List<int>()`) counts as an
+  unknown change, not `= 0`. Amounts must be integer literals. Also open:
+  effects on trait methods (a trait call doesn't apply its conformer's
+  effects), and `record_fresh_list_length` still names the library
+  containers for the fresh = 0 fact.
 - **Exactness after a floor effect**: `push` declares `+= 1` (a floor),
   so after `xs.push(1)` the caller knows `xs.length >= 1`, not `== 1`.
   An out-of-bounds literal index after pushes ("push, at(1)") now reads

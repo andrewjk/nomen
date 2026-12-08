@@ -98,7 +98,11 @@ pub mv struct StableList<T> {
 	// and constructs the callee's result directly into the append slot
 	// (the in-place push contract). Byte-identical policy for extra=1: the same
 	// alloc/dir-grow/first-touch sequence push's inline branches performed.
-	internal func reserve = (ref self { chunks, items, stage }, int extra: extra >= 0, out int) {
+	internal func reserve = (
+		ref self { chunks, items, stage },
+		int extra: extra >= 0,
+		out int: self.length += 0
+	) {
 		if self.items.cap == 0 {
 			self.items.alloc(256)
 		}
@@ -116,7 +120,11 @@ pub mv struct StableList<T> {
 	// Calloc the directory chunk's slab on first touch (zero words mark
 	// empty chunks) — push's tail store and the in-place append both rely on
 	// the slab existing before a slot address is taken from it.
-	internal func ensure_chunk = (ref self { chunks, items, stage }, int dir_index) {
+	internal func ensure_chunk = (
+		ref self { chunks, items, stage },
+		int dir_index,
+		out: self.length += 0
+	) {
 		#if META.arch == "c" {
 			#raw {
 				if (((unsigned long long*)self->chunks.data)[dir_index] == 0) {

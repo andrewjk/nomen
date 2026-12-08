@@ -342,4 +342,26 @@ pub func main = () {
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
+
+	test("a body that misses its declared effect is an error", () => {
+		const input = `
+mv struct Bag {
+    mv items = List<int>()
+
+    pub func add = (ref self, int a, out: self.items.length += 2) {
+        self.items.push(a)
+        if a > 0 {
+            self.items.push(a)
+        }
+    }   // Error: Length effect not met — only grows by 1 on some path
+}
+
+pub func main = () {
+    var bag = Bag()
+    bag.add(1)
+}
+`;
+		const errors = compile_module(input);
+		expect(errors.some((e) => e.message.includes("Length effect not met"))).toBe(true);
+	});
 });

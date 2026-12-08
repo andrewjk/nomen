@@ -51,7 +51,11 @@ pub mv struct List<T>: Viewable {
 	// #4). Sound for extra=1 by the same proof as push's old inline growth:
 	// length + 1 > cap grows to exactly the capacity push would have grown
 	// to.
-	internal func reserve = (ref self { items }, int extra: extra >= 0, out int) {
+	internal func reserve = (
+		ref self { items },
+		int extra: extra >= 0,
+		out int: self.length += 0
+	) {
 		if self.length + extra <= self.items.cap {
 			return self.items.cap
 		}

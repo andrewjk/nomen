@@ -89,6 +89,12 @@ export default class FunctionCallNode extends BaseNode {
 	 * when this call is used as an argument (e.g. `g.at(g.edge_target(e))`), the
 	 * outer call's parameter constraint can verify against the returned value.
 	 */
+	/**
+	 * Stamped by the check pass (apply_length_effects): what this call does
+	 * to the caller's length paths — read by the body check of a declared
+	 * `out: self.length += k` effect (check_length_effects).
+	 */
+	length_changes?: import("../check/utils/flow_bounds.ts").LengthChange[];
 	return_bounds?: {
 		upper: string[];
 		lower: string[];

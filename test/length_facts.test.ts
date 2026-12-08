@@ -449,3 +449,117 @@ describe("declared length effects (`out: self.length += k`)", () => {
 		expect(errs).toEqual([]);
 	});
 });
+
+describe("declared length effects are checked against the body", () => {
+	const bag = (body: string) => `
+		mv struct Bag {
+			mv items = List<int>()
+			pub func helper = (ref self) {
+			}
+			${body}
+		}
+	`;
+
+	test("every path must meet a declared growth", () => {
+		expect(
+			errors_of(
+				bag(`pub func f = (ref self, int a, out: self.items.length += 1) {
+				if a > 0 {
+					self.items.push(a)
+					self.items.push(a)
+					return
+				}
+				self.items.push(a)
+				var x = 0
+				while x < a {
+					self.items.push(x)
+					x += 1
+				}
+			}`),
+			),
+		).toEqual([]);
+		const errs = errors_of(
+			bag(`pub func f = (ref self, int a, out: self.items.length += 2) {
+				self.items.push(a)
+				if a > 0 {
+					self.items.push(a)
+				}
+			}`),
+		);
+		expect(errs.join(" ")).toContain("only grows by 1");
+	});
+
+	test("a shrinking loop breaks a never-shrinks declaration", () => {
+		const errs = errors_of(
+			bag(`pub func f = (ref self, out: self.items.length += 0) {
+				while self.items.length > 0 {
+					var d = self.items.pop()
+				}
+			}`),
+		);
+		expect(errs.join(" ")).toContain("may shrink by any amount");
+	});
+
+	test("a declared shrink bounds the body's worst path", () => {
+		const body = (k: number) => `pub func f = (ref self, out: self.items.length -= ${k}) {
+				if self.items.length > 1 {
+					var d = self.items.pop()
+					var e = self.items.pop()
+				}
+			}`;
+		expect(errors_of(bag(body(2)))).toEqual([]);
+		expect(errors_of(bag(body(1))).join(" ")).toContain("may shrink by 2");
+	});
+
+	test("an undeclared ref self call makes the change unknown", () => {
+		const errs = errors_of(
+			bag(`pub func f = (ref self, out: self.items.length += 1) {
+				self.items.push(1)
+				self.helper()
+			}`),
+		);
+		expect(errs.join(" ")).toContain("may shrink by any amount");
+	});
+
+	test("a declared set must end every path with that value", () => {
+		expect(
+			errors_of(
+				bag(`pub func f = (ref self, int n: n >= 0 && n <= self.items.length, out: self.items.length = n) {
+				var s = StableList<int>()
+				s.truncate(0)
+				self.items = List<int>()
+			}`),
+			).join(" "),
+		).toContain("does not end with");
+	});
+
+	test("a snapshot local carries its offset into an assignment", () => {
+		expect(
+			errors_of(`
+			mv struct Counter {
+				var length = 0
+				pub func drop_one = (ref self, out: self.length -= 1) {
+					if self.length <= 0 {
+						return
+					}
+					var idx = self.length - 1
+					self.length = idx
+				}
+			}
+		`),
+		).toEqual([]);
+	});
+
+	test("panicking paths need not meet the declaration", () => {
+		expect(
+			errors_of(
+				bag(`pub func f = (ref self, int a, out: self.items.length += 1) {
+				if a < 0 {
+					panic("negative")
+				}
+				self.items.push(a)
+			}`),
+			),
+		).toEqual([]);
+	});
+});

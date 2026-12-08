@@ -1,0 +1,315 @@
+import add_error from "../add_error.ts";
+import type AssignmentNode from "../nodes/AssignmentNode.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
+import type ForLoopNode from "../nodes/ForLoopNode.ts";
+import type FunctionNode from "../nodes/FunctionNode.ts";
+import type IfElseNode from "../nodes/IfElseNode.ts";
+import type MatchNode from "../nodes/MatchNode.ts";
+import type OperationNode from "../nodes/OperationNode.ts";
+import type ReturnNode from "../nodes/ReturnNode.ts";
+import type SwitchNode from "../nodes/SwitchNode.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
+import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
+import type CheckStatus from "./CheckStatus.ts";
+import { expr_to_string, type LengthChange } from "./utils/flow_bounds.ts";
+
+/**
+ * Abstract state of one declared target (`self.length`) at a program point,
+ * relative to its value on entry: `lo` is the minimum net change (−Infinity
+ * when unknown), `eq` an expression the value is known to equal (from
+ * `self.length = n`), and `snaps` the locals holding the target's value
+ * plus an offset, as a minimum net change (`var idx = self.length - 1`).
+ * `null` is an unreachable point.
+ */
+type State = { lo: number; eq?: string; snaps: Map<string, number> } | null;
+
+interface Ctx {
+	target: string;
+	exits: { lo: number; eq?: string }[];
+	loops: { breaks: State[]; conts: State[] }[];
+}
+
+/**
+ * Verify a function's declared length effects against its body: on every
+ * path to every exit, the minimum net change of the target must meet the
+ * declaration (`+= k`: at least k; `-= k`: at least −k), and a `= e`
+ * declaration needs the target to equal `e` at every exit. Calls count
+ * their own declared effects (stamped on the call node by
+ * apply_length_effects); an undeclared `ref` call on the target's owner
+ * makes the change unknown. Panicking paths need not meet it.
+ */
+export default function check_length_effects(func: FunctionNode, status: CheckStatus) {
+	if (!func.length_effects?.length || !func.has_body || func.is_foreign) return;
+	for (const effect of func.length_effects) {
+		const target = expr_to_string(effect.left_value);
+		if (!target) continue;
+		const ctx: Ctx = { target, exits: [], loops: [] };
+		const end = walk_all(func.statements, { lo: 0, snaps: new Map() }, ctx);
+		if (end) ctx.exits.push(end);
+
+		const amount = expr_to_string(effect.right_value);
+		const lit = amount !== undefined && /^\d+$/.test(amount) ? parseInt(amount, 10) : undefined;
+		const spelled = `${target} ${effect.operator ?? "="} ${amount ?? "…"}`;
+		if (effect.operator === undefined) {
+			if (ctx.exits.some((x) => x.eq !== amount)) {
+				add_error(
+					status,
+					`Length effect not met: '${spelled}' — some path to a return does not end with '${target} = ${amount}'`,
+					effect.start,
+				);
+			}
+			continue;
+		}
+		if (lit === undefined) {
+			add_error(
+				status,
+				`Length effect '${spelled}' needs an integer literal amount`,
+				effect.right_value.start,
+			);
+			continue;
+		}
+		const need = effect.operator === "-=" ? -lit : lit;
+		const worst = Math.min(...ctx.exits.map((x) => x.lo));
+		if (ctx.exits.length > 0 && worst < need) {
+			add_error(
+				status,
+				`Length effect not met: '${spelled}' — ${describe(worst, target)} on some path`,
+				effect.start,
+			);
+		}
+	}
+}
+
+function describe(lo: number, target: string): string {
+	if (lo === -Infinity) return `'${target}' may shrink by any amount`;
+	if (lo < 0) return `'${target}' may shrink by ${-lo}`;
+	return `'${target}' only grows by ${lo}`;
+}
+
+function join(a: State, b: State): State {
+	if (!a) return b && copy(b);
+	if (!b) return copy(a);
+	const snaps = new Map<string, number>();
+	for (const [k, v] of a.snaps) {
+		const w = b.snaps.get(k);
+		if (w !== undefined) snaps.set(k, Math.min(v, w));
+	}
+	return { lo: Math.min(a.lo, b.lo), eq: a.eq === b.eq ? a.eq : undefined, snaps };
+}
+
+function copy(s: State): State {
+	return s && { lo: s.lo, eq: s.eq, snaps: new Map(s.snaps) };
+}
+
+function unknown(s: State): State {
+	return s && { lo: -Infinity, snaps: s.snaps };
+}
+
+function walk_all(nodes: (BaseNode | undefined | null)[], st: State, ctx: Ctx): State {
+	for (const n of nodes) {
+		if (!st) return null;
+		if (n) st = walk(n, st, ctx);
+	}
+	return st;
+}
+
+/** The body may run zero or one times (a short-circuit operand, a spawn). */
+function maybe(n: BaseNode | undefined, st: State, ctx: Ctx): State {
+	if (!n || !st) return st;
+	return join(st, walk(n, copy(st), ctx));
+}
+
+/** A loop body may run any number of times. */
+function loop(
+	head: (BaseNode | undefined)[],
+	body: BaseNode[],
+	tail: BaseNode | undefined,
+	st: State,
+	ctx: Ctx,
+): State {
+	st = walk_all(head, st, ctx);
+	if (!st) return null;
+	const run = (entry: State) => {
+		ctx.loops.push({ breaks: [], conts: [] });
+		let end = walk_all(body, copy(entry), ctx);
+		const frame = ctx.loops.pop()!;
+		for (const c of frame.conts) end = join(end, c);
+		if (tail) end = walk(tail, end, ctx);
+		return { end, breaks: frame.breaks };
+	};
+	const exits_before = ctx.exits.length;
+	let { end, breaks } = run(st);
+	let after: State = st;
+	// An iteration that may shrink compounds: every later point is unknown.
+	if (end && end.lo < st.lo) {
+		ctx.exits.length = exits_before;
+		({ end, breaks } = run(unknown(st)));
+		after = unknown(st);
+	}
+	after = join(after, end);
+	for (const b of breaks) after = join(after, b);
+	// Snapshots taken inside the loop body don't outlive it.
+	if (after) for (const k of [...after.snaps.keys()]) if (!st.snaps.has(k)) after.snaps.delete(k);
+	return after;
+}
+
+/** `base` + offset when `node` is the target, `target + c` or `target - c`. */
+function target_offset(node: BaseNode, ctx: Ctx): number | undefined {
+	const s = expr_to_string(node);
+	if (s === ctx.target) return 0;
+	if (node.node_type === "op") {
+		const op = node as OperationNode;
+		if ((op.op === "+" || op.op === "-") && expr_to_string(op.left_value) === ctx.target) {
+			const r = expr_to_string(op.right_value);
+			if (r !== undefined && /^\d+$/.test(r)) {
+				return op.op === "+" ? parseInt(r, 10) : -parseInt(r, 10);
+			}
+		}
+	}
+	return undefined;
+}
+
+function walk(node: BaseNode, st: State, ctx: Ctx): State {
+	if (!st) return null;
+	switch (node.node_type) {
+		case "func":
+			// A nested function or lambda runs on its own schedule.
+			return st;
+		case "return": {
+			st = walk_all([(node as ReturnNode).value], st, ctx);
+			if (st) ctx.exits.push({ lo: st.lo, eq: st.eq });
+			return null;
+		}
+		case "panic":
+		case "todo":
+			return null;
+		case "break": {
+			ctx.loops.at(-1)?.breaks.push(copy(st));
+			return null;
+		}
+		case "continue": {
+			ctx.loops.at(-1)?.conts.push(copy(st));
+			return null;
+		}
+		case "if": {
+			const n = node as IfElseNode;
+			st = walk(n.condition, st, ctx);
+			if (!st) return null;
+			const a = n.if_branch ? walk(n.if_branch, copy(st), ctx) : copy(st);
+			const b = n.else_branch ? walk(n.else_branch, copy(st), ctx) : copy(st);
+			return join(a, b);
+		}
+		case "switch": {
+			const n = node as SwitchNode;
+			let out: State = null;
+			for (const c of n.cases) {
+				st = walk(c.condition, st, ctx);
+				if (!st) return out;
+				out = join(out, walk(c.branch, copy(st), ctx));
+			}
+			return join(out, n.else_branch ? walk(n.else_branch, copy(st), ctx) : copy(st));
+		}
+		case "match": {
+			const n = node as MatchNode;
+			st = walk(n.value, st, ctx);
+			if (!st) return null;
+			// Arms are exhaustive (the checker requires it), so the
+			// scrutinee's state flows only through them.
+			let out: State = null;
+			for (const c of n.cases) {
+				const entry = c.guard ? walk(c.guard, copy(st), ctx) : copy(st);
+				out = join(out, walk(c.branch, entry, ctx));
+			}
+			if (n.else_branch) out = join(out, walk(n.else_branch, copy(st), ctx));
+			if (n.cases.length === 0 && !n.else_branch) out = st;
+			return out;
+		}
+		case "while": {
+			const n = node as WhileLoopNode;
+			return loop([n.condition], n.statements, n.update, st, ctx);
+		}
+		case "for": {
+			const n = node as ForLoopNode;
+			return loop([n.list], n.statements, n.update, st, ctx);
+		}
+		case "async_block":
+		case "spawn":
+			return maybe({ ...node, node_type: "block" } as BaseNode, st, ctx);
+		case "op": {
+			const n = node as OperationNode;
+			if (n.op === "&&" || n.op === "||" || n.op === "??") {
+				st = walk(n.left_value, st, ctx);
+				return maybe(n.right_value, st, ctx);
+			}
+			break;
+		}
+		case "declare": {
+			const n = node as DeclarationNode;
+			const value = (n as unknown as { value?: BaseNode }).value;
+			st = walk_all([value], st, ctx);
+			if (!st) return null;
+			const name = (n as unknown as { name?: string }).name;
+			if (name) {
+				const off = value ? target_offset(value, ctx) : undefined;
+				if (off !== undefined && st.lo !== -Infinity) st.snaps.set(name, st.lo + off);
+				else st.snaps.delete(name);
+			}
+			return st;
+		}
+		case "assign": {
+			const n = node as AssignmentNode;
+			st = walk(n.right_value, st, ctx);
+			if (!st) return null;
+			const lhs = expr_to_string(n.left_value);
+			if (lhs === ctx.target) return assign_target(n, st, ctx);
+			if (lhs !== undefined) {
+				st.snaps.delete(lhs);
+				// Replacing an owner of the target (`self.items = …`).
+				if (ctx.target.startsWith(`${lhs}.`)) return unknown(st);
+			}
+			return st;
+		}
+	}
+
+	st = walk_all(child_nodes(node), st, ctx);
+	const changes = (node as { length_changes?: LengthChange[] }).length_changes;
+	if (st && changes) st = apply_changes(changes, st, ctx);
+	return st;
+}
+
+function assign_target(n: AssignmentNode, st: State, ctx: Ctx): State {
+	if (!st) return null;
+	const rhs = n.right_value;
+	if (n.operator === "+=" || n.operator === "-=") {
+		const r = expr_to_string(rhs);
+		if (r === undefined || !/^\d+$/.test(r)) return unknown(st);
+		const k = parseInt(r, 10) * (n.operator === "-=" ? -1 : 1);
+		return { lo: st.lo + k, snaps: st.snaps };
+	}
+	if (n.operator !== undefined) return unknown(st);
+	const eq = expr_to_string(rhs);
+	const off = target_offset(rhs, ctx);
+	if (off !== undefined) return { lo: st.lo + off, snaps: st.snaps };
+	if (rhs.node_type === "value") {
+		const snap = st.snaps.get((rhs as ValueNode).value);
+		if (snap !== undefined) return { lo: snap, eq, snaps: st.snaps };
+	}
+	return { lo: -Infinity, eq, snaps: st.snaps };
+}
+
+function apply_changes(changes: LengthChange[], st: State, ctx: Ctx): State {
+	if (!st) return null;
+	for (const c of changes) {
+		if (c.under) {
+			if (ctx.target.startsWith(`${c.path}.`)) st = unknown(st);
+			continue;
+		}
+		if (c.path !== ctx.target) continue;
+		if (c.set !== undefined) st = { lo: -Infinity, eq: c.set, snaps: st!.snaps };
+		else if (c.k !== undefined) st = { lo: st!.lo + c.k, snaps: st!.snaps };
+		else st = unknown(st);
+	}
+	return st;
+}

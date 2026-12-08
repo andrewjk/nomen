@@ -668,6 +668,25 @@ func run = () {
 }
 ```
 
+The body is checked against the declaration. Every path to a return must
+change the length by at least the declared amount; paths that panic don't
+count. Calls inside the body count their own declared effects, and a
+`ref` call that declares none may change the length by any amount. A
+`= e` effect needs every path to end with the length set to `e`:
+
+```
+mv struct Bag {
+    mv items = List<int>()
+
+    pub func add = (ref self, int a, out: self.items.length += 2) {
+        self.items.push(a)
+        if a > 0 {
+            self.items.push(a)
+        }
+    }   // Error: Length effect not met — only grows by 1 on some path
+}
+```
+
 ### Reference Types
 
 Any type can be made a reference type by prefixing with `ref`:
