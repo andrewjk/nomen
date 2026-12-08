@@ -1855,6 +1855,14 @@ export function emit_destroy_for_decl(
 	type_args?: Type[],
 	is_nullable?: boolean,
 ) {
+	// A binding whose initializer is still being built (an exit from inside
+	// its own `match`/`if` value) holds nothing yet — skip it.
+	if (addr_offset === undefined && status.in_flight_declarations?.size) {
+		const decl = all_scope_frames(status)
+			.flat()
+			.findLast((d) => d.name === decl_name);
+		if (decl && status.in_flight_declarations.has(decl)) return;
+	}
 	const moved = status.moved ?? new Set<string>();
 	// A value struct's heap string fields are released even when the struct
 	// itself was moved out: a container's store_T deep-copies (strdups) the

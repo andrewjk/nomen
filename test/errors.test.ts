@@ -1025,8 +1025,8 @@ error ParseError {
 	case syntax
 }
 
-struct Page {
-	pub var int size
+mv struct Page {
+	pub mv string body
 }
 
 func fetch = (string url, out Page ! FetchError) {
@@ -1036,7 +1036,7 @@ func fetch = (string url, out Page ! FetchError) {
 	if url == "/offline" {
 		return .offline(503)
 	}
-	return Page(url.length)
+	return Page("content:" + url)
 }
 
 func fetch_len = (string url, out int ! FetchError, ParseError) {
@@ -1060,7 +1060,7 @@ func show = (string url) {
 			return
 		}
 	}
-	Console.write("size \\{page.size}\\n")
+	Console.write("\\{page.body}\\n")
 }
 
 func size = (string url, out int) {
@@ -1086,7 +1086,7 @@ Console.write("\\{size("abc")} \\{size("")} \\{size("/bad")}\\n")
 		await build_and_check_output(
 			input,
 			"errors_try_catch_return",
-			"size 1\nmissing\noffline 503\n30 -1 -2\n",
+			"content:a\nmissing\noffline 503\n30 -1 -2\n",
 			false,
 			{ js: true },
 		);

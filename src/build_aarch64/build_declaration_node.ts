@@ -1271,7 +1271,15 @@ export default function build_declaration_node(
 			status.ref_local_vars?.delete(name);
 		}
 	}
-	build_declaration(node, status, nir_init, nir_swap);
+	// While the initializer builds, an exit from inside it (a `return` in a
+	// match/if arm) must not reclaim this binding: it holds nothing yet.
+	if (!status.in_flight_declarations) status.in_flight_declarations = new Set();
+	status.in_flight_declarations.add(node);
+	try {
+		build_declaration(node, status, nir_init, nir_swap);
+	} finally {
+		status.in_flight_declarations.delete(node);
+	}
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
 	// structs, checker-stamped): the slot holds a bitwise image of the
 	// element, which the binding must not own — deep-copy it in place

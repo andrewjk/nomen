@@ -601,6 +601,14 @@ export default interface BuildStatus {
 	 */
 	outer_scope_declarations?: DeclarationNode[][];
 	/**
+	 * aarch64 only. Declarations whose initializer is being built right now.
+	 * A declaration joins its scope frame before its value is emitted, so a
+	 * `return`/`break` inside that value (`const p = match r { case .fail(e)
+	 * { return } ... }`) would otherwise reclaim the still-unassigned slot.
+	 * Keyed by node, so a same-named local elsewhere is unaffected.
+	 */
+	in_flight_declarations?: Set<DeclarationNode>;
+	/**
 	 * aarch64 only. Saved stack_offsets maps of ENCLOSING scope frames (see
 	 * enter_scope_frame/exit_scope_frame). Each frame builds against a COPY of
 	 * the enclosing map so a declaration inside it (e.g. a shadowing `var x`)
