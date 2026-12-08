@@ -1,7 +1,9 @@
 import add_error from "../add_error.ts";
+import type AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
 import StructNode from "../nodes/StructNode.ts";
@@ -290,6 +292,15 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 	}
 
 	if (accept("out", status)) {
+		// `out: self.length += 1` — an effect-only contract on a function
+		// that returns nothing (no return type between `out` and `:`).
+		if (!returns_move && accept(":", status)) {
+			parse_out_contract(func, status, true);
+			if (accept(",", status) && peek_current(status) !== ")") {
+				parse_function_parameter(parent, func, status);
+			}
+			return;
+		}
 		func.return_type_start = get_index(status);
 		// A func-typed return (`out func (out int)`): a closure factory's
 		// return slot. The signature rides on the return Type
@@ -345,7 +356,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		// Optional return contract: `out TYPE: out >= 0 && out < cap`
 		// The placeholder `out` refers to the return value.
 		if (accept(":", status)) {
-			func.return_constraint = parse_expression(status);
+			parse_out_contract(func, status);
 		}
 
 		if (accept(",", status) && peek_current(status) !== ")") {
@@ -653,4 +664,72 @@ function parse_field_set_raw(status: ParseStatus) {
 		status.i += 1;
 	}
 	accept("}", status);
+}
+
+/**
+ * An `out` contract: `&&`-joined terms, each either a CONDITION on the
+ * result (`out < self.length`) or a length EFFECT (`self.length += 1`,
+ * `self.length -= 1`, `self.length = n`). Assignment-shaped terms become
+ * FunctionNode.length_effects; the rest stay the return constraint.
+ */
+function parse_out_contract(func: FunctionNode, status: ParseStatus, effects_only = false) {
+	const start = get_index(status);
+	const terms: BaseNode[] = [];
+	split_contract_terms(parse_expression(status), terms);
+	const conditions: BaseNode[] = [];
+	for (const term of terms) {
+		if (term.node_type !== "assign") {
+			conditions.push(term);
+			continue;
+		}
+		const effect = term as AssignmentNode;
+		if (
+			(effect.operator !== undefined && effect.operator !== "+=" && effect.operator !== "-=") ||
+			effect.left_value.node_type !== "access"
+		) {
+			add_error(
+				status,
+				`An 'out' effect must be 'x.length += k', 'x.length -= k' or 'x.length = e'`,
+				effect.start,
+			);
+			continue;
+		}
+		(func.length_effects ??= []).push(effect);
+	}
+	if (conditions.length > 0 && effects_only) {
+		add_error(status, `An 'out' contract without a return type can only declare effects`, start);
+		return;
+	}
+	if (conditions.length > 0) {
+		func.return_constraint = conditions.reduce(
+			(acc, c) => new OperationNode(acc.start, "&&", acc, c),
+		);
+	}
+}
+
+/**
+ * Flatten top-level `&&` into terms. An effect's right side swallows the
+ * terms after it (`self.length += 1 && out > 0` parses as `+= (1 && …)`),
+ * so the leftmost operand of such a right side is the amount and the rest
+ * are further terms.
+ */
+function split_contract_terms(node: BaseNode, terms: BaseNode[]) {
+	if (node.node_type === "op" && (node as OperationNode).op === "&&") {
+		split_contract_terms((node as OperationNode).left_value, terms);
+		split_contract_terms((node as OperationNode).right_value, terms);
+		return;
+	}
+	if (node.node_type === "assign") {
+		const assign = node as AssignmentNode;
+		const rhs = assign.right_value;
+		if (rhs.node_type === "op" && (rhs as OperationNode).op === "&&") {
+			const rest: BaseNode[] = [];
+			split_contract_terms(rhs, rest);
+			assign.right_value = rest.shift()!;
+			terms.push(assign);
+			terms.push(...rest);
+			return;
+		}
+	}
+	terms.push(node);
 }

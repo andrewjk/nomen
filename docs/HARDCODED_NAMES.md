@@ -94,14 +94,20 @@ pub func to_array = (self, out Array<T>: out.length == self.length)   // List
 Evaluating the `out.length == …` postcondition generically would cover all
 four (and any future one) and delete the special cases.
 
-## 4. Length tracking: mutators listed by name — Unsound (fixed for the library containers)
+## 4. Length tracking: mutators listed by name — Unsound (fixed: declared effects)
 
 > **Fixed:** an unlisted `ref self` mutator on a List, StableList or count
 > container now drops every guard-derived length fact on the receiver, and
 > globals' facts erode too. The `truncate` shape below now reports
-> "Parameter constraint cannot be verified". User containers are still
-> outside the model (see FOLLOWUP.md). The text below describes the
-> behaviour before the fix.
+> "Parameter constraint cannot be verified".
+>
+> **Replaced by declared effects:** the name lists are gone. Each mutator
+> declares its effect in its `out` contract (`out: self.length += 1`,
+> `out T: self.length -= 1`, `out: self.length = n`), callers apply it
+> (`apply_length_effects`), and any undeclared `ref self` / `ref` call
+> drops the length facts on that receiver, user containers included.
+> Declarations are not yet verified against bodies (see FOLLOWUP.md). The
+> text below describes the behaviour before both fixes.
 
 `check/utils/flow_bounds.ts:1746–1850` (`apply_list_length_effect`) keeps an
 exact length for `List`/`StableList`/`LinkedList`/`Tree` locals and proven

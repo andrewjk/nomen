@@ -325,3 +325,30 @@ apply(() => a + b)
           (binary_expression
             (identifier)
             (identifier)))))))
+
+================================================================================
+Length effects in out contracts
+================================================================================
+
+func push = (ref self, mv int value, out: self.length += 1) {
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (self_parameter)
+      (parameter
+        (move_type
+          (type_identifier))
+        (identifier))
+      (return_parameter
+        (effect_constraint
+          (length_effect
+            (member_expression
+              (self)
+              (field_identifier))
+            (number)))))
+    (block)))

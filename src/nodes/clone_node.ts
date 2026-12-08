@@ -550,6 +550,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.scope = n.scope;
 			c.allocations = n.allocations?.map(clone_node);
 			c.return_constraint = n.return_constraint ? clone_node(n.return_constraint) : undefined;
+			c.length_effects = n.length_effects?.map((e) => clone_node(e) as AssignmentNode);
 			c.returns_move = n.returns_move;
 			c.foreign_copies_return = n.foreign_copies_return;
 			// The `T ! E` spelling's lifting (bare `return value`, `.case`

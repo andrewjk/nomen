@@ -513,7 +513,7 @@ function evaluate_operation(
 						// (`0 < f.ships.length`) discharges against them, and a
 						// symbolic guard (`f.ships.length > idx` + `at(idx)`)
 						// matches by name. Sound because the modeled shrinking
-						// mutators narrow these entries (apply_list_length_effect).
+						// mutators narrow these entries (apply_length_effects).
 						if (right_var.includes(".")) {
 							// `right_var` may be the ALIAS-RESOLVED path (expr_to_string
 							// follows the synthetic self's alias: `self.length` →

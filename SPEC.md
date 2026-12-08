@@ -629,6 +629,45 @@ Constraint expressions support:
 - Array `.length` property
 - References to other parameters/fields by name
 
+#### Length Effects
+
+A function that changes the length of its receiver (or of a `ref`
+parameter) declares the change in its `out` contract, so callers keep
+their length facts across the call. An assignment-shaped term is an
+effect; a boolean term is a condition on the result:
+
+- `out: self.length += 1` — grows by at least 1 (`push`)
+- `out T: self.length -= 1` — shrinks by at most 1 (`pop`)
+- `out: self.length += 0` — never shrinks (`set`)
+- `out: self.length = n` — becomes `n` (`truncate`)
+- `out: xs.length -= 1` — the effect on a `ref` parameter `xs`
+
+`+= k` and `-= k` promise a floor: afterwards the length is at least
+before + k. At the call site every lower bound on the length shifts by k,
+and a shrink also drops facts that compared other values against the old
+length. A `ref self` method or `ref` parameter that declares no effect may
+change the length by any amount, so every length fact on it is dropped.
+`out` with no return type (`out:`) carries effects only.
+
+```
+mv struct Bag {
+    mv items = List<int>()
+
+    pub func add_two = (ref self, int a, int b, out: self.items.length += 2) {
+        self.items.push(a)
+        self.items.push(b)
+    }
+}
+
+func run = () {
+    var bag = Bag()
+    if bag.items.length > 0 {
+        bag.add_two(1, 2)
+        Console.write("\{bag.items.at(2)}")   // OK — the length is > 2 now
+    }
+}
+```
+
 ### Reference Types
 
 Any type can be made a reference type by prefixing with `ref`:

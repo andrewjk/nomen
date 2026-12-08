@@ -441,24 +441,24 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   through any opaque callee. By design: no exact tracking is sound here, so
   a guard before the read is the spelling (the same posture as any storage
   an opaque callee can reach).
-- **Guard-fact staleness on unmodeled mutators** (partly closed): an
-  unmodeled `ref self` call on a List, StableList or count container now
-  drops every guard-derived length fact on the receiver (bare, field-path
-  and global), and List's pop erodes globals' facts too. Still open: a
-  USER container's guard facts survive its own mutators (the model only
-  knows the library containers), and so do facts on a list handed to an
-  opaque callee by `ref`. Closing those means declared length effects on
-  the mutator (a postcondition or attribute) — see
-  docs/HARDCODED_NAMES.md §4.
-- **`StableList` has no exact length**: its `at`/`set`/`truncate`
-  contracts (`i < self.length`, `n <= self.length`) discharge only from
-  guard/range facts — a literal after N pushes ("push a, push b,
-  truncate(1)") cannot be proven, because `record_fresh_list_length` and
-  `known_length` cover `List` and the count containers, not `StableList`
-  (fresh = 0, push = +1, truncate(n) = exactly n would be the mirror; its
-  guard facts already follow push/set/truncate in `apply_list_length_effect`). Callers guard today (`if xs.length > 1 { xs.truncate(1) }`);
-  extend the model with the first concrete churn complaint, as with the
-  scalar-`set` exemption above.
+- **Declared length effects are trusted, not verified**: a method's
+  `out: self.length += k` / `-= k` / `= e` (SPEC, "Length Effects") is
+  applied at call sites (`apply_length_effects`) but its body is not
+  checked against it. The body check is the minimum net length change
+  across every path to each exit (a `+= 1` that one branch skips fails;
+  an extra conditional push is fine), with calls inside the body counting
+  their own declared effects. Until then a wrong declaration admits an
+  out-of-bounds read the runtime check catches. Also open: effects on
+  trait methods (a trait call doesn't apply its conformer's effects), and
+  `record_fresh_list_length` still names the library containers for the
+  fresh = 0 fact (a constructor-level `out: self.length = 0` would
+  replace it).
+- **Exactness after a floor effect**: `push` declares `+= 1` (a floor),
+  so after `xs.push(1)` the caller knows `xs.length >= 1`, not `== 1`.
+  An out-of-bounds literal index after pushes ("push, at(1)") now reads
+  "cannot be verified" instead of "not satisfied" — still an error, but
+  the exact count is lost. An exact form (`== +1`?) would bring it back
+  if the weaker message ever matters.
 
 ## Mutable-in-Immutable residuals (the syntax-gated remainder)
 
@@ -1264,37 +1264,6 @@ The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
 `ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
 matters on Linux; untested there. A fix is reading errno through a noinline
 helper in the runtime.
-
-## aarch64: early return from a value match arm frees a stale pointer
-
-Recorded 2026-12-08. On aarch64 (C is clean), a value `match` or `try/catch`
-over a call that returns an owned struct ends with `AUDIT-STALE-FREE: 1
-pointer(s)` when an arm leaves the function with `return`:
-
-```
-mv struct Page {
-    pub mv string body
-}
-
-func show = (string url) {
-    const page = match fetch(url) {
-        case .ok(p) -> p
-        case .fail(e) {
-            Console.write("missing\n")
-            return
-        }
-    }
-    Console.write("\{page.body}\n")
-}
-```
-
-`fetch` returns `Page ! FetchError` built from `"content:" + url`. The same
-happens with `try fetch(url) catch { case .notfound { return } ... }` and with
-a string-returning arm (`return "early"`) next to a yielding one. The output is
-right; the reclaim on the arm's return path frees something it doesn't own
-(probably the not-yet-assigned binding or the scrutinee temp). The
-`errors_try_catch_return` test in `test/errors.test.ts` uses a copyable
-`Page` to stay clear of this; switch it to the owned form once fixed.
 
 ## JS: a unit-result function that runs off its end returns `undefined`
 

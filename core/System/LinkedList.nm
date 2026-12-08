@@ -34,7 +34,7 @@ pub mv struct LinkedList<T>: Enumerable {
 	 * Store `value` as a new, unlinked node; its index is the node count before the call.
 	 * The first node added becomes `head`. The value moves into the list.
 	 **/
-	pub func add = (ref self { nexts, prevs, values }, mv T value) {
+	pub func add = (ref self { nexts, prevs, values }, mv T value, out: self.count += 1) {
 		var int idx = self.count
 		self.values.grow(idx + 1)
 		// The value arrives owned (`mv T value`): move a value-struct element
@@ -61,7 +61,7 @@ pub mv struct LinkedList<T>: Enumerable {
 	 * Link node `next` after node `idx` (also setting `next`'s previous link to `idx`).
 	 * Pass -1 for no next node.
 	 **/
-	pub func set_next = (ref self { nexts, prevs }, int idx, int next) {
+	pub func set_next = (ref self { nexts, prevs }, int idx, int next, out: self.count += 0) {
 		self.nexts.store_int(idx, next)
 		if next >= 0 && next < self.prevs.cap {
 			self.prevs.store_int(next, idx)
@@ -72,7 +72,7 @@ pub mv struct LinkedList<T>: Enumerable {
 	 * Link node `prev` before node `idx` (also setting `prev`'s next link to `idx`). Pass
 	 * -1 for no previous node.
 	 **/
-	pub func set_previous = (ref self { nexts, prevs }, int idx, int prev) {
+	pub func set_previous = (ref self { nexts, prevs }, int idx, int prev, out: self.count += 0) {
 		self.prevs.store_int(idx, prev)
 		if prev >= 0 && prev < self.nexts.cap {
 			self.nexts.store_int(prev, idx)

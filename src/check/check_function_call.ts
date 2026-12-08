@@ -65,7 +65,7 @@ import {
 	lookup_buffer_cap,
 	substitute_constraint,
 	invalidate_token_facts,
-	apply_list_length_effect,
+	apply_length_effects,
 	is_list_type_name,
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
@@ -2687,12 +2687,13 @@ export default function check_function_call(
 
 	status.stack.pop();
 
-	// List exact-length tracking: model the receiver method's length effect
-	// (push +1; pop / remove_at_or_panic −1 and stale-fact sweep; unmodeled
-	// `ref self` mutators clear the exact fact). A FREE function receiving a
-	// List argument can mutate it freely — the exact fact dies for that
-	// receiver too (guard-derived bounds keep today's behavior).
-	apply_list_length_effect(self_path, target_type?.name, func, status);
+	// Length facts: apply the callee's declared length effects
+	// (`out: self.length += 1`) to the receiver and `ref` arguments; a `ref`
+	// one with no declared effect may change length arbitrarily. A FREE
+	// function receiving a List argument can mutate it freely — the exact
+	// fact dies for that receiver too (guard-derived bounds keep today's
+	// behavior).
+	apply_length_effects(func, self_path, node.params, self_offset, status);
 	if (!func.params.some((p) => p.is_self_param)) {
 		for (const p of node.params) {
 			if (p.node_type !== "value") continue;

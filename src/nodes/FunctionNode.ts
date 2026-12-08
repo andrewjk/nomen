@@ -193,6 +193,15 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	return_constraint?: BaseNode;
 	/**
+	 * Declared length effects, parsed from the assignment-shaped terms of an
+	 * `out` contract: `out: self.length += 1`, `out T: self.length -= 1`,
+	 * `out: self.length = n`, `out: xs.length -= 1` (a `ref` parameter).
+	 * `+= k` / `-= k` promise a FLOOR (after >= before + k); `= e` sets the
+	 * value. Callers apply them to the receiver/argument's length facts
+	 * (apply_length_effects); an undeclared `ref` call drops those facts.
+	 */
+	length_effects?: import("./AssignmentNode.ts").default[];
+	/**
 	 * ERRORS_PLAN: the return type was written with the `!` form
 	 * (`out string ! FetchError`). Set by parse_function; gates (a) the
 	 * bare-return LIFT in check_return_node (`return expr` becomes

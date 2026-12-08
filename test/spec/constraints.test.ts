@@ -315,3 +315,31 @@ process()
 		expect(errors.some((e) => e.message.includes("not satisfied"))).toBe(true);
 	});
 });
+
+describe("spec: constraints - length effects", () => {
+	test("a declared growth shifts the caller's length guard", () => {
+		const input = `
+mv struct Bag {
+    mv items = List<int>()
+
+    pub func add_two = (ref self, int a, int b, out: self.items.length += 2) {
+        self.items.push(a)
+        self.items.push(b)
+    }
+}
+
+func run = () {
+    var bag = Bag()
+    if bag.items.length > 0 {
+        bag.add_two(1, 2)
+        Console.write("\\{bag.items.at(2)}")   // OK — the length is > 2 now
+    }
+}
+
+pub func main = () {
+    run()
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});

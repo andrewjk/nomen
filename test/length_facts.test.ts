@@ -200,14 +200,16 @@ describe("length facts keep rejecting out-of-bounds shapes", () => {
 		expect(errs.join(" ")).toContain("not satisfied");
 	});
 
-	test("pop to empty then at(0) is provably unsatisfied", () => {
+	// Declared effects promise only a floor (`push` is `+= 1`, `pop` is
+	// `-= 1`), so after a mutator the length is a lower bound, not exact.
+	test("pop to empty then at(0) is rejected", () => {
 		const errs = errors_of(`
 			var List<int> x = List<int>()
 			x.push(2)
 			x.pop()
 			var int y = x.at(0)
 		`);
-		expect(errs.join(" ")).toContain("not satisfied");
+		expect(errs.join(" ")).toContain("cannot be verified");
 	});
 
 	// The stale-fact hole this work closes: before the pop narrowing, the
@@ -223,13 +225,13 @@ describe("length facts keep rejecting out-of-bounds shapes", () => {
 				var int y = x.at(1)
 			}
 		`);
-		expect(errs.join(" ")).toContain("not satisfied");
+		expect(errs.join(" ")).toContain("cannot be verified");
 	});
 
 	// An opaque callee holding the list can mutate it: the exact fact dies.
-	test("passing the list to a function kills the exact fact", () => {
+	test("passing the list to a ref parameter kills its length facts", () => {
 		const errs = errors_of(`
-			func consume = (List<int> xs, out int) {
+			func consume = (ref List<int> xs, out int) {
 				return xs.pop()
 			}
 			var List<int> x = List<int>()
@@ -240,8 +242,8 @@ describe("length facts keep rejecting out-of-bounds shapes", () => {
 		expect(errs.join(" ")).toContain("cannot be verified");
 	});
 
-	// A mutator the length model doesn't list may shrink the receiver by any
-	// amount: StableList.truncate(0) leaves no guard fact standing.
+	// StableList.truncate declares `out: self.length = n`: truncate(0) sets
+	// the length to exactly 0, replacing the guard's fact.
 	test("guard>2, StableList truncate, at(2) is rejected", () => {
 		const errs = errors_of(`
 			var xs = StableList<int>()
@@ -253,7 +255,7 @@ describe("length facts keep rejecting out-of-bounds shapes", () => {
 				var int y = xs.at(2)
 			}
 		`);
-		expect(errs.join(" ")).toContain("cannot be verified");
+		expect(errs.join(" ")).toContain("not satisfied");
 	});
 
 	test("guard>2 on a field path, truncate, at(2) is rejected", () => {
@@ -352,5 +354,98 @@ pub func main = (Init init) {
 			"7",
 			true,
 		);
+	});
+});
+
+describe("declared length effects (`out: self.length += k`)", () => {
+	test("a user method's declared growth shifts the caller's guard", () => {
+		const src = (idx: number) => `
+			mv struct Bag {
+				mv items = List<int>()
+				pub func add_two = (ref self, int a, int b, out: self.items.length += 2) {
+					self.items.push(a)
+					self.items.push(b)
+				}
+			}
+			var bag = Bag()
+			if bag.items.length > 0 {
+				bag.add_two(1, 2)
+				var y = bag.items.at(${idx})
+			}
+		`;
+		expect(errors_of(src(2))).toEqual([]);
+		expect(errors_of(src(3)).join(" ")).toContain("cannot be verified");
+	});
+
+	test("an undeclared ref self method kills a field path's guard", () => {
+		const errs = errors_of(`
+			mv struct Bag {
+				mv items = List<int>()
+				pub func shake = (ref self) {
+					if self.items.length > 0 {
+						var discard = self.items.pop()
+					}
+				}
+			}
+			var bag = Bag()
+			if bag.items.length > 0 {
+				bag.shake()
+				var y = bag.items.at(0)
+			}
+		`);
+		expect(errs.join(" ")).toContain("cannot be verified");
+	});
+
+	test("a ref parameter's declared shrink erodes the caller's guard", () => {
+		const src = (idx: number) => `
+			func consume = (ref List<int> xs: xs.length > 0, out int: xs.length -= 1) {
+				return xs.pop()
+			}
+			var x = List<int>()
+			x.push(1)
+			x.push(2)
+			x.push(3)
+			if x.length > 2 {
+				var dropped = consume(ref x)
+				var y = x.at(${idx})
+			}
+		`;
+		expect(errors_of(src(1))).toEqual([]);
+		expect(errors_of(src(2)).join(" ")).toContain("cannot be verified");
+	});
+
+	test("a declared set to a parameter carries its bounds to the length", () => {
+		const src = (rel: string) => `
+			func shrink = (ref StableList<int> xs, int n: n >= 1 && n <= xs.length, int i: i >= 0 && i ${rel} n) {
+				xs.truncate(n)
+				var y = xs.at(i)
+			}
+		`;
+		expect(errors_of(src("<"))).toEqual([]);
+		expect(errors_of(src("<=")).join(" ")).toContain("not satisfied");
+	});
+
+	test("an effect-only out contract cannot carry a condition", () => {
+		const errs = errors_of(`
+			mv struct Bag {
+				mv items = List<int>()
+				pub func f = (ref self, out: self.items.length += 1 && self.items.length > 0) {
+					self.items.push(1)
+				}
+			}
+		`);
+		expect(errs.join(" ")).toContain("can only declare effects");
+	});
+
+	test("an effect term may follow a result condition", () => {
+		const errs = errors_of(`
+			mv struct Bag {
+				mv items = List<int>()
+				pub func take = (ref self, out int: out >= 0 && self.items.length -= 1) {
+					return 0
+				}
+			}
+		`);
+		expect(errs).toEqual([]);
 	});
 });

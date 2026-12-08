@@ -1669,11 +1669,16 @@ export function is_count_container_name(name: string | undefined): boolean {
 	);
 }
 
+/** StableList and its monomorphizations. */
+function is_stable_list_type_name(name: string | undefined): boolean {
+	return !!name && (name === "StableList" || name.startsWith("StableList_"));
+}
+
 /**
  * Record an EXACT length of 0 for a List declared from its no-argument
  * constructor (`var List<int> x = List<int>()` — a fresh list is empty).
  * The fact is then maintained exactly by the modeled mutators
- * (apply_list_length_effect) and cleared by anything else that can touch
+ * (apply_length_effects) and cleared by anything else that can touch
  * the receiver. No-op for every other initializer.
  */
 export function record_fresh_list_length(
@@ -1685,7 +1690,14 @@ export function record_fresh_list_length(
 	const call = value as FunctionCallNode;
 	if ((call.params?.length ?? 0) !== 0) return;
 	const decl = status.values.findLast((v) => v.name === name);
-	if (!decl || !(is_list_type_name(decl.type?.name) || is_count_container_name(decl.type?.name)))
+	if (
+		!decl ||
+		!(
+			is_list_type_name(decl.type?.name) ||
+			is_stable_list_type_name(decl.type?.name) ||
+			is_count_container_name(decl.type?.name)
+		)
+	)
 		return;
 	// Locals only: a GLOBAL's exact length is not maintained across opaque
 	// callee boundaries (any function may pop it without the caller's flow
@@ -1699,139 +1711,232 @@ export function record_fresh_list_length(
 }
 
 /**
- * Drop every non-literal entry and decrement the literals by one (dropping
- * the trivial < 1 floor): one modeled shrink (pop / remove_at_or_panic)
- * erodes each guard-derived lower bound by one. Symbolic entries cannot
- * shift — dropped (sound: the fact dies).
+ * Shift every literal lower bound by `k` (dropping floors that fall below
+ * zero); symbolic entries survive a growth (k >= 0) and die on a shrink —
+ * they cannot be shifted. One declared `+= k` / `-= k` length effect.
  */
-function narrow_lower_bounds(arr?: string[]): string[] | undefined {
-	if (!arr) return arr;
+function shift_lower_bounds(arr: string[] | undefined, k: number): string[] | undefined {
+	if (!arr || k === 0) return arr;
 	const out: string[] = [];
 	for (const e of arr) {
 		if (/^-?\d+$/.test(e)) {
-			const v = parseInt(e, 10) - 1;
+			const v = parseInt(e, 10) + k;
 			if (v >= 0) out.push(String(v));
+		} else if (k > 0) {
+			out.push(e);
 		}
 	}
 	return out.length > 0 ? out : undefined;
 }
 
 /**
- * Model the checked container method's effect on the receiver's exact
- * length (`known_length`) and on every length fact derived from the
- * pre-call state (guard bounds on the receiver, path bounds under
- * `<path>.length`, and length-snapshot aliases).
+ * Apply one length change to the facts on `path`'s `field` (`xs.length`,
+ * `self.items.count`): `k` shifts every lower bound derived before the
+ * call (undefined = may change by any amount: every fact dies), and
+ * `floor` / `exact` record what the declaration promises afterwards.
  *
- * - Grows: List / StableList `push`, and the count containers' `add`. Lower
- *   bounds stay sound; the exact length (bare locals) goes up by one.
- * - No change: `set` / `set_or_panic` / `reserve`, and the count
- *   containers' link setters.
- * - Shrinks by one: List `pop` / `remove_at_or_panic` — each literal lower
- *   bound erodes by one, symbolic ones die.
- * - Anything else on `ref self` (StableList `truncate`, any mutator the
- *   model doesn't list) may shrink by any amount: every lower bound on the
- *   receiver's length dies, along with the exact length.
- *
- * Bare-variable receivers get the exact fact (`known_length`), and only
- * for locals: a global's length can change behind the caller's back
- * through any opaque callee. FIELD-PATH receivers (`f.ships`) and globals
- * still keep guard facts, so the shrinking effects apply to them too.
+ * Bare-variable receivers keep an exact `known_length` (locals only: a
+ * global's length can change behind the caller's back through any opaque
+ * callee). Field paths and globals keep guard facts only.
  */
-export function apply_list_length_effect(
-	self_path: string | undefined,
-	target_type_name: string | undefined,
-	func: {
-		name: string;
-		params: { is_self_param?: boolean; is_ref?: boolean; type: { is_ref?: boolean } }[];
-	},
+function change_length(
+	path: string,
+	field: string,
+	k: number | undefined,
 	status: CheckStatus,
+	set_to?: { literal?: number; expr?: string },
 ) {
-	if (!self_path || self_path === "?") return;
-	const count_container = is_count_container_name(target_type_name);
-	const stable_list = is_stable_list_type_name(target_type_name);
-	const list = is_list_type_name(target_type_name);
-	if (!list && !stable_list && !count_container) return;
-	const self_param = func.params[0];
-	if (!self_param?.is_self_param) return;
-	const dotted = self_path.includes(".");
-	const decl = status.values.findLast(
-		(v) => v.name === (dotted ? self_path.split(".")[0] : self_path),
-	);
+	const dotted = path.includes(".");
+	const decl = status.values.findLast((v) => v.name === (dotted ? path.split(".")[0] : path));
 	if (!decl) return;
 	const exact = !dotted && !decl.is_global;
-	const len_path = `${self_path}.${count_container ? "count" : "length"}`;
+	const len_path = `${path}.${field}`;
+	const prior = exact ? decl.known_length : undefined;
+	if (exact) decl.known_length = undefined;
 
-	// Erode every length fact derived before the call: `shrink` maps a
-	// lower-bound list to what survives (one-step narrowing, or nothing).
-	const erode = (shrink: (arr?: string[]) => string[] | undefined, by_one: boolean) => {
-		const lower_range = (r: number | undefined) =>
-			by_one && r !== undefined && r > 1 ? r - 1 : undefined;
+	const shift = (arr?: string[]) => (k === undefined ? undefined : shift_lower_bounds(arr, k));
+	const lower_range = (r: number | undefined) =>
+		k === undefined || r === undefined ? undefined : r + k >= 1 ? r + k : undefined;
+	if (k !== 0) {
 		if (!dotted) {
-			decl.lower_bound_exprs = shrink(decl.lower_bound_exprs);
-			decl.lower_bound_inclusive_exprs = shrink(decl.lower_bound_inclusive_exprs);
+			decl.lower_bound_exprs = shift(decl.lower_bound_exprs);
+			decl.lower_bound_inclusive_exprs = shift(decl.lower_bound_inclusive_exprs);
 			decl.lower_bound_expr = undefined;
 			decl.range_lower = lower_range(decl.range_lower);
 		}
 		const pb = decl.path_bounds?.get(len_path);
 		if (pb) {
-			pb.lower = shrink(pb.lower);
-			pb.lower_inclusive = shrink(pb.lower_inclusive);
+			pb.lower = shift(pb.lower);
+			pb.lower_inclusive = shift(pb.lower_inclusive);
 			pb.range_lower = lower_range(pb.range_lower);
 		}
-		invalidate_token_facts(len_path, status);
-		for (const v of status.values) {
-			if (v.alias_of && v.alias_of.startsWith(`${self_path}.`)) {
-				v.lower_bound_exprs = shrink(v.lower_bound_exprs);
-				v.lower_bound_inclusive_exprs = shrink(v.lower_bound_inclusive_exprs);
-				v.lower_bound_expr = undefined;
-				v.range_lower = lower_range(v.range_lower);
+		// Others' facts against the length (`i < xs.length`) survive growth
+		// only; snapshot aliases (`var n = xs.length`) hold the OLD length,
+		// whose lower bounds the length itself no longer obeys after a shrink.
+		if (k === undefined || k < 0) {
+			invalidate_token_facts(len_path, status);
+			for (const v of status.values) {
+				if (v.alias_of && v.alias_of.startsWith(`${path}.`)) {
+					v.lower_bound_exprs = shift(v.lower_bound_exprs);
+					v.lower_bound_inclusive_exprs = shift(v.lower_bound_inclusive_exprs);
+					v.lower_bound_expr = undefined;
+					v.range_lower = lower_range(v.range_lower);
+				}
 			}
 		}
-	};
-
-	const grows = func.name === "push" || (count_container && func.name === "add");
-	if (grows && (list || stable_list || count_container)) {
-		if (exact && decl.known_length !== undefined) decl.known_length += 1;
-		return;
 	}
 
-	if (list && (func.name === "pop" || func.name === "remove_at_or_panic")) {
-		if (exact && decl.known_length !== undefined) {
-			decl.known_length = Math.max(0, decl.known_length - 1);
+	if (set_to?.literal !== undefined && exact) {
+		decl.known_length = Math.max(0, set_to.literal);
+		return;
+	}
+	const floor =
+		set_to?.literal ??
+		set_to?.expr ??
+		(prior !== undefined && k !== undefined ? prior + k : undefined);
+	if (floor === undefined) {
+		// An exact length that keeps its value stays exact (`+= 0`).
+		if (k === 0 && prior !== undefined) decl.known_length = prior;
+		return;
+	}
+	const bound = typeof floor === "number" ? String(Math.max(0, floor)) : floor;
+	apply_bounds(new OperationNode(0, ">=", string_to_node(len_path), string_to_node(bound)), status);
+	if (set_to) {
+		apply_bounds(
+			new OperationNode(0, "<=", string_to_node(len_path), string_to_node(bound)),
+			status,
+		);
+		// The length now EQUALS `bound`: whatever was bounded by it is
+		// bounded by the length too (`i < n` gives `i < xs.length`).
+		if (typeof floor === "string") {
+			for (const v of status.values) {
+				if (v.upper_bound_exprs?.includes(bound) && !v.upper_bound_exprs.includes(len_path)) {
+					v.upper_bound_exprs = [...v.upper_bound_exprs, len_path];
+				}
+				if (
+					v.upper_bound_inclusive_exprs?.includes(bound) &&
+					!v.upper_bound_inclusive_exprs.includes(len_path)
+				) {
+					v.upper_bound_inclusive_exprs = [...v.upper_bound_inclusive_exprs, len_path];
+				}
+			}
 		}
-		// Without this, a `if x.length > 1 { x.pop(); x.at(1) }` shape
-		// verifies against a stale fact and reads out of bounds at runtime.
-		erode(narrow_lower_bounds, true);
-		return;
-	}
-
-	if (func.name === "set" || func.name === "set_or_panic" || func.name === "reserve") {
-		return; // length unchanged
-	}
-	if (
-		count_container &&
-		(func.name === "set_next" ||
-			func.name === "set_previous" ||
-			func.name === "set_left" ||
-			func.name === "set_right")
-	) {
-		return; // link rewires never change the node count
-	}
-
-	// Any other `ref self` method is an unmodeled mutator: it may shrink
-	// the receiver by any amount (StableList.truncate(0)), so no length
-	// fact from before the call survives.
-	// (`ref self` carries its ref-ness on the param; the Type is the struct.)
-	if (self_param.is_ref || self_param.type?.is_ref) {
-		if (exact) decl.known_length = undefined;
-		erode(() => undefined, false);
 	}
 }
 
-/** StableList and its monomorphizations. Outside the exact-length model
- *  (no fresh = 0 fact), but its mutators still erode guard facts. */
-function is_stable_list_type_name(name: string | undefined): boolean {
-	return !!name && (name === "StableList" || name.startsWith("StableList_"));
+/**
+ * Model a call's effect on the length facts of its receiver and `ref`
+ * arguments, from the callee's DECLARED effects (`out: self.length += 1`,
+ * `out T: self.length -= 1`, `out: self.length = n`,
+ * `out: xs.length -= 1` on a `ref` parameter):
+ *
+ * - `+= k` / `-= k` promise a floor (after >= before + k): every lower
+ *   bound derived before the call shifts by k, an exact length becomes a
+ *   floor, and a shrink kills symbolic and others' facts.
+ * - `= e` replaces every fact with the new value (exact for a literal).
+ * - A `ref self` / `ref` argument with no declared effect on it may change
+ *   its length by any amount: every `.length` / `.count` fact dies.
+ */
+export function apply_length_effects(
+	func: {
+		params: {
+			name?: string;
+			is_self_param?: boolean;
+			is_ref?: boolean;
+			type: { is_ref?: boolean };
+		}[];
+		length_effects?: import("../../nodes/AssignmentNode.ts").default[];
+	},
+	self_path: string | undefined,
+	args: BaseNode[],
+	self_offset: number,
+	status: CheckStatus,
+) {
+	// Parameter name → the caller's path for that parameter (the receiver,
+	// or a named argument), and → the argument node for amount substitution.
+	const param_paths = new Map<string, string>();
+	const param_args = new Map<string, BaseNode>();
+	const ref_params: string[] = [];
+	const self_param = func.params[0]?.is_self_param ? func.params[0] : undefined;
+	if (self_param && self_path && self_path !== "?") {
+		param_paths.set("self", self_path);
+		param_args.set("self", path_to_node(self_path));
+		if (self_param.is_ref || self_param.type?.is_ref) ref_params.push("self");
+	}
+	for (let i = 0; i < args.length; i++) {
+		const fp = func.params[i + self_offset];
+		if (!fp?.name) continue;
+		param_args.set(fp.name, args[i]);
+		const arg = args[i];
+		if (arg.node_type !== "value" && arg.node_type !== "access") continue;
+		const arg_path = expr_to_string(arg, status);
+		if (!arg_path || !/^[A-Za-z_][\w.]*$/.test(arg_path)) continue;
+		param_paths.set(fp.name, arg_path);
+		if (fp.is_ref || fp.type?.is_ref) ref_params.push(fp.name);
+	}
+
+	const declared = new Set<string>();
+	for (const effect of func.length_effects ?? []) {
+		const lhs = expr_to_string(effect.left_value);
+		if (!lhs) continue;
+		const dot = lhs.lastIndexOf(".");
+		const root = lhs.slice(0, dot);
+		const field = lhs.slice(dot + 1);
+		// A declared effect on a field path of a parameter (`self.items.length`)
+		// maps the leading parameter name onto the caller's path.
+		const head = root.split(".")[0];
+		const base = param_paths.get(head);
+		declared.add(head);
+		if (!base) continue;
+		const path = base + root.slice(head.length);
+		const amount = substitute_constraint(effect.right_value, "_return", param_args);
+		const lit = int_literal(amount) ?? numeric_point(amount, status);
+		if (effect.operator === undefined) {
+			const expr = lit === undefined ? expr_to_string(amount, status) : undefined;
+			change_length(path, field, undefined, status, { literal: lit, expr });
+		} else if (lit === undefined) {
+			change_length(path, field, undefined, status);
+		} else {
+			change_length(path, field, effect.operator === "-=" ? -lit : lit, status);
+		}
+	}
+
+	for (const name of ref_params) {
+		if (declared.has(name)) continue;
+		for (const len_path of length_paths_under(param_paths.get(name)!, status)) {
+			const dot = len_path.lastIndexOf(".");
+			change_length(len_path.slice(0, dot), len_path.slice(dot + 1), undefined, status);
+		}
+	}
+}
+
+/**
+ * Every `.length` / `.count` path at or under `path` that some fact
+ * mentions (`bag.length`, `bag.items.length`): what an undeclared mutator
+ * of `path` may have changed.
+ */
+function length_paths_under(path: string, status: CheckStatus): Set<string> {
+	const out = new Set([`${path}.length`, `${path}.count`]);
+	const escaped = path.replace(/[.]/g, "\\.");
+	const re = new RegExp(`\\b${escaped}(?:\\.\\w+)*\\.(?:length|count)\\b`, "g");
+	const scan = (arr?: string[]) => {
+		for (const e of arr ?? []) for (const m of e.matchAll(re)) out.add(m[0]);
+	};
+	for (const v of status.values) {
+		scan(v.upper_bound_exprs);
+		scan(v.upper_bound_inclusive_exprs);
+		scan(v.lower_bound_exprs);
+		scan(v.lower_bound_inclusive_exprs);
+		if (v.alias_of) scan([v.alias_of]);
+		if (v.path_bounds) scan([...v.path_bounds.keys()]);
+	}
+	return out;
+}
+
+/** A numeric value pinned to one point (`var n = 2` / a const). */
+function numeric_point(node: BaseNode, status: CheckStatus): number | undefined {
+	const iv = numeric_interval(node, status);
+	return iv && iv.upper === iv.lower + 1 ? iv.lower : undefined;
 }
 
 /**

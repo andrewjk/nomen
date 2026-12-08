@@ -835,6 +835,22 @@
     }
   },
   {
+    "type": "effect_constraint",
+    "named": true,
+    "fields": {
+      "effect": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "length_effect",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "enum_case",
     "named": true,
     "fields": {
@@ -1614,6 +1630,50 @@
     }
   },
   {
+    "type": "length_effect",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "+=",
+            "named": false
+          },
+          {
+            "type": "-=",
+            "named": false
+          },
+          {
+            "type": "=",
+            "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "let_statement",
     "named": true,
     "fields": {},
@@ -2266,6 +2326,10 @@
       "types": [
         {
           "type": "constraint",
+          "named": true
+        },
+        {
+          "type": "effect_constraint",
           "named": true
         }
       ]

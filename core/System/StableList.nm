@@ -63,7 +63,7 @@ pub mv struct StableList<T> {
 	 * Append `value` to the end of the list. Existing elements never move, so references to
 	 * them stay valid. The value moves into the list.
 	 **/
-	pub func push = (ref self { chunks, items, stage }, mv T value) {
+	pub func push = (ref self { chunks, items, stage }, mv T value, out: self.length += 1) {
 		if self.items.cap == 0 {
 			self.items.alloc(256)
 		}
@@ -331,7 +331,12 @@ pub mv struct StableList<T> {
 	// field destroy reclaims nothing. This is the write counterpart of `at`
 	// for refill-style callers (json_decode_into's storage reuse); the
 	// append path is `push`, which owns the fresh slot.
-	pub func set = (ref self { chunks, items, stage }, int i: i >= 0 && i < self.length, mv T value) {
+	pub func set = (
+		ref self { chunks, items, stage },
+		int i: i >= 0 && i < self.length,
+		mv T value,
+		out: self.length += 0
+	) {
 		if i < self.items.cap {
 			self.items.replace(i, value)
 		} else {
@@ -356,7 +361,11 @@ pub mv struct StableList<T> {
 	// `set`, containers/structs by decoding into the slot) reuses the slabs
 	// instead of re-allocating them. Beyond `length` the tail slots are
 	// zero, so a later push's fresh-slot store contract holds.
-	pub func truncate = (ref self { chunks, items, stage }, int n: n >= 0 && n <= self.length) {
+	pub func truncate = (
+		ref self { chunks, items, stage },
+		int n: n >= 0 && n <= self.length,
+		out: self.length = n
+	) {
 		var int i = n
 		while i < self.length {
 			if i < self.items.cap {

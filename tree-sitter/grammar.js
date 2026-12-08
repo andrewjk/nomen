@@ -243,14 +243,29 @@ module.exports = grammar({
 				seq(field("name", $.identifier), ":", "type"),
 			),
 
-		// `out T`, `mv out T`, `out T ! E1, E2`, `out ! E`, `out int: out >= n`
+		// `out T`, `mv out T`, `out T ! E1, E2`, `out ! E`, `out int: out >= n`,
+		// and length effects: `out: self.length += 1`, `out T: xs.length -= 1`
 		return_parameter: ($) =>
 			seq(
 				optional("mv"),
 				"out",
 				optional(field("type", $._type)),
 				optional(seq("!", field("errors", $.error_types))),
-				optional($.constraint),
+				optional(choice($.constraint, $.effect_constraint)),
+			),
+
+		// An `out` contract holding a length effect (`self.length += 1`,
+		// `self.length = n`); condition terms joined to it by `&&` stay in
+		// the left/right expressions.
+		effect_constraint: ($) => seq(":", field("effect", $.length_effect)),
+
+		length_effect: ($) =>
+			prec.right(
+				seq(
+					field("left", $._expression),
+					field("operator", choice("=", "+=", "-=")),
+					field("right", $._expression),
+				),
 			),
 
 		error_types: ($) => prec.right(sepBy1($._type)),

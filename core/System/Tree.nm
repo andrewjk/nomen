@@ -35,7 +35,11 @@ pub mv struct Tree<T>: Enumerable {
 	 * before the call.
 	 **/
 	// Values are stored as ints (`store_int`), so T must be int-shaped.
-	pub func add = (ref self { lefts, parents, rights, values }, mv T value) {
+	pub func add = (
+		ref self { lefts, parents, rights, values },
+		mv T value,
+		out: self.count += 1
+	) {
 		const int idx = self.count
 		self.values.grow_int(idx + 1)
 		const int v = value
@@ -52,7 +56,7 @@ pub mv struct Tree<T>: Enumerable {
 	/**
 	 * Make node `left` the left child of node `idx` (and set its parent).
 	 **/
-	pub func set_left = (ref self { lefts, parents }, int idx, int left) {
+	pub func set_left = (ref self { lefts, parents }, int idx, int left, out: self.count += 0) {
 		self.lefts.store_int(idx, left)
 		self.parents.store_int(left, idx)
 	}
@@ -60,7 +64,7 @@ pub mv struct Tree<T>: Enumerable {
 	/**
 	 * Make node `right` the right child of node `idx` (and set its parent).
 	 **/
-	pub func set_right = (ref self { parents, rights }, int idx, int right) {
+	pub func set_right = (ref self { parents, rights }, int idx, int right, out: self.count += 0) {
 		self.rights.store_int(idx, right)
 		self.parents.store_int(right, idx)
 	}
