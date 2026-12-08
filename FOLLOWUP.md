@@ -1262,13 +1262,3 @@ The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
 `ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
 matters on Linux; untested there. A fix is reading errno through a noinline
 helper in the runtime.
-
-## JS: a unit-result function that runs off its end returns `undefined`
-
-Recorded 2026-12-08. On the JS backend, a `func close = (string path, out !
-CloseError)` whose success path falls off the end emits a bare `return;`, so
-the caller's `try close(path) catch { ... }` (or any match on it) reads
-`undefined.$tag` and throws. SPEC's own unit-result `try/catch` example
-("Handling the Error Side") crashes this way under `--arch js`; C and aarch64
-are fine. The fall-through (and a bare `return`) should produce the ok value
-(`{ $tag: 0 }`).

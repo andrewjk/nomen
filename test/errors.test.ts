@@ -1743,7 +1743,9 @@ Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("")}\\n")
 Console.write("\\{describe("/private")}\\n")
 `;
-		await build_and_check_output(input, "errors_unit", "closed\nmissing\ndenied\n");
+		await build_and_check_output(input, "errors_unit", "closed\nmissing\ndenied\n", false, {
+			js: true,
+		});
 	});
 
 	test("bare return and explicit .ok are success", async () => {
@@ -1777,7 +1779,80 @@ Console.write("\\{describe(1)}\\n")
 Console.write("\\{describe(0)}\\n")
 Console.write("\\{describe(-1)}\\n")
 `;
-		await build_and_check_output(input, "errors_unit_returns", "ok\nok\nnotfound\n");
+		await build_and_check_output(input, "errors_unit_returns", "ok\nok\nnotfound\n", false, {
+			js: true,
+		});
+	});
+
+	test("unit results succeed on fall-through, bare return and discard", async () => {
+		const input = `
+error CloseError {
+	case notfound
+	case denied
+}
+
+func close = (string path, out ! CloseError) {
+	if path == "" {
+		return .notfound
+	}
+	if path == "/private" {
+		return .denied
+	}
+}
+
+func close_early = (string path, out ! CloseError) {
+	if path == "x" {
+		return
+	}
+	close(path)!
+}
+
+func count = (string path, out int ! CloseError) {
+	if path == "" {
+		return .notfound
+	}
+	return path.length
+}
+
+func discard = (string path, out ! CloseError) {
+	return count(path)!
+}
+
+func describe = (string path, out string) {
+	try close_early(path) catch {
+		case .notfound {
+			return "missing"
+		}
+		case .denied {
+			return "denied"
+		}
+	}
+	return "ok"
+}
+
+Console.write("\\{describe("a")} \\{describe("x")} \\{describe("")} \\{describe("/private")} ")
+match discard("abc") {
+	case .ok -> Console.write("d-ok ")
+	case .fail(e) -> Console.write("d-fail ")
+}
+match discard("") {
+	case .ok -> Console.write("d-ok ")
+	case .fail(e) -> Console.write("d-fail ")
+}
+var _ = close("b")
+try close("scratch/a") catch {
+	case .notfound { Console.write("gone") }
+	case .denied { Console.write("denied") }
+}
+Console.write_line("closed")
+`;
+		await build_and_check_output(
+			input,
+			"errors_unit_success_paths",
+			"ok ok missing denied d-ok d-fail closed\n",
+			false,
+			{ js: true },
+		);
 	});
 
 	test("value-less propagation chains through unit functions", async () => {
