@@ -102,7 +102,24 @@ struct nomen_future {
 	// Appended LAST: raw bodies read refs/result_slot/owner_args at fixed
 	// offsets (#116/#128/#136), which must not shift.
 	int slot_fat;
+	// Unread-error watch (fallible tasks): 0 off, 1 when the Task handle was
+	// dropped without discard(), -1 once discard() opted out. The last release
+	// reports a fail Result still in the cell (result() zeroes it on read).
+	int watch_fail;
 };
+// A fallible task failed and nothing read its error (see watch_fail).
+void __nomen_task_error_dropped_abort(void) {
+	fprintf(stderr, "error: a task failed and its error was never read - call .result() on its Task and handle the error, or .discard() it (var _ = ...) to ignore it\\n");
+	abort();
+}
+// Task.#destroy of a fallible task: watch for an unread fail Result.
+void __nomen_future_watch_fail(struct nomen_future *f) {
+	if (f && f->watch_fail == 0) f->watch_fail = 1;
+}
+// Task.discard(): never report this task's error.
+void __nomen_future_ignore_fail(struct nomen_future *f) {
+	if (f) f->watch_fail = -1;
+}
 // Coroutine seam (defined in FIBER_HEADER_C, appended after this block).
 // Declared here — after struct nomen_future is complete — so the
 // prototypes bind to the file-scope type.
@@ -237,6 +254,14 @@ void __nomen_future_release(struct nomen_future *f) {
 	int last = --f->refs == 0;
 	pthread_mutex_unlock(&f->mu);
 	if (last) {
+		// A fallible task's error nobody read: the handle was dropped (or only
+		// waited on) and result() never zeroed the cell, whose tag 1 is the
+		// fail case of Result / UnitResult. A cancelled task is exempt — its
+		// failure is the cancellation's doing.
+		if (f->watch_fail == 1 && f->result_slot && !(f->cancel_flag && *f->cancel_flag) &&
+				*(int *)f->result_slot == 1) {
+			__nomen_task_error_dropped_abort();
+		}
 		pthread_mutex_destroy(&f->mu);
 		pthread_cond_destroy(&f->cv);
 		__nomen_cancel_cell_release(f->cancel_flag);

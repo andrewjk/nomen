@@ -6284,6 +6284,12 @@ pub func main = () {
 }
 ```
 
+Keeping the `Task` and never reading its error is caught when the program
+runs: if the task failed, the last release of its `Task` stops the program
+with an error saying the error was never read (a task that succeeded, or was
+cancelled, is never reported). Read `result()`, or call `discard()` on the
+`Task` to ignore the error — `var _ = ...start()` calls it for you.
+
 ### Worker pool
 
 Spawned tasks run on a fixed-size thread pool (default: 4 workers). The pool

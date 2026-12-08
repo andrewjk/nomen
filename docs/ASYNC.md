@@ -700,7 +700,11 @@ Open questions, intentionally not yet in scope:
 - **Sibling cancellation on failure.** Settled: a fallible task's `Result`
   is its result, handled at `result()` (SPEC, "Fallible Tasks") — never
   re-raised at the nursery's closing brace, which would be the "handled
-  somewhere up the chain" model the error design rejects. Open: an opt-in
+  somewhere up the chain" model the error design rejects. A kept `Task`
+  whose error is never read is reported at runtime: `Task.#destroy` arms a
+  watch on the future, whose last release aborts if the `Result` cell still
+  holds `fail` (tag 1 — `result()` zeroes the cell) and the task wasn't
+  cancelled. `Task.discard()` (inserted after `var _ = ...`) disarms it. Open: an opt-in
   nursery mode that cancels the siblings once one task fails (the runtime
   would need to read the `Result` tag the trampoline stores).
 

@@ -14,6 +14,7 @@ import LetNode from "../nodes/LetNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
+import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import { resolve_struct_field_types } from "./check_struct_node.ts";
@@ -167,6 +168,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		if (!(yields_last && child === last && child.node_type === "let")) {
 			check_checked_enum_discard(child, status);
 		}
+		auto_discard_task(node, child, status);
 	}
 	status.stack.pop();
 	status.scope_depth--;
@@ -237,6 +239,36 @@ function check_checked_enum_discard(child: BaseNode, status: CheckStatus) {
 		status,
 		`Value of checked ${checked_enum ? "enum" : "bitset"} ${checked_type_display_name(checked_enum ?? checked_bitset!, type)} is discarded; bind it (e.g. \`var _ = …\`) or match on it`,
 		child.start,
+	);
+}
+
+/**
+ * `var _ = spawn ...` deliberately ignores a fallible task's error: follow the
+ * binding with `_.discard()` so the Task's #destroy won't report a failure
+ * nobody read (see Task.discard). The inserted statement is checked by the
+ * caller's loop, which walks the live statement list.
+ */
+function auto_discard_task(block: BlockNode, child: BaseNode, status: CheckStatus) {
+	if (child.node_type !== "declare") return;
+	const decl = child as DeclarationNode;
+	if (!decl.name.startsWith("_disc_") || !decl.value) return;
+	const type = decl.type;
+	if (!type?.name) return;
+	const is_task =
+		type.name === "Task" ||
+		status.structs.some((s) => s.name === type.name && s.is_library && s.generic_name === "Task");
+	if (!is_task || !spawn_checked_result(type, status)) return;
+	const index = block.statements.indexOf(child);
+	if (index < 0) return;
+	const start = decl.start;
+	block.statements.splice(
+		index + 1,
+		0,
+		new AccessNode(
+			start,
+			new ValueNode(start, decl.name),
+			new AccessFunctionCallNode(start, "discard", new Type(""), []),
+		),
 	);
 }
 

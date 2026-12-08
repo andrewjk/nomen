@@ -176,3 +176,78 @@ func save = (int n, out ! SaveError) {
 		).toEqual([]);
 	});
 });
+
+// A kept fallible Task whose error is never read: the handle's #destroy
+// arms a watch, and the future's last release stops the program if the
+// task failed and nothing read the Result. `discard()` (and `var _ =`) opt
+// out; a cancelled task is never reported.
+describe("unread task errors", () => {
+	const save_decl = `
+error SaveError {
+	case full
+}
+
+func save = (int n, out ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+}
+
+func calc = (int n, out int ! SaveError) {
+	if n == 0 {
+		return .full
+	}
+	return n
+}
+`;
+
+	for (const arch of ["c", "aarch64"] as const) {
+		test(`a failed task whose error is never read aborts (${arch})`, async () => {
+			const input = `
+import System
+${save_decl}
+pub func main = () {
+	var t = Thread(save(0)).start()
+	t.wait()
+	Console.write_line("waited")
+}
+`;
+			let failed = false;
+			try {
+				await build_and_check_output(input, `task_error_unread_${arch}`, "waited\n", true, {
+					audit: false,
+					arches: [arch],
+				});
+			} catch (e) {
+				failed = true;
+				const err = e as { stderr?: string; message?: string };
+				const text = (err.stderr ?? "") + (err.message ?? "");
+				expect(text).toContain("its error was never read");
+			}
+			expect(failed).toBe(true);
+		});
+	}
+
+	test("reading, discarding, succeeding or cancelling never reports", async () => {
+		const input = `
+import System
+${save_decl}
+pub func main = () {
+	var a = Thread(calc(0)).start()
+	const ra = a.result() !! 7
+	Console.write_line("\\{ra}")
+	var _ = Thread(save(0)).start()
+	var c = Coroutine(calc(0)).start()
+	c.discard()
+	c.wait()
+	var d = Thread(calc(5)).start()
+	d.wait()
+	var e = Thread(save(0)).start()
+	e.cancel()
+	e.wait()
+	Console.write_line("done")
+}
+`;
+		await build_and_check_output(input, "task_error_unread_ok", "7\ndone\n", true);
+	});
+});

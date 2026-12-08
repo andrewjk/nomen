@@ -3310,6 +3310,17 @@ function substitute_raw_in_node(
 			// the enum's address) for the instantiations that reference them.
 			// Without one the symbols name one that always links.
 			const owning_enum = !!data_enum && !!(data_enum as { is_owning?: boolean }).is_owning;
+			// T_IS_RESULT: a library Result/UnitResult (`ok` = tag 0, `fail` =
+			// tag 1) — Task.#destroy watches a fallible task for an unread error.
+			const result_enum = (
+				tables.enums as { name: string; checked?: boolean; template_name?: string }[]
+			).find(
+				(e) =>
+					e.name === type &&
+					!!e.checked &&
+					(e.template_name === "Result" || e.template_name === "UnitResult"),
+			);
+			value = value.replace(new RegExp(`\\b${param}_IS_RESULT\\b`, "g"), result_enum ? "1" : "0");
 			value = value.replace(new RegExp(`\\b${param}_ENUM_OWNS\\b`, "g"), owning_enum ? "1" : "0");
 			const dead_symbol = pure_asm ? "_free" : "free";
 			value = value.replace(

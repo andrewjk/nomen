@@ -1219,18 +1219,6 @@ would let `Map.add`'s hit path inline into hot loops: C inlines it into
 `count_all` and runs knucleotide at ~25 instructions per window against
 aarch64's ~50 with the call.
 
-## A kept fallible Task whose Result is never read
-
-A statement `.start()`, a statement `pool.start(...)` and `.detach()` on a
-fallible spawned call (`out T ! E` / `out ! E`) are checked-discard errors
-(`spawn_checked_result` in `src/check/check_block_node.ts`), but binding the
-Task and then only calling `.wait()` (or nothing) still drops the error
-silently: `var t = Thread(save(0)).start()` + `t.wait()`. Catching it needs
-flow analysis ("this Task binding never reaches `.result()`"), the same
-shape as an unused-result lint. The runtime alternative is for the Task's
-`#destroy` to report an unread fail Result, which needs the result slot's
-type at destroy time.
-
 ## Generic struct methods: `T ! E` returns
 
 A generic STRUCT's method (`Channel<T>.receive`) is specialized from its

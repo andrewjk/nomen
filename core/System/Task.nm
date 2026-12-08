@@ -283,6 +283,28 @@ pub mv struct Task<T> : Awaitable {
 	}
 
 	/**
+	 * Ignore this task's error. A fallible task (`out T ! E`) whose handle is dropped after
+	 * it failed, without `result()` reading the error, stops the program with an error;
+	 * `discard()` opts out. `var _ = spawn ...` calls it for you.
+	 **/
+	pub func discard = (ref self {}) {
+		#if META.arch == "c" {
+			#raw {
+				if (self->future) __nomen_future_ignore_fail((struct nomen_future *)self->future);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// if (self->future) __nomen_future_ignore_fail(self->future)
+				ldr x0, [x19, #24]
+				cbz x0, .Ldiscard_done
+				bl ___nomen_future_ignore_fail
+				.Ldiscard_done:
+			}
+		}
+	}
+
+	/**
 	 * Whether the task this code is running in has been asked to cancel. False outside any
 	 * task.
 	 **/
@@ -392,6 +414,10 @@ pub mv struct Task<T> : Awaitable {
 						memset((void *)self->result_slot, 0, sizeof(T));
 					}
 				#endif
+				#if T_IS_RESULT
+						// A fallible task: report a fail Result nobody read (see discard).
+						__nomen_future_watch_fail((struct nomen_future *)self->future);
+				#endif
 						__nomen_future_release((struct nomen_future *)self->future);
 						self->future = 0;
 						self->result_slot = 0;
@@ -404,6 +430,11 @@ pub mv struct Task<T> : Awaitable {
 				// if (self->future) { free an unconsumed string result; release; zero fields }
 				ldr x0, [x19, #24]
 				cbz x0, .Ldestroy_done
+				// A fallible task: report a fail Result nobody read (see discard).
+				mov x9, #T_IS_RESULT
+				cbz x9, .Ldestroy_nowatch
+				bl ___nomen_future_watch_fail
+				.Ldestroy_nowatch:
 				// An unconsumed string result: the cell still holds (ptr, len) —
 				// result() zeroes it when it moves the value out. The T_FAT dispatch
 				// folds to a constant branch after monomorphization.
