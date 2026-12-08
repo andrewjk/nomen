@@ -234,13 +234,6 @@ export default interface StackValue {
 	 */
 	known_min_cap?: number;
 	/**
-	 * Flow-sensitive known length for an array/string variable, established
-	 * by a guard like `if arr.length == 3`. When set, `numeric_interval`
-	 * resolves `arr.length` to this value (overriding the static type length,
-	 * which may be unknown for `Array.with(...)`). Cleared on scope exit.
-	 */
-	known_length?: number;
-	/**
 	 * Bounds keyed by the full dotted path they were established for (e.g.
 	 * "p.a" from a field-referencing out-contract `out.a < xs.length`
 	 * substituted onto the binding `p`). Shared bound arrays cannot

@@ -95,6 +95,12 @@ export default class FunctionCallNode extends BaseNode {
 	 * `out: self.length += k` effect (check_length_effects).
 	 */
 	length_changes?: import("../check/utils/flow_bounds.ts").LengthChange[];
+	/**
+	 * The callee's return contract with the arguments substituted and the
+	 * result named `_return` (check-time only): lets an enclosing
+	 * construction bind it to the field it initializes.
+	 */
+	return_contract?: BaseNode;
 	return_bounds?: {
 		upper: string[];
 		lower: string[];

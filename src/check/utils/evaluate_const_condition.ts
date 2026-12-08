@@ -3,7 +3,12 @@ import AccessNode from "../../nodes/AccessNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { expr_to_string, lookup_buffer_cap, numeric_interval } from "./flow_bounds.ts";
+import {
+	expr_to_string,
+	known_path_value,
+	lookup_buffer_cap,
+	numeric_interval,
+} from "./flow_bounds.ts";
 import { is_class_type } from "./ownership.ts";
 
 /**
@@ -229,8 +234,8 @@ function evaluate_operation(
 						}
 						// Literal loop bound + pinned length: `while l < 8`
 						// records the exclusive literal upper bound "8"; a
-						// `zi.cap == 8` equality guard pins the target path's
-						// length (`known_length`, recorded on the base). The
+						// `zi.cap == 8` equality guard pins the target path
+						// (an exact path fact, `known_path_value`). The
 						// numeric comparison discharges the constraint — the
 						// resident-kernel kernel loop's shape (`while l < 8`
 						// guarding `zi.load_float(l)` under `zi.cap == 8`).
@@ -244,9 +249,7 @@ function evaluate_operation(
 						if (target_str.includes(".")) {
 							const lit = left_decl.upper_bound_exprs.find((e) => /^\d+$/.test(e));
 							if (lit !== undefined) {
-								const base = target_str.split(".")[0];
-								const target_decl = status.values.findLast((v) => v.name === base);
-								const known = target_decl?.known_length;
+								const known = known_path_value(target_str, status);
 								if (known !== undefined && Number(lit) + (op.op === "<=" ? 1 : 0) <= known) {
 									return true;
 								}
@@ -438,20 +441,6 @@ function evaluate_operation(
 						// ANY `k < f.<field>.length`). Only the path's own entry
 						// (below) and snapshot aliases of that path are consulted.
 						const right_is_path = right_var.includes(".");
-						if (
-							!right_is_path &&
-							rdecl.known_length !== undefined &&
-							Number.isInteger(left_num) &&
-							(right_var.endsWith(".length") ||
-								right_var.endsWith(".count") ||
-								right_var === "self.length" ||
-								right_var === "self.count")
-						) {
-							if (flipped === ">") {
-								return left_num < rdecl.known_length;
-							}
-							if (flipped === ">=") return left_num <= rdecl.known_length;
-						}
 						// Reverse-alias: a guard on a length SNAPSHOT (`var n =
 						// x.length; if n > 0`) records the fact on `n`, which
 						// aliases the access path — consult the alias's bounds for
@@ -806,7 +795,7 @@ function evaluate_operation(
 		if (!var_name) return undefined;
 		let vdecl = status.values.findLast((v) => v.name === var_name);
 		// Dotted left (`ships.length > 0`): the interval machinery resolves the
-		// PATH (numeric_interval consults the base's known_length), so fall
+		// PATH (numeric_interval consults the path's exact facts), so fall
 		// back to the base declaration — this is what lets a param contract
 		// like `ships.length > 0` verify at the call site against the caller's
 		// exact length.

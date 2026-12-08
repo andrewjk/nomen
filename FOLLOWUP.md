@@ -417,8 +417,8 @@ src/check/check_declaration_node.ts, recognizes `List.at` and
 machinery is `evaluate_const_condition`
 (src/check/utils/evaluate_const_condition.ts) and
 `apply_list_length_effect` (src/check/utils/flow_bounds.ts). Exact lengths
-(`known_length` — for `List` keyed to `.length`; for `LinkedList`/`Tree`
-keyed to their `count` field through the same model: a fresh constructor is
+(one-value path ranges — for `List` on `.length`; for `LinkedList`/`Tree`
+on their `count` field through the same model: a fresh constructor is
 0, `add` appends one, the link setters preserve it), guards (including
 field-path guards, landed 2026-11-09; `&&` conjuncts and early-return
 zero-guards, landed 2026-11-24 — `if n == 0 { return }` proves `n != 0`
@@ -460,13 +460,13 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   testing path facts; probably the internal/inline accessor's constraint
   is skipped or discharged by the buffer-cap tracking. Worth checking
   which, since user code can call `Buffer` directly.
-- **Length-only fact storage**: field effects and the undeclared-call
-  rule work for any integer field, but a bare container variable still
-  keeps its length facts on the variable itself (`known_length` and its
-  own bound arrays, read as `.length` / `.count`), so only those two
-  fields get exact values on a bare local. Moving exact values to
-  ordinary path facts (`xs.length == 3`) would remove the last field-name
-  check in `change_field`.
+- **Bare-container guard facts on the variable**: exact values are
+  ordinary path facts now (a one-value range on `xs.length`, `h.xs.length`,
+  `b.cap`), but a guard on a bare container (`if xs.length > 2`) still
+  also records on the variable's own bound arrays, which the evaluator
+  reads as `.length` / `.count`. That is the last field-name check in
+  `change_field` (`on_decl`). Moving those readers to the path entry
+  would remove it.
 - **Exactness after a floor effect**: `push` declares `+= 1` (a floor),
   so after `xs.push(1)` the caller knows `xs.length >= 1`, not `== 1`.
   An out-of-bounds literal index after pushes ("push, at(1)") now reads

@@ -7,6 +7,7 @@ import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 
 // Container fields whose values are always >= 0. Mirrors the same set in
@@ -63,7 +64,6 @@ type FullBoundsSnapshot = BoundsSnapshot & {
 	upper_bound_expr?: string;
 	lower_bound_expr?: string;
 	alias_of?: string;
-	known_length?: number;
 	path_bounds?: Map<string, PathBounds>;
 };
 
@@ -82,8 +82,9 @@ export function snapshot_all_bounds(status: CheckStatus): Map<object, FullBounds
 			upper_bound_expr: v.upper_bound_expr,
 			lower_bound_expr: v.lower_bound_expr,
 			alias_of: v.alias_of,
-			known_length: v.known_length,
-			path_bounds: v.path_bounds ? new Map(v.path_bounds) : undefined,
+			path_bounds: v.path_bounds
+				? new Map([...v.path_bounds].map(([k, e]) => [k, { ...e }]))
+				: undefined,
 		});
 	}
 	return snap;
@@ -104,7 +105,6 @@ export function restore_all_bounds(status: CheckStatus, snap: Map<object, FullBo
 		v.upper_bound_expr = s.upper_bound_expr;
 		v.lower_bound_expr = s.lower_bound_expr;
 		v.alias_of = s.alias_of;
-		v.known_length = s.known_length;
 		v.path_bounds = s.path_bounds;
 	}
 }
@@ -388,13 +388,13 @@ export function extract_bound(
 /**
  * Extract a `target.length == literal` (or `literal == target.length`)
  * equality guard. Returns the base variable name and the literal value, so
- * the caller can record it as a flow-sensitive `known_length` for
- * `numeric_interval` to consult. Returns undefined for anything else.
+ * the caller can record it as an exact path fact for `numeric_interval`
+ * to consult. Returns undefined for anything else.
  */
 function extract_equality_length(
 	condition: BaseNode,
 	status: CheckStatus,
-): { target: string; value: number } | undefined {
+): { target: string; field: string; value: number } | undefined {
 	if (condition.node_type !== "op") return undefined;
 	const op = condition as OperationNode;
 	if (op.op !== "==") return undefined;
@@ -412,15 +412,15 @@ function extract_equality_length(
 		// discharges Buffer index contracts against it (numeric_interval's
 		// literal-vs-pinned-length composition).
 		if (length_field !== "length" && length_field !== "count" && length_field !== "cap") continue;
-		if (access.target.node_type !== "value") continue;
-		const target = (access.target as ValueNode).value;
+		const target = access_path_string(access.target);
+		if (!target) continue;
 		if (right.node_type !== "value") continue;
 		if (!/^[+-]?\d+$/.test((right as ValueNode).value)) continue;
 		const value = parseInt((right as ValueNode).value, 10);
 		// Only record when the base variable actually exists — otherwise we'd
 		// invent facts about unknown identifiers.
-		if (!status.values.some((v) => v.name === target)) continue;
-		return { target, value };
+		if (!status.values.some((v) => v.name === target.split(".")[0])) continue;
+		return { target, field: length_field, value };
 	}
 	return undefined;
 }
@@ -473,14 +473,14 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 
 	// Equality guard: `arr.length == N` (or `N == arr.length`) tells us the
 	// array/string's length is exactly N for the duration of the body. Record
-	// it on the StackValue so `numeric_interval` can resolve `arr.length` and
+	// it as a point range on the path so `numeric_interval` can resolve `arr.length` and
 	// prove e.g. `i < arr.length` for literal `i`. (Loops can't establish this
 	// — a `while arr.length == 3` would either run forever or never.)
 	if (!is_loop) {
 		const eq = extract_equality_length(condition, status);
 		if (eq) {
-			const decl = status.values.findLast((v) => v.name === eq.target);
-			if (decl) decl.known_length = eq.value;
+			const decl = status.values.findLast((v) => v.name === eq.target.split(".")[0]);
+			if (decl) set_known_path_value(decl, `${eq.target}.${eq.field}`, eq.value);
 			return;
 		}
 	}
@@ -748,7 +748,7 @@ type StackValueLike = {
  * "n", "self.items.cap") so numeric_interval can resolve it. Handles a bare
  * variable name and a dotted field access.
  */
-function string_to_node(expr: string): BaseNode {
+export function string_to_node(expr: string): BaseNode {
 	const parts = expr.split(".");
 	let node: BaseNode = new ValueNode(0, parts[0]);
 	for (let i = 1; i < parts.length; i++) {
@@ -1173,7 +1173,7 @@ export function collect_return_bounds(
  * carry `.length = 5` so the inline `to_string` paths (which unroll a literal
  * number of elements) fire instead of emitting a call to a never-emitted
  * `Array_T_to_string`. The bounds-check half is handled separately by
- * `known_length`; this is purely for codegen.
+ * exact path facts (`known_path_value`); this is purely for codegen.
  */
 export function collect_return_length(node: BaseNode): string | undefined {
 	let result: string | undefined;
@@ -1424,6 +1424,22 @@ export function numeric_interval(
 		const access = node as AccessNode;
 		if (access.access.node_type === "access_field") {
 			const field = access.access as AccessFieldNode;
+			// An exact path fact (`if arr.length == 3`, a fresh `List()`, an
+			// `out: self.cap = n` effect) takes precedence over the static
+			// type length, which may be unknown for `Array.with(...)` arrays.
+			// Tried under the path as written (a synthetic `self` carries the
+			// caller's facts renamed to `self.…`), then through an alias.
+			const written = access_path_string(access);
+			if (written) {
+				const exact = known_path_value(written, status);
+				if (exact !== undefined) return { lower: exact, upper: exact + 1 };
+				const root = status.values.findLast((v) => v.name === written.split(".")[0]);
+				if (root?.alias_of) {
+					const via = `${root.alias_of}${written.slice(root.name.length)}`;
+					const aliased = known_path_value(via, status);
+					if (aliased !== undefined) return { lower: aliased, upper: aliased + 1 };
+				}
+			}
 			if (field.name === "length" || field.name === "count") {
 				if (access.target.node_type === "value") {
 					const vn = access.target as ValueNode;
@@ -1435,13 +1451,6 @@ export function numeric_interval(
 						const base_name = decl.alias_of.split(".")[0];
 						const aliased = status.values.findLast((v) => v.name === base_name);
 						if (aliased && (!decl.type?.is_array || !decl.type.length)) decl = aliased;
-					}
-					// Flow-sensitive `known_length` (e.g. from `if arr.length == 3`)
-					// takes precedence over the static type length, which may be
-					// unknown for `Array.with(...)`-constructed arrays.
-					if (decl?.known_length !== undefined) {
-						const len = decl.known_length;
-						return { lower: len, upper: len + 1 };
 					}
 					if (decl?.type?.is_array && decl.type.length) {
 						const len = int_literal(decl.type.length as BaseNode);
@@ -1766,7 +1775,55 @@ export function record_fresh_list_length(
 	// (`List_int`) while the declared type keeps the generic spelling
 	// (`List` with type_args) — either identity matches.
 	if (call.name !== decl.type.name && call.name !== mono_type_name(decl.type)) return;
-	decl.known_length = 0;
+	const field = is_count_container_name(decl.type?.name) ? "count" : "length";
+	set_known_path_value(decl, `${name}.${field}`, 0);
+}
+
+/**
+ * The exact value recorded for an access path (`xs.length`,
+ * `self.items.count`, `buf.cap`): a one-value range on the base
+ * variable's path facts. Undefined when the path's value isn't pinned.
+ */
+export function known_path_value(path: string, status: CheckStatus): number | undefined {
+	const base = status.values.findLast((v) => v.name === path.split(".")[0]);
+	const entry = base?.path_bounds?.get(path);
+	if (entry?.range_lower === undefined || entry.range_upper !== entry.range_lower + 1) {
+		return undefined;
+	}
+	return entry.range_lower;
+}
+
+/**
+ * Pin `path` (rooted at `decl`) to exactly `value`. Other facts on the path
+ * stay: they were true before and the new fact only narrows them. The entry
+ * is replaced, not mutated, so snapshots and cloned statuses keep theirs.
+ */
+export function set_known_path_value(decl: StackValue, path: string, value: number) {
+	const map = new Map(decl.path_bounds ?? []);
+	map.set(path, { ...map.get(path), range_lower: value, range_upper: value + 1 });
+	decl.path_bounds = map;
+}
+
+/** Forget an exact value on `path` (rooted at `decl`), keeping its other facts. */
+export function forget_known_path_value(decl: StackValue, path: string) {
+	const entry = decl.path_bounds?.get(path);
+	if (entry?.range_lower === undefined || entry.range_upper !== entry.range_lower + 1) return;
+	const map = new Map(decl.path_bounds);
+	map.set(path, { ...entry, range_lower: undefined, range_upper: undefined });
+	decl.path_bounds = map;
+}
+
+/** `a.b.c` for an access chain of plain field reads on a variable. */
+function access_path_string(node: BaseNode): string | undefined {
+	if (node.node_type === "value") {
+		const v = (node as ValueNode).value;
+		return /^[A-Za-z_]\w*$/.test(v) ? v : undefined;
+	}
+	if (node.node_type !== "access") return undefined;
+	const access = node as AccessNode;
+	if (access.access.node_type !== "access_field") return undefined;
+	const target = access_path_string(access.target);
+	return target && `${target}.${(access.access as AccessFieldNode).name}`;
 }
 
 /**
@@ -1803,11 +1860,12 @@ function shift_lower_bounds(arr: string[] | undefined, k: number): string[] | un
  * - Snapshot aliases (`var n = xs.length`) stop standing for the field
  *   (their own facts about the old value stay).
  *
- * A bare container variable keeps its LENGTH facts on the variable itself
- * (`known_length`, and the variable's own bound arrays — the evaluator
- * reads them as `.length` / `.count`), so those are only touched for
- * `length` / `count` on a bare receiver. Exact values are kept for locals
- * only: a global's length can change behind the caller's back.
+ * An exact value is a one-value range on the path's own facts, so the
+ * shift above turns it into a floor. A bare container variable also keeps
+ * guard bounds on the variable itself (the evaluator reads them as
+ * `.length` / `.count`), so those are touched for `length` / `count` on a
+ * bare receiver. A declared exact value is kept for locals only: a
+ * global's can change behind the caller's back.
  */
 function change_field(
 	path: string,
@@ -1820,10 +1878,8 @@ function change_field(
 	const decl = status.values.findLast((v) => v.name === (dotted ? path.split(".")[0] : path));
 	if (!decl) return;
 	const on_decl = !dotted && (field === "length" || field === "count");
-	const exact = on_decl && !decl.is_global;
 	const len_path = `${path}.${field}`;
-	const prior = exact ? decl.known_length : undefined;
-	if (on_decl) decl.known_length = undefined;
+	const prior = decl.is_global ? undefined : known_path_value(len_path, status);
 
 	const shift = (arr?: string[]) => (k === undefined ? undefined : shift_lower_bounds(arr, k));
 	const lower_range = (r: number | undefined) =>
@@ -1840,12 +1896,13 @@ function change_field(
 	}
 	const pb = decl.path_bounds?.get(len_path);
 	if (pb) {
-		pb.lower = shift(pb.lower);
-		pb.lower_inclusive = shift(pb.lower_inclusive);
-		pb.range_lower = lower_range(pb.range_lower);
-		pb.upper = undefined;
-		pb.upper_inclusive = undefined;
-		pb.range_upper = undefined;
+		const map = new Map(decl.path_bounds);
+		map.set(len_path, {
+			lower: shift(pb.lower),
+			lower_inclusive: shift(pb.lower_inclusive),
+			range_lower: lower_range(pb.range_lower),
+		});
+		decl.path_bounds = map;
 	}
 	invalidate_token_facts(len_path, status, k !== undefined && k >= 0);
 	// A snapshot (`const n = xs.length`) still holds the OLD value: its own
@@ -1855,8 +1912,8 @@ function change_field(
 		if (v.alias_of === len_path) v.alias_of = undefined;
 	}
 
-	if (set_to?.literal !== undefined && exact) {
-		decl.known_length = Math.max(0, set_to.literal);
+	if (set_to?.literal !== undefined && !decl.is_global) {
+		set_known_path_value(decl, len_path, Math.max(0, set_to.literal));
 		return;
 	}
 	const floor =

@@ -67,6 +67,8 @@ import {
 	invalidate_token_facts,
 	apply_length_effects,
 	is_list_type_name,
+	forget_known_path_value,
+	string_to_node,
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
@@ -616,7 +618,7 @@ export default function check_function_call(
 		name: string;
 		type: Type;
 		value: number | boolean | undefined;
-		known_length?: number;
+		path_bounds?: Map<string, import("./StackValue.ts").PathBounds>;
 		range_lower?: number;
 		range_upper?: number;
 		upper_bound_exprs?: string[];
@@ -1878,9 +1880,13 @@ export default function check_function_call(
 			name: func_param.name,
 			type: param_type,
 			value: arg_value,
-			known_length:
+			path_bounds:
 				param.node_type === "value"
-					? status.values.findLast((v) => v.name === (param as ValueNode).value)?.known_length
+					? rename_path_bounds(
+							status.values.findLast((v) => v.name === (param as ValueNode).value)?.path_bounds,
+							(param as ValueNode).value,
+							func_param.name,
+						)
 					: undefined,
 			range_lower,
 			range_upper,
@@ -1906,7 +1912,7 @@ export default function check_function_call(
 					type: ca.type,
 					is_set: true,
 					const_value: ca.value,
-					known_length: ca.known_length,
+					path_bounds: ca.path_bounds,
 					range_lower: ca.range_lower,
 					range_upper: ca.range_upper,
 					upper_bound_exprs: ca.upper_bound_exprs,
@@ -1947,15 +1953,18 @@ export default function check_function_call(
 				// mutators). The substituted constraint asks for `self.length`,
 				// so the synthetic self must see those facts under its OWN path
 				// — otherwise `f.ships.at(0)` can never discharge its contract.
-				let synthetic_path_bounds = self_base?.path_bounds;
-				if (synthetic_path_bounds && self_path_or_value.includes(".")) {
-					const prefix = `${self_path_or_value}.`;
-					const renamed = new Map<string, import("./StackValue.ts").PathBounds>();
-					for (const [key, entry] of synthetic_path_bounds) {
-						if (key === self_path_or_value) renamed.set("self", entry);
-						else if (key.startsWith(prefix)) renamed.set(`self.${key.slice(prefix.length)}`, entry);
-					}
-					synthetic_path_bounds = renamed.size > 0 ? renamed : undefined;
+				// A bare receiver's facts (`xs.length`) are renamed the same way.
+				let synthetic_path_bounds = rename_path_bounds(
+					self_base?.path_bounds,
+					self_path_or_value,
+					"self",
+				);
+				if (literal_known_length !== undefined) {
+					synthetic_path_bounds = new Map(synthetic_path_bounds ?? []);
+					synthetic_path_bounds.set("self.length", {
+						range_lower: literal_known_length,
+						range_upper: literal_known_length + 1,
+					});
 				}
 				status.values.push({
 					declaration: "const",
@@ -1963,8 +1972,6 @@ export default function check_function_call(
 					type: self_type,
 					is_set: true,
 					alias_of: self_path_or_value,
-					known_length:
-						literal_known_length !== undefined ? literal_known_length : self_base?.known_length,
 					range_lower: self_base?.range_lower,
 					range_upper: self_base?.range_upper,
 					upper_bound_exprs: self_base?.upper_bound_exprs?.slice(),
@@ -2623,7 +2630,7 @@ export default function check_function_call(
 	if (self_path && self_path !== "?" && is_bufferish && func.name === "copy") {
 		const source_cap = lookup_buffer_cap(self_path, status);
 		if (source_cap !== undefined) {
-			const lhs_name = find_lhs_var_name(status);
+			const lhs_name = find_lhs_var_name(status, node);
 			if (lhs_name) record_buffer_cap(lhs_name, source_cap, status);
 		}
 	}
@@ -2653,34 +2660,67 @@ export default function check_function_call(
 		// against this call's result even when it isn't captured in a variable
 		// (e.g. `g.at(g.edge_target(e))`).
 		node.return_bounds = collect_return_bounds(substituted, status);
+		node.return_contract = substituted;
 
 		// If the contract pins the result length to a literal (e.g.
 		// `Array.with(elem, 5)` → `out.length == 5`), stash it so the array
 		// method-call type transform can set the result type's `.length` for
 		// the build's inline `to_string` paths. (Bounds checking is handled
-		// separately via known_length; this is purely for codegen.)
+		// separately via exact path facts; this is purely for codegen.)
 		const ret_len = collect_return_length(substituted);
 		if (ret_len !== undefined) node.inferred_array_length = ret_len;
 
-		const lhs_name = find_lhs_var_name(status);
+		const lhs_name = find_lhs_var_name(status, node);
 		if (lhs_name) {
 			// Re-substitute with the real LHS name so the bound is keyed to the
 			// variable being assigned/declared.
 			const bound = substitute_constraint(func.return_constraint, lhs_name, param_to_arg);
-			if (status.values.some((v) => v.name === lhs_name)) {
-				// Assignment to an existing variable — bind immediately.
-				apply_bounds(bound, status);
-			} else {
-				// Declaration in progress: the variable isn't in scope yet, so
-				// stash the bound for check_declaration_node to apply once it
-				// pushes the variable.
-				if (!status.pending_return_bounds) status.pending_return_bounds = new Map();
-				let arr = status.pending_return_bounds.get(lhs_name);
-				if (!arr) {
-					arr = [];
-					status.pending_return_bounds.set(lhs_name, arr);
+			bind_lhs_bound(lhs_name, bound, status);
+		}
+	}
+
+	// A construction (`var h = H(Array.with(e, 2))`): each argument's return
+	// contract holds for the field it initializes (`h.xs.length == 2`).
+	if (func.name === "#init") {
+		const lhs_name = find_lhs_var_name(status, node);
+		for (let i = 0; lhs_name && i < node.params.length; i++) {
+			const fp = func.params[i + self_offset];
+			let arg = node.params[i];
+			// An argument the checker hoisted into a `_param_N` temporary:
+			// the call is the temporary's initializer.
+			if (arg.node_type === "value" && (arg as ValueNode).value.startsWith("_param_")) {
+				const temp = status.allocations.findLast(
+					(a) =>
+						a.node_type === "declare" && (a as DeclarationNode).name === (arg as ValueNode).value,
+				) as DeclarationNode | undefined;
+				if (temp?.value) arg = temp.value;
+			}
+			const call =
+				arg.node_type === "access"
+					? ((arg as AccessNode).access as AccessFunctionCallNode)
+					: (arg as FunctionCallNode);
+			if (!fp?.name) continue;
+			const field_path = `${lhs_name}.${fp.name}`;
+			if (call.return_contract) {
+				const bound = substitute_constraint(
+					call.return_contract,
+					"_return",
+					new Map([["_return", path_to_node(field_path)]]),
+				);
+				bind_lhs_bound(lhs_name, bound, status);
+			}
+			// A variable argument (including the checker's own `_param_N`
+			// temporaries): its facts at this point hold for the field's
+			// copy of its value.
+			if (arg.node_type === "value") {
+				const name = (arg as ValueNode).value;
+				const decl = status.values.findLast((v) => v.name === name);
+				const renamed = rename_path_bounds(decl?.path_bounds, name, field_path);
+				for (const [key, entry] of renamed ?? []) {
+					for (const bound of path_entry_bounds(key, entry)) {
+						bind_lhs_bound(lhs_name, bound, status);
+					}
 				}
-				arr.push(bound);
 			}
 		}
 	}
@@ -2700,7 +2740,7 @@ export default function check_function_call(
 			const arg_type = type_from_value_node(p, status);
 			if (!is_list_type_name(arg_type?.name)) continue;
 			const arg_decl = status.values.findLast((v) => v.name === (p as ValueNode).value);
-			if (arg_decl) arg_decl.known_length = undefined;
+			if (arg_decl) forget_known_path_value(arg_decl, `${arg_decl.name}.length`);
 		}
 	}
 
@@ -2736,16 +2776,40 @@ export default function check_function_call(
  * by the nearest enclosing DeclarationNode or AssignmentNode. Returns
  * undefined if the call's result isn't being captured by a named variable.
  */
-function find_lhs_var_name(status: CheckStatus): string | undefined {
+/**
+ * Apply a bound on the variable being assigned or declared: at once for an
+ * assignment, or stashed for check_declaration_node to apply once a
+ * declaration in progress has pushed the variable.
+ */
+function bind_lhs_bound(lhs_name: string, bound: BaseNode, status: CheckStatus) {
+	if (status.values.some((v) => v.name === lhs_name)) {
+		apply_bounds(bound, status);
+		return;
+	}
+	if (!status.pending_return_bounds) status.pending_return_bounds = new Map();
+	let arr = status.pending_return_bounds.get(lhs_name);
+	if (!arr) {
+		arr = [];
+		status.pending_return_bounds.set(lhs_name, arr);
+	}
+	arr.push(bound);
+}
+
+function find_lhs_var_name(status: CheckStatus, call: BaseNode): string | undefined {
+	// The call must BE the value (`var x = f()`, `x = a.f()`): a call nested
+	// inside it (`var h = H(Array.with(e, 2))`) returns a value that is not
+	// the variable's, so its contract says nothing about the variable.
+	const is_value = (value: BaseNode | undefined) =>
+		value === call || (value?.node_type === "access" && (value as AccessNode).access === call);
 	for (let i = status.stack.length - 1; i >= 0; i--) {
 		const node = status.stack[i];
 		if (node.node_type === "declare") {
 			const decl = node as DeclarationNode;
-			return decl.name;
+			return is_value(decl.value) ? decl.name : undefined;
 		}
 		if (node.node_type === "assign") {
 			const assign = node as import("../nodes/AssignmentNode.ts").default;
-			if (assign.left_value?.node_type === "value") {
+			if (assign.left_value?.node_type === "value" && is_value(assign.right_value)) {
 				return (assign.left_value as ValueNode).value;
 			}
 			return undefined;
@@ -2938,4 +3002,45 @@ function arg_is_owning_enum(arg: BaseNode, status: CheckStatus): boolean {
 	const type = type_from_value_node(arg, status);
 	if (!type.name || type.is_array || type.is_nullable || type.is_ref) return false;
 	return status.enums.some((e) => e.name === type.name && e.is_owning && e.has_associated_data);
+}
+
+/**
+ * The path facts rooted at `from` (`xs.length`, or `f.ships.length` for a
+ * field path), renamed to be rooted at `to` (`self.length`), so a synthetic
+ * parameter value sees the caller's facts under its own name. Facts on
+ * other paths of the base are left out.
+ */
+function rename_path_bounds(
+	map: Map<string, import("./StackValue.ts").PathBounds> | undefined,
+	from: string,
+	to: string,
+): Map<string, import("./StackValue.ts").PathBounds> | undefined {
+	if (!map) return undefined;
+	const prefix = `${from}.`;
+	const renamed = new Map<string, import("./StackValue.ts").PathBounds>();
+	for (const [key, entry] of map) {
+		if (key === from) renamed.set(to, entry);
+		else if (key.startsWith(prefix)) renamed.set(`${to}.${key.slice(prefix.length)}`, entry);
+	}
+	return renamed.size > 0 ? renamed : undefined;
+}
+
+/** The facts of one path entry as bound expressions (`key >= 2`, `key < n`). */
+function path_entry_bounds(key: string, entry: import("./StackValue.ts").PathBounds): BaseNode[] {
+	const out: BaseNode[] = [];
+	const add = (op: OperationNode["op"], e: string | number) =>
+		out.push(new OperationNode(0, op, path_to_node(key), string_to_node(String(e))));
+	const lo = entry.range_lower;
+	const hi = entry.range_upper;
+	if (lo !== undefined && hi === lo + 1) {
+		add("==", lo);
+	} else {
+		if (lo !== undefined) add(">=", lo);
+		if (hi !== undefined) add("<", hi);
+	}
+	for (const e of entry.lower ?? []) add(">", e);
+	for (const e of entry.lower_inclusive ?? []) add(">=", e);
+	for (const e of entry.upper ?? []) add("<", e);
+	for (const e of entry.upper_inclusive ?? []) add("<=", e);
+	return out;
 }

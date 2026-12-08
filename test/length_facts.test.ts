@@ -3,7 +3,7 @@ import { describe, expect, test } from "vite-plus/test";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
 
-// Exact-length facts for List<T> (`known_length` flow tracking) and the
+// Exact-length facts for List<T> (one-value path ranges on `xs.length`) and the
 // contract-discharge extensions built on them. The verifier now models the
 // List mutators' length effects — push appends one element, pop /
 // remove_at_or_panic remove one (floor 0), set/set_or_panic/reserve are
@@ -864,5 +864,79 @@ describe("path facts across branches and loops", () => {
 		`;
 		expect(errors_of(src("touch"))).toEqual([]);
 		expect(errors_of(src("reset")).join(" ")).toContain("cannot be verified");
+	});
+});
+
+describe("exact lengths are path facts", () => {
+	const holder = `
+		mv struct H {
+			var Array<int> xs
+		}
+	`;
+
+	test("a field initialized from a known-length call keeps its length", () => {
+		const src = (i: number) => `${holder}
+			func run = () {
+				var h = H(Array.with(5, 2))
+				var y = h.xs.at(${i})
+			}
+		`;
+		expect(errors_of(src(1))).toEqual([]);
+		expect(errors_of(src(2)).join(" ")).toContain("not satisfied");
+	});
+
+	test("a field initialized from a variable keeps the variable's length", () => {
+		expect(
+			errors_of(`${holder}
+			func run = () {
+				var a = Array.with(5, 2)
+				var h = H(mv a)
+				var y = h.xs.at(1)
+			}
+		`),
+		).toEqual([]);
+	});
+
+	test("an equality guard pins a field path's length", () => {
+		expect(
+			errors_of(`${holder}
+			func run = (H h) {
+				if h.xs.length == 3 {
+					var y = h.xs.at(2)
+				}
+			}
+		`),
+		).toEqual([]);
+	});
+
+	test("a nested call's return contract says nothing about the variable", () => {
+		// `keep` returns an array of unknown length; `Array.with(5, 2)` is
+		// only its argument.
+		expect(
+			errors_of(`
+			func keep = (Array<int> a, out Array<int>) {
+				return Array.with(0, 1)
+			}
+			func run = () {
+				var ys = keep(Array.with(5, 2))
+				var y = ys.at(1)
+			}
+		`).join(" "),
+		).toContain("cannot be verified");
+	});
+
+	test("an exact length becomes a floor after a branch that may grow it", () => {
+		const src = (i: number) => `
+			func run = (bool c) {
+				var xs = List<int>()
+				xs.push(1)
+				if c {
+					xs.push(2)
+				}
+				var y = xs.at(${i})
+			}
+		`;
+		expect(errors_of(src(0))).toEqual([]);
+		expect(errors_of(src(1)).join(" ")).toContain("cannot be verified");
 	});
 });

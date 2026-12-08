@@ -6,9 +6,9 @@ import { parse_program } from "./parse_with_imports";
 // contract (`i >= 0 && i < self.length`) against the field-path GUARD facts
 // (`if f.ships.length > 1` records path_bounds under the full path key on
 // the base variable; the substituted contract consults them under the
-// synthetic self's own keys). The exact-length fact stays bare-locals-only
-// — a field path has no known_length, so an UNGUARDED read is still
-// rejected (unknown provenance), and the modeled shrinking mutators narrow
+// synthetic self's own keys). A field path of unknown provenance has no
+// exact length, so an UNGUARDED read is still rejected, and the modeled
+// shrinking mutators narrow
 // the guard facts exactly like the bare branch (a pop erodes every lower
 // bound by one).
 

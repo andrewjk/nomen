@@ -204,7 +204,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 					else_v?.lower_bound_inclusive_exprs,
 				);
 				value.nonzero_exprs = intersect_strs(if_v?.nonzero_exprs, else_v?.nonzero_exprs);
-				value.known_length = union_known(if_v?.known_length, else_v?.known_length);
 			} else if (if_falls_through) {
 				value.range_lower = if_v?.range_lower;
 				value.range_upper = if_v?.range_upper;
@@ -215,7 +214,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 				value.nonzero_exprs = if_v?.nonzero_exprs?.slice();
 				value.upper_bound_expr = if_v?.upper_bound_expr;
 				value.lower_bound_expr = if_v?.lower_bound_expr;
-				value.known_length = if_v?.known_length;
 				value.alias_of = if_v?.alias_of;
 			} else if (else_falls_through) {
 				value.range_lower = else_v?.range_lower;
@@ -227,7 +225,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 				value.nonzero_exprs = else_v?.nonzero_exprs?.slice();
 				value.upper_bound_expr = else_v?.upper_bound_expr;
 				value.lower_bound_expr = else_v?.lower_bound_expr;
-				value.known_length = else_v?.known_length;
 				value.alias_of = else_v?.alias_of;
 			}
 		}
@@ -319,16 +316,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			add_error(status, "If expression must have an else branch", if_else.start);
 		}
 	}
-}
-
-/**
- * Merge two `known_length` flow facts: a value survives only if BOTH branches
- * agree on the same length. undefined if either side is undefined (the branch
- * re-assigned the array, or didn't establish the fact).
- */
-function union_known(a: number | undefined, b: number | undefined): number | undefined {
-	if (a === undefined || b === undefined) return undefined;
-	return a === b ? a : undefined;
 }
 
 /**

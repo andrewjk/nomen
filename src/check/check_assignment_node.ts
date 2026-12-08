@@ -868,9 +868,6 @@ export default function check_assignment_node(
 		// or field (`ns.at(0).v = 5`) leaves a fixed array's length intact,
 		// and clearing it would fail every later `ns.at(k)` bounds proof.
 		if (assign.left_value.node_type === "value") left_value.type.length = undefined;
-		// Clear exact List length: the new value may be any list (re-seeded
-		// to 0 below when the RHS is a fresh no-argument constructor).
-		left_value.known_length = undefined;
 		// Reassigning a bare variable reclaims its old value. For a `view`
 		// borrow rooted here (a string/array slice into the old buffer), that
 		// backing storage is freed at the reassignment, so the view dangles —

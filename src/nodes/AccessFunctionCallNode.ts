@@ -128,6 +128,12 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 * when this call is used as an argument (e.g. `g.at(g.edge_target(e))`), the
 	 * outer call's parameter constraint can verify against the returned value.
 	 */
+	/**
+	 * The callee's return contract with the arguments substituted and the
+	 * result named `_return` (check-time only): lets an enclosing
+	 * construction bind it to the field it initializes.
+	 */
+	return_contract?: BaseNode;
 	return_bounds?: {
 		upper: string[];
 		lower: string[];
