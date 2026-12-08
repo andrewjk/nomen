@@ -25,7 +25,8 @@ targets.
   is freed by destroy), `result_uint64()` (deprecated — warns, use
   `result()`), `is_done()` (never blocks — the poll that lets an event loop
   notice a finished task without parking the UI thread; see `demos/async`),
-  `cancel()`, `current_cancelled()` (static, thread-local).
+  `cancel()`, `current_cancelled()` (static, thread-local), `check_cancelled()`
+  (static, `! Cancelled`).
   Monomorphized per instantiation (e.g. `Task_uint64`).
 - **`Mutex`** — an atomic lock word with wait lists (not a pthread mutex: a
   holder that parks can resume and unlock on another worker; see
@@ -554,19 +555,25 @@ unwinds and every `#destroy` runs, exactly like a normal scope exit. Cleanup is
 tied to resource lifetime (RAII), not to how the task ended. No cancellation
 plumbing is required for cleanup.
 
-### Cooperative response via `Task.current_cancelled()`
+### Cooperative response via `Task.check_cancelled()`
 
-Long-running tasks poll their own cancellation flag at their own checkpoints:
+Long-running tasks check their own cancellation flag at their own checkpoints.
+`Task.check_cancelled()` returns `! Cancelled`, so the exit is a checked early
+return that runs `#destroy` like any other, and the caller sees `Cancelled` in
+the error set (Swift's `checkCancellation()`):
 
 ```
-func fetch_users = (int id, out User[]) {
+func fetch_users = (int id, out User[] ! Cancelled) {
     const db = Database.connect(...)
     for page of pages {
-        if Task.current_cancelled() { return [] }
+        Task.check_cancelled()!
         db.fetch_page(page)
     }
 }
 ```
+
+`Task.current_cancelled()` is the plain `bool` poll, for a task with nothing
+to report.
 
 `Task.current_cancelled()` is a runtime query — "which task am I running in?" —
 the same shape as how `return` knows which function to return from. Go's

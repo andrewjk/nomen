@@ -359,6 +359,7 @@ const __task_methods = {
 	is_done: () => true,
 	cancel: () => {},
 	current_cancelled: () => false,
+	check_cancelled: () => ({ $tag: 0 }),
 };
 
 function __spawn_start(thread) {

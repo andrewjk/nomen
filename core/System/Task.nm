@@ -363,6 +363,30 @@ pub mv struct Task<T> : Awaitable {
 	}
 
 	/**
+	 * Fail with `Cancelled.cancelled` if the task this code is running in has been asked
+	 * to cancel; succeed otherwise (always, outside any task). Put it at a loop's
+	 * checkpoints and pass the error on with `!`, so a cancelled task leaves through an
+	 * ordinary early return:
+	 *
+	 * ```
+	 * func crunch = (int n, out int ! Cancelled) {
+	 *     var total = 0
+	 *     for i of 0..n {
+	 *         Task.check_cancelled()!
+	 *         total += i
+	 *     }
+	 *     return total
+	 * }
+	 * ```
+	 **/
+	pub func check_cancelled = (out ! Cancelled) {
+		if Task.current_cancelled() {
+			return UnitResult<Cancelled>.fail(cancelled_error())
+		}
+		return UnitResult<Cancelled>.ok()
+	}
+
+	/**
 	 * Set the number of worker threads the pool starts with (default 4). Only takes effect
 	 * before the first task is started; returns 1 if the size was set and 0 if it was too
 	 * late.

@@ -1,4 +1,5 @@
 import built_in_types from "./built_in_types.ts";
+import { begin_static_mono_requests, materialize_static_monos } from "./check/check_access_node.ts";
 import check_node from "./check/check_node.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
 import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
@@ -27,6 +28,15 @@ export default function check(
 		platform?: string;
 	},
 ): CheckResult {
+	const end_static_mono_requests = begin_static_mono_requests();
+	try {
+		return check_program(root, options);
+	} finally {
+		end_static_mono_requests();
+	}
+}
+
+function check_program(root: BaseNode, options: Parameters<typeof check>[1]): CheckResult {
 	const status: CheckStatus = {
 		stack: [root],
 		scope_depth: 0,
@@ -135,6 +145,7 @@ export default function check(
 	// carry already-expanded clones, and nothing downstream reads the node.
 	//
 	// Both happen in one walk (flatten_checked_statements).
+	materialize_static_monos(status);
 	flatten_checked_statements(root);
 
 	// Enum method calls inside monomorphized generic bodies (checked with

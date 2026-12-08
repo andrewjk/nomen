@@ -33,6 +33,8 @@ export default interface BuildStatus {
 	 *  a `break`/`continue` deeper than that (inside a value branch's IIFE)
 	 *  threw a loop-exit sentinel the body must catch (emit_loop_body). */
 	loop_exits?: { iife_base: number; used: boolean }[];
+	/** The function being emitted is `out ! E`: a bare return yields ok. */
+	unit_result_fn?: boolean;
 	/** User struct declarations (library types are handled by the runtime). */
 	structs: StructNode[];
 	/** System-library struct declarations: lowered on demand when a program

@@ -35,7 +35,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	emit(status, `function ${function_label(node)}(${params}) {`);
 	status.indent += 1;
 	for (const param of node.params) emit_ref_prologue(param, status);
-	emit_function_statements(node.statements, status);
+	emit_function_statements(node.statements, status, node);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
@@ -77,7 +77,7 @@ export function param_signature(param: { is_self_param?: boolean; name: string }
 export function build_function_expression(node: FunctionNode, status: BuildStatus): string {
 	const params = node.params.map(param_signature).join(", ");
 	const body = capture_body(status, () => {
-		emit_function_statements(node.statements, status);
+		emit_function_statements(node.statements, status, node);
 	});
 	const fn = `function (${params}) {\n${body}${"\t".repeat(status.indent)}}`;
 

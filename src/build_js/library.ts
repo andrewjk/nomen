@@ -340,6 +340,8 @@ export function concurrency_method(
 		case "Task":
 			if (is_static) {
 				if (name === "current_cancelled") return "false";
+				// Nothing cancels on the JS backend: always ok.
+				if (name === "check_cancelled") return "({ $tag: 0 })";
 				if (name === "set_pool_size") return args[0] ?? "0n";
 				if (name === "shutdown_pool") return "undefined";
 				return undefined;

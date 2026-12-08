@@ -165,7 +165,7 @@ function emit_library_method(struct: StructNode, func: FunctionNode, status: Bui
 	emit(status, `function ${label}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
-	emit_function_statements(func.statements, status);
+	emit_function_statements(func.statements, status, func);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
@@ -184,7 +184,7 @@ function emit_library_function(func: FunctionNode, status: BuildStatus): void {
 	emit(status, `function ${label}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
-	emit_function_statements(func.statements, status);
+	emit_function_statements(func.statements, status, func);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;

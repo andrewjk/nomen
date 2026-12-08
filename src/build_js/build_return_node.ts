@@ -33,6 +33,7 @@ export default function build_return_node(node: ReturnNode, status: BuildStatus)
 			keyword(copy_for_owner(value, node.value, stamped_type(node.value)?.name, status)),
 		);
 	} else {
-		emit(status, nonlocal ? "throw new __NomenReturn(undefined);" : "return;");
+		const value = status.unit_result_fn ? "({ $tag: 0 })" : "undefined";
+		emit(status, nonlocal ? `throw new __NomenReturn(${value});` : `return ${value};`);
 	}
 }

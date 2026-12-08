@@ -2036,6 +2036,15 @@ func cleanup = (string path, out ! FetchError) {
 }
 ```
 
+The `!` works the same way in a fallible function that returns a value: a failure becomes that function's failure, and success carries on to the next statement:
+
+```
+func read_all = (string path, out string ! FetchError) {
+    close(path)!
+    return "contents"
+}
+```
+
 `var _ = close(path)` is the deliberate discard. `!!` has no success value to coalesce, so it is rejected with the discard forms named.
 
 ### The `!!` Result Coalesce
@@ -6198,6 +6207,7 @@ pub mv struct Task<T> : Awaitable {
     func result = (ref self, mv out T ! Cancelled)
     func cancel = (ref self)
     func current_cancelled = (out bool)   // static
+    func check_cancelled = (out ! Cancelled)   // static
 }
 ```
 
@@ -6214,6 +6224,9 @@ pub mv struct Task<T> : Awaitable {
 - `current_cancelled()` (static) returns whether the currently-running task
   has been asked to cancel. Returns `false` when called from outside any
   spawned task (e.g. the main thread).
+- `check_cancelled()` (static) fails with `Cancelled.cancelled` when the
+  currently-running task has been asked to cancel, and succeeds otherwise
+  (always, outside any task).
 
 Cancelling a task also cancels every task it started, and every task those
 started: `current_cancelled()` is true inside all of them. A cancelled task
@@ -6223,7 +6236,22 @@ its nurseries still wait for their own tasks to finish before the
 block exits. `Time.sleep_ms` in a cancelled task returns early.
 
 Cancellation is cooperative — the runtime never preempts. Long-running tasks
-poll `current_cancelled()` at their own checkpoints:
+check at their own checkpoints. `Task.check_cancelled()!` leaves through an
+ordinary early return (running `#destroy` like any other), and the caller sees
+`Cancelled` in the function's error set:
+
+```
+func crunch = (int n, out int ! Cancelled) {
+    var total = 0
+    for i of 0..n {
+        Task.check_cancelled()!
+        total += i
+    }
+    return total
+}
+```
+
+A task that has nothing to report can poll `current_cancelled()` instead:
 
 ```
 func long_running = (uint64 arg) {

@@ -328,6 +328,20 @@ pub func main = () {
 		);
 	});
 
+	test("Task.check_cancelled at a loop checkpoint", () => {
+		const input = `
+func crunch = (int n, out int ! Cancelled) {
+	var total = 0
+	for i of 0..n {
+		Task.check_cancelled()!
+		total += i
+	}
+	return total
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("Task cancel and current_cancelled", () => {
 		const input = `
 func long_running = (uint64 arg) {

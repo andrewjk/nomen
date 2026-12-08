@@ -367,6 +367,26 @@ func cleanup = (string path, out ! FetchError) {
 `;
 		expect(compile_module(body)).toEqual([]);
 	});
+
+	test("a unit result's ! works in a value-returning fallible function", () => {
+		const body = `
+error FetchError {
+	case notfound
+}
+
+func close = (string path, out ! FetchError) {
+	if path == "" {
+		return .notfound
+	}
+}
+
+func read_all = (string path, out string ! FetchError) {
+	close(path)!
+	return "contents"
+}
+`;
+		expect(compile_module(body)).toEqual([]);
+	});
 });
 
 describe("spec: errors - early-exit coalesce", () => {

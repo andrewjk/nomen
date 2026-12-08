@@ -23,7 +23,8 @@ Nomen takes the first model, with checked errors in place of exceptions.
 
 ## Today
 
-- `Task.current_cancelled()` — poll, then `return` by hand.
+- `Task.check_cancelled()!` — a checked `! Cancelled` early return (built:
+  proposal 1 below). `Task.current_cancelled()` is the plain `bool` poll.
 - Waits return early when the _waiting_ task is cancelled: `Task.result()`
   fails with `Cancelled.cancelled` (built: option (b) below), `wait()` and
   `Time.sleep_ms` return, and `Channel.receive` fails with
@@ -33,7 +34,7 @@ Nomen takes the first model, with checked errors in place of exceptions.
 
 ## Proposal
 
-1. **`Task.check_cancelled()` → `out ! Cancelled`.** Swift's
+1. **`Task.check_cancelled()` → `out ! Cancelled`.** **Built.** Swift's
    `checkCancellation()`: a loop writes
 
    ```
@@ -46,7 +47,9 @@ Nomen takes the first model, with checked errors in place of exceptions.
    and the `!` exit is visible, checked, and runs `#destroy` like any
    other early return. `pub error Cancelled { case cancelled }` is a new
    System error; functions that pass it on add it to their error set
-   (`out T ! IoError, Cancelled`).
+   (`out T ! IoError, Cancelled`). Building it lifted an old rule: a
+   value-less result's `!` was refused inside a function that returns a
+   value; it now works in any fallible function.
 
 2. **A cancelled wait reports it, where a silent zero is wrong data.**
    `Task.result()` returning the zero value to a cancelled waiter is

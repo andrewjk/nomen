@@ -81,10 +81,19 @@ export function capture_expression(status: BuildStatus, build: () => void): stri
  * IIFE) throws `__NomenReturn`; when the body emitted one, wrap it so the
  * function returns that value.
  */
-export function emit_function_statements(statements: BaseNode[], status: BuildStatus): void {
+export function emit_function_statements(
+	statements: BaseNode[],
+	status: BuildStatus,
+	func?: FunctionNode,
+): void {
 	const saved_base = status.function_iife_base;
 	const saved_used = status.nonlocal_return_used;
 	const saved_loops = status.loop_exits;
+	const saved_unit = status.unit_result_fn;
+	// An `out ! E` function's bare `return` and its fall-through are the ok
+	// UnitResult, not undefined: callers read `.$tag` (`!`, `match`).
+	const unit = !!func && returns_unit_result(func, status);
+	status.unit_result_fn = unit;
 	status.function_iife_base = status.value_iife_depth ?? 0;
 	status.nonlocal_return_used = false;
 	// A function body starts outside every loop: an enclosing function's
@@ -97,6 +106,7 @@ export function emit_function_statements(statements: BaseNode[], status: BuildSt
 	// The descriptor only names method functions, which hoist anyway.
 	for (const statement of statements) if (statement.node_type === "struct") stmt(statement, status);
 	for (const statement of statements) if (statement.node_type !== "struct") stmt(statement, status);
+	if (unit) emit(status, "return ({ $tag: 0 });");
 	if (status.nonlocal_return_used) {
 		const pad = "\t".repeat(status.indent);
 		const body = status.code.slice(start);
@@ -107,6 +117,14 @@ export function emit_function_statements(statements: BaseNode[], status: BuildSt
 	status.function_iife_base = saved_base;
 	status.nonlocal_return_used = saved_used;
 	status.loop_exits = saved_loops;
+	status.unit_result_fn = saved_unit;
+}
+
+/** Whether `func` is declared `out ! E` (its result is a checked UnitResult). */
+function returns_unit_result(func: FunctionNode, status: BuildStatus): boolean {
+	const name = func.return_type?.name;
+	if (!name) return false;
+	return status.enums.some((e) => e.name === name && e.template_name === "UnitResult");
 }
 
 /**

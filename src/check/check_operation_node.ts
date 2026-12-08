@@ -98,9 +98,8 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			return false;
 		}
 		// A value-less result (`UnitResult`, the `out ! E` type): `close()!`
-		// propagates and yields NOTHING — allowed only in a unit-result
-		// function (there is no value to yield or return).
-		const left_has_payload = !!ok_case?.params[0];
+		// propagates and yields nothing, in any fallible function — the
+		// failure becomes the enclosing result's `fail`, whatever its ok type.
 		let enclosing: FunctionNode | null = null;
 		for (let i = status.stack.length - 1; i >= 0; i--) {
 			if (status.stack[i].node_type === "func") {
@@ -168,14 +167,6 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		propagated.type_args = ok_case?.params[0]?.type.type_args;
 		propagated.is_ref = ok_case?.params[0]?.type.is_ref;
 		propagated.is_nullable = ok_case?.params[0]?.type.is_nullable;
-		if (!left_has_payload && !enclosing.unit_result) {
-			add_error(
-				status,
-				`a value-less result cannot propagate into a function that returns a value — discard it with 'var _ =' or propagate in an 'out ! E' function`,
-				op.start,
-			);
-			return false;
-		}
 		op.type = propagated;
 		op.coalesce_ok_field = ok_case?.params[0]?.name;
 		op.propagate_fail_field = fail_case.params[0].name;

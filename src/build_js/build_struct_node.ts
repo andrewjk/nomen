@@ -87,7 +87,7 @@ function emit_method(
 	emit(status, `function ${label ?? user_method_label(struct, func)}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
-	emit_function_statements(func.statements, status);
+	emit_function_statements(func.statements, status, func);
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;

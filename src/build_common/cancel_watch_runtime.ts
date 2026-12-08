@@ -101,7 +101,7 @@ static void *__nomen_cwatch_main(void *arg) {
 		}
 		if (stuck) {
 			fprintf(stderr,
-				"error: task '%s' was cancelled but has not stopped after %lld ms, and something is waiting for it - check Task.current_cancelled() in its long-running loops (NOMEN_CANCEL_GRACE_MS sets the wait)\\n",
+				"error: task '%s' was cancelled but has not stopped after %lld ms, and something is waiting for it - call Task.check_cancelled()! (or check Task.current_cancelled()) in its long-running loops (NOMEN_CANCEL_GRACE_MS sets the wait)\\n",
 				stuck, __nomen_cwatch_grace);
 			abort();
 		}

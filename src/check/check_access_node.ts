@@ -592,6 +592,51 @@ function materialize_mono_struct(type: Type, status: CheckStatus): StructNode | 
 	return status.structs.find((s) => s.name === mono_name);
 }
 
+/**
+ * After the whole program is checked: a static called on a bare generic
+ * (`Task.check_cancelled()`) runs as any mono's copy of the method, so
+ * instantiate one (every type param `int`) only when the program has none.
+ * Deciding at the end keeps it independent of check order — a
+ * `Coroutine.set_cooperative()` above the first `Coroutine(...)` finds that
+ * spawn's mono.
+ */
+export function materialize_static_monos(status: CheckStatus): void {
+	for (const name of static_mono_requests) ensure_static_mono(name, status);
+}
+
+// Per check() run (begin_static_mono_requests): the checker clones its
+// status for nested bodies, so the requests live here instead.
+let static_mono_requests = new Set<string>();
+
+/** Start a fresh request set; returns a function that restores the previous one. */
+export function begin_static_mono_requests(): () => void {
+	const saved = static_mono_requests;
+	static_mono_requests = new Set();
+	return () => {
+		static_mono_requests = saved;
+	};
+}
+
+function ensure_static_mono(name: string, status: CheckStatus): void {
+	const generic = status.structs.findLast((s) => s.name === name);
+	if (!generic?.is_generic) return;
+	const source = generic.source_name ?? generic.name;
+	// The backends resolve the call to any `Name_…` mono (build_access_node),
+	// so the same test decides whether one is needed.
+	if (
+		status.structs.some(
+			(s) => !s.is_generic && (s.generic_name === source || s.name.startsWith(`${name}_`)),
+		)
+	) {
+		return;
+	}
+	monomorphize(
+		generic,
+		generic.type_params.map(() => new Type("int")),
+		status,
+	);
+}
+
 function check_access_field_node(
 	target_type: Type,
 	target: BaseNode,
@@ -1347,6 +1392,22 @@ export function check_access_function_node(
 			node.start,
 		);
 		return false;
+	}
+	// A static called on a bare generic (`Task.check_cancelled()`) runs as
+	// some mono's copy of the method — the backends pick any instantiated
+	// one. Record it; materialize_static_monos supplies one at the end of
+	// checking if the program has none.
+	// Not from inside a generic body (Task's own methods): that body only
+	// runs as a mono's copy, which names its own mono.
+	const in_generic_body = status.stack.some((n) => {
+		if (n.node_type !== "func") return false;
+		const owner = (n as FunctionNode).scope as StructNode | undefined;
+		return (
+			!!(n as FunctionNode).is_generic || (owner?.node_type === "struct" && !!owner.is_generic)
+		);
+	});
+	if (receiver_is_type_name && !target_type.type_args?.length && !in_generic_body) {
+		static_mono_requests.add(target_type.name);
 	}
 
 	// `List<T>.copy()` deep-copies by copying each element by value (mv
