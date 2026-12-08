@@ -405,6 +405,58 @@ controls at runtime) wants generation-checked views: reuse the
 view whose owner is gone is detected at use instead of pointing at freed
 state. Split out of the on_click work (2026-10-20).
 
+## Borrowed-or-owned string fields need multi-source view returns
+
+The allmark port wants node text fields like Zig's: a slice of the source
+that allocates only when the text is decoded, unescaped or joined (Zig
+parses the corpus in 0.25 ms, nomen C in 0.55 ms). In nomen that is
+`content_start` / `content_len` plus an owned `content` per field, each
+read sliced by hand. The ask was a System type (`SpanOrOwned`) holding a
+`(start, len)` span into a buffer the user names or an owned `string`, with
+`set_span`, `set_owned(mv string)`, `is_owned`, a read that takes the
+buffer and returns a `view string`, and a teardown that frees only the
+owned arm.
+
+**It can't be written as library code today.** A returned view may borrow
+only from `self`; the call site ties it to the receiver
+(check_return_node.ts). The read returns from the buffer (span arm) or from
+the field's own string (owned arm), so whichever one isn't `self` is a
+view of a parameter and is rejected. That holds for a method on the
+field, a method on the buffer's owner, and a free function.
+
+**Tried and dropped (2026-12-08):** a `TextStore` that owned the source and
+every owned piece, with copyable `TextRef`s (span or piece index) and a
+`self`-rooted `read`. It checks, but it changes the design: owned text
+lives until the store is destroyed, not freed per field. Worse for a
+parser, `own` is a mutation of the store, so each allocation invalidates
+every view from the store, the parser's view of the source included, in
+the middle of a scan. Hand-rolled `(start, len)` doesn't have that problem.
+It was no safer (a ref read against the wrong store is only a runtime
+bounds panic) and likely no faster (a call, a branch and a bounds check per
+read).
+
+**Proposed design:** let a function declare that its returned view borrows
+from several parameters, and have the call site treat the result as
+borrowed from all of the matching arguments, so mutating or reassigning
+any of them invalidates it. For example (syntax open):
+
+```
+pub func read = (view string buf, SpanOrOwned s, out view string from buf, s)
+```
+
+The body check accepts a return whose borrow roots at any listed parameter.
+With that, `SpanOrOwned` is ordinary library code in the shape asked for: an
+owned `string` arm plus a span arm, a free `read(buf, field)`, and the
+field's own destructor freeing only the owned arm.
+
+**Checking the buffer (open question):** catching a span read against the
+wrong buffer at compile time per instance needs region-style typing (a
+span's type names the binding it came from). A phantom type parameter (as
+`ArenaRef<T>` does) separates buffer _types_ only, and costs every user a
+tag type. A runtime buffer id in each span (one compare per read) is the
+cheap option; `Arena` has the same gap (an `ArenaRef` from arena A used on
+arena B), so one answer could cover both.
+
 ## Bounds-contract discharge residuals (indexed reads and element borrows)
 
 `List.at`'s parameter contract (`i >= 0 && i < self.length`) is verified at
