@@ -446,11 +446,21 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   `out: self.items.length += 1` that also shrinks `self.other` passes,
   and callers keep `self.other`'s facts (any declared effect on a
   parameter marks it as declared). Raw (`#raw`) bodies are trusted.
+  An undeclared method's effect on a readonly field is inferred from its
+  body (a store or a `self.m()` call that writes it), and only for direct
+  fields of the receiver; a readonly field deeper in the path is dropped.
   Replacing the list outright (`self.items = List<int>()`) counts as an
   unknown change, not `= 0`. Amounts must be integer literals. Also open:
   effects on trait methods (a trait call doesn't apply its conformer's
   effects), and `record_fresh_list_length` still names the library
   containers for the fresh = 0 fact.
+- **Length-only fact storage**: field effects and the undeclared-call
+  rule work for any integer field, but a bare container variable still
+  keeps its length facts on the variable itself (`known_length` and its
+  own bound arrays, read as `.length` / `.count`), so only those two
+  fields get exact values on a bare local. Moving exact values to
+  ordinary path facts (`xs.length == 3`) would remove the last field-name
+  check in `change_field`.
 - **Exactness after a floor effect**: `push` declares `+= 1` (a floor),
   so after `xs.push(1)` the caller knows `xs.length >= 1`, not `== 1`.
   An out-of-bounds literal index after pushes ("push, at(1)") now reads

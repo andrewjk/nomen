@@ -19,11 +19,20 @@ import { expr_to_string, type LengthChange } from "./utils/flow_bounds.ts";
  * Abstract state of one declared target (`self.length`) at a program point,
  * relative to its value on entry: `lo` is the minimum net change (−Infinity
  * when unknown), `eq` an expression the value is known to equal (from
- * `self.length = n`), and `snaps` the locals holding the target's value
- * plus an offset, as a minimum net change (`var idx = self.length - 1`).
- * `null` is an unreachable point.
+ * `self.length = n`), and `snaps` the locals holding at least the target's
+ * value plus an offset, as a minimum net change (`var idx = self.length -
+ * 1`; `nonneg` when the local is known >= 0, so doubling it only grows it).
+ * `max` holds upper bounds a branch condition proved on locals
+ * (`if new_cap == 0`), so a literal store that can only raise the local
+ * keeps its snapshot. `null` is an unreachable point.
  */
-type State = { lo: number; eq?: string; snaps: Map<string, number> } | null;
+type Snap = { lo: number; nonneg: boolean };
+type State = {
+	lo: number;
+	eq?: string;
+	snaps: Map<string, Snap>;
+	max?: Map<string, number>;
+} | null;
 
 interface Ctx {
 	target: string;
@@ -41,7 +50,8 @@ interface Ctx {
  * makes the change unknown. Panicking paths need not meet it.
  */
 export default function check_length_effects(func: FunctionNode, status: CheckStatus) {
-	if (!func.length_effects?.length || !func.has_body || func.is_foreign) return;
+	if (!func.has_body || func.is_foreign) return;
+	if (!func.length_effects?.length) return;
 	for (const effect of func.length_effects) {
 		const target = expr_to_string(effect.left_value);
 		if (!target) continue;
@@ -91,16 +101,16 @@ function describe(lo: number, target: string): string {
 function join(a: State, b: State): State {
 	if (!a) return b && copy(b);
 	if (!b) return copy(a);
-	const snaps = new Map<string, number>();
+	const snaps = new Map<string, Snap>();
 	for (const [k, v] of a.snaps) {
 		const w = b.snaps.get(k);
-		if (w !== undefined) snaps.set(k, Math.min(v, w));
+		if (w !== undefined) snaps.set(k, { lo: Math.min(v.lo, w.lo), nonneg: v.nonneg && w.nonneg });
 	}
 	return { lo: Math.min(a.lo, b.lo), eq: a.eq === b.eq ? a.eq : undefined, snaps };
 }
 
 function copy(s: State): State {
-	return s && { lo: s.lo, eq: s.eq, snaps: new Map(s.snaps) };
+	return s && { lo: s.lo, eq: s.eq, snaps: new Map(s.snaps), max: s.max && new Map(s.max) };
 }
 
 function unknown(s: State): State {
@@ -197,7 +207,7 @@ function walk(node: BaseNode, st: State, ctx: Ctx): State {
 			const n = node as IfElseNode;
 			st = walk(n.condition, st, ctx);
 			if (!st) return null;
-			const a = n.if_branch ? walk(n.if_branch, copy(st), ctx) : copy(st);
+			const a = n.if_branch ? walk(n.if_branch, with_max(n.condition, st), ctx) : copy(st);
 			const b = n.else_branch ? walk(n.else_branch, copy(st), ctx) : copy(st);
 			return join(a, b);
 		}
@@ -253,8 +263,13 @@ function walk(node: BaseNode, st: State, ctx: Ctx): State {
 			const name = (n as unknown as { name?: string }).name;
 			if (name) {
 				const off = value ? target_offset(value, ctx) : undefined;
-				if (off !== undefined && st.lo !== -Infinity) st.snaps.set(name, st.lo + off);
-				else st.snaps.delete(name);
+				if (off !== undefined && st.lo !== -Infinity) {
+					const field = ctx.target.slice(ctx.target.lastIndexOf(".") + 1);
+					st.snaps.set(name, { lo: st.lo + off, nonneg: off >= 0 && NON_NEGATIVE.has(field) });
+				} else {
+					st.snaps.delete(name);
+				}
+				st.max?.delete(name);
 			}
 			return st;
 		}
@@ -265,7 +280,8 @@ function walk(node: BaseNode, st: State, ctx: Ctx): State {
 			const lhs = expr_to_string(n.left_value);
 			if (lhs === ctx.target) return assign_target(n, st, ctx);
 			if (lhs !== undefined) {
-				st.snaps.delete(lhs);
+				if (!keeps_snapshot(n, lhs, st)) st.snaps.delete(lhs);
+				st.max?.delete(lhs);
 				// Replacing an owner of the target (`self.items = …`).
 				if (ctx.target.startsWith(`${lhs}.`)) return unknown(st);
 			}
@@ -277,6 +293,56 @@ function walk(node: BaseNode, st: State, ctx: Ctx): State {
 	const changes = (node as { length_changes?: LengthChange[] }).length_changes;
 	if (st && changes) st = apply_changes(changes, st, ctx);
 	return st;
+}
+
+/** Integer fields that are never negative (as flow_bounds assumes). */
+const NON_NEGATIVE = new Set(["length", "cap", "count", "size"]);
+
+/**
+ * The if-branch state, with the upper bound its condition proves on a
+ * snapshot local (`x == c`, `x <= c`, `x < c`).
+ */
+function with_max(cond: BaseNode, st: State): State {
+	const out = copy(st);
+	if (!out || cond.node_type !== "op") return out;
+	const op = cond as OperationNode;
+	const name = expr_to_string(op.left_value);
+	const r = expr_to_string(op.right_value);
+	if (!name || !out.snaps.has(name) || r === undefined || !/^-?\d+$/.test(r)) return out;
+	const c = parseInt(r, 10);
+	const max = op.op === "==" || op.op === "<=" ? c : op.op === "<" ? c - 1 : undefined;
+	if (max === undefined) return out;
+	(out.max ??= new Map()).set(name, max);
+	return out;
+}
+
+/**
+ * Whether a store to snapshot local `lhs` can only raise it, so it still
+ * holds at least the snapshot: `x += c` (c >= 0), `x *= c` / `x = x * c`
+ * (c >= 1, x >= 0), or a literal at least the branch-proved maximum of x.
+ */
+function keeps_snapshot(n: AssignmentNode, lhs: string, st: State): boolean {
+	const snap = st?.snaps.get(lhs);
+	if (!snap) return false;
+	const lit = (node: BaseNode) => {
+		const v = expr_to_string(node);
+		return v !== undefined && /^\d+$/.test(v) ? parseInt(v, 10) : undefined;
+	};
+	const k = lit(n.right_value);
+	if (n.operator === "+=") return k !== undefined;
+	if (n.operator === "*=") return k !== undefined && k >= 1 && snap.nonneg;
+	if (n.operator !== undefined) return false;
+	if (k !== undefined) {
+		const max = st?.max?.get(lhs);
+		return max !== undefined && k >= max;
+	}
+	const rhs = n.right_value;
+	if (rhs.node_type === "op" && (rhs as OperationNode).op === "*") {
+		const op = rhs as OperationNode;
+		const c = lit(op.right_value);
+		return expr_to_string(op.left_value) === lhs && c !== undefined && c >= 1 && snap.nonneg;
+	}
+	return false;
 }
 
 function assign_target(n: AssignmentNode, st: State, ctx: Ctx): State {
@@ -294,7 +360,7 @@ function assign_target(n: AssignmentNode, st: State, ctx: Ctx): State {
 	if (off !== undefined) return { lo: st.lo + off, snaps: st.snaps };
 	if (rhs.node_type === "value") {
 		const snap = st.snaps.get((rhs as ValueNode).value);
-		if (snap !== undefined) return { lo: snap, eq, snaps: st.snaps };
+		if (snap !== undefined) return { lo: snap.lo, eq, snaps: st.snaps };
 	}
 	return { lo: -Infinity, eq, snaps: st.snaps };
 }
@@ -303,7 +369,7 @@ function apply_changes(changes: LengthChange[], st: State, ctx: Ctx): State {
 	if (!st) return null;
 	for (const c of changes) {
 		if (c.under) {
-			if (ctx.target.startsWith(`${c.path}.`)) st = unknown(st);
+			if (ctx.target.startsWith(`${c.path}.`) && !c.kept?.includes(ctx.target)) st = unknown(st);
 			continue;
 		}
 		if (c.path !== ctx.target) continue;

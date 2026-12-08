@@ -364,4 +364,41 @@ pub func main = () {
 		const errors = compile_module(input);
 		expect(errors.some((e) => e.message.includes("Length effect not met"))).toBe(true);
 	});
+
+	test("a readonly field keeps its facts across a method that never writes it", () => {
+		const input = `
+mv struct Pool {
+    readonly size = 0
+
+    pub func touch = (ref self) {
+    }
+
+    pub func reset = (ref self) {
+        self.size = 0
+    }
+
+    pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+        return i
+    }
+}
+
+func run = (ref Pool p) {
+    if p.size > 0 {
+        p.touch()
+        Console.write("\\{p.get(0)}")   // OK — touch never writes size
+        p.reset()
+        Console.write("\\{p.get(0)}")   // Error: Parameter constraint cannot be verified
+    }
+}
+
+pub func main = () {
+    var p = Pool()
+    run(ref p)
+}
+`;
+		const errors = compile_module(input);
+		expect(errors.length).toBe(1);
+		expect(errors[0].message).toContain("cannot be verified");
+		expect(errors[0].line).toBe(23);
+	});
 });

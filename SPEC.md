@@ -643,11 +643,49 @@ effect; a boolean term is a condition on the result:
 - `out: xs.length -= 1` — the effect on a `ref` parameter `xs`
 
 `+= k` and `-= k` promise a floor: afterwards the length is at least
-before + k. At the call site every lower bound on the length shifts by k,
-and a shrink also drops facts that compared other values against the old
-length. A `ref self` method or `ref` parameter that declares no effect may
-change the length by any amount, so every length fact on it is dropped.
+before + k, and it may be any amount higher. At the call site every lower
+bound on the length shifts by k and every upper bound is dropped; a shrink
+also drops facts that compared other values against the old length. A
+`ref self` method or `ref` parameter that declares no effect may change
+any of its fields by any amount, so every fact on its fields is dropped.
 `out` with no return type (`out:`) carries effects only.
+
+Effects work on any integer field, not just `length`: a container that
+counts with `self.extent` declares `out: self.extent += 1`, and its
+constraints (`i < self.extent`) keep their facts across the call.
+
+A `const` field never changes after construction, so no call affects its
+facts. A `readonly` field changes only through its own struct's methods,
+so a method that declares no effect on it keeps the caller's facts unless
+its body writes the field (directly, or by calling another method on
+`self` that does). Making a counter `readonly` means only the methods that
+change it lose the caller's facts:
+
+```
+mv struct Pool {
+    readonly size = 0
+
+    pub func touch = (ref self) {
+    }
+
+    pub func reset = (ref self) {
+        self.size = 0
+    }
+
+    pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+        return i
+    }
+}
+
+func run = (ref Pool p) {
+    if p.size > 0 {
+        p.touch()
+        Console.write("\{p.get(0)}")   // OK — touch never writes size
+        p.reset()
+        Console.write("\{p.get(0)}")   // Error: Parameter constraint cannot be verified
+    }
+}
+```
 
 ```
 mv struct Bag {

@@ -2,6 +2,7 @@ import { mono_type_name } from "../../build_common/mono_name.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
@@ -876,31 +877,28 @@ export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is
  * are skipped (their facts die by entry shadowing on the reassignment
  * itself).
  */
-export function invalidate_token_facts(token: string, status: CheckStatus) {
-	const re = new RegExp(`\\b${token}\\b`);
+export function invalidate_token_facts(token: string, status: CheckStatus, lower_only = false) {
+	const re = new RegExp(`\\b${token.replace(/[.]/g, "\\.")}\\b`);
 	const scrub = (arr?: string[]): string[] | undefined => {
 		if (!arr) return arr;
 		const out = arr.filter((e) => !re.test(e));
 		return out.length === arr.length ? arr : out.length > 0 ? out : undefined;
 	};
+	const upper = (arr?: string[]) => (lower_only ? arr : scrub(arr));
 	for (const v of status.values) {
 		if (v.name === token) continue;
-		const hit =
-			(v.upper_bound_exprs && v.upper_bound_exprs.some((e) => re.test(e))) ||
-			(v.lower_bound_exprs && v.lower_bound_exprs.some((e) => re.test(e))) ||
-			(v.upper_bound_inclusive_exprs && v.upper_bound_inclusive_exprs.some((e) => re.test(e))) ||
-			(v.lower_bound_inclusive_exprs && v.lower_bound_inclusive_exprs.some((e) => re.test(e)));
-		if (!hit) continue;
-		v.upper_bound_exprs = scrub(v.upper_bound_exprs);
+		v.upper_bound_exprs = upper(v.upper_bound_exprs);
 		v.lower_bound_exprs = scrub(v.lower_bound_exprs);
-		v.upper_bound_inclusive_exprs = scrub(v.upper_bound_inclusive_exprs);
+		v.upper_bound_inclusive_exprs = upper(v.upper_bound_inclusive_exprs);
 		v.lower_bound_inclusive_exprs = scrub(v.lower_bound_inclusive_exprs);
-		if (v.upper_bound_expr && re.test(v.upper_bound_expr)) v.upper_bound_expr = undefined;
+		if (!lower_only && v.upper_bound_expr && re.test(v.upper_bound_expr)) {
+			v.upper_bound_expr = undefined;
+		}
 		if (v.lower_bound_expr && re.test(v.lower_bound_expr)) v.lower_bound_expr = undefined;
 		if (v.path_bounds) {
 			for (const pb of v.path_bounds.values()) {
-				pb.upper = scrub(pb.upper);
-				pb.upper_inclusive = scrub(pb.upper_inclusive);
+				pb.upper = upper(pb.upper);
+				pb.upper_inclusive = upper(pb.upper_inclusive);
 				pb.lower = scrub(pb.lower);
 				pb.lower_inclusive = scrub(pb.lower_inclusive);
 			}
@@ -1730,16 +1728,27 @@ function shift_lower_bounds(arr: string[] | undefined, k: number): string[] | un
 }
 
 /**
- * Apply one length change to the facts on `path`'s `field` (`xs.length`,
- * `self.items.count`): `k` shifts every lower bound derived before the
- * call (undefined = may change by any amount: every fact dies), and
- * `floor` / `exact` record what the declaration promises afterwards.
+ * Apply one change to the facts on `path`'s integer `field` (`xs.length`,
+ * `self.items.count`, `bag.extent`). `k` is a declared floor shift: the
+ * field ends at least k above where it started, and may end anywhere
+ * higher (undefined = it may change by any amount: every fact dies).
+ * `set_to` is a declared new value.
  *
- * Bare-variable receivers keep an exact `known_length` (locals only: a
- * global's length can change behind the caller's back through any opaque
- * callee). Field paths and globals keep guard facts only.
+ * - The field's own lower bounds shift by k (symbolic ones die on a
+ *   shrink); its upper bounds die, since a floor never caps growth.
+ * - Other values' facts against the field: lower bounds (`n >= xs.length`)
+ *   die, since the field may grow; upper bounds (`i < xs.length`) die only
+ *   on a possible shrink.
+ * - Snapshot aliases (`var n = xs.length`) stop standing for the field
+ *   (their own facts about the old value stay).
+ *
+ * A bare container variable keeps its LENGTH facts on the variable itself
+ * (`known_length`, and the variable's own bound arrays — the evaluator
+ * reads them as `.length` / `.count`), so those are only touched for
+ * `length` / `count` on a bare receiver. Exact values are kept for locals
+ * only: a global's length can change behind the caller's back.
  */
-function change_length(
+function change_field(
 	path: string,
 	field: string,
 	k: number | undefined,
@@ -1749,41 +1758,40 @@ function change_length(
 	const dotted = path.includes(".");
 	const decl = status.values.findLast((v) => v.name === (dotted ? path.split(".")[0] : path));
 	if (!decl) return;
-	const exact = !dotted && !decl.is_global;
+	const on_decl = !dotted && (field === "length" || field === "count");
+	const exact = on_decl && !decl.is_global;
 	const len_path = `${path}.${field}`;
 	const prior = exact ? decl.known_length : undefined;
-	if (exact) decl.known_length = undefined;
+	if (on_decl) decl.known_length = undefined;
 
 	const shift = (arr?: string[]) => (k === undefined ? undefined : shift_lower_bounds(arr, k));
 	const lower_range = (r: number | undefined) =>
 		k === undefined || r === undefined ? undefined : r + k >= 1 ? r + k : undefined;
-	if (k !== 0) {
-		if (!dotted) {
-			decl.lower_bound_exprs = shift(decl.lower_bound_exprs);
-			decl.lower_bound_inclusive_exprs = shift(decl.lower_bound_inclusive_exprs);
-			decl.lower_bound_expr = undefined;
-			decl.range_lower = lower_range(decl.range_lower);
-		}
-		const pb = decl.path_bounds?.get(len_path);
-		if (pb) {
-			pb.lower = shift(pb.lower);
-			pb.lower_inclusive = shift(pb.lower_inclusive);
-			pb.range_lower = lower_range(pb.range_lower);
-		}
-		// Others' facts against the length (`i < xs.length`) survive growth
-		// only; snapshot aliases (`var n = xs.length`) hold the OLD length,
-		// whose lower bounds the length itself no longer obeys after a shrink.
-		if (k === undefined || k < 0) {
-			invalidate_token_facts(len_path, status);
-			for (const v of status.values) {
-				if (v.alias_of && v.alias_of.startsWith(`${path}.`)) {
-					v.lower_bound_exprs = shift(v.lower_bound_exprs);
-					v.lower_bound_inclusive_exprs = shift(v.lower_bound_inclusive_exprs);
-					v.lower_bound_expr = undefined;
-					v.range_lower = lower_range(v.range_lower);
-				}
-			}
-		}
+	if (on_decl) {
+		decl.lower_bound_exprs = shift(decl.lower_bound_exprs);
+		decl.lower_bound_inclusive_exprs = shift(decl.lower_bound_inclusive_exprs);
+		decl.lower_bound_expr = undefined;
+		decl.range_lower = lower_range(decl.range_lower);
+		decl.upper_bound_exprs = undefined;
+		decl.upper_bound_inclusive_exprs = undefined;
+		decl.upper_bound_expr = undefined;
+		decl.range_upper = undefined;
+	}
+	const pb = decl.path_bounds?.get(len_path);
+	if (pb) {
+		pb.lower = shift(pb.lower);
+		pb.lower_inclusive = shift(pb.lower_inclusive);
+		pb.range_lower = lower_range(pb.range_lower);
+		pb.upper = undefined;
+		pb.upper_inclusive = undefined;
+		pb.range_upper = undefined;
+	}
+	invalidate_token_facts(len_path, status, k !== undefined && k >= 0);
+	// A snapshot (`const n = xs.length`) still holds the OLD value: its own
+	// facts stay true of it, but it no longer equals the field, so the link
+	// that lets its facts stand for the field's is cut.
+	for (const v of status.values) {
+		if (v.alias_of === len_path) v.alias_of = undefined;
 	}
 
 	if (set_to?.literal !== undefined && exact) {
@@ -1794,11 +1802,7 @@ function change_length(
 		set_to?.literal ??
 		set_to?.expr ??
 		(prior !== undefined && k !== undefined ? prior + k : undefined);
-	if (floor === undefined) {
-		// An exact length that keeps its value stays exact (`+= 0`).
-		if (k === 0 && prior !== undefined) decl.known_length = prior;
-		return;
-	}
+	if (floor === undefined) return;
 	const bound = typeof floor === "number" ? String(Math.max(0, floor)) : floor;
 	apply_bounds(new OperationNode(0, ">=", string_to_node(len_path), string_to_node(bound)), status);
 	if (set_to) {
@@ -1806,8 +1810,8 @@ function change_length(
 			new OperationNode(0, "<=", string_to_node(len_path), string_to_node(bound)),
 			status,
 		);
-		// The length now EQUALS `bound`: whatever was bounded by it is
-		// bounded by the length too (`i < n` gives `i < xs.length`).
+		// The field now EQUALS `bound`: whatever was bounded by it is
+		// bounded by the field too (`i < n` gives `i < xs.length`).
 		if (typeof floor === "string") {
 			for (const v of status.values) {
 				if (v.upper_bound_exprs?.includes(bound) && !v.upper_bound_exprs.includes(len_path)) {
@@ -1846,6 +1850,7 @@ export function apply_length_effects(
 			type: { is_ref?: boolean };
 		}[];
 		length_effects?: import("../../nodes/AssignmentNode.ts").default[];
+		statements?: BaseNode[];
 	},
 	self_path: string | undefined,
 	args: BaseNode[],
@@ -1896,14 +1901,14 @@ export function apply_length_effects(
 		const len_path = `${path}.${field}`;
 		if (effect.operator === undefined) {
 			const expr = lit === undefined ? expr_to_string(amount, status) : undefined;
-			change_length(path, field, undefined, status, { literal: lit, expr });
+			change_field(path, field, undefined, status, { literal: lit, expr });
 			changes.push({ path: len_path, set: lit !== undefined ? String(lit) : expr });
 		} else if (lit === undefined) {
-			change_length(path, field, undefined, status);
+			change_field(path, field, undefined, status);
 			changes.push({ path: len_path });
 		} else {
 			const k = effect.operator === "-=" ? -lit : lit;
-			change_length(path, field, k, status);
+			change_field(path, field, k, status);
 			changes.push({ path: len_path, k });
 		}
 	}
@@ -1911,11 +1916,24 @@ export function apply_length_effects(
 	for (const name of ref_params) {
 		if (declared.has(name)) continue;
 		const path = param_paths.get(name)!;
-		for (const len_path of length_paths_under(path, status)) {
+		const under = field_paths_under(path, status);
+		// The enclosing function's own declared targets matter to its body
+		// check (check_length_effects) even when no fact mentions them.
+		const targets = (status.current_function?.length_effects ?? [])
+			.map((e) => expr_to_string(e.left_value))
+			.filter((t): t is string => !!t);
+		const kept = unchanged_fields(
+			path,
+			[...under, ...targets],
+			name === "self" ? func : undefined,
+			status,
+		);
+		for (const len_path of under) {
+			if (kept.has(len_path)) continue;
 			const dot = len_path.lastIndexOf(".");
-			change_length(len_path.slice(0, dot), len_path.slice(dot + 1), undefined, status);
+			change_field(len_path.slice(0, dot), len_path.slice(dot + 1), undefined, status);
 		}
-		changes.push({ path, under: true });
+		changes.push({ path, under: true, kept: [...kept] });
 	}
 	if (call) call.length_changes = changes.length > 0 ? changes : undefined;
 }
@@ -1926,29 +1944,207 @@ export function apply_length_effects(
  * declared floor shift, `set` a declared new value, neither an unknown
  * change, and `under` an undeclared mutation of everything under `path`.
  */
-export type LengthChange = { path: string; k?: number; set?: string; under?: boolean };
+export type LengthChange = {
+	path: string;
+	k?: number;
+	set?: string;
+	under?: boolean;
+	/** For `under`: the paths the call provably leaves alone. */
+	kept?: string[];
+};
 
 /**
- * Every `.length` / `.count` path at or under `path` that some fact
- * mentions (`bag.length`, `bag.items.length`): what an undeclared mutator
- * of `path` may have changed.
+ * Every field path under `path` that some fact mentions (`bag.extent`,
+ * `bag.items.length`), plus the receiver's own `length` / `count`: what an
+ * undeclared mutator of `path` may have changed.
  */
-function length_paths_under(path: string, status: CheckStatus): Set<string> {
+function field_paths_under(path: string, status: CheckStatus): Set<string> {
 	const out = new Set([`${path}.length`, `${path}.count`]);
 	const escaped = path.replace(/[.]/g, "\\.");
-	const re = new RegExp(`\\b${escaped}(?:\\.\\w+)*\\.(?:length|count)\\b`, "g");
-	const scan = (arr?: string[]) => {
-		for (const e of arr ?? []) for (const m of e.matchAll(re)) out.add(m[0]);
+	const re = new RegExp(`\\b${escaped}(?:\\.\\w+)+`, "g");
+	const scan = (arr?: (string | undefined)[]) => {
+		for (const e of arr ?? []) if (e) for (const m of e.matchAll(re)) out.add(m[0]);
 	};
 	for (const v of status.values) {
 		scan(v.upper_bound_exprs);
 		scan(v.upper_bound_inclusive_exprs);
 		scan(v.lower_bound_exprs);
 		scan(v.lower_bound_inclusive_exprs);
-		if (v.alias_of) scan([v.alias_of]);
+		scan([v.upper_bound_expr, v.lower_bound_expr, v.alias_of]);
 		if (v.path_bounds) scan([...v.path_bounds.keys()]);
 	}
+	// A const field never changes after construction; a missing field has
+	// nothing to lose.
+	for (const p of [...out]) {
+		const kind = field_kind(p, status);
+		if (kind === "const" || kind === "none") out.delete(p);
+	}
 	return out;
+}
+
+/**
+ * The field paths under `path` (among `candidates`) that an undeclared
+ * call provably leaves alone: const fields, and — when the call is a
+ * method of the receiver's own struct (`callee`) — readonly fields its body
+ * never changes. Only a readonly field's own struct's methods can write
+ * it, so for `self.nkeys.cap` that means: no store to `self.nkeys` or the
+ * field itself, no call on `self.nkeys` to a Buffer method that writes
+ * `cap`, no plain call taking `self.nkeys` as an argument, and the same for
+ * every method it calls on `self`. Raw blocks are trusted, as elsewhere.
+ */
+function unchanged_fields(
+	path: string,
+	candidates: Iterable<string>,
+	callee: { statements?: BaseNode[] } | undefined,
+	status: CheckStatus,
+): Set<string> {
+	const out = new Set<string>();
+	const struct = struct_at_path(path, status);
+	for (const p of candidates) {
+		if (!p.startsWith(`${path}.`)) continue;
+		const kind = field_kind(p, status);
+		if (kind === "const") out.add(p);
+		else if (kind === "readonly" && callee && struct) {
+			const rel = p.slice(path.length + 1).split(".");
+			if (!method_writes(callee, rel, struct, status, new Set())) out.add(p);
+		}
+	}
+	return out;
+}
+
+type StructLike = {
+	name: string;
+	fields: import("../../nodes/DeclarationNode.ts").default[];
+	functions: { name: string; statements?: BaseNode[] }[];
+};
+
+function find_struct(
+	type: import("../../nodes/Type.ts").default | undefined,
+	status: CheckStatus,
+): StructLike | undefined {
+	if (!type) return undefined;
+	return (
+		(type.is_array ? status.structs.find((s) => s.name === "Array") : undefined) ??
+		status.structs.find((s) => s.name === type.name) ??
+		(type.type_args?.length
+			? status.structs.find((s) => s.name === mono_type_name(type))
+			: undefined)
+	);
+}
+
+/** The struct a dotted path's value is an instance of. */
+function struct_at_path(path: string, status: CheckStatus): StructLike | undefined {
+	const parts = path.split(".");
+	let type = status.values.findLast((v) => v.name === parts[0])?.type;
+	for (let i = 1; i < parts.length; i++) {
+		type = find_struct(type, status)?.fields.find((f) => f.name === parts[i])?.type;
+	}
+	return find_struct(type, status);
+}
+
+/**
+ * Whether a method of `struct` may change `self.<rel...>` (the last name a
+ * readonly field): see unchanged_fields. `rel` is the path below `self`.
+ */
+function method_writes(
+	func: { statements?: BaseNode[] },
+	rel: string[],
+	struct: StructLike,
+	status: CheckStatus,
+	seen: Set<unknown>,
+): boolean {
+	const key = `${rel.join(".")}`;
+	const seen_key = { func, key };
+	for (const s of seen as Set<{ func: unknown; key: string }>) {
+		if (s.func === func && s.key === key) return false;
+	}
+	seen.add(seen_key);
+	const target = `self.${key}`;
+	// `self`, `self.a`, `self.a.b`, … up to the field's owner.
+	const owners = rel.map((_, i) => ["self", ...rel.slice(0, i)].join("."));
+	const visit = (node: BaseNode): boolean => {
+		if (node.node_type === "func") return false;
+		if (node.node_type === "assign") {
+			const lhs = expr_to_string(
+				(node as import("../../nodes/AssignmentNode.ts").default).left_value,
+			);
+			// The field itself, or replacing one of its owners below self.
+			if (lhs === target || (lhs && owners.slice(1).includes(lhs))) return true;
+		}
+		const changes = (node as { length_changes?: LengthChange[] }).length_changes;
+		if (changes?.some((c) => c.path === target && !c.under)) return true;
+		if (node.node_type === "access") {
+			const access = node as AccessNode;
+			if (access.access.node_type === "access_func") {
+				const recv = expr_to_string(access.target);
+				const depth = recv ? owners.indexOf(recv) : -1;
+				if (depth >= 0) {
+					// A method on an owner: resolve it on the owner's struct and
+					// ask about the rest of the path below it.
+					let owner: StructLike | undefined = struct;
+					for (let i = 0; i < depth; i++) {
+						owner = find_struct(owner?.fields.find((f) => f.name === rel[i])?.type, status);
+					}
+					const name = (access.access as { name: string }).name;
+					const m = owner?.functions.find((f) => f.name === name);
+					if (!m) return true;
+					if (method_writes(m, rel.slice(depth), owner!, status, seen)) return true;
+				}
+			}
+		}
+		if (node.node_type === "func_call" || node.node_type === "access_func") {
+			// A call taking an owner (or something under it) as an
+			// argument may hand it to code that changes it.
+			for (const arg of (node as { params?: BaseNode[] }).params ?? []) {
+				const a = expr_to_string(arg);
+				if (a && owners.slice(1).some((o) => a === o || a.startsWith(`${o}.`))) return true;
+			}
+		}
+		for (const child of child_nodes(node)) if (visit(child)) return true;
+		return false;
+	};
+	return (func.statements ?? []).some(visit);
+}
+
+/**
+ * How the field at the end of a dotted path (`arr.length`, `b.s.extent`,
+ * `self.items.cap`) may change: `const` (never after construction),
+ * `readonly` (only through its own struct's methods), `var`, or `none`
+ * when the struct has no such field. undefined when the path's type
+ * doesn't resolve to a struct.
+ */
+export function field_kind(
+	path: string,
+	status: CheckStatus,
+): "const" | "readonly" | "var" | "none" | undefined {
+	const parts = path.split(".");
+	if (parts.length < 2) return undefined;
+	let type = status.values.findLast((v) => v.name === parts[0])?.type;
+	for (let i = 1; i < parts.length; i++) {
+		if (!type) return undefined;
+		const t = type;
+		// `Array<T>` is lowered to an array-kind type of T (`int[]`): its
+		// fields are Array's, whatever the element.
+		if (t.is_array) {
+			const array = status.structs.find((s) => s.name === "Array");
+			if (!array || i !== parts.length - 1) return undefined;
+			const field = array.fields.find((f) => f.name === parts[i]);
+			if (!field) return "none";
+			return field.declaration === "const" ? "const" : field.is_readonly ? "readonly" : "var";
+		}
+		const struct =
+			status.structs.find((s) => s.name === t.name) ??
+			(t.type_args?.length ? status.structs.find((s) => s.name === mono_type_name(t)) : undefined);
+		if (!struct) return undefined;
+		const field = struct.fields.find((f) => f.name === parts[i]);
+		if (!field) return "none";
+		if (i === parts.length - 1) {
+			if (field.declaration === "const") return "const";
+			return field.is_readonly ? "readonly" : "var";
+		}
+		type = field.type;
+	}
+	return undefined;
 }
 
 /** A numeric value pinned to one point (`var n = 2` / a const). */

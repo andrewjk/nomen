@@ -689,7 +689,7 @@ function parse_out_contract(func: FunctionNode, status: ParseStatus, effects_onl
 		) {
 			add_error(
 				status,
-				`An 'out' effect must be 'x.length += k', 'x.length -= k' or 'x.length = e'`,
+				`An 'out' effect must change a field: 'x.f += k', 'x.f -= k' or 'x.f = e'`,
 				effect.start,
 			);
 			continue;

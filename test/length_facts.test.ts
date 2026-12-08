@@ -563,3 +563,208 @@ describe("declared length effects are checked against the body", () => {
 		).toEqual([]);
 	});
 });
+
+describe("field effects are not tied to the name `length`", () => {
+	const shelf = (field: string, body: string) => `
+		mv struct Shelf {
+			mv items = List<int>()
+			var ${field} = 0
+			pub func put = (ref self, int v, out: self.${field} += 1) {
+				self.items.push(v)
+				self.${field} += 1
+			}
+			pub func clear = (ref self) {
+				self.${field} = 0
+			}
+			pub func get = (self, int i: i >= 0 && i < self.${field}, out int) {
+				return i
+			}
+		}
+		${body}
+	`;
+
+	for (const field of ["extent", "count", "size"]) {
+		test(`a declared effect on '${field}' shifts the caller's guard`, () => {
+			expect(
+				errors_of(
+					shelf(
+						field,
+						`var s = Shelf()
+						if s.${field} > 0 {
+							s.put(1)
+							var y = s.get(1)
+						}`,
+					),
+				),
+			).toEqual([]);
+		});
+
+		test(`an undeclared mutator drops a guard on '${field}'`, () => {
+			const errs = errors_of(
+				shelf(
+					field,
+					`var s = Shelf()
+					if s.${field} > 0 {
+						s.clear()
+						var y = s.get(0)
+					}`,
+				),
+			);
+			expect(errs.join(" ")).toContain("cannot be verified");
+		});
+
+		test(`an undeclared mutator drops a guard on a nested '${field}'`, () => {
+			const errs = errors_of(
+				shelf(
+					field,
+					`mv struct Box {
+						mv s = Shelf()
+					}
+					var b = Box()
+					if b.s.${field} > 0 {
+						b.s.clear()
+						var y = b.s.get(0)
+					}`,
+				),
+			);
+			expect(errs.join(" ")).toContain("cannot be verified");
+		});
+	}
+
+	// A floor effect never caps growth: an upper-bound guard on the field
+	// (`n >= xs.length`) can't survive a push.
+	test("a growth kills facts that bound the field from above", () => {
+		const errs = errors_of(`
+			func take = (int[] a, int i: i >= 0 && i < a.length, out int) {
+				return a.at(i)
+			}
+			var xs = List<int>()
+			xs.push(1)
+			const a = [1, 2, 3]
+			if xs.length < 3 {
+				xs.push(2)
+				var y = take(a, xs.length)
+			}
+		`);
+		expect(errs.join(" ")).toContain("cannot be verified");
+	});
+});
+
+describe("const and readonly fields under undeclared calls", () => {
+	test("an array's const length survives an undeclared set", () => {
+		expect(
+			errors_of(`
+			var v = Array<int>.with(0, 5)
+			v.set(2, 11)
+			var y = v.at(4)
+		`),
+		).toEqual([]);
+	});
+
+	const pool = (methods: string, body: string) => `
+		mv struct Pool {
+			readonly size = 0
+			pub func touch = (ref self, int v) {
+			}
+			pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+				return i
+			}
+			${methods}
+		}
+		${body}
+	`;
+
+	test("an undeclared call leaves a readonly field's facts alone", () => {
+		expect(
+			errors_of(
+				pool(
+					"",
+					`var p = Pool()
+					if p.size > 0 {
+						p.touch(1)
+						var y = p.get(0)
+					}`,
+				),
+			),
+		).toEqual([]);
+	});
+
+	test("an undeclared method that writes a readonly field drops its facts", () => {
+		const src = (methods: string, call: string) =>
+			pool(
+				methods,
+				`var p = Pool()
+				if p.size > 0 {
+					p.${call}
+					var y = p.get(0)
+				}`,
+			);
+		const shrink = `pub func shrink = (ref self) {
+					self.size = 0
+				}
+				pub func reset = (ref self) {
+					self.shrink()
+				}`;
+		expect(errors_of(src(shrink, "shrink()")).join(" ")).toContain("cannot be verified");
+		// Through another method on self.
+		expect(errors_of(src(shrink, "reset()")).join(" ")).toContain("cannot be verified");
+		// A declared effect is used as declared.
+		expect(
+			errors_of(
+				src(
+					`pub func add = (ref self, out: self.size += 1) {
+					self.size += 1
+				}`,
+					"add()",
+				),
+			),
+		).toEqual([]);
+	});
+
+	// Buffer.grow's shape: the new capacity starts at the old one and only
+	// ever rises (a literal for an empty buffer, doubling), so `+= 0` holds.
+	test("a local that only rises from a snapshot verifies a never-shrinks effect", () => {
+		const grow = (bump: string) =>
+			pool(
+				`pub func grow = (ref self, int needed, out: self.size += 0) {
+					if self.size >= needed {
+						return
+					}
+					var int next = self.size
+					if next == 0 {
+						next = 8
+					}
+					while next < needed; next ${bump} {}
+					self.size = next
+				}`,
+				"",
+			);
+		expect(errors_of(grow("*= 2"))).toEqual([]);
+		expect(errors_of(grow("-= 1")).join(" ")).toContain("may shrink by any amount");
+	});
+});
+
+describe("snapshots of a changed field", () => {
+	// `const h = l.head` holds the old value: a call that changes `l.head`
+	// cuts the link but leaves h's own facts (lru.nm's `head_id`).
+	test("a snapshot keeps its own facts when the field changes", () => {
+		expect(
+			errors_of(`
+			func need = (int i: i >= 0) {
+			}
+			mv struct L {
+				var head = 0
+				pub func touch = (ref self) {
+					self.head = -5
+				}
+			}
+			var l = L()
+			const h = l.head
+			if h >= 0 {
+				l.touch()
+				need(h)
+			}
+		`),
+		).toEqual([]);
+	});
+});

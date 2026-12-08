@@ -15,7 +15,7 @@ pub mv struct HandleBuffer<T> {
 	// Publicly readable; grown only by HandleBuffer's own methods (`readonly`).
 	readonly cap = 0
 
-	internal func alloc_int = (ref self {}, int size, out int: out >= size) {
+	internal func alloc_int = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		self.cap = size
 		self.data = calloc(size, 8)
 		return self.cap
@@ -32,11 +32,11 @@ pub mv struct HandleBuffer<T> {
 	// element types to Buffer and class/trait elements to HandleBuffer
 	// (monomorphize's field rewrite), so a call arriving HERE is always
 	// pointer-sized: delegate to alloc_int.
-	func alloc = (ref self {}, int size, out int: out >= size) {
+	func alloc = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		return self.alloc_int(size)
 	}
 
-	internal func grow_int = (ref self {}, int needed, out int: out >= needed) {
+	internal func grow_int = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
 		if self.cap >= needed {
 			return self.cap
 		}
@@ -103,7 +103,7 @@ pub mv struct HandleBuffer<T> {
 	/**
 	 * Grow to at least `needed` slots, keeping existing slots, and return the new capacity.
 	 **/
-	func grow = (ref self {}, int needed, out int: out >= needed) {
+	func grow = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
 		if self.cap >= needed {
 			return self.cap
 		}
@@ -176,14 +176,19 @@ pub mv struct HandleBuffer<T> {
 	// `fill`, and the buffer owns NOTHING — the slab keeps its real owner
 	// (never grown, never freed by the view). Mirror of Buffer.init_view;
 	// class slots are pointer words.
-	internal func init_view = (ref self {}, uint64 slab, int fill: fill >= 0) {
+	internal func init_view = (
+		ref self {},
+		uint64 slab,
+		int fill: fill >= 0,
+		out: self.cap = fill
+	) {
 		self.data = slab
 		self.cap = fill
 	}
 
 	// Clear a view initialized by init_view (see Buffer.clear_view): the
 	// holder's own field destroy then reclaims nothing.
-	internal func clear_view = (ref self {}) {
+	internal func clear_view = (ref self {}, out: self.cap = 0) {
 		self.data = 0
 		self.cap = 0
 	}
@@ -200,7 +205,8 @@ pub mv struct HandleBuffer<T> {
 		uint64 slab,
 		int fill: fill >= 0,
 		int slot: slot >= 0,
-		mv T val
+		mv T val,
+		out: self.cap = 0
 	) {
 		self.init_view(slab, fill)
 		self.store(slot, val)

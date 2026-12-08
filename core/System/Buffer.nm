@@ -28,7 +28,7 @@ pub mv struct Buffer<T> {
 	// both backends. They run once per container op (never per element), so
 	// the aarch64 inline-method ABI cost that keeps the per-limb load/store
 	// primitives raw (see BigInt.nm) doesn't apply here.
-	internal func alloc_u32 = (ref self {}, int size, out int: out >= size) {
+	internal func alloc_u32 = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		self.cap = size
 		// A zero-size slab stays null: `calloc(0, 4)` may return a live
 		// allocation, and an empty map's (e.g. a zeroed `mv` struct slot's
@@ -39,7 +39,7 @@ pub mv struct Buffer<T> {
 		return self.cap
 	}
 
-	internal func grow_u32 = (ref self {}, int needed, out int: out >= needed) {
+	internal func grow_u32 = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
 		if self.cap >= needed {
 			return self.cap
 		}
@@ -142,12 +142,12 @@ pub mv struct Buffer<T> {
 		}
 	}
 
-	internal func alloc_int = (ref self {}, int size, out int: out >= size) {
+	internal func alloc_int = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		self.cap = size
 		self.data = calloc(size, 8)
 		return self.cap
 	}
-	internal func grow_int = (ref self {}, int needed, out int: out >= needed) {
+	internal func grow_int = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
 		if self.cap >= needed {
 			return self.cap
 		}
@@ -275,7 +275,12 @@ pub mv struct Buffer<T> {
 	// relay — the same stack view the raw bodies build by hand, in typed
 	// Nomen. The holder must clear the view afterwards (see clear_view):
 	// an owning Buffer FIELD is destroyed by its holder's teardown.
-	internal func init_view = (ref self {}, uint64 slab, int fill: fill >= 0) {
+	internal func init_view = (
+		ref self {},
+		uint64 slab,
+		int fill: fill >= 0,
+		out: self.cap = fill
+	) {
 		self.data = slab
 		self.cap = fill
 	}
@@ -283,7 +288,7 @@ pub mv struct Buffer<T> {
 	// Clear a view initialized by init_view: `data`/`cap` back to zero, so
 	// the holder's own field destroy reclaims nothing (the slab's real owner
 	// still owns it).
-	internal func clear_view = (ref self {}) {
+	internal func clear_view = (ref self {}, out: self.cap = 0) {
 		self.data = 0
 		self.cap = 0
 	}
@@ -300,7 +305,8 @@ pub mv struct Buffer<T> {
 		uint64 slab,
 		int fill: fill >= 0,
 		int slot: slot >= 0,
-		T val
+		T val,
+		out: self.cap = 0
 	) {
 		self.init_view(slab, fill)
 		// `val` arrives owned from the container's `mv T` push parameter: a
@@ -374,7 +380,7 @@ pub mv struct Buffer<T> {
 	 * Allocate `size` zeroed slots, replacing the current storage, and return the new
 	 * capacity.
 	 **/
-	func alloc = (ref self {}, int size, out int: out >= size) {
+	func alloc = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		// Reclaim the old slab before the fresh calloc (the raw body runs
 		// for scalar / trivially-destructible elements — plain bytes, so a
 		// straight free is sound; mv element types take the specialized
@@ -392,7 +398,7 @@ pub mv struct Buffer<T> {
 	 * Grow to at least `needed` slots, keeping existing slots' contents, and return the new
 	 * capacity.
 	 **/
-	func grow = (ref self {}, int needed, out int: out >= needed) {
+	func grow = (ref self {}, int needed, out int: out >= needed && self.cap += 0) {
 		if self.cap >= needed {
 			return self.cap
 		}
@@ -1184,7 +1190,7 @@ pub mv struct Buffer<T> {
 		}
 	}
 
-	internal func alloc_float = (ref self {}, int size, out int: out >= size) {
+	internal func alloc_float = (ref self {}, int size, out int: out >= size && self.cap = size) {
 		self.cap = size
 		self.data = calloc(size, 8)
 		return self.cap
