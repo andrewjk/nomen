@@ -5,7 +5,11 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
-import { apply_negated_bounds, forget_loop_assigned_bounds } from "./utils/flow_bounds.ts";
+import {
+	apply_negated_bounds,
+	forget_loop_assigned_bounds,
+	forget_loop_changed_paths,
+} from "./utils/flow_bounds.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -59,6 +63,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// after the loop. (The body itself is still checked from the pre-loop
 	// facts — see FOLLOWUP.md, "Loop bodies see first-iteration facts".)
 	forget_loop_assigned_bounds(while_loop, status);
+	forget_loop_changed_paths(while_loop, status);
 
 	// After the loop exits, the negation of the condition is true
 	// (e.g. `while idx >= cap` → after: idx < cap). Apply to parent scope.

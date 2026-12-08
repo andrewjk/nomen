@@ -454,6 +454,12 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   effects on trait methods (a trait call doesn't apply its conformer's
   effects), and `record_fresh_list_length` still names the library
   containers for the fresh = 0 fact.
+- **Buffer.store's `i < self.cap` isn't enforced from user code**: in
+  `var b = Buffer<int>(); b.alloc(8); if n > 0 && n <= b.cap { b = Buffer<int>(); b.store(n - 1, 1) }`
+  the store verifies although `b` was just replaced (cap 0). Seen while
+  testing path facts; probably the internal/inline accessor's constraint
+  is skipped or discharged by the buffer-cap tracking. Worth checking
+  which, since user code can call `Buffer` directly.
 - **Length-only fact storage**: field effects and the undeclared-call
   rule work for any integer field, but a bare container variable still
   keeps its length facts on the variable itself (`known_length` and its

@@ -8,7 +8,13 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
-import { apply_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
+import {
+	apply_bounds,
+	intersect_strs,
+	merge_path_bounds,
+	union_max,
+	union_min,
+} from "./utils/flow_bounds.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -159,6 +165,22 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		if (contributors.length > 0) {
 			status.moved_variables = union_moved_variables(contributors);
 		}
+	}
+
+	// Path facts survive only where every arm that falls through keeps them;
+	// without an else, a path skipping every arm keeps the parent's.
+	{
+		const arms: CheckStatus[] = [];
+		switch_node.cases.forEach((switch_case, i) => {
+			if (!block_always_returns(switch_case.branch)) arms.push(branch_statuses[i]);
+		});
+		if (switch_node.else_branch) {
+			const else_bs = branch_statuses[switch_node.cases.length];
+			if (else_bs && !block_always_returns(switch_node.else_branch)) arms.push(else_bs);
+		} else {
+			arms.push(status);
+		}
+		merge_path_bounds(status, arms);
 	}
 
 	if (!switch_node.else_branch) {

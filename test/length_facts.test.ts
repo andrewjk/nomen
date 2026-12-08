@@ -768,3 +768,101 @@ describe("snapshots of a changed field", () => {
 		).toEqual([]);
 	});
 });
+
+describe("path facts across branches and loops", () => {
+	const bag = (body: string) => `
+		mv struct Bag {
+			mv items = List<int>()
+		}
+		func run = (ref Bag b, int c) {
+			if b.items.length > 2 {
+				${body}
+				var y = b.items.at(2)
+			}
+		}
+	`;
+	const three_pops = `var d = b.items.pop()
+				var e = b.items.pop()
+				var f = b.items.pop()`;
+
+	test("a shrink in one if arm reaches the code after", () => {
+		expect(errors_of(bag(`if c > 0 {\n${three_pops}\n}`)).join(" ")).toContain(
+			"cannot be verified",
+		);
+	});
+
+	test("a shrink in one switch arm reaches the code after", () => {
+		expect(errors_of(bag(`switch {\ncase c > 0 {\n${three_pops}\n}\n}`)).join(" ")).toContain(
+			"cannot be verified",
+		);
+	});
+
+	test("a shrink in a loop body reaches the code after", () => {
+		expect(
+			errors_of(
+				bag(`var i = 0
+				while i < c {
+					var d = b.items.pop()
+					i += 1
+				}`),
+			).join(" "),
+		).toContain("cannot be verified");
+	});
+
+	test("arms that keep the fact keep it after the branch", () => {
+		expect(errors_of(bag(`if c > 0 {\nb.items.push(1)\n} else {\nb.items.set(0, 1)\n}`))).toEqual(
+			[],
+		);
+	});
+
+	test("a bare local's shrink in an if arm reaches the code after", () => {
+		expect(
+			errors_of(`
+			var xs = List<int>()
+			xs.push(1)
+			xs.push(2)
+			xs.push(3)
+			var c = 1
+			if c > 0 {
+				var d = xs.pop()
+				var e = xs.pop()
+				var f = xs.pop()
+			}
+			var y = xs.at(2)
+		`).join(" "),
+		).toContain("cannot be verified");
+	});
+
+	// spectral-norm's shape: a struct handed by `ref` to a function in a
+	// loop keeps its readonly field's facts when the callee only calls
+	// methods that never write it (only the struct's own methods can).
+	test("a ref parameter's readonly field survives a callee that never writes it", () => {
+		const src = (op: string) => `
+			mv struct Pool {
+				readonly size = 0
+				pub func touch = (ref self) {
+				}
+				pub func reset = (ref self) {
+					self.size = 0
+				}
+				pub func get = (self, int i: i >= 0 && i < self.size, out int) {
+					return i
+				}
+			}
+			func work = (ref Pool p) {
+				p.${op}()
+			}
+			func run = (ref Pool p, int c) {
+				if p.size > 0 {
+					var i = 0
+					while i < c; i += 1 {
+						work(ref p)
+					}
+					var y = p.get(0)
+				}
+			}
+		`;
+		expect(errors_of(src("touch"))).toEqual([]);
+		expect(errors_of(src("reset")).join(" ")).toContain("cannot be verified");
+	});
+});

@@ -8,7 +8,13 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import { apply_negated_bounds, intersect_strs, union_max, union_min } from "./utils/flow_bounds.ts";
+import {
+	apply_negated_bounds,
+	intersect_strs,
+	merge_path_bounds,
+	union_max,
+	union_min,
+} from "./utils/flow_bounds.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -226,6 +232,14 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			}
 		}
 	}
+
+	// Path facts (`b.items.length > 2`) hold after the if only where every
+	// arm that falls through keeps them (the implicit else is its own arm,
+	// carrying the negated condition).
+	merge_path_bounds(status, [
+		...(if_falls_through ? [if_status] : []),
+		...(else_falls_through ? [else_status] : []),
+	]);
 
 	// May-be-null path reconciliation: a path stays "may be null" after the if
 	// if ANY reachable fall-through branch has it (the branch clones start

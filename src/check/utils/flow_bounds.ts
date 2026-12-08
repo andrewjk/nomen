@@ -758,6 +758,67 @@ function string_to_node(expr: string): BaseNode {
 }
 
 /**
+ * Lower bounds holding on both of two paths: the shared entries, plus the
+ * weaker of the two strongest literal floors (`> 2` and `> 3` give `> 2`).
+ */
+function merge_lower(a: string[] | undefined, b: string[] | undefined): string[] | undefined {
+	const out = intersect_strs(a, b);
+	if (!out || !a || !b) return out;
+	const top = (arr: string[]) => {
+		const lits = arr.filter((e) => /^-?\d+$/.test(e)).map((e) => parseInt(e, 10));
+		return lits.length > 0 ? Math.max(...lits) : undefined;
+	};
+	const ta = top(a);
+	const tb = top(b);
+	if (ta !== undefined && tb !== undefined) {
+		const floor = String(Math.min(ta, tb));
+		if (!out.includes(floor)) out.push(floor);
+	}
+	return out;
+}
+
+/**
+ * After a branch (if / switch / match), keep only the path facts that hold
+ * on every path that falls through: `arms` are the statuses of the arms
+ * that can fall through, plus the parent's own state when a path skips
+ * every arm. Per path: bound lists intersect, ranges widen, and a path
+ * missing from any arm loses its facts. With no arm falling through the
+ * code after is unreachable and the parent is left as is.
+ */
+export function merge_path_bounds(status: CheckStatus, arms: CheckStatus[]) {
+	if (arms.length === 0) return;
+	for (const [i, value] of status.values.entries()) {
+		const maps = arms.map((a) => (a === status ? value : a.values[i])?.path_bounds);
+		let merged: Map<string, PathBounds> | undefined;
+		const first = maps[0];
+		if (first && maps.every((m) => m)) {
+			for (const [key, entry] of first) {
+				const others = maps.slice(1).map((m) => m!.get(key));
+				if (others.some((o) => !o)) continue;
+				const out: PathBounds = {
+					upper: entry.upper?.slice(),
+					lower: entry.lower?.slice(),
+					upper_inclusive: entry.upper_inclusive?.slice(),
+					lower_inclusive: entry.lower_inclusive?.slice(),
+					range_lower: entry.range_lower,
+					range_upper: entry.range_upper,
+				};
+				for (const o of others as PathBounds[]) {
+					out.upper = intersect_strs(out.upper, o.upper);
+					out.lower = merge_lower(out.lower, o.lower);
+					out.upper_inclusive = intersect_strs(out.upper_inclusive, o.upper_inclusive);
+					out.lower_inclusive = merge_lower(out.lower_inclusive, o.lower_inclusive);
+					out.range_lower = union_min(out.range_lower, o.range_lower);
+					out.range_upper = union_max(out.range_upper, o.range_upper);
+				}
+				(merged ??= new Map()).set(key, out);
+			}
+		}
+		value.path_bounds = merged;
+	}
+}
+
+/**
  * Union of two numeric lower bounds: the LOOSEST (smallest) `>=` value that
  * holds across two branches. Returns undefined if either side is undefined
  * (one branch cleared the bound via reassignment) — losing the bound is the
@@ -1922,12 +1983,7 @@ export function apply_length_effects(
 		const targets = (status.current_function?.length_effects ?? [])
 			.map((e) => expr_to_string(e.left_value))
 			.filter((t): t is string => !!t);
-		const kept = unchanged_fields(
-			path,
-			[...under, ...targets],
-			name === "self" ? func : undefined,
-			status,
-		);
+		const kept = unchanged_fields(path, [...under, ...targets], func, name, status);
 		for (const len_path of under) {
 			if (kept.has(len_path)) continue;
 			const dot = len_path.lastIndexOf(".");
@@ -1996,6 +2052,7 @@ function unchanged_fields(
 	path: string,
 	candidates: Iterable<string>,
 	callee: { statements?: BaseNode[] } | undefined,
+	root: string,
 	status: CheckStatus,
 ): Set<string> {
 	const out = new Set<string>();
@@ -2006,7 +2063,7 @@ function unchanged_fields(
 		if (kind === "const") out.add(p);
 		else if (kind === "readonly" && callee && struct) {
 			const rel = p.slice(path.length + 1).split(".");
-			if (!method_writes(callee, rel, struct, status, new Set())) out.add(p);
+			if (!method_writes(callee, rel, struct, status, new Set(), root)) out.add(p);
 		}
 	}
 	return out;
@@ -2052,16 +2109,18 @@ function method_writes(
 	struct: StructLike,
 	status: CheckStatus,
 	seen: Set<unknown>,
+	root = "self",
 ): boolean {
-	const key = `${rel.join(".")}`;
+	const key = `${root}.${rel.join(".")}`;
 	const seen_key = { func, key };
 	for (const s of seen as Set<{ func: unknown; key: string }>) {
 		if (s.func === func && s.key === key) return false;
 	}
 	seen.add(seen_key);
-	const target = `self.${key}`;
-	// `self`, `self.a`, `self.a.b`, … up to the field's owner.
-	const owners = rel.map((_, i) => ["self", ...rel.slice(0, i)].join("."));
+	const target = key;
+	// `self`, `self.a`, `self.a.b`, … up to the field's owner (`root` is
+	// the parameter the path hangs off: `self`, or a `ref` parameter).
+	const owners = rel.map((_, i) => [root, ...rel.slice(0, i)].join("."));
 	const visit = (node: BaseNode): boolean => {
 		if (node.node_type === "func") return false;
 		if (node.node_type === "assign") {
@@ -2093,11 +2152,36 @@ function method_writes(
 			}
 		}
 		if (node.node_type === "func_call" || node.node_type === "access_func") {
-			// A call taking an owner (or something under it) as an
-			// argument may hand it to code that changes it.
-			for (const arg of (node as { params?: BaseNode[] }).params ?? []) {
-				const a = expr_to_string(arg);
-				if (a && owners.slice(1).some((o) => a === o || a.startsWith(`${o}.`))) return true;
+			// A call taking an owner as an argument: follow it into the callee
+			// as that parameter (a non-`ref` parameter can't change the
+			// caller's value); an unresolved callee may do anything.
+			const call = node as {
+				params?: BaseNode[];
+				resolved_function?: {
+					params: {
+						name?: string;
+						is_self_param?: boolean;
+						is_ref?: boolean;
+						type?: { is_ref?: boolean };
+					}[];
+					statements?: BaseNode[];
+				};
+			};
+			const callee = call.resolved_function;
+			const offset = callee?.params[0]?.is_self_param ? 1 : 0;
+			for (const [j, arg] of (call.params ?? []).entries()) {
+				const k = owners.indexOf(expr_to_string(arg) ?? "");
+				if (k < 0) continue;
+				if (!callee) return true;
+				const param = callee.params[j + offset];
+				if (!param?.name) return true;
+				if (!param.is_ref && !param.type?.is_ref) continue;
+				let owner: StructLike | undefined = struct;
+				for (let i = 0; i < k; i++) {
+					owner = find_struct(owner?.fields.find((f) => f.name === rel[i])?.type, status);
+				}
+				if (!owner) return true;
+				if (method_writes(callee, rel.slice(k), owner, status, seen, param.name)) return true;
 			}
 		}
 		for (const child of child_nodes(node)) if (visit(child)) return true;
@@ -2151,6 +2235,43 @@ export function field_kind(
 function numeric_point(node: BaseNode, status: CheckStatus): number | undefined {
 	const iv = numeric_interval(node, status);
 	return iv && iv.upper === iv.lower + 1 ? iv.lower : undefined;
+}
+
+/**
+ * After a loop: forget the facts on every field path the body changes —
+ * through a call (its stamped length changes, or an undeclared `ref` call
+ * on an owner) or a store. The body was checked once, from the pre-loop
+ * facts, in a cloned status, so none of its changes reached the parent;
+ * and any number of iterations may have run (a shrink compounds), so no
+ * fact on a changed path survives.
+ */
+export function forget_loop_changed_paths(loop: BaseNode, status: CheckStatus) {
+	const fields = new Set<string>();
+	const owners: { path: string; kept: string[] }[] = [];
+	const visit = (node: BaseNode) => {
+		if (node.node_type === "func") return;
+		for (const c of (node as { length_changes?: LengthChange[] }).length_changes ?? []) {
+			if (c.under) owners.push({ path: c.path, kept: c.kept ?? [] });
+			else fields.add(c.path);
+		}
+		if (node.node_type === "assign") {
+			const lhs = expr_to_string(
+				(node as import("../../nodes/AssignmentNode.ts").default).left_value,
+			);
+			if (lhs?.includes(".")) owners.push({ path: lhs, kept: [] });
+		}
+		for (const child of child_nodes(node)) visit(child);
+	};
+	for (const child of child_nodes(loop)) visit(child);
+	for (const o of owners) {
+		for (const p of field_paths_under(o.path, status)) if (!o.kept.includes(p)) fields.add(p);
+		// A store to the field itself (`b.n = …`).
+		if (field_kind(o.path, status) !== undefined) fields.add(o.path);
+	}
+	for (const f of fields) {
+		const dot = f.lastIndexOf(".");
+		if (dot > 0) change_field(f.slice(0, dot), f.slice(dot + 1), undefined, status);
+	}
 }
 
 /**
