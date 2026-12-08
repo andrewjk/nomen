@@ -13,7 +13,12 @@ import type SwitchNode from "../nodes/SwitchNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { expr_to_string, type LengthChange } from "./utils/flow_bounds.ts";
+import {
+	expr_to_string,
+	field_kind,
+	type LengthChange,
+	readonly_int_fields_of,
+} from "./utils/flow_bounds.ts";
 
 /**
  * Abstract state of one declared target (`self.length`) at a program point,
@@ -51,6 +56,7 @@ interface Ctx {
  */
 export default function check_length_effects(func: FunctionNode, status: CheckStatus) {
 	if (!func.has_body || func.is_foreign) return;
+	check_readonly_writes(func, status);
 	if (!func.length_effects?.length) return;
 	for (const effect of func.length_effects) {
 		const target = expr_to_string(effect.left_value);
@@ -378,4 +384,59 @@ function apply_changes(changes: LengthChange[], st: State, ctx: Ctx): State {
 		else st = unknown(st);
 	}
 	return st;
+}
+
+/**
+ * A function that changes a readonly field of a `ref` parameter (or of
+ * `ref self`) must declare it in its signature (`out: self.size = 0`,
+ * `out: p.count += 1`), so a caller can keep its facts on readonly fields
+ * across any undeclared call without looking at the callee's body. A
+ * change is a store to the field, a store replacing the value that holds
+ * it (`self.buf = Buffer<int>()` changes `self.buf.cap`), or a call that
+ * declares a change to it. Raw blocks are trusted.
+ */
+function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
+	if (func.name.startsWith("#")) return;
+	const roots = new Set(
+		func.params.filter((p) => p.name && (p.is_ref || p.type?.is_ref)).map((p) => p.name!),
+	);
+	if (roots.size === 0) return;
+	const declared = new Set(
+		(func.length_effects ?? []).map((e) => expr_to_string(e.left_value)).filter((t) => !!t),
+	);
+	const reported = new Set<string>();
+	const report = (path: string, at: number) => {
+		if (declared.has(path) || reported.has(path)) return;
+		const parts = path.split(".");
+		if (!roots.has(parts[0]) || parts.length !== 2) return;
+		reported.add(path);
+		add_error(
+			status,
+			`'${func.name}' changes readonly field '${path}' without declaring it --> add 'out: ${path} = …' (or '+= k' / '-= k') to its signature`,
+			at,
+		);
+	};
+	const visit = (node: BaseNode | undefined | null) => {
+		if (!node || node.node_type === "func" || node.node_type === "raw") return;
+		if (node.node_type === "assign") {
+			const lhs = expr_to_string((node as AssignmentNode).left_value);
+			// A write from outside the field's struct is already an error.
+			const right = (node as AssignmentNode).right_value?.start ?? node.start;
+			const illegal = status.errors.some(
+				(e) =>
+					e.message.startsWith("Cannot assign to readonly") &&
+					e.start >= node.start &&
+					e.start <= right,
+			);
+			if (lhs && !illegal && roots.has(lhs.split(".")[0])) {
+				if (field_kind(lhs, status) === "readonly") report(lhs, node.start);
+				for (const f of readonly_int_fields_of(lhs, status)) report(f, node.start);
+			}
+		}
+		for (const c of (node as { length_changes?: LengthChange[] }).length_changes ?? []) {
+			if (!c.under && field_kind(c.path, status) === "readonly") report(c.path, node.start);
+		}
+		for (const child of child_nodes(node)) visit(child);
+	};
+	for (const stmt of func.statements ?? []) visit(stmt);
 }

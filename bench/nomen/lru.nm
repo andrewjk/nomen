@@ -75,7 +75,7 @@ mv struct LRU {
 					const int old_key = self.nkeys.load_int(head_id)
 					self.keys.remove(old_key)
 					self.unlink(head_id)
-					if head_id < self.nvals.cap {
+					if head_id < self.nvals.cap && head_id < self.nkeys.cap {
 						self.nkeys.store_int(head_id, key)
 						self.nvals.store_int(head_id, value)
 					}

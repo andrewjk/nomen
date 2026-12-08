@@ -139,7 +139,7 @@ describe("readme: readonly fields", () => {
 struct Counter {
     readonly count = 0
 
-    func bump = (ref self) {
+    func bump = (ref self, out: self.count += 1) {
         self.count = self.count + 1
     }
 }

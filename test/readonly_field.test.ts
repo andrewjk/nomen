@@ -61,10 +61,10 @@ pub func main = () {
 		const input = `
 struct Counter {
 	readonly count = 0
-	func bump = (ref self) {
+	func bump = (ref self, out: self.count += 1) {
 		self.count = self.count + 1
 	}
-	func reset = (ref self) {
+	func reset = (ref self, out: self.count = 0) {
 		self.count = 0
 	}
 }
@@ -78,7 +78,7 @@ struct Counter {
 	readonly count = 0
 }
 extend struct Counter {
-	func bump = (ref self) {
+	func bump = (ref self, out: self.count = 1) {
 		self.count = 1
 	}
 }
@@ -90,7 +90,7 @@ extend struct Counter {
 		const input = `
 struct Box<T> {
 	readonly count = 0
-	func bump = (ref self) {
+	func bump = (ref self, out: self.count += 1) {
 		self.count += 1
 	}
 }
@@ -100,6 +100,44 @@ pub func main = () {
 }
 `;
 		expect(parse(input).errors).toEqual([]);
+	});
+
+	test("a method that changes a readonly field must declare it", () => {
+		const input = `
+struct Counter {
+	readonly count = 0
+	func bump = (ref self) {
+		self.count += 1
+	}
+}
+`;
+		expect(parse(input).errors).toEqual([
+			at(
+				input,
+				"self.count += 1",
+				"'bump' changes readonly field 'self.count' without declaring it --> add 'out: self.count = …' (or '+= k' / '-= k') to its signature",
+			),
+		]);
+	});
+
+	test("a function that calls a declared writer declares the change too", () => {
+		const input = `
+struct Counter {
+	readonly count = 0
+	func reset = (ref self, out: self.count = 0) {
+		self.count = 0
+	}
+}
+func clear = (ref Counter c) {
+	c.reset()
+}
+func clear_declared = (ref Counter c, out: c.count = 0) {
+	c.reset()
+}
+`;
+		expect(parse(input).errors.map((e) => e.message)).toEqual([
+			"'clear' changes readonly field 'c.count' without declaring it --> add 'out: c.count = …' (or '+= k' / '-= k') to its signature",
+		]);
 	});
 
 	test("another type cannot assign a readonly field", () => {
@@ -183,7 +221,7 @@ struct Fixed {
 		const input = `
 struct Counter {
 	readonly count = 0
-	func bump = (ref self) {
+	func bump = (ref self, out: self.count += 1) {
 		self.count += 1
 	}
 	func get = (self, out int) {

@@ -446,9 +446,16 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   `out: self.items.length += 1` that also shrinks `self.other` passes,
   and callers keep `self.other`'s facts (any declared effect on a
   parameter marks it as declared). Raw (`#raw`) bodies are trusted.
-  An undeclared method's effect on a readonly field is inferred from its
-  body (a store or a `self.m()` call that writes it), and only for direct
-  fields of the receiver; a readonly field deeper in the path is dropped.
+  Readonly fields are protected (kept across undeclared calls, and a
+  function that changes one must declare it) only one level below the
+  parameter (`p.size`). Nested ones (`self.nkeys.cap`, a Buffer field's
+  cap) are dropped by any undeclared `ref` call, so code like lru.nm
+  re-guards after a helper call. Covering every depth would need
+  declarations on ~60 library methods (List/Map/StableList internals,
+  Regex's rx_compile), but it would bring those facts back. There is also
+  no form for "may change to any value" (a write of a local the signature
+  can't name). Regex's rx_shift_and switched from `alloc_int` to
+  `grow_int` so it could declare `t.cap += 0`.
   Replacing the list outright (`self.items = List<int>()`) counts as an
   unknown change, not `= 0`. Amounts must be integer literals. Also open:
   effects on trait methods (a trait call doesn't apply its conformer's

@@ -689,7 +689,7 @@ describe("const and readonly fields under undeclared calls", () => {
 		).toEqual([]);
 	});
 
-	test("an undeclared method that writes a readonly field drops its facts", () => {
+	test("a method that changes a readonly field must declare it", () => {
 		const src = (methods: string, call: string) =>
 			pool(
 				methods,
@@ -699,16 +699,29 @@ describe("const and readonly fields under undeclared calls", () => {
 					var y = p.get(0)
 				}`,
 			);
-		const shrink = `pub func shrink = (ref self) {
+		const undeclared = `pub func shrink = (ref self) {
 					self.size = 0
-				}
+				}`;
+		expect(errors_of(src(undeclared, "shrink()")).join(" ")).toContain(
+			"'shrink' changes readonly field 'self.size' without declaring it",
+		);
+		// Calling a declared writer on self is a change to declare too.
+		const shrink = `pub func shrink = (ref self, out: self.size = 0) {
+					self.size = 0
+				}`;
+		expect(
+			errors_of(
+				src(
+					`${shrink}
 				pub func reset = (ref self) {
 					self.shrink()
-				}`;
-		expect(errors_of(src(shrink, "shrink()")).join(" ")).toContain("cannot be verified");
-		// Through another method on self.
-		expect(errors_of(src(shrink, "reset()")).join(" ")).toContain("cannot be verified");
+				}`,
+					"reset()",
+				),
+			).join(" "),
+		).toContain("'reset' changes readonly field 'self.size' without declaring it");
 		// A declared effect is used as declared.
+		expect(errors_of(src(shrink, "shrink()")).join(" ")).toContain("not satisfied");
 		expect(
 			errors_of(
 				src(
@@ -834,24 +847,22 @@ describe("path facts across branches and loops", () => {
 	});
 
 	// spectral-norm's shape: a struct handed by `ref` to a function in a
-	// loop keeps its readonly field's facts when the callee only calls
-	// methods that never write it (only the struct's own methods can).
-	test("a ref parameter's readonly field survives a callee that never writes it", () => {
-		const src = (op: string) => `
+	// loop keeps its readonly field's facts unless the callee's signature
+	// declares a change to it.
+	test("a ref parameter's readonly field survives a callee that declares no change", () => {
+		const src = (work: string) => `
 			mv struct Pool {
 				readonly size = 0
 				pub func touch = (ref self) {
 				}
-				pub func reset = (ref self) {
+				pub func reset = (ref self, out: self.size = 0) {
 					self.size = 0
 				}
 				pub func get = (self, int i: i >= 0 && i < self.size, out int) {
 					return i
 				}
 			}
-			func work = (ref Pool p) {
-				p.${op}()
-			}
+			${work}
 			func run = (ref Pool p, int c) {
 				if p.size > 0 {
 					var i = 0
@@ -862,8 +873,10 @@ describe("path facts across branches and loops", () => {
 				}
 			}
 		`;
-		expect(errors_of(src("touch"))).toEqual([]);
-		expect(errors_of(src("reset")).join(" ")).toContain("cannot be verified");
+		expect(errors_of(src("func work = (ref Pool p) { p.touch() }"))).toEqual([]);
+		expect(
+			errors_of(src("func work = (ref Pool p, out: p.size = 0) { p.reset() }")).join(" "),
+		).toContain("cannot be verified");
 	});
 });
 

@@ -445,7 +445,7 @@ only from the declaring struct's own methods:
 struct Counter {
     readonly count = 0
 
-    func bump = (ref self) {
+    func bump = (ref self, out: self.count += 1) {
         self.count = self.count + 1
     }
 }
@@ -455,8 +455,10 @@ c.bump()
 Console.write("\{c.count}")   // 1
 ```
 
-Writing a `readonly` field from outside the struct is a compile error; a
-`const` field is immutable everywhere, even inside the struct.
+A method that changes a `readonly` field declares it (`out: self.count += 1`),
+so callers know from the signature which calls leave it alone. Writing a
+`readonly` field from outside the struct is a compile error; a `const` field
+is immutable everywhere, even inside the struct.
 
 ### Enums
 

@@ -655,11 +655,13 @@ counts with `self.extent` declares `out: self.extent += 1`, and its
 constraints (`i < self.extent`) keep their facts across the call.
 
 A `const` field never changes after construction, so no call affects its
-facts. A `readonly` field changes only through its own struct's methods,
-so a method that declares no effect on it keeps the caller's facts unless
-its body writes the field (directly, or by calling another method on
-`self` that does). Making a counter `readonly` means only the methods that
-change it lose the caller's facts:
+facts. A `readonly` field changes only through a function that declares
+the change, so a call that declares no effect on it keeps the caller's
+facts on it (this covers the receiver's or parameter's own readonly
+fields, not ones nested deeper, like `self.items.cap`). A function that
+changes a readonly field without declaring it is an error. Making a
+counter `readonly` means only the methods that declare a change to it
+affect the caller's facts:
 
 ```
 mv struct Pool {
@@ -668,7 +670,7 @@ mv struct Pool {
     pub func touch = (ref self) {
     }
 
-    pub func reset = (ref self) {
+    pub func reset = (ref self, out: self.size = 0) {
         self.size = 0
     }
 
@@ -677,12 +679,13 @@ mv struct Pool {
     }
 }
 
-func run = (ref Pool p) {
+func run = () {
+    var p = Pool()
     if p.size > 0 {
         p.touch()
-        Console.write("\{p.get(0)}")   // OK — touch never writes size
+        Console.write("\{p.get(0)}")   // OK — touch declares no change to size
         p.reset()
-        Console.write("\{p.get(0)}")   // Error: Parameter constraint cannot be verified
+        Console.write("\{p.get(0)}")   // Error: Parameter constraint not satisfied
     }
 }
 ```
@@ -878,7 +881,7 @@ only from within the declaring struct's own methods (including its
 struct Counter {
     readonly count = 0
 
-    func bump = (ref self) {
+    func bump = (ref self, out: self.count += 1) {
         self.count = self.count + 1
     }
 }
@@ -887,6 +890,12 @@ var c = Counter()
 c.bump()
 Console.write("\{c.count}")   // 1
 ```
+
+A method that changes a `readonly` field declares the change in its `out`
+contract (`out: self.count += 1`, `out: self.count = 0`; see [Length
+Effects](#length-effects)). A function that calls such a method on a `ref`
+parameter declares it too. That way a caller can tell from a signature
+alone which calls leave the field's facts intact.
 
 Writing a `readonly` field from outside its declaring type is an error:
 

@@ -1,4 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { is_int_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -2040,7 +2041,7 @@ export function apply_length_effects(
 		const targets = (status.current_function?.length_effects ?? [])
 			.map((e) => expr_to_string(e.left_value))
 			.filter((t): t is string => !!t);
-		const kept = unchanged_fields(path, [...under, ...targets], func, name, status);
+		const kept = unchanged_fields(path, [...under, ...targets], status);
 		for (const len_path of under) {
 			if (kept.has(len_path)) continue;
 			const dot = len_path.lastIndexOf(".");
@@ -2097,31 +2098,22 @@ function field_paths_under(path: string, status: CheckStatus): Set<string> {
 
 /**
  * The field paths under `path` (among `candidates`) that an undeclared
- * call provably leaves alone: const fields, and — when the call is a
- * method of the receiver's own struct (`callee`) — readonly fields its body
- * never changes. Only a readonly field's own struct's methods can write
- * it, so for `self.nkeys.cap` that means: no store to `self.nkeys` or the
- * field itself, no call on `self.nkeys` to a Buffer method that writes
- * `cap`, no plain call taking `self.nkeys` as an argument, and the same for
- * every method it calls on `self`. Raw blocks are trusted, as elsewhere.
+ * call leaves alone: const fields, which never change after construction,
+ * and readonly fields, which a function may change only by declaring it
+ * (`out: self.size = 0`; check_readonly_writes enforces that). Decided from
+ * the signature alone: the callee's body is never consulted.
  */
 function unchanged_fields(
 	path: string,
 	candidates: Iterable<string>,
-	callee: { statements?: BaseNode[] } | undefined,
-	root: string,
 	status: CheckStatus,
 ): Set<string> {
 	const out = new Set<string>();
-	const struct = struct_at_path(path, status);
 	for (const p of candidates) {
 		if (!p.startsWith(`${path}.`)) continue;
 		const kind = field_kind(p, status);
-		if (kind === "const") out.add(p);
-		else if (kind === "readonly" && callee && struct) {
-			const rel = p.slice(path.length + 1).split(".");
-			if (!method_writes(callee, rel, struct, status, new Set(), root)) out.add(p);
-		}
+		const direct = !p.slice(path.length + 1).includes(".");
+		if (kind === "const" || (kind === "readonly" && direct)) out.add(p);
 	}
 	return out;
 }
@@ -2129,7 +2121,6 @@ function unchanged_fields(
 type StructLike = {
 	name: string;
 	fields: import("../../nodes/DeclarationNode.ts").default[];
-	functions: { name: string; statements?: BaseNode[] }[];
 };
 
 function find_struct(
@@ -2157,94 +2148,15 @@ function struct_at_path(path: string, status: CheckStatus): StructLike | undefin
 }
 
 /**
- * Whether a method of `struct` may change `self.<rel...>` (the last name a
- * readonly field): see unchanged_fields. `rel` is the path below `self`.
+ * The readonly integer fields of the struct at `path` (`b.cap` for a
+ * Buffer `b`): what replacing the value at `path` changes behind any fact
+ * on them.
  */
-function method_writes(
-	func: { statements?: BaseNode[] },
-	rel: string[],
-	struct: StructLike,
-	status: CheckStatus,
-	seen: Set<unknown>,
-	root = "self",
-): boolean {
-	const key = `${root}.${rel.join(".")}`;
-	const seen_key = { func, key };
-	for (const s of seen as Set<{ func: unknown; key: string }>) {
-		if (s.func === func && s.key === key) return false;
-	}
-	seen.add(seen_key);
-	const target = key;
-	// `self`, `self.a`, `self.a.b`, … up to the field's owner (`root` is
-	// the parameter the path hangs off: `self`, or a `ref` parameter).
-	const owners = rel.map((_, i) => [root, ...rel.slice(0, i)].join("."));
-	const visit = (node: BaseNode): boolean => {
-		if (node.node_type === "func") return false;
-		if (node.node_type === "assign") {
-			const lhs = expr_to_string(
-				(node as import("../../nodes/AssignmentNode.ts").default).left_value,
-			);
-			// The field itself, or replacing one of its owners below self.
-			if (lhs === target || (lhs && owners.slice(1).includes(lhs))) return true;
-		}
-		const changes = (node as { length_changes?: LengthChange[] }).length_changes;
-		if (changes?.some((c) => c.path === target && !c.under)) return true;
-		if (node.node_type === "access") {
-			const access = node as AccessNode;
-			if (access.access.node_type === "access_func") {
-				const recv = expr_to_string(access.target);
-				const depth = recv ? owners.indexOf(recv) : -1;
-				if (depth >= 0) {
-					// A method on an owner: resolve it on the owner's struct and
-					// ask about the rest of the path below it.
-					let owner: StructLike | undefined = struct;
-					for (let i = 0; i < depth; i++) {
-						owner = find_struct(owner?.fields.find((f) => f.name === rel[i])?.type, status);
-					}
-					const name = (access.access as { name: string }).name;
-					const m = owner?.functions.find((f) => f.name === name);
-					if (!m) return true;
-					if (method_writes(m, rel.slice(depth), owner!, status, seen)) return true;
-				}
-			}
-		}
-		if (node.node_type === "func_call" || node.node_type === "access_func") {
-			// A call taking an owner as an argument: follow it into the callee
-			// as that parameter (a non-`ref` parameter can't change the
-			// caller's value); an unresolved callee may do anything.
-			const call = node as {
-				params?: BaseNode[];
-				resolved_function?: {
-					params: {
-						name?: string;
-						is_self_param?: boolean;
-						is_ref?: boolean;
-						type?: { is_ref?: boolean };
-					}[];
-					statements?: BaseNode[];
-				};
-			};
-			const callee = call.resolved_function;
-			const offset = callee?.params[0]?.is_self_param ? 1 : 0;
-			for (const [j, arg] of (call.params ?? []).entries()) {
-				const k = owners.indexOf(expr_to_string(arg) ?? "");
-				if (k < 0) continue;
-				if (!callee) return true;
-				const param = callee.params[j + offset];
-				if (!param?.name) return true;
-				if (!param.is_ref && !param.type?.is_ref) continue;
-				let owner: StructLike | undefined = struct;
-				for (let i = 0; i < k; i++) {
-					owner = find_struct(owner?.fields.find((f) => f.name === rel[i])?.type, status);
-				}
-				if (!owner) return true;
-				if (method_writes(callee, rel.slice(k), owner, status, seen, param.name)) return true;
-			}
-		}
-		for (const child of child_nodes(node)) if (visit(child)) return true;
-		return false;
-	};
-	return (func.statements ?? []).some(visit);
+export function readonly_int_fields_of(path: string, status: CheckStatus): string[] {
+	const struct = struct_at_path(path, status);
+	return (struct?.fields ?? [])
+		.filter((f) => f.is_readonly && (!f.type?.name || is_int_type(f.type.name)))
+		.map((f) => `${path}.${f.name}`);
 }
 
 /**

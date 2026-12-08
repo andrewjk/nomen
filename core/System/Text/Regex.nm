@@ -2556,7 +2556,7 @@ const RX_SA_ALT0 = 259
 // Fill `t` (256 byte masks, the start and final masks, then each
 // alternative's bit offset and length) and return 1, or 0 when the pattern
 // doesn't have the shape.
-func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int) {
+func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int: t.cap += 0) {
 	var int na = p.seq_nalt.load_int(0)
 	var int alt = p.seq_alt0.load_int(0)
 	var total = 0
@@ -2597,7 +2597,10 @@ func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int) {
 		return 0
 	}
 	const words = RX_SA_ALT0 + 2 * na
-	t.alloc_int(words)
+	t.grow_int(words)
+	if t.cap < words {
+		return 0
+	}
 	var w = 0
 	while w < words; w += 1 {
 		t.store_int(w, 0)
