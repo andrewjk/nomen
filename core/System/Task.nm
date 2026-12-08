@@ -260,14 +260,14 @@ pub mv struct Task<T> : Awaitable {
 				if (self->future) {
 					__nomen_future_cancel((struct nomen_future *)self->future);
 				} else if (self->cancel_flag) {
-					*(unsigned long long *)self->cancel_flag = 1;
+					__nomen_task_cancel_cell((unsigned long long *)self->cancel_flag);
 				}
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
 				// if (self->future) __nomen_future_cancel(self->future);
-				// else if (self->cancel_flag) *(self->cancel_flag) = 1
+				// else if (self->cancel_flag) __nomen_task_cancel_cell(self->cancel_flag)
 				ldr x0, [x19, #24]
 				cbz x0, .Lcancel_flag_path
 				bl ___nomen_future_cancel
@@ -275,8 +275,7 @@ pub mv struct Task<T> : Awaitable {
 				.Lcancel_flag_path:
 				ldr x0, [x19, #16]
 				cbz x0, .Lcancel_done
-				mov x1, #1
-				str x1, [x0]
+				bl ___nomen_task_cancel_cell
 				.Lcancel_done:
 			}
 		}

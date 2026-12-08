@@ -13,7 +13,12 @@
 
 /** The cell helpers: spliced right after `__nomen_current_cancel_flag`. */
 export function cancel_cell_runtime(): string {
-	return `// A new task's cancel cell { flag, parent cell, refs }, parented on the
+	return `// Set (once, never cleared) by the first cancellation anywhere: until then
+// no cell is cancelled, so __nomen_cancelled() answers without walking a
+// chain — the compiler-inserted cancellation checkpoints (lower_cancel_unwind)
+// sit on loop back-edges and must cost one load until something cancels.
+static int __nomen_cancels_pending = 0;
+// A new task's cancel cell { flag, parent cell, refs }, parented on the
 // constructing task's cell.
 static unsigned long long *__nomen_cancel_cell_new(void) {
 	unsigned long long *c = (unsigned long long *)malloc(3 * sizeof(unsigned long long));
@@ -31,6 +36,12 @@ static void __nomen_cancel_cell_release(unsigned long long *c) {
 		free(c);
 		c = parent;
 	}
+}
+// Cancel one cell (and so everything below it). Every flag write goes
+// through here, so __nomen_cancels_pending is set before any flag is.
+static void __nomen_cancel_cell_cancel(unsigned long long *c) {
+	__atomic_store_n(&__nomen_cancels_pending, 1, __ATOMIC_SEQ_CST);
+	if (c) __atomic_store_n(&c[0], 1, __ATOMIC_SEQ_CST);
 }
 // Whether a cell, or any cell above it, has been cancelled.
 static int __nomen_cancel_cell_set(unsigned long long *c) {
@@ -50,6 +61,7 @@ static __attribute__((noinline)) void __nomen_set_cancel_flag(unsigned long long
 }
 // Whether the running task, or a task above it, has been cancelled.
 static __attribute__((noinline)) int __nomen_cancelled(void) {
+	if (!__atomic_load_n(&__nomen_cancels_pending, __ATOMIC_ACQUIRE)) return 0;
 	return __nomen_cancel_cell_set(__nomen_current_cancel_flag);
 }
 `;

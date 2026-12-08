@@ -618,9 +618,13 @@ static void __nomen_pool_submit(struct nomen_closure *task) {
 // in a nursery completes (or the deadline expires). Returns 1 if any future
 // is done, 0 if the deadline hit. Polls every 1ms — the latency/cost
 // tradeoff favors simplicity over a signaling mechanism.
+// Task.cancel on a handle with a cancel cell but no future.
+static void __nomen_task_cancel_cell(unsigned long long *c) {
+	__nomen_cancel_cell_cancel(c);
+}
 static void __nomen_future_cancel(struct nomen_future *f) {
 	__nomen_cwatch_start();
-	if (f->cancel_flag) __atomic_store_n(f->cancel_flag, 1, __ATOMIC_SEQ_CST);
+	__nomen_cancel_cell_cancel(f->cancel_flag);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 	// A parked fiber is not running, so the flag alone would never be
 	// observed — requeue any fiber waiting on this future so it resumes and
