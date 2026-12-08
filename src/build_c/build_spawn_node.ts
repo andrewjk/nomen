@@ -783,6 +783,8 @@ struct nomen_fiber {
 	// Future-waiter link (fiber_waiters), apart from the run-queue link: a
 	// cancel may requeue a fiber while it is still on a future's list.
 	struct nomen_fiber *fwait_next;
+	// 1 when the stack came from an unguarded slab (fiber_stack_guard.ts).
+	int stack_unguarded;
 };
 ${fiber_stack_guard("static ")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
@@ -877,6 +879,8 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	// worker may resume (and finish and free) it. Only the fiber itself sets
 	// DONE, just before its final switch, so the read is stable here.
 	int done = f->state == NOMEN_FIBER_DONE;
+	// Still ours until on_worker clears: no other worker can resume it yet.
+	__nomen_stack_check(f->stack, f->stack_unguarded);
 	__atomic_store_n(&f->on_worker, 0, __ATOMIC_RELEASE);
 	if (done) {
 		// Unlink from the all-fibers registry before freeing.
@@ -886,7 +890,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 		if (*all) *all = f->all_next;
 		pthread_mutex_unlock(&__nomen_fq_mu);
 		// Safe: we are back on this thread's own stack; the fiber's is dead.
-		__nomen_stack_free(f->stack);
+		__nomen_stack_free(f->stack, f->stack_unguarded);
 		free(f);
 	}
 	__atomic_fetch_sub(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
@@ -1020,7 +1024,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->on_worker = 0;
 	f->owning_future = future;
 	if (future) future->owning_fiber = f;
-	f->stack = __nomen_stack_alloc();
+	f->stack = __nomen_stack_alloc(&f->stack_unguarded);
 	// Initialize and make the context IN PLACE: uc_mcontext may point into
 	// the ucontext itself, so copying one by value would dangle it.
 	getcontext(&f->ctx);
@@ -1033,6 +1037,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->ctx.uc_link = NULL;
 	uintptr_t fp = (uintptr_t)f;
 	makecontext(&f->ctx, (void (*)(void))__nomen_fiber_entry, 2, (uint32_t)fp, (uint32_t)(fp >> 32));
+	__nomen_stack_stamp(f->stack, f->stack_unguarded);
 	// Join the all-fibers registry (deadlock dump) before first schedule.
 	pthread_mutex_lock(&__nomen_fq_mu);
 	f->all_next = __nomen_fiber_all;

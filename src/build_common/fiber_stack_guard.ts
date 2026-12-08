@@ -28,6 +28,22 @@
  * doesn't pin a megabyte per cached stack, and the cache holds at most
  * `NOMEN_STACK_CACHE_MAX * NOMEN_STACK_KEEP` of memory.
  *
+ * Each guarded stack is two kernel mappings (the stack and its PROT_NONE
+ * guard), and Linux caps a process at `vm.max_map_count` mappings (65530 by
+ * default), which used to cap live coroutines near 32k. So guards come from
+ * a budget: on Linux, half of what `vm.max_map_count` leaves after a reserve
+ * for everything else in the process; elsewhere, unlimited. Past the budget,
+ * stacks are carved from unguarded slabs — one mapping holds
+ * `NOMEN_SLAB_STACKS` stacks, each with the same 64 KB gap below it, left
+ * writable. The lowest word of an unguarded stack holds a canary that the
+ * worker checks every time the coroutine switches out: an overflow that
+ * reaches the gap is reported then (the gap absorbs it, so the neighbouring
+ * stack is intact for anything up to 64 KB past the end). Unguarded stacks
+ * go back to a free list, never unmapped; their pages are handed back with
+ * madvise. The `NOMEN_GUARDED_STACKS` environment variable overrides the
+ * budget (on a machine whose limit was raised or lowered after start-up, or
+ * to exercise the slab path off Linux).
+ *
  * Needs `struct nomen_fiber` (with `stack`) and
  * `__nomen_current_fiber` declared before it. `linkage` is "static " for
  * the C backend's blob and "" for the aarch64 blob, which exports
@@ -41,6 +57,10 @@ export function fiber_stack_guard(linkage: string): string {
 #define NOMEN_FIBER_GUARD_SIZE (64 * 1024)
 #define NOMEN_STACK_CACHE_MAX 64
 #define NOMEN_STACK_KEEP (64 * 1024)
+#define NOMEN_SLAB_STACKS 64
+#define NOMEN_STACK_CANARY 0x6e6f6d656e5ff1beULL
+#include <fcntl.h>
+#include <limits.h>
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
@@ -105,7 +125,82 @@ ${linkage}void __nomen_altstack_ensure(void) {
 ${linkage}pthread_mutex_t __nomen_stack_cache_mu = PTHREAD_MUTEX_INITIALIZER;
 ${linkage}void *__nomen_stack_cache[NOMEN_STACK_CACHE_MAX];
 ${linkage}int __nomen_stack_cache_count = 0;
-${linkage}void *__nomen_stack_alloc(void) {
+// How many guarded stacks may be mapped at once (cached ones included); -1
+// until first computed.
+${linkage}int __nomen_stack_guard_budget = -1;
+${linkage}int __nomen_stack_guarded_live = 0;
+// Free unguarded stacks, linked through the word above each one's canary.
+${linkage}void *__nomen_stack_slab_free = NULL;
+${linkage}int __nomen_stack_guard_budget_init(void) {
+	// NOMEN_GUARDED_STACKS overrides the computed budget (0: no guards).
+	const char *forced = getenv("NOMEN_GUARDED_STACKS");
+	if (forced && *forced) {
+		long n = strtol(forced, NULL, 10);
+		return n < 0 ? 0 : n > INT_MAX ? INT_MAX : (int)n;
+	}
+	int budget = INT_MAX;
+#ifdef __linux__
+	int fd = open("/proc/sys/vm/max_map_count", O_RDONLY);
+	if (fd >= 0) {
+		char buf[32];
+		ssize_t n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (n > 0) {
+			buf[n] = 0;
+			long max = strtol(buf, NULL, 10);
+			// Keep an eighth (at least 4096) for the heap, libraries, thread
+			// stacks and slabs; two mappings per guarded stack.
+			long reserve = max / 8 > 4096 ? max / 8 : 4096;
+			budget = max > reserve ? (int)((max - reserve) / 2) : 0;
+		}
+	}
+#endif
+	return budget;
+}
+// Take an unguarded stack from the free list, carving a new slab when it is
+// empty. Caller holds __nomen_stack_cache_mu.
+${linkage}void *__nomen_stack_slab_take_locked(void) {
+	if (!__nomen_stack_slab_free) {
+		size_t span = NOMEN_FIBER_GUARD_SIZE + __nomen_fiber_stack_size;
+		char *slab = (char *)mmap(NULL, span * NOMEN_SLAB_STACKS, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+		if (slab == (char *)MAP_FAILED) {
+			fprintf(stderr, "error: out of memory allocating a coroutine stack\\n");
+			abort();
+		}
+		for (int i = NOMEN_SLAB_STACKS - 1; i >= 0; i--) {
+			void **stack = (void **)(slab + span * i + NOMEN_FIBER_GUARD_SIZE);
+			stack[1] = __nomen_stack_slab_free;
+			__nomen_stack_slab_free = stack;
+		}
+	}
+	void **stack = (void **)__nomen_stack_slab_free;
+	__nomen_stack_slab_free = stack[1];
+	return stack;
+}
+// (Re)write an unguarded stack's canary. The C backend calls it again after
+// makecontext, which on macOS zeroes the region it is given — all of a
+// 16 KB stack.
+${linkage}void __nomen_stack_stamp(void *stack, int unguarded) {
+	if (unguarded) *(unsigned long long *)stack = NOMEN_STACK_CANARY;
+}
+// Whether an unguarded stack's canary is intact (always true for a guarded
+// one, whose guard faults instead).
+${linkage}int __nomen_stack_intact(void *stack, int unguarded) {
+	return !unguarded || *(unsigned long long *)stack == NOMEN_STACK_CANARY;
+}
+// Called by the worker each time a coroutine switches out: an overflow on an
+// unguarded stack is reported here, as the guard's fault would report it.
+${linkage}void __nomen_stack_check(void *stack, int unguarded) {
+	if (__nomen_stack_intact(stack, unguarded)) return;
+	static const char msg[] = "error: coroutine stack overflow (on a stack without a guard page) - raise Coroutine.set_stack_size (1 MB by default), or move deep recursion or large locals to a Thread\\n";
+	ssize_t w = write(2, msg, sizeof(msg) - 1);
+	(void)w;
+	_exit(134);
+}
+// A stack for a new coroutine. Sets *unguarded when it came from a slab
+// (pass it back to __nomen_stack_free and __nomen_stack_check).
+${linkage}void *__nomen_stack_alloc(int *unguarded) {
+	*unguarded = 0;
 	if (__atomic_load_n(&__nomen_stack_cache_count, __ATOMIC_RELAXED) > 0) {
 		void *cached = NULL;
 		pthread_mutex_lock(&__nomen_stack_cache_mu);
@@ -119,6 +214,17 @@ ${linkage}void *__nomen_stack_alloc(void) {
 	}
 	__nomen_stack_guard_install();
 	__atomic_store_n(&__nomen_fiber_stack_size_fixed, 1, __ATOMIC_RELEASE);
+	pthread_mutex_lock(&__nomen_stack_cache_mu);
+	if (__nomen_stack_guard_budget < 0) __nomen_stack_guard_budget = __nomen_stack_guard_budget_init();
+	if (__nomen_stack_guarded_live >= __nomen_stack_guard_budget) {
+		void *stack = __nomen_stack_slab_take_locked();
+		pthread_mutex_unlock(&__nomen_stack_cache_mu);
+		*unguarded = 1;
+		__nomen_stack_stamp(stack, 1);
+		return stack;
+	}
+	__nomen_stack_guarded_live++;
+	pthread_mutex_unlock(&__nomen_stack_cache_mu);
 	size_t total = NOMEN_FIBER_GUARD_SIZE + __nomen_fiber_stack_size;
 	char *base = (char *)mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
 	if (base == (char *)MAP_FAILED) {
@@ -128,7 +234,24 @@ ${linkage}void *__nomen_stack_alloc(void) {
 	mprotect(base, NOMEN_FIBER_GUARD_SIZE, PROT_NONE);
 	return base + NOMEN_FIBER_GUARD_SIZE;
 }
-${linkage}void __nomen_stack_free(void *stack) {
+${linkage}void __nomen_stack_free(void *stack, int unguarded) {
+	if (unguarded) {
+		// Hand back everything but the first page (the canary and the free-list
+		// link), gap included; the address space stays with the slab.
+		madvise((char *)stack - NOMEN_FIBER_GUARD_SIZE, NOMEN_FIBER_GUARD_SIZE, MADV_DONTNEED);
+		if (__nomen_fiber_stack_size > 16384) {
+#ifdef MADV_FREE
+			madvise((char *)stack + 16384, __nomen_fiber_stack_size - 16384, MADV_FREE);
+#else
+			madvise((char *)stack + 16384, __nomen_fiber_stack_size - 16384, MADV_DONTNEED);
+#endif
+		}
+		pthread_mutex_lock(&__nomen_stack_cache_mu);
+		((void **)stack)[1] = __nomen_stack_slab_free;
+		__nomen_stack_slab_free = stack;
+		pthread_mutex_unlock(&__nomen_stack_cache_mu);
+		return;
+	}
 	if (__atomic_load_n(&__nomen_stack_cache_count, __ATOMIC_RELAXED) < NOMEN_STACK_CACHE_MAX) {
 		if (__nomen_fiber_stack_size > NOMEN_STACK_KEEP) {
 #ifdef MADV_FREE
@@ -149,6 +272,9 @@ ${linkage}void __nomen_stack_free(void *stack) {
 		if (cached) return;
 	}
 	munmap((char *)stack - NOMEN_FIBER_GUARD_SIZE, NOMEN_FIBER_GUARD_SIZE + __nomen_fiber_stack_size);
+	pthread_mutex_lock(&__nomen_stack_cache_mu);
+	__nomen_stack_guarded_live--;
+	pthread_mutex_unlock(&__nomen_stack_cache_mu);
 }
 `;
 }

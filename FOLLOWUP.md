@@ -1348,3 +1348,12 @@ allmark benchmark. Short literals stored into owning slots (`node.type =
 on aarch64. Sharing those means not copying a literal until it is written,
 which needs an owns-buffer bit per string (a flag or a tagged pointer) and is
 a change to the string ABI on both backends.
+
+## Many sleeping coroutines scale worse than linearly
+
+Recorded 2026-12-08. A release build starting N coroutines that each
+`Time.sleep_ms(300)` and finish: N = 10,000 takes about 1 s, N = 50,000 about
+14–33 s (aarch64, macOS). The stacks aren't the cost (the same with or
+without guard pages); the timer path that parks sleepers looks quadratic —
+likely a linear scan or sorted insert per timer in the sleep/timer thread
+(`src/build_common/channel_set_runtime.ts`). A heap of deadlines would fix it.

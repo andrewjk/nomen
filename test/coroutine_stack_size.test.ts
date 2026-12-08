@@ -6,6 +6,26 @@ import build_and_check_output from "./build_and_check_output";
 // address space, not memory), and Coroutine.set_stack_size changes it before
 // the first coroutine starts. Finished coroutines' stacks are cached and
 // reused, with their deep pages handed back (madvise) first.
+//
+// Guard pages come from a budget (Linux: what vm.max_map_count allows, since
+// each guarded stack is two mappings); past it, stacks come from unguarded
+// slabs whose canary is checked at every switch. NOMEN_GUARDED_STACKS forces
+// the budget, which is how these tests reach the slab path on macOS.
+
+/** Run `body` with NOMEN_GUARDED_STACKS set (the binaries inherit the env). */
+async function with_guard_budget(n: number, body: () => Promise<void>): Promise<void> {
+	const before = process.env.NOMEN_GUARDED_STACKS;
+	process.env.NOMEN_GUARDED_STACKS = String(n);
+	try {
+		await body();
+	} finally {
+		if (before === undefined) {
+			delete process.env.NOMEN_GUARDED_STACKS;
+		} else {
+			process.env.NOMEN_GUARDED_STACKS = before;
+		}
+	}
+}
 
 const DEPTH = `func depth = (int n, out int) {
 	if n == 0 {
@@ -135,5 +155,88 @@ pub func main = () {
 			}
 			expect(failed).toBe(true);
 		}
+	});
+
+	test("past the guard budget, coroutines run on slab stacks", async () => {
+		// Four guarded stacks, then 300 live coroutines per wave on slab
+		// stacks, freed and reused across three waves.
+		const input = `import System
+
+${DEPTH}
+var total = Atomic<int>()
+
+func work = (int n) {
+	const d = depth(2000 + n % 7)
+	Time.sleep_ms(5)
+	total.fetch_add(d)
+}
+
+pub func main = () {
+	for wave of 0..3 {
+		async {
+			for i of 0..300 {
+				Coroutine(work(i)).start()
+			}
+		}
+	}
+	Console.write_line("total \\{total.load()}")
+}
+`;
+		await with_guard_budget(4, () =>
+			build_and_check_output(input, "coroutine_stack_slab", "total 1802691\n", true),
+		);
+	});
+
+	test("an overflow on a slab stack is caught at the next switch", async () => {
+		// No guards at all: the 16 KB stack overflows into the gap below it,
+		// and the canary check reports it when the coroutine switches out.
+		const input = `import System
+
+${DEPTH}
+pub func main = () {
+	Coroutine.set_stack_size(16)
+	async {
+		var t = Coroutine(depth(600)).start()
+		Console.write_line("depth \\{t.result()}")
+	}
+}
+`;
+		await with_guard_budget(0, async () => {
+			for (const arch of ["aarch64", "c"] as const) {
+				let failed = false;
+				try {
+					await build_and_check_output(input, "coroutine_stack_slab_overflow", "", true, {
+						audit: false,
+						arches: [arch],
+					});
+				} catch (e) {
+					failed = true;
+					const err = e as { stderr?: string; message?: string };
+					const text = (err.stderr ?? "") + (err.message ?? "");
+					expect(text).toContain("coroutine stack overflow (on a stack without a guard page)");
+				}
+				expect(failed).toBe(true);
+			}
+		});
+	});
+
+	test("a slab stack that stays within its size runs normally", async () => {
+		// 200 frames fit 16 KB on both backends; the C backend's makecontext
+		// zeroes the region it is given (all of a 16 KB stack), so the canary
+		// is written again after it.
+		const input = `import System
+
+${DEPTH}
+pub func main = () {
+	Coroutine.set_stack_size(16)
+	async {
+		var t = Coroutine(depth(200)).start()
+		Console.write_line("depth \\{t.result()}")
+	}
+}
+`;
+		await with_guard_budget(0, () =>
+			build_and_check_output(input, "coroutine_stack_slab_fits", "depth 200\n", true),
+		);
 	});
 });

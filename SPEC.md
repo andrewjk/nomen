@@ -5981,8 +5981,12 @@ fixed size: 1 MB by default, of which only the pages a coroutine touches use
 memory. `Coroutine.set_stack_size(kb)`, called before the first coroutine
 starts, changes it for every coroutine (it returns 0 once one has run); very
 deep recursion still belongs on a `Thread`. A coroutine
-that overflows its stack stops the program with "coroutine stack overflow"; it
-cannot run on into other memory.
+that overflows its stack stops the program with "coroutine stack overflow". A
+guard region below each stack makes the overflow fault at once; on Linux,
+where each guard costs a kernel mapping and `vm.max_map_count` caps them,
+coroutines beyond roughly 28,000 run without one and the overflow is caught
+the next time the coroutine waits or finishes (the environment variable
+`NOMEN_GUARDED_STACKS` sets how many stacks get a guard).
 Like `Thread`, the construction is a storable value — and an unstarted one
 aborts at destroy (must-start).
 

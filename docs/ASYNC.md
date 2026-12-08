@@ -118,7 +118,19 @@ targets.
   freeing its worker — and the completion wakes it (park-before-signal under
   the future's mutex, kept in a per-future waiter list; the resumer frees
   the stack at DONE). Freed stacks go to a 64-entry cache the next spawn
-  takes from, skipping mmap/mprotect/munmap; everything below a cached
+  takes from, skipping mmap/mprotect/munmap. Guards are budgeted: each
+  guarded stack is two kernel mappings, and Linux caps a process at
+  `vm.max_map_count` (65530 by default), so on Linux the budget is half of
+  what that limit leaves after a reserve (about 28k stacks by default;
+  unlimited elsewhere, and `NOMEN_GUARDED_STACKS` overrides it). Past the
+  budget, stacks come from unguarded slabs of 64 per mapping, laid out the
+  same with the 64 KB gap left writable; a canary at each stack's lowest word
+  is checked whenever the coroutine switches out, so an overflow is
+  reported then ("coroutine stack overflow (on a stack without a guard
+  page)"). The gap absorbs up to 64 KB of overrun, so the neighbouring stack
+  survives that much; the canary keeps each slab stack's bottom page
+  resident (one page more per coroutine). Freed slab stacks go to a free
+  list and are madvise'd, never unmapped; everything below a cached
   stack's top 64 KB is madvise'd back first, so the cache pins at most
   4 MB however deep its last coroutines recursed. Like `Thread`, the
   construction is a storable value with must-start `#destroy`, `.start()` is a real method over the same
@@ -640,10 +652,7 @@ shipped; what remains, in rough value order:
 - **Coroutine stack growth.** Mostly addressed by lazy commit: stacks are 1 MB
   of address space (configurable) and cost only their touched pages, so a
   million idle coroutines fit in about 16 GB of RAM (one 16 KB page each).
-  True growth (relocating stacks) needs stack maps and is not planned. On
-  Linux, each stack is two mappings (stack + guard), so
-  `vm.max_map_count` (65530 by default) caps live coroutines near 32k; a
-  slab of stacks per mapping, or dropping the guard, would lift it.
+  True growth (relocating stacks) needs stack maps and is not planned.
 - **10k-connection acceptance run.** The netpoller is validated to N = 64
   concurrent connections (`test/tcp.test.ts`); the coroutine-scale
   acceptance target has not been attempted.

@@ -611,6 +611,8 @@ struct nomen_fiber {
 	// Future-waiter link (fiber_waiters), apart from the run-queue link: a
 	// cancel may requeue a fiber while it is still on a future's list.
 	struct nomen_fiber *fwait_next;
+	// 1 when the stack came from an unguarded slab (fiber_stack_guard.ts).
+	int stack_unguarded;
 };
 ${fiber_stack_guard("")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
@@ -743,6 +745,8 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	// worker may resume (and finish and free) it. Only the fiber itself sets
 	// DONE, just before its final switch, so the read is stable here.
 	int done = f->state == NOMEN_FIBER_DONE;
+	// Still ours until on_worker clears: no other worker can resume it yet.
+	__nomen_stack_check(f->stack, f->stack_unguarded);
 	__atomic_store_n(&f->on_worker, 0, __ATOMIC_RELEASE);
 	if (done) {
 		// Unlink from the all-fibers registry before freeing.
@@ -751,7 +755,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 		while (*all && *all != f) all = &(*all)->all_next;
 		if (*all) *all = f->all_next;
 		pthread_mutex_unlock(&__nomen_fq_mu);
-		__nomen_stack_free(f->stack);
+		__nomen_stack_free(f->stack, f->stack_unguarded);
 		free(f);
 	}
 	__atomic_fetch_sub(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
@@ -863,7 +867,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->on_worker = 0;
 	f->owning_future = future;
 	if (future) future->owning_fiber = f;
-	f->stack = __nomen_stack_alloc();
+	f->stack = __nomen_stack_alloc(&f->stack_unguarded);
 	// Build the initial frame: 16-byte-aligned top, fiber pointer at [sp],
 	// zeroed callee-saved registers, FP = 0 (ends backtraces), LR = entry.
 	void *stack_top = (void *)((uintptr_t)f->stack + __nomen_fiber_stack_size);
