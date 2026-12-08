@@ -29,6 +29,10 @@ export default interface BuildStatus {
 	function_iife_base?: number;
 	/** Set when the current function body emitted such a return. */
 	nonlocal_return_used?: boolean;
+	/** Per enclosing loop: value_iife_depth at its body's start, and whether
+	 *  a `break`/`continue` deeper than that (inside a value branch's IIFE)
+	 *  threw a loop-exit sentinel the body must catch (emit_loop_body). */
+	loop_exits?: { iife_base: number; used: boolean }[];
 	/** User struct declarations (library types are handled by the runtime). */
 	structs: StructNode[];
 	/** System-library struct declarations: lowered on demand when a program

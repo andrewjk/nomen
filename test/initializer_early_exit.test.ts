@@ -6,7 +6,6 @@ import build_and_check_output from "./build_and_check_output";
 // initializer, so a `return`, `break` or `continue` inside that initializer
 // (an arm of the binding's own match/if/switch) reclaimed the still-empty slot:
 // the audit reported stale frees. The exit now skips a binding in flight.
-// (Native only: JS skips a `break` in an expression.)
 test("an exit from a binding's own initializer leaves the binding alone", async () => {
 	const input = `import System
 
@@ -86,5 +85,7 @@ pub func main = () {
 	Console.write_line("\\{s_loop()} \\{s_cont()}")
 }
 `;
-	await build_and_check_output(input, "initializer_early_exit", "-1 3 q?-1 1 18 27\n", true);
+	await build_and_check_output(input, "initializer_early_exit", "-1 3 q?-1 1 18 27\n", true, {
+		js: true,
+	});
 });

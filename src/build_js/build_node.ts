@@ -84,8 +84,12 @@ export function capture_expression(status: BuildStatus, build: () => void): stri
 export function emit_function_statements(statements: BaseNode[], status: BuildStatus): void {
 	const saved_base = status.function_iife_base;
 	const saved_used = status.nonlocal_return_used;
+	const saved_loops = status.loop_exits;
 	status.function_iife_base = status.value_iife_depth ?? 0;
 	status.nonlocal_return_used = false;
+	// A function body starts outside every loop: an enclosing function's
+	// loops are not this body's to break.
+	status.loop_exits = [];
 	const start = status.code.length;
 	// A block-local struct's `X_type` descriptor is a `const`: emit the
 	// block's structs first, so code above the declaration (the test harness
@@ -102,6 +106,49 @@ export function emit_function_statements(statements: BaseNode[], status: BuildSt
 	}
 	status.function_iife_base = saved_base;
 	status.nonlocal_return_used = saved_used;
+	status.loop_exits = saved_loops;
+}
+
+/**
+ * Emit a loop body. A `break`/`continue` inside a value branch (an IIFE)
+ * can't jump out of the IIFE, so it throws `__NOMEN_BREAK` /
+ * `__NOMEN_CONTINUE`; when the body emitted one, wrap it so the loop turns
+ * the sentinel back into the jump. `continue_update` is the clause a
+ * `continue` must run first (a `for … of` update that sits after the body).
+ */
+export function emit_loop_body(
+	status: BuildStatus,
+	continue_update: string | undefined,
+	build: () => void,
+): void {
+	const frame = { iife_base: status.value_iife_depth ?? 0, used: false };
+	(status.loop_exits ??= []).push(frame);
+	const start = status.code.length;
+	try {
+		build();
+	} finally {
+		status.loop_exits.pop();
+	}
+	if (frame.used) {
+		const pad = "\t".repeat(status.indent);
+		const body = status.code.slice(start);
+		const update = continue_update ? `${continue_update}; ` : "";
+		status.code =
+			status.code.slice(0, start) +
+			`${pad}try {\n${body}${pad}} catch (__e) {\n` +
+			`${pad}\tif (__e === __NOMEN_BREAK) break;\n` +
+			`${pad}\tif (__e === __NOMEN_CONTINUE) { ${update}continue; }\n` +
+			`${pad}\tthrow __e;\n${pad}}\n`;
+	}
+}
+
+/** Whether a `break`/`continue` here sits inside a value branch's IIFE, so it
+ *  must throw its sentinel instead of jumping (marks the loop to catch it). */
+export function loop_exit_is_nonlocal(status: BuildStatus): boolean {
+	const frame = status.loop_exits?.[status.loop_exits.length - 1];
+	if (!frame || (status.value_iife_depth ?? 0) <= frame.iife_base) return false;
+	frame.used = true;
+	return true;
 }
 
 /** Emit statements into a scratch buffer at one extra indent level and return
@@ -146,7 +193,11 @@ export function branch_body(
 			emit(status, `return ${value ? expr(value, status) : "undefined"};`);
 			return;
 		}
-		if (statement.node_type === "return") {
+		if (
+			statement.node_type === "return" ||
+			statement.node_type === "break" ||
+			statement.node_type === "continue"
+		) {
 			stmt(statement, status);
 			return;
 		}

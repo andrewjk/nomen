@@ -1,6 +1,6 @@
 import type BaseNode from "../nodes/BaseNode.ts";
 import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
-import { emit, expr, stmt } from "./build_node.ts";
+import { emit, emit_loop_body, expr, stmt } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { stamped_type, wrap_for_type, wrap_int_expression } from "./types.ts";
 
@@ -21,7 +21,9 @@ export default function build_while_loop_node(node: WhileLoopNode, status: Build
 	status.indent += 1;
 	// The header runs this loop's own update, `continue` included.
 	(status.loop_updates ??= []).push(undefined);
-	for (const statement of node.statements) stmt(statement, status);
+	emit_loop_body(status, undefined, () => {
+		for (const statement of node.statements) stmt(statement, status);
+	});
 	status.loop_updates.pop();
 	status.indent -= 1;
 	emit(status, "}");

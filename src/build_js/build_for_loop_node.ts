@@ -1,7 +1,7 @@
 import type ForLoopNode from "../nodes/ForLoopNode.ts";
 import type RangeNode from "../nodes/RangeNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
-import { emit, expr, next_temp, stmt } from "./build_node.ts";
+import { emit, emit_loop_body, expr, next_temp, stmt } from "./build_node.ts";
 import { update_expression } from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { js_name } from "./names.ts";
@@ -87,7 +87,9 @@ export default function build_for_loop_node(node: ForLoopNode, status: BuildStat
  *  `continue` in the body runs it before jumping. */
 function build_body(node: ForLoopNode, update: string | undefined, status: BuildStatus): void {
 	(status.loop_updates ??= []).push(update);
-	for (const statement of node.statements) stmt(statement, status);
+	emit_loop_body(status, update, () => {
+		for (const statement of node.statements) stmt(statement, status);
+	});
 	status.loop_updates.pop();
 	if (update) emit(status, `${update};`);
 }

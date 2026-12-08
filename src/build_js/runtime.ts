@@ -405,6 +405,11 @@ class __NomenReturn {
 	}
 }
 
+// A \`break\` / \`continue\` inside a value branch (an IIFE) can't jump out of
+// it: it throws one of these, and the enclosing loop body catches it.
+const __NOMEN_BREAK = { nomen_loop_exit: "break" };
+const __NOMEN_CONTINUE = { nomen_loop_exit: "continue" };
+
 function __channel_send(channel, value) {
 	if (channel.closed) {
 		throw new Error("send on a closed Channel - close() is for the sending side, once it is done sending");
