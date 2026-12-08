@@ -2878,6 +2878,8 @@ function receiver_is_const(
  * can't be validated this way.
  */
 const REGEX_PATTERN_ENTRY_POINTS = new Set([
+	"compile",
+	"compile_ci",
 	"test",
 	"match",
 	"count",
@@ -2888,6 +2890,7 @@ const REGEX_PATTERN_ENTRY_POINTS = new Set([
 	"match_ci",
 	"find_ci",
 	"captures_ci",
+	"count_ci",
 	"replace_all_ci",
 ]);
 

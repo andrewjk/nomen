@@ -5239,41 +5239,41 @@ collection of small, focused modules — one line each, with a link to the
 source (the source files carry doc comments, so `nomen docs` renders the full
 reference):
 
-| Item                                                   | Description                                                              |
-| ------------------------------------------------------ | ------------------------------------------------------------------------ |
-| [List](core/System/List.nm)                            | growable, ordered list of values (`push`/`pop`/`at`)                     |
-| [Map](core/System/Map.nm)                              | ordered key-value map; keys must be `Hashable` + `Equatable`             |
-| [Set](core/System/Set.nm)                              | ordered set of unique values; elements `Hashable` + `Equatable`          |
-| [StableList](core/System/StableList.nm)                | grow-only list whose element addresses survive `push`                    |
-| [StringBuilder](core/System/StringBuilder.nm)          | growable byte buffer for building strings incrementally                  |
-| [Option](core/System/Option.nm)                        | `Option<T>` — `some(T)` or `none`                                        |
-| [Result](core/System/Result.nm)                        | `Result<T, E>` — the checked `ok`/`fail` enum behind `T ! E`             |
-| [Math](core/System/Math.nm)                            | math helpers (`power`, `sqrt`, `log`, …) — `import System::Math`         |
-| [Time](core/System/Time.nm)                            | wall-clock time and sleeping (static members)                            |
-| [Random](core/System/Random.nm)                        | fast splitmix64 pseudo-random generator                                  |
-| [Arena](core/System/Arena.nm)                          | generational arena — one owner, cheap copyable `ArenaRef<T>` handles     |
-| [LinkedList](core/System/LinkedList.nm)                | arena-backed doubly-linked list (stable int node ids)                    |
-| [Tree](core/System/Tree.nm)                            | arena-backed binary tree (stable int node ids)                           |
-| [Graph](core/System/Graph.nm)                          | arena-backed directed graph (stable int node/edge ids)                   |
-| [BigInt](core/System/BigInt.nm)                        | arbitrary-precision integer (sign-magnitude)                             |
-| [Text::Regex](core/System/Text/Regex.nm)               | regular-expression `test`/`match`/`replace_all` — `import System::Text`  |
-| [Text::Json](core/System/Text/Json.nm)                 | the `json_decode_into` / `json_encode` implementation                    |
-| [Text::Base64](core/System/Text/Base64.nm)             | RFC 4648 base64, standard and URL-safe — `encode`/`decode` (`T ! E`)     |
-| [Text::Hex](core/System/Text/Hex.nm)                   | hex (base16) `encode`/`decode` of bytes, e.g. digests                    |
-| [Crypto::Sha256](core/System/Crypto/Sha256.nm)         | SHA-256 digests — incremental `update`/`finish` or one-shot `hash`       |
-| [Crypto::Sha512](core/System/Crypto/Sha512.nm)         | SHA-512 digests — incremental `update`/`finish` or one-shot `hash`       |
-| [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm) | HMAC-SHA256 tags — one-shot `sign`/`verify`, or `update`/`finish`        |
-| [Crypto::EcdsaP256](core/System/Crypto/EcdsaP256.nm)   | ECDSA P-256 / SHA-256 (ES256) — `sign` with a PEM private key, `verify`  |
-| [Crypto::Ed25519](core/System/Crypto/Ed25519.nm)       | Ed25519 (EdDSA) — `sign` with a seed or PEM private key, `verify`        |
-| [Buffer](core/System/Buffer.nm)                        | internal growable slab — the backing store containers delegate to        |
-| [File](core/System/Stream/File.nm)                     | file handle for reading and writing, plus static one-shot helpers        |
-| [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                          |
-| [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park coroutines while they wait                |
-| [Tls](core/System/Stream/Tls.nm)                       | TLS connections over the platform's TLS (certificate-checked clients)    |
-| [Http](core/System/Stream/Http.nm)                     | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`       |
-| [HttpServer](core/System/Stream/HttpServer.nm)         | HTTP/1.1 server (HTTPS via `listen_tls`): accepts `HttpConnection`s      |
-| [Process](core/System/Process.nm)                      | run programs: capture output, pipe stdin, spawn and kill children        |
-| [Env](core/System/Env.nm)                              | this program's environment variables: `get` (`string?`), `set`, `remove` |
+| Item                                                   | Description                                                                                                |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| [List](core/System/List.nm)                            | growable, ordered list of values (`push`/`pop`/`at`)                                                       |
+| [Map](core/System/Map.nm)                              | ordered key-value map; keys must be `Hashable` + `Equatable`                                               |
+| [Set](core/System/Set.nm)                              | ordered set of unique values; elements `Hashable` + `Equatable`                                            |
+| [StableList](core/System/StableList.nm)                | grow-only list whose element addresses survive `push`                                                      |
+| [StringBuilder](core/System/StringBuilder.nm)          | growable byte buffer for building strings incrementally                                                    |
+| [Option](core/System/Option.nm)                        | `Option<T>` — `some(T)` or `none`                                                                          |
+| [Result](core/System/Result.nm)                        | `Result<T, E>` — the checked `ok`/`fail` enum behind `T ! E`                                               |
+| [Math](core/System/Math.nm)                            | math helpers (`power`, `sqrt`, `log`, …) — `import System::Math`                                           |
+| [Time](core/System/Time.nm)                            | wall-clock time and sleeping (static members)                                                              |
+| [Random](core/System/Random.nm)                        | fast splitmix64 pseudo-random generator                                                                    |
+| [Arena](core/System/Arena.nm)                          | generational arena — one owner, cheap copyable `ArenaRef<T>` handles                                       |
+| [LinkedList](core/System/LinkedList.nm)                | arena-backed doubly-linked list (stable int node ids)                                                      |
+| [Tree](core/System/Tree.nm)                            | arena-backed binary tree (stable int node ids)                                                             |
+| [Graph](core/System/Graph.nm)                          | arena-backed directed graph (stable int node/edge ids)                                                     |
+| [BigInt](core/System/BigInt.nm)                        | arbitrary-precision integer (sign-magnitude)                                                               |
+| [Text::Regex](core/System/Text/Regex.nm)               | regular-expression `test`/`match`/`replace_all`; `compile` once to reuse a pattern — `import System::Text` |
+| [Text::Json](core/System/Text/Json.nm)                 | the `json_decode_into` / `json_encode` implementation                                                      |
+| [Text::Base64](core/System/Text/Base64.nm)             | RFC 4648 base64, standard and URL-safe — `encode`/`decode` (`T ! E`)                                       |
+| [Text::Hex](core/System/Text/Hex.nm)                   | hex (base16) `encode`/`decode` of bytes, e.g. digests                                                      |
+| [Crypto::Sha256](core/System/Crypto/Sha256.nm)         | SHA-256 digests — incremental `update`/`finish` or one-shot `hash`                                         |
+| [Crypto::Sha512](core/System/Crypto/Sha512.nm)         | SHA-512 digests — incremental `update`/`finish` or one-shot `hash`                                         |
+| [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm) | HMAC-SHA256 tags — one-shot `sign`/`verify`, or `update`/`finish`                                          |
+| [Crypto::EcdsaP256](core/System/Crypto/EcdsaP256.nm)   | ECDSA P-256 / SHA-256 (ES256) — `sign` with a PEM private key, `verify`                                    |
+| [Crypto::Ed25519](core/System/Crypto/Ed25519.nm)       | Ed25519 (EdDSA) — `sign` with a seed or PEM private key, `verify`                                          |
+| [Buffer](core/System/Buffer.nm)                        | internal growable slab — the backing store containers delegate to                                          |
+| [File](core/System/Stream/File.nm)                     | file handle for reading and writing, plus static one-shot helpers                                          |
+| [Directory](core/System/Stream/Directory.nm)           | helpers for working with filesystem directories                                                            |
+| [Tcp](core/System/Stream/Tcp.nm)                       | non-blocking sockets that park coroutines while they wait                                                  |
+| [Tls](core/System/Stream/Tls.nm)                       | TLS connections over the platform's TLS (certificate-checked clients)                                      |
+| [Http](core/System/Stream/Http.nm)                     | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                         |
+| [HttpServer](core/System/Stream/HttpServer.nm)         | HTTP/1.1 server (HTTPS via `listen_tls`): accepts `HttpConnection`s                                        |
+| [Process](core/System/Process.nm)                      | run programs: capture output, pipe stdin, spawn and kill children                                          |
+| [Env](core/System/Env.nm)                              | this program's environment variables: `get` (`string?`), `set`, `remove`                                   |
 
 Names in nested folders (`Math`, `Text`, `Crypto`, `Controls`, `Stream`) need
 their namespace imported: `import System::Math`, `import System::Text`, and so

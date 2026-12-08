@@ -1,0 +1,7 @@
+[rc_methods] true false ab=12 2 #, # true 3 6 3 k=7 <width=80><width><80>
+[rc_reuse] 1,,22,,333,
+[rc_ci] true true false HeLLo 3 - - dog 2 BbB
+[rc_anchored] true false false false true 0 3 false 0 1 -aa true false |xx false
+[rc_partly_anchored] true 2 true 2 3
+[rc_nullable] true 0 0 true 0 0 true 0 0 true 0 true 0 0 2 -x-
+[rc_prefilter_find] 4 42 2 z false 0 |2 2 12_4 2 a # b

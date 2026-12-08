@@ -11,103 +11,47 @@
  * `(?:…)`, lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), counted repetition `{n,m}` and
  * lazy quantifiers. Each function has a `_ci` twin that ignores ASCII case.
  *
+ * Every function here compiles its pattern on each call. To match one pattern many times,
+ * compile it once with `compile` (or `compile_ci`) and call the same methods on the
+ * `CompiledRegex` it returns.
+ *
  * ```
  * const ok = Regex.test("^[a-z]+$", "hello")
  * const year = Regex.match("[0-9]{4}", "since 1999")
  * const tidy = Regex.replace_all(" +", "a   b  c", " ")
+ * const tag = Regex.compile("^<[a-z]+>")
+ * const opens = tag.test("<b>bold</b>")
  * ```
  **/
 pub struct Regex {
 	/**
+	 * Compile `pattern` once, for matching many inputs with the `CompiledRegex` methods.
+	 **/
+	pub func compile = (string pattern, mv out CompiledRegex) {
+		return rx_build(pattern, true)
+	}
+
+	/**
+	 * `compile`, ignoring ASCII case.
+	 **/
+	pub func compile_ci = (string pattern, mv out CompiledRegex) {
+		return rx_build(fold_pattern(pattern), true)
+	}
+
+	/**
 	 * Whether `pattern` matches anywhere in `input`.
 	 **/
 	pub func test = (string pattern, string input, out bool) {
-		var int pat_len = pattern.length
-		var int len = input.length
-		var string charset = first_byte_set(pattern, pat_len)
-		var int clen = charset.length
-		var p = RxProg()
-		var caps = RxCaps()
-		if rx_compile(pattern, ref p) >= 0 {
-			caps.slots.alloc_int(p.ngroups * 3 + 3)
-			var i = 0
-			while i <= len; i += 1 {
-				if clen > 0 && i < len {
-					i = find_next_byte(input, i, len, charset)
-					if i > len {
-						break
-					}
-				}
-				rx_caps_reset(ref caps)
-				if rx_match_seq(ref p, 0, input, i, len, ref caps) >= 0 {
-					return true
-				}
-			}
-			return false
-		}
-		var i = 0
-		while i <= len; i += 1 {
-			if clen > 0 && i < len {
-				i = find_next_byte(input, i, len, charset)
-				if i > len {
-					break
-				}
-			}
-			var lcaps = List<int>()
-			if match_here(pattern, 0, pat_len, input, i, len, ref lcaps) >= 0 {
-				return true
-			}
-		}
-		return false
+		const re = rx_build(pattern, false)
+		return re.test(input)
 	}
 
 	/**
 	 * The first substring of `input` that matches `pattern`, or "" when there is none.
 	 **/
 	pub func match = (string pattern, string input, mv out string) {
-		var int pat_len = pattern.length
-		var int len = input.length
-		var string charset = first_byte_set(pattern, pat_len)
-		var int clen = charset.length
-		var p = RxProg()
-		var caps = RxCaps()
-		if rx_compile(pattern, ref p) >= 0 {
-			caps.slots.alloc_int(p.ngroups * 3 + 3)
-			var i = 0
-			while i <= len; i += 1 {
-				if clen > 0 && i < len {
-					i = find_next_byte(input, i, len, charset)
-					if i > len {
-						break
-					}
-				}
-				rx_caps_reset(ref caps)
-				var int end = rx_match_seq(ref p, 0, input, i, len, ref caps)
-				if end >= 0 {
-					// One owned substring copy. The old accumulator
-					// (`match_result = match_result + "\{input.at(j)}"` per
-					// matched byte) paid an interpolation malloc PLUS a
-					// whole-accumulator re-copy per byte — O(n²) in the span.
-					return input.substring(i, end)
-				}
-			}
-			return ""
-		}
-		var i = 0
-		while i <= len; i += 1 {
-			if clen > 0 && i < len {
-				i = find_next_byte(input, i, len, charset)
-				if i > len {
-					break
-				}
-			}
-			var lcaps = List<int>()
-			var int end = match_here(pattern, 0, pat_len, input, i, len, ref lcaps)
-			if end >= 0 {
-				return input.substring(i, end)
-			}
-		}
-		return ""
+		const re = rx_build(pattern, false)
+		return re.match(input)
 	}
 
 	/**
@@ -121,164 +65,242 @@ pub struct Regex {
 		string input,
 		ref List<string> dst { items },
 		out bool
-	) { var int pat_len = pattern.length
-		var int len = input.length
-		var string charset = first_byte_set(pattern, pat_len)
-		var int clen = charset.length
-		var int groups = capture_count(pattern)
-		var p = RxProg()
-		var caps = RxCaps()
-		var compiled = rx_compile(pattern, ref p) >= 0
-		if compiled {
-			caps.slots.alloc_int(p.ngroups * 3 + 3)
-		}
-		var i = 0
-		while i <= len; i += 1 {
-			if clen > 0 && i < len {
-				if compiled {
-					i = find_next_byte(input, i, len, charset)
-				} else {
-					i = find_next_byte(input, i, len, charset)
-				}
-				if i > len {
-					break
-				}
-			}
-			var int end = -1
-			if compiled {
-				rx_caps_reset(ref caps)
-				end = rx_match_seq(ref p, 0, input, i, len, ref caps)
-			} else {
-				var lcaps = List<int>()
-				end = match_here(pattern, 0, pat_len, input, i, len, ref lcaps)
-			}
-			if end >= 0 {
-				if compiled == false {
-					// Legacy path: re-run to capture, then report the
-					// legacy capture log. (Never taken for a well-formed
-					// pattern — the compiled tables are sized from the
-					// pattern length.)
-					var legacy = List<int>()
-					var int lend = match_here(pattern, 0, pat_len, input, i, len, ref legacy)
-					if lend >= 0 {
-						emit_captures_legacy(input, groups, legacy, ref dst)
-						return true
-					}
-					return false
-				}
-				var string whole = input.substring(i, end)
-				dst.push(mv whole)
-				var g = 1
-				while g <= groups; g += 1 {
-					var int at = rx_last_capture(caps, g)
-					if at >= 0 {
-						var int s = caps.slots.load_int(at + 1)
-						if s >= 0 {
-							var string cap = input.substring(s, caps.slots.load_int(at + 2))
-							dst.push(mv cap)
-						} else {
-							dst.push("")
-						}
-					} else {
-						dst.push("")
-					}
-				}
-				return true
-			}
-		}
-		return false
+	) { const re = rx_build(pattern, false)
+		return re.captures(input, ref dst)
 	}
 
 	/**
 	 * Find the first match of `pattern` in `input` and describe it in `dst`: whether it was
 	 * found, its byte offsets and its text. `dst` is reset first, so it can be reused.
 	 **/
-	// Scans every position: the first-byte prefilter would skip nullable patterns' empty
-	// matches at skipped positions, reporting a wrong .start.
 	pub func find = (string pattern, string input, ref RegexMatch dst { text }) {
-		dst.found = false
-		dst.start = 0
-		dst.end = 0
-		dst.length = 0
-		dst.text = ""
-		var int pat_len = pattern.length
-		var int len = input.length
-		var p = RxProg()
-		var caps = RxCaps()
-		var compiled = rx_compile(pattern, ref p) >= 0
-		if compiled {
-			caps.slots.alloc_int(p.ngroups * 3 + 3)
-		}
-		var i = 0
-		while i <= len; i += 1 {
-			var int end = -1
-			if compiled {
-				rx_caps_reset(ref caps)
-				end = rx_match_seq(ref p, 0, input, i, len, ref caps)
-			} else {
-				var lcaps = List<int>()
-				end = match_here(pattern, 0, pat_len, input, i, len, ref lcaps)
-			}
-			if end >= 0 {
-				dst.found = true
-				dst.start = i
-				dst.end = end
-				dst.length = end - i
-				dst.text = input.substring(i, end)
-				return
-			}
-		}
+		const re = rx_build(pattern, false)
+		re.find(input, ref dst)
 	}
 
 	/**
 	 * The number of non-overlapping matches of `pattern` in `input`.
 	 **/
 	pub func count = (string pattern, string input, out int) {
-		var int pat_len = pattern.length
-		var int len = input.length
-		var string charset = first_byte_set(pattern, pat_len)
-		var int clen = charset.length
+		const re = rx_build(pattern, true)
+		return re.count(input)
+	}
+
+	/**
+	 * A copy of `input` with every non-overlapping match of `pattern` replaced by
+	 * `replacement`.
+	 **/
+	pub func replace_all = (
+		string pattern,
+		string input,
+		string replacement,
+		out string
+	) { const re = rx_build(pattern, true)
+		return re.replace_all(input, replacement)
+	}
+
+	/**
+	 * `test`, ignoring ASCII case.
+	 **/
+	pub func test_ci = (string pattern, string input, out bool) {
+		const re = rx_build(fold_pattern(pattern), false)
+		return re.test(input)
+	}
+
+	/**
+	 * `match`, ignoring ASCII case.
+	 **/
+	pub func match_ci = (string pattern, string input, mv out string) {
+		const re = rx_build(fold_pattern(pattern), false)
+		return re.match(input)
+	}
+
+	/**
+	 * `find`, ignoring ASCII case.
+	 **/
+	pub func find_ci = (string pattern, string input, ref RegexMatch dst { text }) {
+		const re = rx_build(fold_pattern(pattern), false)
+		re.find(input, ref dst)
+	}
+
+	/**
+	 * `captures`, ignoring ASCII case.
+	 **/
+	pub func captures_ci = (string pattern, string input, ref List<string> dst { items }, out bool) {
+		const re = rx_build(fold_pattern(pattern), false)
+		return re.captures(input, ref dst)
+	}
+
+	/**
+	 * `count`, ignoring ASCII case.
+	 **/
+	pub func count_ci = (string pattern, string input, out int) {
+		const re = rx_build(fold_pattern(pattern), true)
+		return re.count(input)
+	}
+
+	/**
+	 * `replace_all`, ignoring ASCII case.
+	 **/
+	pub func replace_all_ci = (string pattern, string input, string replacement, out string) {
+		const re = rx_build(fold_pattern(pattern), true)
+		return re.replace_all(input, replacement)
+	}
+}
+
+/**
+ * A pattern compiled once by `Regex.compile` or `Regex.compile_ci`. Its methods match like the
+ * `Regex` functions of the same names without recompiling the pattern, so keep one around
+ * (in a `const`, or a field of a long-lived struct) for a pattern used many times.
+ *
+ * ```
+ * const digits = Regex.compile("[0-9]+")
+ * const first = digits.match("abc123def456")
+ * const n = digits.count("1 22 333")
+ * ```
+ **/
+pub mv struct CompiledRegex {
+	// The (case-folded, for compile_ci) pattern, kept only when it did not
+	// compile: the fallback engine walks it.
+	internal mv source = ""
+	// The compiled tables.
+	internal mv prog = RxProg()
+	// Bytes a match can start with ("" = any byte, or not known): the fallback
+	// engine's prefilter.
+	internal mv charset = ""
+	// Shift-and tables, when `shift_and` (count / replace_all fast path).
+	internal mv sa = Buffer<int>()
+	// Whether `prog` holds the pattern; false routes to the fallback engine.
+	internal var compiled = false
+	internal var shift_and = false
+	// Every top-level alternative starts with `^`: only position 0 can match.
+	internal var anchored = false
+	// Every match consumes a byte from the program's first-byte bitmap (seq 0's
+	// gate): the compiled engine's prefilter.
+	internal var prefilter = false
+	// The pattern's capture groups.
+	internal var groups = 0
+
+	/**
+	 * Whether the pattern matches anywhere in `input`.
+	 **/
+	pub func test = (self, string input, out bool) {
+		var caps = rx_new_caps(self)
+		var start = 0
+		return rx_search(self, input, true, ref caps, ref start) >= 0
+	}
+
+	/**
+	 * The first substring of `input` that matches the pattern, or "" when there is none.
+	 **/
+	pub func match = (self, string input, mv out string) {
+		var caps = rx_new_caps(self)
+		var start = 0
+		const end = rx_search(self, input, true, ref caps, ref start)
+		if end >= 0 {
+			return input.substring(start, end)
+		}
+		return ""
+	}
+
+	/**
+	 * Match anywhere in `input`. On a match, append the whole match followed by each
+	 * capture group to `dst` ("" for a group that took no part) and return true. Returns
+	 * false, leaving `dst` unchanged, when nothing matches. A repeated group reports its
+	 * last repetition.
+	 **/
+	pub func captures = (self, string input, ref List<string> dst { items }, out bool) {
+		var caps = rx_new_caps(self)
+		var start = 0
+		const end = rx_search(self, input, true, ref caps, ref start)
+		if end < 0 {
+			return false
+		}
+		if self.compiled == false {
+			// Fallback engine: re-run at the match position to log the
+			// captures. (Never taken for a well-formed pattern — the
+			// compiled tables are sized from the pattern length.)
+			var legacy = List<int>()
+			const lend = match_here(
+				self.source,
+				0,
+				self.source.length,
+				input,
+				start,
+				input.length,
+				ref legacy
+			)
+			if lend >= 0 {
+				emit_captures_legacy(input, self.groups, legacy, ref dst)
+				return true
+			}
+			return false
+		}
+		var string whole = input.substring(start, end)
+		dst.push(mv whole)
+		var g = 1
+		while g <= self.groups; g += 1 {
+			const at = rx_last_capture(caps, g)
+			if at >= 0 {
+				const s = caps.slots.load_int(at + 1)
+				if s >= 0 {
+					var string cap = input.substring(s, caps.slots.load_int(at + 2))
+					dst.push(mv cap)
+				} else {
+					dst.push("")
+				}
+			} else {
+				dst.push("")
+			}
+		}
+		return true
+	}
+
+	/**
+	 * Find the first match in `input` and describe it in `dst`: whether it was found, its
+	 * byte offsets and its text. `dst` is reset first, so it can be reused.
+	 **/
+	// The compiled engine's bitmap prefilter is set only for a pattern that cannot match
+	// empty. The fallback engine's charset is not used here: a nullable pattern can match
+	// (emptily) at a position the charset would skip, and find reports where.
+	pub func find = (self, string input, ref RegexMatch dst { text }) {
+		dst.found = false
+		dst.start = 0
+		dst.end = 0
+		dst.length = 0
+		dst.text = ""
+		var caps = rx_new_caps(self)
+		var start = 0
+		const end = rx_search(self, input, false, ref caps, ref start)
+		if end >= 0 {
+			dst.found = true
+			dst.start = start
+			dst.end = end
+			dst.length = end - start
+			dst.text = input.substring(start, end)
+		}
+	}
+
+	/**
+	 * The number of non-overlapping matches in `input`.
+	 **/
+	pub func count = (self, string input, out int) {
+		if self.shift_and {
+			return rx_shift_and_count(self.sa, input)
+		}
+		const len = input.length
+		var caps = rx_new_caps(self)
 		var total = 0
 		var pos = 0
-		var p = RxProg()
-		var caps = RxCaps()
-		if rx_compile(pattern, ref p) >= 0 {
-			var sa = Buffer<int>()
-			if rx_shift_and(ref p, ref sa) > 0 {
-				return rx_shift_and_count(ref sa, input)
-			}
-			caps.slots.alloc_int(p.ngroups * 3 + 3)
-			while pos < len {
-				if clen > 0 {
-					pos = find_next_byte(input, pos, len, charset)
-					if pos >= len {
-						break
-					}
-				}
-				rx_caps_reset(ref caps)
-				var int end = rx_match_seq(ref p, 0, input, pos, len, ref caps)
-				if end >= 0 {
-					total += 1
-					if end == pos {
-						pos += 1
-					} else {
-						pos = end
-					}
-				} else {
-					pos += 1
-				}
-			}
-			return total
-		}
 		while pos < len {
-			if clen > 0 {
-				pos = find_next_byte(input, pos, len, charset)
-				if pos >= len {
-					break
-				}
+			if self.anchored && pos > 0 {
+				break
 			}
-			var lcaps = List<int>()
-			var int end = match_here(pattern, 0, pat_len, input, pos, len, ref lcaps)
+			pos = rx_next_start(self, input, pos, true)
+			if pos >= len {
+				break
+			}
+			const end = rx_match_at(self, input, pos, ref caps)
 			if end >= 0 {
 				total += 1
 				if end == pos {
@@ -294,76 +316,37 @@ pub struct Regex {
 	}
 
 	/**
-	 * A copy of `input` with every non-overlapping match of `pattern` replaced by
-	 * `replacement`.
+	 * A copy of `input` with every non-overlapping match replaced by `replacement`.
 	 **/
 	// Literal bytes between matches are copied in bulk runs (one `append_string_view`
 	// per run) — the old loop appended per byte.
-	pub func replace_all = (
-		string pattern,
-		string input,
-		string replacement,
-		out string
-	) {
+	pub func replace_all = (self, string input, string replacement, out string) {
+		if self.shift_and {
+			return rx_shift_and_replace(self.sa, input, replacement)
+		}
 		var sb = StringBuilder()
-		var int pat_len = pattern.length
-		var int len = input.length
-		var string charset = first_byte_set(pattern, pat_len)
-		var int clen = charset.length
+		const len = input.length
+		var caps = rx_new_caps(self)
 		var pos = 0
 		var run_start = 0
-		var p = RxProg()
-		var caps = RxCaps()
-		if rx_compile(pattern, ref p) >= 0 {
-			var sa = Buffer<int>()
-			if rx_shift_and(ref p, ref sa) > 0 {
-				return rx_shift_and_replace(ref sa, input, replacement)
-			}
-			caps.slots.alloc_int(p.ngroups * 3 + 3)
-			while pos < len {
-				if clen > 0 {
-					// Prefilter: jump to the next candidate byte. The skipped
-					// run stays pending — it is copied in bulk at the next
-					// match, or by the tail copy below.
-					pos = find_next_byte(input, pos, len, charset)
-					if pos >= len {
-						break
-					}
-				}
-				rx_caps_reset(ref caps)
-				var int end = rx_match_seq(ref p, 0, input, pos, len, ref caps)
-				if end >= 0 {
-					sb.append_string_view(input.slice(run_start, pos))
-					sb.append_string(replacement)
-					if end == pos {
-						// Empty match: the byte at pos is not consumed — it
-						// starts the next literal run.
-						run_start = pos
-						pos += 1
-					} else {
-						pos = end
-						run_start = pos
-					}
-				} else {
-					pos += 1
-				}
-			}
-			sb.append_string_view(input.slice(run_start, len))
-			return sb.to_string()
-		}
 		while pos < len {
-			if clen > 0 {
-				pos = find_next_byte(input, pos, len, charset)
-				if pos >= len {
-					break
-				}
+			if self.anchored && pos > 0 {
+				break
 			}
-			var lcaps = List<int>()
-			var int end = match_here(pattern, 0, pat_len, input, pos, len, ref lcaps)
+			// Prefilter: jump to the next candidate byte. The skipped run
+			// stays pending — it is copied in bulk at the next match, or by
+			// the tail copy below.
+			pos = rx_next_start(self, input, pos, true)
+			if pos >= len {
+				break
+			}
+			const end = rx_match_at(self, input, pos, ref caps)
 			if end >= 0 {
 				sb.append_string_view(input.slice(run_start, pos))
 				sb.append_string(replacement)
 				if end == pos {
+					// Empty match: the byte at pos is not consumed — it
+					// starts the next literal run.
 					run_start = pos
 					pos += 1
 				} else {
@@ -377,46 +360,155 @@ pub struct Regex {
 		sb.append_string_view(input.slice(run_start, len))
 		return sb.to_string()
 	}
+}
 
-	/**
-	 * `test`, ignoring ASCII case.
-	 **/
-	pub func test_ci = (string pattern, string input, out bool) {
-		var string folded = fold_pattern(pattern)
-		return Regex.test(folded, input)
+// Compile `source` into a CompiledRegex: the program tables, the shift-and
+// tables when the pattern has that shape, and the anchored/prefilter flags
+// the search loops use. (The first-byte charset string is only the fallback
+// engine's prefilter: it misses shorthands inside classes, `[\d_]`, where
+// the compiled bitmap resolves them.)
+func rx_build = (string source, bool shift_and_tables, mv out CompiledRegex) {
+	var re = CompiledRegex()
+	re.groups = capture_count(source)
+	var p = RxProg()
+	if rx_compile(source, ref p) >= 0 {
+		re.compiled = true
+		re.anchored = rx_anchored(p)
+		// Flags bit 0: may start with any byte; bit 1: may match empty.
+		re.prefilter = (p.seq_flags.load_int(0) & 3) == 0
+		if shift_and_tables {
+			// Only count / replace_all read them: the static shortcuts for
+			// the other functions skip building them.
+			var sa = Buffer<int>()
+			if rx_shift_and(p, ref sa) > 0 {
+				re.shift_and = true
+				re.sa = mv sa
+			}
+		}
+	} else {
+		re.source = source.copy()
+		re.charset = first_byte_set(source, source.length)
 	}
+	re.prog = mv p
+	return re
+}
 
-	/**
-	 * `match`, ignoring ASCII case.
-	 **/
-	pub func match_ci = (string pattern, string input, mv out string) {
-		var string folded = fold_pattern(pattern)
-		return Regex.match(folded, input)
+// Whether every top-level alternative of the compiled pattern starts with
+// `^`, which matches only at position 0 — so no later position can match.
+func rx_anchored = (RxProg p, out bool) {
+	const na = p.seq_nalt.load_int(0)
+	if na <= 0 {
+		return false
 	}
+	var alt = p.seq_alt0.load_int(0)
+	var k = 0
+	while k < na; k += 1 {
+		if rx_alt_starts_bol(p, alt) == false {
+			return false
+		}
+		alt = rx_next_alt(p, alt)
+	}
+	return true
+}
 
-	/**
-	 * `find`, ignoring ASCII case.
-	 **/
-	pub func find_ci = (string pattern, string input, ref RegexMatch dst { text }) {
-		var string folded = fold_pattern(pattern)
-		Regex.find(folded, input, ref dst)
+// Whether alternative `alt`'s first step is a `^` anchor. (The index is a
+// parameter so its range stays out of the caller's flow tracking — see
+// rx_flags_at.)
+func rx_alt_starts_bol = (RxProg p, int alt, out bool) {
+	if alt < 0 || alt >= p.nsteps.cap || alt >= p.step0.cap {
+		return false
 	}
+	if p.nsteps.load_int(alt) <= 0 {
+		return false
+	}
+	const st = p.step0.load_int(alt)
+	if st < 0 || st >= p.step_atom.cap {
+		return false
+	}
+	const atom = p.step_atom.load_int(st)
+	if atom < 0 || atom >= p.atom_kind.cap {
+		return false
+	}
+	return p.atom_kind.load_int(atom) == RX_A_BOL
+}
 
-	/**
-	 * `captures`, ignoring ASCII case.
-	 **/
-	pub func captures_ci = (string pattern, string input, ref List<string> dst { items }, out bool) {
-		var string folded = fold_pattern(pattern)
-		return Regex.captures(folded, input, ref dst)
+// A capture log sized for the pattern's groups (one allocation per call,
+// reset per candidate position). A pattern with no groups records nothing,
+// so it needs no slots.
+func rx_new_caps = (CompiledRegex re, mv out RxCaps) {
+	var caps = RxCaps()
+	if re.compiled && re.prog.ngroups > 0 {
+		caps.slots.alloc_int(re.prog.ngroups * 3 + 3)
 	}
+	return caps
+}
 
-	/**
-	 * `replace_all`, ignoring ASCII case.
-	 **/
-	pub func replace_all_ci = (string pattern, string input, string replacement, out string) {
-		var string folded = fold_pattern(pattern)
-		return Regex.replace_all(folded, input, replacement)
+// The end of a match starting exactly at `pos`, or -1.
+func rx_match_at = (CompiledRegex re, string input, int pos, ref RxCaps caps { slots, n }, out int) {
+	if re.compiled {
+		rx_caps_reset(ref caps)
+		return rx_match_seq(re.prog, 0, input, pos, input.length, ref caps)
 	}
+	var lcaps = List<int>()
+	return match_here(re.source, 0, re.source.length, input, pos, input.length, ref lcaps)
+}
+
+// The first position at or after `i` where a match can start: the compiled
+// program's first-byte bitmap when it has one, else (with `charset_ok`) the
+// fallback engine's charset. The input's length when no later byte can start
+// a match; `i` itself when there is no prefilter.
+func rx_next_start = (CompiledRegex re, string input, int i, bool charset_ok, out int) {
+	const len = input.length
+	if re.prefilter {
+		var j = i
+		while j < len; j += 1 {
+			const code = input.at(j) as int
+			const fi = code >> 6
+			if fi >= 0 && fi < re.prog.seq_fb.cap {
+				if ((re.prog.seq_fb.load_int(fi) >> (code & 63)) & 1) == 1 {
+					return j
+				}
+			}
+		}
+		return len
+	}
+	if charset_ok && re.charset.length > 0 {
+		return find_next_byte(input, i, len, re.charset)
+	}
+	return i
+}
+
+// The leftmost match: its end (its start in `start`), or -1. Positions whose
+// byte cannot start a match are skipped (see rx_next_start); an anchored
+// pattern tries position 0 only.
+func rx_search = (
+	CompiledRegex re,
+	string input,
+	bool charset_ok,
+	ref RxCaps caps { slots, n },
+	ref int start,
+	out int
+) {
+	const len = input.length
+	var last = len
+	if re.anchored {
+		last = 0
+	}
+	var i = 0
+	while i <= last; i += 1 {
+		if i < len {
+			i = rx_next_start(re, input, i, charset_ok)
+			if i > last {
+				break
+			}
+		}
+		const end = rx_match_at(re, input, i, ref caps)
+		if end >= 0 {
+			start = i
+			return end
+		}
+	}
+	return -1
 }
 
 // Rewrite pattern so the case-sensitive engine matches case-insensitively:
@@ -2526,7 +2618,7 @@ func rx_record = (ref RxCaps caps { slots, n }, int group, int start, int end) {
 }
 
 // Whether byte b is a member of class c (256-bit bitmap test).
-func rx_class_has = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, int cls, char b, out bool) {
+func rx_class_has = (RxProg p, int cls, char b, out bool) {
 	var int code = b as int
 	var int word = p.bits.load_int(cls * 4 + (code >> 6))
 	return ((word >> (code & 63)) & 1) == 1
@@ -2556,7 +2648,7 @@ const RX_SA_ALT0 = 259
 // Fill `t` (256 byte masks, the start and final masks, then each
 // alternative's bit offset and length) and return 1, or 0 when the pattern
 // doesn't have the shape.
-func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int: t.cap += 0) {
+func rx_shift_and = (RxProg p, ref Buffer<int> t {}, out int: t.cap += 0) {
 	var int na = p.seq_nalt.load_int(0)
 	var int alt = p.seq_alt0.load_int(0)
 	var total = 0
@@ -2591,7 +2683,7 @@ func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int: t.cap += 0)
 				return 0
 			}
 		}
-		alt = rx_next_alt(ref p, alt)
+		alt = rx_next_alt(p, alt)
 	}
 	if na < 1 || total < 1 {
 		return 0
@@ -2639,7 +2731,7 @@ func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int: t.cap += 0)
 		t.store_int(RX_SA_ALT0 + 2 * k, off)
 		t.store_int(RX_SA_ALT0 + 2 * k + 1, alen)
 		off += alen
-		alt = rx_next_alt(ref p, alt)
+		alt = rx_next_alt(p, alt)
 	}
 	t.store_int(RX_SA_STARTS, starts)
 	t.store_int(RX_SA_FINALS, finals)
@@ -2649,7 +2741,7 @@ func rx_shift_and = (ref RxProg p {}, ref Buffer<int> t {}, out int: t.cap += 0)
 
 // The start of the leftmost-first match at or after `from` (-1 when there is
 // none), with `end` set just past it.
-func rx_shift_and_next = (ref Buffer<int> t {}, string input, int from, ref int end, out int) {
+func rx_shift_and_next = (Buffer<int> t, string input, int from, ref int end, out int) {
 	var int starts = t.load_int(RX_SA_STARTS)
 	var int finals = t.load_int(RX_SA_FINALS)
 	var int na = t.load_int(RX_SA_NALT)
@@ -2718,12 +2810,12 @@ func rx_shift_and_next = (ref Buffer<int> t {}, string input, int from, ref int 
 }
 
 // The number of non-overlapping matches, by the shift-and table.
-func rx_shift_and_count = (ref Buffer<int> t {}, string input, out int) {
+func rx_shift_and_count = (Buffer<int> t, string input, out int) {
 	var total = 0
 	var pos = 0
 	var end = 0
 	while true {
-		const start = rx_shift_and_next(ref t, input, pos, ref end)
+		const start = rx_shift_and_next(t, input, pos, ref end)
 		if start < 0 {
 			break
 		}
@@ -2734,13 +2826,13 @@ func rx_shift_and_count = (ref Buffer<int> t {}, string input, out int) {
 }
 
 // `replace_all` by the shift-and table.
-func rx_shift_and_replace = (ref Buffer<int> t {}, string input, string replacement, out string) {
+func rx_shift_and_replace = (Buffer<int> t, string input, string replacement, out string) {
 	var sb = StringBuilder()
 	var int len = input.length
 	var run_start = 0
 	var end = 0
 	while true {
-		const start = rx_shift_and_next(ref t, input, run_start, ref end)
+		const start = rx_shift_and_next(t, input, run_start, ref end)
 		if start < 0 {
 			break
 		}
@@ -2755,7 +2847,7 @@ func rx_shift_and_replace = (ref Buffer<int> t {}, string input, string replacem
 // ── The VM: each function translates its string-walking counterpart ─────────
 
 // The next alternative in a seq's sibling chain (-1 at the end).
-func rx_next_alt = (ref RxProg p {}, int alt, out int) {
+func rx_next_alt = (RxProg p, int alt, out int) {
 	var int result = -1
 	if alt >= 0 {
 		if alt < p.alt_next.cap {
@@ -2769,7 +2861,7 @@ func rx_next_alt = (ref RxProg p {}, int alt, out int) {
 // a PARAMETER keeps the loads outside the caller's flow-range tracking
 // (load-derived indices merge a -1 terminator into their range, which the
 // constraint evaluator then treats as provably negative).
-func rx_flags_at = (ref RxProg p {}, int alt, out int) {
+func rx_flags_at = (RxProg p, int alt, out int) {
 	if alt < 0 {
 		return 0
 	}
@@ -2779,7 +2871,7 @@ func rx_flags_at = (ref RxProg p {}, int alt, out int) {
 	return p.alt_flags.load_int(alt)
 }
 
-func rx_fb_word_at = (ref RxProg p {}, int alt, int word: word >= 0 && word < 4, out int) {
+func rx_fb_word_at = (RxProg p, int alt, int word: word >= 0 && word < 4, out int) {
 	if alt < 0 {
 		return 0
 	}
@@ -2792,7 +2884,7 @@ func rx_fb_word_at = (ref RxProg p {}, int alt, int word: word >= 0 && word < 4,
 // match_here: try the SEQ's alternatives in order (the top-level split,
 // precomputed at compile time).
 func rx_match_seq = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int seq,
 	string input,
 	int in_pos,
@@ -2841,19 +2933,19 @@ func rx_match_seq = (
 					}
 				}
 				if skip {
-					alt_k = rx_next_alt(ref p, alt_k)
+					alt_k = rx_next_alt(p, alt_k)
 					continue
 				}
 			} else {
-				alt_k = rx_next_alt(ref p, alt_k)
+				alt_k = rx_next_alt(p, alt_k)
 				continue
 			}
 		}
-		var int r = rx_match_alt(ref p, alt_k, 0, input, in_pos, in_len, ref caps)
+		var int r = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
 		if r >= 0 {
 			return r
 		}
-		alt_k = rx_next_alt(ref p, alt_k)
+		alt_k = rx_next_alt(p, alt_k)
 	}
 	return -1
 }
@@ -2862,7 +2954,7 @@ func rx_match_seq = (
 // the step at step_idx (quantifier dispatch) and continue with the rest of
 // the alternative as the continuation.
 func rx_match_alt = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int alt,
 	int step_idx,
 	string input,
@@ -2882,18 +2974,18 @@ func rx_match_alt = (
 	var int q = p.step_q.load_int(st)
 	var int lazy = p.step_lazy.load_int(st)
 	if q == RX_Q_STAR {
-		return rx_star(ref p, atom, 0, lazy, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_star(p, atom, 0, lazy, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	if q == RX_Q_PLUS {
-		return rx_star(ref p, atom, 1, lazy, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_star(p, atom, 1, lazy, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	if q == RX_Q_OPT {
-		return rx_optional(ref p, atom, lazy, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_optional(p, atom, lazy, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	if q == RX_Q_COUNTED {
 		var int mn = p.step_min.load_int(st)
 		var int mx = p.step_max.load_int(st)
-		return rx_counted(ref p, atom, mn, mx, lazy, 0, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_counted(p, atom, mn, mx, lazy, 0, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	// No quantifier. Anchors and lookarounds are zero-width; a GROUP atom goes
 	// through the continuation-aware path (JS-style alternative retries).
@@ -2901,24 +2993,24 @@ func rx_match_alt = (
 	if kind == RX_A_LOOK {
 		var int lk = p.atom_v0.load_int(atom)
 		var int inner = p.atom_v1.load_int(atom)
-		if rx_look_succeeds(ref p, lk, inner, input, in_pos, in_len) == false {
+		if rx_look_succeeds(p, lk, inner, input, in_pos, in_len) == false {
 			return -1
 		}
-		return rx_match_alt(ref p, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_match_alt(p, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
 	if kind == RX_A_GROUP {
-		return rx_group_then_rest(ref p, atom, alt, step_idx + 1, input, in_pos, in_len, ref caps)
+		return rx_group_then_rest(p, atom, alt, step_idx + 1, input, in_pos, in_len, ref caps)
 	}
-	var int next = rx_single_atom(ref p, atom, input, in_pos, in_len, ref caps)
+	var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 	if next < 0 {
 		return -1
 	}
-	return rx_match_alt(ref p, alt, step_idx + 1, input, next, in_len, ref caps)
+	return rx_match_alt(p, alt, step_idx + 1, input, next, in_len, ref caps)
 }
 
 // match_single_atom: match one atom (no quantifier) exactly once.
 func rx_single_atom = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	string input,
 	int in_pos,
@@ -2945,7 +3037,7 @@ func rx_single_atom = (
 	}
 	if kind == RX_A_CLASS {
 		if in_pos < in_len {
-			if rx_class_has(ref p, p.atom_v0.load_int(atom), input.at(in_pos)) {
+			if rx_class_has(p, p.atom_v0.load_int(atom), input.at(in_pos)) {
 				return in_pos + 1
 			}
 		}
@@ -2982,7 +3074,7 @@ func rx_single_atom = (
 			old_start = caps.slots.load_int(at + 1)
 			old_end = caps.slots.load_int(at + 2)
 		}
-		var int next = rx_match_seq(ref p, p.atom_v1.load_int(atom), input, in_pos, in_len, ref caps)
+		var int next = rx_match_seq(p, p.atom_v1.load_int(atom), input, in_pos, in_len, ref caps)
 		if next >= 0 {
 			rx_record(ref caps, g, in_pos, next)
 			return next
@@ -2994,7 +3086,7 @@ func rx_single_atom = (
 }
 
 // char_matches_atom: whether the single-byte atom matches input.at(pos).
-func rx_byte_matches = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, int atom, string input, int pos, out bool) {
+func rx_byte_matches = (RxProg p, int atom, string input, int pos, out bool) {
 	var int kind = p.atom_kind.load_int(atom)
 	if kind == RX_A_LIT {
 		return (input.at(pos) as int) == p.atom_v0.load_int(atom)
@@ -3003,7 +3095,7 @@ func rx_byte_matches = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0,
 		return (input.at(pos) as int) != 10
 	}
 	if kind == RX_A_CLASS {
-		return rx_class_has(ref p, p.atom_v0.load_int(atom), input.at(pos))
+		return rx_class_has(p, p.atom_v0.load_int(atom), input.at(pos))
 	}
 	return false
 }
@@ -3011,7 +3103,7 @@ func rx_byte_matches = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0,
 // match_group_then_rest: try the group's alternatives in order; a trial whose
 // continuation fails restores the group's previous span before the next.
 func rx_group_then_rest = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int cont_alt,
 	int cont_step,
@@ -3052,24 +3144,24 @@ func rx_group_then_rest = (
 					}
 				}
 				if skip {
-					alt_k = rx_next_alt(ref p, alt_k)
+					alt_k = rx_next_alt(p, alt_k)
 					continue
 				}
 			} else {
-				alt_k = rx_next_alt(ref p, alt_k)
+				alt_k = rx_next_alt(p, alt_k)
 				continue
 			}
 		}
-		var int next = rx_match_alt(ref p, alt_k, 0, input, in_pos, in_len, ref caps)
+		var int next = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
 		if next >= 0 {
 			rx_record(ref caps, g, in_pos, next)
-			var int r = rx_match_alt(ref p, cont_alt, cont_step, input, next, in_len, ref caps)
+			var int r = rx_match_alt(p, cont_alt, cont_step, input, next, in_len, ref caps)
 			if r >= 0 {
 				return r
 			}
 		}
 		rx_record(ref caps, g, old_start, old_end)
-		alt_k = rx_next_alt(ref p, alt_k)
+		alt_k = rx_next_alt(p, alt_k)
 	}
 	return -1
 }
@@ -3077,7 +3169,7 @@ func rx_group_then_rest = (
 // match_star: greedy/lazy repetition of one atom. Single-byte atoms run the
 // greedy scan iteratively; groups and backreferences recurse.
 func rx_star = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int min_count,
 	int lazy,
@@ -3091,10 +3183,10 @@ func rx_star = (
 ) {
 	var int kind = p.atom_kind.load_int(atom)
 	if kind == RX_A_GROUP {
-		return rx_star_group(ref p, atom, min_count, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_star_group(p, atom, min_count, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 	}
 	if kind == RX_A_BACKREF {
-		return rx_star_backref(ref p, atom, min_count, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_star_backref(p, atom, min_count, lazy, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 	}
 	// Greedily consume the longest run of matching characters. The test is
 	// inlined per atom kind (no per-byte call): the run is the innermost
@@ -3139,7 +3231,7 @@ func rx_star = (
 				}
 			} else {
 				while max_pos < in_len {
-					if rx_byte_matches(ref p, atom, input, max_pos) {
+					if rx_byte_matches(p, atom, input, max_pos) {
 						max_pos += 1
 					} else {
 						break
@@ -3151,7 +3243,7 @@ func rx_star = (
 	if lazy > 0 {
 		var int try_pos = in_pos + min_count
 		while try_pos <= max_pos; try_pos += 1 {
-			var int r = rx_match_alt(ref p, cont_alt, cont_step, input, try_pos, in_len, ref caps)
+			var int r = rx_match_alt(p, cont_alt, cont_step, input, try_pos, in_len, ref caps)
 			if r >= 0 {
 				return r
 			}
@@ -3160,7 +3252,7 @@ func rx_star = (
 	}
 	var int try_pos = max_pos
 	while try_pos >= in_pos + min_count; try_pos -= 1 {
-		var int r = rx_match_alt(ref p, cont_alt, cont_step, input, try_pos, in_len, ref caps)
+		var int r = rx_match_alt(p, cont_alt, cont_step, input, try_pos, in_len, ref caps)
 		if r >= 0 {
 			return r
 		}
@@ -3172,7 +3264,7 @@ func rx_star = (
 // quantified group, retrying the group's alternatives while the remaining
 // star recursion fails.
 func rx_group_iteration = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int cont_alt,
 	int cont_step,
@@ -3214,15 +3306,15 @@ func rx_group_iteration = (
 					}
 				}
 				if skip {
-					alt_k = rx_next_alt(ref p, alt_k)
+					alt_k = rx_next_alt(p, alt_k)
 					continue
 				}
 			} else {
-				alt_k = rx_next_alt(ref p, alt_k)
+				alt_k = rx_next_alt(p, alt_k)
 				continue
 			}
 		}
-		var int next = rx_match_alt(ref p, alt_k, 0, input, in_pos, in_len, ref caps)
+		var int next = rx_match_alt(p, alt_k, 0, input, in_pos, in_len, ref caps)
 		if next >= 0 {
 			rx_record(ref caps, g, in_pos, next)
 			if next != in_pos {
@@ -3230,20 +3322,20 @@ func rx_group_iteration = (
 				if min_count > 0 {
 					new_min = min_count - 1
 				}
-				var int r = rx_star_group(ref p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
+				var int r = rx_star_group(p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
 				if r >= 0 {
 					return r
 				}
 			}
 		}
 		rx_record(ref caps, g, old_start, old_end)
-		alt_k = rx_next_alt(ref p, alt_k)
+		alt_k = rx_next_alt(p, alt_k)
 	}
 	return -1
 }
 
 func rx_star_group = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int min_count,
 	int lazy,
@@ -3257,26 +3349,26 @@ func rx_star_group = (
 ) {
 	if lazy > 0 {
 		if min_count <= 0 {
-			var int stop = rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			var int stop = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 			if stop >= 0 {
 				return stop
 			}
 		}
-		return rx_group_iteration(ref p, atom, cont_alt, cont_step, min_count, lazy, input, in_pos, in_len, ref caps)
+		return rx_group_iteration(p, atom, cont_alt, cont_step, min_count, lazy, input, in_pos, in_len, ref caps)
 	}
-	var int r = rx_group_iteration(ref p, atom, cont_alt, cont_step, min_count, lazy, input, in_pos, in_len, ref caps)
+	var int r = rx_group_iteration(p, atom, cont_alt, cont_step, min_count, lazy, input, in_pos, in_len, ref caps)
 	if r >= 0 {
 		return r
 	}
 	if min_count <= 0 {
-		return rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 	}
 	return -1
 }
 
 // match_star_backref: each iteration consumes the referenced span.
 func rx_star_backref = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int min_count,
 	int lazy,
@@ -3291,7 +3383,7 @@ func rx_star_backref = (
 	var int group = p.atom_v0.load_int(atom)
 	if lazy > 0 {
 		if min_count <= 0 {
-			var int stop = rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			var int stop = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 			if stop >= 0 {
 				return stop
 			}
@@ -3303,7 +3395,7 @@ func rx_star_backref = (
 				if min_count > 0 {
 					new_min = min_count - 1
 				}
-				return rx_star_backref(ref p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
+				return rx_star_backref(p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
 			}
 		}
 		return -1
@@ -3315,21 +3407,21 @@ func rx_star_backref = (
 			if min_count > 0 {
 				new_min = min_count - 1
 			}
-			var int r = rx_star_backref(ref p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
+			var int r = rx_star_backref(p, atom, new_min, lazy, cont_alt, cont_step, input, next, in_len, ref caps)
 			if r >= 0 {
 				return r
 			}
 		}
 	}
 	if min_count <= 0 {
-		return rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 	}
 	return -1
 }
 
 // match_counted: {n}/{n,}/{n,m} repetition via single-atom trials.
 func rx_counted = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int min_count,
 	int max_count,
@@ -3347,26 +3439,26 @@ func rx_counted = (
 	var can_more = max_count < 0 || count < max_count
 	if lazy > 0 {
 		if can_stop {
-			var int stop = rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			var int stop = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 			if stop >= 0 {
 				return stop
 			}
 		}
 		if can_more {
-			var int next = rx_single_atom(ref p, atom, input, in_pos, in_len, ref caps)
+			var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 			if next >= 0 {
 				if next != in_pos {
-					return rx_counted(ref p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, next, in_len, ref caps)
+					return rx_counted(p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, next, in_len, ref caps)
 				}
 			}
 		}
 		return -1
 	}
 	if can_more {
-		var int next = rx_single_atom(ref p, atom, input, in_pos, in_len, ref caps)
+		var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 		if next >= 0 {
 			if next != in_pos {
-				var int r = rx_counted(ref p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, next, in_len, ref caps)
+				var int r = rx_counted(p, atom, min_count, max_count, lazy, count + 1, cont_alt, cont_step, input, next, in_len, ref caps)
 				if r >= 0 {
 					return r
 				}
@@ -3374,14 +3466,14 @@ func rx_counted = (
 		}
 	}
 	if can_stop {
-		return rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		return rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 	}
 	return -1
 }
 
 // match_optional: '?' with greedy/lazy preference.
 func rx_optional = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int atom,
 	int lazy,
 	int cont_alt,
@@ -3394,40 +3486,40 @@ func rx_optional = (
 ) {
 	var int kind = p.atom_kind.load_int(atom)
 	if lazy > 0 {
-		var int skip = rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		var int skip = rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 		if skip >= 0 {
 			return skip
 		}
 		if kind == RX_A_GROUP {
-			return rx_group_then_rest(ref p, atom, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+			return rx_group_then_rest(p, atom, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 		}
-		var int next = rx_single_atom(ref p, atom, input, in_pos, in_len, ref caps)
+		var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 		if next >= 0 {
-			return rx_match_alt(ref p, cont_alt, cont_step, input, next, in_len, ref caps)
+			return rx_match_alt(p, cont_alt, cont_step, input, next, in_len, ref caps)
 		}
 		return -1
 	}
 	if kind == RX_A_GROUP {
-		var int grouped = rx_group_then_rest(ref p, atom, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+		var int grouped = rx_group_then_rest(p, atom, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 		if grouped >= 0 {
 			return grouped
 		}
 	} else {
-		var int next = rx_single_atom(ref p, atom, input, in_pos, in_len, ref caps)
+		var int next = rx_single_atom(p, atom, input, in_pos, in_len, ref caps)
 		if next >= 0 {
-			var int r = rx_match_alt(ref p, cont_alt, cont_step, input, next, in_len, ref caps)
+			var int r = rx_match_alt(p, cont_alt, cont_step, input, next, in_len, ref caps)
 			if r >= 0 {
 				return r
 			}
 		}
 	}
-	return rx_match_alt(ref p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
+	return rx_match_alt(p, cont_alt, cont_step, input, in_pos, in_len, ref caps)
 }
 
 // lookaround_succeeds: kinds 2/3 look ahead from in_pos; 4/5 look behind for
 // a match ending exactly at in_pos. Trials use a throwaway capture log.
 func rx_look_succeeds = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	RxProg p,
 	int kind,
 	int inner,
 	string input,
@@ -3437,17 +3529,17 @@ func rx_look_succeeds = (
 ) {
 	if kind == 2 {
 		var trial = RxCaps()
-		return rx_match_seq(ref p, inner, input, in_pos, in_len, ref trial) >= 0
+		return rx_match_seq(p, inner, input, in_pos, in_len, ref trial) >= 0
 	}
 	if kind == 3 {
 		var trial = RxCaps()
-		return rx_match_seq(ref p, inner, input, in_pos, in_len, ref trial) < 0
+		return rx_match_seq(p, inner, input, in_pos, in_len, ref trial) < 0
 	}
 	var found = false
 	var s = 0
 	while s <= in_pos {
 		var trial = RxCaps()
-		var int e = rx_match_seq(ref p, inner, input, s, in_len, ref trial)
+		var int e = rx_match_seq(p, inner, input, s, in_len, ref trial)
 		if e == in_pos {
 			found = true
 			break
