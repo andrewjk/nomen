@@ -83,7 +83,7 @@ pub func main = (Init init) {
 	var t = 0
 	while t < tasks.length; t += 1 {
 		const int iterations = 1 << (max_depth - depth + min_depth)
-		Console.write("\{iterations}\t trees of depth \{depth}\t check: \{tasks.at(t).result()}\n")
+		Console.write("\{iterations}\t trees of depth \{depth}\t check: \{tasks.at(t).result() !! 0}\n")
 		depth = depth + 2
 	}
 

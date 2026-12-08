@@ -5351,7 +5351,7 @@ return type:
 
 ```
 var t = Thread(compute(42)).start()
-var uint64 r = t.result()
+const r = t.result() !! 0
 ```
 
 `wait()` blocks the caller until the task finishes. Idempotent — calling twice
@@ -5364,8 +5364,11 @@ t.wait()
 
 `is_done()` is the non-blocking poll: it returns whether the task has
 finished without waiting, so an event loop can notice completion without
-parking the caller (`demos/async` uses it). `result()` blocks and moves the
-value out — call it once, after the task is done.
+parking the caller (`demos/async` uses it). `result()` waits and moves the
+value out — call it once. It returns `T ! Cancelled`: the task's value, or
+`.cancelled` when the task calling `result()` is cancelled before the task it
+waits on finishes (see Fallible Tasks for how a fallible task's errors join
+`Cancelled`).
 
 ### Mutex
 
@@ -5540,7 +5543,7 @@ async {
     nums.send(1)
     nums.send(2)
     nums.close()
-    Console.write_line("\{t.result()}")   // 3
+    Console.write_line("\{t.result() !! 0}")   // 3
 }
 ```
 
@@ -6001,7 +6004,7 @@ func compute = (uint64 n, out uint64) {
 
 pub func main = () {
     var f = Coroutine(compute(41)).start()
-    const uint64 r = f.result()        // parks, not blocks
+    const r = f.result() !! 0        // parks, not blocks
     Console.write_line("\{r}")
 }
 ```
@@ -6146,7 +6149,7 @@ func compute = (uint64 n) => n + 1
 
 func spawn_one = (uint64 n, ref Nursery pool) {
     var t = pool.start(Thread(compute(n)))
-    const r = t.result()
+    const r = t.result() !! 0
     Console.write("\{r}")
 }
 
@@ -6192,7 +6195,7 @@ reference it holds:
 ```
 pub mv struct Task<T> : Awaitable {
     func wait = (self)
-    func result = (ref self, mv out T)
+    func result = (ref self, mv out T ! Cancelled)
     func cancel = (ref self)
     func current_cancelled = (out bool)   // static
 }
@@ -6200,7 +6203,7 @@ pub mv struct Task<T> : Awaitable {
 
 - `wait()` blocks until the task finishes. Idempotent.
 - `result()` blocks, then moves the spawned function's return value out as
-  `T`. The value transfers to the caller (`mv out`) — call it once; a
+  `T`, or fails with `Cancelled.cancelled` if the caller is cancelled first. The value transfers to the caller (`mv out`) — call it once; a
   second call observes the zero value. The result slot is sized to the full
   type, so a fat `string` result arrives intact, and an unconsumed result
   is freed when the handle's `#destroy` runs.
@@ -6214,8 +6217,9 @@ pub mv struct Task<T> : Awaitable {
 
 Cancelling a task also cancels every task it started, and every task those
 started: `current_cancelled()` is true inside all of them. A cancelled task
-that waits on a task's `result()` or `wait()` stops waiting (it gets the zero
-value), but its nurseries still wait for their own tasks to finish before the
+that waits on a task's `result()` or `wait()` stops waiting — `result()` fails
+with `Cancelled.cancelled`, so the waiter has to handle the early return — but
+its nurseries still wait for their own tasks to finish before the
 block exits. `Time.sleep_ms` in a cancelled task returns early.
 
 Cancellation is cooperative — the runtime never preempts. Long-running tasks
@@ -6245,10 +6249,12 @@ environment variable sets that wait in milliseconds; `0` turns the check off.
 
 ### Fallible Tasks
 
-A spawned function may be fallible (`out T ! E` or `out ! E`). Its `Result`
-becomes the task's result, so `result()` yields it and the caller handles it
-where it waits, like any other `Result` — there is no propagation across the
-nursery boundary:
+A spawned function may be fallible (`out T ! E` or `out ! E`). Its errors
+become the task's errors, joined with `Cancelled`: a task running
+`out int ! FetchError` has `result()` returning `int ! FetchError, Cancelled`,
+and one running `out ! SaveError` returns `! SaveError, Cancelled`. The caller
+handles the result where it waits, like any other `Result` — there is no
+propagation across the nursery boundary:
 
 ```
 error FetchError {
@@ -6262,7 +6268,7 @@ func fetch = (int id, out int ! FetchError) {
     return id * 10
 }
 
-func load = (int id, out int ! FetchError) {
+func load = (int id, out int ! FetchError, Cancelled) {
     var t = Coroutine(fetch(id)).start()
     return t.result()!
 }

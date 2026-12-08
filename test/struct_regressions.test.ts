@@ -285,7 +285,7 @@ func get_user = (uint64 id, out string) {
 
 pub func main = () {
 	async {
-		const user = Coroutine(get_user(1)).start().result()
+		const user = Coroutine(get_user(1)).start().result() !! return
 		Console.write_line(user)
 	}
 }

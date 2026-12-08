@@ -36,7 +36,7 @@ pub func main = () {
 		var t = Thread(tick()).start()
 		var u = Coroutine(greet()).start()
 		Console.write_line(t.result_uint64().to_string())
-		Console.write_line(u.result())
+		Console.write_line(u.result() !! "")
 	}
 }
 `;
@@ -68,7 +68,7 @@ func greet = (out string) {
 pub func main = () {
 	async {
 		var u = Coroutine(() => greet()).start()
-		Console.write_line(u.result())
+		Console.write_line(u.result() !! "")
 	}
 }
 `;
@@ -128,7 +128,7 @@ pub func main = () {
 	async {
 		var w = Thread(shout("d")).start()
 		var u = Thread(num(20)).start()
-		Console.write_line(w.result())
+		Console.write_line(w.result() !! "")
 		Console.write_line(u.result_uint64().to_string())
 	}
 	async {
@@ -137,7 +137,7 @@ pub func main = () {
 	async(mode = race) {
 		Coroutine(() => shout("f")).start()
 		var g = Coroutine(() => shout("g")).start()
-		Console.write_line(g.result())
+		Console.write_line(g.result() !! "")
 	}
 	var esc = Thread(num(50)).start()
 	async {
@@ -284,7 +284,7 @@ pub func main = () {
 	async {
 		Thread(late_sender(ch)).start()
 		var f = Coroutine(waiter(ch)).start()
-		var uint64 v = f.result()
+		var uint64 v = f.result() !! 0
 		if v == 42 {
 			Console.write_line("rescued")
 		}

@@ -92,7 +92,7 @@ func session = (out uint64) {
 
 pub func main = () {
 	var f = Coroutine(session()).start()
-	var uint64 r = f.result()
+	var uint64 r = f.result() !! 0
 	if r == 7 {
 		Console.write_line("session done, daemon outlives it")
 	}

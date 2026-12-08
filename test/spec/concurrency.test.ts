@@ -212,7 +212,7 @@ func compute = (uint64 n) => n + 1
 
 func spawn_one = (uint64 n, ref Nursery pool) {
 	var t = pool.start(Thread(compute(n)))
-	const r = t.result()
+	const r = t.result() !! 0
 	Console.write("\\{r}")
 }
 
@@ -306,7 +306,7 @@ func compute = (uint64 n) => n + 1
 pub func main = () {
 	var t = Thread(compute(41)).start()
 	t.wait()
-	const r = t.result()
+	const r = t.result() !! 0
 	Console.write_line("\\{r}")
 }
 `;
@@ -364,7 +364,7 @@ func fetch = (int id, out int ! FetchError) {
 	return id * 10
 }
 
-func load = (int id, out int ! FetchError) {
+func load = (int id, out int ! FetchError, Cancelled) {
 	var t = Coroutine(fetch(id)).start()
 	return t.result()!
 }
@@ -466,7 +466,7 @@ async {
 	nums.send(1)
 	nums.send(2)
 	nums.close()
-	Console.write_line("\\{t.result()}")
+	Console.write_line("\\{t.result() !! 0}")
 }
 `;
 		expect(compile_module(input)).toEqual([]);
@@ -728,7 +728,7 @@ func compute = (uint64 n, out uint64) {
 
 pub func main = () {
 	var f = Coroutine(compute(41)).start()
-	const uint64 r = f.result()
+	const r = f.result() !! 0
 	Console.write_line("\\{r}")
 }
 `;

@@ -23,7 +23,7 @@ pub func main = () {
 		var b = Coroutine(nap()).start()
 		var c = Coroutine(nap()).start()
 		var d = Coroutine(nap()).start()
-		total = a.result() + b.result() + c.result() + d.result()
+		total = (a.result() !! 0) + (b.result() !! 0) + (c.result() !! 0) + (d.result() !! 0)
 	}
 	const took = Time.now_ms() - start
 	if took < 600 {

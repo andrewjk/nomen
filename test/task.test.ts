@@ -726,7 +726,7 @@ describe("fat string payloads", () => {
 func greet = (uint64 n) => "hello " + "world"
 
 var t = Thread(greet(0)).start()
-var string s = t.result()
+var string s = t.result() !! ""
 Console.write_line(s)
 `;
 		await build_and_check_output(input, "spawn_string_result", "hello world\n", false);
@@ -739,7 +739,7 @@ Console.write_line(s)
 func greet = (uint64 n) => "hello"
 
 var t = Thread(greet(0)).start()
-var string s = t.result()
+var string s = t.result() !! ""
 if s.length == 5 {
 	Console.write_line("literal ok")
 }
@@ -779,7 +779,7 @@ func greet = (uint64 n) => "from pool"
 
 func spawn_one = (ref Nursery pool) {
 	var t = pool.start(Thread(greet(0)))
-	var string s = t.result()
+	var string s = t.result() !! ""
 	Console.write_line(s)
 }
 
@@ -795,7 +795,7 @@ async pool {
 func compute = (uint64 n) => n + 1
 
 var t = Thread(compute(41)).start()
-var uint64 r = t.result()
+var uint64 r = t.result() !! 0
 if r == 42 {
 	Console.write_line("scalar ok")
 }
@@ -1018,7 +1018,7 @@ var uint64 empty = t.result_uint64()
 if empty == 0 {
 	Console.write_line("empty uint64 result")
 }
-var string es = Task<string>().result()
+var string es = Task<string>().result() !! ""
 if es.length == 0 {
 	Console.write_line("empty string result")
 }
@@ -1038,8 +1038,8 @@ func compute = (uint64 n, out uint64) {
 }
 
 var h = Thread(compute(41)).start()
-var uint64 first = h.result()
-var uint64 second = h.result()
+var uint64 first = h.result() !! 0
+var uint64 second = h.result() !! 0
 if first == 42 && second == 0 {
 	Console.write_line("consumed once")
 }

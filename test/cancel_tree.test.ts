@@ -19,7 +19,7 @@ func leaf = (out int) {
 }
 
 func middle = (Channel<string> log) {
-	const n = Coroutine(leaf()).start().result()
+	const n = Coroutine(leaf()).start().result() !! 0
 	if n < 300 {
 		log.send("leaf stopped early")
 	}
@@ -103,7 +103,7 @@ func leaf = (out int) {
 }
 
 func branch = (out int) {
-	return Coroutine(leaf()).start().result()
+	return Coroutine(leaf()).start().result() !! 0
 }
 
 pub func main = () {
@@ -111,7 +111,7 @@ pub func main = () {
 		var a = Coroutine(branch()).start()
 		var b = Coroutine(branch()).start()
 		a.cancel()
-		Console.write_line("b \\{b.result()}")
+		Console.write_line("b \\{b.result() !! 0}")
 	}
 }
 `;

@@ -84,7 +84,7 @@ func eval_a_times_u = (ref Buffer<float> au, Buffer<float> u, int n, bool transp
 	}
 	var r = 0
 	while r < tasks.length; r += 1 {
-		const b = tasks.at(r).result()
+		const b = tasks.at(r).result() !! return
 		var k = 0
 		while k < BAND; k += 1 {
 			const int i = b.lo + k

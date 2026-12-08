@@ -274,7 +274,7 @@ pub func main = (Init init) {
 	var checksum = 0
 	var t = 0
 	while t < tasks.length; t += 1 {
-		checksum = checksum + tasks.at(t).result()
+		checksum = checksum + (tasks.at(t).result() !! 0)
 	}
 	Console.write("checksum \{checksum}\n")
 }

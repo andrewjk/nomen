@@ -20,7 +20,8 @@ targets.
   share through `Mutex` / `Channel` / `Atomic<T>`).
 - **`Task<T>`** — generic, heap-allocated (with `#destroy` cleanup),
   pthread-backed handle parameterised by the spawned function's return type. Methods: `wait()` (idempotent), `result()` (blocks, moves the value out —
-  a `mv out T`, so a fat string result arrives whole and an unconsumed one
+  a `mv out T ! Cancelled`, failing with `.cancelled` when the waiter is
+  cancelled first; a fallible task's own errors join `Cancelled` in one set, so a fat string result arrives whole and an unconsumed one
   is freed by destroy), `result_uint64()` (deprecated — warns, use
   `result()`), `is_done()` (never blocks — the poll that lets an event loop
   notice a finished task without parking the UI thread; see `demos/async`),
@@ -479,8 +480,8 @@ const users = fetch_users(id)
 async {
     let t1 = Thread(fetch_users(id)).start()
     let t2 = Thread(fetch_orders(id)).start()
-    const users = t1.result()
-    const orders = t2.result()
+    const users = t1.result() !! []
+    const orders = t2.result() !! []
 }
 ```
 
@@ -524,7 +525,8 @@ reaches the whole task tree automatically.
 Each task's cancel cell records the cell of the task that constructed it
 (`src/build_common/cancel_tree_runtime.ts`), so a cancel check walks the
 chain up, and `__nomen_future_cancel` requeues every parked fiber below the
-cancelled task. A cancelled task's `result()`/`wait()` stops waiting, but a
+cancelled task. A cancelled task's `result()`/`wait()` stops waiting (`result()` fails with
+`Cancelled.cancelled`, built per Task mono by `src/check/utils/task_result.ts`), but a
 nursery join (`__nomen_future_join`) waits for its tasks regardless — the
 join-before-exit contract holds inside a cancelled task too. `Time.sleep_ms`
 parks a coroutine on the timer (a thread task sleeps in cancel-checked

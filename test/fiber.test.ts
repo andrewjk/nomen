@@ -213,7 +213,7 @@ func greet = (uint64 n) => "hello " + "from fiber"
 
 pub func main = () {
 	var f = Coroutine(greet(0)).start()
-	var string s = f.result()
+	var string s = f.result() !! ""
 	if s.length == 16 {
 		Console.write_line("len ok")
 	}

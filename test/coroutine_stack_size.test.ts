@@ -43,7 +43,7 @@ ${DEPTH}
 pub func main = () {
 	async {
 		var t = Coroutine(depth(5000)).start()
-		Console.write_line("depth \\{t.result()}")
+		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
 `;
@@ -58,7 +58,7 @@ pub func main = () {
 	const set = Coroutine.set_stack_size(32768)
 	async {
 		var t = Coroutine(depth(200000)).start()
-		Console.write_line("set \\{set}, depth \\{t.result()}")
+		Console.write_line("set \\{set}, depth \\{t.result() !! 0}")
 	}
 	Console.write_line("later \\{Coroutine.set_stack_size(64)}, bad \\{Coroutine.set_stack_size(0)}")
 }
@@ -79,7 +79,7 @@ pub func main = () {
 	Coroutine.set_stack_size(64)
 	async {
 		var t = Coroutine(depth(5000)).start()
-		Console.write_line("depth \\{t.result()}")
+		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
 `;
@@ -110,7 +110,7 @@ pub func main = () {
 		async {
 			for i of 0..10 {
 				var t = Coroutine(depth(5000 + i)).start()
-				total += t.result()
+				total += t.result() !! 0
 			}
 		}
 	}
@@ -130,13 +130,13 @@ pub func main = () {
 	async {
 		for i of 0..50 {
 			var t = Coroutine(depth(100)).start()
-			total += t.result()
+			total += t.result() !! 0
 		}
 	}
 	Console.write_line("warm \\{total}")
 	async {
 		var t = Coroutine(depth(50000)).start()
-		Console.write_line("depth \\{t.result()}")
+		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
 `;
@@ -197,7 +197,7 @@ pub func main = () {
 	Coroutine.set_stack_size(16)
 	async {
 		var t = Coroutine(depth(600)).start()
-		Console.write_line("depth \\{t.result()}")
+		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
 `;
@@ -231,7 +231,7 @@ pub func main = () {
 	Coroutine.set_stack_size(16)
 	async {
 		var t = Coroutine(depth(200)).start()
-		Console.write_line("depth \\{t.result()}")
+		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
 `;

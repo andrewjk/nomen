@@ -153,7 +153,7 @@ pub func main = () {
 	async {
 		var t = Coroutine(watch(quiet)).start()
 		t.cancel()
-		Console.write_line("\\{t.result()}")
+		Console.write_line("\\{t.result() !! 0}")
 	}
 }
 `;

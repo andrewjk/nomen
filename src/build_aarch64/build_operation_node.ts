@@ -1662,7 +1662,10 @@ function build_operation_node_root(
 			}
 		} else if (
 			node.type?.is_array ||
-			(node.type && !is_scalar_type(node.type.name) && !is_box_type(node.type.name, status.structs))
+			(node.type &&
+				!is_scalar_type(node.type.name) &&
+				!is_box_type(node.type.name, status.structs) &&
+				!is_plain_enum(node.type.name, status))
 		) {
 			emit_asm(status, `add x0, x9, #${payload_off}\n`);
 		} else {
@@ -1827,7 +1830,8 @@ function build_operation_node_root(
 				node.type?.is_array ||
 				(node.type &&
 					!is_scalar_type(node.type.name) &&
-					!is_box_type(node.type.name, status.structs))
+					!is_box_type(node.type.name, status.structs) &&
+					!is_plain_enum(node.type.name, status))
 			) {
 				emit_asm(status, `add x0, x9, #${ok_off}\n`);
 			} else {
@@ -3107,4 +3111,12 @@ function clear_fallback_moved_arrays(fallback: BaseNode, status: BuildStatus): v
 		if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();
 		status.nullable_heap_array_vars.add(name);
 	}
+}
+
+/**
+ * A payload-free enum is a single tag word: a Result's ok payload of that
+ * type loads by value (like a scalar), not by address.
+ */
+function is_plain_enum(name: string, status: BuildStatus): boolean {
+	return status.enums.some((e) => e.name === name && !e.has_associated_data);
 }

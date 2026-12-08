@@ -97,7 +97,7 @@ pub func main = () {
 		// the only thread that touches controls.
 		if fetching && fetch.is_done() {
 			fetching = false
-			status.set_text("Done! " + fetch.result())
+			status.set_text("Done! " + (fetch.result() !! ""))
 		}
 	}
 

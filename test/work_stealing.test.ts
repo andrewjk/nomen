@@ -38,7 +38,7 @@ pub func main = () {
 	async {
 		Coroutine(receiver(ch)).start()
 		var w = Coroutine(waker(ch)).start()
-		ok = w.result()
+		ok = w.result() !! 0
 	}
 	if ok == 1 {
 		Console.write_line("receiver ran")
@@ -88,7 +88,7 @@ pub func main = () {
 	async {
 		Coroutine(ponger(ping, pong, 5000)).start()
 		var t = Coroutine(driver(ping, pong, 5000)).start()
-		last = t.result()
+		last = t.result() !! 0
 	}
 	Console.write_line("\\{last}")
 	const log = Channel<int>()

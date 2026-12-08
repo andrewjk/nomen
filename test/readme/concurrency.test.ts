@@ -31,7 +31,7 @@ func compute = (uint64 n, out uint64) {
 pub func main = () {
     async {
         var f = Coroutine(compute(41)).start()
-        const r = f.result()               // parks, not blocks
+        const r = f.result() !! 0          // parks, not blocks
         Console.write("\\{r}")
     }
 }
@@ -49,7 +49,7 @@ pub func main = () {
     async {
         var t = Thread(compute(41)).start()
         t.wait()
-        const r = t.result()
+        const r = t.result() !! 0
         Console.write("\\{r}")
     }
 }

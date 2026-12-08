@@ -348,7 +348,7 @@ func len = (List<int> items, out int) {
 	test("a mv struct bare inside async is a region-checked borrow (accepted)", () => {
 		const input = owning_case.replace(
 			"%s",
-			'var t = Thread(len(xs)).start()\n\t\tConsole.write_line("\\{t.result()}")',
+			'var t = Thread(len(xs)).start()\n\t\tConsole.write_line("\\{t.result() !! 0}")',
 		);
 		expect(check(input)).toEqual([]);
 	});
@@ -361,7 +361,7 @@ pub func main = (Init init) {
 	var List<int> xs = List<int>()
 	xs.push(4)
 	var t = Thread(len(xs)).start()
-	Console.write_line("\\{t.result()}")
+	Console.write_line("\\{t.result() !! 0}")
 }
 
 func len = (List<int> items, out int) {
@@ -399,7 +399,7 @@ func len = (List<int> items, out int) {
 	test("the freeze: a mutating call on the donor after the construction errors", () => {
 		const input = owning_case.replace(
 			"%s",
-			'var t = Thread(len(xs)).start()\n\t\txs.push(5)\n\t\tConsole.write_line("\\{t.result()}")',
+			'var t = Thread(len(xs)).start()\n\t\txs.push(5)\n\t\tConsole.write_line("\\{t.result() !! 0}")',
 		);
 		const messages = check(input).map((e) => e.message);
 		expect(messages.some((m) => m.includes("'xs' is borrowed by the '"))).toBe(true);
@@ -408,7 +408,7 @@ func len = (List<int> items, out int) {
 	test("the freeze: mutating BEFORE the construction is fine", () => {
 		const input = owning_case.replace(
 			"%s",
-			'xs.push(5)\n\t\tvar t = Thread(len(xs)).start()\n\t\tConsole.write_line("\\{t.result()}")',
+			'xs.push(5)\n\t\tvar t = Thread(len(xs)).start()\n\t\tConsole.write_line("\\{t.result() !! 0}")',
 		);
 		expect(check(input)).toEqual([]);
 	});
@@ -493,7 +493,7 @@ xs.push(4)
 xs.push(5)
 async {
 	var t = Thread(sum(xs)).start()
-	Console.write_line("\\{t.result()}")
+	Console.write_line("\\{t.result() !! 0}")
 }
 `;
 		await build_and_check_output(input, "spawn_region_borrow_list", "9\n");

@@ -94,7 +94,7 @@ func join_it = (Awaitable a) {
 pub func main = () {
 	var t = Thread(work(21)).start()
 	join_it(t)
-	Console.write_line(t.result().to_string())
+	Console.write_line((t.result() !! 0).to_string())
 }
 `;
 		expect(compile_module(input)).toEqual([]);

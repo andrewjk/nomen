@@ -23,7 +23,7 @@ func run_fetch = (out string) {
 	async {
 		var ta = Thread(work("A")).start()
 		var tb = Thread(work("B")).start()
-		return ta.result() + tb.result()
+		return (ta.result() !! "") + (tb.result() !! "")
 	}
 }
 

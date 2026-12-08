@@ -82,6 +82,37 @@ function small_struct_result_wrapper(
 	};
 }
 
+/**
+ * The companion's C types for a task result. A payload enum (a `T ! E`
+ * result is the `Result` enum) is carried as opaque words of its NATIVE
+ * size: the companion's C enum struct uses 4-byte tags, so its size and
+ * field offsets differ from the aarch64 layout (8-byte tags) — a composed
+ * error set (`out T ! A, B`) came out 12 bytes in C against 24 natively,
+ * and the trampoline read a register return the callee never made. The
+ * trampoline only moves the value into the slot, so bytes are enough.
+ */
+function companion_task_c_types(
+	function_return_type: Type | undefined,
+	status: BuildStatus,
+): { returns_value: boolean; c_ret_type: string; slot_c_type: string; definition: string } {
+	const types = spawn_task_c_types(function_return_type, status, true);
+	const name = function_return_type?.name ? mono_type_name(function_return_type) : "";
+	const payload_enum =
+		types.returns_value &&
+		status.enums.some((e) => e.name === name && e.has_associated_data && !e.is_generic);
+	if (!payload_enum) return { ...types, definition: "" };
+	const words = Math.max(1, Math.ceil(get_enum_size(name, status) / 8));
+	const tag = `__nomen_enum_words_${name}`;
+	const guard = `NOMEN_ENUM_WORDS_${name}`;
+	const type = `struct ${tag}`;
+	return {
+		returns_value: true,
+		c_ret_type: type,
+		slot_c_type: type,
+		definition: `#ifndef ${guard}\n#define ${guard}\n${type} {\n\tunsigned long long w[${words}];\n};\n#endif\n`,
+	};
+}
+
 export default function build_magic_ctor_node(node: FunctionCallNode, status: BuildStatus) {
 	// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3): a companion-C helper with the
 	// sret convention (x8 = &out, x0 = obj) writes the 16-byte handle VALUE;
@@ -253,11 +284,16 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		return_type_name !== "void" &&
 		return_type_name !== "?"
 	);
-	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status, true);
+	const {
+		c_ret_type,
+		slot_c_type,
+		definition: ret_definition,
+	} = companion_task_c_types(node.function_return_type, status);
 	const mono_name = info.mono_name;
 
 	// --- Companion C: trampoline + descriptor + constructor helper ---
 	let c = `// --- spawn construction site ${id} (${kind}) ---\n`;
+	c += ret_definition;
 	// The generalized Awaitable instance is trait-dispatchable: the helper
 	// installs the class's traits table (foreign — the table lives in the
 	// emitted data segment; Thread/Coroutine keep their vtable-less emission).
@@ -612,7 +648,11 @@ function build_fn_value_ctor_a64(
 	const is_struct_ret = returns_value
 		? !!status.structs.find((s) => s.name === return_type_name && !s.is_simple_type && !s.is_class)
 		: false;
-	const { c_ret_type, slot_c_type } = spawn_task_c_types(node.function_return_type, status, true);
+	const {
+		c_ret_type,
+		slot_c_type,
+		definition: ret_definition,
+	} = companion_task_c_types(node.function_return_type, status);
 	// A `string` result needs ownership care (see the C backend's
 	// build_fn_value_ctor): alias vs fresh is decided per capture for a
 	// LITERAL; opaque closures duplicate and leak the original
@@ -658,6 +698,7 @@ function build_fn_value_ctor_a64(
 	if (info.traits) {
 		c += `extern void *${mono_name}_traits[];\n`;
 	}
+	c += ret_definition;
 	if (env_def) c += env_def;
 	if (dup_result) {
 		// The companion does not include main.h, where build.ts emits

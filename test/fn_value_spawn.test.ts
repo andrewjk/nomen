@@ -53,7 +53,7 @@ pub func main = () {
 pub func main = () {
 	var string who = "closure"
 	var t = Thread(() => "hello " + who).start()
-	Console.write_line(t.result())
+	Console.write_line(t.result() !! "")
 }
 `;
 		await build_and_check_output(input, "fnval_string_ret", "hello closure\n", true);
@@ -203,7 +203,7 @@ func get_user = (uint64 id, out string) {
 
 pub func main = () {
 	var user_task = Coroutine(() => get_user(1)).start()
-	var string user = user_task.result()
+	var string user = user_task.result() !! ""
 	Console.write_line(user)
 }
 `;
@@ -215,7 +215,7 @@ pub func main = () {
 
 pub func main = () {
 	var t = Coroutine(() => "ada").start()
-	Console.write_line(t.result())
+	Console.write_line(t.result() !! "")
 }
 `;
 		await build_and_check_output(input, "fnval_literal_string", "ada\n", true);

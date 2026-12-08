@@ -4,9 +4,10 @@ import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
 
 // A spawned fallible function (`out T ! E` / `out ! E`) hands its Result to
-// the Task: `.result()` yields it, and the caller handles it like any other
-// Result. The spawn forms that would drop it unseen are compile errors, the
-// same rule a discarded direct call meets.
+// the Task: `.result()` yields it composed with Cancelled (the waiting task
+// may be cancelled first), and the caller handles it like any other Result.
+// The spawn forms that would drop it unseen are compile errors, the same rule
+// a discarded direct call meets.
 
 const fetch_decl = `
 error FetchError {
@@ -26,7 +27,7 @@ describe("fallible tasks", () => {
 		const input = `
 import System
 ${fetch_decl}
-func run = (int n, out int ! FetchError) {
+func run = (int n, out int ! FetchError, Cancelled) {
 	var t = Coroutine(fetch(n)).start()
 	const r = t.result()!
 	return r
@@ -54,7 +55,7 @@ func save = (int n, out ! SaveError) {
 	}
 }
 
-func run = (int n, out ! SaveError) {
+func run = (int n, out ! SaveError, Cancelled) {
 	var t = Thread(save(n)).start()
 	t.result()!
 }
@@ -62,9 +63,11 @@ func run = (int n, out ! SaveError) {
 pub func main = () {
 	try run(0) catch {
 		case .full { Console.write_line("full") }
+		case .cancelled { Console.write_line("cancelled") }
 	}
 	try run(1) catch {
 		case .full { Console.write_line("unexpected") }
+		case .cancelled { Console.write_line("cancelled") }
 	}
 	Console.write_line("done")
 }
@@ -107,7 +110,7 @@ func pick = (int n, out Color) {
 
 pub func main = () {
 	var t = Thread(pick(1)).start()
-	if t.result() == .green {
+	if (t.result() !! .red) == .green {
 		Console.write_line("green")
 	}
 }
@@ -162,6 +165,7 @@ func save = (int n, out ! SaveError) {
 	var t = Thread(save(0)).start()
 	try t.result() catch {
 		case .full { Console.write_line("full") }
+		case .cancelled { Console.write_line("cancelled") }
 	}
 	var _ = Coroutine(save(1)).start()
 }`),

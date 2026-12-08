@@ -343,7 +343,20 @@ static __attribute__((noinline)) void __nomen_future_wait_mode(struct nomen_futu
 		__nomen_block_waiters++;
 		pthread_mutex_unlock(&__nomen_pool_mu);
 		__nomen_deadlock_check("waiting on a task");
-		pthread_cond_wait(&f->cv, &f->mu);
+		if (join) {
+			pthread_cond_wait(&f->cv, &f->mu);
+		} else {
+			// A cancel doesn't signal this cv, so a cancellable wait sleeps
+			// in 20ms slices and rechecks (Task.result reports .cancelled).
+			struct timespec ts;
+			clock_gettime(CLOCK_REALTIME, &ts);
+			ts.tv_nsec += 20 * 1000 * 1000;
+			if (ts.tv_nsec >= 1000000000L) {
+				ts.tv_sec += 1;
+				ts.tv_nsec -= 1000000000L;
+			}
+			pthread_cond_timedwait(&f->cv, &f->mu, &ts);
+		}
 		pthread_mutex_lock(&__nomen_pool_mu);
 		__nomen_block_waiters--;
 		pthread_mutex_unlock(&__nomen_pool_mu);
@@ -434,7 +447,7 @@ static void __nomen_future_release(struct nomen_future *f) {
 		// waited on) and result() never zeroed the cell, whose tag 1 is the
 		// fail case of Result / UnitResult. A cancelled task is exempt — its
 		// failure is the cancellation's doing.
-		if (f->watch_fail == 1 && f->result_slot && !(f->cancel_flag && *f->cancel_flag) &&
+		if (f->watch_fail == 1 && f->result_slot && !__nomen_cancel_cell_set(f->cancel_flag) &&
 				*(int *)f->result_slot == 1) {
 			__nomen_task_error_dropped_abort();
 		}

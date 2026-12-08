@@ -1,0 +1,4 @@
+40
+-1
+ok 20
+fetch failed

@@ -56,7 +56,7 @@ func run = (int n: n >= 1 && n <= 15) {
 	var max_flips = 0
 	var t = 0
 	while t < tasks.length; t += 1 {
-		const r = tasks.at(t).result()
+		const r = tasks.at(t).result() !! return
 		check_sum = check_sum + r.check_sum
 		if r.max_flips > max_flips {
 			max_flips = r.max_flips

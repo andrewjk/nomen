@@ -355,6 +355,14 @@ function build_method_call(
 		if (mapped !== undefined) return mapped;
 	}
 
+	// `Task.result()` returns `T ! Cancelled` (composed with a fallible
+	// task's own errors): a synchronous task is never cancelled, so it is
+	// the stored value wrapped as ok, or its own failure widened into the
+	// composed set.
+	if (native_type === "Task" && name === "result" && !access.is_static) {
+		return task_result_js(target_stamp, access.type?.name, expr(target, status), status);
+	}
+
 	// Concurrency primitives run synchronously (see `concurrency_method`).
 	const concurrency = concurrency_method(native_type, name, expr(target, status), args, false);
 	if (concurrency !== undefined) return concurrency;
@@ -527,4 +535,50 @@ function list_elements_are_boxes(list_type: Type | undefined, status: BuildStatu
 		: structs.find((s) => s.name === list_type?.name);
 	const elem = list_type?.type_args?.[0] ?? mono?.source_type_args?.[0];
 	return is_box_type(elem?.name, structs);
+}
+
+/** `t.result()` on the JS backend — see the call site. */
+function task_result_js(
+	task_type: Type | undefined,
+	result_type: string | undefined,
+	task: string,
+	status: BuildStatus,
+): string {
+	const find_enum = (n?: string) => (n ? status.enums.find((e) => e.name === n) : undefined);
+	const out = find_enum(result_type);
+	const ok_field = out?.cases.find((c) => c.name === "ok")?.params[0]?.name ?? "value";
+	const out_fail = out?.cases.find((c) => c.name === "fail");
+	const out_fail_field = out_fail?.params[0]?.name ?? "err";
+	const task_struct = task_type?.type_args?.length
+		? undefined
+		: [...status.structs, ...status.library_structs].find((s) => s.name === task_type?.name);
+	const stored = find_enum((task_type?.type_args?.[0] ?? task_struct?.source_type_args?.[0])?.name);
+	// A flattened task: the stored failure wraps in its origin case of the
+	// composed set. Anything else (an infallible task, or an anonymous error
+	// set that stays whole inside T) is the value, wrapped as ok.
+	const fallible =
+		!!stored?.checked &&
+		(stored.template_name === "Result" || stored.template_name === "UnitResult");
+	const stored_err = fallible ? stored!.cases.find((c) => c.name === "fail")?.params[0] : undefined;
+	const composed = find_enum(out_fail?.params[0]?.type.name);
+	const member_tag =
+		composed?.cases.findIndex((c) => c.params[0]?.type.name === stored_err?.type.name) ?? -1;
+	const member = stored_err && member_tag >= 0 ? composed!.cases[member_tag] : undefined;
+	// A composed stored set (`out T ! A, B`): each member re-tags into the
+	// matching member of the flattened set.
+	const stored_set = find_enum(stored_err?.type.name);
+	if (!member && composed && stored_set?.is_composed_error_set) {
+		const arms = stored_set.cases.map((c) => {
+			const p = c.params[0];
+			const tag = composed.cases.findIndex((o) => o.params[0]?.type.name === p?.type.name);
+			const field = composed.cases[tag]?.params[0]?.name;
+			return `(__e) => ({ $tag: ${tag}, ${field}: __e.${p?.name} })`;
+		});
+		return `((__tr) => __tr.$tag === 0 ? __tr : { $tag: 1, ${out_fail_field}: [${arms.join(", ")}][__tr.${stored_err!.name}.$tag](__tr.${stored_err!.name}) })(__task_result(${task}))`;
+	}
+	if (!member) {
+		const has_value = !!out?.cases.find((c) => c.name === "ok")?.params.length;
+		return has_value ? `({ $tag: 0, ${ok_field}: __task_result(${task}) })` : `({ $tag: 0 })`;
+	}
+	return `((__tr) => __tr.$tag === 0 ? __tr : { $tag: 1, ${out_fail_field}: { $tag: ${member_tag}, ${member.params[0].name}: __tr.${stored_err!.name} } })(__task_result(${task}))`;
 }

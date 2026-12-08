@@ -246,7 +246,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 			}
 		}
 		if (raw_err_slot?.name === "anon_enum" && raw_err_slot.enum_cases?.length) {
-			const materialized = func.return_type.type_args![1];
+			const materialized = func.return_type.type_args![err_index];
 			// The generated enum must resolve as the error side: a composed
 			// set is a composition over NAMED members (the gate checks each),
 			// while an anonymous error set IS an error enum — stamp it so the

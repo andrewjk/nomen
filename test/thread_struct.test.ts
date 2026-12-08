@@ -53,7 +53,7 @@ func step = (out uint64) {
 pub func main = () {
 	var f = Coroutine(step())
 	var h = f.start()
-	Console.write_line(h.result().to_string())
+	Console.write_line((h.result() !! 0).to_string())
 }
 `;
 		await build_and_check_output(input, "thread_struct_fiber_store", "42\n", true);

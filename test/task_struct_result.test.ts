@@ -31,11 +31,11 @@ func make_cell = (int n, out Cell<int>) {
 
 pub func main = () {
 	var t = Thread(make_pair(3)).start()
-	const p = t.result()
+	const p = t.result() !! return
 	var u = Thread(() => make_pair(5)).start()
-	const q = u.result()
+	const q = u.result() !! return
 	var v = Thread(make_cell(7)).start()
-	const c = v.result()
+	const c = v.result() !! return
 	Console.write_line("\\{p.a} \\{p.b} \\{q.a} \\{q.b} \\{c.v}")
 }
 `,
@@ -63,7 +63,7 @@ func make_buf = (int n, mv out Buffer<float>) {
 
 pub func main = () {
 	var t = Thread(make_buf(4)).start()
-	const b = t.result()
+	const b = t.result() !! return
 	if 0 < b.cap {
 		Console.write_line("\\{b.load_float(0) == 1.5} \\{b.cap}")
 	}
@@ -114,9 +114,9 @@ func make_holder = (int v, out Holder) {
 
 pub func main = () {
 	var tb = Thread(make_band(7)).start()
-	const b = tb.result()
+	const b = tb.result() !! return
 	var th = Thread(make_holder(4)).start()
-	const h = th.result()
+	const h = th.result() !! return
 	Console.write_line("\\{b.lo} \\{b.vals.at(3) == 2.5} \\{h.x ?? -1} \\{h.inner?.b ?? -1} \\{h.y}")
 }
 `,

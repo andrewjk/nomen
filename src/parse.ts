@@ -526,6 +526,27 @@ function mark_library_nodes(root: RootNode, boundary: number): void {
  * library-level embeds against each source file's own root (the
  * concatenated library source is parsed without a file path).
  */
+/**
+ * Parse a snippet into a tree, without the library, file table or checking
+ * — for compiler-synthesized source the checker splices in itself
+ * (check/utils/task_result.ts).
+ */
+export function parse_only(source: string): { root: RootNode; errors: ParseStatus["errors"] } {
+	const root = new RootNode();
+	const status: ParseStatus = {
+		tokens: tokenize(source, false, []),
+		source,
+		i: 0,
+		stack: [root],
+		namespace: "",
+		qualified_paths: [],
+		errors: [],
+	};
+	parse_statement(status);
+	if (status.saw_early_exit) lower_early_exits(root, status);
+	return { root, errors: status.errors };
+}
+
 export function embed_root_for(file_path?: string): string | undefined {
 	if (!file_path) return undefined;
 	let dir = path.dirname(path.resolve(file_path));

@@ -67,7 +67,7 @@ func work = (uint64 n, out uint64) {
 pub func main = () {
 	var j = Job(work(21))
 	var h = j.start()
-	Console.write_line("\\{h.result()}")
+	Console.write_line("\\{h.result() !! 0}")
 }
 `;
 		await build_and_check_output(input, "spawn_struct_call_form", "42\n", true);
@@ -79,7 +79,7 @@ ${SPAWNABLE}
 pub func main = () {
 	var j = Job(() => 7 * 6)
 	var h = j.start()
-	Console.write_line("\\{h.result()}")
+	Console.write_line("\\{h.result() !! 0}")
 }
 `;
 		await build_and_check_output(input, "spawn_struct_fnval_form", "42\n", true);
@@ -95,8 +95,8 @@ func work = (uint64 n, out uint64) {
 pub func main = () {
 	var a = Job(work(11))
 	var b = Job(work(22))
-	const x = a.start().result()
-	const y = b.start().result()
+	const x = a.start().result() !! return
+	const y = b.start().result() !! return
 	Console.write_line("\\{x} \\{y}")
 }
 `;
@@ -145,7 +145,7 @@ func greet = (string name, out string) {
 pub func main = () {
 	var g = Greeter(greet("ada"))
 	var h = g.start()
-	Console.write_line("\\{h.result()}")
+	Console.write_line(h.result() !! "")
 }
 `;
 		await build_and_check_output(input, "spawn_struct_string_result", "hi ada\n", true);
@@ -193,7 +193,7 @@ func work = (uint64 n, out uint64) {
 pub func main = () {
 	var j = Job<uint64>(work(41))
 	var h = j.start()
-	Console.write_line("\\{h.result()}")
+	Console.write_line("\\{h.result() !! 0}")
 }
 `;
 		await build_and_check_output(input, "spawn_struct_generic", "42\n", true);
@@ -228,7 +228,7 @@ func work = (out uint64) {
 }
 pub func main = () {
 	var h = Job(work()).start()
-	Console.write_line("\\{h.result()}")
+	Console.write_line("\\{h.result() !! 0}")
 }
 `;
 		await build_and_check_output(input, "spawn_struct_expr_receiver", "9\n", true);
@@ -245,7 +245,7 @@ func launch = (mv Job j, mv out Task<uint64>) {
 }
 pub func main = () {
 	var h = launch(Job(work()))
-	Console.write_line("\\{h.result()}")
+	Console.write_line("\\{h.result() !! 0}")
 }
 `;
 		await build_and_check_output(input, "spawn_struct_expr_arg", "9\n", true);

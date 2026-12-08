@@ -26,7 +26,7 @@
  *
  * ```
  * var task = Thread(work(10)).start()
- * const answer = task.result()
+ * const answer = task.result() !! 0
  * ```
  *
  * The static functions configure the shared worker pool that runs every task.
@@ -86,10 +86,51 @@ pub mv struct Task<T> : Awaitable {
 	}
 
 	/**
-	 * Block until the task finishes, then return its result. The result moves out, so call
-	 * this once: a second call (or a task with no return value) gives the zero value.
+	 * Wait for the task to finish, then move its result out. Fails with `.cancelled` if the
+	 * task doing the waiting is cancelled first (the awaited task may still be running). A
+	 * fallible task's errors compose with it: `out int ! FetchError` gives
+	 * `int ! FetchError, Cancelled`. Call it once; a second call gets the zero value.
 	 **/
-	// Block until the task finishes, then return its result as T. The spawn
+	pub func result = (ref self {}, mv out T ! Cancelled) {
+		// Spelled out: a generic struct's method is specialized from its
+		// unchecked body (FOLLOWUP.md, "Generic struct methods: `T ! E`
+		// returns"). A fallible T gets a concrete replacement, composed with
+		// Cancelled, when Task<T> is specialized (task_result_method in
+		// check/utils/task_result.ts).
+		if self.wait_cancelled() {
+			return Result<T, Cancelled>.fail(cancelled_error())
+		}
+		return Result<T, Cancelled>.ok(self.take())
+	}
+
+	// Block until the task finishes; true when the task doing the waiting
+	// was cancelled first (the awaited task may still be running).
+	internal func wait_cancelled = (ref self {}, out bool) {
+		#if META.arch == "c" {
+			#raw {
+				if (!self->future) return 0;
+				__nomen_future_wait((struct nomen_future *)self->future);
+				return !__nomen_future_is_done((struct nomen_future *)self->future);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr x0, [x19, #24]
+				cbz x0, .Lwait_cancelled_none
+				bl ___nomen_future_wait
+				ldr x0, [x19, #24]
+				bl ___nomen_future_is_done
+				eor x0, x0, #1
+				b .Lwait_cancelled_end
+				.Lwait_cancelled_none:
+				mov x0, #0
+				.Lwait_cancelled_end:
+			}
+		}
+	}
+
+	// result() without the cancellation report: block until the task
+	// finishes, then return its result as T. The spawn
 	// build phase allocates a heap slot (owned by the future) sized to hold
 	// the full return value — including the 16-byte fat-string pair — and the
 	// trampoline writes the function's return value there before exiting.
@@ -99,7 +140,7 @@ pub mv struct Task<T> : Awaitable {
 	// already destroyed) owns no slot — it also returns the zero value
 	// rather than reading through a null pointer. For tasks with no return
 	// value (void functions), returns the zero value.
-	pub func result = (ref self {}, mv out T) {
+	internal func take = (ref self {}, mv out T) {
 		#if META.arch == "c" {
 			#raw {
 				if (self->future) {

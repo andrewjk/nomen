@@ -85,6 +85,7 @@ import {
 } from "./utils/resolve_declared_type.ts";
 import { spawn_arg_root_name } from "./utils/spawn_region.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
+import { specialize_task_result } from "./utils/task_result.ts";
 import { bind_trait_defaults } from "./utils/trait_defaults.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value from "./utils/type_from_value.ts";
@@ -1296,6 +1297,10 @@ export function monomorphize(
 	// vtable would point at a trait-level default that is deliberately never
 	// emitted (see build_trait_node / build_trait_functions).
 	bind_and_check_trait_defaults(mono_struct, status, mono_type_bindings);
+
+	// A fallible Task<Result<U, E>>: result() composes E with Cancelled
+	// (utils/task_result.ts).
+	specialize_task_result(mono_struct, generic_struct, flat_args[0], status, mono_type_bindings);
 
 	// A mono struct materializes mid-check, after the block-level derive
 	// pre-pass ran — synthesize its `copy` method here (same eligibility:

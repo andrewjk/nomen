@@ -56,7 +56,7 @@ pub func main = () {
 		ch.send("ab")
 		ch.send("cde")
 		ch.close()
-		Console.write_line("chars: \\{t.result()}")
+		Console.write_line("chars: \\{t.result() !! 0}")
 	}
 }
 `;
@@ -85,7 +85,7 @@ pub func main = () {
 		ch.send(40)
 		ch.send(2)
 		ch.close()
-		Console.write_line("total: \\{t.result()}")
+		Console.write_line("total: \\{t.result() !! 0}")
 	}
 }
 `;

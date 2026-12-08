@@ -49,6 +49,9 @@ let exit_counter = 0;
  * a fallback arm.
  */
 export default function lower_early_exits(root: BaseNode, status: ParseStatus) {
+	// Restart per pass: the temps are function-local, and a counter carried
+	// across compiles makes the same source build to different C.
+	exit_counter = 0;
 	const visit = (node: BaseNode) => {
 		const statements = (node as unknown as { statements?: BaseNode[] }).statements;
 		if (Array.isArray(statements)) lower_statements(statements, status);
