@@ -133,7 +133,12 @@ kill trampoline: push a teardown frame onto the parked stack, switch to
 it, and let normal scope-exit `#destroy` unwinding run every live frame.
 That needs forced stack unwinding of suspended frames (or a longjmp-style
 teardown entry), a substantial runtime feature; until then cancellation
-is cooperative only.
+is cooperative only. The hang is at least reported now: the cancel
+watchdog (`src/build_common/cancel_watch_runtime.ts`) aborts with the
+task's name once a waiter has waited on it past `NOMEN_CANCEL_GRACE_MS`.
+It doesn't see a cooperative-mode (`__nomen_fiber_coop`) fiber spinning on
+the waiting thread itself, or a cancelled task nobody waits on until the
+exit-time pool drain.
 
 ## Advisory parking-lint content (remaining)
 

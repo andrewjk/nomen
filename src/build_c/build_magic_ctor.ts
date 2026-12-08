@@ -1,3 +1,4 @@
+import { task_label_c } from "../build_common/cancel_watch_runtime.ts";
 import { has_destroy, struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
@@ -490,6 +491,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// runtime's __nomen_future_release).
 	status.code += `\t_future->slot_fat = ${slot_c_type === "nomen_string" ? 1 : 0};\n`;
 	status.code += `\t_future->watch_fail = 0;\n`;
+	status.code += `\t_future->name = ${task_label_c(call)};\n\t_future->cancel_seen = 0;\n`;
 	status.code += `\t_future->fiber_waiters = NULL;\n`;
 	status.code += `\t_future->owning_fiber = NULL;\n`;
 	// One reference: this instance. The launch (or #destroy) releases it.
@@ -695,6 +697,7 @@ function build_fn_value_ctor(
 	// definition); the last release frees it when never consumed.
 	status.code += `\t_future->slot_fat = ${dup_result ? 1 : 0};\n`;
 	status.code += `\t_future->watch_fail = 0;\n`;
+	status.code += `\t_future->name = ${task_label_c(fn_value)};\n\t_future->cancel_seen = 0;\n`;
 	status.code += `\t_future->fiber_waiters = NULL;\n`;
 	status.code += `\t_future->owning_fiber = NULL;\n`;
 	status.code += `\t_future->refs = 1;\n`;

@@ -9,6 +9,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import c_function_name from "../build_c/utils/c_function_name.ts";
 import c_type from "../build_c/utils/c_type.ts";
 import { c_env_field_type, emit_closure_env_type } from "../build_c/utils/closure_env.ts";
+import { task_label_c } from "../build_common/cancel_watch_runtime.ts";
 import { has_destroy } from "../build_common/destroy_analysis.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
@@ -418,6 +419,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// runtime's __nomen_future_release).
 	c += `\tf->slot_fat = ${slot_c_type === "nomen_string" ? 1 : 0};\n`;
 	c += `\tf->watch_fail = 0;\n`;
+	c += `\tf->name = ${task_label_c(call)};\n\tf->cancel_seen = 0;\n`;
 	c += `\tf->fiber_waiters = NULL;\n`;
 	c += `\tf->owning_fiber = 0;\n`;
 	c += `\ta->future = f;\n`;
@@ -723,6 +725,7 @@ function build_fn_value_ctor_a64(
 	// release frees it when never consumed.
 	c += `\tf->slot_fat = ${dup_result ? 1 : 0};\n`;
 	c += `\tf->watch_fail = 0;\n`;
+	c += `\tf->name = ${task_label_c(fn_value)};\n\tf->cancel_seen = 0;\n`;
 	c += `\tf->fiber_waiters = NULL;\n`;
 	c += `\tf->owning_fiber = 0;\n`;
 	c += `\ta->future = f;\n`;

@@ -2,6 +2,7 @@ import { WEAK_HEADER } from "../build_c/build_spawn_node.ts";
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { cancel_cell_runtime, cancel_wake_runtime } from "../build_common/cancel_tree_runtime.ts";
+import { cancel_watch_dog, cancel_watch_waits } from "../build_common/cancel_watch_runtime.ts";
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
 import { fiber_mutex } from "../build_common/fiber_mutex.ts";
 import { fiber_runqueue_decls, fiber_runqueue_runtime } from "../build_common/fiber_runqueue.ts";
@@ -106,6 +107,11 @@ struct nomen_future {
 	// dropped without discard(), -1 once discard() opted out. The last release
 	// reports a fail Result still in the cell (result() zeroes it on read).
 	int watch_fail;
+	// The spawned function's name, for the stuck-cancellation report, and
+	// when the cancel watchdog first saw this task cancelled while waited on
+	// (monotonic ms, 0 = not yet).
+	const char *name;
+	long long cancel_seen;
 };
 // A fallible task failed and nothing read its error (see watch_fail).
 void __nomen_task_error_dropped_abort(void) {
@@ -120,7 +126,7 @@ void __nomen_future_watch_fail(struct nomen_future *f) {
 void __nomen_future_ignore_fail(struct nomen_future *f) {
 	if (f) f->watch_fail = -1;
 }
-// Coroutine seam (defined in FIBER_HEADER_C, appended after this block).
+${cancel_watch_waits()}// Coroutine seam (defined in FIBER_HEADER_C, appended after this block).
 // Declared here — after struct nomen_future is complete — so the
 // prototypes bind to the file-scope type.
 static void __nomen_fiber_schedule(struct nomen_fiber *f);
@@ -157,10 +163,14 @@ static __attribute__((noinline)) void __nomen_future_wait_mode(struct nomen_futu
 	// Cooperative mode: no worker threads exist, so pending fibers are the
 	// only code that can complete this future — run them before blocking.
 	if (__nomen_fiber_coop) __nomen_fiber_coop_drain();
+	// Listed for the cancel watchdog while blocked.
+	struct nomen_cancel_wait _cw;
+	__nomen_cwait_add(&_cw, f);
 	pthread_mutex_lock(&f->mu);
 	while (!f->done) {
 		if (!join && __nomen_cancelled()) {
 			pthread_mutex_unlock(&f->mu);
+			__nomen_cwait_remove(&_cw);
 			return;
 		}
 		// Block-forever commit — see the C backend's __nomen_future_wait.
@@ -174,6 +184,7 @@ static __attribute__((noinline)) void __nomen_future_wait_mode(struct nomen_futu
 		pthread_mutex_unlock(&__nomen_pool_mu);
 	}
 	pthread_mutex_unlock(&f->mu);
+	__nomen_cwait_remove(&_cw);
 }
 // Task.wait / Task.result: a cancelled task stops waiting (it observes the
 // cancellation instead).
@@ -200,11 +211,14 @@ static void __nomen_future_complete(struct nomen_future *f) {
 	if (w) __nomen_fiber_wake_waiters(w);
 }
 int __nomen_future_timedwait(struct nomen_future *f, long long deadline_ms) {
-	pthread_mutex_lock(&f->mu);
 	if (deadline_ms < 0) {
+		struct nomen_cancel_wait _cw;
+		__nomen_cwait_add(&_cw, f);
+		pthread_mutex_lock(&f->mu);
 		while (!f->done) {
 			if (__nomen_cancelled()) {
 				pthread_mutex_unlock(&f->mu);
+				__nomen_cwait_remove(&_cw);
 				return 0;
 			}
 			// Indefinite wait — see the C backend's __nomen_future_timedwait:
@@ -219,8 +233,10 @@ int __nomen_future_timedwait(struct nomen_future *f, long long deadline_ms) {
 			pthread_mutex_unlock(&__nomen_pool_mu);
 		}
 		pthread_mutex_unlock(&f->mu);
+		__nomen_cwait_remove(&_cw);
 		return 1;
 	}
+	pthread_mutex_lock(&f->mu);
 	// pthread_cond_timedwait wants an ABSOLUTE CLOCK_REALTIME deadline;
 	// deadline_ms already is one (the generated code builds now + timeout).
 	struct timespec ts;
@@ -435,6 +451,7 @@ void __nomen_pool_submit(struct nomen_closure *task) {
 	pthread_mutex_unlock(&__nomen_pool_mu);
 }
 void __nomen_future_cancel(struct nomen_future *f) {
+	__nomen_cwatch_start();
 	if (f->cancel_flag) __atomic_store_n(f->cancel_flag, 1, __ATOMIC_SEQ_CST);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 	// A parked fiber is not running, so the flag alone would never be
@@ -649,7 +666,7 @@ static struct nomen_fiber *__nomen_fiber_all = NULL;
 static int __nomen_fiber_coop = 0;
 static __thread int __nomen_coop_running = 0;
 static __thread nomen_fiber_ctx *__nomen_fiber_ret = NULL;
-${fiber_runqueue_runtime("")}${cancel_wake_runtime()}// Switch: save the current context into *from, restore *to, and return into
+${fiber_runqueue_runtime("")}${cancel_wake_runtime()}${cancel_watch_dog()}// Switch: save the current context into *from, restore *to, and return into
 // it (ret branches through the restored LR). Suspension overwrites the
 // fiber's own context slot — the resume point after the first suspension.
 __attribute__((naked)) void ___nomen_fiber_switch(nomen_fiber_ctx *from, nomen_fiber_ctx *to) {

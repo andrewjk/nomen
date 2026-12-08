@@ -6237,6 +6237,12 @@ t.cancel()
 t.wait()
 ```
 
+A cancelled task that never checks would keep whatever waits for it — its
+nursery's join, a `wait()` after `cancel()` — waiting forever. Instead, once
+something has waited on a cancelled task for 10 seconds without it stopping,
+the program stops with an error naming the task. The `NOMEN_CANCEL_GRACE_MS`
+environment variable sets that wait in milliseconds; `0` turns the check off.
+
 ### Fallible Tasks
 
 A spawned function may be fallible (`out T ! E` or `out ! E`). Its `Result`
