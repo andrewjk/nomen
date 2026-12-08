@@ -1103,30 +1103,9 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 				emit_asm(status, `str x9, [x19, #${has_off}]\n`);
 			}
 		} else {
+			// Plain `string` fields never reach here: they take the
+			// fat-string branch above (which strdups owned ones) and continue.
 			const field_size = get_type_size(field.type, status);
-			// A class's — or, B1 cutover, an OWNING struct's — plain string
-			// field is always heap-owned: strdup the caller's (possibly
-			// static/borrowed) argument so the field can be freed
-			// unconditionally at destroy. Non-mv value structs keep the
-			// raw store (their fields' ownership is handled by the Buffer
-			// store path).
-			if (
-				(node.is_class || owns_strings_uniformly(node)) &&
-				field.type.name === "string" &&
-				!field.type.is_array &&
-				!field.type.is_ref &&
-				!field.type.is_view
-			) {
-				// The strdup call clobbers every caller-saved register — spill
-				// the still-live incoming arg registers across it (see
-				// with_live_arg_regs_spilled).
-				with_live_arg_regs_spilled(status, param_regs.slice(slot - 1), () => {
-					emit_asm(status, `mov x0, ${src_reg}\n`);
-					emit_asm(status, `bl _strdup\n`);
-				});
-				// Write-back after the pops — see the fat-string case above.
-				emit_asm(status, `mov ${src_reg}, x0\n`);
-			}
 			emit_typed_store(status, src_reg, "x19", offset, field_size);
 		}
 	}
