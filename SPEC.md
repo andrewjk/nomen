@@ -6269,6 +6269,13 @@ t.cancel()
 t.wait()
 ```
 
+The compiler warns about a `while` loop that can run in a task — a spawned
+function, or anything it calls — when nothing inside the loop checks:
+no `check_cancelled()`, `current_cancelled()` or cancellable wait
+(`receive`, `result`, `wait`, `Time.sleep_ms`), directly or through a
+function it calls. Only the outermost such loop of a nest is reported, and a
+counted `while cond; update` loop is treated like a `for` loop and skipped.
+
 A cancelled task that never checks would keep whatever waits for it — its
 nursery's join, a `wait()` after `cancel()` — waiting forever. Instead, once
 something has waited on a cancelled task for 10 seconds without it stopping,

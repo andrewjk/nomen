@@ -12,6 +12,7 @@ import Type from "../nodes/Type.ts";
 import type CompileError from "../types/CompileError.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { is_box_type } from "./utils/box.ts";
+import find_uncancellable_loops, { UNCANCELLABLE_LOOP_MESSAGE } from "./utils/cancel_loops.ts";
 import {
 	can_declare_field_set,
 	drop_ref_self_quick_fix,
@@ -23,9 +24,10 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
 /**
- * Lint pass run after a successful check. It walks the AST to surface four
+ * Lint pass run after a successful check. It walks the AST to surface these
  * kinds of warning:
  *
+ *  - a `while` loop in a task that never checks for cancellation
  *  - an unused value/parameter (declared but never read)
  *  - a `var` that is never reassigned (it could be a `const`)
  *  - a function or method that is never called
@@ -52,6 +54,12 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 			if (struct.is_library) continue;
 			for (const func of struct.functions) warn_unused_function(func, referenced, status, struct);
 		}
+	}
+
+	// A `while` loop that runs in a task and never checks for cancellation
+	// (utils/cancel_loops.ts): the task can't be stopped once cancelled.
+	for (const loop of find_uncancellable_loops(root)) {
+		add_warning(status, UNCANCELLABLE_LOOP_MESSAGE, loop.start);
 	}
 
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every

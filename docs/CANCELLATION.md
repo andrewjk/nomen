@@ -29,6 +29,7 @@ Nomen takes the first model, with checked errors in place of exceptions.
   fails with `Cancelled.cancelled` (built: option (b) below), `wait()` and
   `Time.sleep_ms` return, and `Channel.receive` fails with
   `ChannelError.cancelled`.
+- A warning on `while` loops in tasks that never check (proposal 3).
 - The cancel watchdog (`src/build_common/cancel_watch_runtime.ts`) names a
   cancelled task that something has waited on past `NOMEN_CANCEL_GRACE_MS`.
 
@@ -68,7 +69,10 @@ Nomen takes the first model, with checked errors in place of exceptions.
      — consistent, but every statement `Time.sleep_ms(10)` becomes a
      checked-discard error, across `core/`, demos and user code.
 
-3. **A warning for loops that can't be cancelled.** Reuse the reachability
+3. **A warning for loops that can't be cancelled.** **Built**
+   (`src/check/utils/cancel_loops.ts`). As built, counted `while cond;
+update` loops are skipped like `for` loops, and only the outermost
+   unchecked loop of a nest is reported. Reuse the reachability
    analysis from the reverted pass (spawn roots → callees by name; the
    spawn's wrapped call doesn't count as a call in the spawner): warn on a
    `while` loop in a spawn-reachable user function whose body has no wait

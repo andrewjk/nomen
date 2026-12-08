@@ -1,0 +1,173 @@
+import path from "node:path";
+
+import { describe, expect, test } from "vite-plus/test";
+
+import { UNCANCELLABLE_LOOP_MESSAGE } from "../src/check/utils/cancel_loops";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
+
+// A `while` loop that runs in a task and never checks for cancellation gets a
+// warning (src/check/utils/cancel_loops.ts): once cancelled, the task can't
+// stop, and whatever waits for it waits until the cancel watchdog fires.
+
+const system = get_library(path.resolve(import.meta.dirname, "../core"));
+
+/** The source lines that carry the uncancellable-loop warning. */
+function warned_lines(source: string): number[] {
+	const parsed = parse(source, system);
+	expect(parsed.errors).toEqual([]);
+	return (parsed.warnings ?? [])
+		.filter((w) => w.message === UNCANCELLABLE_LOOP_MESSAGE)
+		.map((w) => source.slice(0, w.start).split("\n").length);
+}
+
+describe("uncancellable loop warning", () => {
+	test("a spawned function's unchecked loop warns", () => {
+		const lines = warned_lines(`import System
+
+func spin = (out int) {
+	var n = 0
+	while n >= 0 {
+		n += 1
+	}
+	return n
+}
+
+pub func main = () {
+	async {
+		var _ = Thread(spin()).start()
+	}
+}
+`);
+		expect(lines).toEqual([5]);
+	});
+
+	test("check_cancelled, current_cancelled, a wait or a checking helper silence it", () => {
+		const lines = warned_lines(`import System
+
+func polite = (out int ! Cancelled) {
+	var n = 0
+	while true {
+		Task.check_cancelled()!
+		n += 1
+	}
+	return n
+}
+
+func polls = () {
+	while true {
+		if Task.current_cancelled() {
+			return
+		}
+	}
+}
+
+func helper = () {
+	Time.sleep_ms(1)
+}
+
+func via_helper = () {
+	var n = 0
+	while n < 10 {
+		helper()
+		n += 1
+	}
+}
+
+func drains = (Channel<int> ch) {
+	var total = 0
+	while true {
+		const v = ch.receive() !! break
+		total += v
+	}
+}
+
+pub func main = () {
+	var ch = Channel<int>()
+	async {
+		var _ = Thread(polite()).start()
+		Thread(polls()).start()
+		Thread(via_helper()).start()
+		Coroutine(drains(ch)).start()
+		ch.close()
+	}
+}
+`);
+		expect(lines).toEqual([]);
+	});
+
+	test("reach follows calls and spawned lambdas, not the spawner", () => {
+		const lines = warned_lines(`import System
+
+func inner = (int m) {
+	var k = 0
+	while k < m {
+		k += 1
+	}
+}
+
+func outer = () {
+	inner(5)
+}
+
+func lambda_target = (int m) {
+	var k = 0
+	while k < m {
+		k += 1
+	}
+}
+
+func main_only = () {
+	var k = 0
+	while k < 3 {
+		k += 1
+	}
+}
+
+pub func main = () {
+	main_only()
+	async {
+		Thread(outer()).start()
+		Thread(() => lambda_target(5)).start()
+	}
+}
+`);
+		expect(lines).toEqual([5, 16]);
+	});
+
+	test("one warning per nest, and counted loops are skipped", () => {
+		const lines = warned_lines(`import System
+
+func nested = () {
+	var i = 0
+	while i < 10 {
+		var j = 0
+		while j < 10 {
+			j += 1
+		}
+		i += 1
+	}
+}
+
+func counted = () {
+	var total = 0
+	var i = 0
+	while i < 10; i += 1 {
+		var j = 0
+		while j < i {
+			j += 1
+		}
+		total += i
+	}
+}
+
+pub func main = () {
+	async {
+		Thread(nested()).start()
+		Thread(counted()).start()
+	}
+}
+`);
+		expect(lines).toEqual([5, 19]);
+	});
+});

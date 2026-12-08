@@ -575,6 +575,9 @@ func fetch_users = (int id, out User[] ! Cancelled) {
 `Task.current_cancelled()` is the plain `bool` poll, for a task with nothing
 to report.
 
+A `while` loop that can run in a task and never checks (directly or through a
+callee) gets a compiler warning (`src/check/utils/cancel_loops.ts`).
+
 `Task.current_cancelled()` is a runtime query — "which task am I running in?" —
 the same shape as how `return` knows which function to return from. Go's
 `context.Context` threads cancellation through every signature and is widely
