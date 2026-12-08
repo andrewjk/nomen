@@ -115,6 +115,7 @@ function lower_statements(statements: BaseNode[], status: ParseStatus) {
 				new ValueNode(op.start, "0"),
 			);
 			unwrap.unchecked_ok = true;
+			unwrap.unchecked_from_call = is_call_value(op.left_value);
 			decl.value = unwrap;
 			statements.splice(i, 0, temp_decl, match);
 			i += 2;
@@ -292,6 +293,7 @@ function hoist_nested_exits(statements: BaseNode[], i: number, status: ParseStat
 				new ValueNode(op.start, "0"),
 			);
 			unwrap.unchecked_ok = true;
+			unwrap.unchecked_from_call = is_call_value(op.left_value);
 			hoisted.push(temp_decl, match);
 			replacement = unwrap;
 		}
@@ -415,4 +417,16 @@ function replace_child(parent: BaseNode, old: BaseNode, next: BaseNode): boolean
 		}
 	}
 	return false;
+}
+
+/**
+ * Whether `node` is a call (a free function or a method), whose Result is a
+ * fresh value: an unwrap of it moves the ok payload out to the binding.
+ */
+function is_call_value(node: BaseNode | undefined): boolean {
+	return (
+		node?.node_type === "func_call" ||
+		(node?.node_type === "access" &&
+			(node as unknown as { access?: { node_type: string } }).access?.node_type === "access_func")
+	);
 }

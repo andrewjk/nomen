@@ -852,4 +852,36 @@ pub func main = (Init init) {
 			});
 		});
 	});
+
+	test("!! on a fallible Box yields the box itself", async () => {
+		// aarch64 used to yield the ADDRESS of the Result's payload slot for a
+		// Box (a pointer), not the pointer stored there.
+		const input = `import System
+
+pub mv struct Node {
+	pub var value = 0
+	pub func #init = (ref self, int value) {
+		self.value = value
+	}
+}
+
+error Oops {
+	case bad
+}
+
+func get = (int i, mv out Box<Node> ! Oops) {
+	if i < 0 {
+		return Oops.bad
+	}
+	return Box<Node>(Node(i))
+}
+
+pub func main = () {
+	const a = get(5) !! Box<Node>(Node(-1))
+	const b = get(-1) !! Box<Node>(Node(-2))
+	Console.write_line("\\{a.value} \\{b.value}")
+}
+`;
+		await build_and_check_output(input, "box_result_coalesce", "5 -2\n", true, { audit: true });
+	});
 });

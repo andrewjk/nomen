@@ -15,6 +15,7 @@ import {
 	is_signed_type,
 	is_unsigned_int_type as name_is_unsigned_int_type,
 } from "../built_in_types.ts";
+import { is_box_type } from "../check/utils/box.ts";
 import { mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal, parse_int_literal_bigint, to_decimal_string } from "../int_literal.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -1596,7 +1597,7 @@ function build_operation_node_root(
 	// RELOADED after the right operand's build (a call in the fallback
 	// clobbers every caller-saved register). A string payload loads as the
 	// (ptr, len) pair; a struct payload yields its address; anything else
-	// loads the slot.
+	// loads the slot (a `Box` payload is its pointer, so it loads too).
 	if (node.op === "!!") {
 		const left_type = type_from_value_node(node.left_value);
 		const mono = left_type?.name ?? "";
@@ -1659,7 +1660,10 @@ function build_operation_node_root(
 				// ptr in x0, len rides x1 across the strdup (emit_strdup's ABI)
 				emit_strdup(status);
 			}
-		} else if (node.type?.is_array || (node.type && !is_scalar_type(node.type.name))) {
+		} else if (
+			node.type?.is_array ||
+			(node.type && !is_scalar_type(node.type.name) && !is_box_type(node.type.name, status.structs))
+		) {
 			emit_asm(status, `add x0, x9, #${payload_off}\n`);
 		} else {
 			emit_asm(status, `ldr x0, [x9, #${payload_off}]\n`);
@@ -1819,7 +1823,12 @@ function build_operation_node_root(
 				if (!left_is_producer) {
 					emit_strdup(status);
 				}
-			} else if (node.type?.is_array || (node.type && !is_scalar_type(node.type.name))) {
+			} else if (
+				node.type?.is_array ||
+				(node.type &&
+					!is_scalar_type(node.type.name) &&
+					!is_box_type(node.type.name, status.structs))
+			) {
 				emit_asm(status, `add x0, x9, #${ok_off}\n`);
 			} else {
 				emit_asm(status, `ldr x0, [x9, #${ok_off}]\n`);

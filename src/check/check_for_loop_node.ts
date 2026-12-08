@@ -168,6 +168,7 @@ function desugar_channel_for_loop(for_loop: ForLoopNode, status: CheckStatus): b
 		new ValueNode(start, "0"),
 	);
 	unwrap.unchecked_ok = true;
+	unwrap.unchecked_from_call = true;
 	const item_decl = new DeclarationNode(
 		for_loop.item.start,
 		"private",

@@ -5431,10 +5431,12 @@ borrows: the example passes `ch` bare inside the `async` block, and the join
 bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
 hands the whole queue to the receiver.
 
-`T` is a number type, `bool`, `char`, an enum, `string`, a struct, an array or
-a nullable. A struct or an enum is copied into the queue whole, so the sender
-keeps its own value. Any other element type (a `Box<T>`, say) is a compile
-error; send an index or id and keep the value elsewhere.
+`T` is a number type, `bool`, `char`, an enum, `string`, a struct, an array, a
+nullable or a `Box<T>`. A plain struct or an enum is copied into the queue
+whole, so the sender keeps its own value; a `mv` struct (a `List`, a `Map`, a
+struct that owns one) or a `Box` moves in with `send(mv x)` and out to the
+receiver. A trait type is a compile error; send an index or id and keep the
+value elsewhere.
 
 ```
 struct Reading {

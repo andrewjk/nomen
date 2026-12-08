@@ -593,7 +593,8 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 					// destroy) — but a `null` argument has a NULL `.ptr`, and
 					// nomen_str_dup strlens it. Guard on the ptr: a null pair
 					// stores raw (free(NULL) is a no-op).
-					status.code += `${field.name}.ptr ? nomen_str_dup(${field.name}) : ${field.name}`;
+					const pname = c_function_name(field.name);
+					status.code += `${pname}.ptr ? nomen_str_dup(${pname}) : ${pname}`;
 				} else {
 					if (wrap_strdup) {
 						status.code += `nomen_str_dup(`;
@@ -618,7 +619,8 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 						if (!is_heap_array && ((field_struct && !field_struct.is_class) || field_trait)) {
 							status.code += `*`;
 						}
-						status.code += field.name;
+						// The param, as the ctor signature spells it (c_param_decl).
+						status.code += c_function_name(field.name);
 					}
 					if (wrap_strdup) {
 						status.code += `)`;
@@ -808,6 +810,9 @@ function c_param_decl(
 	status: BuildStatus,
 	flags?: { is_ref?: boolean; declaration?: string },
 ): string {
+	// Reserved C/ObjC names (`id`, `send`) are emitted renamed, as the body
+	// and build_parameter_node spell them.
+	name = c_function_name(name);
 	// A `view T` parameter is the universal non-mv (ptr, len) slice
 	// struct, passed by value (mirrors build_parameter_node and the aarch64
 	// register-pair convention).

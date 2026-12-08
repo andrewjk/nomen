@@ -40,9 +40,10 @@ targets.
   or bounded (`Channel<T>(n)`: a full channel's `send` parks a coroutine on
   `send_waiters` / blocks a thread on `not_full_cv` until a receive or close
   makes room) (`send` / `receive`, checked
-  against `T`: a number type, `bool`, `char`, an enum, `string` or a
-  struct; a string, enum or plain struct is copied in and moved out, a `mv`
-  struct moves in and out). An **mv struct**
+  against `T`: a number type, `bool`, `char`, an enum, `string`, a
+  struct, an array, a nullable or a `Box<T>`; a string, enum or plain struct
+  is copied in and moved out, a `mv` struct or a `Box` moves in and out, and
+  an undelivered one is destroyed by the drain). An **mv struct**
   (Phase R tranche 3 — handle/counter fields, movable, `#destroy` drains).
   Fibers do not block on
   it: an empty `receive` parks the fiber on the channel's wait list

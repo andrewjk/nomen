@@ -422,7 +422,8 @@ for n of nums { Console.write("\{n}\n") }
 `Channel<T>` is a typed, thread-safe FIFO queue for passing values between
 tasks: `send` and `receive` are checked against `T`, and `receive()` blocks
 until a value arrives (inside a `Coroutine` it parks instead). `T` is a number,
-`bool`, `char`, enum, `string`, struct, array or nullable.
+`bool`, `char`, enum, `string`, struct (`mv` ones move in), array, nullable or
+`Box<T>`.
 
 ```nomen
 var ch = Channel<int>()

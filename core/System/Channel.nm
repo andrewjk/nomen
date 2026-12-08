@@ -6,7 +6,9 @@
 // two words): a scalar T (an integer, float, bool, char or payload-less
 // enum) fills the first word, a `string` fills two with its fat (ptr, len)
 // pair, and a struct or an enum with payloads (`T_IS_AGGREGATE`) is
-// byte-copied whole. What the payload is, is a compile-time fact of the
+// byte-copied whole. A `Box<T>` is its one owning pointer: it moves in,
+// moves out, and an undelivered one is destroyed with its pointee
+// (`T_BOX_OWNS`). What the payload is, is a compile-time fact of the
 // instantiation (`T_NEEDS_STRDUP` / `T_FAT` / `T_IS_AGGREGATE` /
 // `T_IS_FLOAT` / `T_TAKES_OWNERSHIP` / `T_ENUM_OWNS`), so there is no
 // per-message tag: `#destroy` frees an undelivered string, destroys an
@@ -44,8 +46,8 @@
 /**
  * A typed, thread-safe queue for passing values between tasks: first in, first out.
  * `Channel<T>()` is unbounded; `Channel<T>(capacity)` holds at most `capacity` messages, and
- * `send` waits while it is full. `T` is a number type, `bool`, `char`, an enum, `string` or a
- * struct.
+ * `send` waits while it is full. `T` is a number type, `bool`, `char`, an enum, `string`, a
+ * struct (`List`, `Map` and other owning structs move in), an array, a nullable or a `Box`.
  * `receive` waits until a message arrives (inside a coroutine it parks rather than blocking)
  * and returns it as a `Result`: `.fail(ChannelError.closed)` once the channel is closed and drained,
  * `.fail(ChannelError.cancelled)` if the waiting task is cancelled; `receive_for(ms)` also gives
@@ -651,6 +653,13 @@ pub mv struct Channel<T> {
 						#if T_ENUM_OWNS
 						T_enum_free((T *)n->value);
 						#endif
+						#if T_BOX_OWNS
+						// A `Box<T>` moved in: the node owns the wrapper and its pointee.
+						if (n->value[0]) {
+							T_box_destroy((T)n->value[0]);
+							free((void *)n->value[0]);
+						}
+						#endif
 						free(n);
 						n = next;
 					}
@@ -703,6 +712,18 @@ pub mv struct Channel<T> {
 				add x0, x0, #8            // &node->value: a `mv enum`'s payloads
 				bl T_enum_free
 				11:
+				mov x9, #T_BOX_OWNS
+				cmp x9, #0
+				b.eq 15f
+				// A `Box<T>` moved in: destroy and free the wrapper.
+				ldr x0, [sp, #0]          // node
+				ldr x0, [x0, #8]          // the wrapper pointer
+				cbz x0, 15f
+				str x0, [sp, #-16]!
+				bl T_box_destroy
+				ldr x0, [sp], #16
+				bl _free
+				15:
 				ldr x0, [sp, #0]          // node
 				bl _free
 				ldr x1, [sp, #8]          // next

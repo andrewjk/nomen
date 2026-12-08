@@ -368,13 +368,147 @@ Console.write_line("\\{chars} \\{ticks}")
 		});
 	});
 
+	test("owning library structs, arrays and nullables move through a channel", async () => {
+		const input = `import System
+
+struct Point {
+	pub var x = 0
+	pub var y = 0
+	pub func #init = (ref self, int x, int y) {
+		self.x = x
+		self.y = y
+	}
+}
+
+pub func main = () {
+	var lc = Channel<List<int>>()
+	var mc = Channel<Map<string, int>>()
+	var sc = Channel<string?>()
+	var ac = Channel<int[]>()
+	var pc = Channel<Point[]>()
+	var bc = Channel<StringBuilder>()
+	var l = List<int>()
+	l.push(1)
+	l.push(2)
+	lc.send(mv l)
+	var m = Map<string, int>()
+	m.set("a", 7)
+	mc.send(mv m)
+	sc.send("maybe")
+	sc.send(null)
+	ac.send([4, 5, 6])
+	pc.send([Point(1, 2), Point(3, 4)])
+	var b = StringBuilder()
+	b.append_string_view("built")
+	bc.send(mv b)
+	var unread = List<int>()
+	unread.push(9)
+	lc.send(mv unread)
+	const rl = lc.receive() !! List<int>()
+	const rm = mc.receive() !! Map<string, int>()
+	const s1 = sc.receive() !! null
+	const s2 = sc.receive() !! "z"
+	const ra = ac.receive() !! [0]
+	var sum = 0
+	for x of ra {
+		sum += x
+	}
+	const rp = pc.receive() !! [Point(0, 0)]
+	var ys = 0
+	for q of rp {
+		ys += q.y
+	}
+	var rb = bc.receive() !! StringBuilder()
+	Console.write_line("\\{rl.length} \\{rl.at_or(1, -1)} \\{rm.get("a")} \\{s1 ?? "none"} \\{s2 ?? "none"} \\{sum} \\{ys} \\{rb.to_string()}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"channel_typed_library_structs",
+			"2 2 7 maybe none 15 6 built\n",
+			true,
+			{ audit: true },
+		);
+	});
+
+	test("a Box channel moves the box, and frees undelivered ones", async () => {
+		const input = `import System
+
+pub mv struct Node {
+	pub var value = 0
+	pub mv label = ""
+	pub func #init = (ref self, int value, mv string label) {
+		self.value = value
+		self.label = mv label
+	}
+}
+
+func make = (int i, mv out Box<Node>) {
+	return Box<Node>(Node(i, "n\\{i}"))
+}
+
+pub func main = () {
+	var ch = Channel<Box<Node>>()
+	for i of 0..4 {
+		var b = make(i)
+		ch.send(mv b)
+	}
+	const first = ch.receive() !! make(-1)
+	const second = ch.receive() !! make(-1)
+	Console.write_line("\\{first.value} \\{first.label} \\{second.value} \\{second.label}")
+}
+`;
+		await build_and_check_output(input, "channel_typed_box", "0 n0 1 n1\n", true, {
+			audit: true,
+		});
+	});
+
+	test("a Box channel across a thread", async () => {
+		const input = `import System
+
+pub mv struct Job {
+	pub var id = 0
+	pub func #init = (ref self, int id) {
+		self.id = id
+	}
+}
+
+func producer = (Channel<Box<Job>> ch) {
+	for i of 1..6 {
+		var b = Box<Job>(Job(i))
+		ch.send(mv b)
+	}
+	ch.close()
+}
+
+pub func main = () {
+	var ch = Channel<Box<Job>>()
+	var total = 0
+	async {
+		Thread(producer(ch)).start()
+		for job of ch {
+			total += job.id
+		}
+	}
+	Console.write_line("total \\{total}")
+}
+`;
+		await build_and_check_output(input, "channel_typed_box_thread", "total 15\n", true, {
+			audit: true,
+		});
+	});
+
 	test("an unsupported element type is an error at the use site", () => {
 		const errors = compile_module(`
+trait Speaker {
+	func speak = (self, out string)
+}
+
 pub func main = () {
-	var ch = Channel<Box<int>>()
+	var ch = Channel<Speaker>()
 }
 `);
-		const error = errors.find((e) => e.message.startsWith("Channel<Box_int> is not supported"));
-		expect(error?.line).toBe(4);
+		const error = errors.find((e) => e.message.startsWith("Channel<Speaker> is not supported"));
+		expect(error?.line).toBe(8);
 	});
 });

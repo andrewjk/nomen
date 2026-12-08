@@ -689,14 +689,18 @@ function reject_unsupported_channel_element(element: Type, start: number, status
 	const is_value_struct = status.structs.some(
 		(s) => s.name === name && !s.is_simple_type && !s.is_generic && !s.is_class,
 	);
+	// A `Box<T>` is one owning pointer (its storage is stamped class-shaped,
+	// stamp_box_wrapper_representation): it moves in like a `mv` struct and
+	// an undrained node destroys it (and its pointee) through `T_drop`.
+	const is_box = is_box_type(name, status.structs);
 	const supported =
 		!element.is_array &&
 		!element.is_nullable &&
-		(name === "string" || is_enum || is_value_struct || !!built_in);
+		(name === "string" || is_enum || is_value_struct || is_box || !!built_in);
 	if (supported) return;
 	add_error(
 		status,
-		`Channel<${name}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}> is not supported — a channel carries a number, bool, char, an enum, string, a struct, an array or a nullable; send an index or id and keep the value elsewhere`,
+		`Channel<${name}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}> is not supported — a channel carries a number, bool, char, an enum, string, a struct, an array, a nullable or a Box; send an index or id and keep the value elsewhere`,
 		start,
 	);
 }

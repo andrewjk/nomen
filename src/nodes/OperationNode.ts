@@ -52,6 +52,12 @@ export default class OperationNode extends BaseNode {
 	 */
 	unchecked_ok?: boolean;
 	/**
+	 * On an `unchecked_ok` unwrap: the hidden Result temp it reads was
+	 * initialized from a call (`ch.receive()`, `f()`), so the ok payload is a
+	 * fresh value that moves out to the binding — which then owns it.
+	 */
+	unchecked_from_call?: boolean;
+	/**
 	 * Why the post-parse lowering left this early-exit coalesce in place
 	 * (lower_early_exits.ts), for the checker's error: hoisting it ahead of
 	 * its statement would change what runs.

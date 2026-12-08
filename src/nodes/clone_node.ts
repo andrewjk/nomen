@@ -410,6 +410,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			);
 			c.operator_func = n.operator_func ? { ...n.operator_func } : undefined;
 			c.unchecked_ok = n.unchecked_ok;
+			c.unchecked_from_call = n.unchecked_from_call;
 			c.early_exit_refusal = n.early_exit_refusal;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;

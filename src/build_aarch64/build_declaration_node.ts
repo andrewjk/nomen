@@ -3657,6 +3657,24 @@ function build_declaration(
 				) {
 					anchor_heap_pointer(status, node.name);
 				}
+				// `f() !! fallback` with a PRODUCER on both arms (a call or a
+				// `mv out` method — the ok payload moves out) yields a fresh instance
+				// either way: this binding owns it. A variable on either arm
+				// would alias its owner, so those stay unanchored.
+				if (node.value.node_type === "op" && (node.value as OperationNode).op === "!!") {
+					const op = node.value as OperationNode;
+					const is_producer = (arm: BaseNode | undefined): boolean =>
+						arm?.node_type === "func_call" ||
+						(arm?.node_type === "access" &&
+							(arm as AccessNode).access.node_type === "access_func" &&
+							!!((arm as AccessNode).access as AccessFunctionCallNode).owned_return);
+					// The lowered unchecked unwrap (`!! break` / `!! return`, a
+					// channel for-of) reads a hidden temp initialized from a call.
+					const unchecked_fresh = !!op.unchecked_ok && !!op.unchecked_from_call;
+					if (unchecked_fresh || (is_producer(op.left_value) && is_producer(op.right_value))) {
+						anchor_heap_pointer(status, node.name);
+					}
+				}
 				// A captured `spawn` expression allocates a Task on the heap;
 				// anchor it so it's freed at scope exit. (Statement-form
 				// spawns never reach a declaration.)
