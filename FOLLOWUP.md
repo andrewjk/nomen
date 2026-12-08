@@ -1285,3 +1285,15 @@ The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
 `ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
 matters on Linux; untested there. A fix is reading errno through a noinline
 helper in the runtime.
+
+## Share non-empty string literals too
+
+Recorded 2026-12-08. An owned empty string now points at a shared,
+never-freed buffer (`nomen_empty_buf`, see `C_EMPTY_STRING_RUNTIME` in
+`src/build.ts`), which removed about a quarter of the allocations in the
+allmark benchmark. Short literals stored into owning slots (`node.type =
+"text"`) still copy: `nomen_str_dup(nomen_str_lit(...))` on C, `emit_strdup`
+on aarch64. Sharing those means not copying a literal until it is written,
+which needs an owns-buffer bit per string (a flag or a tagged pointer) and is
+a change to the string ABI on both backends. The aarch64 `bl _strdup` sites
+(three, outside `emit_strdup`) still allocate for empty strings as well.

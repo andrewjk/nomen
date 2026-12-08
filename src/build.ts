@@ -999,6 +999,16 @@ export default function build(
 					.replace(/^(\s*)bl _strdup\b/gm, "$1bl _nomen_strdup_wrap")
 					.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free_wrap"),
 			);
+		} else {
+			// Every free/realloc skips the shared empty-string buffer
+			// (A64_EMPTY_STRING_RUNTIME, appended at the end of the build;
+			// C_EMPTY_STRING_RUNTIME has the why). Same line anchoring as the
+			// audit rewrite above, so `.asciz` string data is never touched.
+			asm = split_lines(
+				join_lines(asm)
+					.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free")
+					.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc"),
+			);
 		}
 		// Validate the final assembly (lift it into structured form and check
 		// mnemonic shapes, branch targets, flag discipline, stack balance).
@@ -1098,8 +1108,12 @@ export default function build(
 			// nomen_*_wrap counters — declare them before use (the definitions
 			// live in audit_runtime.o, linked separately).
 			(options.audit ? `void *nomen_strdup_wrap(const char *);\n` : "") +
+			C_EMPTY_STRING_RUNTIME +
 			`static nomen_string nomen_str_dup(nomen_string s) {\n` +
 			`\tif (!s.ptr) return s;\n` +
+			// An empty copy shares the never-freed empty buffer (see
+			// C_EMPTY_STRING_RUNTIME): no allocation, no free.
+			`\tif (s.len == 0) { nomen_string e = { nomen_empty_buf, 0 }; return e; }\n` +
 			// Length-based, not strdup: strings are byte arrays and may
 			// hold NUL bytes, which strdup would truncate at.
 			`\tnomen_string r = { malloc(s.len + 1), s.len };\n` +
@@ -1131,6 +1145,13 @@ export default function build(
 				`void *nomen_strdup_wrap(const char *);\n` +
 				`void nomen_audit_check(void);\n` +
 				wrap_c_allocators(status.headers);
+		} else {
+			// Every free/realloc skips the shared empty-string buffer (see
+			// C_EMPTY_STRING_RUNTIME). Under audit the wrappers above do it.
+			// The headers (pool runtime) may run before the prelude in
+			// status.code, so they carry their own guarded copy.
+			status.code = route_c_frees(status.code);
+			status.headers = C_EMPTY_STRING_RUNTIME + route_c_frees(status.headers);
 		}
 		// In user mode the system TU owns the System type definitions and the
 		// shared runtime helpers; the user TU references them through this
@@ -1188,6 +1209,9 @@ export default function build(
 	// in status.code — it's in file_scope_c → companion).
 	if (companion && options.audit) {
 		companion = wrap_c_allocators(companion);
+	} else if (companion) {
+		// Its frees may receive the shared empty-string buffer too.
+		companion = C_EMPTY_STRING_RUNTIME + route_c_frees(companion);
 	}
 
 	if (
@@ -1222,7 +1246,9 @@ export default function build(
 				a64_lines = flat_lines(drop_self_moves_lines(a64_lines));
 			}
 		}
-		status.code = join_lines(a64_lines);
+		// The empty-string buffer and the free/realloc helpers, after the
+		// passes and validators (the helpers branch to libc).
+		status.code = join_lines(a64_lines) + A64_EMPTY_STRING_RUNTIME;
 	}
 	if (status.local_functions_used) {
 		// A companion is a second translation unit that may call any of
@@ -1313,14 +1339,80 @@ export { default as is_system_definition } from "./build_c/utils/is_system_defin
  * (a word char) before `malloc`, so the regex won't re-match the substituted
  * text, and `calloc(`/`realloc(` don't contain `malloc(`. Used only under
  * audit — without it the C backend emits raw malloc/free (no counting).
+ * String/character literals and comments are skipped (C_ALLOCATOR_CALL_RE),
+ * so a user string reading "free(x)" keeps its text.
  */
 function wrap_c_allocators(code: string): string {
-	return code
-		.replace(/\bmalloc\(/g, "nomen_malloc_wrap(")
-		.replace(/\bcalloc\(/g, "nomen_calloc_wrap(")
-		.replace(/\brealloc\(/g, "nomen_realloc_wrap(")
-		.replace(/\bfree\(/g, "nomen_free_wrap(")
-		.replace(/\bstrdup\(/g, "nomen_strdup_wrap(");
+	return code.replace(C_ALLOCATOR_CALL_RE, (match, name: string | undefined) =>
+		name ? `nomen_${name}_wrap(` : match,
+	);
+}
+
+// A C string or character literal, a comment, or an allocator call (the
+// literals and comments match first, so their text is left alone).
+const C_LITERAL_OR_COMMENT = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
+const C_ALLOCATOR_CALL_RE = new RegExp(
+	`${C_LITERAL_OR_COMMENT}|\\b(malloc|calloc|realloc|free|strdup)\\(`,
+	"g",
+);
+
+/**
+ * The shared empty-string buffer. An owned empty string (`nomen_str_dup` of a
+ * length-0 string) points here instead of at a fresh 1-byte allocation: `""`
+ * can't be `{ NULL, 0 }`, because a null pointer is the in-band null of
+ * `string?`, so it needs a real pointer — one that is never freed. Every
+ * object defines the buffer weak and hidden, so the linker keeps one copy
+ * for the whole program (C TUs, the aarch64 asm objects and companions
+ * alike), and every free/realloc goes through `nomen_free`/`nomen_realloc`
+ * (route_c_frees, and the asm rewrite in build), which skip or replace it.
+ * The audit runtime's wrappers make the same check.
+ */
+export const C_EMPTY_STRING_RUNTIME =
+	`#ifndef NOMEN_EMPTY_STR\n#define NOMEN_EMPTY_STR\n` +
+	`#if defined(_WIN32)\n__declspec(selectany) char nomen_empty_buf[1] = {0};\n` +
+	`#else\n__attribute__((weak, visibility("hidden"))) char nomen_empty_buf[1] = {0};\n#endif\n` +
+	// Parenthesized declarators: route_c_frees must not rewrite these
+	// (or the helpers' own calls) into the helpers themselves.
+	`void (free)(void *);\n` +
+	`void *(realloc)(void *, unsigned long);\n` +
+	`void *(malloc)(unsigned long);\n` +
+	`static inline void nomen_free(void *p) {\n` +
+	`\tif (p != (void *)nomen_empty_buf) (free)(p);\n}\n` +
+	`static inline void *nomen_realloc(void *p, unsigned long n) {\n` +
+	`\treturn p == (void *)nomen_empty_buf ? (malloc)(n) : (realloc)(p, n);\n}\n` +
+	`#endif\n`;
+
+/** The aarch64 (Mach-O) twin of C_EMPTY_STRING_RUNTIME: the shared buffer
+ *  and the `_nomen_free` / `_nomen_realloc` helpers every `bl _free` /
+ *  `bl _realloc` is rewritten to, all weak and hidden so each object's copy
+ *  coalesces with the others (and with the C TUs' buffer). */
+export const A64_EMPTY_STRING_RUNTIME =
+	`\n.section __DATA,__data\n` +
+	`.private_extern _nomen_empty_buf\n.weak_definition _nomen_empty_buf\n` +
+	`_nomen_empty_buf:\n.byte 0\n` +
+	`.text\n.p2align 2\n` +
+	`.private_extern _nomen_free\n.weak_definition _nomen_free\n` +
+	`_nomen_free:\n` +
+	`adrp x16, _nomen_empty_buf@PAGE\nadd x16, x16, _nomen_empty_buf@PAGEOFF\n` +
+	`cmp x0, x16\nb.eq 1f\nb _free\n1:\nret\n` +
+	`.p2align 2\n` +
+	`.private_extern _nomen_realloc\n.weak_definition _nomen_realloc\n` +
+	`_nomen_realloc:\n` +
+	`adrp x16, _nomen_empty_buf@PAGE\nadd x16, x16, _nomen_empty_buf@PAGEOFF\n` +
+	`cmp x0, x16\nb.eq 1f\nb _realloc\n1:\nmov x0, x1\nb _malloc\n`;
+
+// A C string or character literal, a comment, or a free/realloc call. The
+// literals and comments are matched so their text is skipped: a user string
+// that reads "free(x)" must stay as written.
+const C_FREE_CALL_RE = new RegExp(`${C_LITERAL_OR_COMMENT}|\\b(free|realloc)\\(`, "g");
+
+/** Route every `free(` / `realloc(` call in C source through
+ *  `nomen_free` / `nomen_realloc` (C_EMPTY_STRING_RUNTIME), leaving string
+ *  and character literals and comments untouched. */
+export function route_c_frees(code: string): string {
+	return code.replace(C_FREE_CALL_RE, (match, name: string | undefined) =>
+		name ? `nomen_${name}(` : match,
+	);
 }
 
 /**

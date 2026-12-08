@@ -772,9 +772,9 @@ describe("struct move-on-last-use: lowering shape", () => {
 		// nothing after the transfer).
 		expect(code).toContain("struct Row dst = src;");
 		expect(code).toMatch(
-			/struct Row dst = src;\n[\s\S]*?if \(!_mv_owns_dst\) \{ free\(dst\.name\.ptr\);/,
+			/struct Row dst = src;\n[\s\S]*?if \(!_mv_owns_dst\) \{ nomen_free\(dst\.name\.ptr\);/,
 		);
-		expect(code).not.toMatch(/if \(!_mv_owns_src\) \{ free\(src\.name\.ptr\);/);
+		expect(code).not.toMatch(/if \(!_mv_owns_src\) \{ nomen_free\(src\.name\.ptr\);/);
 	});
 
 	test("aarch64 backend lowers the last-use copy as the word-copy transfer", () => {

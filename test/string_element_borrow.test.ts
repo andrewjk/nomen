@@ -131,7 +131,7 @@ pub func main = (Init init) {
 		// The alias is the slot pointer; the store is temp-first + free + pair store.
 		expect(result.code).toContain("nomen_string *s = List_string_slot_ptr(&ss, 0L);");
 		expect(result.code).toMatch(
-			/nomen_string _store_\d+ = nomen_str_dup\(nomen_str_lit\("b", 1\)\);\nfree\(\(\*s\)\.ptr\);\n\*s = _store_\d+;/,
+			/nomen_string _store_\d+ = nomen_str_dup\(nomen_str_lit\("b", 1\)\);\nnomen_free\(\(\*s\)\.ptr\);\n\*s = _store_\d+;/,
 		);
 	});
 });

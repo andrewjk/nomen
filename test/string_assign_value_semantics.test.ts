@@ -225,7 +225,7 @@ pub func main = () {
 	const c = build_main(input, "c");
 	expect(c).toContain("s = t;");
 	expect(c).not.toContain("nomen_str_dup(t)");
-	expect(c).toContain("if (!_mv_owns_t) { free(t.ptr); }");
+	expect(c).toContain("if (!_mv_owns_t) { nomen_free(t.ptr); }");
 	expect(count(c, "free(")).toBe(3);
 
 	const a64 = build_main(input, "aarch64");
@@ -235,7 +235,7 @@ pub func main = () {
 	// frees are the displaced literal at the reassign, t's flag-guarded
 	// donor free (skipped at runtime), and the transferred block at exit.
 	expect(count(a64, "// str_copy")).toBe(1);
-	expect(count(a64, "bl _free")).toBe(3);
+	expect(count(a64, "bl _nomen_free")).toBe(3);
 });
 
 test("read-after demands an explicit copy (both names get a copy)", async () => {
@@ -412,7 +412,7 @@ pub func main = () {
 	// flag-guarded donor free (skipped at runtime), and the final copy at
 	// scope exit.
 	expect(count(c, "free(")).toBe(3);
-	expect(c).toContain("if (!_mv_owns_u) { free(u.ptr); }");
+	expect(c).toContain("if (!_mv_owns_u) { nomen_free(u.ptr); }");
 
 	const a64 = build_main(input, "aarch64");
 	expect(count(a64, "// str_copy")).toBe(2);

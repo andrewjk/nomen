@@ -136,7 +136,7 @@ pub func main = () {
 		// are audit-clean; the counts pin the real emission per backend.
 		expect(count(a64, "bl string_to_string")).toBe(1);
 		expect(count(a64, "// str_copy")).toBe(1);
-		expect(count(a64, "bl _free")).toBe(2);
+		expect(count(a64, "bl _nomen_free")).toBe(2);
 	});
 
 	test("read-after demands an explicit copy", async () => {

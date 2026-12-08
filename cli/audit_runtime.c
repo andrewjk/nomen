@@ -135,8 +135,14 @@ void *nomen_strdup_wrap(const char *s) {
 // A stale or foreign `old_ptr` reallocates to NULL (realloc's failure mode)
 // and is counted as a stale free: the pointer is left untouched rather than
 // memcpy'd out of memory that isn't ours.
+// The shared empty-string buffer (build.ts C_EMPTY_STRING_RUNTIME): an owned
+// empty string points here, and it is never an allocation. Weak and hidden,
+// so it coalesces with every program object's copy into one address.
+__attribute__((weak, visibility("hidden"))) char nomen_empty_buf[1] = {0};
+
 void *nomen_realloc_wrap(void *old_ptr, unsigned long size) {
-	if (!old_ptr) return audit_alloc(size);
+	// Growing an empty string allocates afresh: there is nothing to copy.
+	if (!old_ptr || old_ptr == (void *)nomen_empty_buf) return audit_alloc(size);
 	nomen_audit_header *header = audit_header(old_ptr);
 	if (!header || header->state != NOMEN_AUDIT_LIVE) {
 		audit_record_stale();
@@ -153,7 +159,7 @@ void *nomen_realloc_wrap(void *old_ptr, unsigned long size) {
 }
 
 void nomen_free_wrap(void *ptr) {
-	if (!ptr) return;
+	if (!ptr || ptr == (void *)nomen_empty_buf) return;
 	nomen_audit_header *header = audit_header(ptr);
 	// Not a live wrapped block: a libc allocation, a static/BSS/rodata
 	// address, a pointer the allocator already recycled, or a block this

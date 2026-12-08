@@ -18,8 +18,17 @@ export function emit_free(status: BuildStatus) {
  * x1 first. The `// str_copy` marker on the memcpy lets tests count copies.
  */
 export function emit_strdup(status: BuildStatus) {
-	const skip = `.Lstrdup_null_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const skip = `.Lstrdup_null_${id}`;
+	const copy = `.Lstrdup_copy_${id}`;
 	emit_asm(status, `cbz x0, ${skip}\n`);
+	// An empty copy shares the never-freed empty buffer (build.ts
+	// A64_EMPTY_STRING_RUNTIME): no allocation, no free. x1 stays 0.
+	emit_asm(status, `cbnz x1, ${copy}\n`);
+	emit_asm(status, `adrp x0, _nomen_empty_buf@PAGE\n`);
+	emit_asm(status, `add x0, x0, _nomen_empty_buf@PAGEOFF\n`);
+	emit_asm(status, `b ${skip}\n`);
+	emit_asm(status, `${copy}:\n`);
 	emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
 	emit_asm(status, `add x0, x1, #1\n`);
 	emit_malloc(status);

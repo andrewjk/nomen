@@ -43,6 +43,9 @@ const SHIFT_TOKEN_RE = /^(?:lsl|lsr|asr)\s+#(\d+)$/;
  *  still just reads that register. Returns null on any unknown token. */
 // Ops whose bare-word operands are code labels, never condition codes: a
 // function named like one (`hi`, `eq`, `lo`) is a label there (`bl hi`).
+// libc entry points the empty-string runtime (A64_EMPTY_STRING_RUNTIME in
+// build.ts) tail-branches to: defined at link time, never in the file.
+const LIBC_TAIL_TARGETS = new Set(["_free", "_realloc", "_malloc"]);
 const LABEL_OPS = new Set(["b", "bl", "cbz", "cbnz", "tbz", "tbnz", "adr", "adrp"]);
 
 export function try_parse_operands(parts: string[], op?: string): Operand[] | null {
@@ -563,7 +566,7 @@ function lift_shared_lines(lines: string[], options: ValidateAsmOptions): LiftSh
 			const num = /^(\d+)([fb])$/.exec(target);
 			const defined = num
 				? (numeric_labels.get(num[1]) ?? []).some((line) => (num[2] === "f" ? line > i : line < i))
-				: labels.has(target);
+				: labels.has(target) || LIBC_TAIL_TARGETS.has(target);
 			if (!defined && !options.allow_external_branch_targets) {
 				err(`branch to undefined label '${target}'`);
 			}

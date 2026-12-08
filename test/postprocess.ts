@@ -23,6 +23,10 @@ export function postprocess_macos(code: string, audit = false, arch: string = "c
 			code = code.replace(/\bbl _calloc\b/g, "bl _nomen_calloc_wrap");
 			code = code.replace(/\bbl _realloc\b/g, "bl _nomen_realloc_wrap");
 			code = code.replace(/\bbl _free\b/g, "bl _nomen_free_wrap");
+			// A non-audit build routes frees through the empty-string-aware
+			// helpers; the audit wrappers make the same check.
+			code = code.replace(/\bbl _nomen_free\b/g, "bl _nomen_free_wrap");
+			code = code.replace(/\bbl _nomen_realloc\b/g, "bl _nomen_realloc_wrap");
 			code = code.replace(/\bbl _strdup\b/g, "bl _nomen_strdup_wrap");
 		}
 		code = code.replace(/\bmain:\n/g, ".globl _main\n_main:\n");
