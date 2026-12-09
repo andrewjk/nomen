@@ -479,7 +479,7 @@ var StringBuilder sb = StringBuilder()
 sb.append("hi")
 sb.append(3)
 sb.append("!")
-Console.write("\\{sb.length}: \\{sb.to_string()}\\n")
+Console.write("\\{sb.length()}: \\{sb.to_string()}\\n")
 `,
 			"4: hi3!\n",
 		);
