@@ -30,10 +30,10 @@ Each finding is graded:
 > A `ref out` body is checked to return only what it can lend. The library
 > accessors (`at`, `at_or`, `first`, `get`, `get_or`, `load`, …) are declared
 > `ref out`. What's left is codegen lowering, not ownership: the
-> `slot_ptr`/`get_ptr` rewrite in `check_declaration_node.ts`, the JS
-> intrinsics, and `scan_borrow_returns.ts` (class-typed returns, still
-> body-inferred; see FOLLOWUP.md). The table below is the state before the
-> fix.
+> `slot_ptr`/`get_ptr` rewrite in `check_declaration_node.ts` and the JS
+> intrinsics. (`scan_borrow_returns.ts`, which inferred class-typed borrows
+> from bodies, is gone: `class` is retired and calls follow `ref out`.) The
+> table below is the state before the fix.
 
 The biggest cluster. Whether a call's result is a _borrow of the receiver's
 storage_ or a _fresh owned value_ drives destroys, frees and copy insertion,

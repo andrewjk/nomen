@@ -1300,11 +1300,12 @@ whether a per-task kill (threads only) is worth having.
 
 ## `ref out` leftovers
 
-- Class-typed returns are still body-inferred: `scan_borrow_returning_functions`
-  (src/build_common/scan_borrow_returns.ts) decides whether a class result is
-  a borrow from the callee's body, not its signature. It should follow
-  `ref out` like strings do, with an error for a plain `out Class` body that
-  returns a borrow.
+- A plain `out string` can't return a field: `func name = (self, out
+string) { return self.label }` is rejected ("cannot copy 'string' out of
+  field 'label' by value", src/check/check_return_node.ts), though SPEC's
+  "Returned Ownership" table says a plain `out` body may return a field and
+  it is copied on the way out. `.copy()` works. Either let the return copy
+  the field (both backends) or narrow the table.
 - `is_array_copy_call` and the `slot_ptr`/`get_ptr` rewrite
   (src/check/check_declaration_node.ts) still match accessor names. They pick
   a lowering, not ownership, but a user `at_or` could be rewritten into a

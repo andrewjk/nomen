@@ -88,7 +88,6 @@ import type BuildStatus from "./build_c/BuildStatus.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
-import { scan_borrow_returning_functions } from "./build_common/scan_borrow_returns.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
 import build_js from "./build_js/build_js.ts";
@@ -248,7 +247,6 @@ export default function build(
 		reset_decl_const_counters();
 		reset_neon_counter();
 		status.heap_returning_functions = scan_heap_returning_functions(root);
-		status.borrow_returning_functions = scan_borrow_returning_functions(root);
 		status.inline_functions = scan_inline_candidates(root);
 		set_inline_method_registry(status.structs);
 		build_aarch64_node(root, status);
@@ -1053,7 +1051,6 @@ export default function build(
 		// hands back a container element) steer BOTH backends' declaration
 		// ownership — see build_c/build_declaration_node's
 		// val_is_borrowing_call.
-		status.borrow_returning_functions = scan_borrow_returning_functions(root);
 		// GUI builds `#import` Apple frameworks (Cocoa/UIKit) which drag in
 		// MacTypes.h, whose typedefs (`Size`, `Point`, …) collide with Nomen's
 		// own struct/enum typedefs. Detect that situation up front (it depends

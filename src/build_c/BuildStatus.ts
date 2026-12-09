@@ -594,14 +594,6 @@ export default interface BuildStatus {
 	 */
 	function_struct_param_slots?: Set<string>;
 	/**
-	 * Functions/methods (by emitted label) whose CLASS-typed return is a
-	 * borrowed reference (e.g. `return mv got` where `got = xs.at(i)`).
-	 * A class declaration initialized from such a call is a borrow — it must
-	 * NOT be destroy-tracked at scope exit (the callee's owner frees the
-	 * instance). See build_common/scan_borrow_returns.ts.
-	 */
-	borrow_returning_functions?: Set<string>;
-	/**
 	 * aarch64 only. The scoped_declarations arrays of ENCLOSING scopes while
 	 * an if/while/for/switch/match body is being built (each swaps in a fresh
 	 * frame — see enter_scope_frame/exit_scope_frame). A `return` inside the

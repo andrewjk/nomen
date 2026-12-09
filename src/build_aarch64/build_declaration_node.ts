@@ -9,7 +9,6 @@ import {
 	box_ctor_direct_ctor_arg,
 } from "../build_common/box_ctor_in_place.ts";
 import { is_branch_expression, uniform_branch_conformer } from "../build_common/branching_join.ts";
-import call_in_set from "../build_common/call_in_set.ts";
 import { record_call_init_string_fields } from "../build_common/call_init_string_fields.ts";
 import record_ctor_heap_default_fields from "../build_common/ctor_heap_default_fields.ts";
 import {
@@ -2198,7 +2197,7 @@ function build_declaration(
 		const owned =
 			inner !== undefined || node.value.node_type !== "func_call"
 				? !!inner?.owned_return
-				: !call_in_set(status.borrow_returning_functions, node.value as FunctionCallNode);
+				: !call_returns_borrow(node.value);
 		if (owned) {
 			anchor_heap_pointer(status, node.name, undefined, node.type.is_nullable);
 			mark_anchor_destroy(status, node.name, node.type.name);
@@ -2231,13 +2230,11 @@ function build_declaration(
 		node.value?.node_type === "access" &&
 		(node.value as AccessNode).access.node_type === "access_func" &&
 		!((node.value as AccessNode).access as AccessFunctionCallNode).owned_return;
-	// A plain FUNCTION call returning a class may also hand back a borrowed
-	// reference (`func box_at = (... out Box) { var Box got = xs.at(j);
-	// return mv got }` — the container owns the element). Scan-determined
-	// per callee (scan_borrow_returns); such decls are not destroy-tracked.
+	// A plain FUNCTION call declared `ref out` hands back a borrowed
+	// reference (the callee's owner frees it): such decls are not
+	// destroy-tracked. The signature decides, as for strings.
 	const value_is_borrowing_call =
-		node.value?.node_type === "func_call" &&
-		!!call_in_set(status.borrow_returning_functions, node.value as FunctionCallNode);
+		node.value?.node_type === "func_call" && !!call_returns_borrow(node.value);
 	const is_borrowed_class_ref = !!(
 		node.type?.name &&
 		// (An `Array<Box<T>>` is named by its element: it is not a class ref.)
@@ -3658,7 +3655,7 @@ function build_declaration(
 					// (`box_at` handing back a container element): its result is
 					// owned by the callee's receiver and must NOT be anchored —
 					// the owner's destroy reclaims it.
-					if (!call_in_set(status.borrow_returning_functions, func_call)) {
+					if (!call_returns_borrow(func_call)) {
 						status.last_result_is_heap = true;
 						check_heap();
 					}
