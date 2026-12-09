@@ -4336,6 +4336,13 @@ function substitute_node_types(
 ) {
 	if (!node) return;
 
+	// Checker-hoisted temps attached to a statement (a `return`'s or an
+	// assignment's value hoists) are declarations of the body too. A call
+	// substitutes its own below.
+	if (node.node_type !== "func_call" && Array.isArray(node.allocations)) {
+		for (const alloc of node.allocations) substitute_node_types(alloc, substitution, status);
+	}
+
 	switch (node.node_type) {
 		case "declare": {
 			const n = node as import("../nodes/DeclarationNode.ts").default;

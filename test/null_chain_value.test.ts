@@ -511,3 +511,89 @@ pub func main = () {
 		);
 	});
 });
+
+describe("a read after a `?.` chain is nullable (`a?.b.c`)", () => {
+	// The read is null whenever the chain is, so a binding of it is
+	// nullable. It used to bind as the member's own type (`int`), so `??`
+	// on it was rejected and the null path yielded a plain value; on C a
+	// built-in member (`.length`) didn't build at all. A chain whose base is
+	// a call also failed to build as a reassignment's or a return's value
+	// (its hidden base local was declared inside the expression).
+	const input = `import System
+struct Inner {
+	var int score = 7
+	var bool ok = true
+}
+
+mv struct Holder {
+	mv name = "nm".copy()
+	var inner = Inner()
+	mv items = List<string>()
+}
+
+func find = (int k, out Holder?) {
+	if k > 0 {
+		return Holder()
+	}
+	return null
+}
+
+func score_of = (int k, out int?) {
+	return find(k)?.inner.score
+}
+
+func show = (int? n, out string) {
+	return "\\{n ?? -1}"
+}
+
+pub func main = () {
+	const len = find(1)?.name.length
+	const len0 = find(0)?.name.length
+	const sc = find(1)?.inner.score
+	const sc0 = find(0)?.inner.score
+	const ok = find(1)?.inner.ok
+	const ok0 = find(0)?.inner.ok
+	const count = find(1)?.items.length
+	const count0 = find(0)?.items.length
+	Console.write_line("\\{len ?? -1} \\{len0 ?? -1} \\{sc ?? -1} \\{sc0 ?? -1} \\{ok ?? false} \\{ok0 ?? false} \\{count ?? -1} \\{count0 ?? -1}")
+	var n = find(0)?.inner.score
+	Console.write_line("\\{n ?? -1}")
+	n = find(1)?.inner.score
+	Console.write_line("\\{n ?? -1}")
+	Console.write_line("\\{score_of(1) ?? -1} \\{score_of(0) ?? -1} \\{show(find(1)?.inner.score)} \\{show(find(0)?.inner.score)}")
+}
+`;
+
+	test("binds, reassigns, returns and passes on the non-null and null paths", async () => {
+		await build_and_check_output(
+			input,
+			"null_chain_bound_read",
+			"2 -1 7 -1 true false 0 -1\n-1\n7\n7 -1 7 -1",
+			true,
+			{ js: true },
+		);
+	});
+
+	test("binding it to a non-nullable type is an error", () => {
+		const parsed = parse(
+			`import System
+mv struct Holder {
+	mv name = "nm".copy()
+}
+
+func find = (int k, out Holder?) {
+	return null
+}
+
+pub func main = () {
+	const int v = find(1)?.name.length
+	Console.write_line("\\{v}")
+}
+`,
+			core,
+			undefined,
+			{ allow_internal: true },
+		);
+		expect(parsed.errors.map((e) => e.message)).toEqual(["Variable 'v' may be null"]);
+	});
+});

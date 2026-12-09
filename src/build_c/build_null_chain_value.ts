@@ -2,8 +2,11 @@ import flatten_null_chain from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_producer_call } from "../build_common/string_return_analysis.ts";
+import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import { clone_type } from "../nodes/clone_node.ts";
 import type NullAccessNode from "../nodes/NullAccessNode.ts";
+import type Type from "../nodes/Type.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_type from "./utils/c_type.ts";
@@ -11,6 +14,16 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
 let chain_tmp_counter = 0;
+
+/** A read after a `?.` hop (`a?.b.c`): the member's type made nullable (the
+ *  checker types the value the same way; the member node keeps its own). */
+function chained_read_type(node: AccessNode): Type | undefined {
+	const member = type_from_value_node(node.access);
+	if (!member?.name) return member;
+	const t = clone_type(member);
+	t.is_nullable = true;
+	return t;
+}
 
 /** Ensure the flattened chain's hop nodes carry their nullable types (the
  *  checker stamps the VALUE path; hops reuse those nodes, but a bare base
@@ -78,7 +91,10 @@ function build_nullable_has(node: BaseNode, status: BuildStatus): string {
  * feeds consumers that free it (let bindings, return boundaries, args).
  * Struct payloads alias exactly like assignment; scalars copy.
  */
-export function build_null_chain_value_c(node: NullAccessNode, status: BuildStatus): void {
+export function build_null_chain_value_c(
+	node: NullAccessNode | AccessNode,
+	status: BuildStatus,
+): void {
 	const flat = flatten_null_chain(node, (t, f) => {
 		const st = status.structs.findLast((s) => s.name === t && !s.is_generic);
 		return st?.fields.find((fld) => fld.name === f)?.type;
@@ -87,7 +103,8 @@ export function build_null_chain_value_c(node: NullAccessNode, status: BuildStat
 		// Not a flattenable chain — the checker only stamps real ones.
 		return;
 	}
-	const t = node.type;
+	const t =
+		node.node_type === "null_access" ? (node as NullAccessNode).type : chained_read_type(node);
 	const id = chain_tmp_counter++;
 	if (t?.is_nullable_array) {
 		// An array member (`xs?.copy()`, `p?.xs`): the heap-array pointer, or

@@ -534,7 +534,17 @@ export default function check_assignment_node(
 	if (status.expected_type?.is_nullable || status.expected_type?.is_nullable_array) {
 		status.allow_null_value = true;
 	}
-	const result = check_node(assign.right_value, status);
+	// The assignment is on the stack while its value is checked (like a
+	// declaration's): a temp hoisted out of the value (a chain's call base)
+	// then joins this statement's allocations, declared before it, instead
+	// of attaching to a node inside the value.
+	status.stack.push(assign);
+	let result: boolean;
+	try {
+		result = check_node(assign.right_value, status);
+	} finally {
+		status.stack.pop();
+	}
 	status.allow_null_value = old_allow_null;
 	status.expected_type = old_expected_type;
 	if (!result) {

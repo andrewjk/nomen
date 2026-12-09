@@ -1,3 +1,4 @@
+import { has_null_chain } from "../build_common/null_chain.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -152,6 +153,13 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 		}
 		case "access": {
 			const access = node as AccessNode;
+			// A field read after a `?.` hop (`a?.b.c`) continues the chain: a
+			// nullable value, lowered by the chain builder (a plain member
+			// read would apply to the chain's statement-expression).
+			if (access.access.node_type === "access_field" && has_null_chain(access.target)) {
+				build_null_chain_value_c(access, status);
+				break;
+			}
 			// A nursery.start(Thread(...)) or Thread(...).start() used as a
 			// top-level statement discards its Task → fire-and-forget
 			// (a spawn statement discards its Task).

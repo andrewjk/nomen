@@ -200,7 +200,15 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			}
 		}
 	}
-	if (!check_node(ret.value, status)) {
+	// On the stack while its value is checked — see check_assignment_node.
+	status.stack.push(ret);
+	let value_ok: boolean;
+	try {
+		value_ok = check_node(ret.value, status);
+	} finally {
+		status.stack.pop();
+	}
+	if (!value_ok) {
 		status.expected_type = old_expected_type;
 		status.allow_null_value = old_allow_null;
 		return;
