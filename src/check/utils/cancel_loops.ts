@@ -7,22 +7,42 @@ import type ValueNode from "../../nodes/ValueNode.ts";
 import type WhileLoopNode from "../../nodes/WhileLoopNode.ts";
 
 /**
- * Calls that notice cancellation: the explicit checks, and the waits that
- * return early (or fail with `cancelled`) in a cancelled task.
+ * Calls that report cancellation: the explicit checks, and the waits that
+ * fail with (or return) a cancelled state. `Task.sleep_ms` reports too; a
+ * plain `Time.sleep_ms` and `wait()` only return early, so a loop around
+ * them spins on once its task is cancelled.
  */
 const CHECKING_CALLS = new Set([
 	"check_cancelled",
 	"current_cancelled",
-	"sleep_ms",
 	"receive",
 	"result",
-	"wait",
 	"output",
 	"status",
 ]);
 
 export const UNCANCELLABLE_LOOP_MESSAGE =
 	"This loop runs in a task but never checks for cancellation — add `Task.check_cancelled()!` (or poll `Task.current_cancelled()`)";
+
+export const UNCANCELLABLE_SLEEP_LOOP_MESSAGE =
+	"This loop runs in a task but never checks for cancellation — its `Time.sleep_ms` returns early once the task is cancelled; use `Task.sleep_ms(ms)!`";
+
+export interface UncancellableLoop {
+	loop: WhileLoopNode;
+	/** The loop calls a plain (non-reporting) `sleep_ms` directly. */
+	sleeps: boolean;
+}
+
+/** A call by name, with its receiver's name when it is a `Name.call()`. */
+interface Call {
+	name: string;
+	receiver?: string;
+}
+
+function is_checking_call(c: Call, checking: Set<string>): boolean {
+	if (c.name === "sleep_ms") return c.receiver === "Task";
+	return CHECKING_CALLS.has(c.name) || checking.has(c.name);
+}
 
 /**
  * Cancellation is cooperative (docs/CANCELLATION.md): a task that loops
@@ -43,7 +63,7 @@ export const UNCANCELLABLE_LOOP_MESSAGE =
  * `while cond; update` loops. Only the outermost unchecked loop of a nest is
  * reported: one check there is the usual fix.
  */
-export default function find_uncancellable_loops(root: BaseNode): WhileLoopNode[] {
+export default function find_uncancellable_loops(root: BaseNode): UncancellableLoop[] {
 	const fns: FunctionNode[] = [];
 	collect_user_functions(root, fns, false);
 	if (fns.length === 0) return [];
@@ -75,7 +95,7 @@ export default function find_uncancellable_loops(root: BaseNode): WhileLoopNode[
 		const fn = queue.pop()!;
 		if (reach.has(fn)) continue;
 		reach.add(fn);
-		for (const name of called_names(fn.statements)) {
+		for (const { name } of called_names(fn.statements)) {
 			for (const callee of by_name.get(name) ?? []) if (!reach.has(callee)) queue.push(callee);
 		}
 	}
@@ -86,29 +106,30 @@ export default function find_uncancellable_loops(root: BaseNode): WhileLoopNode[
 		changed = false;
 		for (const fn of fns) {
 			if (checking.has(fn.name)) continue;
-			if (called_names(fn.statements).some((c) => CHECKING_CALLS.has(c) || checking.has(c))) {
+			if (called_names(fn.statements).some((c) => is_checking_call(c, checking))) {
 				checking.add(fn.name);
 				changed = true;
 			}
 		}
 	}
 
-	const checks = (loop: WhileLoopNode): boolean => {
+	const loop_calls = (loop: WhileLoopNode): Call[] => {
 		const parts: BaseNode[] = [loop.condition, ...loop.statements];
 		if (loop.update) parts.push(loop.update);
-		return called_names(parts).some((c) => CHECKING_CALLS.has(c) || checking.has(c));
+		return called_names(parts);
 	};
 	// One warning per loop nest: the outermost unchecked loop. A counted
 	// `while cond; update` loop is `for`-shaped and skipped, but the loops
 	// inside it are still looked at.
-	const loops: WhileLoopNode[] = [];
+	const loops: UncancellableLoop[] = [];
 	const visit = (nodes: BaseNode[]): void => {
 		for (const n of nodes) {
 			if (n.node_type === "func") continue;
 			if (n.node_type === "while") {
 				const loop = n as WhileLoopNode;
-				if (!loop.update && !checks(loop)) {
-					loops.push(loop);
+				const calls = loop.update ? [] : loop_calls(loop);
+				if (!loop.update && !calls.some((c) => is_checking_call(c, checking))) {
+					loops.push({ loop, sleeps: calls.some((c) => c.name === "sleep_ms") });
 					continue;
 				}
 			}
@@ -116,7 +137,7 @@ export default function find_uncancellable_loops(root: BaseNode): WhileLoopNode[
 		}
 	};
 	for (const fn of reach) visit(fn.statements);
-	return loops.sort((a, b) => a.start - b.start);
+	return loops.sort((a, b) => a.loop.start - b.loop.start);
 }
 
 /** User functions and methods, outside generics; lambdas are reached via spawns. */
@@ -173,17 +194,24 @@ function call_name(n: BaseNode): string | undefined {
  * Names called inside `node`, not counting the call a spawn wraps (it runs in
  * the new task) and not entering lambdas.
  */
-function called_names(node: BaseNode | BaseNode[]): string[] {
+function called_names(node: BaseNode | BaseNode[]): Call[] {
 	const spawned = new Set<BaseNode>();
+	const receivers = new Map<BaseNode, string>();
 	walk_body(node, (n) => {
 		const target = spawn_target(n);
 		if (target) spawned.add(target);
+		if (n.node_type === "access") {
+			const access = n as AccessNode;
+			if (access.access?.node_type === "access_func" && access.target?.node_type === "value") {
+				receivers.set(access.access, String((access.target as ValueNode).value));
+			}
+		}
 	});
-	const out: string[] = [];
+	const out: Call[] = [];
 	walk_body(node, (n) => {
 		if (spawned.has(n)) return;
 		if (n.node_type === "func_call" || n.node_type === "access_func") {
-			out.push((n as unknown as { name: string }).name);
+			out.push({ name: (n as unknown as { name: string }).name, receiver: receivers.get(n) });
 		}
 	});
 	return out;

@@ -26,7 +26,8 @@ targets.
   `result()`), `is_done()` (never blocks — the poll that lets an event loop
   notice a finished task without parking the UI thread; see `demos/async`),
   `cancel()`, `current_cancelled()` (static, thread-local), `check_cancelled()`
-  (static, `! Cancelled`).
+  (static, `! Cancelled`), `sleep_ms(ms)` (static, `! Cancelled`: `Time.sleep_ms`
+  that fails once the task is cancelled).
   Monomorphized per instantiation (e.g. `Task_uint64`).
 - **`Mutex`** — an atomic lock word with wait lists (not a pthread mutex: a
   holder that parks can resume and unlock on another worker; see
@@ -575,8 +576,14 @@ func fetch_users = (int id, out User[] ! Cancelled) {
 `Task.current_cancelled()` is the plain `bool` poll, for a task with nothing
 to report.
 
+`Task.sleep_ms(ms)!` is the sleep for task code: it returns early in a
+cancelled task, like `Time.sleep_ms`, and then fails with `Cancelled.cancelled`.
+
 A `while` loop that can run in a task and never checks (directly or through a
-callee) gets a compiler warning (`src/check/utils/cancel_loops.ts`).
+callee) gets a compiler warning (`src/check/utils/cancel_loops.ts`). Only calls
+that report cancellation count: `wait()` and `Time.sleep_ms` return early
+without saying so, so a loop around them spins on; for a `Time.sleep_ms` loop
+the warning suggests `Task.sleep_ms(ms)!`.
 
 `Task.current_cancelled()` is a runtime query — "which task am I running in?" —
 the same shape as how `return` knows which function to return from. Go's

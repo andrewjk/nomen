@@ -342,6 +342,18 @@ func crunch = (int n, out int ! Cancelled) {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("Task.sleep_ms in a polling loop", () => {
+		const input = `
+func watch = (out ! Cancelled) {
+	while true {
+		Console.write_line("tick")
+		Task.sleep_ms(100)!
+	}
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("Task cancel and current_cancelled", () => {
 		const input = `
 func long_running = (uint64 arg) {

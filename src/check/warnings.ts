@@ -12,7 +12,10 @@ import Type from "../nodes/Type.ts";
 import type CompileError from "../types/CompileError.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { is_box_type } from "./utils/box.ts";
-import find_uncancellable_loops, { UNCANCELLABLE_LOOP_MESSAGE } from "./utils/cancel_loops.ts";
+import find_uncancellable_loops, {
+	UNCANCELLABLE_LOOP_MESSAGE,
+	UNCANCELLABLE_SLEEP_LOOP_MESSAGE,
+} from "./utils/cancel_loops.ts";
 import {
 	can_declare_field_set,
 	drop_ref_self_quick_fix,
@@ -58,8 +61,9 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 
 	// A `while` loop that runs in a task and never checks for cancellation
 	// (utils/cancel_loops.ts): the task can't be stopped once cancelled.
-	for (const loop of find_uncancellable_loops(root)) {
-		add_warning(status, UNCANCELLABLE_LOOP_MESSAGE, loop.start);
+	for (const { loop, sleeps } of find_uncancellable_loops(root)) {
+		const message = sleeps ? UNCANCELLABLE_SLEEP_LOOP_MESSAGE : UNCANCELLABLE_LOOP_MESSAGE;
+		add_warning(status, message, loop.start);
 	}
 
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every

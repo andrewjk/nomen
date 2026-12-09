@@ -6208,6 +6208,7 @@ pub mv struct Task<T> : Awaitable {
     func cancel = (ref self)
     func current_cancelled = (out bool)   // static
     func check_cancelled = (out ! Cancelled)   // static
+    func sleep_ms = (uint64 ms, out ! Cancelled)   // static
 }
 ```
 
@@ -6227,13 +6228,25 @@ pub mv struct Task<T> : Awaitable {
 - `check_cancelled()` (static) fails with `Cancelled.cancelled` when the
   currently-running task has been asked to cancel, and succeeds otherwise
   (always, outside any task).
+- `sleep_ms(ms)` (static) pauses like `Time.sleep_ms`, then fails with
+  `Cancelled.cancelled` if the running task has been asked to cancel.
 
 Cancelling a task also cancels every task it started, and every task those
 started: `current_cancelled()` is true inside all of them. A cancelled task
 that waits on a task's `result()` or `wait()` stops waiting — `result()` fails
 with `Cancelled.cancelled`, so the waiter has to handle the early return — but
 its nurseries still wait for their own tasks to finish before the
-block exits. `Time.sleep_ms` in a cancelled task returns early.
+block exits. `Time.sleep_ms` in a cancelled task returns early, without
+saying so; `Task.sleep_ms` returns early and fails, so a polling loop stops:
+
+```
+func watch = (out ! Cancelled) {
+    while true {
+        Console.write_line("tick")
+        Task.sleep_ms(100)!
+    }
+}
+```
 
 Cancellation is cooperative — the runtime never preempts. Long-running tasks
 check at their own checkpoints. `Task.check_cancelled()!` leaves through an
@@ -6271,9 +6284,12 @@ t.wait()
 
 The compiler warns about a `while` loop that can run in a task — a spawned
 function, or anything it calls — when nothing inside the loop checks:
-no `check_cancelled()`, `current_cancelled()` or cancellable wait
-(`receive`, `result`, `wait`, `Time.sleep_ms`), directly or through a
-function it calls. Only the outermost such loop of a nest is reported, and a
+no `check_cancelled()`, `current_cancelled()` or wait that reports
+cancellation (`receive`, `result`, `Task.sleep_ms`), directly or through a
+function it calls. `wait()` and `Time.sleep_ms` don't count: they return
+early in a cancelled task without saying so, and the loop goes round again.
+When the loop sleeps with `Time.sleep_ms`, the warning suggests
+`Task.sleep_ms(ms)!`. Only the outermost such loop of a nest is reported, and a
 counted `while cond; update` loop is treated like a `for` loop and skipped.
 
 A cancelled task that never checks would keep whatever waits for it — its

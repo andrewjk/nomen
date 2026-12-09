@@ -2,7 +2,10 @@ import path from "node:path";
 
 import { describe, expect, test } from "vite-plus/test";
 
-import { UNCANCELLABLE_LOOP_MESSAGE } from "../src/check/utils/cancel_loops";
+import {
+	UNCANCELLABLE_LOOP_MESSAGE,
+	UNCANCELLABLE_SLEEP_LOOP_MESSAGE,
+} from "../src/check/utils/cancel_loops";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 
@@ -13,11 +16,11 @@ import parse from "../src/parse";
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 
 /** The source lines that carry the uncancellable-loop warning. */
-function warned_lines(source: string): number[] {
+function warned_lines(source: string, message = UNCANCELLABLE_LOOP_MESSAGE): number[] {
 	const parsed = parse(source, system);
 	expect(parsed.errors).toEqual([]);
 	return (parsed.warnings ?? [])
-		.filter((w) => w.message === UNCANCELLABLE_LOOP_MESSAGE)
+		.filter((w) => w.message === message)
 		.map((w) => source.slice(0, w.start).split("\n").length);
 }
 
@@ -42,7 +45,7 @@ pub func main = () {
 		expect(lines).toEqual([5]);
 	});
 
-	test("check_cancelled, current_cancelled, a wait or a checking helper silence it", () => {
+	test("check_cancelled, current_cancelled, Task.sleep_ms, a receive or a checking helper silence it", () => {
 		const lines = warned_lines(`import System
 
 func polite = (out int ! Cancelled) {
@@ -62,15 +65,23 @@ func polls = () {
 	}
 }
 
-func helper = () {
-	Time.sleep_ms(1)
+func helper = (out bool) {
+	return Task.current_cancelled()
 }
 
 func via_helper = () {
 	var n = 0
 	while n < 10 {
-		helper()
+		if helper() {
+			return
+		}
 		n += 1
+	}
+}
+
+func naps = (out ! Cancelled) {
+	while true {
+		Task.sleep_ms(1)!
 	}
 }
 
@@ -88,6 +99,7 @@ pub func main = () {
 		var _ = Thread(polite()).start()
 		Thread(polls()).start()
 		Thread(via_helper()).start()
+		var _ = Thread(naps()).start()
 		Coroutine(drains(ch)).start()
 		ch.close()
 	}
@@ -169,5 +181,39 @@ pub func main = () {
 }
 `);
 		expect(lines).toEqual([5, 19]);
+	});
+
+	test("a plain Time.sleep_ms or wait() doesn't count as a check", () => {
+		const source = `import System
+
+func ticks = () {
+	var n = 0
+	while n >= 0 {
+		Time.sleep_ms(5)
+		n += 1
+	}
+}
+
+func work = () {
+}
+
+func waits = () {
+	var n = 0
+	while n >= 0 {
+		const t = Thread(work()).start()
+		t.wait()
+		n += 1
+	}
+}
+
+pub func main = () {
+	async {
+		Thread(ticks()).start()
+		Thread(waits()).start()
+	}
+}
+`;
+		expect(warned_lines(source, UNCANCELLABLE_SLEEP_LOOP_MESSAGE)).toEqual([5]);
+		expect(warned_lines(source)).toEqual([16]);
 	});
 });

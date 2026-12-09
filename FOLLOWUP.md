@@ -1358,3 +1358,43 @@ likely a linear scan or sorted insert per timer in the sleep/timer thread
 Binding the call first (`var r = name(n)` then `match r`) does not leak. The
 Task.result() specialization (`src/check/utils/task_result.ts`) binds first
 to avoid it.
+
+## I/O waits don't report cancellation
+
+`Tcp.accept`/`HttpServer.accept` return a closed socket when the task is
+cancelled, and `HttpConnection.read_request`'s `HttpRequestError` has no
+`cancelled` case, so loops around them can't tell a cancel from a hang-up and
+the cancellation-loop warning (src/check/utils/cancel_loops.ts, which counts a
+call as a check by its result type) fires on them. `demos/http_server` polls
+`Task.current_cancelled()` explicitly. Reporting it (`accept` → `! Cancelled`,
+or a `cancelled` case on the I/O errors) is a breaking API change; see
+docs/CANCELLATION.md, "Gaps".
+
+## Cancellation-loop warning: misses and noise
+
+The warning (src/check/utils/cancel_loops.ts) finds task code by function
+name. It misses `for` loops over huge ranges, recursion, blocking foreign/raw
+calls, and counted `while cond; update` loops; it warns on short `while k < m`
+loops with no update clause; and a reporting call whose result is discarded
+(`var _ = Task.sleep_ms(1)`) counts as a check. Requiring the result to be
+used (`!`, `!!`, `match`) and bounding short counted loops would tighten it.
+
+## Cancel watchdog aborts the program, not the task
+
+A cancelled task that never checks is caught by the cancel watchdog after
+`NOMEN_CANCEL_GRACE_MS`, which stops the whole program. Stopping just the
+stuck task isn't possible with cooperative cancellation; the open question is
+whether a per-task kill (threads only) is worth having.
+
+## Cancellation gaps on smaller paths
+
+- JS backend: nothing is ever cancelled; `Task.check_cancelled()` and
+  `Task.sleep_ms()` always succeed.
+- A cancelled thread waiter polls and can take up to 20ms to notice.
+- A task whose error type is an anonymous set (`! [.a, .b]`) keeps its
+  `Result` nested inside `result()`'s value instead of flattening with
+  `Cancelled`.
+- `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
+  method in a generic struct's mono body by name, so an overloaded static
+  method gets its first overload's return type.
+

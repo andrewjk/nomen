@@ -64,6 +64,60 @@ pub func main = () {
 	});
 });
 
+describe("Task.sleep_ms()", () => {
+	test("a cancelled sleeper leaves its loop through !", async () => {
+		const input = `
+import System
+
+func watch = (out int ! Cancelled) {
+	var polls = 0
+	while true {
+		polls += 1
+		Task.sleep_ms(5)!
+	}
+	return polls
+}
+
+pub func main = () {
+	async {
+		var t = Thread(watch()).start()
+		Time.sleep_ms(30)
+		t.cancel()
+		match t.result() {
+			case .ok(v) -> Console.write_line("finished")
+			case .fail(e) -> Console.write_line("stopped")
+		}
+		var c = Coroutine(watch()).start()
+		Time.sleep_ms(30)
+		c.cancel()
+		match c.result() {
+			case .ok(v) -> Console.write_line("finished")
+			case .fail(e) -> Console.write_line("stopped")
+		}
+	}
+	Console.write_line("done")
+}
+`;
+		await build_and_check_output(input, "task_sleep_cancelled", "stopped\nstopped\ndone\n", true);
+	});
+
+	test("outside any task it sleeps and succeeds", async () => {
+		const input = `
+import System
+
+func nap = (out int ! Cancelled) {
+	Task.sleep_ms(10)!
+	return 7
+}
+
+pub func main = () {
+	Console.write_line("\\{nap() !! -1}")
+}
+`;
+		await build_and_check_output(input, "task_sleep_outside", "7\n", true, { js: true });
+	});
+});
+
 describe("a value-less result's ! in a value-returning function", () => {
 	test("the failure becomes the enclosing result's fail", async () => {
 		const input = `

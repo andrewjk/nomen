@@ -1082,7 +1082,7 @@ export function monomorphize(
 		// each call's receiver type by tracing the access chain (using the
 		// concrete types set by the substitution passes above) and derives
 		// the annotations from the resolved method's signature and contracts.
-		stamp_own_static_calls(retype_roots, generic_struct, mono_name, substitution);
+		stamp_static_calls(retype_roots, generic_struct, mono_name, substitution, status.structs);
 		rederive_access_func_annotations(retype_roots, status);
 		cloned.checked = true;
 		if (func.type_params.length > 0) {
@@ -4782,15 +4782,18 @@ export function specialize_method(
  * pre-pass ran, so no later struct check will.
  */
 /**
- * A static call on the struct's own name inside a method body
- * (`Task.current_cancelled()` in a `Task<T>` method). The mono body is never
- * re-checked, so stamp what the checker would: a static call on this mono.
+ * Static calls inside a method body: on the struct's own name
+ * (`Task.current_cancelled()` in a `Task<T>` method) or on another
+ * non-generic struct (`Time.sleep_ms(ms)`). The mono body is never
+ * re-checked, so stamp what the checker would: a static call on that
+ * struct — this mono for the struct's own name.
  */
-function stamp_own_static_calls(
+function stamp_static_calls(
 	roots: BaseNode[],
 	generic: StructNode,
 	mono_name: string,
 	substitution: Map<string, string>,
+	structs: StructNode[],
 ): void {
 	const own = new Set([generic.name, generic.source_name].filter((n): n is string => !!n));
 	const seen = new Set<object>();
@@ -4801,15 +4804,22 @@ function stamp_own_static_calls(
 		if (node.node_type === "access" && node.target?.node_type === "value") {
 			const target = node.target as ValueNode;
 			const call = node.access as Record<string, any> | undefined;
-			const method =
-				call?.node_type === "access_func" && own.has(target.value)
-					? generic.functions.find((f) => f.name === call.name)
-					: undefined;
-			if (method && !method.params[0]?.is_self_param) {
-				target.type = new Type(mono_name);
+			const name = String(target.value);
+			const owner =
+				call?.node_type !== "access_func"
+					? undefined
+					: own.has(name)
+						? generic
+						: structs.find((s) => s.name === name && !s.is_generic);
+			const method = owner?.functions.find((f) => f.name === call!.name);
+			if (owner && method && !method.params[0]?.is_self_param) {
+				target.type = new Type(owner === generic ? mono_name : owner.name);
 				call!.is_static = true;
 				if (method.return_type) {
-					const ret = substitute_type(method.return_type, substitution);
+					const ret =
+						owner === generic
+							? substitute_type(method.return_type, substitution)
+							: method.return_type;
 					call!.type = ret;
 					node.type = ret;
 				}

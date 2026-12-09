@@ -387,6 +387,29 @@ pub mv struct Task<T> : Awaitable {
 	}
 
 	/**
+	 * Pause the calling task for `ms` milliseconds, like `Time.sleep_ms`, then fail with
+	 * `Cancelled.cancelled` if the task has been asked to cancel (a cancelled task stops
+	 * sleeping early). Use it in task code, where a sleep that returns early unnoticed would
+	 * let a polling or retry loop spin:
+	 *
+	 * ```
+	 * func watch = (out ! Cancelled) {
+	 *     while true {
+	 *         poll()
+	 *         Task.sleep_ms(100)!
+	 *     }
+	 * }
+	 * ```
+	 **/
+	pub func sleep_ms = (uint64 ms, out ! Cancelled) {
+		Time.sleep_ms(ms)
+		if Task.current_cancelled() {
+			return UnitResult<Cancelled>.fail(cancelled_error())
+		}
+		return UnitResult<Cancelled>.ok()
+	}
+
+	/**
 	 * Set the number of worker threads the pool starts with (default 4). Only takes effect
 	 * before the first task is started; returns 1 if the size was set and 0 if it was too
 	 * late.
