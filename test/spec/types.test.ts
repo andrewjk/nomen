@@ -203,6 +203,24 @@ const d = a ?? 0
 		expect(compile_main(input).map((e) => e.message)).toEqual(["Variable 'a' may be null"]);
 	});
 
+	test("an operator other than ==, != and ?? needs a value", () => {
+		const input = `
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+const e = find(1) + 1
+const f = (find(1) ?? 0) + 1
+const g = find(2) == 10
+`;
+		expect(compile_main(input).map((e) => e.message)).toEqual([
+			"'+' needs a value, but the call may be null --> coalesce it first with '??'",
+		]);
+	});
+
 	test("?? chains group to the right and end in a non-null fallback", () => {
 		const input = `
 func find = (int id, out int?) {

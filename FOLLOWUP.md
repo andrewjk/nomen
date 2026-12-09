@@ -1314,12 +1314,3 @@ whether a per-task kill (threads only) is worth having.
   costs a malloc per call for helpers like `func name = (out string) { return
 "x" }`. A lint suggesting `ref out` can't help (nothing to borrow from);
   interning literal returns would.
-
-## Arithmetic and comparisons accept a nullable chain
-
-`find(1)?.n + 1`, `find(1)?.n > 1` and `find(1)?.n == 2` all check cleanly
-though the chain is `int?` (the same for `a?.b.c` reads). Binding one to a
-non-nullable type is rejected ("may be null"), but an operator takes it as
-its plain member type, so on the null path the operand is whatever the
-lowering yields there. Either reject a nullable operand (`??` it first) or
-define the null result.

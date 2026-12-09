@@ -1,6 +1,7 @@
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import { clone_type } from "../nodes/clone_node.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -152,6 +153,22 @@ export function has_null_chain(expr: BaseNode): boolean {
 		return has_null_chain((expr as unknown as { value: BaseNode }).value);
 	}
 	return false;
+}
+
+/** The nullable type of a chain VALUE: a `?.` node's stamped type, or for a
+ *  field read after a hop (`a?.b.c`) the field's type made nullable (the
+ *  checker types the read that way; the member node keeps its own type).
+ *  Undefined for anything else. */
+export function chain_value_type(node: BaseNode): Type | undefined {
+	if (node.node_type === "null_access") return (node as NullAccessNode).type;
+	if (node.node_type !== "access") return undefined;
+	const an = node as AccessNode;
+	if (an.access.node_type !== "access_field" || !has_null_chain(an.target)) return undefined;
+	const member = (an.access as AccessFieldNode).type;
+	if (!member?.name) return member;
+	const t = clone_type(member);
+	t.is_nullable = true;
+	return t;
 }
 
 /** Whether a hop's nullable representation is the in-band string null

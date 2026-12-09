@@ -238,6 +238,27 @@ export function paren_after_call(node: BaseNode, status: ParseStatus): boolean {
 	return false;
 }
 
+/** A `?.` hop on `node` (the `?.` is the current token): a field, or a
+ *  method call when `(` follows the member name. */
+function parse_null_access(status: ParseStatus, node: BaseNode): NullAccessNode {
+	accept("?.", status);
+	const field_start = get_index(status);
+	const field_name = consume(status);
+	let access: AccessFieldNode | AccessFunctionCallNode;
+	if (peek_current(status) === "(") {
+		accept("(", status);
+		const func = new AccessFunctionCallNode(field_start, field_name);
+		if (peek_current(status) !== ")") {
+			parse_function_call_parameter(func, status);
+		}
+		expect(")", status);
+		access = func;
+	} else {
+		access = new AccessFieldNode(field_start, field_name);
+	}
+	return new NullAccessNode(node.start, node, access);
+}
+
 function parse_postfix_chain(status: ParseStatus, node: BaseNode, leading_value: string): BaseNode {
 	// Apply postfix operations (`.access` and `(call)`) to a primary node.
 	// Used for the operand of prefix unary operators (`!`, unary `-`) so that
@@ -248,7 +269,10 @@ function parse_postfix_chain(status: ParseStatus, node: BaseNode, leading_value:
 		const current = peek_current(status);
 		if (current === ".") {
 			accept(".", status);
-			node = new AccessNode(node.start, node, parse_access(leading_value, status));
+			node = continue_access(node, parse_access(leading_value, status));
+		} else if (current === "?.") {
+			// `-a?.b`, `!a?.ok`: the whole chain is the operand.
+			node = parse_null_access(status, node);
 		} else if (current === "(") {
 			accept("(", status);
 			const call_name = node.node_type === "value" ? (node as ValueNode).value : leading_value;
@@ -444,22 +468,7 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				// continues the value path; another `?.` adds a hop. A
 				// METHOD call hop (`a?.m(args)`) parses the same way — the
 				// `?.` member is an AccessFunctionCallNode when `(` follows.
-				accept("?.", status);
-				const field_start = get_index(status);
-				const field_name = consume(status);
-				let access: AccessFieldNode | AccessFunctionCallNode;
-				if (peek_current(status) === "(") {
-					accept("(", status);
-					const func = new AccessFunctionCallNode(field_start, field_name);
-					if (peek_current(status) !== ")") {
-						parse_function_call_parameter(func, status);
-					}
-					expect(")", status);
-					access = func;
-				} else {
-					access = new AccessFieldNode(field_start, field_name);
-				}
-				node = new NullAccessNode(node.start, node, access);
+				node = parse_null_access(status, node);
 				break;
 			}
 			case "[": {

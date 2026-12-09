@@ -597,3 +597,78 @@ pub func main = () {
 		expect(parsed.errors.map((e) => e.message)).toEqual(["Variable 'v' may be null"]);
 	});
 });
+
+describe("an operator needs a value, not a nullable chain or call", () => {
+	const prelude = `import System
+mv struct Holder {
+	mv name = "nm".copy()
+	var n = 3
+	var ok = true
+}
+
+func find = (int k, out Holder?) {
+	if k > 0 {
+		return Holder()
+	}
+	return null
+}
+
+func maybe = (int k, out int?) {
+	if k > 0 {
+		return k
+	}
+	return null
+}
+`;
+
+	const errors_of = (body: string): string[] =>
+		parse(`${prelude}\npub func main = () {\n\t${body}\n}\n`, core, undefined, {
+			allow_internal: true,
+		}).errors.map((e) => e.message);
+
+	test("arithmetic, ordering, unary and logical operators reject one", () => {
+		const chain = (op: string) =>
+			`'${op}' needs a value, but the chain may be null --> coalesce it first with '??'`;
+		expect(errors_of(`const v = find(1)?.n + 1\n\tConsole.write_line("\\{v}")`)).toContain(
+			chain("+"),
+		);
+		expect(
+			errors_of(`const v = 1 + find(1)?.name.length\n\tConsole.write_line("\\{v}")`),
+		).toContain(chain("+"));
+		expect(errors_of(`if find(1)?.n > 1 {\n\t\tConsole.write_line("big")\n\t}`)).toEqual([
+			chain(">"),
+		]);
+		expect(errors_of(`const v = -find(1)?.n\n\tConsole.write_line("\\{v}")`)).toEqual([chain("-")]);
+		expect(errors_of(`const v = !find(1)?.ok\n\tConsole.write_line("\\{v}")`)).toContain(
+			chain("!"),
+		);
+		expect(errors_of(`if find(1)?.ok && true {\n\t\tConsole.write_line("ok")\n\t}`)).toEqual([
+			chain("&&"),
+		]);
+		expect(errors_of(`const v = maybe(1) * 2\n\tConsole.write_line("\\{v}")`)).toContain(
+			"'*' needs a value, but the call may be null --> coalesce it first with '??'",
+		);
+	});
+
+	test("equality and a coalesced operand are fine, and compare on both paths", async () => {
+		await build_and_check_output(
+			`${prelude}
+pub func main = () {
+	const a = find(1)?.n == 3
+	const b = find(0)?.n == 3
+	const c = find(0)?.n == null
+	const d = find(1)?.n != null
+	const e = maybe(2) == 2
+	const f = maybe(0) != 2
+	const g = (find(0)?.n ?? 10) + 1
+	const h = -(find(1)?.n ?? 0)
+	Console.write_line("\\{a} \\{b} \\{c} \\{d} \\{e} \\{f} \\{g} \\{h}")
+}
+`,
+			"null_chain_operators",
+			"true false true true true true 11 -3",
+			true,
+			{ js: true },
+		);
+	});
+});

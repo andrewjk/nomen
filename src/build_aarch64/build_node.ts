@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import emission_label from "../build_common/emission_label.ts";
+import { has_null_chain } from "../build_common/null_chain.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -298,6 +299,12 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 		}
 		case "access": {
 			const access = node as AccessNode;
+			// A field read after a `?.` hop (`a?.b.c`) continues the chain: a
+			// nullable value, lowered by the chain builder (as C does).
+			if (access.access.node_type === "access_field" && has_null_chain(access.target)) {
+				emit_null_chain_value_a64(access, status, { kind: "expression" });
+				break;
+			}
 			if (with_semicolon && access.access.node_type === "access_func") {
 				const afn = access.access as AccessFunctionCallNode;
 				if (afn.is_nursery_spawn) afn.is_statement = true;

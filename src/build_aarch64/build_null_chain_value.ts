@@ -1,5 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
-import flatten_null_chain from "../build_common/null_chain.ts";
+import flatten_null_chain, { chain_value_type } from "../build_common/null_chain.ts";
 import { is_producer_call } from "../build_common/string_return_analysis.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -39,7 +39,7 @@ export type NullChainDest =
  * — its fresh result transfers), mirroring the `??` arm convention.
  */
 export function emit_null_chain_value_a64(
-	node: NullAccessNode,
+	node: NullAccessNode | AccessNode,
 	status: BuildStatus,
 	dest: NullChainDest,
 ): void {
@@ -48,7 +48,7 @@ export function emit_null_chain_value_a64(
 		return st?.fields.find((fld) => fld.name === f)?.type;
 	});
 	if (!flat) return;
-	const t = node.type;
+	const t = chain_value_type(node);
 	const is_str = t?.name === "string" && !t.is_view;
 	const struct_name = t?.name
 		? status.structs.find((st) => st.name === t.name && !st.is_simple_type && !st.is_class)
