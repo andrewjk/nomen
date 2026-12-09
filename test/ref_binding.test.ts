@@ -184,6 +184,55 @@ mv struct Cell {
 
 // ERRORS
 describe("ref binding: errors", () => {
+	// A user type's `at` is an ordinary call even when the type also has a
+	// `slot_ptr` method: only the library containers lower an element read to
+	// a slot borrow. It used to be rewritten to the user's `slot_ptr`, whose
+	// `int` was then used as the element's address.
+	const user_shelf = `
+import System
+struct Cell {
+	var int v = 7
+}
+struct Shelf {
+	var int base = 0
+	func at = (self, int i, out Cell) {
+		var c = Cell()
+		c.v = self.base + i + 7
+		return c
+	}
+	func slot_ptr = (self, int i, out int) {
+		return 42
+	}
+}
+`;
+
+	test("a user type's at is not a slot borrow, whatever its methods are named", () => {
+		const input = `${user_shelf}
+pub func main = () {
+	const s = Shelf()
+	ref c = s.at(0)
+	Console.write_line("\\{c.v}")
+}
+`;
+		expect(check(input).map((e) => e.message)).toEqual([
+			"'ref' binds an alias to a heap-resident instance (a Box<T>) — use a plain binding, or 'Box<Cell>' if you need an alias",
+		]);
+	});
+
+	test("a user type's at reads its own result as a receiver", async () => {
+		await build_and_check_output(
+			`${user_shelf}
+pub func main = () {
+	const s = Shelf()
+	Console.write_line("\\{s.at(1).v}")
+}
+`,
+			"ref_user_at_receiver",
+			"8",
+			true,
+		);
+	});
+
 	test("an unspelled class alias is an error", () => {
 		const input = `
 import System

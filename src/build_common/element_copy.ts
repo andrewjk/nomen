@@ -40,6 +40,9 @@ export function is_array_copy_call(node: BaseNode | undefined): boolean {
 	const af = (node as AccessNode).access;
 	if (af.node_type !== "access_func") return false;
 	const call = af as AccessFunctionCallNode;
+	// Only the library's own methods: a user `copy`/`add`/`mul` is an
+	// ordinary call (its plain `out` result is owned like any other).
+	if (!call.resolved_function?.is_library) return false;
 	if (call.name === "to_array") {
 		const target = ((node as AccessNode).target as { type?: { name?: string } }).type?.name;
 		return (
@@ -68,6 +71,7 @@ export function is_array_with_call(node: BaseNode | undefined): boolean {
 	const call = af as AccessFunctionCallNode;
 	return (
 		call.name === "with" &&
+		!!call.resolved_function?.is_library &&
 		call.params.length === 2 &&
 		call.resolved_function?.return_type?.storage_kind === "heap_array"
 	);
