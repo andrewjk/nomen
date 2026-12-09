@@ -3361,6 +3361,31 @@ function build_declaration(
 		} else if (
 			node.type.storage_kind === "heap_array" &&
 			!node.type.elem &&
+			status.function_return_label &&
+			(node.value?.node_type === "match" ||
+				node.value?.node_type === "switch" ||
+				node.value?.node_type === "if")
+		) {
+			// A heap `T[]` joined from branch arms (the checker types an arm
+			// yielding a call's array or a literal as an owned heap array):
+			// an 8-byte pointer slot each arm stores its buffer into, zeroed
+			// first (a `return` inside an arm frees it), freed at scope exit.
+			if (!status.heap_array_vars) status.heap_array_vars = new Set();
+			status.heap_array_vars.add(node.name);
+			const offset = allocate_stack_space(status, 8);
+			status.stack_offsets!.set(node.name, offset);
+			emit_asm(status, `str xzr, [x29, #${offset}]\n`);
+			const old_return_assign = status.return_assign;
+			const old_return_assign_size = status.return_assign_size;
+			status.return_assign = node.name;
+			status.return_assign_size = 8;
+			emit_init_value(node.value, nir_init, status);
+			status.return_assign = old_return_assign;
+			status.return_assign_size = old_return_assign_size;
+			check_heap();
+		} else if (
+			node.type.storage_kind === "heap_array" &&
+			!node.type.elem &&
 			node.value?.node_type === "access" &&
 			(node.value as AccessNode).access.node_type === "access_field"
 		) {

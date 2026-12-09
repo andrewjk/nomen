@@ -1214,15 +1214,18 @@ the backends clear it inside the fallback arm (`check_operation_node.ts`,
 `clear_fallback_moved_arrays` on aarch64, the `_rcf_` arm in the C
 `build_operation_node.ts`). The full fix is to scope the fallback's hoists
 to the fail path, e.g. by lowering `r !! fb` to the `try r catch` match
-(whose arms are blocks) — blocked on the next item.
+(whose arms are blocks). A `try/catch` whose arms are array literals now
+builds on both backends (an arm's literal yields `[…].copy()`, see
+`check_let_node.ts`), so that lowering is no longer blocked.
 
-## C: a match expression whose arms are array literals doesn't compile
+## C: `for x of f(Pick.one)` emits the hoisted argument inside the list init
 
-`const a = try ch.receive() catch { case .closed -> [0] case .cancelled -> [0] }`
-on a `Channel<int[]>` declares `a` as a stack array (`long *a = {0};`) and
-assigns `a = {0L};` in each arm, which C rejects; the success arm meanwhile
-yields a heap `struct Array_int*`. The arm literal needs heap
-materialization when the match's type is a heap `Array<T>`. aarch64 is fine.
+Recorded 2026-12-09. A call used as a `for … of` source, with an enum case
+literal argument, builds on C as
+`struct Array_int* _list_6 = Pick _param_0 = Pick_one;` — the argument's
+hoisted declaration lands inside the list variable's initializer, and clang
+rejects it. Binding the case first (`const p = Pick.one`) avoids it. aarch64
+is fine. Seen while writing `test/match_array_literal_arms.test.ts`.
 
 ## Generic methods on System structs don't link in split builds
 

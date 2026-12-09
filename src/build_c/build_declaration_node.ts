@@ -1263,7 +1263,17 @@ function build_declaration(
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(safe_name);
 			return;
-		} else if (is_heap_array_from_call) {
+		} else if (
+			is_heap_array_from_call ||
+			// A heap `T[]` joined from match/switch/if arms: each arm stores
+			// its own owned buffer (a call's result, or a literal arm the
+			// checker turned into `[…].copy()`).
+			(node.type.storage_kind === "heap_array" &&
+				!node.type.elem &&
+				(node.value?.node_type === "match" ||
+					node.value?.node_type === "switch" ||
+					node.value?.node_type === "if"))
+		) {
 			status.code += `struct Array_${node.type.name}* ${safe_name}`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(safe_name);
