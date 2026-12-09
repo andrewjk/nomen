@@ -459,7 +459,7 @@ not names.
   `src/check/check_assignment_node.ts` (view-source reassignment);
   `src/check/StackValue.ts` (where `borrowed_via` lands).
 - Scan precedent (now unused by this design, still relevant as a pattern):
-  `src/build_common/scan_borrow_returns.ts` /
-  `heap_returning_functions` in `src/build_common/string_return_analysis.ts`.
+  `heap_returning_functions` in `src/build_common/string_return_analysis.ts`
+  (`scan_borrow_returns.ts` was removed once returns followed `ref out`).
 - Memory model: [MEMORY.md](./MEMORY.md) — "Borrow Lifetimes" (deferred
   reclamation), view borrows.

@@ -3,7 +3,6 @@ import emit_field_overrides, {
 	hoist_field_overrides,
 } from "../build/emit_field_overrides.ts";
 import { is_branch_expression, uniform_branch_conformer } from "../build_common/branching_join.ts";
-import call_in_set from "../build_common/call_in_set.ts";
 import {
 	is_normalized_struct_call,
 	record_call_init_string_fields,
@@ -828,7 +827,7 @@ function build_declaration(
 			const owned =
 				inner !== undefined || node.value.node_type !== "func_call"
 					? !!inner?.owned_return
-					: !call_in_set(status.borrow_returning_functions, node.value as FunctionCallNode);
+					: !call_returns_borrow(node.value);
 			if (owned) {
 				status.scoped_declarations.push(node);
 			} else {
@@ -938,8 +937,7 @@ function build_declaration(
 			(node.value as AccessNode).access.node_type === "access_func" &&
 			!!((node.value as AccessNode).access as AccessFunctionCallNode).owned_return;
 		const val_is_borrowing_call =
-			node.value?.node_type === "func_call" &&
-			!!call_in_set(status.borrow_returning_functions, node.value as FunctionCallNode);
+			node.value?.node_type === "func_call" && !!call_returns_borrow(node.value);
 		const val_is_class_alias =
 			is_class_type &&
 			((node.value?.node_type === "value" &&
