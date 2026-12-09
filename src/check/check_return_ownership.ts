@@ -73,12 +73,16 @@ class Lender {
 				const access = node as AccessNode;
 				if (access.access.node_type === "access_field") return this.lendable(access.target);
 				if (access.access.node_type === "access_func") {
-					return call_returns_borrow(access) && this.lendable(access.target);
+					return (
+						call_returns_borrow(access) &&
+						this.lendable(access.target) &&
+						this.args_lendable(access.access)
+					);
 				}
 				return false;
 			}
 			case "func_call":
-				return call_returns_borrow(node);
+				return call_returns_borrow(node) && this.args_lendable(node);
 			case "if":
 			case "match":
 			case "switch": {
@@ -88,6 +92,25 @@ class Lender {
 			default:
 				return false;
 		}
+	}
+
+	/**
+	 * A `ref out` call may lend any of its arguments (`at_or` lends its
+	 * fallback), so its result is only as lendable as every argument: a
+	 * temporary argument dies with this function's frame.
+	 */
+	/** A `ref out` call on lendable storage whose only fault is a temporary argument. */
+	lends_temporary_argument(node: BaseNode): boolean {
+		if (!call_returns_borrow(node)) return false;
+		if (node.node_type === "func_call") return !this.args_lendable(node);
+		if (node.node_type !== "access") return false;
+		const access = node as AccessNode;
+		return this.lendable(access.target) && !this.args_lendable(access.access);
+	}
+
+	private args_lendable(call: BaseNode): boolean {
+		const params = (call as { params?: BaseNode[] }).params ?? [];
+		return params.every((p) => this.lendable(p));
 	}
 }
 
@@ -159,12 +182,10 @@ export default function check_return_ownership(func: FunctionNode, status: Check
 	for (const value of return_values(func)) {
 		if (lender.lendable(value)) continue;
 		const type = func.return_type ? type_text(func.return_type) : "T";
-		add_error(
-			status,
-			`'${func.name}' is declared 'ref out' but returns a new value here, which nothing would free --> return a borrow of 'self' or a parameter, or declare 'out ${type}' to hand the value over`,
-			value.start,
-			drop_ref_quick_fix(func, type),
-		);
+		const message = lender.lends_temporary_argument(value)
+			? `'${func.name}' is declared 'ref out' but may lend a temporary argument here, which is freed when '${func.name}' returns --> pass a field or parameter, or declare 'out ${type}' to hand over a copy`
+			: `'${func.name}' is declared 'ref out' but returns a new value here, which nothing would free --> return a borrow of 'self' or a parameter, or declare 'out ${type}' to hand the value over`;
+		add_error(status, message, value.start, drop_ref_quick_fix(func, type));
 	}
 }
 

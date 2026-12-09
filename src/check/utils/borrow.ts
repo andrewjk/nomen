@@ -12,6 +12,76 @@ import type_from_value_node from "./type_from_value_node.ts";
 import value_from_value_node from "./value_from_value_node.ts";
 
 /**
+ * Whether `node` is a `ref out` call that may lend a TEMPORARY: a `ref out`
+ * function may lend any of its arguments (`at_or` lends its fallback), and a
+ * temporary argument (a concatenation, an owned call result) is freed at the
+ * end of the scope the call is in.
+ */
+export function lends_temporary(node: BaseNode | undefined): boolean {
+	if (!node) return false;
+	if (node.node_type === "grouped") {
+		return lends_temporary((node as unknown as { value: BaseNode }).value);
+	}
+	const call =
+		node.node_type === "func_call"
+			? node
+			: node.node_type === "access" && (node as AccessNode).access.node_type === "access_func"
+				? (node as AccessNode).access
+				: undefined;
+	if (!call || !call_returns_borrow(node)) return false;
+	const params = (call as { params?: BaseNode[] }).params ?? [];
+	return params.some(is_temporary_value);
+}
+
+/** A non-scalar value that is freshly made (not a place, literal or borrow). */
+function is_temporary_value(node: BaseNode): boolean {
+	const t = (node as { type?: Type }).type;
+	if (t?.name && !t.is_array && SCALAR_NAMES.has(t.name)) return false;
+	switch (node.node_type) {
+		case "value":
+			// The checker hoists a non-trivial argument into a `_param_N`
+			// temp, freed when the hoisting scope exits.
+			return (node as ValueNode).value.startsWith("_param_");
+		case "index":
+			return false;
+		case "grouped":
+			return is_temporary_value((node as unknown as { value: BaseNode }).value);
+		case "access": {
+			const access = node as AccessNode;
+			if (access.access.node_type === "access_field") return false;
+			if (access.access.node_type === "access_func") {
+				if (SCALAR_NAMES.has(access.access.type?.name ?? "")) return false;
+				return !call_returns_borrow(access) || lends_temporary(access);
+			}
+			return false;
+		}
+		case "func_call":
+			return !call_returns_borrow(node) || lends_temporary(node);
+		default:
+			return true;
+	}
+}
+
+const SCALAR_NAMES = new Set([
+	"bool",
+	"char",
+	"int",
+	"int8",
+	"int16",
+	"int32",
+	"int64",
+	"uint",
+	"uint8",
+	"uint16",
+	"uint32",
+	"uint64",
+	"float",
+	"float32",
+	"float64",
+	"byte",
+]);
+
+/**
  * The scope depth a value's lifetime is rooted at, when the value is a borrow
  * whose validity depends on some owner. Returns undefined for owned values.
  *

@@ -1175,7 +1175,13 @@ function build_assignment_inner(
 			// later reassignment (`b = t`, possibly conditionally) takes the
 			// owned-string path and frees the displaced copy validly.
 			// Temp-first: the borrow expression may read the LHS.
-			if (status.force_heap_strings?.has(lhs_name)) {
+			//
+			// An OWNING local takes the same copy (aarch64 parity): turning it
+			// into a borrow would tie it to storage that may die first — a
+			// `ref out` call lending a temporary argument (`at_or`'s fallback)
+			// made in an inner block or a loop iteration.
+			const owning_local = !!lhs_hit && !status.string_borrow_vars?.has(lhs_name);
+			if (status.force_heap_strings?.has(lhs_name) || owning_local) {
 				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 				const temp = `_borrow_dup_${id}`;
 				status.code += `nomen_string ${temp} = nomen_str_dup(`;
