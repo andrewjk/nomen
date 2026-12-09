@@ -1317,12 +1317,26 @@ string) { return self.label }` is rejected ("cannot copy 'string' out of
   "Returned Ownership" table says a plain `out` body may return a field and
   it is copied on the way out. `.copy()` works. Either let the return copy
   the field (both backends) or narrow the table.
-- `is_array_copy_call` and the `slot_ptr`/`get_ptr` rewrite
-  (src/check/check_declaration_node.ts) still match accessor names. They pick
-  a lowering, not ownership, but a user `at_or` could be rewritten into a
-  `slot_ptr` call that doesn't exist on its type.
 - Before `ref out`, aarch64 free functions returned a string literal or a
   parameter without copying. They now copy it (plain `out` is owned), which
   costs a malloc per call for helpers like `func name = (out string) { return
 "x" }`. A lint suggesting `ref out` can't help (nothing to borrow from);
   interning literal returns would.
+
+## A `string[]` struct field with a literal default
+
+```
+mv struct Bag {
+	var string[] items = ["a".copy(), "b".copy()]
+}
+const b = Bag()
+const xs = b.items.copy()      // xs.length is 1 on C (0 via a method on aarch64)
+```
+
+Reading `b.items.length` directly gives 2, but a copy of the field (or
+returning it from a method or a function taking the struct) has the wrong
+length on C and leaks; on aarch64 a method returning a fresh string-array
+literal fails to build ("asm: unparseable instruction … /* complex */"), and
+returning the field itself segfaults. The same shapes work for a local
+array and for a free function returning a literal. Seen while probing the
+`ref out` leftovers; not investigated further.

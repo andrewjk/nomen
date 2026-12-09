@@ -1785,7 +1785,9 @@ function element_copy_read_name(
 	const container = status.structs.find(
 		(s) => s.name === target_type.name || s.name === mono_type_name(target_type),
 	);
-	return container?.functions.some((f) => f.name === "slot_ptr") ? name : undefined;
+	return container?.is_library && container.functions.some((f) => f.name === "slot_ptr")
+		? name
+		: undefined;
 }
 
 /**
@@ -1812,14 +1814,15 @@ export function element_slot_load(
 	const call = access.access as AccessFunctionCallNode;
 	if (call.params.length !== 1) return undefined;
 	if (call.name !== "at" && call.name !== "get_or_panic") return undefined;
-	// The container must expose the element-borrow primitive (the List/Map
-	// monos do; ad-hoc structs with an `at`/`get_or_panic` method don't opt
-	// in).
+	// A library container exposing the element-borrow primitive (the
+	// List/Map monos). A user struct never opts in, whatever its methods are
+	// named: its `at` is an ordinary call.
 	const target_type = type_from_value_node(access.target, status);
 	const container = status.structs.find(
 		(s) => s.name === target_type.name || s.name === mono_type_name(target_type),
 	);
-	if (!container?.functions.some((f) => f.name === slot_load_primitive(call))) return undefined;
+	if (!container?.is_library) return undefined;
+	if (!container.functions.some((f) => f.name === slot_load_primitive(call))) return undefined;
 	return call;
 }
 
