@@ -155,11 +155,18 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		case "sturb":
 		case "sturh":
 		case "stp":
+		case "stlr":
 		case "cmp":
 		case "tst":
 		case "cmn":
 		case "ret":
 			return [];
+		// LSE atomics `op xS, xT, [xN]` write the SECOND register.
+		case "ldaddal":
+		case "swpal": {
+			const t = instr.operands[1];
+			return t && t.kind === "reg" ? [t.name] : [];
+		}
 		case "ldp": {
 			const defs: string[] = [];
 			for (const o of instr.operands) {

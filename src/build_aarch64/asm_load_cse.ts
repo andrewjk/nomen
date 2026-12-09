@@ -43,6 +43,7 @@ function defs_of(instr: AsmInstruction): string[] {
 		op === "strb" ||
 		op === "strh" ||
 		op === "stp" ||
+		op === "stlr" ||
 		op === "cmp" ||
 		op === "tst" ||
 		op === "cmn" ||
@@ -56,6 +57,11 @@ function defs_of(instr: AsmInstruction): string[] {
 		op === "tbnz"
 	) {
 		return [];
+	}
+	if (op === "ldaddal" || op === "swpal") {
+		// LSE atomics `op xS, xT, [xN]` write the SECOND register.
+		const t = instr.operands[1];
+		return t && t.kind === "reg" ? [t.name] : [];
 	}
 	if (op === "ldp") {
 		const out: string[] = [];

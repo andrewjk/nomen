@@ -87,6 +87,7 @@ function instr_defs(instr: AsmInstruction): string[] {
 		case "strb":
 		case "strh":
 		case "stp":
+		case "stlr":
 		case "cmp":
 		case "tst":
 		case "cmn":

@@ -116,11 +116,19 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		case "sturb":
 		case "sturh":
 		case "stp":
+		case "stlr":
 		case "cmp":
 		case "tst":
 		case "cmn":
 		case "ret":
 			return [];
+		// LSE atomics `op xS, xT, [xN]`: xS is read, xT receives the old
+		// memory value — the destination is the SECOND register.
+		case "ldaddal":
+		case "swpal": {
+			const t = instr.operands[1];
+			return t && t.kind === "reg" ? [t.name] : [];
+		}
 		case "ldp": {
 			const defs: string[] = [];
 			for (const o of instr.operands) {
@@ -170,6 +178,7 @@ export function reads_of(instr: AsmInstruction): RegRead[] {
 		case "sturb":
 		case "sturh":
 		case "stp":
+		case "stlr":
 		case "cmp":
 		case "tst":
 		case "cmn":
@@ -192,6 +201,14 @@ export function reads_of(instr: AsmInstruction): RegRead[] {
 			break;
 	}
 	const out: RegRead[] = [];
+	if (instr.op === "ldaddal" || instr.op === "swpal") {
+		// Reads the operand register and the address; the second register
+		// is write-only (see exact_defs).
+		const [src, , mem] = instr.operands;
+		if (src?.kind === "reg") out.push({ reg: src.name, operand: src, is_mem_part: false });
+		if (mem?.kind === "mem") out.push({ reg: mem.base, operand: mem, is_mem_part: true });
+		return out;
+	}
 	let reg_seen = 0;
 	for (const o of instr.operands) {
 		if (o.kind === "reg") {

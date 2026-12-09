@@ -1237,32 +1237,6 @@ API is `ch.add_to(set)` (a method on the generic `Channel<T>`) rather than
 `set.add(ch)`. Fix direction: emit a System struct's specialized generic
 methods (and only those) into the user TU on both backends.
 
-## ref Atomic argument to a spawn crashes on aarch64
-
-Passing an Atomic by `ref` into a spawned task segfaults on aarch64
-(Thread and Coroutine alike, debug builds; the C backend is
-fine). Found while writing `test/coroutine_mutex.test.ts`, which uses
-file-scope Atomics instead. Repro:
-
-```
-import System
-
-func worker = (ref Atomic<int> done) {
-	done.fetch_add(1)
-}
-
-pub func main = () {
-	var done = Atomic<int>()
-	async {
-		Thread(worker(ref done)).start()
-	}
-	Console.write_line("done \{done.load()}")
-}
-```
-
-Calling `worker(ref done)` directly works, so the bug is in how the spawn
-trampoline passes the `ref` struct argument.
-
 ## errno read across a park on Linux release builds
 
 Recorded 2026-12-08; fixed 2026-12-09 without a Linux machine to run it on.

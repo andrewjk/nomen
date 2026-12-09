@@ -9,8 +9,6 @@ import build_and_check_output from "./build_and_check_output";
 // holder's worker doesn't matter. `inside` counts the tasks between lock and
 // unlock: anything but 1 there means two tasks held the lock at once.
 
-// The counters are file-scope: a `ref Atomic<int>` argument to a spawned
-// task crashes on aarch64 (FOLLOWUP.md, "ref Atomic argument to a spawn").
 const WORKER = `var inside = Atomic<int>()
 var bad = Atomic<int>()
 var done = Atomic<int>()
