@@ -2149,7 +2149,10 @@ function resolve_free_calls_in_node(node: BaseNode | undefined | null, status: C
 			);
 		}
 		const func = find_free_function(status, name);
-		if (func) set_resolved_function(node as import("../nodes/FunctionCallNode.ts").default, func);
+		if (func) {
+			set_resolved_function(node as import("../nodes/FunctionCallNode.ts").default, func);
+			if (func.returns_borrow) any_node.borrow_return = true;
+		}
 	}
 	if (any_node.statements && Array.isArray(any_node.statements)) {
 		for (const child of any_node.statements) {
@@ -2279,6 +2282,9 @@ function derive_annotations_for_access_func(
 
 	if (func.returns_move) {
 		fc.owned_return = true;
+	}
+	if (func.returns_borrow) {
+		fc.borrow_return = true;
 	}
 	if (is_overloaded(struct, fc.name)) {
 		fc.mangled_name = mangled_label(func, struct.name);

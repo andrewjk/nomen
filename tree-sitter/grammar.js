@@ -243,11 +243,12 @@ module.exports = grammar({
 				seq(field("name", $.identifier), ":", "type"),
 			),
 
-		// `out T`, `mv out T`, `out T ! E1, E2`, `out ! E`, `out int: out >= n`,
-		// and length effects: `out: self.length += 1`, `out T: xs.length -= 1`
+		// `out T`, `mv out T`, `ref out T`, `out T ! E1, E2`, `out ! E`,
+		// `out int: out >= n`, and length effects: `out: self.length += 1`,
+		// `out T: xs.length -= 1`
 		return_parameter: ($) =>
 			seq(
-				optional("mv"),
+				optional(choice("mv", "ref")),
 				"out",
 				optional(field("type", $._type)),
 				optional(seq("!", field("errors", $.error_types))),

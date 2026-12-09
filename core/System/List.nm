@@ -86,14 +86,14 @@ pub mv struct List<T>: Viewable {
 	 * The element at index `i`. The index must be provably within `[0, length)`; use
 	 * `at_or`, `at_or_null` or `at_or_panic` when it can't be proven at compile time.
 	 **/
-	pub inline func at = (self, int i: i >= 0 && i < self.length, out T) {
+	pub inline func at = (self, int i: i >= 0 && i < self.length, ref out T) {
 		return self.items.load(i)
 	}
 
 	/**
 	 * The element at index `i`, or `fallback` when `i` is out of range.
 	 **/
-	pub func at_or = (self, int i, T fallback, out T) {
+	pub func at_or = (self, int i, T fallback, ref out T) {
 		if i >= 0 && i < self.length {
 			return self.at(i)
 		}
@@ -104,7 +104,7 @@ pub mv struct List<T>: Viewable {
 	 * The element at index `i`. Panics with "index out of range" when `i` is outside
 	 * `[0, length)`.
 	 **/
-	pub func at_or_panic = (self, int i, out T) {
+	pub func at_or_panic = (self, int i, ref out T) {
 		if i >= 0 && i < self.length {
 			return self.at(i)
 		}
@@ -115,7 +115,7 @@ pub mv struct List<T>: Viewable {
 	 * The element at index `i`, or `null` when `i` is out of range
 	 * (`xs.at_or_null(i) ?? fallback`).
 	 **/
-	pub func at_or_null = (self, int i, out T?) {
+	pub func at_or_null = (self, int i, ref out T?) {
 		if i >= 0 && i < self.length {
 			return self.at(i)
 		}

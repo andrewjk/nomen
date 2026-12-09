@@ -17,7 +17,7 @@ import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import {
 	collect_expression_branch_values,
-	is_call_site_borrow_accessor,
+	current_function_returns_borrow,
 	is_container_borrow_access,
 	is_owned_string_branch_value,
 	match_arms_alias_payload_yields,
@@ -141,15 +141,13 @@ function current_return_is_float(status: BuildStatus): boolean {
 }
 
 /**
- * Whether the function currently being built declares `mv out string` (the
- * signature-level ownership contract). Mirrors current_return_is_string's
- * resolution: `function_return_type` is unset for primitive-returning struct
- * methods, so resolve the FunctionNode from `current_struct`.
+ * Whether the body being built LENDS its string result (`ref out string`).
+ * A lambda never does: it has no `ref out` form, and its indirect callers
+ * free every string result.
  */
-function current_function_returns_move_string(status: BuildStatus): boolean {
-	if (!status.current_struct || !status.current_function_name) return false;
-	const fn = status.current_struct.functions.find((f) => f.name === status.current_function_name);
-	return !!fn?.returns_move && fn.return_type?.name === "string" && !fn.return_type?.is_view;
+function returns_borrow_here(status: BuildStatus): boolean {
+	if (status.current_function_is_closure) return false;
+	return current_function_returns_borrow(status);
 }
 
 /**
@@ -863,24 +861,10 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		(node.value as ValueNode).value.startsWith('"') &&
 		(node.value as ValueNode).value.endsWith('"')
 	) {
-		const fn_name = status.current_function_name;
-		const mangled = status.current_struct ? `${status.current_struct.name}_${fn_name}` : fn_name;
-		if (
-			fn_name && // A LAMBDA's literal return must be heap-owned too (its callers are
-			// indirect and free every string result — see normalizes_borrow_returns).
-			// A STRUCT METHOD's literal return joins it: methods are the only
-			// vtable-dispatchees, so a dispatched call site frees every string
-			// result — a rodata literal would be freed.
-			(status.current_function_is_closure ||
-				!!status.current_struct ||
-				(!!status.heap_returning_functions &&
-					(status.heap_returning_functions.has(fn_name) ||
-						(mangled !== undefined && status.heap_returning_functions.has(mangled)))) ||
-				// A `mv out string` function hands the caller an OWNED value by
-				// signature — a literal return path must be copied into heap
-				// storage or the caller frees rodata.
-				current_function_returns_move_string(status))
-		) {
+		// Every `string` return is owned by the caller (the signature's
+		// contract) except a `ref out` function's borrow, so a literal path
+		// is copied into heap storage — the caller frees it.
+		if (status.current_function_name && !returns_borrow_here(status)) {
 			// strdup the ptr half, keep the len half (x1 survives the call).
 			emit_strdup_string(status);
 			ensure_newline(status);
@@ -902,39 +886,19 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	// raw borrow through: returning `xs.at(i)` used to hand the caller a
 	// borrow tied to the receiver's storage instead of an owned copy.
 	//
-	// Inside the call-site borrow accessors' OWN bodies (a function named
-	// `at`/`first`, e.g. `List<string>.at`'s `return self.items.load_T(i)`)
-	// the borrow passes through UNCHANGED: their call sites treat the result
-	// as a non-owned borrow and never free it (the shared `is_string_borrow`
-	// rule), so a copy would hand those callers a heap allocation they never
-	// free.
+	// Inside a `ref out string` function's OWN body (e.g. `List<string>.at`'s
+	// `return self.items.load(i)`) the borrow passes through UNCHANGED: its
+	// call sites treat the result as a borrow and never free it, so a copy
+	// would hand them a heap allocation nobody frees. Every other `string`
+	// return is owned by the caller — the signature's contract — so every
+	// return path must hand over a heap pointer.
 	const borrow_fn_name = status.current_function_name;
 	const borrow_mangled =
 		status.current_struct && borrow_fn_name
 			? `${status.current_struct.name}_${borrow_fn_name}`
 			: undefined;
 	const normalizes_borrow_returns =
-		!!borrow_fn_name &&
-		!is_call_site_borrow_accessor(borrow_fn_name) &&
-		current_return_is_string(status) &&
-		// Either the function is classified heap-returning (its callers free
-		// every result), it declares `mv out string` (the caller owns the
-		// result by signature), it is a LAMBDA — closures are only ever
-		// called through a descriptor (indirect), where the call site cannot
-		// know the callee's return classification, so every closure string
-		// return must be uniformly heap-owned (CLOSURE.md fix (a); mirrors the
-		// C backend, which strdups every string return) — or it is a STRUCT
-		// METHOD. Methods are the only vtable-dispatchees (trait objects):
-		// like a closure, a dispatched call site cannot classify the callee
-		// statically, so the B1 uniform-heap contract applies to every method
-		// string return the same way. In all cases every return path must
-		// hand over a heap pointer.
-		(!!status.current_function_is_closure ||
-			!!status.current_struct ||
-			(!!status.heap_returning_functions &&
-				(status.heap_returning_functions.has(borrow_fn_name) ||
-					(borrow_mangled !== undefined && status.heap_returning_functions.has(borrow_mangled)))) ||
-			current_function_returns_move_string(status));
+		!!borrow_fn_name && !returns_borrow_here(status) && current_return_is_string(status);
 	let needs_borrow_strdup = false;
 	if (normalizes_borrow_returns) {
 		if (node.value.node_type === "value") {

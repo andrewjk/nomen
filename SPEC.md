@@ -1026,7 +1026,7 @@ copy of an owning value is rejected:
 | Type                                                | Binding / assignment — creates an owner                                                                            | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                                                                                                                     |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                               | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
-| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                           | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` copies the element out                                                                                                      |
+| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                           | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` lends the element (`ref out`)                                                                                               |
 | Copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                                  | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
 | `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                               | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
 | `Box<T>`                                            | move only: `mv t = b`                                                                                              | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
@@ -1055,6 +1055,63 @@ copy of an owning value is rejected:
   [Anonymous Functions (Lambdas)](#anonymous-functions-lambdas)): owning
   values move in and the donor is invalidated; arrays and views cannot be
   captured at all.
+
+#### Returned Ownership (`out`, `mv out`, `ref out`)
+
+A function's return slot says who owns what it returns, the way a
+parameter's mode does for what it receives. Callers read the signature
+only, never the body:
+
+| Return slot | The caller gets                     | The body may return                                                                   |
+| ----------- | ----------------------------------- | ------------------------------------------------------------------------------------- |
+| `out T`     | an owned value (it frees it)        | anything — a borrowed path (a field, a parameter, a literal) is copied on the way out |
+| `mv out T`  | an owned value moved out of storage | a value it owns                                                                       |
+| `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal      |
+
+The container accessors (`at`, `at_or`, `first`, `get`, `get_or`, …) are
+`ref out`: an element read lends the slot rather than copying it.
+
+```
+mv struct Shelf {
+    mv titles = List<string>()
+
+    func first = (self, ref out string) {
+        return self.titles.at_or(0, "none")   // lends the element: no copy
+    }
+
+    func label = (self, out string) {
+        return self.titles.at_or(0, "none")   // a copy (warns: see below)
+    }
+}
+```
+
+A `ref out` result is tied to the storage it came from: a mutation of that
+owner invalidates it (re-fetch it, or `.copy()` it to keep it):
+
+```
+func first_then_add = (ref Shelf s, out string) {
+    const first = s.first()
+    s.titles.push("more")
+    return first        // Error: Borrow 'first' was invalidated by a mutation of its owner of 's'
+}
+```
+
+A `ref out` body that returns a new value is an error, since nothing would
+free it:
+
+```
+mv struct Shelf {
+    mv titles = List<string>()
+
+    func joined = (self, ref out string) {
+        return self.titles.at_or(0, "") + "!"   // Error: 'joined' is declared 'ref out' but returns a new value here
+    }
+}
+```
+
+A function that forwards a `ref out` call through a plain `out T` gets a
+warning (with a quick fix adding `ref`): it works, but hands back a copy of
+what it most likely meant to lend.
 
 ### Generic Structs
 

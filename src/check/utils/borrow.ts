@@ -1,5 +1,5 @@
 import { element_load_aliases_destroy_state } from "../../build_common/destroy_analysis.ts";
-import { is_container_borrow_accessor_name } from "../../build_common/string_return_analysis.ts";
+import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -107,6 +107,9 @@ export function borrow_owner_of(node: BaseNode, status: CheckStatus): string | u
 				// mutation). The element-load pure borrow joins the class case.
 				(is_borrowed_return(t, status) && !call.owned_return) ||
 				is_element_load_pure_borrow(access, status) ||
+				// A `ref out string` result lends the receiver's bytes: a
+				// mutation of the receiver may free them.
+				(call_returns_borrow(call) && t?.name === "string" && !t.is_array && !t.is_view) ||
 				// The checker-rewritten ELEMENT BORROW (`ref x = c.at(i)` /
 				// `ref v = m.get_or_panic(k)` → slot_ptr/get_ptr) names the
 				// container's slot for EVERY element type — scalars included —
@@ -165,7 +168,7 @@ function is_borrowed_return(t: Type | undefined, status: CheckStatus): boolean {
 function is_element_load_pure_borrow(access: AccessNode, status: CheckStatus): boolean {
 	const func_access = access.access as AccessFunctionCallNode;
 	if (func_access.owned_return) return false;
-	if (!is_container_borrow_accessor_name(func_access.name ?? "")) return false;
+	if (!call_returns_borrow(func_access)) return false;
 	const t = type_from_value_node(access, status);
 	if (!t?.name || t.is_view || t.is_array) return false;
 	const elem = status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_generic);

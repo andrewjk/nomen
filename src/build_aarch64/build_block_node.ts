@@ -270,21 +270,14 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 
 function gather_heap_returning_functions(block: BlockNode, status: BuildStatus) {
 	if (!status.heap_returning_functions) status.heap_returning_functions = new Set();
-	// Classify only the functions/methods DIRECTLY in this block. Every
-	// function body is itself built via build_block_node, which runs its own
-	// gather pass — so recursing here would re-classify nested functions
-	// (e.g. one defined inside `main`) BEFORE this block's structs/traits are
-	// gathered, defeating the method-return resolution in the shared
-	// value_is_owned_string analysis (it would fall back to the conservative
-	// "owned" guess and mark a borrow as heap, crashing the caller at cleanup).
-	//
-	// The classification itself is shared (build_common/
-	// string_return_analysis.ts) and is stamped on the FunctionNode
-	// (`returns_string_borrow`) so any pass can read it without re-running
-	// the analysis.
+	// Classify the functions/methods DIRECTLY in this block (every nested
+	// body runs its own gather). The classification is the signature alone
+	// (build_common/string_return_analysis.ts): every `string` return is
+	// owned except a `ref out` borrow, the return boundary copying borrowed
+	// paths. Stamped on the FunctionNode (`returns_string_borrow`).
 	const visit = (func: FunctionNode) => {
 		if (!func.name || func.return_type?.name !== "string") return;
-		const owned = function_returns_owned(func, status, new Set<string>(), func.name);
+		const owned = function_returns_owned(func);
 		func.returns_string_borrow = !owned;
 		if (owned) {
 			status.heap_returning_functions!.add(emission_label(func));
@@ -298,12 +291,7 @@ function gather_heap_returning_functions(block: BlockNode, status: BuildStatus) 
 			for (const fn of struct.functions ?? []) {
 				const func = fn as FunctionNode;
 				if (func.name && func.return_type?.name === "string") {
-					const owned = function_returns_owned(
-						func,
-						status,
-						new Set<string>(),
-						`${struct.name}_${func.name}`,
-					);
+					const owned = function_returns_owned(func);
 					func.returns_string_borrow = !owned;
 					if (owned) {
 						status.heap_returning_functions!.add(`${struct.name}_${func.name.replace(/#/g, "")}`);

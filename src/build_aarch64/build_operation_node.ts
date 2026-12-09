@@ -9,6 +9,7 @@ import {
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
 import {
 	is_float_type as name_is_float_type,
 	is_scalar_type,
@@ -1610,16 +1611,8 @@ function build_operation_node_root(
 		// test/errors.test.ts): a PRODUCER arm (a call) transfers its fresh
 		// buffer; a variable read or a literal aliases its owner or rodata,
 		// so the pair is strdup'd into an independently owned copy.
-		const left_is_producer =
-			node.left_value.node_type === "func_call" ||
-			(node.left_value.node_type === "access" &&
-				(node.left_value as { access?: { node_type: string } }).access?.node_type ===
-					"access_func");
-		const right_is_producer =
-			node.right_value.node_type === "func_call" ||
-			(node.right_value.node_type === "access" &&
-				(node.right_value as { access?: { node_type: string } }).access?.node_type ===
-					"access_func");
+		const left_is_producer = is_producer_call(node.left_value);
+		const right_is_producer = is_producer_call(node.right_value);
 		const is_string = node.type?.name === "string";
 		build_operand(node.left_value, "x0", status);
 		ensure_newline(status);
@@ -1879,14 +1872,8 @@ function build_operation_node_root(
 			// Per-arm ownership (mirrors `!!`): a PRODUCER arm (a call) yields
 			// its fresh buffer directly; an alias arm (a variable/field read,
 			// a literal) is strdup'd into an independently owned copy.
-			const value_is_producer =
-				flat_chain.value.node_type === "func_call" ||
-				(flat_chain.value.node_type === "access" &&
-					(flat_chain.value as AccessNode).access.node_type === "access_func");
-			const right_is_producer =
-				node.right_value.node_type === "func_call" ||
-				(node.right_value.node_type === "access" &&
-					(node.right_value as AccessNode).access.node_type === "access_func");
+			const value_is_producer = is_producer_call(flat_chain.value);
+			const right_is_producer = is_producer_call(node.right_value);
 			const emit_arm = (arm: BaseNode, producer: boolean) => {
 				build_operand(arm, "x0", status);
 				ensure_newline(status);
@@ -1932,10 +1919,7 @@ function build_operation_node_root(
 		const left_is_nullable_enum =
 			!!left_t?.is_nullable && get_enum_sret_size(left_t.name, status) !== undefined;
 		const left_is_nullable_call =
-			(left_is_nullable_scalar || left_is_nullable_enum) &&
-			(node.left_value.node_type === "func_call" ||
-				(node.left_value.node_type === "access" &&
-					(node.left_value as AccessNode).access?.node_type === "access_func"));
+			(left_is_nullable_scalar || left_is_nullable_enum) && is_call_expression(node.left_value);
 		if (left_is_nullable_call) {
 			// A nullable scalar/enum CALL result (free call or method call)
 			// lives in a temp: x0 = temp address, the value blob at +0, and

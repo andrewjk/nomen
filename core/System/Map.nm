@@ -244,7 +244,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 * Prefer `get_or` or `get_or_panic` when a missing key must be told apart from a stored
 	 * zero.
 	 **/
-	pub func get = (self, TK key, out TV) {
+	pub func get = (self, TK key, ref out TV) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			return 0
@@ -261,7 +261,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 **/
 	// Fused lookup-with-fallback: one probe instead of the `has` + `get`
 	// pair (which probes twice) for the common "default when missing" shape.
-	pub func get_or = (self, TK key, TV fallback, out TV) {
+	pub func get_or = (self, TK key, TV fallback, ref out TV) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			return fallback
@@ -279,7 +279,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV> {
 	 * Binding the result by reference (`ref TV v = map.get_or_panic(k)`) borrows the stored
 	 * value in place instead of copying it.
 	 **/
-	pub func get_or_panic = (self, TK key, out TV) {
+	pub func get_or_panic = (self, TK key, ref out TV) {
 		var int cap = self.keys.cap
 		if cap == 0 {
 			panic("key not found")

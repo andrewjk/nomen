@@ -1,8 +1,7 @@
 import emission_label from "../../build_common/emission_label.ts";
+import { function_returns_owned } from "../../build_common/string_return_analysis.ts";
 import BaseNode from "../../nodes/BaseNode.ts";
-import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
-import ReturnNode from "../../nodes/ReturnNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 
 const KNOWN_HEAP_RETURNING = new Set<string>([
@@ -144,97 +143,24 @@ function scan_statements(statements: any[], result: Set<string>, struct_name: st
 		}
 		if (stmt.node_type === "func") {
 			const func = stmt as FunctionNode;
-			if (func.return_type?.name === "string" && func.has_body) {
-				for (const s of func.statements) {
-					if (
-						s.node_type === "return" &&
-						is_heap_string_expr((s as ReturnNode).value ?? undefined)
-					) {
-						// Match the label the build phase emits: a checker-assigned
-						// uniquified label for a function nested in another body,
-						// else `StructName_func_name` / the bare name.
-						const label = func.label_name
-							? emission_label(func)
-							: struct_name
-								? `${struct_name}_${func.name.replace(/#/g, "")}`
-								: func.name.replace(/#/g, "");
-						result.add(label);
-						break;
-					}
-				}
+			// The signature decides: every `string` return is owned by the
+			// caller except a `ref out` borrow (the return boundary copies
+			// borrowed paths) — classified up front so call sites built
+			// before the callee's body see it.
+			if (function_returns_owned(func)) {
+				// Match the label the build phase emits: a checker-assigned
+				// uniquified label for a function nested in another body,
+				// else `StructName_func_name` / the bare name.
+				const label = func.label_name
+					? emission_label(func)
+					: struct_name
+						? `${struct_name}_${func.name.replace(/#/g, "")}`
+						: func.name.replace(/#/g, "");
+				result.add(label);
 			}
 			if (func.statements) {
 				scan_statements(func.statements, result, struct_name);
 			}
 		}
 	}
-}
-
-function is_heap_string_expr(node: BaseNode | undefined): boolean {
-	if (!node) return false;
-
-	if (node.node_type === "func_call") {
-		const call = node as FunctionCallNode;
-		if (call.name.startsWith("_string_interpolate_")) return true;
-		if (call.name.endsWith("_to_string") && call.name !== "string_to_string") return true;
-		return false;
-	}
-
-	if (node.node_type === "op") {
-		const op = node as any;
-		if (op.op === "*" && op.left_value?.type?.name === "string") return true;
-		if (op.op === "+" && op.type?.name === "string") return true;
-		return false;
-	}
-
-	// A control-flow expression (`return match/switch/if`) is heap-returning
-	// when any branch's value is — each `-> expr` arrow branch wraps its value
-	// in a let, `=> expr` in a return. Mirrors value_is_owned_string's branch
-	// unwrapping so a `return match { ... -> "x \\{y}" }` function is
-	// classified heap-returning even when declared after its callers.
-	if (node.node_type === "match" || node.node_type === "switch") {
-		const branches: any[] = ((node as any).cases ?? []).map((c: any) => c?.branch);
-		if ((node as any).else_branch) branches.push((node as any).else_branch);
-		return branches.some(branch_has_heap_value);
-	}
-	if (node.node_type === "if") {
-		return (
-			branch_has_heap_value((node as any).if_branch) ||
-			branch_has_heap_value((node as any).else_branch)
-		);
-	}
-
-	// STRUCT_PLAN_3 B1 cutover: `return <owner>.<field>` — a mv
-	// struct's string fields are uniformly heap-owned (ctor strdup, stores
-	// strdup, load-binding strdup), so the field read the return site hands
-	// the caller is a heap value the owner's scope-exit destroy would free.
-	// The return site dups it and stamps the function heap-returning — but
-	// call sites built BEFORE the stamp never see it and leak the copy. The
-	// pre-pass classification closes that window: every caller frees a
-	// function whose return is a direct string field read. (Non-mv
-	// owners are safe under the same rule: the dup is freed by the caller,
-	// the rodata/borrow original untouched.)
-	if (node.node_type === "access") {
-		const access = (node as any).access;
-		if (
-			access?.node_type === "access_field" &&
-			access.type?.name === "string" &&
-			!access.type?.is_view &&
-			!access.type?.is_array
-		) {
-			return true;
-		}
-		return false;
-	}
-
-	return false;
-}
-
-function branch_has_heap_value(block: any): boolean {
-	for (const stmt of block?.statements ?? []) {
-		if ((stmt?.node_type === "let" || stmt?.node_type === "return") && stmt.value) {
-			if (is_heap_string_expr(stmt.value)) return true;
-		}
-	}
-	return false;
 }

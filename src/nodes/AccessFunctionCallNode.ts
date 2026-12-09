@@ -122,6 +122,9 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 * and the build (anchors the result).
 	 */
 	owned_return?: boolean;
+	/** Set when the callee is declared `ref out T`: the result is a borrow
+	 *  of the receiver's (or a `ref` argument's) storage, never freed. */
+	borrow_return?: boolean;
 	/**
 	 * Bounds inferred from the call's return contract (`out TYPE: out < X`),
 	 * resolved to the caller's receiver path. Populated during checking so that

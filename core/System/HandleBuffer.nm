@@ -121,7 +121,7 @@ pub mv struct HandleBuffer<T> {
 	/**
 	 * The object in slot `i`, borrowed (the slot still owns it).
 	 **/
-	inline func load = (self, int i: i >= 0 && i < self.cap, out T) {
+	inline func load = (self, int i: i >= 0 && i < self.cap, ref out T) {
 		#if META.arch == "c" {
 			#raw {
 				return (void*)((long*)(unsigned long long)self->data)[i];

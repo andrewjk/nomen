@@ -17,7 +17,11 @@ import {
 	is_owned_string_branch_value,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
-import { is_string_borrow } from "../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	current_function_returns_borrow,
+	is_string_borrow,
+} from "../build_common/string_return_analysis.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -668,7 +672,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			node.value.node_type === "access";
 		// A bare string literal return (`return "Wizard"`) is not heap-allocated;
 		// the caller's auto_free would crash freeing it. strdup to make it owned.
-		const returns_string_literal =
+		let returns_string_literal =
 			ret_type.name === "string" &&
 			!ret_type.is_view &&
 			!ret_type.is_pointer &&
@@ -743,91 +747,22 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			is_view_value(node.value, status) &&
 			(node.value.node_type === "value" || node.value.node_type === "access");
 		if (returns_borrowed_string) {
+			// A METHOD call's string result is owned by the signature: every
+			// `string`-returning callee hands over a fresh heap string except
+			// a `ref out` one, which lends a borrow of its receiver's storage
+			// — that borrow is copied here so the caller owns its result.
 			const access = (node.value as AccessNode).access;
 			if (access.node_type === "access_func") {
-				const fn = access as unknown as {
-					name?: string;
-					mangled_name?: string;
-					owned_return?: boolean;
-				};
-				const nm = fn.mangled_name || fn.name || "";
-				const recv_type = type_from_value_node((node.value as AccessNode).target);
-				const recv_name = recv_type?.name;
-				// A trait-dispatched method call (`s.speak()` on a trait-typed
-				// receiver) routes through the vtable to a conforming method,
-				// which on this backend already strdup's its string return. So
-				// the dispatched result is a fresh owned heap string — strdup'ing
-				// it again leaks the inner copy. Treat it as owned (don't strdup).
-				const recv_is_trait = !!recv_name && !!status.traits.find((t) => t.name === recv_name);
-				// A concrete method call (`d.speak()`) is owned iff the resolved
-				// method strdup's its return — on this backend that is any method
-				// with a body whose return type is `string` (every string return
-				// is strdup'd). Resolve via the AST (receiver type → struct →
-				// method) rather than the heap_returning_functions set, which is
-				// not yet populated for methods of structs nested inside a
-				// function body (e.g. `main`) at the point this return is built.
-				// `to_string` is handled by the dedicated clause below (and
-				// `string_to_string` is the identity exception that stays a borrow).
-				let concrete_method_owned = false;
-				if (recv_name && !recv_is_trait && fn.name && fn.name !== "to_string") {
-					// An array receiver's methods live on its `Array_<T>` mono.
-					let struct_name = recv_type?.is_array ? `Array_${recv_name}` : recv_name;
-					if (recv_type?.type_args?.length) {
-						const mono = mono_type_name(recv_type);
-						if (status.structs.find((s) => s.name === mono)) struct_name = mono;
-					}
-					const struct = status.structs.find((s) => s.name === struct_name);
-					const m = (struct?.functions ?? []).find((f) => f.name === fn.name);
-					if (m && (m as any).has_body && (m as any).return_type?.name === "string") {
-						concrete_method_owned = true;
-					}
-				}
-				const returns_owned_string =
-					fn.owned_return ||
-					(fn.name === "to_string" && nm !== "string_to_string") ||
-					nm.startsWith("_string_interpolate_") ||
-					recv_is_trait ||
-					concrete_method_owned ||
-					!!status.heap_returning_functions?.has(nm);
-				if (returns_owned_string) returns_borrowed_string = false;
-				// A `move_T` call (`owned_return`, e.g. inside `List<string>.pop`'s
-				// `return self.items.move_T(idx)`) relinquishes the buffer slot and
-				// returns its `char*`. A `Buffer<string>` slot owns an independent
-				// heap copy (store_T strdup's), so the returned pointer is already
-				// heap — it is handed to the caller as-is (owned_return), no
-				// strdup. (When the buffer held shallow borrows, the slot could be
-				// rodata and a return-site strdup was required; mv slots make
-				// that redundant and a leak.)
-				// A container/buffer BORROW accessor (`.at`/`.first`/`.slice` or the
-				// backing `load_T`) returns a view into the receiver's storage. This
-				// is decisive — it overrides the `concrete_method_owned` conclusion
-				// above (which can't tell that `List.at`'s `return self.items.load_T(i)`
-				// yields a borrow, not an owned string). When returned from a USER
-				// function (receiver is NOT self), the caller frees every string call
-				// result, so the borrow must be strdup'd into an owned heap copy;
-				// passing the raw borrow through crashes on the caller's free. When
-				// the receiver IS self — the accessor method's own body — keep it a
-				// borrow: the caller invokes it through `.at`/`.first`, whose result
-				// `is_string_borrow` treats as non-owned (not freed), so strdup'ing
-				// would hand the caller a heap copy it never frees (a leak). `mv out
-				// T` accessors (`owned_return`, e.g. `pop`) relinquish the slot and
-				// stay owned.
-				const is_container_borrow_accessor =
-					!fn.owned_return &&
-					(fn.name === "at" || fn.name === "first" || fn.name === "slice" || fn.name === "load");
-				if (is_container_borrow_accessor) {
-					// Only keep the borrow (skip strdup) when building the accessor
-					// method's OWN body — the caller invokes `.at`/`.first`, which
-					// `is_string_borrow` treats as non-owned (not freed). A different
-					// function (e.g. `Map.get`) returning `self.values.load_T(idx)`
-					// must strdup: its caller (`.get`) is not a recognized borrow
-					// accessor and frees every string call result. The original
-					// `access_receiver_is_self` heuristic was too broad — it matched
-					// any `self.<field>.load_T(i)` even inside a non-accessor body.
-					const fn_name = status.current_function_name;
-					returns_borrowed_string = fn_name !== "at" && fn_name !== "first";
-				}
+				returns_borrowed_string = call_returns_borrow(node.value);
 			}
+		}
+		// A `ref out string` function LENDS its result: every return path
+		// passes through as-is (a literal, a field, a `ref out` call), the
+		// caller never freeing it.
+		if (current_function_returns_borrow(status)) {
+			returns_borrowed_string = false;
+			returns_string_literal = false;
+			returns_borrow_var = false;
 		}
 		// The string ZERO value (`return 0` / `return null` for a `out TV`
 		// where TV instantiated to string — e.g. Map.get's empty-map path):

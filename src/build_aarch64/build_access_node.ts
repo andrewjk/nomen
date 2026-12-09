@@ -10,7 +10,7 @@ import {
 	drop_self_written_string_field_records,
 	scan_self_string_field_writes,
 } from "../build_common/scan_self_string_writes.ts";
-import { is_container_borrow_accessor_name } from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { is_float_type } from "../built_in_types.ts";
@@ -3527,7 +3527,7 @@ function build_access_method(
 			// Free the parked receiver temp's ptr, preserving the result pair.
 			emit_asm(status, `str x0, [sp, #-16]!\n`);
 			emit_asm(status, `str x1, [sp, #-16]!\n`);
-			emit_asm(status, `ldr x0, [sp, #16]\n`);
+			emit_asm(status, `ldr x0, [sp, #32]\n`);
 			emit_free(status);
 			emit_asm(status, `ldr x1, [sp], #16\n`);
 			emit_asm(status, `ldr x0, [sp], #16\n`);
@@ -4333,7 +4333,7 @@ function build_access_method(
 		if (
 			access_func.type.name === "string" &&
 			!access_func.type.is_view &&
-			!is_container_borrow_accessor_name(access_func.name)
+			!call_returns_borrow(access_func)
 		) {
 			status.last_result_is_heap = true;
 		}
@@ -4408,7 +4408,7 @@ function build_access_method(
 		if (
 			access_func.type.name === "string" &&
 			!access_func.type.is_view &&
-			!is_container_borrow_accessor_name(access_func.name)
+			!call_returns_borrow(access_func)
 		) {
 			status.last_result_is_heap = true;
 		}

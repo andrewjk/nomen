@@ -5,6 +5,8 @@ import {
 	has_flag_name,
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
+import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import { is_float_type } from "../built_in_types.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
@@ -190,16 +192,8 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		ns_tmp_counter += 1;
 		const field = node.coalesce_ok_field || "value";
 		const tag_const = `${mono}_ok`;
-		const left_is_producer =
-			node.left_value.node_type === "func_call" ||
-			(node.left_value.node_type === "access" &&
-				(node.left_value as { access?: { node_type: string } }).access?.node_type ===
-					"access_func");
-		const right_is_producer =
-			node.right_value.node_type === "func_call" ||
-			(node.right_value.node_type === "access" &&
-				(node.right_value as { access?: { node_type: string } }).access?.node_type ===
-					"access_func");
+		const left_is_producer = is_producer_call(node.left_value);
+		const right_is_producer = is_producer_call(node.right_value);
 		if (node.unchecked_ok) {
 			// The lowered `!! return` unwrap: the ok case is proven, so the
 			// payload is read directly (a string alias is still dup'd).
@@ -276,14 +270,8 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			// call temp's fresh buffer transfers to the consumer) yields
 			// directly; an alias arm (a variable/field read, a literal)
 			// strdup's into an independently owned copy.
-			const value_is_producer =
-				flat_chain.value.node_type === "func_call" ||
-				(flat_chain.value.node_type === "access" &&
-					(flat_chain.value as AccessNode).access.node_type === "access_func");
-			const right_is_producer =
-				node.right_value.node_type === "func_call" ||
-				(node.right_value.node_type === "access" &&
-					(node.right_value as AccessNode).access.node_type === "access_func");
+			const value_is_producer = is_producer_call(flat_chain.value);
+			const right_is_producer = is_producer_call(node.right_value);
 			status.code += `({ ${c_t} _nsc_${id}; if (`;
 			// A final member that is itself nullable joins the null test
 			// (a field read only: a call would run twice).
@@ -467,12 +455,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		) {
 			// Nullable scalar: null is the companion `_has` flag, not a value
 			// compare (0/false are real values).
-			if (
-				(nullable_side.node_type === "func_call" ||
-					(nullable_side.node_type === "access" &&
-						(nullable_side as AccessNode).access?.node_type === "access_func")) &&
-				is_nullable_scalar_type(type, status)
-			) {
+			if (is_call_expression(nullable_side) && is_nullable_scalar_type(type, status)) {
 				const id = ns_tmp_counter++;
 				const flag = `_nsh_${id}`;
 				const val = `_nsv_${id}`;
@@ -493,9 +476,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			// must be materialised once (calling twice would duplicate side
 			// effects). Wrap in a statement-expression that exposes the flag.
 			if (
-				(nullable_side.node_type === "func_call" ||
-					(nullable_side.node_type === "access" &&
-						(nullable_side as AccessNode).access?.node_type === "access_func")) &&
+				is_call_expression(nullable_side) &&
 				(is_nullable_struct_type(type, status) || is_nullable_enum_with_data(type, status))
 			) {
 				const id = ns_tmp_counter++;
@@ -745,6 +726,8 @@ export function is_owned_heap_temp(
 	if (check_node.node_type === "func_call" || check_node.node_type === "access_func") {
 		const raw_name = (check_node as unknown as { name: string }).name;
 		const mangled = (check_node as unknown as { mangled_name?: string }).mangled_name || raw_name;
+		// A `ref out` callee lends its result: never the operator's to free.
+		if (call_returns_borrow(check_node)) return false;
 		if (mangled.startsWith("_string_interpolate_")) return true;
 		if (mangled.endsWith("_to_string") && mangled !== "string_to_string") return true;
 		// A bare `.to_string()` on a non-string target (emitted as
@@ -763,16 +746,8 @@ export function is_owned_heap_temp(
 		// so any string-returning call produces an owned heap string — even
 		// when the mangled name couldn't be matched (e.g. a trait default
 		// method resolved as `<Trait>_<method>` rather than
-		// `<Struct>_<method>`). The only string calls that are NOT owned are
-		// borrows: `.at()`/`.first()`/`.load_T()` return a pointer into (or
-		// the slot value of) the receiver's storage rather than a fresh
-		// allocation — Buffer.load_T is a raw #arch method that returns the
-		// element slot directly, and the buffer still owns it.
-		const is_borrow =
-			check_node.node_type === "access_func" &&
-			(raw_name === "at" || raw_name === "first" || raw_name === "load") &&
-			!(check_node as unknown as { owned_return?: boolean }).owned_return;
-		return !is_borrow;
+		// `<Struct>_<method>`). The `ref out` borrows were excluded above.
+		return true;
 	}
 	return false;
 }

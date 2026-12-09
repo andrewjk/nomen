@@ -128,6 +128,12 @@ func greet = (string name, out void) { Console.write("hi \{name}\n") }
 
 `out void` may be omitted.
 
+The return slot says who owns the result: `out T` hands the caller an owned
+value (a returned field or parameter is copied), `mv out T` moves one out,
+and `ref out T` lends a borrow of `self` or a parameter (the container
+accessors `at`, `at_or`, `first`, `get`, … are `ref out`). A `ref out`
+result is invalidated by a mutation of its owner: `.copy()` it to keep it.
+
 ### Nullable tracking is static
 
 `T?` is nullable. The compiler tracks nullness flow; using a variable that is

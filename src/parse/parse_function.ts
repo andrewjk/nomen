@@ -291,11 +291,21 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 	if (returns_move) {
 		accept("mv", status);
 	}
+	// `ref out TYPE` — a BORROWED return: a view into storage the function's
+	// `self` (or a `ref` parameter) owns. The caller neither frees it nor
+	// may keep it past that owner. A plain `out TYPE` is always owned.
+	const returns_borrow = peek_current(status) === "ref" && peek_next(status) === "out";
+	if (returns_borrow) {
+		accept("ref", status);
+	}
 
+	const out_start = peek_current(status) === "out" ? get_index(status) : undefined;
 	if (accept("out", status)) {
+		func.out_start = out_start;
+		func.return_slot_start = param_start;
 		// `out: self.length += 1` — an effect-only contract on a function
 		// that returns nothing (no return type between `out` and `:`).
-		if (!returns_move && accept(":", status)) {
+		if (!returns_move && !returns_borrow && accept(":", status)) {
 			parse_out_contract(func, status, true);
 			func.out_end = previous_token_end(status);
 			func.out_has_contract = true;
@@ -349,6 +359,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			func.return_type.is_result_form = undefined;
 		}
 		func.returns_move = returns_move;
+		if (returns_borrow) func.returns_borrow = true;
 		if (func.is_foreign && func.return_type.name === "string" && !returns_move) {
 			// A plain `out string` foreign result is the symbol's own memory
 			// (getenv): the adapter copies it, so the caller owns the copy.

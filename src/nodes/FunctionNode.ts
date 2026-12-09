@@ -119,6 +119,17 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	returns_move?: boolean;
 	/**
+	 * True for a `ref out T` return: the function lends the caller a borrow
+	 * of storage its `self` (or a `ref` parameter) owns, which the caller
+	 * must not free. The counterpart of `mv out T`: a plain `out T` is
+	 * always an owned value (a borrowed return path is copied).
+	 */
+	returns_borrow?: boolean;
+	/** Source offset of the return slot's `out` keyword (quick fixes). */
+	out_start?: number;
+	/** Source offset of the return slot's first token (`mv`/`ref`/`out`). */
+	return_slot_start?: number;
+	/**
 	 * A `foreign func` declared `out string` (not `mv out string`): the
 	 * result is the C symbol's own memory, so the adapter copies it. Such a
 	 * function is also marked `returns_move`, since the copy is the caller's.

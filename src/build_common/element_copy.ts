@@ -3,6 +3,7 @@ import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import { call_returns_borrow } from "./string_return_analysis.ts";
 
 /**
  * The value struct whose own `copy()` deep-copies an `Array<T>` element of
@@ -87,13 +88,11 @@ export function is_enum_element_read(
 }
 
 /** Whether `value` reads an element of an array in place (`arr.at(i)`,
- *  `arr.first()`, …): the result borrows the array's slot. */
+ *  `arr.first()`, … — any `ref out` accessor): the result borrows the
+ *  array's slot. */
 export function is_array_element_read_value(value: BaseNode | undefined): boolean {
 	if (!value || value.node_type !== "access") return false;
-	const af = (value as AccessNode).access;
-	if (af.node_type !== "access_func") return false;
-	const call = af as AccessFunctionCallNode;
-	if (!["at", "at_or_panic", "first", "last"].includes(call.name)) return false;
+	if (!call_returns_borrow(value)) return false;
 	const target_type = ((value as AccessNode).target as { type?: { is_array?: boolean } }).type;
 	return !!target_type?.is_array;
 }

@@ -153,6 +153,32 @@ mv struct Holder {
 		);
 	});
 
+	test("function signatures show the return slot's ownership", () => {
+		const source = `
+struct Shelf {
+	var string title = "a"
+
+	pub func lend = (self, ref out string) {
+		return self.title
+	}
+
+	pub func give = (self, out string) {
+		return self.title
+	}
+}
+
+func make = (mv out string) {
+	return "x"
+}
+`;
+		const { analysis } = index(source);
+		const methods = analysis.types.get("Shelf")?.methods;
+		expect(methods?.get("lend")?.signature).toEqual("pub func lend = (self, ref out string)");
+		expect(methods?.get("give")?.signature).toEqual("pub func give = (self, out string)");
+		const make = analysis.defs.find((d) => d.kind === "func" && d.name === "make");
+		expect(make?.signature).toEqual("func make = (mv out string)");
+	});
+
 	test("resolves trait conformance refs on a struct", () => {
 		const source = `
 trait Drawable {}

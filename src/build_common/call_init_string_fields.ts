@@ -5,7 +5,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import Type from "../nodes/Type.ts";
 import { direct_string_fields } from "./has_string_fields.ts";
 import { mono_type_name } from "./mono_name.ts";
-import { is_container_borrow_accessor_name } from "./string_return_analysis.ts";
+import { call_returns_borrow } from "./string_return_analysis.ts";
 
 /**
  * The struct table + record set both backends' BuildStatus satisfy for the
@@ -74,7 +74,7 @@ export function is_normalized_struct_call(
 		// a `move_T`-based `pop` transfers slot-owned buffers (sound to free)
 		// but its generic body is not classified, so it stays unrecorded —
 		// the pre-existing status quo (the moved-out buffers leak).
-		if (is_container_borrow_accessor_name(name)) return false;
+		if (call_returns_borrow(access)) return false;
 		if (status.normalized_struct_returners?.has(name)) return true;
 		// A METHOD call (`a.copy()`) registers under its emission label
 		// `<Receiver>_copy` (methods are per-struct symbols, so the bare

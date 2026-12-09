@@ -457,3 +457,53 @@ func process = (int value, out int) {
 		expect(compile_module(input)).toEqual([]);
 	});
 });
+
+describe("spec: returned ownership", () => {
+	const SHELF = `
+mv struct Shelf {
+    mv titles = List<string>()
+
+    func first = (self, ref out string) {
+        return self.titles.at_or(0, "none")   // lends the element: no copy
+    }
+
+    func label = (self, out string) {
+        return self.titles.at_or(0, "none")   // a copy (warns: see below)
+    }
+}
+`;
+
+	test("ref out lends, plain out copies", () => {
+		expect(compile_module(SHELF)).toEqual([]);
+	});
+
+	test("a ref out result is invalidated by a mutation of its owner", () => {
+		const input = `${SHELF}
+func first_then_add = (ref Shelf s, out string) {
+    const first = s.first()
+    s.titles.push("more")
+    return first        // Error: Borrow 'first' was invalidated by a mutation of its owner of 's'
+}
+`;
+		expect(compile_module(input).map((e) => e.message)).toEqual([
+			"Borrow 'first' was invalidated by a mutation of its owner of 's'; re-fetch it after the mutation",
+		]);
+	});
+
+	test("a ref out body that returns a new value is an error", () => {
+		const input = `
+mv struct Shelf {
+    mv titles = List<string>()
+
+    func joined = (self, ref out string) {
+        return self.titles.at_or(0, "") + "!"   // Error: 'joined' is declared 'ref out' but returns a new value here
+    }
+}
+`;
+		const errors = compile_module(input);
+		expect(errors.length).toBe(1);
+		expect(errors[0].message).toContain(
+			"'joined' is declared 'ref out' but returns a new value here",
+		);
+	});
+});
