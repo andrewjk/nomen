@@ -1297,14 +1297,14 @@ trampoline passes the `ref` struct argument.
 
 ## errno read across a park on Linux release builds
 
-Recorded 2026-12-08. glibc declares `__errno_location` `const`, so in a release
-build (runtime and library inlined into one TU) clang may hoist the errno
-address out of a loop that reads errno, parks (`__nomen_io_wait`), and reads it
-again: after the coroutine moves workers it would read the old thread's errno.
-The read-EAGAIN-park loops in `core/System/Stream/Tcp.nm`, `Tls.nm` and
-`ProcessOs.nm` all have this shape. macOS's `__error` isn't `const`, so it only
-matters on Linux; untested there. A fix is reading errno through a noinline
-helper in the runtime.
+Recorded 2026-12-08; fixed 2026-12-09 without a Linux machine to run it on.
+glibc's `__errno_location` is `const`, so clang could reuse errno's address
+across a park. The C netpoller runtime (`build_spawn_node.ts`) now redefines
+`errno` on Linux to go through a noinline helper whose result an empty
+volatile asm hides, and `test/errno_park.test.ts` checks the redirect lands
+ahead of the library code. Still to do: build a release binary on Linux, read
+its disassembly for a Tcp send loop, and confirm `__nomen_errno_location` is
+called after each park.
 
 ## Share non-empty string literals too
 

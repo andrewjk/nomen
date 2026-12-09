@@ -1124,6 +1124,21 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 #else
 #include <sys/epoll.h>
 #endif
+#if defined(__linux__)
+// glibc declares __errno_location const, so in a release build clang may
+// reuse errno's address across a park, and a coroutine that resumed on
+// another worker would read the old thread's errno. Every errno read in the
+// rest of this TU goes through a helper clang can't treat as const: the
+// asm hides where the pointer came from. (errno.h is include-guarded, so a
+// later #include <errno.h> doesn't undo this.)
+static __attribute__((noinline)) int *__nomen_errno_location(void) {
+	int *p = __errno_location();
+	__asm__ volatile("" : "+r"(p) : : "memory");
+	return p;
+}
+#undef errno
+#define errno (*__nomen_errno_location())
+#endif
 struct nomen_io_waiter {
 	int fd;
 	int want_write;
