@@ -30,7 +30,8 @@ Nomen takes the first model, with checked errors in place of exceptions.
   `Time.sleep_ms` return, and `Channel.receive` fails with
   `ChannelError.cancelled`. `Task.sleep_ms()!` is the sleep that reports:
   it fails with `Cancelled.cancelled` after returning early.
-- A warning on `while` loops in tasks that never check (proposal 3).
+- A warning on `while` loops in tasks that never check (proposal 3); a call
+  counts as a check when its result type can carry a cancellation.
 - The cancel watchdog (`src/build_common/cancel_watch_runtime.ts`) names a
   cancelled task that something has waited on past `NOMEN_CANCEL_GRACE_MS`.
 
@@ -75,11 +76,12 @@ Nomen takes the first model, with checked errors in place of exceptions.
 3. **A warning for loops that can't be cancelled.** **Built**
    (`src/check/utils/cancel_loops.ts`). As built, counted `while cond;
 update` loops are skipped like `for` loops, and only the outermost
-   unchecked loop of a nest is reported. Only calls that report count as
-   checks (`receive`, `result`, `Task.sleep_ms`, the `Task` checks): a loop
-   around `wait()` or `Time.sleep_ms` spins on once cancelled, and when it
-   sleeps with `Time.sleep_ms` the message suggests `Task.sleep_ms(ms)!`.
-   Reuse the reachability
+   unchecked loop of a nest is reported. A call counts as a check by its
+   result type, not its name: its error can be a cancellation (see
+   "Result" below), or it is the `current_cancelled()` poll. A loop around
+   `wait()`, `Time.sleep_ms` or the I/O waits spins on once cancelled, and
+   when it sleeps with `Time.sleep_ms` the message suggests
+   `Task.sleep_ms(ms)!`. The original plan, kept for the record: reuse the reachability
    analysis from the reverted pass (spawn roots → callees by name; the
    spawn's wrapped call doesn't count as a call in the spawner): warn on a
    `while` loop in a spawn-reachable user function whose body has no wait

@@ -61,7 +61,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 
 	// A `while` loop that runs in a task and never checks for cancellation
 	// (utils/cancel_loops.ts): the task can't be stopped once cancelled.
-	for (const { loop, sleeps } of find_uncancellable_loops(root)) {
+	for (const { loop, sleeps } of find_uncancellable_loops(root, status)) {
 		const message = sleeps ? UNCANCELLABLE_SLEEP_LOOP_MESSAGE : UNCANCELLABLE_LOOP_MESSAGE;
 		add_warning(status, message, loop.start);
 	}

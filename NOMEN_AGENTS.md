@@ -450,6 +450,39 @@ To wait on several channels: `var set = ChannelSet()`, `const i = ch.add_to(set)
 per channel, then `set.wait()` returns the index of one holding a message
 (`int ! ChannelError`, `.closed` once all are closed and drained).
 
+### Tasks and cancellation
+
+`Thread(f(x)).start()` / `Coroutine(f(x)).start()` return a `Task<T>`.
+`t.result()` returns `T ! Cancelled` (a fallible task's errors join
+`Cancelled` in one set), so handle it like any result: `t.result() !! 0`,
+`t.result()!`, or a `match`. `t.cancel()` asks a task to stop; cancellation
+is cooperative, so task loops check:
+
+```nomen
+func crunch_all = (int n, out int ! Cancelled) {
+	var total = 0
+	for i of 0..n {
+		Task.check_cancelled()!   // fails with .cancelled once cancelled
+		total += i
+	}
+	return total
+}
+
+func watch = (out ! Cancelled) {
+	while true {
+		Console.write_line("tick")
+		Task.sleep_ms(100)!   // sleeps, then fails if the task was cancelled
+	}
+}
+```
+
+- In task code, sleep with `Task.sleep_ms(ms)!`, not `Time.sleep_ms(ms)`:
+  both return early on cancel, but only `Task.sleep_ms` says so.
+- `Task.current_cancelled()` is the plain `bool` poll, for a task with
+  nothing to report (or around waits that don't report, like I/O).
+- The compiler warns on a `while` loop in task code that never checks —
+  fix it with one of the above, don't silence it.
+
 ### Compile-time embedding
 
 ```nomen

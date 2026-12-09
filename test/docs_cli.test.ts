@@ -245,7 +245,13 @@ describe("nomen_agents_doc", () => {
 	const system = get_library(path.resolve("core"));
 	const doc = fs.readFileSync("NOMEN_AGENTS.md", "utf8");
 	const blocks = [...doc.matchAll(/```nomen\n([\s\S]*?)```/g)].map((m) => m[1]);
-	const wanted = ["func describe", "func doubled", "pub func map<U>", "Channel<int>()"];
+	const wanted = [
+		"func describe",
+		"func doubled",
+		"pub func map<U>",
+		"Channel<int>()",
+		"func watch",
+	];
 
 	for (const key of wanted) {
 		test(key, () => {

@@ -216,4 +216,60 @@ pub func main = () {
 		expect(warned_lines(source, UNCANCELLABLE_SLEEP_LOOP_MESSAGE)).toEqual([5]);
 		expect(warned_lines(source)).toEqual([16]);
 	});
+
+	test("a call counts by its result type, not its name", () => {
+		const source = `import System
+
+error StepError {
+	case failed
+	case cancelled
+}
+
+func step = (out ! StepError) {
+	return
+}
+
+func pause = (out ! Cancelled) {
+	return
+}
+
+struct Job {
+	var int n
+	func result = (self, out int) {
+		return self.n
+	}
+}
+
+func reports_own_error = (out ! StepError) {
+	var n = 0
+	while n >= 0 {
+		step()!
+		n += 1
+	}
+}
+
+func reports_cancelled = (out ! Cancelled) {
+	while true {
+		pause()!
+	}
+}
+
+func named_like_a_wait = () {
+	const job = Job(1)
+	var n = 0
+	while n >= 0 {
+		n += job.result()
+	}
+}
+
+pub func main = () {
+	async {
+		var _ = Thread(reports_own_error()).start()
+		var _ = Thread(reports_cancelled()).start()
+		Thread(named_like_a_wait()).start()
+	}
+}
+`;
+		expect(warned_lines(source)).toEqual([40]);
+	});
 });

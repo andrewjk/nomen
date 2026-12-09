@@ -5,21 +5,8 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type WhileLoopNode from "../../nodes/WhileLoopNode.ts";
-
-/**
- * Calls that report cancellation: the explicit checks, and the waits that
- * fail with (or return) a cancelled state. `Task.sleep_ms` reports too; a
- * plain `Time.sleep_ms` and `wait()` only return early, so a loop around
- * them spins on once its task is cancelled.
- */
-const CHECKING_CALLS = new Set([
-	"check_cancelled",
-	"current_cancelled",
-	"receive",
-	"result",
-	"output",
-	"status",
-]);
+import type CheckStatus from "../CheckStatus.ts";
+import { find_mono_enum } from "./enum_mono.ts";
 
 export const UNCANCELLABLE_LOOP_MESSAGE =
 	"This loop runs in a task but never checks for cancellation — add `Task.check_cancelled()!` (or poll `Task.current_cancelled()`)";
@@ -29,19 +16,46 @@ export const UNCANCELLABLE_SLEEP_LOOP_MESSAGE =
 
 export interface UncancellableLoop {
 	loop: WhileLoopNode;
-	/** The loop calls a plain (non-reporting) `sleep_ms` directly. */
+	/** The loop calls a `sleep_ms` that doesn't report (`Time.sleep_ms`) directly. */
 	sleeps: boolean;
 }
 
-/** A call by name, with its receiver's name when it is a `Name.call()`. */
+/** A call by name, with its checked return type's name. */
 interface Call {
 	name: string;
-	receiver?: string;
+	type?: string;
 }
 
-function is_checking_call(c: Call, checking: Set<string>): boolean {
-	if (c.name === "sleep_ms") return c.receiver === "Task";
-	return CHECKING_CALLS.has(c.name) || checking.has(c.name);
+/**
+ * Whether a call notices cancellation. The rule is the call's type, not its
+ * name: a call whose result can fail with a cancellation reports it — the
+ * error is an enum with a `cancelled` case (`Cancelled`, `ChannelError`,
+ * `ProcessError`, ...), or a composed set with such a member. Waits that
+ * return early without saying so (`wait()`, `Time.sleep_ms`) don't count.
+ * `current_cancelled()` is the one name: the `bool` poll says nothing in its
+ * type. A user function that checks inside (`checking`) counts too.
+ */
+function is_checking_call(c: Call, checking: Set<string>, status: CheckStatus): boolean {
+	if (c.name === "current_cancelled" || checking.has(c.name)) return true;
+	return reports_cancellation(c.type, status);
+}
+
+/** The type is a `T ! E` (or unit `! E`) result whose `E` can be a cancellation. */
+function reports_cancellation(type_name: string | undefined, status: CheckStatus): boolean {
+	if (!type_name) return false;
+	const result = find_mono_enum(type_name, status);
+	if (result?.template_name !== "Result" && result?.template_name !== "UnitResult") return false;
+	const error = result.cases.find((c) => c.name === "fail")?.params[0]?.type.name;
+	return error_can_cancel(error, status, 0);
+}
+
+function error_can_cancel(name: string | undefined, status: CheckStatus, depth: number): boolean {
+	if (!name || depth > 4) return false;
+	const error = status.enums.findLast((e) => e.name === name) ?? find_mono_enum(name, status);
+	if (!error) return false;
+	if (error.cases.some((c) => c.name === "cancelled")) return true;
+	// A composed set (`E1, E2`): each case carries a member error enum.
+	return error.cases.some((c) => error_can_cancel(c.params[0]?.type.name, status, depth + 1));
 }
 
 /**
@@ -55,15 +69,18 @@ function is_checking_call(c: Call, checking: Set<string>): boolean {
  *    `Coroutine(f(..))`, `spawn f(..)`, or a spawned lambda) reaches it
  *    through calls by name — the call a spawn wraps runs in the new task,
  *    not in the spawner;
- *  - a loop checks when its condition or body calls a checking call
- *    (CHECKING_CALLS, any receiver) or a user function that does, anywhere
- *    inside it.
+ *  - a loop checks when its condition or body makes a call that reports
+ *    cancellation (by its result type: is_checking_call), or calls a user
+ *    function that does, anywhere inside it.
  *
  * `for` loops are bounded by their range and left alone, and so are counted
  * `while cond; update` loops. Only the outermost unchecked loop of a nest is
  * reported: one check there is the usual fix.
  */
-export default function find_uncancellable_loops(root: BaseNode): UncancellableLoop[] {
+export default function find_uncancellable_loops(
+	root: BaseNode,
+	status: CheckStatus,
+): UncancellableLoop[] {
 	const fns: FunctionNode[] = [];
 	collect_user_functions(root, fns, false);
 	if (fns.length === 0) return [];
@@ -106,7 +123,7 @@ export default function find_uncancellable_loops(root: BaseNode): UncancellableL
 		changed = false;
 		for (const fn of fns) {
 			if (checking.has(fn.name)) continue;
-			if (called_names(fn.statements).some((c) => is_checking_call(c, checking))) {
+			if (called_names(fn.statements).some((c) => is_checking_call(c, checking, status))) {
 				checking.add(fn.name);
 				changed = true;
 			}
@@ -128,7 +145,7 @@ export default function find_uncancellable_loops(root: BaseNode): UncancellableL
 			if (n.node_type === "while") {
 				const loop = n as WhileLoopNode;
 				const calls = loop.update ? [] : loop_calls(loop);
-				if (!loop.update && !calls.some((c) => is_checking_call(c, checking))) {
+				if (!loop.update && !calls.some((c) => is_checking_call(c, checking, status))) {
 					loops.push({ loop, sleeps: calls.some((c) => c.name === "sleep_ms") });
 					continue;
 				}
@@ -196,22 +213,16 @@ function call_name(n: BaseNode): string | undefined {
  */
 function called_names(node: BaseNode | BaseNode[]): Call[] {
 	const spawned = new Set<BaseNode>();
-	const receivers = new Map<BaseNode, string>();
 	walk_body(node, (n) => {
 		const target = spawn_target(n);
 		if (target) spawned.add(target);
-		if (n.node_type === "access") {
-			const access = n as AccessNode;
-			if (access.access?.node_type === "access_func" && access.target?.node_type === "value") {
-				receivers.set(access.access, String((access.target as ValueNode).value));
-			}
-		}
 	});
 	const out: Call[] = [];
 	walk_body(node, (n) => {
 		if (spawned.has(n)) return;
 		if (n.node_type === "func_call" || n.node_type === "access_func") {
-			out.push({ name: (n as unknown as { name: string }).name, receiver: receivers.get(n) });
+			const call = n as unknown as { name: string; type?: { name?: string } };
+			out.push({ name: call.name, type: call.type?.name || undefined });
 		}
 	});
 	return out;

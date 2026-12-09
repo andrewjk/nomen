@@ -580,10 +580,12 @@ to report.
 cancelled task, like `Time.sleep_ms`, and then fails with `Cancelled.cancelled`.
 
 A `while` loop that can run in a task and never checks (directly or through a
-callee) gets a compiler warning (`src/check/utils/cancel_loops.ts`). Only calls
-that report cancellation count: `wait()` and `Time.sleep_ms` return early
-without saying so, so a loop around them spins on; for a `Time.sleep_ms` loop
-the warning suggests `Task.sleep_ms(ms)!`.
+callee) gets a compiler warning (`src/check/utils/cancel_loops.ts`). A call counts
+as a check by its result type: its error can be a cancellation (`Cancelled`,
+an error with a `cancelled` case, or a set holding one), or it is the
+`current_cancelled()` poll. `wait()`, `Time.sleep_ms` and the I/O waits return
+early without saying so, so a loop around them spins on; for a `Time.sleep_ms`
+loop the warning suggests `Task.sleep_ms(ms)!`.
 
 `Task.current_cancelled()` is a runtime query — "which task am I running in?" —
 the same shape as how `return` knows which function to return from. Go's

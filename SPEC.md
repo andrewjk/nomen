@@ -6283,13 +6283,16 @@ t.wait()
 ```
 
 The compiler warns about a `while` loop that can run in a task — a spawned
-function, or anything it calls — when nothing inside the loop checks:
-no `check_cancelled()`, `current_cancelled()` or wait that reports
-cancellation (`receive`, `result`, `Task.sleep_ms`), directly or through a
-function it calls. `wait()` and `Time.sleep_ms` don't count: they return
-early in a cancelled task without saying so, and the loop goes round again.
-When the loop sleeps with `Time.sleep_ms`, the warning suggests
-`Task.sleep_ms(ms)!`. Only the outermost such loop of a nest is reported, and a
+function, or anything it calls — when nothing inside the loop checks, directly or through a function it calls.
+A call checks when its result can fail with a cancellation — its error is
+`Cancelled`, an error with a `cancelled` case (`ChannelError`,
+`ProcessError`, ...), or a set that includes one — which covers
+`check_cancelled()`, `Task.sleep_ms`, `result()`, `receive()` and your own
+`! Cancelled` functions; `current_cancelled()` counts too. `wait()`,
+`Time.sleep_ms` and I/O such as `accept` don't: they return early in a
+cancelled task without saying so, and the loop goes round again — poll
+`current_cancelled()` around them. When the loop sleeps with
+`Time.sleep_ms`, the warning suggests `Task.sleep_ms(ms)!`. Only the outermost such loop of a nest is reported, and a
 counted `while cond; update` loop is treated like a `for` loop and skipped.
 
 A cancelled task that never checks would keep whatever waits for it — its

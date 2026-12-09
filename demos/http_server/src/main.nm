@@ -97,9 +97,10 @@ func handle = (mv HttpConnection conn, Server server) {
 	var _ = server.in_flight.fetch_add(1)
 	// One request after another until the client (or a failed read) closes the
 	// connection. An idle client is dropped after 5 seconds, so a shutdown
-	// never waits long for one.
+	// never waits long for one, and a cancelled server stops between requests
+	// (a read doesn't report cancellation, so the loop polls for it).
 	conn.timeout_ms = 5000
-	while conn.keep_alive() {
+	while conn.keep_alive() && !Task.current_cancelled() {
 		var status = 0
 		var line = ""
 		match conn.read_request() {
@@ -135,9 +136,10 @@ func handle = (mv HttpConnection conn, Server server) {
 // function returns, no connection coroutine is still running.
 func accept_loop = (ref HttpServer listener {}, Server server) {
 	async {
-		while true {
+		while !Task.current_cancelled() {
 			// `accept` parks until a client connects. When `main` cancels this
-			// task, the parked accept wakes and returns a closed socket.
+			// task, the parked accept wakes and returns a closed socket; the
+			// loop's own poll is what says the task was cancelled.
 			var conn = listener.accept()
 			if !conn.is_open() {
 				break
