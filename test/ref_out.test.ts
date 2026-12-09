@@ -234,6 +234,50 @@ pub func main = () {
 		]);
 	});
 
+	test("a borrowing variable re-pointed at a temporary receiver's element is an error", () => {
+		const parsed = parse_program(`import System
+func make_list = (mv out List<string>) {
+	var l = List<string>()
+	l.push("m0".copy())
+	return mv l
+}
+
+pub func main = () {
+	var xs = List<string>()
+	xs.push("x0".copy())
+	var s = xs.at_or(0, "none")
+	for i of 0..2 {
+		s = make_list().at_or(i, "none")
+	}
+	Console.write_line(s)
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"'s' would borrow a temporary that is freed at the end of this block --> '.copy()' the value",
+		]);
+	});
+
+	test("an element of a temporary receiver bound in its own scope runs cleanly", async () => {
+		await build_and_check_output(
+			`import System
+func make_list = (mv out List<string>) {
+	var l = List<string>()
+	l.push("m0".copy())
+	return mv l
+}
+
+pub func main = () {
+	const s = make_list().at_or(0, "none")
+	const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+	Console.write_line("\\{s} \\{filler.length}")
+}
+`,
+			"ref_out_temp_recv",
+			"m0 16",
+			true,
+		);
+	});
+
 	test("the borrowing variable's copy runs cleanly", async () => {
 		await build_and_check_output(
 			`import System

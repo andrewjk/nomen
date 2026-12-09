@@ -1314,3 +1314,13 @@ whether a per-task kill (threads only) is worth having.
   costs a malloc per call for helpers like `func name = (out string) { return
 "x" }`. A lint suggesting `ref out` can't help (nothing to borrow from);
   interning literal returns would.
+
+## A method call through `?.` on a generic struct field doesn't build
+
+`find(1)?.items.contains("e") ?? false`, where `items` is a field declared
+`mv items = List<string>()` on the struct `find` returns, emits an unresolved
+call (`_contains(...)` on a bare `List`, and an undeclared `_chain_N` on
+aarch64), so neither backend links. Any method fails the same way
+(`contains`, `join`, `at_or`). It may be the inferred field type losing its
+type arguments on the null-chain path; a field spelled `mv List<string> items`
+is worth trying first.
