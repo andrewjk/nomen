@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -1845,7 +1846,9 @@ function decl_starts_null(decl: DeclarationNode, status: CheckStatus): boolean {
 	const is_call =
 		value.node_type === "func_call" ||
 		value.node_type === "null_access" ||
-		(value.node_type === "access" && (value as AccessNode).access.node_type === "access_func");
+		(value.node_type === "access" && (value as AccessNode).access.node_type === "access_func") ||
+		// A read after a `?.` hop (`a?.b.c`) is null whenever the chain is.
+		(value.node_type === "access" && has_null_chain((value as AccessNode).target));
 	if (!is_call) return false;
 	// The PRODUCER's type decides: `var string? s = own.copy()` never holds
 	// null, whatever the declared type allows.

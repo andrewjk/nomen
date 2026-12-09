@@ -1,9 +1,11 @@
+import { has_null_chain } from "../../build_common/null_chain.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
 import BaseNode from "../../nodes/BaseNode.ts";
 import CastNode from "../../nodes/CastNode.ts";
+import { clone_type } from "../../nodes/clone_node.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import GroupedNode from "../../nodes/GroupedNode.ts";
@@ -44,7 +46,26 @@ export default function type_from_value_node(node: BaseNode, status: CheckStatus
 			return vn.type?.name ? vn.type : t;
 		}
 		case "access": {
-			return type_from_value_node((node as AccessNode).access, status);
+			const access = node as AccessNode;
+			const t = type_from_value_node(access.access, status);
+			// A read after a `?.` hop (`a?.b.c`) is null whenever the chain is,
+			// so its VALUE is the member's type made nullable. The member node
+			// keeps its declared type: the chain lowering reads a nullable
+			// final member as one more `_has` test. Array members keep their
+			// own nullable-array handling.
+			if (
+				t?.name &&
+				!t.is_nullable &&
+				!t.is_array &&
+				!t.is_view &&
+				access.access.node_type === "access_field" &&
+				has_null_chain(access.target)
+			) {
+				const lifted = clone_type(t);
+				lifted.is_nullable = true;
+				return lifted;
+			}
+			return t;
 		}
 		case "array": {
 			return (node as ArrayValuesNode).type;

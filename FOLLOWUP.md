@@ -1315,13 +1315,11 @@ whether a per-task kill (threads only) is worth having.
 "x" }`. A lint suggesting `ref out` can't help (nothing to borrow from);
   interning literal returns would.
 
-## A bound `a?.b.c` loses its nullability
+## Arithmetic and comparisons accept a nullable chain
 
-`const n = find(1)?.name.length` types `n` as `int`, not `int?`, so
-`n ?? -1` is rejected ("'??' needs a nullable left") and the null path
-yields a plain value. The chain is only nullable where it is consumed
-inline: `??` accepts any left that `has_null_chain`
-(src/check/check_operation_node.ts), but the `access` node after the hop
-keeps the field's own type. The fix is typing a field read after a hop as
-nullable in check_access_node, which changes what both backends must emit
-for every such read.
+`find(1)?.n + 1`, `find(1)?.n > 1` and `find(1)?.n == 2` all check cleanly
+though the chain is `int?` (the same for `a?.b.c` reads). Binding one to a
+non-nullable type is rejected ("may be null"), but an operator takes it as
+its plain member type, so on the null path the operand is whatever the
+lowering yields there. Either reject a nullable operand (`??` it first) or
+define the null result.
