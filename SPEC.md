@@ -1109,6 +1109,13 @@ mv struct Shelf {
 }
 ```
 
+A `ref out` function may lend any of its arguments (`at_or` lends its
+fallback), so a temporary argument (`xs.at_or(5, a + "!")`) lives until the
+end of the block the call is in. A borrowing variable from an outer block
+can't be re-pointed at such a result (`.copy()` it), and a `ref out` body
+can't pass a temporary argument through. Assigning the result to a variable
+or field that owns its string copies it.
+
 A function that forwards a `ref out` call through a plain `out T` gets a
 warning (with a quick fix adding `ref`): it works, but hands back a copy of
 what it most likely meant to lend.

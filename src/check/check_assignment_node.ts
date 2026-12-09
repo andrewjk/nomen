@@ -30,6 +30,7 @@ import {
 	invalidate_element_borrows_of,
 	invalidate_view_borrows_of,
 	is_element_borrow_value,
+	lends_temporary,
 	revert_hoisted_element_borrows,
 } from "./utils/borrow.ts";
 import { is_box_type } from "./utils/box.ts";
@@ -1461,6 +1462,27 @@ export default function check_assignment_node(
 				);
 			}
 		}
+	}
+
+	// A string variable that holds a borrow, re-pointed from an inner scope at
+	// a `ref out` result that may lend a temporary argument (`at_or`'s
+	// fallback): the temporary dies with the inner scope, the variable
+	// doesn't. (An owning variable takes a copy instead, so it is fine.)
+	if (
+		!assign.swap &&
+		!assign.operator &&
+		left_value.borrowed_from !== undefined &&
+		left_value.type?.name === "string" &&
+		!left_value.type.is_array &&
+		left_value.decl_depth !== undefined &&
+		left_value.decl_depth < status.scope_depth &&
+		lends_temporary(assign.right_value)
+	) {
+		add_error(
+			status,
+			`'${left_value.name}' would borrow a temporary that is freed at the end of this block --> '.copy()' the value`,
+			assign.right_value.start,
+		);
 	}
 
 	// Borrow-lifetime check: a borrowed class reference (a variable that holds

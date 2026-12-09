@@ -146,3 +146,151 @@ describe("ref out at run time", () => {
 		);
 	});
 });
+
+/**
+ * `at_or` lends its fallback, so a temporary fallback (`a + "back"`) must not
+ * outlive the scope it was made in. Each program reads a later allocation
+ * after the scope ends, so a dangling borrow shows as wrong output or an
+ * audit stale free.
+ */
+describe("ref out lending a temporary argument", () => {
+	const FILLER = `	const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+	Console.write_line("\\{s} \\{filler.length}")`;
+
+	const runs: [string, string, string][] = [
+		[
+			"an owning variable assigned in an inner block takes a copy",
+			`	var xs = List<string>()
+	var s = "init".copy()
+	const a = "fall".copy()
+	if xs.length == 0 {
+		s = xs.at_or(5, a + "back")
+	}
+${FILLER}`,
+			"fallback 16",
+		],
+		[
+			"an owning variable assigned in a loop takes a copy each iteration",
+			`	var xs = List<string>()
+	var s = "init".copy()
+	for i of 0..3 {
+		s = xs.at_or(5, "v\\{i}")
+	}
+${FILLER}`,
+			"v2 16",
+		],
+		[
+			"a temporary bound in its own scope lives as long as the binding",
+			`	var xs = List<string>()
+	const a = "fall".copy()
+	const s = xs.at_or(5, a + "back")
+${FILLER}`,
+			"fallback 16",
+		],
+		[
+			"a field store takes a copy",
+			`	var xs = List<string>()
+	var h = Holder()
+	const a = "fall".copy()
+	if xs.length == 0 {
+		h.name = xs.at_or(5, a + "back")
+	}
+	const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+	Console.write_line("\\{h.name} \\{filler.length}")`,
+			"fallback 16",
+		],
+	];
+
+	runs.forEach(([name, body, expected], i) => {
+		test(name, async () => {
+			const source = `import System
+mv struct Holder {
+	mv name = "n".copy()
+}
+
+pub func main = () {
+${body}
+}
+`;
+			await build_and_check_output(source, `ref_out_temp_${i}`, expected, true);
+		});
+	});
+
+	test("a borrowing variable re-pointed at a temporary from an inner block is an error", () => {
+		const parsed = parse_program(`import System
+pub func main = () {
+	var xs = List<string>()
+	xs.push("x0".copy())
+	var s = xs.at_or(0, "none")
+	const a = "fall".copy()
+	if xs.length == 1 {
+		s = xs.at_or(5, a + "back")
+	}
+	Console.write_line(s)
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"'s' would borrow a temporary that is freed at the end of this block --> '.copy()' the value",
+		]);
+	});
+
+	test("the borrowing variable's copy runs cleanly", async () => {
+		await build_and_check_output(
+			`import System
+pub func main = () {
+	var xs = List<string>()
+	xs.push("x0".copy())
+	var s = xs.at_or(0, "none").copy()
+	const a = "fall".copy()
+	if xs.length == 1 {
+		s = xs.at_or(5, a + "back").copy()
+	}
+	const filler = "zzzzzzzz".copy() + "zzzzzzzz"
+	Console.write_line("\\{s} \\{filler.length}")
+}
+`,
+			"ref_out_temp_copy",
+			"fallback 16",
+			true,
+		);
+	});
+
+	test("a ref out body passing a temporary argument through is an error", () => {
+		const parsed = parse_program(
+			SHELF(`	mv name = "shelf".copy()
+
+	func first = (self, ref out string) {
+		return self.titles.at_or(0, self.name + "!")
+	}`),
+		);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"'first' is declared 'ref out' but may lend a temporary argument here, which is freed when 'first' returns --> pass a field or parameter, or declare 'out string' to hand over a copy",
+		]);
+	});
+
+	test("a user ref out function lending a temporary in an inner block, into an owning variable", async () => {
+		await build_and_check_output(
+			`import System
+func pick = (string a, string b, ref out string) {
+	if a.length > b.length {
+		return a
+	}
+	return b
+}
+
+pub func main = () {
+	var s = "init".copy()
+	const x = "ab".copy()
+	if x.length > 0 {
+		s = pick(x + "cd", "z")
+	}
+	const filler = "qqqqqqqq".copy() + "qqqqqqqq"
+	Console.write_line("\\{s} \\{filler.length}")
+}
+`,
+			"ref_out_temp_user",
+			"abcd 16",
+			true,
+		);
+	});
+});
