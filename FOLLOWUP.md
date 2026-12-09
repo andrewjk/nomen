@@ -1158,33 +1158,11 @@ labeled jump must run the destroys of every scope it leaves, not just the
 innermost loop's. Small on its own; if loop values (previous section) land,
 `break outer value` should work too.
 
-## Errors in generic bodies don't name the call that caused them
-
-A type argument that doesn't fit a generic function is reported inside the
-body, with nothing pointing at the call:
-
-```
-func describe_all<T> = (T a, T b, out string) {
-    return a.to_string() + ", " + b.to_string()
-}
-
-describe_all(Cat(), Cat())   // the bad call (line 13)
-```
-
-reports `Function not found: Cat.to_string` at line 8 only. In a large or
-agent-written program that sends the reader to the wrong place (Renato
-Athaydes, "Zig comptime: does anything come close?", makes the same point
-about Zig vs Rust). Errors raised while checking a specialized generic body
-should carry a note naming the instantiation, e.g. `note: instantiated with
-T = Cat at main.nm:13:24` — the pattern `#for` already uses ("note: spawned
-by '#for' at …"). Nested instantiations should chain the notes. Small, and
-it helps every generic, bounded or not.
-
 ## Trait bounds on generic function type parameters
 
 Only struct type parameters may carry trait bounds (docs/GENERICS.md); a
 generic function's `T` is unconstrained, so a misfit surfaces inside the
-body (previous section). Allowing `func describe_all<T: Stringable> = ...`
+body, with only an "instantiated with" note pointing at the call. Allowing `func describe_all<T: Stringable> = ...`
 would check conformance at the call ("Cat does not conform to Stringable",
 at the call site) and check the body against the trait's methods once,
 independent of any instantiation. Reuses the struct-parameter bound check;

@@ -4088,7 +4088,7 @@ function specialize_function(
 		comptime_type_bindings: function_type_bindings,
 	};
 
-	check_function_node(cloned, root_status);
+	check_instantiation(cloned, root_status, call_node, substitution);
 
 	return (
 		(root_for_memo.statements.findLast(
@@ -4771,8 +4771,31 @@ export function specialize_method(
 		arch: status.arch,
 		comptime_type_bindings: method_type_bindings,
 	};
-	check_function_node(cloned, root_status);
+	check_instantiation(cloned, root_status, call_node, substitution);
 	return cloned;
+}
+
+/**
+ * Check a specialized generic body, then tag every error it raised with the
+ * call that instantiated it and the bindings (`T = Cat`). An error inside a
+ * generic body otherwise points only at the body, which may be far from the
+ * call that caused it. Nested instantiations add one entry per level,
+ * innermost first, as the checks unwind.
+ */
+function check_instantiation(
+	cloned: FunctionNode,
+	root_status: CheckStatus,
+	call_node: FunctionCallNode,
+	substitution: Map<string, string>,
+): void {
+	const before = root_status.errors.length;
+	check_function_node(cloned, root_status);
+	if (root_status.errors.length === before) return;
+	const bindings = [...substitution].map(([name, type]) => `${name} = ${type}`).join(", ");
+	for (let i = before; i < root_status.errors.length; i++) {
+		const error = root_status.errors[i];
+		(error.instantiated ??= []).push({ at: call_node.start, with: bindings });
+	}
 }
 
 /**

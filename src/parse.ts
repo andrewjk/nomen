@@ -887,6 +887,15 @@ function format_errors(source: string, errors: CompileError[], root: RootNode) {
 				},
 			});
 		}
+		for (const inst of e.instantiated ?? []) {
+			spots.push({
+				offset: inst.at,
+				set: (l, c) => {
+					inst.line = l;
+					inst.column = c;
+				},
+			});
+		}
 	}
 	spots.sort((a, b) => a.offset - b.offset);
 	let line = 1;

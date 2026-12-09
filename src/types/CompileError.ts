@@ -17,6 +17,14 @@ export default interface CompileError {
 	spawned_line?: number;
 	spawned_column?: number;
 	/**
+	 * When the error was raised while checking a specialized generic body,
+	 * the calls that instantiated it, innermost first: each call's source
+	 * offset and its bindings (`T = Cat`). `line`/`column` are filled in
+	 * alongside the primary position and rendered as "instantiated with"
+	 * notes, so the reader can find the call that caused the error.
+	 */
+	instantiated?: { at: number; with: string; line?: number; column?: number }[];
+	/**
 	 * Structured editor edit. Two families: declared-field-set diagnostics
 	 * (FIELD_EFFECTS.md — add or extend the field set (`{ … }`) on a `ref`
 	 * parameter), and ownership-spelling diagnostics (insert or rewrite the

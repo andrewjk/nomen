@@ -126,12 +126,21 @@ function render_messages(
 			message.spawned_line !== undefined
 				? ` note: spawned by '#for' at ${locate(message.spawned_line).rel_path}:${locate(message.spawned_line).file_line}:${Math.max(1, message.spawned_column ?? 1)}`
 				: "";
+		// An error inside a specialized generic body names the call(s) that
+		// instantiated it, innermost first.
+		const instantiation_notes = (message.instantiated ?? [])
+			.filter((inst) => inst.line !== undefined)
+			.map((inst) => {
+				const at = locate(inst.line!);
+				return ` note: instantiated with ${inst.with} at ${at.rel_path}:${at.file_line}:${Math.max(1, inst.column ?? 1)}`;
+			});
 
 		blocks.push(
 			[
 				`${severity}: ${message.message}`,
 				` File: ${rel_path}:${file_line}:${col}`,
 				...(note ? [note] : []),
+				...instantiation_notes,
 				`${gutter} |`,
 				`${file_line} | ${display_line}`,
 				`${gutter} | ${" ".repeat(visual_start(line_text, col))}${squiggle}`,
