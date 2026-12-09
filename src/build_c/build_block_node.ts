@@ -1,6 +1,6 @@
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
-import { has_return_statement } from "../build_common/string_return_analysis.ts";
+import { function_returns_owned } from "../build_common/string_return_analysis.ts";
 import { SIMPLE_TYPES } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
@@ -489,21 +489,16 @@ function gather_structs(block: BlockNode, status: BuildStatus) {
 
 function gather_heap_returning_functions(block: BlockNode, status: BuildStatus) {
 	if (!status.heap_returning_functions) status.heap_returning_functions = new Set();
-	// The C backend strdup's EVERY string return before handing it to the
-	// caller: literals (`return "x"` → strdup), borrowed field accesses
-	// (`return self.name` → strdup), method/func calls already produce a
-	// fresh heap string, and match/switch/if returns are strdup'd too (see
-	// build_return_node). So any path through a string-returning function
-	// transfers ownership of a heap string to the caller — register the
-	// function unconditionally. (The precise borrow-vs-owned classification
-	// exists in build_common/string_return_analysis.ts and is stamped on the
-	// FunctionNode (`returns_string_borrow`); the C backend's boundary-strdup
-	// contract makes every return owned regardless, so it is not consulted
-	// here.)
+	// Ownership of a string return is the SIGNATURE's: every `string` return
+	// hands the caller an owned heap string — the return boundary strdup's
+	// literals, field borrows and `ref out` call results (see
+	// build_return_node) — except a `ref out string` function's, which lends
+	// a borrow (build_common/string_return_analysis.ts).
 	const visit = (func: FunctionNode) => {
-		if (func.return_type?.name === "string" && func.name && has_return_statement(func)) {
-			func.returns_string_borrow = false;
-			status.heap_returning_functions!.add(c_function_name(emission_label(func)));
+		if (func.return_type?.name === "string" && func.name) {
+			const owned = function_returns_owned(func);
+			func.returns_string_borrow = !owned;
+			if (owned) status.heap_returning_functions!.add(c_function_name(emission_label(func)));
 		}
 		for (const stmt of func.statements ?? []) {
 			if (is_function_node(stmt)) visit(stmt as FunctionNode);
@@ -511,7 +506,7 @@ function gather_heap_returning_functions(block: BlockNode, status: BuildStatus) 
 	};
 	const visit_method = (struct_name: string, func: FunctionNode) => {
 		if (func.return_type?.name !== "string" || !func.name) return;
-		if (has_return_statement(func)) {
+		if (function_returns_owned(func)) {
 			const method_c_name = func.name.replace(/#/g, "");
 			status.heap_returning_functions!.add(`${struct_name}_${method_c_name}`);
 		}

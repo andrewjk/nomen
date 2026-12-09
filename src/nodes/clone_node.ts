@@ -140,6 +140,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 				n.is_static,
 			);
 			c.is_func_param = n.is_func_param;
+			c.borrow_return = n.borrow_return;
 			c.type_args = n.type_args?.map(clone_type);
 			c.param_names = n.param_names?.slice();
 			c.ref_param_indices = n.ref_param_indices?.slice();
@@ -208,6 +209,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.variadic_param_index = n.variadic_param_index;
 			c.mangled_name = n.mangled_name;
 			c.owned_return = n.owned_return;
+			c.borrow_return = n.borrow_return;
 			c.nullable_param_indices = n.nullable_param_indices?.slice();
 			c.view_param_indices = n.view_param_indices?.slice();
 			c.return_bounds = n.return_bounds
@@ -549,6 +551,8 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.return_type_start = n.return_type_start;
 			c.params_end = n.params_end;
 			c.out_end = n.out_end;
+			c.out_start = n.out_start;
+			c.return_slot_start = n.return_slot_start;
 			c.out_has_contract = n.out_has_contract;
 			c.is_static = n.is_static;
 			c.scope = n.scope;
@@ -556,6 +560,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.return_constraint = n.return_constraint ? clone_node(n.return_constraint) : undefined;
 			c.length_effects = n.length_effects?.map((e) => clone_node(e) as AssignmentNode);
 			c.returns_move = n.returns_move;
+			c.returns_borrow = n.returns_borrow;
 			c.foreign_copies_return = n.foreign_copies_return;
 			// The `T ! E` spelling's lifting (bare `return value`, `.case`
 			// shorthand into the fail side, unit fall-through) must survive

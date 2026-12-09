@@ -89,14 +89,14 @@ pub mv struct Graph<T>: Enumerable {
 	/**
 	 * The value of node 0. The graph must be provably non-empty.
 	 **/
-	pub func first = (self: self.node_count > 0, out T) {
+	pub func first = (self: self.node_count > 0, ref out T) {
 		return self.values.load(0)
 	}
 
 	/**
 	 * The value of node `idx`. The index must be provably within `[0, node_count)`.
 	 **/
-	pub func at = (self, int idx: idx >= 0 && idx < self.node_count, out T) {
+	pub func at = (self, int idx: idx >= 0 && idx < self.node_count, ref out T) {
 		return self.values.load(idx)
 	}
 

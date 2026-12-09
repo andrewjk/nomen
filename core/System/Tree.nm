@@ -93,21 +93,21 @@ pub mv struct Tree<T>: Enumerable {
 	/**
 	 * The value of node 0. The tree must be provably non-empty.
 	 **/
-	pub func first = (self: self.count > 0, out T) {
+	pub func first = (self: self.count > 0, ref out T) {
 		return self.values.load_int(0)
 	}
 
 	/**
 	 * The value of node `idx`. The index must be provably within `[0, count)`.
 	 **/
-	pub func at = (self, int idx: idx >= 0 && idx < self.count, out T) {
+	pub func at = (self, int idx: idx >= 0 && idx < self.count, ref out T) {
 		return self.values.load_int(idx)
 	}
 
 	/**
 	 * The value of node `idx`, or `fallback` when `idx` is out of range.
 	 **/
-	pub func at_or = (self, int idx, T fallback, out T) {
+	pub func at_or = (self, int idx, T fallback, ref out T) {
 		if idx >= 0 && idx < self.count {
 			return self.at(idx)
 		}
@@ -117,7 +117,7 @@ pub mv struct Tree<T>: Enumerable {
 	/**
 	 * The value of node `idx`. Panics when `idx` is out of range.
 	 **/
-	pub func at_or_panic = (self, int idx, out T) {
+	pub func at_or_panic = (self, int idx, ref out T) {
 		if idx >= 0 && idx < self.count {
 			return self.at(idx)
 		}

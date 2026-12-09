@@ -279,16 +279,16 @@ Console.write_line("\\{b?.x ?? -1} \\{c?.x ?? -1}")
 	"-1 7\n",
 );
 
-// A string element read is an owned copy, not a borrow: it outlives the
-// element's removal (the audit runtime would flag a shared buffer as a
-// double free), so it needs no invalidation.
+// A string element read is a `ref out` borrow of the container: a copy of
+// it outlives the element's removal (the audit runtime would flag a shared
+// buffer as a double free).
 run(
 	"string_read_outlives_removal",
 	`
 func run = () {
 	var names = List<string>()
 	names.push("x".copy())
-	const a = names.at_or_panic(0)
+	const a = names.at_or_panic(0).copy()
 	names.remove_at_or_panic(0)
 	var tags = List<string?>()
 	tags.push("y".copy())
@@ -296,7 +296,7 @@ func run = () {
 	tags.remove_at_or_panic(0)
 	var m = Map<int, string>()
 	m.set(1, "z".copy())
-	const c = m.get_or_panic(1)
+	const c = m.get_or_panic(1).copy()
 	m.remove(1)
 	Console.write_line("\\{a} \\{b ?? ""} \\{c}")
 }

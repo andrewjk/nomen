@@ -46,7 +46,7 @@ pub struct Array<T>: Viewable {
 	// backends (docs/CORE_RAW.md roadmap item 2). `self[index]` lowers to the
 	// element base each backend already uses for Array receivers (C skips the
 	// struct header; aarch64's receiver IS the first element).
-	pub inline func at = (self, int index: index >= 0 && index < self.length, out T) {
+	pub inline func at = (self, int index: index >= 0 && index < self.length, ref out T) {
 		unsafe {
 			return self[index]
 		}
@@ -55,7 +55,7 @@ pub struct Array<T>: Viewable {
 	/**
 	 * The first element. The array must be provably non-empty.
 	 **/
-	pub func first = (self: self.length > 0, out T) {
+	pub func first = (self: self.length > 0, ref out T) {
 		unsafe {
 			return self[0]
 		}
@@ -212,7 +212,7 @@ pub struct Array<T>: Viewable {
 	// receiver conventions for Array receivers (first-element pointer on
 	// aarch64, struct Array_<T>* on C) are passed through unchanged, and the
 	// bodies read self.length / self.at through them.
-	pub func at_or = (self, int index, T fallback, out T) {
+	pub func at_or = (self, int index, T fallback, ref out T) {
 		if index >= 0 && index < self.length {
 			return self.at(index)
 		}
@@ -222,7 +222,7 @@ pub struct Array<T>: Viewable {
 	/**
 	 * The element at `index`. Panics when `index` is outside `[0, length)`.
 	 **/
-	pub func at_or_panic = (self, int index, out T) {
+	pub func at_or_panic = (self, int index, ref out T) {
 		if index >= 0 && index < self.length {
 			return self.at(index)
 		}
@@ -233,7 +233,7 @@ pub struct Array<T>: Viewable {
 	 * The element at `index`, or `null` when `index` is out of range
 	 * (`arr.at_or_null(i) ?? fallback`).
 	 **/
-	pub func at_or_null = (self, int index, out T?) {
+	pub func at_or_null = (self, int index, ref out T?) {
 		if index >= 0 && index < self.length {
 			return self.at(index)
 		}

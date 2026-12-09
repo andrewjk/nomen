@@ -356,6 +356,9 @@ export default function check_function_call(
 	// before anything reads the arguments by position.
 	if (!bind_named_args(node, func, status)) return false;
 	set_resolved_function(node, func);
+	// A `ref out T` callee lends its result: the one signal every backend's
+	// ownership classification reads (never the method's name or body).
+	if (func.returns_borrow) node.borrow_return = true;
 	lint_regex_entry_pattern(node, func, status);
 	lint_deprecated_call(node, func, status);
 	// A nullable or array type argument's instantiation binds `T` to a wrapper

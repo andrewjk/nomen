@@ -6,7 +6,7 @@ import IfElseNode from "../nodes/IfElseNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import SwitchNode from "../nodes/SwitchNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { is_call_site_borrow_accessor } from "./string_return_analysis.ts";
+import { call_returns_borrow } from "./string_return_analysis.ts";
 
 // Collect string variable names that are reassigned a freshly-allocated heap
 // string somewhere in the function body (including inside loops/branches).
@@ -190,7 +190,7 @@ function is_fresh_heap_string(node: BaseNode | undefined): boolean {
 		const access = (node as AccessNode).access;
 		if (access.node_type !== "access_func") return false;
 		const fn = access as AccessFunctionCallNode;
-		return !is_call_site_borrow_accessor(fn.name);
+		return !call_returns_borrow(fn);
 	}
 	return false;
 }

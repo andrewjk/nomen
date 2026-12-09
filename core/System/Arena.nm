@@ -153,7 +153,7 @@ pub mv struct Arena<T> {
 	 * The value `handle` names. Panics on a stale handle (use-after-free is a
 	 * bug, not a case — use `is_valid` / `get_or` when absence is expected).
 	 **/
-	pub func get = (self, ArenaRef<T> handle, out T) {
+	pub func get = (self, ArenaRef<T> handle, ref out T) {
 		if !self.is_valid(handle) {
 			panic("arena: get of a stale handle")
 		}
@@ -163,7 +163,7 @@ pub mv struct Arena<T> {
 	/**
 	 * The value `handle` names, or `fallback` when the handle is stale.
 	 **/
-	pub func get_or = (self, ArenaRef<T> handle, T fallback, out T) {
+	pub func get_or = (self, ArenaRef<T> handle, T fallback, ref out T) {
 		if !self.is_valid(handle) {
 			return fallback
 		}

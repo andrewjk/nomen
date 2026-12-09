@@ -216,6 +216,16 @@ var Elephant cur = list.at(0)        // cur is a borrowed reference — NOT free
 > are likewise rooted at the receiver's lifetime and can't outlive it.
 > (`list.pop()` is a `mv out T` — an owned return — so it can escape freely.)
 
+**The return slot decides a call result's ownership** (SPEC, "Returned
+Ownership"). `ref out T` lends: the result is a borrow of the receiver (or a
+parameter), never freed by the caller, and invalidated by a mutation of its
+owner — strings included. Plain `out T` and `mv out T` are owned: the caller
+frees the result, and a plain `out` body's borrowed return paths (a field, a
+parameter, a literal) are copied at the return site. Callers read only the
+signature (the checker stamps `borrow_return` on the call), never the callee's
+body or name. The container accessors (`at`, `at_or`, `first`, `get`,
+`get_or`, `load`, …) are declared `ref out`.
+
 #### Ownership Transfer with `mv`
 
 The `mv` keyword explicitly transfers ownership. It works in three positions:

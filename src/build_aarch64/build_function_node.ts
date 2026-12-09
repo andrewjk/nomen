@@ -219,6 +219,10 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 
 	const old_function_name = status.current_function_name;
 	status.current_function_name = emission_label(node);
+	// The body's own FunctionNode (its `ref out` return contract is read at
+	// the return boundary — current_function_returns_borrow).
+	const old_current_function = status.current_function;
+	status.current_function = node;
 	// Closures are only reachable through a descriptor, so their string
 	// returns must be uniformly heap-owned (build_return_node normalizes
 	// borrows when this is set). Save/restore around the body build.
@@ -1661,6 +1665,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.heap_cleanup_stack = old_heap_cleanup_stack;
 	status.trait_class_frames = old_trait_class_frames;
 	status.current_function_name = old_function_name;
+	status.current_function = old_current_function;
 	status.current_function_is_closure = old_is_closure;
 	status.stack_size = old_stack_size;
 	status.stack_offsets = old_stack_offsets;

@@ -1,12 +1,8 @@
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
-import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
-import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type TraitNode from "../nodes/TraitNode.ts";
-import Type from "../nodes/Type.ts";
-import { mono_type_name } from "./mono_name.ts";
 
 /**
  * The type tables the string-return analysis needs. Both backends'
@@ -20,172 +16,124 @@ export interface StringAnalysisTable {
 	heap_returning_functions?: Set<string>;
 }
 
-const EMPTY_SET: Set<string> = new Set();
-
 /**
- * The container/buffer BORROW accessor family — method calls that return a
- * view into the receiver's existing storage rather than a fresh value:
- * `.at(i)`, `.at_or(i, fallback)` (it returns `self.at(i)` — or the caller's
- * OWN fallback temp), `.at_or_panic(i)` (the trapping `at`), `.first()`,
- * `.slice(...)`, `.get_or(...)` / `.get_or_panic(...)` (they return
- * `self.values.load(idx)` — or the caller's own fallback temp), and the
- * backing Buffer slot-load primitive `load_T`. A `mv out T` accessor
- * (`owned_return`, e.g. `pop` / `move_T`) relinquishes the slot and is NOT
- * in this family — and neither is plain `.get(...)`: user code defines
- * owning `get` methods, so the declaration-side gates admit the library
- * containers' `get` by receiver type (is_library_container_get).
+ * Whether `func` is declared `ref out T`: it lends the caller a borrow of
+ * storage its `self` (or a `ref` parameter) owns. This is the one ownership
+ * signal for returns — a plain `out T` is always owned (a borrowed return
+ * path is copied at the return), and `mv out T` moves storage out. Never the
+ * function's name or the shape of its body.
  */
-export function is_container_borrow_accessor_name(name: string): boolean {
-	return (
-		name === "at" ||
-		name === "at_or" ||
-		name === "at_or_panic" ||
-		name === "at_or_null" ||
-		name === "first" ||
-		name === "slice" ||
-		name === "get_or" ||
-		name === "get_or_panic" ||
-		name === "load" ||
-		// StableList's directory-chunk load (the stable-address container): the tail half of
-		// its `at` — a slot borrow exactly like `load`, routed through the
-		// chunk directory. In the family so a two-branch `at` (chunk 0 via
-		// `load`, later chunks via `load_tail`) classifies as a borrow on
-		// BOTH branches — a heap join would make the desugared `for of`
-		// binding free the slot's pointer.
-		name === "load_tail"
-	);
+export function function_returns_borrow(func: { returns_borrow?: boolean } | undefined): boolean {
+	return !!func?.returns_borrow;
 }
 
 /**
- * Whether `node` (an access expression) is a plain `.get(k)` on a LIBRARY
- * container value — the same slot byte-load its `get_or`/`get_or_panic`
- * siblings are (zero-value on miss, a slot borrow otherwise). Plain `get`
- * cannot join the NAME-based borrow accessor family: user code freely
- * defines owning `get` methods (a generic trait's `func get = (self,
- * out T)` notably), and the family also gates string-return heapness at
- * aarch64 trait-dispatch sites. The declaration-side gates (the B1 strdup
- * repair and the receiver-carrier stamp) admit it by RECEIVER TYPE instead.
+ * Whether the function whose body is being built is declared `ref out T`.
+ * Struct methods resolve through `current_struct` (monomorphized clones keep
+ * the flag); free functions through `current_function`.
  */
-export function is_library_container_get(node: unknown): boolean {
-	const access = node as
+export function current_function_returns_borrow(status: {
+	current_struct?: StructNode;
+	current_function_name?: string;
+	current_function?: FunctionNode;
+}): boolean {
+	const name = status.current_function_name;
+	if (status.current_struct && name) {
+		const m = status.current_struct.functions.find((f) => f.name === name);
+		if (m) return function_returns_borrow(m as FunctionNode);
+	}
+	return function_returns_borrow(status.current_function);
+}
+
+/**
+ * Whether a call expression produces a BORROW: its callee is declared
+ * `ref out T` (the checker stamps `borrow_return` on the call). Accepts the
+ * `access` wrapper (`xs.at(i)`), the bare `access_func`, or a `func_call`.
+ */
+export function call_returns_borrow(node: unknown): boolean {
+	const n = node as
 		| {
 				node_type?: string;
-				access?: { node_type?: string; name?: string };
-				target?: { type?: { name?: string; is_view?: boolean; is_array?: boolean } };
+				borrow_return?: boolean;
+				owned_return?: boolean;
+				access?: { node_type?: string; borrow_return?: boolean; owned_return?: boolean };
 		  }
 		| undefined;
-	if (!access || access.node_type !== "access") return false;
-	const inner = access.access;
-	if (!inner || inner.node_type !== "access_func" || inner.name !== "get") return false;
-	const recv = access.target?.type;
-	if (!recv?.name || recv.is_view || recv.is_array) return false;
-	return (
-		recv.name === "Map" ||
-		recv.name === "List" ||
-		recv.name === "Buffer" ||
-		recv.name === "StableList" ||
-		recv.name === "HandleBuffer" ||
-		// Arena<T>: `get` is `self.values.load(handle.index)` — the same slot
-		// byte-load (the mv value-struct `load` keeps its string fields
-		// borrowed from the slot), admitted by receiver type for the same
-		// reason as the containers above.
-		recv.name === "Arena" ||
-		/^(Map|List|Buffer|StableList|HandleBuffer|Arena)_/.test(recv.name)
-	);
+	if (!n || typeof n !== "object") return false;
+	if (n.node_type === "access") {
+		const acc = n.access;
+		return acc?.node_type === "access_func" && !!acc.borrow_return && !acc.owned_return;
+	}
+	if (n.node_type === "access_func" || n.node_type === "func_call") {
+		return !!n.borrow_return && !n.owned_return;
+	}
+	return false;
 }
 
 /**
- * Whether `fn_name` is one of the borrow accessors whose CALL SITES treat
- * the string result as a non-owned borrow (mirroring the C backend's
- * `is_string_borrow`, which recognizes exactly `.at`/`.first`). Inside such
- * a function's own body a returned container borrow stays a borrow; inside
- * any other function it is normalized into an owned copy at the return
- * site (see build_return_node), so it counts as owned for classification.
+ * Whether a join arm PRODUCES its value — a call whose fresh result
+ * transfers to the consumer — rather than aliasing storage (a variable or
+ * field read, a literal, or a `ref out` call's borrow), which the join must
+ * copy to own.
  */
-export function is_call_site_borrow_accessor(fn_name: string | undefined): boolean {
-	// `load` is the backing Buffer slot-load primitive (the low-level `at`):
-	// its string result is a BORROW of the slot, exactly like `at`/`first` —
-	// the aarch64 backend already classifies it through
-	// `is_container_borrow_accessor_name` (which includes it), so the C
-	// call-site rule must match or a `var v = buf.load(i)` local is freed
-	// (freeing the slot's buffer the container still owns).
-	return fn_name === "at" || fn_name === "first" || fn_name === "load";
+export function is_producer_call(node: unknown): boolean {
+	return is_call_expression(node) && !call_returns_borrow(node);
+}
+
+/** Whether `node` is a call (free or method) — evaluated once, whatever it returns. */
+export function is_call_expression(node: unknown): boolean {
+	const n = node as { node_type?: string; access?: { node_type?: string } } | undefined;
+	if (!n) return false;
+	return (
+		n.node_type === "func_call" ||
+		(n.node_type === "access" && n.access?.node_type === "access_func")
+	);
 }
 
 /**
  * STRUCT_PLAN_3 B1 cutover: whether `decl` is the checker-hoisted `_recv_N`
- * RECEIVER CARRIER of a container borrow accessor (`xs.at(i).text` hoists
- * `var _recv_N = xs.at(i)` so the loaded element's heap resources get a
- * scope-exit destroy). The carrier is an EXPRESSION-TEMP consumer, not a
- * binding: it keeps the slot's alias, so it must NOT take the mv
- * binding's strdup and its scope-exit destroy must not free the aliased
- * string fields — a `return _recv_N.field` (a view) hands the caller a pair
- * the carrier's own cleanup would free. Both backends' declaration strdup
- * and destroy walks skip it (the pre-B1 "expression temps reclaim nothing"
- * convention; a load_T's deep-copied CONTAINER fields leak per expression
- * use — the documented bounded posture).
+ * RECEIVER CARRIER of a borrowing (`ref out`) accessor (`xs.at(i).text`
+ * hoists `var _recv_N = xs.at(i)` so the loaded element's heap resources get
+ * a scope-exit destroy). The carrier is an EXPRESSION-TEMP consumer, not a
+ * binding: it keeps the slot's alias, so it must NOT take the mv binding's
+ * strdup and its scope-exit destroy must not free the aliased string fields
+ * — a `return _recv_N.field` (a view) hands the caller a pair the carrier's
+ * own cleanup would free. Both backends' declaration strdup and destroy
+ * walks skip it.
  */
 export function is_borrow_accessor_carrier(decl: { name?: string; value?: unknown }): boolean {
 	if (!decl.name?.startsWith("_recv_")) return false;
-	const value = decl.value as
-		| { node_type?: string; access?: { node_type?: string; name?: string; owned_return?: boolean } }
-		| undefined;
-	if (value?.node_type !== "access" || value.access?.node_type !== "access_func") return false;
-	if (value.access.owned_return) return false;
-	// Plain `.get(k)` on a library container is the same slot borrow (see
-	// is_library_container_get for why it cannot join the name family) — its
-	// carriers were stranded outside this check and took the generic
-	// owning-struct teardown, freeing the slot's aliased string fields.
-	return (
-		is_container_borrow_accessor_name(value.access.name ?? "") || is_library_container_get(value)
-	);
+	const value = decl.value as { node_type?: string } | undefined;
+	return value?.node_type === "access" && call_returns_borrow(value);
 }
 
 /**
- * Whether `node` is a container/buffer borrow accessor CALL (an
- * `access_func` named `.at`/`.first`/`.slice`/`load_T` without
- * `owned_return`) — the value it produces is a borrow of the receiver's
- * storage, not a fresh allocation.
+ * Whether `node` is a method call whose callee is declared `ref out T` — the
+ * value it produces is a borrow of the receiver's storage, not a fresh
+ * allocation.
  */
 export function is_container_borrow_access(node: any): boolean {
-	return (
-		!!node &&
-		node.node_type === "access" &&
-		node.access?.node_type === "access_func" &&
-		!node.access.owned_return &&
-		is_container_borrow_accessor_name(node.access.name)
-	);
+	return !!node && node.node_type === "access" && call_returns_borrow(node);
 }
 
 /**
- * Whether a value node denotes a BORROWED string — a pointer into storage the
- * receiver does not own (an array element accessed via `.at()`/`.first()`, or
- * `init.args.at(n)` which points into the C runtime's `argv`). Borrowed
- * strings must NOT be freed by auto_free or by reassignment: freeing them
- * reclaims memory owned by the container (or argv), crashing with
- * "pointer being freed was not allocated". A method with `owned_return`
- * (`mv out T`) produces a fresh allocation, not a borrow, so it remains
- * owned. This is the C backend's per-expression borrow test; it is defined
- * here so the accessor-name rule has exactly one source (the aarch64
- * backend's heap-string ownership tracking classifies through the same
- * `.at`/`.first` call-site rule via `is_call_site_borrow_accessor`).
+ * Whether a value node denotes a BORROWED string — a call whose callee is
+ * declared `ref out` (a container element, `init.args.at(n)` pointing into
+ * argv, …). Borrowed strings must NOT be freed by auto_free or by
+ * reassignment: freeing them reclaims memory the owner still holds.
  */
 export function is_string_borrow(node: BaseNode | undefined): boolean {
-	if (!node || node.node_type !== "access") return false;
-	const access = (node as AccessNode).access;
-	if (access.node_type !== "access_func") return false;
-	const func = access as AccessFunctionCallNode;
-	return is_call_site_borrow_accessor(func.name) && !func.owned_return;
+	if (!node) return false;
+	if (node.node_type !== "access" && node.node_type !== "func_call") return false;
+	return call_returns_borrow(node);
 }
 
 /**
  * Whether `target` (the receiver of a `.to_string()` call) is a `view string`
  * VALUE — a named view local/param (the checker stamps variable references
  * with the declared type, and substitute_type preserves `is_view` across
- * monomorphization) or an inline `.slice(...)` chain (a slice call always
- * produces a view, even when its cached type lost the modifier). Such a call
- * MATERIALIZES a fresh owned heap copy (malloc + memcpy), unlike
- * `to_string` on an owned string (the `string_to_string` identity).
+ * monomorphization) or a call declared `out view T` (`.slice(...)`). Such a
+ * call MATERIALIZES a fresh owned heap copy (malloc + memcpy).
  */
 export function is_view_materialization_target(target: any): boolean {
 	if (!target || typeof target !== "object") return false;
@@ -194,15 +142,12 @@ export function is_view_materialization_target(target: any): boolean {
 		target.node_type === "access" &&
 		target.access?.node_type === "access_func" &&
 		!target.access.owned_return &&
-		target.access.name === "slice"
+		!!target.access.type?.is_view
 	);
 }
 
 /**
- * Whether a function has any `return <expr>` statement in its body (used by
- * the C backend's gather, which registers every string-returning function
- * that actually returns — the backend strdup's borrows at the return site,
- * so ANY return hands the caller an owned heap copy).
+ * Whether a function has any `return <expr>` statement in its body.
  */
 export function has_return_statement(func: FunctionNode): boolean {
 	let has = false;
@@ -225,363 +170,43 @@ export function has_return_statement(func: FunctionNode): boolean {
 }
 
 /**
- * Names of string variables in `func` that hold a BORROW (a non-owned pointer)
- * for the duration of the function, not a fresh heap allocation: string
- * parameters, and string locals that are NEVER assigned a heap-producing value
- * (a function call, a non-borrow method call, or a string concatenation). A
- * `return <name>` of such a variable is a borrow return — the caller must NOT
- * free it. Used by value_is_owned_string to avoid mis-classifying bare-variable
- * returns as owned.
- *
- * A local initialized from a literal / borrow accessor / field is a borrow
- * candidate, but any reassignment that produces a heap value (e.g.
- * `result = result + sep`) makes it owned from that point on — so the variable
- * is scanned across its declaration AND all reassignments. Treating such a var
- * as a borrow would leak its final heap value (the caller wouldn't free it).
- *
- * A local whose DECLARATION initializer is a container-borrow accessor
- * (`.at(i)`/`.first()`/…, per `is_container_borrow_accessor_name`) is a borrow
- * only inside the call-site borrow accessors' own bodies (`at`/`first`).
- * Anywhere else the borrow is normalized when it escapes (the return site
- * strdup's it into an owned copy for the caller), so the variable counts as
- * owned for return classification. Only the declaration init is reclassified:
- * a borrow RE-assignment (`t = ys.at(1)` after a literal init) keeps the
- * variable a borrow, matching the return-site emission decision.
+ * Whether a CALL's string result is owned by the caller — decided by the
+ * callee's SIGNATURE alone: a `ref out string` callee lends a borrow, every
+ * other `string`-returning callee (plain `out` or `mv out`) hands over an
+ * owned value. The callee's return boundary normalizes (copies) any borrowed
+ * return path, so the caller never needs to look into its body.
  */
-export function borrow_string_names(func: FunctionNode): Set<string> {
-	const borrow = new Set<string>();
-	for (const param of func.params ?? []) {
-		if (param.type?.name === "string" && !param.is_self_param) {
-			borrow.add(param.name);
-		}
-	}
-	const fn_is_borrow_accessor = is_call_site_borrow_accessor(func.name);
-	const string_var_names = new Set<string>();
-	const owned = new Set<string>();
-	const isHeapRhs = (rhs: any, decl_init: boolean): boolean => {
-		if (!rhs) return false;
-		const nt = rhs.node_type;
-		if (nt === "op") return true;
-		if (nt === "func_call") return true;
-		if (nt === "access") {
-			const acc = rhs.access;
-			if (acc?.node_type === "access_func") {
-				// Borrow accessors (`.at`/`.first`/`.slice`/`load_T` without
-				// owned_return) yield a view into existing storage, not a fresh
-				// heap allocation. Everything else (to_string, pop, ...) is heap.
-				const isBorrowAccessor = !acc.owned_return && is_container_borrow_accessor_name(acc.name);
-				if (isBorrowAccessor) {
-					return !fn_is_borrow_accessor && decl_init;
-				}
-				return true;
-			}
-			return false; // access_field → borrow
-		}
-		// Literal, bare-value alias, etc. → conservatively not heap (borrow).
-		return false;
-	};
-	const visit = (n: any): void => {
-		if (!n || typeof n !== "object") return;
-		if (n.node_type === "declare" && n.type?.name === "string" && n.name) {
-			string_var_names.add(n.name);
-			if (isHeapRhs(n.value, true)) owned.add(n.name);
-		} else if (n.node_type === "assign" && n.left_value?.node_type === "value" && !n.operator) {
-			const name = n.left_value.value;
-			if (string_var_names.has(name) && isHeapRhs(n.right_value, false)) owned.add(name);
-		}
-		if (n.node_type === "func") return; // don't descend into nested funcs
-		for (const k of Object.keys(n)) {
-			if (k === "node_type") continue;
-			const val = (n as any)[k];
-			if (Array.isArray(val)) for (const item of val) visit(item);
-			else if (val && typeof val === "object") visit(val);
-		}
-	};
-	for (const stmt of func.statements ?? []) visit(stmt);
-	for (const name of string_var_names) {
-		if (!owned.has(name)) borrow.add(name);
-	}
-	return borrow;
-}
-
-// Whether a returned expression produces a fresh owned heap string (that the
-// caller must free), as opposed to a borrowed field, a variable, or a static
-// string literal. Recurses through match/switch branches so a match returning
-// only literals (e.g. `return match c { case 1 -> "A" ... }`) is NOT owned.
-//
-// `visiting` tracks methods currently being analyzed (by mangled key) to break
-// cycles when a method returns another method that returns it.
-//
-// `borrow_names` is the set of string variable names in the function currently
-// being analyzed that hold a BORROW (string parameters, and locals initialized
-// from a borrow accessor / literal / another borrow). A `return <name>` of one
-// of these is a borrow return, not an owned heap return — the caller must NOT
-// free it. Without this, `func echo(string s, out string) { return s }` is
-// mis-classified as heap-returning and the caller frees the borrowed pointer
-// (crashing on a static literal / double-freeing the caller's storage).
-//
-// `enclosing_fn` is the name of the function whose body the expression belongs
-// to. A container/borrow accessor call (`.at`/`.first`/`.slice`/`load_T`)
-// counts as a borrow ONLY inside the call-site borrow accessors' own bodies
-// (`at`/`first`, whose call sites treat the result as a non-owned borrow);
-// returned from any other function it is normalized into an owned copy at the
-// return site (the aarch64 backend strdup's it, mirroring the C backend's
-// boundary-strdup), so it counts as owned here.
-export function value_is_owned_string(
-	v: any,
-	table: StringAnalysisTable,
-	visiting?: Set<string>,
-	borrow_names?: Set<string>,
-	enclosing_fn?: string,
-): boolean {
-	if (!visiting) visiting = new Set<string>();
-	if (!borrow_names) borrow_names = EMPTY_SET;
+export function value_is_owned_string(v: any, _table?: StringAnalysisTable): boolean {
 	if (!v || typeof v !== "object") return false;
-	if (v.node_type === "value") {
-		// String literals are static storage (not owned). A bare variable
-		// reference is owned only if it is a local holding a fresh heap
-		// allocation — a parameter or a borrow-initialized local is a borrow.
-		// A numeric literal (e.g. `return 0` for a missing key in a
-		// string-returning function) is null, never a heap allocation.
-		const isLiteral = typeof v.value === "string" && v.value.startsWith('"');
-		const isNumeric = typeof v.value === "string" && /^(\+|-)?\d+$/.test(v.value);
-		return !isLiteral && !isNumeric && !borrow_names.has(v.value);
-	}
 	if (v.node_type === "op") return true;
-	// `p[i]` / `arr[i]` (unsafe Nomen element reads — e.g. a rewritten
-	// `Array.at` body): the element lives in the target's existing storage,
-	// so like a field access it is a BORROW, never a fresh heap allocation.
-	if (v.node_type === "index") return false;
 	if (v.node_type === "access") {
-		if (v.access?.node_type === "access_field") return false;
-		if (v.access?.node_type === "access_func") {
-			const raw = v.access.name as string;
-			const mangled = (v.access.mangled_name as string) || raw;
-			if (mangled.startsWith("_string_interpolate_")) return true;
-			if (mangled.endsWith("_to_string") && mangled !== "string_to_string") return true;
-			if (raw === "to_string" && v.target?.type?.name && v.target.type.name !== "string")
-				return true;
-			// `.to_string()` on a `view string` receiver materializes a fresh
-			// owned heap copy — an OWNED return. Must be checked before the
-			// method resolution below, which resolves the view builtin to
-			// `string_to_string` (a raw #arch body with no return statements)
-			// and would mis-classify it as a borrow.
-			if (raw === "to_string" && is_view_materialization_target(v.target)) return true;
-			// Container / buffer BORROW accessors return a view into the
-			// receiver's existing storage — never a fresh heap allocation.
-			// Inside the accessor methods' OWN bodies (`at`/`first`, e.g. a
-			// monomorphized `List<string>.at` whose body is `return
-			// self.items.load_T(i)`) the result stays a borrow: call sites of
-			// `.at`/`.first` treat it as non-owned and never free it (mirrors
-			// the C backend's `is_string_borrow`), and the unresolved-receiver
-			// fallback below must not mis-classify it as heap either. Returned
-			// from any OTHER function, the borrow is normalized at the return
-			// site (strdup'd into an independent copy for the caller — the
-			// same contract as the C backend), so it counts as OWNED here and
-			// the function is classified heap-returning.
-			// A `mv out T` accessor (`owned_return`, e.g. `pop`) relinquishes
-			// the slot and IS owned, so it is excluded.
-			if (!v.access.owned_return && is_container_borrow_accessor_name(raw)) {
-				return !is_call_site_borrow_accessor(enclosing_fn);
-			}
-			// Resolve the method to its implementation(s) and classify by what
-			// they actually return. Without this, a wrapper like
-			// `func f = (Speaker s, out string) { return s.speak() }` is
-			// conservatively marked heap-returning, so its caller frees the
-			// result — but `speak` returns a borrow of a mv field
-			// (`self.name`), so freeing it double-frees the field / frees a
-			// static literal and crashes at cleanup.
-			const resolved = method_call_returns_owned(v, table, visiting);
-			if (resolved !== undefined) return resolved;
-			// Unknown method: conservatively treat as owned (it may build a string).
-			return true;
-		}
-		return false;
+		if (v.access?.node_type !== "access_func") return false;
+		return !call_returns_borrow(v);
 	}
-	if (v.node_type === "func_call") {
-		const raw = v.name as string;
-		const mangled = (v.mangled_name as string) || raw;
-		if (mangled.startsWith("_string_interpolate_")) return true;
-		// A call to another function returning string: conservatively owned.
-		return true;
-	}
-	if (v.node_type === "match" || v.node_type === "switch") {
-		// A match whose arms alias its scrutinee temp's payload normalizes its
-		// own branches (every aliased value strdup's at the arm — the blob's
-		// payloads are reclaimed at match end): its result is owned.
-		if (match_arms_alias_payload_yields(v)) return true;
-		const branches: any[] = [];
-		if (Array.isArray(v.cases)) for (const c of v.cases) if (c?.branch) branches.push(c.branch);
-		if (v.else_branch) branches.push(v.else_branch);
-		if (Array.isArray(v.branches)) for (const b of v.branches) branches.push(b);
-		for (const b of branches) {
-			const stmts = b?.statements ?? [];
-			for (const s of stmts) {
-				// Arrow branches (`-> expr`) wrap the result in a `let`; `=>`
-				// branches wrap it in a `return`. Unwrap to the real expression.
-				if (s?.node_type === "let" || s?.node_type === "return") {
-					if (value_is_owned_string(s.value, table, visiting, borrow_names, enclosing_fn))
-						return true;
-				} else if (value_is_owned_string(s, table, visiting, borrow_names, enclosing_fn)) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-	// Any other expression kind: conservatively owned.
-	return true;
-}
-
-// Resolve a method-call access node (`receiver.method(...)`) to whether its
-// result is an owned heap string, by inspecting the implementation body.
-// Returns `undefined` when the target can't be resolved (caller falls back to
-// a conservative guess).
-function method_call_returns_owned(
-	v: any,
-	table: StringAnalysisTable,
-	visiting: Set<string>,
-): boolean | undefined {
-	const method_name = v.access.name as string;
-	const recv_type = type_from_value_node(v.target);
-	const recv_name = recv_type?.name;
-	if (!recv_name) return undefined;
-
-	// Trait-typed receiver: dispatches to a conforming implementation, which
-	// hands back the raw pointer it returns (aarch64 does not strdup at the
-	// dispatch site). The result is owned only if EVERY conformer's method
-	// returns an owned string; if any returns a borrow (or we can't tell),
-	// treat as not-owned — never free, since freeing a borrow double-frees a
-	// field. This matches the call-site behaviour in build_access_node, which
-	// never marks a trait-dispatched result as heap.
-	if (table.traits.find((t) => t.name === recv_name)) {
-		// A trait-dispatched `string` method returns an OWNED heap string: the
-		// conformer's return boundary normalizes every path (a literal or a
-		// field/param borrow is strdup'd into a fresh copy), exactly like a
-		// direct call — so the caller owns and frees the result. Classifying
-		// from the conformers' bodies would mis-read a literal return as a
-		// borrow and skip the mv wrapper's free (the enum/match-binding
-		// leak). A container-borrow accessor (`at`/`first`/…) is the
-		// exception: its result is a view into the receiver's storage.
-		if (is_container_borrow_accessor_name(method_name)) return false;
-		const conformers = table.structs.filter((s) => s.traits.includes(recv_name));
-		let found = false;
-		for (const conf of conformers) {
-			const m = (conf.functions ?? []).find((f) => f.name === method_name);
-			if (!m || !(m as FunctionNode).has_body) continue;
-			found = true;
-			if ((m as FunctionNode).return_type?.name !== "string") return false;
-		}
-		if (!found) return undefined;
-		return true;
-	}
-
-	// Concrete receiver: resolve the struct's method, accounting for
-	// monomorphized names (e.g. `Foo<int>` → `Foo_int`).
-	let struct_name = recv_name;
-	if (recv_type.type_args?.length) {
-		const mono = mono_type_name(recv_name, recv_type.type_args);
-		if (table.structs.find((s) => s.name === mono)) struct_name = mono;
-	} else if (recv_type.is_array && !recv_type.is_view) {
-		// A FIXED-SIZE array receiver (`Array("a","b")` / `T[N]`) is typed
-		// name=<element>, is_array=true — its methods live on the Array<T>
-		// monomorphization, NOT on the element struct (without this,
-		// String.at_or would shadow Array<string>.at_or by name and
-		// mis-classify the call).
-		const inner = recv_type.type_args?.[0]?.name ?? recv_name;
-		const elem_type = new Type(inner);
-		const mono = mono_type_name("Array", [elem_type]);
-		if (table.structs.find((s) => s.name === mono)) struct_name = mono;
-	}
-	const struct = table.structs.find((s) => s.name === struct_name);
-	if (struct) {
-		const m = (struct.functions ?? []).find((f) => f.name === method_name);
-		if (m && (m as FunctionNode).has_body) {
-			return function_returns_owned(
-				m as FunctionNode,
-				table,
-				visiting,
-				`${struct_name}_${method_name}`,
-			);
-		}
-		// Not defined on the struct itself: fall back to conforming traits'
-		// DEFAULT bodies (e.g. `Frank: Dancer` inheriting `Dancer.dance`).
-		// Without this the call falls through to the caller's conservative
-		// owned guess, which can free a default impl's static-literal return.
-		for (const trait_name of struct.traits ?? []) {
-			const trait = table.traits.find((t) => t.name === trait_name);
-			const tm = trait?.functions.find((f) => f.name === method_name);
-			if (tm && (tm as FunctionNode).has_body) {
-				return function_returns_owned(
-					tm as FunctionNode,
-					table,
-					visiting,
-					`${trait_name}_${method_name}`,
-				);
-			}
-		}
-	}
-	return undefined;
+	if (v.node_type === "func_call") return !call_returns_borrow(v);
+	return false;
 }
 
 /**
- * Whether a function/method has any `return` whose expression produces an
- * owned heap string. `key` is the mangled identity used for cycle protection.
- * Callers that have the FunctionNode at hand should also stamp the result on
- * it (`returns_string_borrow`) so the classification is node-readable once.
+ * Whether a function/method's string return hands the caller an OWNED heap
+ * string: every `string` return except a `view` and a `ref out` borrow.
+ * Signature-only — the return boundary copies borrowed paths, so the body
+ * never needs inspecting.
  */
-export function function_returns_owned(
-	func: FunctionNode,
-	table: StringAnalysisTable,
-	visiting: Set<string>,
-	key: string,
-): boolean {
-	// A `view` return (e.g. `List<T>.slice`'s `out view T`) is the universal
-	// (ptr, len) struct, not a heap string — never heap-returning.
+export function function_returns_owned(func: FunctionNode): boolean {
 	if (func.return_type?.name !== "string" || func.return_type?.is_view) return false;
-	// A `mv out string` declaration IS the ownership contract: the callee
-	// hands the caller an owned value by signature. Classify from the
-	// declaration instead of the body — raw `#arch` returns are invisible to
-	// the walk below (only a dead `return ""` fallback is visible), which
-	// would mis-classify e.g. File.raw_read_all as borrow-returning.
-	if (func.returns_move) return true;
-	if (visiting.has(key)) return false;
-	visiting.add(key);
-	// Compute this function's borrow string names (params + borrow-initialized
-	// locals) so `return <bare var>` of a borrow is classified correctly.
-	const borrow_names = borrow_string_names(func);
-	let has_owned_return = false;
-	const walk = (n: any): void => {
-		if (!n || typeof n !== "object") return;
-		if (n.node_type === "return" && n.value) {
-			if (value_is_owned_string(n.value, table, visiting, borrow_names, func.name))
-				has_owned_return = true;
-		}
-		if (n.node_type === "func") return;
-		for (const k of Object.keys(n)) {
-			if (k === "node_type") continue;
-			const val = (n as any)[k];
-			if (Array.isArray(val)) for (const item of val) walk(item);
-			else if (val && typeof val === "object") walk(val);
-		}
-	};
-	for (const stmt of func.statements ?? []) walk(stmt);
-	visiting.delete(key);
-	return has_owned_return;
+	if (func.return_type.is_array || func.return_type.is_pointer) return false;
+	return !function_returns_borrow(func);
 }
 
 /**
- * Whether a string-returning function's returns hand back a BORROW rather
- * than a fresh heap allocation (the shared classification behind the
- * `returns_string_borrow` node stamp). Non-string-returning functions
- * return false (the stamp is meaningless for them).
+ * Whether a string-returning function's result is a BORROW (the node stamp
+ * `returns_string_borrow`): exactly a `ref out string` declaration.
+ * Non-string-returning functions return false.
  */
-export function function_returns_string_borrow(
-	func: FunctionNode,
-	table: StringAnalysisTable,
-): boolean {
+export function function_returns_string_borrow(func: FunctionNode): boolean {
 	if (func.return_type?.name !== "string" || func.return_type?.is_view) return false;
-	return !function_returns_owned(func, table, new Set<string>(), func.name);
+	return function_returns_borrow(func);
 }
 
 /**
@@ -710,8 +335,7 @@ export function match_arms_alias_payload_yields(node: any): boolean {
  * opposed to something that must be strdup'd into an owned copy before the
  * join variable can own it (a string literal in static storage, a numeric
  * literal lowering to NULL, a bare variable whose own declaration owns its
- * value, a struct field borrow, or a container-borrow accessor like
- * `.at(i)`/`.first()` returning a view into the receiver's storage).
+ * value, a struct field borrow, or a `ref out` call's borrow).
  *
  * Used to normalize MIXED joins (some branches owned, some not): when any
  * branch is owned, the non-owned branch values are strdup'd at their
@@ -741,31 +365,10 @@ export function is_owned_string_branch_value(node: any, table: StringAnalysisTab
 			is_owned_string_branch_value(v, table),
 		);
 	}
-	if (node.node_type === "func_call") {
-		const name = (node.mangled_name as string) || (node.name as string) || "";
-		if (name.startsWith("_string_interpolate_")) return true;
-		// A `mv out` call transfers ownership by signature.
-		if ((node as unknown as { owned_return?: boolean }).owned_return) return true;
-		return !!table.heap_returning_functions?.has(name);
-	}
+	if (node.node_type === "func_call") return value_is_owned_string(node, table);
 	if (node.node_type === "access") {
-		const access = node.access;
-		if (!access) return false;
-		if (access.node_type === "access_field") return false; // struct storage
-		if (access.node_type === "access_func") {
-			if (access.owned_return) return true;
-			const mangled = (access.mangled_name as string) || (access.name as string) || "";
-			if (mangled.startsWith("_string_interpolate_")) return true;
-			if (access.name === "to_string" && mangled !== "string_to_string") return true;
-			// A container/buffer borrow accessor yields a view into the
-			// receiver's storage — never a fresh allocation.
-			if (!access.owned_return && is_container_borrow_accessor_name(access.name)) return false;
-			if (table.heap_returning_functions?.has(mangled)) return true;
-			// Unresolved method: delegate to the shared method-resolution
-			// analysis (conservatively owned).
-			return value_is_owned_string(node, table, new Set<string>(), EMPTY_SET, undefined);
-		}
-		return false;
+		if (node.access?.node_type !== "access_func") return false; // struct storage
+		return value_is_owned_string(node, table);
 	}
 	return false;
 }

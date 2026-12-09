@@ -5,6 +5,7 @@ import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import type { StructTable } from "./mono_name.ts";
 import { is_load_deep_copy_container, resolve_struct_type } from "./mono_name.ts";
+import { call_returns_borrow } from "./string_return_analysis.ts";
 
 /**
  * Optional enums/traits views callers may provide alongside the struct table
@@ -358,9 +359,8 @@ export function element_load_aliases_destroy_state(
 
 /**
  * Whether a DECLARATION is the `List<Own>.at()` pure borrow: bound (non-`mv`,
- * non-`ref`) to a container borrow accessor call (`at`/`at_or`/`at_or_panic`/
- * `first`/`slice`/`get_or`/`get_or_panic`/`load`, without `owned_return`)
- * whose value-struct element aliases destroy-worthy state. Both backends gate
+ * non-`ref`) to a call declared `ref out T` whose value-struct element
+ * aliases destroy-worthy state. Both backends gate
  * the binding's scope-exit destroy and the string strdup repair on this — see
  * element_load_aliases_destroy_state.
  */
@@ -372,20 +372,7 @@ export function is_pure_borrow_element_load(
 	if (!value || value.node_type !== "access") return false;
 	const access = value.access;
 	if (!access || access.node_type !== "access_func") return false;
-	const func = access as AccessFunctionCallNode;
-	if (func.owned_return) return false;
-	const name = func.name ?? "";
-	const is_borrow_accessor =
-		name === "at" ||
-		name === "at_or" ||
-		name === "at_or_panic" ||
-		name === "at_or_null" ||
-		name === "first" ||
-		name === "slice" ||
-		name === "get_or" ||
-		name === "get_or_panic" ||
-		name === "load";
-	if (!is_borrow_accessor) return false;
+	if (!call_returns_borrow(access as AccessFunctionCallNode)) return false;
 	const decl_type = decl.type;
 	if (!decl_type) return false;
 	const struct_type = resolve_struct_type(decl_type, table);

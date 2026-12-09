@@ -97,7 +97,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 	 * `get_or` or `get_or_panic` when a missing value must be told apart from a stored
 	 * zero.
 	 **/
-	pub func get = (self, T key, out T) {
+	pub func get = (self, T key, ref out T) {
 		var int cap = self.slots.cap
 		if cap == 0 {
 			return 0
@@ -112,7 +112,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 	/**
 	 * The stored value equal to `key`, or `fallback` when it is not in the set.
 	 **/
-	pub func get_or = (self, T key, T fallback, out T) {
+	pub func get_or = (self, T key, T fallback, ref out T) {
 		var int cap = self.slots.cap
 		if cap == 0 {
 			return fallback
@@ -127,7 +127,7 @@ pub mv struct Set<T: Hashable + Equatable> {
 	/**
 	 * The stored value equal to `key`. Panics when it is not in the set.
 	 **/
-	pub func get_or_panic = (self, T key, out T) {
+	pub func get_or_panic = (self, T key, ref out T) {
 		var int cap = self.slots.cap
 		if cap == 0 {
 			panic("value not found in set")

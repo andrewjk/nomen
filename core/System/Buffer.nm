@@ -420,7 +420,7 @@ pub mv struct Buffer<T> {
 	// call sites — the load/store pair behind every container `.at`/`set` is
 	// the hottest path in data-heavy code, and the naked-inline path keeps it
 	// to a handful of instructions with no call overhead.
-	inline func load = (self, int i: i >= 0 && i < self.cap, out T) {
+	inline func load = (self, int i: i >= 0 && i < self.cap, ref out T) {
 		#if META.arch == "c" {
 			#raw {
 				return ((T*)(unsigned long long)self->data)[i];

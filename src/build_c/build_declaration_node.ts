@@ -28,8 +28,7 @@ import { call_result_type, is_nullable_scalar_type } from "../build_common/nulla
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
 	is_borrow_accessor_carrier,
-	is_container_borrow_accessor_name,
-	is_library_container_get,
+	call_returns_borrow,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
 import {
@@ -1495,9 +1494,7 @@ function build_declaration(
 							? ((node.value as AccessNode).access as { node_type?: string; name?: string })
 							: undefined;
 					const borrowed_struct =
-						borrow_init?.node_type === "access_func" &&
-						!(borrow_init as { owned_return?: boolean }).owned_return &&
-						is_container_borrow_accessor_name(borrow_init.name ?? "")
+						borrow_init?.node_type === "access_func" && call_returns_borrow(node.value)
 							? resolve_struct_type(node.type, status)
 							: undefined;
 					if (
@@ -1983,13 +1980,7 @@ function build_declaration(
 						? ((node.value as AccessNode).access as { node_type?: string; name?: string })
 						: undefined;
 				const is_borrow_accessor_init =
-					init_access?.node_type === "access_func" &&
-					((is_container_borrow_accessor_name(init_access.name ?? "") &&
-						!(init_access as { owned_return?: boolean }).owned_return) ||
-						// Plain `get` on a library container: the same slot byte-load
-						// its get_or sibling is (admitted by receiver type — see
-						// is_library_container_get).
-						is_library_container_get(node.value));
+					init_access?.node_type === "access_func" && call_returns_borrow(node.value);
 				if (
 					binding_struct &&
 					owns_strings_uniformly(binding_struct) &&

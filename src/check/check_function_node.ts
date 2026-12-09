@@ -11,6 +11,7 @@ import check_block_node from "./check_block_node.ts";
 import { instantiate_generic_type, monomorphize } from "./check_function_call_node.ts";
 import check_function_parameter_node from "./check_function_parameter_node.ts";
 import check_length_effects from "./check_length_effects.ts";
+import check_return_ownership from "./check_return_ownership.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { materialize_anon_enum_type } from "./utils/anon_enum.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
@@ -378,6 +379,8 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// A declared length effect (`out: self.length += 1`) must hold on
 	// every path through the body — callers rely on it.
 	check_length_effects(func, function_status);
+	// A `ref out T` function may only return what it can lend.
+	check_return_ownership(func, function_status);
 
 	// Move-captures transfer ownership of the donating local into the
 	// lambda's env (CLOSURE.md Phase 2c part 2): invalidate it in

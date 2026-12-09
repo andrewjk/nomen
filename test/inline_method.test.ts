@@ -114,12 +114,9 @@ Console.write("\\{a} \\{b} \\{c}\\n")
 	});
 
 	test("inlined borrow-returning method doesn't strdup inside at_or", () => {
-		// `at_or` returns an owned string (it strdups the fallback), so it
-		// is heap-returning. The inlined `at`'s return used to inherit that
-		// classification and strdup the borrow as well — one extra strdup
-		// per hit (a leak, pinned by the run in accessor_or.test.ts); here
-		// the emitted at_or body must contain exactly two strdups (the
-		// in-bounds borrow return and the fallback return).
+		// `at_or` is declared `ref out T`: it lends the element (or the
+		// caller's own fallback), so neither the inlined `at`'s borrow nor
+		// the fallback return is copied — the emitted body has no strdup.
 		const parsed = parse_with_imports(
 			`
 var List<string> xs = List<string>()
@@ -137,7 +134,7 @@ Console.write("\\{xs.at_or(0, "fallback")}\\{xs.at_or(5, "fallback")}")
 			code.lastIndexOf(".return_List_string_at_or:"),
 		);
 		const strdups = at_or_body.match(/\/\/ str_copy/g) ?? [];
-		expect(strdups.length).toBe(2);
+		expect(strdups.length).toBe(0);
 	});
 
 	test("inlined body never destroys the caller's live receiver", () => {

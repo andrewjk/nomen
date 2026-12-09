@@ -204,7 +204,7 @@ pub mv struct StableList<T> {
 	 * The element at index `i`. The index must be provably within `[0, length)`; use
 	 * `at_or`, `at_or_null` or `at_or_panic` when it can't be proven at compile time.
 	 **/
-	pub inline func at = (self, int i: i >= 0 && i < self.length, out T) {
+	pub inline func at = (self, int i: i >= 0 && i < self.length, ref out T) {
 		if i < self.items.cap {
 			return self.items.load(i)
 		}
@@ -216,7 +216,7 @@ pub mv struct StableList<T> {
 	// `load_from` through a stack view over the foreign slab. Named in the
 	// borrow-accessor family (string_return_analysis.ts) so a two-branch
 	// `at` classifies as a borrow on both branches.
-	internal func load_tail = (self, int i, out T) {
+	internal func load_tail = (self, int i, ref out T) {
 		#if META.arch == "c" {
 			#raw {
 				// i >= 256 (past chunk 0): shift and mask, not a signed divide.
@@ -296,7 +296,7 @@ pub mv struct StableList<T> {
 	/**
 	 * The element at index `i`, or `fallback` when `i` is out of range.
 	 **/
-	pub func at_or = (self, int i, T fallback, out T) {
+	pub func at_or = (self, int i, T fallback, ref out T) {
 		if i >= 0 && i < self.length {
 			return self.at(i)
 		}
@@ -306,7 +306,7 @@ pub mv struct StableList<T> {
 	/**
 	 * The element at index `i`. Panics when `i` is outside `[0, length)`.
 	 **/
-	pub func at_or_panic = (self, int i, out T) {
+	pub func at_or_panic = (self, int i, ref out T) {
 		if i >= 0 && i < self.length {
 			return self.at(i)
 		}
@@ -316,7 +316,7 @@ pub mv struct StableList<T> {
 	/**
 	 * The element at index `i`, or `null` when `i` is out of range.
 	 **/
-	pub func at_or_null = (self, int i, out T?) {
+	pub func at_or_null = (self, int i, ref out T?) {
 		if i >= 0 && i < self.length {
 			return self.at(i)
 		}

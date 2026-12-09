@@ -837,8 +837,17 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "STRING",
-              "value": "mv"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "mv"
+                },
+                {
+                  "type": "STRING",
+                  "value": "ref"
+                }
+              ]
             },
             {
               "type": "BLANK"

@@ -541,15 +541,30 @@ Console.write(r)
 		await build_and_check_output(input, "dfree_return_at_match_copy", "zebra");
 	});
 
-	test("Map<string> get yields an independent copy", async () => {
+	test("Map<string> get copied with .copy() outlives a set", async () => {
+		// `get` is `ref out`: it lends the slot. A `.copy()` owns its bytes,
+		// so the displaced value's free doesn't reach it.
 		const input = `
+var Map<int, string> m = Map<int, string>()
+m.set(1, "zebra")
+const string r = m.get(1).copy()
+m.set(1, "viper")
+Console.write(r)
+`;
+		await build_and_check_output(input, "dfree_map_get_copy", "zebra");
+	});
+
+	test("a Map<string> get borrow held past a set is rejected", () => {
+		const parsed = parse_with_imports(`
 var Map<int, string> m = Map<int, string>()
 m.set(1, "zebra")
 const string r = m.get(1)
 m.set(1, "viper")
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_map_get_copy", "zebra");
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Borrow 'r' was invalidated by a mutation of its owner of 'm'; re-fetch it after the mutation",
+		]);
 	});
 
 	test("the accessor itself still returns a borrow (no copy leaked)", async () => {

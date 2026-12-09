@@ -20,7 +20,20 @@ Each finding is graded:
 - **Unsound** — the name list is a safety argument and a missing name
   produces wrong code or a wrong "verified" verdict.
 
-## 1. Ownership of a call's result decided by method name — Brittle/Unsound
+## 1. Ownership of a call's result decided by method name — Brittle/Unsound (fixed: `ref out`)
+
+> **Done.** The return slot now carries ownership (SPEC, "Returned
+> Ownership"): `ref out T` is a borrow, and plain `out T` is always owned (the
+> return site copies a borrowed path). The checker stamps `borrow_return` on
+> each call from the resolved function's signature, and every list below was
+> replaced by `call_returns_borrow` in `build_common/string_return_analysis.ts`.
+> A `ref out` body is checked to return only what it can lend. The library
+> accessors (`at`, `at_or`, `first`, `get`, `get_or`, `load`, …) are declared
+> `ref out`. What's left is codegen lowering, not ownership: the
+> `slot_ptr`/`get_ptr` rewrite in `check_declaration_node.ts`, the JS
+> intrinsics, and `scan_borrow_returns.ts` (class-typed returns, still
+> body-inferred; see FOLLOWUP.md). The table below is the state before the
+> fix.
 
 The biggest cluster. Whether a call's result is a _borrow of the receiver's
 storage_ or a _fresh owned value_ drives destroys, frees and copy insertion,
@@ -216,9 +229,9 @@ Notable:
 1. ~~§4 — make unlisted mutators drop lower bounds too~~ (done: declared
    effects; an undeclared `ref` call drops the facts on every field below
    the receiver, apart from `const` fields and direct `readonly` ones).
-2. §1 — merge the four borrow-accessor lists into one function, then decide
+2. ~~§1 — merge the four borrow-accessor lists into one function, then decide
    on a signature-level borrow marker so user `at`/`first` are classified by
-   what they return, not what they're called.
+   what they return, not what they're called.~~ (done: `ref out T`)
 3. §2/§3 — drive fresh-array ownership and length inference from the return
    type and the `out.length == …` contracts.
 4. §5 — replace `List`/`StableList` name checks with the shape/attribute the

@@ -2,7 +2,6 @@ import add_error from "../add_error.ts";
 import { element_copy_struct } from "../build_common/element_copy.ts";
 import { mono_type_name, type_arg_needs_wrapper } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
-import { is_container_borrow_accessor_name } from "../build_common/string_return_analysis.ts";
 import built_in_types, { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -947,6 +946,8 @@ export function check_access_function_node(
 			// a borrowed heap row buffer.
 			node.type = target_type.elem ? clone_type(target_type.elem) : new Type(elem_name);
 			if (target_type.elem) node.view_row_read = true;
+			// The intrinsic stands in for `Array.at`: a `ref out` element read.
+			node.borrow_return = true;
 			return true;
 		}
 		if (node.name === "to_string" && target_type.name === "string") {
@@ -979,6 +980,8 @@ export function check_access_function_node(
 				}
 				node.type = target_type.elem ? clone_type(target_type.elem) : new Type(target_type.name);
 				node.inline_nested_access = true;
+				// The inline form of `Array.at`: a `ref out` element read.
+				node.borrow_return = true;
 				return true;
 			}
 			if (node.name === "set" && node.params.length === 2) {
@@ -1531,19 +1534,6 @@ export function check_access_function_node(
 	// (it's an owned value, not a borrow). Record that on the node so the
 	// borrow checker treats it as non-borrowed and the build anchors it.
 	if (func.returns_move) {
-		node.owned_return = true;
-	}
-	// The container borrow-accessor names (`first`, `at`, `slice`, …) mean a
-	// slot borrow only on library containers. A program struct's method of
-	// that name returning a value struct is an ordinary owned return — its
-	// return boundary normalizes every path — so the caller must not treat
-	// the result as a borrow (strdup'ing its fields and leaking the transfer).
-	if (
-		struct &&
-		!struct.is_library &&
-		is_container_borrow_accessor_name(node.name) &&
-		returns_value_struct(func.return_type, status)
-	) {
 		node.owned_return = true;
 	}
 
@@ -2392,13 +2382,4 @@ function is_value_field_path(target: BaseNode, root: string, status: CheckStatus
 		if (access.access.node_type !== "access_field") return false;
 		node = access.target;
 	}
-}
-
-function returns_value_struct(type: Type | undefined, status: CheckStatus): boolean {
-	if (!type?.name || type.is_view || type.is_array || type.is_nullable || type.is_pointer) {
-		return false;
-	}
-	if (type.is_ref) return false;
-	const s = status.structs.find((x) => x.name === type.name && !x.is_simple_type && !x.is_generic);
-	return !!s && !s.is_class;
 }

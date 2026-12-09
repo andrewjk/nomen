@@ -10,6 +10,7 @@ import RootNode from "../nodes/RootNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import type CompileError from "../types/CompileError.ts";
+import { missing_ref_out_warning } from "./check_return_ownership.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { is_box_type } from "./utils/box.ts";
 import find_uncancellable_loops, {
@@ -69,6 +70,22 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every
 	// FunctionNode in the tree (top-level, methods, and lambdas).
 	for_each_function(root, (func) => analyse_function(func, status));
+
+	// An accessor forwarding a `ref out` borrow through a plain `out T`
+	// hands its caller a copy — usually a forgotten `ref`.
+	for (const node of (root as RootNode).statements) {
+		const funcs =
+			node.node_type === "func"
+				? [node as FunctionNode]
+				: node.node_type === "struct" && !(node as StructNode).is_library
+					? (node as StructNode).functions
+					: [];
+		for (const func of funcs) {
+			if (func.is_library || func.is_derived) continue;
+			const w = missing_ref_out_warning(func);
+			if (w) add_warning(status, w.message, w.start, w.quick_fix);
+		}
+	}
 
 	// Declared field sets and idle references (FIELD_EFFECTS.md):
 	//  - a `ref` parameter that declares no heap field (an explicit `{}`, or an

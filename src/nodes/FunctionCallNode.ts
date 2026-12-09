@@ -169,6 +169,8 @@ export default class FunctionCallNode extends BaseNode {
 	 * string-length companion params (`ParameterNode.hidden_len`).
 	 */
 	resolved_function?: FunctionNode;
+	/** Set when the callee is declared `ref out T`: the result is a borrow. */
+	borrow_return?: boolean;
 	/**
 	 * The synthesized `copy` body's shell-constructor call (`var c =
 	 * Person(self.name)` — build_copy). The checker exempts it from the

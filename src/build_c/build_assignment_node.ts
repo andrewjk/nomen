@@ -27,10 +27,7 @@ import {
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import {
-	is_call_site_borrow_accessor,
-	is_string_borrow,
-} from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow, is_string_borrow } from "../build_common/string_return_analysis.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -1124,7 +1121,7 @@ function build_assignment_inner(
 				const access = (rhs as AccessNode).access;
 				if (access.node_type !== "access_func") return false;
 				const fn = access as AccessFunctionCallNode;
-				return !(!fn.owned_return && is_call_site_borrow_accessor(fn.name));
+				return !call_returns_borrow(fn);
 			}
 			return false;
 		})();

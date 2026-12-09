@@ -1308,3 +1308,20 @@ whether a per-task kill (threads only) is worth having.
 - `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
+
+## `ref out` leftovers
+
+- Class-typed returns are still body-inferred: `scan_borrow_returning_functions`
+  (src/build_common/scan_borrow_returns.ts) decides whether a class result is
+  a borrow from the callee's body, not its signature. It should follow
+  `ref out` like strings do, with an error for a plain `out Class` body that
+  returns a borrow.
+- `is_array_copy_call` and the `slot_ptr`/`get_ptr` rewrite
+  (src/check/check_declaration_node.ts) still match accessor names. They pick
+  a lowering, not ownership, but a user `at_or` could be rewritten into a
+  `slot_ptr` call that doesn't exist on its type.
+- Before `ref out`, aarch64 free functions returned a string literal or a
+  parameter without copying. They now copy it (plain `out` is owned), which
+  costs a malloc per call for helpers like `func name = (out string) { return
+"x" }`. A lint suggesting `ref out` can't help (nothing to borrow from);
+  interning literal returns would.

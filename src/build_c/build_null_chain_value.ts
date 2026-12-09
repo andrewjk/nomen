@@ -1,7 +1,7 @@
 import flatten_null_chain from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import AccessNode from "../nodes/AccessNode.ts";
+import { is_producer_call } from "../build_common/string_return_analysis.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type NullAccessNode from "../nodes/NullAccessNode.ts";
 import build_node from "./build_node.ts";
@@ -108,10 +108,7 @@ export function build_null_chain_value_c(node: NullAccessNode, status: BuildStat
 		);
 	// The value arm's ownership: a call (free function or method) transfers
 	// its fresh result; an access path aliases its owner and is dup'd.
-	const value_is_producer =
-		flat.value.node_type === "func_call" ||
-		(flat.value.node_type === "access" &&
-			(flat.value as AccessNode).access.node_type === "access_func");
+	const value_is_producer = is_producer_call(flat.value);
 	if (is_str) {
 		status.code += `({ nomen_string _ncv_${id} = {0, 0}; if (`;
 		status.code += emit_chain_tests(flat.hops, status);

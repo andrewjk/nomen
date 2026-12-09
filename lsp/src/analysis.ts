@@ -479,7 +479,10 @@ class Builder {
 
 	private function_signature(node: FunctionNode): string {
 		const params = node.params.map((p) => this.param_signature(p));
-		if (node.return_type?.name) params.push(`out ${type_name(node.return_type)}`);
+		if (node.return_type?.name) {
+			const mode = node.returns_borrow ? "ref " : node.returns_move ? "mv " : "";
+			params.push(`${mode}out ${type_name(node.return_type)}`);
+		}
 		const type_params = node.type_params?.length ? `<${node.type_params.join(", ")}>` : "";
 		const visibility = visibility_prefix(node.visibility);
 		return `${visibility}func ${node.name}${type_params} = (${params.join(", ")})`;

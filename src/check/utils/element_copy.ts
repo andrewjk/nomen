@@ -1,15 +1,13 @@
+import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
-/** Container accessors that hand a value-struct element back as a copy. */
-const ELEMENT_ACCESSORS = new Set(["at", "at_or_panic", "at_or", "first", "last"]);
-
 /**
- * When `node` is a container's element accessor call that returns a COPY of
- * a value struct (`l.at(0)` on a `List<Point>`), the accessor's name. Writing
+ * When `node` is a `ref out` accessor call that hands a value-struct element
+ * back by value (`l.at(0)` on a `List<Point>`), the accessor's name. Writing
  * through it would change the copy, not the element. An array's `at` is the
  * element itself, and a class element is a shared reference: neither counts.
  */
@@ -17,8 +15,9 @@ export function element_copy_accessor(node: BaseNode, status: CheckStatus): stri
 	if (node.node_type !== "access") return undefined;
 	const access = node as AccessNode;
 	if (access.access.node_type !== "access_func") return undefined;
-	const name = (access.access as AccessFunctionCallNode).name;
-	if (!ELEMENT_ACCESSORS.has(name)) return undefined;
+	const call = access.access as AccessFunctionCallNode;
+	if (!call_returns_borrow(call)) return undefined;
+	const name = call.name;
 	const container = type_from_value_node(access.target, status);
 	if (!container?.name || container.is_array || container.name === "string") return undefined;
 	const type = type_from_value_node(node, status);

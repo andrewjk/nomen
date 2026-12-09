@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import flatten_null_chain from "../build_common/null_chain.ts";
+import { is_producer_call } from "../build_common/string_return_analysis.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -70,10 +71,7 @@ export function emit_null_chain_value_a64(
 			);
 		}
 	}
-	const value_is_producer =
-		flat.value.node_type === "func_call" ||
-		(flat.value.node_type === "access" &&
-			(flat.value as AccessNode).access.node_type === "access_func");
+	const value_is_producer = is_producer_call(flat.value);
 	const done_label = `.Lnull_chain_done_${chain_label_counter++}`;
 	const null_label = `.Lnull_chain_null_${chain_label_counter++}`;
 
