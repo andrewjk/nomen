@@ -1218,15 +1218,6 @@ to the fail path, e.g. by lowering `r !! fb` to the `try r catch` match
 builds on both backends (an arm's literal yields `[…].copy()`, see
 `check_let_node.ts`), so that lowering is no longer blocked.
 
-## C: `for x of f(Pick.one)` emits the hoisted argument inside the list init
-
-Recorded 2026-12-09. A call used as a `for … of` source, with an enum case
-literal argument, builds on C as
-`struct Array_int* _list_6 = Pick _param_0 = Pick_one;` — the argument's
-hoisted declaration lands inside the list variable's initializer, and clang
-rejects it. Binding the case first (`const p = Pick.one`) avoids it. aarch64
-is fine. Seen while writing `test/match_array_literal_arms.test.ts`.
-
 ## Generic methods on System structs don't link in split builds
 
 A generic method on a non-generic System struct (`func add<T> = (self,

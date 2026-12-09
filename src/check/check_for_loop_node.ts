@@ -381,11 +381,15 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// call is a fresh value nothing else names — bind it to a hidden
 		// local and iterate that (the call runs once; the local is freed
 		// when the loop's block ends).
+		// An array returned by a call is hoisted the same way: the hidden
+		// declaration hoists the call's own argument temps (`Pick.one`)
+		// ahead of it, where the C loop's inline list temp put them inside
+		// its initializer.
 		if (
 			!is_enumerable &&
 			!for_loop.item_is_ref &&
 			is_call_result(for_loop.list) &&
-			is_list_type_name(list_type.name)
+			(is_list_type_name(list_type.name) || (list_type.is_array && !list_type.elem))
 		) {
 			const list = for_loop.list;
 			const dropped_errors = for_status.errors.splice(errors_before);
