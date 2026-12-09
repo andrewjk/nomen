@@ -397,7 +397,12 @@ export function fold_pragma_ifs(
 					list_owner.folded_away_raws = (list_owner.folded_away_raws ?? 0) + dropped;
 				}
 			}
-			list.splice(i, 1, ...inner);
+			// An arm that ends in `return` makes the rest of this list
+			// unreachable for the target: drop it. Otherwise the spliced
+			// return and a trailing one share a scope, and the C backend
+			// declares `_return_val` twice there.
+			const ends_in_return = inner[inner.length - 1]?.node_type === "return";
+			list.splice(i, ends_in_return ? list.length - i : 1, ...inner);
 		}
 	}
 	for (const key of Object.keys(node)) {

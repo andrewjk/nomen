@@ -1304,22 +1304,6 @@ pub func main = () {
 Calling `worker(ref done)` directly works, so the bug is in how the spawn
 trampoline passes the `ref` struct argument.
 
-## `return` inside `#if` plus a trailing `return` redeclares `_return_val` (C)
-
-Recorded 2026-12-08. A function whose body is
-
-```
-#if META.platform == "linux" {
-	return e == 11
-}
-return e == 35
-```
-
-builds on the selected target only when the `#if` folds away; when the arm is
-kept (`--arch c --platform linux`), the C backend declares `_return_val` for
-both returns in one scope and clang rejects the redefinition. Seen in
-`ProcessOs.would_block`, which now assigns a variable in the `#if` instead.
-
 ## errno read across a park on Linux release builds
 
 Recorded 2026-12-08. glibc declares `__errno_location` `const`, so in a release

@@ -328,3 +328,31 @@ test("both backends build the folded tree per target", () => {
 	expect(arm_built.code).toContain("arm side");
 	expect(arm_built.code).not.toContain("c side");
 });
+
+test("a kept #if return plus a trailing return builds on C", () => {
+	const source = `
+		import System
+		func would_block = (int e, out bool) {
+			#if META.platform == "linux" {
+				return e == 11
+			}
+			return e == 35
+		}
+		pub func main = () {
+			Console.write_line("\\{would_block(11)}")
+		}
+	`;
+	const tree = parse(source, system, undefined, {
+		allow_internal: true,
+		arch: "c",
+		platform: "linux",
+	});
+	expect(tree.errors).toEqual([]);
+	const built = build(tree.root, { arch: "c", platform: "linux" });
+	expect(built.errors ?? []).toEqual([]);
+	const start = built.code.indexOf("would_block(long e)");
+	const body = built.code.slice(start, built.code.indexOf("}", start));
+	expect(body.match(/_return_val =/g)?.length).toBe(1);
+	expect(body).toContain("11L");
+	expect(body).not.toContain("35L");
+});
