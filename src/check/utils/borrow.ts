@@ -29,8 +29,31 @@ export function lends_temporary(node: BaseNode | undefined): boolean {
 				? (node as AccessNode).access
 				: undefined;
 	if (!call || !call_returns_borrow(node)) return false;
+	// The receiver is lent too: an element of a temporary container
+	// (`make_list().at(0)`) dies with it.
+	if (node.node_type === "access" && rooted_at_temporary((node as AccessNode).target)) return true;
 	const params = (call as { params?: BaseNode[] }).params ?? [];
 	return params.some(is_temporary_value);
+}
+
+/** Whether a place (`t.items`, `t.rows[0]`) reads through a temporary root. */
+function rooted_at_temporary(node: BaseNode): boolean {
+	let root = node;
+	for (;;) {
+		if (root.node_type === "grouped") {
+			root = (root as unknown as { value: BaseNode }).value;
+		} else if (root.node_type === "index") {
+			root = (root as unknown as { target: BaseNode }).target;
+		} else if (
+			root.node_type === "access" &&
+			(root as AccessNode).access.node_type === "access_field"
+		) {
+			root = (root as AccessNode).target;
+		} else {
+			break;
+		}
+	}
+	return is_temporary_value(root);
 }
 
 /** A non-scalar value that is freshly made (not a place, literal or borrow). */
@@ -40,15 +63,16 @@ function is_temporary_value(node: BaseNode): boolean {
 	switch (node.node_type) {
 		case "value":
 			// The checker hoists a non-trivial argument into a `_param_N`
-			// temp, freed when the hoisting scope exits.
-			return (node as ValueNode).value.startsWith("_param_");
+			// temp, and an owned call-result receiver into a `_recv_N` one;
+			// both are freed when the hoisting scope exits.
+			return /^_(param|recv)_\d/.test((node as ValueNode).value);
 		case "index":
-			return false;
+			return rooted_at_temporary((node as unknown as { target: BaseNode }).target);
 		case "grouped":
 			return is_temporary_value((node as unknown as { value: BaseNode }).value);
 		case "access": {
 			const access = node as AccessNode;
-			if (access.access.node_type === "access_field") return false;
+			if (access.access.node_type === "access_field") return rooted_at_temporary(access.target);
 			if (access.access.node_type === "access_func") {
 				if (SCALAR_NAMES.has(access.access.type?.name ?? "")) return false;
 				return !call_returns_borrow(access) || lends_temporary(access);
