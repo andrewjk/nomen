@@ -284,8 +284,8 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	fmul: { shapes: [["f", "f", "f"]] },
 	fdiv: { shapes: [["f", "f", "f"]] },
 	// FMA contraction family (fast_math): fused multiply-add forms —
-	// fmadd d0, n, m, a = n*m + a; fmsub = n*m - a; fnmadd = -(n*m) + a;
-	// fnmsub = -(n*m) - a. Vector accumulate forms: fmla vd, vn, vm
+	// fmadd d0, n, m, a = a + n*m; fmsub = a - n*m; fnmadd = -a - n*m;
+	// fnmsub = n*m - a. Vector accumulate forms: fmla vd, vn, vm
 	// (vd += vn*vm) and fmls (vd -= vn*vm).
 	fmadd: { shapes: [["f", "f", "f", "f"]] },
 	fmsub: { shapes: [["f", "f", "f", "f"]] },

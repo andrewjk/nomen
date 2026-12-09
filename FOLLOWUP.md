@@ -1171,16 +1171,6 @@ open questions are `+`-joined multiple bounds (as on structs), bounds on
 bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
 tree-sitter coverage.
 
-## aarch64 fast_math `zr*zr - zi*zi` may contract with the wrong sign
-
-`test/fast_math_fma.test.ts` ("mandelbrot-shape ... contracts the sub to
-fmsub") pins `fmsub d0, d0, dN, d2`. In the emitted code `d2` holds `zi*zi`
-(the right mul, built first and pushed) and `d0`/`dN` hold `zr`, so the
-fmsub computes `d2 - d0*dN = zi*zi - zr*zr`, the negation of the source
-(FMSUB is `a - n*m`; `n*m - a` is FNMSUB). It shows with or without the
-new forwarding passes. Check it with a runtime test under `fast_math`
-before changing the contraction.
-
 ## aarch64: explicit `inline` splice mishandles `mv` scalar params
 
 Marking `Map.add` (`ref self { keys, used, values }, mv TK key, TV amount`)

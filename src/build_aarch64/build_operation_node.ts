@@ -2661,9 +2661,11 @@ function build_operation_node_root(
 			const mul = left_mul ?? right_mul;
 			if (mul && mul.left_value && mul.right_value && is_float_type(mul)) {
 				const c_node = left_mul ? node.right_value : node.left_value;
-				// left_mul:  n*m + c → fmadd,  n*m - c → fmsub
-				// right_mul: c + n*m → fmadd,  c - n*m → fnmadd
-				const mnemonic = node.op === "+" ? "fmadd" : left_mul ? "fmsub" : "fnmadd";
+				// `fmadd d, n, m, a` = a + n*m, `fmsub` = a - n*m,
+				// `fnmsub` = n*m - a (and `fnmadd` = -a - n*m, unused):
+				// left_mul:  n*m + c → fmadd,  n*m - c → fnmsub
+				// right_mul: c + n*m → fmadd,  c - n*m → fmsub
+				const mnemonic = node.op === "+" ? "fmadd" : left_mul ? "fnmsub" : "fmsub";
 				build_float_operand(c_node!, "d0", status);
 				emit_asm(status, `str d0, [sp, #-16]!\n`);
 				build_float_operand(mul.left_value, "d0", status);
