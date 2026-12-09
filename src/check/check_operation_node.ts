@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
+import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import {
 	get_built_in_type,
 	is_float_type,
@@ -53,6 +54,52 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
+/**
+ * Report an operand that may be null where the operator needs a value
+ * (anything but `==`, `!=`, `??` and `!!`): a nullable chain (`a?.b + 1`)
+ * or a call returning a nullable (`find(k) > 1`). A nullable local or field
+ * is reported by its own read (its null state narrows, so its type alone
+ * can't decide); these shapes can't narrow, so their type decides.
+ */
+function reject_maybe_null_operand(
+	op: OperationNode,
+	operand: BaseNode,
+	type: Type | undefined,
+	status: CheckStatus,
+): boolean {
+	let node = operand;
+	while (node.node_type === "grouped") node = (node as GroupedNode).value;
+	const is_chain = has_null_chain(node);
+	const nullable = !!type && ((!!type.is_nullable && !type.is_array) || !!type.is_nullable_array);
+	if (!is_chain && !(nullable && is_call_expression(node))) return false;
+	const what = is_chain ? "the chain" : "the call";
+	const name = op.op === "u-" ? "-" : op.op;
+	add_error(
+		status,
+		`'${name}' needs a value, but ${what} may be null --> coalesce it first with '??'`,
+		operand.start,
+	);
+	return true;
+}
+
+/** `&&` / `||`: both operands must be values (see reject_maybe_null_operand). */
+function reject_maybe_null_logic_operands(op: OperationNode, status: CheckStatus): boolean {
+	return (
+		reject_maybe_null_operand(
+			op,
+			op.left_value,
+			type_from_value_node(op.left_value, status),
+			status,
+		) ||
+		reject_maybe_null_operand(
+			op,
+			op.right_value,
+			type_from_value_node(op.right_value, status),
+			status,
+		)
+	);
+}
+
 export default function check_operation_node(op: OperationNode, status: CheckStatus): boolean {
 	// An early-exit coalesce the post-parse lowering could not hoist ahead
 	// of its statement (lower_early_exits.ts): it needs a binding of its own.
@@ -70,6 +117,8 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (!check_node(op.right_value, status)) {
 			return false;
 		}
+		const operand_type = type_from_value_node(op.right_value, status);
+		if (reject_maybe_null_operand(op, op.right_value, operand_type, status)) return false;
 		op.type = new Type("bool");
 		return true;
 	}
@@ -181,6 +230,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			return false;
 		}
 		op.type = type_from_value_node(op.right_value, status);
+		if (reject_maybe_null_operand(op, op.right_value, op.type, status)) return false;
 		const t = op.type.name;
 		if (!is_negatable_type(t)) {
 			add_error(status, `Cannot negate type ${t}`, op.start);
@@ -204,6 +254,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		restore_all_bounds(status, saved_bounds);
 		restore_null_state(status, saved_null);
 		if (!right_ok) return false;
+		if (reject_maybe_null_logic_operands(op, status)) return false;
 
 		op.type = new Type("bool");
 		return true;
@@ -223,6 +274,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		restore_all_bounds(status, saved_bounds);
 		restore_null_state(status, saved_null);
 		if (!right_ok) return false;
+		if (reject_maybe_null_logic_operands(op, status)) return false;
 
 		op.type = new Type("bool");
 		return true;
@@ -476,6 +528,15 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			"operation",
 		);
 		left_type = clone_type(right_type);
+	}
+
+	if (!is_equality && !is_null_coalesce) {
+		if (
+			reject_maybe_null_operand(op, op.left_value, left_type, status) ||
+			reject_maybe_null_operand(op, op.right_value, right_type, status)
+		) {
+			return false;
+		}
 	}
 
 	// Tuple concatenation: `t1 + t2` builds a fresh tuple whose elements are

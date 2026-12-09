@@ -297,6 +297,23 @@ if a != null {
 const d = a ?? 0         // OK
 ```
 
+The same holds for the call or chain itself: an operator other than `==`,
+`!=` and `??` needs a value, so coalesce first. `==` and `!=` compare
+nullness too (null equals only null):
+
+```
+func find = (int id, out int?) {
+    if id == 1 {
+        return 10
+    }
+    return null
+}
+
+const e = find(1) + 1           // Error: '+' needs a value, but the call may be null
+const f = (find(1) ?? 0) + 1    // OK
+const g = find(2) == 10         // OK, g = false
+```
+
 `??` groups to the right, so a chain tries each nullable in turn:
 `a ?? b ?? 0` is `a ?? (b ?? 0)`. The fallback itself must not be null
 (the result is non-null), so a chain ends in a non-null value:

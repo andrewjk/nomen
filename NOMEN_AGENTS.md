@@ -145,7 +145,8 @@ const y = x + 1     // Error: 'x' is null
 ```
 
 A nullable value returned by a call (or `?.`) may be null too: test it with
-`!= null`, or read it through `??` / `?.`, before using it. Arrays may hold
+`!= null`, or read it through `??` / `?.`, before using it. Only `==`, `!=`
+and `??` take one directly: `(find(k) ?? 0) + 1`, not `find(k) + 1`. Arrays may hold
 nullable elements (`int?[]`, `Array<string?>`); their reads are nullable.
 
 ### Visibility

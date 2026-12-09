@@ -1,7 +1,10 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { enum_with_data_side, static_enum_case } from "../build_c/utils/enum_eq.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
-import flatten_null_chain from "../build_common/null_chain.ts";
+import flatten_null_chain, {
+	chain_value_type,
+	has_null_chain,
+} from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import {
 	has_flag_name,
@@ -2134,26 +2137,33 @@ function build_operation_node_root(
 	// the null flags too: two nulls are equal, null never equals a value, and
 	// the values count only when both are present (a null slot's value is 0).
 	if ((node.op === "==" || node.op === "!=") && nullable_scalar_compare(node, status)) {
-		const flag = (side: BaseNode, reg: string) => {
-			if (is_nullable_scalar_type(type_from_value_node(side), status)) {
-				load_nullable_has(side, reg, status);
-			} else {
-				emit_asm(status, `mov ${reg}, #1\n`);
+		// Each side lands as (value x0, flag x1).
+		const pair = (side: BaseNode) => {
+			const t = chain_value_type(side) ?? type_from_value_node(side);
+			if (nullable_scalar_temp_side(side, status)) {
+				// A call or chain result: x0 = the ADDRESS of its temp,
+				// value @0 (natural width) and flag @+8.
+				build_operand(side, "x0", status);
+				ensure_newline(status);
+				emit_asm(status, `ldr x1, [x0, #8]\n`);
+				emit_asm(status, `${sized_scalar_load(t!.name, "x0", "x0")}\n`);
+				return;
 			}
+			build_operand(side, "x0", status);
 			ensure_newline(status);
+			if (is_nullable_scalar_type(t, status)) {
+				emit_asm(status, `str x0, [sp, #-16]!\n`);
+				load_nullable_has(side, "x1", status);
+				ensure_newline(status);
+				emit_asm(status, `ldr x0, [sp], #16\n`);
+			} else {
+				emit_asm(status, `mov x1, #1\n`);
+			}
 		};
-		build_operand(node.right_value, "x0", status);
-		ensure_newline(status);
-		emit_asm(status, `str x0, [sp, #-16]!\n`);
-		flag(node.right_value, "x1");
-		emit_asm(status, `str x1, [sp, #-16]!\n`);
-		flag(node.left_value, "x1");
-		emit_asm(status, `str x1, [sp, #-16]!\n`);
-		build_operand(node.left_value, "x0", status);
-		ensure_newline(status);
-		emit_asm(status, `ldr x1, [sp], #16\n`); // left flag
-		emit_asm(status, `ldr x2, [sp], #16\n`); // right flag
-		emit_asm(status, `ldr x3, [sp], #16\n`); // right value
+		pair(node.right_value);
+		emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+		pair(node.left_value);
+		emit_asm(status, `ldp x3, x2, [sp], #16\n`); // right value, right flag
 		emit_asm(status, `cmp x0, x3\n`);
 		emit_asm(status, `cset x4, eq\n`); // values equal
 		emit_asm(status, `cmp x1, #0\n`);
@@ -3064,7 +3074,7 @@ function nullable_scalar_compare(node: OperationNode, status: BuildStatus): bool
 		n.node_type === "value" ||
 		(n.node_type === "access" && (n as AccessNode).access?.node_type === "access_field");
 	const nullable = (n: BaseNode) => {
-		const t = type_from_value_node(n);
+		const t = chain_value_type(n) ?? type_from_value_node(n);
 		return (
 			!!t?.is_nullable &&
 			t.name !== "string" &&
@@ -3075,7 +3085,30 @@ function nullable_scalar_compare(node: OperationNode, status: BuildStatus): bool
 	const ln = nullable(l);
 	const rn = nullable(r);
 	if (!ln && !rn) return false;
-	return (!ln || is_lvalue(l)) && (!rn || is_lvalue(r));
+	const handled = (n: BaseNode) => is_lvalue(n) || nullable_scalar_temp_side(n, status);
+	return (!ln || handled(l)) && (!rn || handled(r));
+}
+
+/** A nullable scalar operand that builds to the ADDRESS of a temp (value
+ *  @0, flag @+8): a call returning one, or a chain (`a?.n`, `a?.b.n`). */
+function nullable_scalar_temp_side(n: BaseNode, status: BuildStatus): boolean {
+	const t = chain_value_type(n) ?? type_from_value_node(n);
+	if (!t?.is_nullable || !is_nullable_scalar_type(t, status) || t.name.startsWith("float")) {
+		return false;
+	}
+	return is_call_expression(n) || has_null_chain(n);
+}
+
+/** Load a scalar of `type_name` from `[addr]` into `dst` at its natural
+ *  width (sign-extending signed ints). */
+function sized_scalar_load(type_name: string, dst: string, addr: string): string {
+	const size = aarch64_size(type_name);
+	const signed = /^int\d*$/.test(type_name);
+	const w = dst.replace(/^x/, "w");
+	if (size === 1) return signed ? `ldrsb ${dst}, [${addr}]` : `ldrb ${w}, [${addr}]`;
+	if (size === 2) return signed ? `ldrsh ${dst}, [${addr}]` : `ldrh ${w}, [${addr}]`;
+	if (size === 4) return signed ? `ldrsw ${dst}, [${addr}]` : `ldr ${w}, [${addr}]`;
+	return `ldr ${dst}, [${addr}]`;
 }
 
 /**
