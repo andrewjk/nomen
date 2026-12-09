@@ -37,6 +37,7 @@ import accept from "./utils/accept.ts";
 import closes_string from "./utils/closes_string.ts";
 import consume from "./utils/consume.ts";
 import consume_name from "./utils/consume_name.ts";
+import continue_access from "./utils/continue_access.ts";
 import expect from "./utils/expect.ts";
 import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
@@ -434,8 +435,7 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 		switch (current_value) {
 			case ".": {
 				accept(".", status);
-				const access = new AccessNode(node.start, node, parse_access(value, status));
-				node = access;
+				node = continue_access(node, parse_access(value, status));
 				break;
 			}
 			case "?.": {

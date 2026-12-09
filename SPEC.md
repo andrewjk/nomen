@@ -384,7 +384,7 @@ otherwise.
 A chain is built from:
 
 - repeated hops — `a?.b?.c`
-- a plain `.` after a hop — `a?.b.c` (guarded by the `?.` hop)
+- a plain `.` after a hop — `a?.b.c` or `a?.b.m(args)` (guarded by the `?.` hop)
 - a method call — `a?.m(args)` (runs only on the non-null path)
 - a call base — `f()?.x` (the base is evaluated once, into a hidden local)
 
