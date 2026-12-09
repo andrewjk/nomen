@@ -880,6 +880,16 @@ export function check_access_function_node(
 	node: AccessFunctionCallNode,
 	status: CheckStatus,
 ): boolean {
+	// A function value (`sb.length` without parentheses, or a func local)
+	// has no `to_string` — interpolating one used to fail only at link time.
+	if (node.name === "to_string" && target_type.name === "func" && !target_type.is_array) {
+		add_error(
+			status,
+			"A function value has no string form — call it with '()' to use its result",
+			target.start,
+		);
+		return false;
+	}
 	// `self.<field>.on_<event>(closure)` — the handler desugar
 	// (docs/HANDLERS.md): checker-interpreted on control receivers (the
 	// name-keyed precedent is Nursery.start below). The closure body is
