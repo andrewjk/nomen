@@ -1,7 +1,6 @@
 import add_error from "../add_error.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
-import AccessNode from "../nodes/AccessNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -44,6 +43,7 @@ import accept from "./utils/accept.ts";
 import add_to_parent from "./utils/add_to_parent.ts";
 import class_retired_error from "./utils/class_retired_error.ts";
 import consume from "./utils/consume.ts";
+import continue_access from "./utils/continue_access.ts";
 import default_visibility from "./utils/default_visibility.ts";
 import expect from "./utils/expect.ts";
 import get_index from "./utils/get_index.ts";
@@ -563,7 +563,7 @@ function parse_statement_start(status: ParseStatus) {
 		switch (current_value) {
 			case ".": {
 				accept(".", status);
-				node = new AccessNode(node.start, node, parse_access(value, status));
+				node = continue_access(node, parse_access(value, status));
 				break;
 			}
 			case "?.": {

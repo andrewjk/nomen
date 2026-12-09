@@ -470,3 +470,44 @@ pub func main = () {
 		]);
 	});
 });
+
+describe("a method call after a `?.` chain (`a?.b.m()`)", () => {
+	// The `.m()` continues the chain: it runs only when the chain is
+	// non-null, the same as `a?.b?.m()`. It used to be built as a call on
+	// the chain's nullable value, which lost a generic field's type
+	// arguments (an unresolved `_contains` on a bare `List`).
+	const input = `import System
+mv struct Holder {
+	mv items = List<string>()
+}
+
+func find = (int k, out Holder?) {
+	if k > 0 {
+		var h = Holder()
+		h.items.push("e".copy())
+		return h
+	}
+	return null
+}
+
+pub func main = () {
+	const found = find(1)?.items.contains("e") ?? false
+	const missing = find(0)?.items.contains("e") ?? false
+	const first = find(1)?.items.at_or(0, "-") ?? "none"
+	const none = find(0)?.items.at_or(0, "-") ?? "none"
+	const upper = find(1)?.items.at_or(0, "-").to_uppercase() ?? "none"
+	const size = find(1)?.items.at_or(0, "-").length ?? -1
+	Console.write_line("\\{found} \\{missing} \\{first} \\{none} \\{upper} \\{size}")
+}
+`;
+
+	test("runs on the non-null and null paths", async () => {
+		await build_and_check_output(
+			input,
+			"null_chain_method_after_field",
+			"true false e none E 1",
+			true,
+			{ js: true },
+		);
+	});
+});
