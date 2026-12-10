@@ -224,8 +224,8 @@ frees the result, and a plain `out` body's borrowed return paths (a field, a
 parameter) are copied at the return site. A returned string literal is not
 copied: its bytes go in the `__nomen_lit` section, which every free skips (as
 it skips the shared empty buffer) and a realloc copies out of; `String.set`
-copies such a string before its first write (build.ts C_STATIC_LIT_RUNTIME;
-Mach-O only, the C backend elsewhere still copies). Callers read only the
+copies such a string before its first write (build.ts C_STATIC_LIT_RUNTIME:
+the linker bounds the section on Mach-O, ELF and COFF). Callers read only the
 signature (the checker stamps `borrow_return` on the call), never the callee's
 body or name. The container accessors (`at`, `at_or`, `first`, `get`,
 `get_or`, `load`, …) are declared `ref out`.

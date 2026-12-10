@@ -142,14 +142,29 @@ __attribute__((weak, visibility("hidden"))) char nomen_empty_buf[1] = {0};
 
 // Returned string literals (build.ts C_STATIC_LIT_RUNTIME) live in their own
 // section, never an allocation: a free skips them, a realloc copies them.
+// The bounds come from the linker, one way per object format.
 #if defined(__APPLE__)
 extern char nomen_lit_start[] __asm("section$start$__DATA_CONST$__nomen_lit");
 extern char nomen_lit_end[] __asm("section$end$__DATA_CONST$__nomen_lit");
+#define AUDIT_LIT_BOUNDS 1
+#elif defined(__ELF__)
+extern const char __start_nomen_lit[] __attribute__((weak, visibility("hidden")));
+extern const char __stop_nomen_lit[] __attribute__((weak, visibility("hidden")));
+#define nomen_lit_start __start_nomen_lit
+#define nomen_lit_end __stop_nomen_lit
+#define AUDIT_LIT_BOUNDS 1
+#elif defined(_WIN32)
+__declspec(selectany) const char nomen_lit_start[1] __attribute__((section("nomen_lit$a"))) = {0};
+__declspec(selectany) const char nomen_lit_end[1] __attribute__((section("nomen_lit$z"))) = {0};
+#define AUDIT_LIT_BOUNDS 1
+#endif
+#if defined(AUDIT_LIT_BOUNDS)
 static int audit_is_static_lit(void *p) {
-	return (char *)p >= nomen_lit_start && (char *)p < nomen_lit_end;
+	return (const char *)p >= (const char *)nomen_lit_start &&
+	       (const char *)p < (const char *)nomen_lit_end;
 }
 static unsigned long audit_lit_avail(void *p) {
-	return (unsigned long)(nomen_lit_end - (char *)p);
+	return (unsigned long)((const char *)nomen_lit_end - (const char *)p);
 }
 #else
 static int audit_is_static_lit(void *p) {

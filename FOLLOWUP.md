@@ -1301,10 +1301,13 @@ whether a per-task kill (threads only) is worth having.
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
 
-## `ref out` leftovers
+## Windows C builds do not compile
 
-- A literal returned through a plain `out` lives in the `__nomen_lit`
-  section, which frees skip (build.ts C_STATIC_LIT_RUNTIME). That needs
-  Mach-O's `section$start`/`section$end` symbols, so the C backend on
-  Linux/Windows still copies the literal per call. ELF has
-  `__start_<sec>`/`__stop_<sec>` for the same job.
+The C prelude (src/build.ts) declares `malloc`, `realloc` and `memcpy` with
+`unsigned long` sizes, which clash with the Windows headers: `unsigned long` is
+32 bits there (LLP64). A `--platform windows` C build fails with "conflicting
+types for 'malloc'" (seen cross-compiling with
+`zig cc -target x86_64-windows-gnu`). The audit runtime has the same `unsigned long` sizes and
+warns. Spell the sizes `size_t` (or `unsigned long long`). The returned-literal
+section's COFF arm (`nomen_lit$a`/`$m`/`$z` in C_STATIC_LIT_RUNTIME) was checked
+only in a standalone prototype for that reason.
