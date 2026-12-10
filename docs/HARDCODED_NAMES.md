@@ -79,10 +79,13 @@ check on `resolved_function.return_type`.
 > included. A user function or method returning `Array<Rec>` leaked every
 > element's strings before; a `ref out` array binding was also freed by the
 > caller (a double free with its owner) and now borrows. `is_array_with_call`
-> folded into the same rule. **Still by name:** the copyability error
-> (`check_access_node.ts` for `copy`/`to_array`, `check_function_call.ts`
-> for `Array.copy`/`Array.with`), which would need a declaration marker for
-> "byte-copies its elements". The table below is the state before the fix.
+> folded into the same rule. The copyability error follows the signature
+> too: a library call whose plain `out` result is a fresh array of the
+> receiver's elements (`copy`, and `+` / `*` via `add` / `mul`, which went
+> unchecked before), a static one that fills a fresh array from an argument
+> of its element type (`Array.with`), or a List method returning a fresh
+> array or list of its own type (`copy`, `to_array`). `StableList.copy` is
+> still unchecked (FOLLOWUP.md). The table below is the state before the fix.
 
 | Where                                                  | What                                                                                 |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
@@ -109,8 +112,8 @@ marked on the declaration rather than listed.
 > `xs.length * 2`), reading each operand's length through its hoisted temp
 > (`check/utils/literal_length.ts`). The `copy` and `add` special cases in
 > `check_access_node.ts` are gone; any method with such a contract gets the
-> inference. A free function's result still gets no stamped length, even
-> from a literal `out.length == 5` (FOLLOWUP.md).
+> inference, and so does a free function (`check_function_call.ts` stamps
+> its result type).
 
 `check/check_access_node.ts:1686` (`copy` keeps the receiver's literal
 length) and `:1694` (`add` sums two literal lengths) hand-code facts the
@@ -252,7 +255,6 @@ Notable:
    on a signature-level borrow marker so user `at`/`first` are classified by
    what they return, not what they're called.~~ (done: `ref out T`)
 3. ~~§2/§3 — drive fresh-array ownership and length inference from the return
-   type and the `out.length == …` contracts.~~ (done, apart from the
-   copyability error and free functions' lengths)
+   type and the `out.length == …` contracts.~~ (done)
 4. §5 — replace `List`/`StableList` name checks with the shape/attribute the
    comments already describe.

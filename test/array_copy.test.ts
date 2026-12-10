@@ -179,6 +179,43 @@ pub func main = () {
 		).toHaveLength(1);
 	});
 
+	// `+` / `*` lower to `add` / `mul`, which copy the elements the same way:
+	// the check follows the signature (a fresh array of the receiver's
+	// elements), not the name `copy` (docs/HARDCODED_NAMES.md §2).
+	for (const [expr, name] of [
+		["a + a", "add"],
+		["a * 2", "mul"],
+	]) {
+		test(`${expr} with no copy story is rejected`, () => {
+			const system = get_library(path.resolve("core"));
+			const errors = parse(
+				`import System
+trait Animal {
+	pub func speak = (self, out string)
+}
+
+mv struct S {
+	mv Map<string, Animal> m
+}
+
+func dup = (Array<S> a) {
+	const c = ${expr}
+	Console.write_line("\\{c.length}")
+}
+
+pub func main = () {
+}
+`,
+				system,
+				undefined,
+				{ allow_internal: true },
+			).errors.map((e) => e.message);
+			expect(
+				errors.filter((e) => e.startsWith(`${name}() would share the elements' heap memory`)),
+			).toHaveLength(1);
+		});
+	}
+
 	test("a struct's copy deep-copies nested array fields", async () => {
 		await run(
 			"array_copy_struct_deep_fields",
