@@ -10,6 +10,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
+import { indexed_shape_of } from "./indexed_container.ts";
 
 // Container fields whose values are always >= 0. Mirrors the same set in
 // evaluate_const_condition.ts (kept duplicated to avoid a circular import).
@@ -1762,31 +1763,11 @@ export function is_list_type_name(name: string | undefined): boolean {
 }
 
 /**
- * Length-tracked container whose element count is the `count` FIELD (not a
- * `length` accessor): LinkedList and Tree. Their `at` contracts are phrased
- * `idx < self.count`, the `add` mutator appends exactly one element, and a
- * fresh constructor starts at 0 — the same exact-length model as List, keyed
- * to `.count` in the evaluator.
- */
-export function is_count_container_name(name: string | undefined): boolean {
-	return (
-		!!name &&
-		(name === "LinkedList" ||
-			name.startsWith("LinkedList_") ||
-			name === "Tree" ||
-			name.startsWith("Tree_"))
-	);
-}
-
-/** StableList and its monomorphizations. */
-function is_stable_list_type_name(name: string | undefined): boolean {
-	return !!name && (name === "StableList" || name.startsWith("StableList_"));
-}
-
-/**
- * Record an EXACT length of 0 for a List declared from its no-argument
- * constructor (`var List<int> x = List<int>()` — a fresh list is empty).
- * The fact is then maintained exactly by the modeled mutators
+ * Record the EXACT count of an indexed container (indexed_container.ts:
+ * `List`, `StableList`, `LinkedList`, any user struct whose `at` is bounded
+ * by a count field) declared from its no-argument constructor
+ * (`var x = List<int>()` — the count field holds its default, here 0).
+ * The fact is then maintained exactly by the declared length effects
  * (apply_length_effects) and cleared by anything else that can touch
  * the receiver. No-op for every other initializer.
  */
@@ -1799,15 +1780,14 @@ export function record_fresh_list_length(
 	const call = value as FunctionCallNode;
 	if ((call.params?.length ?? 0) !== 0) return;
 	const decl = status.values.findLast((v) => v.name === name);
-	if (
-		!decl ||
-		!(
-			is_list_type_name(decl.type?.name) ||
-			is_stable_list_type_name(decl.type?.name) ||
-			is_count_container_name(decl.type?.name)
-		)
-	)
-		return;
+	if (!decl) return;
+	// An indexed container (indexed_container.ts) starts with its count
+	// field at the field's own literal default.
+	const shape = indexed_shape_of(decl.type, status);
+	if (!shape) return;
+	const init = shape.struct.fields.find((f) => f.name === shape.count_field)?.value;
+	const start = init?.node_type === "value" ? Number((init as ValueNode).value) : NaN;
+	if (!Number.isInteger(start)) return;
 	// Locals only: a GLOBAL's exact length is not maintained across opaque
 	// callee boundaries (any function may pop it without the caller's flow
 	// knowing) — globals keep today's guard-derived facts.
@@ -1816,8 +1796,7 @@ export function record_fresh_list_length(
 	// (`List_int`) while the declared type keeps the generic spelling
 	// (`List` with type_args) — either identity matches.
 	if (call.name !== decl.type.name && call.name !== mono_type_name(decl.type)) return;
-	const field = is_count_container_name(decl.type?.name) ? "count" : "length";
-	set_known_path_value(decl, `${name}.${field}`, 0);
+	set_known_path_value(decl, `${name}.${shape.count_field}`, start);
 }
 
 /**
