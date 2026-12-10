@@ -17,6 +17,7 @@ import { moved_param_is_consumed } from "../build_common/scan_moved_param_consum
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { array_row_type } from "../check/utils/array_row_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
+import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -24,12 +25,14 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import build_array_values_node from "./build_array_values_node.ts";
 import build_auto_free, {
 	discard_string_field_records,
 	DESTROYS_IN_PROGRESS,
 	emit_heap_array_field_free,
 	emit_struct_destroys,
 } from "./build_auto_free.ts";
+import { heap_elem_c_type } from "./build_declaration_node.ts";
 import build_foreign from "./build_foreign.ts";
 import { statements_definitely_return } from "./build_function_node.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
@@ -599,7 +602,13 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 					if (wrap_strdup) {
 						status.code += `nomen_str_dup(`;
 					}
-					if (field.value) {
+					if (
+						field.value &&
+						field.type.storage_kind === "heap_array" &&
+						field.value.node_type === "array"
+					) {
+						emit_heap_array_literal(field.value as ArrayValuesNode, field.type, status);
+					} else if (field.value) {
 						build_node(field.value, status);
 					} else {
 						// Struct params are passed by pointer — dereference when
@@ -1645,6 +1654,26 @@ function forward_decl_referenced_types(func: FunctionNode, status: BuildStatus) 
 	for (const name of types_to_decl) {
 		status.headers += `struct ${name};\n`;
 	}
+}
+
+// A dynamic `Array<T>` field's literal default (`var string[] xs = ["a"]`),
+// as an expression: a fresh heap `struct Array_<T>*` (header + inline data)
+// holding the elements. String literals are copied in (build_array_values_node),
+// so the field owns every slot and its destroy frees them all.
+function emit_heap_array_literal(arr: ArrayValuesNode, type: Type, status: BuildStatus): void {
+	const elem_name = type.name;
+	const elem_c = heap_elem_c_type(elem_name, status);
+	const header = `sizeof(struct Array_${elem_name})`;
+	const count = arr.values.length;
+	if (!arr.type?.name) arr.type = type;
+	status.code += `({ struct Array_${elem_name}* _hl = malloc(${header} + ${count}L * sizeof(${elem_c})); `;
+	status.code += `_hl->_vt = 0; _hl->length = ${count}L; `;
+	if (count > 0) {
+		status.code += `memcpy((char *)_hl + ${header}, (${elem_c}[])`;
+		build_array_values_node(arr, status);
+		status.code += `, ${count}L * sizeof(${elem_c})); `;
+	}
+	status.code += `_hl; })`;
 }
 
 // Seed a defaulted fixed-size array field (`dst`) from its default. An

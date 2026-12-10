@@ -30,7 +30,7 @@ import { check_c_fallback } from "./build_raw_node.ts";
 import { emit_weak_invalidate_a64, ensure_runtime_for_method_a64 } from "./build_spawn_node.ts";
 import { build_body_with_cursor } from "./emit_nir.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
-import { emit_free } from "./utils/audit.ts";
+import { emit_free, emit_malloc, emit_strdup } from "./utils/audit.ts";
 import {
 	emit_destroy_for_anchor_slot,
 	emit_enum_payload_strdups_at,
@@ -269,6 +269,56 @@ function init_fixed_array_field_default(
 		emit_asm(status, `strb w9, [${base_reg}, #${offset + k}]\n`);
 	}
 	emit_free(status);
+	return true;
+}
+
+/**
+ * A dynamic `Array<T>` field's literal default (`var string[] xs = ["a"]`):
+ * a fresh heap buffer ([buf] = length, elements from [buf + 8]) built
+ * straight into the field slot. The slot holds the buffer while the elements
+ * are built, since an element (`"a".copy()`) may call out. String literals
+ * are copied in, so the field owns every slot and its destroy frees them all.
+ * Returns false for an element type this doesn't lay out (struct elements).
+ */
+function init_heap_array_literal_default(
+	field: any,
+	offset: number,
+	base_reg: string,
+	status: BuildStatus,
+): boolean {
+	const t = field.type;
+	if (t.storage_kind !== "heap_array" || t.elem || field.value?.node_type !== "array") {
+		return false;
+	}
+	const is_string = t.name === "string";
+	if (!is_string && status.structs.find((s) => s.name === t.name && !s.is_simple_type)) {
+		return false;
+	}
+	if (!is_string && status.enums.some((e) => e.name === t.name && e.has_associated_data)) {
+		return false;
+	}
+	const elem_size = is_string ? 16 : aarch64_size(t.name);
+	const values = (field.value as { values: any[] }).values;
+	emit_asm(status, `mov x0, #${8 + values.length * elem_size}\n`);
+	emit_malloc(status);
+	emit_asm(status, `mov x9, #${values.length}\n`);
+	emit_asm(status, `str x9, [x0]\n`);
+	emit_asm(status, `str x0, [${base_reg}, #${offset}]\n`);
+	values.forEach((v, i) => {
+		status.last_result_is_heap = false;
+		build_node(v, status);
+		ensure_newline(status);
+		const at = 8 + i * elem_size;
+		if (is_string) {
+			// A borrowed string (a literal) is copied: the buffer owns it.
+			if (!status.last_result_is_heap) emit_strdup(status);
+			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
+			emit_pair_store_to(status, "x9", at, "x0", "x1");
+		} else {
+			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
+			emit_typed_store(status, "x0", "x9", at, elem_size);
+		}
+	});
 	return true;
 }
 
@@ -1272,7 +1322,9 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 				emit_descriptor_address(status, "x1", desc);
 				emit_typed_store(status, "x1", "x19", offset, 8);
 			} else {
-				init_expr_field_default(node, field, offset, "x19", status);
+				if (!init_heap_array_literal_default(field, offset, "x19", status)) {
+					init_expr_field_default(node, field, offset, "x19", status);
+				}
 			}
 		}
 	}
@@ -1843,7 +1895,9 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 					}
 				}
 			} else {
-				init_expr_field_default(node, field, offset, "x19", status);
+				if (!init_heap_array_literal_default(field, offset, "x19", status)) {
+					init_expr_field_default(node, field, offset, "x19", status);
+				}
 			}
 		}
 	}

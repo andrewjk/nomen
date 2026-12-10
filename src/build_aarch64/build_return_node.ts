@@ -33,6 +33,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
+import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { resolve_static_value } from "./build_array_values_node.ts";
 import { get_source_address } from "./build_assignment_node.ts";
@@ -109,6 +110,19 @@ function find_var_size(name: string, status: BuildStatus): number {
  * returns, but NOT for struct methods returning a primitive — so fall back to
  * the declared return type on `current_struct`'s matching function.
  */
+/**
+ * A struct method's declared ARRAY return type. Method bodies leave
+ * `function_return_type` unset unless they return through sret (see
+ * build_struct_functions), but an array return still needs it: a literal
+ * (`return ["x", "y"]`) is staged and copied into a heap buffer off it.
+ * Non-array returns read nothing here, so the string analysis is unchanged.
+ */
+function method_array_return_type(status: BuildStatus): Type | undefined {
+	if (!status.current_struct || !status.current_function_name) return undefined;
+	const fn = status.current_struct.functions.find((f) => f.name === status.current_function_name);
+	return fn?.return_type?.is_array ? fn.return_type : undefined;
+}
+
 function current_return_is_string(status: BuildStatus): boolean {
 	const rt = status.function_return_type;
 	// A `ptr string` return is a bare machine word (the element-borrow
@@ -428,7 +442,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	// by value, so materialize the literal into a stack buffer first. The
 	// generic array-return path below then heap-allocates an Array_<T> buffer
 	// and copies the stack data into it (mirrors a `var nums = [1, 2, 3]` decl).
-	const return_type_top = status.function_return_type;
+	const return_type_top = status.function_return_type ?? method_array_return_type(status);
 	let array_literal_len = 0;
 	let array_literal_offset = 0;
 	if (return_type_top?.is_array && node.value.node_type === "array") {
@@ -1365,7 +1379,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	} else if (status.function_return_label) {
 		ensure_newline(status);
 
-		const return_type = status.function_return_type;
+		const return_type = status.function_return_type ?? method_array_return_type(status);
 		if (return_type?.is_array) {
 			// A NESTED value return (`return g`): g's value IS the heap
 			// outer-buffer pointer — transfer it directly (the moved-stamp

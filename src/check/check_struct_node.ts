@@ -310,6 +310,17 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		if (decl.declaration === "view") {
 			decl.type.is_view = true;
 		}
+		// A `T[]` field without a length is the dynamic `Array<T>` (SPEC:
+		// `Array<T>` is `T[]`): a field can be reassigned an array of any
+		// length, so it can't be laid out inline. Only `T[N]` is inline.
+		if (
+			decl.type.storage_kind === "stack_array" &&
+			!decl.type.length &&
+			!decl.type.elem &&
+			!decl.func_params
+		) {
+			decl.type.storage_kind = "heap_array";
+		}
 		// A func-typed field (e.g. `pub var func (int, out bool) test`) stores
 		// an 8-byte code pointer. The parser leaves the type NAME empty and
 		// puts the signature on func_params/func_return_type; give it an
