@@ -98,6 +98,34 @@ mv struct Pet {
 	expect(messages.some((m) => m.includes("cannot copy 'string' out of field 'label'"))).toBe(true);
 });
 
+// An owning struct is never copied implicitly — not into a local, not out of
+// a parameter, and not out of a plain `out` either: `.copy()` is spelled.
+test("a plain out struct field return needs .copy()", () => {
+	const input = `import System
+
+mv struct Tag {
+	mv text = "t".copy()
+}
+
+mv struct Pet {
+	mv tag = Tag()
+
+	func tag_of = (self, out Tag) {
+		return self.tag
+	}
+}
+`;
+	const messages = parse_program(input).errors.map((e) => e.message);
+	expect(
+		messages.some(
+			(m) => m.includes("cannot copy 'Tag' out of field 'tag'") && m.includes(".copy()"),
+		),
+	).toBe(true);
+	expect(parse_program(input.replace("return self.tag", "return self.tag.copy()")).errors).toEqual(
+		[],
+	);
+});
+
 test("a ref out return lends the field", () => {
 	const input = `import System
 
