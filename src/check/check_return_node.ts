@@ -246,7 +246,20 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				(s) => s.name === mono_type_name(base_type) && !s.is_generic,
 			);
 			const field = owner_struct?.fields.find((f) => f.name === af.name);
+			// A plain `out string` copies a borrowed path on the way out
+			// (SPEC, "Returned Ownership"): the field keeps its own buffer.
+			const fn = func?.node_type === "func" ? (func as FunctionNode) : undefined;
+			const copies_out =
+				field?.type.name === "string" &&
+				!field.type.is_nullable &&
+				!!fn &&
+				!fn.returns_move &&
+				!fn.returns_borrow;
+			// A `ref out` lends the field itself: nothing is copied.
+			const lends = !!fn?.returns_borrow;
 			if (
+				!copies_out &&
+				!lends &&
 				field?.type.name &&
 				!field.type.is_array &&
 				!field.type.is_view &&
