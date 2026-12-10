@@ -1305,20 +1305,3 @@ whether a per-task kill (threads only) is worth having.
   Mach-O's `section$start`/`section$end` symbols, so the C backend on
   Linux/Windows still copies the literal per call. ELF has
   `__start_<sec>`/`__stop_<sec>` for the same job.
-
-## A fixed `string[N]` field never owns its elements
-
-```
-mv struct Names {
-	var string[2] names = ["ada".copy(), "grace".copy()]   // LEAK: 2 allocations
-}
-```
-
-An inline `string[N]` field stores its elements as given and the struct has
-no destroy for them (both backends: build_c/build_struct_node.ts
-emit_fixed_array_field_default, build_aarch64/build_struct_node.ts "Stored
-as-is"). Literal elements are fine, since nothing frees them, but an owned
-element (a `.copy()` default, a `set` of an owned string) leaks. Like the
-dynamic field (a bare `string[]` is `Array<string>`), the field should own
-every slot: copy literals in, free each element on destroy and on `set`, and
-deep-copy in the struct's `copy()`.

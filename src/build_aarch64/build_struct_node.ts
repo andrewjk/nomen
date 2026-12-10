@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import array_struct_name from "../build_c/utils/array_struct.ts";
 import {
 	has_destroy,
+	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
@@ -230,6 +231,7 @@ function init_fixed_array_field_default(
 	const elem_size = is_string ? 16 : aarch64_size(t.name);
 	const offset = get_field_offset(node.name, field.name, status);
 	const value = field.value;
+	const owns_elements = owned_fixed_string_array_length(node, t) > 0;
 	if (value.node_type === "array") {
 		const values = (value as { values: any[] }).values;
 		values.forEach((v: any, i: number) => {
@@ -238,8 +240,9 @@ function init_fixed_array_field_default(
 			ensure_newline(status);
 			const at = offset + i * elem_size;
 			if (is_string) {
-				// Stored as-is, matching the C backend: fixed string-array
-				// elements are not freed by the struct's destroy.
+				// An owned `string[N]` field holds its own copy of each
+				// element: a borrowed one (a literal) is copied in.
+				if (owns_elements && !status.last_result_is_heap) emit_strdup(status);
 				emit_pair_store_to(status, base_reg, at, "x0", "x1");
 			} else {
 				emit_typed_store(status, "x0", base_reg, at, elem_size);
@@ -1027,6 +1030,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 			// 16-byte stride, copied as a pair — an 8-byte word copy would
 			// leave every len half holding garbage.
 			const elem_is_fat_string = field.type.name === "string";
+			const owns_string_elements = owned_fixed_string_array_length(node, field.type) > 0;
 			// A STRUCT element's stride is its layout size (trait-declared
 			// fields included) — `aarch64_size` would say 8 (a pointer
 			// width), corrupting every element after the first and leaving
@@ -1064,6 +1068,16 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 					if (elem_is_fat_string) {
 						emit_asm(status, `ldp x9, x10, [${src_reg}, #${byte_offset}]\n`);
 						emit_asm(status, `stp x9, x10, [x19, #${offset + byte_offset}]\n`);
+						if (owns_string_elements) {
+							// An owned `string[N]` field copies each element: the
+							// caller's row frees its own at its scope exit. The
+							// copy calls out, so src_reg is parked across it.
+							emit_asm(status, `str ${src_reg}, [sp, #-16]!\n`);
+							emit_asm(status, `ldp x0, x1, [x19, #${offset + byte_offset}]\n`);
+							emit_strdup_string(status);
+							emit_asm(status, `ldr ${src_reg}, [sp], #16\n`);
+							emit_asm(status, `str x0, [x19, #${offset + byte_offset}]\n`);
+						}
 					} else if (elem_struct) {
 						const words = Math.ceil(element_size / 8);
 						for (let w = 0; w < words; w++) {
@@ -1098,7 +1112,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 			// caller-saved register, src_reg and the still-live later fields'
 			// arg registers included) — spill them across the copy, the same
 			// contract as the single-string-field arm above.
-			if (detach_fields.length > 0) {
+			if (detach_fields.length > 0 || owns_string_elements) {
 				with_live_arg_regs_spilled(status, param_regs.slice(slot - 1), copy_elements);
 			} else {
 				copy_elements();

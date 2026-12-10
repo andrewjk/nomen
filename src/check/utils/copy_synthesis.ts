@@ -1,3 +1,4 @@
+import { owned_fixed_string_array_length } from "../../build_common/destroy_analysis.ts";
 import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { direct_string_fields } from "../../build_common/has_string_fields.ts";
 import { is_load_deep_copy_container, mono_struct_name } from "../../build_common/mono_name.ts";
@@ -139,6 +140,8 @@ function struct_needs_copy(
 ): boolean {
 	if (direct_string_fields(struct).length > 0) return true;
 	for (const field of struct.fields) {
+		// An owned `string[N]` field: the copy gets its own elements.
+		if (owned_fixed_string_array_length(struct, field.type) > 0) return true;
 		// The visited set breaks an `Array<Self>` field's cycle.
 		if (heap_array_copyable(field.type, status, visited)) return true;
 		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
@@ -168,6 +171,9 @@ function struct_owns_resource(
 	for (const field of struct.fields) {
 		if (field.type.is_ref || field.type.is_view) continue;
 		if (field.type.name === "string" && !field.type.is_array) continue;
+		// An owned `string[N]` field copies element by element (the field
+		// store below becomes per-element `set`s, which copy each one in).
+		if (owned_fixed_string_array_length(struct, field.type) > 0) continue;
 		// An `Array<T>` field of plain values or strings copies through
 		// `Array.copy()`.
 		if (heap_array_copyable(field.type, status, visited)) continue;

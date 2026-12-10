@@ -101,9 +101,10 @@ const MAX_ELEMENTWISE = 256;
  * `b.set(i, <literal element i>)` — which every backend builds (an array
  * source longer than MAX_ELEMENTWISE copies in a `while` loop), and which
  * leaves `b`'s length (and its index proofs) as they were. Returns false
- * (the ordinary assignment) for any other shape: strings and nested arrays
- * keep their own rules, and a source of a different length is left to the
- * type check.
+ * (the ordinary assignment) for any other shape: nested arrays keep their
+ * own rules, and a source of a different length is left to the type check.
+ * A `string` array rides the same stores: `set` copies each element in and
+ * frees the one it displaces.
  */
 function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus): boolean {
 	const parent = status.stack.at(-1) as BlockNode | undefined;
@@ -119,7 +120,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 	const root_name = (root as ValueNode).value;
 	if (status.values.findLast((v) => v.name === root_name)?.declaration === "const") return false;
 	const lt = type_from_value_node(left, status);
-	if (!is_fixed_array(lt) || lt.name === "string") return false;
+	if (!is_fixed_array(lt)) return false;
 	const length = static_length(lt);
 	if (!(length > 0)) return false;
 
