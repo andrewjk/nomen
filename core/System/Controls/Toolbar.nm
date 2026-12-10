@@ -31,8 +31,8 @@ pub mv struct Toolbar: Control {
 	pub func #init = (self, Window window, int count) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw("file") {
-				static long g_toolbar_last_tag = -1;
-				static long g_toolbar_count = 0;
+				static long long g_toolbar_last_tag = -1;
+				static long long g_toolbar_count = 0;
 				static id g_toolbar_delegate = 0;
 				// Per-item custom labels ("": fall back to "Item <index>"). Indexed
 				// by item tag; the delegate's item builder reads it lazily.
@@ -40,15 +40,15 @@ pub mv struct Toolbar: Control {
 
 				static void nomen_toolbar_action(id self, SEL cmd, id sender) {
 					(void)self; (void)cmd;
-					g_toolbar_last_tag = ((long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
+					g_toolbar_last_tag = ((long long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
 				}
 
 				// The identifier list is "0"…"count-1" — the index doubles as the tag.
 				static id nomen_toolbar_identifiers(void) {
 					id array = ((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMutableArray"), sel_registerName("array"));
-					for (long i = 0; i < g_toolbar_count; i++) {
+					for (long long i = 0; i < g_toolbar_count; i++) {
 						char buf[16];
-						snprintf(buf, sizeof(buf), "%ld", i);
+						snprintf(buf, sizeof(buf), "%lld", i);
 						((void(*)(id, SEL, id))objc_msgSend)(array, sel_registerName("addObject:"),
 							((id(*)(id, SEL, const char*))objc_msgSend)(
 								(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), buf));
@@ -56,25 +56,25 @@ pub mv struct Toolbar: Control {
 					return array;
 				}
 
-				static id nomen_toolbar_item(id self, SEL cmd, id tv, id ident, long insert) {
+				static id nomen_toolbar_item(id self, SEL cmd, id tv, id ident, long long insert) {
 					(void)self; (void)cmd; (void)tv; (void)insert;
-					long idx = ((long(*)(id, SEL))objc_msgSend)(ident, sel_registerName("intValue"));
+					long long idx = ((long long(*)(id, SEL))objc_msgSend)(ident, sel_registerName("intValue"));
 					id item = ((id(*)(id, SEL, id))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSToolbarItem"), sel_registerName("alloc")),
 						sel_registerName("initWithItemIdentifier:"), ident);
 					char fallback[32];
-					snprintf(fallback, sizeof(fallback), "Item %ld", idx);
+					snprintf(fallback, sizeof(fallback), "Item %lld", idx);
 					const char *text =
 						(idx >= 0 && idx < 32 && g_toolbar_labels[idx][0]) ? g_toolbar_labels[idx] : fallback;
 					id title = ((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text);
 					((void(*)(id, SEL, id))objc_msgSend)(item, sel_registerName("setLabel:"), title);
-					((void(*)(id, SEL, long))objc_msgSend)(item, sel_registerName("setTag:"), idx);
+					((void(*)(id, SEL, long long))objc_msgSend)(item, sel_registerName("setTag:"), idx);
 					id btn = ((id(*)(id, SEL, CGRect))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSButton"), sel_registerName("alloc")),
 						sel_registerName("initWithFrame:"),
 						((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 64, 28));
-					((void(*)(id, SEL, unsigned long))objc_msgSend)(btn, sel_registerName("setButtonType:"), 1);
+					((void(*)(id, SEL, unsigned long long))objc_msgSend)(btn, sel_registerName("setButtonType:"), 1);
 					((void(*)(id, SEL, id))objc_msgSend)(btn, sel_registerName("setTitle:"), title);
 					((void(*)(id, SEL, SEL))objc_msgSend)(
 						btn, sel_registerName("setAction:"), sel_registerName("nomenToolbarAction:"));
@@ -92,10 +92,10 @@ pub mv struct Toolbar: Control {
 					snprintf(g_toolbar_labels[idx], sizeof(g_toolbar_labels[idx]), "%s", text);
 					if (!toolbar) return;
 					id items = ((id(*)(id, SEL))objc_msgSend)(toolbar, sel_registerName("items"));
-					long n = ((long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
-					for (long i = 0; i < n; i++) {
-						id item = ((id(*)(id, SEL, long))objc_msgSend)(items, sel_registerName("objectAtIndex:"), i);
-						if (((long(*)(id, SEL))objc_msgSend)(item, sel_registerName("tag")) != idx) continue;
+					long long n = ((long long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
+					for (long long i = 0; i < n; i++) {
+						id item = ((id(*)(id, SEL, long long))objc_msgSend)(items, sel_registerName("objectAtIndex:"), i);
+						if (((long long(*)(id, SEL))objc_msgSend)(item, sel_registerName("tag")) != idx) continue;
 						id title = ((id(*)(id, SEL, const char*))objc_msgSend)(
 							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text);
 						((void(*)(id, SEL, id))objc_msgSend)(item, sel_registerName("setLabel:"), title);
@@ -127,8 +127,8 @@ pub mv struct Toolbar: Control {
 				}
 
 				// Edge-triggered read: the poll consumes the tag (resets to -1).
-				long nomen_toolbar_last_tag(void) {
-					long tag = g_toolbar_last_tag;
+				long long nomen_toolbar_last_tag(void) {
+					long long tag = g_toolbar_last_tag;
 					g_toolbar_last_tag = -1;
 					return tag;
 				}
@@ -136,22 +136,22 @@ pub mv struct Toolbar: Control {
 				// The on_item_select drain's consume-and-stash (see Menu.nm): the
 				// drain consumes the selected tag like the poll and stashes it for
 				// the handler body to read through Toolbar.selected_item.
-				long g_toolbar_selected_tag = -1;
+				long long g_toolbar_selected_tag = -1;
 				unsigned char nomen_toolbar_take_select(void) {
-					long tag = nomen_toolbar_last_tag();
+					long long tag = nomen_toolbar_last_tag();
 					if (tag < 0) return 0;
 					g_toolbar_selected_tag = tag;
 					return 1;
 				}
-				long nomen_toolbar_selected_tag(void) {
+				long long nomen_toolbar_selected_tag(void) {
 					return g_toolbar_selected_tag;
 				}
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c", "file") {
-				static long g_toolbar_last_tag = -1;
-				static long g_toolbar_count = 0;
+				static long long g_toolbar_last_tag = -1;
+				static long long g_toolbar_count = 0;
 				static id g_toolbar_delegate = 0;
 				// Per-item custom labels ("": fall back to "Item <index>"). Indexed
 				// by item tag; the delegate's item builder reads it lazily.
@@ -159,15 +159,15 @@ pub mv struct Toolbar: Control {
 
 				static void nomen_toolbar_action(id self, SEL cmd, id sender) {
 					(void)self; (void)cmd;
-					g_toolbar_last_tag = ((long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
+					g_toolbar_last_tag = ((long long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
 				}
 
 				// The identifier list is "0"…"count-1" — the index doubles as the tag.
 				static id nomen_toolbar_identifiers(void) {
 					id array = ((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMutableArray"), sel_registerName("array"));
-					for (long i = 0; i < g_toolbar_count; i++) {
+					for (long long i = 0; i < g_toolbar_count; i++) {
 						char buf[16];
-						snprintf(buf, sizeof(buf), "%ld", i);
+						snprintf(buf, sizeof(buf), "%lld", i);
 						((void(*)(id, SEL, id))objc_msgSend)(array, sel_registerName("addObject:"),
 							((id(*)(id, SEL, const char*))objc_msgSend)(
 								(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), buf));
@@ -175,25 +175,25 @@ pub mv struct Toolbar: Control {
 					return array;
 				}
 
-				static id nomen_toolbar_item(id self, SEL cmd, id tv, id ident, long insert) {
+				static id nomen_toolbar_item(id self, SEL cmd, id tv, id ident, long long insert) {
 					(void)self; (void)cmd; (void)tv; (void)insert;
-					long idx = ((long(*)(id, SEL))objc_msgSend)(ident, sel_registerName("intValue"));
+					long long idx = ((long long(*)(id, SEL))objc_msgSend)(ident, sel_registerName("intValue"));
 					id item = ((id(*)(id, SEL, id))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSToolbarItem"), sel_registerName("alloc")),
 						sel_registerName("initWithItemIdentifier:"), ident);
 					char fallback[32];
-					snprintf(fallback, sizeof(fallback), "Item %ld", idx);
+					snprintf(fallback, sizeof(fallback), "Item %lld", idx);
 					const char *text =
 						(idx >= 0 && idx < 32 && g_toolbar_labels[idx][0]) ? g_toolbar_labels[idx] : fallback;
 					id title = ((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text);
 					((void(*)(id, SEL, id))objc_msgSend)(item, sel_registerName("setLabel:"), title);
-					((void(*)(id, SEL, long))objc_msgSend)(item, sel_registerName("setTag:"), idx);
+					((void(*)(id, SEL, long long))objc_msgSend)(item, sel_registerName("setTag:"), idx);
 					id btn = ((id(*)(id, SEL, CGRect))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSButton"), sel_registerName("alloc")),
 						sel_registerName("initWithFrame:"),
 						((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 64, 28));
-					((void(*)(id, SEL, unsigned long))objc_msgSend)(btn, sel_registerName("setButtonType:"), 1);
+					((void(*)(id, SEL, unsigned long long))objc_msgSend)(btn, sel_registerName("setButtonType:"), 1);
 					((void(*)(id, SEL, id))objc_msgSend)(btn, sel_registerName("setTitle:"), title);
 					((void(*)(id, SEL, SEL))objc_msgSend)(
 						btn, sel_registerName("setAction:"), sel_registerName("nomenToolbarAction:"));
@@ -211,10 +211,10 @@ pub mv struct Toolbar: Control {
 					snprintf(g_toolbar_labels[idx], sizeof(g_toolbar_labels[idx]), "%s", text);
 					if (!toolbar) return;
 					id items = ((id(*)(id, SEL))objc_msgSend)(toolbar, sel_registerName("items"));
-					long n = ((long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
-					for (long i = 0; i < n; i++) {
-						id item = ((id(*)(id, SEL, long))objc_msgSend)(items, sel_registerName("objectAtIndex:"), i);
-						if (((long(*)(id, SEL))objc_msgSend)(item, sel_registerName("tag")) != idx) continue;
+					long long n = ((long long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
+					for (long long i = 0; i < n; i++) {
+						id item = ((id(*)(id, SEL, long long))objc_msgSend)(items, sel_registerName("objectAtIndex:"), i);
+						if (((long long(*)(id, SEL))objc_msgSend)(item, sel_registerName("tag")) != idx) continue;
 						id title = ((id(*)(id, SEL, const char*))objc_msgSend)(
 							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text);
 						((void(*)(id, SEL, id))objc_msgSend)(item, sel_registerName("setLabel:"), title);
@@ -246,29 +246,29 @@ pub mv struct Toolbar: Control {
 				}
 
 				// Edge-triggered read: the poll consumes the tag (resets to -1).
-				long nomen_toolbar_last_tag(void) {
-					long tag = g_toolbar_last_tag;
+				long long nomen_toolbar_last_tag(void) {
+					long long tag = g_toolbar_last_tag;
 					g_toolbar_last_tag = -1;
 					return tag;
 				}
 
 				// The on_item_select drain's consume-and-stash (see the c twin
 				// above).
-				long g_toolbar_selected_tag = -1;
+				long long g_toolbar_selected_tag = -1;
 				unsigned char nomen_toolbar_take_select(void) {
-					long tag = nomen_toolbar_last_tag();
+					long long tag = nomen_toolbar_last_tag();
 					if (tag < 0) return 0;
 					g_toolbar_selected_tag = tag;
 					return 1;
 				}
-				long nomen_toolbar_selected_tag(void) {
+				long long nomen_toolbar_selected_tag(void) {
 					return g_toolbar_selected_tag;
 				}
 			}
 		}
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				g_toolbar_count = (long)count;
+				g_toolbar_count = (long long)count;
 				id toolbar = ((id(*)(id, SEL, id))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSToolbar"), sel_registerName("alloc")),
 					sel_registerName("initWithIdentifier:"),
@@ -283,7 +283,7 @@ pub mv struct Toolbar: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				g_toolbar_count = (long)count;
+				g_toolbar_count = (long long)count;
 				id toolbar = ((id(*)(id, SEL, id))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSToolbar"), sel_registerName("alloc")),
 					sel_registerName("initWithIdentifier:"),
@@ -344,13 +344,13 @@ pub mv struct Toolbar: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				id items = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("items"));
-				return (int)((long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id items = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("items"));
-				return (int)((long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)(items, sel_registerName("count"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -374,13 +374,13 @@ pub mv struct Toolbar: Control {
 	pub func clicked_item = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_toolbar_last_tag(void);
+				extern long long nomen_toolbar_last_tag(void);
 				return (int)nomen_toolbar_last_tag();
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_toolbar_last_tag(void);
+				extern long long nomen_toolbar_last_tag(void);
 				return (int)nomen_toolbar_last_tag();
 			}
 		}
@@ -445,13 +445,13 @@ pub mv struct Toolbar: Control {
 	pub func selected_item = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_toolbar_selected_tag(void);
+				extern long long nomen_toolbar_selected_tag(void);
 				return (int)nomen_toolbar_selected_tag();
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_toolbar_selected_tag(void);
+				extern long long nomen_toolbar_selected_tag(void);
 				return (int)nomen_toolbar_selected_tag();
 			}
 		}

@@ -123,7 +123,7 @@ export function build_null_chain_value_c(
 		status.code += `; } _ncv_${id}; })`;
 		return;
 	}
-	const c_t = is_struct ? `struct ${t!.name}` : c_type(t?.name || "long");
+	const c_t = is_struct ? `struct ${t!.name}` : c_type(t?.name || "int");
 	// The nullness carrier: the consumer's flag (declaration/assignment/
 	// return sites pre-allocate it and its name is in scope), else a
 	// throwaway declared in the statement-expression itself (the value is

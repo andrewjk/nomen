@@ -1097,15 +1097,15 @@ export default function build(
 		// Defined up front so any view reference (notably a slice method's
 		// #arch body, emitted whenever System is imported) compiles.
 		//
-		// `string` is the fat 16-byte { char* ptr; long len; } value. The
+		// `string` is the fat 16-byte { char* ptr; long long len; } value. The
 		// buffer is NUL-terminated at ptr[len] (libc/FFI keep working);
 		// `.length` is a `.len` field load. nomen_str_dup deep-copies (the
 		// copy owns its heap buffer — the input keeps its own); raw #arch
 		// bodies see a thin char* via _raw_ adapters (build_raw_node).
 		status.code =
-			`typedef struct { void* ptr; long len; } nomen_view;\n` +
-			`typedef struct { char* ptr; long len; } nomen_string;\n` +
-			`#define nomen_str_lit(s, n) ((nomen_string){ (s), (long)(n) })\n` +
+			`typedef struct { void* ptr; long long len; } nomen_view;\n` +
+			`typedef struct { char* ptr; long long len; } nomen_string;\n` +
+			`#define nomen_str_lit(s, n) ((nomen_string){ (s), (long long)(n) })\n` +
 			// A bare prototype, not <stdlib.h>: a system include here would
 			// precede the runtime's _XOPEN_SOURCE define and pin the wrong
 			// ucontext_t layout (see the feature-test macro note below).
@@ -1133,7 +1133,7 @@ export default function build(
 			// frees skip — or a copy where there is no such section.
 			`#if defined(NOMEN_LIT_SECTION)\n` +
 			`#define NOMEN_RET_LIT(s, n) ({ static const char _nomen_rl[] NOMEN_LIT_SECTION = s; ` +
-			`(nomen_string){ (char *)_nomen_rl, (long)(n) }; })\n` +
+			`(nomen_string){ (char *)_nomen_rl, (long long)(n) }; })\n` +
 			`#else\n` +
 			`#define NOMEN_RET_LIT(s, n) nomen_str_dup(nomen_str_lit(s, n))\n` +
 			`#endif\n` +

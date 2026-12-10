@@ -135,7 +135,7 @@ ${linkage}int __nomen_stack_guard_budget_init(void) {
 	// NOMEN_GUARDED_STACKS overrides the computed budget (0: no guards).
 	const char *forced = getenv("NOMEN_GUARDED_STACKS");
 	if (forced && *forced) {
-		long n = strtol(forced, NULL, 10);
+		long long n = strtol(forced, NULL, 10);
 		return n < 0 ? 0 : n > INT_MAX ? INT_MAX : (int)n;
 	}
 	int budget = INT_MAX;
@@ -147,10 +147,10 @@ ${linkage}int __nomen_stack_guard_budget_init(void) {
 		close(fd);
 		if (n > 0) {
 			buf[n] = 0;
-			long max = strtol(buf, NULL, 10);
+			long long max = strtol(buf, NULL, 10);
 			// Keep an eighth (at least 4096) for the heap, libraries, thread
 			// stacks and slabs; two mappings per guarded stack.
-			long reserve = max / 8 > 4096 ? max / 8 : 4096;
+			long long reserve = max / 8 > 4096 ? max / 8 : 4096;
 			budget = max > reserve ? (int)((max - reserve) / 2) : 0;
 		}
 	}

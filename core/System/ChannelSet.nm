@@ -74,7 +74,7 @@ pub mv struct ChannelSet {
 	internal func push = (self, uint64 chan, out int) {
 		#if META.arch == "c" {
 			#raw {
-				return (long)__nomen_select_push((struct nomen_select *)self, chan);
+				return (long long)__nomen_select_push((struct nomen_select *)self, chan);
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -131,7 +131,7 @@ pub mv struct ChannelSet {
 	internal func pick_for = (self, int ms, out int) {
 		#if META.arch == "c" {
 			#raw {
-				return (long)__nomen_select_wait_for((struct nomen_select *)self, (long long)ms);
+				return (long long)__nomen_select_wait_for((struct nomen_select *)self, (long long)ms);
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -146,7 +146,7 @@ pub mv struct ChannelSet {
 	internal func pick = (self, out int) {
 		#if META.arch == "c" {
 			#raw {
-				return (long)__nomen_select_wait((struct nomen_select *)self);
+				return (long long)__nomen_select_wait((struct nomen_select *)self);
 			}
 		}
 		#if META.arch == "aarch64" {

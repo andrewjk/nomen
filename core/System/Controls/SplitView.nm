@@ -67,7 +67,7 @@ pub mv struct SplitView: Control {
 				static void nomen_split_resize_panes(id self, SEL cmd, id sv, NSSize oldSize) {
 					(void)self; (void)cmd; (void)oldSize;
 					id subviews = ((id(*)(id, SEL))objc_msgSend)(sv, sel_registerName("subviews"));
-					long n = ((long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
+					long long n = ((long long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
 					if (n < 1) return;
 					CGRect bounds = ((CGRect(*)(id, SEL))objc_msgSend)(sv, sel_registerName("bounds"));
 					BOOL vertical = ((BOOL(*)(id, SEL))objc_msgSend)(sv, sel_registerName("isVertical"));
@@ -76,9 +76,9 @@ pub mv struct SplitView: Control {
 					double extent = vertical ? bounds.size.width : bounds.size.height;
 					double cross = vertical ? bounds.size.height : bounds.size.width;
 					double cursor = 0;
-					for (long i = 0; i < n; i++) {
-						id pane = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
-							subviews, sel_registerName("objectAtIndex:"), (unsigned long)i);
+					for (long long i = 0; i < n; i++) {
+						id pane = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
+							subviews, sel_registerName("objectAtIndex:"), (unsigned long long)i);
 						CGRect f = ((CGRect(*)(id, SEL))objc_msgSend)(pane, sel_registerName("frame"));
 						double size;
 						if (i < n - 1) {
@@ -139,7 +139,7 @@ pub mv struct SplitView: Control {
 				static void nomen_split_resize_panes(id self, SEL cmd, id sv, NSSize oldSize) {
 					(void)self; (void)cmd; (void)oldSize;
 					id subviews = ((id(*)(id, SEL))objc_msgSend)(sv, sel_registerName("subviews"));
-					long n = ((long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
+					long long n = ((long long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
 					if (n < 1) return;
 					CGRect bounds = ((CGRect(*)(id, SEL))objc_msgSend)(sv, sel_registerName("bounds"));
 					BOOL vertical = ((BOOL(*)(id, SEL))objc_msgSend)(sv, sel_registerName("isVertical"));
@@ -148,9 +148,9 @@ pub mv struct SplitView: Control {
 					double extent = vertical ? bounds.size.width : bounds.size.height;
 					double cross = vertical ? bounds.size.height : bounds.size.width;
 					double cursor = 0;
-					for (long i = 0; i < n; i++) {
-						id pane = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
-							subviews, sel_registerName("objectAtIndex:"), (unsigned long)i);
+					for (long long i = 0; i < n; i++) {
+						id pane = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
+							subviews, sel_registerName("objectAtIndex:"), (unsigned long long)i);
 						CGRect f = ((CGRect(*)(id, SEL))objc_msgSend)(pane, sel_registerName("frame"));
 						double size;
 						if (i < n - 1) {
@@ -195,7 +195,7 @@ pub mv struct SplitView: Control {
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 300, 160));
 				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setVertical:"), vertical ? 1 : 0);
-				for (long i = 0; i < (long)count; i++) {
+				for (long long i = 0; i < (long long)count; i++) {
 					id pane = ((id(*)(id, SEL, CGRect))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)(nomen_pane_class(), sel_registerName("alloc")),
 						sel_registerName("initWithFrame:"),
@@ -222,7 +222,7 @@ pub mv struct SplitView: Control {
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 300, 160));
 				((void(*)(id, SEL, BOOL))objc_msgSend)(sv, sel_registerName("setVertical:"), vertical ? 1 : 0);
-				for (long i = 0; i < (long)count; i++) {
+				for (long long i = 0; i < (long long)count; i++) {
 					id pane = ((id(*)(id, SEL, CGRect))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)(nomen_pane_class(), sel_registerName("alloc")),
 						sel_registerName("initWithFrame:"),
@@ -262,8 +262,8 @@ pub mv struct SplitView: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				id subviews = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("subviews"));
-				id pane = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
-					subviews, sel_registerName("objectAtIndex:"), (unsigned long)index);
+				id pane = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
+					subviews, sel_registerName("objectAtIndex:"), (unsigned long long)index);
 				extern void *_Window_traits[];
 				struct Window w;
 				w._vt = (void *)&_Window_traits;
@@ -275,8 +275,8 @@ pub mv struct SplitView: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id subviews = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("subviews"));
-				id pane = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
-					subviews, sel_registerName("objectAtIndex:"), (unsigned long)index);
+				id pane = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
+					subviews, sel_registerName("objectAtIndex:"), (unsigned long long)index);
 				extern void *Window_traits;
 				struct Window w;
 				w._vt = (void *)&Window_traits;
@@ -318,13 +318,13 @@ pub mv struct SplitView: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				id subviews = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("subviews"));
-				return (int)((long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id subviews = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("subviews"));
-				return (int)((long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -352,9 +352,9 @@ pub mv struct SplitView: Control {
 				// that has been shown); give it one explicitly so the divider move
 				// has real pane frames to work from, then move the divider.
 				((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("adjustSubviews"));
-				((void(*)(id, SEL, double, long))objc_msgSend)(
+				((void(*)(id, SEL, double, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setPosition:ofDividerAtIndex:"),
-					position, (long)divider);
+					position, (long long)divider);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -363,9 +363,9 @@ pub mv struct SplitView: Control {
 				// that has been shown); give it one explicitly so the divider move
 				// has real pane frames to work from, then move the divider.
 				((void(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("adjustSubviews"));
-				((void(*)(id, SEL, double, long))objc_msgSend)(
+				((void(*)(id, SEL, double, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setPosition:ofDividerAtIndex:"),
-					position, (long)divider);
+					position, (long long)divider);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -388,9 +388,9 @@ pub mv struct SplitView: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				id subviews = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("subviews"));
-				if (((long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count")) < 1) return 0.0;
+				if (((long long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count")) < 1) return 0.0;
 				BOOL vertical = ((BOOL(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("isVertical"));
-				id first = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id first = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					subviews, sel_registerName("objectAtIndex:"), 0UL);
 				CGRect frame = ((CGRect(*)(id, SEL))objc_msgSend)(first, sel_registerName("frame"));
 				return vertical ? frame.size.width : frame.size.height;
@@ -399,9 +399,9 @@ pub mv struct SplitView: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id subviews = ((id(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("subviews"));
-				if (((long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count")) < 1) return 0.0;
+				if (((long long(*)(id, SEL))objc_msgSend)(subviews, sel_registerName("count")) < 1) return 0.0;
 				BOOL vertical = ((BOOL(*)(id, SEL))objc_msgSend)((id)self->handle, sel_registerName("isVertical"));
-				id first = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id first = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					subviews, sel_registerName("objectAtIndex:"), 0UL);
 				CGRect frame = ((CGRect(*)(id, SEL))objc_msgSend)(first, sel_registerName("frame"));
 				return vertical ? frame.size.width : frame.size.height;

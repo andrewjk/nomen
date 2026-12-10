@@ -63,7 +63,7 @@ pub func nomen_control_arm_clicks = (uint64 handle) {
 				if (nomen_click_count >= 64) return;
 				nomen_click_queue[nomen_click_count++] = h;
 			}
-			static long nomen_click_take(unsigned long long h) {
+			static long long nomen_click_take(unsigned long long h) {
 				for (int i = 0; i < nomen_click_count; i++) {
 					if (nomen_click_queue[i] == h) {
 						for (int j = i; j < nomen_click_count - 1; j++) {
@@ -108,7 +108,7 @@ pub func nomen_control_arm_clicks = (uint64 handle) {
 				if (nomen_click_count >= 64) return;
 				nomen_click_queue[nomen_click_count++] = h;
 			}
-			static long nomen_click_take(unsigned long long h) {
+			static long long nomen_click_take(unsigned long long h) {
 				for (int i = 0; i < nomen_click_count; i++) {
 					if (nomen_click_queue[i] == h) {
 						for (int j = i; j < nomen_click_count - 1; j++) {
@@ -173,14 +173,14 @@ pub func nomen_control_arm_clicks = (uint64 handle) {
 pub func nomen_control_take_click = (uint64 handle, out bool) {
 	#if META.arch == "c" && META.platform == "macos" {
 		#raw {
-			extern long nomen_click_take(unsigned long long);
-			return (long)nomen_click_take(handle);
+			extern long long nomen_click_take(unsigned long long);
+			return (long long)nomen_click_take(handle);
 		}
 	}
 	#if META.arch == "aarch64" && META.platform == "macos" {
 		#raw("c") {
-			extern long nomen_click_take(unsigned long long);
-			return (long)nomen_click_take(handle);
+			extern long long nomen_click_take(unsigned long long);
+			return (long long)nomen_click_take(handle);
 		}
 	}
 	#if META.arch == "c" && META.platform == "ios" {
@@ -217,7 +217,7 @@ pub func nomen_control_arm_selects = (uint64 handle) {
 				if (nomen_select_count >= 64) return;
 				nomen_select_queue[nomen_select_count++] = h;
 			}
-			long nomen_select_take(unsigned long long h) {
+			long long nomen_select_take(unsigned long long h) {
 				for (int i = 0; i < nomen_select_count; i++) {
 					if (nomen_select_queue[i] == h) {
 						for (int j = i; j < nomen_select_count - 1; j++) {
@@ -267,7 +267,7 @@ pub func nomen_control_arm_selects = (uint64 handle) {
 				if (nomen_select_count >= 64) return;
 				nomen_select_queue[nomen_select_count++] = h;
 			}
-			long nomen_select_take(unsigned long long h) {
+			long long nomen_select_take(unsigned long long h) {
 				for (int i = 0; i < nomen_select_count; i++) {
 					if (nomen_select_queue[i] == h) {
 						for (int j = i; j < nomen_select_count - 1; j++) {
@@ -343,7 +343,7 @@ pub func nomen_control_arm_submits = (uint64 handle) {
 				if (nomen_submit_count >= 64) return;
 				nomen_submit_queue[nomen_submit_count++] = h;
 			}
-			long nomen_submit_take(unsigned long long h) {
+			long long nomen_submit_take(unsigned long long h) {
 				for (int i = 0; i < nomen_submit_count; i++) {
 					if (nomen_submit_queue[i] == h) {
 						for (int j = i; j < nomen_submit_count - 1; j++) {
@@ -393,7 +393,7 @@ pub func nomen_control_arm_submits = (uint64 handle) {
 				if (nomen_submit_count >= 64) return;
 				nomen_submit_queue[nomen_submit_count++] = h;
 			}
-			long nomen_submit_take(unsigned long long h) {
+			long long nomen_submit_take(unsigned long long h) {
 				for (int i = 0; i < nomen_submit_count; i++) {
 					if (nomen_submit_queue[i] == h) {
 						for (int j = i; j < nomen_submit_count - 1; j++) {
@@ -457,14 +457,14 @@ pub func nomen_control_arm_submits = (uint64 handle) {
 pub func nomen_control_take_select = (uint64 handle, out bool) {
 	#if META.arch == "c" && META.platform == "macos" {
 		#raw {
-			extern long nomen_select_take(unsigned long long);
-			return (long)nomen_select_take(handle);
+			extern long long nomen_select_take(unsigned long long);
+			return (long long)nomen_select_take(handle);
 		}
 	}
 	#if META.arch == "aarch64" && META.platform == "macos" {
 		#raw("c") {
-			extern long nomen_select_take(unsigned long long);
-			return (long)nomen_select_take(handle);
+			extern long long nomen_select_take(unsigned long long);
+			return (long long)nomen_select_take(handle);
 		}
 	}
 	#if META.arch == "c" && META.platform == "ios" {

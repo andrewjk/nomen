@@ -39,18 +39,18 @@ struct nomen_runq {
 	pthread_mutex_t mu;
 	struct nomen_fiber *head;
 	struct nomen_fiber *tail;
-	long count;
+	long long count;
 	// Bumped by each pop by the owning worker: a stealer that sees the
 	// same value twice knows the owner is stuck in one fiber.
-	unsigned long gen;
+	unsigned long long gen;
 };
 ${linkage}struct nomen_runq __nomen_runqs[NOMEN_RUNQ_MAX];
 // The pool worker this thread is (-1: not a worker).
 ${linkage}__thread int __nomen_worker_index = -1;
 ${linkage}__thread unsigned int __nomen_worker_ticks = 0;
 // The worker's last-seen gen of every queue (an array on its stack).
-${linkage}__thread unsigned long *__nomen_steal_seen = NULL;
-${linkage}long __nomen_runnable = 0;
+${linkage}__thread unsigned long long *__nomen_steal_seen = NULL;
+${linkage}long long __nomen_runnable = 0;
 // Workers in the idle wait, and how many of them are watching (0 or 1).
 ${linkage}int __nomen_pool_idle = 0;
 ${linkage}int __nomen_pool_watching = 0;
@@ -110,7 +110,7 @@ ${linkage}__attribute__((noinline)) void __nomen_fiber_schedule(struct nomen_fib
 		if (q->tail) q->tail->next = f;
 		else q->head = f;
 		q->tail = f;
-		long before = q->count++;
+		long long before = q->count++;
 		pthread_mutex_unlock(&q->mu);
 		__atomic_fetch_add(&__nomen_runnable, 1, __ATOMIC_SEQ_CST);
 		if (before > 0 || __atomic_load_n(&__nomen_pool_watching, __ATOMIC_SEQ_CST) == 0) {
@@ -159,7 +159,7 @@ ${linkage}struct nomen_fiber *__nomen_runq_pop_local(int w) {
 ${linkage}struct nomen_fiber *__nomen_runq_steal(int self) {
 	int n = __atomic_load_n(&__nomen_pool_nworkers, __ATOMIC_ACQUIRE);
 	if (n <= 1) return NULL;
-	unsigned long *seen = __nomen_steal_seen;
+	unsigned long long *seen = __nomen_steal_seen;
 	int start = (int)(++__nomen_worker_ticks % (unsigned int)n);
 	for (int k = 0; k < n; k++) {
 		int v = (start + k) % n;
@@ -167,7 +167,7 @@ ${linkage}struct nomen_fiber *__nomen_runq_steal(int self) {
 		struct nomen_runq *q = &__nomen_runqs[v];
 		if (__atomic_load_n(&q->count, __ATOMIC_ACQUIRE) == 0) continue;
 		pthread_mutex_lock(&q->mu);
-		long take = q->count / 2;
+		long long take = q->count / 2;
 		if (q->count == 1) {
 			int stale = seen[v] == q->gen;
 			seen[v] = q->gen;
@@ -179,7 +179,7 @@ ${linkage}struct nomen_fiber *__nomen_runq_steal(int self) {
 		}
 		struct nomen_fiber *first = q->head;
 		struct nomen_fiber *last = first;
-		for (long i = 1; i < take; i++) last = last->next;
+		for (long long i = 1; i < take; i++) last = last->next;
 		q->head = last->next;
 		if (!q->head) q->tail = NULL;
 		q->count -= take;

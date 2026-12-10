@@ -23,9 +23,9 @@ pub mv struct Segmented: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSSegmentedControl"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 24));
-				((void(*)(id, SEL, long))objc_msgSend)(
-					seg, sel_registerName("setSegmentCount:"), (long)count);
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					seg, sel_registerName("setSegmentCount:"), (long long)count);
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					seg, sel_registerName("setSelectedSegment:"), 0);
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -45,9 +45,9 @@ pub mv struct Segmented: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSSegmentedControl"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 24));
-				((void(*)(id, SEL, long))objc_msgSend)(
-					seg, sel_registerName("setSegmentCount:"), (long)count);
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					seg, sel_registerName("setSegmentCount:"), (long long)count);
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					seg, sel_registerName("setSelectedSegment:"), 0);
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -66,8 +66,8 @@ pub mv struct Segmented: Control {
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 32));
 				// UISegmentedControl grows by insertion (no setSegmentCount:); fill it
 				// with empty titled segments so indices line up with the macOS API.
-				for (long i = 0; i < (long)count; i++) {
-					((void(*)(id, SEL, id, long, BOOL))objc_msgSend)(
+				for (long long i = 0; i < (long long)count; i++) {
+					((void(*)(id, SEL, id, long long, BOOL))objc_msgSend)(
 						seg, sel_registerName("insertSegmentWithTitle:atIndex:animated:"),
 						((id(*)(id, SEL, const char*))objc_msgSend)(
 							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""),
@@ -90,8 +90,8 @@ pub mv struct Segmented: Control {
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 32));
 				// UISegmentedControl grows by insertion (no setSegmentCount:); fill it
 				// with empty titled segments so indices line up with the macOS API.
-				for (long i = 0; i < (long)count; i++) {
-					((void(*)(id, SEL, id, long, BOOL))objc_msgSend)(
+				for (long long i = 0; i < (long long)count; i++) {
+					((void(*)(id, SEL, id, long long, BOOL))objc_msgSend)(
 						seg, sel_registerName("insertSegmentWithTitle:atIndex:animated:"),
 						((id(*)(id, SEL, const char*))objc_msgSend)(
 							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""),
@@ -149,38 +149,38 @@ pub mv struct Segmented: Control {
 	pub func set_label = (self, int index, string title) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				((void(*)(id, SEL, id, long))objc_msgSend)(
+				((void(*)(id, SEL, id, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setLabel:forSegment:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
-					(long)index);
+					(long long)index);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				((void(*)(id, SEL, id, long))objc_msgSend)(
+				((void(*)(id, SEL, id, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setLabel:forSegment:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
-					(long)index);
+					(long long)index);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				((void(*)(id, SEL, id, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, id, unsigned long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setTitle:forSegmentAtIndex:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
-					(unsigned long)index);
+					(unsigned long long)index);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				((void(*)(id, SEL, id, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, id, unsigned long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setTitle:forSegmentAtIndex:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
-					(unsigned long)index);
+					(unsigned long long)index);
 			}
 		}
 	}
@@ -191,26 +191,26 @@ pub mv struct Segmented: Control {
 	pub func set_selected = (self, int index) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				((void(*)(id, SEL, long))objc_msgSend)(
-					(id)self->handle, sel_registerName("setSelectedSegment:"), (long)index);
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					(id)self->handle, sel_registerName("setSelectedSegment:"), (long long)index);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				((void(*)(id, SEL, long))objc_msgSend)(
-					(id)self->handle, sel_registerName("setSelectedSegment:"), (long)index);
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					(id)self->handle, sel_registerName("setSelectedSegment:"), (long long)index);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				((void(*)(id, SEL, long))objc_msgSend)(
-					(id)self->handle, sel_registerName("setSelectedSegmentIndex:"), (long)index);
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					(id)self->handle, sel_registerName("setSelectedSegmentIndex:"), (long long)index);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				((void(*)(id, SEL, long))objc_msgSend)(
-					(id)self->handle, sel_registerName("setSelectedSegmentIndex:"), (long)index);
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					(id)self->handle, sel_registerName("setSelectedSegmentIndex:"), (long long)index);
 			}
 		}
 	}
@@ -221,25 +221,25 @@ pub mv struct Segmented: Control {
 	pub func selected_index = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("selectedSegment"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("selectedSegment"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("selectedSegmentIndex"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("selectedSegmentIndex"));
 			}
 		}
@@ -257,14 +257,14 @@ pub mv struct Segmented: Control {
 	pub func take_select = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->handle);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->handle);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->handle);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->handle);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -285,25 +285,25 @@ pub mv struct Segmented: Control {
 	pub func count = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("segmentCount"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("segmentCount"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("numberOfSegments"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("numberOfSegments"));
 			}
 		}

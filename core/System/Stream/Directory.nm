@@ -168,7 +168,7 @@ pub struct Directory {
 				DIR *d = opendir(path.ptr);
 				if (!d) {
 					int e = errno;
-					long de = 4;
+					long long de = 4;
 					if (e == ENOENT) de = 0;
 					else if (e == EACCES) de = 1;
 					r.tag = 1;

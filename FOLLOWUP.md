@@ -1300,13 +1300,3 @@ whether a per-task kill (threads only) is worth having.
 - `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
-
-## Windows C builds: `int` is a 32-bit `long`
-
-The C backend spells Nomen's `int` (and a `string`'s `len`) as C `long`, which is
-32 bits on Windows (LLP64), so a `--platform windows` C build compiles and links
-(checked cross-compiling with `zig cc -target x86_64-windows-gnu`, no warnings)
-but does 32-bit `int` arithmetic. Spell the 64-bit types `long long` (or
-`int64_t`) in the C type mapping. The returned-literal section's COFF arm
-(`nomen_lit$a`/`$m`/`$z`, C_STATIC_LIT_RUNTIME) was checked by linking only;
-nothing has run a Windows build.

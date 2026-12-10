@@ -54,7 +54,7 @@ pub mv struct HandleBuffer<T> {
 	internal inline func load_int = (self, int i: i >= 0 && i < self.cap, out int) {
 		#if META.arch == "c" {
 			#raw {
-				return ((long*)(unsigned long long)self->data)[i];
+				return ((long long*)(unsigned long long)self->data)[i];
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -124,7 +124,7 @@ pub mv struct HandleBuffer<T> {
 	inline func load = (self, int i: i >= 0 && i < self.cap, ref out T) {
 		#if META.arch == "c" {
 			#raw {
-				return (void*)((long*)(unsigned long long)self->data)[i];
+				return (void*)((long long*)(unsigned long long)self->data)[i];
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -158,7 +158,7 @@ pub mv struct HandleBuffer<T> {
 	internal inline func store = (ref self {}, int i: i >= 0 && i < self.cap, mv T val: val != 0) {
 		#if META.arch == "c" {
 			#raw {
-				((long*)(unsigned long long)self->data)[i] = (long)val;
+				((long long*)(unsigned long long)self->data)[i] = (long long)val;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -228,7 +228,7 @@ pub mv struct HandleBuffer<T> {
 	inline func move = (ref self {}, int i: i >= 0 && i < self.cap, mv out T) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
+				long long *slots = (long long*)(unsigned long long)self->data;
 				void *val = (void*)slots[i];
 				slots[i] = 0;
 				return val;
@@ -264,10 +264,10 @@ pub mv struct HandleBuffer<T> {
 	func modify = (ref self {}, int i: i >= 0 && i < self.cap, func(T, out T) f) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
+				long long *slots = (long long*)(unsigned long long)self->data;
 				void *old = (void*)slots[i];
 				void *new_value = (void*)((void *(*)(void *, void *))f->code)(f->env, old);
-				slots[i] = (long)new_value;
+				slots[i] = (long long)new_value;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -299,7 +299,7 @@ pub mv struct HandleBuffer<T> {
 	internal inline func store_int = (ref self {}, int i: i >= 0 && i < self.cap, int val: val != 0) {
 		#if META.arch == "c" {
 			#raw {
-				((long*)(unsigned long long)self->data)[i] = val;
+				((long long*)(unsigned long long)self->data)[i] = val;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -315,8 +315,8 @@ pub mv struct HandleBuffer<T> {
 	internal inline func move_int = (ref self {}, int i: i >= 0 && i < self.cap, out int) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
-				long val = slots[i];
+				long long *slots = (long long*)(unsigned long long)self->data;
+				long long val = slots[i];
 				slots[i] = 0;
 				return val;
 			}
@@ -337,7 +337,7 @@ pub mv struct HandleBuffer<T> {
 	internal func replace_int = (ref self {}, int i: i >= 0 && i < self.cap, int val: val != 0) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
+				long long *slots = (long long*)(unsigned long long)self->data;
 				if (slots[i]) {
 					T_destroy((void*)slots[i]);
 					free((void*)slots[i]);
@@ -376,7 +376,7 @@ pub mv struct HandleBuffer<T> {
 	internal func destroy_at = (ref self {}, int i: i >= 0 && i < self.cap) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
+				long long *slots = (long long*)(unsigned long long)self->data;
 				if (slots[i]) {
 					T_destroy((void*)slots[i]);
 					free((void*)slots[i]);
@@ -431,7 +431,7 @@ pub mv struct HandleBuffer<T> {
 		#if META.arch == "c" {
 			#raw {
 				#if T_BOX_OWNS
-					return (long)T_box_clone(((T*)(unsigned long long)self->data)[i]);
+					return (long long)T_box_clone(((T*)(unsigned long long)self->data)[i]);
 				#else
 					__builtin_trap();
 				#endif
@@ -462,12 +462,12 @@ pub mv struct HandleBuffer<T> {
 	func replace = (ref self {}, int i: i >= 0 && i < self.cap, mv T val: val != 0) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
+				long long *slots = (long long*)(unsigned long long)self->data;
 				if (slots[i]) {
 					T_destroy((void*)slots[i]);
 					free((void*)slots[i]);
 				}
-				slots[i] = (long)val;
+				slots[i] = (long long)val;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -508,7 +508,7 @@ pub mv struct HandleBuffer<T> {
 	) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
+				long long *slots = (long long*)(unsigned long long)self->data;
 				if (dst != src) {
 					if (slots[dst]) {
 						T_destroy((void*)slots[dst]);
@@ -564,11 +564,11 @@ pub mv struct HandleBuffer<T> {
 		#if META.arch == "c" {
 			#raw {
 				if (count > 0) {
-					long *slots = (long*)(unsigned long long)self->data;
+					long long *slots = (long long*)(unsigned long long)self->data;
 					memmove((void*)&slots[dst], (void*)&slots[src],
-						(unsigned long long)count * sizeof(long));
+						(unsigned long long)count * sizeof(long long));
 					memset((void*)&slots[dst + count], 0,
-						(unsigned long long)(src - dst) * sizeof(long));
+						(unsigned long long)(src - dst) * sizeof(long long));
 				}
 			}
 		}
@@ -619,8 +619,8 @@ pub mv struct HandleBuffer<T> {
 		#if META.arch == "c" {
 			#raw {
 				nomen_view _r;
-				_r.ptr = (void*)((long*)(unsigned long long)self->data + start);
-				_r.len = (long)(end - start);
+				_r.ptr = (void*)((long long*)(unsigned long long)self->data + start);
+				_r.len = (long long)(end - start);
 				return _r;
 			}
 		}
@@ -644,7 +644,7 @@ pub mv struct HandleBuffer<T> {
 		#if META.arch == "c" {
 			#raw {
 				if (self->data) {
-					long *slots = (long*)(unsigned long long)self->data;
+					long long *slots = (long long*)(unsigned long long)self->data;
 					for (int i = 0; i < self->cap; i++) {
 						if (slots[i]) {
 							T_destroy((void*)slots[i]);

@@ -6,7 +6,7 @@ import { emit_asm } from "./code_buffer.ts";
 /**
  * Fat-string register-pair helpers (aarch64).
  *
- * A `string` value is the 16-byte { char* ptr; long len; } pair:
+ * A `string` value is the 16-byte { char* ptr; long long len; } pair:
  *   - in registers: two CONSECUTIVE x-registers (ptr, len) — the same AAPCS
  *     shape `view T` uses;
  *   - in memory: one 16-byte slot (ptr at +0, len at +8), stack- or

@@ -292,7 +292,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			}
 			first_param = false;
 			if (node.params[i].is_variadic) {
-				status.code += `long _${node.params[i].name}_len, `;
+				status.code += `long long _${node.params[i].name}_len, `;
 			}
 			build_parameter_node(node.params[i], status);
 			// A nullable struct value parameter (`T? p`, T a non-class struct)
@@ -386,7 +386,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		// args is a fat nomen_string[16]; argv entries are thin char* —
 		// measure each once at startup (the only strlen on this path).
 		// Slots past argc read as "" (a `for s of init.args` walks all 16).
-		status.code += `for (int _nomen_i = 0; _nomen_i < 16; _nomen_i++) ${pname}->args[_nomen_i] = _nomen_i < argc ? (nomen_string){ argv[_nomen_i], (long)strlen(argv[_nomen_i]) } : (nomen_string){ "", 0 };\n`;
+		status.code += `for (int _nomen_i = 0; _nomen_i < 16; _nomen_i++) ${pname}->args[_nomen_i] = _nomen_i < argc ? (nomen_string){ argv[_nomen_i], (long long)strlen(argv[_nomen_i]) } : (nomen_string){ "", 0 };\n`;
 		status.code += `${pname}->is_tty = isatty(1);\n`;
 	}
 

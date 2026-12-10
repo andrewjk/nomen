@@ -118,7 +118,7 @@ pub mv struct Tester {
 	pub func audit_count = (out int64) {
 		#if META.arch == "c" {
 			#raw {
-				extern long nomen_audit_count(void);
+				extern long long nomen_audit_count(void);
 				return (long long)nomen_audit_count();
 			}
 		}

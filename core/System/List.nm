@@ -227,14 +227,14 @@ pub mv struct List<T>: Viewable {
 	pub func to_array = (self, out Array<T>: out.length == self.length) {
 		#if META.arch == "c" {
 			#raw {
-				long _header = 16;
-				long _len = self->length;
+				long long _header = 16;
+				long long _len = self->length;
 				void* _result = malloc(_header + _len * T_SIZE);
-				((long*)_result)[0] = 0;
-				((long*)_result)[1] = _len;
+				((long long*)_result)[0] = 0;
+				((long long*)_result)[1] = _len;
 				T* _data = (T*)((char*)_result + _header);
 				T* _src = (T*)(unsigned long long)self->items.data;
-				for (long i = 0; i < _len; i++) {
+				for (long long i = 0; i < _len; i++) {
 					#if T_HAS_COPY
 						_data[i] = T_copy(&_src[i]);
 					#elif T_ENUM_OWNS
@@ -251,7 +251,7 @@ pub mv struct List<T>: Viewable {
 					// A generic-argument wrapper of an array (`int[]`): keep each
 					// copied slot's `value` (after the 8-byte vtable word), packed
 					// to the element stride.
-					for (long i = 0; i < _len; i++) {
+					for (long long i = 0; i < _len; i++) {
 						memmove((char*)_data + i * (T_SIZE - 8), (char*)_data + i * T_SIZE + 8,
 							T_SIZE - 8);
 					}

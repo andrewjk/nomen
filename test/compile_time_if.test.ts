@@ -350,7 +350,7 @@ test("a kept #if return plus a trailing return builds on C", () => {
 	expect(tree.errors).toEqual([]);
 	const built = build(tree.root, { arch: "c", platform: "linux" });
 	expect(built.errors ?? []).toEqual([]);
-	const start = built.code.indexOf("would_block(long e)");
+	const start = built.code.indexOf("would_block(long long e)");
 	const body = built.code.slice(start, built.code.indexOf("}", start));
 	expect(body.match(/_return_val =/g)?.length).toBe(1);
 	expect(body).toContain("11L");

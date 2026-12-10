@@ -24,7 +24,7 @@ pub mv struct Progress: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProgressIndicator"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 20));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					bar, sel_registerName("setControlSize:"), 1); // NSControlSizeSmall = 1
 				// NSProgressIndicator defaults to indeterminate; a progress BAR starts
 				// determinate with a normalized 0..1 range (the Spinner is the
@@ -46,7 +46,7 @@ pub mv struct Progress: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProgressIndicator"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 20));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					bar, sel_registerName("setControlSize:"), 1); // NSControlSizeSmall = 1
 				// NSProgressIndicator defaults to indeterminate; a progress BAR starts
 				// determinate with a normalized 0..1 range (the Spinner is the

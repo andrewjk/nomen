@@ -39,37 +39,37 @@ pub mv struct Table: Control {
 				#define NOMEN_TABLE_MAX_ROWS 256
 				#define NOMEN_TABLE_MAX_COLS 8
 				static char *g_table_cells[NOMEN_TABLE_MAX_ROWS * NOMEN_TABLE_MAX_COLS];
-				static long g_table_cols = 0;
-				static long g_table_rows = 0;
+				static long long g_table_cols = 0;
+				static long long g_table_rows = 0;
 				static id g_table_delegate = 0;
 
 				// Append an empty row (cells render as "" until set_cell); returns
 				// the new row index or -1 when the pool is full.
-				static long nomen_table_append_row(void) {
+				static long long nomen_table_append_row(void) {
 					if (g_table_rows >= NOMEN_TABLE_MAX_ROWS) return -1;
-					for (long c = 0; c < g_table_cols; c++) {
+					for (long long c = 0; c < g_table_cols; c++) {
 						g_table_cells[g_table_rows * g_table_cols + c] = 0;
 					}
 					g_table_rows += 1;
 					return g_table_rows - 1;
 				}
 
-				static void nomen_table_set_cell(long row, long col, const char *text) {
+				static void nomen_table_set_cell(long long row, long long col, const char *text) {
 					if (row < 0 || row >= g_table_rows) return;
 					if (col < 0 || col >= g_table_cols) return;
-					long i = row * g_table_cols + col;
+					long long i = row * g_table_cols + col;
 					free(g_table_cells[i]);
 					g_table_cells[i] = strdup(text);
 				}
 
-				static void nomen_table_remove_row(long row) {
+				static void nomen_table_remove_row(long long row) {
 					if (row < 0 || row >= g_table_rows) return;
-					for (long c = 0; c < g_table_cols; c++) {
+					for (long long c = 0; c < g_table_cols; c++) {
 						free(g_table_cells[row * g_table_cols + c]);
 					}
 					// Shift the tail rows left (cols pointers per row).
-					for (long r = row; r + 1 < g_table_rows; r++) {
-						for (long c = 0; c < g_table_cols; c++) {
+					for (long long r = row; r + 1 < g_table_rows; r++) {
+						for (long long c = 0; c < g_table_cols; c++) {
 							g_table_cells[r * g_table_cols + c] =
 								g_table_cells[(r + 1) * g_table_cols + c];
 						}
@@ -78,14 +78,14 @@ pub mv struct Table: Control {
 				}
 
 				static void nomen_table_clear(void) {
-					for (long i = 0; i < g_table_rows * g_table_cols; i++) {
+					for (long long i = 0; i < g_table_rows * g_table_cols; i++) {
 						free(g_table_cells[i]);
 						g_table_cells[i] = 0;
 					}
 					g_table_rows = 0;
 				}
 
-				static long nomen_table_number_of_rows(id self, SEL cmd, id tv) {
+				static long long nomen_table_number_of_rows(id self, SEL cmd, id tv) {
 					(void)self; (void)cmd; (void)tv;
 					return g_table_rows;
 				}
@@ -93,7 +93,7 @@ pub mv struct Table: Control {
 				// The view-based cell: an NSTableCellView identified by its COLUMN,
 				// recycled through makeViewWithIdentifier as rows scroll (the reuse
 				// ListView's cell-based rows didn't have).
-				static id nomen_table_view_for_cell(id self, SEL cmd, id tv, id col, long row) {
+				static id nomen_table_view_for_cell(id self, SEL cmd, id tv, id col, long long row) {
 					(void)self; (void)cmd; (void)tv;
 					// The cell identifier is the COLUMN'S IDENTIFIER STRING (AppKit
 					// parses the identifier into an internal UIID — passing the
@@ -117,13 +117,13 @@ pub mv struct Table: Control {
 						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setDrawsBackground:"), 0);
 						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setEditable:"), 0);
 						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setSelectable:"), 0);
-						((void(*)(id, SEL, long))objc_msgSend)(tf, sel_registerName("setLineBreakMode:"), 4);
-						((void(*)(id, SEL, unsigned long))objc_msgSend)(tf, sel_registerName("setAutoresizingMask:"), 2UL);
+						((void(*)(id, SEL, long long))objc_msgSend)(tf, sel_registerName("setLineBreakMode:"), 4);
+						((void(*)(id, SEL, unsigned long long))objc_msgSend)(tf, sel_registerName("setAutoresizingMask:"), 2UL);
 						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("setTextField:"), tf);
 						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("addSubview:"), tf);
 						((void(*)(id, SEL))objc_msgSend)(tf, sel_registerName("release"));
 					}
-					long c = ((long(*)(id, SEL, id))objc_msgSend)(
+					long long c = ((long long(*)(id, SEL, id))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)(tv, sel_registerName("tableColumns")),
 						sel_registerName("indexOfObject:"), col);
 					const char *text = "";
@@ -178,37 +178,37 @@ pub mv struct Table: Control {
 				#define NOMEN_TABLE_MAX_ROWS 256
 				#define NOMEN_TABLE_MAX_COLS 8
 				static char *g_table_cells[NOMEN_TABLE_MAX_ROWS * NOMEN_TABLE_MAX_COLS];
-				static long g_table_cols = 0;
-				static long g_table_rows = 0;
+				static long long g_table_cols = 0;
+				static long long g_table_rows = 0;
 				static id g_table_delegate = 0;
 
 				// Append an empty row (cells render as "" until set_cell); returns
 				// the new row index or -1 when the pool is full.
-				static long nomen_table_append_row(void) {
+				static long long nomen_table_append_row(void) {
 					if (g_table_rows >= NOMEN_TABLE_MAX_ROWS) return -1;
-					for (long c = 0; c < g_table_cols; c++) {
+					for (long long c = 0; c < g_table_cols; c++) {
 						g_table_cells[g_table_rows * g_table_cols + c] = 0;
 					}
 					g_table_rows += 1;
 					return g_table_rows - 1;
 				}
 
-				static void nomen_table_set_cell(long row, long col, const char *text) {
+				static void nomen_table_set_cell(long long row, long long col, const char *text) {
 					if (row < 0 || row >= g_table_rows) return;
 					if (col < 0 || col >= g_table_cols) return;
-					long i = row * g_table_cols + col;
+					long long i = row * g_table_cols + col;
 					free(g_table_cells[i]);
 					g_table_cells[i] = strdup(text);
 				}
 
-				static void nomen_table_remove_row(long row) {
+				static void nomen_table_remove_row(long long row) {
 					if (row < 0 || row >= g_table_rows) return;
-					for (long c = 0; c < g_table_cols; c++) {
+					for (long long c = 0; c < g_table_cols; c++) {
 						free(g_table_cells[row * g_table_cols + c]);
 					}
 					// Shift the tail rows left (cols pointers per row).
-					for (long r = row; r + 1 < g_table_rows; r++) {
-						for (long c = 0; c < g_table_cols; c++) {
+					for (long long r = row; r + 1 < g_table_rows; r++) {
+						for (long long c = 0; c < g_table_cols; c++) {
 							g_table_cells[r * g_table_cols + c] =
 								g_table_cells[(r + 1) * g_table_cols + c];
 						}
@@ -217,14 +217,14 @@ pub mv struct Table: Control {
 				}
 
 				static void nomen_table_clear(void) {
-					for (long i = 0; i < g_table_rows * g_table_cols; i++) {
+					for (long long i = 0; i < g_table_rows * g_table_cols; i++) {
 						free(g_table_cells[i]);
 						g_table_cells[i] = 0;
 					}
 					g_table_rows = 0;
 				}
 
-				static long nomen_table_number_of_rows(id self, SEL cmd, id tv) {
+				static long long nomen_table_number_of_rows(id self, SEL cmd, id tv) {
 					(void)self; (void)cmd; (void)tv;
 					return g_table_rows;
 				}
@@ -232,7 +232,7 @@ pub mv struct Table: Control {
 				// The view-based cell: an NSTableCellView identified by its COLUMN,
 				// recycled through makeViewWithIdentifier as rows scroll (the reuse
 				// ListView's cell-based rows didn't have).
-				static id nomen_table_view_for_cell(id self, SEL cmd, id tv, id col, long row) {
+				static id nomen_table_view_for_cell(id self, SEL cmd, id tv, id col, long long row) {
 					(void)self; (void)cmd; (void)tv;
 					// The cell identifier is the COLUMN'S IDENTIFIER STRING (AppKit
 					// parses the identifier into an internal UIID — passing the
@@ -256,13 +256,13 @@ pub mv struct Table: Control {
 						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setDrawsBackground:"), 0);
 						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setEditable:"), 0);
 						((void(*)(id, SEL, BOOL))objc_msgSend)(tf, sel_registerName("setSelectable:"), 0);
-						((void(*)(id, SEL, long))objc_msgSend)(tf, sel_registerName("setLineBreakMode:"), 4);
-						((void(*)(id, SEL, unsigned long))objc_msgSend)(tf, sel_registerName("setAutoresizingMask:"), 2UL);
+						((void(*)(id, SEL, long long))objc_msgSend)(tf, sel_registerName("setLineBreakMode:"), 4);
+						((void(*)(id, SEL, unsigned long long))objc_msgSend)(tf, sel_registerName("setAutoresizingMask:"), 2UL);
 						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("setTextField:"), tf);
 						((void(*)(id, SEL, id))objc_msgSend)(cell, sel_registerName("addSubview:"), tf);
 						((void(*)(id, SEL))objc_msgSend)(tf, sel_registerName("release"));
 					}
-					long c = ((long(*)(id, SEL, id))objc_msgSend)(
+					long long c = ((long long(*)(id, SEL, id))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)(tv, sel_registerName("tableColumns")),
 						sel_registerName("indexOfObject:"), col);
 					const char *text = "";
@@ -314,7 +314,7 @@ pub mv struct Table: Control {
 		}
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				g_table_cols = (long)cols;
+				g_table_cols = (long long)cols;
 				g_table_rows = 0;
 				id sv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSScrollView"), sel_registerName("alloc")),
@@ -328,16 +328,16 @@ pub mv struct Table: Control {
 				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setUsesAlternatingRowBackgroundColors:"), 1);
 				((void(*)(id, SEL, double))objc_msgSend)(tv, sel_registerName("setRowHeight:"), 22.0);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setAllowsColumnSelection:"), 0);
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(tv, sel_registerName("setGridStyleMask:"), 0UL);
-				for (long c = 0; c < (long)cols; c++) {
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(tv, sel_registerName("setGridStyleMask:"), 0UL);
+				for (long long c = 0; c < (long long)cols; c++) {
 					char ident[16];
-					snprintf(ident, sizeof(ident), "col%ld", c);
+					snprintf(ident, sizeof(ident), "col%lld", c);
 					id col = ((id(*)(id, SEL, id))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTableColumn"), sel_registerName("alloc")),
 						sel_registerName("initWithIdentifier:"),
 						((id(*)(id, SEL, const char*))objc_msgSend)(
 							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ident));
-					((void(*)(id, SEL, unsigned long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
+					((void(*)(id, SEL, unsigned long long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
 					((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("addTableColumn:"), col);
 					((void(*)(id, SEL))objc_msgSend)(col, sel_registerName("release"));
 				}
@@ -355,7 +355,7 @@ pub mv struct Table: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				g_table_cols = (long)cols;
+				g_table_cols = (long long)cols;
 				g_table_rows = 0;
 				id sv = ((id(*)(id, SEL, CGRect))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSScrollView"), sel_registerName("alloc")),
@@ -369,16 +369,16 @@ pub mv struct Table: Control {
 				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setUsesAlternatingRowBackgroundColors:"), 1);
 				((void(*)(id, SEL, double))objc_msgSend)(tv, sel_registerName("setRowHeight:"), 22.0);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(tv, sel_registerName("setAllowsColumnSelection:"), 0);
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(tv, sel_registerName("setGridStyleMask:"), 0UL);
-				for (long c = 0; c < (long)cols; c++) {
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(tv, sel_registerName("setGridStyleMask:"), 0UL);
+				for (long long c = 0; c < (long long)cols; c++) {
 					char ident[16];
-					snprintf(ident, sizeof(ident), "col%ld", c);
+					snprintf(ident, sizeof(ident), "col%lld", c);
 					id col = ((id(*)(id, SEL, id))objc_msgSend)(
 						((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSTableColumn"), sel_registerName("alloc")),
 						sel_registerName("initWithIdentifier:"),
 						((id(*)(id, SEL, const char*))objc_msgSend)(
 							(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ident));
-					((void(*)(id, SEL, unsigned long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
+					((void(*)(id, SEL, unsigned long long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
 					((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("addTableColumn:"), col);
 					((void(*)(id, SEL))objc_msgSend)(col, sel_registerName("release"));
 				}
@@ -414,10 +414,10 @@ pub mv struct Table: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				id cols = ((id(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("tableColumns"));
-				long n = ((long(*)(id, SEL))objc_msgSend)(cols, sel_registerName("count"));
-				if (col < 0 || (long)col >= n) return;
-				id column = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
-					cols, sel_registerName("objectAtIndex:"), (unsigned long)col);
+				long long n = ((long long(*)(id, SEL))objc_msgSend)(cols, sel_registerName("count"));
+				if (col < 0 || (long long)col >= n) return;
+				id column = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
+					cols, sel_registerName("objectAtIndex:"), (unsigned long long)col);
 				id header = ((id(*)(id, SEL))objc_msgSend)(column, sel_registerName("headerCell"));
 				((void(*)(id, SEL, id))objc_msgSend)(
 					header, sel_registerName("setStringValue:"),
@@ -428,10 +428,10 @@ pub mv struct Table: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id cols = ((id(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("tableColumns"));
-				long n = ((long(*)(id, SEL))objc_msgSend)(cols, sel_registerName("count"));
-				if (col < 0 || (long)col >= n) return;
-				id column = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
-					cols, sel_registerName("objectAtIndex:"), (unsigned long)col);
+				long long n = ((long long(*)(id, SEL))objc_msgSend)(cols, sel_registerName("count"));
+				if (col < 0 || (long long)col >= n) return;
+				id column = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
+					cols, sel_registerName("objectAtIndex:"), (unsigned long long)col);
 				id header = ((id(*)(id, SEL))objc_msgSend)(column, sel_registerName("headerCell"));
 				((void(*)(id, SEL, id))objc_msgSend)(
 					header, sel_registerName("setStringValue:"),
@@ -485,13 +485,13 @@ pub mv struct Table: Control {
 	pub func set_cell = (self, int row, int col, string text) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				nomen_table_set_cell((long)row, (long)col, text.ptr);
+				nomen_table_set_cell((long long)row, (long long)col, text.ptr);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				nomen_table_set_cell((long)row, (long)col, text.ptr);
+				nomen_table_set_cell((long long)row, (long long)col, text.ptr);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
 			}
 		}
@@ -513,13 +513,13 @@ pub mv struct Table: Control {
 	pub func remove_row = (self, int index) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				nomen_table_remove_row((long)index);
+				nomen_table_remove_row((long long)index);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				nomen_table_remove_row((long)index);
+				nomen_table_remove_row((long long)index);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
 			}
 		}
@@ -626,21 +626,21 @@ pub mv struct Table: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				const char *text = "";
-				if (row >= 0 && (long)row < g_table_rows && col >= 0 && (long)col < g_table_cols) {
-					const char *v = g_table_cells[(long)row * g_table_cols + (long)col];
+				if (row >= 0 && (long long)row < g_table_rows && col >= 0 && (long long)col < g_table_cols) {
+					const char *v = g_table_cells[(long long)row * g_table_cols + (long long)col];
 					if (v) text = v;
 				}
-				return (nomen_string){ strdup(text), (long)strlen(text) };
+				return (nomen_string){ strdup(text), (long long)strlen(text) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				const char *text = "";
-				if (row >= 0 && (long)row < g_table_rows && col >= 0 && (long)col < g_table_cols) {
-					const char *v = g_table_cells[(long)row * g_table_cols + (long)col];
+				if (row >= 0 && (long long)row < g_table_rows && col >= 0 && (long long)col < g_table_cols) {
+					const char *v = g_table_cells[(long long)row * g_table_cols + (long long)col];
 					if (v) text = v;
 				}
-				return (nomen_string){ strdup(text), (long)strlen(text) };
+				return (nomen_string){ strdup(text), (long long)strlen(text) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -663,12 +663,12 @@ pub mv struct Table: Control {
 	pub func selected_row = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -698,14 +698,14 @@ pub mv struct Table: Control {
 	pub func take_select = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->table);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->table);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->table);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->table);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -728,9 +728,9 @@ pub mv struct Table: Control {
 	pub func select_row = (self, int index) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				id indexes = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id indexes = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					(id)objc_getClass("NSIndexSet"), sel_registerName("indexSetWithIndex:"),
-					index < 0 ? 0UL : (unsigned long)index);
+					index < 0 ? 0UL : (unsigned long long)index);
 				((void(*)(id, SEL, id, BOOL))objc_msgSend)(
 					(id)self->table, sel_registerName("selectRowIndexes:byExtendingSelection:"),
 					indexes, 0);
@@ -738,9 +738,9 @@ pub mv struct Table: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				id indexes = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id indexes = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					(id)objc_getClass("NSIndexSet"), sel_registerName("indexSetWithIndex:"),
-					index < 0 ? 0UL : (unsigned long)index);
+					index < 0 ? 0UL : (unsigned long long)index);
 				((void(*)(id, SEL, id, BOOL))objc_msgSend)(
 					(id)self->table, sel_registerName("selectRowIndexes:byExtendingSelection:"),
 					indexes, 0);

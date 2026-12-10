@@ -42,9 +42,9 @@ export interface BuiltInTypeInfo {
 const TYPE_INFO: BuiltInTypeInfo[] = [
 	// True or false
 	{ name: "bool", kind: "bool", signed: false, bytes: 1, c_type: "unsigned char" },
-	// Alias to a 32-bit-range int stored in a full word (C long)
-	{ name: "int", kind: "int", signed: true, bits: 32, bytes: 8, c_type: "long" },
-	{ name: "uint", kind: "int", signed: false, bits: 32, bytes: 8, c_type: "unsigned long" },
+	// Alias to a 32-bit-range int stored in a full word (C long long: 64 bits on every target, Windows included)
+	{ name: "int", kind: "int", signed: true, bits: 32, bytes: 8, c_type: "long long" },
+	{ name: "uint", kind: "int", signed: false, bits: 32, bytes: 8, c_type: "unsigned long long" },
 	// Sized ints
 	{ name: "int8", kind: "int", signed: true, bits: 8, bytes: 1, c_type: "char" },
 	{ name: "uint8", kind: "int", signed: false, bits: 8, bytes: 1, c_type: "unsigned char" },

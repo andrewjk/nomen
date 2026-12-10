@@ -182,7 +182,7 @@ pub mv struct Popover: Control {
 			#raw {
 				id view = (id)anchor;
 				CGRect bounds = ((CGRect(*)(id, SEL))objc_msgSend)(view, sel_registerName("bounds"));
-				((void(*)(id, SEL, CGRect, id, long))objc_msgSend)(
+				((void(*)(id, SEL, CGRect, id, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("showRelativeToRect:ofView:preferredEdge:"),
 					bounds, view, 3); // NSRectEdgeMaxY = 3 (anchor above)
 			}
@@ -191,7 +191,7 @@ pub mv struct Popover: Control {
 			#raw("c") {
 				id view = (id)anchor;
 				CGRect bounds = ((CGRect(*)(id, SEL))objc_msgSend)(view, sel_registerName("bounds"));
-				((void(*)(id, SEL, CGRect, id, long))objc_msgSend)(
+				((void(*)(id, SEL, CGRect, id, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("showRelativeToRect:ofView:preferredEdge:"),
 					bounds, view, 3); // NSRectEdgeMaxY = 3 (anchor above)
 			}

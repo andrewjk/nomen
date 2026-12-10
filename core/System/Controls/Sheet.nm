@@ -28,15 +28,15 @@ pub mv struct Sheet: Control {
 	pub func #init = (self, Window window, int width, int height) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				unsigned long style = 1 | 2; // NSWindowStyleMaskTitled | Closable
-				id sheet = ((id(*)(id, SEL, double, double, double, double, unsigned long, unsigned long, BOOL))objc_msgSend)(
+				unsigned long long style = 1 | 2; // NSWindowStyleMaskTitled | Closable
+				id sheet = ((id(*)(id, SEL, double, double, double, double, unsigned long long, unsigned long long, BOOL))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSWindow"), sel_registerName("alloc")),
 					sel_registerName("initWithContentRect:styleMask:backing:defer:"),
 					0.0, 0.0, (double)width, (double)height,
 					style, 2, 0);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(sheet, sel_registerName("setReleasedWhenClosed:"), 0);
 				id cv = ((id(*)(id, SEL))objc_msgSend)(sheet, sel_registerName("contentView"));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(cv, sel_registerName("setAutoresizesSubviews:"), 1);
 				self.handle = (uint64_t)sheet;
 				self.host = window->handle;
@@ -44,15 +44,15 @@ pub mv struct Sheet: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				unsigned long style = 1 | 2; // NSWindowStyleMaskTitled | Closable
-				id sheet = ((id(*)(id, SEL, double, double, double, double, unsigned long, unsigned long, BOOL))objc_msgSend)(
+				unsigned long long style = 1 | 2; // NSWindowStyleMaskTitled | Closable
+				id sheet = ((id(*)(id, SEL, double, double, double, double, unsigned long long, unsigned long long, BOOL))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSWindow"), sel_registerName("alloc")),
 					sel_registerName("initWithContentRect:styleMask:backing:defer:"),
 					0.0, 0.0, (double)width, (double)height,
 					style, 2, 0);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(sheet, sel_registerName("setReleasedWhenClosed:"), 0);
 				id cv = ((id(*)(id, SEL))objc_msgSend)(sheet, sel_registerName("contentView"));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(cv, sel_registerName("setAutoresizesSubviews:"), 1);
 				self->handle = (uint64_t)sheet;
 				self->host = window->handle;
@@ -168,7 +168,7 @@ pub mv struct Sheet: Control {
 				if (!str) return (nomen_string){ strdup(""), 0 };
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -178,7 +178,7 @@ pub mv struct Sheet: Control {
 				if (!str) return (nomen_string){ strdup(""), 0 };
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {

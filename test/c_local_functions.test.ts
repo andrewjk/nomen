@@ -36,12 +36,12 @@ test("release C builds declare user functions NOMEN_LOCAL", () => {
 	expect(headers.startsWith("#ifndef NOMEN_LOCAL\n#define NOMEN_LOCAL static\n#endif\n")).toBe(
 		true,
 	);
-	expect(code).toMatch(/NOMEN_LOCAL long twice\(long x\)/);
-	expect(headers).toMatch(/NOMEN_LOCAL long twice\(long x\);/);
+	expect(code).toMatch(/NOMEN_LOCAL long long twice\(long long x\)/);
+	expect(headers).toMatch(/NOMEN_LOCAL long long twice\(long long x\);/);
 	// The entry point keeps external linkage.
 	expect(code).toMatch(/\nint main\(/);
 	// A spawned function is declared the same way.
-	expect(headers).toMatch(/NOMEN_LOCAL long work\(long n\);/);
+	expect(headers).toMatch(/NOMEN_LOCAL long long work\(long long n\);/);
 	// Library functions are not the program's to hide.
 	expect(code).not.toMatch(/NOMEN_LOCAL \w+ Console_write\(/);
 });

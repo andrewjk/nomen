@@ -49,7 +49,7 @@ pub func get_tooltip = (uint64 handle, out string) {
 			if (!str) return (nomen_string){ strdup(""), 0 };
 			const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 				str, sel_registerName("UTF8String"));
-			return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+			return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 		}
 	}
 	#if META.arch == "aarch64" && META.platform == "macos" {
@@ -59,7 +59,7 @@ pub func get_tooltip = (uint64 handle, out string) {
 			if (!str) return (nomen_string){ strdup(""), 0 };
 			const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 				str, sel_registerName("UTF8String"));
-			return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+			return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 		}
 	}
 	#if META.arch == "c" && META.platform == "ios" {

@@ -220,8 +220,8 @@ pub mv struct StableList<T> {
 		#if META.arch == "c" {
 			#raw {
 				// i >= 256 (past chunk 0): shift and mask, not a signed divide.
-				long dir_index = (long)((unsigned long long)i >> 8) - 1L;
-				long slot = i & 255L;
+				long long dir_index = (long long)((unsigned long long)i >> 8) - 1L;
+				long long slot = i & 255L;
 				T_buffer _tmp;
 				_tmp._vt = 0;
 				_tmp.data = ((unsigned long long*)self->chunks.data)[dir_index];
@@ -410,8 +410,8 @@ pub mv struct StableList<T> {
 		#if META.arch == "c" {
 			#raw {
 				// i >= 256 (past chunk 0): shift and mask, not a signed divide.
-				long dir_index = (long)((unsigned long long)i >> 8) - 1L;
-				long slot = i & 255L;
+				long long dir_index = (long long)((unsigned long long)i >> 8) - 1L;
+				long long slot = i & 255L;
 				return (T*)(unsigned long long)((unsigned long long*)self->chunks.data)[dir_index] + slot;
 			}
 		}
@@ -488,13 +488,13 @@ pub mv struct StableList<T> {
 				if (self->chunks.data == 0) {
 					return;
 				}
-				long n_dir = (self->length - 1L) / 256L;
-				for (long c = 0; c < n_dir; c++) {
+				long long n_dir = (self->length - 1L) / 256L;
+				for (long long c = 0; c < n_dir; c++) {
 					unsigned long long slab = ((unsigned long long*)self->chunks.data)[c];
 					if (slab == 0) {
 						continue;
 					}
-					long filled = (c == n_dir - 1L) ? (self->length - n_dir * 256L) : 256L;
+					long long filled = (c == n_dir - 1L) ? (self->length - n_dir * 256L) : 256L;
 					T_buffer _tmp;
 					_tmp._vt = 0;
 					_tmp.data = slab;

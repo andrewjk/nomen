@@ -26,7 +26,7 @@ pub mv struct Button: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					btn, sel_registerName("setButtonType:"), 1); // NSPushInButton = 1 (momentary push)
 				((void(*)(id, SEL, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:"),
@@ -47,7 +47,7 @@ pub mv struct Button: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					btn, sel_registerName("setButtonType:"), 1); // NSPushInButton = 1 (momentary push)
 				((void(*)(id, SEL, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:"),
@@ -68,7 +68,7 @@ pub mv struct Button: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -88,7 +88,7 @@ pub mv struct Button: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -161,7 +161,7 @@ pub mv struct Button: Control {
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					(id)self->handle, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -170,7 +170,7 @@ pub mv struct Button: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					(id)self->handle, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -191,7 +191,7 @@ pub mv struct Button: Control {
 					(id)self->handle, sel_registerName("title"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -200,25 +200,25 @@ pub mv struct Button: Control {
 					(id)self->handle, sel_registerName("title"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				id str = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id str = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("titleForState:"), 0UL); // UIControlStateNormal = 0
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				id str = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id str = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("titleForState:"), 0UL); // UIControlStateNormal = 0
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 	}

@@ -33,9 +33,9 @@ pub struct uint: Stringable, Hashable, Equatable {
 	pub func to_string = (self, mv out string) {
 		#if META.arch == "c" {
 			#raw {
-				int length = snprintf(NULL, 0, "%ld", self);
+				int length = snprintf(NULL, 0, "%lld", self);
 				char* str = malloc(length + 1);
-				snprintf(str, length + 1, "%ld", self);
+				snprintf(str, length + 1, "%lld", self);
 				// Fat-string ABI: snprintf already counted the bytes.
 				return (nomen_string){ str, length };
 			}
@@ -65,7 +65,7 @@ pub struct uint: Stringable, Hashable, Equatable {
 				ldr x0, [sp, #72]
 				add sp, sp, #128
 				b .Lend_uint_to_string
-				.Lfmt_uint_ld: .asciz "%ld"
+				.Lfmt_uint_ld: .asciz "%lld"
 				.p2align 2
 				.Lend_uint_to_string:
 			}

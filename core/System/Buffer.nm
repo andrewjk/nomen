@@ -165,7 +165,7 @@ pub mv struct Buffer<T> {
 	internal inline func load_int = (self, int i: i >= 0 && i < self.cap, out int) {
 		#if META.arch == "c" {
 			#raw {
-				return ((long*)(unsigned long long)self->data)[i];
+				return ((long long*)(unsigned long long)self->data)[i];
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -181,7 +181,7 @@ pub mv struct Buffer<T> {
 	internal inline func store_int = (ref self {}, int i: i >= 0 && i < self.cap, int val) {
 		#if META.arch == "c" {
 			#raw {
-				((long*)(unsigned long long)self->data)[i] = val;
+				((long long*)(unsigned long long)self->data)[i] = val;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -330,8 +330,8 @@ pub mv struct Buffer<T> {
 	internal inline func move_int = (ref self {}, int i: i >= 0 && i < self.cap, out int) {
 		#if META.arch == "c" {
 			#raw {
-				long *slots = (long*)(unsigned long long)self->data;
-				long val = slots[i];
+				long long *slots = (long long*)(unsigned long long)self->data;
+				long long val = slots[i];
 				slots[i] = 0;
 				return val;
 			}
@@ -353,7 +353,7 @@ pub mv struct Buffer<T> {
 	internal inline func replace_int = (ref self {}, int i: i >= 0 && i < self.cap, int val) {
 		#if META.arch == "c" {
 			#raw {
-				((long*)(unsigned long long)self->data)[i] = val;
+				((long long*)(unsigned long long)self->data)[i] = val;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -1120,7 +1120,7 @@ pub mv struct Buffer<T> {
 			#raw {
 				nomen_view _r;
 				_r.ptr = (void*)((T*)(unsigned long long)self->data + start);
-				_r.len = (long)(end - start);
+				_r.len = (long long)(end - start);
 				return _r;
 			}
 		}
@@ -1175,7 +1175,7 @@ pub mv struct Buffer<T> {
 	internal inline func store_or_int = (ref self {}, int i: i >= 0 && i < self.cap, int val) {
 		#if META.arch == "c" {
 			#raw {
-				((long*)(unsigned long long)self->data)[i] |= val;
+				((long long*)(unsigned long long)self->data)[i] |= val;
 			}
 		}
 		#if META.arch == "aarch64" {

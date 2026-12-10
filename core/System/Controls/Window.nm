@@ -22,7 +22,7 @@ pub mv struct Window: Control {
 			#raw {
 				// Set up NSApplication first
 				id app = ((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
-				((void(*)(id, SEL, long))objc_msgSend)(app, sel_registerName("setActivationPolicy:"), 0);
+				((void(*)(id, SEL, long long))objc_msgSend)(app, sel_registerName("setActivationPolicy:"), 0);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(app, sel_registerName("activateIgnoringOtherApps:"), 1);
 				// Install AppKit's default Apple Event handlers (Dock Quit and the
 				// rest): without finishLaunching there is no handler for the quit
@@ -33,8 +33,8 @@ pub mv struct Window: Control {
 					nomen_finished_launching = 1;
 				}
 				// Create window
-				unsigned long style = 1 | 2 | 4 | 8;
-				id win = ((id(*)(id, SEL, double, double, double, double, unsigned long, unsigned long, BOOL))objc_msgSend)(
+				unsigned long long style = 1 | 2 | 4 | 8;
+				id win = ((id(*)(id, SEL, double, double, double, double, unsigned long long, unsigned long long, BOOL))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSWindow"), sel_registerName("alloc")),
 					sel_registerName("initWithContentRect:styleMask:backing:defer:"),
 					0.0, 0.0, (double)width, (double)height,
@@ -54,7 +54,7 @@ pub mv struct Window: Control {
 				// subviews so each control's autoresizingMask takes effect during a
 				// live resize (AppKit's blocking drag loop bypasses our event loop).
 				id cv = ((id(*)(id, SEL))objc_msgSend)(win, sel_registerName("contentView"));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(cv, sel_registerName("setAutoresizesSubviews:"), 1);
 				self.handle = (uint64_t)win;
 			}
@@ -63,7 +63,7 @@ pub mv struct Window: Control {
 			#raw("c") {
 				// Set up NSApplication first
 				id app = ((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
-				((void(*)(id, SEL, long))objc_msgSend)(app, sel_registerName("setActivationPolicy:"), 0);
+				((void(*)(id, SEL, long long))objc_msgSend)(app, sel_registerName("setActivationPolicy:"), 0);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(app, sel_registerName("activateIgnoringOtherApps:"), 1);
 				// Install AppKit's default Apple Event handlers (Dock Quit and the
 				// rest): without finishLaunching there is no handler for the quit
@@ -75,8 +75,8 @@ pub mv struct Window: Control {
 				}
 				((void(*)(id, SEL))objc_msgSend)(app, sel_registerName("finishLaunching"));
 				// Create window
-				unsigned long style = 1 | 2 | 4 | 8;
-				id win = ((id(*)(id, SEL, double, double, double, double, unsigned long, unsigned long, BOOL))objc_msgSend)(
+				unsigned long long style = 1 | 2 | 4 | 8;
+				id win = ((id(*)(id, SEL, double, double, double, double, unsigned long long, unsigned long long, BOOL))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSWindow"), sel_registerName("alloc")),
 					sel_registerName("initWithContentRect:styleMask:backing:defer:"),
 					0.0, 0.0, (double)width, (double)height,
@@ -96,7 +96,7 @@ pub mv struct Window: Control {
 				// subviews so each control's autoresizingMask takes effect during a
 				// live resize (AppKit's blocking drag loop bypasses our event loop).
 				id cv = ((id(*)(id, SEL))objc_msgSend)(win, sel_registerName("contentView"));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(cv, sel_registerName("setAutoresizingMask:"), 18UL);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(cv, sel_registerName("setAutoresizesSubviews:"), 1);
 				self->handle = (uint64_t)win;
 			}
@@ -386,7 +386,7 @@ pub mv struct Window: Control {
 						1);                    // dequeue
 					if (!event) break;
 					((void(*)(id, SEL, id))objc_msgSend)(app, sel_registerName("sendEvent:"), event);
-					long type = ((long(*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
+					long long type = ((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
 					// A mouse-down (left = 1, right = 3, other/middle/extra = 25):
 					// record where it landed and which button. locationInWindow is
 					// in the event's own window's coordinates (bottom-left origin);
@@ -403,9 +403,9 @@ pub mv struct Window: Control {
 						CGPoint loc = ((CGPoint(*)(id, SEL))objc_msgSend)(event, sel_registerName("locationInWindow"));
 						nomen_last_click_x = (int)loc.x;
 						nomen_last_click_y = (int)(frame.size.height - loc.y);
-						nomen_last_click_button = (int)(((long(*)(id, SEL))objc_msgSend)(event, sel_registerName("buttonNumber"))) + 1;
-						nomen_last_click_count = (int)((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
-						nomen_last_click_modifiers = (int)(((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_click_button = (int)(((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("buttonNumber"))) + 1;
+						nomen_last_click_count = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
+						nomen_last_click_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
 					}
 					// A scroll-wheel event (NSEventTypeScrollWheel = 22): accumulate
 					// the deltas for this frame. AppKit deltaY is positive scrolling
@@ -420,13 +420,13 @@ pub mv struct Window: Control {
 					// whether this is an auto-repeat (a held key — filter it for
 					// first-press-only shortcuts).
 					if (type == 10) {
-						nomen_last_key_code = (int)((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
-						nomen_last_key_modifiers = (int)(((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_key_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
+						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
 						nomen_last_key_repeat = ((BOOL(*)(id, SEL))objc_msgSend)(event, sel_registerName("isARepeat")) ? 1 : 0;
 					}
 					// A key-up (NSEventTypeKeyUp = 11): press-and-hold handling.
 					if (type == 11) {
-						nomen_last_key_up_code = (int)((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
+						nomen_last_key_up_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
 					}
 					// A pointer move (NSMouseMoved = 5; the dragged variants 6/7/26
 					// while a button is held): record where the pointer is now.
@@ -496,7 +496,7 @@ pub mv struct Window: Control {
 						1);                    // dequeue
 					if (!event) break;
 					((void(*)(id, SEL, id))objc_msgSend)(app, sel_registerName("sendEvent:"), event);
-					long type = ((long(*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
+					long long type = ((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
 					// A mouse-down (left = 1, right = 3, other/middle/extra = 25):
 					// record where it landed and which button. locationInWindow is
 					// in the event's own window's coordinates (bottom-left origin);
@@ -513,9 +513,9 @@ pub mv struct Window: Control {
 						CGPoint loc = ((CGPoint(*)(id, SEL))objc_msgSend)(event, sel_registerName("locationInWindow"));
 						nomen_last_click_x = (int)loc.x;
 						nomen_last_click_y = (int)(frame.size.height - loc.y);
-						nomen_last_click_button = (int)(((long(*)(id, SEL))objc_msgSend)(event, sel_registerName("buttonNumber"))) + 1;
-						nomen_last_click_count = (int)((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
-						nomen_last_click_modifiers = (int)(((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_click_button = (int)(((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("buttonNumber"))) + 1;
+						nomen_last_click_count = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
+						nomen_last_click_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
 					}
 					// A scroll-wheel event (NSEventTypeScrollWheel = 22): accumulate
 					// the deltas for this frame. AppKit deltaY is positive scrolling
@@ -530,13 +530,13 @@ pub mv struct Window: Control {
 					// whether this is an auto-repeat (a held key — filter it for
 					// first-press-only shortcuts).
 					if (type == 10) {
-						nomen_last_key_code = (int)((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
-						nomen_last_key_modifiers = (int)(((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_key_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
+						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
 						nomen_last_key_repeat = ((BOOL(*)(id, SEL))objc_msgSend)(event, sel_registerName("isARepeat")) ? 1 : 0;
 					}
 					// A key-up (NSEventTypeKeyUp = 11): press-and-hold handling.
 					if (type == 11) {
-						nomen_last_key_up_code = (int)((unsigned long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
+						nomen_last_key_up_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
 					}
 					// A pointer move (NSMouseMoved = 5; the dragged variants 6/7/26
 					// while a button is held): record where the pointer is now.
@@ -1512,7 +1512,7 @@ pub mv struct Window: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				extern void nomen_layout_thunk(struct Container *, struct Window *);
-				extern void nomen_scroll_relayout_all(void *, long);
+				extern void nomen_scroll_relayout_all(void *, long long);
 				extern void nomen_pane_relayout_all(void);
 				if (nomen_run_root_grid) {
 					nomen_layout_thunk((struct Container *)nomen_run_root_grid, (struct Window *)self);
@@ -1524,7 +1524,7 @@ pub mv struct Window: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				extern void nomen_layout_thunk(struct Container *, struct Window *);
-				extern void nomen_scroll_relayout_all(void *, long);
+				extern void nomen_scroll_relayout_all(void *, long long);
 				extern void nomen_pane_relayout_all(void);
 				if (nomen_run_root_grid) {
 					nomen_layout_thunk((struct Container *)nomen_run_root_grid, (struct Window *)self);
@@ -1590,9 +1590,9 @@ pub mv struct Window: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				#include <math.h>
-				id data = ((id(*)(id, SEL, const void*, unsigned long))objc_msgSend)(
+				id data = ((id(*)(id, SEL, const void*, unsigned long long))objc_msgSend)(
 					(id)objc_getClass("NSData"), sel_registerName("dataWithBytes:length:"),
-					(const void *)png.ptr, (unsigned long)png.len);
+					(const void *)png.ptr, (unsigned long long)png.len);
 				id source = ((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSImage"), sel_registerName("alloc"));
 				source = ((id(*)(id, SEL, id))objc_msgSend)(source, sel_registerName("initWithData:"), data);
 				if (!source) return;
@@ -1644,9 +1644,9 @@ pub mv struct Window: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				#include <math.h>
-				id data = ((id(*)(id, SEL, const void*, unsigned long))objc_msgSend)(
+				id data = ((id(*)(id, SEL, const void*, unsigned long long))objc_msgSend)(
 					(id)objc_getClass("NSData"), sel_registerName("dataWithBytes:length:"),
-					(const void *)png.ptr, (unsigned long)png.len);
+					(const void *)png.ptr, (unsigned long long)png.len);
 				id source = ((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSImage"), sel_registerName("alloc"));
 				source = ((id(*)(id, SEL, id))objc_msgSend)(source, sel_registerName("initWithData:"), data);
 				if (!source) return;

@@ -11,11 +11,11 @@
 pub func range_array = (int lo, int hi, out Array<int>) {
 	#if META.arch == "c" {
 		#raw {
-			long _count = hi > lo ? hi - lo : 0;
-			void* _result = malloc(16 + _count * sizeof(long));
-			((long*)_result)[1] = _count;
-			long* _data = (long*)((char*)_result + 16);
-			for (long i = 0; i < _count; i++) {
+			long long _count = hi > lo ? hi - lo : 0;
+			void* _result = malloc(16 + _count * sizeof(long long));
+			((long long*)_result)[1] = _count;
+			long long* _data = (long long*)((char*)_result + 16);
+			for (long long i = 0; i < _count; i++) {
 				_data[i] = lo + i;
 			}
 			return _result;

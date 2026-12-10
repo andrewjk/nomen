@@ -163,14 +163,14 @@ pub mv struct Select: Control {
 	pub func select_index = (self, int index) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				((void(*)(id, SEL, long))objc_msgSend)(
-					(id)self->handle, sel_registerName("selectItemAtIndex:"), (long)index);
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					(id)self->handle, sel_registerName("selectItemAtIndex:"), (long long)index);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				((void(*)(id, SEL, long))objc_msgSend)(
-					(id)self->handle, sel_registerName("selectItemAtIndex:"), (long)index);
+				((void(*)(id, SEL, long long))objc_msgSend)(
+					(id)self->handle, sel_registerName("selectItemAtIndex:"), (long long)index);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -191,13 +191,13 @@ pub mv struct Select: Control {
 	pub func selected_index = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("indexOfSelectedItem"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("indexOfSelectedItem"));
 			}
 		}
@@ -227,14 +227,14 @@ pub mv struct Select: Control {
 	pub func take_select = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->handle);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->handle);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->handle);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->handle);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -257,13 +257,13 @@ pub mv struct Select: Control {
 	pub func count = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("numberOfItems"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("numberOfItems"));
 			}
 		}

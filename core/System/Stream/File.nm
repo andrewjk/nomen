@@ -195,7 +195,7 @@ pub mv struct File {
 				FILE *f = (FILE*)(unsigned long long)self->handle;
 				if (!f) { self->last_error = 9; return (nomen_string){ NULL, 0 }; }
 				fseek(f, 0, SEEK_END);
-				long size = ftell(f);
+				long long size = ftell(f);
 				fseek(f, 0, SEEK_SET);
 				char *buf = (char*)malloc(size + 1);
 				fread(buf, 1, size, f);
@@ -475,7 +475,7 @@ pub mv struct File {
 				FILE *f = (FILE*)(unsigned long long)self->handle;
 				if (!f) { self->last_error = 9; return (nomen_string){ NULL, 0 }; }
 				char *buf = (char*)malloc(size + 1);
-				long n = fread(buf, 1, size, f);
+				long long n = fread(buf, 1, size, f);
 				buf[n] = 0;
 				if (n < size) self->eof = 1;
 				self->last_error = 0;
