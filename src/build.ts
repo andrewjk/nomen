@@ -1131,7 +1131,7 @@ export default function build(
 			// A literal returned through a plain `out` (see
 			// C_STATIC_LIT_RUNTIME): its bytes in the literal section, which
 			// frees skip — or a copy where there is no such section.
-			`#if defined(__APPLE__)\n` +
+			`#if defined(NOMEN_LIT_SECTION)\n` +
 			`#define NOMEN_RET_LIT(s, n) ({ static const char _nomen_rl[] NOMEN_LIT_SECTION = s; ` +
 			`(nomen_string){ (char *)_nomen_rl, (long)(n) }; })\n` +
 			`#else\n` +
@@ -1383,12 +1383,30 @@ const C_ALLOCATOR_CALL_RE = new RegExp(
  * Mach-O only for now; elsewhere NOMEN_RET_LIT copies, as before.
  */
 export const C_STATIC_LIT_RUNTIME =
+	// Mach-O: the linker's section$start/section$end symbols.
 	`#if defined(__APPLE__)\n` +
 	`extern char nomen_lit_start[] __asm("section$start$__DATA_CONST$__nomen_lit");\n` +
 	`extern char nomen_lit_end[] __asm("section$end$__DATA_CONST$__nomen_lit");\n` +
-	`#define NOMEN_IS_STATIC_LIT(p) ((char *)(p) >= nomen_lit_start && (char *)(p) < nomen_lit_end)\n` +
-	`#define NOMEN_LIT_AVAIL(p) ((unsigned long)(nomen_lit_end - (char *)(p)))\n` +
 	`#define NOMEN_LIT_SECTION __attribute__((section("__DATA_CONST,__nomen_lit")))\n` +
+	// ELF: the linker defines __start_/__stop_ for a section named like a C
+	// identifier. Weak, so a program with no shared literal still links (both
+	// are then null and the range is empty).
+	`#elif defined(__ELF__)\n` +
+	`extern const char __start_nomen_lit[] __attribute__((weak, visibility("hidden")));\n` +
+	`extern const char __stop_nomen_lit[] __attribute__((weak, visibility("hidden")));\n` +
+	`#define nomen_lit_start __start_nomen_lit\n` +
+	`#define nomen_lit_end __stop_nomen_lit\n` +
+	`#define NOMEN_LIT_SECTION __attribute__((section("nomen_lit")))\n` +
+	// COFF: grouped sections merge sorted by suffix, so markers in `$a` and
+	// `$z` bracket the literals in `$m` (one copy each, selectany).
+	`#elif defined(_WIN32)\n` +
+	`__declspec(selectany) const char nomen_lit_start[1] __attribute__((section("nomen_lit$a"))) = {0};\n` +
+	`__declspec(selectany) const char nomen_lit_end[1] __attribute__((section("nomen_lit$z"))) = {0};\n` +
+	`#define NOMEN_LIT_SECTION __attribute__((section("nomen_lit$m")))\n` +
+	`#endif\n` +
+	`#if defined(NOMEN_LIT_SECTION)\n` +
+	`#define NOMEN_IS_STATIC_LIT(p) ((const char *)(p) >= (const char *)nomen_lit_start && (const char *)(p) < (const char *)nomen_lit_end)\n` +
+	`#define NOMEN_LIT_AVAIL(p) ((unsigned long)((const char *)nomen_lit_end - (const char *)(p)))\n` +
 	`#else\n` +
 	`#define NOMEN_IS_STATIC_LIT(p) 0\n` +
 	`#define NOMEN_LIT_AVAIL(p) 0UL\n` +
