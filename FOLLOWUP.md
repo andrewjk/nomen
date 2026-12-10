@@ -1300,3 +1300,11 @@ whether a per-task kill (threads only) is worth having.
 - `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
+
+## Free functions get no length from their `out.length` contract
+
+A free function whose contract pins its result length (`func f = (out int[]: out.length == 5)`,
+or `out.length == xs.length * 2`) gets `inferred_array_length` on its call node, but only
+access calls (`check_access_node.ts`, the "Convert Array struct return type back" block) stamp it
+onto the result type, so `f().at(4)` reports "cannot be verified". Methods work (test/return_length_contract.test.ts).
+The free-call path needs the same stamping.

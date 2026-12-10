@@ -79,6 +79,7 @@ import {
 	parse_interp_name,
 } from "./utils/interp_arg_kinds.ts";
 import is_visible from "./utils/is_visible.ts";
+import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -2670,7 +2671,18 @@ export default function check_function_call(
 		// method-call type transform can set the result type's `.length` for
 		// the build's inline `to_string` paths. (Bounds checking is handled
 		// separately via exact path facts; this is purely for codegen.)
-		const ret_len = collect_return_length(substituted);
+		// Arithmetic over other arrays' lengths evaluates too (`copy`:
+		// `out.length == self.length`; `add`: `self.length + other.length`).
+		// `self` there is the receiver expression itself, whose checked type
+		// carries its length even when it has no path (`[1, 2].copy()`).
+		const len_args = new Map(param_to_arg);
+		if (self_target) len_args.set("self", self_target);
+		const ret_len = collect_return_length(
+			substitute_constraint(func.return_constraint, "_return", len_args),
+			(n) =>
+				(n === self_target ? literal_array_length(target_type) : undefined) ??
+				literal_length_of(n, status),
+		);
 		if (ret_len !== undefined) node.inferred_array_length = ret_len;
 
 		const lhs_name = find_lhs_var_name(status, node);

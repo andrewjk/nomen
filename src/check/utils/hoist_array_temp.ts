@@ -1,4 +1,4 @@
-import { is_array_copy_call } from "../../build_common/element_copy.ts";
+import { returns_owned_array } from "../../build_common/element_copy.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -12,12 +12,14 @@ import { clone_type } from "./tuple_struct.ts";
 
 /**
  * True for a checked call that hands back a fresh heap array its caller
- * owns: `xs.copy()`, `xs + ys` / `xs * n` (lowered to `add` / `mul`),
- * `Array<T>.with(v, n)`, or a free function returning an array.
+ * owns: any plain `out` array result (`returns_owned_array` — `xs.copy()`,
+ * `xs + ys` / `xs * n`, a user method), plus the shapes whose resolved
+ * function isn't stamped yet at hoist time (nested `with`/operators, a
+ * free function returning an array).
  */
 export function is_owned_array_call(node: BaseNode): boolean {
 	node = ungroup(node);
-	if (is_array_copy_call(node)) return true;
+	if (returns_owned_array(node)) return true;
 	if (node.node_type === "func_call") {
 		return !!(node as FunctionCallNode).resolved_function?.return_type?.is_array;
 	}

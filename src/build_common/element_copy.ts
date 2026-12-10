@@ -2,6 +2,8 @@ import { array_row_type } from "../check/utils/array_row_types.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
 
@@ -31,50 +33,27 @@ export function element_copy_struct(
 	return copy ? st : undefined;
 }
 
-/** True for `xs.copy()` — or `xs.add(ys)` / `xs.mul(n)`, which `+` / `*`
- *  lower to — on a heap `Array<T>`, and for `List.to_array()`: the result
- *  owns its elements (fresh strings, rows, and struct copies), so its
- *  cleanup destroys them like a literal-built array's. */
-export function is_array_copy_call(node: BaseNode | undefined): boolean {
-	if (!node || node.node_type !== "access") return false;
-	const af = (node as AccessNode).access;
-	if (af.node_type !== "access_func") return false;
-	const call = af as AccessFunctionCallNode;
-	// Only the library's own methods: a user `copy`/`add`/`mul` is an
-	// ordinary call (its plain `out` result is owned like any other).
-	if (!call.resolved_function?.is_library) return false;
-	if (call.name === "to_array") {
-		const target = ((node as AccessNode).target as { type?: { name?: string } }).type?.name;
-		return (
-			call.params.length === 0 &&
-			(target === "List" || !!target?.startsWith("List_")) &&
-			!!call.resolved_function?.return_type?.is_array
-		);
+/** True for a call whose result is a fresh heap array it hands to the
+ *  caller: any call (method or free function, library or user) whose
+ *  resolved return type is an array, other than a `ref out` borrow or a
+ *  view. `xs.copy()`, `xs + ys` / `xs * n` (lowered to `add` / `mul`),
+ *  `Array.with(v, n)` and `List.to_array()` are library instances. A plain
+ *  `out` result is owned, elements included (fresh strings, rows, and
+ *  struct copies), so its cleanup destroys them like a literal-built
+ *  array's. The rule is the return type, not the method's name
+ *  (docs/HARDCODED_NAMES.md §2). */
+export function returns_owned_array(node: BaseNode | undefined): boolean {
+	if (!node) return false;
+	let call: (BaseNode & { resolved_function?: FunctionNode }) | undefined;
+	if (node.node_type === "func_call") call = node as FunctionCallNode;
+	if (node.node_type === "access") {
+		const af = (node as AccessNode).access;
+		if (af.node_type === "access_func") call = af as AccessFunctionCallNode;
 	}
-	// The library mono's lowered signature returns a `T` array (its
-	// `out Array<T>`), which tells it apart from another type's `copy`.
-	const arity = call.name === "copy" ? 0 : call.name === "add" || call.name === "mul" ? 1 : -1;
-	return (
-		call.params.length === arity &&
-		!!call.type?.is_array &&
-		!!call.resolved_function?.return_type?.is_array
-	);
-}
-
-/** True for `Array.with(v, n)`: every slot holds its own copy of the seed
- *  (Array.with copies an owning element through its `copy()` — the checker
- *  rejects one without), so its cleanup destroys them like `copy()`'s. */
-export function is_array_with_call(node: BaseNode | undefined): boolean {
-	if (!node || node.node_type !== "access") return false;
-	const af = (node as AccessNode).access;
-	if (af.node_type !== "access_func") return false;
-	const call = af as AccessFunctionCallNode;
-	return (
-		call.name === "with" &&
-		!!call.resolved_function?.is_library &&
-		call.params.length === 2 &&
-		call.resolved_function?.return_type?.storage_kind === "heap_array"
-	);
+	const return_type = call?.resolved_function?.return_type;
+	if (!return_type || return_type.is_view || return_type.is_ref) return false;
+	if (!return_type.is_array && return_type.storage_kind !== "heap_array") return false;
+	return !call_returns_borrow(node);
 }
 
 /**
