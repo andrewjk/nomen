@@ -1311,12 +1311,12 @@ whether a per-task kill (threads only) is worth having.
 
 ## `ref out` leftovers
 
-- A plain `out string` can't return a field: `func name = (self, out
-string) { return self.label }` is rejected ("cannot copy 'string' out of
-  field 'label' by value", src/check/check_return_node.ts), though SPEC's
-  "Returned Ownership" table says a plain `out` body may return a field and
-  it is copied on the way out. `.copy()` works. Either let the return copy
-  the field (both backends) or narrow the table.
+- A plain `out T` of an owning struct can't return a field: `return
+self.tag` is rejected ("cannot copy 'Tag' out of field 'tag'",
+  src/check/check_return_node.ts), though SPEC's "Returned Ownership" table
+  says a plain `out` body's field return is copied on the way out. A string
+  field is copied now; a struct field needs `.copy()` spelled. Either have
+  the return deep-copy it (both backends) or narrow the table.
 - A literal returned through a plain `out` lives in the `__nomen_lit`
   section, which frees skip (build.ts C_STATIC_LIT_RUNTIME). That needs
   Mach-O's `section$start`/`section$end` symbols, so the C backend on
