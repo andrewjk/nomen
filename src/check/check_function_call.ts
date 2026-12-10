@@ -366,32 +366,44 @@ export default function check_function_call(
 	// struct: wrap the arguments that feed one (generic_arg_wrap.ts).
 	wrap_generic_call_args(node, func);
 
-	// `Array.copy()` deep-copies strings, nested rows, and struct elements
-	// through their own `copy()`. Any other element that owns heap memory
-	// (a class, a struct without a `copy()`) would be shared between the two
-	// arrays and freed twice.
+	// A library call that hands back a fresh array of the elements it reads
+	// copies them: `Array.copy()`, `+` / `*` (`add` / `mul`) deep-copy
+	// strings, nested rows, and struct elements through their own `copy()`.
+	// Any other element that owns heap memory (a class, a struct without a
+	// `copy()`) would be shared between the arrays and freed twice. The
+	// signature says so — a plain `out` array of the receiver's own element
+	// type — not the method's name (docs/HARDCODED_NAMES.md §2).
+	const fresh_array =
+		!!func.is_library &&
+		(!!func.return_type?.is_array || func.return_type?.storage_kind === "heap_array") &&
+		!func.return_type.is_ref &&
+		!func.return_type.is_view;
 	if (
-		func.name === "copy" &&
+		fresh_array &&
 		node.node_type === "access_func" &&
 		target_type?.is_array &&
+		func.return_type!.name === target_type.name &&
+		!!func.return_type!.elem === !!target_type.elem &&
 		!array_elements_copyable(target_type, status)
 	) {
 		add_error(
 			status,
-			`copy() would share the elements' heap memory --> copy() supports plain values, strings, arrays, and structs with a copy()`,
+			`${func.name}() would share the elements' heap memory --> ${func.name}() supports plain values, strings, arrays, and structs with a copy()`,
 			node.start,
 		);
 	}
-	// `Array.with(v, n)` fills every slot from one seed the same way: each
-	// slot gets its own copy, so the element needs the same copy story.
+	// A static one that fills a fresh array from an argument of its element
+	// type (`Array.with(v, n)`) copies that seed into every slot, so the
+	// element needs the same copy story.
 	if (
-		func.name === "with" &&
-		func.return_type?.storage_kind === "heap_array" &&
-		!array_elements_copyable(func.return_type, status)
+		fresh_array &&
+		!func.params.some((p) => p.is_self_param) &&
+		func.params.some((p) => !p.type.is_array && p.type.name === func.return_type!.name) &&
+		!array_elements_copyable(func.return_type!, status)
 	) {
 		add_error(
 			status,
-			`Array.with() would share the seed's heap memory between slots --> give '${func.return_type.name}' a copy(), or fill the slots with set()`,
+			`Array.${func.name}() would share the seed's heap memory between slots --> give '${func.return_type!.name}' a copy(), or fill the slots with set()`,
 			node.start,
 		);
 	}
@@ -2684,6 +2696,15 @@ export default function check_function_call(
 				literal_length_of(n, status),
 		);
 		if (ret_len !== undefined) node.inferred_array_length = ret_len;
+		// A free call's result type carries the length here (an access call
+		// stamps it in check_access_node's array-return conversion). Clone
+		// first — node.type may alias the callee's shared return_type.
+		if (ret_len !== undefined && node.node_type === "func_call" && node.type?.is_array) {
+			if (!node.type.elem) {
+				node.type = clone_type(node.type);
+				node.type.length = new ValueNode(-1, ret_len, new Type("int"));
+			}
+		}
 
 		const lhs_name = find_lhs_var_name(status, node);
 		if (lhs_name) {

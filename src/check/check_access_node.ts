@@ -1433,8 +1433,20 @@ export function check_access_function_node(
 	// An OWNING-STRUCT element is the same hazard post-R: the byte-copy
 	// shares the instance's heap resources (its Box/List/string fields).
 	// A `Box<T>` element is the exception: the body clones each wrapper.
-	// `to_array()` copies the same way, with the same hazard.
-	if ((node.name === "copy" || node.name === "to_array") && node.params.length === 0) {
+	// `to_array()` copies the same way, with the same hazard. The signature
+	// says which calls copy — a library method whose plain `out` result is a
+	// fresh list of the receiver's own type or a fresh array — not the
+	// method's name (docs/HARDCODED_NAMES.md §2).
+	const ret = func.return_type;
+	const ret_is_array = !!ret?.is_array || ret?.storage_kind === "heap_array";
+	const copies_elements =
+		!!func.is_library &&
+		!!ret &&
+		!ret.is_ref &&
+		!ret.is_view &&
+		(ret_is_array ||
+			(!!struct && (ret.type_args?.length ? mono_type_name(ret) : ret.name) === struct.name));
+	if (copies_elements) {
 		const elem_arg = target_type.name === "List" ? target_type.type_args?.[0] : undefined;
 		const source_arg = struct?.name.startsWith("List_") ? struct.source_type_args?.[0] : undefined;
 		// A nullable or array element instantiates List on its wrapper struct
@@ -1449,7 +1461,7 @@ export function check_access_function_node(
 					: undefined;
 		const elem_name = wrapper ?? elem_arg?.name ?? source_arg?.name;
 		const shown = user_arg ? type_name(user_arg) : elem_name;
-		if (wrapper && node.name === "to_array") {
+		if (wrapper && ret_is_array) {
 			// The result is the array of the wrapped values (`int[][]`): the
 			// native body packs each copied wrapper slot down to its `value`.
 			// A nullable element's array stores the same wrapper slots
@@ -1487,11 +1499,11 @@ export function check_access_function_node(
 			!elem_has_copy &&
 			(is_owning_ref_type(elem_name, status) || elem_is_owning_value)
 		) {
-			const result = node.name === "copy" ? "copy" : "array";
+			const result = ret_is_array ? "array" : "copy";
 			add_error(
 				status,
 				`List<${shown}>.${node.name}() would share the stored ${shown} instances between ` +
-					`the source and the ${result} — ${node.name === "copy" ? "each list frees" : "both free"} them on destroy (a double free). ` +
+					`the source and the ${result} — ${ret_is_array ? "both free" : "each list frees"} them on destroy (a double free). ` +
 					`Nomen has no auto-clone: keep one mv list and index into it, ` +
 					`or clone the elements into fresh instances.`,
 				node.start,
