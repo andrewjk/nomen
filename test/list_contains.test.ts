@@ -71,3 +71,28 @@ const has = plains.contains(Plain(1))`);
 		"List<Plain>.contains() compares elements with '==', which 'Plain' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'",
 	]);
 });
+
+// The rule follows the `T_HAS_EQ` guard, not the name `contains` or `List`:
+// any generic method whose body guards a search with it needs `==` on that
+// type argument.
+test("a user generic guarding with T_HAS_EQ needs == too", () => {
+	const parsed = parse_with_imports(`struct Plain {
+	var int n
+}
+struct Box2<T> {
+	var T a
+	func holds = (self, T v, out bool) {
+		if T_HAS_EQ {
+			return self.a == v
+		}
+		return false
+	}
+}
+const b = Box2<Plain>(Plain(1))
+const has = b.holds(Plain(1))
+const c = Box2<int>(3)
+const yes = c.holds(3)`);
+	expect(parsed.errors.map((e) => e.message)).toEqual([
+		"Box2<Plain>.holds() compares elements with '==', which 'Plain' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'",
+	]);
+});

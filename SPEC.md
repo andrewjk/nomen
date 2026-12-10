@@ -3570,6 +3570,23 @@ func sum_evens = (int count, out int) {
 }
 ```
 
+Any struct with the same shape loops the same way: an `at(self, int i)`
+whose contract bounds `i` by one of its own fields. The loop runs `i` from 0
+up to that field and binds `.at(i)`:
+
+```
+struct Squares {
+    var count = 4
+    func at = (self, int i: i >= 0 && i < self.count, out int) {
+        return i * i
+    }
+}
+
+for s of Squares() {
+    Console.write("\{s} ")    // 0 1 4 9
+}
+```
+
 ### Break and Continue
 
 ```

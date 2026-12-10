@@ -181,7 +181,31 @@ _all_ length facts on the receiver, not just the exact length. Longer term,
 a postcondition on the mutator (`push`: `self.length == old.length + 1`) or
 an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 
-## 5. Library type names in checker/backends — Brittle
+## 5. Library type names in checker/backends — Brittle (partly fixed: shape)
+
+> **Done** for the checks the signatures can carry:
+>
+> - An INDEXED container is now a shape, not a name
+>   (`check/utils/indexed_container.ts`): an `at(self, int i)` whose contract
+>   bounds `i` by one of the struct's own fields. `for x of` iterates any such
+>   struct (bounded by that field), a fresh no-argument construction pins the
+>   field at its literal default, and a free function given one forgets its
+>   exact count. `List`, `StableList`, `LinkedList`, `Tree` and `Graph` all
+>   have the shape; so can user structs.
+> - The `contains` equality check follows the `T_HAS_EQ` guard
+>   (`check/utils/eq_guard.ts`): any generic method whose body guards a
+>   search with `<P>_HAS_EQ` needs `==` on that type argument.
+> - `List.copy()`'s element copyability check covers any one-element
+>   container (`StableList`, `Set`), keyed on the copying signature.
+>
+> **Still by name**, because no signature says it today: `StableList.push`
+> keeping element borrows alive, `List.set` displacing only slot `i`, and
+> the indexed element-borrow place (`borrow.ts` `element_borrow_place_via`).
+> These are facts about where the container keeps its elements, so they
+> need a way to declare that (an effect in the `out` contract, or a
+> type-level marker); attributes can't carry it, as SPEC gives them no
+> compiler meaning. The `Channel.send`, in-place `push` and
+> `ROW_MONO_METHODS` items below are untouched.
 
 String literals for library types in `src/` (occurrences / files):
 `List` 72/32, `Array` 62/29, `Buffer` 47/18, `Map` 34/19, `Box` 29/12,
@@ -257,4 +281,6 @@ Notable:
 3. ~~§2/§3 — drive fresh-array ownership and length inference from the return
    type and the `out.length == …` contracts.~~ (done)
 4. §5 — replace `List`/`StableList` name checks with the shape/attribute the
-   comments already describe.
+   comments already describe. (Shape part done: indexed containers and the
+   `T_HAS_EQ` guard. Left: the stable-address facts, which need a way to
+   declare them.)

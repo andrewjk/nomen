@@ -43,6 +43,7 @@ import {
 	monomorphize_enum,
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
+import eq_guarded_params from "./utils/eq_guard.ts";
 import { root_and_path_of, verify_field_effects_at_receiver_call } from "./utils/field_effects.ts";
 import { expr_to_string, is_list_type_name } from "./utils/flow_bounds.ts";
 import {
@@ -1523,22 +1524,30 @@ export function check_access_function_node(
 		}
 	}
 
-	// `List<T>.contains` searches with `==`, so the element must define it
-	// (the body's `T_HAS_EQ` guard folds the search away otherwise).
-	if (node.name === "contains" && node.params.length === 1) {
-		const elem_name =
-			target_type.name === "List"
-				? target_type.type_args?.[0]?.name
-				: struct?.name.startsWith("List_")
-					? struct.source_type_args?.[0]?.name
-					: undefined;
-		if (elem_name && !type_has_equality(elem_name, status.structs, status)) {
-			add_error(
-				status,
-				`List<${elem_name}>.contains() compares elements with '==', which '${elem_name}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
-				node.start,
-			);
-			return false;
+	// An equality search (`List<T>.contains`) guards its body with `T_HAS_EQ`,
+	// which folds the search away for an element without `==` — so the call
+	// needs `==` on that type argument (eq_guarded_params), whatever the
+	// method or container is called.
+	const eq_generic = struct?.is_generic
+		? struct
+		: struct?.generic_name
+			? status.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+			: undefined;
+	const eq_args = struct?.is_generic ? target_type.type_args : struct?.source_type_args;
+	const eq_func = eq_generic?.functions.find(
+		(f) => f.name === node.name && f.params.length === func?.params.length,
+	);
+	if (eq_generic && eq_func && eq_args) {
+		for (const index of eq_guarded_params(eq_generic, eq_func)) {
+			const elem_name = eq_args[index]?.name;
+			if (elem_name && !type_has_equality(elem_name, status.structs, status)) {
+				add_error(
+					status,
+					`${eq_generic.name}<${elem_name}>.${node.name}() compares elements with '==', which '${elem_name}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
+					node.start,
+				);
+				return false;
+			}
 		}
 	}
 

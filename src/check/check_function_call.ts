@@ -66,12 +66,12 @@ import {
 	substitute_constraint,
 	invalidate_token_facts,
 	apply_length_effects,
-	is_list_type_name,
 	forget_known_path_value,
 	string_to_node,
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
+import { indexed_shape_of } from "./utils/indexed_container.ts";
 import {
 	build_interp_name,
 	interp_arg_rewrite,
@@ -2766,7 +2766,8 @@ export default function check_function_call(
 	// Length facts: apply the callee's declared length effects
 	// (`out: self.length += 1`) to the receiver and `ref` arguments; a `ref`
 	// one with no declared effect may change length arbitrarily. A FREE
-	// function receiving a List argument can mutate it freely — the exact
+	// function receiving an indexed container (a List, any struct whose `at`
+	// is bounded by a count field) can mutate it freely — the exact
 	// fact dies for that receiver too (guard-derived bounds keep today's
 	// behavior).
 	apply_length_effects(func, self_path, node.params, self_offset, status, node);
@@ -2774,9 +2775,10 @@ export default function check_function_call(
 		for (const p of node.params) {
 			if (p.node_type !== "value") continue;
 			const arg_type = type_from_value_node(p, status);
-			if (!is_list_type_name(arg_type?.name)) continue;
+			const shape = indexed_shape_of(arg_type, status);
+			if (!shape) continue;
 			const arg_decl = status.values.findLast((v) => v.name === (p as ValueNode).value);
-			if (arg_decl) forget_known_path_value(arg_decl, `${arg_decl.name}.length`);
+			if (arg_decl) forget_known_path_value(arg_decl, `${arg_decl.name}.${shape.count_field}`);
 		}
 	}
 

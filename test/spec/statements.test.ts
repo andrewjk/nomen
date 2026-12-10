@@ -514,6 +514,22 @@ func sum_evens = (int count, out int) {
 		expect(compile_module(input)).toEqual([]);
 	});
 
+	test("for-of over a struct with a bounded at", () => {
+		const input = `
+struct Squares {
+    var count = 4
+    func at = (self, int i: i >= 0 && i < self.count, out int) {
+        return i * i
+    }
+}
+
+for s of Squares() {
+    Console.write("\\{s} ")    // 0 1 4 9
+}
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
 	test("for-of with update clause", () => {
 		const input = `
 const int[] items = [1, 2, 3]
