@@ -31,6 +31,7 @@ import { ensure_enum_case_take_c } from "./build_enum_node.ts";
 import build_node from "./build_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import array_arg_wraps from "./utils/array_arg_wrap.ts";
 import array_struct_name from "./utils/array_struct.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { find_decl_in_c_scopes } from "./utils/c_scope.ts";
@@ -245,6 +246,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			lambda_arg_temps.set(i, next_lambda_arg_temp());
 		}
 	}
+	// A raw array handed to an `Array<T>` param gets a header temp. Opened
+	// before the lambda wrapper so it closes after it (the temps must
+	// outlive the whole call).
+	const arg_wraps = !is_struct ? array_arg_wraps(node.params, callee_params, status) : undefined;
+	if (arg_wraps) status.code += arg_wraps.prefix;
 	if (lambda_arg_temps.size > 0) {
 		status.code += `({ `;
 		for (const tmp of lambda_arg_temps.values()) {
@@ -380,6 +386,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	for (let i = 0; i < node.params.length; i++) {
 		if (i > 0) {
 			status.code += ", ";
+		}
+		const wrapped_arg = arg_wraps?.args.get(i);
+		if (wrapped_arg) {
+			status.code += wrapped_arg;
+			continue;
 		}
 
 		// Writer-form interpolation (PERF_PLAN items 10/8 remainder): a
@@ -1050,6 +1061,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		if (lambda_ret_tmp) status.code += `; ${lambda_ret_tmp}`;
 		status.code += `; })`;
 	}
+	if (arg_wraps) status.code += `; })`;
 
 	// mv parameter handling: when a class-typed variable (or a hoisted
 	// temporary like `_param_N`) is passed with `mv`, ownership transfers

@@ -24,7 +24,31 @@ export function fixed_array_arg_kind(
 	callee_type: Type | undefined,
 	is_ref: boolean,
 	status: BuildStatus,
-): "heap" | "param" | undefined {
+	call_arg = false,
+): "heap" | "param" | "base" | undefined {
+	// A raw array parameter (`int[] xs`, `...int xs`) handed to a by-value
+	// heap `Array<T>` parameter (`xs + xs` → `add(other)`): its slot holds the
+	// element pointer, with the caller's length word just before it, and the
+	// callee wants that header's base. The checker copies a stack local into
+	// a heap temp instead, but a raw param has no length until a call site
+	// stamps one, so it reaches here bare.
+	if (
+		call_arg &&
+		!is_ref &&
+		callee_type?.storage_kind === "heap_array" &&
+		!callee_type.is_ref &&
+		!callee_type.is_view &&
+		!callee_type.elem &&
+		arg.node_type === "value"
+	) {
+		const name = (arg as ValueNode).value;
+		if (
+			(status.function_array_params?.has(name) || status.function_variadic_params?.has(name)) &&
+			!status.function_ref_params?.has(name)
+		) {
+			return "base";
+		}
+	}
 	if (
 		callee_type?.storage_kind !== "stack_array" ||
 		callee_type.is_array_heap ||
@@ -65,10 +89,12 @@ export default function emit_fixed_array_arg(
 	callee_type: Type | undefined,
 	is_ref: boolean,
 	status: BuildStatus,
+	call_arg = false,
 ): boolean {
-	const kind = fixed_array_arg_kind(arg, callee_type, is_ref, status);
+	const kind = fixed_array_arg_kind(arg, callee_type, is_ref, status, call_arg);
 	if (!kind) return false;
 	emit_var_load(status, "x0", (arg as ValueNode).value, 8);
 	if (kind === "heap") emit_asm(status, `add x0, x0, #8\n`);
+	if (kind === "base") emit_asm(status, `sub x0, x0, #8\n`);
 	return true;
 }

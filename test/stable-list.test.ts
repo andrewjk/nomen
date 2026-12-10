@@ -412,3 +412,68 @@ Console.write(" at260=\\{ys.at_or_panic(260)} at259=\\{ys.at_or_panic(259)}")
 		);
 	});
 });
+
+// `copy()` copies each element by value, so an element with no copy story
+// would be shared between the two lists and freed by both — the same check
+// `List.copy()` has.
+describe("StableList copy and element copyability", () => {
+	const PEN = `
+trait Animal {
+	pub func speak = (self, out string)
+}
+
+mv struct Dog : Animal {
+	pub func speak = (self, out string) {
+		return "woof"
+	}
+}
+
+mv struct Pen {
+	mv pets = Map<string, Animal>()
+}
+`;
+
+	test("an element with no copy story is rejected", () => {
+		const errs = errors(`import System
+${PEN}
+pub func main = () {
+	var p = StableList<Pen>()
+	var q = p.copy()
+}
+`);
+		expect(errs[0]).toBe(
+			"StableList<Pen>.copy() would share the stored Pen instances between the source and " +
+				"the copy — each list frees them on destroy (a double free). Nomen has no auto-clone: " +
+				"keep one mv list and index into it, or clone the elements into fresh instances.",
+		);
+	});
+
+	for (const arch of ["c", "aarch64"] as const) {
+		test(`copyable elements get their own copies (${arch})`, async () => {
+			await build_and_check_output(
+				`import System
+mv struct Tag {
+	mv name = "x".copy()
+	mv xs = List<string>()
+}
+
+pub func main = () {
+	var p = StableList<Tag>()
+	var t = Tag()
+	t.name = "hello".copy()
+	t.xs.push("a".copy())
+	p.push(mv t)
+	var q = p.copy()
+	if q.length > 0 {
+		Console.write("\\{q.length} \\{q.at(0).name} \\{q.at(0).xs.length}")
+	}
+}
+`,
+				`stable_list_copy_owned_${arch}`,
+				"1 hello 1",
+				true,
+				{ arches: [arch], audit: true },
+			);
+		});
+	}
+});
