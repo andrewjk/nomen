@@ -117,9 +117,9 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	// The pool infrastructure uses nomen_malloc_wrap/nomen_free_wrap (after
 	// wrapping in build.ts), but they're defined in a separate audit_runtime.o.
 	if (status.audit) {
-		out += `void *nomen_malloc_wrap(unsigned long);\n`;
-		out += `void *nomen_calloc_wrap(unsigned long, unsigned long);\n`;
-		out += `void *nomen_realloc_wrap(void *, unsigned long);\n`;
+		out += `void *nomen_malloc_wrap(__SIZE_TYPE__);\n`;
+		out += `void *nomen_calloc_wrap(__SIZE_TYPE__, __SIZE_TYPE__);\n`;
+		out += `void *nomen_realloc_wrap(void *, __SIZE_TYPE__);\n`;
 		out += `void nomen_free_wrap(void *);\n`;
 		out += `void *nomen_strdup_wrap(const char *);\n`;
 		out += `void nomen_audit_check(void);\n`;

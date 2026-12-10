@@ -40,15 +40,15 @@ static volatile long nomen_malloc_count = 0;
 // allocation count.
 static volatile long nomen_stale_frees = 0;
 
-#define NOMEN_AUDIT_MAGIC 0x6e6f6d656e415531UL // "nomenAU1"
-#define NOMEN_AUDIT_LIVE 1UL
-#define NOMEN_AUDIT_DEAD 2UL
+#define NOMEN_AUDIT_MAGIC 0x6e6f6d656e415531ULL // "nomenAU1"
+#define NOMEN_AUDIT_LIVE 1ULL
+#define NOMEN_AUDIT_DEAD 2ULL
 
 typedef struct {
-	unsigned long magic;
-	unsigned long size;
-	unsigned long state;
-	unsigned long pad; // keeps the payload 16-byte aligned
+	unsigned long long magic;
+	size_t size;
+	unsigned long long state;
+	unsigned long long pad; // keeps the payload 16-byte aligned
 } nomen_audit_header;
 
 // True when the NOMEN_AUDIT_TRACE env var is on. The getenv is not cached —
@@ -58,13 +58,13 @@ static int audit_trace(void) {
 	return getenv("NOMEN_AUDIT_TRACE") != 0;
 }
 
-static void *audit_alloc(unsigned long size) {
+static void *audit_alloc(size_t size) {
 	nomen_audit_header *header = (nomen_audit_header *)malloc(size + sizeof(nomen_audit_header));
 	if (!header) return 0;
 	header->magic = NOMEN_AUDIT_MAGIC;
 	header->size = size;
 	header->state = NOMEN_AUDIT_LIVE;
-	if (audit_trace()) fprintf(stderr, "ALLOC %p %lu\n", (void *)(header + 1), (unsigned long)size);
+	if (audit_trace()) fprintf(stderr, "ALLOC %p %llu\n", (void *)(header + 1), (unsigned long long)size);
 	__atomic_add_fetch(&nomen_malloc_count, 1, __ATOMIC_SEQ_CST);
 	return (void *)(header + 1);
 }
@@ -81,7 +81,7 @@ static nomen_audit_header *audit_header(void *ptr) {
 // Retire a block: poison the header first so a second free of the same pointer
 // is recognized as stale, then hand the memory back and drop the count.
 static void audit_release(nomen_audit_header *header) {
-	if (audit_trace()) fprintf(stderr, "FREE %p %lu\n", (void *)(header + 1), (unsigned long)header->size);
+	if (audit_trace()) fprintf(stderr, "FREE %p %llu\n", (void *)(header + 1), (unsigned long long)header->size);
 	header->magic = 0;
 	header->state = NOMEN_AUDIT_DEAD;
 	__atomic_sub_fetch(&nomen_malloc_count, 1, __ATOMIC_SEQ_CST);
@@ -107,19 +107,19 @@ static void audit_report_stale(int kind) {
 	fprintf(stderr, "%s\n", messages[kind]);
 }
 
-void *nomen_malloc_wrap(unsigned long size) {
+void *nomen_malloc_wrap(size_t size) {
 	return audit_alloc(size);
 }
 
-void *nomen_calloc_wrap(unsigned long count, unsigned long size) {
-	unsigned long total = count * size;
+void *nomen_calloc_wrap(size_t count, size_t size) {
+	size_t total = count * size;
 	void *ptr = audit_alloc(total);
 	if (ptr) memset(ptr, 0, total);
 	return ptr;
 }
 
 void *nomen_strdup_wrap(const char *s) {
-	unsigned long len = strlen(s) + 1;
+	size_t len = strlen(s) + 1;
 	void *ptr = audit_alloc(len);
 	if (ptr) memcpy(ptr, s, len);
 	return ptr;
@@ -163,25 +163,25 @@ static int audit_is_static_lit(void *p) {
 	return (const char *)p >= (const char *)nomen_lit_start &&
 	       (const char *)p < (const char *)nomen_lit_end;
 }
-static unsigned long audit_lit_avail(void *p) {
-	return (unsigned long)((const char *)nomen_lit_end - (const char *)p);
+static size_t audit_lit_avail(void *p) {
+	return (size_t)((const char *)nomen_lit_end - (const char *)p);
 }
 #else
 static int audit_is_static_lit(void *p) {
 	(void)p;
 	return 0;
 }
-static unsigned long audit_lit_avail(void *p) {
+static size_t audit_lit_avail(void *p) {
 	(void)p;
 	return 0;
 }
 #endif
 
-void *nomen_realloc_wrap(void *old_ptr, unsigned long size) {
+void *nomen_realloc_wrap(void *old_ptr, size_t size) {
 	// Growing an empty string allocates afresh: there is nothing to copy.
 	if (!old_ptr || old_ptr == (void *)nomen_empty_buf) return audit_alloc(size);
 	if (audit_is_static_lit(old_ptr)) {
-		unsigned long avail = audit_lit_avail(old_ptr);
+		size_t avail = audit_lit_avail(old_ptr);
 		void *ptr = audit_alloc(size);
 		if (ptr) memcpy(ptr, old_ptr, size < avail ? size : avail);
 		return ptr;
@@ -192,7 +192,7 @@ void *nomen_realloc_wrap(void *old_ptr, unsigned long size) {
 		audit_report_stale(1);
 		return 0;
 	}
-	unsigned long old_size = header->size;
+	size_t old_size = header->size;
 	void *ptr = audit_alloc(size);
 	// An allocation failure keeps the old block live (realloc's contract).
 	if (!ptr) return 0;
