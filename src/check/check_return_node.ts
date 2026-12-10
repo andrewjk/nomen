@@ -269,7 +269,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			) {
 				add_error(
 					status,
-					`cannot copy '${field.type.name}' out of field '${af.name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field.type.name === "string" ? ", or .copy() for a deep copy" : ""}`,
+					`cannot copy '${field.type.name}' out of field '${af.name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field.type.name === "string" || !is_class_type(field.type.name, status) ? ", or .copy() for a deep copy" : ""}`,
 					ret.value.start,
 				);
 			}

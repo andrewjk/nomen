@@ -1083,11 +1083,11 @@ A function's return slot says who owns what it returns, the way a
 parameter's mode does for what it receives. Callers read the signature
 only, never the body:
 
-| Return slot | The caller gets                     | The body may return                                                                   |
-| ----------- | ----------------------------------- | ------------------------------------------------------------------------------------- |
-| `out T`     | an owned value (it frees it)        | anything — a borrowed path (a field, a parameter, a literal) is copied on the way out |
-| `mv out T`  | an owned value moved out of storage | a value it owns                                                                       |
-| `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal      |
+| Return slot | The caller gets                     | The body may return                                                                                                  |
+| ----------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `out T`     | an owned value (it frees it)        | anything — a borrowed string or literal is copied on the way out; an owning struct needs `.copy()`, as anywhere else |
+| `mv out T`  | an owned value moved out of storage | a value it owns                                                                                                      |
+| `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal                                     |
 
 The container accessors (`at`, `at_or`, `first`, `get`, `get_or`, …) are
 `ref out`: an element read lends the slot rather than copying it.
