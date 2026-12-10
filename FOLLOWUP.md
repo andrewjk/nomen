@@ -56,33 +56,12 @@ Until it lands: lock-mediated sharing goes through the existing hand-locked
 `Mutex` primitive, and `Atomic<T>` covers the lock-free protected-slot
 cases.
 
-## Element iteration for remaining collections (split out of for-of-List)
+## `for ref x of` over an Enumerable
 
-`for x of some_list` desugars to element iteration for `Array<T>`, `List<T>`,
-and `StableList<T>`. The Enumerable conformers (`LinkedList<T>`/`Tree<T>`/
-`Graph<T>`) took a different, broken path until 2026-11-18: the checker's
-Enumerable arm admitted them (index iteration by design), but their
-`length` is a METHOD — no compile-time length node on the type — so the C
-backend crashed building the loop (`build_node` on the missing node) and
-the aarch64 binary silently iterated ZERO times. They are now rejected at
-check (`'for x of' over <T> is not supported yet`, pinned in
-test/enumerable_forof_gate.test.ts). What keeps them rejected:
-
-- Return-contract linkage from `length()` to the count field is still
-  missing (verified failing 2026-11-18: a `0..ll.length()` RANGE does not
-  discharge `at`'s count contract). Count tracking itself landed
-  2026-11-09 (fresh = 0, `add` = +1, link setters preserve; `.count` facts
-  discharge `at`), so the linkage is the one missing piece — it unlocks
-  both the explicit `0..length()` shape and a lowerable Enumerable arm.
-- `Graph<T>` additionally has only the `Enumerable` default `length`
-  (returns 0) — it needs a real length before any iteration can mean
-  anything.
-- `Map`/`Set`/`Buffer` are cleanly rejected (no `.at(i)` element semantics
-  to desugar to; they don't conform to `Enumerable`).
-
-Also still open from the same area: `for ref x of list` is rejected with
-a dedicated error (List `set` takes `mv T`, so the array writeback
-shape doesn't transfer — needs its own design).
+`for x of y` iterates the elements of any `Enumerable<T>` conformer (List,
+StableList, LinkedList, Tree, Graph, user types). `for ref x of` over one is
+still rejected with a dedicated error: `set` takes `mv T`, so the array
+writeback shape doesn't transfer — needs its own design.
 
 ## Buffer `modify_T` displaced containers/closures leak
 
@@ -313,12 +292,12 @@ the next "add a hook" request lands here instead of growing `#`-members.
 ### The design: one mechanism — traits — carrying three axes
 
 - **Functions** → vtable dispatch (operation lowering; the `Enumerable`
-  tier). First candidate to formalize: `for x of y` currently keys on
-  member PRESENCE (`length` + `.at`, see the element-iteration section
-  above) — the C#-GetAwaiter-style duck typing. Making it require declared
-  `Enumerable<T>` conformance converts it into a visible, specable
-  trigger. All future operation magic (hashing, formatting, serde) lands
-  here: a new operation trait with a member contract, a deliberate act.
+  tier). `for x of y` was the first to formalize: it now requires declared
+  `Enumerable<T>` conformance (done; it used to key on member presence, the
+  C#-GetAwaiter-style duck typing). `Indexable<T>` and the `StableIndexable`
+  marker followed for the List/StableList borrow facts. All future
+  operation magic (hashing, formatting, serde) lands here: a new operation
+  trait with a member contract, a deliberate act.
 - **Fields** → layout participation. Already shipped for conformers
   (`layout_fields` in src/build_aarch64/utils/struct_layout.ts,
   test/trait_field_defaults.test.ts): a trait-declared field is inherited
@@ -344,20 +323,16 @@ unify both without a second mechanism.
 
 ### Naming
 
-Markers are traits: PascalCase. The suffix is a documented signal:
-
-- `-able` = operation/participation magic (member contracts the compiler
-  lowers to): `Enumerable`, `Hashable`, `Equatable` — and `Spawnable<T>`,
-  which already exists with `start`/`detach` and would fold the async
-  construction form into its existing contract.
-- Plain noun/adjective = representation marker, usually memberless:
-  `HeapWrapper` (Box), `RegistryHandle` (WeakHandle).
-
-`-able` predicates capability; representation markers predicate identity
-(a WeakHandle isn't "handleable", it IS a handle) — Rust's markers are
-bare adjectives/nouns for the same reason. Marker names live in the type
-namespace (no collision with the runtime `Task` type) and are reserved in
-core with the same shadow-proofing `Box` gets at parse today.
+Markers are traits: PascalCase, and every trait the compiler gives meaning
+to ends in `-able`, markers included: `Enumerable`, `Indexable`,
+`Hashable`, `Equatable`, `Spawnable<T>` (operation traits with members) and
+`Sendable`, `Viewable`, `StableIndexable` (memberless markers). The plain
+nouns in core (`Control`, `App`) are ordinary UI traits, not markers. So
+the proposed representation markers for Box and WeakHandle (never created)
+should take `-able` names too, not `HeapWrapper`/`RegistryHandle`. Marker
+names live in the type namespace (no collision with the runtime `Task`
+type) and are reserved in core with the same shadow-proofing `Box` gets at
+parse today.
 
 ### Work items (all extensions of existing machinery)
 

@@ -3570,22 +3570,32 @@ func sum_evens = (int count, out int) {
 }
 ```
 
-Any struct with the same shape loops the same way: an `at(self, int i)`
-whose contract bounds `i` by one of its own fields. The loop runs `i` from 0
-up to that field and binds `.at(i)`:
+`for x of` loops over any type that conforms to `Enumerable<T>`: `List`,
+`StableList`, `LinkedList`, `Tree`, `Graph`, or your own. The trait asks for
+`at(self, int i, ref out T)`, and the conformer's contract bounds `i` by one
+of its own fields (or a field of one, like `self.books.length`). The loop runs
+`i` from 0 up to that bound and binds `.at(i)`:
 
 ```
-struct Squares {
-    var count = 4
-    func at = (self, int i: i >= 0 && i < self.count, out int) {
-        return i * i
+mv struct Shelf: Enumerable<string> {
+    mv List<string> books
+    func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
+        return self.books.at(i)
     }
 }
 
-for s of Squares() {
-    Console.write("\{s} ")    // 0 1 4 9
+var books = List<string>()
+books.push("Emma")
+books.push("Dune")
+const shelf = Shelf(mv books)
+for b of shelf {
+    Console.write("\{b} ")    // Emma Dune
 }
 ```
+
+A struct with the same members but no `: Enumerable<T>` doesn't loop, and a
+conformer whose `at` has no such bound is an error where it declares the
+trait.
 
 ### Break and Continue
 

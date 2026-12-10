@@ -19,6 +19,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import { is_box_type } from "./utils/box.ts";
 import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/comptime.ts";
+import { check_enumerable_bound } from "./utils/enumerable.ts";
 import { display_field_set } from "./utils/field_effects.ts";
 import { slot_requires_mv } from "./utils/mv_rule.ts";
 import {
@@ -231,6 +232,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// clones are present) and after the block-level auto-derive pre-pass
 	// (so auto-derived to_string/eq/hash satisfy their traits).
 	check_trait_conformance(struct, status);
+	check_enumerable_bound(struct, status);
 
 	for (let i = 0; i < struct.fields.length; i++) {
 		for (let j = i + 1; j < struct.fields.length; j++) {

@@ -368,7 +368,7 @@ for x of "hi" {
 }
 `;
 		const expected = [
-			test_error(input, "For loop list must be an array, List, or Enumerable, not string", 2, 10),
+			test_error(input, "For loop list must be an array or Enumerable, not string", 2, 10),
 		];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
@@ -381,7 +381,7 @@ for x of 5 {
 }
 `;
 		const expected = [
-			test_error(input, "For loop list must be an array, List, or Enumerable, not int", 2, 10),
+			test_error(input, "For loop list must be an array or Enumerable, not int", 2, 10),
 		];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
@@ -405,7 +405,7 @@ for x of 0 {
 }
 `;
 		const expected = [
-			test_error(input, "For loop list must be an array, List, or Enumerable, not int", 2, 10),
+			test_error(input, "For loop list must be an array or Enumerable, not int", 2, 10),
 		];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
@@ -472,7 +472,7 @@ for x of true {
 }
 `;
 		const expected = [
-			test_error(input, "For loop list must be an array, List, or Enumerable, not bool", 2, 10),
+			test_error(input, "For loop list must be an array or Enumerable, not bool", 2, 10),
 		];
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual(expected);
@@ -570,7 +570,7 @@ for ref x of xs {
 	});
 
 	// A for-of over an ACCESS CHAIN (`holder.children`, `arena.get(h).children`)
-	// used to be rejected ("For loop list must be an array, List, or Enumerable,
+	// used to be rejected ("For loop list must be an array or Enumerable,
 	// not List"): the List/array desugar gates only accepted bare variables, and
 	// the general path had no List handling. The desugar now accepts access
 	// chains (and the general path desugars chains whose type only resolves once

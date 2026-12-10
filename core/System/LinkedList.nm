@@ -8,7 +8,7 @@
  * stores a value as node `length()` (read it before adding), `set_next` / `set_previous` link
  * nodes, and -1 means "no node".
  **/
-pub mv struct LinkedList<T>: Enumerable {
+pub mv struct LinkedList<T>: Enumerable<T> {
 	/**
 	 * Node values, by node index (internal storage).
 	 **/

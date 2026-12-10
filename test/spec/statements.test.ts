@@ -514,17 +514,21 @@ func sum_evens = (int count, out int) {
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("for-of over a struct with a bounded at", () => {
+	test("for-of over an Enumerable conformer", () => {
 		const input = `
-struct Squares {
-    var count = 4
-    func at = (self, int i: i >= 0 && i < self.count, out int) {
-        return i * i
+mv struct Shelf: Enumerable<string> {
+    mv List<string> books
+    func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
+        return self.books.at(i)
     }
 }
 
-for s of Squares() {
-    Console.write("\\{s} ")    // 0 1 4 9
+var books = List<string>()
+books.push("Emma")
+books.push("Dune")
+const shelf = Shelf(mv books)
+for b of shelf {
+    Console.write("\\{b} ")    // Emma Dune
 }
 `;
 		expect(compile_main(input)).toEqual([]);

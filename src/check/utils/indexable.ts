@@ -1,0 +1,49 @@
+import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type ValueNode from "../../nodes/ValueNode.ts";
+import type CheckStatus from "../CheckStatus.ts";
+
+/**
+ * Whether a value's struct (generic, mono or plain) declares `trait_name` in
+ * its conformance clause. A mono clone carries its generic's traits.
+ */
+export function conforms_to(
+	type_name: string | undefined,
+	trait_name: string,
+	status: CheckStatus,
+): boolean {
+	if (!type_name) return false;
+	const struct = status.structs.find((s) => s.name === type_name);
+	return !!struct?.traits.includes(trait_name);
+}
+
+/**
+ * An `Indexable<T>` conformer (core/System/Indexable.nm) keeps its elements
+ * in numbered slots: a borrow of an element is tracked by its slot, and its
+ * `set(i, value)` replaces only slot `i`.
+ */
+export function is_indexable(type_name: string | undefined, status: CheckStatus): boolean {
+	return conforms_to(type_name, "Indexable", status);
+}
+
+/**
+ * Whether `func` called on `type_name` keeps borrows of the receiver's
+ * elements alive: the receiver is `StableIndexable` (elements never move
+ * once added) and the method's `out` contract only GROWS a count
+ * (`out: self.length += 1`, like `StableList.push`). Anything else — a
+ * `set`, a `truncate`, a method with no declared effect — still
+ * invalidates as usual.
+ */
+export function keeps_element_borrows(
+	type_name: string | undefined,
+	func: FunctionNode,
+	status: CheckStatus,
+): boolean {
+	if (!conforms_to(type_name, "StableIndexable", status)) return false;
+	const effects = func.length_effects ?? [];
+	if (!effects.length) return false;
+	return effects.every((e) => {
+		if (e.operator !== "+=" || e.right_value?.node_type !== "value") return false;
+		const n = Number((e.right_value as ValueNode).value);
+		return Number.isInteger(n) && n > 0;
+	});
+}
