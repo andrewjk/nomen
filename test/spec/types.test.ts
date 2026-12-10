@@ -116,6 +116,7 @@ const m = mv q
 		const input = `
 mv struct Blocks {
 	var Array<int> block = Array.with(0, 4)
+	var string[] tags = ["new", "draft".copy()]
 
 	func reset = (ref self { block }) {
 		self.block = Array.with(0, 8)

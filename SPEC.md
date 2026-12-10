@@ -215,11 +215,15 @@ share the buffer. The struct frees the buffer (and any element strings) when
 it is destroyed, and reassigning the field frees the displaced buffer. The
 stored array must be fresh or explicitly moved in with `mv`. The struct's
 `copy()` copies each `Array<T>` field with `Array.copy()`, so a field whose
-elements can't be copied leaves the struct without a `copy()`:
+elements can't be copied leaves the struct without a `copy()`. A field
+spelled `T[]` (no length) is the same dynamic field: it can be reassigned an
+array of any length. A literal default builds a fresh buffer, copying string
+literals in so the struct owns every element. Only `T[N]` is stored inline:
 
 ```
 mv struct Blocks {
     var Array<int> block = Array.with(0, 4)
+    var string[] tags = ["new", "draft".copy()]   // a dynamic Array<string>
 
     func reset = (ref self { block }) {
         self.block = Array.with(0, 8)    // frees the displaced buffer

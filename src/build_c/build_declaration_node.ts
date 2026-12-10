@@ -2241,7 +2241,7 @@ function register_closure_local(
  * The C element type for a heap `Array_<T>` buffer's inline data region
  * (`T`, `struct T` for a value struct, or `struct T*` for a class element).
  */
-function heap_elem_c_type(elem_name: string, status: BuildStatus): string {
+export function heap_elem_c_type(elem_name: string, status: BuildStatus): string {
 	const elem_struct = status.structs.find((s) => s.name === elem_name);
 	if (elem_struct?.is_class) return `struct ${elem_name}*`;
 	if (elem_struct && !elem_struct.is_simple_type) return `struct ${elem_name}`;

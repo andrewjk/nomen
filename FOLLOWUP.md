@@ -1312,20 +1312,19 @@ self.tag` is rejected ("cannot copy 'Tag' out of field 'tag'",
   Linux/Windows still copies the literal per call. ELF has
   `__start_<sec>`/`__stop_<sec>` for the same job.
 
-## A `string[]` struct field with a literal default
+## A fixed `string[N]` field never owns its elements
 
 ```
-mv struct Bag {
-	var string[] items = ["a".copy(), "b".copy()]
+mv struct Names {
+	var string[2] names = ["ada".copy(), "grace".copy()]   // LEAK: 2 allocations
 }
-const b = Bag()
-const xs = b.items.copy()      // xs.length is 1 on C (0 via a method on aarch64)
 ```
 
-Reading `b.items.length` directly gives 2, but a copy of the field (or
-returning it from a method or a function taking the struct) has the wrong
-length on C and leaks; on aarch64 a method returning a fresh string-array
-literal fails to build ("asm: unparseable instruction … /* complex */"), and
-returning the field itself segfaults. The same shapes work for a local
-array and for a free function returning a literal. Seen while probing the
-`ref out` leftovers; not investigated further.
+An inline `string[N]` field stores its elements as given and the struct has
+no destroy for them (both backends: build_c/build_struct_node.ts
+emit_fixed_array_field_default, build_aarch64/build_struct_node.ts "Stored
+as-is"). Literal elements are fine, since nothing frees them, but an owned
+element (a `.copy()` default, a `set` of an owned string) leaks. Like the
+dynamic field (a bare `string[]` is `Array<string>`), the field should own
+every slot: copy literals in, free each element on destroy and on `set`, and
+deep-copy in the struct's `copy()`.
