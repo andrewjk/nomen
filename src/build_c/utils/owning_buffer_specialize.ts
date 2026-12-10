@@ -7,12 +7,14 @@ import {
 	enum_payload_destroy_struct,
 	field_load_deep_copy,
 	has_destroy,
+	owned_fixed_string_array_length,
 	struct_needs_destroy,
 } from "../../build_common/destroy_analysis.ts";
 import { has_string_fields, owns_strings_uniformly } from "../../build_common/has_string_fields.ts";
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
+import Type from "../../nodes/Type.ts";
 import { needs_full_drop } from "../build_struct_node.ts";
 import type BuildStatus from "../BuildStatus.ts";
 import { ensure_box_clone } from "./box_clone.ts";
@@ -860,7 +862,7 @@ function emit_deep_copy_fields(
 	status: BuildStatus,
 	old_expr?: string,
 ): void {
-	for (const field of elem.fields) {
+	for (const field of string_slot_fields(elem)) {
 		if (field.type.is_ref) continue;
 		// A `view T` field owns nothing — the memcpy'd byte copy IS the value
 		// (a non-mv pair); no strdup, no destroy.
@@ -887,6 +889,25 @@ function emit_deep_copy_fields(
 	}
 }
 
+/**
+ * The element's fields with each owned fixed `string[N]` field spread into
+ * N plain string fields named `names[0]` … `names[N-1]` (a valid C path), so
+ * the per-string-field arms copy, reclaim and take over every element. A
+ * whole-array `a.names = b.names` would not even compile.
+ */
+function string_slot_fields(elem: StructNode): StructNode["fields"] {
+	return elem.fields.flatMap((field) => {
+		const length = owned_fixed_string_array_length(elem, field.type);
+		if (length === 0) return [field];
+		return Array.from({ length }, (_, i) =>
+			Object.assign(Object.create(Object.getPrototypeOf(field)), field, {
+				name: `${field.name}[${i}]`,
+				type: new Type("string"),
+			}),
+		);
+	});
+}
+
 /** A struct value uses `.`; a struct pointer uses `->`. `val` is a pointer. */
 function arrow(src: string): string {
 	return src === "val" ? "->" : ".";
@@ -909,7 +930,7 @@ function emit_reclaim_donor_strings(
 	old_expr?: string,
 ): void {
 	if (!owns_strings_uniformly(elem)) return;
-	for (const field of elem.fields) {
+	for (const field of string_slot_fields(elem)) {
 		if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 		if (field.type.name !== "string") continue;
 		const f = `${val}${arrow(val)}${field.name}`;
@@ -944,7 +965,7 @@ function emit_take_over_fields(
 	src_old: string,
 	status: BuildStatus,
 ): void {
-	for (const field of elem.fields) {
+	for (const field of string_slot_fields(elem)) {
 		if (field.type.is_ref) continue;
 		if (field.type.is_view) {
 			status.code += `${dst}.${field.name} = ${src_new}.${field.name};\n`;

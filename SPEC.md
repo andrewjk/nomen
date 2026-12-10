@@ -218,7 +218,9 @@ stored array must be fresh or explicitly moved in with `mv`. The struct's
 elements can't be copied leaves the struct without a `copy()`. A field
 spelled `T[]` (no length) is the same dynamic field: it can be reassigned an
 array of any length. A literal default builds a fresh buffer, copying string
-literals in so the struct owns every element. Only `T[N]` is stored inline:
+literals in so the struct owns every element. Only `T[N]` is stored inline;
+an `mv struct`'s `string[N]` field still owns its elements the same way
+(copied in, freed by `set` and destroy, copied by `copy()`):
 
 ```
 mv struct Blocks {

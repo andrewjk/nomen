@@ -1,4 +1,5 @@
 import {
+	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
@@ -29,6 +30,7 @@ import build_array_values_node from "./build_array_values_node.ts";
 import build_auto_free, {
 	discard_string_field_records,
 	DESTROYS_IN_PROGRESS,
+	emit_fixed_string_array_free,
 	emit_heap_array_field_free,
 	emit_struct_destroys,
 } from "./build_auto_free.ts";
@@ -212,7 +214,12 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				if (field.value) {
 					status.init_assigned_fields?.add(`self.${field.name}`);
 					if (field.type.storage_kind === "stack_array" && field.type.length) {
-						emit_fixed_array_field_default(`self${accessor}${field.name}`, field.value, status);
+						emit_fixed_array_field_default(
+							`self${accessor}${field.name}`,
+							field.value,
+							status,
+							owned_fixed_string_array_length(node, field.type),
+						);
 						continue;
 					}
 					if (
@@ -484,11 +491,19 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 					`${object_name}${accessor}${field.name}`,
 					field.value,
 					status,
+					owned_fixed_string_array_length(node, field.type),
 				);
 			} else if (field.type.storage_kind === "stack_array" && field.type.length) {
 				// Fixed-size stack array fields — use memcpy instead of assignment
 				status.code += `memcpy(${object_name}${accessor}${field.name}, ${field.name}, sizeof(${object_name}${accessor}${field.name}));\n`;
-				// An OWNING element struct's string fields (trait-declared
+				// An owned `string[N]` field copies each element: the caller's
+				// row (a local, or a hoisted literal row) frees its own at its
+				// scope exit.
+				emit_fixed_string_array_dup(
+					`${object_name}${accessor}${field.name}`,
+					owned_fixed_string_array_length(node, field.type),
+					status,
+				); // An OWNING element struct's string fields (trait-declared
 				// included — class_destroy_fields merges them) arrive SHARING the
 				// caller's row buffers: the row's per-element destroy frees its
 				// own copies at its scope exit, so the field would hold dangling
@@ -1526,6 +1541,13 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 			}
 			continue;
 		}
+		// A fixed `string[N]` field owns each element (see
+		// owned_fixed_string_array_length).
+		const fixed_strings = owned_fixed_string_array_length(node, field.type);
+		if (fixed_strings > 0) {
+			emit_fixed_string_array_free(status, `self->${field.name}`, fixed_strings);
+			continue;
+		}
 		// A func-typed field of a CLASS may hold a capturing closure (a heap
 		// env + descriptor, `owned = 1`) — reclaim it with the same
 		// free-if-owned arm a func-typed local uses. An OWNING VALUE-struct's
@@ -1680,12 +1702,22 @@ function emit_heap_array_literal(arr: ArrayValuesNode, type: Type, status: Build
 // array literal stores element by element; a heap `Array` value
 // (`Array.with(v, n)`) moves its elements out of the 16-byte-header buffer,
 // which is then freed; any other fixed array value copies bytewise.
-function emit_fixed_array_field_default(dst: string, value: BaseNode, status: BuildStatus): void {
+//
+// An owned `string[N]` field (`owned_length` > 0) holds its own copy of every
+// element: a borrowed element (a literal, a named string) is copied in, and a
+// fixed-array value's elements are copied after the byte copy.
+function emit_fixed_array_field_default(
+	dst: string,
+	value: BaseNode,
+	status: BuildStatus,
+	owned_length = 0,
+): void {
 	if (value.node_type === "array") {
 		(value as unknown as { values: BaseNode[] }).values.forEach((v, i) => {
-			status.code += `${dst}[${i}] = `;
+			const borrowed = owned_length > 0 && v.node_type === "value";
+			status.code += `${dst}[${i}] = ${borrowed ? "nomen_str_dup(" : ""}`;
 			build_node(v, status);
-			status.code += `;\n`;
+			status.code += `${borrowed ? ")" : ""};\n`;
 		});
 	} else if (value_is_heap_array(value)) {
 		status.code += `{ void* _src = (void*)(`;
@@ -1695,6 +1727,15 @@ function emit_fixed_array_field_default(dst: string, value: BaseNode, status: Bu
 		status.code += `memcpy(${dst}, `;
 		build_node(value, status);
 		status.code += `, sizeof(${dst}));\n`;
+		emit_fixed_string_array_dup(dst, owned_length, status);
+	}
+}
+
+// Give an owned `string[N]` field its own copy of each element it was
+// byte-copied from (a no-op when `length` is 0).
+function emit_fixed_string_array_dup(dst: string, length: number, status: BuildStatus): void {
+	for (let i = 0; i < length; i++) {
+		status.code += `${dst}[${i}] = nomen_str_dup(${dst}[${i}]);\n`;
 	}
 }
 

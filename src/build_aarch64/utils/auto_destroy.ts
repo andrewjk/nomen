@@ -7,6 +7,7 @@ import {
 	field_load_deep_copy,
 	has_destroy,
 	is_pure_borrow_element_load,
+	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../../build_common/destroy_analysis.ts";
@@ -892,6 +893,16 @@ function emit_field_destroys_at(
 				emit_slot_base(status, root_slot, root_is_class, field_acc);
 				emit_asm(status, `ldr x0, [x0]\n`);
 				emit_heap_array_buffer_free(status, field.type);
+			}
+			continue;
+		}
+		// An owned fixed `string[N]` field frees each element's bytes.
+		const fixed_strings = owned_fixed_string_array_length(struct_type, field.type);
+		if (fixed_strings > 0) {
+			for (let i = 0; i < fixed_strings; i++) {
+				emit_slot_base(status, root_slot, root_is_class, field_acc + i * 16);
+				emit_asm(status, `ldr x0, [x0]\n`);
+				emit_free_if_set(status);
 			}
 			continue;
 		}
@@ -2134,6 +2145,14 @@ export function emit_destroy_for_decl(
 	}
 }
 
+/** Free the string bytes in x0 unless the slot was never set (null). */
+function emit_free_if_set(status: BuildStatus) {
+	const skip = `.Lfree_unset_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	emit_asm(status, `cbz x0, ${skip}\n`);
+	emit_free(status);
+	emit_asm(status, `${skip}:\n`);
+}
+
 function emit_base_ptr(status: BuildStatus, decl_name: string, is_class_parent?: boolean) {
 	if (is_class_parent) {
 		emit_var_load(status, "x0", decl_name, 8);
@@ -2213,6 +2232,18 @@ export function emit_field_destroys(
 				}
 				emit_asm(status, `ldr x0, [x0, #${actual_offset}]\n`);
 				emit_heap_array_buffer_free(status, field.type);
+			}
+			continue;
+		}
+		// An owned fixed `string[N]` field frees each element's bytes (the
+		// base is reloaded per element: the free clobbers x0).
+		const fixed_strings = owned_fixed_string_array_length(struct_type, field.type);
+		if (fixed_strings > 0) {
+			const actual_offset = base_offset !== undefined ? base_offset + offset : offset;
+			for (let i = 0; i < fixed_strings; i++) {
+				emit_base_ptr(status, decl_name, is_class_parent);
+				emit_asm(status, `ldr x0, [x0, #${actual_offset + i * 16}]\n`);
+				emit_free_if_set(status);
 			}
 			continue;
 		}

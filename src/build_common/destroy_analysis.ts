@@ -219,6 +219,7 @@ export function struct_needs_destroy(struct: StructNode, table: StructTable): bo
 		struct_has_owning_enum_field(struct, table) ||
 		struct_has_owned_func_field(struct) ||
 		struct_has_owned_heap_array_field(struct) ||
+		struct_has_owned_fixed_string_array_field(struct) ||
 		(owns_strings_via_destroy(struct) && struct_has_direct_string_fields(struct)) ||
 		struct_has_trait_declared_destroy_fields(struct, table)
 	);
@@ -258,6 +259,32 @@ export function field_load_deep_copy(struct: StructNode, table: StructTable): bo
 function struct_has_owned_heap_array_field(struct: StructNode): boolean {
 	if (!(struct.is_class === true || struct.is_owning === true)) return false;
 	return struct.fields.some((f) => !f.type.is_ref && f.type.storage_kind === "heap_array");
+}
+
+/**
+ * The length of a fixed `string[N]` field that its class or OWNING struct
+ * owns element by element (0 when it doesn't own one). Construction copies
+ * every element in, `set` frees the displaced one, and destroy frees them
+ * all — the same contract a dynamic `Array<string>` field has.
+ *
+ * System's `Init` is the exception: the runtime fills `Init.args` with the
+ * process's `argv` pointers, which live as long as the process and are
+ * never freed.
+ */
+export function owned_fixed_string_array_length(
+	struct: { name?: string; is_class?: boolean; is_owning?: boolean },
+	type: Type,
+): number {
+	if (!(struct.is_class === true || struct.is_owning === true)) return 0;
+	if (struct.name === "Init") return 0;
+	if (type.is_ref || type.is_view || type.is_nullable || type.elem) return 0;
+	if (type.name !== "string" || type.storage_kind !== "stack_array" || !type.length) return 0;
+	const length = parseInt((type.length as unknown as { value?: string }).value ?? "", 10);
+	return length > 0 ? length : 0;
+}
+
+function struct_has_owned_fixed_string_array_field(struct: StructNode): boolean {
+	return struct.fields.some((f) => owned_fixed_string_array_length(struct, f.type) > 0);
 }
 
 function struct_has_owned_func_field(struct: StructNode): boolean {

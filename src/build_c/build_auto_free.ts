@@ -2,6 +2,7 @@ import {
 	enum_payload_destroy_struct,
 	has_destroy,
 	is_pure_borrow_element_load,
+	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
@@ -976,6 +977,11 @@ function emit_struct_destroys_inner(
 			}
 			continue;
 		}
+		const fixed_strings = owned_fixed_string_array_length(struct, field.type);
+		if (fixed_strings > 0) {
+			emit_fixed_string_array_free(status, `${var_expr}.${field.name}`, fixed_strings);
+			continue;
+		}
 		// An enum-with-data field owns its ACTIVE case's payloads (case
 		// construction strdups string args / transfers reference pointers,
 		// and every enum-field store takes mv copies via <Enum>_copy).
@@ -1108,6 +1114,11 @@ function capture_destroys(
 			}
 			continue;
 		}
+		const fixed_strings = owned_fixed_string_array_length(struct, field.type);
+		if (fixed_strings > 0) {
+			emit_fixed_string_array_free(status, `${var_expr}${accessor}${field.name}`, fixed_strings);
+			continue;
+		}
 		const field_struct = resolve_struct_type(field.type, status);
 		if (!field_struct) continue;
 		const field_expr = `${var_expr}${accessor}${field.name}`;
@@ -1161,6 +1172,18 @@ function capture_destroys(
  * in), each class element (destroy + free), and a nested array's rows. A
  * NULL buffer (a moved-out or never-set field) is skipped.
  */
+/** Free each element of an owned fixed `string[N]` field (`free(NULL)` is a
+ *  no-op for a never-set slot). */
+export function emit_fixed_string_array_free(
+	status: BuildStatus,
+	field_expr: string,
+	length: number,
+): void {
+	for (let i = 0; i < length; i++) {
+		status.code += `free(${field_expr}[${i}].ptr);\n`;
+	}
+}
+
 export function emit_heap_array_field_free(
 	status: BuildStatus,
 	type: Type,
