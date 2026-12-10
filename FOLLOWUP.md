@@ -1262,14 +1262,6 @@ without guard pages); the timer path that parks sleepers looks quadratic —
 likely a linear scan or sorted insert per timer in the sleep/timer thread
 (`src/build_common/channel_set_runtime.ts`). A heap of deadlines would fix it.
 
-## Returning a string payload from a match on a call leaks
-
-`match name(n) { case .ok(v) { return v } ... }`, where `name` returns
-`string ! A, B`, leaks one allocation under `--audit` on both C and aarch64.
-Binding the call first (`var r = name(n)` then `match r`) does not leak. The
-Task.result() specialization (`src/check/utils/task_result.ts`) binds first
-to avoid it.
-
 ## I/O waits don't report cancellation
 
 `Tcp.accept`/`HttpServer.accept` return a closed socket when the task is

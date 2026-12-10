@@ -106,8 +106,6 @@ function retag_tail(unit: boolean, cases: string[]): string {
 	const arms = cases
 		.map((c) => `\t\t\t\tcase .${c}(x) {\n\t\t\t\t\treturn x\n\t\t\t\t}`)
 		.join("\n");
-	// Bound first: returning a string payload straight out of a match on a
-	// call leaks it (FOLLOWUP.md).
 	return `var taken = self.take()
 		match taken {
 			${ok}
