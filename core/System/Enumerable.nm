@@ -1,15 +1,15 @@
 // Trait for collection types that can be iterated with `for x of collection`.
-// The loop variable receives int indices 0..length-1; use .at(i) to access values.
-// (`List<T>` is deliberately NOT Enumerable: `for x of some_list` desugars to
-// element iteration like arrays, which is what loop bodies almost always want.)
+// The loop binds each ELEMENT, like an array loop: it counts up to the field
+// that bounds the conformer's `at` contract (`int i: i >= 0 && i < self.count`)
+// and reads `.at(i)`, so the contract proves every read in range. A conformer
+// whose `at` has no such bound is rejected where it declares the trait.
 /**
  * A trait for collections that can be iterated with `for x of collection`
  **/
-pub trait Enumerable {
+pub trait Enumerable<T> {
 	/**
-	 * The number of elements. Conformers override it; the default is 0.
+	 * The element at index `i`. Conformers bound `i` by one of their own int
+	 * fields: `int i: i >= 0 && i < self.length`.
 	 **/
-	func length = (self, out int) {
-		return 0
-	}
+	func at = (self, int i, ref out T)
 }

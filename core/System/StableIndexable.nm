@@ -1,0 +1,9 @@
+// Marker trait for indexed collections that never move an element once it is
+// added. A method whose `out` contract grows the count (`out: self.length +=
+// 1`, like `StableList.push`) leaves existing elements where they are, so
+// borrows of them survive the call.
+/**
+ * A marker trait for collections whose elements stay put as elements are added
+ **/
+pub trait StableIndexable {
+}

@@ -61,20 +61,6 @@ export default function build_for_loop_node(
 			status.code += ` < ${end_var}; `;
 			build_node(node.item, status);
 			status.code += "++)\n{\n";
-		} else if (is_enumerable_type(node.list, status)) {
-			// Enumerable type: call .length() and iterate 0..length
-			status.code += "{\n";
-			status.code += `${c_type("int")} `;
-			build_node(node.item, status);
-			status.code += ";\nfor (";
-			build_node(node.item, status);
-			status.code += " = 0; ";
-			build_node(node.item, status);
-			status.code += " < ";
-			build_node(node.list, status);
-			status.code += `.length(); `;
-			build_node(node.item, status);
-			status.code += "++)\n{\n";
 		} else if (status.traits.find((t) => t.name === node.item.type.name) !== undefined) {
 			// A trait array's elements are boxed handles. The item holds the
 			// handle itself, so it dispatches like a class pointer (register it
@@ -263,9 +249,9 @@ export default function build_for_loop_node(
 
 	status.loop_writebacks.pop();
 
-	// Close the wrapping block for range/enumerable for-loops (scoping the
-	// loop variable to prevent redefinition).
-	if (node.list && (node.list.node_type == "range" || is_enumerable_type(node.list, status))) {
+	// Close the wrapping block for range for-loops (scoping the loop
+	// variable to prevent redefinition).
+	if (node.list && node.list.node_type == "range") {
 		status.code += `}\n`;
 	}
 
@@ -282,12 +268,4 @@ export default function build_for_loop_node(
 	if (registered_ref_item !== undefined && !registered_borrow_item_nested) {
 		status.loop_ref_borrow_items?.delete(registered_ref_item);
 	}
-}
-
-function is_enumerable_type(node: any, status: BuildStatus): boolean {
-	if (node.node_type !== "value") return false;
-	const type_name = node.value;
-	const struct = status.structs.find((s) => s.name === type_name);
-	if (!struct) return false;
-	return struct.traits.includes("Enumerable");
 }

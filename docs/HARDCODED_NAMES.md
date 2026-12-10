@@ -181,30 +181,36 @@ _all_ length facts on the receiver, not just the exact length. Longer term,
 a postcondition on the mutator (`push`: `self.length == old.length + 1`) or
 an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 
-## 5. Library type names in checker/backends — Brittle (partly fixed: shape)
+## 5. Library type names in checker/backends — Brittle (partly fixed: traits)
 
-> **Done** for the checks the signatures can carry:
+> **Done**: the List/StableList facts now follow declared traits, the C#
+> way (FOLLOWUP.md, "Endgame: compiler magic keyed on marker traits"), not
+> the type's name or its members:
 >
-> - An INDEXED container is now a shape, not a name
->   (`check/utils/indexed_container.ts`): an `at(self, int i)` whose contract
->   bounds `i` by one of the struct's own fields. `for x of` iterates any such
->   struct (bounded by that field), a fresh no-argument construction pins the
->   field at its literal default, and a free function given one forgets its
->   exact count. `List`, `StableList`, `LinkedList`, `Tree` and `Graph` all
->   have the shape; so can user structs.
+> - **`Enumerable<T>`** (`check/utils/enumerable.ts`): `for x of` iterates
+>   the elements of any conformer, counting up to the field its
+>   `at(self, int i, ref out T)` contract bounds `i` by (`self.count`, or a
+>   path like `self.items.length`). A fresh no-argument construction pins
+>   that field at its literal default, and a free function given one
+>   forgets its exact count. `List`, `StableList`, `LinkedList`, `Tree` and
+>   `Graph` conform; a conformer whose `at` has no such bound is an error
+>   where it declares the trait. A struct with the members but no
+>   conformance gets none of it.
+> - **`Indexable<T>`** (`check/utils/indexable.ts`): an element borrow is
+>   tracked by its slot (`borrow.ts` `element_borrow_place_via`), and `set`
+>   (with its checked twin `set_or_panic`) replaces only slot `i`.
+>   `List` and `StableList` conform.
+> - **`StableIndexable`** (memberless marker): a method whose `out` contract
+>   grows the count (`out: self.length += 1`) keeps element borrows alive.
+>   `StableList` conforms.
 > - The `contains` equality check follows the `T_HAS_EQ` guard
 >   (`check/utils/eq_guard.ts`): any generic method whose body guards a
 >   search with `<P>_HAS_EQ` needs `==` on that type argument.
 > - `List.copy()`'s element copyability check covers any one-element
 >   container (`StableList`, `Set`), keyed on the copying signature.
 >
-> **Still by name**, because no signature says it today: `StableList.push`
-> keeping element borrows alive, `List.set` displacing only slot `i`, and
-> the indexed element-borrow place (`borrow.ts` `element_borrow_place_via`).
-> These are facts about where the container keeps its elements, so they
-> need a way to declare that (an effect in the `out` contract, or a
-> type-level marker); attributes can't carry it, as SPEC gives them no
-> compiler meaning. The `Channel.send`, in-place `push` and
+> **Left**: `set_or_panic` is matched by name on an `Indexable` conformer
+> (the trait only requires `set`). The `Channel.send`, in-place `push` and
 > `ROW_MONO_METHODS` items below are untouched.
 
 String literals for library types in `src/` (occurrences / files):
@@ -214,17 +220,14 @@ String literals for library types in `src/` (occurrences / files):
 
 Notable:
 
-- `check/check_for_loop_node.ts:48` — `for x of` over a struct only works for
-  `List`/`StableList` (by name), even though the comment describes the real
-  requirement: "a `length` field plus a bounds-contracted `.at`". A user
-  container with that shape falls through to the `Enumerable` path. The
-  shape test could replace the name test.
-- `check/check_access_node.ts:1425` — `contains` requires `==` on the element
-  only for `List`; `Set`/`StableList`/user `contains` don't get the check.
-- `check/check_access_node.ts:1595` — `set`/`set_or_panic` on a List type
+- ~~`check/check_for_loop_node.ts:48` — `for x of` over a struct only works
+  for `List`/`StableList` (by name).~~ (done: `Enumerable<T>`)
+- ~~`check/check_access_node.ts:1425` — `contains` requires `==` on the
+  element only for `List`.~~ (done: the `T_HAS_EQ` guard)
+- ~~`check/check_access_node.ts:1595` — `set`/`set_or_panic` on a List type
   invalidate element borrows; `check/check_access_node.ts:1851` — `push`
-  keeps borrows only on `StableList`. Both are "stable addresses" facts
-  about the container that could be a struct attribute.
+  keeps borrows only on `StableList`.~~ (done: `Indexable<T>`,
+  `StableIndexable`)
 - `check/check_function_call.ts:1145` — `Channel.send` takes a string without
   `mv` because the library body copies it; any other "copies its argument"
   method can't say so.
@@ -280,7 +283,7 @@ Notable:
    what they return, not what they're called.~~ (done: `ref out T`)
 3. ~~§2/§3 — drive fresh-array ownership and length inference from the return
    type and the `out.length == …` contracts.~~ (done)
-4. §5 — replace `List`/`StableList` name checks with the shape/attribute the
-   comments already describe. (Shape part done: indexed containers and the
-   `T_HAS_EQ` guard. Left: the stable-address facts, which need a way to
-   declare them.)
+4. ~~§5 — replace `List`/`StableList` name checks with declared traits.~~
+   (done: `Enumerable<T>`, `Indexable<T>`, `StableIndexable` and the
+   `T_HAS_EQ` guard; `Channel.send`, the in-place `push` and
+   `ROW_MONO_METHODS` remain.)

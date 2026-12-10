@@ -6,7 +6,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { is_list_type_name } from "./flow_bounds.ts";
+import { is_indexable } from "./indexable.ts";
 import { is_owning_ref_type } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import value_from_value_node from "./value_from_value_node.ts";
@@ -338,12 +338,12 @@ function place_index_suffix(index: BaseNode | undefined, status: CheckStatus): s
 }
 
 /**
- * The via for an ELEMENT BORROW of a List slot, qualified with its PLACE:
+ * The via for an ELEMENT BORROW of an `Indexable<T>` slot, qualified with its PLACE:
  * `ref Ship s = list.at(0)` stamps `[0]`, `h.items.at(2)` stamps
  * `items[2]` — the (field path, index) place key the place-scoped
  * invalidation matches against (borrow.ts `invalidate_borrows_of`'s `place`).
  * Returns undefined (→ the caller keeps the unqualified via) for every other
- * shape: non-element initializers, non-List containers (a Map's `get_ptr`
+ * shape: non-element initializers, non-Indexable containers (a Map's `get_ptr`
  * slot is keyed, not indexed), and indexes that are not literals or plain
  * tracked names — those stay whole-field (conservative).
  */
@@ -356,7 +356,7 @@ export function element_borrow_place_via(
 	if (access.access.node_type !== "access_func") return undefined;
 	const call = access.access as AccessFunctionCallNode;
 	const container = type_from_value_node(access.target, status);
-	if (!is_list_type_name(container?.name)) return undefined;
+	if (!is_indexable(container?.name, status)) return undefined;
 	const suffix = place_index_suffix(call.params[0], status);
 	if (!suffix) return undefined;
 	return `${borrowed_via_of(value, status) ?? ""}${suffix}`;

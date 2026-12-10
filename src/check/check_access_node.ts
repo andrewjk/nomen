@@ -45,7 +45,7 @@ import {
 } from "./utils/enum_mono.ts";
 import eq_guarded_params from "./utils/eq_guard.ts";
 import { root_and_path_of, verify_field_effects_at_receiver_call } from "./utils/field_effects.ts";
-import { expr_to_string, is_list_type_name } from "./utils/flow_bounds.ts";
+import { expr_to_string } from "./utils/flow_bounds.ts";
 import {
 	find_function_by_params,
 	overload_arg_types,
@@ -63,6 +63,7 @@ import {
 } from "./utils/generic_arg_wrap.ts";
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
+import { is_indexable, keeps_element_borrows } from "./utils/indexable.ts";
 import is_visible from "./utils/is_visible.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
@@ -1671,7 +1672,7 @@ export function check_access_function_node(
 			);
 			return false;
 		}
-		if (owner && !push_keeps_element_borrows(target_type, func)) {
+		if (owner && !keeps_element_borrows(target_type.name, func, status)) {
 			// Field-scoped invalidation (FIELD_EFFECTS.md): a mutator call on a
 			// field-path receiver (`z.animals.push(…)`) is confined under that
 			// field of the root — the callee cannot name the root — so only
@@ -1683,14 +1684,15 @@ export function check_access_function_node(
 				receiver_path && receiver_path.path.length
 					? [receiver_path.path[0]]
 					: func.params[0]?.field_set;
-			// Modeled place effect (the exact-length model's sibling): List's
-			// `set` family displaces exactly the slot `items[i]` — no realloc,
-			// no shift — so an element borrow whose stamped place is provably
+			// Modeled place effect (the exact-length model's sibling): an
+			// `Indexable<T>` conformer's `set` (and its checked twin
+			// `set_or_panic`) displaces exactly the slot `i` — no realloc, no
+			// shift — so an element borrow whose stamped place is provably
 			// disjoint from the call's index survives the call. Everything
 			// else (unindexed stamps, non-element borrows) keeps the
 			// declared-set behavior.
 			if (
-				is_list_type_name(target_type.name) &&
+				is_indexable(target_type.name, status) &&
 				(func.name === "set" || func.name === "set_or_panic")
 			) {
 				invalidate_borrows_of(status, owner, fields, {
@@ -1889,19 +1891,6 @@ export function check_access_function_node(
 	return result;
 }
 
-/**
- * StableList.push keeps element borrows alive (the stable-address
- * grow-only contract): the list is append-only — no `pop`/`set`/`remove_at` —
- * so growth reallocs the slot array (a memmove) but displaces no element
- * resources. A borrow taken from `.at` holds the slot's bytes (value tier)
- * or an element instance pointer (class/Box/trait tier), never a slot
- * ADDRESS — StableList deliberately has no `slot_ptr`, the one form that
- * would dangle under growth. Every other `ref self` method on every type
- * still invalidates as usual. (Name-based like the Atomic frozen-root
- * exemption above; checker-side only — the builds' pure-borrow destroy
- * suppression already keys on the `.at` accessor family and needs no
- * counterpart.)
- */
 /** The literal length of a flat array type (`int[3]`, `[1, 2, 3]`), if known. */
 /** Whether any node in `node`'s tree is an `mv` transfer. */
 function contains_move(node: BaseNode): boolean {
@@ -1915,12 +1904,6 @@ function contains_move(node: BaseNode): boolean {
 		return Object.entries(n).some(([k, v]) => k !== "type" && visit(v));
 	};
 	return visit(node);
-}
-
-function push_keeps_element_borrows(target_type: Type, func: FunctionNode): boolean {
-	if (func.name !== "push") return false;
-	const name = target_type.name;
-	return name === "StableList" || (!!name && name.startsWith("StableList_"));
 }
 
 /**

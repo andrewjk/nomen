@@ -90,7 +90,7 @@ export default function build_for_loop_node(
 	// resolve via its pointer slot). No write-back exists: arrays are
 	// fixed-length, so the slot address is stable for the loop's lifetime.
 	// (The item slot above holds the pointer for array loops, and the scalar
-	// value for range/enumerable loops — same 8-byte width.)
+	// value for range loops — same 8-byte width.)
 	let saved_was_ref_param = false;
 	let saved_item_alloc: string | undefined;
 	let saved_item_param_type: import("../nodes/Type.ts").default | undefined;
@@ -215,48 +215,6 @@ export default function build_for_loop_node(
 
 		emit_asm(status, `${increment_label}:\n`);
 		build_node(node.item, status);
-		emit_asm(status, `add x0, x0, #1\n`);
-		emit_var_store(status, "x0", item_name, 8);
-
-		emit_asm(status, `b ${start_label}\n`);
-		emit_asm(status, `${end_label}:\n`);
-	} else if (node.list && is_enumerable_type(node.list, status)) {
-		// Enumerable type: call .length() and iterate 0..length
-		const list_name = node.list.node_type === "value" ? (node.list as any).value : "_list";
-
-		// Call container.length() to get upper bound
-		emit_asm(status, `// call ${list_name}.length()\n`);
-		emit_var_address(status, "x0", list_name);
-		emit_asm(status, `str x0, [sp, #-16]!\n`);
-		emit_asm(status, `bl ${list_name}_length\n`);
-		emit_asm(status, `add sp, sp, #16\n`);
-		// x0 now has length; store it in a temp
-		const len_offset = allocate_stack_space(status, 8);
-		emit_asm(status, `str x0, [x29, #${len_offset}]\n`);
-
-		// Initialize index to 0
-		emit_asm(status, `ldr x0, =0\n`);
-		emit_var_store(status, "x0", item_name, 8);
-
-		emit_asm(status, `${start_label}:\n`);
-
-		// Load index
-		emit_var_load(status, "x0", item_name, 8);
-		// Load length
-		emit_asm(status, `ldr x1, [x29, #${len_offset}]\n`);
-		emit_asm(status, `cmp x0, x1\n`);
-		emit_asm(status, `bge ${end_label}\n`);
-
-		build_block_with_cursor(node, nir?.body, status);
-
-		if (node.update) {
-			emit_asm(status, `${continue_label}:\n`);
-			build_node(node.update, status);
-			ensure_newline(status);
-		}
-
-		emit_asm(status, `${increment_label}:\n`);
-		emit_var_load(status, "x0", item_name, 8);
 		emit_asm(status, `add x0, x0, #1\n`);
 		emit_var_store(status, "x0", item_name, 8);
 
@@ -538,12 +496,4 @@ export default function build_for_loop_node(
 	status.loop_labels.pop();
 	status.loop_writebacks?.pop();
 	exit_scope_frame(status, old_scoped_declarations);
-}
-
-function is_enumerable_type(node: any, status: BuildStatus): boolean {
-	if (node.node_type !== "value") return false;
-	const type_name = node.value;
-	const struct = status.structs.find((s) => s.name === type_name);
-	if (!struct) return false;
-	return struct.traits.includes("Enumerable");
 }

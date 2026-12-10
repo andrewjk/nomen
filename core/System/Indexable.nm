@@ -1,0 +1,18 @@
+// Trait for collections whose elements live in numbered slots. The checker
+// tracks a borrow of an element (`ref x = xs.at(2)`) by its slot, and a
+// `set(i, value)` replaces only slot `i`: borrows of other slots survive it.
+/**
+ * A trait for collections whose elements can be read and replaced by index
+ **/
+pub trait Indexable<T> {
+	/**
+	 * The element at index `i`.
+	 **/
+	func at = (self, int i, ref out T)
+
+	/**
+	 * Replace the element at index `i` with `value`, leaving every other
+	 * element where it is.
+	 **/
+	func set = (ref self, int i, mv T value)
+}

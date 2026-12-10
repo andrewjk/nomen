@@ -23,6 +23,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
+import { enumerable_shape, enumerable_shape_of } from "./utils/enumerable.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import {
@@ -31,37 +32,26 @@ import {
 	forget_loop_changed_paths,
 } from "./utils/flow_bounds.ts";
 import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
-import { indexed_shape, indexed_shape_of } from "./utils/indexed_container.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
-function has_trait(type_name: string, trait_name: string, status: CheckStatus): boolean {
-	const struct = status.structs.find((s) => s.name === type_name);
-	if (!struct) return false;
-	return struct.traits.includes(trait_name);
-}
-
 /**
- * The element type of an INDEXED container value (indexed_container.ts: an
- * `at(self, int i)` bounded by a count field — `List`, `StableList`, or any
- * user struct with that shape), which iterates ELEMENTS like an array: the
- * loop reads the count field and binds each element from `.at(i)`, and the
- * contract lets those reads verify. (An `Enumerable` conformer is checked
- * first and keeps yielding indices.) The element comes from the generic
- * annotation (`List` + type args), the monomorphized struct (`List_Diff` via
- * its recorded source args), or a plain struct's `at` return type.
- * `StableList`'s element borrows also survive `push` (the stable-address
- * contract), so a borrow held across the loop isn't invalidated by pushes in
- * the body.
+ * The element type of an `Enumerable<T>` conformer (enumerable.ts: `List`,
+ * `StableList`, `LinkedList`, `Tree`, `Graph`, or a user conformer), which
+ * iterates ELEMENTS like an array: the loop reads the count field its `at`
+ * contract names and binds each element from `.at(i)`, and the contract lets
+ * those reads verify. The element comes from the generic annotation (`List`
+ * + type args), the monomorphized struct (`List_Diff` via its recorded
+ * source args), or a plain struct's `at` return type.
  * Returns undefined when the struct isn't in scope at all (e.g. bare parse
- * without the System library), lacks the shape, or the element can't be
+ * without the System library), doesn't conform, or the element can't be
  * recovered, in which case the loop falls through to the
  * array-or-Enumerable error.
  */
 function list_element_type(t: Type, status: CheckStatus): Type | undefined {
-	const shape = indexed_shape_of(t, status);
+	const shape = enumerable_shape_of(t, status);
 	if (!shape?.at.return_type?.name) return undefined;
 	const struct = shape.struct;
 	// A generic (`List<int>`) or one of its monos (`List_int`): the element is
@@ -73,7 +63,7 @@ function list_element_type(t: Type, status: CheckStatus): Type | undefined {
 			: undefined;
 	const args = struct.is_generic ? t.type_args : struct.source_type_args;
 	if (generic) {
-		const generic_at = indexed_shape(generic)?.at;
+		const generic_at = enumerable_shape(generic)?.at;
 		const index = generic.type_params.indexOf(generic_at?.return_type?.name ?? "");
 		return index >= 0 ? unwrap_element(args?.[index]) : undefined;
 	}
@@ -251,7 +241,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// type_from_value_node is read-only (no error side effects); the list is
 		// checked normally below (or by the recursive call after desugaring).
 		const list_type = type_from_value_node(for_loop.list, status);
-		const enumerable = list_type.name ? has_trait(list_type.name, "Enumerable", status) : false;
 		// Only desugar when the monomorphized Array struct (providing `.at`) is
 		// in scope — otherwise the generated `arr.at(i)` would be unresolved
 		// (e.g. bare parse without the System library) — AND when the list's
@@ -269,7 +258,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			);
 		if (
 			list_type.is_array &&
-			!enumerable &&
 			// `for ref` over an array binds a TRUE element borrow in the
 			// builder (a pointer to the slot, writes immediate) — desugaring
 			// would replace that with a copy plus `arr.set` write-backs.
@@ -298,7 +286,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// `for x of v` over a `view T` (`view v = xs.slice(1, 3)`): the same
 		// index loop over the view's intrinsic `.length` / `.at` (a view of a
 		// nested array's rows binds each row as a borrow).
-		if (list_type.is_view && !enumerable) {
+		if (list_type.is_view) {
 			if (for_loop.item_is_ref) {
 				add_error(
 					status,
@@ -311,16 +299,16 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			check_for_loop_node(for_loop, status);
 			return;
 		}
-		// `for x of some_list` (a `List<T>`) iterates ELEMENTS, exactly like
-		// arrays: desugar to an index loop with the element bound from
-		// `.at()`. (`Enumerable` types keep yielding indices — see below.)
-		// `List.length` is a field and `List.at` carries the standard bounds
-		// contract, so the generated accesses verify like the array shape.
-		// The struct must exist (bare parse without the System library has
-		// no `List` to desugar against); otherwise fall through to the
+		// `for x of xs` over an `Enumerable<T>` conformer (`List<T>`,
+		// `StableList<T>`, a user container) iterates ELEMENTS, exactly like
+		// arrays: desugar to an index loop up to the count field that bounds
+		// its `at` contract, with the element bound from `.at()`, so the
+		// generated accesses verify like the array shape. The struct must
+		// exist (bare parse without the System library has no `List` to
+		// desugar against); otherwise fall through to the
 		// must-be-array-or-Enumerable error below.
 		const list_elem = list_element_type(list_type, status);
-		if (list_elem && !enumerable) {
+		if (list_elem) {
 			if (for_loop.item_is_ref) {
 				add_error(
 					status,
@@ -351,10 +339,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		check_node(for_loop.list, for_status);
 
 		const list_type = type_from_value_node(for_loop.list, for_status);
-		const is_enumerable = list_type.name
-			? has_trait(list_type.name, "Enumerable", for_status)
-			: false;
-
 		// `for x of <expr>` where <expr> resolves to a `List<T>` — including
 		// field access chains (`holder.children`), whose types only resolve
 		// NOW, after the expression was checked (the bare-variable desugar
@@ -368,7 +352,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// An inline view expression (`for x of xs.slice(1, 3)`): the view
 		// is a load-only (ptr, len) pair, so re-evaluating it per iteration
 		// in the desugared index loop is safe.
-		if (list_type.is_view && !is_enumerable && !for_loop.item_is_ref) {
+		if (list_type.is_view && !for_loop.item_is_ref) {
 			desugar_array_for_loop(for_loop, list_type, view_element_type(list_type), for_status);
 			check_for_loop_node(for_loop, for_status);
 			return;
@@ -379,7 +363,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// build iterated zero times). Same index-loop desugar as a local.
 		if (
 			list_type.storage_kind === "heap_array" &&
-			!is_enumerable &&
 			!for_loop.item_is_ref &&
 			for_loop.list.node_type === "access" &&
 			chain_is_call_free(for_loop.list) &&
@@ -392,7 +375,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			check_for_loop_node(for_loop, for_status);
 			return;
 		}
-		if (!is_enumerable && is_channel_type(list_type, for_status)) {
+		if (is_channel_type(list_type, for_status)) {
 			for_status.errors.splice(errors_before);
 			for_status.warnings?.splice(warnings_before);
 			if (desugar_channel_for_loop(for_loop, status)) return;
@@ -406,7 +389,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// ahead of it, where the C loop's inline list temp put them inside
 		// its initializer.
 		if (
-			!is_enumerable &&
 			!for_loop.item_is_ref &&
 			is_call_result(for_loop.list) &&
 			(!!list_element_type(list_type, for_status) || (list_type.is_array && !list_type.elem))
@@ -420,7 +402,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			for_status.warnings?.push(...dropped_warnings);
 		}
 		const chained_list_elem = list_element_type(list_type, for_status);
-		if (chained_list_elem && !is_enumerable && chain_is_call_free(for_loop.list)) {
+		if (chained_list_elem && chain_is_call_free(for_loop.list)) {
 			if (for_loop.item_is_ref) {
 				add_error(
 					for_status,
@@ -434,25 +416,10 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			return;
 		}
 
-		if (!list_type.is_array && !is_enumerable && list_type.name) {
+		if (!list_type.is_array && list_type.name) {
 			add_error(
 				for_status,
-				`For loop list must be an array, List, or Enumerable, not ${list_type.name}`,
-				for_loop.list.start,
-			);
-		} else if (is_enumerable && !list_type.is_array && !list_type.length && list_type.name) {
-			// An Enumerable conformer whose `length` is a METHOD (LinkedList/
-			// Tree/Graph — no compile-time length node on the type). The
-			// Enumerable iteration arm cannot lower its loop bound: the C
-			// backend crashed (build_node on the missing node) and the
-			// aarch64 binary silently iterated ZERO times. Element iteration
-			// for these containers needs return-contract linkage from
-			// `length()` to the count field first (FOLLOWUP.md, "Element
-			// iteration for remaining collections") — reject with the same
-			// clarity as the non-Enumerable gate above.
-			add_error(
-				for_status,
-				`'for x of' over ${list_type.name} is not supported yet — only arrays, List, and StableList iterate elements today`,
+				`For loop list must be an array or Enumerable, not ${list_type.name}`,
 				for_loop.list.start,
 			);
 		}
@@ -478,43 +445,38 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		}
 
 		if (for_loop.item) {
-			if (for_loop.item_is_ref && (for_loop.list instanceof RangeNode || is_enumerable)) {
+			if (for_loop.item_is_ref && for_loop.list instanceof RangeNode) {
 				add_error(
 					for_status,
 					`'ref' is only valid for array element iteration (for ref x of arr), not ranges or Enumerable types`,
 					for_loop.item.start,
 				);
 			}
-			if (is_enumerable) {
-				// Enumerable types iterate over indices; item type is int
-				for_loop.item.type = new Type("int", true);
-			} else {
-				for_loop.item.type = new Type(list_type.name);
-				// A raw nullable-element array (`int?[]` param) iterates its
-				// wrapper slots: bind the slot to a hidden name and open the
-				// body with `const x = <slot>.value` (generic_arg_wrap.ts).
-				const slot_elem = nullable_slot_element(list_type);
-				if (slot_elem && for_loop.item_is_ref) {
-					add_error(
-						for_status,
-						`'ref' iteration is not supported over an array of nullable elements — index explicitly (for i of 0..xs.length) and use .set to write back`,
-						for_loop.item.start,
-					);
-				} else if (slot_elem) {
-					const item = for_loop.item;
-					const hidden = `_wrapped_${status.var_name_counter.value++}`;
-					const field = new AccessFieldNode(item.start, "value", clone_type(slot_elem));
-					field.generic_unwrap = true;
-					const read = new AccessNode(
-						item.start,
-						new ValueNode(item.start, hidden, new Type(list_type.name)),
-						field,
-					);
-					for_loop.statements.unshift(
-						new DeclarationNode(item.start, "private", "const", item.value, undefined, read),
-					);
-					item.value = hidden;
-				}
+			for_loop.item.type = new Type(list_type.name);
+			// A raw nullable-element array (`int?[]` param) iterates its
+			// wrapper slots: bind the slot to a hidden name and open the
+			// body with `const x = <slot>.value` (generic_arg_wrap.ts).
+			const slot_elem = nullable_slot_element(list_type);
+			if (slot_elem && for_loop.item_is_ref) {
+				add_error(
+					for_status,
+					`'ref' iteration is not supported over an array of nullable elements — index explicitly (for i of 0..xs.length) and use .set to write back`,
+					for_loop.item.start,
+				);
+			} else if (slot_elem) {
+				const item = for_loop.item;
+				const hidden = `_wrapped_${status.var_name_counter.value++}`;
+				const field = new AccessFieldNode(item.start, "value", clone_type(slot_elem));
+				field.generic_unwrap = true;
+				const read = new AccessNode(
+					item.start,
+					new ValueNode(item.start, hidden, new Type(list_type.name)),
+					field,
+				);
+				for_loop.statements.unshift(
+					new DeclarationNode(item.start, "private", "const", item.value, undefined, read),
+				);
+				item.value = hidden;
 			}
 
 			let range_lower: number | undefined;
@@ -536,16 +498,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			let upper_bound_expr: string | undefined;
 			if (for_loop.list instanceof RangeNode && range_upper === undefined) {
 				upper_bound_expr = expr_to_string((for_loop.list as RangeNode).right_value, for_status);
-			}
-
-			// For Enumerable types, synthesize a range expression 0..container.length()
-			if (is_enumerable) {
-				range_lower = 0;
-				// Track the length expression for bounds checking
-				upper_bound_expr = expr_to_string(for_loop.list, for_status);
-				if (upper_bound_expr) {
-					upper_bound_expr = upper_bound_expr + ".length";
-				}
 			}
 
 			for_status.values.push({
@@ -739,15 +691,17 @@ function desugar_array_for_loop(
 	// be wrong for a different-length argument. A `List<T>` has no
 	// compile-time length; its `.length` field always bounds `.at`.
 	const zero = new ValueNode(start, "0");
+	// An Enumerable conformer counts up to the field path its `at` contract
+	// bounds the index by (`count`, or `items.length` on a wrapper).
+	const count_path = (
+		(status && enumerable_shape_of(array_type, status)?.count_field) ??
+		"length"
+	).split(".");
 	const bound =
 		elem_type !== undefined || array_type.storage_kind === "heap_array" || !array_type.length
-			? new AccessNode(
-					start,
+			? count_path.reduce<BaseNode>(
+					(target, field) => new AccessNode(start, target, new AccessFieldNode(start, field)),
 					clone_node(list),
-					new AccessFieldNode(
-						start,
-						(status && indexed_shape_of(array_type, status)?.count_field) ?? "length",
-					),
 				)
 			: clone_node(array_type.length);
 	for_loop.list = new RangeNode(start, zero, bound);

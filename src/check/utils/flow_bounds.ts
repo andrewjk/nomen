@@ -10,7 +10,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
-import { indexed_shape_of } from "./indexed_container.ts";
+import { enumerable_shape_of } from "./enumerable.ts";
 
 // Container fields whose values are always >= 0. Mirrors the same set in
 // evaluate_const_condition.ts (kept duplicated to avoid a circular import).
@@ -1756,16 +1756,9 @@ export function clear_buffer_cap(path: string, status: CheckStatus) {
 }
 
 /**
- * List<T> value (generic spelling or monomorphized clone name)?
- */
-export function is_list_type_name(name: string | undefined): boolean {
-	return !!name && (name === "List" || name.startsWith("List_"));
-}
-
-/**
- * Record the EXACT count of an indexed container (indexed_container.ts:
- * `List`, `StableList`, `LinkedList`, any user struct whose `at` is bounded
- * by a count field) declared from its no-argument constructor
+ * Record the EXACT count of an `Enumerable<T>` conformer (enumerable.ts:
+ * `List`, `StableList`, `LinkedList`, any user conformer whose `at` is
+ * bounded by a count field) declared from its no-argument constructor
  * (`var x = List<int>()` — the count field holds its default, here 0).
  * The fact is then maintained exactly by the declared length effects
  * (apply_length_effects) and cleared by anything else that can touch
@@ -1781,9 +1774,9 @@ export function record_fresh_list_length(
 	if ((call.params?.length ?? 0) !== 0) return;
 	const decl = status.values.findLast((v) => v.name === name);
 	if (!decl) return;
-	// An indexed container (indexed_container.ts) starts with its count
+	// An Enumerable conformer (enumerable.ts) starts with its count
 	// field at the field's own literal default.
-	const shape = indexed_shape_of(decl.type, status);
+	const shape = enumerable_shape_of(decl.type, status);
 	if (!shape) return;
 	const init = shape.struct.fields.find((f) => f.name === shape.count_field)?.value;
 	const start = init?.node_type === "value" ? Number((init as ValueNode).value) : NaN;

@@ -45,6 +45,7 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
+import { enumerable_shape_of } from "./utils/enumerable.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 	NON_NEGATIVE_FIELDS,
@@ -71,7 +72,6 @@ import {
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
-import { indexed_shape_of } from "./utils/indexed_container.ts";
 import {
 	build_interp_name,
 	interp_arg_rewrite,
@@ -895,7 +895,7 @@ export default function check_function_call(
 		// `ref self` receiver path (check_access_node): hoisted alias temps
 		// revert to their owning copy, borrows rooted at the ultimate owner
 		// (field-path arguments root at the base variable) are poisoned.
-		// StableList.push's keep-alive exemption does not apply here — the
+		// The StableIndexable keep-alive exemption does not apply here — the
 		// callee's body is opaque at the call site, so the pass must assume
 		// the full mutator family.
 		if (has_ref_keyword) {
@@ -2775,7 +2775,7 @@ export default function check_function_call(
 		for (const p of node.params) {
 			if (p.node_type !== "value") continue;
 			const arg_type = type_from_value_node(p, status);
-			const shape = indexed_shape_of(arg_type, status);
+			const shape = enumerable_shape_of(arg_type, status);
 			if (!shape) continue;
 			const arg_decl = status.values.findLast((v) => v.name === (p as ValueNode).value);
 			if (arg_decl) forget_known_path_value(arg_decl, `${arg_decl.name}.${shape.count_field}`);

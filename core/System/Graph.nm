@@ -8,7 +8,7 @@
  * `add_node` stores a value as node `node_length()` and `add_edge` connects two nodes. Walk a
  * node's outgoing edges with `edges_of` and `next_edge` until -1.
  **/
-pub mv struct Graph<T>: Enumerable {
+pub mv struct Graph<T>: Enumerable<T> {
 	/**
 	 * Node values, by node index (internal storage).
 	 **/
