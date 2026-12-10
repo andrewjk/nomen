@@ -71,7 +71,18 @@ mode that says _borrow_ (e.g. `out ref T` / `out view T` for element
 accessors, or an `@borrows` attribute) would let every list above become one
 check on `resolved_function.return_type`.
 
-## 2. Fresh-array results decided by name — Brittle (the `to_array` case)
+## 2. Fresh-array results decided by name — Brittle (the `to_array` case) (fixed: return type)
+
+> **Done** for ownership: `returns_owned_array` (`build_common/element_copy.ts`)
+> treats any call whose resolved return type is an array, other than a
+> `ref out` borrow or a view, as handing its caller a fresh array, elements
+> included. A user function or method returning `Array<Rec>` leaked every
+> element's strings before; a `ref out` array binding was also freed by the
+> caller (a double free with its owner) and now borrows. `is_array_with_call`
+> folded into the same rule. **Still by name:** the copyability error
+> (`check_access_node.ts` for `copy`/`to_array`, `check_function_call.ts`
+> for `Array.copy`/`Array.with`), which would need a declaration marker for
+> "byte-copies its elements". The table below is the state before the fix.
 
 | Where                                                  | What                                                                                 |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
@@ -91,7 +102,15 @@ The copyability error ("would share the elements' heap memory") likewise
 belongs to _any_ library function that byte-copies elements, which could be
 marked on the declaration rather than listed.
 
-## 3. Array-length inference re-derived by name — Brittle
+## 3. Array-length inference re-derived by name — Brittle (fixed: contracts)
+
+> **Done** for methods: `collect_return_length` evaluates the contract's right
+> side as arithmetic over literal lengths (`self.length + other.length`,
+> `xs.length * 2`), reading each operand's length through its hoisted temp
+> (`check/utils/literal_length.ts`). The `copy` and `add` special cases in
+> `check_access_node.ts` are gone; any method with such a contract gets the
+> inference. A free function's result still gets no stamped length, even
+> from a literal `out.length == 5` (FOLLOWUP.md).
 
 `check/check_access_node.ts:1686` (`copy` keeps the receiver's literal
 length) and `:1694` (`add` sums two literal lengths) hand-code facts the
@@ -232,7 +251,8 @@ Notable:
 2. ~~§1 — merge the four borrow-accessor lists into one function, then decide
    on a signature-level borrow marker so user `at`/`first` are classified by
    what they return, not what they're called.~~ (done: `ref out T`)
-3. §2/§3 — drive fresh-array ownership and length inference from the return
-   type and the `out.length == …` contracts.
+3. ~~§2/§3 — drive fresh-array ownership and length inference from the return
+   type and the `out.length == …` contracts.~~ (done, apart from the
+   copyability error and free functions' lengths)
 4. §5 — replace `List`/`StableList` name checks with the shape/attribute the
    comments already describe.

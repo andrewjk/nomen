@@ -1175,8 +1175,38 @@ export function collect_return_bounds(
  * number of elements) fire instead of emitting a call to a never-emitted
  * `Array_T_to_string`. The bounds-check half is handled separately by
  * exact path facts (`known_path_value`); this is purely for codegen.
+ *
+ * With `length_of`, the right side may also be arithmetic over other arrays'
+ * lengths (`out.length == self.length + other.length` on `Array.add`,
+ * `out.length == self.length` on `copy`): each `X.length` resolves to X's
+ * literal length through `length_of`, so any function whose contract pins
+ * its result length gets the same inference.
  */
-export function collect_return_length(node: BaseNode): string | undefined {
+export function collect_return_length(
+	node: BaseNode,
+	length_of?: (n: BaseNode) => number | undefined,
+): string | undefined {
+	const evaluate = (n: BaseNode): number | undefined => {
+		if (n.node_type === "value") {
+			const v = (n as ValueNode).value;
+			return /^[+-]?\d+$/.test(v) ? Number(v) : undefined;
+		}
+		if (n.node_type === "access" && length_of) {
+			const a = n as AccessNode;
+			if (a.access.node_type !== "access_field") return undefined;
+			if ((a.access as AccessFieldNode).name !== "length") return undefined;
+			return length_of(a.target);
+		}
+		if (n.node_type === "op") {
+			const o = n as OperationNode;
+			if (o.op !== "+" && o.op !== "-" && o.op !== "*") return undefined;
+			const l = evaluate(o.left_value);
+			const r = l === undefined ? undefined : evaluate(o.right_value);
+			if (l === undefined || r === undefined) return undefined;
+			return o.op === "+" ? l + r : o.op === "-" ? l - r : l * r;
+		}
+		return undefined;
+	};
 	let result: string | undefined;
 	function walk(n: BaseNode) {
 		if (result !== undefined) return;
@@ -1197,9 +1227,19 @@ export function collect_return_length(node: BaseNode): string | undefined {
 			if (access.access.node_type !== "access_field") continue;
 			const length_field = (access.access as AccessFieldNode).name;
 			if (length_field !== "length" && length_field !== "count" && length_field !== "cap") continue;
-			if (val_side.node_type !== "value") continue;
-			if (!/^[+-]?\d+$/.test((val_side as ValueNode).value)) continue;
-			result = (val_side as ValueNode).value;
+			if (val_side.node_type === "value") {
+				if (!/^[+-]?\d+$/.test((val_side as ValueNode).value)) continue;
+				result = (val_side as ValueNode).value;
+				return;
+			}
+			// An arithmetic right side only describes the result when the
+			// left side is the result's own length (`_return.length`).
+			if (length_field !== "length" || !length_of) continue;
+			if (access.target.node_type !== "value") continue;
+			if ((access.target as ValueNode).value !== "_return") continue;
+			const n = evaluate(val_side);
+			if (n === undefined || n < 0) continue;
+			result = n.toString();
 			return;
 		}
 	}

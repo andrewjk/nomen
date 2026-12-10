@@ -1749,35 +1749,9 @@ export function check_access_function_node(
 	// Also carry a literal length derived from the call's return contract
 	// (`out Array<T>: out.length == N`) onto the result type, so the build's
 	// inline to_string/n paths fire (they unroll a literal element count and
-	// only engage when the array type has a known `.length`).
-	// `copy` of a fixed-size array: its contract (`out.length ==
-	// self.length`) has no literal right side, but the receiver's length is
-	// one, so the copy keeps it (`b.at(2)` verifies on `var b = a.copy()`).
-	if (result && !node.inferred_array_length && node.name === "copy") {
-		const self_len = literal_array_length(target_type);
-		if (self_len !== undefined) node.inferred_array_length = self_len.toString();
-	}
-	// `add` (and the `+` operator, which lowers to it) of two fixed-size
-	// arrays: `out.length == self.length + other.length` with both lengths
-	// literal. The operands are usually hoisted into `_param_N` temps typed
-	// without a length, so read each through its hoist's initializer.
-	if (result && !node.inferred_array_length && node.name === "add" && node.params.length === 1) {
-		const length_of = (n: BaseNode | undefined): number | undefined => {
-			let seen = 0;
-			while (n?.node_type === "value" && seen++ < 8) {
-				const name = (n as ValueNode).value;
-				const hoisted = status.allocations.findLast((d) => d.name === name)?.value;
-				if (!hoisted) break;
-				n = hoisted;
-			}
-			return n ? literal_array_length(type_from_value_node(n, status)) : undefined;
-		};
-		const self_len = literal_array_length(target_type) ?? length_of(target);
-		const other_len = length_of(node.params[0]);
-		if (self_len !== undefined && other_len !== undefined) {
-			node.inferred_array_length = (self_len + other_len).toString();
-		}
-	}
+	// only engage when the array type has a known `.length`). The contract
+	// may be arithmetic over the operands' literal lengths (`copy`, `add` /
+	// `+`), which check_function_call evaluates (collect_return_length).
 	if (result && node.type) {
 		const return_is_array_struct =
 			node.type.name === "Array" || node.type.name?.startsWith("Array_");
@@ -1909,12 +1883,6 @@ function contains_move(node: BaseNode): boolean {
 		return Object.entries(n).some(([k, v]) => k !== "type" && visit(v));
 	};
 	return visit(node);
-}
-
-function literal_array_length(t: Type | undefined): number | undefined {
-	if (!t?.is_array || t.elem || t.length?.node_type !== "value") return undefined;
-	const value = (t.length as ValueNode).value;
-	return /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
 function push_keeps_element_borrows(target_type: Type, func: FunctionNode): boolean {

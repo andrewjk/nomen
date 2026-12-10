@@ -1272,8 +1272,12 @@ function build_declaration(
 					node.value?.node_type === "if"))
 		) {
 			status.code += `struct Array_${node.type.name}* ${safe_name}`;
-			if (!status.heap_array_vars) status.heap_array_vars = new Set();
-			status.heap_array_vars.add(safe_name);
+			// A `ref out` call lends the owner's buffer: the binding borrows
+			// it, so scope exit frees nothing (the owner frees it).
+			if (!call_returns_borrow(node.value)) {
+				if (!status.heap_array_vars) status.heap_array_vars = new Set();
+				status.heap_array_vars.add(safe_name);
+			}
 		} else if (
 			node.is_heap_array_literal ||
 			node.is_heap_array_copy ||

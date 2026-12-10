@@ -67,6 +67,7 @@ import {
 } from "./utils/generic_arg_wrap.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
+import { literal_length_of } from "./utils/literal_length.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import bind_named_args, { has_named_args } from "./utils/named_args.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
@@ -2345,7 +2346,7 @@ function derive_annotations_for_access_func(
 		}
 		const substituted = substitute_constraint(func.return_constraint, "_return", param_to_arg);
 		fc.return_bounds = collect_return_bounds(substituted, status);
-		const ret_len = collect_return_length(substituted);
+		const ret_len = collect_return_length(substituted, (n) => literal_length_of(n, status));
 		if (ret_len !== undefined && fc.inferred_array_length === undefined) {
 			fc.inferred_array_length = ret_len;
 			// Mirror check_access_node's post-check stamping: carry the

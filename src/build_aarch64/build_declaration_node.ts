@@ -16,7 +16,7 @@ import {
 	struct_needs_destroy,
 	struct_needs_auto_destroy,
 } from "../build_common/destroy_analysis.ts";
-import { is_array_copy_call, is_array_with_call } from "../build_common/element_copy.ts";
+import { returns_owned_array } from "../build_common/element_copy.ts";
 import fold_string_const from "../build_common/fold_string_const.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import is_compiler_temp_name from "../build_common/is_compiler_temp_name.ts";
@@ -3308,9 +3308,16 @@ function build_declaration(
 				(node.value.node_type === "access" &&
 					(node.value as AccessNode).access.node_type === "access_func"))
 		) {
+			// A `ref out` call lends the owner's buffer: like a borrowed field
+			// read (below), the binding joins `heap_array_vars` (method
+			// dispatch loads the pointer from its slot) but skips the scope-
+			// exit free (moved_to_owner), and none of the element frees
+			// below are registered.
+			const owns = !call_returns_borrow(node.value);
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(node.name);
-			if (node.type.elem) {
+			if (!owns) node.moved_to_owner = true;
+			if (owns && node.type.elem) {
 				if (!status.heap_nested_array_types) status.heap_nested_array_types = new Map();
 				status.heap_nested_array_types.set(node.name, node.type);
 			}
@@ -3318,20 +3325,20 @@ function build_declaration(
 			// back a buffer of OWNED heap copies — record it so scope-exit
 			// destroy frees each slot before the buffer itself. A NESTED
 			// array's slots are row pointers, not owned strings — excluded.
-			if (node.type.name === "string" && !node.type.elem) {
+			if (owns && node.type.name === "string" && !node.type.elem) {
 				if (!status.heap_owned_string_arrays) status.heap_owned_string_arrays = new Set();
 				status.heap_owned_string_arrays.add(node.name);
 			}
 			const class_element = status.structs.find((s) => s.name === node.type.name && s.is_class);
-			if (class_element) {
+			if (owns && class_element) {
 				if (!status.heap_class_arrays) status.heap_class_arrays = new Map();
 				status.heap_class_arrays.set(node.name, 0);
 			}
-			// `xs.copy()` (or `Array.with(v, n)`) of owning value-struct
-			// elements: each slot is the element's own fresh copy, so scope
-			// exit destroys every element (like a literal-built array). Other
-			// calls keep their element ownership to themselves.
-			if (!node.type.elem && (is_array_copy_call(node.value) || is_array_with_call(node.value))) {
+			// A call's fresh array of owning value-struct elements (`xs.copy()`,
+			// `Array.with(v, n)`, any plain `out Array<T>`): each slot is the
+			// element's own copy, so scope exit destroys every element (like a
+			// literal-built array).
+			if (owns && !node.type.elem && returns_owned_array(node.value)) {
 				const copied_struct = status.structs.find(
 					(s) => s.name === node.type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
 				);

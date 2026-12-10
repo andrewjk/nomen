@@ -6,11 +6,7 @@ import {
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
-import {
-	is_array_copy_call,
-	is_array_with_call,
-	is_enum_element_read,
-} from "../build_common/element_copy.ts";
+import { is_enum_element_read, returns_owned_array } from "../build_common/element_copy.ts";
 import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
 import { is_generic_unwrap_chain } from "../build_common/null_chain.ts";
@@ -734,16 +730,15 @@ export function free_scoped_declarations(
 				// A LITERAL-built array of owning value-struct elements: each
 				// slot was constructed fresh (the ctor strdup'd its owned
 				// strings), so the destructor must reclaim each element's
-				// fields before the buffer goes. Restricted to literal
-				// initializers, `copy()` and `Array.with` (each copies every
-				// slot) — another call-produced array's element ownership is
-				// the callee's business.
+				// fields before the buffer goes. The same holds for a call's
+				// fresh array (a plain `out Array<T>`: `copy()`, `Array.with`,
+				// a user function — each slot is the result's own copy); a
+				// `ref out` borrow is never in heap_array_vars.
 				const elem_struct_type =
 					!elem_is_class &&
 					!elem_is_string &&
 					(dec.value?.node_type === "array" ||
-						is_array_copy_call(dec.value) ||
-						is_array_with_call(dec.value) ||
+						returns_owned_array(dec.value) ||
 						dec.type.is_nullable_array)
 						? status.structs.find((s) => s.name === elem_name && !s.is_simple_type && !s.is_generic)
 						: undefined;
