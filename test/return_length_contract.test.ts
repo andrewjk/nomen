@@ -11,14 +11,12 @@ import parse_with_imports from "./parse_with_imports";
 const TWICE = `
 struct Twice {
 	func of = (self, int[] xs, out int[]: out.length == xs.length * 2) {
-		const ys = xs.copy()
-		return ys + ys
+		return xs + xs
 	}
 }
 
 func doubled = (int[] xs, out int[]: out.length == xs.length * 2) {
-	const ys = xs.copy()
-	return ys + ys
+	return xs + xs
 }
 
 func five = (out int[]: out.length == 5) {
@@ -69,7 +67,7 @@ describe("result length from the return contract", () => {
 		]);
 	});
 
-	for (const arch of ["c", "aarch64"]) {
+	for (const arch of ["c", "aarch64"] as const) {
 		test(`a free function's sized result runs (${arch})`, async () => {
 			await build_and_check_output(
 				`import System

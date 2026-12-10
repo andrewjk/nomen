@@ -1297,21 +1297,3 @@ whether a per-task kill (threads only) is worth having.
 - `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
-
-## `xs + xs` on an `int[]` parameter that received a stack array
-
-`func doubled = (int[] xs, out int[]) { return xs + xs }` called as `doubled([1, 2, 3])` (or
-with a `var a = [1, 2, 3]`) returns garbage: C prints the wrong length/elements, aarch64
-segfaults. Methods with the same body misbehave too. The C body materializes the left
-operand as an `Array_int` header (with the caller's length baked in as `3L`) but passes the
-right operand as the raw `long long *xs` to `Array_int_add`, which reads it as an
-`Array_int*`. `const ys = xs.copy()` then `ys + ys` works. Seen while testing
-test/return_length_contract.test.ts.
-
-## `StableList.copy()` has no element copyability check
-
-`List.copy()` / `to_array()` and `Array.copy()` / `+` / `*` / `with` reject an element with no
-copy story ("would share the elements' heap memory"); `StableList<S>.copy()` with the same `S`
-(an `mv struct` holding `Map<string, Animal>` of a trait) compiles clean. The List check in
-`check_access_node.ts` only reads a `List` receiver's element. Check whether StableList's body
-shares those elements, and extend the check if so.

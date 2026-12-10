@@ -39,6 +39,7 @@ import build_nursery_spawn from "./build_nursery_spawn.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import array_arg_wraps from "./utils/array_arg_wrap.ts";
 import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
@@ -1651,6 +1652,17 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					if (!mp || !(mp.func_params || mp.func_return_type)) continue;
 					lambda_arg_temps.set(i, next_lambda_arg_temp());
 				}
+				// A raw array handed to an Array method's `Array<T>` param gets a
+				// header temp. Opened before the lambda wrapper so it closes
+				// after it (the temps must outlive the whole call).
+				const arg_wraps = mono_struct_name.startsWith("Array_")
+					? array_arg_wraps(
+							access_func.params,
+							(target_method ?? trait_default_func)?.params?.slice(self_offset),
+							status,
+						)
+					: undefined;
+				if (arg_wraps) status.code += arg_wraps.prefix;
 				if (lambda_arg_temps.size > 0) {
 					status.code += `({ `;
 					for (const tmp of lambda_arg_temps.values()) {
@@ -2154,6 +2166,11 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						status.code += `)`;
 						continue;
 					}
+					const wrapped_arg = arg_wraps?.args.get(i);
+					if (wrapped_arg) {
+						status.code += wrapped_arg;
+						continue;
+					}
 					// A `view string` parameter receives a (ptr, len)
 					// nomen_view: a view-typed argument passes through; an
 					// owned string expression is borrowed into the pair.
@@ -2408,6 +2425,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				if (lambda_arg_temps.size > 0) {
 					status.code += `; })`;
 				}
+				if (arg_wraps) status.code += `; })`;
 			}
 			// mv parameter handling for method calls: same as
 			// build_function_call_node — remove moved class vars / temporaries

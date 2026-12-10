@@ -3903,6 +3903,7 @@ function build_access_method(
 				fixed_arg_callee_params?.[i]?.type,
 				!!access_func.ref_param_indices?.includes(i),
 				status,
+				true,
 			)
 		) {
 			return true;
@@ -4047,7 +4048,9 @@ function build_access_method(
 			emit_box_value_struct_arg(status, param, arg_struct, arg_spill_base + arg_slot[i] * 8);
 			continue;
 		}
-		if (emit_fixed_array_arg(param, fixed_arg_callee_params?.[i]?.type, !!is_ref_param, status)) {
+		if (
+			emit_fixed_array_arg(param, fixed_arg_callee_params?.[i]?.type, !!is_ref_param, status, true)
+		) {
 			// The element pointer (see emit_fixed_array_arg).
 		} else if (is_ref_param) {
 			const rp_name = param.node_type === "value" ? (param as ValueNode).value : undefined;

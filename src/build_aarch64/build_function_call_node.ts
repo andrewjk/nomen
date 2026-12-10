@@ -995,6 +995,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						fixed_callee_param_type(i),
 						!!node.ref_param_indices?.includes(i),
 						status,
+						true,
 					)
 				) {
 					return false;
@@ -1103,7 +1104,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				// A struct constructor's parameters are its `#init`'s (the
 				// implicit field-order init included).
 				const callee_fixed_param = fixed_callee_param_type(i);
-				if (emit_fixed_array_arg(param, callee_fixed_param, !!is_ref_param, status)) {
+				if (emit_fixed_array_arg(param, callee_fixed_param, !!is_ref_param, status, true)) {
 					// The element pointer (see emit_fixed_array_arg).
 				} else if (arg_is_array_struct_val) {
 					build_node(param, status);

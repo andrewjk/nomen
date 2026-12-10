@@ -62,7 +62,7 @@ const cases: [string, string, string][] = [
 ];
 
 describe("returned array ownership", () => {
-	for (const arch of ["c", "aarch64"]) {
+	for (const arch of ["c", "aarch64"] as const) {
 		for (const [name, body, expected] of cases) {
 			test(`${name} (${arch})`, async () => {
 				await build_and_check_output(

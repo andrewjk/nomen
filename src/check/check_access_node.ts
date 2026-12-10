@@ -1423,7 +1423,7 @@ export function check_access_function_node(
 		static_mono_requests.add(target_type.name);
 	}
 
-	// `List<T>.copy()` deep-copies by copying each element by value (mv
+	// `List<T>.copy()` (and `StableList`'s, `Set`'s) deep-copies by copying each element by value (mv
 	// element types get independent heap copies via Buffer's deep-copy-on-
 	// store). For a class/trait element type the copy would silently share
 	// every stored instance between the source and the copy — each list's
@@ -1447,15 +1447,26 @@ export function check_access_function_node(
 		(ret_is_array ||
 			(!!struct && (ret.type_args?.length ? mono_type_name(ret) : ret.name) === struct.name));
 	if (copies_elements) {
-		const elem_arg = target_type.name === "List" ? target_type.type_args?.[0] : undefined;
-		const source_arg = struct?.name.startsWith("List_") ? struct.source_type_args?.[0] : undefined;
-		// A nullable or array element instantiates List on its wrapper struct
-		// (generic_arg_wrap.ts): the copy story is the wrapper's.
+		// Any one-element container (`List`, `StableList`, `Set`): the element
+		// is its single type argument, read off the written receiver type or
+		// the mono struct it resolved to. Array has its own check
+		// (check_function_call), keyed on the array receiver.
+		const container =
+			target_type.type_args?.length === 1 && !target_type.is_array
+				? target_type.name
+				: struct?.source_type_args?.length === 1
+					? (struct.generic_name ?? "")
+					: "";
+		const one_elem = !!container && container !== "Array";
+		const elem_arg = one_elem ? target_type.type_args?.[0] : undefined;
+		const source_arg = one_elem && !elem_arg ? struct?.source_type_args?.[0] : undefined;
+		// A nullable or array element instantiates the container on its
+		// wrapper struct (generic_arg_wrap.ts): the copy story is the wrapper's.
 		const arg = elem_arg ?? source_arg;
 		const user_arg = (arg && wrapped_type_arg(arg.name)) ?? arg;
 		const wrapper =
-			elem_arg && type_arg_needs_wrapper("List", elem_arg)
-				? wrap_type_arg("List", elem_arg, status).name
+			elem_arg && type_arg_needs_wrapper(container, elem_arg)
+				? wrap_type_arg(container, elem_arg, status).name
 				: arg && wrapped_type_arg(arg.name)
 					? arg.name
 					: undefined;
@@ -1471,7 +1482,7 @@ export function check_access_function_node(
 			if (!slot_array && !wrapper_unwraps_to_array(wrapper, status.structs)) {
 				add_error(
 					status,
-					`List<${shown}>.to_array() is not available — its elements can't be copied.`,
+					`${container}<${shown}>.to_array() is not available — its elements can't be copied.`,
 					node.start,
 				);
 				return false;
@@ -1502,7 +1513,7 @@ export function check_access_function_node(
 			const result = ret_is_array ? "array" : "copy";
 			add_error(
 				status,
-				`List<${shown}>.${node.name}() would share the stored ${shown} instances between ` +
+				`${container}<${shown}>.${node.name}() would share the stored ${shown} instances between ` +
 					`the source and the ${result} — ${ret_is_array ? "both free" : "each list frees"} them on destroy (a double free). ` +
 					`Nomen has no auto-clone: keep one mv list and index into it, ` +
 					`or clone the elements into fresh instances.`,
