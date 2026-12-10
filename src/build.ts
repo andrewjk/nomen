@@ -1109,7 +1109,7 @@ export default function build(
 			// A bare prototype, not <stdlib.h>: a system include here would
 			// precede the runtime's _XOPEN_SOURCE define and pin the wrong
 			// ucontext_t layout (see the feature-test macro note below).
-			`void *malloc(unsigned long);\n` +
+			`void *malloc(__SIZE_TYPE__);\n` +
 			`#include <string.h>\n` +
 			// In audit mode wrap_c_allocators rewrites strdup/malloc to the
 			// nomen_*_wrap counters — declare them before use (the definitions
@@ -1154,9 +1154,9 @@ export default function build(
 			// Prepend declarations so they appear before the pool code that
 			// uses them, then wrap the rest of the headers.
 			status.headers =
-				`void *nomen_malloc_wrap(unsigned long);\n` +
-				`void *nomen_calloc_wrap(unsigned long, unsigned long);\n` +
-				`void *nomen_realloc_wrap(void *, unsigned long);\n` +
+				`void *nomen_malloc_wrap(__SIZE_TYPE__);\n` +
+				`void *nomen_calloc_wrap(__SIZE_TYPE__, __SIZE_TYPE__);\n` +
+				`void *nomen_realloc_wrap(void *, __SIZE_TYPE__);\n` +
 				`void nomen_free_wrap(void *);\n` +
 				`void *nomen_strdup_wrap(const char *);\n` +
 				`void nomen_audit_check(void);\n` +
@@ -1406,7 +1406,7 @@ export const C_STATIC_LIT_RUNTIME =
 	`#endif\n` +
 	`#if defined(NOMEN_LIT_SECTION)\n` +
 	`#define NOMEN_IS_STATIC_LIT(p) ((const char *)(p) >= (const char *)nomen_lit_start && (const char *)(p) < (const char *)nomen_lit_end)\n` +
-	`#define NOMEN_LIT_AVAIL(p) ((unsigned long)((const char *)nomen_lit_end - (const char *)(p)))\n` +
+	`#define NOMEN_LIT_AVAIL(p) ((__SIZE_TYPE__)((const char *)nomen_lit_end - (const char *)(p)))\n` +
 	`#else\n` +
 	`#define NOMEN_IS_STATIC_LIT(p) 0\n` +
 	`#define NOMEN_LIT_AVAIL(p) 0UL\n` +
@@ -1433,17 +1433,17 @@ export const C_EMPTY_STRING_RUNTIME =
 	// Parenthesized declarators: route_c_frees must not rewrite these
 	// (or the helpers' own calls) into the helpers themselves.
 	`void (free)(void *);\n` +
-	`void *(realloc)(void *, unsigned long);\n` +
-	`void *(malloc)(unsigned long);\n` +
-	`void *(memcpy)(void *, const void *, unsigned long);\n` +
+	`void *(realloc)(void *, __SIZE_TYPE__);\n` +
+	`void *(malloc)(__SIZE_TYPE__);\n` +
+	`void *(memcpy)(void *, const void *, __SIZE_TYPE__);\n` +
 	`static inline void nomen_free(void *p) {\n` +
 	`\tif (p != (void *)nomen_empty_buf && !NOMEN_IS_STATIC_LIT(p)) (free)(p);\n}\n` +
-	`static inline void *nomen_realloc(void *p, unsigned long n) {\n` +
+	`static inline void *nomen_realloc(void *p, __SIZE_TYPE__ n) {\n` +
 	`\tif (p == (void *)nomen_empty_buf) return (malloc)(n);\n` +
 	// A returned literal grows into a fresh buffer: copy what the section
 	// holds from it (at most n bytes; never past the section's end).
 	`\tif (NOMEN_IS_STATIC_LIT(p)) {\n` +
-	`\t\tunsigned long avail = NOMEN_LIT_AVAIL(p);\n` +
+	`\t\t__SIZE_TYPE__ avail = NOMEN_LIT_AVAIL(p);\n` +
 	`\t\tvoid *q = (malloc)(n);\n` +
 	`\t\tif (q) (memcpy)(q, p, n < avail ? n : avail);\n` +
 	`\t\treturn q;\n\t}\n` +
