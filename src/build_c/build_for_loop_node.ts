@@ -82,7 +82,7 @@ export default function build_for_loop_node(
 			// index is named after the item: a bare `i` shadowed a user `i`.
 			const length = type_from_value_node(node.list).length;
 			const idx_var = `_idx_${node.item.value}`;
-			status.code += `for (long ${idx_var} = 0; ${idx_var} < `;
+			status.code += `for (long long ${idx_var} = 0; ${idx_var} < `;
 			build_node(length!, status);
 			status.code += `; ${idx_var}++)\n{\n`;
 			status.code += `void *${node.item.value} = *(`;

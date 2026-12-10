@@ -219,7 +219,7 @@ pub mv struct Tls {
 					#include <pthread.h>
 
 					typedef struct nomen_tls {
-						_Atomic long refs;      // the Tls value, the state handler, and each callback still to run
+						_Atomic long long refs;      // the Tls value, the state handler, and each callback still to run
 						nw_connection_t conn;
 						dispatch_queue_t queue;
 						int pipe_r, pipe_w;
@@ -230,7 +230,7 @@ pub mv struct Tls {
 						long long deadline;     // monotonic ms bounding every wait, 0 for none
 						pthread_mutex_t mu;     // guards buf/len/eof against the receive callback
 						char *buf;
-						long len, cap;
+						long long len, cap;
 						int eof;
 					} nomen_tls;
 
@@ -288,7 +288,7 @@ pub mv struct Tls {
 						}
 					}
 
-					static nomen_tls *nomen_tls_open(const char *host, long port, int fd, long long deadline) {
+					static nomen_tls *nomen_tls_open(const char *host, long long port, int fd, long long deadline) {
 						(void)fd;
 						nomen_tls *t = calloc(1, sizeof(nomen_tls));
 						t->refs = 1;
@@ -303,7 +303,7 @@ pub mv struct Tls {
 						t->pipe_r = fds[0];
 						t->pipe_w = fds[1];
 						char portstr[16];
-						snprintf(portstr, sizeof(portstr), "%ld", port);
+						snprintf(portstr, sizeof(portstr), "%lld", port);
 						nw_endpoint_t ep = nw_endpoint_create_host(host, portstr);
 						nw_parameters_t params = nw_parameters_create_secure_tcp(
 							_nw_parameters_configure_protocol_default_configuration,
@@ -340,7 +340,7 @@ pub mv struct Tls {
 						return t;
 					}
 
-					static int nomen_tls_send(nomen_tls *t, const char *p, long n) {
+					static int nomen_tls_send(nomen_tls *t, const char *p, long long n) {
 						if (atomic_load(&t->failed)) return 0;
 						dispatch_data_t d = dispatch_data_create(p, (size_t)n, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
 						atomic_store(&t->send_ok, 0);
@@ -356,19 +356,19 @@ pub mv struct Tls {
 					}
 
 					static void nomen_tls_append(nomen_tls *t, const void *p, size_t n) {
-						if (t->len + (long)n + 1 > t->cap) {
-							long cap = t->cap ? t->cap : 4096;
-							while (cap < t->len + (long)n + 1) cap *= 2;
+						if (t->len + (long long)n + 1 > t->cap) {
+							long long cap = t->cap ? t->cap : 4096;
+							while (cap < t->len + (long long)n + 1) cap *= 2;
 							t->buf = realloc(t->buf, (size_t)cap);
 							t->cap = cap;
 						}
 						memcpy(t->buf + t->len, p, n);
-						t->len += (long)n;
+						t->len += (long long)n;
 					}
 
 					// Everything until the peer closes, or what had arrived when the
 					// deadline passed.
-					static char *nomen_tls_recv_all(nomen_tls *t, long *out_len) {
+					static char *nomen_tls_recv_all(nomen_tls *t, long long *out_len) {
 						for (;;) {
 							pthread_mutex_lock(&t->mu);
 							int eof = t->eof;
@@ -395,7 +395,7 @@ pub mv struct Tls {
 						}
 						pthread_mutex_lock(&t->mu);
 						char *r = malloc((size_t)t->len + 1);
-						long n = t->len;
+						long long n = t->len;
 						if (n > 0) memcpy(r, t->buf, (size_t)n);
 						r[n] = 0;
 						t->len = 0;
@@ -430,7 +430,7 @@ pub mv struct Tls {
 					#include <poll.h>
 					#include <pthread.h>
 					typedef const void *nomen_cf_t;
-					typedef long nomen_cf_index;
+					typedef long long nomen_cf_index;
 					typedef struct { nomen_cf_index version; void *a, *b, *c, *d; } nomen_cf_array_callbacks;
 					typedef struct { nomen_cf_index version; void *a, *b, *c, *d, *e; } nomen_cf_dict_key_callbacks;
 					typedef struct { nomen_cf_index version; void *a, *b, *c, *d; } nomen_cf_dict_value_callbacks;
@@ -443,10 +443,10 @@ pub mv struct Tls {
 					extern const void *nomen_CFArrayGetValueAtIndex(nomen_cf_t, nomen_cf_index) __asm__("_CFArrayGetValueAtIndex");
 					extern nomen_cf_t nomen_CFDictionaryCreate(nomen_cf_t, const void **, const void **, nomen_cf_index,
 						const nomen_cf_dict_key_callbacks *, const nomen_cf_dict_value_callbacks *) __asm__("_CFDictionaryCreate");
-					extern unsigned long nomen_CFGetTypeID(nomen_cf_t) __asm__("_CFGetTypeID");
+					extern unsigned long long nomen_CFGetTypeID(nomen_cf_t) __asm__("_CFGetTypeID");
 					extern void nomen_CFRelease(nomen_cf_t) __asm__("_CFRelease");
-					extern unsigned long nomen_SecCertificateGetTypeID(void) __asm__("_SecCertificateGetTypeID");
-					extern unsigned long nomen_SecKeyGetTypeID(void) __asm__("_SecKeyGetTypeID");
+					extern unsigned long long nomen_SecCertificateGetTypeID(void) __asm__("_SecCertificateGetTypeID");
+					extern unsigned long long nomen_SecKeyGetTypeID(void) __asm__("_SecKeyGetTypeID");
 					extern const nomen_cf_t nomen_kSecAttrKeyType __asm__("_kSecAttrKeyType");
 					extern const nomen_cf_t nomen_kSecAttrKeyTypeECSECPrimeRandom __asm__("_kSecAttrKeyTypeECSECPrimeRandom");
 					extern const nomen_cf_t nomen_kSecAttrKeyClass __asm__("_kSecAttrKeyClass");
@@ -479,7 +479,7 @@ pub mv struct Tls {
 					extern void *nw_retain(void *object);
 
 					typedef struct nomen_tls_server {
-						_Atomic long refs;            // the HttpServer, and the listener while it runs
+						_Atomic long long refs;            // the HttpServer, and the listener while it runs
 						nomen_sec_identity_t identity; // the certificate chain and key
 						nomen_nw_listener_t listener;
 						dispatch_queue_t queue;
@@ -491,7 +491,7 @@ pub mv struct Tls {
 					} nomen_tls_server;
 
 					typedef struct nomen_tls_session {
-						_Atomic long refs;      // the HttpConnection, and each callback still to run
+						_Atomic long long refs;      // the HttpConnection, and each callback still to run
 						nw_connection_t conn;
 						dispatch_queue_t queue;
 						int pipe_r, pipe_w;     // signalled by every callback
@@ -501,7 +501,7 @@ pub mv struct Tls {
 						long long deadline;     // monotonic ms bounding every wait, 0 for none
 						pthread_mutex_t mu;     // guards buf/len/eof against the receive callback
 						char *buf;
-						long len, cap;
+						long long len, cap;
 						int eof;
 					} nomen_tls_session;
 
@@ -518,7 +518,7 @@ pub mv struct Tls {
 					}
 
 					// The DER bytes of the first PEM block labelled `label`, or NULL.
-					static unsigned char *nomen_tls_pem_der(const char *pem, const char *label, long *out) {
+					static unsigned char *nomen_tls_pem_der(const char *pem, const char *label, long long *out) {
 						char begin[64];
 						snprintf(begin, sizeof(begin), "-----BEGIN %s-----", label);
 						const char *p = strstr(pem, begin);
@@ -527,7 +527,7 @@ pub mv struct Tls {
 						const char *end = strstr(p, "-----END");
 						if (!end) return NULL;
 						unsigned char *der = malloc((size_t)(end - p) + 1);
-						long len = 0;
+						long long len = 0;
 						int acc = 0, bits = 0;
 						for (; p < end; p++) {
 							int v = nomen_tls_b64((unsigned char)*p);
@@ -544,10 +544,10 @@ pub mv struct Tls {
 					}
 
 					// One DER TLV at *p (bounded by end): its tag, value and length.
-					static const unsigned char *nomen_tls_der(const unsigned char **p, const unsigned char *end, int *tag, long *len) {
+					static const unsigned char *nomen_tls_der(const unsigned char **p, const unsigned char *end, int *tag, long long *len) {
 						if (*p + 2 > end) return NULL;
 						*tag = *(*p)++;
-						long l = *(*p)++;
+						long long l = *(*p)++;
 						if (l & 0x80) {
 							int k = (int)(l & 0x7f);
 							if (k < 1 || k > 4 || *p + k > end) return NULL;
@@ -565,13 +565,13 @@ pub mv struct Tls {
 					// `openssl genpkey` write) — which nomen_SecItemImport doesn't read —
 					// as a SecKey, through its X9.63 form (04 || X || Y || K).
 					static nomen_cf_t nomen_tls_pkcs8_ec_key(const char *pem) {
-						long n = 0;
+						long long n = 0;
 						unsigned char *der = nomen_tls_pem_der(pem, "PRIVATE KEY", &n);
 						if (!der) return NULL;
 						nomen_cf_t key = NULL;
 						const unsigned char *p = der, *end = der + n, *v, *k, *pub = NULL;
 						int tag;
-						long len, klen = 0, plen = 0;
+						long long len, klen = 0, plen = 0;
 						static const unsigned char ec_oid[] = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };
 						if (!(v = nomen_tls_der(&p, end, &tag, &len)) || tag != 0x30) goto done;
 						p = v;
@@ -580,7 +580,7 @@ pub mv struct Tls {
 						if (!(v = nomen_tls_der(&p, end, &tag, &len)) || tag != 0x30) goto done;
 						{
 							const unsigned char *q = v, *o;
-							long ol;
+							long long ol;
 							int ot;
 							if (!(o = nomen_tls_der(&q, v + len, &ot, &ol)) || ot != 0x06 || ol != 7 || memcmp(o, ec_oid, 7)) goto done;
 						}
@@ -597,7 +597,7 @@ pub mv struct Tls {
 							if (tag == 0xa1) {
 								const unsigned char *q = v, *b;
 								int bt;
-								long bl;
+								long long bl;
 								if (!(b = nomen_tls_der(&q, v + len, &bt, &bl)) || bt != 0x03 || bl < 2 || b[0] != 0) goto done;
 								pub = b + 1;
 								plen = bl - 1;
@@ -623,14 +623,14 @@ pub mv struct Tls {
 					}
 
 					// A file's bytes, NUL-terminated (NULL if it can't be read).
-					static char *nomen_tls_read_file(const char *path, long *out) {
+					static char *nomen_tls_read_file(const char *path, long long *out) {
 						FILE *f = fopen(path, "rb");
 						if (!f) return NULL;
 						fseek(f, 0, SEEK_END);
-						long n = ftell(f);
+						long long n = ftell(f);
 						fseek(f, 0, SEEK_SET);
 						char *b = malloc((size_t)(n > 0 ? n : 0) + 1);
-						long got = n > 0 ? (long)fread(b, 1, (size_t)n, f) : 0;
+						long long got = n > 0 ? (long long)fread(b, 1, (size_t)n, f) : 0;
 						fclose(f);
 						b[got] = 0;
 						*out = got;
@@ -640,7 +640,7 @@ pub mv struct Tls {
 					// Load a PEM certificate chain (the server's certificate first) and
 					// its private key. NULL if either can't be read or they don't match.
 					static nomen_tls_server *nomen_tls_server_new(const char *cert_path, const char *key_path) {
-						long cn = 0, kn = 0;
+						long long cn = 0, kn = 0;
 						char *cert_pem = nomen_tls_read_file(cert_path, &cn);
 						char *key_pem = nomen_tls_read_file(key_path, &kn);
 						nomen_tls_server *s = NULL;
@@ -749,7 +749,7 @@ pub mv struct Tls {
 					// until only the caller's reference to an object is left: a cancel
 					// runs its callbacks on the object's queue, and the memory should
 					// be gone when close returns, not some time after.
-					static void nomen_tls_await_last_ref(_Atomic long *refs, int pipe_r) {
+					static void nomen_tls_await_last_ref(_Atomic long long *refs, int pipe_r) {
 						for (int i = 0; i < 100 && atomic_load(refs) > 1; i++) {
 							struct pollfd p = { pipe_r, POLLIN, 0 };
 							poll(&p, 1, 20);
@@ -771,10 +771,10 @@ pub mv struct Tls {
 					// Listen on `port`. Returns an fd that reads ready when a connection
 					// is waiting (a dup of the signal pipe, which the caller owns and
 					// closes), or -1 when the port can't be bound.
-					static int nomen_tls_server_listen(nomen_tls_server *s, long port) {
+					static int nomen_tls_server_listen(nomen_tls_server *s, long long port) {
 						if (s->listener) return -1;
 						char portstr[16];
-						snprintf(portstr, sizeof(portstr), "%ld", port);
+						snprintf(portstr, sizeof(portstr), "%lld", port);
 						nomen_sec_identity_t identity = s->identity;
 						nw_parameters_t params = nw_parameters_create_secure_tcp(^(void *tls_options) {
 							void *sec = nomen_nw_tls_copy_sec_protocol_options(tls_options);
@@ -926,14 +926,14 @@ pub mv struct Tls {
 
 					// Up to `max` bytes into `buf`; 0 at end of stream, on failure, or past
 					// the deadline.
-					static long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long max) {
+					static long long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long long max) {
 						if (!nomen_tls_session_ready(t)) return 0;
 						for (;;) {
 							pthread_mutex_lock(&t->mu);
-							long have = t->len;
+							long long have = t->len;
 							int eof = t->eof;
 							if (have > 0) {
-								long n = have < max ? have : max;
+								long long n = have < max ? have : max;
 								memcpy(buf, t->buf, (size_t)n);
 								memmove(t->buf, t->buf + n, (size_t)(have - n));
 								t->len -= n;
@@ -953,14 +953,14 @@ pub mv struct Tls {
 										dispatch_data_apply(content, ^bool(dispatch_data_t region, size_t offset, const void *bytes, size_t size) {
 											(void)region;
 											(void)offset;
-											if (t->len + (long)size > t->cap) {
-												long cap = t->cap ? t->cap : 16384;
-												while (cap < t->len + (long)size) cap *= 2;
+											if (t->len + (long long)size > t->cap) {
+												long long cap = t->cap ? t->cap : 16384;
+												while (cap < t->len + (long long)size) cap *= 2;
 												t->buf = realloc(t->buf, (size_t)cap);
 												t->cap = cap;
 											}
 											memcpy(t->buf + t->len, bytes, size);
-											t->len += (long)size;
+											t->len += (long long)size;
 											return true;
 										});
 									}
@@ -976,7 +976,7 @@ pub mv struct Tls {
 						}
 					}
 
-					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long len) {
+					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long long len) {
 						if (!nomen_tls_session_ready(t)) return 0;
 						if (len <= 0) return 1;
 						dispatch_data_t d = dispatch_data_create(p, (size_t)len, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
@@ -1026,7 +1026,7 @@ pub mv struct Tls {
 						void (*SSL_CTX_free)(void *);
 						void *(*SSL_new)(void *);
 						int (*SSL_set_fd)(void *, int);
-						long (*SSL_ctrl)(void *, int, long, void *);
+						long long (*SSL_ctrl)(void *, int, long long, void *);
 						int (*SSL_set1_host)(void *, const char *);
 						int (*SSL_connect)(void *);
 						int (*SSL_write)(void *, const void *, int);
@@ -1096,7 +1096,7 @@ pub mv struct Tls {
 					}
 
 					// `fd` is a connected non-blocking socket; the handle owns it.
-					static nomen_tls *nomen_tls_open(const char *host, long port, int fd, long long deadline) {
+					static nomen_tls *nomen_tls_open(const char *host, long long port, int fd, long long deadline) {
 						(void)port;
 						nomen_tls *t = calloc(1, sizeof(nomen_tls));
 						t->fd = fd;
@@ -1123,9 +1123,9 @@ pub mv struct Tls {
 						}
 					}
 
-					static int nomen_tls_send(nomen_tls *t, const char *p, long n) {
+					static int nomen_tls_send(nomen_tls *t, const char *p, long long n) {
 						if (t->err) return 0;
-						long off = 0;
+						long long off = 0;
 						while (off < n) {
 							int rc = nomen_ossl.SSL_write(t->ssl, p + off, (int)(n - off));
 							if (rc > 0) {
@@ -1137,8 +1137,8 @@ pub mv struct Tls {
 						return 1;
 					}
 
-					static char *nomen_tls_recv_all(nomen_tls *t, long *out_len) {
-						long len = 0, cap = 8192;
+					static char *nomen_tls_recv_all(nomen_tls *t, long long *out_len) {
+						long long len = 0, cap = 8192;
 						char *buf = malloc((size_t)cap);
 						for (;;) {
 							if (len + 4097 > cap) {
@@ -1172,7 +1172,7 @@ pub mv struct Tls {
 					// ---- server side ----
 
 					typedef struct nomen_tls_server {
-						_Atomic long refs;
+						_Atomic long long refs;
 						void *ctx; // SSL_CTX with the certificate chain and key
 					} nomen_tls_server;
 
@@ -1217,7 +1217,7 @@ pub mv struct Tls {
 
 					// Listening and accepting go through Tcp on Linux; these are the
 					// macOS listener's entry points, unused here.
-					static int nomen_tls_server_listen(nomen_tls_server *s, long port) {
+					static int nomen_tls_server_listen(nomen_tls_server *s, long long port) {
 						(void)s;
 						(void)port;
 						return -1;
@@ -1275,7 +1275,7 @@ pub mv struct Tls {
 					}
 
 					// Up to `max` bytes into `buf`; 0 at end of stream or on failure.
-					static long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long max) {
+					static long long nomen_tls_session_recv(nomen_tls_session *t, char *buf, long long max) {
 						if (!nomen_tls_session_ready(t)) return 0;
 						for (;;) {
 							int rc = nomen_ossl.SSL_read(t->ssl, buf, (int)(max > 1 << 30 ? 1 << 30 : max));
@@ -1284,9 +1284,9 @@ pub mv struct Tls {
 						}
 					}
 
-					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long len) {
+					static int nomen_tls_session_send(nomen_tls_session *t, const char *p, long long len) {
 						if (!nomen_tls_session_ready(t)) return 0;
-						long off = 0;
+						long long off = 0;
 						while (off < len) {
 							int rc = nomen_ossl.SSL_write(t->ssl, p + off, (int)(len - off));
 							if (rc > 0) {
@@ -1363,7 +1363,7 @@ pub mv struct Tls {
 	internal func recv_all_handle = (uint64 handle, mv out string) {
 		#if META.arch != "js" {
 			#raw("c") {
-				long n = 0;
+				long long n = 0;
 				char *buf = nomen_tls_recv_all((nomen_tls *)(uintptr_t)handle, &n);
 				return (nomen_string){ buf, n };
 			}
@@ -1425,7 +1425,7 @@ pub mv struct Tls {
 	internal func server_listen = (uint64 server, int port, out int) {
 		#if META.arch != "js" {
 			#raw("c") {
-				return nomen_tls_server_listen((nomen_tls_server *)(uintptr_t)server, (long)port);
+				return nomen_tls_server_listen((nomen_tls_server *)(uintptr_t)server, (long long)port);
 			}
 		}
 	}
@@ -1474,9 +1474,9 @@ pub mv struct Tls {
 	internal func session_recv = (uint64 session, int max, mv out string) {
 		#if META.arch != "js" {
 			#raw("c") {
-				long cap = max > 0 ? max : 1;
+				long long cap = max > 0 ? max : 1;
 				char *buf = malloc((size_t)cap + 1);
-				long n = nomen_tls_session_recv((nomen_tls_session *)(uintptr_t)session, buf, cap);
+				long long n = nomen_tls_session_recv((nomen_tls_session *)(uintptr_t)session, buf, cap);
 				buf[n] = 0;
 				return (nomen_string){ buf, n };
 			}

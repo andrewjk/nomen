@@ -22,7 +22,7 @@ pub mv struct GroupBox: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSBox"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 240, 120));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					box, sel_registerName("setBoxType:"), 0); // NSBoxPrimary = 0
 				((void(*)(id, SEL, id))objc_msgSend)(
 					box, sel_registerName("setTitle:"),
@@ -41,7 +41,7 @@ pub mv struct GroupBox: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSBox"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 240, 120));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					box, sel_registerName("setBoxType:"), 0); // NSBoxPrimary = 0
 				((void(*)(id, SEL, id))objc_msgSend)(
 					box, sel_registerName("setTitle:"),
@@ -141,7 +141,7 @@ pub mv struct GroupBox: Control {
 					(id)self->handle, sel_registerName("title"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -150,7 +150,7 @@ pub mv struct GroupBox: Control {
 					(id)self->handle, sel_registerName("title"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -173,13 +173,13 @@ pub mv struct GroupBox: Control {
 	pub func box_type = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("boxType"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("boxType"));
 			}
 		}

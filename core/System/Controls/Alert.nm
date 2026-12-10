@@ -107,7 +107,7 @@ pub mv struct Alert: Control {
 				if (!str) return (nomen_string){ strdup(""), 0 };
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -117,7 +117,7 @@ pub mv struct Alert: Control {
 				if (!str) return (nomen_string){ strdup(""), 0 };
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -177,7 +177,7 @@ pub mv struct Alert: Control {
 				if (!str) return (nomen_string){ strdup(""), 0 };
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -187,7 +187,7 @@ pub mv struct Alert: Control {
 				if (!str) return (nomen_string){ strdup(""), 0 };
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -249,14 +249,14 @@ pub mv struct Alert: Control {
 			#raw {
 				id buttons = ((id(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("buttons"));
-				return (int)((long(*)(id, SEL))objc_msgSend)(buttons, sel_registerName("count"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)(buttons, sel_registerName("count"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id buttons = ((id(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("buttons"));
-				return (int)((long(*)(id, SEL))objc_msgSend)(buttons, sel_registerName("count"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)(buttons, sel_registerName("count"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -284,14 +284,14 @@ pub mv struct Alert: Control {
 	pub func run = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				long code = ((long(*)(id, SEL))objc_msgSend)(
+				long long code = ((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("runModal"));
 				return (int)(code - 1000); // NSModalResponseOK = 1000 + button index
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				long code = ((long(*)(id, SEL))objc_msgSend)(
+				long long code = ((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("runModal"));
 				return (int)(code - 1000); // NSModalResponseOK = 1000 + button index
 			}

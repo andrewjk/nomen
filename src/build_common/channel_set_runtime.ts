@@ -158,7 +158,7 @@ ${linkage}long long __nomen_timer_now_ms(void) {
 ${linkage}void __nomen_timer_abs(struct timespec *ts, long long ms) {
 	clock_gettime(CLOCK_REALTIME, ts);
 	ts->tv_sec += (time_t)(ms / 1000);
-	ts->tv_nsec += (long)((ms % 1000) * 1000000);
+	ts->tv_nsec += (long long)((ms % 1000) * 1000000);
 	if (ts->tv_nsec >= 1000000000L) {
 		ts->tv_sec += 1;
 		ts->tv_nsec -= 1000000000L;
@@ -304,11 +304,11 @@ ${linkage}__attribute__((noinline)) void __nomen_sleep_ms(unsigned long long ms)
 			long long left = deadline - __nomen_timer_now_ms();
 			if (left <= 0) return;
 			if (left > 100) left = 100;
-			struct timespec ts = {(time_t)(left / 1000), (long)(left % 1000) * 1000000};
+			struct timespec ts = {(time_t)(left / 1000), (long long)(left % 1000) * 1000000};
 			nanosleep(&ts, NULL);
 		}
 	}
-	struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
+	struct timespec ts = {(time_t)(ms / 1000), (long long)(ms % 1000) * 1000000};
 	nanosleep(&ts, NULL);
 }
 // The index of a watched channel holding a message (scanning from the one

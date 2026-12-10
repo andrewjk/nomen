@@ -37,7 +37,7 @@ export function c_typedef_name(name: string): string {
 export default function c_type(type: string): string {
 	switch (type) {
 		case "string":
-			// Fat string: a 16-byte { char* ptr; long len; } value (see the
+			// Fat string: a 16-byte { char* ptr; long long len; } value (see the
 			// nomen_string typedef in build.ts's prelude). The buffer is always
 			// NUL-terminated at ptr[len] so libc/FFI consumers (printf %s,
 			// fopen, stringWithUTF8String:) keep working unchanged; `.length`

@@ -300,7 +300,7 @@ pub mv struct BigInt {
 				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
 				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
 				unsigned long long c = 0;
-				for (long i = 0; i < n; i++) {
+				for (long long i = 0; i < n; i++) {
 					unsigned __int128 t = (unsigned __int128)d[i] + s[i] + c;
 					d[i] = (unsigned long long)t;
 					c = (unsigned long long)(t >> 64);
@@ -337,7 +337,7 @@ pub mv struct BigInt {
 				unsigned long long *d = (unsigned long long *)(unsigned long long)dst;
 				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
 				unsigned long long b = 0;
-				for (long i = 0; i < n; i++) {
+				for (long long i = 0; i < n; i++) {
 					unsigned long long a = d[i];
 					unsigned long long x = s[i];
 					unsigned long long r = a - x - b;
@@ -548,7 +548,7 @@ pub mv struct BigInt {
 				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
 				unsigned long long mm = (unsigned long long)m;
 				unsigned long long cc = 0;
-				for (long i = 0; i < n; i++) {
+				for (long long i = 0; i < n; i++) {
 					unsigned __int128 p = (unsigned __int128)s[i] * mm;
 					unsigned long long l = (unsigned long long)p;
 					unsigned long long h = (unsigned long long)(p >> 64);
@@ -600,7 +600,7 @@ pub mv struct BigInt {
 				const unsigned long long *s = (const unsigned long long *)(unsigned long long)src;
 				unsigned long long mm = (unsigned long long)m;
 				unsigned long long b = 0;
-				for (long i = 0; i < n; i++) {
+				for (long long i = 0; i < n; i++) {
 					unsigned __int128 t = (unsigned __int128)s[i] * mm + b;
 					unsigned long long tl = (unsigned long long)t;
 					unsigned long long ul = d[i];
@@ -658,7 +658,7 @@ pub mv struct BigInt {
 				// carry from the previous limb last: the carry chain is then one
 				// add and one carry-in per limb (clang otherwise orders the
 				// three-way sum carry-first, a twice-as-long chain).
-				for (long j = 0; j < n; j++) {
+				for (long long j = 0; j < n; j++) {
 					unsigned long long x = s[j];
 					unsigned __int128 p0 = (unsigned __int128)x * a0;
 					unsigned long long l0 = (unsigned long long)p0;

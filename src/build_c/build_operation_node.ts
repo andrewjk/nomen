@@ -265,7 +265,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 				? "nomen_string"
 				: is_struct
 					? `struct ${t!.name}`
-					: c_type(t?.name || "long");
+					: c_type(t?.name || "int");
 			// Per-arm ownership (mirrors `!!`): a PRODUCER arm (a call — the
 			// call temp's fresh buffer transfers to the consumer) yields
 			// directly; an alias arm (a variable/field read, a literal)

@@ -531,7 +531,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				// Cast to Nomen's `int` (long): the bare quotient is size_t,
 				// and `i < xs.length` would be a signed/unsigned compare.
 				const type = c_type(target_type.name);
-				status.code += "((long)(sizeof(";
+				status.code += "((long long)(sizeof(";
 				build_node(node.target, status);
 				status.code += `) / sizeof(${type})))`;
 				return;
@@ -721,10 +721,10 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				const o = `_nw_o_${id}`;
 				const k = `_nw_k_${id}`;
 				status.code +=
-					`({ ${slot} ${v} = ${scratch(access_func.params[0])}; long ${n} = ${scratch(access_func.params[1])}; ` +
+					`({ ${slot} ${v} = ${scratch(access_func.params[0])}; long long ${n} = ${scratch(access_func.params[1])}; ` +
 					`struct Array_${outer.name}* ${o} = malloc(${header} + ${n} * sizeof(${slot})); ` +
 					`${o}->_vt = 0; ${o}->length = ${n}; ` +
-					`for (long ${k} = 0; ${k} < ${n}; ${k}++) { ` +
+					`for (long long ${k} = 0; ${k} < ${n}; ${k}++) { ` +
 					`((${slot}*)((char*)${o} + ${header}))[${k}] = ${deep_array_copy_c(status, row, v)}; } ` +
 					`${o}; })`;
 				return;
@@ -756,19 +756,19 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				if (access_func.nested_op === "add") {
 					head =
 						`${arr}* ${b} = (${arr}*)(${scratch(access_func.params[0])}); ` +
-						`long ${n} = ${na} + ${b}->length; `;
+						`long long ${n} = ${na} + ${b}->length; `;
 					pick = `${k} < ${na} ? ${slots(a)}[${k}] : ${slots(b)}[${k} - ${na}]`;
 				} else {
 					head =
-						`long ${b} = ${scratch(access_func.params[0])}; ` +
-						`long ${n} = ${na} * (${b} < 0 ? 0 : ${b}); `;
+						`long long ${b} = ${scratch(access_func.params[0])}; ` +
+						`long long ${n} = ${na} * (${b} < 0 ? 0 : ${b}); `;
 					pick = `${slots(a)}[${k} % ${na}]`;
 				}
 				status.code +=
-					`({ ${arr}* ${a} = (${arr}*)(${scratch(node.target)}); long ${na} = ${a}->length; ${head}` +
+					`({ ${arr}* ${a} = (${arr}*)(${scratch(node.target)}); long long ${na} = ${a}->length; ${head}` +
 					`${arr}* ${o} = malloc(${header} + ${n} * sizeof(${slot})); ` +
 					`${o}->_vt = 0; ${o}->length = ${n}; ` +
-					`for (long ${k} = 0; ${k} < ${n}; ${k}++) { ${slot} ${src} = ${pick}; ` +
+					`for (long long ${k} = 0; ${k} < ${n}; ${k}++) { ${slot} ${src} = ${pick}; ` +
 					`${slots(o)}[${k}] = ${deep_array_copy_c(status, row, src)}; } ` +
 					`${o}; })`;
 				return;
@@ -813,9 +813,9 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					const tmp = `_vsl_${id}`;
 					status.code += `({ nomen_view ${tmp} = `;
 					build_node(node.target, status);
-					status.code += `; long _s = `;
+					status.code += `; long long _s = `;
 					build_node(access_func.params[0], status);
-					status.code += `; nomen_view _r; _r.ptr = (void*)((char*)${tmp}.ptr + _s); _r.len = (long)(`;
+					status.code += `; nomen_view _r; _r.ptr = (void*)((char*)${tmp}.ptr + _s); _r.len = (long long)(`;
 					build_node(access_func.params[1], status);
 					status.code += ` - _s); _r; })`;
 					return;
@@ -1061,13 +1061,13 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				// implicit in the array's type). Statement-expression so each
 				// operand evaluates once.
 				if (access_func.name === "slice") {
-					status.code += `({ nomen_view _r; long _s = `;
+					status.code += `({ nomen_view _r; long long _s = `;
 					build_node(access_func.params[0], status);
 					status.code += `; _r.ptr = (void*)(`;
 					status.suppress_dereference = true;
 					build_node(node.target, status);
 					status.suppress_dereference = false;
-					status.code += ` + _s); _r.len = (long)(`;
+					status.code += ` + _s); _r.len = (long long)(`;
 					build_node(access_func.params[1], status);
 					status.code += ` - _s); _r; })`;
 					break;
@@ -1218,7 +1218,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				// 21 bytes); the geometric grow covers longer elements.
 				// A nested array's elements are heap-array pointers.
 				const elem_c = target_type.elem ? `struct Array_${elem_name}*` : c_type(elem_name);
-				status.code += `({ long _ts_c = ${len} * 21 + 1; char* _ts_r = (char*)malloc(_ts_c); long _ts_n = 0; for (long _i = 0; _i < ${len}; _i++) { nomen_string _s = `;
+				status.code += `({ long long _ts_c = ${len} * 21 + 1; char* _ts_r = (char*)malloc(_ts_c); long long _ts_n = 0; for (long long _i = 0; _i < ${len}; _i++) { nomen_string _s = `;
 				status.code += target_type.elem ? `({ ${elem_c} _ts_e = ` : `${to_string_fn}(`;
 				if (is_heap) {
 					status.code += `((${elem_c}*)((char*)`;
@@ -1313,7 +1313,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				if (trait.type_params.length > 0) {
 					for (let k = 0; k < trait.type_params.length; k++) {
 						const arg = target_type?.type_args?.[k]?.name;
-						trait_subst.set(trait.type_params[k], arg || "long");
+						trait_subst.set(trait.type_params[k], arg || "long long");
 					}
 				}
 				const subst_c_type = (name: string): string => {
@@ -2245,7 +2245,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						if (status.class_vars?.has(param_value) && !status.ref_class_params?.has(param_value)) {
 							status.suppress_dereference = true;
 						}
-						status.code += `(long)`;
+						status.code += `(long long)`;
 						build_node(access_func.params[i], status);
 						status.suppress_dereference = false;
 					} else if (arg_is_struct_or_trait) {
@@ -2566,7 +2566,7 @@ function emit_string_length(target: BaseNode, status: BuildStatus) {
 		const tmp = `_slen_${id}`;
 		status.code += `({ nomen_string ${tmp} = `;
 		build_node(target, status);
-		status.code += `; long _slr_${id} = ${tmp}.len; free(${tmp}.ptr); _slr_${id}; })`;
+		status.code += `; long long _slr_${id} = ${tmp}.len; free(${tmp}.ptr); _slr_${id}; })`;
 		return;
 	}
 	status.code += "(";
@@ -2635,5 +2635,5 @@ function heap_array_to_string(arr: string, type: Type, depth: number): string {
 	const elem_string = type.elem
 		? `({ ${elem_c} _ts_a${d} = ${elem}; ${heap_array_to_string(`_ts_a${d}`, type.elem, depth + 1)}; })`
 		: `${name}_to_string(${elem})`;
-	return `({ long _ts_l${d} = ${arr}->length; long _ts_c${d} = _ts_l${d} * 21 + 1; char* _ts_r${d} = (char*)malloc(_ts_c${d}); long _ts_n${d} = 0; for (long _i${d} = 0; _i${d} < _ts_l${d}; _i${d}++) { nomen_string _s${d} = ${elem_string}; if (_ts_n${d} + _s${d}.len + 1 > _ts_c${d}) { while (_ts_c${d} < _ts_n${d} + _s${d}.len + 1) _ts_c${d} *= 2; _ts_r${d} = (char*)realloc(_ts_r${d}, _ts_c${d}); } memcpy(_ts_r${d} + _ts_n${d}, _s${d}.ptr, _s${d}.len); _ts_n${d} += _s${d}.len; free(_s${d}.ptr); } _ts_r${d}[_ts_n${d}] = 0; (nomen_string){ _ts_r${d}, _ts_n${d} }; })`;
+	return `({ long long _ts_l${d} = ${arr}->length; long long _ts_c${d} = _ts_l${d} * 21 + 1; char* _ts_r${d} = (char*)malloc(_ts_c${d}); long long _ts_n${d} = 0; for (long long _i${d} = 0; _i${d} < _ts_l${d}; _i${d}++) { nomen_string _s${d} = ${elem_string}; if (_ts_n${d} + _s${d}.len + 1 > _ts_c${d}) { while (_ts_c${d} < _ts_n${d} + _s${d}.len + 1) _ts_c${d} *= 2; _ts_r${d} = (char*)realloc(_ts_r${d}, _ts_c${d}); } memcpy(_ts_r${d} + _ts_n${d}, _s${d}.ptr, _s${d}.len); _ts_n${d} += _s${d}.len; free(_s${d}.ptr); } _ts_r${d}[_ts_n${d}] = 0; (nomen_string){ _ts_r${d}, _ts_n${d} }; })`;
 }

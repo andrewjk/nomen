@@ -27,9 +27,9 @@ pub mv struct DatePicker: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSDatePicker"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 140, 32));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					dp, sel_registerName("setDatePickerStyle:"), 0); // NSDatePickerStyleTextFieldAndStepper = 0
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					dp, sel_registerName("setDatePickerElements:"), 0x1cUL); // Year|Month|Day
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -44,9 +44,9 @@ pub mv struct DatePicker: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSDatePicker"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 140, 32));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					dp, sel_registerName("setDatePickerStyle:"), 0); // NSDatePickerStyleTextFieldAndStepper = 0
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					dp, sel_registerName("setDatePickerElements:"), 0x1cUL); // Year|Month|Day
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -61,7 +61,7 @@ pub mv struct DatePicker: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIDatePicker"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 120));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					dp, sel_registerName("setDatePickerMode:"), 1); // UIDatePickerModeDate = 1
 				id parentView = ((id(*)(id, SEL))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)(
@@ -78,7 +78,7 @@ pub mv struct DatePicker: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIDatePicker"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 120));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					dp, sel_registerName("setDatePickerMode:"), 1); // UIDatePickerModeDate = 1
 				id parentView = ((id(*)(id, SEL))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)(

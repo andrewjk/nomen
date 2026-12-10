@@ -88,10 +88,10 @@ export default function build_foreign(
 		status.code += `char* _r = ${symbol}(${call_args});\n`;
 		if (!node.foreign_copies_return) {
 			status.code += `if (!_r) return nomen_str_dup((nomen_string){ "", 0 });\n`;
-			status.code += `return (nomen_string){ _r, (long)strlen(_r) };\n`;
+			status.code += `return (nomen_string){ _r, (long long)strlen(_r) };\n`;
 		} else {
 			status.code += `if (!_r) _r = "";\n`;
-			status.code += `return nomen_str_dup((nomen_string){ _r, (long)strlen(_r) });\n`;
+			status.code += `return nomen_str_dup((nomen_string){ _r, (long long)strlen(_r) });\n`;
 		}
 	} else if (returns_address) {
 		// A `uint64` foreign return is a raw address (malloc/calloc/realloc):

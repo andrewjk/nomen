@@ -101,7 +101,7 @@ function materialize_named_function_descriptor(func: FunctionNode, status: Build
 		sig_params.push(c_param_type(p, status));
 		forwards.push(c_name);
 		if (p.is_variadic) {
-			sig_params.push(`long _${c_name}_len`);
+			sig_params.push(`long long _${c_name}_len`);
 			forwards.push(`_${c_name}_len`);
 		}
 	}

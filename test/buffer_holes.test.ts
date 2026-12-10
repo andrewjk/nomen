@@ -88,7 +88,7 @@ describe("residual Buffer holes", () => {
 		});
 		const src = String(result.code ?? result);
 		const alloc = src.match(
-			/long Buffer_Holder_alloc\(struct Buffer_Holder \*self, long size\)[\s\S]{0,400}/,
+			/long long Buffer_Holder_alloc\(struct Buffer_Holder \*self, long long size\)[\s\S]{0,400}/,
 		);
 		expect(alloc).toBeTruthy();
 		// Per-element destroy of the old slab (constructed-stamp guarded),

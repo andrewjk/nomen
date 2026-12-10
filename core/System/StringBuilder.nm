@@ -115,7 +115,7 @@ pub mv struct StringBuilder {
 	pub inline func append_int = (ref self {}, int n) {
 		#if META.arch == "c" {
 			#raw {
-				long v = n;
+				long long v = n;
 				char tmp[24];
 				int pos = 24;
 				// Magnitude via the two's-complement negate (u stays correct for
@@ -126,10 +126,10 @@ pub mv struct StringBuilder {
 					u /= 10;
 				} while (u != 0);
 				if (v < 0) tmp[--pos] = '-';
-				long sl = 24 - pos;
-				long idx = self->len;
+				long long sl = 24 - pos;
+				long long idx = self->len;
 				if (idx + sl + 1 > self->cap) {
-					long nc = self->cap;
+					long long nc = self->cap;
 					if (nc == 0) nc = 16;
 					while (nc < idx + sl + 1) nc *= 2;
 					self->data = (unsigned long long)realloc((void*)(unsigned long long)self->data, nc);
@@ -476,7 +476,7 @@ pub mv struct StringBuilder {
 				self->data = 0;
 				self->len = 0;
 				self->cap = 0;
-				return (nomen_string){ (char*)result, (long)idx };
+				return (nomen_string){ (char*)result, (long long)idx };
 			}
 		}
 		#if META.arch == "aarch64" {

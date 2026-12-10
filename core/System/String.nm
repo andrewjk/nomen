@@ -149,7 +149,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				// Fat-string ABI: slice out of the tracked buffer — no NUL scan.
 				nomen_view _r;
 				_r.ptr = (void*)(self.ptr + start);
-				_r.len = (long)(end - start);
+				_r.len = (long long)(end - start);
 				return _r;
 			}
 		}
@@ -236,7 +236,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	pub func #op_cmp = (self, string other, out int) {
 		#if META.arch == "c" {
 			#raw {
-				long n = self.len < other.len ? self.len : other.len;
+				long long n = self.len < other.len ? self.len : other.len;
 				int c = n > 0 ? memcmp(self.ptr, other.ptr, n) : 0;
 				if (c != 0) return c < 0 ? -1 : 1;
 				return self.len < other.len ? -1 : (self.len > other.len ? 1 : 0);
@@ -276,8 +276,8 @@ pub mv struct string: Stringable, Hashable, Equatable {
 			#raw {
 				// Fat-string ABI: one malloc sized by the tracked lens, two
 				// memcpys, NUL-terminate for libc consumers. No strlen/strcpy.
-				long left_len = self.len;
-				long right_len = other.len;
+				long long left_len = self.len;
+				long long right_len = other.len;
 				char* result = (char*)malloc(left_len + right_len + 1);
 				memcpy(result, self.ptr, left_len);
 				memcpy(result + left_len, other.ptr, right_len);

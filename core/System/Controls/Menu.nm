@@ -29,12 +29,12 @@ pub mv struct Menu: Control {
 	pub func #init = (self) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw("file") {
-				static long g_menu_last_tag = -1;
+				static long long g_menu_last_tag = -1;
 				static id g_menu_target = 0;
 
 				static void nomen_menu_item_action(id self, SEL cmd, id sender) {
 					(void)self; (void)cmd;
-					g_menu_last_tag = ((long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
+					g_menu_last_tag = ((long long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
 				}
 
 				static id nomen_menu_target(void) {
@@ -54,8 +54,8 @@ pub mv struct Menu: Control {
 				}
 
 				// Edge-triggered read: the poll consumes the tag (resets to -1).
-				long nomen_menu_last_tag(void) {
-					long tag = g_menu_last_tag;
+				long long nomen_menu_last_tag(void) {
+					long long tag = g_menu_last_tag;
 					g_menu_last_tag = -1;
 					return tag;
 				}
@@ -65,26 +65,26 @@ pub mv struct Menu: Control {
 				// handler body to read through Menu.selected_item (the drain runs
 				// first in its pump arm, so the stash is fresh when the handler
 				// body runs).
-				long g_menu_selected_tag = -1;
+				long long g_menu_selected_tag = -1;
 				unsigned char nomen_menu_take_select(void) {
-					long tag = nomen_menu_last_tag();
+					long long tag = nomen_menu_last_tag();
 					if (tag < 0) return 0;
 					g_menu_selected_tag = tag;
 					return 1;
 				}
-				long nomen_menu_selected_tag(void) {
+				long long nomen_menu_selected_tag(void) {
 					return g_menu_selected_tag;
 				}
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c", "file") {
-				static long g_menu_last_tag = -1;
+				static long long g_menu_last_tag = -1;
 				static id g_menu_target = 0;
 
 				static void nomen_menu_item_action(id self, SEL cmd, id sender) {
 					(void)self; (void)cmd;
-					g_menu_last_tag = ((long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
+					g_menu_last_tag = ((long long(*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag"));
 				}
 
 				static id nomen_menu_target(void) {
@@ -104,22 +104,22 @@ pub mv struct Menu: Control {
 				}
 
 				// Edge-triggered read: the poll consumes the tag (resets to -1).
-				long nomen_menu_last_tag(void) {
-					long tag = g_menu_last_tag;
+				long long nomen_menu_last_tag(void) {
+					long long tag = g_menu_last_tag;
 					g_menu_last_tag = -1;
 					return tag;
 				}
 
 				// The on_item_select drain's consume-and-stash (see the c twin
 				// above).
-				long g_menu_selected_tag = -1;
+				long long g_menu_selected_tag = -1;
 				unsigned char nomen_menu_take_select(void) {
-					long tag = nomen_menu_last_tag();
+					long long tag = nomen_menu_last_tag();
 					if (tag < 0) return 0;
 					g_menu_selected_tag = tag;
 					return 1;
 				}
-				long nomen_menu_selected_tag(void) {
+				long long nomen_menu_selected_tag(void) {
 					return g_menu_selected_tag;
 				}
 			}
@@ -161,7 +161,7 @@ pub mv struct Menu: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				id menu = (id)self->handle;
-				long tag = ((long(*)(id, SEL))objc_msgSend)(menu, sel_registerName("numberOfItems"));
+				long long tag = ((long long(*)(id, SEL))objc_msgSend)(menu, sel_registerName("numberOfItems"));
 				id item = ((id(*)(id, SEL, id, SEL, id))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMenuItem"), sel_registerName("alloc")),
 					sel_registerName("initWithTitle:action:keyEquivalent:"),
@@ -170,7 +170,7 @@ pub mv struct Menu: Control {
 					sel_registerName("nomenMenuItemAction:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""));
-				((void(*)(id, SEL, long))objc_msgSend)(item, sel_registerName("setTag:"), tag);
+				((void(*)(id, SEL, long long))objc_msgSend)(item, sel_registerName("setTag:"), tag);
 				((void(*)(id, SEL, id))objc_msgSend)(item, sel_registerName("setTarget:"), nomen_menu_target());
 				((void(*)(id, SEL, id))objc_msgSend)(menu, sel_registerName("addItem:"), item);
 				((void(*)(id, SEL))objc_msgSend)(item, sel_registerName("release"));
@@ -179,7 +179,7 @@ pub mv struct Menu: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
 				id menu = (id)self->handle;
-				long tag = ((long(*)(id, SEL))objc_msgSend)(menu, sel_registerName("numberOfItems"));
+				long long tag = ((long long(*)(id, SEL))objc_msgSend)(menu, sel_registerName("numberOfItems"));
 				id item = ((id(*)(id, SEL, id, SEL, id))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMenuItem"), sel_registerName("alloc")),
 					sel_registerName("initWithTitle:action:keyEquivalent:"),
@@ -188,7 +188,7 @@ pub mv struct Menu: Control {
 					sel_registerName("nomenMenuItemAction:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""));
-				((void(*)(id, SEL, long))objc_msgSend)(item, sel_registerName("setTag:"), tag);
+				((void(*)(id, SEL, long long))objc_msgSend)(item, sel_registerName("setTag:"), tag);
 				((void(*)(id, SEL, id))objc_msgSend)(item, sel_registerName("setTarget:"), nomen_menu_target());
 				((void(*)(id, SEL, id))objc_msgSend)(menu, sel_registerName("addItem:"), item);
 				((void(*)(id, SEL))objc_msgSend)(item, sel_registerName("release"));
@@ -268,13 +268,13 @@ pub mv struct Menu: Control {
 	pub func item_count = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("numberOfItems"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("numberOfItems"));
 			}
 		}
@@ -299,15 +299,15 @@ pub mv struct Menu: Control {
 	pub func clicked_item = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_menu_last_tag(void);
-				long tag = nomen_menu_last_tag();
+				extern long long nomen_menu_last_tag(void);
+				long long tag = nomen_menu_last_tag();
 				return (int)tag;
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_menu_last_tag(void);
-				long tag = nomen_menu_last_tag();
+				extern long long nomen_menu_last_tag(void);
+				long long tag = nomen_menu_last_tag();
 				return (int)tag;
 			}
 		}
@@ -374,13 +374,13 @@ pub mv struct Menu: Control {
 	pub func selected_item = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_menu_selected_tag(void);
+				extern long long nomen_menu_selected_tag(void);
 				return (int)nomen_menu_selected_tag();
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_menu_selected_tag(void);
+				extern long long nomen_menu_selected_tag(void);
 				return (int)nomen_menu_selected_tag();
 			}
 		}

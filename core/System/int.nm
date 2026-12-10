@@ -36,7 +36,7 @@ pub struct int: Stringable, Hashable, Equatable {
 				// Single pass: render the digits into a stack scratch (24 bytes
 				// covers INT64_MIN's sign + 19 digits + slack), then one malloc and
 				// one memcpy. The old body paid two snprintf passes over the value.
-				long v = self;
+				long long v = self;
 				char tmp[24];
 				int pos = 24;
 				// Magnitude via the two's-complement negate (correct for INT64_MIN,
@@ -47,7 +47,7 @@ pub struct int: Stringable, Hashable, Equatable {
 					u /= 10;
 				} while (u != 0);
 				if (v < 0) tmp[--pos] = '-';
-				long len = 24 - pos;
+				long long len = 24 - pos;
 				char* str = (char*)malloc((size_t)len + 1);
 				memcpy(str, tmp + pos, (size_t)len);
 				str[len] = 0;

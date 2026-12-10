@@ -482,11 +482,11 @@ pub mv struct Tcp {
 	internal func send_all_until = (int handle, string data, int deadline, out bool) {
 		#if META.arch == "c" {
 			#raw {
-				long off = 0;
+				long long off = 0;
 				while (off < data.len) {
 					ssize_t n = send(handle, data.ptr + off, (size_t)(data.len - off), 0);
 					if (n > 0) {
-						off += (long)n;
+						off += (long long)n;
 						continue;
 					}
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -501,11 +501,11 @@ pub mv struct Tcp {
 		}
 		#if META.arch == "aarch64" {
 			#raw("c") {
-				long off = 0;
+				long long off = 0;
 				while (off < data.len) {
 					ssize_t n = send(handle, data.ptr + off, (size_t)(data.len - off), 0);
 					if (n > 0) {
-						off += (long)n;
+						off += (long long)n;
 						continue;
 					}
 					if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -527,11 +527,11 @@ pub mv struct Tcp {
 	internal func recv_some_until = (int handle, int max, int deadline, mv out string) {
 		#if META.arch == "c" {
 			#raw {
-				long cap = max > 0 ? max : 1;
+				long long cap = max > 0 ? max : 1;
 				char *buf = (char *)malloc((size_t)cap);
 				for (;;) {
 					ssize_t n = recv(handle, buf, (size_t)cap, 0);
-					if (n > 0) return (nomen_string){ buf, (long)n };
+					if (n > 0) return (nomen_string){ buf, (long long)n };
 					if (n == 0) {
 						free(buf);
 						return (nomen_string){ strdup(""), 0 };
@@ -551,11 +551,11 @@ pub mv struct Tcp {
 		}
 		#if META.arch == "aarch64" {
 			#raw("c") {
-				long cap = max > 0 ? max : 1;
+				long long cap = max > 0 ? max : 1;
 				char *buf = (char *)malloc((size_t)cap);
 				for (;;) {
 					ssize_t n = recv(handle, buf, (size_t)cap, 0);
-					if (n > 0) return (nomen_string){ buf, (long)n };
+					if (n > 0) return (nomen_string){ buf, (long long)n };
 					if (n == 0) {
 						free(buf);
 						return (nomen_string){ strdup(""), 0 };
@@ -581,7 +581,7 @@ pub mv struct Tcp {
 	internal func recv_until_close = (int handle, int deadline, mv out string) {
 		#if META.arch == "c" {
 			#raw {
-				long cap = 4096, len = 0;
+				long long cap = 4096, len = 0;
 				char *buf = (char *)malloc((size_t)cap);
 				for (;;) {
 					if (len + 1 >= cap) {
@@ -590,7 +590,7 @@ pub mv struct Tcp {
 					}
 					ssize_t n = recv(handle, buf + len, (size_t)(cap - len - 1), 0);
 					if (n > 0) {
-						len += (long)n;
+						len += (long long)n;
 						continue;
 					}
 					if (n == 0) break;
@@ -607,7 +607,7 @@ pub mv struct Tcp {
 		}
 		#if META.arch == "aarch64" {
 			#raw("c") {
-				long cap = 4096, len = 0;
+				long long cap = 4096, len = 0;
 				char *buf = (char *)malloc((size_t)cap);
 				for (;;) {
 					if (len + 1 >= cap) {
@@ -616,7 +616,7 @@ pub mv struct Tcp {
 					}
 					ssize_t n = recv(handle, buf + len, (size_t)(cap - len - 1), 0);
 					if (n > 0) {
-						len += (long)n;
+						len += (long long)n;
 						continue;
 					}
 					if (n == 0) break;

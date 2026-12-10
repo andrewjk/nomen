@@ -264,7 +264,7 @@ pub struct Array<T>: Viewable {
 				nomen_view _r;
 				T* _data = (T*)((char*)self + sizeof(*self));
 				_r.ptr = (void*)(_data + start);
-				_r.len = (long)(end - start);
+				_r.len = (long long)(end - start);
 				return _r;
 			}
 		}
@@ -285,11 +285,11 @@ pub struct Array<T>: Viewable {
 	pub func with = (T value, int count: count >= 0, out Array<T>: out.length == count) {
 		#if META.arch == "c" {
 			#raw {
-				long _header = 16;
+				long long _header = 16;
 				void* _result = malloc(_header + count * T_SIZE);
-				((long*)_result)[1] = count;
+				((long long*)_result)[1] = count;
 				T* _data = (T*)((char*)_result + _header);
-				for (long i = 0; i < count; i++) {
+				for (long long i = 0; i < count; i++) {
 					// T_NEEDS_STRDUP is 1 when T is string (a fat value whose backing
 					// bytes must be heap-copied per slot — otherwise all n slots would
 					// share one pointer and auto_free would n-free it). For all other
@@ -504,14 +504,14 @@ pub struct Array<T>: Viewable {
 	pub func copy = (self, out Array<T>: out.length == self.length) {
 		#if META.arch == "c" {
 			#raw {
-				long _header = sizeof(*self);
-				long _len = self->length;
+				long long _header = sizeof(*self);
+				long long _len = self->length;
 				void* _result = malloc(_header + _len * T_SIZE);
-				((long*)_result)[0] = 0;
-				((long*)_result)[1] = _len;
+				((long long*)_result)[0] = 0;
+				((long long*)_result)[1] = _len;
 				T* _data = (T*)((char*)_result + _header);
 				T* _src = (T*)((char*)self + _header);
-				for (long i = 0; i < _len; i++) {
+				for (long long i = 0; i < _len; i++) {
 					#if T_HAS_COPY
 						_data[i] = T_copy(&_src[i]);
 					#elif T_ENUM_OWNS
@@ -647,17 +647,17 @@ pub struct Array<T>: Viewable {
 	pub func add = (self, Array<T> other, out Array<T>: out.length == self.length + other.length) {
 		#if META.arch == "c" {
 			#raw {
-				long _self_len = self->length;
-				long _other_len = other->length;
-				long _len = _self_len + _other_len;
-				long _header = sizeof(*self);
+				long long _self_len = self->length;
+				long long _other_len = other->length;
+				long long _len = _self_len + _other_len;
+				long long _header = sizeof(*self);
 				void* _result = malloc(_header + _len * T_SIZE);
-				((long*)_result)[0] = 0;
-				((long*)_result)[1] = _len;
+				((long long*)_result)[0] = 0;
+				((long long*)_result)[1] = _len;
 				T* _data = (T*)((char*)_result + _header);
 				T* _a = (T*)((char*)self + _header);
 				T* _b = (T*)((char*)other + _header);
-				for (long i = 0; i < _len; i++) {
+				for (long long i = 0; i < _len; i++) {
 					T* _src = i < _self_len ? &_a[i] : &_b[i - _self_len];
 					#if T_HAS_COPY
 						_data[i] = T_copy(_src);
@@ -814,16 +814,16 @@ pub struct Array<T>: Viewable {
 	pub func mul = (self, int count, out Array<T>) {
 		#if META.arch == "c" {
 			#raw {
-				long _self_len = self->length;
-				long _count = count < 0 ? 0 : count;
-				long _len = _self_len * _count;
-				long _header = sizeof(*self);
+				long long _self_len = self->length;
+				long long _count = count < 0 ? 0 : count;
+				long long _len = _self_len * _count;
+				long long _header = sizeof(*self);
 				void* _result = malloc(_header + _len * T_SIZE);
-				((long*)_result)[0] = 0;
-				((long*)_result)[1] = _len;
+				((long long*)_result)[0] = 0;
+				((long long*)_result)[1] = _len;
 				T* _data = (T*)((char*)_result + _header);
 				T* _a = (T*)((char*)self + _header);
-				for (long i = 0; i < _len; i++) {
+				for (long long i = 0; i < _len; i++) {
 					T* _src = &_a[i % _self_len];
 					#if T_HAS_COPY
 						_data[i] = T_copy(_src);

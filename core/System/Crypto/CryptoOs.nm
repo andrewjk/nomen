@@ -26,10 +26,10 @@ internal struct CryptoOs {
 					__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
 					#include <stdlib.h>
 					#include <string.h>
-					extern const void *nomen_ec_CFDataCreate(const void *, const unsigned char *, long) __asm__("_CFDataCreate");
-					extern long nomen_ec_CFDataGetLength(const void *) __asm__("_CFDataGetLength");
+					extern const void *nomen_ec_CFDataCreate(const void *, const unsigned char *, long long) __asm__("_CFDataCreate");
+					extern long long nomen_ec_CFDataGetLength(const void *) __asm__("_CFDataGetLength");
 					extern const unsigned char *nomen_ec_CFDataGetBytePtr(const void *) __asm__("_CFDataGetBytePtr");
-					extern const void *nomen_ec_CFDictionaryCreate(const void *, const void **, const void **, long,
+					extern const void *nomen_ec_CFDictionaryCreate(const void *, const void **, const void **, long long,
 						const void *, const void *) __asm__("_CFDictionaryCreate");
 					extern void nomen_ec_CFRelease(const void *) __asm__("_CFRelease");
 					extern const char nomen_ec_kCFTypeDictionaryKeyCallBacks[] __asm__("_kCFTypeDictionaryKeyCallBacks");
@@ -49,7 +49,7 @@ internal struct CryptoOs {
 
 					// A SecKey from its X9.63 bytes: the point (public), or the
 					// point then the scalar (private).
-					static const void *nomen_ec_key(const char *bytes, long len, int is_private) {
+					static const void *nomen_ec_key(const char *bytes, long long len, int is_private) {
 						const void *data = nomen_ec_CFDataCreate(NULL, (const unsigned char *)bytes, len);
 						const void *keys[] = { nomen_ec_kSecAttrKeyType, nomen_ec_kSecAttrKeyClass };
 						const void *vals[] = { nomen_ec_kSecAttrKeyTypeECSECPrimeRandom,
@@ -62,8 +62,8 @@ internal struct CryptoOs {
 						return key;
 					}
 
-					static char *nomen_ec_p256(int op, const char *point, long point_len, const char *scalar, long scalar_len,
-						const char *msg, long msg_len, const char *sig, long sig_len, long *out_len) {
+					static char *nomen_ec_p256(int op, const char *point, long long point_len, const char *scalar, long long scalar_len,
+						const char *msg, long long msg_len, const char *sig, long long sig_len, long long *out_len) {
 						*out_len = 0;
 						char *out = NULL;
 						if (op == 2) {
@@ -90,7 +90,7 @@ internal struct CryptoOs {
 						if (op == 0) {
 							const void *der = nomen_ec_SecKeyCreateSignature(key, alg, data, NULL);
 							if (der) {
-								long n = nomen_ec_CFDataGetLength(der);
+								long long n = nomen_ec_CFDataGetLength(der);
 								out = malloc((size_t)n + 1);
 								memcpy(out, nomen_ec_CFDataGetBytePtr(der), (size_t)n);
 								*out_len = n;
@@ -119,8 +119,8 @@ internal struct CryptoOs {
 					// OpenSSL 1.1.1+/3.x libcrypto, loaded at run time.
 					static struct {
 						int loaded; // 0 untried, 1 ok, -1 unavailable
-						void *(*d2i_AutoPrivateKey)(void **, const unsigned char **, long);
-						void *(*d2i_PUBKEY)(void **, const unsigned char **, long);
+						void *(*d2i_AutoPrivateKey)(void **, const unsigned char **, long long);
+						void *(*d2i_PUBKEY)(void **, const unsigned char **, long long);
 						void (*EVP_PKEY_free)(void *);
 						void *(*EVP_MD_CTX_new)(void);
 						void (*EVP_MD_CTX_free)(void *);
@@ -156,8 +156,8 @@ internal struct CryptoOs {
 						return 1;
 					}
 
-					static char *nomen_ec_p256(int op, const char *point, long point_len, const char *scalar, long scalar_len,
-						const char *msg, long msg_len, const char *sig, long sig_len, long *out_len) {
+					static char *nomen_ec_p256(int op, const char *point, long long point_len, const char *scalar, long long scalar_len,
+						const char *msg, long long msg_len, const char *sig, long long sig_len, long long *out_len) {
 						*out_len = 0;
 						char *out = NULL;
 						if (!nomen_ec_ossl_load()) return NULL;
@@ -172,7 +172,7 @@ internal struct CryptoOs {
 						// the curve and point, or a SubjectPublicKeyInfo.
 						static const unsigned char curve[] = { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
 						unsigned char der[121];
-						long der_len = 0;
+						long long der_len = 0;
 						void *pkey = NULL;
 						const unsigned char *p = der;
 						if (op == 0) {
@@ -210,7 +210,7 @@ internal struct CryptoOs {
 							if (nomen_ec_ossl.EVP_DigestSign(ctx, NULL, &n, (const unsigned char *)msg, (size_t)msg_len) == 1) {
 								out = malloc(n + 1);
 								if (nomen_ec_ossl.EVP_DigestSign(ctx, (unsigned char *)out, &n, (const unsigned char *)msg, (size_t)msg_len) == 1) {
-									*out_len = (long)n;
+									*out_len = (long long)n;
 								} else {
 									free(out);
 									out = NULL;
@@ -232,8 +232,8 @@ internal struct CryptoOs {
 				}
 			}
 			#raw("c") {
-				long n = 0;
-				long point_len = key.len < 65 ? key.len : 65;
+				long long n = 0;
+				long long point_len = key.len < 65 ? key.len : 65;
 				char *buf = nomen_ec_p256((int)op, key.ptr, point_len, key.ptr + point_len, key.len - point_len,
 					message.ptr, message.len, signature.ptr, signature.len, &n);
 				if (!buf) {

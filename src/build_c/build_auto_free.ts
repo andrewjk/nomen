@@ -748,21 +748,21 @@ export function free_scoped_declarations(
 						? status.structs.find((s) => s.name === elem_name && !s.is_simple_type && !s.is_generic)
 						: undefined;
 				if (elem_is_class) {
-					status.code += `for (long _i = 0; _i < ${cname}->length; _i++) {\n`;
+					status.code += `for (long long _i = 0; _i < ${cname}->length; _i++) {\n`;
 					status.code += `\t${elem_c_type}* _data = (${elem_c_type}*)((char*)${cname} + sizeof(struct Array_${elem_name}));\n`;
 					status.code += `\t${elem_name}_destroy(_data[_i]); free(_data[_i]);\n`;
 					status.code += `}\n`;
 				} else if (status.enums.some((e) => e.name === elem_name && e.has_associated_data)) {
 					// Data-enum elements own their payloads (the enum copy
 					// convention: every store deep-copies), like string slots.
-					status.code += `for (long _i = 0; _i < ${cname}->length; _i++) {\n`;
+					status.code += `for (long long _i = 0; _i < ${cname}->length; _i++) {\n`;
 					status.code += `\t${elem_name}_free_payloads(&((${elem_name}*)((char*)${cname} + sizeof(struct Array_${elem_name})))[_i]);\n`;
 					status.code += `}\n`;
 				} else if (elem_is_string) {
 					// Function-returned string arrays own each element (the fat
 					// slots own their heap buffers), so free every slot's ptr
 					// before the buffer.
-					status.code += `for (long _i = 0; _i < ${cname}->length; _i++) {\n`;
+					status.code += `for (long long _i = 0; _i < ${cname}->length; _i++) {\n`;
 					status.code += `\tnomen_string* _data = (nomen_string*)((char*)${cname} + sizeof(struct Array_string));\n`;
 					status.code += `\tfree(_data[_i].ptr);\n`;
 					status.code += `}\n`;
@@ -770,7 +770,7 @@ export function free_scoped_declarations(
 					// Owned value-struct fields (mv string members, nested mv
 					// structs): destroy each element in place. The elements sit
 					// past the `Array_<T>` header, `sizeof(struct <T>)` apart.
-					status.code += `for (long _i = 0; _i < ${cname}->length; _i++) {\n`;
+					status.code += `for (long long _i = 0; _i < ${cname}->length; _i++) {\n`;
 					emit_struct_destroys(
 						status,
 						elem_struct_type,
@@ -810,15 +810,15 @@ export function free_scoped_declarations(
 			);
 			const arr_len = status.stack_array_lengths?.get(dec.name) ?? "0";
 			if (elem_is_string) {
-				status.code += `for (long _i = 0; _i < ${arr_len}; _i++) { free(${cname}[_i].ptr); }\n`;
+				status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) { free(${cname}[_i].ptr); }\n`;
 			} else if (elem_is_class) {
 				if (has_destroy(elem_struct!)) {
-					status.code += `for (long _i = 0; _i < ${arr_len}; _i++) { if (${cname}[_i]) { ${elem_name}_destroy(${cname}[_i]); free(${cname}[_i]); } }\n`;
+					status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) { if (${cname}[_i]) { ${elem_name}_destroy(${cname}[_i]); free(${cname}[_i]); } }\n`;
 				} else {
-					status.code += `for (long _i = 0; _i < ${arr_len}; _i++) { free(${cname}[_i]); }\n`;
+					status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) { free(${cname}[_i]); }\n`;
 				}
 			} else if (elem_struct_type && struct_needs_destroy(elem_struct_type, status)) {
-				status.code += `for (long _i = 0; _i < ${arr_len}; _i++) {\n`;
+				status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) {\n`;
 				emit_struct_destroys(status, elem_struct_type, `${cname}[_i]`);
 				status.code += `}\n`;
 			}
@@ -854,7 +854,7 @@ export function emit_nested_buffer_free(
 	const row = depth === 0 ? "_row" : `_row${depth}`;
 	const elem = type.elem!;
 	const slot_c = array_elem_c_type(type);
-	status.code += `for (long ${i} = 0; ${i} < ${expr}->length; ${i}++) {\n`;
+	status.code += `for (long long ${i} = 0; ${i} < ${expr}->length; ${i}++) {\n`;
 	status.code += `\t${slot_c} ${row} = ((${slot_c}*)((char*)${expr} + sizeof(struct Array_${type.name})))[${i}];\n`;
 	if (elem.elem) {
 		// Deeper nesting: the recursion reclaims the row's rows, the row
@@ -879,7 +879,7 @@ function emit_flat_row_contents_free(
 	j: string,
 ): void {
 	if (elem.name === "string") {
-		status.code += `\tfor (long ${j} = 0; ${j} < ${row}->length; ${j}++) {\n`;
+		status.code += `\tfor (long long ${j} = 0; ${j} < ${row}->length; ${j}++) {\n`;
 		status.code += `\t\tnomen_string* _d = (nomen_string*)((char*)${row} + sizeof(struct Array_string));\n`;
 		status.code += `\t\tfree(_d[${j}].ptr);\n`;
 		status.code += `\t}\n`;
@@ -889,7 +889,7 @@ function emit_flat_row_contents_free(
 		(s) => s.name === elem.name && !s.is_simple_type && !s.is_generic,
 	);
 	if (elem_struct && struct_needs_destroy(elem_struct, status)) {
-		status.code += `\tfor (long ${j} = 0; ${j} < ${row}->length; ${j}++) {\n`;
+		status.code += `\tfor (long long ${j} = 0; ${j} < ${row}->length; ${j}++) {\n`;
 		emit_struct_destroys(
 			status,
 			elem_struct,
@@ -1029,7 +1029,7 @@ function emit_struct_destroys_inner(
 					struct_needs_destroy(field_struct, status) ||
 					struct_needs_auto_destroy(field_struct, status))
 			) {
-				status.code += `for (long _i = 0; _i < ${arr_len}; _i++) {\n`;
+				status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) {\n`;
 				emit_struct_destroys(status, field_struct, `${field_expr}[_i]`);
 				status.code += `}\n`;
 			}
@@ -1135,7 +1135,7 @@ function capture_destroys(
 					struct_needs_destroy(field_struct, status) ||
 					struct_needs_auto_destroy(field_struct, status))
 			) {
-				status.code += `for (long _i = 0; _i < ${arr_len}; _i++) { `;
+				status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) { `;
 				emit_struct_destroys(status, field_struct, `${field_expr}[_i]`);
 				status.code += `} `;
 			}
@@ -1202,16 +1202,16 @@ export function emit_heap_array_field_free(
 	// make the inner loop's bound read the inner index.
 	const i = `_hi${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 	if (elem_struct?.is_class) {
-		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
+		status.code += `for (long long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		status.code += `\tstruct ${elem_name}** _data = (struct ${elem_name}**)((char*)${owner_expr} + sizeof(struct Array_${elem_name}));\n`;
 		status.code += `\t${elem_name}_destroy(_data[${i}]); free(_data[${i}]);\n`;
 		status.code += `}\n`;
 	} else if (status.enums.some((e) => e.name === elem_name && e.has_associated_data)) {
-		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
+		status.code += `for (long long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		status.code += `\t${elem_name}_free_payloads(&((${elem_name}*)((char*)${owner_expr} + sizeof(struct Array_${elem_name})))[${i}]);\n`;
 		status.code += `}\n`;
 	} else if (elem_name === "string") {
-		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
+		status.code += `for (long long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		status.code += `\tnomen_string* _data = (nomen_string*)((char*)${owner_expr} + sizeof(struct Array_string));\n`;
 		status.code += `\tfree(_data[${i}].ptr);\n`;
 		status.code += `}\n`;
@@ -1223,7 +1223,7 @@ export function emit_heap_array_field_free(
 	) {
 		// Owning value-struct elements: destroy each in place.
 		const slot = `((${elem_name}*)((char*)${owner_expr} + sizeof(struct Array_${elem_name})))[${i}]`;
-		status.code += `for (long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
+		status.code += `for (long long ${i} = 0; ${i} < ${owner_expr}->length; ${i}++) {\n`;
 		if (DESTROYS_IN_PROGRESS.has(elem_name)) {
 			// `Array<Self>` (directly or through another struct): inlining
 			// the element's field walk would recurse forever. Call its

@@ -28,9 +28,9 @@ pub mv struct Spinner: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProgressIndicator"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 22, 22));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					spin, sel_registerName("setStyle:"), 1); // NSProgressIndicatorSpinningStyle = 1
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					spin, sel_registerName("setControlSize:"), 1); // NSControlSizeSmall = 1
 				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setIndeterminate:"), 1);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setUsesThreadedAnimation:"), 1);
@@ -48,9 +48,9 @@ pub mv struct Spinner: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSProgressIndicator"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 22, 22));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					spin, sel_registerName("setStyle:"), 1); // NSProgressIndicatorSpinningStyle = 1
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					spin, sel_registerName("setControlSize:"), 1); // NSControlSizeSmall = 1
 				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setIndeterminate:"), 1);
 				((void(*)(id, SEL, BOOL))objc_msgSend)(spin, sel_registerName("setUsesThreadedAnimation:"), 1);
@@ -64,7 +64,7 @@ pub mv struct Spinner: Control {
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				id spin = ((id(*)(id, SEL, long, CGRect))objc_msgSend)(
+				id spin = ((id(*)(id, SEL, long long, CGRect))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIActivityIndicatorView"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					100, // UIActivityIndicatorViewStyleMedium = 100
@@ -81,7 +81,7 @@ pub mv struct Spinner: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				id spin = ((id(*)(id, SEL, long, CGRect))objc_msgSend)(
+				id spin = ((id(*)(id, SEL, long long, CGRect))objc_msgSend)(
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIActivityIndicatorView"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					100, // UIActivityIndicatorViewStyleMedium = 100

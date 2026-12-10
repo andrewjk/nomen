@@ -35,10 +35,10 @@ export default function deep_array_copy_c(
 	}
 	return (
 		`({ struct Array_${type.name}* ${s} = (struct Array_${type.name}*)(${src}); ` +
-		`long ${n} = ${s}->length; ` +
+		`long long ${n} = ${s}->length; ` +
 		`struct Array_${type.name}* ${d} = malloc(${header} + ${n} * sizeof(${slot})); ` +
 		`${d}->_vt = 0; ${d}->length = ${n}; ` +
-		`for (long ${k} = 0; ${k} < ${n}; ${k}++) { ` +
+		`for (long long ${k} = 0; ${k} < ${n}; ${k}++) { ` +
 		`((${slot}*)((char*)${d} + ${header}))[${k}] = ${copy_slot}; } ` +
 		`${d}; })`
 	);

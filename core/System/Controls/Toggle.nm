@@ -28,9 +28,9 @@ pub mv struct Toggle: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					btn, sel_registerName("setButtonType:"), 1); // NSPushOnPushOffButton = 1
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					btn, sel_registerName("setState:"), 0);      // NSControlStateValueOff = 0
 				((void(*)(id, SEL, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:"),
@@ -51,9 +51,9 @@ pub mv struct Toggle: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(
 					btn, sel_registerName("setButtonType:"), 1); // NSPushOnPushOffButton = 1
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					btn, sel_registerName("setState:"), 0);      // NSControlStateValueOff = 0
 				((void(*)(id, SEL, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:"),
@@ -74,7 +74,7 @@ pub mv struct Toggle: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -95,7 +95,7 @@ pub mv struct Toggle: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("UIButton"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 100, 32));
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					btn, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -169,7 +169,7 @@ pub mv struct Toggle: Control {
 		}
 		#if META.arch == "c" && META.platform == "ios" {
 			#raw {
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					(id)self->handle, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -178,7 +178,7 @@ pub mv struct Toggle: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
 			#raw("c") {
-				((void(*)(id, SEL, unsigned long, id, id))objc_msgSend)(
+				((void(*)(id, SEL, unsigned long long, id, id))objc_msgSend)(
 					(id)self->handle, sel_registerName("setTitle:forState:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), title.ptr),
@@ -193,14 +193,14 @@ pub mv struct Toggle: Control {
 	pub func set_checked = (self, bool checked) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setState:"),
 					checked ? 1 : 0); // NSControlStateValueOn = 1, Off = 0
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setState:"),
 					checked ? 1 : 0); // NSControlStateValueOn = 1, Off = 0
 			}
@@ -225,14 +225,14 @@ pub mv struct Toggle: Control {
 	pub func is_checked = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				long state = ((long(*)(id, SEL))objc_msgSend)(
+				long long state = ((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("state"));
 				return state == 1; // NSControlStateValueOn = 1
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				long state = ((long(*)(id, SEL))objc_msgSend)(
+				long long state = ((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("state"));
 				return state == 1; // NSControlStateValueOn = 1
 			}

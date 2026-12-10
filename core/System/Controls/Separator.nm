@@ -24,7 +24,7 @@ pub mv struct Separator: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSBox"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 4));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					sep, sel_registerName("setBoxType:"), 2); // NSBoxSeparator = 2
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -39,7 +39,7 @@ pub mv struct Separator: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSBox"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 200, 4));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					sep, sel_registerName("setBoxType:"), 2); // NSBoxSeparator = 2
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -99,13 +99,13 @@ pub mv struct Separator: Control {
 	pub func box_type = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("boxType"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)(
+				return (int)((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("boxType"));
 			}
 		}

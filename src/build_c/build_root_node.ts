@@ -201,7 +201,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 			status.code += `${declaration}
 {
     nomen_string args[${length}] = { ${arg_array} };
-    long total = pattern.len - ${2 * length};
+    long long total = pattern.len - ${2 * length};
     for (int i = 0; i < ${length}; i++) total += args[i].len;
     char *str = (char *)malloc((size_t)total + 1);
     char *dst = str;
@@ -219,7 +219,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
         }
     }
     *dst = 0;
-    return (nomen_string){ str, (long)(dst - str) };
+    return (nomen_string){ str, (long long)(dst - str) };
 }
 `;
 		}
@@ -259,7 +259,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 		status.code += `${declaration.replace(/^nomen_string /, "static nomen_string ")}\n`;
 		status.code += `{\n`;
 		status.code += `    const char *ptrs[${arity}];\n`;
-		status.code += `    long lens[${arity}];\n`;
+		status.code += `    long long lens[${arity}];\n`;
 		for (const n of range) {
 			const k = kinds[n];
 			const arg = `arg${n + 1}`;
@@ -290,7 +290,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 				status.code += `    }\n`;
 			}
 		}
-		status.code += `    long total = pattern.len - ${2 * arity};\n`;
+		status.code += `    long long total = pattern.len - ${2 * arity};\n`;
 		for (const n of range) status.code += `    total += lens[${n}];\n`;
 		status.code += `    char *str = (char *)malloc((size_t)total + 1);\n`;
 		status.code += `    char *dst = str;\n`;
@@ -308,7 +308,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 		status.code += `        }\n`;
 		status.code += `    }\n`;
 		status.code += `    *dst = 0;\n`;
-		status.code += `    return (nomen_string){ str, (long)(dst - str) };\n`;
+		status.code += `    return (nomen_string){ str, (long long)(dst - str) };\n`;
 		status.code += `}\n`;
 	}
 }

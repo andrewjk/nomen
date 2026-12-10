@@ -21,7 +21,7 @@ pub mv struct Switch: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSSwitch"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 40, 22));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					sw, sel_registerName("setState:"), 0); // NSControlStateValueOff = 0
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -36,7 +36,7 @@ pub mv struct Switch: Control {
 					((id(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSSwitch"), sel_registerName("alloc")),
 					sel_registerName("initWithFrame:"),
 					((CGRect(*)(double, double, double, double))CGRectMake)(0, 0, 40, 22));
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					sw, sel_registerName("setState:"), 0); // NSControlStateValueOff = 0
 				id contentView = ((id(*)(id, SEL))objc_msgSend)(
 					(id)window->handle, sel_registerName("contentView"));
@@ -118,14 +118,14 @@ pub mv struct Switch: Control {
 	pub func set_checked = (self, bool checked) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setState:"),
 					checked ? 1 : 0); // NSControlStateValueOn = 1, Off = 0
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				((void(*)(id, SEL, long))objc_msgSend)(
+				((void(*)(id, SEL, long long))objc_msgSend)(
 					(id)self->handle, sel_registerName("setState:"),
 					checked ? 1 : 0); // NSControlStateValueOn = 1, Off = 0
 			}
@@ -150,14 +150,14 @@ pub mv struct Switch: Control {
 	pub func is_checked = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				long state = ((long(*)(id, SEL))objc_msgSend)(
+				long long state = ((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("state"));
 				return state == 1; // NSControlStateValueOn = 1
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				long state = ((long(*)(id, SEL))objc_msgSend)(
+				long long state = ((long long(*)(id, SEL))objc_msgSend)(
 					(id)self->handle, sel_registerName("state"));
 				return state == 1; // NSControlStateValueOn = 1
 			}

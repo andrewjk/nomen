@@ -130,7 +130,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				// `name[i]` and `_name_len`.
 				let decl = "";
 				if (p.is_variadic) {
-					decl += `long _${p.name}_len, `;
+					decl += `long long _${p.name}_len, `;
 				}
 				decl += c_param_decl(p.type, p.name, status, {
 					is_ref: p.is_ref || p.type.is_ref,
@@ -1591,7 +1591,7 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 				(field_struct.functions.find((f) => f.name === "#destroy") ||
 					struct_needs_auto_destroy(field_struct, status))
 			) {
-				status.code += `for (long _i = 0; _i < ${arr_len}; _i++) { ${field_struct.name}_destroy(&self->${field.name}[_i]); }\n`;
+				status.code += `for (long long _i = 0; _i < ${arr_len}; _i++) { ${field_struct.name}_destroy(&self->${field.name}[_i]); }\n`;
 			}
 			continue;
 		}

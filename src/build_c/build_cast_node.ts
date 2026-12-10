@@ -155,7 +155,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		status.code +=
 			`; (${c_type(node.target_type.name)})(${f} != ${f} ? 0L : ` +
 			`${f} >= 9223372036854775807.0 ? 9223372036854775807L : ` +
-			`${f} <= -9223372036854775808.0 ? (-9223372036854775807L - 1) : (long)${f}); })`;
+			`${f} <= -9223372036854775808.0 ? (-9223372036854775807L - 1) : (long long)${f}); })`;
 		return;
 	}
 

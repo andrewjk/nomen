@@ -160,7 +160,7 @@ pub mv struct Text: Control {
 					(id)self->handle, sel_registerName("stringValue"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -169,7 +169,7 @@ pub mv struct Text: Control {
 					(id)self->handle, sel_registerName("stringValue"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -178,7 +178,7 @@ pub mv struct Text: Control {
 					(id)self->handle, sel_registerName("text"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "ios" {
@@ -187,7 +187,7 @@ pub mv struct Text: Control {
 					(id)self->handle, sel_registerName("text"));
 				const char *cstr = ((const char*(*)(id, SEL))objc_msgSend)(
 					str, sel_registerName("UTF8String"));
-				return (nomen_string){ strdup(cstr), (long)strlen(cstr) };
+				return (nomen_string){ strdup(cstr), (long long)strlen(cstr) };
 			}
 		}
 	}

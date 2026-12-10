@@ -1597,7 +1597,7 @@ function build_declaration(
 					// param's inline stores).
 					status.code += `memcpy((char *)${safe_name} + sizeof(struct Array_${elem_name}), (struct Array_${elem_name} **)((char *)${src_name} + sizeof(struct Array_${elem_name})), ${count}L * sizeof(struct Array_${elem_name} *));\n`;
 				} else if (elem_name === "string") {
-					status.code += `{ nomen_string* _dst = (nomen_string*)((char *)${safe_name} + sizeof(struct Array_string)); nomen_string* _src = ${src_name}; for (long _i = 0; _i < ${count}L; _i++) { _dst[_i] = nomen_str_dup(_src[_i]); } }\n`;
+					status.code += `{ nomen_string* _dst = (nomen_string*)((char *)${safe_name} + sizeof(struct Array_string)); nomen_string* _src = ${src_name}; for (long long _i = 0; _i < ${count}L; _i++) { _dst[_i] = nomen_str_dup(_src[_i]); } }\n`;
 				} else {
 					status.code += `memcpy((char *)${safe_name} + sizeof(struct Array_${elem_name}), ${src_name}, ${count}L * sizeof(${elem_c}));\n`;
 				}
@@ -1869,7 +1869,7 @@ function build_declaration(
 						if (status.class_vars?.has(val_value)) {
 							status.suppress_dereference = true;
 						}
-						status.code += `(long)`;
+						status.code += `(long long)`;
 						emit_init_value(node.value, nir_init, status);
 						status.suppress_dereference = false;
 					} else {

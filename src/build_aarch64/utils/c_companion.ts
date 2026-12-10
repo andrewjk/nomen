@@ -94,8 +94,8 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	// The fat-string/view value types shared with the asm side (a 16-byte
 	// composite rides a register pair per AAPCS64, matching the compiler's
 	// pair ABI).
-	out += `typedef struct { void* ptr; long len; } nomen_view;\n`;
-	out += `typedef struct { char* ptr; long len; } nomen_string;\n`;
+	out += `typedef struct { void* ptr; long long len; } nomen_view;\n`;
+	out += `typedef struct { char* ptr; long long len; } nomen_string;\n`;
 	// Standard libc headers commonly needed by companion function bodies.
 	// These are included at file scope (not inside function bodies) because
 	// headers defining types (e.g. regex.h's regex_t) are guarded and only

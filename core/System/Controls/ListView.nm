@@ -39,14 +39,14 @@ pub mv struct ListView: Control {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw("file") {
 				static char **g_list_rows = 0;
-				static long g_list_count = 0;
-				static long g_list_cap = 0;
+				static long long g_list_count = 0;
+				static long long g_list_cap = 0;
 				static id g_list_delegate = 0;
 
 				// Append a NUL-terminated copy of `text`; returns the new count.
-				static long nomen_list_append(const char *text) {
+				static long long nomen_list_append(const char *text) {
 					if (g_list_count == g_list_cap) {
-						long cap = g_list_cap ? g_list_cap * 2 : 16;
+						long long cap = g_list_cap ? g_list_cap * 2 : 16;
 						char **rows = (char **)realloc(g_list_rows, (size_t)(cap * sizeof(char *)));
 						if (!rows) return g_list_count;
 						g_list_rows = rows;
@@ -58,26 +58,26 @@ pub mv struct ListView: Control {
 				}
 
 				// Free row `index`, shifting the tail left.
-				static void nomen_list_remove_at(long index) {
+				static void nomen_list_remove_at(long long index) {
 					if (index < 0 || index >= g_list_count) return;
 					free(g_list_rows[index]);
-					for (long i = index; i + 1 < g_list_count; i++) {
+					for (long long i = index; i + 1 < g_list_count; i++) {
 						g_list_rows[i] = g_list_rows[i + 1];
 					}
 					g_list_count -= 1;
 				}
 
 				static void nomen_list_clear_rows(void) {
-					for (long i = 0; i < g_list_count; i++) free(g_list_rows[i]);
+					for (long long i = 0; i < g_list_count; i++) free(g_list_rows[i]);
 					g_list_count = 0;
 				}
 
-				static long nomen_list_number_of_rows(id self, SEL cmd, id tv) {
+				static long long nomen_list_number_of_rows(id self, SEL cmd, id tv) {
 					(void)self; (void)cmd; (void)tv;
 					return g_list_count;
 				}
 
-				static id nomen_list_object_value(id self, SEL cmd, id tv, id col, long row) {
+				static id nomen_list_object_value(id self, SEL cmd, id tv, id col, long long row) {
 					(void)self; (void)cmd; (void)tv; (void)col;
 					const char *text = (row < 0 || row >= g_list_count) ? "" : g_list_rows[row];
 					return ((id(*)(id, SEL, const char*))objc_msgSend)(
@@ -116,14 +116,14 @@ pub mv struct ListView: Control {
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c", "file") {
 				static char **g_list_rows = 0;
-				static long g_list_count = 0;
-				static long g_list_cap = 0;
+				static long long g_list_count = 0;
+				static long long g_list_cap = 0;
 				static id g_list_delegate = 0;
 
 				// Append a NUL-terminated copy of `text`; returns the new count.
-				static long nomen_list_append(const char *text) {
+				static long long nomen_list_append(const char *text) {
 					if (g_list_count == g_list_cap) {
-						long cap = g_list_cap ? g_list_cap * 2 : 16;
+						long long cap = g_list_cap ? g_list_cap * 2 : 16;
 						char **rows = (char **)realloc(g_list_rows, (size_t)(cap * sizeof(char *)));
 						if (!rows) return g_list_count;
 						g_list_rows = rows;
@@ -135,26 +135,26 @@ pub mv struct ListView: Control {
 				}
 
 				// Free row `index`, shifting the tail left.
-				static void nomen_list_remove_at(long index) {
+				static void nomen_list_remove_at(long long index) {
 					if (index < 0 || index >= g_list_count) return;
 					free(g_list_rows[index]);
-					for (long i = index; i + 1 < g_list_count; i++) {
+					for (long long i = index; i + 1 < g_list_count; i++) {
 						g_list_rows[i] = g_list_rows[i + 1];
 					}
 					g_list_count -= 1;
 				}
 
 				static void nomen_list_clear_rows(void) {
-					for (long i = 0; i < g_list_count; i++) free(g_list_rows[i]);
+					for (long long i = 0; i < g_list_count; i++) free(g_list_rows[i]);
 					g_list_count = 0;
 				}
 
-				static long nomen_list_number_of_rows(id self, SEL cmd, id tv) {
+				static long long nomen_list_number_of_rows(id self, SEL cmd, id tv) {
 					(void)self; (void)cmd; (void)tv;
 					return g_list_count;
 				}
 
-				static id nomen_list_object_value(id self, SEL cmd, id tv, id col, long row) {
+				static id nomen_list_object_value(id self, SEL cmd, id tv, id col, long long row) {
 					(void)self; (void)cmd; (void)tv; (void)col;
 					const char *text = (row < 0 || row >= g_list_count) ? "" : g_list_rows[row];
 					return ((id(*)(id, SEL, const char*))objc_msgSend)(
@@ -207,7 +207,7 @@ pub mv struct ListView: Control {
 					sel_registerName("initWithIdentifier:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "main"));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
 				((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("addTableColumn:"), col);
 				((void(*)(id, SEL))objc_msgSend)(col, sel_registerName("release"));
 				if (!g_list_delegate) {
@@ -245,7 +245,7 @@ pub mv struct ListView: Control {
 					sel_registerName("initWithIdentifier:"),
 					((id(*)(id, SEL, const char*))objc_msgSend)(
 						(id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "main"));
-				((void(*)(id, SEL, unsigned long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
+				((void(*)(id, SEL, unsigned long long))objc_msgSend)(col, sel_registerName("setResizingMask:"), 2UL);
 				((void(*)(id, SEL, id))objc_msgSend)(tv, sel_registerName("addTableColumn:"), col);
 				((void(*)(id, SEL))objc_msgSend)(col, sel_registerName("release"));
 				if (!g_list_delegate) {
@@ -310,7 +310,7 @@ pub mv struct ListView: Control {
 	pub func set_row = (self, int index, string text) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				if (index < 0 || (long)index >= g_list_count) return;
+				if (index < 0 || (long long)index >= g_list_count) return;
 				free(g_list_rows[index]);
 				g_list_rows[index] = strdup(text.ptr);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
@@ -318,7 +318,7 @@ pub mv struct ListView: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				if (index < 0 || (long)index >= g_list_count) return;
+				if (index < 0 || (long long)index >= g_list_count) return;
 				free(g_list_rows[index]);
 				g_list_rows[index] = strdup(text.ptr);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
@@ -342,13 +342,13 @@ pub mv struct ListView: Control {
 	pub func remove_row = (self, int index) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				nomen_list_remove_at((long)index);
+				nomen_list_remove_at((long long)index);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				nomen_list_remove_at((long)index);
+				nomen_list_remove_at((long long)index);
 				((void(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("reloadData"));
 			}
 		}
@@ -426,16 +426,16 @@ pub mv struct ListView: Control {
 	pub func row = (self, int index, out string) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				const char *text = ((index < 0 || (long)index >= g_list_count) || !g_list_rows[index])
+				const char *text = ((index < 0 || (long long)index >= g_list_count) || !g_list_rows[index])
 					? "" : g_list_rows[index];
-				return (nomen_string){ strdup(text), (long)strlen(text) };
+				return (nomen_string){ strdup(text), (long long)strlen(text) };
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				const char *text = ((index < 0 || (long)index >= g_list_count) || !g_list_rows[index])
+				const char *text = ((index < 0 || (long long)index >= g_list_count) || !g_list_rows[index])
 					? "" : g_list_rows[index];
-				return (nomen_string){ strdup(text), (long)strlen(text) };
+				return (nomen_string){ strdup(text), (long long)strlen(text) };
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -458,12 +458,12 @@ pub mv struct ListView: Control {
 	pub func selected_row = (self, out int) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				return (int)((long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				return (int)((long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
+				return (int)((long long(*)(id, SEL))objc_msgSend)((id)self->table, sel_registerName("selectedRow"));
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -493,14 +493,14 @@ pub mv struct ListView: Control {
 	pub func take_select = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->table);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->table);
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				extern long nomen_select_take(unsigned long long);
-				return (long)nomen_select_take((unsigned long long)self->table);
+				extern long long nomen_select_take(unsigned long long);
+				return (long long)nomen_select_take((unsigned long long)self->table);
 			}
 		}
 		#if META.arch == "c" && META.platform == "ios" {
@@ -523,9 +523,9 @@ pub mv struct ListView: Control {
 	pub func select_row = (self, int index) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
-				id indexes = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id indexes = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					(id)objc_getClass("NSIndexSet"), sel_registerName("indexSetWithIndex:"),
-					index < 0 ? 0UL : (unsigned long)index);
+					index < 0 ? 0UL : (unsigned long long)index);
 				((void(*)(id, SEL, id, BOOL))objc_msgSend)(
 					(id)self->table, sel_registerName("selectRowIndexes:byExtendingSelection:"),
 					indexes, 0);
@@ -533,9 +533,9 @@ pub mv struct ListView: Control {
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
 			#raw("c") {
-				id indexes = ((id(*)(id, SEL, unsigned long))objc_msgSend)(
+				id indexes = ((id(*)(id, SEL, unsigned long long))objc_msgSend)(
 					(id)objc_getClass("NSIndexSet"), sel_registerName("indexSetWithIndex:"),
-					index < 0 ? 0UL : (unsigned long)index);
+					index < 0 ? 0UL : (unsigned long long)index);
 				((void(*)(id, SEL, id, BOOL))objc_msgSend)(
 					(id)self->table, sel_registerName("selectRowIndexes:byExtendingSelection:"),
 					indexes, 0);

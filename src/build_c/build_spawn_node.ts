@@ -422,7 +422,7 @@ static int __nomen_future_timedwait(struct nomen_future *f, long long deadline_m
 	// deadline_ms already is one (the generated code builds now + timeout).
 	struct timespec ts;
 	ts.tv_sec = (time_t)(deadline_ms / 1000);
-	ts.tv_nsec = (long)((deadline_ms % 1000) * 1000000);
+	ts.tv_nsec = (long long)((deadline_ms % 1000) * 1000000);
 	while (!f->done) {
 		if (__nomen_cancelled()) {
 			pthread_mutex_unlock(&f->mu);
@@ -499,8 +499,8 @@ static void *__nomen_pool_worker(void *arg) {
 	// steal bookkeeping on this stack. The worker loop never runs on a
 	// coroutine stack, so these thread-locals are safe to touch here.
 	int self = (int)(intptr_t)arg;
-	unsigned long seen[NOMEN_RUNQ_MAX];
-	for (int i = 0; i < NOMEN_RUNQ_MAX; i++) seen[i] = (unsigned long)-1;
+	unsigned long long seen[NOMEN_RUNQ_MAX];
+	for (int i = 0; i < NOMEN_RUNQ_MAX; i++) seen[i] = (unsigned long long)-1;
 	__nomen_worker_index = self;
 	__nomen_steal_seen = seen;
 	int watch = 0;  // watch periods left while this worker is the watcher
@@ -711,7 +711,7 @@ struct nomen_detached_start {
 // Daemons still running. main's exit path checks it (__nomen_daemon_exit)
 // before its scope-exit frees: a live daemon may still be reading a global
 // (or anything else main owns) that those frees would release under it.
-static long __nomen_detached_live = 0;
+static long long __nomen_detached_live = 0;
 static void *__nomen_detached_run(void *p) {
 	struct nomen_detached_start *d = (struct nomen_detached_start *)p;
 	__nomen_current_cancel_flag = NULL;
