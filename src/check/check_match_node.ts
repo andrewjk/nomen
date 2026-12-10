@@ -4,6 +4,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
 import { is_block_node } from "../nodes/check_node_type.ts";
+import type FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -110,7 +111,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// the join's dup is the correct copy contract. Conservative: one binding
 	// per case, yielded directly.
 	if (!match_node.from_try && scrutinee_is_owned_temp(match_node)) {
-		mark_moved_out_case_bindings(match_node);
+		mark_moved_out_case_bindings(match_node, status);
 	}
 
 	// ERRORS_PLAN stage 5: flat error arms (`.notfound`, `LoadError.timeout`,
@@ -554,13 +555,20 @@ function scrutinee_is_owned_temp(node: { value: BaseNode }): boolean {
  * yielded by a single bare `let`/`return` statement — anything else keeps
  * the (freeing) copy contract.
  */
-function mark_moved_out_case_bindings(match_node: MatchNode): void {
+function mark_moved_out_case_bindings(match_node: MatchNode, status: CheckStatus): void {
+	// A `return v` in a `T ! E` function doesn't hand `v` over as-is: the
+	// return wraps it in the Result's `.ok`, whose constructor takes its own
+	// copy. Moving the payload out would leave the original with no owner,
+	// so such an arm leaves it to the scrutinee temp's reclaim.
+	const func = status.stack.findLast((n) => n.node_type === "func") as FunctionNode | undefined;
+	const returns_result = !!func?.returns_result;
 	for (const arm of match_node.cases) {
 		if (arm.params?.length !== 1) continue;
 		const param = arm.params[0];
 		const statements = arm.branch.statements;
 		if (statements.length !== 1) continue;
 		const statement = statements[0];
+		if (statement.node_type === "return" && returns_result) continue;
 		const yielded =
 			statement.node_type === "let" || statement.node_type === "return"
 				? (statement as { value?: BaseNode }).value
