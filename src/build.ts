@@ -64,6 +64,7 @@ import { reset_inline_counter } from "./build_aarch64/build_inline_method.ts";
 import { reset_label_counter as reset_match_label_counter } from "./build_aarch64/build_match_node.ts";
 import build_aarch64_node from "./build_aarch64/build_node.ts";
 import { reset_string_counter as reset_op_string_counter } from "./build_aarch64/build_operation_node.ts";
+import { reset_static_literal_counter } from "./build_aarch64/build_return_node.ts";
 import { ensure_concurrency_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
 import { ensure_weak_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
 import { reset_label_counter as reset_switch_label_counter } from "./build_aarch64/build_switch_node.ts";
@@ -88,6 +89,7 @@ import type BuildStatus from "./build_c/BuildStatus.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
+import { A64_LIT_END, A64_LIT_SECTION, A64_LIT_START } from "./build_common/static_lit.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
 import build_js from "./build_js/build_js.ts";
@@ -234,6 +236,7 @@ export default function build(
 		install_asm_code_buffer(status);
 		reset_value_string_counter();
 		reset_op_string_counter();
+		reset_static_literal_counter();
 		reset_if_label_counter();
 		reset_for_label_counter();
 		reset_while_label_counter();
@@ -306,6 +309,13 @@ export default function build(
 			for (const [label, value] of status.strings) {
 				status.code += `${label}: .asciz ${escape_asciz(value)}\n`;
 			}
+		}
+		if (status.static_literals && status.static_literals.size > 0) {
+			status.code += `\n${A64_LIT_SECTION}\n`;
+			for (const [label, value] of status.static_literals) {
+				status.code += `${label}: .asciz ${escape_asciz(value)}\n`;
+			}
+			status.code += `.text\n`;
 		}
 		if (status.float_literals && status.float_literals.size > 0) {
 			status.code += "\n.p2align 2\n";
@@ -1118,6 +1128,15 @@ export default function build(
 			`\tr.ptr[s.len] = 0;\n` +
 			`\treturn r;\n` +
 			`}\n` +
+			// A literal returned through a plain `out` (see
+			// C_STATIC_LIT_RUNTIME): its bytes in the literal section, which
+			// frees skip — or a copy where there is no such section.
+			`#if defined(__APPLE__)\n` +
+			`#define NOMEN_RET_LIT(s, n) ({ static const char _nomen_rl[] NOMEN_LIT_SECTION = s; ` +
+			`(nomen_string){ (char *)_nomen_rl, (long)(n) }; })\n` +
+			`#else\n` +
+			`#define NOMEN_RET_LIT(s, n) nomen_str_dup(nomen_str_lit(s, n))\n` +
+			`#endif\n` +
 			status.code;
 		if (options.audit) {
 			// Route the C backend through audit_runtime.c (the same runtime
@@ -1354,6 +1373,30 @@ const C_ALLOCATOR_CALL_RE = new RegExp(
 );
 
 /**
+ * Returned string literals (`func name = (out string) { return "rex" }`).
+ * A plain `out` result is owned, so the caller frees it; rather than copy
+ * the literal on every call, the return emits its bytes into the
+ * `__nomen_lit` section and every free skips a pointer inside that section,
+ * the way it skips the empty buffer. The linker's section bounds cover the
+ * whole program (every object's contribution). The section is read-only:
+ * `String.set` copies such a string before writing (NOMEN_IS_STATIC_LIT).
+ * Mach-O only for now; elsewhere NOMEN_RET_LIT copies, as before.
+ */
+export const C_STATIC_LIT_RUNTIME =
+	`#if defined(__APPLE__)\n` +
+	`extern char nomen_lit_start[] __asm("section$start$__DATA_CONST$__nomen_lit");\n` +
+	`extern char nomen_lit_end[] __asm("section$end$__DATA_CONST$__nomen_lit");\n` +
+	`#define NOMEN_IS_STATIC_LIT(p) ((char *)(p) >= nomen_lit_start && (char *)(p) < nomen_lit_end)\n` +
+	`#define NOMEN_LIT_AVAIL(p) ((unsigned long)(nomen_lit_end - (char *)(p)))\n` +
+	`#define NOMEN_LIT_SECTION __attribute__((section("__DATA_CONST,__nomen_lit")))\n` +
+	`#else\n` +
+	`#define NOMEN_IS_STATIC_LIT(p) 0\n` +
+	`#define NOMEN_LIT_AVAIL(p) 0UL\n` +
+	`#endif\n` +
+	// String.set's copy-on-write test (a `foreign func` in String.nm).
+	`static inline int nomen_is_static_lit(void *p) { return NOMEN_IS_STATIC_LIT(p); }\n`;
+
+/**
  * The shared empty-string buffer. An owned empty string (`nomen_str_dup` of a
  * length-0 string) points here instead of at a fresh 1-byte allocation: `""`
  * can't be `{ NULL, 0 }`, because a null pointer is the in-band null of
@@ -1368,15 +1411,25 @@ export const C_EMPTY_STRING_RUNTIME =
 	`#ifndef NOMEN_EMPTY_STR\n#define NOMEN_EMPTY_STR\n` +
 	`#if defined(_WIN32)\n__declspec(selectany) char nomen_empty_buf[1] = {0};\n` +
 	`#else\n__attribute__((weak, visibility("hidden"))) char nomen_empty_buf[1] = {0};\n#endif\n` +
+	C_STATIC_LIT_RUNTIME +
 	// Parenthesized declarators: route_c_frees must not rewrite these
 	// (or the helpers' own calls) into the helpers themselves.
 	`void (free)(void *);\n` +
 	`void *(realloc)(void *, unsigned long);\n` +
 	`void *(malloc)(unsigned long);\n` +
+	`void *(memcpy)(void *, const void *, unsigned long);\n` +
 	`static inline void nomen_free(void *p) {\n` +
-	`\tif (p != (void *)nomen_empty_buf) (free)(p);\n}\n` +
+	`\tif (p != (void *)nomen_empty_buf && !NOMEN_IS_STATIC_LIT(p)) (free)(p);\n}\n` +
 	`static inline void *nomen_realloc(void *p, unsigned long n) {\n` +
-	`\treturn p == (void *)nomen_empty_buf ? (malloc)(n) : (realloc)(p, n);\n}\n` +
+	`\tif (p == (void *)nomen_empty_buf) return (malloc)(n);\n` +
+	// A returned literal grows into a fresh buffer: copy what the section
+	// holds from it (at most n bytes; never past the section's end).
+	`\tif (NOMEN_IS_STATIC_LIT(p)) {\n` +
+	`\t\tunsigned long avail = NOMEN_LIT_AVAIL(p);\n` +
+	`\t\tvoid *q = (malloc)(n);\n` +
+	`\t\tif (q) (memcpy)(q, p, n < avail ? n : avail);\n` +
+	`\t\treturn q;\n\t}\n` +
+	`\treturn (realloc)(p, n);\n}\n` +
 	`#endif\n`;
 
 /** The aarch64 (Mach-O) twin of C_EMPTY_STRING_RUNTIME: the shared buffer
@@ -1391,12 +1444,43 @@ export const A64_EMPTY_STRING_RUNTIME =
 	`.private_extern _nomen_free\n.weak_definition _nomen_free\n` +
 	`_nomen_free:\n` +
 	`adrp x16, _nomen_empty_buf@PAGE\nadd x16, x16, _nomen_empty_buf@PAGEOFF\n` +
-	`cmp x0, x16\nb.eq 1f\nb _free\n1:\nret\n` +
+	`cmp x0, x16\nb.eq 1f\n` +
+	// A returned literal (C_STATIC_LIT_RUNTIME): inside the section, skip.
+	`adrp x16, ${A64_LIT_START}@PAGE\nadd x16, x16, ${A64_LIT_START}@PAGEOFF\n` +
+	`cmp x0, x16\nb.lo 2f\n` +
+	`adrp x16, ${A64_LIT_END}@PAGE\nadd x16, x16, ${A64_LIT_END}@PAGEOFF\n` +
+	`cmp x0, x16\nb.lo 1f\n` +
+	`2:\nb _free\n1:\nret\n` +
 	`.p2align 2\n` +
 	`.private_extern _nomen_realloc\n.weak_definition _nomen_realloc\n` +
 	`_nomen_realloc:\n` +
 	`adrp x16, _nomen_empty_buf@PAGE\nadd x16, x16, _nomen_empty_buf@PAGEOFF\n` +
-	`cmp x0, x16\nb.eq 1f\nb _realloc\n1:\nmov x0, x1\nb _malloc\n`;
+	`cmp x0, x16\nb.eq 1f\n` +
+	`adrp x16, ${A64_LIT_START}@PAGE\nadd x16, x16, ${A64_LIT_START}@PAGEOFF\n` +
+	`cmp x0, x16\nb.lo 2f\n` +
+	`adrp x16, ${A64_LIT_END}@PAGE\nadd x16, x16, ${A64_LIT_END}@PAGEOFF\n` +
+	`cmp x0, x16\nb.lo 3f\n` +
+	`2:\nb _realloc\n` +
+	`1:\nmov x0, x1\nb _malloc\n` +
+	// A returned literal grows into a fresh buffer holding its bytes (at
+	// most n, never past the section's end): x0 = old, x1 = n.
+	`3:\nstp x29, x30, [sp, #-32]!\nmov x29, sp\n` +
+	`sub x16, x16, x0\ncmp x1, x16\ncsel x16, x1, x16, lo\n` +
+	`stp x0, x16, [sp, #16]\n` +
+	`mov x0, x1\nbl _malloc\n` +
+	`cbz x0, 4f\n` +
+	`ldp x1, x2, [sp, #16]\nbl _memcpy\n` +
+	`4:\nldp x29, x30, [sp], #32\nret\n` +
+	// String.set's copy-on-write test (a `foreign func` in String.nm):
+	// whether x0 points into the returned-literal section.
+	`.p2align 2\n` +
+	`.private_extern _nomen_is_static_lit\n.weak_definition _nomen_is_static_lit\n` +
+	`_nomen_is_static_lit:\n` +
+	`adrp x16, ${A64_LIT_START}@PAGE\nadd x16, x16, ${A64_LIT_START}@PAGEOFF\n` +
+	`cmp x0, x16\nb.lo 1f\n` +
+	`adrp x16, ${A64_LIT_END}@PAGE\nadd x16, x16, ${A64_LIT_END}@PAGEOFF\n` +
+	`cmp x0, x16\ncset x0, lo\nret\n` +
+	`1:\nmov x0, #0\nret\n`;
 
 // A C string or character literal, a comment, or a free/realloc call. The
 // literals and comments are matched so their text is skipped: a user string

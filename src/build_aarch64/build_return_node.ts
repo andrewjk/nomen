@@ -87,6 +87,13 @@ import {
 import { emit_view_materialize_owned, is_view_value } from "./utils/view_value.ts";
 
 let return_val_counter = 0;
+// Labels of returned literals (Lnomen_rlit_N): assembler-local, so a
+// count per object never collides across objects.
+let static_literal_counter = 0;
+
+export function reset_static_literal_counter() {
+	static_literal_counter = 0;
+}
 
 function find_var_size(name: string, status: BuildStatus): number {
 	const decl = status.scoped_declarations?.find((d) => d.name === name);
@@ -862,12 +869,16 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		(node.value as ValueNode).value.endsWith('"')
 	) {
 		// Every `string` return is owned by the caller (the signature's
-		// contract) except a `ref out` function's borrow, so a literal path
-		// is copied into heap storage — the caller frees it.
+		// contract) except a `ref out` function's borrow. Rather than copy the
+		// literal, its bytes go in the returned-literal section, which every
+		// free skips (build_common/static_lit.ts): the caller owns a value it
+		// can free, at no cost. The len half (x1) is already set.
 		if (status.current_function_name && !returns_borrow_here(status)) {
-			// strdup the ptr half, keep the len half (x1 survives the call).
-			emit_strdup_string(status);
-			ensure_newline(status);
+			const label = `Lnomen_rlit_${static_literal_counter++}`;
+			status.static_literals ??= new Map();
+			status.static_literals.set(label, (node.value as ValueNode).value);
+			emit_asm(status, `adrp x0, ${label}@PAGE\n`);
+			emit_asm(status, `add x0, x0, ${label}@PAGEOFF\n`);
 			status.last_result_is_heap = true;
 		}
 	}

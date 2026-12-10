@@ -140,9 +140,37 @@ void *nomen_strdup_wrap(const char *s) {
 // so it coalesces with every program object's copy into one address.
 __attribute__((weak, visibility("hidden"))) char nomen_empty_buf[1] = {0};
 
+// Returned string literals (build.ts C_STATIC_LIT_RUNTIME) live in their own
+// section, never an allocation: a free skips them, a realloc copies them.
+#if defined(__APPLE__)
+extern char nomen_lit_start[] __asm("section$start$__DATA_CONST$__nomen_lit");
+extern char nomen_lit_end[] __asm("section$end$__DATA_CONST$__nomen_lit");
+static int audit_is_static_lit(void *p) {
+	return (char *)p >= nomen_lit_start && (char *)p < nomen_lit_end;
+}
+static unsigned long audit_lit_avail(void *p) {
+	return (unsigned long)(nomen_lit_end - (char *)p);
+}
+#else
+static int audit_is_static_lit(void *p) {
+	(void)p;
+	return 0;
+}
+static unsigned long audit_lit_avail(void *p) {
+	(void)p;
+	return 0;
+}
+#endif
+
 void *nomen_realloc_wrap(void *old_ptr, unsigned long size) {
 	// Growing an empty string allocates afresh: there is nothing to copy.
 	if (!old_ptr || old_ptr == (void *)nomen_empty_buf) return audit_alloc(size);
+	if (audit_is_static_lit(old_ptr)) {
+		unsigned long avail = audit_lit_avail(old_ptr);
+		void *ptr = audit_alloc(size);
+		if (ptr) memcpy(ptr, old_ptr, size < avail ? size : avail);
+		return ptr;
+	}
 	nomen_audit_header *header = audit_header(old_ptr);
 	if (!header || header->state != NOMEN_AUDIT_LIVE) {
 		audit_record_stale();
@@ -159,7 +187,7 @@ void *nomen_realloc_wrap(void *old_ptr, unsigned long size) {
 }
 
 void nomen_free_wrap(void *ptr) {
-	if (!ptr || ptr == (void *)nomen_empty_buf) return;
+	if (!ptr || ptr == (void *)nomen_empty_buf || audit_is_static_lit(ptr)) return;
 	nomen_audit_header *header = audit_header(ptr);
 	// Not a live wrapped block: a libc allocation, a static/BSS/rodata
 	// address, a pointer the allocator already recycled, or a block this

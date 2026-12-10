@@ -1577,6 +1577,22 @@ function build_assignment_inner(
 	if (node.left_value.node_type === "value") {
 		const name = (node.left_value as ValueNode).value;
 		const paramReg = status.function_param_regs?.get(name);
+		// `self = …` in a string method (`ref self` — a plain `self` is
+		// const): the slot holds the CALLER's string address, so the new
+		// (ptr, len) pair is stored through it, as a `ref string` param's is.
+		const self_slot = name === "self" ? status.stack_offsets?.get(name) : undefined;
+		if (
+			self_slot !== undefined &&
+			!paramReg &&
+			!node.operator &&
+			status.function_param_types?.get(name)?.name === "string"
+		) {
+			emit_rhs_value(node.right_value, nir_rhs, status);
+			ensure_newline(status);
+			emit_asm(status, `ldr x2, [x29, #${self_slot}]\n`);
+			emit_asm(status, `str x0, [x2]\nstr x1, [x2, #8]\n`);
+			return;
+		}
 
 		// STRUCT_PLAN_3 B4 — a trait-typed local's reassignment runs through
 		// the trait branch for every RHS shape (a class/conformer constructor,
