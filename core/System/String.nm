@@ -15,6 +15,9 @@ foreign func realloc = (uint64 address, int bytes, out uint64)
 foreign func free = (uint64 address)
 foreign func memcpy = (uint64 dst, uint64 src, int bytes, out uint64)
 foreign func memset = (uint64 dst, int value, int bytes, out uint64)
+// Whether an address is a returned literal's read-only bytes (the runtime's
+// returned-literal section; String.set copies such a string before writing).
+foreign func nomen_is_static_lit = (uint64 address, out bool)
 
 /**
  * A UTF-8 text string: a heap-owned, length-tracked sequence of bytes. `length` and indexes
@@ -166,6 +169,28 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 * `[0, length)`.
 	 **/
 	pub func set = (ref self, int index: index >= 0 && index < self.length, char value) {
+		// A literal returned through a plain `out` shares read-only bytes
+		// (build.ts C_STATIC_LIT_RUNTIME): copy it before the first write.
+		#if META.arch == "c" {
+			var shared = false
+			unsafe {
+				const bytes = self as ptr char
+				shared = nomen_is_static_lit(bytes as uint64)
+			}
+			if shared {
+				self = self.copy()
+			}
+		}
+		#if META.arch == "aarch64" {
+			var shared = false
+			unsafe {
+				const bytes = self as ptr char
+				shared = nomen_is_static_lit(bytes as uint64)
+			}
+			if shared {
+				self = self.copy()
+			}
+		}
 		unsafe {
 			(self as ptr char)[index] = value
 		}

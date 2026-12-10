@@ -1306,11 +1306,11 @@ string) { return self.label }` is rejected ("cannot copy 'string' out of
   "Returned Ownership" table says a plain `out` body may return a field and
   it is copied on the way out. `.copy()` works. Either let the return copy
   the field (both backends) or narrow the table.
-- Before `ref out`, aarch64 free functions returned a string literal or a
-  parameter without copying. They now copy it (plain `out` is owned), which
-  costs a malloc per call for helpers like `func name = (out string) { return
-"x" }`. A lint suggesting `ref out` can't help (nothing to borrow from);
-  interning literal returns would.
+- A literal returned through a plain `out` lives in the `__nomen_lit`
+  section, which frees skip (build.ts C_STATIC_LIT_RUNTIME). That needs
+  Mach-O's `section$start`/`section$end` symbols, so the C backend on
+  Linux/Windows still copies the literal per call. ELF has
+  `__start_<sec>`/`__stop_<sec>` for the same job.
 
 ## A `string[]` struct field with a literal default
 

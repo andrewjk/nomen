@@ -531,6 +531,9 @@ export default interface BuildStatus {
 	 */
 	current_nullable_call_flag?: string;
 	strings?: Map<string, string>;
+	/** aarch64: string literals returned through a plain `out`, by label —
+	 *  emitted into the returned-literal section (build_common/static_lit.ts). */
+	static_literals?: Map<string, string>;
 	float_literals?: Map<string, string>;
 	loop_labels?: { start: string; end: string; cleanup_depth?: number }[];
 	heap_cleanup_stack?: {

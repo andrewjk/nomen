@@ -795,7 +795,19 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			!!status.enums.find((e) => e.name === ret_type.name && e.has_associated_data) &&
 			node.value.node_type === "value" &&
 			(node.value as ValueNode).value === "0";
+		// A bare literal returned through a plain `out` keeps its bytes in
+		// the returned-literal section instead of being copied (build.ts
+		// C_STATIC_LIT_RUNTIME): the caller's free skips it.
+		let static_literal: string | undefined;
+		if (returns_string_literal && !returns_borrowed_string && !returns_borrow_var) {
+			const saved = begin_code_scratch(status);
+			emit_return_value(node.value, nir_value, status);
+			const built = end_code_scratch(status, saved);
+			const m = /^nomen_str_lit\(([\s\S]*), (\d+)\)$/.exec(built.trim());
+			if (m) static_literal = `NOMEN_RET_LIT(${m[1]}, ${m[2]})`;
+		}
 		if (
+			!static_literal &&
 			!returns_string_zero &&
 			!returns_view_value &&
 			(returns_borrowed_string || returns_string_literal || returns_borrow_var)
@@ -838,6 +850,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			status.code += `(${c_typedef_name(ret_type.name!)}){0}`;
 		} else if (returns_view_value) {
 			c_materialize_view_string(node.value, status);
+		} else if (static_literal) {
+			status.code += static_literal;
 		} else if (!nrvo_elided) {
 			// Return-side NRVO: the binding already constructed in
 			// `_return_val` (the NRVO declaration branch) — no value build, no
@@ -848,6 +862,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			status.code += `; nomen_view _v = { (void*)_p.ptr, _p.len }; _v; })`;
 		}
 		if (
+			!static_literal &&
 			!returns_string_zero &&
 			!returns_struct_zero &&
 			!returns_view_value &&
