@@ -1305,14 +1305,6 @@ runs even when `col > 0` is false (both native backends; C evaluates it inside
 the condition's statement expression before the `&&`). Harmless for pure
 calls, wrong for calls with side effects or preconditions (an index of -1).
 
-## `ref int` parameters: lost writes (aarch64) and arithmetic arguments (C)
-
-Found while writing System::Term (worked around there by dropping the `ref`
-param from `Terminal.extended_color`): on aarch64 some writes to a `ref int i`
-param inside a method never reach the caller (the `38;2;r;g;b` path and
-`var _ = self.extended_color(ref i)`), and on C `self.raw_param(i + 1)` with
-`i` a `ref int` emits `&(*i + 1L)`, a compile error (a local copy works).
-
 ## Global const arrays; local const arrays allocate per call
 
 A file-scope `const Array<int>` table is broken on both native backends (in

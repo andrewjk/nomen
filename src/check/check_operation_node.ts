@@ -760,6 +760,13 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		case "|":
 		case "^": {
 			op.type = left_type;
+			// `i + 1` with `ref int i` is a fresh int, not a reference: a
+			// `ref` on the shared operand type made a hoisted temp of it a
+			// pointer (`long *_param_0 = &(*i + 1L)` on C).
+			if (left_type?.is_ref) {
+				op.type = clone_type(left_type);
+				op.type.is_ref = false;
+			}
 			// A string concat/repeat (`"a" + b`, `s * n`) allocates a FRESH
 			// heap buffer — never static storage. The shared left_type above
 			// would carry a literal operand's `is_static` (and later checks

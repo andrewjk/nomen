@@ -1425,3 +1425,56 @@ d.row(2)
 		{ js: true },
 	);
 });
+
+test("a ref arg inside a loop's if arm reaches the loop variable", async () => {
+	// The loop-promotion walk skipped `if`/`switch` arms, so `i` sat in a
+	// register while the call wrote its slot (the write was lost). The C
+	// side typed `i + 1` as `ref int` and took the address of an rvalue.
+	const input = `
+mv struct Parser {
+	mv params = List<int>()
+
+	func param = (self, int at, out int) {
+		return self.params.at_or(at, -1)
+	}
+
+	func color = (self, ref int i, out int) {
+		const kind = self.param(i + 1)
+		if kind == 5 {
+			const n = self.param(i + 2)
+			i += 2
+			return n
+		}
+		return -1
+	}
+
+	func walk = (self, out int) {
+		var i = 0
+		var n = 0
+		while i < self.params.length {
+			const p = self.params.at_or(i, 0)
+			switch {
+				case p == 38 {
+					n += self.color(ref i)
+				}
+				case _ {
+					n += 100
+				}
+			}
+			if p == 48 {
+				n += self.color(ref i) * 1000
+			}
+			i += 1
+		}
+		return n * 10 + i
+	}
+}
+
+var p = Parser()
+for v of [1, 38, 5, 9, 48, 5, 7, 2] {
+	p.params.push(v)
+}
+Console.write_line("\\{p.walk()}")
+`;
+	await build_and_check_output(input, "ref_arg_in_loop_arm", "73098\n", false, { js: true });
+});

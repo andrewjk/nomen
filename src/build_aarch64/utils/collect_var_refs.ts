@@ -6,6 +6,54 @@ export interface VarRefInfo {
 }
 
 /**
+ * The node-typed children of a node. An `if` keeps its arms in
+ * `if_branch`/`else_branch` (BranchNodes), and a `switch`/`match` keeps its
+ * cases as plain `{ condition, branch, guard }` objects — both are walked,
+ * so a read, a `ref` argument or a redeclaration inside an arm is seen.
+ */
+const CHILD_KEYS = [
+	"value",
+	"left",
+	"right",
+	"condition",
+	"body",
+	"true_statements",
+	"false_statements",
+	"else_statements",
+	"statements",
+	"if_branch",
+	"else_branch",
+	"branch",
+	"cases",
+	"guard",
+	"match_value",
+	"update",
+	"list",
+	"item",
+	"args",
+	"left_value",
+	"right_value",
+	"target",
+	"index",
+];
+
+function child_nodes(n: any): BaseNode[] {
+	const out: BaseNode[] = [];
+	const add = (c: any): void => {
+		if (!c || typeof c !== "object") return;
+		if (c.node_type) out.push(c);
+		// A switch/match case: a plain object holding nodes.
+		else for (const key of ["condition", "guard", "branch"]) add(c[key]);
+	};
+	for (const key of CHILD_KEYS) {
+		const child = n[key];
+		if (Array.isArray(child)) for (const c of child) add(c);
+		else add(child);
+	}
+	return out;
+}
+
+/**
  * Collect all variable names declared (via `declare` nodes) within a subtree.
  * Used by the loop register allocator to avoid promoting variables that are
  * redeclared inside the loop body — their stack offset at promotion time
@@ -20,36 +68,7 @@ export function collect_declared_names(node: BaseNode): Set<string> {
 		if (n.node_type === "declare") {
 			if (any_n.name) names.add(any_n.name);
 		}
-		for (const key of [
-			"value",
-			"left",
-			"right",
-			"condition",
-			"body",
-			"true_statements",
-			"false_statements",
-			"else_statements",
-			"statements",
-			"update",
-			"list",
-			"item",
-			"args",
-			"left_value",
-			"right_value",
-			"target",
-			"index",
-		]) {
-			const child = any_n[key];
-			if (child && typeof child === "object") {
-				if (Array.isArray(child)) {
-					for (const c of child) {
-						if (c && typeof c === "object" && c.node_type) visit(c);
-					}
-				} else if (child.node_type) {
-					visit(child);
-				}
-			}
-		}
+		for (const child of child_nodes(any_n)) visit(child);
 	}
 
 	visit(node);
@@ -127,8 +146,8 @@ export default function collect_var_refs(node: BaseNode): Map<string, VarRefInfo
 			case "if": {
 				const ifn = n as any;
 				visit(ifn.condition);
-				for (const s of ifn.statements || []) visit(s);
-				for (const e of ifn.else_statements || []) visit(e);
+				visit(ifn.if_branch);
+				visit(ifn.else_branch);
 				break;
 			}
 			case "while": {
@@ -176,38 +195,7 @@ export default function collect_var_refs(node: BaseNode): Map<string, VarRefInfo
 			}
 			default: {
 				const any_n = n as any;
-				for (const key of [
-					"value",
-					"left",
-					"right",
-					"condition",
-					"body",
-					"true_statements",
-					"false_statements",
-					"else_statements",
-					"statements",
-					"update",
-					"list",
-					"item",
-					"args",
-					"left_value",
-					"right_value",
-					"target",
-					"index",
-				]) {
-					const child = any_n[key];
-					if (child && typeof child === "object") {
-						if (Array.isArray(child)) {
-							for (const c of child) {
-								if (c && typeof c === "object" && c.node_type) {
-									visit(c);
-								}
-							}
-						} else if (child.node_type) {
-							visit(child);
-						}
-					}
-				}
+				for (const child of child_nodes(any_n)) visit(child);
 				break;
 			}
 		}
