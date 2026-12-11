@@ -2,7 +2,7 @@ import { has_copy_protocol } from "../../build_common/copy_protocol.ts";
 import { owned_fixed_string_array_length } from "../../build_common/destroy_analysis.ts";
 import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { direct_string_fields } from "../../build_common/has_string_fields.ts";
-import { is_load_deep_copy_container, mono_struct_name } from "../../build_common/mono_name.ts";
+import { mono_struct_name } from "../../build_common/mono_name.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -209,26 +209,37 @@ function struct_copy_ctor_args(struct: StructNode): string[] | null {
 }
 
 /**
- * The element type args of a mv-container type (`List<T>` / `Buffer<T>` /
- * `Set<T>` / `Map<K,V>`), in either spelling: the generic annotation
+ * The type args of an instantiated library container whose template declares
+ * `Copyable` (List, StableList, Buffer, Set, Map...): its `copy` deep-copies
+ * every stored value through that value's own copy, so the container copies
+ * exactly when each argument does. Either spelling: the generic annotation
  * (`Map<string, int>` — type_args on the type, the shape seen by the derive
  * pre-pass which runs before per-field mono rewriting) or the monomorphized
  * name (`Map_string_int` — the registered mono carries the flattened args).
- * Undefined for non-container types.
+ * The template is read, not the mono: a mono drops `Copyable` when an
+ * argument blocks the copy, and that argument is what decides here.
+ * Undefined for any other type.
  */
 function container_element_args(type: Type, status: CheckStatus): Type[] | undefined {
 	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) {
 		return undefined;
 	}
+	const generic = (name: string | undefined): StructNode | undefined =>
+		name ? status.structs.find((s) => s.name === name && s.is_generic) : undefined;
+	let template: StructNode | undefined;
+	let args: Type[] | undefined;
 	if (type.type_args?.length) {
-		if (["List", "Buffer", "Set", "Map"].includes(type.name)) return type.type_args;
+		template = generic(type.name);
+		args = type.type_args;
+	} else {
+		const mono = status.structs.find((s) => s.name === type.name && !s.is_generic);
+		template = generic(mono?.generic_name);
+		args = mono?.source_type_args;
+	}
+	if (!template?.is_library || !template.traits.includes("Copyable") || !args?.length) {
 		return undefined;
 	}
-	const mono = status.structs.find((s) => s.name === type.name && !s.is_generic);
-	if (mono && is_load_deep_copy_container(mono.name) && mono.source_type_args?.length) {
-		return mono.source_type_args;
-	}
-	return undefined;
+	return args;
 }
 
 /**
@@ -302,11 +313,7 @@ function element_copyable(
 ): boolean {
 	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
 	if (type.name === "string") return true;
-	if (type.name === "List" && type.type_args?.length === 1) {
-		return element_copyable(type.type_args[0], status, visited);
-	}
-	// Buffer/Set/Map elements (either spelling) follow the same per-element
-	// contract as List.
+	// A nested container copies when each of its own arguments does.
 	const elem_args = container_element_args(type, status);
 	if (elem_args) return elem_args.every((arg) => element_copyable(arg, status, visited));
 	const nested = status.structs.find((s) => s.name === type.name);
@@ -365,7 +372,7 @@ function ctor_arg_deep_copy(type: Type, status: CheckStatus): boolean {
 	if (type.name === "string") return false;
 	if (is_box_type(type.name, status.structs)) return false;
 	const mono_name = mono_struct_name(type, status);
-	if (is_load_deep_copy_container(mono_name)) return false;
+	if (container_element_args(type, status)) return false;
 	const nested = status.structs.find(
 		(s) => s.name === mono_name && !s.is_simple_type && !s.is_class && !s.is_generic,
 	);
