@@ -331,6 +331,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// O(accumulated file) — the whole-file scans made builds quadratic.
 	// The body rejoins the outer text with a single O(1) rope append.
 	const old_code = status.code;
+	const old_local_data_labels = status.local_data_labels;
+	status.local_data_labels = undefined;
 	status.code = "";
 
 	// A `view T` return is a (ptr, len) pair in x0/x1 — never a sret struct,
@@ -1621,6 +1623,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	emit_asm(status, `ret\n`);
 
 	status.code = peephole_optimize(status.code);
+	rename_local_data_labels(status, label_name);
+	status.local_data_labels = old_local_data_labels;
 
 	if (is_nested) {
 		if (status.function_data) {
@@ -1744,5 +1748,19 @@ function emit_ref_param_entry_dups(node: FunctionNode, status: BuildStatus) {
 			if (!status.heap_string_fields) status.heap_string_fields = new Set<string>();
 			status.heap_string_fields.add(`${param.name}.${field}`);
 		}
+	}
+}
+
+/**
+ * Give the function's local static arrays (status.local_data_labels) a label
+ * of their own — `<function>__<name>` — in its text and its pooled data.
+ */
+export function rename_local_data_labels(status: BuildStatus, label_name: string): void {
+	if (!status.local_data_labels?.size) return;
+	for (const name of status.local_data_labels) {
+		const pattern = new RegExp(`(?<![\\w.$])${name}(?![\\w$])`, "g");
+		const label = `${label_name}__${name}`;
+		status.code = status.code.replace(pattern, label);
+		if (status.function_data) status.function_data = status.function_data.replace(pattern, label);
 	}
 }

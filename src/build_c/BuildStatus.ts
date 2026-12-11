@@ -274,6 +274,14 @@ export default interface BuildStatus {
 	 */
 	in_condition?: boolean;
 	/**
+	 * aarch64: the local `const` arrays of literals the function being built
+	 * laid out as static data under their own names. The function's text and
+	 * data rename them to a function-unique label when it is flushed, so two
+	 * functions' `const codes = [...]` (or a function named `codes`) don't
+	 * collide.
+	 */
+	local_data_labels?: Set<string>;
+	/**
 	 * The byte size of the return_assign join slot (16 for a fat string, 8
 	 * for scalars/pointers). The branch-result store (build_let_node /
 	 * build_return_node) needs it to store BOTH halves of a fat string — the

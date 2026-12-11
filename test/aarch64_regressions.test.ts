@@ -1478,3 +1478,31 @@ Console.write_line("\\{p.walk()}")
 `;
 	await build_and_check_output(input, "ref_arg_in_loop_arm", "73098\n", false, { js: true });
 });
+
+test("local const arrays in different functions keep their own data", async () => {
+	// A local \`const\` array of literals is static data labelled with its
+	// own name, so two functions' \`codes\` (or a function named \`codes\`)
+	// failed to assemble: "symbol 'codes' is already defined".
+	const input = `
+import System
+
+func codes = (out int) {
+	return 7
+}
+
+func first = (out int) {
+	const codes = [15, 17, 18]
+	return codes.at_or(1, 0)
+}
+
+func second = (out int) {
+	const codes = [4, 5]
+	return codes.at_or(0, 0)
+}
+
+pub func main = () {
+	Console.write_line("\\{codes()} \\{first()} \\{second()}")
+}
+`;
+	await build_and_check_output(input, "local_const_array_labels", "7 17 4\n", true, { js: true });
+});

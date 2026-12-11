@@ -3194,6 +3194,7 @@ function build_declaration(
 				} else {
 					// The accessors (and `Array.copy`) read the length from
 					// [symbol - 8], as for a global array below.
+					(status.local_data_labels ??= new Set()).add(node.name);
 					emit_data(status, `.quad ${array_values.values.length}\n`);
 					emit_data(status, `${node.name}: ${directive} `);
 					let first = true;

@@ -26,7 +26,10 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_foreign from "./build_foreign.ts";
-import build_function_node, { peephole_function_body } from "./build_function_node.ts";
+import build_function_node, {
+	peephole_function_body,
+	rename_local_data_labels,
+} from "./build_function_node.ts";
 import build_node from "./build_node.ts";
 import { check_c_fallback } from "./build_raw_node.ts";
 import { emit_weak_invalidate_a64, ensure_runtime_for_method_a64 } from "./build_spawn_node.ts";
@@ -2086,6 +2089,9 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 		// many methods (a generated API client) quadratic to build. `finally`
 		// also runs on the `continue`s below.
 		const outer_code = status.code;
+		const outer_local_data_labels = status.local_data_labels;
+		status.local_data_labels = undefined;
+		let method_label = `${node.name}_${func.name.replace(/#/g, "")}`;
 		status.code = "";
 		try {
 			// The #spawn construction marker (ASYNC.md): the
@@ -2205,6 +2211,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			const func_label = is_overloaded(node, func.name)
 				? mangled_label(func, node.name)
 				: `${node.name}_${func.name.replace(/#/g, "")}`;
+			method_label = func_label;
 			const return_label = `.return_${func_label}`;
 			status.function_return_label = return_label;
 
@@ -3066,6 +3073,8 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			status.stack_size = old_stack_size;
 			status.stack_offsets = old_stack_offsets;
 		} finally {
+			rename_local_data_labels(status, method_label);
+			status.local_data_labels = outer_local_data_labels;
 			status.code = outer_code + status.code;
 		}
 	}
