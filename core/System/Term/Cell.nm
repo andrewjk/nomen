@@ -1,0 +1,279 @@
+/**
+ * `Cell.code` for the right half of a wide character.
+ **/
+pub const WIDE_TAIL = -1
+
+/**
+ * The first `Cell.code` that names a grapheme (a character with combining marks, or an
+ * emoji sequence) rather than a single code point.
+ **/
+pub const GRAPHEME_BASE = 0x110000
+
+/**
+ * Bold text (SGR 1): a `Cell.attrs` bit.
+ **/
+pub const ATTR_BOLD = 1
+
+/**
+ * Dim (faint) text (SGR 2): a `Cell.attrs` bit.
+ **/
+pub const ATTR_DIM = 2
+
+/**
+ * Italic text (SGR 3): a `Cell.attrs` bit.
+ **/
+pub const ATTR_ITALIC = 4
+
+/**
+ * Underlined text (SGR 4): a `Cell.attrs` bit.
+ **/
+pub const ATTR_UNDERLINE = 8
+
+/**
+ * Blinking text (SGR 5): a `Cell.attrs` bit.
+ **/
+pub const ATTR_BLINK = 16
+
+/**
+ * Foreground and background swapped (SGR 7): a `Cell.attrs` bit.
+ **/
+pub const ATTR_INVERSE = 32
+
+/**
+ * Hidden text (SGR 8), drawn as background only: a `Cell.attrs` bit.
+ **/
+pub const ATTR_HIDDEN = 64
+
+/**
+ * Struck-through text (SGR 9): a `Cell.attrs` bit.
+ **/
+pub const ATTR_STRIKE = 128
+
+/**
+ * One cell of a terminal's grid, from `Terminal.cell`
+ *
+ * `code` says what the cell shows: 0 for a blank, a Unicode code point, `WIDE_TAIL` for
+ * the right half of a wide character (draw nothing there: the character in the cell to
+ * its left covers it), or a value from `GRAPHEME_BASE` up for a character with combining marks
+ * or an emoji sequence (read its text with `Terminal.text`). `fg` and `bg` are colours as
+ * `TermColor` encodes them, and `attrs` is a set of the `ATTR_` bits.
+ **/
+pub struct Cell {
+	/**
+	 * The cell's character: 0 blank, a code point, `WIDE_TAIL` or a grapheme id.
+	 **/
+	pub var code = 0
+	/**
+	 * The foreground colour (`TermColor`).
+	 **/
+	pub var fg = 0
+	/**
+	 * The background colour (`TermColor`).
+	 **/
+	pub var bg = 0
+	/**
+	 * The attribute bits: `ATTR_BOLD`, `ATTR_DIM`, `ATTR_ITALIC`, `ATTR_UNDERLINE`,
+	 * `ATTR_BLINK`, `ATTR_INVERSE`, `ATTR_HIDDEN` and `ATTR_STRIKE`.
+	 **/
+	pub var attrs = 0
+	/**
+	 * How many columns the character covers: 1, 2 for a wide character, 0 for the right
+	 * half of one.
+	 **/
+	pub var width = 1
+
+	/**
+	 * Whether the cell has attribute bit `attr`.
+	 **/
+	pub func has = (self, int attr, out bool) {
+		return (self.attrs & attr) != 0
+	}
+}
+
+/**
+ * Where a terminal's cursor is and how it looks, from `Terminal.cursor`
+ **/
+pub struct TermCursor {
+	/**
+	 * The row, from 0 at the top.
+	 **/
+	pub var row = 0
+	/**
+	 * The column, from 0 at the left.
+	 **/
+	pub var col = 0
+	/**
+	 * Whether the program wants the cursor shown (DECTCEM).
+	 **/
+	pub var visible = true
+	/**
+	 * The shape the program asked for (DECSCUSR): 0 the default, 1 a blinking block, 2 a
+	 * steady block, 3 a blinking underline, 4 a steady underline, 5 a blinking bar, 6 a
+	 * steady bar.
+	 **/
+	pub var style = 0
+}
+
+/**
+ * Terminal colours, packed into an `int`
+ *
+ * A colour is 0 for the terminal's default (foreground or background, by position), a
+ * palette index 0–255 (stored as the index + 1), or a 24-bit RGB colour (stored with bit
+ * 24 set). Use these helpers rather than the raw values.
+ *
+ * ```
+ * const c = term.cell(0, 0)
+ * if TermColor.is_rgb(c.fg) {
+ *     const rgb = TermColor.rgb(c.fg)   // 0xRRGGBB
+ * }
+ * ```
+ **/
+pub struct TermColor {
+	/**
+	 * Whether `color` is the default colour.
+	 **/
+	pub func is_default = (int color, out bool) {
+		return color == 0
+	}
+
+	/**
+	 * Whether `color` is a palette index.
+	 **/
+	pub func is_palette = (int color, out bool) {
+		return color >= 1 && color <= 256
+	}
+
+	/**
+	 * The palette index (0–255) of a palette colour.
+	 **/
+	pub func index = (int color, out int) {
+		return color - 1
+	}
+
+	/**
+	 * Whether `color` is a 24-bit RGB colour.
+	 **/
+	pub func is_rgb = (int color, out bool) {
+		return (color & 0x1000000) != 0
+	}
+
+	/**
+	 * A colour's RGB value as 0xRRGGBB: an RGB colour's own, or a palette colour's from the
+	 * standard xterm palette. The default colour gives `fallback`.
+	 **/
+	pub func rgb = (int color, int fallback = 0, out int) {
+		if TermColor.is_rgb(color) {
+			return color & 0xFFFFFF
+		}
+		if TermColor.is_palette(color) {
+			return TermColor.palette_rgb(color - 1)
+		}
+		return fallback
+	}
+
+	/**
+	 * The palette colour with index `index` (0–255).
+	 **/
+	pub func palette = (int index, out int) {
+		return (index & 255) + 1
+	}
+
+	/**
+	 * The RGB colour 0xRRGGBB.
+	 **/
+	pub func from_rgb = (int rgb, out int) {
+		return (rgb & 0xFFFFFF) | 0x1000000
+	}
+
+	/**
+	 * The standard xterm palette's colour `index` (0–255) as 0xRRGGBB: the 16 ANSI
+	 * colours, a 6×6×6 colour cube and a 24-step grey ramp.
+	 **/
+	pub func palette_rgb = (int index, out int) {
+		switch {
+			case index < 16 {
+				return TermColor.ansi_rgb(index)
+			}
+			case index < 232 {
+				const i = index - 16
+				const r = TermColor.cube_level(i / 36)
+				const g = TermColor.cube_level((i / 6) % 6)
+				const b = TermColor.cube_level(i % 6)
+				return (r << 16) | (g << 8) | b
+			}
+			case index < 256 {
+				const v = 8 + (index - 232) * 10
+				return (v << 16) | (v << 8) | v
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+
+	/**
+	 * The xterm colour cube's channel value for step `n` (0–5).
+	 **/
+	func cube_level = (int n, out int) {
+		if n == 0 {
+			return 0
+		}
+		return 55 + n * 40
+	}
+
+	/**
+	 * xterm's default for the 16 ANSI colours.
+	 **/
+	func ansi_rgb = (int index, out int) {
+		switch {
+			case index == 0 {
+				return 0x000000
+			}
+			case index == 1 {
+				return 0xCD0000
+			}
+			case index == 2 {
+				return 0x00CD00
+			}
+			case index == 3 {
+				return 0xCDCD00
+			}
+			case index == 4 {
+				return 0x0000EE
+			}
+			case index == 5 {
+				return 0xCD00CD
+			}
+			case index == 6 {
+				return 0x00CDCD
+			}
+			case index == 7 {
+				return 0xE5E5E5
+			}
+			case index == 8 {
+				return 0x7F7F7F
+			}
+			case index == 9 {
+				return 0xFF0000
+			}
+			case index == 10 {
+				return 0x00FF00
+			}
+			case index == 11 {
+				return 0xFFFF00
+			}
+			case index == 12 {
+				return 0x5C5CFF
+			}
+			case index == 13 {
+				return 0xFF00FF
+			}
+			case index == 14 {
+				return 0x00FFFF
+			}
+			case _ {
+				return 0xFFFFFF
+			}
+		}
+	}
+}

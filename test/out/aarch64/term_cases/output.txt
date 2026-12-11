@@ -1,0 +1,45 @@
+[text_and_crlf] hello|world| @1,5
+[autowrap] abcde|fgh| @1,3
+[deferred_wrap] 0,4 Xbcde|| @0,1
+[no_autowrap] abcdg| @0,4
+[scroll_into_scrollback] 3|4 @1,1 sb=2 1,2
+[scrollback_ring] e @0,1 sb=2 c,d
+[cursor_moves] |   ZY|V  XW| U @3,2
+[erase_display] aaaaa|bb| @1,2 / |   bb|ccccc @1,2 / || @1,2
+[erase_line] ab|   def| @2,6
+[erase_chars] a   ef @0,1
+[insert_delete_chars] a  bcdef|adef @1,1
+[insert_mode] XYZbc @0,3
+[insert_delete_lines] a||b|c @1,0 / a|c|| @1,0
+[scroll_region] a|c|X|d @2,1 sb=0 / a|Y|c|d @1,1
+[scroll_up_down] b|c| @2,1 / ||b @2,1
+[sgr_basic] 13/2/3 12/0/3 0/0/0 160/14/13 
+[sgr_extended_colours] 196 21 true 660510 66051 263430
+[sgr_underline_sub] 8 0 1
+[palette] 13434880 0 16777215 526344 15658734 7
+[wide_chars] abcd|中x @1,3 2 0 true
+[wide_overwrite]  X文 @0,2
+[combining] éx @0,2 é true 1
+[emoji_sequences] 7 11 8 8 .
+[char_width] 1 2 0 2 0 0 2 1
+[utf8_split_and_invalid] 中�A 65533
+[sequence_split] 2 0 XY
+[cancel] 0 X
+[dec_graphics] ┌─┐qxx
+[dec_graphics_g1] │x
+[tabs] a       b       cd Y    X  b       cd @0,1
+[repeat] xxxx @0,4
+[alternate_screen] true | @0,4 / x|y @1,1 / false main| @0,4 sb=0
+[save_restore] abzR|    xy @0,4 0
+[origin_mode] |A|B| @2,1 ^[[2;2R
+[replies] ^[[2;4R^[[0n^[[?62;22c^[[>1;10;0c []
+[title] first second X
+[dcs_ignored] ok!
+[modes] true true 1002 false 5 2 0 / false false 0 true 0
+[full_reset] X| @0,1 0 []
+[alignment] EEE|EEE @0,0
+[resize] cc|dd @1,2 sb=2 aaaaaa,bb中 / cc|dd| @1,2 8x3 aaaaaa
+[resize_cuts_wide] [ab]
+[dirty_rows] 0 2 / 1 true false
+[keys] ^[[A ^[[1;5D ^[[H  (3) ^[ (27) ^[x é ^[[Z DEL ^[[3~ ^[[5;2~ ^[OP ^[[15~ ^[[24;3~ CR (13) ^[OA ^[OF 
+[paste] aCRbCRc ^[[200~x[201~yCR^[[201~

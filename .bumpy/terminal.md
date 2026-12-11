@@ -3,4 +3,4 @@ nomen-lang: minor
 nomen: minor
 ---
 
-Feat: Process.spawn_pty runs a child on a pseudo-terminal; Console.size, resized and set_raw
+Feat: Process.spawn_pty, Console.size/resized/set_raw, and System::Term, a VT terminal emulator core

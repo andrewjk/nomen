@@ -1,0 +1,2463 @@
+// A VT/xterm terminal emulator's model, in pure Nomen: bytes in, a grid of
+// cells out. It draws nothing and owns no pty; a host feeds it a program's
+// output, reads the grid back to draw it, writes `take_replies` back to the
+// program, and turns keys into input with `encode_key`.
+//
+// Parser: Paul Williams' DEC ANSI state machine (vt100.net/emu/dec_ansi_parser),
+// working on code points — UTF-8 is decoded first, across `feed` boundaries,
+// so the states only ever see C0 controls, ASCII and printable characters.
+// DCS, SOS, PM and APC strings are consumed and ignored.
+//
+// Grid: each cell is two ints, a code (0 blank, a code point, WIDE_TAIL, or an
+// interned grapheme id from GRAPHEME_BASE up) and a packed style (attrs in
+// bits 0–7, the foreground colour from bit 8, the background from bit 33, each
+// colour as TermColor encodes it). Both screens share one store: storage rows
+// [0, rows) are the primary screen's and [rows, 2 * rows) the alternate's, and
+// `row_map` maps each screen's visible rows onto them, so scrolling rotates
+// row numbers instead of copying cells. Scrollback is a ring of lines at a
+// fixed stride (the widest the terminal has been).
+
+// Parser states.
+const TS_GROUND = 0
+const TS_ESCAPE = 1
+const TS_ESCAPE_INTER = 2
+const TS_CSI_ENTRY = 3
+const TS_CSI_PARAM = 4
+const TS_CSI_INTER = 5
+const TS_CSI_IGNORE = 6
+const TS_OSC = 7
+const TS_STRING = 8
+
+// The most parameters a control sequence keeps (the rest are dropped), and the
+// longest OSC string kept.
+const TS_MAX_PARAMS = 32
+const TS_MAX_OSC = 4096
+
+/**
+ * The foreground colour in a packed style.
+ **/
+func style_fg = (int style, out int) {
+	return (style >> 8) & 0x1FFFFFF
+}
+
+/**
+ * The background colour in a packed style.
+ **/
+func style_bg = (int style, out int) {
+	return (style >> 33) & 0x1FFFFFF
+}
+
+/**
+ * A packed style.
+ **/
+func make_style = (int attrs, int fg, int bg, out int) {
+	return (attrs & 255) | (fg << 8) | (bg << 33)
+}
+
+/**
+ * The DEC Special Graphics character (the line-drawing set) for `code` 0x60–0x7E.
+ **/
+func dec_graphic = (int code, out int) {
+	const Array<int> map = [
+		0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0xB0, 0xB1, 0x2424, 0x240B, 0x2518,
+		0x2510, 0x250C, 0x2514, 0x253C, 0x23BA, 0x23BB, 0x2500, 0x23BC, 0x23BD, 0x251C, 0x2524,
+		0x2534, 0x252C, 0x2502, 0x2264, 0x2265, 0x3C0, 0x2260, 0xA3, 0xB7,
+	]
+	return map.at_or(code - 0x60, code)
+}
+
+/**
+ * Append `code`'s UTF-8 encoding to `sb`.
+ **/
+func append_utf8 = (ref StringBuilder sb, int code) {
+	switch {
+		case code < 0x80 {
+			sb.append_char(code as char)
+		}
+		case code < 0x800 {
+			sb.append_char((0xC0 | (code >> 6)) as char)
+			sb.append_char((0x80 | (code & 0x3F)) as char)
+		}
+		case code < 0x10000 {
+			sb.append_char((0xE0 | (code >> 12)) as char)
+			sb.append_char((0x80 | ((code >> 6) & 0x3F)) as char)
+			sb.append_char((0x80 | (code & 0x3F)) as char)
+		}
+		case _ {
+			sb.append_char((0xF0 | (code >> 18)) as char)
+			sb.append_char((0x80 | ((code >> 12) & 0x3F)) as char)
+			sb.append_char((0x80 | ((code >> 6) & 0x3F)) as char)
+			sb.append_char((0x80 | (code & 0x3F)) as char)
+		}
+	}
+}
+
+/**
+ * A terminal emulator's screen: feed it a program's output and read back the grid of
+ * cells it draws
+ *
+ * `Terminal` parses the bytes a terminal program writes — text, control codes, and the
+ * VT100/xterm escape sequences for moving the cursor, erasing, scrolling, colours and
+ * modes — into a grid of `Cell`s, with a cursor, an alternate screen for full-screen
+ * programs and a scrollback of lines that scrolled off the top. It draws nothing and owns
+ * no process: a host (such as `Controls::TerminalView`) feeds it bytes from a pty, draws
+ * the cells, writes `take_replies` back to the program, and sends it input made with
+ * `encode_key` and `encode_paste`.
+ *
+ * ```
+ * var term = Terminal(80, 24, 1000)
+ * term.feed("\x1b[1;31mError:\x1b[0m disk full\r\n")
+ * const c = term.cell(0, 0)             // 'E', bold, palette colour 1 (red)
+ * Console.write_line(term.row_text(0))  // "Error: disk full"
+ * ```
+ *
+ * Rows and columns count from 0 at the top left. Text may arrive split anywhere, even
+ * inside a UTF-8 character or an escape sequence: `feed` keeps the partial state for the
+ * next call.
+ **/
+pub mv struct Terminal {
+	// Size.
+	internal var ncols = 80
+	internal var nrows = 24
+	// Both screens' cells (see the file comment) and the visible-row maps.
+	internal mv codes = List<int>()
+	internal mv styles = List<int>()
+	internal mv row_map = List<int>()
+	internal var alt = false
+	// Rows changed since `clear_dirty`, and the cursor row then.
+	internal mv dirty = List<bool>()
+	internal var drawn_cursor_row = 0
+	// The cursor and the pen it writes with.
+	internal var cur_row = 0
+	internal var cur_col = 0
+	internal var wrap_pending = false
+	internal var cursor_shown = true
+	internal var cursor_shape = 0
+	internal var pen = 0
+	// DECSC's saved cursor.
+	internal var saved_row = 0
+	internal var saved_col = 0
+	internal var saved_pen = 0
+	internal var saved_wrap = false
+	internal var saved_origin = false
+	internal var saved_g0 = false
+	internal var saved_g1 = false
+	internal var saved_gl = false
+	// The scroll region, inclusive.
+	internal var top = 0
+	internal var bottom = 23
+	internal mv tabs = List<bool>()
+	// Modes.
+	internal var autowrap = true
+	internal var origin = false
+	internal var insert = false
+	internal var app_cursor = false
+	internal var app_keypad = false
+	internal var paste_mode = false
+	internal var mouse = 0
+	internal var mouse_sgr = false
+	internal var focus_report = false
+	// Character sets: whether G0 and G1 are DEC Special Graphics, and whether G1 is in use.
+	internal var g0_graphics = false
+	internal var g1_graphics = false
+	internal var gl_g1 = false
+	// Parser.
+	internal var state = 0
+	internal mv params = List<int>()
+	internal mv param_sub = List<bool>()
+	internal var param_open = false
+	internal var next_sub = false
+	internal var private_marker = 0
+	internal var intermediate = 0
+	internal mv osc = StringBuilder()
+	internal var utf8_need = 0
+	internal var utf8_code = 0
+	// The last character printed (for REP), and the cell it went in (for combining marks).
+	internal var last_char = 0
+	internal var prev_valid = false
+	internal var prev_row = 0
+	internal var prev_col = 0
+	internal var join_next = false
+	// Interned graphemes: `codes` holds GRAPHEME_BASE + the index.
+	internal mv graphemes = List<string>()
+	internal mv grapheme_ids = Map<string, int>()
+	// Output for the host.
+	internal mv replies = StringBuilder()
+	internal mv title_text = ""
+	internal var bells = 0
+	// Scrollback: a ring of `sb_cap` lines at `sb_stride` cells each, `sb_count` held,
+	// the oldest in slot `sb_head`, each slot's width in `sb_len`.
+	internal var sb_cap = 0
+	internal var sb_stride = 0
+	internal var sb_head = 0
+	internal var sb_count = 0
+	internal mv sb_codes = List<int>()
+	internal mv sb_styles = List<int>()
+	internal mv sb_len = List<int>()
+
+	/**
+	 * A blank `cols` × `rows` terminal that keeps up to `scrollback` lines that scroll off
+	 * the top of its main screen (0 for none).
+	 **/
+	pub func #init = (ref self, int cols, int rows, int scrollback) {
+		self.ncols = cols
+		if self.ncols < 1 {
+			self.ncols = 1
+		}
+		self.nrows = rows
+		if self.nrows < 1 {
+			self.nrows = 1
+		}
+		self.sb_cap = scrollback
+		if self.sb_cap < 0 {
+			self.sb_cap = 0
+		}
+		self.sb_stride = self.ncols
+		self.allocate()
+		self.reset_tabs()
+		self.bottom = self.nrows - 1
+	}
+
+	/**
+	 * Fill the cell store, row maps and dirty flags for the current size (internal).
+	 **/
+	internal func allocate = (ref self) {
+		self.codes = List<int>()
+		self.styles = List<int>()
+		self.row_map = List<int>()
+		self.dirty = List<bool>()
+		const cells = self.ncols * self.nrows * 2
+		var i = 0
+		while i < cells; i += 1 {
+			self.codes.push(0)
+			self.styles.push(0)
+		}
+		i = 0
+		while i < self.nrows * 2; i += 1 {
+			self.row_map.push(i)
+		}
+		i = 0
+		while i < self.nrows; i += 1 {
+			self.dirty.push(true)
+		}
+	}
+
+	/**
+	 * Set a tab stop every 8 columns (internal).
+	 **/
+	internal func reset_tabs = (ref self) {
+		self.tabs = List<bool>()
+		var i = 0
+		while i < self.ncols; i += 1 {
+			self.tabs.push(i > 0 && i % 8 == 0)
+		}
+	}
+
+	// ── Reading the grid ──
+
+	/**
+	 * The number of columns.
+	 **/
+	pub func cols = (self, out int) {
+		return self.ncols
+	}
+
+	/**
+	 * The number of rows.
+	 **/
+	pub func rows = (self, out int) {
+		return self.nrows
+	}
+
+	/**
+	 * The store index of visible cell (`row`, `col`) on the current screen (internal).
+	 **/
+	internal func index = (self, int row, int col, out int) {
+		var base = 0
+		if self.alt {
+			base = self.nrows
+		}
+		return self.row_map.at_or(base + row, 0) * self.ncols + col
+	}
+
+	/**
+	 * The cell at `row`, `col`. Outside the grid, a blank cell.
+	 **/
+	pub func cell = (self, int row, int col, out Cell) {
+		var c = Cell()
+		if row < 0 || row >= self.nrows || col < 0 || col >= self.ncols {
+			return c
+		}
+		const i = self.index(row, col)
+		const style = self.styles.at_or(i, 0)
+		c.code = self.codes.at_or(i, 0)
+		c.fg = style_fg(style)
+		c.bg = style_bg(style)
+		c.attrs = style & 255
+		c.width = self.width_of(c.code, self.codes.at_or(i + 1, 0), col)
+		return c
+	}
+
+	/**
+	 * How many columns a cell with `code` covers, given the next cell's code (internal).
+	 **/
+	internal func width_of = (self, int code, int next, int col, out int) {
+		if code == WIDE_TAIL {
+			return 0
+		}
+		if col + 1 < self.ncols && next == WIDE_TAIL {
+			return 2
+		}
+		return 1
+	}
+
+	/**
+	 * The text of the cell at `row`, `col`: its character, with any combining marks; ""
+	 * for a blank or the right half of a wide character.
+	 **/
+	pub func text = (self, int row, int col, out string) {
+		if row < 0 || row >= self.nrows || col < 0 || col >= self.ncols {
+			return ""
+		}
+		var sb = StringBuilder()
+		self.append_code(ref sb, self.codes.at_or(self.index(row, col), 0), false)
+		return sb.to_string()
+	}
+
+	/**
+	 * Append the text for cell code `code` to `sb`: a blank as a space when `blank_space`
+	 * (internal).
+	 **/
+	internal func append_code = (self, ref StringBuilder sb, int code, bool blank_space) {
+		switch {
+			case code == 0 {
+				if blank_space {
+					sb.append_char(' ')
+				}
+			}
+			case code == WIDE_TAIL {
+			}
+			case code >= GRAPHEME_BASE {
+				sb.append_string_view(self.graphemes.at_or(code - GRAPHEME_BASE, ""))
+			}
+			case _ {
+				append_utf8(ref sb, code)
+			}
+		}
+	}
+
+	/**
+	 * The text of columns `start` to `end` (exclusive) of `row`, blanks as spaces. A wide
+	 * character covers two columns and appears once.
+	 **/
+	pub func row_text = (self, int row, int start, int end, out string) {
+		var sb = StringBuilder()
+		if row < 0 || row >= self.nrows {
+			return sb.to_string()
+		}
+		var col = start
+		if col < 0 {
+			col = 0
+		}
+		while col < end && col < self.ncols; col += 1 {
+			self.append_code(ref sb, self.codes.at_or(self.index(row, col), 0), true)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * The text of the whole of `row`, without its trailing blanks.
+	 **/
+	pub func row_text = (self, int row, out string) {
+		return self.row_text(row, 0, self.ncols).trim_end()
+	}
+
+	/**
+	 * The cursor: where it is, whether it is shown and its shape.
+	 **/
+	pub func cursor = (self, out TermCursor) {
+		var c = TermCursor()
+		c.row = self.cur_row
+		c.col = self.cur_col
+		c.visible = self.cursor_shown
+		c.style = self.cursor_shape
+		return c
+	}
+
+	/**
+	 * The window title the program last set (OSC 0 or 2).
+	 **/
+	pub func title = (self, out string) {
+		return self.title_text.copy()
+	}
+
+	/**
+	 * Whether the alternate screen (the one full-screen programs draw on) is showing.
+	 **/
+	pub func alternate_screen = (self, out bool) {
+		return self.alt
+	}
+
+	/**
+	 * Whether the program asked for application cursor keys (DECCKM), which change what
+	 * the arrow keys send. `encode_key` follows it.
+	 **/
+	pub func application_cursor = (self, out bool) {
+		return self.app_cursor
+	}
+
+	/**
+	 * Whether the program turned on bracketed paste (mode 2004). `encode_paste` follows
+	 * it.
+	 **/
+	pub func bracketed_paste = (self, out bool) {
+		return self.paste_mode
+	}
+
+	/**
+	 * The mouse reporting mode the program asked for: 0 none, 1000 clicks, 1002 clicks
+	 * and drags, 1003 all motion.
+	 **/
+	pub func mouse_mode = (self, out int) {
+		return self.mouse
+	}
+
+	/**
+	 * How many times the program rang the bell (BEL) since the last call; resets the
+	 * count.
+	 **/
+	pub func take_bells = (ref self, out int) {
+		const n = self.bells
+		self.bells = 0
+		return n
+	}
+
+	/**
+	 * The replies the terminal owes the program (to cursor-position and device-attribute
+	 * queries), to be written back to it; clears them.
+	 **/
+	pub func take_replies = (ref self, mv out string) {
+		const text = self.replies.to_string()
+		self.replies = StringBuilder()
+		return text
+	}
+
+	// ── Scrollback ──
+
+	/**
+	 * How many lines the scrollback holds.
+	 **/
+	pub func scrollback_lines = (self, out int) {
+		return self.sb_count
+	}
+
+	/**
+	 * The store offset of scrollback line `line` (0 the oldest), or -1 (internal).
+	 **/
+	internal func sb_slot = (self, int line, out int) {
+		if line < 0 || line >= self.sb_count || self.sb_cap <= 0 {
+			return -1
+		}
+		return (self.sb_head + line) % self.sb_cap
+	}
+
+	/**
+	 * Cell `col` of scrollback line `line`, where line 0 is the oldest and
+	 * `scrollback_lines() - 1` the one just above the screen.
+	 **/
+	pub func scrollback_cell = (self, int line, int col, out Cell) {
+		var c = Cell()
+		const slot = self.sb_slot(line)
+		if slot < 0 || col < 0 || col >= self.sb_len.at_or(slot, 0) {
+			return c
+		}
+		const i = slot * self.sb_stride + col
+		const style = self.sb_styles.at_or(i, 0)
+		c.code = self.sb_codes.at_or(i, 0)
+		c.fg = style_fg(style)
+		c.bg = style_bg(style)
+		c.attrs = style & 255
+		c.width = 1
+		if c.code == WIDE_TAIL {
+			c.width = 0
+		}
+		if col + 1 < self.sb_len.at_or(slot, 0) && self.sb_codes.at_or(i + 1, 0) == WIDE_TAIL {
+			c.width = 2
+		}
+		return c
+	}
+
+	/**
+	 * The text of columns `start` to `end` (exclusive) of scrollback line `line`, blanks as
+	 * spaces.
+	 **/
+	pub func scrollback_text = (self, int line, int start, int end, out string) {
+		var sb = StringBuilder()
+		const slot = self.sb_slot(line)
+		if slot < 0 {
+			return sb.to_string()
+		}
+		const len = self.sb_len.at_or(slot, 0)
+		var col = start
+		if col < 0 {
+			col = 0
+		}
+		while col < end && col < len; col += 1 {
+			self.append_code(ref sb, self.sb_codes.at_or(slot * self.sb_stride + col, 0), true)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * The text of the whole of scrollback line `line`, without its trailing blanks.
+	 **/
+	pub func scrollback_text = (self, int line, out string) {
+		return self.scrollback_text(line, 0, self.sb_stride).trim_end()
+	}
+
+	/**
+	 * Copy visible storage row `srow` into the scrollback, dropping the oldest line when it
+	 * is full (internal).
+	 **/
+	internal func push_scrollback = (ref self, int srow) {
+		if self.sb_cap <= 0 {
+			return
+		}
+		var slot = 0
+		if self.sb_count < self.sb_cap {
+			slot = (self.sb_head + self.sb_count) % self.sb_cap
+			self.sb_count += 1
+		} else {
+			slot = self.sb_head
+			self.sb_head = (self.sb_head + 1) % self.sb_cap
+		}
+		const base = slot * self.sb_stride
+		while self.sb_codes.length < base + self.sb_stride {
+			self.sb_codes.push(0)
+			self.sb_styles.push(0)
+		}
+		while self.sb_len.length <= slot {
+			self.sb_len.push(0)
+		}
+		const src = srow * self.ncols
+		var c = 0
+		while c < self.ncols; c += 1 {
+			self.sb_codes.set_or_panic(base + c, self.codes.at_or(src + c, 0))
+			self.sb_styles.set_or_panic(base + c, self.styles.at_or(src + c, 0))
+		}
+		self.sb_len.set_or_panic(slot, self.ncols)
+	}
+
+	/**
+	 * Widen the scrollback's stride to `stride` columns, keeping its lines (internal).
+	 **/
+	internal func restride = (ref self, int stride) {
+		var codes = List<int>()
+		var styles = List<int>()
+		var slot = 0
+		const slots = self.sb_len.length
+		while slot < slots; slot += 1 {
+			var c = 0
+			while c < stride; c += 1 {
+				var code = 0
+				var style = 0
+				if c < self.sb_stride {
+					code = self.sb_codes.at_or(slot * self.sb_stride + c, 0)
+					style = self.sb_styles.at_or(slot * self.sb_stride + c, 0)
+				}
+				codes.push(code)
+				styles.push(style)
+			}
+		}
+		self.sb_codes = mv codes
+		self.sb_styles = mv styles
+		self.sb_stride = stride
+	}
+
+	/**
+	 * Empty the scrollback.
+	 **/
+	pub func clear_scrollback = (ref self) {
+		self.sb_head = 0
+		self.sb_count = 0
+		self.sb_codes = List<int>()
+		self.sb_styles = List<int>()
+		self.sb_len = List<int>()
+	}
+
+	// ── Redraw tracking ──
+
+	/**
+	 * The rows that changed since `clear_dirty`, top to bottom, including the rows the
+	 * cursor left and arrived on.
+	 **/
+	pub func dirty_rows = (self, out List<int>) {
+		var rows = List<int>()
+		var r = 0
+		while r < self.nrows; r += 1 {
+			if self.dirty.at_or(r, true) || r == self.cur_row || r == self.drawn_cursor_row {
+				rows.push(r)
+			}
+		}
+		return rows
+	}
+
+	/**
+	 * Whether `row` changed since `clear_dirty`.
+	 **/
+	pub func is_dirty = (self, int row, out bool) {
+		return self.dirty.at_or(row, false) || row == self.cur_row || row == self.drawn_cursor_row
+	}
+
+	/**
+	 * Mark every row as drawn.
+	 **/
+	pub func clear_dirty = (ref self) {
+		var r = 0
+		while r < self.nrows; r += 1 {
+			self.dirty.set_or_panic(r, false)
+		}
+		self.drawn_cursor_row = self.cur_row
+	}
+
+	/**
+	 * Mark every row as changed, so the host redraws them all.
+	 **/
+	pub func mark_all_dirty = (ref self) {
+		self.mark_rows(0, self.nrows - 1)
+	}
+
+	/**
+	 * Mark rows `first` to `last` (inclusive) changed (internal).
+	 **/
+	internal func mark_rows = (ref self, int first, int last) {
+		var r = first
+		if r < 0 {
+			r = 0
+		}
+		while r <= last && r < self.nrows; r += 1 {
+			self.dirty.set_or_panic(r, true)
+		}
+	}
+
+	// ── Resizing ──
+
+	/**
+	 * Change the size to `cols` × `rows`. Lines keep their text, cut off on the right
+	 * when the terminal narrows (no reflow); when it gets shorter, lines above the cursor
+	 * move into the scrollback so the cursor stays on screen.
+	 **/
+	pub func resize = (ref self, int cols, int rows) {
+		var new_cols = cols
+		if new_cols < 1 {
+			new_cols = 1
+		}
+		var new_rows = rows
+		if new_rows < 1 {
+			new_rows = 1
+		}
+		if new_cols == self.ncols && new_rows == self.nrows {
+			return
+		}
+		// Lines that no longer fit above the cursor go to the scrollback (main screen).
+		var shift = 0
+		if self.cur_row >= new_rows {
+			shift = self.cur_row - new_rows + 1
+		}
+		var alt_shift = 0
+		if self.alt {
+			alt_shift = shift
+			shift = 0
+		}
+		var r = 0
+		while r < shift; r += 1 {
+			self.push_scrollback(self.row_map.at_or(r, 0))
+		}
+		if new_cols > self.sb_stride && self.sb_cap > 0 {
+			self.restride(new_cols)
+		}
+		var codes = List<int>()
+		var styles = List<int>()
+		var screen = 0
+		while screen < 2; screen += 1 {
+			var skip = shift
+			if screen == 1 {
+				skip = alt_shift
+			}
+			var row = 0
+			while row < new_rows; row += 1 {
+				const old_row = row + skip
+				const srow = self.row_map.at_or(screen * self.nrows + old_row, 0)
+				var c = 0
+				while c < new_cols; c += 1 {
+					var code = 0
+					var style = 0
+					if old_row < self.nrows && c < self.ncols {
+						code = self.codes.at_or(srow * self.ncols + c, 0)
+						style = self.styles.at_or(srow * self.ncols + c, 0)
+					}
+					// A wide character cut in half by the new right edge.
+					if c == new_cols - 1 && code != WIDE_TAIL && c + 1 < self.ncols && old_row < self.nrows {
+						if self.codes.at_or(srow * self.ncols + c + 1, 0) == WIDE_TAIL {
+							code = 0
+						}
+					}
+					codes.push(code)
+					styles.push(style)
+				}
+			}
+		}
+		self.codes = mv codes
+		self.styles = mv styles
+		self.ncols = new_cols
+		self.nrows = new_rows
+		self.row_map = List<int>()
+		self.dirty = List<bool>()
+		r = 0
+		while r < new_rows * 2; r += 1 {
+			self.row_map.push(r)
+		}
+		r = 0
+		while r < new_rows; r += 1 {
+			self.dirty.push(true)
+		}
+		var tabs = List<bool>()
+		var c2 = 0
+		while c2 < new_cols; c2 += 1 {
+			if c2 < self.tabs.length {
+				tabs.push(self.tabs.at_or(c2, false))
+			} else {
+				tabs.push(c2 % 8 == 0)
+			}
+		}
+		self.tabs = mv tabs
+		self.cur_row = self.cur_row - shift - alt_shift
+		self.saved_row = self.saved_row - shift - alt_shift
+		self.clamp_cursor()
+		if self.saved_row < 0 {
+			self.saved_row = 0
+		}
+		if self.saved_row >= new_rows {
+			self.saved_row = new_rows - 1
+		}
+		if self.saved_col >= new_cols {
+			self.saved_col = new_cols - 1
+		}
+		self.top = 0
+		self.bottom = new_rows - 1
+		self.wrap_pending = false
+		self.prev_valid = false
+		self.drawn_cursor_row = 0
+	}
+
+	/**
+	 * Keep the cursor inside the grid (internal).
+	 **/
+	internal func clamp_cursor = (ref self) {
+		if self.cur_row < 0 {
+			self.cur_row = 0
+		}
+		if self.cur_row >= self.nrows {
+			self.cur_row = self.nrows - 1
+		}
+		if self.cur_col < 0 {
+			self.cur_col = 0
+		}
+		if self.cur_col >= self.ncols {
+			self.cur_col = self.ncols - 1
+		}
+	}
+
+	// ── Parsing ──
+
+	/**
+	 * Process `bytes` of program output.
+	 **/
+	pub func feed = (ref self, view string bytes) {
+		var i = 0
+		const n = bytes.length
+		while i < n; i += 1 {
+			const b = (bytes.at(i) as int) & 255
+			// The common case: printable ASCII on the ground state.
+			if b >= 0x20 && b < 0x7F && self.state == TS_GROUND && self.utf8_need == 0 {
+				self.print(b)
+			} else {
+				self.byte(b)
+			}
+		}
+	}
+
+	/**
+	 * Decode one byte of UTF-8 and pass completed code points on (internal).
+	 **/
+	internal func byte = (ref self, int b) {
+		if self.utf8_need > 0 {
+			if (b & 0xC0) == 0x80 {
+				self.utf8_code = (self.utf8_code << 6) | (b & 0x3F)
+				self.utf8_need -= 1
+				if self.utf8_need == 0 {
+					self.step(self.utf8_code)
+				}
+				return
+			}
+			// A sequence cut short: what arrived stands for one bad character.
+			self.utf8_need = 0
+			self.step(0xFFFD)
+		}
+		switch {
+			case b < 0x80 {
+				self.step(b)
+			}
+			case b >= 0xC2 && b < 0xE0 {
+				self.utf8_need = 1
+				self.utf8_code = b & 0x1F
+			}
+			case b >= 0xE0 && b < 0xF0 {
+				self.utf8_need = 2
+				self.utf8_code = b & 0x0F
+			}
+			case b >= 0xF0 && b < 0xF5 {
+				self.utf8_need = 3
+				self.utf8_code = b & 0x07
+			}
+			case _ {
+				self.step(0xFFFD)
+			}
+		}
+	}
+
+	/**
+	 * Run code point `c` through the parser (internal).
+	 **/
+	internal func step = (ref self, int c) {
+		// CAN and SUB cancel a sequence; ESC starts a new one from any state.
+		if c == 0x18 || c == 0x1A {
+			self.state = TS_GROUND
+			return
+		}
+		if c == 0x1B {
+			if self.state == TS_OSC {
+				self.osc_dispatch()
+			}
+			self.state = TS_ESCAPE
+			self.intermediate = 0
+			return
+		}
+		const s = self.state
+		switch {
+			case s == TS_GROUND {
+				switch {
+					case c < 0x20 {
+						self.execute(c)
+					}
+					case c == 0x7F {
+					}
+					case _ {
+						self.print(c)
+					}
+				}
+			}
+			case s == TS_ESCAPE {
+				switch {
+					case c < 0x20 {
+						self.execute(c)
+					}
+					case c >= 0x20 && c < 0x30 {
+						self.intermediate = c
+						self.state = TS_ESCAPE_INTER
+					}
+					case c == 0x5B {
+						self.begin_csi()
+					}
+					case c == 0x5D {
+						self.osc = StringBuilder()
+						self.state = TS_OSC
+					}
+					case c == 0x50 || c == 0x58 || c == 0x5E || c == 0x5F {
+						// DCS, SOS, PM, APC.
+						self.state = TS_STRING
+					}
+					case c >= 0x30 && c < 0x7F {
+						self.state = TS_GROUND
+						self.esc_dispatch(c)
+					}
+					case _ {
+					}
+				}
+			}
+			case s == TS_ESCAPE_INTER {
+				switch {
+					case c < 0x20 {
+						self.execute(c)
+					}
+					case c >= 0x20 && c < 0x30 {
+						self.intermediate = c
+					}
+					case c >= 0x30 && c < 0x7F {
+						self.state = TS_GROUND
+						self.esc_dispatch(c)
+					}
+					case _ {
+					}
+				}
+			}
+			case s == TS_CSI_ENTRY || s == TS_CSI_PARAM {
+				switch {
+					case c < 0x20 {
+						self.execute(c)
+					}
+					case c >= 0x30 && c <= 0x39 {
+						self.param_digit(c - 0x30)
+						self.state = TS_CSI_PARAM
+					}
+					case c == 0x3B || c == 0x3A {
+						self.param_separator(c == 0x3A)
+						self.state = TS_CSI_PARAM
+					}
+					case c >= 0x3C && c <= 0x3F {
+						if s == TS_CSI_ENTRY {
+							self.private_marker = c
+							self.state = TS_CSI_PARAM
+						} else {
+							self.state = TS_CSI_IGNORE
+						}
+					}
+					case c >= 0x20 && c < 0x30 {
+						self.intermediate = c
+						self.state = TS_CSI_INTER
+					}
+					case c >= 0x40 && c < 0x7F {
+						self.state = TS_GROUND
+						self.csi_dispatch(c)
+					}
+					case _ {
+					}
+				}
+			}
+			case s == TS_CSI_INTER {
+				switch {
+					case c < 0x20 {
+						self.execute(c)
+					}
+					case c >= 0x20 && c < 0x30 {
+						self.intermediate = c
+					}
+					case c >= 0x30 && c < 0x40 {
+						self.state = TS_CSI_IGNORE
+					}
+					case c >= 0x40 && c < 0x7F {
+						self.state = TS_GROUND
+						self.csi_dispatch(c)
+					}
+					case _ {
+					}
+				}
+			}
+			case s == TS_CSI_IGNORE {
+				if c < 0x20 {
+					self.execute(c)
+				}
+				if c >= 0x40 && c < 0x7F {
+					self.state = TS_GROUND
+				}
+			}
+			case s == TS_OSC {
+				switch {
+					case c == 0x07 {
+						self.osc_dispatch()
+						self.state = TS_GROUND
+					}
+					case c < 0x20 {
+					}
+					case _ {
+						if self.osc.length() < TS_MAX_OSC {
+							append_utf8(ref self.osc, c)
+						}
+					}
+				}
+			}
+			case _ {
+				// A DCS/SOS/PM/APC string: ignored up to its ST (ESC \).
+			}
+		}
+	}
+
+	/**
+	 * Start a control sequence (internal).
+	 **/
+	internal func begin_csi = (ref self) {
+		self.state = TS_CSI_ENTRY
+		self.params = List<int>()
+		self.param_sub = List<bool>()
+		self.param_open = false
+		self.next_sub = false
+		self.private_marker = 0
+		self.intermediate = 0
+	}
+
+	/**
+	 * A digit of the parameter being read (internal).
+	 **/
+	internal func param_digit = (ref self, int d) {
+		if !self.param_open {
+			if self.params.length >= TS_MAX_PARAMS {
+				return
+			}
+			self.params.push(0)
+			self.param_sub.push(self.next_sub)
+			self.param_open = true
+		}
+		const last = self.params.length - 1
+		var v = self.params.at_or(last, 0) * 10 + d
+		if v > 65535 {
+			v = 65535
+		}
+		self.params.set_or_panic(last, v)
+	}
+
+	/**
+	 * A `;` (or, when `sub`, a `:`) ending a parameter (internal).
+	 **/
+	internal func param_separator = (ref self, bool sub) {
+		if !self.param_open && self.params.length < TS_MAX_PARAMS {
+			// An empty parameter: its default.
+			self.params.push(-1)
+			self.param_sub.push(self.next_sub)
+		}
+		self.param_open = false
+		self.next_sub = sub
+	}
+
+	/**
+	 * Parameter `i` as given: -1 when it was left out (internal).
+	 **/
+	internal func raw_param = (self, int i, out int) {
+		return self.params.at_or(i, -1)
+	}
+
+	/**
+	 * Parameter `i`, or `fallback` when it was left out or 0 (internal).
+	 **/
+	internal func param = (self, int i, int fallback, out int) {
+		const v = self.params.at_or(i, -1)
+		if v <= 0 {
+			return fallback
+		}
+		return v
+	}
+
+	/**
+	 * Run C0 control `c` (internal).
+	 **/
+	internal func execute = (ref self, int c) {
+		switch {
+			case c == 0x07 {
+				self.bells += 1
+			}
+			case c == 0x08 {
+				if self.wrap_pending {
+					self.wrap_pending = false
+				}
+				if self.cur_col > 0 {
+					self.cur_col -= 1
+				}
+				self.prev_valid = false
+			}
+			case c == 0x09 {
+				self.tab_forward(1)
+			}
+			case c == 0x0A || c == 0x0B || c == 0x0C {
+				self.index()
+			}
+			case c == 0x0D {
+				self.cur_col = 0
+				self.wrap_pending = false
+				self.prev_valid = false
+			}
+			case c == 0x0E {
+				self.gl_g1 = true
+			}
+			case c == 0x0F {
+				self.gl_g1 = false
+			}
+			case _ {
+			}
+		}
+	}
+
+	/**
+	 * Run the escape sequence ending in `c` (internal).
+	 **/
+	internal func esc_dispatch = (ref self, int c) {
+		const inter = self.intermediate
+		switch {
+			case inter == 0x28 {
+				// ESC ( : designate G0.
+				self.g0_graphics = c == 0x30
+			}
+			case inter == 0x29 {
+				// ESC ) : designate G1.
+				self.g1_graphics = c == 0x30
+			}
+			case inter == 0x23 {
+				if c == 0x38 {
+					self.alignment_test()
+				}
+			}
+			case inter != 0 {
+			}
+			case c == 0x37 {
+				self.save_cursor()
+			}
+			case c == 0x38 {
+				self.restore_cursor()
+			}
+			case c == 0x44 {
+				self.index()
+			}
+			case c == 0x45 {
+				self.cur_col = 0
+				self.index()
+			}
+			case c == 0x4D {
+				self.reverse_index()
+			}
+			case c == 0x48 {
+				self.tabs.set_or_panic(self.cur_col, true)
+			}
+			case c == 0x63 {
+				self.full_reset()
+			}
+			case c == 0x3D {
+				self.app_keypad = true
+			}
+			case c == 0x3E {
+				self.app_keypad = false
+			}
+			case _ {
+			}
+		}
+	}
+
+	/**
+	 * Handle a finished OSC string (internal).
+	 **/
+	internal func osc_dispatch = (ref self) {
+		const text = self.osc.to_string()
+		self.osc = StringBuilder()
+		const semi = text.index_of(";")
+		if semi < 0 {
+			return
+		}
+		const kind = text.substring(0, semi)
+		if kind == "0" || kind == "2" {
+			self.title_text = text.substring(semi + 1, text.length)
+		}
+	}
+
+	/**
+	 * Run the control sequence ending in `c` (internal).
+	 **/
+	internal func csi_dispatch = (ref self, int c) {
+		if self.private_marker == 0x3F {
+			switch {
+				case c == 0x68 {
+					self.set_private_modes(true)
+				}
+				case c == 0x6C {
+					self.set_private_modes(false)
+				}
+				case _ {
+				}
+			}
+			return
+		}
+		if self.private_marker == 0x3E {
+			if c == 0x63 && self.param(0, 0) == 0 {
+				// DA2: a VT220.
+				self.replies.append_string_view("\x1b[>1;10;0c")
+			}
+			return
+		}
+		if self.private_marker != 0 {
+			return
+		}
+		if self.intermediate == 0x20 {
+			if c == 0x71 {
+				// DECSCUSR.
+				self.cursor_shape = self.param(0, 0)
+				if self.cursor_shape > 6 {
+					self.cursor_shape = 0
+				}
+			}
+			return
+		}
+		if self.intermediate == 0x21 {
+			if c == 0x70 {
+				self.soft_reset()
+			}
+			return
+		}
+		if self.intermediate != 0 {
+			return
+		}
+		const n = self.param(0, 1)
+		switch {
+			case c == 0x41 {
+				// CUU.
+				self.cursor_up(n)
+			}
+			case c == 0x42 || c == 0x65 {
+				// CUD, VPR.
+				self.cursor_down(n)
+			}
+			case c == 0x43 || c == 0x61 {
+				// CUF, HPR.
+				self.move_to(self.cur_row, self.cur_col + n)
+			}
+			case c == 0x44 {
+				// CUB.
+				self.move_to(self.cur_row, self.cur_col - n)
+			}
+			case c == 0x45 {
+				// CNL.
+				self.cursor_down(n)
+				self.cur_col = 0
+			}
+			case c == 0x46 {
+				// CPL.
+				self.cursor_up(n)
+				self.cur_col = 0
+			}
+			case c == 0x47 || c == 0x60 {
+				// CHA, HPA.
+				self.move_to(self.cur_row, n - 1)
+			}
+			case c == 0x48 || c == 0x66 {
+				// CUP, HVP.
+				self.move_to_origin(self.param(0, 1) - 1, self.param(1, 1) - 1)
+			}
+			case c == 0x64 {
+				// VPA.
+				self.move_to_origin(n - 1, self.cur_col)
+			}
+			case c == 0x4A {
+				self.erase_display(self.param(0, 0))
+			}
+			case c == 0x4B {
+				self.erase_line(self.param(0, 0))
+			}
+			case c == 0x58 {
+				// ECH.
+				self.wrap_pending = false
+				self.erase_cells(self.cur_row, self.cur_col, self.cur_col + n)
+			}
+			case c == 0x40 {
+				self.insert_chars(n)
+			}
+			case c == 0x50 {
+				self.delete_chars(n)
+			}
+			case c == 0x4C {
+				self.insert_lines(n)
+			}
+			case c == 0x4D {
+				self.delete_lines(n)
+			}
+			case c == 0x53 {
+				self.scroll_up(n)
+			}
+			case c == 0x54 {
+				// SD (with more than one parameter it is a mouse-tracking request).
+				if self.params.length <= 1 {
+					self.scroll_down(n)
+				}
+			}
+			case c == 0x72 {
+				self.set_margins()
+			}
+			case c == 0x6D {
+				self.sgr()
+			}
+			case c == 0x6E {
+				self.device_status(self.param(0, 0))
+			}
+			case c == 0x63 {
+				if self.param(0, 0) == 0 {
+					// DA1: a VT220 with ANSI colour.
+					self.replies.append_string_view("\x1b[?62;22c")
+				}
+			}
+			case c == 0x67 {
+				self.clear_tabs(self.param(0, 0))
+			}
+			case c == 0x49 {
+				self.tab_forward(n)
+			}
+			case c == 0x5A {
+				self.tab_back(n)
+			}
+			case c == 0x62 {
+				// REP.
+				if self.last_char != 0 {
+					var k = 0
+					while k < n && k < 65535; k += 1 {
+						self.print(self.last_char)
+					}
+				}
+			}
+			case c == 0x68 || c == 0x6C {
+				// SM / RM: only IRM (insert mode).
+				var i = 0
+				while i < self.params.length; i += 1 {
+					if self.raw_param(i) == 4 {
+						self.insert = c == 0x68
+					}
+				}
+			}
+			case c == 0x73 {
+				// SCOSC (with no parameters; otherwise DECSLRM, which isn't supported).
+				if self.params.length == 0 {
+					self.save_cursor()
+				}
+			}
+			case c == 0x75 {
+				self.restore_cursor()
+			}
+			case _ {
+			}
+		}
+	}
+
+	/**
+	 * DECSET (`on`) or DECRST for each parameter (internal).
+	 **/
+	internal func set_private_modes = (ref self, bool on) {
+		var i = 0
+		while i < self.params.length; i += 1 {
+			const mode = self.raw_param(i)
+			switch {
+				case mode == 1 {
+					self.app_cursor = on
+				}
+				case mode == 6 {
+					self.origin = on
+					self.move_to_origin(0, 0)
+				}
+				case mode == 7 {
+					self.autowrap = on
+					if !on {
+						self.wrap_pending = false
+					}
+				}
+				case mode == 25 {
+					self.cursor_shown = on
+				}
+				case mode == 47 || mode == 1047 {
+					if !on && mode == 1047 && self.alt {
+						self.erase_display(2)
+					}
+					self.switch_screen(on)
+				}
+				case mode == 1048 {
+					if on {
+						self.save_cursor()
+					} else {
+						self.restore_cursor()
+					}
+				}
+				case mode == 1049 {
+					if on {
+						self.save_cursor()
+						self.switch_screen(true)
+						self.erase_display(2)
+					} else {
+						self.switch_screen(false)
+						self.restore_cursor()
+					}
+				}
+				case mode == 1000 || mode == 1002 || mode == 1003 {
+					if on {
+						self.mouse = mode
+					} else {
+						self.mouse = 0
+					}
+				}
+				case mode == 1004 {
+					self.focus_report = on
+				}
+				case mode == 1006 {
+					self.mouse_sgr = on
+				}
+				case mode == 2004 {
+					self.paste_mode = on
+				}
+				case _ {
+				}
+			}
+		}
+	}
+
+	/**
+	 * Show the alternate screen (`on`) or the main one (internal).
+	 **/
+	internal func switch_screen = (ref self, bool on) {
+		if self.alt == on {
+			return
+		}
+		self.alt = on
+		self.prev_valid = false
+		self.mark_all_dirty()
+	}
+
+	/**
+	 * DSR: answer a status (5) or cursor-position (6) query (internal).
+	 **/
+	internal func device_status = (ref self, int kind) {
+		if kind == 5 {
+			self.replies.append_string_view("\x1b[0n")
+		}
+		if kind == 6 {
+			var row = self.cur_row
+			if self.origin {
+				row = row - self.top
+			}
+			self.replies.append_string_view("\x1b[\{row + 1};\{self.cur_col + 1}R")
+		}
+	}
+
+	// ── SGR ──
+
+	/**
+	 * Apply an SGR sequence to the pen (internal).
+	 **/
+	internal func sgr = (ref self) {
+		const n = self.params.length
+		if n == 0 {
+			self.pen = 0
+			return
+		}
+		var attrs = self.pen & 255
+		var fg = style_fg(self.pen)
+		var bg = style_bg(self.pen)
+		var i = 0
+		while i < n {
+			var p = self.raw_param(i)
+			if p < 0 {
+				p = 0
+			}
+			switch {
+				case p == 0 {
+					attrs = 0
+					fg = 0
+					bg = 0
+				}
+				case p == 1 {
+					attrs = attrs | ATTR_BOLD
+				}
+				case p == 2 {
+					attrs = attrs | ATTR_DIM
+				}
+				case p == 3 {
+					attrs = attrs | ATTR_ITALIC
+				}
+				case p == 4 {
+					// 4:0 turns underline off; 4:1 to 4:5 are underline styles.
+					if self.param_sub.at_or(i + 1, false) && self.raw_param(i + 1) == 0 {
+						attrs = attrs & (255 - ATTR_UNDERLINE)
+					} else {
+						attrs = attrs | ATTR_UNDERLINE
+					}
+				}
+				case p == 5 || p == 6 {
+					attrs = attrs | ATTR_BLINK
+				}
+				case p == 7 {
+					attrs = attrs | ATTR_INVERSE
+				}
+				case p == 8 {
+					attrs = attrs | ATTR_HIDDEN
+				}
+				case p == 9 {
+					attrs = attrs | ATTR_STRIKE
+				}
+				case p == 21 {
+					attrs = attrs | ATTR_UNDERLINE
+				}
+				case p == 22 {
+					attrs = attrs & (255 - ATTR_BOLD - ATTR_DIM)
+				}
+				case p == 23 {
+					attrs = attrs & (255 - ATTR_ITALIC)
+				}
+				case p == 24 {
+					attrs = attrs & (255 - ATTR_UNDERLINE)
+				}
+				case p == 25 {
+					attrs = attrs & (255 - ATTR_BLINK)
+				}
+				case p == 27 {
+					attrs = attrs & (255 - ATTR_INVERSE)
+				}
+				case p == 28 {
+					attrs = attrs & (255 - ATTR_HIDDEN)
+				}
+				case p == 29 {
+					attrs = attrs & (255 - ATTR_STRIKE)
+				}
+				case p >= 30 && p <= 37 {
+					fg = p - 30 + 1
+				}
+				case p == 38 {
+					const color = self.extended_color(i)
+					if color >= 0 {
+						fg = color
+					}
+					i = self.extended_end(i)
+				}
+				case p == 39 {
+					fg = 0
+				}
+				case p >= 40 && p <= 47 {
+					bg = p - 40 + 1
+				}
+				case p == 48 {
+					const color = self.extended_color(i)
+					if color >= 0 {
+						bg = color
+					}
+					i = self.extended_end(i)
+				}
+				case p == 49 {
+					bg = 0
+				}
+				case p == 58 {
+					// Underline colour: parsed and dropped.
+					i = self.extended_end(i)
+				}
+				case p >= 90 && p <= 97 {
+					fg = p - 90 + 9
+				}
+				case p >= 100 && p <= 107 {
+					bg = p - 100 + 9
+				}
+				case _ {
+				}
+			}
+			i += 1
+			// Skip sub-parameters the case above didn't use.
+			while i < n && self.param_sub.at_or(i, false) {
+				i += 1
+			}
+		}
+		self.pen = make_style(attrs, fg, bg)
+	}
+
+	/**
+	 * The colour after SGR 38/48/58 at parameter `at`: `5;n` or `5:n` for a palette index,
+	 * `2;r;g;b`, `2:r:g:b` or `2:cs:r:g:b` for RGB. -1 when malformed (internal).
+	 **/
+	internal func extended_color = (self, int at, out int) {
+		const mode = self.raw_param(at + 1)
+		if mode == 5 {
+			const index = self.raw_param(at + 2)
+			if index < 0 || index > 255 {
+				return -1
+			}
+			return index + 1
+		}
+		if mode == 2 {
+			var first = at + 2
+			if self.param_sub.at_or(at + 1, false) && self.sub_count(at + 2) >= 4 {
+				// The colon form may carry a colour-space id before r:g:b.
+				first = at + 3
+			}
+			var r = self.raw_param(first)
+			var g = self.raw_param(first + 1)
+			var b = self.raw_param(first + 2)
+			if r < 0 {
+				r = 0
+			}
+			if g < 0 {
+				g = 0
+			}
+			if b < 0 {
+				b = 0
+			}
+			return 0x1000000 | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255)
+		}
+		return -1
+	}
+
+	/**
+	 * The index of the last parameter the extended colour at `at` (its 38/48/58) uses
+	 * (internal).
+	 **/
+	internal func extended_end = (self, int at, out int) {
+		const mode = self.raw_param(at + 1)
+		if mode == 5 {
+			return at + 2
+		}
+		if mode == 2 {
+			if self.param_sub.at_or(at + 1, false) {
+				return at + 1 + self.sub_count(at + 2)
+			}
+			return at + 4
+		}
+		return at
+	}
+
+	/** How many sub-parameters run on from index `start` (internal). */
+	internal func sub_count = (self, int start, out int) {
+		var count = 0
+		while self.param_sub.at_or(start + count, false) {
+			count += 1
+		}
+		return count
+	}
+
+	// ── Printing ──
+
+	/**
+	 * Write character `code` at the cursor and advance it (internal).
+	 **/
+	internal func print = (ref self, int code) {
+		var c = code
+		var graphics = self.g0_graphics
+		if self.gl_g1 {
+			graphics = self.g1_graphics
+		}
+		if graphics && c >= 0x60 && c <= 0x7E {
+			c = dec_graphic(c)
+		}
+		const w = CharWidth.of(c)
+		if w == 0 {
+			// A combining mark, ZWJ or variation selector joins the previous character.
+			if self.prev_valid {
+				self.join(c)
+				self.join_next = c == 0x200D
+			}
+			return
+		}
+		if self.join_next && self.prev_valid {
+			// The character after a zero-width joiner extends the same emoji.
+			self.join_next = false
+			self.join(c)
+			return
+		}
+		self.join_next = false
+		if self.prev_valid && self.joins_previous(c) {
+			self.join(c)
+			return
+		}
+		if self.wrap_pending {
+			self.wrap_pending = false
+			if self.autowrap {
+				self.cur_col = 0
+				self.index()
+			}
+		}
+		if w == 2 && self.cur_col >= self.ncols - 1 {
+			if self.ncols < 2 {
+				return
+			}
+			if self.autowrap {
+				// No room for both halves: wrap first.
+				self.erase_cells(self.cur_row, self.cur_col, self.ncols)
+				self.cur_col = 0
+				self.index()
+			} else {
+				self.cur_col = self.ncols - 2
+			}
+		}
+		if self.insert {
+			self.shift_right(self.cur_row, self.cur_col, w)
+		}
+		self.put(self.cur_row, self.cur_col, c, w)
+		self.last_char = c
+		self.prev_valid = true
+		self.prev_row = self.cur_row
+		self.prev_col = self.cur_col
+		if self.cur_col + w >= self.ncols {
+			self.cur_col = self.ncols - 1
+			self.wrap_pending = self.autowrap
+		} else {
+			self.cur_col += w
+		}
+	}
+
+	/**
+	 * Whether `c` extends the character in the previous cell rather than starting a new
+	 * one: the second regional indicator of a flag, or a skin-tone modifier after an
+	 * emoji (internal).
+	 **/
+	internal func joins_previous = (self, int c, out bool) {
+		const prev = self.codes.at_or(self.index(self.prev_row, self.prev_col), 0)
+		if c >= 0x1F1E6 && c <= 0x1F1FF {
+			return prev >= 0x1F1E6 && prev <= 0x1F1FF
+		}
+		if c >= 0x1F3FB && c <= 0x1F3FF {
+			return prev >= 0x1F000 || prev >= GRAPHEME_BASE
+		}
+		return false
+	}
+
+	/**
+	 * Add `c` to the character in the previous cell, making it a grapheme (internal).
+	 **/
+	internal func join = (ref self, int c) {
+		if self.prev_row >= self.nrows || self.prev_col >= self.ncols {
+			return
+		}
+		const i = self.index(self.prev_row, self.prev_col)
+		const prev = self.codes.at_or(i, 0)
+		if prev == 0 || prev == WIDE_TAIL {
+			return
+		}
+		var sb = StringBuilder()
+		self.append_code(ref sb, prev, false)
+		append_utf8(ref sb, c)
+		const text = sb.to_string()
+		var id = self.grapheme_ids.get_or(text, -1)
+		if id < 0 {
+			id = self.graphemes.length
+			self.graphemes.push(text.copy())
+			self.grapheme_ids.set(text.copy(), id)
+		}
+		self.codes.set_or_panic(i, GRAPHEME_BASE + id)
+		self.dirty.set_or_panic(self.prev_row, true)
+	}
+
+	/**
+	 * Store character `c` (`w` columns wide) at `row`, `col` with the pen, clearing any
+	 * wide character it overwrites half of (internal).
+	 **/
+	internal func put = (ref self, int row, int col, int c, int w) {
+		const i = self.index(row, col)
+		// Overwriting the right half of a wide character blanks its left half.
+		if self.codes.at_or(i, 0) == WIDE_TAIL && col > 0 {
+			self.codes.set_or_panic(i - 1, 0)
+		}
+		// Overwriting the left half blanks the right half.
+		const after = col + w
+		if after < self.ncols && self.codes.at_or(i + w, 0) == WIDE_TAIL {
+			self.codes.set_or_panic(i + w, 0)
+		}
+		self.codes.set_or_panic(i, c)
+		self.styles.set_or_panic(i, self.pen)
+		if w == 2 {
+			self.codes.set_or_panic(i + 1, WIDE_TAIL)
+			self.styles.set_or_panic(i + 1, self.pen)
+		}
+		self.dirty.set_or_panic(row, true)
+	}
+
+	// ── Cursor movement ──
+
+	/**
+	 * Move the cursor to `row`, `col`, kept inside the grid (internal).
+	 **/
+	internal func move_to = (ref self, int row, int col) {
+		self.cur_row = row
+		self.cur_col = col
+		self.clamp_cursor()
+		self.wrap_pending = false
+		self.prev_valid = false
+	}
+
+	/**
+	 * Move the cursor to `row`, `col`, counted from the scroll region's top and kept
+	 * inside it in origin mode (internal).
+	 **/
+	internal func move_to_origin = (ref self, int row, int col) {
+		if self.origin {
+			var r = row + self.top
+			if r > self.bottom {
+				r = self.bottom
+			}
+			self.move_to(r, col)
+		} else {
+			self.move_to(row, col)
+		}
+	}
+
+	/**
+	 * Move up `n` rows, stopping at the scroll region's top when starting inside it
+	 * (internal).
+	 **/
+	internal func cursor_up = (ref self, int n) {
+		var limit = 0
+		if self.cur_row >= self.top {
+			limit = self.top
+		}
+		var r = self.cur_row - n
+		if r < limit {
+			r = limit
+		}
+		self.move_to(r, self.cur_col)
+	}
+
+	/**
+	 * Move down `n` rows, stopping at the scroll region's bottom when starting inside it
+	 * (internal).
+	 **/
+	internal func cursor_down = (ref self, int n) {
+		var limit = self.nrows - 1
+		if self.cur_row <= self.bottom {
+			limit = self.bottom
+		}
+		var r = self.cur_row + n
+		if r > limit {
+			r = limit
+		}
+		self.move_to(r, self.cur_col)
+	}
+
+	/**
+	 * Line feed: down a row, scrolling the region at its bottom (internal).
+	 **/
+	internal func index = (ref self) {
+		self.wrap_pending = false
+		if self.cur_row == self.bottom {
+			self.scroll_up(1)
+		} else {
+			if self.cur_row < self.nrows - 1 {
+				self.cur_row += 1
+			}
+		}
+	}
+
+	/**
+	 * Reverse line feed: up a row, scrolling the region down at its top (internal).
+	 **/
+	internal func reverse_index = (ref self) {
+		self.wrap_pending = false
+		self.prev_valid = false
+		if self.cur_row == self.top {
+			self.scroll_down(1)
+		} else {
+			if self.cur_row > 0 {
+				self.cur_row -= 1
+			}
+		}
+	}
+
+	/**
+	 * Move to the next tab stop, `n` times (internal).
+	 **/
+	internal func tab_forward = (ref self, int n) {
+		var k = 0
+		while k < n; k += 1 {
+			var col = self.cur_col + 1
+			while col < self.ncols - 1 && !self.tabs.at_or(col, false) {
+				col += 1
+			}
+			if col > self.ncols - 1 {
+				col = self.ncols - 1
+			}
+			self.cur_col = col
+		}
+		self.wrap_pending = false
+		self.prev_valid = false
+	}
+
+	/**
+	 * Move to the previous tab stop, `n` times (internal).
+	 **/
+	internal func tab_back = (ref self, int n) {
+		var k = 0
+		while k < n; k += 1 {
+			var col = self.cur_col - 1
+			while col > 0 && !self.tabs.at_or(col, false) {
+				col -= 1
+			}
+			if col < 0 {
+				col = 0
+			}
+			self.cur_col = col
+		}
+		self.wrap_pending = false
+		self.prev_valid = false
+	}
+
+	/**
+	 * TBC: clear the tab stop at the cursor (0) or all of them (3) (internal).
+	 **/
+	internal func clear_tabs = (ref self, int kind) {
+		if kind == 0 {
+			self.tabs.set_or_panic(self.cur_col, false)
+		}
+		if kind == 3 {
+			var c = 0
+			while c < self.ncols; c += 1 {
+				self.tabs.set_or_panic(c, false)
+			}
+		}
+	}
+
+	/**
+	 * DECSC: save the cursor, pen, character sets and modes (internal).
+	 **/
+	internal func save_cursor = (ref self) {
+		self.saved_row = self.cur_row
+		self.saved_col = self.cur_col
+		self.saved_pen = self.pen
+		self.saved_wrap = self.wrap_pending
+		self.saved_origin = self.origin
+		self.saved_g0 = self.g0_graphics
+		self.saved_g1 = self.g1_graphics
+		self.saved_gl = self.gl_g1
+	}
+
+	/**
+	 * DECRC: restore what `save_cursor` saved (internal).
+	 **/
+	internal func restore_cursor = (ref self) {
+		self.cur_row = self.saved_row
+		self.cur_col = self.saved_col
+		self.clamp_cursor()
+		self.pen = self.saved_pen
+		self.wrap_pending = self.saved_wrap
+		self.origin = self.saved_origin
+		self.g0_graphics = self.saved_g0
+		self.g1_graphics = self.saved_g1
+		self.gl_g1 = self.saved_gl
+		self.prev_valid = false
+	}
+
+	/**
+	 * DECSTBM: set the scroll region and home the cursor (internal).
+	 **/
+	internal func set_margins = (ref self) {
+		const t = self.param(0, 1) - 1
+		var b = self.param(1, self.nrows) - 1
+		if b >= self.nrows {
+			b = self.nrows - 1
+		}
+		if t < b {
+			self.top = t
+			self.bottom = b
+			self.move_to_origin(0, 0)
+		}
+	}
+
+	// ── Erasing, inserting, deleting ──
+
+	/**
+	 * The style erased cells get: the pen's background only (internal).
+	 **/
+	internal func blank_style = (self, out int) {
+		return make_style(0, 0, style_bg(self.pen))
+	}
+
+	/**
+	 * Blank columns `from` to `to` (exclusive) of `row`, with any wide character cut in
+	 * half at either end (internal).
+	 **/
+	internal func erase_cells = (ref self, int row, int from, int to) {
+		if row < 0 || row >= self.nrows {
+			return
+		}
+		var start = from
+		if start < 0 {
+			start = 0
+		}
+		var end = to
+		if end > self.ncols {
+			end = self.ncols
+		}
+		if start >= end {
+			return
+		}
+		const base = self.index(row, 0)
+		const blank = self.blank_style()
+		if self.codes.at_or(base + start, 0) == WIDE_TAIL && start > 0 {
+			self.codes.set_or_panic(base + start - 1, 0)
+		}
+		if end < self.ncols && self.codes.at_or(base + end, 0) == WIDE_TAIL {
+			self.codes.set_or_panic(base + end, 0)
+		}
+		var c = start
+		while c < end; c += 1 {
+			self.codes.set_or_panic(base + c, 0)
+			self.styles.set_or_panic(base + c, blank)
+		}
+		self.dirty.set_or_panic(row, true)
+	}
+
+	/**
+	 * ED: erase below the cursor (0), above it (1), the whole screen (2) or the
+	 * scrollback (3) (internal).
+	 **/
+	internal func erase_display = (ref self, int kind) {
+		self.wrap_pending = false
+		switch {
+			case kind == 0 {
+				self.erase_cells(self.cur_row, self.cur_col, self.ncols)
+				var r = self.cur_row + 1
+				while r < self.nrows; r += 1 {
+					self.erase_cells(r, 0, self.ncols)
+				}
+			}
+			case kind == 1 {
+				var r = 0
+				while r < self.cur_row; r += 1 {
+					self.erase_cells(r, 0, self.ncols)
+				}
+				self.erase_cells(self.cur_row, 0, self.cur_col + 1)
+			}
+			case kind == 2 {
+				var r = 0
+				while r < self.nrows; r += 1 {
+					self.erase_cells(r, 0, self.ncols)
+				}
+			}
+			case kind == 3 {
+				self.clear_scrollback()
+			}
+			case _ {
+			}
+		}
+	}
+
+	/**
+	 * EL: erase to the right of the cursor (0), to its left (1) or the whole line (2)
+	 * (internal).
+	 **/
+	internal func erase_line = (ref self, int kind) {
+		self.wrap_pending = false
+		switch {
+			case kind == 0 {
+				self.erase_cells(self.cur_row, self.cur_col, self.ncols)
+			}
+			case kind == 1 {
+				self.erase_cells(self.cur_row, 0, self.cur_col + 1)
+			}
+			case kind == 2 {
+				self.erase_cells(self.cur_row, 0, self.ncols)
+			}
+			case _ {
+			}
+		}
+	}
+
+	/**
+	 * Move columns `col` onwards of `row` right by `n`, blanking the gap (internal).
+	 **/
+	internal func shift_right = (ref self, int row, int col, int n) {
+		const base = self.index(row, 0)
+		var c = self.ncols - 1
+		while c >= col + n; c -= 1 {
+			self.codes.set_or_panic(base + c, self.codes.at_or(base + c - n, 0))
+			self.styles.set_or_panic(base + c, self.styles.at_or(base + c - n, 0))
+		}
+		// A wide character pushed half off the edge.
+		if self.codes.at_or(base + self.ncols - 1, 0) != WIDE_TAIL {
+			const last = self.codes.at_or(base + self.ncols - 1, 0)
+			if last != 0 && CharWidth.of(last) == 2 && last < GRAPHEME_BASE {
+				self.codes.set_or_panic(base + self.ncols - 1, 0)
+			}
+		}
+		self.erase_cells(row, col, col + n)
+	}
+
+	/**
+	 * ICH: insert `n` blanks at the cursor (internal).
+	 **/
+	internal func insert_chars = (ref self, int n) {
+		self.wrap_pending = false
+		var count = n
+		if count > self.ncols - self.cur_col {
+			count = self.ncols - self.cur_col
+		}
+		self.shift_right(self.cur_row, self.cur_col, count)
+	}
+
+	/**
+	 * DCH: delete `n` characters at the cursor, pulling the rest of the line left
+	 * (internal).
+	 **/
+	internal func delete_chars = (ref self, int n) {
+		self.wrap_pending = false
+		var count = n
+		if count > self.ncols - self.cur_col {
+			count = self.ncols - self.cur_col
+		}
+		const base = self.index(self.cur_row, 0)
+		if self.codes.at_or(base + self.cur_col, 0) == WIDE_TAIL && self.cur_col > 0 {
+			self.codes.set_or_panic(base + self.cur_col - 1, 0)
+		}
+		var c = self.cur_col
+		while c + count < self.ncols; c += 1 {
+			self.codes.set_or_panic(base + c, self.codes.at_or(base + c + count, 0))
+			self.styles.set_or_panic(base + c, self.styles.at_or(base + c + count, 0))
+		}
+		if self.codes.at_or(base + self.cur_col, 0) == WIDE_TAIL {
+			self.codes.set_or_panic(base + self.cur_col, 0)
+		}
+		self.erase_cells(self.cur_row, self.ncols - count, self.ncols)
+		self.dirty.set_or_panic(self.cur_row, true)
+	}
+
+	/**
+	 * Blank storage row `srow` (internal).
+	 **/
+	internal func blank_storage_row = (ref self, int srow) {
+		const base = srow * self.ncols
+		const blank = self.blank_style()
+		var c = 0
+		while c < self.ncols; c += 1 {
+			self.codes.set_or_panic(base + c, 0)
+			self.styles.set_or_panic(base + c, blank)
+		}
+	}
+
+	/**
+	 * Scroll rows `first` to `last` of the current screen up by `n`, blanking the rows
+	 * that come in at the bottom. Rows that leave the top of the whole main screen go to
+	 * the scrollback (internal).
+	 **/
+	internal func scroll_rows_up = (ref self, int first, int last, int n) {
+		var base = 0
+		if self.alt {
+			base = self.nrows
+		}
+		var count = n
+		if count > last - first + 1 {
+			count = last - first + 1
+		}
+		const keep = !self.alt && first == 0 && last == self.nrows - 1
+		var k = 0
+		while k < count; k += 1 {
+			const srow = self.row_map.at_or(base + first, 0)
+			if keep {
+				self.push_scrollback(srow)
+			}
+			var r = first
+			while r < last; r += 1 {
+				self.row_map.set_or_panic(base + r, self.row_map.at_or(base + r + 1, 0))
+			}
+			self.row_map.set_or_panic(base + last, srow)
+			self.blank_storage_row(srow)
+		}
+		self.mark_rows(first, last)
+		self.prev_valid = false
+	}
+
+	/**
+	 * Scroll rows `first` to `last` of the current screen down by `n`, blanking the rows
+	 * that come in at the top (internal).
+	 **/
+	internal func scroll_rows_down = (ref self, int first, int last, int n) {
+		var base = 0
+		if self.alt {
+			base = self.nrows
+		}
+		var count = n
+		if count > last - first + 1 {
+			count = last - first + 1
+		}
+		var k = 0
+		while k < count; k += 1 {
+			const srow = self.row_map.at_or(base + last, 0)
+			var r = last
+			while r > first; r -= 1 {
+				self.row_map.set_or_panic(base + r, self.row_map.at_or(base + r - 1, 0))
+			}
+			self.row_map.set_or_panic(base + first, srow)
+			self.blank_storage_row(srow)
+		}
+		self.mark_rows(first, last)
+		self.prev_valid = false
+	}
+
+	/**
+	 * SU: scroll the region up `n` rows (internal).
+	 **/
+	internal func scroll_up = (ref self, int n) {
+		self.scroll_rows_up(self.top, self.bottom, n)
+	}
+
+	/**
+	 * SD: scroll the region down `n` rows (internal).
+	 **/
+	internal func scroll_down = (ref self, int n) {
+		self.scroll_rows_down(self.top, self.bottom, n)
+	}
+
+	/**
+	 * IL: insert `n` blank lines at the cursor, inside the scroll region (internal).
+	 **/
+	internal func insert_lines = (ref self, int n) {
+		if self.cur_row < self.top || self.cur_row > self.bottom {
+			return
+		}
+		self.scroll_rows_down(self.cur_row, self.bottom, n)
+		self.cur_col = 0
+		self.wrap_pending = false
+	}
+
+	/**
+	 * DL: delete `n` lines at the cursor, inside the scroll region (internal).
+	 **/
+	internal func delete_lines = (ref self, int n) {
+		if self.cur_row < self.top || self.cur_row > self.bottom {
+			return
+		}
+		// Deleted lines never go to the scrollback.
+		var base = 0
+		if self.alt {
+			base = self.nrows
+		}
+		var count = n
+		if count > self.bottom - self.cur_row + 1 {
+			count = self.bottom - self.cur_row + 1
+		}
+		var k = 0
+		while k < count; k += 1 {
+			const srow = self.row_map.at_or(base + self.cur_row, 0)
+			var r = self.cur_row
+			while r < self.bottom; r += 1 {
+				self.row_map.set_or_panic(base + r, self.row_map.at_or(base + r + 1, 0))
+			}
+			self.row_map.set_or_panic(base + self.bottom, srow)
+			self.blank_storage_row(srow)
+		}
+		self.mark_rows(self.cur_row, self.bottom)
+		self.cur_col = 0
+		self.wrap_pending = false
+		self.prev_valid = false
+	}
+
+	/**
+	 * DECALN: fill the screen with E (internal).
+	 **/
+	internal func alignment_test = (ref self) {
+		var r = 0
+		while r < self.nrows; r += 1 {
+			const base = self.index(r, 0)
+			var c = 0
+			while c < self.ncols; c += 1 {
+				self.codes.set_or_panic(base + c, 0x45)
+				self.styles.set_or_panic(base + c, 0)
+			}
+		}
+		self.top = 0
+		self.bottom = self.nrows - 1
+		self.move_to(0, 0)
+		self.mark_all_dirty()
+	}
+
+	/**
+	 * DECSTR: reset modes, the pen and the scroll region, keeping the screen (internal).
+	 **/
+	internal func soft_reset = (ref self) {
+		self.pen = 0
+		self.cursor_shown = true
+		self.origin = false
+		self.autowrap = true
+		self.insert = false
+		self.app_cursor = false
+		self.app_keypad = false
+		self.top = 0
+		self.bottom = self.nrows - 1
+		self.g0_graphics = false
+		self.g1_graphics = false
+		self.gl_g1 = false
+		self.wrap_pending = false
+		self.saved_row = 0
+		self.saved_col = 0
+		self.saved_pen = 0
+	}
+
+	/**
+	 * RIS: reset everything but the size and scrollback (internal).
+	 **/
+	internal func full_reset = (ref self) {
+		self.soft_reset()
+		self.alt = false
+		self.paste_mode = false
+		self.mouse = 0
+		self.mouse_sgr = false
+		self.focus_report = false
+		self.cursor_shape = 0
+		self.title_text = ""
+		var r = 0
+		while r < self.nrows * 2; r += 1 {
+			self.row_map.set_or_panic(r, r)
+		}
+		var i = 0
+		while i < self.codes.length; i += 1 {
+			self.codes.set_or_panic(i, 0)
+			self.styles.set_or_panic(i, 0)
+		}
+		self.reset_tabs()
+		self.move_to(0, 0)
+		self.mark_all_dirty()
+	}
+
+	// ── Input ──
+
+	/**
+	 * The bytes to send the program for `key` pressed with modifiers `mods` (a sum of
+	 * `MOD_SHIFT`, `MOD_ALT` and `MOD_CTRL`). For `TermKey.text`, `text` is what the key
+	 * typed. Follows xterm: the arrows and Home/End honour application cursor mode,
+	 * Ctrl-letter gives its control code, Alt adds an ESC prefix, and modified special keys
+	 * carry the modifiers in a parameter.
+	 **/
+	pub func encode_key = (self, TermKey key, int mods, view string text, out string) {
+		const m = mods & 7
+		var sb = StringBuilder()
+		const alt = (m & MOD_ALT) != 0
+		const ctrl = (m & MOD_CTRL) != 0
+		const shift = (m & MOD_SHIFT) != 0
+		match key {
+			case .text {
+				if alt {
+					sb.append_char(27 as char)
+				}
+				if ctrl && text.length == 1 {
+					const code = self.ctrl_code(text.at_or(0, ' ') as int)
+					if code >= 0 {
+						sb.append_char(code as char)
+						return sb.to_string()
+					}
+				}
+				sb.append_string_view(text)
+			}
+			case .enter {
+				if alt {
+					sb.append_char(27 as char)
+				}
+				sb.append_char(13 as char)
+			}
+			case .tab {
+				if shift {
+					sb.append_string_view("\x1b[Z")
+				} else {
+					if alt {
+						sb.append_char(27 as char)
+					}
+					sb.append_char(9 as char)
+				}
+			}
+			case .backspace {
+				if alt {
+					sb.append_char(27 as char)
+				}
+				if ctrl {
+					sb.append_char(8 as char)
+				} else {
+					sb.append_char(127 as char)
+				}
+			}
+			case .escape {
+				if alt {
+					sb.append_char(27 as char)
+				}
+				sb.append_char(27 as char)
+			}
+			case .up -> self.cursor_key(ref sb, 'A', m)
+			case .down -> self.cursor_key(ref sb, 'B', m)
+			case .right -> self.cursor_key(ref sb, 'C', m)
+			case .left -> self.cursor_key(ref sb, 'D', m)
+			case .home -> self.cursor_key(ref sb, 'H', m)
+			case .end -> self.cursor_key(ref sb, 'F', m)
+			case .insert -> self.tilde_key(ref sb, 2, m)
+			case .delete -> self.tilde_key(ref sb, 3, m)
+			case .page_up -> self.tilde_key(ref sb, 5, m)
+			case .page_down -> self.tilde_key(ref sb, 6, m)
+			case .function(number) {
+				switch {
+					case number >= 1 && number <= 4 {
+						// F1–F4: SS3 P–S, or CSI 1;m P–S with modifiers.
+						const final = (0x50 + number - 1) as char
+						if m == 0 {
+							sb.append_string_view("\x1bO")
+							sb.append_char(final)
+						} else {
+							sb.append_string_view("\x1b[1;\{m + 1}")
+							sb.append_char(final)
+						}
+					}
+					case number >= 5 && number <= 12 {
+						const Array<int> codes = [15, 17, 18, 19, 20, 21, 23, 24]
+						self.tilde_key(ref sb, codes.at_or(number - 5, 15), m)
+					}
+					case _ {
+					}
+				}
+			}
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * The control code Ctrl plus `c` types, or -1 (internal).
+	 **/
+	internal func ctrl_code = (self, int c, out int) {
+		switch {
+			case c >= 0x61 && c <= 0x7A {
+				return c - 0x60
+			}
+			case c >= 0x40 && c <= 0x5F {
+				return c - 0x40
+			}
+			case c == 0x20 || c == 0x32 {
+				return 0
+			}
+			case c >= 0x33 && c <= 0x37 {
+				return c - 0x33 + 27
+			}
+			case c == 0x38 || c == 0x3F {
+				return 127
+			}
+			case _ {
+				return -1
+			}
+		}
+	}
+
+	/**
+	 * An arrow, Home or End key ending in `final` (internal).
+	 **/
+	internal func cursor_key = (self, ref StringBuilder sb, char final, int m) {
+		switch {
+			case m != 0 {
+				sb.append_string_view("\x1b[1;\{m + 1}")
+			}
+			case self.app_cursor {
+				sb.append_string_view("\x1bO")
+			}
+			case _ {
+				sb.append_string_view("\x1b[")
+			}
+		}
+		sb.append_char(final)
+	}
+
+	/**
+	 * A key sent as CSI `n` ~ (internal).
+	 **/
+	internal func tilde_key = (self, ref StringBuilder sb, int n, int m) {
+		if m != 0 {
+			sb.append_string_view("\x1b[\{n};\{m + 1}~")
+		} else {
+			sb.append_string_view("\x1b[\{n}~")
+		}
+	}
+
+	/**
+	 * The bytes to send the program to paste `text`: line breaks become carriage returns,
+	 * as typed, and when the program turned on bracketed paste the text is wrapped in the
+	 * paste markers (with any ESC in it removed, so it can't end the paste early).
+	 **/
+	pub func encode_paste = (self, view string text, out string) {
+		var body = text.replace_all("\r\n", "\r").replace_all("\n", "\r")
+		if !self.paste_mode {
+			return body
+		}
+		body = body.replace_all("\x1b", "")
+		return "\x1b[200~" + body + "\x1b[201~"
+	}
+}

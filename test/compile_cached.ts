@@ -41,7 +41,8 @@ export function compile_cached(
 		allow_internal: opts.allow_internal,
 		extra: opts.extra,
 		folder,
-		parse: (source, o) => (opts.raw ? parse_raw(source) : parse_with_imports(source, o as never)),
+		parse: (source, o) =>
+			opts.raw ? parse_raw(source, o as never) : parse_with_imports(source, o as never),
 		build: (root, options) => build(root as never, options as never),
 	});
 }

@@ -1,0 +1,88 @@
+/**
+ * The Shift key, in `Terminal.encode_key`'s `mods`.
+ **/
+pub const MOD_SHIFT = 1
+
+/**
+ * The Alt (Option) key, in `Terminal.encode_key`'s `mods`.
+ **/
+pub const MOD_ALT = 2
+
+/**
+ * The Control key, in `Terminal.encode_key`'s `mods`.
+ **/
+pub const MOD_CTRL = 4
+
+/**
+ * A key `Terminal.encode_key` turns into the bytes a terminal program expects
+ *
+ * `text` is an ordinary key that types characters (letters, digits, punctuation, space):
+ * pass the characters in `encode_key`'s `text`. The rest are the keys that send escape
+ * sequences or control codes.
+ **/
+pub enum TermKey {
+	/**
+	 * A key that types `text`.
+	 **/
+	case text
+	/**
+	 * Return.
+	 **/
+	case enter
+	/**
+	 * Tab (Shift-Tab sends a back-tab).
+	 **/
+	case tab
+	/**
+	 * Backspace (Delete on a Mac keyboard).
+	 **/
+	case backspace
+	/**
+	 * Escape.
+	 **/
+	case escape
+	/**
+	 * The up arrow.
+	 **/
+	case up
+	/**
+	 * The down arrow.
+	 **/
+	case down
+	/**
+	 * The left arrow.
+	 **/
+	case left
+	/**
+	 * The right arrow.
+	 **/
+	case right
+	/**
+	 * Home.
+	 **/
+	case home
+	/**
+	 * End.
+	 **/
+	case end
+	/**
+	 * Page Up.
+	 **/
+	case page_up
+	/**
+	 * Page Down.
+	 **/
+	case page_down
+	/**
+	 * Insert.
+	 **/
+	case insert
+	/**
+	 * Forward delete (Fn-Delete on a Mac keyboard).
+	 **/
+	case delete
+	/**
+	 * A function key, F1 to F12.
+	 **/
+	case function(int number)
+}

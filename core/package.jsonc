@@ -5,6 +5,7 @@
 		"./System/Crypto/*",
 		"./System/Stream/*",
 		"./System/Controls/*",
+		"./System/Term/*",
 		"./System/Test/*",
 		"./System/Text/*"
 	]
