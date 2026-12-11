@@ -82,7 +82,7 @@ func serve_one = (ref Tcp listener) {
 	// Phase R tranche 3: Tcp is a mv struct — the listener crosses as a
 	// ref region borrow (the fiber mutates it through the address; the
 	// join bounds the borrow).
-	var Tcp conn = listener.accept()    // parks until the client connects
+	var Tcp conn = listener.accept() !! return    // parks until the client connects
 	if conn.fd < 0 {
 		return
 	}
@@ -132,7 +132,7 @@ pub func main = () {
 import System
 
 func serve_post = (ref Tcp listener) {
-	var Tcp conn = listener.accept()
+	var Tcp conn = listener.accept() !! return
 	if conn.fd < 0 {
 		return
 	}
@@ -192,7 +192,7 @@ pub func main = () {
 import System::Stream
 
 func serve_echo = (ref Tcp listener) {
-	var conn = listener.accept()
+	var conn = listener.accept() !! return
 	if conn.fd < 0 {
 		return
 	}
@@ -257,7 +257,7 @@ pub func main = () {
 import System::Stream
 
 func serve_echo = (ref Tcp listener) {
-	var conn = listener.accept()
+	var conn = listener.accept() !! return
 	if conn.fd < 0 {
 		return
 	}
@@ -311,7 +311,7 @@ import System::Stream
 func serve = (ref Tcp listener, int count) {
 	var n = 0
 	while n < count; n += 1 {
-		var conn = listener.accept()
+		var conn = listener.accept() !! return
 		if conn.fd < 0 {
 			return
 		}
@@ -409,7 +409,7 @@ describe("Https", () => {
 import System
 
 func serve_plain = (ref Tcp listener) {
-	var conn = listener.accept()
+	var conn = listener.accept() !! return
 	if conn.fd < 0 {
 		return
 	}
@@ -471,7 +471,7 @@ import System::Stream
 func hold = (ref Tcp listener, int count) {
 	var n = 0
 	while n < count; n += 1 {
-		var conn = listener.accept()
+		var conn = listener.accept() !! return
 		if conn.fd < 0 {
 			return
 		}

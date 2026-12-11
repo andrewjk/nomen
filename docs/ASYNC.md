@@ -584,8 +584,12 @@ A `while` loop that can run in a task and never checks (directly or through a
 callee) gets a compiler warning (`src/check/utils/cancel_loops.ts`). A call counts
 as a check by its result type: its error can be a cancellation (`Cancelled`,
 an error with a `cancelled` case, or a set holding one), or it is the
-`current_cancelled()` poll. `wait()`, `Time.sleep_ms` and the I/O waits return
-early without saying so, so a loop around them spins on; for a `Time.sleep_ms`
+`current_cancelled()` poll — and only when its failure is acted on (`!`, a
+`match`, `!! break`/`!! return`), not thrown away or swallowed by a `!!`
+fallback. The I/O waits report it too (`Tcp.accept` and
+`HttpServer.accept` fail with `Cancelled.cancelled`, `read_request` with
+`.cancelled`). `wait()` and `Time.sleep_ms` return early without saying so,
+so a loop around them spins on; for a `Time.sleep_ms`
 loop the warning suggests `Task.sleep_ms(ms)!`.
 
 `Task.current_cancelled()` is a runtime query — "which task am I running in?" —

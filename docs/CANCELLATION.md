@@ -79,7 +79,7 @@ update` loops are skipped like `for` loops, and only the outermost
    unchecked loop of a nest is reported. A call counts as a check by its
    result type, not its name: its error can be a cancellation (see
    "Result" below), or it is the `current_cancelled()` poll. A loop around
-   `wait()`, `Time.sleep_ms` or the I/O waits spins on once cancelled, and
+   `wait()` or `Time.sleep_ms` spins on once cancelled, and
    when it sleeps with `Time.sleep_ms` the message suggests
    `Task.sleep_ms(ms)!`. The original plan, kept for the record: reuse the reachability
    analysis from the reverted pass (spawn roots → callees by name; the
@@ -123,6 +123,10 @@ No new keywords or grammar — library API, one relaxed rule and a warning:
   `t.result() !! 0`, `t.result()!`, or a `match`.
 - **`Task.check_cancelled()`** (static, `! Cancelled`): the loop
   checkpoint, `Task.check_cancelled()!`.
+- **I/O reports cancellation** (breaking): `Tcp.accept` and
+  `HttpServer.accept` return `! Cancelled`, `HttpRequestError` gains
+  `.cancelled`, and `Tcp` sets `last_error` 9 when a `send`/`recv` is cut
+  short by cancellation.
 - **`Task.sleep_ms(ms)`** (static, `! Cancelled`): `Time.sleep_ms` that
   fails once the task is cancelled, for polling and retry loops.
   `Time.sleep_ms` is unchanged.
@@ -165,16 +169,19 @@ carried over between compiles (nondeterministic C).
   just that task.
 - **The warning is approximate.** Reach is by function name. It misses
   `for` loops over huge ranges, recursion, blocking foreign or raw calls,
-  and counted `while cond; update` loops (skipped). It warns on a short
-  `while k < m` loop with no update clause. A reporting call whose result is
-  thrown away (`var _ = Task.sleep_ms(1)`) still counts as a check.
-- **Not every wait reports.** `wait()`, `Time.sleep_ms` and the I/O waits
-  return quietly on cancel (`Tcp.accept`/`HttpServer.accept` return a closed
-  socket; `HttpConnection.read_request` has no `cancelled` case). Making
-  them report is option (c) — rejected for `sleep_ms` (every statement sleep
-  would need handling; `Task.sleep_ms` was added instead) and a breaking
-  API change for the I/O. Loops around them need an explicit poll (see
-  `demos/http_server`).
+  and counted `while cond; update` loops (skipped). A short `while k < m`
+  loop with no update clause is still flagged, deliberately: one pass can
+  take arbitrarily long. A check counts only when its failure is acted on
+  (`!`, a `match`, `!! break`/`!! return`); one thrown away
+  (`var _ = Task.sleep_ms(1)`) or swallowed (`ch.receive() !! 0`,
+  `!! continue`) doesn't.
+- **Not every wait reports.** `wait()` and `Time.sleep_ms` return quietly
+  on cancel. Making them report is option (c) — rejected for `sleep_ms`
+  (every statement sleep would need handling; `Task.sleep_ms` was added
+  instead). The I/O waits do report: `Tcp.accept` and `HttpServer.accept`
+  return `! Cancelled`, `HttpRequestError` has a `cancelled` case, and
+  `Tcp`'s `send`/`recv`/`recv_all` set `last_error` 9 (they keep the
+  error-code API rather than returning results).
 - **Single-threaded cooperative mode:** a nursery deadline can't fire while
   a coroutine spins without yielding (open question 4).
 - **Smaller limits:** nothing is ever cancelled on the JS backend

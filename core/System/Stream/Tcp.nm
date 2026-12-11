@@ -10,11 +10,11 @@
 // Raw helpers return file descriptors / error codes (int-shaped), so the
 // class wrappers construct the Tcp instances in Nomen. `error` mirrors
 // Http's convention: 0 = ok, 1 = DNS, 2 = socket, 3 = connect, 4 = listen,
-// 5 = closed.
+// 5 = closed, 8 = timed out, 9 = cancelled.
 //
 //	var Tcp server = Tcp.listen(8080, 128)
 //	async {
-//		var Tcp conn = server.accept()
+//		var Tcp conn = server.accept() !! return
 //		var bool ok = conn.send("hello")
 //		conn.close()
 //	}
@@ -38,7 +38,7 @@
  *
  * ```
  * var server = Tcp.listen(8080, 128)
- * var conn = server.accept()
+ * var conn = server.accept() !! return   // fails only when the task is cancelled
  * if conn.is_open() {
  *     const sent = conn.send("hello")
  *     conn.close()
@@ -52,7 +52,8 @@ pub mv struct Tcp {
 	pub var int fd = -1
 	/**
 	 * Why the last operation failed: 0 ok, 1 DNS lookup, 2 socket creation, 3 connect, 4
-	 * listen, 5 closed, 8 timed out.
+	 * listen, 5 closed, 8 timed out, 9 cancelled (the task waiting in `send`, `recv` or
+	 * `recv_all` was asked to cancel).
 	 **/
 	pub var last_error = 0
 	/**
@@ -123,16 +124,37 @@ pub mv struct Tcp {
 	}
 
 	/**
-	 * Wait for and return the next incoming connection. The result is not open (`fd` -1)
-	 * when the listener was cancelled or failed.
+	 * Wait for and return the next incoming connection. Fails with `Cancelled.cancelled`
+	 * when the task waiting in it is asked to cancel; the connection is not open (`fd` -1,
+	 * `last_error` 5) when the accept failed.
 	 **/
-	pub func accept = (ref self {}, mv out Tcp) {
+	pub func accept = (ref self {}, mv out Tcp ! Cancelled) {
 		var int handle = Tcp.accept_fd(self.fd)
+		if handle < 0 && Tcp.cancelled_now() {
+			return .cancelled
+		}
 		var t = Tcp(handle)
 		if handle < 0 {
 			t.last_error = 5
 		}
 		return t
+	}
+
+	/**
+	 * Whether the task this code runs in has been asked to cancel (internal: tells a wait
+	 * that was cut short by cancellation from one that failed).
+	 **/
+	internal func cancelled_now = (out bool) {
+		#if META.arch == "c" {
+			#raw {
+				return __nomen_task_cancelled();
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw("c") {
+				return __nomen_task_cancelled();
+			}
+		}
 	}
 
 	// ---- connecting ----
@@ -197,18 +219,24 @@ pub mv struct Tcp {
 		if !ok && Tcp.passed(deadline) {
 			self.last_error = 8
 		}
+		if !ok && Tcp.cancelled_now() {
+			self.last_error = 9
+		}
 		return ok
 	}
 
 	/**
 	 * Receive up to `max` bytes, waiting until some arrive. Returns "" at end of stream, on
-	 * error, or when cancelled.
+	 * error, or when cancelled (`last_error` 9).
 	 **/
 	pub func recv = (ref self {}, int max, mv out string) {
 		const deadline = Tcp.deadline_after(self.timeout_ms)
 		const got = Tcp.recv_some_until(self.fd, max, deadline)
 		if got.length == 0 && Tcp.passed(deadline) {
 			self.last_error = 8
+		}
+		if got.length == 0 && Tcp.cancelled_now() {
+			self.last_error = 9
 		}
 		return got
 	}
@@ -222,6 +250,9 @@ pub mv struct Tcp {
 		const got = Tcp.recv_until_close(self.fd, deadline)
 		if Tcp.passed(deadline) {
 			self.last_error = 8
+		}
+		if Tcp.cancelled_now() {
+			self.last_error = 9
 		}
 		return got
 	}

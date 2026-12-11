@@ -15,7 +15,7 @@
  *
  * ```
  * var server = HttpServer.listen(8080, 128)
- * var conn = server.accept()
+ * var conn = server.accept() !! return
  * while conn.keep_alive() {
  *     match conn.read_request() {
  *         case .ok(req) {
@@ -175,8 +175,9 @@ pub mv struct HttpConnection {
 	 * sends nothing more within `timeout_ms`, or the last response closed the connection),
 	 * `.malformed` when the request line, a length or a chunk can't be parsed,
 	 * `.too_large` when the head is over `max_head` bytes or the body over `max_body`, and
-	 * `.timed_out` when the whole request hasn't arrived within `timeout_ms`. After a
-	 * failure the connection takes no more requests.
+	 * `.timed_out` when the whole request hasn't arrived within `timeout_ms`, and
+	 * `.cancelled` when the task reading it is asked to cancel. After a failure the
+	 * connection takes no more requests.
 	 **/
 	pub func read_request = (ref self {pending}, out HttpRequest ! HttpRequestError) {
 		if self.closing || self.fd < 0 {
@@ -194,6 +195,9 @@ pub mv struct HttpConnection {
 			}
 			const idle = self.pending.length == 0 && self.served > 0
 			const got = self.fill(deadline)
+			if got == -2 {
+				return .cancelled
+			}
 			if got <= 0 && idle {
 				return .closed
 			}
@@ -277,6 +281,9 @@ pub mv struct HttpConnection {
 						return .malformed
 					}
 					const got = self.fill(deadline)
+					if got == -2 {
+						return .cancelled
+					}
 					if got < 0 {
 						return .timed_out
 					}
@@ -303,6 +310,9 @@ pub mv struct HttpConnection {
 				}
 				while self.pending.length < pos + size + 2 {
 					const got = self.fill(deadline)
+					if got == -2 {
+						return .cancelled
+					}
 					if got < 0 {
 						return .timed_out
 					}
@@ -324,6 +334,9 @@ pub mv struct HttpConnection {
 						return .too_large
 					}
 					const got = self.fill(deadline)
+					if got == -2 {
+						return .cancelled
+					}
 					if got < 0 {
 						return .timed_out
 					}
@@ -354,6 +367,9 @@ pub mv struct HttpConnection {
 			}
 			while self.pending.length < pos + length {
 				const got = self.fill(deadline)
+				if got == -2 {
+					return .cancelled
+				}
 				if got < 0 {
 					return .timed_out
 				}
@@ -380,11 +396,14 @@ pub mv struct HttpConnection {
 
 	/**
 	 * Read once more into `pending`: 1 when bytes arrived, 0 when the client closed the
-	 * connection, -1 when `deadline` passed.
+	 * connection, -1 when `deadline` passed, -2 when the task was asked to cancel.
 	 **/
 	internal func fill = (ref self {pending}, int deadline, out int) {
 		const chunk = self.recv_until(16384, deadline)
 		if chunk.length == 0 {
+			if Tcp.cancelled_now() {
+				return -2
+			}
 			if HttpConnection.expired(deadline) {
 				return -1
 			}

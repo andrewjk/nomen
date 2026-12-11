@@ -25,4 +25,8 @@ pub error HttpRequestError {
 	 * The client took longer than the connection's `timeout_ms` to send a whole request.
 	 **/
 	case timed_out
+	/**
+	 * The task reading the request was asked to cancel.
+	 **/
+	case cancelled
 }

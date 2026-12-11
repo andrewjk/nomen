@@ -18,7 +18,7 @@ func serve_one = (ref Tcp listener) {
 	// Phase R tranche 3: Tcp is a mv struct — the listener crosses as a
 	// ref region borrow (the fiber mutates it through the address; the
 	// join bounds the borrow).
-	var Tcp conn = listener.accept()     // parks until the client connects
+	var Tcp conn = listener.accept() !! return     // parks until the client connects
 	if conn.fd < 0 {
 		return
 	}
@@ -95,7 +95,7 @@ func server_loop = (ref Tcp server, int n) {
 	// ref at the boundary, and the join bounds it).
 	var int i = 0
 	while i < n {
-		var Tcp conn = server.accept()
+		var Tcp conn = server.accept() !! return
 		if conn.fd < 0 {
 			return
 		}

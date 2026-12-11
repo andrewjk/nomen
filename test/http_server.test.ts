@@ -17,7 +17,7 @@ import System
 import System::Stream
 
 func serve_one = (ref HttpServer server {}) {
-	var conn = server.accept()
+	var conn = server.accept() !! return
 	${timeout_ms ? `conn.timeout_ms = ${timeout_ms}` : ""}
 	match conn.read_request() {
 		case .ok(req) {
@@ -31,6 +31,7 @@ func serve_one = (ref HttpServer server {}) {
 				case .malformed -> "malformed"
 				case .too_large -> "too_large"
 				case .timed_out -> "timed_out"
+				case .cancelled -> "cancelled"
 			}
 			Console.write_line("fail \\{name}")
 			var _ = conn.respond_status(400)
@@ -131,7 +132,7 @@ import System
 import System::Stream
 
 func serve = (ref HttpServer server {}) {
-	var conn = server.accept()
+	var conn = server.accept() !! return
 	conn.timeout_ms = 2000
 	while conn.keep_alive() {
 		match conn.read_request() {
@@ -145,6 +146,7 @@ func serve = (ref HttpServer server {}) {
 					case .malformed -> "malformed"
 					case .too_large -> "too_large"
 					case .timed_out -> "timed_out"
+					case .cancelled -> "cancelled"
 				}
 				Console.write_line("fail \\{name}")
 				if name != "closed" {
@@ -251,7 +253,7 @@ import System
 import System::Stream
 
 func serve = (ref HttpServer server {}) {
-	var conn = server.accept()
+	var conn = server.accept() !! return
 	match conn.read_request() {
 		case .ok(req) {
 			Console.write_line("body [\\{req.body}]")
@@ -291,7 +293,7 @@ import System
 import System::Stream
 
 func serve_one = (ref HttpServer server {}, string path) {
-	var conn = server.accept()
+	var conn = server.accept() !! return
 	match conn.read_request() {
 		case .ok(req) {
 			const status = conn.serve_file("${root}", req.path)
@@ -376,7 +378,7 @@ import System::Stream
 func serve = (ref HttpServer server {}, int count) {
 	var n = 0
 	while n < count {
-		var conn = server.accept()
+		var conn = server.accept() !! return
 		match conn.read_request() {
 			case .ok(req) {
 				var _ = conn.respond(200, "text/plain", "\\{conn.is_secure()} \\{req.method} \\{req.path} \\{req.body}")
@@ -454,7 +456,7 @@ import System::Stream
 func serve = (ref HttpServer server {}, int count) {
 	var n = 0
 	while n < count {
-		var conn = server.accept()
+		var conn = server.accept() !! return
 		conn.timeout_ms = 200
 		match conn.read_request() {
 			case .ok(req) -> Console.write_line("ok")

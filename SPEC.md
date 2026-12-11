@@ -6288,10 +6288,15 @@ A call checks when its result can fail with a cancellation — its error is
 `Cancelled`, an error with a `cancelled` case (`ChannelError`,
 `ProcessError`, ...), or a set that includes one — which covers
 `check_cancelled()`, `Task.sleep_ms`, `result()`, `receive()` and your own
-`! Cancelled` functions; `current_cancelled()` counts too. `wait()`,
-`Time.sleep_ms` and I/O such as `accept` don't: they return early in a
-cancelled task without saying so, and the loop goes round again — poll
-`current_cancelled()` around them. When the loop sleeps with
+`! Cancelled` functions; `current_cancelled()` counts too. The failure has to
+be acted on — `!`, a `match`, or `!! break` / `!! return`: a check thrown away
+(`var _ = …`) or swallowed by a `!!` fallback value or `!! continue` lets the
+loop go round again, so it doesn't count. I/O reports
+cancellation the same way: `Tcp.accept` and `HttpServer.accept` fail with
+`Cancelled.cancelled`, and `HttpConnection.read_request` with `.cancelled`
+(`Tcp`'s `send`/`recv` set `last_error` to 9). `wait()` and `Time.sleep_ms`
+don't count: they return early in a cancelled task without saying so, and
+the loop goes round again — poll `current_cancelled()` around them. When the loop sleeps with
 `Time.sleep_ms`, the warning suggests `Task.sleep_ms(ms)!`. Only the outermost such loop of a nest is reported, and a
 counted `while cond; update` loop is treated like a `for` loop and skipped.
 

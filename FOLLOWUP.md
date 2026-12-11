@@ -1261,25 +1261,13 @@ Binding the call first (`var r = name(n)` then `match r`) does not leak. The
 Task.result() specialization (`src/check/utils/task_result.ts`) binds first
 to avoid it.
 
-## I/O waits don't report cancellation
-
-`Tcp.accept`/`HttpServer.accept` return a closed socket when the task is
-cancelled, and `HttpConnection.read_request`'s `HttpRequestError` has no
-`cancelled` case, so loops around them can't tell a cancel from a hang-up and
-the cancellation-loop warning (src/check/utils/cancel_loops.ts, which counts a
-call as a check by its result type) fires on them. `demos/http_server` polls
-`Task.current_cancelled()` explicitly. Reporting it (`accept` → `! Cancelled`,
-or a `cancelled` case on the I/O errors) is a breaking API change; see
-docs/CANCELLATION.md, "Gaps".
-
-## Cancellation-loop warning: misses and noise
+## Cancellation-loop warning: misses
 
 The warning (src/check/utils/cancel_loops.ts) finds task code by function
 name. It misses `for` loops over huge ranges, recursion, blocking foreign/raw
-calls, and counted `while cond; update` loops; it warns on short `while k < m`
-loops with no update clause; and a reporting call whose result is discarded
-(`var _ = Task.sleep_ms(1)`) counts as a check. Requiring the result to be
-used (`!`, `!!`, `match`) and bounding short counted loops would tighten it.
+calls, and counted `while cond; update` loops. A check bound to a named
+variable counts even if the variable is never inspected. Short `while k < m`
+loops stay flagged on purpose: each pass can take arbitrarily long.
 
 ## Cancel watchdog aborts the program, not the task
 

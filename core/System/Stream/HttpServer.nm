@@ -28,9 +28,9 @@
  *     var server = HttpServer.listen(8080, 128)
  *     async {
  *         while true {
- *             var conn = server.accept()
+ *             var conn = server.accept() !! break   // fails once the task is cancelled
  *             if !conn.is_open() {
- *                 break
+ *                 continue
  *             }
  *             Coroutine(handle(mv conn)).start()
  *         }
@@ -143,21 +143,28 @@ pub mv struct HttpServer {
 	}
 
 	/**
-	 * Wait for and return the next client connection. The result is not open when the
-	 * accept was cancelled (the task waiting in it was) or failed. On an HTTPS server the
-	 * TLS handshake runs on the connection's first read or write, in whichever task has it,
-	 * so a slow client never holds up the accept loop.
+	 * Wait for and return the next client connection. Fails with `Cancelled.cancelled` when
+	 * the task waiting in it is asked to cancel; the connection is not open when the accept
+	 * failed. On an HTTPS server the TLS handshake runs on the connection's first read or
+	 * write, in whichever task has it, so a slow client never holds up the accept loop.
 	 **/
-	pub func accept = (ref self {}, mv out HttpConnection) {
+	pub func accept = (ref self {}, mv out HttpConnection ! Cancelled) {
 		#if META.platform == "macos" {
 			if self.tls != 0 {
 				const session = Tls.server_accept(self.tls, self.fd)
 				var secure = HttpConnection(Tls.session_fd(session))
 				secure.tls = session
+				if secure.fd < 0 && Tcp.cancelled_now() {
+					return .cancelled
+				}
 				return secure
 			}
 		}
-		var conn = HttpConnection(Tcp.accept_fd(self.fd))
+		const handle = Tcp.accept_fd(self.fd)
+		if handle < 0 && Tcp.cancelled_now() {
+			return .cancelled
+		}
+		var conn = HttpConnection(handle)
 		if self.tls != 0 && conn.fd >= 0 {
 			conn.tls = Tls.session_open(self.tls, conn.fd)
 		}

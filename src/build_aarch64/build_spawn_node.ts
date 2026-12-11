@@ -1240,6 +1240,13 @@ __attribute__((noinline)) int __nomen_io_wait_until(int fd, int want_write, long
 int __nomen_io_wait(int fd, int want_write) {
 	return __nomen_io_wait_until(fd, want_write, 0) > 0;
 }
+// Whether the running task has been asked to cancel, for library code that
+// tells a wait cut short by cancellation from one that failed (Tcp, Http).
+// Exported beside __nomen_io_wait: the system object can't reach the
+// program runtime's own __nomen_cancelled.
+__attribute__((noinline)) int __nomen_task_cancelled(void) {
+	return __nomen_cancelled();
+}
 
 void __nomen_fiber_spawn(struct nomen_closure *task, struct nomen_future *future) {
 	__nomen_fiber_spawn_common(task, future);
