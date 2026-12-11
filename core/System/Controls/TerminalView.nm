@@ -761,8 +761,6 @@ pub mv struct TerminalView: Control {
 			col = self.anchor_col
 		}
 		if self.sel_unit == 2 {
-			// (The text is fetched in the body: a string temp in a loop
-			// condition leaks per check on aarch64 — FOLLOWUP.md.)
 			while col > 0 {
 				if !is_word_text(self.line_text(line, col - 1, col)) {
 					break

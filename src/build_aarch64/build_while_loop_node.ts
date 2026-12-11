@@ -1,6 +1,8 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import collect_allocations from "../build_common/collect_allocations.ts";
 import discarded_owned_result_type from "../build_common/discarded_update_result.ts";
 import type { NirStmt } from "../nir/nir.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import build_node from "./build_node.ts";
 import { emit_cond_branch } from "./build_operation_node.ts";
@@ -9,6 +11,7 @@ import { build_block_with_cursor } from "./emit_nir.ts";
 import { emit_neon_vector_loop, emit_resident_splats } from "./neon_emit.ts";
 import type { NeonPlan } from "./neon_plan.ts";
 import type { UnrollPlan } from "./unroll.ts";
+import { emit_free } from "./utils/audit.ts";
 import {
 	emit_discarded_owned_result_free,
 	enter_scope_frame,
@@ -17,7 +20,7 @@ import {
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import { promote_loop_locals, type PromotedVar } from "./utils/loop_promotion.ts";
-import { emit_promoted_store, emit_var_store } from "./utils/stack_var.ts";
+import { emit_promoted_store, emit_var_load, emit_var_store } from "./utils/stack_var.ts";
 
 let label_counter = 0;
 
@@ -320,6 +323,7 @@ export default function build_while_loop_node(
 				// the operand `cmp` instead of materializing a 0/1 into x0 first.
 				emit_cond_branch(node.condition, end_label, false, status);
 				ensure_newline(status);
+				free_condition_strings(node, status);
 			}
 
 			build_block_with_cursor(node, nir?.body, status);
@@ -342,6 +346,9 @@ export default function build_while_loop_node(
 
 			emit_asm(status, `b ${start_label}\n`);
 			emit_asm(status, `${end_label}:\n`);
+			// The check the loop exited on left its temps live (a `break`
+			// arrives with them already freed and nulled).
+			if (!is_always_true) free_condition_strings(node, status);
 		}
 	}
 
@@ -367,4 +374,26 @@ export default function build_while_loop_node(
 
 	if (pushed_labels) status.loop_labels?.pop();
 	exit_scope_frame(status, old_scoped_declarations);
+}
+
+/**
+ * The condition's heap string temps (`while ok(self.piece(i))`) are re-stored
+ * at the loop head on every check. Once the condition has passed they are
+ * dead, so they are freed (and their slots nulled) on entry to the body, and
+ * again at the loop's end label for the check that failed. A temp moved into
+ * its callee left the heap set and is skipped.
+ */
+function free_condition_strings(node: WhileLoopNode, status: BuildStatus): void {
+	const frame = status.heap_cleanup_stack?.at(-1);
+	if (!frame) return;
+	for (const alloc of collect_allocations(node)) {
+		const decl = alloc as DeclarationNode;
+		if (decl.node_type !== "declare" || !decl.name) continue;
+		if (decl.type?.name !== "string" || decl.type.is_array) continue;
+		if (!frame.heap_strings.has(decl.name) || !status.heap_strings?.has(decl.name)) continue;
+		emit_var_load(status, "x0", decl.name, 8);
+		emit_free(status);
+		emit_asm(status, "mov x0, #0\n");
+		emit_var_store(status, "x0", decl.name, 8);
+	}
 }

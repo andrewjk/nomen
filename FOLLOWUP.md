@@ -1283,20 +1283,6 @@ class is still rejected), so no existing trait states it. A declared bound
 (`Channel<T: ChannelElement>` with a compiler-derived marker trait, the way
 `Sendable` auto-derives) would replace the name check.
 
-## aarch64: a string temp in a while condition leaks once per check
-
-`while col > 0 && is_word(self.piece(col - 1, col))` re-emits the hoisted
-`_param_N = self.piece(...)` at the loop head on every check
-(src/build_aarch64/build_while_loop_node.ts, `emit_allocations(node, status)`
-after `start_label`) without freeing the string the slot held: one leak per
-check, the last value reclaimed at scope exit. The C backend frees the
-displaced value before each re-store and the last one after the loop. A fix
-needs the slot zeroed before the loop label and freed before each re-store;
-the slot is only allocated when the declaration builds, after the label.
-test/while_loop.test.ts "a string temp in a re-evaluated condition" runs
-aarch64 unaudited until then. TerminalView fetches the text in the loop body
-instead.
-
 ## Hoisted call arguments ignore `&&` / `||` short-circuiting
 
 The checker hoists a call argument out of the whole condition, so in
