@@ -1758,9 +1758,21 @@ function emit_ref_param_entry_dups(node: FunctionNode, status: BuildStatus) {
 export function rename_local_data_labels(status: BuildStatus, label_name: string): void {
 	if (!status.local_data_labels?.size) return;
 	for (const name of status.local_data_labels) {
-		const pattern = new RegExp(`(?<![\\w.$])${name}(?![\\w$])`, "g");
+		// Only where an instruction or directive names the label — its
+		// definition, `@PAGE`/`@PAGEOFF`, `adr`, `ldr =` — never a mnemonic,
+		// register or string literal that happens to be spelled the same
+		// (a local array named `b`).
+		const pattern = new RegExp(
+			`^([ \\t]*)${name}(?=:)` +
+				`|(?<![\\w.$])${name}(?=@PAGE)` +
+				`|(?<=\\badr[ \\t]+\\w+,[ \\t]*)${name}(?![\\w$.])` +
+				`|(?<=\\bldr[ \\t]+\\w+,[ \\t]*=)${name}(?![\\w$.])`,
+			"gm",
+		);
 		const label = `${label_name}__${name}`;
-		status.code = status.code.replace(pattern, label);
-		if (status.function_data) status.function_data = status.function_data.replace(pattern, label);
+		const rename = (text: string): string =>
+			text.replace(pattern, (_, indent: string | undefined) => `${indent ?? ""}${label}`);
+		status.code = rename(status.code);
+		if (status.function_data) status.function_data = rename(status.function_data);
 	}
 }
