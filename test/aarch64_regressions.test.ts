@@ -1506,3 +1506,28 @@ pub func main = () {
 `;
 	await build_and_check_output(input, "local_const_array_labels", "7 17 4\n", true, { js: true });
 });
+
+// A fixed-length array param is passed as a pointer, but its type name is the
+// element's, so a `uint32[4]` (or `uint8`/`int16`/`float32` one) was spilled
+// to its slot with the element's width — `str w0` — cutting the address.
+test("narrow-element fixed array params keep their address", async () => {
+	const input = `
+func third = (uint32[4] xs, out uint32) => xs.at(2)
+func second = (uint8[4] xs, out uint8) => xs.at(1)
+func last = (int16[4] xs, out int16) => xs.at(3)
+func high = (float32[2] xs, out float32) => xs.at(1)
+func copy_in = (uint32[4] src, ref uint32[4] dst) {
+	for i of 0 .. 4 {
+		dst.set(i, src.at(i))
+	}
+}
+const uint32[4] words = [5, 6, 7, 8]
+const uint8[4] bytes = [1, 2, 3, 4]
+const int16[4] halves = [1, 2, 3, -4]
+const float32[2] floats = [1.5, 2.5]
+var uint32[4] copied = [0, 0, 0, 0]
+copy_in(words, ref copied)
+Console.write("\\{third(words)} \\{second(bytes)} \\{last(halves)} \\{high(floats)} \\{copied.at(3)}")
+`;
+	await build_and_check_output(input, "narrow_fixed_array_params", "7 2 -4 2.5 8");
+});

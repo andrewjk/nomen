@@ -1022,9 +1022,13 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// storage regardless of T's size, so the local slot must always
 				// be 8 bytes (spilling `ref bool` as `strb` truncates the
 				// address). The element width only matters at the dereference.
+				// A fixed-length array param is a pointer too: its type name
+				// is the ELEMENT's, so a `uint32[16]` would otherwise spill
+				// (and reload) its address as 32 bits.
 				const is_ref = param.type.is_ref;
-				const size = is_ref ? 8 : aarch64_size(param.type.name);
-				const offset = allocate_stack_space(status, size, is_ref ? 8 : size);
+				const is_pointer = is_ref || !!param.type.is_array;
+				const size = is_pointer ? 8 : aarch64_size(param.type.name);
+				const offset = allocate_stack_space(status, size, is_pointer ? 8 : size);
 				status.stack_offsets!.set(param.name, offset);
 				// A struct/trait/enum-with-data/class param that missed the
 				// callee-saved register pool still follows the by-address
@@ -1056,7 +1060,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// width-aware load, so the register holds exactly the zero-extended
 				// value a body read of the slot would produce.
 				const promoted_reg = status.register_allocations?.get(param.name);
-				const param_is_float = ALL_FLOAT_TYPES.includes(param.type.name);
+				const param_is_float = !is_pointer && ALL_FLOAT_TYPES.includes(param.type.name);
 				if (param_idx < NUM_REG_ARGS) {
 					const reg = param_regs[param_idx];
 					if (promoted_reg && size === 8) {
