@@ -3590,8 +3590,25 @@ visible to later reads of the array (and to any alias) inside the same
 iteration, with no write-back step at the iteration's end. Arrays are
 fixed-length, so the slot address is stable for the loop's lifetime.
 
-`for ref` requires a `var` array (a `const` array is rejected) and is only
-valid for arrays, not ranges or Enumerable types.
+`for ref` requires a `var` array (a `const` array is rejected) and is not
+valid for ranges.
+
+`for ref` over a `List` or `StableList` works the same way: each element is
+borrowed in place, so writes land in the list. The body can't change the
+list itself (no `push` or `set` while it is iterated):
+
+```
+var scores = List<int>()
+scores.push(10)
+scores.push(20)
+for ref s of scores {
+    s = s + 1       // the list now holds 11, 21
+}
+```
+
+Other `Enumerable` types (`LinkedList`, `Tree`, user containers) can't
+borrow their elements in place, so `for ref` over them is an error; loop
+over the indices and use `.set` to write back.
 
 With update clause:
 

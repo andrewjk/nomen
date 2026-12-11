@@ -548,7 +548,7 @@ for n of nums; n += 1; {
 		expect(parsed.errors.length).toBeGreaterThan(0);
 	});
 
-	test("for ref over List is rejected", () => {
+	test("for ref over List binds each element in place", () => {
 		const input = `
 import System
 var List<int> xs = List<int>()
@@ -557,16 +557,8 @@ for ref x of xs {
   x = x + 1
 }
 `;
-		const expected = [
-			test_error(
-				input,
-				"'ref' iteration is not supported for List<T> — index explicitly (for i of 0..xs.length) and use .set to write back",
-				5,
-				5,
-			),
-		];
 		const parsed = parse(input, get_library(core));
-		expect(parsed.errors).toEqual(expected);
+		expect(parsed.errors).toEqual([]);
 	});
 
 	// A for-of over an ACCESS CHAIN (`holder.children`, `arena.get(h).children`)

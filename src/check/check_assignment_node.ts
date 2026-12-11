@@ -710,7 +710,15 @@ export default function check_assignment_node(
 			// R3: mutating through an alias whose SOURCE is frozen (borrowed
 			// by a spawned task until the `async` block exits) writes the
 			// task's shared instance — block it at the alias too.
-			enforce_root_not_frozen(left_value.ref_source, status, assign.left_value!.start);
+			// (`for ref x of xs` writes the slot it visits, which the loop's
+			// freeze on `xs` allows.)
+			enforce_root_not_frozen(
+				left_value.ref_source,
+				status,
+				assign.left_value!.start,
+				undefined,
+				!!left_value.is_writable_loop_borrow,
+			);
 			// The write lands in the SOURCE binding's instance, so the
 			// source must stay `var` — record it for the warning pass, which
 			// would otherwise recommend `const` for a binding this write

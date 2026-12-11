@@ -63,7 +63,7 @@ describe("user Enumerable containers", () => {
 
 	test("'ref' iteration names the user's container", () => {
 		expect(errors_of(`var t = Tens()\n\tfor ref x of t {\n\t}`)).toEqual([
-			"'ref' iteration is not supported for Tens — index explicitly (for i of 0..xs.length) and use .set to write back",
+			"'ref' iteration isn't available for Tens: its elements can't be borrowed in place — index explicitly (for i of 0..xs.length) and use .set to write back",
 		]);
 	});
 

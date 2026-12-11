@@ -148,7 +148,7 @@ Console.write(s)
 		expect(parsed.errors.some((e) => e.message.includes("invalidated"))).toBe(true);
 	});
 
-	test("'for ref' over a List stays rejected (the array writeback shape doesn't transfer)", () => {
+	test("'for ref' over a List binds each string in place", () => {
 		const parsed = parse_with_imports(`
 var List<string> ss = List<string>()
 ss.push("a")
@@ -156,8 +156,6 @@ for ref s of ss {
 	Console.write(s)
 }
 `);
-		expect(parsed.errors.some((e) => e.message.includes("'ref' iteration is not supported"))).toBe(
-			true,
-		);
+		expect(parsed.errors.some((e) => e.message.includes("'ref' iteration"))).toBe(false);
 	});
 });

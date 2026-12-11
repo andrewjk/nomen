@@ -1412,7 +1412,9 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			class_alias_of: class_alias_src,
 			is_ref_binding: is_ref_keyword || undefined,
 			ref_source: is_ref_keyword ? ref_src : undefined,
-			read_only_borrow: (is_ref_keyword && decl.is_loop_iterator) || undefined,
+			read_only_borrow:
+				(is_ref_keyword && decl.is_loop_iterator && !decl.writable_loop_borrow) || undefined,
+			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,
 			is_global: !in_function(status),
 			// Devirtualization (PERF_PLAN item 11): a trait-typed local built
 			// from one known conformer — provable only while the whole-function
