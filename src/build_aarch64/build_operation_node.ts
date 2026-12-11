@@ -790,7 +790,11 @@ export function emit_cond_branch(
 	// Fallback: materialize the boolean (0/1) into x0 and test it. Keeps
 	// the constant-fold path (literal comparisons) and arbitrary boolean
 	// expressions working unchanged.
-	build_node(node, status);
+	if (is_value_flow(node) && !status.return_assign) {
+		build_value_flow_in_x0(node, status);
+	} else {
+		build_node(node, status);
+	}
 	ensure_newline(status);
 	emit_asm(status, `cmp x0, #0\n`);
 	emit_asm(status, `${on_true ? "bne" : "beq"} ${target}\n`);
@@ -3138,4 +3142,38 @@ function clear_fallback_moved_arrays(fallback: BaseNode, status: BuildStatus): v
  */
 function is_plain_enum(name: string, status: BuildStatus): boolean {
 	return status.enums.some((e) => e.name === name && !e.has_associated_data);
+}
+
+/** A value-position `if` / `match` / `switch` (not a statement). */
+function is_value_flow(node: BaseNode): boolean {
+	if (node.node_type !== "if" && node.node_type !== "match" && node.node_type !== "switch") {
+		return false;
+	}
+	const n = node as { in_statement_position?: boolean; is_statement?: boolean };
+	return !n.in_statement_position && !n.is_statement;
+}
+
+let cond_join_counter = 0;
+
+/**
+ * Build a value-position `if`/`match`/`switch` used as a condition (`while if
+ * c -> ok(s.substring(i, j)) else -> false`) into x0 through a join slot:
+ * an arm's scope cleanup (freeing that substring) runs after its value is
+ * computed and would clobber a value left in x0.
+ */
+function build_value_flow_in_x0(node: BaseNode, status: BuildStatus): void {
+	const temp = `_cond_join_${cond_join_counter++}`;
+	status.stack_offsets!.set(temp, allocate_stack_space(status, 8));
+	const old_return_assign = status.return_assign;
+	const old_size = status.return_assign_size;
+	const old_struct_size = status.return_assign_struct_size;
+	status.return_assign = temp;
+	status.return_assign_size = 8;
+	status.return_assign_struct_size = undefined;
+	build_node(node, status);
+	status.return_assign = old_return_assign;
+	status.return_assign_size = old_size;
+	status.return_assign_struct_size = old_struct_size;
+	ensure_newline(status);
+	emit_var_load(status, "x0", temp, 8);
 }

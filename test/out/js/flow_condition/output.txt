@@ -1,0 +1,2 @@
+6 0 word gap
+true false true false

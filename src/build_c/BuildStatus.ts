@@ -268,6 +268,12 @@ export default interface BuildStatus {
 	interpolate_mixed: Set<string>;
 	return_assign?: string;
 	/**
+	 * Set while a controlling expression (an if/while condition) builds: a
+	 * value-position `if`/`match`/`switch` met there has no join target and
+	 * becomes a statement expression (see build_flow_value_expr).
+	 */
+	in_condition?: boolean;
+	/**
 	 * The byte size of the return_assign join slot (16 for a fat string, 8
 	 * for scalars/pointers). The branch-result store (build_let_node /
 	 * build_return_node) needs it to store BOTH halves of a fat string — the

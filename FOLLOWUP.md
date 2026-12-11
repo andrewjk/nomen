@@ -1300,14 +1300,7 @@ that operand, and split each such temp into a zeroed declaration at the
 statement (so scope-exit cleanup still finds it, freeing null when the
 operand never ran) plus an initialization the backends emit inside the right
 operand: in the C statement expression after the `&&`, and in aarch64's
-emit_cond_branch after the left side's branch. Desugaring to an `if`
-expression doesn't work today; see the next entry.
-
-## An `if` expression as a `while` condition miscompiles (native)
-
-`while if col > 0 -> is_word(piece(text, col - 1, col)) else -> false { … }`
-returns wrong results on aarch64 (the loop never runs) and emits
-`while (if (col > 0L) {` on C, which doesn't compile. JS is right.
+emit_cond_branch after the left side's branch.
 
 ## Local `const Array<int>` literals allocate per call
 

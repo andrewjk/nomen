@@ -24,6 +24,7 @@ import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import PanicNode from "../nodes/PanicNode.ts";
+import ParameterNode from "../nodes/ParameterNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
 import RawNode from "../nodes/RawNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
@@ -56,6 +57,7 @@ import build_nested_block_node from "./build_nested_block_node.ts";
 import { build_null_chain_value_c } from "./build_null_chain_value.ts";
 import build_operation_node from "./build_operation_node.ts";
 import build_panic_node from "./build_panic_node.ts";
+import build_parameter_node from "./build_parameter_node.ts";
 import build_range_node from "./build_range_node.ts";
 import build_raw_node from "./build_raw_node.ts";
 import build_return_node from "./build_return_node.ts";
@@ -185,16 +187,28 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			break;
 		}
 		case "if": {
+			if (is_condition_value_flow(node, status)) {
+				build_flow_value_expr(node, status);
+				break;
+			}
 			build_if_else_node(node as IfElseNode, status);
 			with_semicolon = false;
 			break;
 		}
 		case "match": {
+			if (is_condition_value_flow(node, status)) {
+				build_flow_value_expr(node, status);
+				break;
+			}
 			build_match_node(node as MatchNode, status);
 			with_semicolon = false;
 			break;
 		}
 		case "switch": {
+			if (is_condition_value_flow(node, status)) {
+				build_flow_value_expr(node, status);
+				break;
+			}
 			build_switch_node(node as SwitchNode, status);
 			with_semicolon = false;
 			break;
@@ -334,4 +348,32 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 		}
 		status.code += discard_use_suffix(node);
 	}
+}
+
+/**
+ * A value-position `if`/`match`/`switch` inside a condition (`while if c ->
+ * ok(i) else -> false`): no declaration supplies a join slot, and C has no
+ * statement in expression position, so it joins into a temp inside a
+ * statement expression. Only the taken arm runs, temps and all.
+ */
+function is_condition_value_flow(node: BaseNode, status: BuildStatus): boolean {
+	if (!status.in_condition || status.return_assign) return false;
+	const n = node as { in_statement_position?: boolean; is_statement?: boolean };
+	return !n.in_statement_position && !n.is_statement;
+}
+
+function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
+	const type = (node as IfElseNode | MatchNode | SwitchNode).return_type;
+	const temp = `_flow_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	status.code += "({ ";
+	build_parameter_node(new ParameterNode(node.start, temp, type), status);
+	status.code += ";\n";
+	const old_in_condition = status.in_condition;
+	const old_return_assign = status.return_assign;
+	status.in_condition = false;
+	status.return_assign = temp;
+	build_node(node, status);
+	status.return_assign = old_return_assign;
+	status.in_condition = old_in_condition;
+	status.code += ` ${temp}; })`;
 }

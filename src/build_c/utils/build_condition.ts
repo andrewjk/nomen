@@ -18,7 +18,10 @@ import { begin_code_scratch, end_code_scratch } from "./code_scratch.ts";
  */
 export default function build_condition(node: BaseNode, status: BuildStatus) {
 	const saved = begin_code_scratch(status);
+	const old_in_condition = status.in_condition;
+	status.in_condition = true;
 	build_node(node, status);
+	status.in_condition = old_in_condition;
 	// NOTE: `end_code_scratch` must run BEFORE `status.code +=` — a compound
 	// `status.code += end_code_scratch(...)` would read the EMPTY scratch on
 	// the left before the call restores the outer code, discarding it.
