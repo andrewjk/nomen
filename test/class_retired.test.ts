@@ -9,7 +9,7 @@ import test_error from "./test_error";
 // declaration, no cascade.
 
 const RETIRED =
-	"'class' has retired — declare `mv struct` (single-owner, move-only) and spell sharing where it happens (`ref`, `Box<T>`, `Mutex<T>`, `WeakHandle<T>`)";
+	"'class' has retired — declare `mv struct` (single-owner, move-only) and spell sharing where it happens (`ref`, `Box<T>`, `Locked<T>`, `WeakHandle<T>`)";
 
 describe("class retirement", () => {
 	test("bare class declaration: one retirement error, no cascade", () => {

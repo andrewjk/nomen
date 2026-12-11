@@ -438,6 +438,59 @@ pub func main = () {
 `;
 		expect(compile_module(input)).toEqual([]);
 	});
+
+	test("with(m) holds the lock for its body", () => {
+		const input = `
+func worker = (Mutex m) {
+	with(m) {
+		// critical section
+	}
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+});
+
+describe("spec: concurrency - Locked", () => {
+	test("Locked<T> reached through a with binding", () => {
+		const input = `
+const jobs = Locked(List<int>())
+
+func worker = (Locked<List<int>> jobs) {
+	with(jobs) (ref q) {
+		q.push(1)
+	}
+}
+
+pub func main = () {
+	async {
+		Thread(worker(jobs)).start()
+		Coroutine(worker(jobs)).start()
+	}
+
+	with(jobs) (ref q) {
+		Console.write_line("\\{q.length}")
+	}
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("a with binding can't be replaced as a whole", () => {
+		const input = `
+const jobs = Locked(List<int>())
+
+pub func main = () {
+	with(jobs) (ref q) {
+		q = List<int>()
+	}
+}
+`;
+		const errors = compile_module(input);
+		expect(errors.map((e) => e.message)).toEqual([
+			"'q' is the locked value itself — change it through its fields and methods (e.g. 'q.clear()'); it can't be replaced as a whole",
+		]);
+	});
 });
 
 describe("spec: concurrency - Channel", () => {

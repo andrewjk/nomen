@@ -340,7 +340,15 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				// Generic struct with a custom #init, called without explicit
 				// type args (e.g. `Map(["a", 1], ["b", 2])`). Infer the type
 				// args from the variadic-tuple constructor's first argument.
-				const inferred = infer_init_type_args(struct, node, status);
+				// The expected type (`var Locked<int> n = Locked(5)`, a
+				// parameter, a return) names the args outright.
+				const expected = status.expected_type;
+				const inferred =
+					infer_init_type_args(struct, node, status) ??
+					(expected?.name === struct.name &&
+					expected.type_args?.length === struct.type_params.length
+						? expected.type_args
+						: null);
 				if (inferred) {
 					const mono = monomorphize(struct, inferred, status);
 					if (mono) {
@@ -4159,7 +4167,7 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
  * Read-only: it must not mutate the call args, since check_function_call
  * re-checks them afterwards against the materialized param types.
  */
-function infer_init_type_args(
+export function infer_init_type_args(
 	struct: StructNode,
 	node: FunctionCallNode,
 	status: CheckStatus,
@@ -4172,7 +4180,7 @@ function infer_init_type_args(
 		) ?? struct.functions.find((f) => f.name === "#init" && f.has_body);
 	if (!init) return null;
 	const variadic_idx = init.params.findIndex((p) => p.is_variadic);
-	if (variadic_idx < 0) return null;
+	if (variadic_idx < 0) return infer_init_type_args_from_params(struct, init, node, status);
 	const tuple_types = init.params[variadic_idx].type.tuple_types;
 	if (!tuple_types?.length) return null;
 
@@ -4194,6 +4202,64 @@ function infer_init_type_args(
 	// Refuse if any type param went unresolved.
 	if (type_args.some((t) => !t.name || struct.type_params.includes(t.name))) return null;
 	return type_args;
+}
+
+/**
+ * Constructor inference for a non-variadic `#init`: a parameter typed as a
+ * bare type parameter (`mv T value`) takes its argument's type
+ * (`Locked(List<int>())` → `Locked<List<int>>`). Every type parameter must
+ * be bound this way, or inference gives up (the caller then reports it).
+ */
+function infer_init_type_args_from_params(
+	struct: StructNode,
+	init: FunctionNode,
+	node: FunctionCallNode,
+	status: CheckStatus,
+): Type[] | null {
+	const params = init.params.filter((p) => p.name !== "self" && !p.type.is_return_type);
+	if (params.length !== node.params.length) return null;
+	const substitution = new Map<string, Type>();
+	for (let i = 0; i < params.length; i++) {
+		const declared = params[i].type;
+		if (
+			!struct.type_params.includes(declared.name) ||
+			declared.type_args?.length ||
+			declared.is_array ||
+			declared.is_nullable
+		) {
+			continue;
+		}
+		const arg_type = init_arg_type(node.params[i], status);
+		if (!arg_type?.name || arg_type.name === "null" || struct.type_params.includes(arg_type.name)) {
+			return null;
+		}
+		const bound = clone_type(arg_type);
+		bound.is_static = false;
+		const prior = substitution.get(declared.name);
+		if (prior && mono_type_name(prior) !== mono_type_name(bound)) return null;
+		substitution.set(declared.name, bound);
+	}
+	if (substitution.size !== struct.type_params.length) return null;
+	return struct.type_params.map((tp) => substitution.get(tp)!);
+}
+
+/**
+ * An argument's type before the arguments are checked: what it already
+ * carries (a literal, a variable), or — for a constructor call
+ * (`List<int>()`, `Point(1, 2)`) — the struct it builds.
+ */
+function init_arg_type(arg: BaseNode, status: CheckStatus): Type | undefined {
+	const t = type_from_value_node(arg, status);
+	if (t?.name) return t;
+	if (arg.node_type !== "func_call") return undefined;
+	const call = arg as FunctionCallNode;
+	const struct = status.structs.find((s) => s.name === call.name);
+	if (!struct) return undefined;
+	if (struct.type_params.length === 0) return new Type(struct.name);
+	if (call.type_args?.length !== struct.type_params.length) return undefined;
+	const built = new Type(struct.name);
+	built.type_args = call.type_args;
+	return built;
 }
 
 /**

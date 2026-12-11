@@ -134,6 +134,9 @@ function needs_space(pieces: Piece[], i: number): boolean {
 	if (is_sign(pieces, i - 1)) return false;
 	// `a.b` binds tight, but the enum shorthand `.north` is a value of its own.
 	if (current.text === ".") return !is_value_end(pieces, i - 1);
+	// A `with` block's binding: `with(jobs) (ref q) {` — not a call on the
+	// target's parentheses.
+	if (current.text === "(" && previous.text === ")" && pieces[i + 1]?.text === "ref") return true;
 	// `func(...)`, `cast (...)`, `panic("...")` bind tight; control-flow
 	// keywords keep a space: `if (...)`, `return (...)`.
 	if (current.text === "(" || current.text === "[")

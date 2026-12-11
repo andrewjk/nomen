@@ -125,6 +125,16 @@ export default interface StackValue {
 	 */
 	ref_source?: string;
 	/**
+	 * A `ref` binding to a container or lock SLOT (`ref x = list.at(i)`,
+	 * a `with` binding): the alias addresses storage another value owns. A
+	 * scalar or string assignment through it stores into the slot; a whole
+	 * struct can't be replaced through it (change it through its fields and
+	 * methods).
+	 */
+	is_slot_borrow?: boolean;
+	/** The binding a `with(x) (ref v)` block lends (parse_with). */
+	is_with_binding?: boolean;
+	/**
 	 * True for the for-of ELEMENT-BORROW loop binding (the desugar's
 	 * `is_ref_binding` slot alias over `container.slot_ptr(i)`). It is a
 	 * READ alias: the loop variable stays const-deep like the owning copy

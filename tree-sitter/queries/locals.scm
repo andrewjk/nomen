@@ -44,6 +44,9 @@
 (async_block
   name: (identifier) @local.definition.var)
 
+(with_binding
+  name: (identifier) @local.definition.var)
+
 (struct_declaration
   name: (type_identifier) @local.definition.type)
 

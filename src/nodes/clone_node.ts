@@ -233,6 +233,8 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// copy and the `set` value as a by-value argument (use-after-free
 			// and double-free shapes).
 			c.is_element_slot_load = n.is_element_slot_load;
+			c.synthesized_access = n.synthesized_access;
+			c.is_with_slot = n.is_with_slot;
 			c.in_place_push_index = n.in_place_push_index;
 			c.function_return_type = n.function_return_type
 				? clone_type(n.function_return_type)

@@ -254,6 +254,11 @@ export default interface CheckStatus {
 	invalidated_view_fields?: Map<string, Set<string>>;
 
 	/**
+	 * The targets (as written) of the enclosing `with` blocks, innermost
+	 * last — a nested `with` on one of them would deadlock.
+	 */
+	with_targets?: string[];
+	/**
 	 * Live hoisted ELEMENT-BORROW receiver temps (`_recv_N` hoisted as a slot
 	 * alias instead of an owning copy — the expression-temp half of the
 	 * PERF_PLAN item-4 element borrow), keyed by temp name. `owner` is the

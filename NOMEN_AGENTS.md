@@ -457,6 +457,27 @@ To wait on several channels: `var set = ChannelSet()`, `const i = ch.add_to(set)
 per channel, then `set.wait()` returns the index of one holding a message
 (`int ! ChannelError`, `.closed` once all are closed and drained).
 
+### Shared state: Locked and with
+
+Prefer moving values and channels. When tasks must share a mutable value,
+wrap it in `Locked<T>` and reach it only inside a `with` block, which holds
+the lock and releases it on every exit (`return`, `break`, errors). The
+binding is a `ref` to the value in place, so it works for owning types:
+
+```nomen
+const jobs = Locked(List<int>())
+
+func worker = (Locked<List<int>> jobs) {
+	with(jobs) (ref q) {
+		q.push(1)                 // change it through methods/fields
+	}
+}
+```
+
+You can't replace the bound value as a whole (`q = List<int>()`) or move it
+out (`mv q`); call `q.clear()` and friends. `with(mu) { … }` locks a bare
+`Mutex` with no value. Don't nest a `with` on a lock you already hold.
+
 ### Tasks and cancellation
 
 `Thread(f(x)).start()` / `Coroutine(f(x)).start()` return a `Task<T>`.

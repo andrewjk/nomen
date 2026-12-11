@@ -62,6 +62,7 @@ import check_trait_node from "./check_trait_node.ts";
 import check_unsafe_block_node from "./check_unsafe_block_node.ts";
 import check_value_node from "./check_value_node.ts";
 import check_while_loop_node from "./check_while_loop_node.ts";
+import check_with_block from "./check_with_block.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { evaluate_comptime, rewrite_meta_name_chains } from "./utils/comptime.ts";
 
@@ -245,7 +246,14 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 			// isolate it), a block is sequential, so its entries join the
 			// shared `values` table and are truncated here.
 			const values_len = status.values.length;
+			const with_info = (node as { with_info?: import("../parse/parse_with.ts").WithInfo })
+				.with_info;
+			if (with_info) {
+				check_with_block(node as import("../nodes/NestedBlockNode.ts").default, with_info, status);
+				(status.with_targets ??= []).push(with_info.target_text);
+			}
 			check_block_node(node as import("../nodes/NestedBlockNode.ts").default, status);
+			if (with_info) status.with_targets?.pop();
 			status.values.length = values_len;
 			break;
 		}

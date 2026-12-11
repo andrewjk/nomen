@@ -11,6 +11,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_declaration_node from "./check_declaration_node.ts";
 import {
+	infer_init_type_args,
 	monomorphize,
 	substitute_type,
 	synthesize_generic_trait_defaults,
@@ -655,9 +656,18 @@ function infer_field_type_from_value(
 		const call = value as FunctionCallNode;
 		// Only infer when the call names a registered struct (a constructor);
 		// a free-function initializer can't be typed without checking it.
-		if (status.structs.find((s) => s.name === call.name)) {
+		const struct = status.structs.find((s) => s.name === call.name);
+		if (struct) {
 			const t = new Type(call.name);
-			if (call.type_args?.length) t.type_args = call.type_args;
+			if (call.type_args?.length) {
+				t.type_args = call.type_args;
+			} else if (struct.type_params.length > 0) {
+				// A generic constructor without written args
+				// (`mv balance = Locked(100)`): infer them as the call will.
+				const inferred = infer_init_type_args(struct, call, status);
+				if (!inferred) return null;
+				t.type_args = inferred;
+			}
 			return t;
 		}
 		return null;

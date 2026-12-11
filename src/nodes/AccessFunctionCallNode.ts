@@ -184,6 +184,16 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 */
 	is_element_slot_load?: boolean;
 	/**
+	 * A call the compiler wrote (the `with` lowering's `hold()` / `slot()`):
+	 * it may name the library's internal methods from user code.
+	 */
+	synthesized_access?: boolean;
+	/**
+	 * The `with` binding's `target.slot()` — a slot-address primitive bound
+	 * by `ref` exactly like the element borrow (`is_element_slot_load`).
+	 */
+	is_with_slot?: boolean;
+	/**
 	 * RETIRED with the pre-migration launch dispatch: `.start()`/`.detach()`
 	 * are ordinary methods on the library `Thread` class now (docs/ASYNC.md).
 	 * The flags remain only because monomorphized clones can carry them from

@@ -27,6 +27,8 @@ export function library_base_name(name: string): string {
 		"Atomic",
 		"Channel",
 		"Coroutine",
+		"Locked",
+		"MutexHold",
 		"Mutex",
 		"Nursery",
 		"ChannelSet",
@@ -83,6 +85,8 @@ export function library_constructor(name: string, args: string[]): string | unde
 	}
 	if (name === "ChannelSet") return "({ chans: [], start: 0 })";
 	if (name === "Mutex" || name.startsWith("Mutex_")) return "({})";
+	// A Locked<T> is its value; `with` reads and writes `.value` in place.
+	if (name === "Locked" || name.startsWith("Locked_")) return `({ value: ${args[0]} })`;
 	if (name === "Atomic" || name.startsWith("Atomic_")) return "({ word: 0n })";
 	if (name === "Nursery" || name.startsWith("Nursery_")) return "({})";
 	// The slot buffers back the linked/chunked containers. An array carries
@@ -318,7 +322,8 @@ export function stable_list_method(name: string, list: string, args: string[]): 
  *  - `ChannelSet.wait` picks a watched channel holding a message (taking turns),
  *    or `.fail(.closed)` when none does; `wait_for` gives `.fail(.timeout)`
  *    instead while a watched channel is still open;
- *  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates.
+ *  - `Mutex.lock`/`unlock` and `Atomic`'s operations are plain value updates;
+ *    a `with` block's lock guard (`hold`) is a no-op.
  */
 export function concurrency_method(
 	base: string,
@@ -384,7 +389,11 @@ export function concurrency_method(
 			}
 			return undefined;
 		case "Mutex":
-			if (name === "lock" || name === "unlock") return "undefined";
+			if (name === "lock" || name === "unlock" || name === "hold") return "undefined";
+			return undefined;
+		case "Locked":
+			// `with`'s lock guard: nothing to hold on one thread.
+			if (name === "hold") return "undefined";
 			return undefined;
 		case "Atomic":
 			switch (name) {

@@ -675,6 +675,24 @@ export default function check_assignment_node(
 	if (!left_value) {
 		add_error(status, `Unknown variable: ${left_value_name}`, assign.left_value!.start);
 		return false;
+	} else if (
+		left_value.is_slot_borrow &&
+		assign.left_value!.node_type === "value" &&
+		!assign.operator &&
+		left_value.type?.name !== "string" &&
+		status.structs.some((s) => s.name === left_value.type?.name && !s.is_simple_type)
+	) {
+		// A slot borrow names storage its container (or lock) owns: a whole
+		// struct can't be swapped in through it — re-pointing would detach
+		// the binding and leave the slot's value destroyed.
+		add_error(
+			status,
+			left_value.is_with_binding
+				? `'${left_value_name}' is the locked value itself — change it through its fields and methods (e.g. '${left_value_name}.clear()'); it can't be replaced as a whole`
+				: `'${left_value_name}' borrows a slot — change it through its fields and methods; replace the element with the container's 'set'`,
+			assign.left_value!.start,
+		);
+		return false;
 	} else if (left_value.is_ref_binding && assign.left_value!.node_type === "value") {
 		// Re-pointing a `ref` alias adopts the assignment into the alias's
 		// OWN slot. The alias model is instance-alias, not variable-alias:

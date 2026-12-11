@@ -921,7 +921,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				// primitive; the stamp tells the builds to emit the returned
 				// pointer bare.
 				slot_load.name = slot_load_primitive(slot_load);
-				slot_load.params = [slot_load.params[0]];
+				slot_load.params = slot_load.is_with_slot ? [] : [slot_load.params[0]];
 				(slot_load as unknown as { is_element_slot_load?: boolean }).is_element_slot_load = true;
 				// Restamp the call's type: the primitive returns the slot
 				// ADDRESS (`ptr T`), not the loaded value (`out T` the `at`
@@ -1412,6 +1412,8 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			class_alias_of: class_alias_src,
 			is_ref_binding: is_ref_keyword || undefined,
 			ref_source: is_ref_keyword ? ref_src : undefined,
+			is_slot_borrow: (is_ref_keyword && is_slot_load_value(decl.value)) || undefined,
+			is_with_binding: (is_ref_keyword && is_with_slot_value(decl.value)) || undefined,
 			read_only_borrow:
 				(is_ref_keyword && decl.is_loop_iterator && !decl.writable_loop_borrow) || undefined,
 			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,
@@ -1811,6 +1813,9 @@ export function element_slot_load(
 	const access = value as AccessNode;
 	if (access.access.node_type !== "access_func") return undefined;
 	const call = access.access as AccessFunctionCallNode;
+	// The `with` binding (`ref q = jobs.slot()`, synthesized by parse_with):
+	// Locked<T>'s slot address, bound in place like an element borrow.
+	if (call.is_with_slot) return call;
 	if (call.params.length !== 1) return undefined;
 	if (call.name !== "at" && call.name !== "get_or_panic") return undefined;
 	// A container that conforms to the element-borrow trait: `at` needs
@@ -1829,6 +1834,7 @@ export function element_slot_load(
 
 /** The slot-borrow primitive a read spelling lowers to. */
 function slot_load_primitive(call: AccessFunctionCallNode): string {
+	if (call.is_with_slot) return call.name;
 	return call.name === "at" ? "slot_ptr" : "get_ptr";
 }
 
@@ -1956,4 +1962,23 @@ function promote_reassigned_array(decl: DeclarationNode, status: CheckStatus): v
 	// the heap keeps the length it was written with.
 	if (!payload_enum_elements) decl.type.length = undefined;
 	decl.is_heap_array_literal = true;
+}
+
+/** A declaration initializer rewritten to a slot-address primitive. */
+function is_slot_load_value(value: BaseNode | undefined): boolean {
+	if (value?.node_type !== "access") return false;
+	const access = (value as AccessNode).access;
+	return (
+		access.node_type === "access_func" &&
+		(access as AccessFunctionCallNode).is_element_slot_load === true
+	);
+}
+
+/** The `with` binding's initializer (`target.slot()`, parse_with). */
+function is_with_slot_value(value: BaseNode | undefined): boolean {
+	if (value?.node_type !== "access") return false;
+	const access = (value as AccessNode).access;
+	return (
+		access.node_type === "access_func" && (access as AccessFunctionCallNode).is_with_slot === true
+	);
 }

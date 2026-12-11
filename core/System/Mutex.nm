@@ -86,6 +86,15 @@ pub mv struct Mutex {
 	}
 	}
 
+	// Take the lock and hand back a guard whose `#destroy` releases it — the
+	// lowering of `with(m) { … }`: the guard is a block-scoped local, so every
+	// exit from the block (fall-through, `return`, `break`, `continue`, a
+	// propagated failure) unlocks exactly once.
+	internal func hold = (self, out MutexHold) {
+		self.lock()
+		return MutexHold(self.handle)
+	}
+
 	/**
 	 * Free the lock. Runs automatically when it goes out of scope.
 	 **/
@@ -105,6 +114,36 @@ pub mv struct Mutex {
 			bl ___nomen_mutex_dispose
 			str xzr, [x19, #8]
 			.Lmutex_destroy_end:
+		}
+	}
+	}
+}
+
+// The guard `Mutex.hold` returns: it names the held lock's handle and unlocks
+// it when it goes out of scope. It never owns the lock (the Mutex frees it).
+internal mv struct MutexHold {
+	internal var uint64 handle = 0
+
+	internal func #init = (ref self, uint64 handle) {
+		self.handle = handle
+	}
+
+	func #destroy = (ref self) {
+	#if META.arch == "c" {
+		#raw {
+			if (self->handle) {
+				__nomen_mutex_unlock_wake((void *)self->handle);
+				self->handle = 0;
+			}
+		}
+	}
+	#if META.arch == "aarch64" {
+		#raw {
+			ldr x0, [x19, #8]
+			cbz x0, .Lmutex_hold_destroy_end
+			bl ___nomen_mutex_unlock_wake
+			str xzr, [x19, #8]
+			.Lmutex_hold_destroy_end:
 		}
 	}
 	}

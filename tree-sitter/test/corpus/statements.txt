@@ -421,6 +421,53 @@ Nested block
         (string_content)))))
 
 ================================================================================
+With blocks
+================================================================================
+
+with(mu) {
+	count += 1
+}
+
+with(jobs) (ref q) {
+	q.push(1)
+}
+
+with(self.jobs) (ref List<int> q) { }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (with_block
+    target: (identifier)
+    body: (block
+      (assignment_statement
+        left: (identifier)
+        right: (number))))
+  (with_block
+    target: (identifier)
+    binding: (with_binding
+      name: (identifier))
+    body: (block
+      (expression_statement
+        (call_expression
+          function: (member_expression
+            object: (identifier)
+            property: (field_identifier))
+          arguments: (argument_list
+            (number))))))
+  (with_block
+    target: (member_expression
+      object: (self)
+      property: (field_identifier))
+    binding: (with_binding
+      type: (generic_type
+        name: (type_identifier)
+        arguments: (type_arguments
+          (type_identifier)))
+      name: (identifier))
+    body: (block)))
+
+================================================================================
 Panic and todo
 ================================================================================
 

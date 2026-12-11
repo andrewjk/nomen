@@ -250,6 +250,8 @@
 
 "async" @keyword.coroutine
 
+"with" @keyword
+
 "unsafe" @keyword.modifier
 
 [

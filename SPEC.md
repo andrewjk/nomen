@@ -64,7 +64,7 @@ replacement —
 ```
 class Box { var int value }
 // Error: 'class' has retired — declare `mv struct` (single-owner, move-only)
-//   and spell sharing where it happens (`ref`, `Box<T>`, `Mutex<T>`,
+//   and spell sharing where it happens (`ref`, `Box<T>`, `Locked<T>`,
 //   `WeakHandle<T>`)
 ```
 
@@ -5607,6 +5607,63 @@ across tasks rides the checked region borrows — the example above passes
 `mu` bare inside the `async` block (the join bounds the borrow), and
 `lock`/`unlock` mutate the kernel object the handle names, never the
 binding.
+
+A `with` block holds the lock for its body and releases it on every exit —
+falling off the end, `return`, `break`, `continue`, or a propagated error:
+
+```
+func worker = (Mutex m) {
+    with(m) {
+        // critical section
+    }
+}
+```
+
+### Locked
+
+`Locked<T>` is a lock that holds the value it guards, so the value can only
+be reached while the lock is held. Construct it around the value, and reach
+the value with a `with` block that binds it:
+
+```
+const jobs = Locked(List<int>())
+
+func worker = (Locked<List<int>> jobs) {
+    with(jobs) (ref q) {
+        q.push(1)
+    }
+}
+
+async {
+    Thread(worker(jobs)).start()
+    Coroutine(worker(jobs)).start()
+}
+
+with(jobs) (ref q) {
+    Console.write_line("\{q.length}")
+}
+```
+
+The binding is a `ref` to the value inside the lock, not a copy, so it works
+for any `T` — a number, a `string`, or an owning struct like a `List`. Its
+type is `T`; write it to say so: `with(jobs) (ref List<int> q)`. Inside the
+block, change the value through the binding — assign a number or a
+`string`, call a struct's methods or set its fields. The binding can't be
+replaced as a whole or moved out:
+
+```
+with(jobs) (ref q) {
+    q = List<int>()
+    // Error: 'q' is the locked value itself — change it through its fields
+    //   and methods (e.g. 'q.clear()'); it can't be replaced as a whole
+}
+```
+
+`Locked<T>` is an **mv struct** and shares across tasks the same way a
+`Mutex` does. A struct can hold one as a field and lock it from its methods
+(`with(self.balance) (ref b) { … }`). The `with` target must be a variable
+or a field. Taking a lock that an enclosing `with` already holds is a
+compile error, because it would deadlock.
 
 ### Channel
 

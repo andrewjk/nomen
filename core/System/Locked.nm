@@ -1,0 +1,50 @@
+// Locked<T> — a value guarded by a lock.
+//
+// The value is reachable only inside a `with` block, which holds the lock for
+// the block and lends the value in place as a `ref`:
+//
+//   var jobs = Locked(List<Job>())
+//   with(jobs) (ref q) {
+//       q.push(Job(1))
+//   }
+//
+// The lowering (check_with_node): `const guard = jobs.hold()` (lock; the
+// guard's `#destroy` unlocks on every exit from the block), then
+// `ref q = jobs.slot()` — the element-borrow form, so `q` aliases the value's
+// own slot (no copy in or out; owning T works). The value lives in a one-slot
+// Buffer so the slot has exactly the layout the List element borrow uses, and
+// the buffer's destroy frees the value with the Locked.
+
+/**
+ * A value that only one task can use at a time. Read and change it inside a
+ * `with(locked) (ref value) { … }` block, which holds the lock for the block and
+ * releases it on every way out. Lend a `Locked` to spawned tasks like any value.
+ **/
+pub mv struct Locked<T> {
+	internal mv lock = Mutex()
+	internal var cell = Buffer<T>()
+
+	/**
+	 * A new lock guarding `value`.
+	 **/
+	pub func #init = (ref self, mv T value) {
+		self.cell.alloc(1)
+		if T_TAKES_OWNERSHIP {
+			self.cell.store_take(0, value)
+		} else {
+			self.cell.store(0, value)
+		}
+	}
+
+	// Take the lock; the returned guard releases it when it goes out of scope.
+	internal func hold = (self, out MutexHold) {
+		return self.lock.hold()
+	}
+
+	// The value's slot, for the `with` binding. Only sound while held.
+	internal func slot = (self, out ptr T) {
+		unsafe {
+			return self.cell.data as ptr T
+		}
+	}
+}

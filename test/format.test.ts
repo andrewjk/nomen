@@ -276,3 +276,24 @@ test("a line opening with a binary operator continues the expression", () => {
 }
 `);
 });
+
+test("spaces a with block's binding off its target", () => {
+	const input = `func f = (Locked<int> n, Mutex mu) {
+	with(n)(ref v) {
+		v += 1
+	}
+	with( mu ){
+		v = 0
+	}
+}
+`;
+	expect(format(input)).toBe(`func f = (Locked<int> n, Mutex mu) {
+	with(n) (ref v) {
+		v += 1
+	}
+	with(mu) {
+		v = 0
+	}
+}
+`);
+});

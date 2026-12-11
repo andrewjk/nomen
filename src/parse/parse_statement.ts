@@ -38,6 +38,7 @@ import parse_switch from "./parse_switch.ts";
 import parse_trait from "./parse_trait.ts";
 import parse_visibility from "./parse_visibility.ts";
 import parse_while_loop from "./parse_while_loop.ts";
+import parse_with from "./parse_with.ts";
 import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
 import add_to_parent from "./utils/add_to_parent.ts";
@@ -514,6 +515,16 @@ export default function parse_statement(status: ParseStatus) {
 			}
 			case "async": {
 				parse_async_block(status);
+				break;
+			}
+			case "with": {
+				// Contextual: `with(target) { … }` / `with(target) (ref v) { … }`
+				// is the critical-section block; any other `with` is a name.
+				if (status.tokens[status.i + 1]?.value === "(") {
+					parse_with(status);
+				} else {
+					parse_statement_start(status);
+				}
 				break;
 			}
 			case "{": {

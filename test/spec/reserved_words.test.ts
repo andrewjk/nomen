@@ -33,7 +33,7 @@ class Box { var int value }
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"'class' has retired — declare `mv struct` (single-owner, move-only) and spell sharing where it happens (`ref`, `Box<T>`, `Mutex<T>`, `WeakHandle<T>`)",
+				"'class' has retired — declare `mv struct` (single-owner, move-only) and spell sharing where it happens (`ref`, `Box<T>`, `Locked<T>`, `WeakHandle<T>`)",
 				2,
 				1,
 			),

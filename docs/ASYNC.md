@@ -39,6 +39,13 @@ targets.
   instead of blocking its worker — unlock wakes the waiters. A cancelled
   waiter keeps waiting (returning without the lock would be unsound) and
   observes the cancel flag at its next checkpoint after acquiring.
+  `with(mu) { … }` holds it for a block: the parser lowers the block to a
+  `MutexHold` guard (`Mutex.hold()`) whose `#destroy` unlocks, so every exit
+  releases it.
+- **`Locked<T>`** — a `Mutex` plus the value it guards, stored in a one-slot
+  `Buffer<T>`. `with(x) (ref v) { … }` holds the lock and binds `v` as a
+  slot `ref` to the value (the element-borrow path, `is_with_slot`); the JS
+  backend lowers it to a `{ value }` cell and no lock.
 - **`Channel<T>`** — typed blocking FIFO queue, unbounded (`Channel<T>()`)
   or bounded (`Channel<T>(n)`: a full channel's `send` parks a coroutine on
   `send_waiters` / blocks a thread on `not_full_cv` until a receive or close
@@ -663,7 +670,7 @@ what is task-specific is the region, not the spelling:
   move the concrete struct instead, or mediate the share through the
   primitives below.
 - **`Channel`**: one-way queue; ownership transfers per message.
-- **`Mutex` / `Atomic`**: explicit shared mutable state. Opt-in, never the
+- **`Locked<T>` / `Mutex` / `Atomic`**: explicit shared mutable state. Opt-in, never the
   default. Low-level escape hatch — prefer an actor (see "Shared mutable
   state: actors vs. Mutex" below).
 

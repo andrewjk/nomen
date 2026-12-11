@@ -421,7 +421,11 @@ export default function check_function_call(
 	// its other free-function calls name the same callee in every
 	// specialization, so they are gated like any other body's.
 	const free_call = node.node_type === "func_call" && !target_type && func.name !== "#init";
-	if (!status.allow_internal && (!status.is_mono_body_recheck || free_call)) {
+	if (
+		!status.allow_internal &&
+		!(node as { synthesized_access?: boolean }).synthesized_access &&
+		(!status.is_mono_body_recheck || free_call)
+	) {
 		const ctx = accessor_context(status);
 		if (ctx) {
 			const { ns: accessor_ns, imports, roots } = ctx;
@@ -1260,6 +1264,15 @@ export default function check_function_call(
 					`'${param_value}' borrows its payload from ${binding.case_binding_of}, which still owns it, so it cannot be moved --> pass '${param_value}.copy()'`,
 					param.start,
 				);
+			}
+		}
+		// `f(mv r)` of a `ref` binding (an element borrow, a `with` binding):
+		// the alias is not the owner — the slot still holds the value and its
+		// owner frees it — so nothing can transfer through it.
+		if (has_mov_keyword && param_value && func_param.is_moved) {
+			const binding = status.values.findLast((v) => v.name === param_value);
+			if (binding?.is_ref_binding) {
+				add_error(status, `'${param_value}' is a ref — mv the owner instead`, param.start);
 			}
 		}
 		if (has_mov_keyword && param_value && !node.swap_params?.has(i)) {

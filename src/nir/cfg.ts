@@ -1,3 +1,4 @@
+import { SCALAR_TYPES } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { is_identifier_like } from "./from_ast.ts";
 import type { NirCallFacts, NirExpr, NirFunction, NirStmt } from "./nir.ts";
@@ -880,6 +881,20 @@ class CfgBuilder {
 				// A bare nested block is sequential (same conservative model
 				// as async bodies): its statements inline into the flow.
 				this.emit_stmts(s.body);
+				// Its closing brace destroys/frees the block's owning locals
+				// (a `with` block's lock guard, a string): calls the NIR
+				// statements never show. Mark the exit as a call point, or a
+				// value live across it could sit in a caller-saved register.
+				if (this.cur && s.body.some(declares_owned_value)) {
+					this.push_flat({
+						op: "opaque",
+						node: s.node,
+						reads: [],
+						defs: [],
+						barrier: false,
+						has_call: true,
+					});
+				}
 				return;
 			case "nested_func": {
 				const sub = new CfgBuilder(this.coverage);
@@ -915,4 +930,14 @@ function null_chain_has_call(node: unknown): boolean {
 		n = n.target as typeof n;
 	}
 	return false;
+}
+
+/** A declaration whose scope exit may run a destroy or free (anything but a
+ *  plain scalar, view or ref — an unknown type is assumed to). */
+function declares_owned_value(s: NirStmt): boolean {
+	if (s.kind !== "declare") return false;
+	const t = s.decl.type;
+	if (!t?.name) return true;
+	if (t.is_view || t.is_ref || t.is_pointer) return false;
+	return !(SCALAR_TYPES.includes(t.name) && !t.is_array);
 }

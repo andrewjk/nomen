@@ -82,6 +82,16 @@ function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): bool
 	const access = value as AccessNode;
 	if (access.access.node_type !== "access_func") return false;
 	const call = access.access as AccessFunctionCallNode;
+	if (call.is_with_slot) {
+		// The `with` binding over a Locked<T>: every read and write of the
+		// name goes to the Locked's `.value`, so an assignment replaces the
+		// guarded value as the native slot store does.
+		const container = next_temp(status, "slot");
+		emit(status, `const ${container} = ${expr(access.target, status)};`);
+		if (!status.slot_aliases) status.slot_aliases = new Map();
+		status.slot_aliases.set(node.name, { read: `${container}.value` });
+		return true;
+	}
 	const is_list = call.name === "slot_ptr";
 	if ((!is_list && call.name !== "get_ptr") || call.params.length !== 1) return false;
 	if (!node.type || node.type.is_array || node.type.is_view || !get_built_in_type(node.type.name)) {

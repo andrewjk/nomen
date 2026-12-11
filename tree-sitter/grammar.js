@@ -141,6 +141,7 @@ module.exports = grammar({
 				$.for_statement,
 				$.async_block,
 				$.unsafe_block,
+				$.with_block,
 				$.block,
 				$.pragma_if,
 				$.pragma_switch,
@@ -451,6 +452,20 @@ module.exports = grammar({
 			),
 
 		unsafe_block: ($) => seq("unsafe", field("body", $.block)),
+
+		// `with(mu) { … }`, `with(jobs) (ref q) { … }`, `with(jobs) (ref List<int> q) { … }`
+		with_block: ($) =>
+			seq(
+				"with",
+				"(",
+				field("target", $._expression),
+				")",
+				optional(field("binding", $.with_binding)),
+				field("body", $.block),
+			),
+
+		with_binding: ($) =>
+			seq("(", "ref", optional(field("type", $._type)), field("name", $.identifier), ")"),
 
 		// ------------------------------------------------------------------
 		// Compile-time pragmas
