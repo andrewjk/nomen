@@ -1294,6 +1294,7 @@ function build_declaration(
 			// methods. Register it in `heap_array_vars` so auto_free frees the
 			// buffer (and its mv elements) at scope exit. The malloc +
 			// header + element copies are emitted with the initializer below.
+			// (A static literal is read the same way; auto_free skips it.)
 			status.code += `struct Array_${node.type.name}* ${safe_name}`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(safe_name);
@@ -1552,6 +1553,14 @@ function build_declaration(
 					? array_elem_c_type(node.type)
 					: heap_elem_c_type(elem_name, status);
 				const count = arr.values.length;
+				if (node.is_static_array_literal) {
+					// Static data in the heap-array layout (the header, then
+					// the elements), laid out once and never freed.
+					status.code += ` = ({ static const struct { struct Array_${elem_name} _h; ${elem_c} _d[${count}L]; } _static_${safe_name} = { { ._vt = 0, .length = ${count}L }, `;
+					build_array_values_node(arr, status, nir_array_elements(nir_init, arr));
+					status.code += ` }; (struct Array_${elem_name}*)&_static_${safe_name}; });\n`;
+					return;
+				}
 				status.code += `;\n`;
 				status.code += `${safe_name} = malloc(sizeof(struct Array_${elem_name}) + ${count}L * sizeof(${elem_c}));\n`;
 				status.code += `${safe_name}->_vt = 0;\n`;

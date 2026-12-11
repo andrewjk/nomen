@@ -447,6 +447,111 @@ pub func main = (Init init) {
 	// `const Array<T> X = [...]` at file scope took the heap-array path, which
 	// needs code to build it: C emitted a malloc outside any function and
 	// aarch64 a malformed `ldr x9, [X]`. It is now static data like `T[]`.
+	// A local const literal of constants that is only read is static data in
+	// the heap-array layout: no allocation per call, nothing to free. One that
+	// leaves the function (a return, a move) stays a heap array.
+	const STATIC_LITERALS = `
+import System
+
+func total = (Array<int> xs, out int) {
+	var s = 0
+	for v of xs {
+		s += v
+	}
+	return s
+}
+
+func keep = (mv Array<int> xs, out int) {
+	return xs.length
+}
+
+func reads = (int i, out string) {
+	const Array<int> t = [5, 6, 7]
+	const Array<int> u = [1, 2]
+	var s = 0
+	for v of t {
+		s += v
+	}
+	const joined = t + u
+	var Array<int>? none = null
+	const pick = none ?? t
+	const n = s + t.at_or(i, 0) + total(t) + t.length + joined.length + pick.length + t.copy().length
+	const Array<bool> b = [true, false, true]
+	const Array<char> c = ['a', 'b']
+	const Array<uint8> d = [1, 255]
+	const Array<int32> e = [-3, 0x10]
+	return "\\{n} \\{b.at_or(1, true)} \\{c.at_or(1, 'z')} \\{d.at_or(1, 0)} \\{e.at_or(0, 0)} \\{e.at_or(1, 0)}"
+}
+
+func escapes = (out Array<int>) {
+	const Array<int> ret = [8, 9]
+	return ret
+}
+
+func moves = (out int) {
+	const Array<int> gone = [1, 2, 3]
+	return keep(mv gone)
+}
+
+pub func main = () {
+	Console.write_line(reads(1))
+	Console.write_line(reads(2))
+	Console.write_line("\\{escapes().length} \\{moves()}")
+}
+`;
+
+	test("local const Array<T> literals that are only read are static", async () => {
+		await build_and_check_output(
+			STATIC_LITERALS,
+			"local_const_static_literals",
+			"56 false b 255 -3 16\n57 false b 255 -3 16\n2 3\n",
+			true,
+			{ js: true },
+		);
+	});
+
+	test("static literals in methods inlined at several calls", async () => {
+		// Each inline expansion lays the literal out again: its labels must
+		// differ (aarch64 failed to assemble: "symbol already defined").
+		const input = `
+import System
+
+struct Keys {
+	var int base = 10
+
+	pub func code = (self, int n, out int) {
+		const Array<int> codes = [15, 17, 18, 19]
+		return self.base + codes.at_or(n, 0)
+	}
+
+	pub func other = (self, int n, out int) {
+		const Array<int> codes = [1, 2]
+		return codes.at_or(n, 9)
+	}
+}
+
+pub func main = () {
+	const k = Keys()
+	Console.write_line("\\{k.code(1)} \\{k.code(9)} \\{k.other(0)} \\{k.other(5)}")
+}
+`;
+		await build_and_check_output(input, "local_const_static_methods", "27 10 1 9\n", true, {
+			js: true,
+		});
+	});
+
+	test("C static literals: read-only ones only", () => {
+		const parsed = parse_raw(STATIC_LITERALS);
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "c" });
+		expect(result.errors ?? []).toEqual([]);
+		for (const name of ["t", "u", "b", "c", "d", "e"]) {
+			expect(result.code).toContain(`_static_${name} = {`);
+		}
+		expect(result.code).not.toContain("_static_ret");
+		expect(result.code).not.toContain("_static_gone");
+	});
+
 	test("global const Array<int> as a ?? fallback and in other arrays' places", async () => {
 		// The table is static storage, not a heap array: `??` copies it to a
 		// heap temp so the result is one shape whichever side is live.

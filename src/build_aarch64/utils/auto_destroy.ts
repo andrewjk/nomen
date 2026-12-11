@@ -1918,11 +1918,16 @@ export function emit_destroy_for_decl(
 	// An `Array<T>` buffer moved into an owning struct (`moved_to_owner`) is
 	// the struct's to free — the return-path walks reach it by name.
 	// A borrowing binding (`transferred_to_outer`: the result of `xs ?? fb`,
-	// a nested array's row) frees nothing.
+	// a nested array's row) frees nothing, and a static array literal
+	// (DeclarationNode.is_static_array_literal) was never allocated.
 	if (
 		addr_offset === undefined &&
 		all_scope_frames(status).some((frame) =>
-			frame.some((d) => d.name === decl_name && (d.moved_to_owner || d.transferred_to_outer)),
+			frame.some(
+				(d) =>
+					d.name === decl_name &&
+					(d.moved_to_owner || d.transferred_to_outer || d.is_static_array_literal),
+			),
 		)
 	) {
 		return;
@@ -2669,7 +2674,8 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			if (
 				status.heap_array_vars?.has(decl.name) &&
 				!decl.transferred_to_outer &&
-				!decl.moved_to_owner
+				!decl.moved_to_owner &&
+				!decl.is_static_array_literal
 			) {
 				const close_guard = open_nullable_array_guard(status, decl.name);
 				if (status.heap_nested_array_types?.has(decl.name)) {
@@ -2889,7 +2895,8 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 		if (
 			status.heap_array_vars?.has(decl.name) &&
 			!decl.transferred_to_outer &&
-			!decl.moved_to_owner
+			!decl.moved_to_owner &&
+			!decl.is_static_array_literal
 		) {
 			const close_guard = open_nullable_array_guard(status, decl.name);
 			if (status.heap_nested_array_types?.has(decl.name)) {

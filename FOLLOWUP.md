@@ -1295,16 +1295,3 @@ class is still rejected), so no existing trait states it. A declared bound
   shows (OSC 8 hyperlinks aren't kept, and a URL that wraps onto the next
   row is cut at the row's end). Mouse reporting covers presses, drags and the wheel; mode 1003's
   motion without a button isn't sent (Canvas has no hover events).
-
-## Local const Array<T> literals allocate per call
-
-A local `const Array<int> t = [...]` is built on the heap every call. Making
-it static storage (as file-scope ones are) by switching its type to the
-fixed-array form changed what the binding IS: `var x = t` inferred `int[N]`,
-and `xs ?? t` mixed a static element pointer with a heap-array pointer on
-aarch64 (wrong length). A version that keeps the `Array<T>` type and
-converts at the places it flows into a heap-array slot (`??`, aliasing,
-assignment, returns) would avoid both; until then they stay heap arrays. A file-scope
-`const Array<T>` is still the fixed form (it couldn't be built at all
-before); `??` copies it to a heap temp.
-

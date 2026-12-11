@@ -697,7 +697,8 @@ export function free_scoped_declarations(
 		) {
 			// A hoisted nested-array inner temp: its buffer was TRANSFERRED to
 			// the outer array (which frees each inner buffer at scope exit).
-			if (dec.transferred_to_outer || dec.moved_to_owner) continue;
+			// A static array literal was never allocated.
+			if (dec.transferred_to_outer || dec.moved_to_owner || dec.is_static_array_literal) continue;
 			if (!commented) {
 				status.code += "\n// Auto-free\n";
 				commented = true;

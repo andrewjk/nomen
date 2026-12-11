@@ -61,6 +61,7 @@ import {
 import reassigned_with_other_length, { is_whole_assigned } from "./utils/reassigned_array.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
+import { note_static_array_candidate } from "./utils/static_array_literals.ts";
 import {
 	boxable_branch_trait_name,
 	boxing_owns_error,
@@ -553,6 +554,9 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		) {
 			decl.type = clone_type(decl.type);
 			decl.type.storage_kind = "stack_array";
+		}
+		if (declaration === "const" && in_function(status)) {
+			note_static_array_candidate(decl, status);
 		}
 		if (decl.type.name) {
 			check_type_exists(decl.type, status, decl.type_start!);

@@ -21,6 +21,7 @@ import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
+import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
 import { struct_has_view_fields } from "./utils/view_fields.ts";
 
 /** Param/return types an `foreign func` may marshal in this first cut. */
@@ -378,7 +379,11 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// call sites on the next iteration).
 	function_status.devirt_rebound_names = collect_rebound_names(func.statements);
 
+	// Local `const Array<T>` literals that are only read become static data.
+	function_status.static_array_candidates = has_captures(func.statements) ? undefined : [];
+	function_status.static_array_borrows = new Set();
 	check_block_node(func, function_status);
+	promote_static_array_literals(func, function_status);
 	// A declared length effect (`out: self.length += 1`) must hold on
 	// every path through the body — callers rely on it.
 	check_length_effects(func, function_status);

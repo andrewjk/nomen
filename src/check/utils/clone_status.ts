@@ -57,6 +57,8 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// immutable once a function entry computes it, so block clones (if /
 		// while / match bodies) must see the same set. check_function_node
 		// assigns a fresh scan for each nested function.
+		static_array_candidates: status.static_array_candidates,
+		static_array_borrows: status.static_array_borrows,
 		devirt_rebound_names: status.devirt_rebound_names, // Current-function context: block clones (if/else/while) stay in the
 		// same function, so they keep it; check_function_node overwrites it
 		// for a freshly-entered function. The declared-effect verification

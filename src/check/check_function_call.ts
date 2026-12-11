@@ -986,6 +986,20 @@ export default function check_function_call(
 			}
 		}
 		const has_mov_keyword = node.move_param_indices?.includes(i) ?? false;
+		if (
+			param.node_type === "value" &&
+			status.static_array_candidates?.some((d) => d.name === (param as ValueNode).value) &&
+			!has_mov_keyword &&
+			!func_param.is_moved &&
+			!func_param.type.is_ref &&
+			!node.swap_params?.has(i) &&
+			!node.ref_param_indices?.includes(i) &&
+			func.name !== "#init"
+		) {
+			// Only borrowed: a static array literal stays valid (see
+			// static_array_literals.ts).
+			status.static_array_borrows?.add(param);
+		}
 		// A `view string` argument cannot cross into an owned `string`
 		// parameter: the callee expects a heap-owned pair it may free or
 		// return, and the backends diverge today (aarch64 silently aliases

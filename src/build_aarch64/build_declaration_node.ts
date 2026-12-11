@@ -2532,6 +2532,14 @@ function build_declaration(
 				: payload_enum_element
 					? get_enum_size(node.type.name, status)
 					: size;
+			if (
+				node.is_static_array_literal &&
+				array_literal_values &&
+				status.function_return_label &&
+				emit_static_array_literal(node, array_literal_values, element_size, status)
+			) {
+				return;
+			}
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			// A hoisted nested-array inner temp is OWNED BY THE OUTER ARRAY
 			// (which frees each inner buffer at scope exit), so it is not
@@ -4776,4 +4784,55 @@ function register_closure_local(node: DeclarationNode, status: BuildStatus): voi
 		emit_asm(status, `mov x9, #${node.closure_init_owned ? 1 : 0}\n`);
 		emit_asm(status, `str x9, [x29, #${slot}]\n`);
 	}
+}
+
+/**
+ * A static local array literal (DeclarationNode.is_static_array_literal):
+ * the length word and the elements, laid out once in the function's data in
+ * the heap-array layout; the binding's slot holds their address and nothing
+ * frees it. False (emitting nothing) when an element isn't a constant this
+ * can write as data — the caller builds the heap array instead.
+ */
+function emit_static_array_literal(
+	node: DeclarationNode,
+	values: BaseNode[],
+	element_size: number,
+	status: BuildStatus,
+): boolean {
+	const directive =
+		element_size === 1
+			? ".byte"
+			: element_size === 2
+				? ".short"
+				: element_size === 4
+					? ".long"
+					: element_size === 8
+						? ".quad"
+						: undefined;
+	if (!directive) return false;
+	const words: string[] = [];
+	for (const value of values) {
+		const raw = resolve_static_value(value, status);
+		if (raw === null) return false;
+		const word = raw === "true" ? "1" : raw === "false" ? "0" : raw;
+		if (!/^(-?[0-9]+|0x[0-9a-fA-F]+)$/.test(word)) return false;
+		words.push(word);
+	}
+	// A label of its own on every emission: an inlined method lays out its
+	// literal again in each caller.
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const label = `${node.name}__static_${id}`;
+	emit_data(
+		status,
+		`.p2align 3\n${label}: .quad ${values.length}\n\t${directive} ${words.join(", ")}\n.p2align 2\n`,
+	);
+	// Read as a heap array (its slot holds the block's address); the scope
+	// exits skip it (is_static_array_literal).
+	(status.heap_array_vars ??= new Set()).add(node.name);
+	const offset = allocate_stack_space(status, 8);
+	status.stack_offsets!.set(node.name, offset);
+	emit_asm(status, `adrp x0, ${label}@PAGE\n`);
+	emit_asm(status, `add x0, x0, ${label}@PAGEOFF\n`);
+	emit_asm(status, `str x0, [x29, #${offset}]\n`);
+	return true;
 }

@@ -167,6 +167,12 @@ export default class DeclarationNode extends BaseNode {
 	 *  struct layout. Set at check time by check_function_call; consumed by the
 	 *  build backends' declaration emitters. */
 	is_heap_array_literal?: boolean;
+	/** A local `const Array<T> t = [...]` of integer, bool or char constants
+	 *  whose every use only reads it (check/utils/static_array_literals.ts):
+	 *  the backends lay it out once as static data in the heap-array layout
+	 *  (length word, then elements) instead of allocating it per call, and
+	 *  never free it. */
+	is_static_array_literal?: boolean;
 	/** True for a hoisted nested-array inner temp (`_param_N`) whose heap
 	 *  buffer is OWNED BY THE OUTER ARRAY it feeds: its scope-exit free is
 	 *  skipped (the outer array frees each inner buffer instead), so the

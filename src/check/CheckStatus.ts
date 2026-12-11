@@ -171,6 +171,14 @@ export default interface CheckStatus {
 	 * entry); reset per function (a nested lambda gets its own scan).
 	 */
 	devirt_rebound_names?: Set<string>;
+	/** The current function's local `const Array<T>` literals that may become
+	 *  static data (check/utils/static_array_literals.ts); undefined where
+	 *  none may (a function with closures or spawned tasks). */
+	static_array_candidates?: import("../nodes/DeclarationNode.ts").default[];
+	/** Arguments naming a candidate that the call only borrows (a plain,
+	 *  non-`mv`, non-`ref` parameter of a non-constructor), stamped by
+	 *  check_function_call. */
+	static_array_borrows?: Set<import("../nodes/BaseNode.ts").default>;
 
 	/**
 	 * Errors that have been encountered
