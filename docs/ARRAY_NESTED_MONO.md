@@ -2,7 +2,8 @@
 
 Status: steps 1, 3 and 4 started — `first` / `at_end` / `at_or` /
 `at_or_null` / `at_or_panic` on nested receivers
-dispatch to the row-keyed mono (`ROW_MONO_METHODS` in check_access_node,
+dispatch to the row-keyed mono (any `Array` method whose return type is
+`T`: `returns_row_element` in check_access_node,
 row types in `check/utils/array_row_types.ts`). `set` and the static
 `Array<Array<T>>.with(row, n)` lower inline (`.set` deep-copies the value
 and frees the displaced row; `with` deep-copies the seed into each slot,
