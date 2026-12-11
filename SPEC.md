@@ -5621,17 +5621,21 @@ events.send(Event.tick(1))     // a temporary needs no `mv`
 var first = events.receive() !! Event.tick(0)   // the receiver owns its own "hello"
 ```
 
-A `string` is copied into the queue node on send, so the
-sender keeps its own string. It is moved out to the receiver as an owned
-value, so the message survives the sender's scope exit with its true length
-intact. Messages that are never received are freed when the channel is
-destroyed.
+A `string` moves through the channel like a `mv` struct: sending a named one
+spells what happens to it (`mv` moves it in, `.copy()` sends a copy and keeps
+the original), and a literal or temporary needs neither, as with `List.push`.
+It moves out to the receiver as an owned value, so the message survives the
+sender's scope exit with its true length intact. Messages that are never
+received are freed when the channel is destroyed.
 
 ```
 var ch = Channel<string>()
 
 func producer = (Channel<string> c) {
-    c.send("hello")
+    c.send("hello")                // a literal needs no `mv`
+    var name = "wor" + "ld"
+    c.send(name.copy())            // a copy goes in; name is still usable
+    c.send(mv name)                // name is moved
 }
 
 async {

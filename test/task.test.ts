@@ -828,12 +828,12 @@ Console.write_line(b)
 	});
 
 	test("Channel string payload survives the sender's scope exit", async () => {
-		// send_string copies the payload into the node, so a heap string
-		// freed at the producer's scope exit is still fully alive on receipt.
+		// The payload moves into the node, so the producer's scope exit
+		// doesn't free it: it is still fully alive on receipt.
 		const input = `
 func producer = (Channel<string> ch) {
 	var string temp = "temp " + "value"
-	ch.send(temp)
+	ch.send(mv temp)
 }
 
 var ch = Channel<string>()

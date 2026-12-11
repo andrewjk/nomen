@@ -511,7 +511,7 @@ for x of filled {
 	show(x)
 }
 var ch = Channel<string>()
-ch.send(a)
+ch.send(a.to_string())
 show(ch.receive() !! "")
 `,
 				"120 \n" + "97 0 98 \n".repeat(4),

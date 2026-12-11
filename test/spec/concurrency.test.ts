@@ -459,10 +459,13 @@ pub func main = () {
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("Channel<string> copies in and moves out", () => {
+	test("Channel<string> moves in and out", () => {
 		const input = `
 func producer = (Channel<string> c) {
-	c.send("hello")
+	c.send("hello")                // a literal needs no mv
+	var name = "wor" + "ld"
+	c.send(name.copy())            // a copy goes in; name is still usable
+	c.send(mv name)                // name is moved
 }
 
 pub func main = () {

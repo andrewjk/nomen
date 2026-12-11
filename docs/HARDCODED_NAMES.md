@@ -210,8 +210,12 @@ an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 >   container (`StableList`, `Set`), keyed on the copying signature.
 >
 > **Left**: `set_or_panic` is matched by name on an `Indexable` conformer
-> (the trait only requires `set`). The `Channel.send`, in-place `push` and
+> (the trait only requires `set`). The in-place `push` and
 > `ROW_MONO_METHODS` items below are untouched.
+>
+> `Channel.send` no longer copies a string by name: its `mv T` parameter
+> means what it says, so an owned string variable is sent with `mv` (or
+> `.copy()`), the same as `List.push`.
 
 String literals for library types in `src/` (occurrences / files):
 `List` 72/32, `Array` 62/29, `Buffer` 47/18, `Map` 34/19, `Box` 29/12,
@@ -228,9 +232,9 @@ Notable:
   invalidate element borrows; `check/check_access_node.ts:1851` — `push`
   keeps borrows only on `StableList`.~~ (done: `Indexable<T>`,
   `StableIndexable`)
-- `check/check_function_call.ts:1145` — `Channel.send` takes a string without
-  `mv` because the library body copies it; any other "copies its argument"
-  method can't say so.
+- ~~`check/check_function_call.ts:1145` — `Channel.send` takes a string
+  without `mv` because the library body copies it.~~ (done: `send` takes
+  `mv`, like `List.push`)
 - `check/check_function_call.ts:2094` — the in-place `push` lowering is
   already contract-based (needs `reserve`, `append_slot_ptr`, a `length`
   field); it's still keyed on the name `push`.
@@ -285,5 +289,5 @@ Notable:
    type and the `out.length == …` contracts.~~ (done)
 4. ~~§5 — replace `List`/`StableList` name checks with declared traits.~~
    (done: `Enumerable<T>`, `Indexable<T>`, `StableIndexable` and the
-   `T_HAS_EQ` guard; `Channel.send`, the in-place `push` and
-   `ROW_MONO_METHODS` remain.)
+   `T_HAS_EQ` guard; `Channel.send` takes `mv` like `List.push`. The
+   in-place `push` and `ROW_MONO_METHODS` remain.)
