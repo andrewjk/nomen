@@ -5,12 +5,14 @@ import System::Controls
 //
 // The shell runs on a pseudo-terminal (Process.spawn_pty); a TerminalView shows
 // what it writes and sends it what you type. The loop sleeps until something
-// happens: a key or mouse event, or output on the pty (watch_fd).
+// happens: a key or mouse event, output on the pty (watch_fd), or the cursor's
+// next blink (next_frame_ms).
 pub func main = () {
 	var win = Window("Terminal", 740, 460)
 	Window.apply_default_icon()
 	var term = TerminalView(win)
 	term.set_option_as_meta(true)
+	term.set_cursor_blink(true)
 
 	var p = Process("/bin/sh", ["-c", "exec \"${SHELL:-/bin/zsh}\" -l"])
 	p.set_env("TERM", "xterm-256color")
@@ -36,6 +38,7 @@ pub func main = () {
 		if term.take_title_changed() {
 			win.set_title(term.title())
 		}
+		win.wait_for_events(term.next_frame_ms())
 	}
 
 	win.unwatch_fd(shell.master_fd())

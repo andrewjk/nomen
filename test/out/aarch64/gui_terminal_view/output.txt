@@ -3,6 +3,7 @@ rows [AB plain] [hello world foo]
 red true true
 hollow true true
 block true
+blink true true true -1 -1
 drag [hello] true
 word [world]
 line [AB plain]

@@ -141,6 +141,20 @@ pub mv struct TerminalView: Control {
 	 **/
 	internal var drawn_focus = false
 	/**
+	 * Whether the cursor blinks when the program leaves the style to the terminal
+	 * (internal; `set_cursor_blink`).
+	 **/
+	internal var blink = false
+	/**
+	 * When the blink cycle (on, then off, 530 ms each) last restarted, in `Time.now_ms`
+	 * milliseconds (internal). Typing and output restart it with the cursor shown.
+	 **/
+	internal var blink_start = 0 as uint64
+	/**
+	 * Whether the cursor was showing at the last draw (internal).
+	 **/
+	internal var drawn_cursor_on = true
+	/**
 	 * The pty size last set by `run_pty` (internal).
 	 **/
 	internal var pty_cols = 0
@@ -269,6 +283,17 @@ pub mv struct TerminalView: Control {
 	}
 
 	/**
+	 * Blink the cursor (while the view has the keyboard) when the program leaves the
+	 * style to the terminal. A program can still ask for a blinking or steady cursor
+	 * itself (`CSI 1 q` … `CSI 6 q`). A blinking cursor needs a frame every 530 ms:
+	 * pass `next_frame_ms()` to `Window.wait_for_events`.
+	 **/
+	pub func set_cursor_blink = (ref self, bool on) {
+		self.blink = on
+		self.blink_start = Time.now_ms()
+	}
+
+	/**
 	 * Make Option work as Meta: Option-key sends ESC then the key, instead of typing the
 	 * character Option makes.
 	 **/
@@ -377,6 +402,19 @@ pub mv struct TerminalView: Control {
 	 **/
 	pub func feed = (ref self, view string bytes) {
 		self.term.feed(bytes)
+		self.blink_start = Time.now_ms()
+	}
+
+	/**
+	 * How many milliseconds until the view needs another `update` to blink the cursor,
+	 * or -1 when nothing is waiting on time. For `Window.wait_for_events(ms)`.
+	 **/
+	pub func next_frame_ms = (self, out int) {
+		if !self.cursor_blinks() {
+			return -1
+		}
+		const elapsed = (Time.now_ms() - self.blink_start) as int
+		return 530 - elapsed % 530
 	}
 
 	/**
@@ -447,6 +485,7 @@ pub mv struct TerminalView: Control {
 						break
 					}
 					self.term.feed(chunk)
+					self.blink_start = Time.now_ms()
 				}
 				case .fail(e) {
 					open = false
@@ -509,6 +548,7 @@ pub mv struct TerminalView: Control {
 	 * Handle a key press (internal).
 	 **/
 	internal func key = (ref self, CanvasEvent ev) {
+		self.blink_start = Time.now_ms()
 		const command = (ev.modifiers & 0x100000) != 0
 		const shift = (ev.modifiers & 0x20000) != 0
 		if command {
@@ -1010,8 +1050,12 @@ pub mv struct TerminalView: Control {
 		const focused = self.canvas.is_focused()
 		if focused != self.drawn_focus {
 			self.drawn_focus = focused
+			self.blink_start = Time.now_ms()
 			self.redraw_all = true
 		}
+		// The cursor's row is drawn every frame (`dirty_rows`), so a blink
+		// shows up as soon as its half flips.
+		self.drawn_cursor_on = self.cursor_showing()
 		// Scrolled back, the screen rows don't line up with the view's rows: draw them all.
 		if self.scroll > 0 {
 			self.redraw_all = true
@@ -1106,11 +1150,38 @@ pub mv struct TerminalView: Control {
 	}
 
 	/**
+	 * Whether the cursor blinks (internal): the program asked for it (`CSI 1 q`, `3`,
+	 * `5`), or left the style to the terminal (`CSI 0 q`) with `set_cursor_blink` on,
+	 * and the view has the keyboard.
+	 **/
+	internal func cursor_blinks = (self, out bool) {
+		if !self.canvas.is_focused() || !self.term.cursor().visible {
+			return false
+		}
+		const style = self.term.cursor().style
+		if style == 0 {
+			return self.blink
+		}
+		return style % 2 == 1
+	}
+
+	/**
+	 * Whether the cursor is in the shown half of its blink (internal).
+	 **/
+	internal func cursor_showing = (self, out bool) {
+		if !self.cursor_blinks() {
+			return true
+		}
+		const elapsed = (Time.now_ms() - self.blink_start) as int
+		return elapsed / 530 % 2 == 0
+	}
+
+	/**
 	 * Draw the cursor if it is on view row `row` (internal).
 	 **/
 	internal func draw_cursor = (self, int row, int line, float y) {
 		const cur = self.term.cursor()
-		if !cur.visible || self.scroll != 0 || cur.row != row {
+		if !cur.visible || self.scroll != 0 || cur.row != row || !self.drawn_cursor_on {
 			return
 		}
 		const cw = self.font.cell_width()

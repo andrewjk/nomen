@@ -39,6 +39,25 @@ pub func main = () {
 	tv.focus()
 	tv.update()
 	Console.write_line("block \\{tv.pixel(8, 44) == 0x00ff00}")
+	// Blinking: off within a blink period, back on when output arrives; a program's
+	// steady cursor (CSI 2 q) and set_cursor_blink(false) need no timed frames.
+	tv.set_cursor_blink(true)
+	const wait = tv.next_frame_ms()
+	var went_off = false
+	var waited = 0
+	while !went_off && waited < 1500; waited += 50 {
+		Time.sleep_ms(50)
+		tv.update()
+		went_off = tv.pixel(8, 44) == 0x1e1e1e
+	}
+	tv.feed("")
+	tv.update()
+	const back_on = tv.pixel(8, 44) == 0x00ff00
+	tv.feed("\\x1b[2 q")
+	const steady = tv.next_frame_ms()
+	tv.feed("\\x1b[0 q")
+	tv.set_cursor_blink(false)
+	Console.write_line("blink \\{wait > 0 && wait <= 530} \\{went_off} \\{back_on} \\{steady} \\{tv.next_frame_ms()}")
 
 	// Drag over "hello" (row 1, columns 0-4).
 	send_mouse(tv.handle, 1, 5.0, 28.0, 1)
@@ -132,6 +151,7 @@ pub func main = () {
 			"red true true\n" +
 			"hollow true true\n" +
 			"block true\n" +
+			"blink true true true -1 -1\n" +
 			"drag [hello] true\n" +
 			"word [world]\n" +
 			"line [AB plain]\n" +

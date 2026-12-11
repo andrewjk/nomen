@@ -948,6 +948,11 @@ the clicks, drags and wheel instead, encoded by `Terminal.encode_mouse`;
 holding Shift still selects.
 Colors, the palette, the font and the cursor style are settable, and
 `take_title_changed()` / `take_bell()` report what the program asked for.
+`set_cursor_blink(true)` blinks the cursor while the view has the keyboard
+(a program can ask for a blinking or steady one itself with `CSI n q`);
+typing and output restart the blink with the cursor shown. A loop that
+waits for events passes `next_frame_ms()` to `wait_for_events` so it
+wakes for the next blink (-1, no limit, when nothing is blinking).
 
 `update()` handles the frame's input, fits the rows and columns to the view
 and draws. To run a program, start it on a pty and call `run_pty` instead:
@@ -967,6 +972,7 @@ while running && win.is_visible() {
 	var _ = Window.process_events()
 	term.set_frame(0, 0, win.content_width(), win.content_height())
 	running = term.run_pty(ref shell)
+	win.wait_for_events(term.next_frame_ms())
 }
 ```
 
