@@ -222,9 +222,11 @@ function emit_c_abi_thunk(
 	// precede them (a float consumes an incoming x slot, no outgoing x slot),
 	// so integer params may shift down. Floats move x bits to d slots. Move
 	// the floats FIRST (fmov reads x, writes d — it cannot clobber a slot a
-	// later x move needs), then the x moves in REVERSE param order so an
-	// earlier param's shifted destination is never a later param's unread
-	// source (same argument as build_foreign).
+	// later x move needs), then the x moves in param ORDER: every move goes
+	// down (out <= in), so an earlier move's destination is below every later
+	// move's source — like a downward memmove. (Reverse order clobbered an
+	// earlier param's unread source: `(h, float x, string s, uint64 f)` moved
+	// f into s.ptr's register first.) A 16-byte composite moves both halves.
 	let in_slot = 0;
 	let out_x = 0;
 	let out_d = 0;
@@ -240,15 +242,14 @@ function emit_c_abi_thunk(
 		// both sides — same slot count in and out.
 		const wide = param.type.name === "string" || param.type.is_view;
 		const slots = wide ? 2 : 1;
-		x_moves.push({ out: out_x, in: in_slot });
+		for (let k = 0; k < slots; k++) x_moves.push({ out: out_x + k, in: in_slot + k });
 		out_x += slots;
 		in_slot += slots;
 	}
 	for (const m of d_moves) {
 		emit_asm(status, `fmov d${m.out}, x${m.in}\n`);
 	}
-	for (let i = x_moves.length - 1; i >= 0; i--) {
-		const { out, in: inc } = x_moves[i];
+	for (const { out, in: inc } of x_moves) {
 		if (out !== inc) {
 			emit_asm(status, `mov x${out}, x${inc}\n`);
 		}

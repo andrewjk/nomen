@@ -21,8 +21,8 @@ import { emit_asm } from "./utils/code_buffer.ts";
  * floats one d-register, strings only the thin ptr.
  *
  * Because strings consume two incoming slots but one outgoing slot, every
- * parameter's outgoing index is <= its incoming index; moving in REVERSE
- * parameter order can therefore never clobber an unread incoming value.
+ * parameter's outgoing index is <= its incoming index; moving in parameter
+ * ORDER (first to last) can therefore never clobber an unread incoming value.
  *
  * Float params are only supported as the SOLE parameter for now (the
  * sqrt/log shape): float32/64 argument lists would need s/d register

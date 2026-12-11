@@ -48,4 +48,40 @@ pub func main = () {
 			audit: true,
 		});
 	});
+
+	// Floats ride x registers in the Nomen ABI and d registers in C, so the
+	// shim shifts the integer params after a float down a register. It moved
+	// them last-first, overwriting an earlier param's register before reading
+	// it (`f` landed in `s.ptr`), and moved only the first half of a string.
+	test("floats before a string and the ints after it", async () => {
+		const input = `
+import System
+
+struct Probe {
+	func mix = (uint64 h, float x, view string s, uint64 f, float y, int n, mv out string) {
+		#if META.arch != "js" {
+			#raw("c") {
+				char *buf = malloc(128);
+				long m = snprintf(buf, 128, "%llu %.1f %.*s %llu %.1f %ld", (unsigned long long)h, x,
+					(int)s.len, s.ptr, (unsigned long long)f, y, n);
+				return (nomen_string){ buf, m };
+			}
+		}
+	}
+}
+
+pub func main = () {
+	Console.write_line(Probe.mix(11, 2.5, "text", 33, 4.5, 66))
+}
+`;
+		await build_and_check_output(
+			input,
+			"companion_float_string_args",
+			"11 2.5 text 33 4.5 66\n",
+			true,
+			{
+				audit: true,
+			},
+		);
+	});
 });
