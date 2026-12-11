@@ -203,7 +203,7 @@ export default function build_for_loop_node(
 			emit_asm(status, `ldr x1, [sp], #16\n`);
 			emit_asm(status, `cmp x1, x2\n`);
 		}
-		emit_asm(status, `bge ${end_label}\n`);
+		emit_asm(status, `b.ge ${end_label}\n`);
 
 		build_block_with_cursor(node, nir?.body, status);
 
@@ -354,7 +354,7 @@ export default function build_for_loop_node(
 			emit_asm(status, `ldr x0, =${length}\n`);
 		}
 		emit_asm(status, `cmp x2, x0\n`);
-		emit_asm(status, `bge ${end_label}\n`);
+		emit_asm(status, `b.ge ${end_label}\n`);
 
 		if (inline_field_list) {
 			emit_var_load(status, "x3", list_name, 8);
