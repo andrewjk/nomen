@@ -35,34 +35,30 @@ export interface StructTable {
 }
 
 /**
- * Whether `name` is a monomorphized mv-container struct whose
- * `<Mono>_copy` is safe to call from the mv-`Buffer.load_T`
- * specialization — `List_<T>` / `Buffer_<T>` / `Map_<K,V>` / `Set_<T>` /
- * `StableList_<T>` (and their bare generics). These own heap slabs their
- * `#destroy` frees unconditionally, and `copy` yields an independent slab, so a returned
+ * Whether `name` is a library mv container (or a mono of one) whose template
+ * declares `Copyable` — List, StableList, Buffer, HandleBuffer, Map, Set —
+ * so its `<Mono>_copy` is safe to call from the mv-`Buffer.load_T`
+ * specialization. These own heap slabs their `#destroy` frees
+ * unconditionally, and `copy` yields an independent slab, so a returned
  * element's field must be deep-copied or the caller's unconditional
- * container-field teardown double-frees the slot's slab.
+ * container-field teardown double-frees the slot's slab. Read from the
+ * template's conformance, not its name: a mono drops `Copyable` when one of
+ * its arguments can't be copied, but it is still a container.
  *
  * `Map`/`Set` compose their `copy` from member `Buffer.copy` calls (and a
- * zero-pair `Map()`/`Set()` ctor); the aarch64 deferred-ctor marshalling
- * that crashed that composition is fixed (see build_constructor_params),
- * so they ride the same deep copy. `StableList`'s library `copy` walks
+ * zero-pair `Map()`/`Set()` ctor); `StableList`'s library `copy` walks
  * `at`/`push` per element, so nested container elements recurse through
  * their own mono `copy` — the deep copy is as deep as the element chain.
  */
-export function is_load_deep_copy_container(name: string): boolean {
-	return (
-		name === "List" ||
-		name === "Buffer" ||
-		name === "Map" ||
-		name === "Set" ||
-		name === "StableList" ||
-		name.startsWith("List_") ||
-		name.startsWith("Buffer_") ||
-		name.startsWith("Map_") ||
-		name.startsWith("Set_") ||
-		name.startsWith("StableList_")
-	);
+export function is_load_deep_copy_container(name: string, table: StructTable): boolean {
+	const struct = table.structs.find((s) => s.name === name);
+	if (!struct) return false;
+	const template = struct.is_generic
+		? struct
+		: struct.generic_name
+			? table.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+			: undefined;
+	return !!template?.is_library && template.traits.includes("Copyable");
 }
 
 /**

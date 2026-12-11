@@ -608,7 +608,7 @@ function emit_zero_ctor_field_default(
 		type_args?.length && status.structs.some((s) => s.name === mono_type_name(type_name, type_args))
 			? mono_type_name(type_name, type_args)
 			: type_name;
-	if (!is_load_deep_copy_container(resolved)) return undefined;
+	if (!is_load_deep_copy_container(resolved, status)) return undefined;
 	const struct = status.structs.find((s) => s.name === resolved);
 	if (!struct || struct.is_generic || struct.is_simple_type || struct.is_class) return undefined;
 	// A custom zero-arg init can run arbitrary statements — only the

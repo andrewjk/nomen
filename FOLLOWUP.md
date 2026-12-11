@@ -1285,3 +1285,24 @@ still bump a field named `length` (at a fixed offset in the mono layout)
 after building into `append_slot_ptr`'s slot. The field could be read from
 the declared effect instead. Low value while `Appendable` is `internal` to
 System and only `List`/`StableList` conform.
+
+The GUI dynamic-tree dispatch (`list_forward_loop` in
+`src/check/utils/handlers.ts`) has the same assumption: it accepts any
+`Indexable` + `SlotBorrowable` field, but its generated `while` loop bounds
+the index with a field named `length`. A generated `for ref row of
+self.rows` would drop that and also take `LinkedList`/`Tree`/`Graph` fields,
+but the dispatch bodies are built after `for` loops are desugared: a
+synthetic `ForLoopNode` there is lowered as an empty array loop (tried and
+reverted). It would need the desugared form built directly, or the
+dispatch bodies built before the for-loop pass.
+
+## `Channel`'s element rule is keyed on its name
+
+`monomorphize` (`check_function_call_node.ts`) runs
+`reject_unsupported_channel_element` when the generic is the library
+`Channel`. The rule (no classes but `Box`, `mv` enums need deep-copyable
+payloads, no bare arrays/nullables) comes from how `Channel` stores values:
+it copies them into its nodes as bytes. It isn't `Sendable` (a `Sendable`
+class is still rejected), so no existing trait states it. A declared bound
+(`Channel<T: ChannelElement>` with a compiler-derived marker trait, the way
+`Sendable` auto-derives) would replace the name check.

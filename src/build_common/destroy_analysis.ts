@@ -334,7 +334,7 @@ export function element_load_aliases_destroy_state(
 	// binding owns independent state and stays destroy-tracked. Without
 	// this exemption the deep-copied copy leaked: the binding was classed a
 	// pure borrow and its scope-exit destroy suppressed.
-	if (has_destroy(struct) && !is_load_deep_copy_container(struct.name)) return true;
+	if (has_destroy(struct) && !is_load_deep_copy_container(struct.name, table)) return true;
 	if (struct_has_owned_func_field(struct)) return true;
 	if (struct_has_trait_declared_destroy_fields(struct, table as EnumAwareTable)) return true;
 	for (const field of struct.fields) {

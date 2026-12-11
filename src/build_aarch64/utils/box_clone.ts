@@ -167,7 +167,7 @@ function emit_pointee_owned_copies_asm(
 		if (
 			field_struct &&
 			!field_struct.is_class &&
-			is_load_deep_copy_container(field_struct.name) &&
+			is_load_deep_copy_container(field_struct.name, scratch) &&
 			struct_needs_destroy(field_struct, scratch) &&
 			has_copy_protocol(field_struct)
 		) {
