@@ -1,5 +1,5 @@
 // The terminal size `size` or `resized` saw last (packed as in
-// `ProcessOs.winsize_word`), for `resized` to compare against.
+// `TtyOs.winsize_word`), for `resized` to compare against.
 var console_last_size = -2
 
 /**
@@ -202,9 +202,9 @@ pub struct Console {
 	 * when neither stdout nor stdin is a terminal.
 	 **/
 	pub func size = (out ConsoleSize?) {
-		var word = ProcessOs.winsize_word(1)
+		var word = TtyOs.winsize_word(1)
 		if word < 0 {
-			word = ProcessOs.winsize_word(0)
+			word = TtyOs.winsize_word(0)
 		}
 		console_last_size = word
 		const rows = word & 65535
@@ -221,9 +221,9 @@ pub struct Console {
 	 * input when it resizes, so a program waiting in `read_char` only notices afterwards.
 	 **/
 	pub func resized = (out bool) {
-		var word = ProcessOs.winsize_word(1)
+		var word = TtyOs.winsize_word(1)
 		if word < 0 {
-			word = ProcessOs.winsize_word(0)
+			word = TtyOs.winsize_word(0)
 		}
 		const changed = word != console_last_size
 		console_last_size = word
@@ -238,7 +238,7 @@ pub struct Console {
 	 * before the program exits, or the shell it returns to stays raw.
 	 **/
 	pub func set_raw = (bool on, out bool) {
-		return ProcessOs.set_raw(0, on)
+		return TtyOs.set_raw(0, on)
 	}
 
 	/**

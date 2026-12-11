@@ -29,10 +29,6 @@
 //
 // `internal`: the System library's own building block, not user surface.
 
-// The terminal settings `set_raw` found before it first changed them (a malloc'd
-// struct termios, 0 until then), so turning raw mode off restores them exactly.
-var uint64 console_saved_termios = 0
-
 internal struct ProcessOs {
 	// ---- libc ----
 	// POSIX calls common to macOS and Linux. C `int` results come back through
@@ -61,10 +57,6 @@ internal struct ProcessOs {
 	foreign func posix_spawn_file_actions_addopen = (uint64 actions, int fd, string path, int flags, int mode, out int)
 	foreign func posix_spawnattr_init = (uint64 attrs, out int)
 	foreign func posix_spawnattr_destroy = (uint64 attrs, out int)
-	foreign func isatty = (int fd, out int)
-	foreign func tcgetattr = (int fd, uint64 termios, out int)
-	foreign func tcsetattr = (int fd, int action, uint64 termios, out int)
-	foreign func cfmakeraw = (uint64 termios)
 	#if META.arch == "aarch64" {
 		foreign func openpty = (
 			uint64 master,
@@ -306,7 +298,6 @@ internal struct ProcessOs {
 				extern int grantpt(int);
 				extern int unlockpt(int);
 				extern char *ptsname(int);
-				extern void cfmakeraw(struct termios *);
 				#ifndef POSIX_SPAWN_SETSID
 				#define POSIX_SPAWN_SETSID 0x80
 				#endif
@@ -860,94 +851,6 @@ internal struct ProcessOs {
 				movk x1, #0x8008, lsl #16
 				bl _ioctl
 				add sp, sp, #32
-			}
-		}
-	}
-
-	/**
-	 * The terminal size of `fd` (TIOCGWINSZ) packed as rows | cols << 16, or -1 when `fd`
-	 * isn't a terminal.
-	 **/
-	internal func winsize_word = (int fd, out int) {
-		#if META.arch == "c" {
-			#raw {
-				struct winsize ws;
-				if (ioctl((int)fd, TIOCGWINSZ, &ws) != 0) return -1;
-				return (long long)ws.ws_row | ((long long)ws.ws_col << 16);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// fd = x0; the struct winsize goes on the stack, its address as the
-				// variadic argument below it.
-				sub sp, sp, #32
-				str xzr, [sp, #16]
-				add x9, sp, #16
-				str x9, [sp]
-				movz x1, #0x7468
-				movk x1, #0x4008, lsl #16
-				bl _ioctl
-				cbnz w0, .Lprocess_os_winsize_fail
-				// row | col << 16 in the low word (little-endian).
-				ldr w0, [sp, #16]
-				add sp, sp, #32
-				b .return_ProcessOs_winsize_word
-				.Lprocess_os_winsize_fail:
-				add sp, sp, #32
-				mov x0, #-1
-				b .return_ProcessOs_winsize_word
-			}
-		}
-		return -1
-	}
-
-	/**
-	 * Put the terminal on `fd` in raw mode (`on`) or back the way it was. Raw mode turns
-	 * off line buffering, echo and the signal keys, but keeps output processing, so "\n"
-	 * still starts a new line. False when `fd` isn't a terminal or the change failed.
-	 **/
-	internal func set_raw = (int fd, bool on, out bool) {
-		if ProcessOs.cint(ProcessOs.isatty(fd)) == 0 {
-			return false
-		}
-		// struct termios is 72 bytes on macOS and 60 on Linux; 256 covers both.
-		if on {
-			if console_saved_termios == 0 as uint64 {
-				const saved = calloc(1, 256)
-				if ProcessOs.cint(ProcessOs.tcgetattr(fd, saved)) != 0 {
-					free(saved)
-					return false
-				}
-				console_saved_termios = saved
-			}
-			const raw = calloc(1, 256)
-			var _ = memcpy(raw, console_saved_termios, 256)
-			ProcessOs.cfmakeraw(raw)
-			ProcessOs.keep_output_processing(raw)
-			// TCSANOW is 0 everywhere.
-			const rc = ProcessOs.cint(ProcessOs.tcsetattr(fd, 0, raw))
-			free(raw)
-			return rc == 0
-		}
-		if console_saved_termios == 0 as uint64 {
-			return true
-		}
-		return ProcessOs.cint(ProcessOs.tcsetattr(fd, 0, console_saved_termios)) == 0
-	}
-
-	/**
-	 * Turn OPOST back on in a raw `termios` (c_oflag is its second field: an unsigned
-	 * long on macOS, an unsigned int on Linux; OPOST is 1 on both).
-	 **/
-	func keep_output_processing = (uint64 termios) {
-		unsafe {
-			#if META.platform == "linux" {
-				var ptr uint32 words = termios as ptr uint32
-				words[1] = words[1] | 1 as uint32
-			}
-			#if META.platform != "linux" {
-				var ptr uint64 longs = termios as ptr uint64
-				longs[1] = longs[1] | 1 as uint64
 			}
 		}
 	}

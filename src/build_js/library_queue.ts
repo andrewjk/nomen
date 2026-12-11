@@ -41,6 +41,7 @@ const NATIVE_TYPES = new Set([
 	"MutexHold",
 	"Nursery",
 	"ProcessOs",
+	"TtyOs",
 	"Set",
 	"StableList",
 	"String",
