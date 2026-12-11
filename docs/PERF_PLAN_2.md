@@ -1,0 +1,158 @@
+# PERF_PLAN_2.md — Ideas from the .NET performance series
+
+Written Dec 2026. A pass over Stephen Toub's "Performance Improvements in .NET"
+posts (.NET Core 2.0 through .NET 11), filtered for what carries over to an AOT
+compiler with no GC. Most of each post is compiler reasoning and library
+algorithms, not GC work, and much of it applies to Nomen.
+
+Each item names the .NET receipt it rests on. Those are .NET microbenchmarks,
+mostly x64: read them as direction and scale, not as a prediction for Nomen.
+Nothing here is measured on Nomen yet. PERF_PLAN.md stays the record for the
+earlier items; its "Already rejected" list still applies.
+
+Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
+
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-core
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-core-2-1
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-core-3-0
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-5
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-6
+- https://devblogs.microsoft.com/dotnet/performance_improvements_in_net_7/
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-8
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-9
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-10
+- https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-11
+
+| #   | Item                                                                                    | Area     | Effort | .NET receipt                                      |
+| --- | --------------------------------------------------------------------------------------- | -------- | ------ | ------------------------------------------------- |
+| 1   | ~~Shortest float-to-string in one pass~~ **LANDED Dec 2026: −96% / −94% (C / aarch64)** | library  | M      | double ToString 2018 → 258 ns (Linux, Core 2.1)   |
+| 2   | Substring search via first-byte scan                                                    | library  | S–M    | 1,063 → 56 µs on a book text (.NET 7)             |
+| 3   | Int-to-string two digits per divide                                                     | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
+| 4   | Single-probe get-or-insert on Map                                                       | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
+| 5   | More bounds-check discharge facts                                                       | compiler | S–M    | code-size wins, 15–45% smaller methods            |
+| 6   | Branch rewrites and aarch64 peepholes                                                   | compiler | S each | code-size wins, 1–2 instructions per site         |
+| 7   | Stack allocation of non-escaping temps                                                  | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
+| 8   | Regex literal search, atomicity, bumping                                                | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
+| 9   | Channel and coroutine fast paths                                                        | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
+
+## 1. Shortest float-to-string in one pass — LANDED (Dec 2026)
+
+`float.shortest_scientific` found the shortest form that reads back exactly by
+trial: `snprintf("%.*e", p)` then `strtod`, for p = 0 up to 16 — up to 17
+format/parse pairs per number — and `format_scientific` then re-parsed the `%e`
+text through several temporary strings.
+
+Landed: a pure-Nomen port of Schubfach (the JDK's DoubleToDecimal) in
+core/System/float.nm, one source for both native backends (`mul_hi` is the
+only raw piece). `append_shortest` writes straight into a StringBuilder, so
+`to_string` is one buffer and `StringBuilder.append(float)` no longer makes a
+temporary string. Two deviations from the JDK code: for the lowest exponent
+(subnormals) the one-digit-shorter step is widened to a loop, since the JDK
+keeps two digits (`4.9E-324`) where the shortest is `5e-324`; and the result is
+formatted in Nomen's layout, not Java's. The JS backend now takes
+`toExponential()`'s shortest digits instead of the same trial loop.
+
+Validation: identical to JavaScript's shortest round-trip digits on 200,000
+splitmix64 bit patterns plus ~4,400 edge cases (every power of two, small
+subnormals, decimals of 1–9 digits), on both backends.
+test/float_to_string.test.ts pins the edges.
+
+Output change: an exact power of two whose interval is lopsided could print 17
+digits where 16 read back (`7.1202363472230444e-307` is now
+`7.120236347223045e-307`); 46 of the 4,400 edge values, none of the random
+ones.
+
+Receipt (600k conversions: short decimals, long quotients, 1e-9-scale values;
+best-of-3 user time, interleaved): C 1.63 s → 0.07 s (−96%), aarch64 1.94 s →
+0.12 s (−94%).
+
+## 2. Substring search via first-byte scan
+
+`String.index_of_from` calls `match_at` at every position, which compares a
+byte at a time through `at()`. Jump to candidates with `memchr` on the needle's
+first byte and verify with `memcmp`. .NET 7 goes further: scan for the first
+and last needle bytes at their fixed distance with SIMD, which skips most false
+candidates (pick the rarer byte; a rare first byte alone regressed 1.11×).
+`contains`, `replace`, `split` and friends sit on top of this.
+
+## 3. Int-to-string two digits per divide
+
+`int.to_string` emits one digit per `% 10` / `/ 10`. A 100-entry digit-pair
+table halves the divisions; a table-based digit count sizes the output without
+a loop. .NET's small-int string cache does not fit: `to_string` returns an owned
+string the caller frees, so a shared one would need a non-owning flag.
+
+## 4. Single-probe get-or-insert on Map
+
+`Map` offers `set`, `add`, `get`, `get_or`, `get_or_panic`, `has`, `remove` and
+`copy`. Counting (`m.set(k, m.get_or(k, 0) + 1)`) hashes and probes twice. An
+entry/slot API that returns the value slot after one probe (inserting a default
+when absent) halves that. PERF_PLAN item 4's `get_ptr` slot borrow is the
+reading half of this already.
+
+## 5. More bounds-check discharge facts
+
+The checker already discharges bounds checks from range facts. Cheap cases from
+.NET 5–11 to check against it:
+
+- `x & (len - 1)` (with `len` a power of two) and unsigned `x % len` are in range.
+- After `len >= 2`, `s[len - 1]` and `s[0]` are in range.
+- Several constant-index reads in one block share one check of the largest index
+  (.NET 11: Sum16 2.96 → 1.83 ns).
+- A successful store at index k proves `len > k` for later reads; after an
+  unsigned `i < len` guard, `i - 1` needs no lower-bound check.
+- Overflow checks on length arithmetic drop when ranges prove no overflow.
+
+## 6. Branch rewrites and aarch64 peepholes
+
+- `x == 0 || x == 1 || x == 2` → one unsigned compare; `lo <= x <= hi` →
+  `(uint)(x - lo) <= hi - lo`.
+- Membership in a small constant set → one bit test against a mask.
+- `match` over constant strings → switch on length, then first byte, then one
+  compare at the leaf.
+- aarch64: `and`+`cmp #0` → `ands`; shift+mask → `ubfx`; `mul`+`add` → `madd`
+  (and `msub`, `mneg`); `&&` chains → `ccmp`; adjacent stores → `stp` / one
+  wider store; conditional increment → `csinc`. Check each against the existing
+  passes (`asm_cset_cinc`, `asm_pair_saves`, `asm_logical_imm`) first.
+- Default-then-overwrite (`var x = false; if c { x = true }`) canonicalized to
+  the same select as an explicit else, and if-conversion inside loops.
+
+## 7. Stack allocation of non-escaping temporaries
+
+.NET 9–11's main allocation work: prove a heap allocation does not escape the
+frame and put it on the stack, dropping the free. Ownership makes the escape
+proof easier than in a GC language. PERF_PLAN item 1 found the tree benches are
+not allocation-bound, so the win is in short-lived temporaries (array literals
+passed to helpers, closures, iterator state), not those benches.
+
+## 8. Regex: literal search, atomicity, bump-along
+
+The compiled engine already has a first-character bitmap prefilter. Next steps:
+
+- Search for the pattern's rarest required literal (`memchr`/`memmem`) and back
+  off to the match start.
+- Auto-atomic loops: emit a loop without backtracking state when what follows
+  cannot overlap it (.NET 10: `[a-zA-Z]+\b` 117 → 22 ns).
+- Never move the bump-along start backwards (.NET 7: `.*stephen` 104 ms →
+  0.34 ms).
+- Dispatch alternations on their first literal byte; factor shared prefixes.
+
+regex-redux in bench/ measures this directly.
+
+## 9. Channel and coroutine fast paths
+
+PERF_PLAN item 16 (async paths audit) is unexplored; these are its checklist:
+
+- A send/receive that completes immediately allocates no waiter.
+- The waiter record is its own queue node (intrusive), so waking allocates
+  nothing and a cancelled waiter unlinks at once.
+- A dedicated two-channel select (most selects have two arms).
+- An awaited call that completes synchronously returns its value directly;
+  only the outermost boundary boxes it.
+
+## Not pursued
+
+- GC tuning, JIT tiering/OSR, write barriers — no counterpart.
+- Profile-guided devirtualization and layout — needs a profiling build; large.
+- Allocator pooling — PERF_PLAN item 1, measured neutral.
+- Basic trait devirtualization — PERF_PLAN item 11, landed.

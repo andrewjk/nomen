@@ -62,19 +62,16 @@ const __crypto = { createPrivateKey, createPublicKey, sign: crypto_sign, verify:
 	return `${header}
 
 // float.to_string: the shortest text that reads back as the same value, in
-// the native backends' layout (core/System/float.nm format_scientific):
+// the native backends' layout (core/System/float.nm append_decimal):
 // fixed with at least one decimal for exponents -4..15, else d.ddde±XX.
-// toExponential rounds ties up where C rounds them to even, but a tie never
-// reads back exactly, so both settle on the same precision.
+// toExponential() with no argument gives the shortest digits that read back
+// as x (the closest such, even on a tie) — what float.nm's Schubfach port
+// computes, so both agree digit for digit.
 function __fmt_f(x) {
 	if (Number.isNaN(x)) return "nan";
 	if (x === Infinity) return "inf";
 	if (x === -Infinity) return "-inf";
-	let sci = "";
-	for (let p = 0; p <= 16; p++) {
-		sci = x.toExponential(p);
-		if (Number(sci) === x) break;
-	}
+	let sci = x.toExponential();
 	let neg = sci.startsWith("-") || Object.is(x, -0);
 	if (sci.startsWith("-")) sci = sci.slice(1);
 	const at = sci.indexOf("e");

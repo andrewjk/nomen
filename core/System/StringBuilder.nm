@@ -248,8 +248,7 @@ pub mv struct StringBuilder {
 	 * Append `f` with the same text `float.to_string` produces.
 	 **/
 	pub func append_float = (ref self {}, float f) {
-		const text = f.to_string()
-		self.append_string_view(text)
+		float.append_shortest(ref self, f)
 	}
 
 	/**

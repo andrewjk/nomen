@@ -7,8 +7,9 @@ pub struct float32: Stringable {
 	 * (see `float.to_string`), e.g. "0.1", "3.0", "1e-05".
 	 **/
 	pub func to_string = (self, mv out string) {
-		const sci = float.shortest_scientific(self)
-		return float.format_scientific(sci)
+		var sb = StringBuilder()
+		float.append_shortest(ref sb, self)
+		return sb.to_string()
 	}
 
 	/**
