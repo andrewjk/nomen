@@ -2306,9 +2306,11 @@ export function seed_function_allocations(
 	// Loop-carried registers (see the computation site): the emit-side
 	// loop promotion refuses to claim or share these.
 	status.nir_loop_carry_regs = plan.loop_carry_regs.size > 0 ? plan.loop_carry_regs : undefined;
+	// A float param planned into a d register needs its entry load as much
+	// as an int one does: the body reads the register from the first use.
 	for (const param of func.params) {
 		const reg = plan.allocs.get(param.name);
-		if (!reg || !reg.startsWith("x")) continue;
+		if (!reg || !(reg.startsWith("x") || reg.startsWith("d"))) continue;
 		const offset = status.stack_offsets?.get(param.name);
 		if (offset !== undefined) {
 			emit_promoted_load(status, reg, offset, param.type.name ?? "");

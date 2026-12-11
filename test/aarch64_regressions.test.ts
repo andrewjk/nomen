@@ -1371,3 +1371,57 @@ Console.write("\\{f()}")
 		js: true,
 	});
 });
+
+// A method's float param read often enough to be planned into a callee-saved
+// d register: the entry load was emitted for x registers only, so every
+// read of `y` saw whatever d10 held (TerminalView's cursor drew at y = 0).
+test("a method's register-planned float param is loaded at entry", async () => {
+	const input = `
+struct Drawer {
+	var pad = 4.0
+	var cell = 16.0
+	var cur_row = 2
+	var shape = 0
+
+	func row = (self, int row) {
+		const y = self.pad + row as float * self.cell
+		self.show(row, 10 + row, y)
+	}
+
+	func put = (self, float x, float y, float w, float h) {
+		Console.write_line("\\{x} \\{y} \\{w} \\{h}")
+	}
+
+	func show = (self, int row, int line, float y) {
+		if self.cur_row != row {
+			return
+		}
+		const cw = self.cell / 2.0
+		const ch = self.cell
+		const x = self.pad + line as float
+		switch {
+			case self.shape == 1 {
+				self.put(x, y, 2.0, ch)
+			}
+			case _ {
+				self.put(x, y, cw, 1.0)
+				self.put(x, y + ch - 1.0, cw, 1.0)
+				self.put(x, y, 1.0, ch)
+				self.put(x + cw - 1.0, y, 1.0, ch)
+			}
+		}
+	}
+}
+
+const d = Drawer()
+d.row(0)
+d.row(2)
+`;
+	await build_and_check_output(
+		input,
+		"method_float_param_entry_load",
+		"16.0 36.0 8.0 1.0\n16.0 51.0 8.0 1.0\n16.0 36.0 1.0 16.0\n23.0 36.0 1.0 16.0\n",
+		false,
+		{ js: true },
+	);
+});
