@@ -18,6 +18,12 @@ export default class IfElseNode extends BaseNode implements ReturningNode {
 	/** Parsed on its own line (parser-stamped): the arms' `->` values are
 	 *  discarded. Otherwise the if is an expression and they are its value. */
 	in_statement_position?: boolean;
+	/**
+	 * Lowered from `a && b` (`if a -> b else -> false`) or `a || b` (`if a ->
+	 * true else -> b`) whose `b` hoists call-argument temps, so they run
+	 * only when `b` does. Narrowing reads it as the operator.
+	 */
+	short_circuit?: "&&" | "||";
 
 	constructor(
 		start: number,

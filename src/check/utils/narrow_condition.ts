@@ -1,5 +1,7 @@
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type GroupedNode from "../../nodes/GroupedNode.ts";
+import type IfElseNode from "../../nodes/IfElseNode.ts";
+import type LetNode from "../../nodes/LetNode.ts";
 import type OperationNode from "../../nodes/OperationNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { apply_bounds, apply_negated_bounds } from "./flow_bounds.ts";
@@ -40,6 +42,18 @@ export default function narrow_condition(
 ) {
 	if (condition.node_type === "grouped") {
 		narrow_condition((condition as GroupedNode).value, status, truth, options);
+		return;
+	}
+	if (condition.node_type === "if" && (condition as IfElseNode).short_circuit) {
+		// `a && b` / `a || b` lowered to an `if` (check_operation_node).
+		const iff = condition as IfElseNode;
+		const is_and = iff.short_circuit === "&&";
+		if (is_and === truth) {
+			const arm = is_and ? iff.if_branch : iff.else_branch;
+			const right = (arm?.statements[0] as LetNode | undefined)?.value;
+			narrow_condition(iff.condition, status, truth, options);
+			if (right) narrow_condition(right, status, truth, options);
+		}
 		return;
 	}
 	if (condition.node_type === "op") {

@@ -15,11 +15,13 @@ import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
-import type BranchNode from "../nodes/BranchNode.ts";
+import BranchNode from "../nodes/BranchNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
+import IfElseNode from "../nodes/IfElseNode.ts";
+import LetNode from "../nodes/LetNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
@@ -27,6 +29,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { is_early_exit_op } from "../parse/utils/lower_early_exits.ts";
 import { expression_to_source, is_inside_core_method } from "./check_function_call.ts";
 import { monomorphize } from "./check_function_call_node.ts";
+import check_if_else_node from "./check_if_else_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
@@ -236,6 +239,17 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			add_error(status, `Cannot negate type ${t}`, op.start);
 			return false;
 		}
+		return true;
+	}
+
+	// `a && f(g(x))`: the checker hoists a call argument into a temp ahead
+	// of the whole statement, which would run it even when `a` is false.
+	// Lowered to an `if` expression, the right operand's temps live in its
+	// arm and run only when it does.
+	if ((op.op === "&&" || op.op === "||") && hoists_call_args(op.right_value)) {
+		const iff = short_circuit_if(op);
+		replace_node(op, iff);
+		check_if_else_node(op as unknown as IfElseNode, status);
 		return true;
 	}
 
@@ -1599,4 +1613,58 @@ function unwrap_coalesce(op: OperationNode, inner: Type, status: CheckStatus): v
 	for (const key of Object.keys(op)) delete (op as unknown as Record<string, unknown>)[key];
 	Object.assign(op, read);
 	Object.setPrototypeOf(op, Object.getPrototypeOf(read));
+}
+
+/**
+ * `a && b` as `if a -> b else -> false`, `a || b` as `if a -> true else -> b`.
+ */
+function short_circuit_if(op: OperationNode): IfElseNode {
+	const arm = (value: BaseNode): BranchNode => {
+		const branch = new BranchNode(value.start);
+		branch.statements.push(new LetNode(value.start, value));
+		return branch;
+	};
+	const constant = (value: boolean): BaseNode =>
+		new ValueNode(op.start, value ? "true" : "false", new Type("bool"));
+	const is_and = op.op === "&&";
+	const iff = new IfElseNode(
+		op.start,
+		op.left_value,
+		arm(is_and ? op.right_value : constant(true)),
+		arm(is_and ? constant(false) : op.right_value),
+		new Type("bool"),
+	);
+	iff.short_circuit = is_and ? "&&" : "||";
+	return iff;
+}
+
+/**
+ * Whether checking `node` hoists a call argument into a statement-level temp:
+ * a call (free or method) with an argument that isn't a plain name or literal
+ * (`f(g(x))`, `f(i + 1)`, `f(p.x)`). Lambdas are their own scope.
+ */
+function hoists_call_args(node: BaseNode | undefined): boolean {
+	if (!node || typeof node !== "object") return false;
+	if (node.node_type === "func") return false;
+	if (node.node_type === "if" || node.node_type === "switch" || node.node_type === "match") {
+		// Arms already keep their own temps.
+		return hoists_call_args((node as IfElseNode).condition);
+	}
+	const params: BaseNode[] | undefined =
+		node.node_type === "func_call" || node.node_type === "access_func"
+			? (node as FunctionCallNode).params
+			: undefined;
+	if (params?.some((p) => p && p.node_type !== "value" && p.node_type !== "func")) return true;
+	for (const value of Object.values(node)) {
+		if (Array.isArray(value)) {
+			for (const item of value) {
+				if (item && typeof item === "object" && "node_type" in item && hoists_call_args(item)) {
+					return true;
+				}
+			}
+		} else if (value && typeof value === "object" && "node_type" in value) {
+			if (hoists_call_args(value as BaseNode)) return true;
+		}
+	}
+	return false;
 }

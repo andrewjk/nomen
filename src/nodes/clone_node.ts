@@ -329,6 +329,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.has_return = n.has_return;
 			c.early_exit_binding = n.early_exit_binding;
 			c.in_statement_position = n.in_statement_position;
+			c.short_circuit = n.short_circuit;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

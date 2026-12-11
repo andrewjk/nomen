@@ -1283,25 +1283,6 @@ class is still rejected), so no existing trait states it. A declared bound
 (`Channel<T: ChannelElement>` with a compiler-derived marker trait, the way
 `Sendable` auto-derives) would replace the name check.
 
-## Hoisted call arguments ignore `&&` / `||` short-circuiting
-
-The checker hoists a call argument out of the whole condition, so in
-`col > 0 && is_word(self.piece(col - 1, col))` the `piece(col - 1, col)` call
-runs even when `col > 0` is false (both native backends; C evaluates it inside
-the condition's statement expression before the `&&`). Harmless for pure
-calls, wrong for calls with side effects or preconditions (an index of -1).
-Also a plain `if t.length > 100 && is_word(piece(t, 0, 1))` (aarch64 calls
-`piece`; JS is right).
-
-A likely fix: in check_operation_node, move the temps hoisted while checking
-an `&&`/`||` right operand onto `op.right_value.allocations` (as
-check_switch_node does for case conditions), have collect_allocations skip
-that operand, and split each such temp into a zeroed declaration at the
-statement (so scope-exit cleanup still finds it, freeing null when the
-operand never ran) plus an initialization the backends emit inside the right
-operand: in the C statement expression after the `&&`, and in aarch64's
-emit_cond_branch after the left side's branch.
-
 ## Local `const Array<int>` literals allocate per call
 
 A local `const Array<int> x = [...]` is heap-allocated on every call (the
