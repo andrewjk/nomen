@@ -1242,6 +1242,16 @@ ahead of the library code. Still to do: build a release binary on Linux, read
 its disassembly for a Tcp send loop, and confirm `__nomen_errno_location` is
 called after each park.
 
+## Deadlock test "intra-block cycle" is order-dependent
+
+`test/concurrency_regressions.test.ts` ("mutex held across a park, its only
+releaser parked too") expects a deadlock abort (exit 2), but the cycle only
+forms when `a_side` takes the mutex before `b_side`. If `b_side` runs first it
+sends, unlocks, and `a_side` then receives the value, so the program prints
+"done" and exits 0. Seen once under full-suite load (2026-12-11); it passed six
+reruns alone. Making `b_side` wait until `a_side` holds the mutex (e.g. a
+second channel `a_side` signals after locking) would make it deterministic.
+
 ## Share non-empty string literals too
 
 Recorded 2026-12-08. An owned empty string now points at a shared,
