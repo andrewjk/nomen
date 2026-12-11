@@ -379,20 +379,20 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	// Views pass straight in (no `to_string` copy): both sides are only ever read.
 	pub func replace_first = (self, view string needle, view string replacement, out string) {
 		var sb = StringBuilder()
-		var i = 0
 		var int n = self.length
 		var int nlen = needle.length
-		var bool replaced = nlen == 0
-		while i < n {
-			if !replaced && nlen > 0 && i + nlen <= n && match_at(self, needle, i) {
-				sb.append_string_view(replacement)
-				i = i + nlen
-				replaced = true
-			} else {
-				sb.append_char(self.at(i))
-				i = i + 1
-			}
+		if nlen == 0 || nlen > n {
+			sb.append_string_view(self.slice(0, n))
+			return sb.to_string()
 		}
+		const at = find_bytes(self, needle, 0)
+		if at < 0 || at + nlen > n {
+			sb.append_string_view(self.slice(0, n))
+			return sb.to_string()
+		}
+		sb.append_string_view(self.slice(0, at))
+		sb.append_string_view(replacement)
+		sb.append_string_view(self.slice(at + nlen, n))
 		return sb.to_string()
 	}
 
@@ -402,22 +402,20 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 * found.
 	 **/
 	// Literal bytes between matches are copied in bulk runs (one `append_string_view`
-	// per run) — the old loop appended per byte.
+	// per run), and `find_bytes` jumps from one match to the next.
 	pub func replace_all = (self, view string needle, view string replacement, out string) {
 		var sb = StringBuilder()
-		var i = 0
 		var int n = self.length
 		var int nlen = needle.length
 		var run_start = 0
-		while nlen > 0 && i + nlen <= n {
-			if match_at(self, needle, i) {
-				sb.append_string_view(self.slice(run_start, i))
-				sb.append_string_view(replacement)
-				i = i + nlen
-				run_start = i
-			} else {
-				i += 1
+		while nlen > 0 && run_start + nlen <= n {
+			const at = find_bytes(self, needle, run_start)
+			if at < run_start || at + nlen > n {
+				break
 			}
+			sb.append_string_view(self.slice(run_start, at))
+			sb.append_string_view(replacement)
+			run_start = at + nlen
 		}
 		sb.append_string_view(self.slice(run_start, n))
 		return sb.to_string()
@@ -484,14 +482,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 		if needle.length == 0 {
 			return f
 		}
-		var int last = self.length - needle.length
-		var int i = f
-		while i <= last; i += 1 {
-			if match_at(self, needle, i) {
-				return i
-			}
-		}
-		return -1
+		return find_bytes(self, needle, f)
 	}
 
 	/**
@@ -691,6 +682,80 @@ pub mv struct string: Stringable, Hashable, Equatable {
 			sb.append_char(code as char)
 		}
 		return sb.to_string()
+	}
+}
+
+// The first byte offset at or after `from` where `needle` (at least one byte)
+// occurs in `text`, or -1; `from` is in [0, text.length]. libc's memchr finds
+// each candidate for the needle's first byte (vectorized on both platforms)
+// and one memcmp checks the rest — the old loop called `match_at` at every
+// offset, comparing a byte at a time.
+func find_bytes = (view string text, view string needle, int from, out int) {
+	#if META.arch == "c" {
+		#raw {
+			long n = text.len;
+			long m = needle.len;
+			if (m > n || from > n - m) return -1;
+			const unsigned char *base = (const unsigned char *)text.ptr;
+			const unsigned char *p = base + from;
+			const unsigned char *last = base + (n - m);
+			const unsigned char *pat = (const unsigned char *)needle.ptr;
+			const unsigned char first = pat[0];
+			while (p <= last) {
+				p = (const unsigned char *)memchr(p, first, (size_t)(last - p) + 1);
+				if (!p) return -1;
+				if (memcmp(p + 1, pat + 1, (size_t)(m - 1)) == 0) return (long)(p - base);
+				p++;
+			}
+			return -1;
+		}
+	}
+	#if META.arch == "aarch64" {
+		#raw {
+			// text = (x0 ptr, x1 len), needle = (x2 ptr, x3 len), from = x4.
+			// Frame: [sp] base, [sp+8] last candidate, [sp+16] needle ptr,
+			// [sp+24] needle len, [sp+32] the current candidate.
+			sub sp, sp, #48
+			subs x9, x1, x3            // n - m
+			b.lt .Lstr_find_none
+			cmp x4, x9
+			b.gt .Lstr_find_none
+			str x0, [sp]
+			add x10, x0, x9
+			str x10, [sp, #8]
+			str x2, [sp, #16]
+			str x3, [sp, #24]
+			add x0, x0, x4             // p = base + from
+			.Lstr_find_loop:
+			ldr x10, [sp, #8]
+			cmp x0, x10
+			b.hi .Lstr_find_none
+			sub x2, x10, x0
+			add x2, x2, #1             // bytes left to scan
+			ldr x9, [sp, #16]
+			ldrb w1, [x9]              // the needle's first byte
+			bl _memchr
+			cbz x0, .Lstr_find_none
+			str x0, [sp, #32]
+			add x0, x0, #1
+			ldr x1, [sp, #16]
+			add x1, x1, #1
+			ldr x2, [sp, #24]
+			sub x2, x2, #1
+			bl _memcmp
+			ldr x9, [sp, #32]
+			cbz w0, .Lstr_find_hit
+			add x0, x9, #1
+			b .Lstr_find_loop
+			.Lstr_find_hit:
+			ldr x10, [sp]
+			sub x0, x9, x10
+			b .Lstr_find_done
+			.Lstr_find_none:
+			mov x0, #-1
+			.Lstr_find_done:
+			add sp, sp, #48
+		}
 	}
 }
 

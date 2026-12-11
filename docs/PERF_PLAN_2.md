@@ -26,7 +26,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | #   | Item                                                                                    | Area     | Effort | .NET receipt                                      |
 | --- | --------------------------------------------------------------------------------------- | -------- | ------ | ------------------------------------------------- |
 | 1   | ~~Shortest float-to-string in one pass~~ **LANDED Dec 2026: −96% / −94% (C / aarch64)** | library  | M      | double ToString 2018 → 258 ns (Linux, Core 2.1)   |
-| 2   | Substring search via first-byte scan                                                    | library  | S–M    | 1,063 → 56 µs on a book text (.NET 7)             |
+| 2   | ~~Substring search via first-byte scan~~ **LANDED Dec 2026: −87% / −42% (aarch64 / C)** | library  | S–M    | 1,063 → 56 µs on a book text (.NET 7)             |
 | 3   | Int-to-string two digits per divide                                                     | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
 | 4   | Single-probe get-or-insert on Map                                                       | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
 | 5   | More bounds-check discharge facts                                                       | compiler | S–M    | code-size wins, 15–45% smaller methods            |
@@ -66,14 +66,32 @@ Receipt (600k conversions: short decimals, long quotients, 1e-9-scale values;
 best-of-3 user time, interleaved): C 1.63 s → 0.07 s (−96%), aarch64 1.94 s →
 0.12 s (−94%).
 
-## 2. Substring search via first-byte scan
+## 2. Substring search via first-byte scan — LANDED (Dec 2026)
 
-`String.index_of_from` calls `match_at` at every position, which compares a
-byte at a time through `at()`. Jump to candidates with `memchr` on the needle's
-first byte and verify with `memcmp`. .NET 7 goes further: scan for the first
-and last needle bytes at their fixed distance with SIMD, which skips most false
-candidates (pick the rarer byte; a rare first byte alone regressed 1.11×).
-`contains`, `replace`, `split` and friends sit on top of this.
+`String.index_of_from` called `match_at` at every position, which compares a
+byte at a time through `at()`.
+
+Landed: `find_bytes` (core/System/String.nm) jumps to candidates with libc
+`memchr` on the needle's first byte and checks the rest with one `memcmp`.
+`index_of_from` (so `index_of`, `contains`, `split`), `replace_all` and
+`replace_first` use it; `replace_first` also lost its per-byte copy loop.
+`last_index_of_from`, `starts_with` and `ends_with` still use `match_at`.
+
+Validation: 20,000 random a/b/c texts and needles (dense, overlapping
+matches) give the same `index_of_from`, `contains`, `replace_all`,
+`replace_first` and `split` results as JavaScript, on both backends.
+test/string_search.test.ts pins the edges.
+
+Receipt (a 64 KB text, 2,000 × four searches; best-of-3 user time,
+interleaved): aarch64 2.26 s → 0.30 s (−87%), C 0.45 s → 0.26 s (−42%; clang
+already optimized the old byte loop). The shape is near worst case for a
+first-byte scan: three of the four needles start with a byte that recurs every
+16 bytes, so `memchr` returns often.
+
+Remaining: .NET 7's next step — scan for the first and last needle bytes at
+their fixed distance (NEON), which skips most false candidates (pick the
+rarer byte; a rare first byte alone regressed 1.11×). `last_index_of` could
+use the same primitive backwards (glibc has `memrchr`; macOS does not).
 
 ## 3. Int-to-string two digits per divide
 
