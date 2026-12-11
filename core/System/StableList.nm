@@ -356,6 +356,23 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	}
 
 	/**
+	 * Replace the element at index `i` with `value`. Panics with "index out of range" when
+	 * `i` is outside `[0, length)`.
+	 **/
+	pub func set_or_panic = (
+		ref self { chunks, items, stage },
+		int i,
+		mv T value,
+		out: self.length += 0
+	) {
+		if i >= 0 && i < self.length {
+			self.set(i, value)
+			return
+		}
+		panic("index out of range")
+	}
+
+	/**
 	 * Drop the elements from index `n` on, keeping the storage so that refilling the list
 	 * allocates nothing.
 	 **/

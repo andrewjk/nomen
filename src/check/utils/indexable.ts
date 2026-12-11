@@ -26,6 +26,24 @@ export function is_indexable(type_name: string | undefined, status: CheckStatus)
 }
 
 /**
+ * Whether calling `method` on `type_name` replaces exactly one slot: the
+ * receiver is `Indexable` and `method` is one of the trait's `ref self`
+ * methods (`set`, `set_or_panic`), read from the trait's declaration.
+ */
+export function is_indexable_slot_write(
+	type_name: string | undefined,
+	method: string,
+	status: CheckStatus,
+): boolean {
+	if (!is_indexable(type_name, status)) return false;
+	const trait = status.traits.find((t) => t.name === "Indexable");
+	return !!trait?.functions.some(
+		(f) =>
+			f.name === method && f.params.some((p) => p.is_self_param && (p.is_ref || p.type?.is_ref)),
+	);
+}
+
+/**
  * Whether `func` called on `type_name` keeps borrows of the receiver's
  * elements alive: the receiver is `StableIndexable` (elements never move
  * once added) and the method's `out` contract only GROWS a count

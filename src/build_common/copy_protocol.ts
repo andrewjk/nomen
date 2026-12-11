@@ -8,8 +8,7 @@ import type StructNode from "../nodes/StructNode.ts";
  * is a zero-argument `copy(self)` that is either synthesized (an eligible
  * `mv struct` gets one automatically) or declared through `Copyable`. A
  * hand-written `copy` on a struct that doesn't declare `Copyable` is an
- * ordinary method: callers can call it, but the compiler never does
- * (docs/HARDCODED_NAMES.md §6).
+ * ordinary method: callers can call it, but the compiler never does.
  */
 export function copy_protocol_method(struct: StructNode | undefined): FunctionNode | undefined {
 	if (!struct) return undefined;

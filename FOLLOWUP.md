@@ -1283,3 +1283,12 @@ the mono also drops `Copyable`. The rule underneath is "the store's
 `HandleBuffer` has no copy for owning reference elements", so a struct-level
 fact (the `HandleBuffer<T>` field's copy being unavailable for `T`) would
 replace both name checks and cover a user container built the same way.
+
+## In-place push assumes the bumped field is `length`
+
+The in-place `push` lowering follows the receiver's `Appendable<T>`
+conformance and `push`'s declared `out: self.length += 1`, but both backends
+still bump a field named `length` (at a fixed offset in the mono layout)
+after building into `append_slot_ptr`'s slot. The field could be read from
+the declared effect instead. Low value while `Appendable` is `internal` to
+System and only `List`/`StableList` conform.

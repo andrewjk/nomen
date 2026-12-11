@@ -7,7 +7,7 @@ import parse_with_imports from "./parse_with_imports";
 // struct's values (`Array.copy()` copying each element, container loads,
 // payload copies). An eligible `mv struct` gets a synthesized `copy()` and
 // counts without declaring it; one that writes its own declares
-// `: Copyable` (docs/HARDCODED_NAMES.md §6).
+// `: Copyable`.
 
 function errors_of(src: string): string[] {
 	return parse_with_imports(src).errors.map((e) => e.message.split("\n")[0]);

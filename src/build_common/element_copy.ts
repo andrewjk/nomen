@@ -38,8 +38,7 @@ export function element_copy_struct(
  *  `Array.with(v, n)` and `List.to_array()` are library instances. A plain
  *  `out` result is owned, elements included (fresh strings, rows, and
  *  struct copies), so its cleanup destroys them like a literal-built
- *  array's. The rule is the return type, not the method's name
- *  (docs/HARDCODED_NAMES.md §2). */
+ *  array's. The rule is the return type, not the method's name. */
 export function returns_owned_array(node: BaseNode | undefined): boolean {
 	if (!node) return false;
 	let call: (BaseNode & { resolved_function?: FunctionNode }) | undefined;

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 
+import build_and_check_output from "./build_and_check_output";
 import { parse_program } from "./parse_with_imports";
 
-// The stable-address facts follow declared traits, not the type's name
-// (docs/HARDCODED_NAMES.md §5):
+// The stable-address facts follow declared traits, not the type's name:
 //   - `Indexable<T>`: an element borrow is tracked by its slot, and `set(i)`
-//     replaces only slot `i`, so a borrow of another slot survives it.
+//     or `set_or_panic(i)` replaces only slot `i`, so a borrow of another
+//     slot survives it.
 //   - `StableIndexable`: a method whose `out` contract grows the count
 //     (`out: self.items.length += 1`) moves no element, so borrows survive.
 // The same types without the conformance get neither.
@@ -43,6 +44,9 @@ mv struct Fleet${conformance} {
 	func set = (ref self, int i: i >= 0 && i < self.items.length, mv Ship value) {
 		self.items.set(i, mv value)
 	}
+	func set_or_panic = (ref self, int i, mv Ship value) {
+		self.items.set_or_panic(i, mv value)
+	}
 }
 `;
 
@@ -64,6 +68,19 @@ describe("Indexable: set replaces only its slot", () => {
 	test("a same-slot set still invalidates it", () => {
 		const parsed = check(fleet(": Indexable<Ship>"), FLEET_BODY.replace("SLOT", "0"));
 		expect(invalidated(parsed)).toBe(true);
+	});
+
+	test("a sibling-slot set_or_panic keeps the borrow too", () => {
+		const body = FLEET_BODY.replace("SLOT", "1").replace("f.set(", "f.set_or_panic(");
+		expect(check(fleet(": Indexable<Ship>"), body).errors).toEqual([]);
+	});
+
+	test("a conformer must write set_or_panic", () => {
+		const without = fleet(": Indexable<Ship>").replace(/\tfunc set_or_panic[^]*?\n\t}\n/, "");
+		const parsed = check(without, FLEET_BODY.replace("SLOT", "1"));
+		expect(parsed.errors.map((e) => e.message)).toContain(
+			"Type 'Fleet' does not conform to trait 'Indexable': missing required method 'set_or_panic'",
+		);
 	});
 
 	test("without the conformance any set invalidates", () => {
@@ -111,3 +128,24 @@ describe("StableIndexable: growing keeps element borrows", () => {
 		expect(invalidated(parsed)).toBe(true);
 	});
 });
+
+for (const arch of ["c", "aarch64"] as const) {
+	test(`StableList.set_or_panic replaces one slot (${arch})`, async () => {
+		await build_and_check_output(
+			`
+import System
+pub func main = () {
+	var xs = StableList<string>()
+	xs.push("a".copy())
+	xs.push("b".copy())
+	xs.set_or_panic(1, "c".copy())
+	Console.write(xs.at_or_panic(0) + xs.at_or_panic(1))
+}
+`,
+			`stablelist_set_or_panic_${arch}`,
+			"ac",
+			true,
+			{ arches: [arch], audit: true },
+		);
+	});
+}
