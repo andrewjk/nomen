@@ -205,6 +205,35 @@ pub mv struct Process {
 	}
 
 	/**
+	 * Start the child on a new pseudo-terminal sized `cols` × `rows`, and return it while
+	 * it runs. The pty is the child's stdin, stdout, stderr and controlling terminal, so
+	 * interactive programs (shells, editors) behave as they would in a terminal window.
+	 * Set `TERM` with `set_env` to say which terminal you emulate.
+	 **/
+	pub func spawn_pty = (self, int cols, int rows, out PtyChild ! ProcessError) {
+		const argv = self.packed_argv()
+		var envc = -1
+		const envp = self.packed_env(ref envc)
+		var pid = -1
+		var master = -1
+		const rc = ProcessOs.spawn_pty(
+			argv,
+			self.args.length + 1,
+			envp,
+			envc,
+			self.cwd,
+			cols,
+			rows,
+			ref pid,
+			ref master,
+		)
+		if rc != 0 {
+			return ChildProcess.error_of(rc)
+		}
+		return PtyChild(pid, master)
+	}
+
+	/**
 	 * Run the child to completion and capture its stdout and stderr. Its stdin is empty.
 	 **/
 	pub func output = (self, out ProcessOutput ! ProcessError) {

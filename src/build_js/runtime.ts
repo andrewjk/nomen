@@ -924,6 +924,31 @@ function __proc_env_at(i) {
 	return __proc_env_entries()[Number(i)] ?? "";
 }
 
+// Pseudo-terminals need a native addon under Node, so a pty spawn reports
+// unsupported and the terminal-state primitives say "not a terminal".
+function __proc_spawn_pty(argv, argc, envp, envc, cwd, cols, rows, pid, master_fd) {
+	return -1n;
+}
+
+function __proc_end_code() {
+	return -4n;
+}
+
+function __proc_read_now(fd, max, err) {
+	err.v = -4n;
+	return "";
+}
+
+function __proc_set_winsize(fd, cols, rows) {}
+
+function __proc_winsize_word(fd) {
+	return -1n;
+}
+
+function __proc_set_raw(fd, on) {
+	return false;
+}
+
 // --- Console --------------------------------------------------------------
 
 function Console_write(s) { __out(s); }
@@ -953,6 +978,10 @@ function Console_read_char() {
 	return line[0];
 }
 function Console_platform() { return "js"; }
+// Output goes through __out, not a terminal: no size, no raw mode.
+function Console_size() { return null; }
+function Console_resized() { return false; }
+function Console_set_raw(on) { return false; }
 
 // --- Format (the helpers interpolation specs lower to) --------------------
 

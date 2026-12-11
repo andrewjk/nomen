@@ -244,3 +244,107 @@ Console.write(res.stdout.trim())
 `;
 	await build_and_check_output(input, "process_no_args", "hi", false, { js: true });
 });
+
+describe("Process.spawn_pty", () => {
+	// The child sees a terminal: a controlling tty of the requested size, TERM
+	// from set_env, and default signal handlers (not this program's ignored
+	// SIGPIPE). Its input is what we write; its output is read back raw.
+	test("a shell on a pty", async () => {
+		const input = `
+var p = Process("/bin/sh", ["-c", "tty >/dev/null && echo tty; stty size; echo $TERM; (exec 3</dev/tty) && echo ctty; read line; echo got:$line; exit 7"])
+p.set_env("TERM", "xterm-256color")
+match p.spawn_pty(100, 30) {
+	case .ok(child) {
+		var c = mv child
+		var _ = c.write("hello\\r")
+		var sb = StringBuilder()
+		var open = true
+		while open {
+			match c.read_wait() {
+				case .ok(chunk) -> sb.append_string_view(chunk)
+				case .fail(e) -> open = false
+			}
+		}
+		const code = c.wait() !! -1
+		const text = sb.to_string().replace_all("\\r", "").replace_all("\\n", ",")
+		Console.write("\\{text} exit=\\{code} running=\\{c.is_running()}")
+	}
+	case .fail(e) -> Console.write("spawn failed")
+}
+`;
+		await build_and_check_output(
+			input,
+			"process_pty_shell",
+			"hello,tty,30 100,xterm-256color,ctty,got:hello, exit=7 running=false",
+		);
+	});
+
+	// resize sends SIGWINCH and the child sees the new size; read polls
+	// without waiting.
+	test("resize and non-blocking read", async () => {
+		const input = `
+var p = Process("/bin/sh", ["-c", "trap 'stty size' WINCH; echo ready; read line; read line"])
+var c = p.spawn_pty(80, 24) !! return
+var sb = StringBuilder()
+var polls = 0
+while !sb.to_string().contains("ready") {
+	const chunk = c.read() !! ""
+	if chunk.length == 0 {
+		polls += 1
+		var _ = Task.sleep_ms(5)
+	}
+	sb.append_string_view(chunk)
+}
+c.resize(132, 50)
+var sizes = StringBuilder()
+while !sizes.to_string().contains("50 132") {
+	sizes.append_string_view(c.read_wait() !! "")
+}
+var _ = c.kill()
+const code = c.wait() !! -1
+Console.write("polled=\\{polls > 0} resized=true exit=\\{code}")
+`;
+		await build_and_check_output(input, "process_pty_resize", "polled=true resized=true exit=137");
+	});
+
+	// Node has no ptys: the JS backend reports unsupported (and the native
+	// ones spawn), so both print the same line.
+	test("unsupported under JS", async () => {
+		const input = `
+const js = Console.platform() == "js"
+match Process("/bin/sh", ["-c", "true"]).spawn_pty(80, 24) {
+	case .ok(c) {
+		if !js {
+			Console.write("ok")
+		}
+	}
+	case .fail(e) {
+		match e {
+			case .unsupported {
+				if js {
+					Console.write("ok")
+				}
+			}
+			case _ -> Console.write("other")
+		}
+	}
+}
+`;
+		await build_and_check_output(input, "process_pty_js", "ok", false, { js: true });
+	});
+
+	test("a missing program fails to spawn", async () => {
+		const input = `
+match Process("nomen-no-such-command-xyz").spawn_pty(80, 24) {
+	case .ok(c) -> Console.write("spawned")
+	case .fail(e) {
+		match e {
+			case .not_found -> Console.write("not_found")
+			case _ -> Console.write("other")
+		}
+	}
+}
+`;
+		await build_and_check_output(input, "process_pty_not_found", "not_found");
+	});
+});

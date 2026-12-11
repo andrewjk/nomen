@@ -1,3 +1,21 @@
+// The terminal size `size` or `resized` saw last (packed as in
+// `ProcessOs.winsize_word`), for `resized` to compare against.
+var console_last_size = -2
+
+/**
+ * The size of a terminal in character cells, from `Console.size`
+ **/
+pub struct ConsoleSize {
+	/**
+	 * The number of columns.
+	 **/
+	pub var int cols
+	/**
+	 * The number of rows.
+	 **/
+	pub var int rows
+}
+
 /**
  * The standard console — writing text to, and reading input from, the terminal
  **/
@@ -177,6 +195,50 @@ pub struct Console {
 				bl _getchar
 			}
 		}
+	}
+
+	/**
+	 * The size of the terminal the program is running in, in character cells, or null
+	 * when neither stdout nor stdin is a terminal.
+	 **/
+	pub func size = (out ConsoleSize?) {
+		var word = ProcessOs.winsize_word(1)
+		if word < 0 {
+			word = ProcessOs.winsize_word(0)
+		}
+		console_last_size = word
+		const rows = word & 65535
+		const cols = (word >> 16) & 65535
+		if word < 0 || rows == 0 || cols == 0 {
+			return null
+		}
+		return ConsoleSize(cols, rows)
+	}
+
+	/**
+	 * Whether the terminal has changed size since the last call to `size` or `resized`.
+	 * Poll it (between keys, say) and redraw when it reports true. A terminal sends no
+	 * input when it resizes, so a program waiting in `read_char` only notices afterwards.
+	 **/
+	pub func resized = (out bool) {
+		var word = ProcessOs.winsize_word(1)
+		if word < 0 {
+			word = ProcessOs.winsize_word(0)
+		}
+		const changed = word != console_last_size
+		console_last_size = word
+		return changed
+	}
+
+	/**
+	 * Put the terminal in raw mode (`on`), or back the way it was. In raw mode each key
+	 * arrives at `read_char` as soon as it is pressed, with no echo and no line editing,
+	 * and Ctrl-C arrives as a byte (3) rather than stopping the program. Output still turns
+	 * "\n" into a new line. Returns false when stdin isn't a terminal. Turn raw mode off
+	 * before the program exits, or the shell it returns to stays raw.
+	 **/
+	pub func set_raw = (bool on, out bool) {
+		return ProcessOs.set_raw(0, on)
 	}
 
 	/**

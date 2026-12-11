@@ -1,0 +1,197 @@
+/**
+ * A child process running on a pseudo-terminal, returned by `Process.spawn_pty`.
+ *
+ * The child sees a real terminal: its stdin, stdout and stderr are the pty, which is also
+ * its controlling terminal, so shells get job control and full-screen programs work. This
+ * end talks to it like a terminal emulator does: `write` sends keystrokes, `read` returns
+ * what the child drew (text and escape sequences, as raw bytes), and `resize` tells it the
+ * window changed size.
+ *
+ * ```
+ * var p = Process("/bin/sh", ["-i"])
+ * p.set_env("TERM", "xterm-256color")
+ * var shell = p.spawn_pty(80, 24) !! return
+ * var _ = shell.write("echo hi\r")
+ * const output = shell.read_wait() !! ""
+ * ```
+ *
+ * `read` never waits: it returns what has arrived, or "" when nothing has, so a frame loop
+ * can poll it. `read_wait` waits for output (parking a `Coroutine`, blocking a thread).
+ * Both fail with `closed` once the child and everything it started have closed the
+ * terminal and all output has been read. A chunk can end partway through a UTF-8
+ * character; the next chunk continues it.
+ *
+ * Dropping a `PtyChild` closes the terminal, which hangs up the child (SIGHUP).
+ **/
+pub mv struct PtyChild {
+	/**
+	 * The child's process id.
+	 **/
+	pub var pid = -1
+	/**
+	 * The parent's end of the pty (internal; -1 once closed).
+	 **/
+	internal var master = -1
+	/**
+	 * Whether the child has been waited on (internal).
+	 **/
+	internal var reaped = false
+	/**
+	 * The exit code, once `reaped` (internal).
+	 **/
+	internal var code = 0
+
+	/**
+	 * Wrap a started child (internal: `Process.spawn_pty` makes these).
+	 **/
+	internal func #init = (ref self, int pid, int master) {
+		self.pid = pid
+		self.master = master
+	}
+
+	/**
+	 * The parent's end of the pty as a file descriptor (-1 once closed), for watching it
+	 * for readiness. Reading or writing it directly bypasses this handle.
+	 **/
+	pub func master_fd = (self, out int) {
+		return self.master
+	}
+
+	/**
+	 * What the child has written since the last read (up to 64 KB), without waiting: ""
+	 * when nothing has arrived. Fails with `closed` at the end of its output.
+	 **/
+	pub func read = (ref self, out string ! ProcessError) {
+		if self.master < 0 {
+			return ProcessError.closed
+		}
+		var err = 0
+		const chunk = ProcessOs.read_now(self.master, 65536, ref err)
+		if err == ProcessOs.end_code() {
+			return ProcessError.closed
+		}
+		if err != 0 {
+			return ChildProcess.error_of(err)
+		}
+		return chunk
+	}
+
+	/**
+	 * The next output from the child (up to 64 KB), waiting until some arrives. Fails
+	 * with `closed` at the end of its output.
+	 **/
+	pub func read_wait = (ref self, out string ! ProcessError) {
+		if self.master < 0 {
+			return ProcessError.closed
+		}
+		var err = 0
+		const chunk = ProcessOs.read_some(self.master, 65536, ref err)
+		// EIO is how Linux reports a pty whose other side has closed.
+		if err == 5 || (err == 0 && chunk.length == 0) {
+			return ProcessError.closed
+		}
+		if err != 0 {
+			return ChildProcess.error_of(err)
+		}
+		return chunk
+	}
+
+	/**
+	 * Send `data` to the child as if typed (Return is "\r"). Waits while the pty's input
+	 * buffer is full.
+	 **/
+	pub func write = (ref self, view string data, out ! ProcessError) {
+		if self.master < 0 {
+			return ProcessError.closed
+		}
+		const err = ProcessOs.write_all(self.master, data)
+		if err != 0 {
+			return ChildProcess.error_of(err)
+		}
+		return
+	}
+
+	/**
+	 * Tell the child the terminal is now `cols` × `rows` (it gets SIGWINCH).
+	 **/
+	pub func resize = (ref self, int cols, int rows) {
+		if self.master >= 0 {
+			ProcessOs.set_winsize(self.master, cols, rows)
+		}
+	}
+
+	/**
+	 * Whether the child is still running. Doesn't block; once it reports `false`, `wait`
+	 * returns the exit code without waiting.
+	 **/
+	pub func is_running = (ref self, out bool) {
+		if self.reaped {
+			return false
+		}
+		var code = 0
+		const rc = ProcessOs.wait_pid(self.pid, 0, ref code)
+		if rc == 0 {
+			self.reaped = true
+			self.code = code
+			return false
+		}
+		return rc == 1
+	}
+
+	/**
+	 * Wait for the child to exit and return its exit code (128 + the signal number when a
+	 * signal ended it). Waiting again returns the same code. The terminal stays open, so
+	 * output still buffered in it can be read afterwards.
+	 **/
+	pub func wait = (ref self, out int ! ProcessError) {
+		if self.reaped {
+			return self.code
+		}
+		var code = 0
+		const rc = ProcessOs.wait_pid(self.pid, 1, ref code)
+		if rc == 2 {
+			return ProcessError.cancelled
+		}
+		if rc < 0 {
+			return ChildProcess.error_of(-rc)
+		}
+		self.reaped = true
+		self.code = code
+		return code
+	}
+
+	/**
+	 * Stop the child immediately (SIGKILL). Fails with `not_running` if it was already
+	 * waited on. Call `wait` afterwards to collect it; its exit code is then 137.
+	 **/
+	pub func kill = (ref self, out ! ProcessError) {
+		if self.reaped {
+			return ProcessError.not_running
+		}
+		const err = ProcessOs.send_signal(self.pid, 9)
+		if err != 0 {
+			return ChildProcess.error_of(err)
+		}
+		return
+	}
+
+	/**
+	 * Close the terminal, which hangs up the child (SIGHUP). Reads and writes then fail
+	 * with `closed`; `wait` still collects the child.
+	 **/
+	pub func close = (ref self) {
+		ProcessOs.close_fd(self.master)
+		self.master = -1
+	}
+
+	// Close the terminal (hanging up the child), and reap a child that has already exited
+	// so it doesn't linger as a zombie.
+	func #destroy = (ref self) {
+		ProcessOs.close_fd(self.master)
+		self.master = -1
+		if !self.reaped && self.pid > 0 {
+			var code = 0
+			var _ = ProcessOs.wait_pid(self.pid, 0, ref code)
+		}
+	}
+}

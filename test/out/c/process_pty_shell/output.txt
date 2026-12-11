@@ -1,0 +1,1 @@
+hello,tty,30 100,xterm-256color,ctty,got:hello, exit=7 running=false

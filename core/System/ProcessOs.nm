@@ -28,6 +28,11 @@
 //   `cancelled_code`.
 //
 // `internal`: the System library's own building block, not user surface.
+
+// The terminal settings `set_raw` found before it first changed them (a malloc'd
+// struct termios, 0 until then), so turning raw mode off restores them exactly.
+var uint64 console_saved_termios = 0
+
 internal struct ProcessOs {
 	// ---- libc ----
 	// POSIX calls common to macOS and Linux. C `int` results come back through
@@ -56,7 +61,21 @@ internal struct ProcessOs {
 	foreign func posix_spawn_file_actions_addopen = (uint64 actions, int fd, string path, int flags, int mode, out int)
 	foreign func posix_spawnattr_init = (uint64 attrs, out int)
 	foreign func posix_spawnattr_destroy = (uint64 attrs, out int)
+	foreign func isatty = (int fd, out int)
+	foreign func tcgetattr = (int fd, uint64 termios, out int)
+	foreign func tcsetattr = (int fd, int action, uint64 termios, out int)
+	foreign func cfmakeraw = (uint64 termios)
 	#if META.arch == "aarch64" {
+		foreign func openpty = (
+			uint64 master,
+			uint64 slave,
+			uint64 name,
+			uint64 termp,
+			uint64 winp,
+			out int
+		)
+		foreign func posix_spawnattr_setsigdefault = (uint64 attrs, uint64 set, out int)
+		foreign func posix_spawnattr_setsigmask = (uint64 attrs, uint64 set, out int)
 		foreign func kqueue = (out int)
 		foreign func kevent = (int kq, uint64 changes, int nchanges, uint64 events, int nevents, uint64 timeout, out int)
 
@@ -270,7 +289,9 @@ internal struct ProcessOs {
 				#include <poll.h>
 				#include <signal.h>
 				#include <spawn.h>
+				#include <sys/ioctl.h>
 				#include <sys/wait.h>
+				#include <termios.h>
 				#ifdef __APPLE__
 				#include <sys/event.h>
 				#else
@@ -279,8 +300,16 @@ internal struct ProcessOs {
 				#include <unistd.h>
 				#endif
 				#ifdef __linux__
-				// glibc only declares this under _GNU_SOURCE (2.29+).
+				// glibc only declares these under _GNU_SOURCE / _XOPEN_SOURCE.
 				extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *);
+				extern int posix_openpt(int);
+				extern int grantpt(int);
+				extern int unlockpt(int);
+				extern char *ptsname(int);
+				extern void cfmakeraw(struct termios *);
+				#ifndef POSIX_SPAWN_SETSID
+				#define POSIX_SPAWN_SETSID 0x80
+				#endif
 				#endif
 			}
 		}
@@ -575,6 +604,395 @@ internal struct ProcessOs {
 		free(fds)
 		return rc
 	}
+
+	/**
+	 * Open a pseudo-terminal sized `cols` × `rows`: `fds` gets the parent's end (the
+	 * master) and the child's end (the slave) as two C ints, and `name` (a 1024-byte
+	 * buffer) the slave's device path. 0 or the errno.
+	 **/
+	func open_pty = (uint64 fds, uint64 name, int cols, int rows, out int) {
+		#if META.arch == "c" {
+			#raw {
+				int *p = (int *)(size_t)fds;
+				char *nm = (char *)(size_t)name;
+				int m = posix_openpt(O_RDWR | O_NOCTTY);
+				if (m < 0) return errno;
+				if (grantpt(m) != 0 || unlockpt(m) != 0) { int e = errno; close(m); return e; }
+				const char *sn = ptsname(m);
+				if (!sn) { int e = errno; close(m); return e; }
+				strncpy(nm, sn, 1023);
+				nm[1023] = 0;
+				// Hold the slave open until the child has opened it itself.
+				int s = open(nm, O_RDWR | O_NOCTTY);
+				if (s < 0) { int e = errno; close(m); return e; }
+				fcntl(m, F_SETFD, FD_CLOEXEC);
+				fcntl(s, F_SETFD, FD_CLOEXEC);
+				struct winsize ws;
+				memset(&ws, 0, sizeof ws);
+				ws.ws_row = (unsigned short)rows;
+				ws.ws_col = (unsigned short)cols;
+				ioctl(m, TIOCSWINSZ, &ws);
+				p[0] = m;
+				p[1] = s;
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" {
+			// struct winsize { ushort row, col, xpixel, ypixel }.
+			const ws = calloc(1, 8)
+			unsafe {
+				var ptr uint16 halves = ws as ptr uint16
+				halves[0] = rows as uint16
+				halves[1] = cols as uint16
+			}
+			const rc = ProcessOs.cint(ProcessOs.openpty(fds, fds + 4 as uint64, name, 0, ws))
+			free(ws)
+			if rc != 0 {
+				return ProcessOs.errno()
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * Set up spawn attributes for a pty child: a new session, so the slave it opens
+	 * becomes its controlling terminal; default handlers for every signal and an empty
+	 * signal mask, so it doesn't inherit this program's ignored SIGPIPE; and on macOS
+	 * only the descriptors the file actions name.
+	 **/
+	func pty_attrs = (uint64 attrs) {
+		#if META.arch == "c" {
+			#raw {
+				posix_spawnattr_t *a = (posix_spawnattr_t *)(size_t)attrs;
+				sigset_t all, none;
+				sigfillset(&all);
+				sigdelset(&all, SIGKILL);
+				sigdelset(&all, SIGSTOP);
+				sigemptyset(&none);
+				posix_spawnattr_setsigdefault(a, &all);
+				posix_spawnattr_setsigmask(a, &none);
+				short flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+				#ifdef __APPLE__
+				flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+				#endif
+				posix_spawnattr_setflags(a, flags);
+			}
+		}
+		#if META.arch == "aarch64" {
+			// macOS: sigset_t is a 32-bit mask with bit n - 1 for signal n. Every signal
+			// but SIGKILL (9) and SIGSTOP (17) gets its default handler; none is masked.
+			const sets = calloc(2, 8)
+			unsafe {
+				var ptr uint32 words = sets as ptr uint32
+				words[0] = 4294901503 as uint32
+				words[2] = 0 as uint32
+			}
+			var _ = ProcessOs.posix_spawnattr_setsigdefault(attrs, sets)
+			var _ = ProcessOs.posix_spawnattr_setsigmask(attrs, sets + 8 as uint64)
+			free(sets)
+			ProcessOs.pty_flags(attrs)
+		}
+	}
+
+	/**
+	 * Set a pty child's spawn flags (aarch64; the C arm of `pty_attrs` sets them itself).
+	 **/
+	func pty_flags = (uint64 attrs) {
+		#if META.arch == "c" {
+			#raw {
+				(void)attrs;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK
+				// | POSIX_SPAWN_SETSIGDEF.
+				mov w1, #0x440c
+				bl _posix_spawnattr_setflags
+			}
+		}
+	}
+
+	/**
+	 * The NUL-terminated C string at `text`, copied.
+	 **/
+	func c_string = (uint64 text, mv out string) {
+		var sb = StringBuilder()
+		unsafe {
+			var ptr char chars = text as ptr char
+			var n = 0
+			while chars[n] != 0 as char {
+				n += 1
+			}
+			sb.ensure(n + 1)
+			var _ = memcpy(sb.data, text, n)
+			sb.len = n
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * Start `argv` as `spawn` does, but on a new pseudo-terminal sized `cols` × `rows`:
+	 * the child's stdin, stdout and stderr are the pty's slave, which is also its
+	 * controlling terminal. On success returns 0 and sets `pid` and `master_fd`, the
+	 * parent's end (non-blocking); otherwise returns the errno, or `bad_cwd_code`.
+	 **/
+	internal func spawn_pty = (
+		view string argv,
+		int argc,
+		view string envp,
+		int envc,
+		view string cwd,
+		int cols,
+		int rows,
+		ref int pid,
+		ref int master_fd,
+		out int
+	) {
+		pid = -1
+		master_fd = -1
+		if cwd.length > 0 {
+			const dir = ProcessOs.opendir(cwd.copy())
+			if dir == 0 {
+				return ProcessOs.bad_cwd_code()
+			}
+			var _ = ProcessOs.closedir(dir)
+		}
+		const fds = calloc(2, 4)
+		const name = calloc(1, 1024)
+		var rc = ProcessOs.open_pty(fds, name, cols, rows)
+		if rc == 0 {
+			unsafe {
+				var ptr int32 f = fds as ptr int32
+				const master = f[0] as int
+				const slave = f[1] as int
+				const actions = calloc(1, 256)
+				const attrs = calloc(1, 256)
+				var _ = ProcessOs.posix_spawn_file_actions_init(actions)
+				var _ = ProcessOs.posix_spawnattr_init(attrs)
+				ProcessOs.pty_attrs(attrs)
+				// The child opens the slave by path as its new session's leader, which
+				// makes it the controlling terminal, then shares it as stdout and stderr.
+				// O_RDWR is 2 everywhere.
+				var _ = ProcessOs.posix_spawn_file_actions_addopen(
+					actions,
+					0,
+					ProcessOs.c_string(name),
+					2,
+					0,
+				)
+				var _ = ProcessOs.posix_spawn_file_actions_adddup2(actions, 0, 1)
+				var _ = ProcessOs.posix_spawn_file_actions_adddup2(actions, 0, 2)
+				if cwd.length > 0 {
+					ProcessOs.add_chdir(actions, cwd.copy())
+				}
+				const args = ProcessOs.entry_array(argv, argc)
+				var env = ProcessOs.environ_block()
+				var env_block = 0 as uint64
+				if envc >= 0 {
+					env_block = ProcessOs.entry_array(envp, envc)
+					env = env_block
+				}
+				const pid_slot = calloc(1, 8)
+				const file = (args as ptr uint64)[0]
+				rc = ProcessOs.cint(ProcessOs.posix_spawnp(
+					pid_slot,
+					file,
+					actions,
+					attrs,
+					args,
+					env,
+				))
+				if rc == 0 {
+					pid = (pid_slot as ptr int32)[0] as int
+				}
+				free(pid_slot)
+				free(args)
+				if env_block != 0 {
+					free(env_block)
+				}
+				var _ = ProcessOs.posix_spawn_file_actions_destroy(actions)
+				var _ = ProcessOs.posix_spawnattr_destroy(attrs)
+				free(actions)
+				free(attrs)
+				// The child has its own descriptors on the slave now.
+				var _ = ProcessOs.close(slave)
+				if rc == 0 {
+					ProcessOs.set_nonblocking(master)
+					master_fd = master
+				} else {
+					var _ = ProcessOs.close(master)
+				}
+			}
+		}
+		free(name)
+		free(fds)
+		return rc
+	}
+
+	/**
+	 * Set the terminal size of the pty whose master (or slave) is `fd` (TIOCSWINSZ),
+	 * which sends SIGWINCH to its foreground processes.
+	 **/
+	internal func set_winsize = (int fd, int cols, int rows) {
+		#if META.arch == "c" {
+			#raw {
+				struct winsize ws;
+				memset(&ws, 0, sizeof ws);
+				ws.ws_row = (unsigned short)rows;
+				ws.ws_col = (unsigned short)cols;
+				ioctl((int)fd, TIOCSWINSZ, &ws);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// fd = x0, cols = x1, rows = x2. The struct winsize { row, col, xpixel,
+				// ypixel } sits on the stack above the variadic argument (its address),
+				// which Apple's arm64 ABI passes on the stack.
+				sub sp, sp, #32
+				and x2, x2, #0xffff
+				and x1, x1, #0xffff
+				orr x9, x2, x1, lsl #16
+				str x9, [sp, #16]
+				add x9, sp, #16
+				str x9, [sp]
+				movz x1, #0x7467
+				movk x1, #0x8008, lsl #16
+				bl _ioctl
+				add sp, sp, #32
+			}
+		}
+	}
+
+	/**
+	 * The terminal size of `fd` (TIOCGWINSZ) packed as rows | cols << 16, or -1 when `fd`
+	 * isn't a terminal.
+	 **/
+	internal func winsize_word = (int fd, out int) {
+		#if META.arch == "c" {
+			#raw {
+				struct winsize ws;
+				if (ioctl((int)fd, TIOCGWINSZ, &ws) != 0) return -1;
+				return (long long)ws.ws_row | ((long long)ws.ws_col << 16);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// fd = x0; the struct winsize goes on the stack, its address as the
+				// variadic argument below it.
+				sub sp, sp, #32
+				str xzr, [sp, #16]
+				add x9, sp, #16
+				str x9, [sp]
+				movz x1, #0x7468
+				movk x1, #0x4008, lsl #16
+				bl _ioctl
+				cbnz w0, .Lprocess_os_winsize_fail
+				// row | col << 16 in the low word (little-endian).
+				ldr w0, [sp, #16]
+				add sp, sp, #32
+				b .return_ProcessOs_winsize_word
+				.Lprocess_os_winsize_fail:
+				add sp, sp, #32
+				mov x0, #-1
+				b .return_ProcessOs_winsize_word
+			}
+		}
+		return -1
+	}
+
+	/**
+	 * Put the terminal on `fd` in raw mode (`on`) or back the way it was. Raw mode turns
+	 * off line buffering, echo and the signal keys, but keeps output processing, so "\n"
+	 * still starts a new line. False when `fd` isn't a terminal or the change failed.
+	 **/
+	internal func set_raw = (int fd, bool on, out bool) {
+		if ProcessOs.cint(ProcessOs.isatty(fd)) == 0 {
+			return false
+		}
+		// struct termios is 72 bytes on macOS and 60 on Linux; 256 covers both.
+		if on {
+			if console_saved_termios == 0 as uint64 {
+				const saved = calloc(1, 256)
+				if ProcessOs.cint(ProcessOs.tcgetattr(fd, saved)) != 0 {
+					free(saved)
+					return false
+				}
+				console_saved_termios = saved
+			}
+			const raw = calloc(1, 256)
+			var _ = memcpy(raw, console_saved_termios, 256)
+			ProcessOs.cfmakeraw(raw)
+			ProcessOs.keep_output_processing(raw)
+			// TCSANOW is 0 everywhere.
+			const rc = ProcessOs.cint(ProcessOs.tcsetattr(fd, 0, raw))
+			free(raw)
+			return rc == 0
+		}
+		if console_saved_termios == 0 as uint64 {
+			return true
+		}
+		return ProcessOs.cint(ProcessOs.tcsetattr(fd, 0, console_saved_termios)) == 0
+	}
+
+	/**
+	 * Turn OPOST back on in a raw `termios` (c_oflag is its second field: an unsigned
+	 * long on macOS, an unsigned int on Linux; OPOST is 1 on both).
+	 **/
+	func keep_output_processing = (uint64 termios) {
+		unsafe {
+			#if META.platform == "linux" {
+				var ptr uint32 words = termios as ptr uint32
+				words[1] = words[1] | 1 as uint32
+			}
+			#if META.platform != "linux" {
+				var ptr uint64 longs = termios as ptr uint64
+				longs[1] = longs[1] | 1 as uint64
+			}
+		}
+	}
+
+	/**
+	 * Read up to `max` bytes from the non-blocking `fd` without waiting: "" when none have
+	 * arrived. At end of stream (or EIO, a pty whose other side has closed), "" with
+	 * `err` set to `end_code`; on failure "" with `err` set to the errno (0 otherwise).
+	 **/
+	internal func read_now = (int fd, int max, ref int err, mv out string) {
+		err = 0
+		var sb = StringBuilder()
+		sb.ensure(max + 1)
+		var n = -1
+		while n < 0 {
+			n = ProcessOs.read(fd, sb.data, max)
+			if n < 0 {
+				const e = ProcessOs.errno()
+				switch {
+					case ProcessOs.would_block(e) {
+						return ""
+					}
+					case e == 5 {
+						err = ProcessOs.end_code()
+						return ""
+					}
+					case e != 4 {
+						err = e
+						return ""
+					}
+				}
+			}
+		}
+		if n == 0 {
+			err = ProcessOs.end_code()
+			return ""
+		}
+		sb.len = n
+		return sb.to_string()
+	}
+
+	/**
+	 * `read_now`'s code for the end of the stream.
+	 **/
+	internal func end_code = (out int) => -4
 
 	/**
 	 * Write all of `data` to `fd`, waiting whenever the pipe is full. 0 or the errno (EPIPE
