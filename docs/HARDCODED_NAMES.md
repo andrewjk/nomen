@@ -210,8 +210,16 @@ an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 >   container (`StableList`, `Set`), keyed on the copying signature.
 >
 > **Left**: `set_or_panic` is matched by name on an `Indexable` conformer
-> (the trait only requires `set`). The in-place `push` and
-> `ROW_MONO_METHODS` items below are untouched.
+> (the trait only requires `set`). The `ROW_MONO_METHODS` item below is
+> untouched.
+>
+> The in-place `push` lowering follows **`Appendable<T>`**
+> (core/System/Appendable.nm): the receiver conforms, and `push` declares
+> `out: self.length += 1`. The trait carries the primitives the lowering
+> calls (`reserve`, `append_slot_ptr`); they hand out a raw slot address,
+> so the trait is `internal` to System (a conformance clause now checks the
+> trait's visibility). `length` is still the bumped field's name in both
+> backends.
 >
 > `Channel.send` no longer copies a string by name: its `mv T` parameter
 > means what it says, so an owned string variable is sent with `mv` (or
@@ -235,9 +243,9 @@ Notable:
 - ~~`check/check_function_call.ts:1145` — `Channel.send` takes a string
   without `mv` because the library body copies it.~~ (done: `send` takes
   `mv`, like `List.push`)
-- `check/check_function_call.ts:2094` — the in-place `push` lowering is
-  already contract-based (needs `reserve`, `append_slot_ptr`, a `length`
-  field); it's still keyed on the name `push`.
+- ~~`check/check_function_call.ts:2094` — the in-place `push` lowering is
+  keyed on the name `push` plus the primitives it calls.~~ (done:
+  `Appendable<T>`)
 - `check/check_access_node.ts:2264` `ROW_MONO_METHODS` — nested-array
   methods dispatched to the row mono, by name (`first`, `at_end`, `at_or*`,
   `slice`).
@@ -289,5 +297,5 @@ Notable:
    type and the `out.length == …` contracts.~~ (done)
 4. ~~§5 — replace `List`/`StableList` name checks with declared traits.~~
    (done: `Enumerable<T>`, `Indexable<T>`, `StableIndexable` and the
-   `T_HAS_EQ` guard; `Channel.send` takes `mv` like `List.push`. The
-   in-place `push` and `ROW_MONO_METHODS` remain.)
+   `T_HAS_EQ` guard; `Channel.send` takes `mv` like `List.push`; the
+   in-place `push` follows `Appendable<T>`. `ROW_MONO_METHODS` remains.)

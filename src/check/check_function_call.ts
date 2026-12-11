@@ -72,6 +72,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
+import { bumps_length_by_one, conforms_to } from "./utils/indexable.ts";
 import {
 	build_interp_name,
 	interp_arg_rewrite,
@@ -2100,29 +2101,20 @@ export default function check_function_call(
 		// lowers can't drift from this decision. Every clause below closes a
 		// hole documented in in_place_push.ts.
 		const in_place_container =
-			// The container push: `push = (ref self, mv T value)`. The
-			// resolved callee is a mono clone whose `scope` back-pointer may be
-			// unset, so the container is identified through the RECEIVER's
-			// type: it must declare the primitives the lowering calls —
-			// `reserve` (growth) and `append_slot_ptr` (the raw append-slot
-			// address) — plus a `length` field for the commit bump. Any
-			// container with that contract qualifies (List, StableList, user
-			// containers); the append-only, fresh-slot semantics are the
-			// contract's documented obligation.
+			// The container push: the `push` of an `Appendable<T>` conformer
+			// (core/System/Appendable.nm, internal to System: List and
+			// StableList). The trait supplies the primitives the lowering
+			// calls — `reserve` (growth) and `append_slot_ptr` (the raw
+			// append-slot address) — and push's own `out: self.length += 1`
+			// names the count the commit bumps. The resolved callee is a mono
+			// clone whose `scope` back-pointer may be unset, so the container
+			// is identified through the RECEIVER's type.
 			func.name === "push" &&
 			func.params.length === 2 &&
 			func_param === func.params[1] &&
 			func_param.is_moved &&
-			!!target_type?.name &&
-			!!status.structs.find((s) => s.name === target_type?.name) &&
-			["reserve", "append_slot_ptr"].every((prim) =>
-				status.structs
-					.find((s) => s.name === target_type?.name)
-					?.functions.some((f) => f.name === prim && f.has_body),
-			) &&
-			!!status.structs
-				.find((s) => s.name === target_type?.name)
-				?.fields.some((f) => f.name === "length") &&
+			conforms_to(target_type?.name, "Appendable", status) &&
+			bumps_length_by_one(func) &&
 			// Statement position: push is void, but the emission is a
 			// multi-statement splice — only a bare statement hosts it.
 			in_statement_position(node, status) &&

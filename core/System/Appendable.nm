@@ -1,0 +1,11 @@
+// Trait for System containers whose `push` can construct its value in place.
+// A statement `xs.push(make())` (or `var p = make()` followed by
+// `xs.push(mv p)`) skips the temporary: the compiler calls `reserve(1)`,
+// builds the value straight into `append_slot_ptr()`, then bumps the count
+// `push` declares (`out: self.length += 1`). The primitives hand out a raw
+// slot address, so the trait is internal to the System library.
+internal trait Appendable<T> {
+	func push = (ref self, mv T value)
+	func reserve = (ref self, int extra, out int)
+	func append_slot_ptr = (ref self, out ptr T)
+}
