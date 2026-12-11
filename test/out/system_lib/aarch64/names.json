@@ -375,6 +375,7 @@
 	"Terminal_cursor_key",
 	"Terminal_tilde_key",
 	"Terminal_encode_paste",
+	"Terminal_encode_mouse",
 	"Terminal_destroy",
 	"Time_init",
 	"Time_now_ms",
