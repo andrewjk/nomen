@@ -181,7 +181,7 @@ _all_ length facts on the receiver, not just the exact length. Longer term,
 a postcondition on the mutator (`push`: `self.length == old.length + 1`) or
 an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 
-## 5. Library type names in checker/backends — Brittle (partly fixed: traits)
+## 5. Library type names in checker/backends — Brittle (fixed: traits, signatures)
 
 > **Done**: the List/StableList facts now follow declared traits, the C#
 > way (FOLLOWUP.md, "Endgame: compiler magic keyed on marker traits"), not
@@ -210,8 +210,13 @@ an attribute (`@grows(1)`, `@shrinks`) would let user containers join.
 >   container (`StableList`, `Set`), keyed on the copying signature.
 >
 > **Left**: `set_or_panic` is matched by name on an `Indexable` conformer
-> (the trait only requires `set`). The `ROW_MONO_METHODS` item below is
-> untouched.
+> (the trait only requires `set`), and `length` is still the field the
+> in-place push bumps in both backends.
+>
+> Nested-array dispatch to the row-keyed mono follows `Array`'s
+> signatures: a method whose declared return type is its element `T`
+> (`T`, `T?`, `view T`) returns a ROW on a nested receiver, so it takes the
+> row mono (`returns_row_element` in check_access_node).
 >
 > The in-place `push` lowering follows **`Appendable<T>`**
 > (core/System/Appendable.nm): the receiver conforms, and `push` declares
@@ -246,9 +251,9 @@ Notable:
 - ~~`check/check_function_call.ts:2094` — the in-place `push` lowering is
   keyed on the name `push` plus the primitives it calls.~~ (done:
   `Appendable<T>`)
-- `check/check_access_node.ts:2264` `ROW_MONO_METHODS` — nested-array
-  methods dispatched to the row mono, by name (`first`, `at_end`, `at_or*`,
-  `slice`).
+- ~~`check/check_access_node.ts:2264` `ROW_MONO_METHODS` — nested-array
+  methods dispatched to the row mono, by name.~~ (done: the method's
+  return type)
 
 ## 6. Fine: the name is the contract
 
@@ -298,4 +303,5 @@ Notable:
 4. ~~§5 — replace `List`/`StableList` name checks with declared traits.~~
    (done: `Enumerable<T>`, `Indexable<T>`, `StableIndexable` and the
    `T_HAS_EQ` guard; `Channel.send` takes `mv` like `List.push`; the
-   in-place `push` follows `Appendable<T>`. `ROW_MONO_METHODS` remains.)
+   in-place `push` follows `Appendable<T>`; nested-array row dispatch
+   follows `Array`'s return types.)

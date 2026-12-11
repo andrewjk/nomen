@@ -1016,7 +1016,7 @@ export function check_access_function_node(
 			if (array_struct.type_params.length > 0) {
 				let elem_type = new Type(target_type.name);
 				elem_type.type_args = target_type.type_args;
-				if (target_type.elem && ROW_MONO_METHODS.has(node.name)) {
+				if (target_type.elem && returns_row_element(node.name, status)) {
 					elem_type = row_generic_type(target_type.elem);
 				}
 				const mono = monomorphize(array_struct, [elem_type], status);
@@ -1554,13 +1554,15 @@ export function check_access_function_node(
 
 	if (struct && is_overloaded(struct, node.name)) {
 		node.mangled_name = mangled_label(func, struct.name);
-	} else if (struct && target_type.elem && ROW_MONO_METHODS.has(node.name)) {
+	} else if (struct && target_type.elem && returns_row_element(node.name, status)) {
 		// A nested receiver dispatches to the ROW-keyed mono
 		// (`Array_Array_int`); the backends otherwise rebuild the symbol
-		// from the leaf (`Array_int_first`).
+		// from the leaf (`Array_int_first`). A `view T` result is a view of
+		// rows (`slice`); any other is one row.
+		const returns_view = !!func.return_type?.is_view;
 		node.mangled_name = `${struct.name}_${node.name}`;
-		node.returns_row = !!func.return_type?.is_array_heap && node.name !== "slice";
-		node.nested_slice = node.name === "slice";
+		node.returns_row = !!func.return_type?.is_array_heap && !returns_view;
+		node.nested_slice = returns_view;
 	}
 
 	// A `mv out T` method transfers ownership of its result to the caller
@@ -2316,17 +2318,24 @@ function is_integerish_name(name: string): boolean {
 	return /^u?int(8|16|32|64)?$/.test(name);
 }
 
-/** Array methods a NESTED receiver dispatches to its row-keyed mono
- *  (`Array<Array<int>>` → `Array_Array_int`, whose `T` is the row) — see
- *  docs/ARRAY_NESTED_MONO.md. */
-const ROW_MONO_METHODS = new Set([
-	"first",
-	"at_end",
-	"at_or",
-	"at_or_null",
-	"at_or_panic",
-	"slice",
-]);
+/**
+ * Whether the `Array` method `name` returns its element `T` (`T`, `T?`, or
+ * `view T`) — read from the generic declaration's return type. On a NESTED
+ * receiver (`Array<Array<int>>`) that element is a ROW, so the call
+ * dispatches to the row-keyed mono (`Array_Array_int`, whose `T` is the
+ * row; docs/ARRAY_NESTED_MONO.md): `first`, `at_end`, the `at_or*` family,
+ * `slice`. (`at` and `set` lower inline before this point; methods
+ * returning `Array<T>` keep their deep-copy paths.)
+ */
+function returns_row_element(name: string, status: CheckStatus): boolean {
+	const array = status.structs.find((s) => s.name === "Array" && s.type_params.length === 1);
+	const elem = array?.type_params[0];
+	const func = array?.functions.find(
+		(f) => f.name === name && f.params.some((p) => p.is_self_param),
+	);
+	const ret = func?.return_type;
+	return !!elem && ret?.name === elem && !ret.is_array;
+}
 
 /** The generic spelling of a nested array's row type (`Array<int>`,
  *  `Array<Array<int>>`, …) for monomorphizing `Array` on it. */
