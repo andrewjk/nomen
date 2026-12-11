@@ -944,7 +944,9 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				// primitive; the stamp tells the builds to emit the returned
 				// pointer bare.
 				slot_load.name = slot_load_primitive(slot_load);
-				slot_load.params = slot_load.is_with_slot ? [] : [slot_load.params[0]];
+				// The `with` slot takes no arguments; get_or_insert keeps its
+				// `make` lambda alongside the key.
+				if (slot_load.is_with_slot) slot_load.params = [];
 				(slot_load as unknown as { is_element_slot_load?: boolean }).is_element_slot_load = true;
 				// Restamp the call's type: the primitive returns the slot
 				// ADDRESS (`ptr T`), not the loaded value (`out T` the `at`
@@ -1829,6 +1831,8 @@ function element_copy_read_name(
  *     trap-on-absent contract carries over verbatim, so the rewrite is
  *     semantics-preserving; plain `get` does NOT rewrite, because its
  *     zero-value-on-miss would become a wild pointer read)
+ *   - `map.get_or_insert(k, f)` → `insert_ptr(k, f)` (inserts `f` on a
+ *     miss, so the slot always exists)
  * Returns the inner AccessFunctionCallNode to rewrite, or undefined when
  * the initializer isn't an element load. Shared with the element-borrow
  * hoists (the for-of desugar in check_for_loop_node and the receiver temp
@@ -1845,11 +1849,13 @@ export function element_slot_load(
 	// The `with` binding (`ref q = jobs.slot()`, synthesized by parse_with):
 	// Locked<T>'s slot address, bound in place like an element borrow.
 	if (call.is_with_slot) return call;
-	if (call.params.length !== 1) return undefined;
-	if (call.name !== "at" && call.name !== "get_or_panic") return undefined;
+	if (call.params.length !== (call.name === "get_or_insert" ? 2 : 1)) return undefined;
+	if (call.name !== "at" && call.name !== "get_or_panic" && call.name !== "get_or_insert") {
+		return undefined;
+	}
 	// A container that conforms to the element-borrow trait: `at` needs
 	// `SlotBorrowable` (List, StableList, LinkedList, Tree, Graph) and
-	// `get_or_panic` needs `KeyBorrowable` (Map). Both traits are internal
+	// `get_or_panic` / `get_or_insert` need `KeyBorrowable` (Map). Both traits are internal
 	// to System, so a user struct never opts in: its `at` is an ordinary
 	// call.
 	const target_type = type_from_value_node(access.target, status);
@@ -1862,9 +1868,16 @@ export function element_slot_load(
 }
 
 /** The slot-borrow primitive a read spelling lowers to. */
-function slot_load_primitive(call: AccessFunctionCallNode): string {
+export function slot_load_primitive(call: AccessFunctionCallNode): string {
 	if (call.is_with_slot) return call.name;
-	return call.name === "at" ? "slot_ptr" : "get_ptr";
+	switch (call.name) {
+		case "at":
+			return "slot_ptr";
+		case "get_or_insert":
+			return "insert_ptr";
+		default:
+			return "get_ptr";
+	}
 }
 
 /**

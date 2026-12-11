@@ -94,7 +94,9 @@ function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): bool
 		return true;
 	}
 	const is_list = call.name === "slot_ptr";
-	if ((!is_list && call.name !== "get_ptr") || call.params.length !== 1) return false;
+	const is_insert = call.name === "insert_ptr";
+	if (is_insert ? call.params.length !== 2 : call.params.length !== 1) return false;
+	if (!is_list && !is_insert && call.name !== "get_ptr") return false;
 	if (!node.type || node.type.is_array || node.type.is_view) {
 		return false;
 	}
@@ -103,6 +105,10 @@ function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): bool
 	emit(status, `const ${container} = ${expr(access.target, status)};`);
 	const key = expr(call.params[0], status);
 	emit(status, `const ${index} = ${is_list ? `Number(${key})` : key};`);
+	// `ref n = m.get_or_insert(k, f)`: insert first, then alias the slot.
+	if (is_insert) {
+		emit(status, `__map_get_or_insert(${container}, ${index}, ${expr(call.params[1], status)});`);
+	}
 	if (!status.slot_aliases) status.slot_aliases = new Map();
 	status.slot_aliases.set(
 		node.name,

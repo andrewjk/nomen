@@ -168,6 +168,11 @@ export function map_method(name: string, map: string, args: string[]): string | 
 			return `__map_get(${map}, ${args[0]})`;
 		case "get_or":
 			return `(${map}.has(${args[0]}) ? ${map}.get(${args[0]}) : ${args[1]})`;
+		// `ref v = m.get_or_insert(k, make)` lowers to `insert_ptr`: the stored
+		// value object is the alias, as for `get_ptr`. `make` runs on a miss.
+		case "get_or_insert":
+		case "insert_ptr":
+			return `__map_get_or_insert(${map}, ${args[0]}, ${args[1]})`;
 		case "has":
 			return `${map}.has(${args[0]})`;
 		case "remove":

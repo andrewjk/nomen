@@ -657,6 +657,21 @@ export function revert_hoisted_element_borrows(status: CheckStatus, owner: strin
 	}
 }
 
+/**
+ * The read spelling a slot-borrow primitive was rewritten from (the reverse
+ * of check_declaration_node's slot_load_primitive).
+ */
+function slot_load_spelling(name: string): string {
+	switch (name) {
+		case "slot_ptr":
+			return "at";
+		case "insert_ptr":
+			return "get_or_insert";
+		default:
+			return "get_or_panic";
+	}
+}
+
 /** Restore a hoisted borrow decl to the owning-temp form (idempotent). */
 export function revert_element_borrow_decl(decl: import("../../nodes/DeclarationNode.ts").default) {
 	if (!decl.is_ref_binding) return;
@@ -668,7 +683,7 @@ export function revert_element_borrow_decl(decl: import("../../nodes/Declaration
 		if (call.node_type === "access_func") {
 			// Reverse of the slot-load rewrite: the primitive name back to the
 			// read spelling the call was checked as.
-			call.name = call.name === "get_ptr" ? "get_or_panic" : "at";
+			call.name = slot_load_spelling(call.name);
 			call.is_element_slot_load = false;
 		}
 	}

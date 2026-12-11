@@ -28,7 +28,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 1   | ~~Shortest float-to-string in one pass~~ **LANDED Dec 2026: −96% / −94% (C / aarch64)** | library  | M      | double ToString 2018 → 258 ns (Linux, Core 2.1)   |
 | 2   | ~~Substring search via first-byte scan~~ **LANDED Dec 2026: −87% / −42% (aarch64 / C)** | library  | S–M    | 1,063 → 56 µs on a book text (.NET 7)             |
 | 3   | ~~Int-to-string two digits per divide~~ **LANDED Dec 2026: −10% to −30%**               | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
-| 4   | Single-probe get-or-insert on Map                                                       | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
+| 4   | Single-probe get-or-insert on Map (**LANDED Dec 2026**)                                 | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
 | 5   | More bounds-check discharge facts                                                       | compiler | S–M    | code-size wins, 15–45% smaller methods            |
 | 6   | Branch rewrites and aarch64 peepholes                                                   | compiler | S each | code-size wins, 1–2 instructions per site         |
 | 7   | Stack allocation of non-escaping temps                                                  | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
@@ -124,13 +124,48 @@ sizes the output. .NET's small-int string cache does not fit: `to_string`
 returns an owned string the caller frees, so a shared one would need a
 non-owning flag.
 
-## 4. Single-probe get-or-insert on Map
+## 4. Single-probe get-or-insert on Map — LANDED (Dec 2026)
 
-`Map` offers `set`, `add`, `get`, `get_or`, `get_or_panic`, `has`, `remove` and
-`copy`. Counting (`m.set(k, m.get_or(k, 0) + 1)`) hashes and probes twice. An
-entry/slot API that returns the value slot after one probe (inserting a default
-when absent) halves that. PERF_PLAN item 4's `get_ptr` slot borrow is the
-reading half of this already.
+`Map` offered `set`, `add`, `get`, `get_or`, `get_or_panic`, `has`, `remove`
+and `copy`, so getting a value or inserting a default took two or three
+probes (`if !m.has(k) { m.set(k, …) }` then `ref v = m.get_or_panic(k)`).
+
+`get_or_insert(mv TK key, func (out TV) make, ref out TV)` does it in one
+probe and calls `make` only on a miss:
+
+```
+ref g = groups.get_or_insert(k, () => List<int>())
+g.push(x)
+```
+
+- `ref v = m.get_or_insert(k, make)` lowers to the internal `insert_ptr` slot
+  borrow, as `get_or_panic` lowers to `get_ptr`; `insert_ptr` is on the
+  `KeyBorrowable` trait, so the rewrite is keyed on the trait.
+- Both methods probe first (the hit path) and only then run the allocation
+  and load-factor checks in `insert_slot`. Without that fast path, grouping
+  was 3–9% slower than the old idiom.
+- On a hit an owning key is freed through an empty `drop_key(mv TK key)`
+  (FOLLOWUP.md: a `const x = mv v` inside a constant-folded `if` loses its
+  destroy on aarch64).
+- JS: `__map_get_or_insert(map, key, make)`.
+
+Landing it took four compiler fixes: func-param calls in generic methods
+specialized before their body was checked (C and aarch64), and on aarch64
+struct results of func values, lambdas inside loops, and lambda arguments
+marking the enclosing call's result as owned.
+
+Receipt (30M ops over 4,096 int keys, best of 3):
+
+| shape                                                        | C     | aarch64 |
+| ------------------------------------------------------------ | ----- | ------- |
+| `has` + `set` + `ref get_or_panic`, `set(k, get_or(k, 0)+n)` | 0.262 | 0.474   |
+| grouping: `ref g = m.get_or_insert(k, () => List<int>())`    | 0.219 | 0.426   |
+| counting: `ref n = m.get_or_insert(k, () => 0)`              | 0.211 | 0.386   |
+| counting: `m.add(k, n)`                                      | 0.192 | 0.338   |
+
+`add` stays the fastest way to count. An eager `get_or_insert(k, fallback)`
+was tried first and dropped: building and freeing the fallback on every hit
+made grouping 13% (C) and 19% (aarch64) slower than the old idiom.
 
 ## 5. More bounds-check discharge facts
 

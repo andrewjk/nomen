@@ -117,6 +117,7 @@ const ELEMENT_READS = new Set([
 	"at_or_null",
 	"get",
 	"get_or",
+	"get_or_insert",
 	"get_or_panic",
 ]);
 

@@ -15,7 +15,7 @@ import type OperationNode from "../nodes/OperationNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { element_slot_load } from "./check_declaration_node.ts";
+import { element_slot_load, slot_load_primitive } from "./check_declaration_node.ts";
 import check_function_call from "./check_function_call.ts";
 import check_function_call_node, {
 	instantiate_generic_type,
@@ -272,7 +272,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			// primitive. The call was checked as the read spelling, whose
 			// bounds contract is identical, so the rewrite is
 			// verification-neutral. revert_element_borrow_decl reverses it.
-			slot_call.name = slot_call.name === "get_or_panic" ? "get_ptr" : "slot_ptr";
+			slot_call.name = slot_load_primitive(slot_call);
 			slot_call.is_element_slot_load = true;
 			if (!status.hoisted_element_borrows) status.hoisted_element_borrows = new Map();
 			status.hoisted_element_borrows.set(decl.name, { decl, owner: borrow_owner });

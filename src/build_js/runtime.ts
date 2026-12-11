@@ -516,6 +516,11 @@ function __map_add(map, key, amount) {
 	map.set(key, map.has(key) ? map.get(key) + amount : amount);
 }
 
+function __map_get_or_insert(map, key, make) {
+	if (!map.has(key)) map.set(key, make());
+	return map.get(key);
+}
+
 function __sb_take_since(sb, mark) {
 	const at = Number(mark);
 	const taken = sb.s.slice(at);

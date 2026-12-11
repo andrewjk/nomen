@@ -1,6 +1,7 @@
 // Trait for System maps whose values live in slots that can be addressed by
 // key. A `ref v = m.get_or_panic(k)` binding lowers to `get_ptr`, so the
-// binding is the stored value itself rather than a copy. A statement
+// binding is the stored value itself rather than a copy (and
+// `ref v = m.get_or_insert(k, make)` lowers to `insert_ptr`). A statement
 // `m.set(k, f(x))` lowers to `set_slot_ptr`, which does `set`'s insert
 // bookkeeping and returns the value slot, so `f(x)`'s result is built
 // straight into it. Both hand out a raw address, so the trait is internal to
@@ -24,4 +25,10 @@ internal trait KeyBorrowable<K, V> {
 	 * return the address of its value slot, for the caller to fill.
 	 **/
 	func set_slot_ptr = (ref self, K key, out ptr V)
+
+	/**
+	 * The address of the value stored under `key`, first storing `make()` there
+	 * when the key is missing.
+	 **/
+	func insert_ptr = (ref self, mv K key, func (out V) make, out ptr V)
 }
