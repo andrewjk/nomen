@@ -11,6 +11,7 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import { enumerable_shape_of } from "./enumerable.ts";
+import type_from_value_node from "./type_from_value_node.ts";
 
 // Container fields whose values are always >= 0. Mirrors the same set in
 // evaluate_const_condition.ts (kept duplicated to avoid a circular import).
@@ -134,13 +135,15 @@ export function expr_to_string(node: BaseNode, status?: CheckStatus): string | u
 				return status ? canonicalize_length_path(path, status) : path;
 			}
 		} else if (access.access.node_type === "access_func") {
-			// Method call like `s.length()` / `b.size()` — treat the method as
-			// a property for bounds purposes (its return value IS the length).
+			// A no-argument method whose `out` contract says it returns one of
+			// the receiver's fields (`length = (self, out int: out ==
+			// self.count)`): the call reads that field path (`ll.length()` →
+			// `ll.count`), so guards and loop bounds over it meet the facts on
+			// the field.
 			const target = expr_to_string(access.target, status);
-			const method = (access.access as any).name;
-			if (target && ["length", "size", "count", "cap"].includes(method)) {
-				const path = `${target}.${method}`;
-				return status ? canonicalize_length_path(path, status) : path;
+			const field = status ? returned_field_of(access, status) : undefined;
+			if (target && field) {
+				return canonicalize_length_path(`${target}.${field}`, status!);
 			}
 		}
 	}
@@ -2360,4 +2363,61 @@ function assignment_direction(
 	}
 	if (literal(op.right_value) === undefined) return "any";
 	return op.op === "+" ? "up" : op.op === "-" ? "down" : "any";
+}
+
+/**
+ * The receiver field path a no-argument method call returns, as its `out`
+ * contract declares it: `out int: out == self.count` → "count",
+ * `out == self.items.length` → "items.length". Undefined for any other call.
+ */
+function returned_field_of(access: AccessNode, status: CheckStatus): string | undefined {
+	const call = access.access as unknown as { name: string; params?: BaseNode[] };
+	if (call.params?.length) return undefined;
+	const target_type = type_from_value_node(access.target, status);
+	if (!target_type?.name || target_type.is_array) return undefined;
+	const struct =
+		status.structs.find((s) => s.name === target_type.name) ??
+		status.structs.find((s) => s.name === mono_type_name(target_type));
+	const func = struct?.functions.find(
+		(f) =>
+			f.name === call.name &&
+			!f.is_static &&
+			f.params.length === 1 &&
+			f.params[0].is_self_param &&
+			!!f.return_constraint,
+	);
+	return func ? declared_returned_field(func) : undefined;
+}
+
+/**
+ * The field path an `out == self.<path>` contract says `func` returns
+ * (`count`, `items.length`); undefined when it declares no such equality.
+ * check_return_node holds every `return` in the body to it.
+ */
+export function declared_returned_field(func: {
+	return_constraint?: BaseNode;
+}): string | undefined {
+	const constraint = func.return_constraint;
+	if (constraint?.node_type !== "op") return undefined;
+	const op = constraint as OperationNode;
+	if (op.op !== "==" || !op.left_value || !op.right_value) return undefined;
+	const is_out = (n: BaseNode): boolean =>
+		n.node_type === "value" && (n as ValueNode).value === "out";
+	const other = is_out(op.left_value)
+		? op.right_value
+		: is_out(op.right_value)
+			? op.left_value
+			: undefined;
+	const chain = other ? self_field_chain(other) : undefined;
+	return chain && chain[0] === "self" && chain.length >= 2 ? chain.slice(1).join(".") : undefined;
+}
+
+/** `self.a.b` → ["self", "a", "b"]; undefined for anything but field reads. */
+function self_field_chain(node: BaseNode): string[] | undefined {
+	if (node.node_type === "value") return [(node as ValueNode).value];
+	if (node.node_type !== "access") return undefined;
+	const access = node as AccessNode;
+	if (access.access.node_type !== "access_field") return undefined;
+	const head = self_field_chain(access.target);
+	return head ? [...head, (access.access as AccessFieldNode).name] : undefined;
 }

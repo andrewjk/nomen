@@ -103,14 +103,14 @@ pub mv struct Graph<T>: Enumerable<T> {
 	/**
 	 * The number of nodes.
 	 **/
-	pub func node_length = (self, out int) {
+	pub func node_length = (self, out int: out == self.node_count) {
 		return self.node_count
 	}
 
 	/**
 	 * The number of edges.
 	 **/
-	pub func edge_length = (self, out int) {
+	pub func edge_length = (self, out int: out == self.edge_count) {
 		return self.edge_count
 	}
 }

@@ -365,6 +365,33 @@ pub func main = () {
 		expect(errors.some((e) => e.message.includes("Length effect not met"))).toBe(true);
 	});
 
+	test("a returned-field contract lets a guard on the call prove the field", () => {
+		const input = `
+mv struct Shelf {
+    mv items = List<int>()
+
+    pub func size = (self, out int: out == self.items.length) {
+        return self.items.length
+    }
+
+    pub func get = (self, int i: i >= 0 && i < self.items.length, out int) {
+        return self.items.at(i)
+    }
+}
+
+func show = (Shelf s) {
+    if s.size() > 0 {
+        Console.write("\\{s.get(0)}")   // OK — size() is items.length
+    }
+}
+
+pub func main = () {
+    show(Shelf())
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
 	test("a readonly field keeps its facts across a method that declares no change to it", () => {
 		const input = `
 mv struct Pool {
