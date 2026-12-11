@@ -1423,7 +1423,8 @@ function heap_array_operand(value: BaseNode, type: Type, status: CheckStatus): B
  * whichever buffer is live, so it is bound to a borrowed `_param_N` temp
  * (never freed — `xs` and the fallback keep their owners) and the operation
  * becomes a read of it; the backends then only lower the coalesce as a
- * declaration initializer. A literal fallback is built as a heap temp first.
+ * declaration initializer. A literal or fixed-size fallback is built as a
+ * heap temp first.
  */
 function check_null_array_coalesce(
 	op: OperationNode,
@@ -1447,8 +1448,11 @@ function check_null_array_coalesce(
 		);
 		return false;
 	}
+	// A literal or fixed-size fallback (a file-scope `const Array<int>` table
+	// is static storage) is copied to a heap temp, freed after use: the
+	// result is a heap-array pointer whichever side is live.
 	let right = op.right_value;
-	if (right.node_type === "array") {
+	if (right.node_type === "array" || right_type.storage_kind === "stack_array") {
 		right = heap_array_operand(right, right_type, status);
 	}
 	// A declaration initializer (`const t = xs ?? fb`) IS the borrowed

@@ -447,6 +447,36 @@ pub func main = (Init init) {
 	// `const Array<T> X = [...]` at file scope took the heap-array path, which
 	// needs code to build it: C emitted a malloc outside any function and
 	// aarch64 a malformed `ldr x9, [X]`. It is now static data like `T[]`.
+	test("global const Array<int> as a ?? fallback and in other arrays' places", async () => {
+		// The table is static storage, not a heap array: `??` copies it to a
+		// heap temp so the result is one shape whichever side is live.
+		const input = `
+import System
+
+const Array<int> G = [9, 8, 7]
+
+func count = (Array<int> xs, out int) {
+	return xs.length
+}
+
+pub func main = () {
+	var Array<int>? a = null
+	const Array<int> fb = [7, 8]
+	const t1 = a ?? fb
+	const t2 = a ?? G
+	const alias = fb.copy()
+	var pick = G
+	if t1.length > 5 {
+		pick = fb.copy()
+	}
+	Console.write_line("\\{t1.length} \\{t2.length} \\{count(fb)} \\{count(G)} \\{alias.length} \\{pick.length} \\{t2.at_or(1, 0)}")
+}
+`;
+		await build_and_check_output(input, "global_const_array_coalesce", "2 3 2 3 2 3 8\n", true, {
+			js: true,
+		});
+	});
+
 	test("global const Array<int> and Array<string> literals", async () => {
 		const input = `
 import System
