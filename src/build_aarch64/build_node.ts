@@ -201,7 +201,14 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			// build_function_node directly — so anything here is a lambda.
 			// Outside a function body (a file-scope declaration) there is no
 			// x0 to leave a value in; the definition alone is the emission.
+			// The body's own returns set last_result_is_heap (a closure's
+			// string return is heap); that describes the lambda's RESULT, not
+			// this value (a descriptor), and must not reach the enclosing
+			// expression: `m.get_or_insert(k, () => "v")` read as an owned
+			// string and freed the map's slot.
+			const outer_result_is_heap = status.last_result_is_heap;
 			build_function_node(node as FunctionNode, status);
+			status.last_result_is_heap = outer_result_is_heap;
 			if (status.function_return_label) {
 				// The value is the lambda's closure DESCRIPTOR
 				// (CLOSURE.md), not the raw code address. A capturing
