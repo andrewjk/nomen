@@ -37,24 +37,59 @@ this may stay rejected permanently if R doesn't need it.
 STRUCT_PLAN_3 Phase N's deferred remainder:
 
 - **`Shared<T>`** — the lock-guarded slot type, reachable only through the
-  mv lock's critical-section form.
-- **`with(m) (T g) { ... }`** — the critical-section form (new syntax:
-  parser + checker + both backends).
+  critical-section form.
+- **`with(m) (ref T g) { ... }`** — the critical-section form (new syntax:
+  parser + checker + tree-sitter grammar; no new backend codegen).
 - **Typed `Mutex<T>`** — the existing hand-locked `Mutex` primitive is
-  non-generic; the plan's shape is `Mutex<T> { handle + Shared<T> value }`.
+  non-generic; the shape is `Mutex<T> { handle + Shared<T> value }`.
 
-Designed, not built: a checker-level desugar — `m.lock()`; copy-in to the
-binding `g`; a synthesized scope-guard whose `#destroy` copies `g` back to
-the slot and unlocks, so early returns/breaks release deterministically;
-the binding non-escapable (no storing/returning/re-capturing — the rule
-family that rejects `ref` fields). Copy-in/out is sound for Copyable `T`;
-non-Copyable guard slots are future design. The freeze's protected-slot
-exemption hook (check_access_node's `Atomic` arm) is in place for
-`Shared<T>` to join.
+```
+func worker = (Mutex<List<Job>> m) {
+    with(m) (ref List<Job> q) {
+        q.push(Job(1))
+        const next = q.pop()          // pop's result is owned: fine to keep
+        if q.length > 100 { return }  // the guard unlocks on every exit
+    }
+}
+```
+
+Designed, not built. The binding lends the slot **in place, as a `ref`** —
+no copy in or out — so it works for any `T`, owning types (`List`, `Map`)
+included. (An earlier design copied the value into `g` and back; that only
+works for Copyable `T` and copies the whole value each time, so `ref`
+replaces it.) Checker-level desugar: `m.lock()`; bind `g` as a `ref` to the
+`Shared<T>` slot; a synthesized scope guard whose `#destroy` unlocks, so
+`return`/`break`/failures release deterministically.
+
+Rules it needs:
+
+1. **No moving out of `g`** (`mv q`, passing it to a `mv` parameter): the
+   slot would be empty at unlock. "No ownership through a `ref`" already
+   says this; it needs `with` tests. Replacing the value (`q = List<Job>()`)
+   is fine — the old value is destroyed and the slot stays full.
+2. **Borrows from `g` end with the block** — a `view` into an element or a
+   `ref` to `q.at(0)` can't outlive the lock. Reuse the region machinery
+   that bounds spawn borrows to their `async` block. `g` itself can't escape
+   by the existing `ref` rules (no lambda/task capture, no `ref` fields).
+3. **`Shared<T>` joins the protected slots** via the freeze's exemption
+   hook (check_access_node's `Atomic` arm), so writes under the lock pass
+   the frozen-donor rule.
+4. Nice to have: an error for a nested `with` on the same mutex
+   (self-deadlock); maybe a warning for parking (e.g. a channel `receive`)
+   while holding the lock.
+
+Rejected alternatives: copy in/out (Copyable only); move out and back
+(needs rule 1 anyway, plus a move each way); a lambda `m.update((ref T q)
+=> …)` (`return`/`break` can't leave the enclosing function); `take()` /
+`put(v)` (the slot sits empty; a forgotten `put` loses data or deadlocks);
+a Rust-style guard object (needs an unmovable value holding a `ref`, i.e.
+the `ref` fields Nomen rejects). Open: a read-only snapshot form
+(`with(m) (T g)`) — leave out until asked for.
 
 Until it lands: lock-mediated sharing goes through the existing hand-locked
 `Mutex` primitive, and `Atomic<T>` covers the lock-free protected-slot
-cases.
+cases. Note SPEC.md's overview and the `class`-retired error already name
+`Mutex<T>` as the way to spell sharing.
 
 ## `for ref x of` over user Enumerables
 

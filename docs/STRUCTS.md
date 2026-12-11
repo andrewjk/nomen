@@ -186,10 +186,12 @@ and residual list (full detail in `FOLLOWUP.md`, which is the tracker).
 
 ### Deferred by design (recorded, not bugs)
 
-- **N4 remainder**: `Shared<T>`, the `with(m) (T g) { … }` critical-
-  section form, and a typed generic `Mutex<T>` — designed, not built
-  (checker-level desugar with a scope-guard `#destroy`). Until then:
-  hand-locked `Mutex` + `Atomic<T>`.
+- **N4 remainder**: `Shared<T>`, the `with(m) (ref T g) { … }`
+  critical-section form, and a typed generic `Mutex<T>` — designed, not
+  built. `g` borrows the slot in place as a `ref` (so owning `T` works),
+  and a synthesized scope guard's `#destroy` unlocks on every exit; the
+  rules are in `FOLLOWUP.md`. Until then: hand-locked `Mutex` +
+  `Atomic<T>`.
 - **E2 endgame**: string lambda captures are read-invalidated but
   memory-snapshotted (sound; matches pre-D3 output).
 - **E4**: opaque-closure spawn string result leaks the original
