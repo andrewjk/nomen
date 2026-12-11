@@ -16,7 +16,9 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
  *  - the binding's type is the Locked's `T` (inferred when not written);
  *  - the target isn't already held by an enclosing `with` (self-deadlock).
  * A misuse reports one error and drops the synthesized statements it would
- * otherwise cascade through, so the body still checks.
+ * otherwise cascade through. When that drops a written binding, the body is
+ * dropped too: every use of the name would report "Unknown value" (the
+ * body's own errors surface once the `with` is fixed).
  */
 export default function check_with_block(
 	block: NestedBlockNode,
@@ -31,7 +33,6 @@ export default function check_with_block(
 
 	// Drop the synthesized statements a misuse would cascade through.
 	const drop = (count: number) => block.statements.splice(0, count);
-
 	if (status.with_targets?.includes(info.target_text)) {
 		add_error(
 			status,
@@ -53,7 +54,8 @@ export default function check_with_block(
 			`'with' takes a Mutex or a Locked<T>, but '${info.target_text}' is a ${t.name}`,
 			info.target_start,
 		);
-		drop(has_binding ? 2 : 1);
+		if (has_binding) block.statements.length = 0;
+		else drop(1);
 		return;
 	}
 	if (is_mutex) {
@@ -63,7 +65,7 @@ export default function check_with_block(
 				`A Mutex guards no value to bind — hold a Locked<T> to work on a value ('with(${info.target_text}) { … }' just locks)`,
 				info.binding_start ?? info.target_start,
 			);
-			block.statements.splice(1, 1);
+			block.statements.length = 0;
 		}
 		return;
 	}

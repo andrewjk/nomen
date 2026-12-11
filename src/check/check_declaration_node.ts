@@ -45,6 +45,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
+import { lock_root_of } from "./utils/lock_borrow.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
@@ -1414,6 +1415,12 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			ref_source: is_ref_keyword ? ref_src : undefined,
 			is_slot_borrow: (is_ref_keyword && is_slot_load_value(decl.value)) || undefined,
 			is_with_binding: (is_ref_keyword && is_with_slot_value(decl.value)) || undefined,
+			lock_depth:
+				is_ref_keyword && is_with_slot_value(decl.value)
+					? status.scope_depth
+					: is_ref_keyword || decl.type?.is_view
+						? lock_root_of(decl.value, status)?.lock_depth
+						: undefined,
 			read_only_borrow:
 				(is_ref_keyword && decl.is_loop_iterator && !decl.writable_loop_borrow) || undefined,
 			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,

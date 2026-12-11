@@ -135,6 +135,14 @@ export default interface StackValue {
 	/** The binding a `with(x) (ref v)` block lends (parse_with). */
 	is_with_binding?: boolean;
 	/**
+	 * Scope depth of the `with` block whose locked value this binding points
+	 * into: the `with` binding itself, or a `ref`/`view` local taken from it
+	 * (`ref first = q.at(0)`, `for ref x of q`). It can't be returned as a
+	 * borrow, assigned to a view declared outside the block, or captured
+	 * (utils/lock_borrow.ts).
+	 */
+	lock_depth?: number;
+	/**
 	 * True for the for-of ELEMENT-BORROW loop binding (the desugar's
 	 * `is_ref_binding` slot alias over `container.slot_ptr(i)`). It is a
 	 * READ alias: the loop variable stays const-deep like the owning copy

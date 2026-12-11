@@ -47,16 +47,6 @@ plus a slot `ref` to the value, so every exit releases the lock. Left:
   borrows (`ref v = xs.at(0); v = List()`), which still compile — the error
   only covers `ref` bindings that borrow a slot. A store-through needs
   backend support; then both errors can go.
-- **Borrows from the binding don't end with the block.** A `view` of an
-  element of `q` taken inside the block could be kept past the unlock.
-  Bound them to the block with the region machinery that bounds spawn
-  borrows to their `async` block.
-- **The nested-hold check is lexical.** A lambda written inside a `with`
-  body that takes the same lock is flagged as a deadlock even though it
-  runs later. Stop the scan at lambda boundaries.
-- **A binding on a bare `Mutex`** (`with(mu) (ref v)`) reports the misuse
-  and then "Unknown value" for every use of `v`. Declare `v` as an error
-  placeholder to drop the cascade.
 - Maybe: a warning for parking (a `Channel.receive`, a `Task.result`)
   while holding the lock; a read-only snapshot form (`with(x) (T v)`) if
   anyone asks.

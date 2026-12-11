@@ -265,6 +265,137 @@ pub func main = () {
 		]);
 	});
 
+	test("a nested hold is caught inside branches and loops, not lambdas", () => {
+		const errors = errors_of(`import System
+
+pub func main = (int k) {
+	const count = Locked(0)
+	with(count) (ref n) {
+		if k > 0 {
+			with(count) (ref m) {
+				m += 1
+			}
+		}
+		for i of 0..3 {
+			with(count) (ref m) {
+				m += i
+			}
+		}
+		var func () bump = func () {
+			with(count) (ref m) {
+				m += 1
+			}
+		}
+		n += 1
+	}
+}
+`);
+		expect(errors).toEqual([
+			"7: 'count' is already held by an enclosing 'with' — taking it again would deadlock",
+			"12: 'count' is already held by an enclosing 'with' — taking it again would deadlock",
+		]);
+	});
+
+	test("a binding on a Mutex reports once", () => {
+		const errors = errors_of(`import System
+
+pub func main = () {
+	var mu = Mutex()
+	with(mu) (ref v) {
+		v = 1
+		const w = v + 1
+		Console.write_line("\\{v} \\{w}")
+	}
+	const k = 5
+	with(k) (ref x) {
+		x += 1
+	}
+}
+`);
+		expect(errors).toEqual([
+			"5: A Mutex guards no value to bind — hold a Locked<T> to work on a value ('with(mu) { … }' just locks)",
+			"11: 'with' takes a Mutex or a Locked<T>, but 'k' is a int",
+		]);
+	});
+
+	test("a borrow of the locked value can't leave the block", () => {
+		const errors = errors_of(`import System
+
+func first = (Locked<List<string>> l, out view string) {
+	with(l) (ref w) {
+		return w.at_or(0, "")
+	}
+	return ""
+}
+
+func whole = (Locked<List<int>> l, out ref List<int>) {
+	with(l) (ref w) {
+		return w
+	}
+}
+
+pub func main = () {
+	const words = Locked(List<string>())
+	var view string s = ""
+	var func (out int) f = () => 0
+	with(words) (ref w) {
+		w.push("a")
+		s = w.at_or(0, "")
+		for ref x of w {
+			s = x
+		}
+		f = () => w.length
+	}
+	Console.write_line(s.to_string())
+}
+`);
+		const tail =
+			"because the lock is released when the block ends (copy what you need out instead)";
+		expect(errors).toEqual([
+			`5: 'w' borrows the value a 'with' block holds — it can't be returned, ${tail}`,
+			`12: 'w' borrows the value a 'with' block holds — it can't be returned, ${tail}`,
+			`22: 'w' borrows the value a 'with' block holds — it can't be kept in 's', ${tail}`,
+			`24: 'x' borrows the value a 'with' block holds — it can't be kept in 's', ${tail}`,
+			"26: Cannot capture 'w' in a closure: it borrows the value a 'with' block holds, and the closure could run after the lock is released",
+		]);
+	});
+
+	test("borrows used inside the block are fine", () => {
+		const errors = errors_of(`import System
+
+func first = (Locked<List<string>> l, out string) {
+	with(l) (ref w) {
+		if w.length > 0 {
+			return w.at(0).copy()
+		}
+	}
+	return ""
+}
+
+func show = (List<string> q) {
+	Console.write_line("\\{q.length}")
+}
+
+pub func main = () {
+	const words = Locked(List<string>())
+	var kept = ""
+	with(words) (ref w) {
+		w.push("hello")
+		var view string s = w.at_or(0, "")
+		for ref x of w {
+			Console.write_line(x)
+		}
+		kept = s.to_string()
+		async {
+			Thread(show(w)).start()
+		}
+	}
+	Console.write_line(kept + first(words))
+}
+`);
+		expect(errors).toEqual([]);
+	});
+
 	test("the target must be a variable or field", () => {
 		const errors = errors_of(`import System
 

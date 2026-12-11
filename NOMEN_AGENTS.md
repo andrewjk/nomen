@@ -477,6 +477,9 @@ func worker = (Locked<List<int>> jobs) {
 You can't replace the bound value as a whole (`q = List<int>()`) or move it
 out (`mv q`); call `q.clear()` and friends. `with(mu) { … }` locks a bare
 `Mutex` with no value. Don't nest a `with` on a lock you already hold.
+Nothing that points into the value (the binding, a `ref`/`view` of part of
+it) may leave the block — no returning it, storing it in an outer `view`,
+or capturing it in a closure; `.copy()` what you need out.
 
 ### Tasks and cancellation
 

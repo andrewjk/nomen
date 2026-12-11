@@ -55,6 +55,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { hoist_heap_array_literal, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import is_place from "./utils/is_place.ts";
+import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
@@ -672,6 +673,24 @@ export default function check_assignment_node(
 	// here ("Assignment to const" for code the user never wrote). This mirrors
 	// the read path, which resolves through findLast everywhere.
 	const left_value = status.values.findLast((v) => v.name === left_value_name);
+	// A view declared outside a `with` block can't take a borrow of the locked
+	// value: it would still point into it after the block unlocks.
+	const lock_root = left_value && lock_root_of(assign.right_value, status);
+	if (
+		left_value &&
+		lock_root &&
+		assign.left_value?.node_type === "value" &&
+		(left_value.type?.is_view || left_value.type?.is_ref) &&
+		(left_value.decl_depth ?? 0) < lock_root.lock_depth!
+	) {
+		add_error(
+			status,
+			lock_escape_message(lock_root.name, `be kept in '${left_value.name}'`),
+			assign.right_value.start,
+		);
+		status.is_assignment_target = false;
+		return false;
+	}
 	if (!left_value) {
 		add_error(status, `Unknown variable: ${left_value_name}`, assign.left_value!.start);
 		return false;

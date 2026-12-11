@@ -7,6 +7,10 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 	return {
 		stack: status.stack,
 		scope_depth: status.scope_depth,
+		// Locks held by enclosing `with` blocks: a nested `with` inside an `if`
+		// or loop body must still see them (check_function_node resets this
+		// for a lambda's body, which runs later).
+		with_targets: status.with_targets?.slice(),
 		types: status.types,
 		expected_type: status.expected_type,
 		// Clone values, so that we can check whether is_set is set in all branches.

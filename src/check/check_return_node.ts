@@ -28,6 +28,7 @@ import {
 } from "./utils/enum_mono.ts";
 import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
+import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import {
 	borrowed_param_transfer_error,
 	is_owning_struct_type_requiring_move,
@@ -347,6 +348,19 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			const transfer_error = borrowed_param_transfer_error(param, status);
 			if (transfer_error) {
 				add_error(status, transfer_error, ret.value.start);
+			}
+		}
+	}
+
+	// A borrow of a `with` block's locked value can't be handed back: the
+	// block's guard unlocks on the way out, before the caller sees it.
+	if (func && ret.value) {
+		const f = func as FunctionNode;
+		if (f.return_type?.is_view || f.return_type?.is_ref || f.returns_borrow) {
+			const root = lock_root_of(ret.value, status);
+			if (root) {
+				add_error(status, lock_escape_message(root.name, "be returned"), ret.value.start);
+				return false;
 			}
 		}
 	}

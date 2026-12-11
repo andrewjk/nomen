@@ -185,6 +185,9 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// function's declarations; a fresh function must not consume (or be
 	// fed by) the caller's pending entries.
 	function_status.pending_return_bounds = undefined;
+	// A lambda or nested function runs later, not while an enclosing
+	// `with` holds its lock: taking the same lock in its body is fine.
+	function_status.with_targets = undefined;
 	// Unsafe context: an `unsafe func` body is one big unsafe region —
 	// `ptr T` values, `p[i]` indexing and pointer casts are legal in it.
 	function_status.in_unsafe = !!func.is_unsafe;

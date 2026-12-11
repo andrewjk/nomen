@@ -5665,6 +5665,12 @@ with(jobs) (ref q) {
 or a field. Taking a lock that an enclosing `with` already holds is a
 compile error, because it would deadlock.
 
+Anything that points into the value — the binding, an element borrowed from
+it, a `view` of its text — stays inside the block: it can't be returned
+from a function that returns a `ref` or `view`, kept in a `view` declared
+outside the block, or captured by a closure. Copy what you need out
+instead (`kept = q.at(0).copy()`).
+
 ### Channel
 
 `Channel<T>` is a typed, thread-safe FIFO queue for passing values

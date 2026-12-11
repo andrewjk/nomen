@@ -93,6 +93,9 @@ export function move_closure_source(node: BaseNode | undefined, status: CheckSta
  */
 export function capture_rejection(value: StackValue, status: CheckStatus): string | undefined {
 	const type = value.type;
+	if (value.lock_depth !== undefined) {
+		return "it borrows the value a 'with' block holds, and the closure could run after the lock is released";
+	}
 	if (type.is_ref) return "a `ref`/`var` parameter is a borrow — capturing borrows comes later";
 	if (type.is_view) return "views are borrowed slices";
 	if (type.is_array) return "arrays are heap-backed";
