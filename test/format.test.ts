@@ -297,3 +297,19 @@ test("spaces a with block's binding off its target", () => {
 }
 `);
 });
+
+test("a multi-line string that starts after `=` ends its statement", () => {
+	// The string's lines are verbatim; the line after them used to inherit
+	// the `=` line's continuation indent.
+	const source =
+		"func f = (out int) {\n" +
+		"\tconst t =\n" +
+		'\t\t"abc\n' +
+		'\t\t"def\n' +
+		"\tif t.length > 2 {\n" +
+		"\t\treturn 1\n" +
+		"\t}\n" +
+		"\treturn 0\n" +
+		"}\n";
+	expect(format_source(source, { use_tabs: true }).code).toBe(source);
+});

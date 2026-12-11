@@ -121,6 +121,10 @@ function render(lines: Line[], options: FormatOptions): string {
 
 		if (line.kind === "verbatim") {
 			out.push(line.text.replace(/\s+$/, ""));
+			// A multi-line string's lines are a finished value: the line after
+			// it starts a new statement, even when the string began on the
+			// line after an `=` (which would otherwise read as unfinished).
+			previous = [{ kind: "string", text: '""', space_before: false, gap_before: "" }];
 			continue;
 		}
 		if (line.kind === "comment") {

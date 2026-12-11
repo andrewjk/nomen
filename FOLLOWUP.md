@@ -1320,12 +1320,6 @@ the System library and in user programs alike), and a local
 `const Array<int> x = [...]` is heap-allocated on every call. System::Term's
 character-width tables are string literals of hex records because of this.
 
-## Formatter: wrong indent after a multi-line string literal
-
-`nomen format` mis-indents the statement after a multi-line (continued)
-string literal (seen in core/System/Term/CharWidth.nm, which keeps its
-correct indentation by hand).
-
 ## Terminal stack: remaining gaps
 
 - `Console.resized()` polls TIOCGWINSZ; there is no SIGWINCH notification.
