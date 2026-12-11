@@ -41,8 +41,12 @@ lowers `with` to a `MutexHold` guard declaration (its `#destroy` unlocks)
 plus a slot `ref` to the value, so every exit releases the lock. Left:
 
 - Maybe: a warning for parking (a `Channel.receive`, a `Task.result`)
-  while holding the lock; a read-only snapshot form (`with(x) (T v)`) if
-  anyone asks.
+  while holding the lock.
+
+Decided against: a read-only snapshot form (`with(x) (T v)`, a copy taken
+under the lock). Copying out explicitly says the same thing in one more
+line — `with(jobs) (ref q) { copy = q.copy() }`, or `return q.copy()`
+from a helper.
 
 ## `for ref x of` over user Enumerables
 
