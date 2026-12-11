@@ -1,0 +1,94 @@
+// ConsoleOs — the terminal primitive under `Console.read_password`.
+//
+// Its own struct so that its file-scope C reaches only programs that read a
+// password: companion C in `Console` itself would give every program a
+// companion file (and with it the Apple headers, whose `Point`, `Rect`, …
+// collide with the program's own type names).
+//
+// `read_hidden_line(prompt)` prints the prompt, reads one line from stdin
+// with echo off when stdin is a terminal (restored afterwards, and by a
+// handler on SIGINT/SIGTERM/SIGQUIT/SIGHUP), and returns "1" + the line,
+// or "" at end of input. The JS backend maps `Console.read_password`
+// straight onto `Console_read_password` in src/build_js/runtime.ts.
+//
+// `internal`: the System library's own building block, not user surface.
+internal struct ConsoleOs {
+	internal func read_hidden_line = (view string prompt, mv out string) {
+		#if META.arch != "js" {
+			#raw("c", "file") {
+				#include <signal.h>
+				#include <stdio.h>
+				#include <stdlib.h>
+				#include <string.h>
+				#include <termios.h>
+				#include <unistd.h>
+
+				static struct termios nomen_pw_saved;
+				static volatile sig_atomic_t nomen_pw_hidden;
+
+				// A signal while echo is off: put the terminal back, then
+				// let the signal do what it would have done.
+				static void nomen_pw_signal(int sig) {
+					if (nomen_pw_hidden) tcsetattr(0, TCSANOW, &nomen_pw_saved);
+					signal(sig, SIG_DFL);
+					raise(sig);
+				}
+
+				static char *nomen_read_hidden_line(const char *prompt, long long prompt_len, long long *out_len) {
+					fwrite(prompt, 1, (size_t)prompt_len, stdout);
+					fflush(stdout);
+					static const int sigs[] = { SIGINT, SIGTERM, SIGQUIT, SIGHUP };
+					struct sigaction old[4];
+					int hidden = 0;
+					if (isatty(0) && tcgetattr(0, &nomen_pw_saved) == 0) {
+						struct sigaction sa;
+						memset(&sa, 0, sizeof(sa));
+						sa.sa_handler = nomen_pw_signal;
+						sigemptyset(&sa.sa_mask);
+						for (int i = 0; i < 4; i++) sigaction(sigs[i], &sa, &old[i]);
+						struct termios quiet = nomen_pw_saved;
+						quiet.c_lflag &= ~(tcflag_t)ECHO;
+						nomen_pw_hidden = 1;
+						if (tcsetattr(0, TCSAFLUSH, &quiet) == 0) {
+							hidden = 1;
+						} else {
+							nomen_pw_hidden = 0;
+							for (int i = 0; i < 4; i++) sigaction(sigs[i], &old[i], NULL);
+						}
+					}
+					long long cap = 64;
+					long long len = 1;
+					char *buf = malloc((size_t)cap);
+					buf[0] = '1';
+					int c = getchar();
+					int got_any = c != EOF;
+					while (c != EOF && c != '\n') {
+						if (len + 2 > cap) {
+							cap *= 2;
+							buf = realloc(buf, (size_t)cap);
+						}
+						buf[len++] = (char)c;
+						c = getchar();
+					}
+					if (hidden) {
+						tcsetattr(0, TCSAFLUSH, &nomen_pw_saved);
+						nomen_pw_hidden = 0;
+						for (int i = 0; i < 4; i++) sigaction(sigs[i], &old[i], NULL);
+						// The typed newline wasn't echoed either.
+						fputc('\n', stdout);
+						fflush(stdout);
+					}
+					if (!got_any) len = 0;
+					buf[len] = 0;
+					*out_len = len;
+					return buf;
+				}
+			}
+			#raw("c") {
+				long long n = 0;
+				char *buf = nomen_read_hidden_line(prompt.ptr, prompt.len, &n);
+				return (nomen_string){ buf, n };
+			}
+		}
+	}
+}

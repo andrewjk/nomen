@@ -10,11 +10,15 @@
 // A public key is its uncompressed point (04 || X || Y, 65 bytes); a
 // private key is that point followed by the 32-byte scalar.
 //
+// And `random(n)`: n bytes from the operating system's secure random
+// source (arc4random_buf on macOS, getentropy (getrandom) on Linux,
+// crypto.getRandomValues on JS), or "" if it fails.
+//
 // macOS calls Security.framework (declared by hand, as in Tls, so no Apple
 // headers meet the program's own type names). Linux loads OpenSSL's
 // libcrypto at run time (dlopen; NOMEN_LIBCRYPTO overrides the name), so
 // builds need no OpenSSL. The JS backend maps `p256` onto node:crypto
-// (`__crypto_p256` in src/build_js/runtime.ts).
+// (`__crypto_p256` and `__crypto_random` in src/build_js/runtime.ts).
 //
 // `internal`: the System library's own building block, not user surface.
 internal struct CryptoOs {
@@ -241,6 +245,45 @@ internal struct CryptoOs {
 					n = 0;
 				}
 				return (nomen_string){ buf, n };
+			}
+		}
+	}
+	internal func random = (int n, mv out string) {
+		#if META.arch != "js" {
+			#if META.platform == "macos" {
+				#raw("c", "file") {
+					#include <stdlib.h>
+					#include <string.h>
+					static int nomen_random_fill(char *buf, long long n) {
+						arc4random_buf(buf, (size_t)n);
+						return 1;
+					}
+				}
+			} else {
+				#raw("c", "file") {
+					#include <stdlib.h>
+					#include <string.h>
+					// glibc 2.25+ and musl: getrandom underneath, at most
+					// 256 bytes a call. Declared here so no header choice
+					// matters.
+					extern int getentropy(void *, size_t);
+					static int nomen_random_fill(char *buf, long long n) {
+						for (long long done = 0; done < n; done += 256) {
+							long long chunk = n - done < 256 ? n - done : 256;
+							if (getentropy(buf + done, (size_t)chunk) != 0) return 0;
+						}
+						return 1;
+					}
+				}
+			}
+			#raw("c") {
+				long long count = n > 0 ? n : 0;
+				char *buf = malloc((size_t)count + 1);
+				if (!nomen_random_fill(buf, count)) {
+					memset(buf, 0, (size_t)count);
+					count = 0;
+				}
+				return (nomen_string){ buf, count };
 			}
 		}
 	}

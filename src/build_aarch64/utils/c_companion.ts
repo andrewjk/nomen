@@ -66,6 +66,8 @@ export function sanitize_companion_label(label: string): string {
 	return label.startsWith("L") ? `_${label}` : label;
 }
 
+const COMPANION_OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/;
+
 /**
  * Generate the complete C companion file: includes, struct typedefs, and
  * function definitions for every collected companion-C function.
@@ -78,8 +80,14 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	// them unconditionally pulls MacTypes.h (`Point`, `Rect`, …) into every
 	// companion, colliding with the generated struct typedefs when a program
 	// has no UI bodies at all (e.g. a companion that only carries the
-	// concurrency runtime).
-	if (functions.length > 0 && (status.platform === "macos" || status.platform === "ios")) {
+	// concurrency runtime). Bodies that don't talk to the ObjC runtime (the
+	// terminal, random, TLS and crypto primitives) declare what they call
+	// themselves, so only one that does pulls the frameworks in — the same
+	// test the C backend's build_needs_objc makes.
+	const uses_objc =
+		functions.some((f) => COMPANION_OBJC_RE.test(f.raw_code)) ||
+		COMPANION_OBJC_RE.test(status.file_scope_c ?? "");
+	if (uses_objc && (status.platform === "macos" || status.platform === "ios")) {
 		out += `#import <Foundation/Foundation.h>\n`;
 		out += `#include <objc/runtime.h>\n`;
 		out += `#include <objc/message.h>\n`;

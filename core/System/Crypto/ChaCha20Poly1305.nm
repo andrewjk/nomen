@@ -1,0 +1,466 @@
+// ChaCha20-Poly1305 authenticated encryption (RFC 8439) and its extended-nonce
+// variant XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha), in pure Nomen.
+//
+// ChaCha20 words are `uint32`, whose arithmetic wraps the same way on every
+// backend. Poly1305 runs on five 26-bit limbs held in `int`s (the 32-bit
+// "donna" layout): limb products stay below 2^58, so nothing overflows.
+
+/**
+ * ChaCha20-Poly1305 authenticated encryption (RFC 8439) — `seal` encrypts and tags, `open` checks and decrypts
+ *
+ *	const key = SecureRandom.bytes(32)
+ *	const nonce = SecureRandom.bytes(12)
+ *	const sealed = ChaCha20Poly1305.seal(key, nonce, "attack at dawn") !! ""
+ *	match ChaCha20Poly1305.open(key, nonce, sealed) {
+ *		case .ok(plain) -> Console.write(plain)          // "attack at dawn"
+ *		case .fail(e) -> Console.write("tampered")
+ *	}
+ *
+ * The key is 32 bytes and the nonce 12. `seal` returns the ciphertext (as
+ * long as the plaintext) followed by a 16-byte tag. `aad` is extra data
+ * that is authenticated but not encrypted (a header, a file name); `open`
+ * must be given the same `aad`.
+ *
+ * `open` fails with `.not_authentic` if the key, nonce or `aad` is wrong or
+ * the sealed message was changed, and then returns no plaintext at all.
+ *
+ * Never seal two messages with the same key and nonce: that reveals both.
+ * A 12-byte nonce is too short to pick at random for many messages under
+ * one key; use a counter, or `XChaCha20Poly1305`, whose 24-byte nonces are
+ * safe to pick at random.
+ **/
+pub struct ChaCha20Poly1305 {
+	// Encrypt and authenticate plaintext (and authenticate aad), returning the
+	// ciphertext followed by the 16-byte tag.
+	pub func seal = (
+		view string key,
+		view string nonce,
+		view string plaintext,
+		view string aad = "",
+		out string ! CryptoError
+	) {
+		if key.length != 32 {
+			return .invalid_key
+		}
+		if nonce.length != 12 {
+			return .invalid_argument
+		}
+		return cc_seal(key, nonce, plaintext, aad)
+	}
+
+	// Check and decrypt a message from `seal`. Fails with `.not_authentic`,
+	// and returns no plaintext, unless key, nonce and aad all match and the
+	// message is unchanged.
+	pub func open = (
+		view string key,
+		view string nonce,
+		view string sealed,
+		view string aad = "",
+		out string ! CryptoError
+	) {
+		if key.length != 32 {
+			return .invalid_key
+		}
+		if nonce.length != 12 {
+			return .invalid_argument
+		}
+		return cc_open(key, nonce, sealed, aad)
+	}
+}
+
+/**
+ * XChaCha20-Poly1305 authenticated encryption — ChaCha20-Poly1305 with a 24-byte nonce that is safe to pick at random
+ *
+ *	const key = SecureRandom.bytes(32)
+ *	const nonce = SecureRandom.bytes(24)
+ *	const sealed = XChaCha20Poly1305.seal(key, nonce, secret) !! ""
+ *	const plain = XChaCha20Poly1305.open(key, nonce, sealed) !! ""
+ *
+ * Works as `ChaCha20Poly1305` (32-byte key, 16-byte tag after the
+ * ciphertext, `.not_authentic` from `open` for anything changed), but the
+ * nonce is 24 bytes: random nonces won't repeat in practice however many
+ * messages share a key. Store the nonce beside the sealed message; it
+ * needn't be secret.
+ **/
+pub struct XChaCha20Poly1305 {
+	// Encrypt and authenticate plaintext (and authenticate aad), returning the
+	// ciphertext followed by the 16-byte tag.
+	pub func seal = (
+		view string key,
+		view string nonce,
+		view string plaintext,
+		view string aad = "",
+		out string ! CryptoError
+	) {
+		if key.length != 32 {
+			return .invalid_key
+		}
+		if nonce.length != 24 {
+			return .invalid_argument
+		}
+		const subkey = cc_hchacha20(key, nonce)
+		return cc_seal(subkey, cc_xnonce(nonce), plaintext, aad)
+	}
+
+	// Check and decrypt a message from `seal`. Fails with `.not_authentic`,
+	// and returns no plaintext, unless key, nonce and aad all match and the
+	// message is unchanged.
+	pub func open = (
+		view string key,
+		view string nonce,
+		view string sealed,
+		view string aad = "",
+		out string ! CryptoError
+	) {
+		if key.length != 32 {
+			return .invalid_key
+		}
+		if nonce.length != 24 {
+			return .invalid_argument
+		}
+		const subkey = cc_hchacha20(key, nonce)
+		return cc_open(subkey, cc_xnonce(nonce), sealed, aad)
+	}
+}
+
+// The AEAD construction of RFC 8439 2.8 (lengths already checked).
+func cc_seal = (
+	view string key,
+	view string nonce,
+	view string plaintext,
+	view string aad,
+	out string
+) {
+	const one_time_key = cc_keystream(key, nonce, 0, 32)
+	const ciphertext = cc_xor(key, nonce, 1, plaintext)
+	const tag = poly1305(one_time_key, cc_mac_data(aad, ciphertext))
+	return ciphertext + tag
+}
+
+func cc_open = (
+	view string key,
+	view string nonce,
+	view string sealed,
+	view string aad,
+	out string ! CryptoError
+) {
+	if sealed.length < 16 {
+		return .not_authentic
+	}
+	const split = sealed.length - 16
+	const ciphertext = sealed.substring(0, split)
+	const one_time_key = cc_keystream(key, nonce, 0, 32)
+	const expected = poly1305(one_time_key, cc_mac_data(aad, ciphertext))
+	// Constant time: every byte is compared whatever the earlier ones held.
+	var diff = 0
+	for i of 0 .. 16 {
+		diff = diff | (expected.char_code_at_or(i, 0) ^ sealed.char_code_at_or(split + i, 0))
+	}
+	if diff != 0 {
+		return .not_authentic
+	}
+	return cc_xor(key, nonce, 1, ciphertext)
+}
+
+// What Poly1305 authenticates: aad, ciphertext (each zero-padded to 16
+// bytes), then their lengths as little-endian 64-bit integers.
+func cc_mac_data = (view string aad, view string ciphertext, out string) {
+	var sb = StringBuilder()
+	sb.append_string_view(aad)
+	cc_pad16(ref sb, aad.length)
+	sb.append_string_view(ciphertext)
+	cc_pad16(ref sb, ciphertext.length)
+	cc_append_le64(ref sb, aad.length)
+	cc_append_le64(ref sb, ciphertext.length)
+	return sb.to_string()
+}
+
+func cc_pad16 = (ref StringBuilder sb {}, int length) {
+	var n = length % 16
+	if n == 0 {
+		return
+	}
+	while n < 16; n += 1 {
+		sb.append_char(0 as char)
+	}
+}
+
+func cc_append_le64 = (ref StringBuilder sb {}, int value) {
+	for i of 0 .. 8 {
+		sb.append_char(((value >> (i * 8)) & 0xFF) as char)
+	}
+}
+
+// The 12-byte ChaCha20 nonce of an XChaCha20 nonce: four zero bytes, then
+// its last eight bytes.
+func cc_xnonce = (view string nonce, out string) {
+	var sb = StringBuilder()
+	for i of 0 .. 4 {
+		sb.append_char(0 as char)
+	}
+	sb.append_string_view(nonce.slice(16, 24))
+	return sb.to_string()
+}
+
+// ---- ChaCha20 (RFC 8439 2.1-2.4) ----
+
+// The little-endian 32-bit word of s at offset (0 past the end).
+func cc_le32 = (view string s, int offset, out uint32) {
+	const b0 = s.char_code_at_or(offset, 0) as uint32
+	const b1 = s.char_code_at_or(offset + 1, 0) as uint32
+	const b2 = s.char_code_at_or(offset + 2, 0) as uint32
+	const b3 = s.char_code_at_or(offset + 3, 0) as uint32
+	return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+func cc_rotl = (uint32 v, uint32 n, out uint32) {
+	return (v << n) | (v >> (32 - n))
+}
+
+// The ChaCha20 input state: constants, key, counter, nonce (key and nonce
+// lengths already checked).
+func cc_state = (view string key, view string nonce, int counter, out uint32[16]) {
+	var uint32[16] s = [
+		0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	]
+	for i of 0 .. 8 {
+		s.set(4 + i, cc_le32(key, i * 4))
+	}
+	s.set(12, (counter & 0xFFFFFFFF) as uint32)
+	for i of 0 .. 3 {
+		s.set(13 + i, cc_le32(nonce, i * 4))
+	}
+	return s
+}
+
+func cc_quarter = (
+	ref uint32[16] x,
+	int a: a >= 0 && a < 16,
+	int b: b >= 0 && b < 16,
+	int c: c >= 0 && c < 16,
+	int d: d >= 0 && d < 16
+) {
+	x.set(a, x.at(a) + x.at(b))
+	x.set(d, cc_rotl(x.at(d) ^ x.at(a), 16))
+	x.set(c, x.at(c) + x.at(d))
+	x.set(b, cc_rotl(x.at(b) ^ x.at(c), 12))
+	x.set(a, x.at(a) + x.at(b))
+	x.set(d, cc_rotl(x.at(d) ^ x.at(a), 8))
+	x.set(c, x.at(c) + x.at(d))
+	x.set(b, cc_rotl(x.at(b) ^ x.at(c), 7))
+}
+
+// The 20 rounds (ten column-then-diagonal double rounds), in place.
+func cc_rounds = (ref uint32[16] x) {
+	for i of 0 .. 10 {
+		cc_quarter(ref x, 0, 4, 8, 12)
+		cc_quarter(ref x, 1, 5, 9, 13)
+		cc_quarter(ref x, 2, 6, 10, 14)
+		cc_quarter(ref x, 3, 7, 11, 15)
+		cc_quarter(ref x, 0, 5, 10, 15)
+		cc_quarter(ref x, 1, 6, 11, 12)
+		cc_quarter(ref x, 2, 7, 8, 13)
+		cc_quarter(ref x, 3, 4, 9, 14)
+	}
+}
+
+// One 64-byte keystream block: the rounds over the state, plus the state.
+func cc_block = (uint32[16] input, ref uint32[16] out_block) {
+	for i of 0 .. 16 {
+		out_block.set(i, input.at(i))
+	}
+	cc_rounds(ref out_block)
+	for i of 0 .. 16 {
+		out_block.set(i, out_block.at(i) + input.at(i))
+	}
+}
+
+// The first length bytes of keystream from block counter onwards.
+func cc_keystream = (view string key, view string nonce, int counter, int length, out string) {
+	var sb = StringBuilder()
+	var state = cc_state(key, nonce, counter)
+	var uint32[16] block = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	var done = 0
+	while done < length {
+		cc_block(state, ref block)
+		for i of 0 .. 64 {
+			if done < length {
+				const word = block.at(i / 4)
+				sb.append_char(((word >> ((i % 4) * 8) as uint32) & 0xFF) as char)
+				done += 1
+			}
+		}
+		state.set(12, state.at(12) + 1)
+	}
+	return sb.to_string()
+}
+
+// data XORed with the keystream from block counter onwards: ChaCha20
+// encryption, and decryption.
+func cc_xor = (view string key, view string nonce, int counter, view string data, out string) {
+	var sb = StringBuilder()
+	var state = cc_state(key, nonce, counter)
+	var uint32[16] block = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	const len = data.length
+	var offset = 0
+	while offset < len; offset += 64 {
+		cc_block(state, ref block)
+		for w of 0 .. 16 {
+			const word = block.at(w)
+			for k of 0 .. 4 {
+				const p = offset + w * 4 + k
+				if p < len {
+					const ks = ((word >> (k * 8) as uint32) & 0xFF) as int
+					sb.append_char((data.char_code_at_or(p, 0) ^ ks) as char)
+				}
+			}
+		}
+		state.set(12, state.at(12) + 1)
+	}
+	return sb.to_string()
+}
+
+// HChaCha20: a 32-byte subkey from the key and the first 16 nonce bytes
+// (the rounds' words 0-3 and 12-15, without the final addition).
+func cc_hchacha20 = (view string key, view string nonce, out string) {
+	var uint32[16] x = [
+		0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	]
+	for i of 0 .. 8 {
+		x.set(4 + i, cc_le32(key, i * 4))
+	}
+	for i of 0 .. 4 {
+		x.set(12 + i, cc_le32(nonce, i * 4))
+	}
+	cc_rounds(ref x)
+	var sb = StringBuilder()
+	for i of 0 .. 8 {
+		var w = i
+		if i >= 4 {
+			w = i + 8
+		}
+		const word = x.at_or(w, 0)
+		for k of 0 .. 4 {
+			sb.append_char(((word >> (k * 8) as uint32) & 0xFF) as char)
+		}
+	}
+	return sb.to_string()
+}
+
+// ---- Poly1305 (RFC 8439 2.5) ----
+
+// The 16-byte Poly1305 tag of message under a 32-byte one-time key. The
+// message must be a whole number of 16-byte blocks, as the AEAD's is.
+func poly1305 = (view string key, view string message, out string) {
+	const mask = 0x3ffffff
+	// r, clamped, in 26-bit limbs; s = the second key half.
+	const r0 = (cc_le32(key, 0) as int) & 0x3ffffff
+	const r1 = ((cc_le32(key, 3) as int) >> 2) & 0x3ffff03
+	const r2 = ((cc_le32(key, 6) as int) >> 4) & 0x3ffc0ff
+	const r3 = ((cc_le32(key, 9) as int) >> 6) & 0x3f03fff
+	const r4 = ((cc_le32(key, 12) as int) >> 8) & 0x00fffff
+	const s1 = r1 * 5
+	const s2 = r2 * 5
+	const s3 = r3 * 5
+	const s4 = r4 * 5
+	var h0 = 0
+	var h1 = 0
+	var h2 = 0
+	var h3 = 0
+	var h4 = 0
+	const len = message.length
+	var offset = 0
+	while offset < len; offset += 16 {
+		// Every block is whole (cc_mac_data pads to 16 bytes), so each
+		// gets the 1 bit just above its 128 bits.
+		const hibit = 1 << 24
+		h0 += (cc_le32(message, offset) as int) & mask
+		h1 += ((cc_le32(message, offset + 3) as int) >> 2) & mask
+		h2 += ((cc_le32(message, offset + 6) as int) >> 4) & mask
+		h3 += ((cc_le32(message, offset + 9) as int) >> 6) & mask
+		h4 += ((cc_le32(message, offset + 12) as int) >> 8) | hibit
+		// h *= r (mod 2^130 - 5).
+		const d0 = h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1
+		var d1 = h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2
+		var d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3
+		var d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4
+		var d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0
+		var c = d0 >> 26
+		h0 = d0 & mask
+		d1 += c
+		c = d1 >> 26
+		h1 = d1 & mask
+		d2 += c
+		c = d2 >> 26
+		h2 = d2 & mask
+		d3 += c
+		c = d3 >> 26
+		h3 = d3 & mask
+		d4 += c
+		c = d4 >> 26
+		h4 = d4 & mask
+		h0 += c * 5
+		c = h0 >> 26
+		h0 = h0 & mask
+		h1 += c
+	}
+	// Fully carry h.
+	var c = h1 >> 26
+	h1 = h1 & mask
+	h2 += c
+	c = h2 >> 26
+	h2 = h2 & mask
+	h3 += c
+	c = h3 >> 26
+	h3 = h3 & mask
+	h4 += c
+	c = h4 >> 26
+	h4 = h4 & mask
+	h0 += c * 5
+	c = h0 >> 26
+	h0 = h0 & mask
+	h1 += c
+	// g = h - p; take g when h >= p, without branching on h.
+	var g0 = h0 + 5
+	c = g0 >> 26
+	g0 = g0 & mask
+	var g1 = h1 + c
+	c = g1 >> 26
+	g1 = g1 & mask
+	var g2 = h2 + c
+	c = g2 >> 26
+	g2 = g2 & mask
+	var g3 = h3 + c
+	c = g3 >> 26
+	g3 = g3 & mask
+	const g4 = h4 + c - (1 << 26)
+	// keep is all ones when g4 is negative (h < p), else zero.
+	const keep = 0 - ((g4 >> 63) & 1)
+	const take = keep ^ -1
+	h0 = (h0 & keep) | (g0 & take)
+	h1 = (h1 & keep) | (g1 & take)
+	h2 = (h2 & keep) | (g2 & take)
+	h3 = (h3 & keep) | (g3 & take)
+	h4 = (h4 & keep) | (g4 & take)
+	// tag = (h + s) mod 2^128, little-endian.
+	const w0 = (h0 | (h1 << 26)) & 0xFFFFFFFF
+	const w1 = ((h1 >> 6) | (h2 << 20)) & 0xFFFFFFFF
+	const w2 = ((h2 >> 12) | (h3 << 14)) & 0xFFFFFFFF
+	const w3 = ((h3 >> 18) | (h4 << 8)) & 0xFFFFFFFF
+	var f = w0 + (cc_le32(key, 16) as int)
+	var sb = StringBuilder()
+	poly_append_le32(ref sb, f)
+	f = w1 + (cc_le32(key, 20) as int) + (f >> 32)
+	poly_append_le32(ref sb, f)
+	f = w2 + (cc_le32(key, 24) as int) + (f >> 32)
+	poly_append_le32(ref sb, f)
+	f = w3 + (cc_le32(key, 28) as int) + (f >> 32)
+	poly_append_le32(ref sb, f)
+	return sb.to_string()
+}
+
+func poly_append_le32 = (ref StringBuilder sb {}, int value) {
+	for i of 0 .. 4 {
+		sb.append_char(((value >> (i * 8)) & 0xFF) as char)
+	}
+}

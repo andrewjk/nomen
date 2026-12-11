@@ -714,6 +714,21 @@ function __crypto_p256(op, key, message, signature) {
 	}
 }
 
+// random(n): n bytes from crypto.getRandomValues (Node and browsers), or
+// "" without it.
+function __crypto_random(n) {
+	const source = globalThis.crypto;
+	if (!source || !source.getRandomValues) return "";
+	const bytes = new Uint8Array(Number(n));
+	// getRandomValues fills at most 65536 bytes per call.
+	for (let i = 0; i < bytes.length; i += 65536) {
+		source.getRandomValues(bytes.subarray(i, Math.min(i + 65536, bytes.length)));
+	}
+	let s = "";
+	for (const b of bytes) s += String.fromCharCode(b);
+	return s;
+}
+
 // --- Process (System.ProcessOs primitives) ---------------------------------
 // The native backends talk to real pipes; here a child runs through
 // spawnSync the first time its output or exit status is needed, with
@@ -967,6 +982,59 @@ function __ensure_stdin() {
 function Console_read_line() {
 	__ensure_stdin();
 	const line = __stdin_lines[__stdin_index] || "";
+	__stdin_index++;
+	return line;
+}
+// Console.read_password: on a Node TTY, read the line in raw mode so
+// nothing echoes (Ctrl-C restores the terminal and exits 130); otherwise
+// the next stdin line, as read_line, or null at end of input.
+function Console_read_password(prompt) {
+	__out(prompt);
+	const stdin = typeof process !== "undefined" ? process.stdin : null;
+	if (__node && stdin && stdin.isTTY && stdin.setRawMode) {
+		const fs = process.getBuiltinModule ? process.getBuiltinModule("node:fs") : null;
+		if (fs) {
+			const one = new Uint8Array(1);
+			let line = "";
+			let got_any = false;
+			stdin.setRawMode(true);
+			try {
+				while (true) {
+					let n = 0;
+					try {
+						n = fs.readSync(0, one, 0, 1, null);
+					} catch (e) {
+						if (e.code === "EAGAIN") continue;
+						throw e;
+					}
+					if (n === 0) break;
+					const b = one[0];
+					if (b === 3) {
+						stdin.setRawMode(false);
+						__out("\\n");
+						process.exit(130);
+					}
+					if (b === 4 && line.length === 0) break;
+					got_any = true;
+					if (b === 13 || b === 10) break;
+					if (b === 127 || b === 8) {
+						line = line.slice(0, -1);
+						continue;
+					}
+					line += String.fromCharCode(b);
+				}
+			} finally {
+				stdin.setRawMode(false);
+			}
+			__out("\\n");
+			return got_any ? line : null;
+		}
+	}
+	__ensure_stdin();
+	if (__stdin_index >= __stdin_lines.length) return null;
+	const rest = __stdin_lines.slice(__stdin_index).join("\\n");
+	if (rest.length === 0) return null;
+	const line = __stdin_lines[__stdin_index];
 	__stdin_index++;
 	return line;
 }

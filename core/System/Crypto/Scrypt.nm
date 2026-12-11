@@ -1,0 +1,312 @@
+// scrypt (RFC 7914) and PBKDF2-HMAC-SHA256 (RFC 8018), in pure Nomen.
+//
+// scrypt's big array holds 32-bit words (`uint32`, which wraps the same way
+// on every backend) in one List filled once up front, so the mixing loops
+// only read and write words: no per-block allocation.
+
+/**
+ * PBKDF2 with HMAC-SHA256 (RFC 8018) — derive a key from a password by iterating HMAC
+ *
+ *	const key = Pbkdf2HmacSha256.derive(password, salt, 600000, 32) !! ""
+ *
+ * Returns `length` raw bytes. More iterations make each guess slower for an
+ * attacker, but PBKDF2 needs no memory, so it is cheap to run on GPUs; for
+ * passwords prefer `Scrypt`. Use PBKDF2 when a format calls for it.
+ **/
+pub struct Pbkdf2HmacSha256 {
+	// The first length bytes of PBKDF2-HMAC-SHA256(password, salt,
+	// iterations). Fails with `.invalid_argument` unless iterations and length
+	// are at least 1.
+	pub func derive = (
+		view string password,
+		view string salt,
+		int iterations,
+		int length,
+		out string ! CryptoError
+	) {
+		if iterations < 1 || length < 1 || length > 0x3FFFFFFF {
+			return .invalid_argument
+		}
+		return sc_pbkdf2(password, salt, iterations, length)
+	}
+}
+
+/**
+ * The scrypt password-based key derivation function (RFC 7914) — slow and memory-hard, for keys from passwords
+ *
+ *	const salt = SecureRandom.bytes(16)
+ *	// 64 MiB (128 * r * n bytes) and about a second on a laptop.
+ *	const key = Scrypt.derive(password, salt, 65536, 8, 1, 32) !! ""
+ *
+ * Returns `length` raw bytes. `n` (a power of two, at least 2) sets the
+ * memory and time, `r` the block size (8 is usual), and `p` how many
+ * times the work is repeated. Raise `n` as far as the slowest machine
+ * that must derive the key allows. Store the salt and the parameters
+ * beside whatever the key protects: they needn't be secret, and the same
+ * password, salt and parameters always give the same key.
+ *
+ * Fails with `.invalid_argument` for parameters out of range, or when
+ * `128 * r * n` is over 4 GiB.
+ **/
+pub struct Scrypt {
+	// The first length bytes of scrypt(password, salt, n, r, p).
+	pub func derive = (
+		view string password,
+		view string salt,
+		int n,
+		int r,
+		int p,
+		int length,
+		out string ! CryptoError
+	) {
+		if n < 2 || (n & (n - 1)) != 0 || r < 1 || p < 1 || length < 1 {
+			return .invalid_argument
+		}
+		// RFC 7914: p * r < 2^30, and n < 2^(128 * r / 8). The memory cap
+		// keeps the word array's indexes well inside an int.
+		if r * p >= 0x40000000 || length > 0x3FFFFFFF || r > 0x1000000 || n > 0x100000000 / (128 * r) {
+			return .invalid_argument
+		}
+		const block_len = 128 * r
+		var blocks = sc_pbkdf2(password, salt, 1, p * block_len)
+		var sb = StringBuilder()
+		const words = 32 * r
+		var x = sc_words(words)
+		var y = sc_words(words)
+		var v = sc_words(words * n)
+		for i of 0 .. p {
+			sc_load(ref x, blocks, i * block_len)
+			sc_romix(ref x, ref y, ref v, r, n)
+			sc_store(ref sb, x)
+		}
+		const mixed = sb.to_string()
+		return sc_pbkdf2(password, mixed, 1, length)
+	}
+}
+
+// ---- PBKDF2-HMAC-SHA256 ----
+
+func sc_pbkdf2 = (view string password, view string salt, int iterations, int length, out string) {
+	var mac = HmacSha256(password)
+	var out_sb = StringBuilder()
+	var block = 1
+	while out_sb.length() < length; block += 1 {
+		// U1 = HMAC(password, salt || INT(block)); T = U1 ^ U2 ^ ... ^ Uc.
+		mac.update(salt)
+		var index = StringBuilder()
+		index.append_char(((block >> 24) & 0xFF) as char)
+		index.append_char(((block >> 16) & 0xFF) as char)
+		index.append_char(((block >> 8) & 0xFF) as char)
+		index.append_char((block & 0xFF) as char)
+		mac.update(index.to_string())
+		var u = mac.finish()
+		var int[32] t = [
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		]
+		for k of 0 .. 32 {
+			t.set(k, u.char_code_at_or(k, 0))
+		}
+		for c of 1 .. iterations {
+			mac.update(u)
+			u = mac.finish()
+			for k of 0 .. 32 {
+				t.set(k, t.at(k) ^ u.char_code_at_or(k, 0))
+			}
+		}
+		for k of 0 .. 32 {
+			if out_sb.length() < length {
+				out_sb.append_char(t.at(k) as char)
+			}
+		}
+	}
+	return out_sb.to_string()
+}
+
+// ---- scrypt's mixing (RFC 7914 3-5) ----
+
+// A list of count zero words.
+func sc_words = (int count, mv out List<uint32>) {
+	var words = List<uint32>()
+	for i of 0 .. count {
+		words.push(0)
+	}
+	return words
+}
+
+// Fill x with the little-endian words of data from offset.
+func sc_load = (ref List<uint32> x { items }, view string data, int offset) {
+	for i of 0 .. x.length {
+		const p = offset + i * 4
+		const b0 = data.char_code_at_or(p, 0) as uint32
+		const b1 = data.char_code_at_or(p + 1, 0) as uint32
+		const b2 = data.char_code_at_or(p + 2, 0) as uint32
+		const b3 = data.char_code_at_or(p + 3, 0) as uint32
+		x.set(i, b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
+	}
+}
+
+// Append x's words to sb as little-endian bytes.
+func sc_store = (ref StringBuilder sb {}, List<uint32> x) {
+	for word of x {
+		sb.append_char((word & 0xFF) as char)
+		sb.append_char(((word >> 8) & 0xFF) as char)
+		sb.append_char(((word >> 16) & 0xFF) as char)
+		sb.append_char(((word >> 24) & 0xFF) as char)
+	}
+}
+
+// scryptROMix: mix x (32 * r words) through v (n copies of it), in place;
+// y is scratch of x's size. BlockMix runs x -> y, then y -> x (n is even),
+// so no pass copies a result back.
+func sc_romix = (
+	ref List<uint32> x { items },
+	ref List<uint32> y { items },
+	ref List<uint32> v { items },
+	int r,
+	int n
+) {
+	const words = 32 * r
+	var uint32[16] t = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	for i of 0 .. n / 2 {
+		sc_save(ref v, x, 2 * i * words)
+		sc_block_mix(x, ref y, ref t, r)
+		sc_save(ref v, y, (2 * i + 1) * words)
+		sc_block_mix(y, ref x, ref t, r)
+	}
+	// Integerify: the first word of the last 64-byte block, mod n.
+	const last = (2 * r - 1) * 16
+	for i of 0 .. n / 2 {
+		const j = (x.at_or(last, 0) as int) & (n - 1)
+		sc_mix_in(ref x, v, j * words)
+		sc_block_mix(x, ref y, ref t, r)
+		const k = (y.at_or(last, 0) as int) & (n - 1)
+		sc_mix_in(ref y, v, k * words)
+		sc_block_mix(y, ref x, ref t, r)
+	}
+}
+
+// Copy x into v at base.
+func sc_save = (ref List<uint32> v { items }, List<uint32> x, int base) {
+	for k of 0 .. x.length {
+		if base + k >= 0 && base + k < v.length {
+			v.set(base + k, x.at(k))
+		}
+	}
+}
+
+// XOR the copy in v at base into x.
+func sc_mix_in = (ref List<uint32> x { items }, List<uint32> v, int base) {
+	for k of 0 .. x.length {
+		if base + k >= 0 && base + k < v.length {
+			x.set(k, x.at(k) ^ v.at(base + k))
+		}
+	}
+}
+
+// scryptBlockMix with Salsa20/8 from x's 2r 64-byte blocks into y:
+// t = last block; each block i becomes t = Salsa(t ^ block i), and the
+// results are written even blocks first, then odd ones.
+func sc_block_mix = (
+	List<uint32> x,
+	ref List<uint32> y { items },
+	ref uint32[16] t,
+	int r
+) {
+	const last = (2 * r - 1) * 16
+	for k of 0 .. 16 {
+		t.set(k, x.at_or(last + k, 0))
+	}
+	for i of 0 .. 2 * r {
+		const from = i * 16
+		for k of 0 .. 16 {
+			if from + k < x.length {
+				t.set(k, t.at(k) ^ x.at(from + k))
+			}
+		}
+		sc_salsa20_8(ref t)
+		// Even blocks go to the first half, odd ones to the second.
+		const to = ((i % 2) * r + i / 2) * 16
+		for k of 0 .. 16 {
+			if to + k < y.length {
+				y.set(to + k, t.at(k))
+			}
+		}
+	}
+}
+
+func sc_rotl = (uint32 v, uint32 n, out uint32) {
+	return (v << n) | (v >> (32 - n))
+}
+
+// Salsa20/8 (four double rounds), in place: b = b + rounds(b).
+func sc_salsa20_8 = (ref uint32[16] b) {
+	var x0 = b.at(0)
+	var x1 = b.at(1)
+	var x2 = b.at(2)
+	var x3 = b.at(3)
+	var x4 = b.at(4)
+	var x5 = b.at(5)
+	var x6 = b.at(6)
+	var x7 = b.at(7)
+	var x8 = b.at(8)
+	var x9 = b.at(9)
+	var x10 = b.at(10)
+	var x11 = b.at(11)
+	var x12 = b.at(12)
+	var x13 = b.at(13)
+	var x14 = b.at(14)
+	var x15 = b.at(15)
+	for i of 0 .. 4 {
+		// Columns.
+		x4 = x4 ^ sc_rotl(x0 + x12, 7)
+		x8 = x8 ^ sc_rotl(x4 + x0, 9)
+		x12 = x12 ^ sc_rotl(x8 + x4, 13)
+		x0 = x0 ^ sc_rotl(x12 + x8, 18)
+		x9 = x9 ^ sc_rotl(x5 + x1, 7)
+		x13 = x13 ^ sc_rotl(x9 + x5, 9)
+		x1 = x1 ^ sc_rotl(x13 + x9, 13)
+		x5 = x5 ^ sc_rotl(x1 + x13, 18)
+		x14 = x14 ^ sc_rotl(x10 + x6, 7)
+		x2 = x2 ^ sc_rotl(x14 + x10, 9)
+		x6 = x6 ^ sc_rotl(x2 + x14, 13)
+		x10 = x10 ^ sc_rotl(x6 + x2, 18)
+		x3 = x3 ^ sc_rotl(x15 + x11, 7)
+		x7 = x7 ^ sc_rotl(x3 + x15, 9)
+		x11 = x11 ^ sc_rotl(x7 + x3, 13)
+		x15 = x15 ^ sc_rotl(x11 + x7, 18)
+		// Rows.
+		x1 = x1 ^ sc_rotl(x0 + x3, 7)
+		x2 = x2 ^ sc_rotl(x1 + x0, 9)
+		x3 = x3 ^ sc_rotl(x2 + x1, 13)
+		x0 = x0 ^ sc_rotl(x3 + x2, 18)
+		x6 = x6 ^ sc_rotl(x5 + x4, 7)
+		x7 = x7 ^ sc_rotl(x6 + x5, 9)
+		x4 = x4 ^ sc_rotl(x7 + x6, 13)
+		x5 = x5 ^ sc_rotl(x4 + x7, 18)
+		x11 = x11 ^ sc_rotl(x10 + x9, 7)
+		x8 = x8 ^ sc_rotl(x11 + x10, 9)
+		x9 = x9 ^ sc_rotl(x8 + x11, 13)
+		x10 = x10 ^ sc_rotl(x9 + x8, 18)
+		x12 = x12 ^ sc_rotl(x15 + x14, 7)
+		x13 = x13 ^ sc_rotl(x12 + x15, 9)
+		x14 = x14 ^ sc_rotl(x13 + x12, 13)
+		x15 = x15 ^ sc_rotl(x14 + x13, 18)
+	}
+	b.set(0, b.at(0) + x0)
+	b.set(1, b.at(1) + x1)
+	b.set(2, b.at(2) + x2)
+	b.set(3, b.at(3) + x3)
+	b.set(4, b.at(4) + x4)
+	b.set(5, b.at(5) + x5)
+	b.set(6, b.at(6) + x6)
+	b.set(7, b.at(7) + x7)
+	b.set(8, b.at(8) + x8)
+	b.set(9, b.at(9) + x9)
+	b.set(10, b.at(10) + x10)
+	b.set(11, b.at(11) + x11)
+	b.set(12, b.at(12) + x12)
+	b.set(13, b.at(13) + x13)
+	b.set(14, b.at(14) + x14)
+	b.set(15, b.at(15) + x15)
+}

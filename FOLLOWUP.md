@@ -1271,3 +1271,27 @@ class is still rejected), so no existing trait states it. A declared bound
   shows (OSC 8 hyperlinks aren't kept, and a URL that wraps onto the next
   row is cut at the row's end). Mouse reporting covers presses, drags and the wheel; mode 1003's
   motion without a button isn't sent (Canvas has no hover events).
+
+## Crypto residuals (after encryption and key derivation landed)
+
+Recorded 2026-12-12, when `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Scrypt`,
+`Pbkdf2HmacSha256`, `SecureRandom` and `Console.read_password` went in.
+
+- **Argon2id** (RFC 9106) isn't there; scrypt covers password key derivation.
+  It needs BLAKE2b (64-bit words, as `Sha512` already has).
+- **AES-256-GCM** isn't there either; ChaCha20-Poly1305 is the AEAD.
+- **Linux untested at run time.** `SecureRandom` uses `getentropy` and
+  `read_password` uses termios; both build for `--platform linux`, but only
+  macOS has run them.
+- **Salsa20/8 on aarch64 is about 2x the C backend** (scrypt at 16 MiB: 185 ms
+  vs 95 ms release). The core keeps 16 `uint32` locals that don't all get
+  registers, and `.at`/`.set` on `List<uint32>` inside guarded copy loops
+  dominate the rest. 64 MiB is about 0.75 s, so it's fine for now; an
+  aarch64 `#raw` arm for `sc_salsa20_8` would close it.
+- **`inline` made `sc_rotl` slower** (284 ms vs 113 ms for 512k Salsa calls),
+  and the calls stayed: the inline splice doesn't seem to apply to a small
+  pure `uint32` helper.
+- **Bounds facts don't follow a hoisted check into a loop**:
+  `if base + words > v.length { return }` before `for k of 0 .. words` does
+  not prove `v.set(base + k, …)`, so the scrypt copy loops keep a per-word
+  guard.

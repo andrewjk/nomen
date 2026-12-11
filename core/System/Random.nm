@@ -6,8 +6,9 @@
 // clock — is safe to construct repeatedly in quick succession (e.g. one
 // per spawned task, all starting within the same microsecond).
 //
-// Not cryptographically secure; `below`/`range` have slight modulo bias
-// for very large bounds.
+// Not cryptographically secure: a few outputs reveal the state, and with it
+// every later value. Use `Crypto::SecureRandom` for keys, salts, nonces and
+// tokens. `below`/`range` have slight modulo bias for very large bounds.
 //
 //	var Random rng = Random()
 //	var uint64 roll = rng.below(6)          // 0..5
@@ -23,7 +24,9 @@
 /**
  * A fast pseudo-random number generator (splitmix64). `Random()` seeds itself from the
  * clock, so generators created back to back still give independent streams; pass a seed
- * for a reproducible sequence. Not cryptographically secure.
+ * for a reproducible sequence. Not cryptographically secure: its output can be predicted
+ * from a little of it, so never use it for keys, salts, nonces, tokens or passwords; use
+ * `Crypto::SecureRandom` for those.
  *
  * ```
  * var rng = Random()

@@ -14,6 +14,7 @@ Console.write_line("with newline")
 	test("Console read functions and platform", () => {
 		const input = `
 const line = Console.read_line()
+const pw = Console.read_password("Password: ")
 const c = Console.read_char()
 const p = Console.platform()
 `;

@@ -182,6 +182,30 @@ pub struct Console {
 	}
 
 	/**
+	 * Print `prompt`, then read one line from standard input without showing what is typed,
+	 * for passwords and other secrets. Returns the line without its newline, or null at end
+	 * of input.
+	 *
+	 * ```
+	 * const password = Console.read_password("Password: ") ?? ""
+	 * ```
+	 *
+	 * When standard input is a terminal, echo is off while the line is read and is turned
+	 * back on afterwards, also if the program is stopped with Ctrl-C. When it isn't a
+	 * terminal (a pipe or a file), the line is read as it is. A program started by
+	 * `curl … | sh` has the script as its standard input, so the script should run it with
+	 * `< /dev/tty`.
+	 **/
+	// ConsoleOs.read_hidden_line returns "1" + the line, or "" at end of input.
+	pub func read_password = (view string prompt, out string?) {
+		const line = ConsoleOs.read_hidden_line(prompt)
+		if line.length == 0 {
+			return null
+		}
+		return line.substring(1, line.length)
+	}
+
+	/**
 	 * Read a single byte from standard input.
 	 **/
 	pub func read_char = (out char) {

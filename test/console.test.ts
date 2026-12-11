@@ -54,6 +54,28 @@ Console.write_line(line)
 	});
 });
 
+describe("Console.read_password", () => {
+	test("reads piped lines, then null at end of input", async () => {
+		const input = `
+const a = Console.read_password("Password: ")
+Console.write_line("[\\{a ?? "null"}]")
+const b = Console.read_password("Again: ")
+Console.write_line("[\\{b ?? "null"}]")
+const c = Console.read_password("More: ")
+Console.write_line("[\\{c ?? "null"}]")
+`;
+		const parsed = parse_with_imports(input, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "aarch64", platform: "macos", audit: true });
+		await check_output(
+			"console_read_password",
+			result,
+			"Password: [hunter2]\nAgain: []\nMore: [null]\n",
+			{ arch: "aarch64", audit: true, provideStdin: "hunter2\n\n" },
+		);
+	});
+});
+
 describe("Console.platform", () => {
 	test("returns the current target platform", async () => {
 		const input = `
