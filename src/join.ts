@@ -151,6 +151,10 @@ function gather_module_parent(
 	// program, the same way sibling gathering does.
 	const parent_path = path.dirname(folder_path);
 	if (parent_path === folder_path) return;
+	// A folder with its own package.jsonc is a project root: the folder above
+	// it is outside the project (a checkout's parent, a scratch dir), and its
+	// `.nm` files are someone else's.
+	if (fs.existsSync(path.join(folder_path, "package.jsonc"))) return;
 	let names: string[];
 	try {
 		names = fs.readdirSync(parent_path);

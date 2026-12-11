@@ -1320,13 +1320,6 @@ the System library and in user programs alike), and a local
 `const Array<int> x = [...]` is heap-allocated on every call. System::Term's
 character-width tables are string literals of hex records because of this.
 
-## The CLI picks up stray .nm files in ancestor folders
-
-`nomen run --in dir/main.nm` also compiles `.nm` files it finds in folders
-above `dir` (a scratch file in a parent folder broke unrelated builds with
-"'raw' blocks are reserved for the System library"). It should stop at the
-project root.
-
 ## Formatter: wrong indent after a multi-line string literal
 
 `nomen format` mis-indents the statement after a multi-line (continued)

@@ -249,6 +249,25 @@ test("join for a program skips main-bearing parent files but keeps the rest", ()
 	}
 });
 
+test("join stops at a project root: the folder above package.jsonc is outside", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-projroot-"));
+	try {
+		fs.writeFileSync(path.join(root, "stray.nm"), "pub func stray_helper = () {}\n");
+		fs.mkdirSync(path.join(root, "app"));
+		fs.writeFileSync(path.join(root, "app", "package.jsonc"), '{ "name": "App" }\n');
+		fs.writeFileSync(
+			path.join(root, "app", "main.nm"),
+			'import System\npub func main = (Init init) {\n\tConsole.write_line("hi")\n}\n',
+		);
+
+		const input = join(path.join(root, "app", "main.nm"), undefined);
+		expect(input).toContain('Console.write_line("hi")');
+		expect(input).not.toContain("stray_helper");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("join keeps a sibling whose strings or comments mention func main", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-join-strmain-"));
 	try {
