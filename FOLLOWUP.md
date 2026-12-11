@@ -1325,6 +1325,6 @@ didn't build; they could become `const Array<int>` globals now.
 - Canvas and TerminalView have iOS stubs only.
 - Canvas keyboard input has no IME / dead-key composition (no
   NSTextInputClient): keys arrive as AppKit's `characters`.
-- TerminalView has no mouse reporting to programs (DECSET 1000/1002/1006 are
-  tracked by Term but not sent), no URL detection, no reflow on resize, and
-  no blinking cursor.
+- TerminalView has no URL detection, no reflow on resize, and no blinking
+  cursor. Mouse reporting covers presses, drags and the wheel; mode 1003's
+  motion without a button isn't sent (Canvas has no hover events).

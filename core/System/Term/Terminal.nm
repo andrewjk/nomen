@@ -2460,4 +2460,69 @@ pub mv struct Terminal {
 		body = body.replace_all("\x1b", "")
 		return "\x1b[200~" + body + "\x1b[201~"
 	}
+
+	/**
+	 * The bytes that report a mouse event to the program, or "" when its mouse mode
+	 * (`mouse_mode`) doesn't ask for this one. `action` is `MOUSE_PRESS`, `MOUSE_RELEASE`
+	 * or `MOUSE_DRAG`; `button` is 0 left, 1 middle, 2 right, 64 wheel up or 65 wheel
+	 * down; `col` and `row` count from 0 at the top left of the screen; `mods` is a sum of
+	 * `MOD_SHIFT`, `MOD_ALT` and `MOD_CTRL`. Follows xterm: the SGR form (`ESC [ < b ; x ;
+	 * y M`) once the program turned on mode 1006, else the classic `ESC [ M` bytes, whose
+	 * positions stop at 223.
+	 **/
+	pub func encode_mouse = (self, int action, int button, int col, int row, int mods, out string) {
+		if self.mouse == 0 {
+			return ""
+		}
+		if action == MOUSE_DRAG && self.mouse == 1000 {
+			return ""
+		}
+		var code = button
+		if action == MOUSE_DRAG {
+			code += 32
+		}
+		if (mods & MOD_SHIFT) != 0 {
+			code += 4
+		}
+		if (mods & MOD_ALT) != 0 {
+			code += 8
+		}
+		if (mods & MOD_CTRL) != 0 {
+			code += 16
+		}
+		var x = col
+		var y = row
+		if x < 0 {
+			x = 0
+		}
+		if y < 0 {
+			y = 0
+		}
+		var sb = StringBuilder()
+		sb.append_char(27 as char)
+		if self.mouse_sgr {
+			sb.append_string_view("[<\{code};\{x + 1};\{y + 1}")
+			if action == MOUSE_RELEASE {
+				sb.append_char('m')
+			} else {
+				sb.append_char('M')
+			}
+			return sb.to_string()
+		}
+		// The classic form can't say which button came up.
+		if action == MOUSE_RELEASE {
+			code = 3 + (code & 28)
+		}
+		if x > 222 {
+			x = 222
+		}
+		if y > 222 {
+			y = 222
+		}
+		sb.append_string_view("[M")
+		sb.append_char((32 + code) as char)
+		sb.append_char((33 + x) as char)
+		sb.append_char((33 + y) as char)
+		return sb.to_string()
+	}
 }

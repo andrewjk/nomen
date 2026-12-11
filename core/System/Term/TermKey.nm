@@ -14,6 +14,21 @@ pub const MOD_ALT = 2
 pub const MOD_CTRL = 4
 
 /**
+ * A mouse button going down, for `Terminal.encode_mouse` (wheel steps are presses too).
+ **/
+pub const MOUSE_PRESS = 0
+
+/**
+ * A mouse button coming up, for `Terminal.encode_mouse`.
+ **/
+pub const MOUSE_RELEASE = 1
+
+/**
+ * The mouse moving with a button held, for `Terminal.encode_mouse`.
+ **/
+pub const MOUSE_DRAG = 2
+
+/**
  * A key `Terminal.encode_key` turns into the bytes a terminal program expects
  *
  * `text` is an ordinary key that types characters (letters, digits, punctuation, space):

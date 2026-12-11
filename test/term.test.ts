@@ -528,6 +528,24 @@ Console.write(esc(t.encode_paste("x\\x1b[201~y\\n").replace_all("\\r", "CR")))
 `,
 		expected: "aCRbCRc ^[[200~x[201~yCR^[[201~",
 	},
+	{
+		name: "mouse",
+		source: `
+var t = Terminal(10, 5, 0)
+Console.write("\\{t.encode_mouse(MOUSE_PRESS, 0, 1, 2, 0).length} ")
+t.feed("\\x1b[?1000h")
+Console.write(esc(t.encode_mouse(MOUSE_PRESS, 1, 3, 4, 0)) + " ")
+Console.write(esc(t.encode_mouse(MOUSE_RELEASE, 1, 3, 4, 0)) + " ")
+Console.write("\\{t.encode_mouse(MOUSE_DRAG, 0, 3, 4, 0).length} ")
+t.feed("\\x1b[?1002h\\x1b[?1006h")
+Console.write(esc(t.encode_mouse(MOUSE_DRAG, 0, 3, 4, MOD_CTRL)) + " ")
+Console.write(esc(t.encode_mouse(MOUSE_RELEASE, 2, 3, 4, 0)) + " ")
+Console.write(esc(t.encode_mouse(MOUSE_PRESS, 64, 0, 0, MOD_SHIFT)) + " ")
+t.feed("\\x1b[?1002l")
+Console.write("\\{t.mouse_mode()}")
+`,
+		expected: "0 ^[[M!$% ^[[M#$% 0 ^[[<48;4;5M ^[[<2;4;5m ^[[<68;1;1M 0",
+	},
 ];
 
 /** Cases whose input or output is non-ASCII (native backends only). */

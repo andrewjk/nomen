@@ -942,7 +942,10 @@ xterm does (`Terminal.encode_key` / `encode_paste`, bracketed paste when
 the program asks) and wait in `take_output()` with the terminal's replies to
 the program's queries. Drag selects (double-click a word, triple-click a
 line), the wheel scrolls back (on the alternate screen it sends arrow keys
-instead), Command-C/V copy and paste, Command-K clears the scrollback.
+instead), Command-C/V copy and paste, Command-K clears the scrollback. A
+program that turns on mouse reporting (modes 1000/1002/1003, SGR 1006) gets
+the clicks, drags and wheel instead, encoded by `Terminal.encode_mouse`;
+holding Shift still selects.
 Colors, the palette, the font and the cursor style are settable, and
 `take_title_changed()` / `take_bell()` report what the program asked for.
 

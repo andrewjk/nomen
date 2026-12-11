@@ -12,6 +12,8 @@ scrolled 3
 typed 0 [y]
 cleared 0 []
 alt [^[[A^[[A]
+mouse [^[[<0;5;2M^[[<48;8;2M^[[<0;8;2m] [hello]
+wheel true 2
 paste [^[[200~hi^[[201~]
 title true Shell false bell true false
 reply [^[[12;1R]

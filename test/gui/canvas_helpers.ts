@@ -38,6 +38,10 @@ func send_key = (uint64 target, int code, int flags, int unicode) {
 }
 
 func send_mouse = (uint64 target, int kind, float x, float y, int clicks) {
+	send_mouse_with(target, kind, x, y, clicks, 0x20000)
+}
+
+func send_mouse_with = (uint64 target, int kind, float x, float y, int clicks, int mods) {
 	#if META.arch == "c" && META.platform == "macos" {
 		#raw {
 			const char *sel = kind == 1 ? "mouseDown:" : kind == 6 ? "mouseDragged:" : "mouseUp:";
@@ -46,7 +50,7 @@ func send_mouse = (uint64 target, int kind, float x, float y, int clicks) {
 			id evt = ((id(*)(id, SEL, unsigned long, NSPoint, unsigned long, double, long, id, long, long, float))objc_msgSend)(
 				(id)objc_getClass("NSEvent"),
 				sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
-				(unsigned long)kind, at, 0x20000UL, 0.0, 0L, nil, 0L, (long)clicks, 1.0f);
+				(unsigned long)kind, at, (unsigned long)mods, 0.0, 0L, nil, 0L, (long)clicks, 1.0f);
 			((void(*)(id, SEL, id))objc_msgSend)((id)target, sel_registerName(sel), evt);
 		}
 	}
@@ -58,7 +62,7 @@ func send_mouse = (uint64 target, int kind, float x, float y, int clicks) {
 			id evt = ((id(*)(id, SEL, unsigned long, NSPoint, unsigned long, double, long, id, long, long, float))objc_msgSend)(
 				(id)objc_getClass("NSEvent"),
 				sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
-				(unsigned long)kind, at, 0x20000UL, 0.0, 0L, nil, 0L, (long)clicks, 1.0f);
+				(unsigned long)kind, at, (unsigned long)mods, 0.0, 0L, nil, 0L, (long)clicks, 1.0f);
 			((void(*)(id, SEL, id))objc_msgSend)((id)target, sel_registerName(sel), evt);
 		}
 	}

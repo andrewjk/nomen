@@ -15,6 +15,8 @@ import System::Term
  *
  * Command-C copies the selection, Command-V pastes, and Command-K clears the scrollback.
  * Drag to select (double-click for a word, triple-click for a line); scroll to look back.
+ * A program that asks for the mouse gets the clicks, drags and wheel instead; hold Shift
+ * to select.
  **/
 // Rows are drawn as runs of cells that share a look: one fill for the run's
 // background, one draw_text for its characters (the font pins each to the
@@ -86,6 +88,17 @@ pub mv struct TerminalView: Control {
 	 * Whether the mouse is down making a selection (internal).
 	 **/
 	internal var selecting = false
+	/**
+	 * The button whose press went to the program (0 left, 1 middle, 2 right), or -1
+	 * (internal).
+	 **/
+	internal var report_button = -1
+	/**
+	 * The cell the last reported mouse event was in, so a drag reports each cell once
+	 * (internal).
+	 **/
+	internal var report_col = -1
+	internal var report_row = -1
 	/**
 	 * How the selection grows: 1 by character, 2 by word, 3 by line (internal).
 	 **/
@@ -467,16 +480,24 @@ pub mv struct TerminalView: Control {
 					self.key(ev)
 				}
 				case ev.kind == CANVAS_SCROLL {
-					self.wheel(ev.dy)
+					if !self.report_wheel(ev) {
+						self.wheel(ev.dy)
+					}
 				}
 				case ev.kind == CANVAS_MOUSE_DOWN {
-					self.mouse_down(ev)
+					if !self.report_mouse(ev, MOUSE_PRESS) {
+						self.mouse_down(ev)
+					}
 				}
 				case ev.kind == CANVAS_MOUSE_DRAG {
-					self.mouse_drag(ev)
+					if !self.report_mouse(ev, MOUSE_DRAG) {
+						self.mouse_drag(ev)
+					}
 				}
 				case ev.kind == CANVAS_MOUSE_UP {
-					self.selecting = false
+					if !self.report_mouse(ev, MOUSE_RELEASE) {
+						self.selecting = false
+					}
 				}
 				case _ {
 				}
@@ -685,6 +706,118 @@ pub mv struct TerminalView: Control {
 		self.point_col = self.col_at(ev.x)
 		self.sel_on = true
 		self.redraw_all = true
+	}
+
+	// ── Mouse reporting ──
+
+	/**
+	 * Whether mouse events go to the program (internal): it asked for them, the view
+	 * shows the screen rather than the scrollback, and Shift isn't held (Shift keeps
+	 * selecting text, as in other terminals).
+	 **/
+	internal func reports_mouse = (self, CanvasEvent ev, out bool) {
+		return self.term.mouse_mode() != 0 && self.scroll == 0 && (ev.modifiers & 0x20000) == 0
+	}
+
+	/**
+	 * The modifiers of `ev` as `Terminal.encode_mouse` takes them (internal).
+	 **/
+	internal func mouse_mods = (self, CanvasEvent ev, out int) {
+		var mods = 0
+		if (ev.modifiers & 0x40000) != 0 {
+			mods = mods | MOD_CTRL
+		}
+		if (ev.modifiers & 0x80000) != 0 {
+			mods = mods | MOD_ALT
+		}
+		return mods
+	}
+
+	/**
+	 * The screen row at `y` points (internal).
+	 **/
+	internal func row_at = (self, float y, out int) {
+		var row = ((y - self.pad) / self.font.cell_height()) as int
+		if y < self.pad {
+			row = 0
+		}
+		if row >= self.term.rows() {
+			row = self.term.rows() - 1
+		}
+		return row
+	}
+
+	/**
+	 * Send a mouse press, drag or release to the program (internal). Returns false when
+	 * the view handles it instead. A press that went to the program takes its drags
+	 * and release with it.
+	 **/
+	internal func report_mouse = (ref self, CanvasEvent ev, int action, out bool) {
+		if action != MOUSE_PRESS && self.report_button < 0 {
+			return false
+		}
+		if action == MOUSE_PRESS {
+			if !self.reports_mouse(ev) {
+				return false
+			}
+			// AppKit numbers the buttons 1 left, 2 right, 3 middle; xterm 0, 2, 1.
+			var button = 0
+			if ev.button == 2 {
+				button = 2
+			}
+			if ev.button == 3 {
+				button = 1
+			}
+			self.report_button = button
+			if self.sel_on {
+				self.sel_on = false
+				self.redraw_all = true
+			}
+		}
+		const col = self.col_at(ev.x)
+		const row = self.row_at(ev.y)
+		if action == MOUSE_DRAG && col == self.report_col && row == self.report_row {
+			return true
+		}
+		self.report_col = col
+		self.report_row = row
+		const bytes = self.term.encode_mouse(
+			action,
+			self.report_button,
+			col,
+			row,
+			self.mouse_mods(ev),
+		)
+		self.output.append_string_view(bytes)
+		if action == MOUSE_RELEASE {
+			self.report_button = -1
+		}
+		return true
+	}
+
+	/**
+	 * Send a wheel or trackpad scroll to the program as wheel presses, one per line
+	 * (internal). Returns false when the view scrolls instead.
+	 **/
+	internal func report_wheel = (ref self, CanvasEvent ev, out bool) {
+		if !self.reports_mouse(ev) {
+			return false
+		}
+		self.scroll_rest += ev.dy / self.font.cell_height()
+		var lines = self.scroll_rest as int
+		self.scroll_rest -= lines as float
+		var button = 64
+		if lines < 0 {
+			button = 65
+			lines = -lines
+		}
+		const col = self.col_at(ev.x)
+		const row = self.row_at(ev.y)
+		const bytes = self.term.encode_mouse(MOUSE_PRESS, button, col, row, self.mouse_mods(ev))
+		while lines > 0; lines -= 1 {
+			self.output.append_string_view(bytes)
+		}
+		return true
 	}
 
 	/**

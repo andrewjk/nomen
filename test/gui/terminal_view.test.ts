@@ -92,6 +92,26 @@ pub func main = () {
 	send_scroll(tv.handle, 0, 32)
 	tv.update()
 	Console.write_line("alt [\\{shown(tv.take_output())}]")
+	// A program that asked for the mouse gets the press, each new cell of the
+	// drag, the release and the wheel; the view doesn't select.
+	tv.feed("\\x1b[?1002h\\x1b[?1006h\\x1b[2;1Hhello")
+	send_mouse_with(tv.handle, 1, 38.0, 28.0, 1, 0)
+	send_mouse_with(tv.handle, 6, 60.0, 28.0, 0, 0x40000)
+	send_mouse_with(tv.handle, 6, 62.0, 28.0, 0, 0)
+	send_mouse_with(tv.handle, 2, 62.0, 28.0, 0, 0)
+	// With Shift held the view selects as usual.
+	send_mouse(tv.handle, 1, 5.0, 28.0, 1)
+	send_mouse(tv.handle, 6, 38.0, 28.0, 0)
+	send_mouse(tv.handle, 2, 38.0, 28.0, 0)
+	tv.update()
+	Console.write_line("mouse [\\{shown(tv.take_output())}] [\\{tv.selection_text()}]")
+	// The wheel is reported where the real pointer is: check the button and count.
+	send_scroll(tv.handle, 0, 32)
+	tv.update()
+	const wheel = tv.take_output()
+	const ups = wheel.length - wheel.replace_all("\\x1b[<64;", "").length
+	Console.write_line("wheel \\{wheel.starts_with("\\x1b[<64;")} \\{ups / 6}")
+	tv.feed("\\x1b[?1002l")
 	tv.feed("\\x1b[?1049l\\x1b[?2004h")
 	tv.paste("hi")
 	Console.write_line("paste [\\{shown(tv.take_output())}]")
@@ -121,6 +141,8 @@ pub func main = () {
 			"typed 0 [y]\n" +
 			"cleared 0 []\n" +
 			"alt [^[[A^[[A]\n" +
+			"mouse [^[[<0;5;2M^[[<48;8;2M^[[<0;8;2m] [hello]\n" +
+			"wheel true 2\n" +
 			"paste [^[[200~hi^[[201~]\n" +
 			"title true Shell false bell true false\n" +
 			"reply [^[[12;1R]\n" +
