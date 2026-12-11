@@ -247,3 +247,40 @@ test("behavioral: spliced string params read the right pair (all backends)", asy
 		true,
 	);
 });
+
+// A spliced method returning a float leaves its result in d0; the return
+// label copies it to x0 too, as for an inlined free function (`m.kern()`
+// read the last field load's x0 — 7.5 — instead of `cell - advance`).
+// Splicing into main must not emit main's exit hook either.
+test("behavioral: a spliced float-returning method hands back its result", async () => {
+	const input = `
+import System
+
+struct Metrics {
+	var cell = 0.0
+	var advance = 0.0
+
+	pub func #init = (ref self {}, float cell, float advance) {
+		self.cell = cell
+		self.advance = advance
+	}
+
+	func kern = (self, out float) {
+		return self.cell - self.advance
+	}
+}
+
+func show = (float a, float b) {
+	Console.write_line("\\{a} \\{b}")
+}
+
+pub func main = () {
+	const m = Metrics(8.0, 7.5)
+	show(1.0, m.kern())
+	Console.write_line("\\{m.kern() * 4.0}")
+}
+`;
+	await build_and_check_output(input, "auto_method_inline_float_return", "1.0 0.5\n2.0\n", true, {
+		audit: true,
+	});
+});

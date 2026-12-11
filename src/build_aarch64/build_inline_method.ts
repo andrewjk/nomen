@@ -225,7 +225,19 @@ export default function build_inline_method(
 	const old_return_buffer_offset = status.return_buffer_stack_offset;
 	const old_function_return_type = status.function_return_type;
 	const old_inline_return_is_float = status.inline_return_is_float;
-	status.inline_return_is_float = false;
+	// The spliced body is a `func` block, but not main's: building it inside
+	// main must not emit main's exit hook (__nomen_daemon_exit) mid-body.
+	const old_entry_main_body = status.entry_main_body;
+	status.entry_main_body = false;
+	// A float result rides d0 at every spliced return (as it does for an
+	// inlined free function, below): the return label copies it to x0 too.
+	const method_rt = func.return_type;
+	status.inline_return_is_float =
+		!!method_rt &&
+		is_float_type(method_rt.name) &&
+		!method_rt.is_pointer &&
+		!method_rt.is_array &&
+		!method_rt.is_nullable;
 	const old_register_allocations = status.register_allocations;
 	// The site-allocation table joins the save/restore set: the splice
 	// clears it (the body must not read the caller's per-site register
@@ -523,6 +535,10 @@ export default function build_inline_method(
 		body.replaceAll(`b ${standalone_return_label}\n`, `b ${return_label}\n`);
 
 	emit_asm(status, `${return_label}:\n`);
+	// Every spliced return left a float result in d0; call sites read x0 or
+	// d0 as they would after a real call, so fill both (`m.kern()` read the
+	// last field load's x0 instead of `cell - advance`).
+	if (status.inline_return_is_float) emit_asm(status, `fmov x0, d0\n`);
 
 	for (let i = saved_stack_slots.length - 1; i >= 0; i--) {
 		emit_asm(status, `add sp, sp, #16\n`);
@@ -549,6 +565,7 @@ export default function build_inline_method(
 	status.return_buffer_stack_offset = old_return_buffer_offset;
 	status.function_return_type = old_function_return_type;
 	status.inline_return_is_float = old_inline_return_is_float;
+	status.entry_main_body = old_entry_main_body;
 	status.register_allocations = old_register_allocations;
 	status.nir_site_allocs = old_nir_site_allocs;
 	status.int_dest_hint = old_int_dest_hint;
@@ -598,6 +615,10 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	const old_return_buffer_offset = status.return_buffer_stack_offset;
 	const old_function_return_type = status.function_return_type;
 	const old_inline_return_is_float = status.inline_return_is_float;
+	// The spliced body is a `func` block, but not main's: building it inside
+	// main must not emit main's exit hook (__nomen_daemon_exit) mid-body.
+	const old_entry_main_body = status.entry_main_body;
+	status.entry_main_body = false;
 	const old_register_allocations = status.register_allocations;
 	// See build_inline_method: the site-allocation table joins the
 	// save/restore set (a leaked clear strips the rest of the enclosing
@@ -876,6 +897,7 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 	status.return_buffer_stack_offset = old_return_buffer_offset;
 	status.function_return_type = old_function_return_type;
 	status.inline_return_is_float = old_inline_return_is_float;
+	status.entry_main_body = old_entry_main_body;
 	status.register_allocations = old_register_allocations;
 	status.nir_site_allocs = old_nir_site_allocs;
 	status.int_dest_hint = old_int_dest_hint;
