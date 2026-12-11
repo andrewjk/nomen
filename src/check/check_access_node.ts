@@ -32,6 +32,7 @@ import {
 import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
+import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
 import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
 import { is_array_element_borrow } from "./utils/element_read_copy.ts";
@@ -1319,49 +1320,6 @@ export function check_access_function_node(
 	}
 
 	if (!func) {
-		// `Map`/`Set` `.copy()` with a class/trait key or value: the copy body
-		// composes member `.copy()` calls, and a class/trait member routes to
-		// `HandleBuffer`, which has no copy. The monomorphizer therefore skips
-		// cloning the body for such an instantiation (the clone would reference
-		// a nonexistent `<...>_copy`), so the call is rejected here with
-		// targeted guidance. Runs BEFORE the not-found fallback so the message
-		// names the hazard, not the missing method. (`List` runs its own
-		// shared-instance gate after resolution below — its copy always
-		// resolves.)
-		if (node.name === "copy" && node.params.length === 0) {
-			const container_is = (prefix: string): boolean =>
-				target_type.name === prefix ||
-				target_type.name.startsWith(`${prefix}_`) ||
-				!!struct?.name.startsWith(`${prefix}_`);
-			const container_args =
-				container_is("Map") || container_is("Set")
-					? (target_type.type_args ?? struct?.source_type_args)
-					: undefined;
-			if (
-				container_args?.some(
-					(arg) =>
-						arg.name &&
-						!is_box_type(arg.name, status.structs) &&
-						is_owning_ref_type(arg.name, status),
-				)
-			) {
-				const is_map = container_is("Map");
-				add_error(
-					status,
-					is_map
-						? "Map.copy() is not available when the key or value type is a class or trait — " +
-								"its store is a HandleBuffer with no copy, so the copy would share the stored " +
-								"instances (a double free). Keep one mv map and index into it, or rebuild the " +
-								"map with fresh instances."
-						: "Set.copy() is not available when the element type is a class or trait — " +
-								"its store is a HandleBuffer with no copy, so the copy would share the stored " +
-								"instances (a double free). Keep one mv set and index into it, or rebuild the " +
-								"set with fresh instances.",
-					node.start,
-				);
-				return false;
-			}
-		}
 		// Inside a derived trait-default body the position points at the
 		// library body, not the conformer — say what happened instead.
 		const in_derived =
@@ -1460,6 +1418,39 @@ export function check_access_function_node(
 					? (struct.generic_name ?? "")
 					: "";
 		const one_elem = !!container && container !== "Array";
+		// A container of several type arguments (`Map<K, V>`) copies each
+		// stored value: any argument that can't be copied blocks the copy.
+		const all_args = target_type.is_array
+			? undefined
+			: (target_type.type_args ?? struct?.source_type_args);
+		const container_name =
+			target_type.type_args?.length && !target_type.is_array
+				? target_type.name
+				: (struct?.generic_name ?? "");
+		if (!ret_is_array && all_args && all_args.length > 1 && container_name) {
+			const blocked = all_args.find((a) => {
+				const stored =
+					a.name && type_arg_needs_wrapper(container_name, a)
+						? wrap_type_arg(container_name, a, status).name
+						: a.type_args?.length
+							? mono_type_name(a)
+							: a.name;
+				return type_arg_blocks_copy(a.name, status, stored);
+			});
+			if (blocked) {
+				const shown_args = all_args.map((a) => type_name(a)).join(", ");
+				const shown_arg = type_name(blocked);
+				add_error(
+					status,
+					`${container_name}<${shown_args}>.${node.name}() would share the stored ${shown_arg} instances between ` +
+						`the source and the copy — each frees them on destroy (a double free). ` +
+						`Nomen has no auto-clone: keep one mv ${container_name} and index into it, ` +
+						`or rebuild it with fresh instances.`,
+					node.start,
+				);
+				return false;
+			}
+		}
 		const elem_arg = one_elem ? target_type.type_args?.[0] : undefined;
 		const source_arg = one_elem && !elem_arg ? struct?.source_type_args?.[0] : undefined;
 		// A nullable or array element instantiates the container on its

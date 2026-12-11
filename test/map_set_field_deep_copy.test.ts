@@ -117,10 +117,9 @@ pub func main = (Init init) {
 		// expected noise — the rejection is the FIRST error.
 		expect(parsed.errors.length).toBeGreaterThan(0);
 		expect(parsed.errors[0].message).toBe(
-			"Map.copy() is not available when the key or value type is a class or trait — " +
-				"its store is a HandleBuffer with no copy, so the copy would share the stored " +
-				"instances (a double free). Keep one mv map and index into it, or rebuild the " +
-				"map with fresh instances.",
+			"Map<string, Animal>.copy() would share the stored Animal instances between the source " +
+				"and the copy — each frees them on destroy (a double free). Nomen has no auto-clone: " +
+				"keep one mv Map and index into it, or rebuild it with fresh instances.",
 		);
 	});
 

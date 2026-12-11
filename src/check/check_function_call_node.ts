@@ -40,6 +40,7 @@ import {
 	substitute_generic_constructs,
 	substitute_pragma_iterables,
 } from "./utils/comptime.ts";
+import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
 import {
 	monomorphize_enum,
@@ -938,39 +939,21 @@ export function monomorphize(
 	status.types.push(mono_name);
 
 	const cloned_methods: FunctionNode[] = [];
-	// A library `copy` composes member `.copy()` calls (`Map`/`Set` copy their
-	// Buffer members). For a class/trait instantiation the member routes to
-	// `HandleBuffer`, which has no copy — the clone would reference a
-	// nonexistent `<...>_copy`. Skipped per-method (same shape as the
-	// variadic-#init gate below); calling `.copy()` on such an instantiation
-	// is rejected at the call site with targeted guidance (check_access_node).
-	// `List` is NOT covered: its copy body compiles for every instantiation
-	// (`at`/`push` exist on all monos), and the List call-site gate needs the
-	// method to resolve so it can name the shared-instance hazard.
-	const is_map_or_set_generic = generic_struct.name === "Map" || generic_struct.name === "Set";
-	// A `Box<T>` member is the exception: HandleBuffer.copy clones its
-	// wrappers (T_BOX_OWNS), so the body compiles.
-	const has_ref_type_arg =
-		is_map_or_set_generic &&
-		flat_args.some(
-			(arg) =>
-				status.traits.some((tr) => tr.name === arg.name) ||
-				// A `Box<T>` member copies (`HandleBuffer.copy` clones each wrapper).
-				status.structs.some(
-					(s) => s.name === arg.name && s.is_class && !is_box_type(s.name, status.structs),
-				),
-		);
-	// Without its `copy` the instantiation doesn't deep-copy, so it isn't
-	// Copyable either. (The traits array is the template's: filter, don't
-	// splice.)
-	const copyable_at = has_ref_type_arg ? mono_struct.traits.indexOf("Copyable") : -1;
+	// An instantiation whose stored values can't be copied (an owning class
+	// or trait argument that isn't a `Box`, or an owning struct with no deep
+	// copy) keeps its `copy` method — calling it is rejected at the call
+	// site (check_access_node) — but isn't Copyable: the compiler must never
+	// call that copy on its own (an outer container's copy, a field copy).
+	// The traits array is the template's: filter, don't splice.
+	const copyable_at = flat_args.some((arg) => type_arg_blocks_copy(arg.name, status))
+		? mono_struct.traits.indexOf("Copyable")
+		: -1;
 	if (copyable_at >= 0) {
 		mono_struct.traits = mono_struct.traits.filter((_, i) => i !== copyable_at);
 		mono_struct.trait_args = mono_struct.trait_args.filter((_, i) => i !== copyable_at);
 	}
 	for (const func of generic_struct.functions) {
 		if (func.name === "#init") continue;
-		if (func.name === "copy" && has_ref_type_arg) continue;
 		const cloned = clone_node(func) as FunctionNode;
 		substitute_raw_types(
 			cloned,

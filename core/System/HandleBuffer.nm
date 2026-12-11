@@ -406,7 +406,8 @@ pub mv struct HandleBuffer<T>: Copyable {
 	/**
 	 * A new buffer of the same capacity, holding a clone of every `Box<T>` in this one
 	 * (empty slots stay empty). Only `Box<T>` elements can be copied: other class and
-	 * trait instances have no clone, and the checker rejects the call.
+	 * trait instances have no clone, and the checker rejects a container copy that
+	 * would reach here for them.
 	 **/
 	// `Map.copy()` / `Set.copy()` copy their members through here when a key,
 	// value or element is a `Box<T>`. Each slot gets a fresh wrapper with its
