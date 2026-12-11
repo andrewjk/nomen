@@ -726,9 +726,13 @@ function forward_statement(host: StructNode, field: string): AccessNode {
 }
 
 /**
- * The element struct a `List<Row>` field dispatches to, when the field is a
- * forwardable dynamic tree (either spelling of the mono). Containers of
- * trait/erased elements stay B5 territory — concrete rows only.
+ * The element struct a container field dispatches to (`List<Row>`,
+ * `StableList<Row>`), when the field is a forwardable dynamic tree: its type
+ * is an `Indexable<T>` that is also `SlotBorrowable<T>`, so the loop's
+ * `ref row = self.rows.at(i)` binds each element in place. Either spelling
+ * of the mono.
+ * Containers of trait/erased elements stay B5 territory — concrete rows
+ * only.
  */
 function forwardable_list_element(
 	field: { type: Type },
@@ -736,13 +740,19 @@ function forwardable_list_element(
 ): StructNode | undefined {
 	const t = field.type;
 	if (t.is_ref || t.is_view || t.is_array || t.is_nullable) return undefined;
-	let elem_name: string | undefined;
-	if (t.name === "List" && t.type_args?.length === 1) {
-		elem_name = t.type_args[0].name;
-	} else if (t.name.startsWith("List_")) {
-		const mono = status.structs.find((s) => s.name === t.name && s.source_type_args?.length);
-		elem_name = mono?.source_type_args?.[0]?.name;
+	const container = t.type_args?.length
+		? status.structs.find((s) => s.name === t.name && s.is_generic)
+		: status.structs.find((s) => s.name === t.name && !s.is_generic);
+	if (
+		!container ||
+		!container.traits.includes("Indexable") ||
+		!container.traits.includes("SlotBorrowable")
+	) {
+		return undefined;
 	}
+	const args = t.type_args?.length ? t.type_args : container.source_type_args;
+	if (args?.length !== 1) return undefined;
+	const elem_name = args[0].name;
 	if (!elem_name) return undefined;
 	// The element must be a concrete registered struct (a row composite —
 	// never a trait handle or a primitive).
@@ -750,7 +760,7 @@ function forwardable_list_element(
 }
 
 /**
- * The dynamic-tree dispatch body for one `List<Row>` field (docs/HANDLERS.md
+ * The dynamic-tree dispatch body for one container field (docs/HANDLERS.md
  * Stage 4):
  *
  * ```
