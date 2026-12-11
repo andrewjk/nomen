@@ -392,6 +392,53 @@ pub func main = () {
 		expect(errors).toEqual([]);
 	});
 
+	test("waiting while a lock is held warns", () => {
+		const source = `import System
+
+func work = (out int) {
+	return 1
+}
+
+pub func main = () {
+	const jobs = Locked(List<int>())
+	const mu = Mutex()
+	const ch = Channel<int>()
+	ch.send(1)
+	async {
+		var t = Thread(work()).start()
+		with(jobs) (ref q) {
+			q.push(ch.receive() !! 0)
+			q.push(t.result() !! 0)
+			Time.sleep_ms(1)
+			const func () later = func () {
+				Time.sleep_ms(1)
+			}
+			later()
+		}
+	}
+	with(mu) {
+		for v of ch {
+			Console.write_line("\\{v}")
+		}
+	}
+	Console.write_line("\\{ch.receive() !! 0}")
+}
+`;
+		const parsed = parse(source, system);
+		expect(parsed.errors).toEqual([]);
+		const tail =
+			"every other task that needs the lock waits too; copy what you need out and wait after the 'with' block";
+		const warnings = (parsed.warnings ?? [])
+			.filter((w) => w.message.includes("is locked"))
+			.map((w) => `${source.slice(0, w.start).split("\n").length}: ${w.message}`);
+		expect(warnings).toEqual([
+			`15: 'receive' waits while 'jobs' is locked — ${tail}`,
+			`16: 'result' waits while 'jobs' is locked — ${tail}`,
+			`17: 'Time.sleep_ms' waits while 'jobs' is locked — ${tail}`,
+			`25: 'receive' waits while 'mu' is locked — ${tail}`,
+		]);
+	});
+
 	test("the target must be a variable or field", () => {
 		const errors = errors_of(`import System
 

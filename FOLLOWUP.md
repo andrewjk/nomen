@@ -32,22 +32,6 @@ this may stay rejected permanently if R doesn't need it.
   box (and a use as a bare value re-runs the constructor). Fine for
   constants; revisit if root-scope trait bindings need identity.
 
-## `Locked<T>` / `with` — what's left
-
-`Locked<T>` (core/System/Locked.nm) and the `with(x) (ref v) { … }` /
-`with(mu) { … }` blocks shipped (SPEC, "Mutex" and "Locked"). `Shared<T>`
-was dropped: `Locked<T>` is the lock and the slot in one type. The parser
-lowers `with` to a `MutexHold` guard declaration (its `#destroy` unlocks)
-plus a slot `ref` to the value, so every exit releases the lock. Left:
-
-- Maybe: a warning for parking (a `Channel.receive`, a `Task.result`)
-  while holding the lock.
-
-Decided against: a read-only snapshot form (`with(x) (T v)`, a copy taken
-under the lock). Copying out explicitly says the same thing in one more
-line — `with(jobs) (ref q) { copy = q.copy() }`, or `return q.copy()`
-from a helper.
-
 ## `for ref x of` over user Enumerables
 
 `for ref x of xs` and `ref x = xs.at(i)` bind the slot in place on the

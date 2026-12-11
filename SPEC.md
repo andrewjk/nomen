@@ -5664,7 +5664,10 @@ with(jobs) (ref q) {
 `Mutex` does. A struct can hold one as a field and lock it from its methods
 (`with(self.balance) (ref b) { … }`). The `with` target must be a variable
 or a field. Taking a lock that an enclosing `with` already holds is a
-compile error, because it would deadlock.
+compile error, because it would deadlock. Waiting inside a `with` body — a
+channel `receive`, a task's `result` or `wait`, a `sleep_ms` — is a
+warning: the lock stays held while the task waits, so every other task that
+needs it waits too.
 
 Anything that points into the value — the binding, an element borrowed from
 it, a `view` of its text — stays inside the block: it can't be returned

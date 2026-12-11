@@ -22,6 +22,7 @@ import {
 	drop_ref_self_quick_fix,
 	field_set_quick_fix,
 } from "./utils/field_effects.ts";
+import find_parking_under_lock from "./utils/lock_parking.ts";
 import { is_owning_struct_value_type } from "./utils/ownership.ts";
 import type QuickFix from "./utils/QuickFix.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -65,6 +66,12 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 	for (const { loop, sleeps } of find_uncancellable_loops(root, status)) {
 		const message = sleeps ? UNCANCELLABLE_SLEEP_LOOP_MESSAGE : UNCANCELLABLE_LOOP_MESSAGE;
 		add_warning(status, message, loop.start);
+	}
+
+	// A call that waits (a channel receive, a task result, a sleep) inside a
+	// `with` body: the lock stays held the whole time (utils/lock_parking.ts).
+	for (const { start, message } of find_parking_under_lock(root, status)) {
+		add_warning(status, message, start);
 	}
 
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every
