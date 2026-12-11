@@ -238,7 +238,10 @@ export function emit_method_body_from_nir(func: FunctionNode, status: BuildStatu
 			child.node_type !== "enum" &&
 			child.node_type !== "bitset"
 		) {
-			emit_allocations(child, status);
+			// A while statement re-evaluates its own condition temps inside
+			// the loop (see build_block_node): a pre-loop emission would
+			// freeze `while xs.at_or(start + n, …)` at its first value.
+			if (child.node_type !== "while") emit_allocations(child, status);
 			emit_stmt_from_nir(child, index, func.statements, status);
 		}
 	}

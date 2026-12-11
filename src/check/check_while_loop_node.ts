@@ -24,6 +24,16 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
 
 	check_node(while_loop.condition, while_status);
+	// Temps hoisted while checking the condition that promote_allocations
+	// didn't attach (a method call's arguments, `a && f(i + 1)`) belong to
+	// the condition: left in the status they would land on the while
+	// statement and be declared ONCE before the loop, freezing an argument
+	// like `start + count` at its first value.
+	if (while_status.allocations.length) {
+		while_loop.condition.allocations ??= [];
+		while_loop.condition.allocations.push(...while_status.allocations);
+		while_status.allocations.length = 0;
+	}
 	const condition_type = type_from_value_node(while_loop.condition, while_status);
 	const not_bool = bool_condition_error(condition_type, while_status.errors.length);
 	if (not_bool !== undefined) {

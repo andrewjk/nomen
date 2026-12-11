@@ -332,4 +332,43 @@ pub func main = (Init init) {
 			audit: true,
 		});
 	});
+
+	test("method call argument in a method body re-evaluates per iteration", async () => {
+		const input = `
+import System
+
+mv struct Flags {
+	mv List<bool> items = List<bool>()
+
+	func run_from = (self, int start, out int) {
+		var count = 0
+		while self.items.at_or(start + count, false) {
+			count += 1
+		}
+		return count
+	}
+}
+
+func trailing_zeros = (string digits, out int) {
+	var count = digits.length
+	while count > 1 && digits.char_code_at_or(count - 1, 0) == 48 {
+		count -= 1
+	}
+	return digits.length - count
+}
+
+pub func main = () {
+	var flags = Flags()
+	flags.items.push(true)
+	flags.items.push(true)
+	flags.items.push(true)
+	flags.items.push(false)
+	Console.write("\\{flags.run_from(0)} \\{flags.run_from(1)} \\{trailing_zeros("12000")}")
+}
+`;
+		await build_and_check_output(input, "while_method_arg_reeval", "3 2 3", true, {
+			audit: true,
+			js: true,
+		});
+	});
 });
