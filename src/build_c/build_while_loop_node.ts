@@ -133,12 +133,15 @@ export default function build_while_loop_node(
 					status.code += ` = 0`;
 				}
 				status.code += `;\n`;
-				// Register for loop-exit auto_free so the LAST value of an
-				// mv temp is reclaimed (mirrors the declaration path,
-				// which never registers view-typed declarations — a view's
-				// ptr aliases its source's storage and must not be freed).
+				// Register for auto_free in the ENCLOSING scope, where the
+				// declaration sits, so the LAST value of an mv temp is
+				// reclaimed once after the loop. (In the loop's own scope it
+				// was freed at the end of every pass without being cleared —
+				// the next re-evaluation freed it again — and a loop leaving
+				// through its condition leaked the final value.) A view's
+				// ptr aliases its source's storage and is never registered.
 				if (!decl.type?.is_view) {
-					status.scoped_declarations.push(decl);
+					old_scoped_declarations.push(decl);
 				}
 			} else {
 				build_node(alloc, status, true);

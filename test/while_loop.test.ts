@@ -372,3 +372,47 @@ pub func main = () {
 		});
 	});
 });
+
+// A string temp re-evaluated by the condition (the call's argument to
+// `is_word`) is freed before each re-store and once after the loop (C). It
+// was also auto-freed at the end of every pass without being cleared — the
+// next re-store freed it again — and the value the loop exited on leaked.
+// aarch64 still leaks one temp per check (FOLLOWUP.md), so it runs unaudited.
+test("a string temp in a re-evaluated condition is freed once per value", async () => {
+	const input = `
+import System
+
+func is_word = (view string text, out bool) {
+	return text.length > 0 && text != " "
+}
+
+mv struct Line {
+	mv text = "hello world foo"
+
+	func piece = (self, int start, int end, out string) {
+		return self.text.substring(start, end)
+	}
+
+	func word_start = (self, int at, out int) {
+		var col = at
+		while col > 0 && is_word(self.piece(col - 1, col)) {
+			col -= 1
+		}
+		return col
+	}
+}
+
+pub func main = () {
+	const l = Line()
+	Console.write_line("\\{l.word_start(9)} \\{l.word_start(3)}")
+}
+`;
+	await build_and_check_output(input, "while_cond_string_temp", "6 0\n", true, {
+		arches: ["c"],
+		js: true,
+	});
+	await build_and_check_output(input, "while_cond_string_temp", "6 0\n", true, {
+		arches: ["aarch64"],
+		audit: false,
+	});
+});
