@@ -899,6 +899,74 @@ pop / set — anything that may resize or displace the slab) invalidates it,
 and it dies with its binding. A `ptr T` return is a bare machine word on
 both backends, so the lowering is a pointer pass-through.
 
+## Custom drawing: Canvas, Font, Clipboard
+
+`Canvas` is a control you draw on yourself. Drawing goes into an offscreen
+bitmap at the window's scale (so `pixel(x, y)` can read it back, which is
+how the tests check it) and shows at the next `invalidate()` or
+`invalidate_rect(...)`. `clear`, `fill_rect` and `draw_text` take 0xRRGGBB
+colors; `draw_text` draws one line in a `Font`, bold and italic by named
+argument. `Font(name, size)` falls back to the system monospaced font when
+the name isn't installed, and `Font.monospace(size)` asks for it directly;
+`cell_width`, `cell_height` and `ascent` are whole-point cell metrics for
+monospaced grids (text drawn at x lands on the grid: kerning makes every
+glyph advance exactly one cell, and ligatures are off).
+
+Input queues on the canvas and `take_event(ref ev)` drains it: key presses
+(`CANVAS_KEY`, with the key code, modifiers, the typed `text` and
+`base_text`, the key without its modifiers), mouse down / drag / up (with
+the click count) and scrolling (`dx`/`dy` in points). A click makes the
+canvas the first responder; `focus()` does it from code. Command-C/V/A
+arrive as key events, so the owner decides what copy and paste mean;
+`Clipboard.read_text()` / `write_text(text)` are the plain-text pasteboard.
+A resize keeps the old pixels at the top left and sets `take_resized()`.
+
+## Waiting loops: wait_for_events, watch_fd, wake
+
+A manual loop normally polls: `process_events` returns at once, so the loop
+spins at 100% CPU unless it sleeps. `win.wait_for_events(max_ms)` makes
+every later `process_events` wait until something happens: an event, the
+time limit (-1 for none), `Window.wake()` (safe from any thread), or input
+on a file descriptor given to `win.watch_fd(fd)` (a pty, a socket, a
+pipe). `run_continuously()` goes back to polling. `key_text()` /
+`key_base_text()` give the last pumped key's characters for windows that
+don't use a Canvas.
+
+## TerminalView
+
+`TerminalView` puts a `System::Term` terminal on a Canvas: it draws runs of
+same-looking cells, the cursor (block, bar or underline; hollow without the
+keyboard), inverse and dim text, and the selection, and redraws only the
+rows the terminal reports changed. Keys and pastes are encoded the way
+xterm does (`Terminal.encode_key` / `encode_paste`, bracketed paste when
+the program asks) and wait in `take_output()` with the terminal's replies to
+the program's queries. Drag selects (double-click a word, triple-click a
+line), the wheel scrolls back (on the alternate screen it sends arrow keys
+instead), Command-C/V copy and paste, Command-K clears the scrollback.
+Colors, the palette, the font and the cursor style are settable, and
+`take_title_changed()` / `take_bell()` report what the program asked for.
+
+`update()` handles the frame's input, fits the rows and columns to the view
+and draws. To run a program, start it on a pty and call `run_pty` instead:
+it reads the pty (a bounded amount per frame), updates, writes what was
+typed, and resizes the pty when the grid changes. demos/terminal runs your
+shell this way:
+
+```
+var term = TerminalView(win)
+var p = Process("/bin/zsh", ["-l"])
+var shell = p.spawn_pty(80, 24) !! return
+win.watch_fd(shell.master_fd())
+win.wait_for_events()
+win.show()
+var running = true
+while running && win.is_visible() {
+	var _ = Window.process_events()
+	term.set_frame(0, 0, win.content_width(), win.content_height())
+	running = term.run_pty(ref shell)
+}
+```
+
 ## Invalidation & incremental relayout
 
 Each control has a `dirty` flag and a reference to its parent (via `parent_of`

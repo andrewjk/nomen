@@ -1,0 +1,3 @@
+open false step 2
+rows [12 50] [ok] [got:ok]
+exit 0

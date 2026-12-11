@@ -1,0 +1,18 @@
+grid 50x12
+rows [AB plain] [hello world foo]
+red true true
+hollow true true
+block true
+drag [hello] true
+word [world]
+line [AB plain]
+lines [plain|hello]
+keys [x^M^[[A^C] []
+scrolled 3
+typed 0 [y]
+cleared 0 []
+alt [^[[A^[[A]
+paste [^[[200~hi^[[201~]
+title true Shell false bell true false
+reply [^[[12;1R]
+resized 30x6

@@ -109,6 +109,18 @@ variable, matches `ProcessError.not_found` for a missing program, and kills a
 `sleep 60` child (exit code 137). Run it with `nomen run` from
 `demos/process`; it behaves the same on the aarch64, C and JS backends.
 
+## Terminal
+
+A terminal window running your login shell (`$SHELL -l`). The shell runs on a
+pseudo-terminal (`Process.spawn_pty`) and a `TerminalView` fills the window:
+it shows what the shell writes, sends what you type (Option works as Meta),
+and keeps the pty's size in step when you resize the window. The loop waits
+instead of polling — `watch_fd` wakes it when the shell writes and
+`wait_for_events` sleeps until then — so an idle terminal uses no CPU. Copy
+and paste with Command-C/V, scroll back with the wheel, clear the scrollback
+with Command-K; the window title follows the one the shell sets. macOS only
+(native backends).
+
 ## HTTP Server
 
 A tiny HTTP/1.1 server (no GUI) on `System::Stream::HttpServer`: static files

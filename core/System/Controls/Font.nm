@@ -1,0 +1,236 @@
+/**
+ * A font for drawing text on a `Canvas`, with its bold, italic and bold-italic faces
+ *
+ * `Font("Menlo", 13)` loads a font by name and falls back to the system monospaced font when
+ * the name isn't installed; `Font.monospace(13)` asks for the system monospaced font
+ * directly. Its cell size (`cell_width`, `cell_height`) is the grid a monospaced font lays
+ * text out on, in points: `Canvas.draw_text` pins every character to that width.
+ **/
+// The native font objects are retained for the life of the process: AppKit
+// caches fonts anyway, and a plain (copyable) struct can't release them.
+pub struct Font {
+	/**
+	 * The regular face's native handle (internal).
+	 **/
+	internal var uint64 regular = 0
+	/**
+	 * The bold face's native handle (internal).
+	 **/
+	internal var uint64 bold = 0
+	/**
+	 * The italic face's native handle (internal).
+	 **/
+	internal var uint64 italic = 0
+	/**
+	 * The bold-italic face's native handle (internal).
+	 **/
+	internal var uint64 bold_italic = 0
+	/**
+	 * The point size the font was asked for (internal).
+	 **/
+	internal var point_size = 0.0
+	/**
+	 * One character cell's width in points, rounded up to a whole point (internal).
+	 **/
+	internal var cell_w = 0.0
+	/**
+	 * One line's height in points, rounded up to a whole point (internal).
+	 **/
+	internal var cell_h = 0.0
+	/**
+	 * The distance from a cell's top to the baseline, in points (internal).
+	 **/
+	internal var ascent_pt = 0.0
+	/**
+	 * The regular face's own advance per character, in points (internal).
+	 **/
+	internal var advance = 0.0
+
+	/**
+	 * The font called `name` at `size` points, or the system monospaced font when no font
+	 * has that name.
+	 **/
+	pub func #init = (ref self {}, string name, float size) {
+		self.point_size = size
+		self.regular = Font.load(name, size, 0)
+		self.bold = Font.load(name, size, 2)
+		self.italic = Font.load(name, size, 1)
+		self.bold_italic = Font.load(name, size, 3)
+		self.cell_w = Font.metric(self.regular, 0)
+		self.cell_h = Font.metric(self.regular, 1)
+		self.ascent_pt = Font.metric(self.regular, 2)
+		self.advance = Font.metric(self.regular, 3)
+	}
+
+	/**
+	 * The system monospaced font at `size` points.
+	 **/
+	pub func monospace = (float size, out Font) {
+		return Font("", size)
+	}
+
+	/**
+	 * One character cell's width, in points.
+	 **/
+	pub func cell_width = (self, out float) {
+		return self.cell_w
+	}
+
+	/**
+	 * One line's height, in points.
+	 **/
+	pub func cell_height = (self, out float) {
+		return self.cell_h
+	}
+
+	/**
+	 * The distance from the top of a line to its baseline, in points.
+	 **/
+	pub func ascent = (self, out float) {
+		return self.ascent_pt
+	}
+
+	/**
+	 * The point size the font was made with.
+	 **/
+	pub func size = (self, out float) {
+		return self.point_size
+	}
+
+	/**
+	 * The native face for `bold` and `italic` (internal).
+	 **/
+	internal func face = (self, bool bold, bool italic, out uint64) {
+		if bold && italic {
+			return self.bold_italic
+		}
+		if bold {
+			return self.bold
+		}
+		if italic {
+			return self.italic
+		}
+		return self.regular
+	}
+
+	/**
+	 * The spacing to add after each character so it fills its cell (internal).
+	 **/
+	internal func kern = (self, out float) {
+		return self.cell_w - self.advance
+	}
+
+	/**
+	 * Load `name` at `size` with `traits` (1 italic, 2 bold) as a retained native font
+	 * (internal).
+	 **/
+	// Falls back to the system monospaced font when the name is empty or
+	// unknown, and to the plain face when the family has no such trait.
+	internal func load = (view string name, float size, int traits, out uint64) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					NSFont *f = nil;
+					if (name.len > 0) {
+						NSString *n = [[[NSString alloc] initWithBytes:name.ptr length:(NSUInteger)name.len
+							encoding:NSUTF8StringEncoding] autorelease];
+						if (n) f = [NSFont fontWithName:n size:size];
+					}
+					if (!f) f = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+					if (traits) {
+						NSFontTraitMask mask = 0;
+						if (traits & 1) mask |= NSItalicFontMask;
+						if (traits & 2) mask |= NSBoldFontMask;
+						NSFont *t = [[NSFontManager sharedFontManager] convertFont:f toHaveTrait:mask];
+						if (t) f = t;
+					}
+					return (uint64_t)[f retain];
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					NSFont *f = nil;
+					if (name.len > 0) {
+						NSString *n = [[[NSString alloc] initWithBytes:name.ptr length:(NSUInteger)name.len
+							encoding:NSUTF8StringEncoding] autorelease];
+						if (n) f = [NSFont fontWithName:n size:size];
+					}
+					if (!f) f = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+					if (traits) {
+						NSFontTraitMask mask = 0;
+						if (traits & 1) mask |= NSItalicFontMask;
+						if (traits & 2) mask |= NSBoldFontMask;
+						NSFont *t = [[NSFontManager sharedFontManager] convertFont:f toHaveTrait:mask];
+						if (t) f = t;
+					}
+					return (uint64_t)[f retain];
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				/* TODO: iOS (UIFont) */
+				(void)name; (void)size; (void)traits;
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				/* TODO: iOS (UIFont) */
+				(void)name; (void)size; (void)traits;
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * A metric of the native font `font` (internal): 0 cell width, 1 cell height, 2 ascent,
+	 * 3 the regular advance.
+	 **/
+	internal func metric = (uint64 font, int which, out float) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					NSFont *f = (NSFont *)font;
+					if (!f) return 0.0;
+					double advance = [@"M" sizeWithAttributes:@{ NSFontAttributeName: f }].width;
+					switch (which) {
+						case 0: return ceil(advance);
+						case 1: return ceil(f.ascender - f.descender + f.leading);
+						case 2: return f.ascender;
+						default: return advance;
+					}
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					NSFont *f = (NSFont *)font;
+					if (!f) return 0.0;
+					double advance = [@"M" sizeWithAttributes:@{ NSFontAttributeName: f }].width;
+					switch (which) {
+						case 0: return ceil(advance);
+						case 1: return ceil(f.ascender - f.descender + f.leading);
+						case 2: return f.ascender;
+						default: return advance;
+					}
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)font; (void)which;
+				return 0.0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)font; (void)which;
+				return 0.0;
+			}
+		}
+	}
+}

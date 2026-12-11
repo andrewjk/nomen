@@ -279,6 +279,69 @@ pub mv struct Window: Control {
 				int nomen_last_resized = 0;
 				int nomen_last_resize_w = 0;
 				int nomen_last_resize_h = 0;
+				// The waiting pump (Window.wait_for_events): 1 when each pump first waits
+				// for an event, and the most it waits in milliseconds (-1: no limit).
+				int nomen_wait_mode = 0;
+				long nomen_wait_ms = -1;
+				// The last key-down's text this pump, with and without the modifiers
+				// applied (NULL: no key-down). Zeroed by every pump; read by
+				// Window.key_text / key_base_text.
+				char *nomen_last_key_text = NULL;
+				char *nomen_last_key_base = NULL;
+				// End a waiting pump's wait: an application-defined event wakes
+				// nextEventMatchingMask (postEvent is safe from any thread).
+				static void nomen_post_wake(void) {
+					@autoreleasepool {
+						NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+							location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0
+							context:nil subtype:0x4E4D data1:0 data2:0];
+						[[NSApplication sharedApplication] postEvent:e atStart:NO];
+					}
+				}
+				// Watched file descriptors (Window.watch_fd): a run-loop source each, whose
+				// read callback wakes the pump. Callbacks are one-shot, so every waiting
+				// pump re-arms them (data still unread fires again at once).
+				static struct {
+					int fd;
+					CFFileDescriptorRef ref;
+					CFRunLoopSourceRef src;
+				} nomen_fd_watches[64];
+				static int nomen_fd_watch_count = 0;
+				static void nomen_fd_ready(CFFileDescriptorRef f, CFOptionFlags flags, void *info) {
+					(void)f; (void)flags; (void)info;
+					nomen_post_wake();
+				}
+				static void nomen_fd_watch(int fd) {
+					for (int i = 0; i < nomen_fd_watch_count; i++) {
+						if (nomen_fd_watches[i].fd == fd) return;
+					}
+					if (fd < 0 || nomen_fd_watch_count == 64) return;
+					CFFileDescriptorRef f = CFFileDescriptorCreate(NULL, fd, false, nomen_fd_ready, NULL);
+					if (!f) return;
+					CFRunLoopSourceRef src = CFFileDescriptorCreateRunLoopSource(NULL, f, 0);
+					CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
+					CFFileDescriptorEnableCallBacks(f, kCFFileDescriptorReadCallBack);
+					nomen_fd_watches[nomen_fd_watch_count].fd = fd;
+					nomen_fd_watches[nomen_fd_watch_count].ref = f;
+					nomen_fd_watches[nomen_fd_watch_count].src = src;
+					nomen_fd_watch_count++;
+				}
+				static void nomen_fd_unwatch(int fd) {
+					for (int i = 0; i < nomen_fd_watch_count; i++) {
+						if (nomen_fd_watches[i].fd != fd) continue;
+						CFRunLoopRemoveSource(CFRunLoopGetMain(), nomen_fd_watches[i].src, kCFRunLoopCommonModes);
+						CFRelease(nomen_fd_watches[i].src);
+						CFFileDescriptorInvalidate(nomen_fd_watches[i].ref);
+						CFRelease(nomen_fd_watches[i].ref);
+						nomen_fd_watches[i] = nomen_fd_watches[--nomen_fd_watch_count];
+						return;
+					}
+				}
+				static void nomen_fd_rearm(void) {
+					for (int i = 0; i < nomen_fd_watch_count; i++) {
+						CFFileDescriptorEnableCallBacks(nomen_fd_watches[i].ref, kCFFileDescriptorReadCallBack);
+					}
+				}
 			}
 		}
 		#if META.arch == "aarch64" && META.platform == "macos" {
@@ -346,6 +409,69 @@ pub mv struct Window: Control {
 				int nomen_last_resized = 0;
 				int nomen_last_resize_w = 0;
 				int nomen_last_resize_h = 0;
+				// The waiting pump (Window.wait_for_events): 1 when each pump first waits
+				// for an event, and the most it waits in milliseconds (-1: no limit).
+				int nomen_wait_mode = 0;
+				long nomen_wait_ms = -1;
+				// The last key-down's text this pump, with and without the modifiers
+				// applied (NULL: no key-down). Zeroed by every pump; read by
+				// Window.key_text / key_base_text.
+				char *nomen_last_key_text = NULL;
+				char *nomen_last_key_base = NULL;
+				// End a waiting pump's wait: an application-defined event wakes
+				// nextEventMatchingMask (postEvent is safe from any thread).
+				static void nomen_post_wake(void) {
+					@autoreleasepool {
+						NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+							location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0
+							context:nil subtype:0x4E4D data1:0 data2:0];
+						[[NSApplication sharedApplication] postEvent:e atStart:NO];
+					}
+				}
+				// Watched file descriptors (Window.watch_fd): a run-loop source each, whose
+				// read callback wakes the pump. Callbacks are one-shot, so every waiting
+				// pump re-arms them (data still unread fires again at once).
+				static struct {
+					int fd;
+					CFFileDescriptorRef ref;
+					CFRunLoopSourceRef src;
+				} nomen_fd_watches[64];
+				static int nomen_fd_watch_count = 0;
+				static void nomen_fd_ready(CFFileDescriptorRef f, CFOptionFlags flags, void *info) {
+					(void)f; (void)flags; (void)info;
+					nomen_post_wake();
+				}
+				static void nomen_fd_watch(int fd) {
+					for (int i = 0; i < nomen_fd_watch_count; i++) {
+						if (nomen_fd_watches[i].fd == fd) return;
+					}
+					if (fd < 0 || nomen_fd_watch_count == 64) return;
+					CFFileDescriptorRef f = CFFileDescriptorCreate(NULL, fd, false, nomen_fd_ready, NULL);
+					if (!f) return;
+					CFRunLoopSourceRef src = CFFileDescriptorCreateRunLoopSource(NULL, f, 0);
+					CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
+					CFFileDescriptorEnableCallBacks(f, kCFFileDescriptorReadCallBack);
+					nomen_fd_watches[nomen_fd_watch_count].fd = fd;
+					nomen_fd_watches[nomen_fd_watch_count].ref = f;
+					nomen_fd_watches[nomen_fd_watch_count].src = src;
+					nomen_fd_watch_count++;
+				}
+				static void nomen_fd_unwatch(int fd) {
+					for (int i = 0; i < nomen_fd_watch_count; i++) {
+						if (nomen_fd_watches[i].fd != fd) continue;
+						CFRunLoopRemoveSource(CFRunLoopGetMain(), nomen_fd_watches[i].src, kCFRunLoopCommonModes);
+						CFRelease(nomen_fd_watches[i].src);
+						CFFileDescriptorInvalidate(nomen_fd_watches[i].ref);
+						CFRelease(nomen_fd_watches[i].ref);
+						nomen_fd_watches[i] = nomen_fd_watches[--nomen_fd_watch_count];
+						return;
+					}
+				}
+				static void nomen_fd_rearm(void) {
+					for (int i = 0; i < nomen_fd_watch_count; i++) {
+						CFFileDescriptorEnableCallBacks(nomen_fd_watches[i].ref, kCFFileDescriptorReadCallBack);
+					}
+				}
 			}
 		}
 		#if META.arch == "c" && META.platform == "macos" {
@@ -377,14 +503,28 @@ pub mv struct Window: Control {
 				nomen_last_key_up_code = -1;
 				nomen_last_mouse_move_x = -1;
 				nomen_last_mouse_move_y = -1;
+				free(nomen_last_key_text);
+				nomen_last_key_text = NULL;
+				free(nomen_last_key_base);
+				nomen_last_key_base = NULL;
+				// A waiting pump (Window.wait_for_events) blocks for its first event:
+				// input, a watched fd's wake, Window.wake(), or the time limit.
+				id until = distant_past;
+				if (nomen_wait_mode) {
+					nomen_fd_rearm();
+					until = nomen_wait_ms < 0
+						? [NSDate distantFuture]
+						: [NSDate dateWithTimeIntervalSinceNow:(double)nomen_wait_ms / 1000.0];
+				}
 				while (1) {
 					id event = ((id(*)(id, SEL, unsigned long long, id, id, BOOL))objc_msgSend)(
 						app, sel_registerName("nextEventMatchingMask:untilDate:inMode:dequeue:"),
 						0xFFFFFFFFFFFFFFFFULL, // NSEventMaskAny
-						distant_past,          // untilDate — returns immediately if no events
+						until,                 // untilDate — distantPast returns at once if no events
 						default_mode,          // inMode
 						1);                    // dequeue
 					if (!event) break;
+					until = distant_past;
 					((void(*)(id, SEL, id))objc_msgSend)(app, sel_registerName("sendEvent:"), event);
 					long long type = ((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
 					// A mouse-down (left = 1, right = 3, other/middle/extra = 25):
@@ -423,6 +563,12 @@ pub mv struct Window: Control {
 						nomen_last_key_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
 						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFFF0000ULL);
 						nomen_last_key_repeat = ((BOOL(*)(id, SEL))objc_msgSend)(event, sel_registerName("isARepeat")) ? 1 : 0;
+						free(nomen_last_key_text);
+						free(nomen_last_key_base);
+						const char *chars = [[(NSEvent *)event characters] UTF8String];
+						const char *base = [[(NSEvent *)event charactersIgnoringModifiers] UTF8String];
+						nomen_last_key_text = strdup(chars ? chars : "");
+						nomen_last_key_base = strdup(base ? base : "");
 					}
 					// A key-up (NSEventTypeKeyUp = 11): press-and-hold handling.
 					if (type == 11) {
@@ -487,14 +633,28 @@ pub mv struct Window: Control {
 				nomen_last_key_up_code = -1;
 				nomen_last_mouse_move_x = -1;
 				nomen_last_mouse_move_y = -1;
+				free(nomen_last_key_text);
+				nomen_last_key_text = NULL;
+				free(nomen_last_key_base);
+				nomen_last_key_base = NULL;
+				// A waiting pump (Window.wait_for_events) blocks for its first event:
+				// input, a watched fd's wake, Window.wake(), or the time limit.
+				id until = distant_past;
+				if (nomen_wait_mode) {
+					nomen_fd_rearm();
+					until = nomen_wait_ms < 0
+						? [NSDate distantFuture]
+						: [NSDate dateWithTimeIntervalSinceNow:(double)nomen_wait_ms / 1000.0];
+				}
 				while (1) {
 					id event = ((id(*)(id, SEL, unsigned long long, id, id, BOOL))objc_msgSend)(
 						app, sel_registerName("nextEventMatchingMask:untilDate:inMode:dequeue:"),
 						0xFFFFFFFFFFFFFFFFULL, // NSEventMaskAny
-						distant_past,          // untilDate — returns immediately if no events
+						until,                 // untilDate — distantPast returns at once if no events
 						default_mode,          // inMode
 						1);                    // dequeue
 					if (!event) break;
+					until = distant_past;
 					((void(*)(id, SEL, id))objc_msgSend)(app, sel_registerName("sendEvent:"), event);
 					long long type = ((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("type"));
 					// A mouse-down (left = 1, right = 3, other/middle/extra = 25):
@@ -533,6 +693,12 @@ pub mv struct Window: Control {
 						nomen_last_key_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
 						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFFF0000ULL);
 						nomen_last_key_repeat = ((BOOL(*)(id, SEL))objc_msgSend)(event, sel_registerName("isARepeat")) ? 1 : 0;
+						free(nomen_last_key_text);
+						free(nomen_last_key_base);
+						const char *chars = [[(NSEvent *)event characters] UTF8String];
+						const char *base = [[(NSEvent *)event charactersIgnoringModifiers] UTF8String];
+						nomen_last_key_text = strdup(chars ? chars : "");
+						nomen_last_key_base = strdup(base ? base : "");
 					}
 					// A key-up (NSEventTypeKeyUp = 11): press-and-hold handling.
 					if (type == 11) {
@@ -1852,6 +2018,197 @@ pub mv struct Window: Control {
 			self.relayout(1)
 			prev_w = self.content_width()
 			prev_h = self.content_height()
+		}
+	}
+
+	/**
+	 * The text the last key pressed this frame types, with the modifiers applied ("" when
+	 * no key was pressed, or the key types nothing).
+	 **/
+	pub func key_text = (self, out string) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				const char *p = nomen_last_key_text ? nomen_last_key_text : "";
+				return (nomen_string){ strdup(p), (long)strlen(p) };
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				const char *p = nomen_last_key_text ? nomen_last_key_text : "";
+				return (nomen_string){ strdup(p), (long)strlen(p) };
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				return (nomen_string){ strdup(""), 0 };
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				return (nomen_string){ strdup(""), 0 };
+			}
+		}
+	}
+
+	/**
+	 * The text the last key pressed this frame types without Control or Option: "c" for
+	 * Control-C ("" when no key was pressed).
+	 **/
+	pub func key_base_text = (self, out string) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				const char *p = nomen_last_key_base ? nomen_last_key_base : "";
+				return (nomen_string){ strdup(p), (long)strlen(p) };
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				const char *p = nomen_last_key_base ? nomen_last_key_base : "";
+				return (nomen_string){ strdup(p), (long)strlen(p) };
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				return (nomen_string){ strdup(""), 0 };
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				return (nomen_string){ strdup(""), 0 };
+			}
+		}
+	}
+
+	/**
+	 * Run a frame only when something happens — input, data on a watched file descriptor
+	 * (`watch_fd`), a `Window.wake()` — or after `max_ms` milliseconds at most (-1 for no
+	 * limit), instead of continuously. Saves the CPU for apps that only react to input.
+	 **/
+	pub func wait_for_events = (self, int max_ms = -1) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				nomen_wait_mode = 1;
+				nomen_wait_ms = max_ms;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				nomen_wait_mode = 1;
+				nomen_wait_ms = max_ms;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)max_ms;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)max_ms;
+			}
+		}
+	}
+
+	/**
+	 * Go back to running frames continuously (the default), undoing `wait_for_events`.
+	 **/
+	pub func run_continuously = (self) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				nomen_wait_mode = 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				nomen_wait_mode = 0;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+			}
+		}
+	}
+
+	/**
+	 * Wake the loop when file descriptor `fd` has data to read, a pipe or pty's end closes,
+	 * or a socket has a connection to accept (`wait_for_events`). The frame then reads it
+	 * without blocking. Stop with `unwatch_fd` before closing `fd`.
+	 **/
+	pub func watch_fd = (self, int fd) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				nomen_fd_watch((int)fd);
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				nomen_fd_watch((int)fd);
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)fd;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)fd;
+			}
+		}
+	}
+
+	/**
+	 * Stop waking the loop for `fd` (see `watch_fd`).
+	 **/
+	pub func unwatch_fd = (self, int fd) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				nomen_fd_unwatch((int)fd);
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				nomen_fd_unwatch((int)fd);
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)fd;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)fd;
+			}
+		}
+	}
+
+	/**
+	 * Wake a loop that's waiting for events (`wait_for_events`) so it runs a frame. Safe to
+	 * call from any thread.
+	 **/
+	pub func wake = () {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				nomen_post_wake();
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				nomen_post_wake();
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+			}
 		}
 	}
 

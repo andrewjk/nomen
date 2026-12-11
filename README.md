@@ -1081,8 +1081,10 @@ const code = p.status() !! -1
 
 Arguments go to the program as a list, never through a shell, so there is
 nothing to quote and nothing to inject. `spawn()` returns a `ChildProcess`
-with pipes you can write to, read from, wait on and kill. See
-[SPEC.md](SPEC.md#process).
+with pipes you can write to, read from, wait on and kill; `spawn_pty(cols,
+rows)` starts it on a pseudo-terminal instead, for shells and editors —
+`System::Term` makes sense of what it writes and the `TerminalView` control
+shows it. See [SPEC.md](SPEC.md#process).
 
 ## Concurrency
 

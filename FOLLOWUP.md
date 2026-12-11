@@ -1282,3 +1282,65 @@ it copies them into its nodes as bytes. It isn't `Sendable` (a `Sendable`
 class is still rejected), so no existing trait states it. A declared bound
 (`Channel<T: ChannelElement>` with a compiler-derived marker trait, the way
 `Sendable` auto-derives) would replace the name check.
+
+## aarch64: a string temp in a while condition leaks once per check
+
+`while col > 0 && is_word(self.piece(col - 1, col))` re-emits the hoisted
+`_param_N = self.piece(...)` at the loop head on every check
+(src/build_aarch64/build_while_loop_node.ts, `emit_allocations(node, status)`
+after `start_label`) without freeing the string the slot held: one leak per
+check, the last value reclaimed at scope exit. The C backend frees the
+displaced value before each re-store and the last one after the loop. A fix
+needs the slot zeroed before the loop label and freed before each re-store;
+the slot is only allocated when the declaration builds, after the label.
+test/while_loop.test.ts "a string temp in a re-evaluated condition" runs
+aarch64 unaudited until then. TerminalView fetches the text in the loop body
+instead.
+
+## Hoisted call arguments ignore `&&` / `||` short-circuiting
+
+The checker hoists a call argument out of the whole condition, so in
+`col > 0 && is_word(self.piece(col - 1, col))` the `piece(col - 1, col)` call
+runs even when `col > 0` is false (both native backends; C evaluates it inside
+the condition's statement expression before the `&&`). Harmless for pure
+calls, wrong for calls with side effects or preconditions (an index of -1).
+
+## `ref int` parameters: lost writes (aarch64) and arithmetic arguments (C)
+
+Found while writing System::Term (worked around there by dropping the `ref`
+param from `Terminal.extended_color`): on aarch64 some writes to a `ref int i`
+param inside a method never reach the caller (the `38;2;r;g;b` path and
+`var _ = self.extended_color(ref i)`), and on C `self.raw_param(i + 1)` with
+`i` a `ref int` emits `&(*i + 1L)`, a compile error (a local copy works).
+
+## Global const arrays; local const arrays allocate per call
+
+A file-scope `const Array<int>` table is broken on both native backends (in
+the System library and in user programs alike), and a local
+`const Array<int> x = [...]` is heap-allocated on every call. System::Term's
+character-width tables are string literals of hex records because of this.
+
+## The CLI picks up stray .nm files in ancestor folders
+
+`nomen run --in dir/main.nm` also compiles `.nm` files it finds in folders
+above `dir` (a scratch file in a parent folder broke unrelated builds with
+"'raw' blocks are reserved for the System library"). It should stop at the
+project root.
+
+## Formatter: wrong indent after a multi-line string literal
+
+`nomen format` mis-indents the statement after a multi-line (continued)
+string literal (seen in core/System/Term/CharWidth.nm, which keeps its
+correct indentation by hand).
+
+## Terminal stack: remaining gaps
+
+- `Console.resized()` polls TIOCGWINSZ; there is no SIGWINCH notification.
+- System::Term on JS works on UTF-16 code units (see the JS strings entry):
+  only ASCII is tested there, and ptys are unsupported under Node.
+- Canvas and TerminalView have iOS stubs only.
+- Canvas keyboard input has no IME / dead-key composition (no
+  NSTextInputClient): keys arrive as AppKit's `characters`.
+- TerminalView has no mouse reporting to programs (DECSET 1000/1002/1006 are
+  tracked by Term but not sent), no URL detection, no reflow on resize, and
+  no blinking cursor.

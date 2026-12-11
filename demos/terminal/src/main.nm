@@ -1,0 +1,47 @@
+import System
+import System::Controls
+
+// A terminal window running your login shell.
+//
+// The shell runs on a pseudo-terminal (Process.spawn_pty); a TerminalView shows
+// what it writes and sends it what you type. The loop sleeps until something
+// happens: a key or mouse event, or output on the pty (watch_fd).
+pub func main = () {
+	var win = Window("Terminal", 740, 460)
+	Window.apply_default_icon()
+	var term = TerminalView(win)
+	term.set_option_as_meta(true)
+
+	var p = Process("/bin/sh", ["-c", "exec \"${SHELL:-/bin/zsh}\" -l"])
+	p.set_env("TERM", "xterm-256color")
+	var shell = p.spawn_pty(80, 24) !! return
+	win.watch_fd(shell.master_fd())
+	win.wait_for_events()
+	win.show()
+	term.focus()
+
+	var width = 0
+	var height = 0
+	var running = true
+	while running && win.is_visible() {
+		var _ = Window.process_events()
+		// Fill the window: the view works out the rows and columns, and
+		// run_pty passes them on to the shell.
+		if win.content_width() != width || win.content_height() != height {
+			width = win.content_width()
+			height = win.content_height()
+			term.set_frame(0, 0, width, height)
+		}
+		running = term.run_pty(ref shell)
+		if term.take_title_changed() {
+			win.set_title(term.title())
+		}
+	}
+
+	win.unwatch_fd(shell.master_fd())
+	if running {
+		var _ = shell.kill()
+	}
+	var _ = shell.wait()
+	win.quit()
+}

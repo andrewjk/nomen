@@ -1,0 +1,1350 @@
+/**
+ * Something a `Canvas` received: a key press, a mouse press, drag or release, or a scroll
+ *
+ * `Canvas.take_event` fills one in. `kind` is one of the `CANVAS_*` codes; which other
+ * fields mean anything depends on it.
+ **/
+pub mv struct CanvasEvent {
+	/**
+	 * What happened: `CANVAS_KEY`, `CANVAS_MOUSE_DOWN`, `CANVAS_MOUSE_DRAG`,
+	 * `CANVAS_MOUSE_UP` or `CANVAS_SCROLL`.
+	 **/
+	pub var kind = 0
+	/**
+	 * The pointer's x in the canvas, in points from its left edge (mouse and scroll events).
+	 **/
+	pub var x = 0.0
+	/**
+	 * The pointer's y in the canvas, in points from its top edge (mouse and scroll events).
+	 **/
+	pub var y = 0.0
+	/**
+	 * The mouse button: 1 left, 2 right, 3 middle (mouse events).
+	 **/
+	pub var button = 0
+	/**
+	 * 1 for a single click, 2 for a double click, and so on (mouse down).
+	 **/
+	pub var clicks = 0
+	/**
+	 * The modifier keys held, as `Window.key_modifiers` reports them: Command 0x100000,
+	 * Option 0x80000, Control 0x40000, Shift 0x20000.
+	 **/
+	pub var modifiers = 0
+	/**
+	 * The key's hardware key code, as `Window.key_code` reports it (key events).
+	 **/
+	pub var key_code = -1
+	/**
+	 * Whether the key press is an auto-repeat of a held key (key events).
+	 **/
+	pub var repeat = false
+	/**
+	 * The text the key types, with the modifiers applied ("" for keys that type nothing).
+	 **/
+	pub mv text = ""
+	/**
+	 * The text the key types without Control or Option (Shift still applies): "c" for
+	 * Control-C.
+	 **/
+	pub mv base_text = ""
+	/**
+	 * The horizontal scroll, in points; positive scrolls toward the right (scroll events).
+	 **/
+	pub var dx = 0.0
+	/**
+	 * The vertical scroll, in points; positive scrolls up, toward the top (scroll events).
+	 **/
+	pub var dy = 0.0
+}
+
+/**
+ * `CanvasEvent.kind` for a key press.
+ **/
+pub const CANVAS_KEY = 1
+/**
+ * `CanvasEvent.kind` for a mouse button press.
+ **/
+pub const CANVAS_MOUSE_DOWN = 2
+/**
+ * `CanvasEvent.kind` for the mouse moving with a button held.
+ **/
+pub const CANVAS_MOUSE_DRAG = 3
+/**
+ * `CanvasEvent.kind` for a mouse button release.
+ **/
+pub const CANVAS_MOUSE_UP = 4
+/**
+ * `CanvasEvent.kind` for a scroll wheel or trackpad scroll.
+ **/
+pub const CANVAS_SCROLL = 5
+
+/**
+ * A surface to draw on, that receives keys, mouse presses and scrolls
+ *
+ * Draw with `clear`, `fill_rect` and `draw_text` at any time — in `App.frame`, in a
+ * handler — and call `invalidate` (or `invalidate_rect`) to show the change: the canvas
+ * keeps what was drawn until it's drawn over, so only what changed needs drawing again.
+ * Coordinates are in points from the top left; colors are 0xRRGGBB.
+ *
+ * Clicking the canvas gives it the keyboard (or call `focus`). Its input queues until
+ * `take_event` reads it, one event at a time.
+ **/
+// The view is a flipped NSView subclass backed by a bitmap at the screen's
+// scale. Drawing calls paint into the bitmap straight away; -drawRect: only
+// copies it to the screen. That keeps the draw path out of AppKit's display
+// callback (which Nomen code can't be called from) and makes partial redraws
+// natural. Resizing re-creates the bitmap, keeping the old contents at the
+// top left; `take_resized` reports it so the owner can repaint.
+pub mv struct Canvas: Control {
+	/**
+	 * The control's native handle: pass it to `Container` methods such as `add` to lay the
+	 * control out, and to `contains` to hit-test it (0 until the control is created).
+	 **/
+	var uint64 handle = 0
+
+	/**
+	 * A canvas in `window`.
+	 **/
+	pub func #init = (ref self {}, Window window) {
+		self.handle = Canvas.create(window.handle)
+	}
+
+	/**
+	 * Make the native view (internal).
+	 **/
+	internal func create = (uint64 window, out uint64) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw("file") {
+				// One queued input event (see CanvasEvent).
+				typedef struct {
+					int kind;
+					double x, y, dx, dy;
+					int button, clicks, mods, key_code, repeat;
+					char *text;
+					char *base;
+				} NomenCanvasEvent;
+
+				// Everything a canvas view holds besides the view: the backing bitmap
+				// (in points, top-left origin, at `scale` pixels per point), the
+				// graphics context AppKit draws text through, and the input queue.
+				typedef struct {
+					CGContextRef ctx;
+					id gctx;
+					long pw, ph;
+					double scale;
+					long width, height;
+					int resized;
+					NomenCanvasEvent *q;
+					long q_head, q_len, q_cap;
+					NomenCanvasEvent cur;
+				} NomenCanvasState;
+
+				static ptrdiff_t nomen_canvas_state_offset = -1;
+
+				static NomenCanvasState *nomen_canvas_state(id view) {
+					if (!view || nomen_canvas_state_offset < 0) return NULL;
+					return *(NomenCanvasState **)((char *)view + nomen_canvas_state_offset);
+				}
+
+				static void nomen_canvas_event_free(NomenCanvasEvent *e) {
+					free(e->text);
+					free(e->base);
+					e->text = NULL;
+					e->base = NULL;
+				}
+
+				static NomenCanvasEvent *nomen_canvas_push(id view, int kind) {
+					NomenCanvasState *s = nomen_canvas_state(view);
+					if (!s) return NULL;
+					if (s->q_len == s->q_cap) {
+						long cap = s->q_cap ? s->q_cap * 2 : 64;
+						NomenCanvasEvent *q = calloc((size_t)cap, sizeof(NomenCanvasEvent));
+						for (long i = 0; i < s->q_len; i++) q[i] = s->q[(s->q_head + i) % s->q_cap];
+						free(s->q);
+						s->q = q;
+						s->q_cap = cap;
+						s->q_head = 0;
+					}
+					NomenCanvasEvent *e = &s->q[(s->q_head + s->q_len) % s->q_cap];
+					memset(e, 0, sizeof(*e));
+					e->kind = kind;
+					e->key_code = -1;
+					s->q_len++;
+					return e;
+				}
+
+				static char *nomen_canvas_utf8(NSString *str) {
+					const char *p = str ? [str UTF8String] : "";
+					return strdup(p ? p : "");
+				}
+
+				static int nomen_canvas_mods(NSEvent *ev) {
+					return (int)([ev modifierFlags] & 0xFFFF0000ULL);
+				}
+
+				static void nomen_canvas_mouse(id self, NSEvent *ev, int kind) {
+					NSPoint p = [(NSView *)self convertPoint:[ev locationInWindow] fromView:nil];
+					NomenCanvasEvent *e = nomen_canvas_push(self, kind);
+					if (!e) return;
+					e->x = p.x;
+					e->y = p.y;
+					e->button = (int)[ev buttonNumber] + 1;
+					e->clicks = kind == 2 ? (int)[ev clickCount] : 0;
+					e->mods = nomen_canvas_mods(ev);
+				}
+
+				static BOOL nomen_canvas_yes(id self, SEL cmd) {
+					(void)self; (void)cmd;
+					return YES;
+				}
+
+				static void nomen_canvas_mouse_down(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					[[(NSView *)self window] makeFirstResponder:self];
+					nomen_canvas_mouse(self, ev, 2);
+				}
+
+				static void nomen_canvas_mouse_dragged(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					nomen_canvas_mouse(self, ev, 3);
+				}
+
+				static void nomen_canvas_mouse_up(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					nomen_canvas_mouse(self, ev, 4);
+				}
+
+				static void nomen_canvas_scroll(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					NSPoint p = [(NSView *)self convertPoint:[ev locationInWindow] fromView:nil];
+					NomenCanvasEvent *e = nomen_canvas_push(self, 5);
+					if (!e) return;
+					// Precise (trackpad) deltas are already in points; a wheel's are
+					// in lines, roughly 10 points each.
+					double k = [ev hasPreciseScrollingDeltas] ? 1.0 : 10.0;
+					e->x = p.x;
+					e->y = p.y;
+					e->dx = -[ev scrollingDeltaX] * k;
+					e->dy = [ev scrollingDeltaY] * k;
+					e->mods = nomen_canvas_mods(ev);
+				}
+
+				static void nomen_canvas_key_down(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					NomenCanvasEvent *e = nomen_canvas_push(self, 1);
+					if (!e) return;
+					e->key_code = (int)[ev keyCode];
+					e->mods = nomen_canvas_mods(ev);
+					e->repeat = [ev isARepeat] ? 1 : 0;
+					e->text = nomen_canvas_utf8([ev characters]);
+					e->base = nomen_canvas_utf8([ev charactersIgnoringModifiers]);
+				}
+
+				// A key the app menu claims (Command-C, Command-V, Command-A, ...)
+				// reaches the first responder as an action instead of a key-down:
+				// queue it as the key press it was.
+				static void nomen_canvas_menu_key(id self, const char *letter, int key_code) {
+					NomenCanvasEvent *e = nomen_canvas_push(self, 1);
+					if (!e) return;
+					e->key_code = key_code;
+					e->mods = 0x100000;
+					e->text = strdup(letter);
+					e->base = strdup(letter);
+				}
+
+				static void nomen_canvas_copy(id self, SEL cmd, id sender) {
+					(void)cmd; (void)sender;
+					nomen_canvas_menu_key(self, "c", 8);
+				}
+
+				static void nomen_canvas_paste(id self, SEL cmd, id sender) {
+					(void)cmd; (void)sender;
+					nomen_canvas_menu_key(self, "v", 9);
+				}
+
+				static void nomen_canvas_select_all(id self, SEL cmd, id sender) {
+					(void)cmd; (void)sender;
+					nomen_canvas_menu_key(self, "a", 0);
+				}
+
+				static void nomen_canvas_draw_rect(id self, SEL cmd, NSRect dirty) {
+					(void)cmd; (void)dirty;
+					NomenCanvasState *s = nomen_canvas_state(self);
+					if (!s || !s->ctx) return;
+					CGContextRef g = [[NSGraphicsContext currentContext] CGContext];
+					CGImageRef img = CGBitmapContextCreateImage(s->ctx);
+					if (!img) return;
+					CGContextSaveGState(g);
+					CGContextSetInterpolationQuality(g, kCGInterpolationNone);
+					// The view is flipped (y down); an image draws bottom-up, so flip it back.
+					double h = (double)s->ph / s->scale;
+					CGContextTranslateCTM(g, 0, h);
+					CGContextScaleCTM(g, 1, -1);
+					CGContextDrawImage(g, CGRectMake(0, 0, (double)s->pw / s->scale, h), img);
+					CGContextRestoreGState(g);
+					CGImageRelease(img);
+				}
+
+				// Free what the view holds besides itself. Canvas's destroy calls it
+				// directly — AppKit may keep the view (autoreleased) past the owner —
+				// and -dealloc calls it for a view that goes some other way.
+				static void nomen_canvas_free_state(id view) {
+					NomenCanvasState *s = nomen_canvas_state(view);
+					if (!s) return;
+					if (s->ctx) CGContextRelease(s->ctx);
+					[s->gctx release];
+					for (long i = 0; i < s->q_len; i++) {
+						nomen_canvas_event_free(&s->q[(s->q_head + i) % s->q_cap]);
+					}
+					free(s->q);
+					nomen_canvas_event_free(&s->cur);
+					free(s);
+					*(NomenCanvasState **)((char *)view + nomen_canvas_state_offset) = NULL;
+				}
+
+				static void nomen_canvas_dealloc(id self, SEL cmd) {
+					nomen_canvas_free_state(self);
+					struct objc_super sup = { self, [NSView class] };
+					((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, cmd);
+				}
+
+				static Class nomen_canvas_class(void) {
+					Class c = objc_getClass("NomenCanvasView");
+					if (c) return c;
+					c = objc_allocateClassPair([NSView class], "NomenCanvasView", 0);
+					class_addIvar(c, "nomen_state", sizeof(void *), (uint8_t)log2(sizeof(void *)), "^v");
+					class_addMethod(c, @selector(isFlipped), (IMP)nomen_canvas_yes, "c@:");
+					class_addMethod(c, @selector(isOpaque), (IMP)nomen_canvas_yes, "c@:");
+					class_addMethod(c, @selector(acceptsFirstResponder), (IMP)nomen_canvas_yes, "c@:");
+					class_addMethod(c, @selector(acceptsFirstMouse:), (IMP)nomen_canvas_yes, "c@:@");
+					class_addMethod(c, @selector(drawRect:), (IMP)nomen_canvas_draw_rect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+					class_addMethod(c, @selector(mouseDown:), (IMP)nomen_canvas_mouse_down, "v@:@");
+					class_addMethod(c, @selector(rightMouseDown:), (IMP)nomen_canvas_mouse_down, "v@:@");
+					class_addMethod(c, @selector(otherMouseDown:), (IMP)nomen_canvas_mouse_down, "v@:@");
+					class_addMethod(c, @selector(mouseDragged:), (IMP)nomen_canvas_mouse_dragged, "v@:@");
+					class_addMethod(c, @selector(rightMouseDragged:), (IMP)nomen_canvas_mouse_dragged, "v@:@");
+					class_addMethod(c, @selector(otherMouseDragged:), (IMP)nomen_canvas_mouse_dragged, "v@:@");
+					class_addMethod(c, @selector(mouseUp:), (IMP)nomen_canvas_mouse_up, "v@:@");
+					class_addMethod(c, @selector(rightMouseUp:), (IMP)nomen_canvas_mouse_up, "v@:@");
+					class_addMethod(c, @selector(otherMouseUp:), (IMP)nomen_canvas_mouse_up, "v@:@");
+					class_addMethod(c, @selector(scrollWheel:), (IMP)nomen_canvas_scroll, "v@:@");
+					class_addMethod(c, @selector(keyDown:), (IMP)nomen_canvas_key_down, "v@:@");
+					class_addMethod(c, @selector(copy:), (IMP)nomen_canvas_copy, "v@:@");
+					class_addMethod(c, @selector(paste:), (IMP)nomen_canvas_paste, "v@:@");
+					class_addMethod(c, @selector(selectAll:), (IMP)nomen_canvas_select_all, "v@:@");
+					class_addMethod(c, @selector(dealloc), (IMP)nomen_canvas_dealloc, "v@:");
+					objc_registerClassPair(c);
+					nomen_canvas_state_offset = ivar_getOffset(class_getInstanceVariable(c, "nomen_state"));
+					return c;
+				}
+
+				// Make the bitmap match the view's size and the window's scale, keeping
+				// what was drawn (at the top left). Returns the state, NULL for no view.
+				static NomenCanvasState *nomen_canvas_backing(id view) {
+					NomenCanvasState *s = nomen_canvas_state(view);
+					if (!s) return NULL;
+					NSRect b = [(NSView *)view bounds];
+					long w = (long)ceil(b.size.width), h = (long)ceil(b.size.height);
+					NSWindow *win = [(NSView *)view window];
+					double scale = win ? [win backingScaleFactor] : 2.0;
+					if (scale <= 0) scale = 1.0;
+					if (s->ctx && w == s->width && h == s->height && scale == s->scale) return s;
+					long pw = (long)ceil((w > 0 ? w : 1) * scale), ph = (long)ceil((h > 0 ? h : 1) * scale);
+					CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+					CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)pw, (size_t)ph, 8, 0, cs,
+						kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+					CGColorSpaceRelease(cs);
+					if (!ctx) return s;
+					CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+					CGContextFillRect(ctx, CGRectMake(0, 0, pw, ph));
+					if (s->ctx) {
+						CGImageRef old = CGBitmapContextCreateImage(s->ctx);
+						if (old) {
+							// Old pixels, old scale, pinned to the top left (y is up here).
+							double ow = (double)s->pw * scale / s->scale, oh = (double)s->ph * scale / s->scale;
+							CGContextDrawImage(ctx, CGRectMake(0, ph - oh, ow, oh), old);
+							CGImageRelease(old);
+						}
+						CGContextRelease(s->ctx);
+					}
+					// Draw in points with the origin at the top left.
+					CGContextTranslateCTM(ctx, 0, ph);
+					CGContextScaleCTM(ctx, scale, -scale);
+					[s->gctx release];
+					s->gctx = [[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES] retain];
+					s->ctx = ctx;
+					s->pw = pw;
+					s->ph = ph;
+					s->scale = scale;
+					s->width = w;
+					s->height = h;
+					s->resized = 1;
+					return s;
+				}
+
+				static CGFloat nomen_canvas_channel(long rgb, int shift) {
+					return (CGFloat)((rgb >> shift) & 255) / 255.0;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c", "file") {
+				// One queued input event (see CanvasEvent).
+				typedef struct {
+					int kind;
+					double x, y, dx, dy;
+					int button, clicks, mods, key_code, repeat;
+					char *text;
+					char *base;
+				} NomenCanvasEvent;
+
+				// Everything a canvas view holds besides the view: the backing bitmap
+				// (in points, top-left origin, at `scale` pixels per point), the
+				// graphics context AppKit draws text through, and the input queue.
+				typedef struct {
+					CGContextRef ctx;
+					id gctx;
+					long pw, ph;
+					double scale;
+					long width, height;
+					int resized;
+					NomenCanvasEvent *q;
+					long q_head, q_len, q_cap;
+					NomenCanvasEvent cur;
+				} NomenCanvasState;
+
+				static ptrdiff_t nomen_canvas_state_offset = -1;
+
+				static NomenCanvasState *nomen_canvas_state(id view) {
+					if (!view || nomen_canvas_state_offset < 0) return NULL;
+					return *(NomenCanvasState **)((char *)view + nomen_canvas_state_offset);
+				}
+
+				static void nomen_canvas_event_free(NomenCanvasEvent *e) {
+					free(e->text);
+					free(e->base);
+					e->text = NULL;
+					e->base = NULL;
+				}
+
+				static NomenCanvasEvent *nomen_canvas_push(id view, int kind) {
+					NomenCanvasState *s = nomen_canvas_state(view);
+					if (!s) return NULL;
+					if (s->q_len == s->q_cap) {
+						long cap = s->q_cap ? s->q_cap * 2 : 64;
+						NomenCanvasEvent *q = calloc((size_t)cap, sizeof(NomenCanvasEvent));
+						for (long i = 0; i < s->q_len; i++) q[i] = s->q[(s->q_head + i) % s->q_cap];
+						free(s->q);
+						s->q = q;
+						s->q_cap = cap;
+						s->q_head = 0;
+					}
+					NomenCanvasEvent *e = &s->q[(s->q_head + s->q_len) % s->q_cap];
+					memset(e, 0, sizeof(*e));
+					e->kind = kind;
+					e->key_code = -1;
+					s->q_len++;
+					return e;
+				}
+
+				static char *nomen_canvas_utf8(NSString *str) {
+					const char *p = str ? [str UTF8String] : "";
+					return strdup(p ? p : "");
+				}
+
+				static int nomen_canvas_mods(NSEvent *ev) {
+					return (int)([ev modifierFlags] & 0xFFFF0000ULL);
+				}
+
+				static void nomen_canvas_mouse(id self, NSEvent *ev, int kind) {
+					NSPoint p = [(NSView *)self convertPoint:[ev locationInWindow] fromView:nil];
+					NomenCanvasEvent *e = nomen_canvas_push(self, kind);
+					if (!e) return;
+					e->x = p.x;
+					e->y = p.y;
+					e->button = (int)[ev buttonNumber] + 1;
+					e->clicks = kind == 2 ? (int)[ev clickCount] : 0;
+					e->mods = nomen_canvas_mods(ev);
+				}
+
+				static BOOL nomen_canvas_yes(id self, SEL cmd) {
+					(void)self; (void)cmd;
+					return YES;
+				}
+
+				static void nomen_canvas_mouse_down(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					[[(NSView *)self window] makeFirstResponder:self];
+					nomen_canvas_mouse(self, ev, 2);
+				}
+
+				static void nomen_canvas_mouse_dragged(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					nomen_canvas_mouse(self, ev, 3);
+				}
+
+				static void nomen_canvas_mouse_up(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					nomen_canvas_mouse(self, ev, 4);
+				}
+
+				static void nomen_canvas_scroll(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					NSPoint p = [(NSView *)self convertPoint:[ev locationInWindow] fromView:nil];
+					NomenCanvasEvent *e = nomen_canvas_push(self, 5);
+					if (!e) return;
+					// Precise (trackpad) deltas are already in points; a wheel's are
+					// in lines, roughly 10 points each.
+					double k = [ev hasPreciseScrollingDeltas] ? 1.0 : 10.0;
+					e->x = p.x;
+					e->y = p.y;
+					e->dx = -[ev scrollingDeltaX] * k;
+					e->dy = [ev scrollingDeltaY] * k;
+					e->mods = nomen_canvas_mods(ev);
+				}
+
+				static void nomen_canvas_key_down(id self, SEL cmd, NSEvent *ev) {
+					(void)cmd;
+					NomenCanvasEvent *e = nomen_canvas_push(self, 1);
+					if (!e) return;
+					e->key_code = (int)[ev keyCode];
+					e->mods = nomen_canvas_mods(ev);
+					e->repeat = [ev isARepeat] ? 1 : 0;
+					e->text = nomen_canvas_utf8([ev characters]);
+					e->base = nomen_canvas_utf8([ev charactersIgnoringModifiers]);
+				}
+
+				// A key the app menu claims (Command-C, Command-V, Command-A, ...)
+				// reaches the first responder as an action instead of a key-down:
+				// queue it as the key press it was.
+				static void nomen_canvas_menu_key(id self, const char *letter, int key_code) {
+					NomenCanvasEvent *e = nomen_canvas_push(self, 1);
+					if (!e) return;
+					e->key_code = key_code;
+					e->mods = 0x100000;
+					e->text = strdup(letter);
+					e->base = strdup(letter);
+				}
+
+				static void nomen_canvas_copy(id self, SEL cmd, id sender) {
+					(void)cmd; (void)sender;
+					nomen_canvas_menu_key(self, "c", 8);
+				}
+
+				static void nomen_canvas_paste(id self, SEL cmd, id sender) {
+					(void)cmd; (void)sender;
+					nomen_canvas_menu_key(self, "v", 9);
+				}
+
+				static void nomen_canvas_select_all(id self, SEL cmd, id sender) {
+					(void)cmd; (void)sender;
+					nomen_canvas_menu_key(self, "a", 0);
+				}
+
+				static void nomen_canvas_draw_rect(id self, SEL cmd, NSRect dirty) {
+					(void)cmd; (void)dirty;
+					NomenCanvasState *s = nomen_canvas_state(self);
+					if (!s || !s->ctx) return;
+					CGContextRef g = [[NSGraphicsContext currentContext] CGContext];
+					CGImageRef img = CGBitmapContextCreateImage(s->ctx);
+					if (!img) return;
+					CGContextSaveGState(g);
+					CGContextSetInterpolationQuality(g, kCGInterpolationNone);
+					// The view is flipped (y down); an image draws bottom-up, so flip it back.
+					double h = (double)s->ph / s->scale;
+					CGContextTranslateCTM(g, 0, h);
+					CGContextScaleCTM(g, 1, -1);
+					CGContextDrawImage(g, CGRectMake(0, 0, (double)s->pw / s->scale, h), img);
+					CGContextRestoreGState(g);
+					CGImageRelease(img);
+				}
+
+				// Free what the view holds besides itself. Canvas's destroy calls it
+				// directly — AppKit may keep the view (autoreleased) past the owner —
+				// and -dealloc calls it for a view that goes some other way.
+				static void nomen_canvas_free_state(id view) {
+					NomenCanvasState *s = nomen_canvas_state(view);
+					if (!s) return;
+					if (s->ctx) CGContextRelease(s->ctx);
+					[s->gctx release];
+					for (long i = 0; i < s->q_len; i++) {
+						nomen_canvas_event_free(&s->q[(s->q_head + i) % s->q_cap]);
+					}
+					free(s->q);
+					nomen_canvas_event_free(&s->cur);
+					free(s);
+					*(NomenCanvasState **)((char *)view + nomen_canvas_state_offset) = NULL;
+				}
+
+				static void nomen_canvas_dealloc(id self, SEL cmd) {
+					nomen_canvas_free_state(self);
+					struct objc_super sup = { self, [NSView class] };
+					((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, cmd);
+				}
+
+				static Class nomen_canvas_class(void) {
+					Class c = objc_getClass("NomenCanvasView");
+					if (c) return c;
+					c = objc_allocateClassPair([NSView class], "NomenCanvasView", 0);
+					class_addIvar(c, "nomen_state", sizeof(void *), (uint8_t)log2(sizeof(void *)), "^v");
+					class_addMethod(c, @selector(isFlipped), (IMP)nomen_canvas_yes, "c@:");
+					class_addMethod(c, @selector(isOpaque), (IMP)nomen_canvas_yes, "c@:");
+					class_addMethod(c, @selector(acceptsFirstResponder), (IMP)nomen_canvas_yes, "c@:");
+					class_addMethod(c, @selector(acceptsFirstMouse:), (IMP)nomen_canvas_yes, "c@:@");
+					class_addMethod(c, @selector(drawRect:), (IMP)nomen_canvas_draw_rect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+					class_addMethod(c, @selector(mouseDown:), (IMP)nomen_canvas_mouse_down, "v@:@");
+					class_addMethod(c, @selector(rightMouseDown:), (IMP)nomen_canvas_mouse_down, "v@:@");
+					class_addMethod(c, @selector(otherMouseDown:), (IMP)nomen_canvas_mouse_down, "v@:@");
+					class_addMethod(c, @selector(mouseDragged:), (IMP)nomen_canvas_mouse_dragged, "v@:@");
+					class_addMethod(c, @selector(rightMouseDragged:), (IMP)nomen_canvas_mouse_dragged, "v@:@");
+					class_addMethod(c, @selector(otherMouseDragged:), (IMP)nomen_canvas_mouse_dragged, "v@:@");
+					class_addMethod(c, @selector(mouseUp:), (IMP)nomen_canvas_mouse_up, "v@:@");
+					class_addMethod(c, @selector(rightMouseUp:), (IMP)nomen_canvas_mouse_up, "v@:@");
+					class_addMethod(c, @selector(otherMouseUp:), (IMP)nomen_canvas_mouse_up, "v@:@");
+					class_addMethod(c, @selector(scrollWheel:), (IMP)nomen_canvas_scroll, "v@:@");
+					class_addMethod(c, @selector(keyDown:), (IMP)nomen_canvas_key_down, "v@:@");
+					class_addMethod(c, @selector(copy:), (IMP)nomen_canvas_copy, "v@:@");
+					class_addMethod(c, @selector(paste:), (IMP)nomen_canvas_paste, "v@:@");
+					class_addMethod(c, @selector(selectAll:), (IMP)nomen_canvas_select_all, "v@:@");
+					class_addMethod(c, @selector(dealloc), (IMP)nomen_canvas_dealloc, "v@:");
+					objc_registerClassPair(c);
+					nomen_canvas_state_offset = ivar_getOffset(class_getInstanceVariable(c, "nomen_state"));
+					return c;
+				}
+
+				// Make the bitmap match the view's size and the window's scale, keeping
+				// what was drawn (at the top left). Returns the state, NULL for no view.
+				static NomenCanvasState *nomen_canvas_backing(id view) {
+					NomenCanvasState *s = nomen_canvas_state(view);
+					if (!s) return NULL;
+					NSRect b = [(NSView *)view bounds];
+					long w = (long)ceil(b.size.width), h = (long)ceil(b.size.height);
+					NSWindow *win = [(NSView *)view window];
+					double scale = win ? [win backingScaleFactor] : 2.0;
+					if (scale <= 0) scale = 1.0;
+					if (s->ctx && w == s->width && h == s->height && scale == s->scale) return s;
+					long pw = (long)ceil((w > 0 ? w : 1) * scale), ph = (long)ceil((h > 0 ? h : 1) * scale);
+					CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+					CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)pw, (size_t)ph, 8, 0, cs,
+						kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+					CGColorSpaceRelease(cs);
+					if (!ctx) return s;
+					CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+					CGContextFillRect(ctx, CGRectMake(0, 0, pw, ph));
+					if (s->ctx) {
+						CGImageRef old = CGBitmapContextCreateImage(s->ctx);
+						if (old) {
+							// Old pixels, old scale, pinned to the top left (y is up here).
+							double ow = (double)s->pw * scale / s->scale, oh = (double)s->ph * scale / s->scale;
+							CGContextDrawImage(ctx, CGRectMake(0, ph - oh, ow, oh), old);
+							CGImageRelease(old);
+						}
+						CGContextRelease(s->ctx);
+					}
+					// Draw in points with the origin at the top left.
+					CGContextTranslateCTM(ctx, 0, ph);
+					CGContextScaleCTM(ctx, scale, -scale);
+					[s->gctx release];
+					s->gctx = [[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES] retain];
+					s->ctx = ctx;
+					s->pw = pw;
+					s->ph = ph;
+					s->scale = scale;
+					s->width = w;
+					s->height = h;
+					s->resized = 1;
+					return s;
+				}
+
+				static CGFloat nomen_canvas_channel(long rgb, int shift) {
+					return (CGFloat)((rgb >> shift) & 255) / 255.0;
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					Class c = nomen_canvas_class();
+					NSView *v = [[c alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+					NomenCanvasState *s = calloc(1, sizeof(NomenCanvasState));
+					*(NomenCanvasState **)((char *)v + nomen_canvas_state_offset) = s;
+					NSWindow *w = (NSWindow *)window;
+					if (w) [[w contentView] addSubview:v];
+					nomen_canvas_backing(v);
+					return (uint64_t)v;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					Class c = nomen_canvas_class();
+					NSView *v = [[c alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+					NomenCanvasState *s = calloc(1, sizeof(NomenCanvasState));
+					*(NomenCanvasState **)((char *)v + nomen_canvas_state_offset) = s;
+					NSWindow *w = (NSWindow *)window;
+					if (w) [[w contentView] addSubview:v];
+					nomen_canvas_backing(v);
+					return (uint64_t)v;
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				/* TODO: iOS */
+				(void)window;
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				/* TODO: iOS */
+				(void)window;
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * Place the control at (`x`, `y`) with the given size, in points. Layout containers
+	 * call this for you (`Control` conformance).
+	 **/
+	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					NSView *v = (NSView *)self->handle;
+					if (!v) return;
+					[v setFrame:NSMakeRect(x, y, width, height)];
+					nomen_canvas_backing(v);
+					[v setNeedsDisplay:YES];
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					NSView *v = (NSView *)self->handle;
+					if (!v) return;
+					[v setFrame:NSMakeRect(x, y, width, height)];
+					nomen_canvas_backing(v);
+					[v setNeedsDisplay:YES];
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)x; (void)y; (void)width; (void)height;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)x; (void)y; (void)width; (void)height;
+			}
+		}
+	}
+
+	/**
+	 * The size the control wants with no constraints (`Control` conformance): none — a
+	 * canvas takes the space its container gives it.
+	 **/
+	pub func intrinsic_size = (self, out Size) {
+		return Size()
+	}
+
+	/**
+	 * The size the control wants, within `constraints` (`Control` conformance).
+	 **/
+	pub func measure = (self, BoxConstraints constraints, out Size) {
+		var s = Size()
+		s.width = constraints.min_width
+		s.height = constraints.min_height
+		return s
+	}
+
+	/**
+	 * The canvas's width, in points.
+	 **/
+	pub func width = (self, out int) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				return s ? s->width : 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				return s ? s->width : 0;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * The canvas's height, in points.
+	 **/
+	pub func height = (self, out int) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				return s ? s->height : 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				return s ? s->height : 0;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * Whether the canvas changed size (or moved to a screen with a different scale) since
+	 * the last call. What was drawn is kept at the top left; anything newly uncovered is
+	 * black until drawn on.
+	 **/
+	pub func take_resized = (self, out bool) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				if (!s || !s->resized) return 0;
+				s->resized = 0;
+				return 1;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				if (!s || !s->resized) return 0;
+				s->resized = 0;
+				return 1;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * Fill the whole canvas with `rgb` (0xRRGGBB).
+	 **/
+	pub func clear = (self, int rgb) {
+		self.fill_rect(0.0, 0.0, self.width() as float, self.height() as float, rgb)
+	}
+
+	/**
+	 * Fill the rectangle at (`x`, `y`), `width` × `height` points, with `rgb` (0xRRGGBB).
+	 **/
+	pub func fill_rect = (self, float x, float y, float width, float height, int rgb) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				if (!s || !s->ctx) return;
+				CGContextSetRGBFillColor(s->ctx, nomen_canvas_channel(rgb, 16), nomen_canvas_channel(rgb, 8),
+					nomen_canvas_channel(rgb, 0), 1.0);
+				CGContextFillRect(s->ctx, CGRectMake(x, y, width, height));
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				if (!s || !s->ctx) return;
+				CGContextSetRGBFillColor(s->ctx, nomen_canvas_channel(rgb, 16), nomen_canvas_channel(rgb, 8),
+					nomen_canvas_channel(rgb, 0), 1.0);
+				CGContextFillRect(s->ctx, CGRectMake(x, y, width, height));
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)x; (void)y; (void)width; (void)height; (void)rgb;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)x; (void)y; (void)width; (void)height; (void)rgb;
+			}
+		}
+	}
+
+	/**
+	 * Draw `text` in `font` and `rgb` (0xRRGGBB) with its top left at (`x`, `y`). Every
+	 * character advances by the font's `cell_width`, so text lines up on a grid. The
+	 * background isn't painted: fill it first.
+	 **/
+	pub func draw_text = (
+		self,
+		float x,
+		float y,
+		view string text,
+		Font font,
+		int rgb,
+		bool bold = false,
+		bool italic = false
+	) {
+		Canvas.text_at(self.handle, x, y, text, font.face(bold, italic), font.kern(), rgb)
+	}
+
+	/**
+	 * Draw `text` with the native font `face` (internal).
+	 **/
+	internal func text_at = (
+		uint64 handle,
+		float x,
+		float y,
+		view string text,
+		uint64 face,
+		float kern,
+		int rgb
+	) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_backing((id)handle);
+				if (!s || !s->ctx || !face || text.len == 0) return;
+				@autoreleasepool {
+					NSString *str = [[[NSString alloc] initWithBytes:text.ptr length:(NSUInteger)text.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					if (!str) return;
+					NSColor *color = [NSColor colorWithSRGBRed:nomen_canvas_channel(rgb, 16)
+						green:nomen_canvas_channel(rgb, 8) blue:nomen_canvas_channel(rgb, 0) alpha:1.0];
+					NSDictionary *attrs = @{
+						NSFontAttributeName: (NSFont *)face,
+						NSForegroundColorAttributeName: color,
+						NSKernAttributeName: @(kern),
+						NSLigatureAttributeName: @0,
+					};
+					[NSGraphicsContext saveGraphicsState];
+					[NSGraphicsContext setCurrentContext:s->gctx];
+					[str drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
+					[NSGraphicsContext restoreGraphicsState];
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_backing((id)handle);
+				if (!s || !s->ctx || !face || text.len == 0) return;
+				@autoreleasepool {
+					NSString *str = [[[NSString alloc] initWithBytes:text.ptr length:(NSUInteger)text.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					if (!str) return;
+					NSColor *color = [NSColor colorWithSRGBRed:nomen_canvas_channel(rgb, 16)
+						green:nomen_canvas_channel(rgb, 8) blue:nomen_canvas_channel(rgb, 0) alpha:1.0];
+					NSDictionary *attrs = @{
+						NSFontAttributeName: (NSFont *)face,
+						NSForegroundColorAttributeName: color,
+						NSKernAttributeName: @(kern),
+						NSLigatureAttributeName: @0,
+					};
+					[NSGraphicsContext saveGraphicsState];
+					[NSGraphicsContext setCurrentContext:s->gctx];
+					[str drawAtPoint:NSMakePoint(x, y) withAttributes:attrs];
+					[NSGraphicsContext restoreGraphicsState];
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)handle; (void)x; (void)y; (void)text; (void)face; (void)kern; (void)rgb;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)handle; (void)x; (void)y; (void)text; (void)face; (void)kern; (void)rgb;
+			}
+		}
+	}
+
+	/**
+	 * Show everything drawn since the last `invalidate`, on the next frame.
+	 **/
+	pub func invalidate = (self) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				[(NSView *)self->handle setNeedsDisplay:YES];
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				[(NSView *)self->handle setNeedsDisplay:YES];
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+			}
+		}
+	}
+
+	/**
+	 * Show what was drawn in the rectangle at (`x`, `y`), `width` × `height` points, on the
+	 * next frame.
+	 **/
+	pub func invalidate_rect = (self, float x, float y, float width, float height) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				[(NSView *)self->handle setNeedsDisplayInRect:NSMakeRect(x, y, width, height)];
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				[(NSView *)self->handle setNeedsDisplayInRect:NSMakeRect(x, y, width, height)];
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)x; (void)y; (void)width; (void)height;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)x; (void)y; (void)width; (void)height;
+			}
+		}
+	}
+
+	/**
+	 * Give the canvas the keyboard.
+	 **/
+	pub func focus = (self) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NSView *v = (NSView *)self->handle;
+				[[v window] makeFirstResponder:v];
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NSView *v = (NSView *)self->handle;
+				[[v window] makeFirstResponder:v];
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+			}
+		}
+	}
+
+	/**
+	 * Whether the canvas has the keyboard.
+	 **/
+	pub func is_focused = (self, out bool) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NSView *v = (NSView *)self->handle;
+				return v && [[v window] firstResponder] == v;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NSView *v = (NSView *)self->handle;
+				return v && [[v window] firstResponder] == v;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * The color of the pixel at (`x`, `y`) points, as 0xRRGGBB (-1 off the canvas).
+	 **/
+	pub func pixel = (self, int x, int y, out int) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				if (!s || !s->ctx || x < 0 || y < 0 || x >= s->width || y >= s->height) return -1;
+				long px = (long)((x + 0.5) * s->scale), py = (long)((y + 0.5) * s->scale);
+				const unsigned char *row = (const unsigned char *)CGBitmapContextGetData(s->ctx)
+					+ py * (long)CGBitmapContextGetBytesPerRow(s->ctx);
+				const unsigned char *p = row + px * 4;
+				// BGRA in memory (32-bit little-endian, alpha first); opaque, so no unpremultiply.
+				return ((long)p[2] << 16) | ((long)p[1] << 8) | (long)p[0];
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_backing((id)self->handle);
+				if (!s || !s->ctx || x < 0 || y < 0 || x >= s->width || y >= s->height) return -1;
+				long px = (long)((x + 0.5) * s->scale), py = (long)((y + 0.5) * s->scale);
+				const unsigned char *row = (const unsigned char *)CGBitmapContextGetData(s->ctx)
+					+ py * (long)CGBitmapContextGetBytesPerRow(s->ctx);
+				const unsigned char *p = row + px * 4;
+				// BGRA in memory (32-bit little-endian, alpha first); opaque, so no unpremultiply.
+				return ((long)p[2] << 16) | ((long)p[1] << 8) | (long)p[0];
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)x; (void)y;
+				return -1;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)x; (void)y;
+				return -1;
+			}
+		}
+	}
+
+	/**
+	 * Read the oldest input the canvas has queued into `event`. False (leaving `event`
+	 * alone) when there's none.
+	 **/
+	pub func take_event = (self, ref CanvasEvent event, out bool) {
+		if !Canvas.next_event(self.handle) {
+			return false
+		}
+		event.kind = Canvas.event_int(self.handle, 0)
+		event.button = Canvas.event_int(self.handle, 1)
+		event.clicks = Canvas.event_int(self.handle, 2)
+		event.modifiers = Canvas.event_int(self.handle, 3)
+		event.key_code = Canvas.event_int(self.handle, 4)
+		event.repeat = Canvas.event_int(self.handle, 5) != 0
+		event.x = Canvas.event_float(self.handle, 0)
+		event.y = Canvas.event_float(self.handle, 1)
+		event.dx = Canvas.event_float(self.handle, 2)
+		event.dy = Canvas.event_float(self.handle, 3)
+		event.text = Canvas.event_text(self.handle, false)
+		event.base_text = Canvas.event_text(self.handle, true)
+		return true
+	}
+
+	/**
+	 * Move the oldest queued event into the current slot (internal).
+	 **/
+	internal func next_event = (uint64 handle, out bool) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				if (!s || s->q_len == 0) return 0;
+				nomen_canvas_event_free(&s->cur);
+				s->cur = s->q[s->q_head];
+				s->q_head = (s->q_head + 1) % s->q_cap;
+				s->q_len--;
+				return 1;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				if (!s || s->q_len == 0) return 0;
+				nomen_canvas_event_free(&s->cur);
+				s->cur = s->q[s->q_head];
+				s->q_head = (s->q_head + 1) % s->q_cap;
+				s->q_len--;
+				return 1;
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)handle;
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)handle;
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * An integer field of the current event (internal): 0 kind, 1 button, 2 clicks, 3
+	 * modifiers, 4 key code, 5 repeat.
+	 **/
+	internal func event_int = (uint64 handle, int which, out int) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				if (!s) return 0;
+				switch (which) {
+					case 0: return s->cur.kind;
+					case 1: return s->cur.button;
+					case 2: return s->cur.clicks;
+					case 3: return s->cur.mods;
+					case 4: return s->cur.key_code;
+					default: return s->cur.repeat;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				if (!s) return 0;
+				switch (which) {
+					case 0: return s->cur.kind;
+					case 1: return s->cur.button;
+					case 2: return s->cur.clicks;
+					case 3: return s->cur.mods;
+					case 4: return s->cur.key_code;
+					default: return s->cur.repeat;
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)handle; (void)which;
+				return 0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)handle; (void)which;
+				return 0;
+			}
+		}
+	}
+
+	/**
+	 * A float field of the current event (internal): 0 x, 1 y, 2 dx, 3 dy.
+	 **/
+	internal func event_float = (uint64 handle, int which, out float) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				if (!s) return 0.0;
+				switch (which) {
+					case 0: return s->cur.x;
+					case 1: return s->cur.y;
+					case 2: return s->cur.dx;
+					default: return s->cur.dy;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				if (!s) return 0.0;
+				switch (which) {
+					case 0: return s->cur.x;
+					case 1: return s->cur.y;
+					case 2: return s->cur.dx;
+					default: return s->cur.dy;
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)handle; (void)which;
+				return 0.0;
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)handle; (void)which;
+				return 0.0;
+			}
+		}
+	}
+
+	/**
+	 * The current event's text, or its text without modifiers when `base` (internal).
+	 **/
+	internal func event_text = (uint64 handle, bool base, out string) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				const char *p = s ? (base ? s->cur.base : s->cur.text) : NULL;
+				if (!p) p = "";
+				return (nomen_string){ strdup(p), (long)strlen(p) };
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				NomenCanvasState *s = nomen_canvas_state((id)handle);
+				const char *p = s ? (base ? s->cur.base : s->cur.text) : NULL;
+				if (!p) p = "";
+				return (nomen_string){ strdup(p), (long)strlen(p) };
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				(void)handle; (void)base;
+				return (nomen_string){ strdup(""), 0 };
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				(void)handle; (void)base;
+				return (nomen_string){ strdup(""), 0 };
+			}
+		}
+	}
+
+	func #destroy = (self) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				if (self->handle) {
+					NSView *v = (NSView *)self->handle;
+					nomen_canvas_free_state(v);
+					[v removeFromSuperview];
+					[v release];
+					self->handle = 0;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				if (self->handle) {
+					NSView *v = (NSView *)self->handle;
+					nomen_canvas_free_state(v);
+					[v removeFromSuperview];
+					[v release];
+					self->handle = 0;
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+			}
+		}
+	}
+}

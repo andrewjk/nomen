@@ -1,0 +1,1192 @@
+import System::Term
+
+/**
+ * A terminal: a `System::Term` screen drawn on a `Canvas`, with keyboard, paste, selection
+ * and scrollback
+ *
+ * Feed it a program's output with `feed`, and send the program what `take_output` returns:
+ * the keys the user typed (encoded the way terminals encode them), pastes, and the
+ * terminal's answers to the program's queries. Call `update` every frame; it handles the
+ * input, follows the view's size and redraws what changed.
+ *
+ * To run a program in it, start one on a pseudo-terminal (`Process.spawn_pty`) and call
+ * `run_pty(ref child)` every frame instead of `update`: it moves the bytes both ways and
+ * keeps the pty's size in step with the view.
+ *
+ * Command-C copies the selection, Command-V pastes, and Command-K clears the scrollback.
+ * Drag to select (double-click for a word, triple-click for a line); scroll to look back.
+ **/
+// Rows are drawn as runs of cells that share a look: one fill for the run's
+// background, one draw_text for its characters (the font pins each to the
+// cell grid). Only the rows the terminal reports dirty are drawn again,
+// unless the scroll position, selection, focus or size changed.
+pub mv struct TerminalView: Control {
+	/**
+	 * The control's native handle: pass it to `Container` methods such as `add` to lay the
+	 * control out, and to `contains` to hit-test it.
+	 **/
+	var uint64 handle = 0
+	/**
+	 * The surface the terminal is drawn on (internal).
+	 **/
+	internal mv Canvas canvas
+	/**
+	 * The screen and its parser (internal).
+	 **/
+	internal mv Terminal term
+	/**
+	 * The font cells are drawn in (internal).
+	 **/
+	internal var Font font
+	/**
+	 * The 16 ANSI colors, 0xRRGGBB (internal).
+	 **/
+	internal mv palette = List<int>()
+	/**
+	 * The default text color (internal).
+	 **/
+	internal var fg = 0xd4d4d4
+	/**
+	 * The default background color (internal).
+	 **/
+	internal var bg = 0x1e1e1e
+	/**
+	 * The cursor's color (internal).
+	 **/
+	internal var cursor_rgb = 0xd4d4d4
+	/**
+	 * The selection's background color (internal).
+	 **/
+	internal var selection_rgb = 0x3a5a8a
+	/**
+	 * The cursor shape: -1 the program's choice, 0 block, 1 bar, 2 underline (internal).
+	 **/
+	internal var cursor_shape = -1
+	/**
+	 * Whether Option sends ESC-prefixed keys instead of typing its characters (internal).
+	 **/
+	internal var meta_option = false
+	/**
+	 * Points of blank space around the grid (internal).
+	 **/
+	internal var pad = 4.0
+	/**
+	 * How many lines the view is scrolled back into the scrollback (internal).
+	 **/
+	internal var scroll = 0
+	/**
+	 * Scrolling not yet worth a whole line, in lines (internal).
+	 **/
+	internal var scroll_rest = 0.0
+	/**
+	 * Whether there is a selection (internal).
+	 **/
+	internal var sel_on = false
+	/**
+	 * Whether the mouse is down making a selection (internal).
+	 **/
+	internal var selecting = false
+	/**
+	 * How the selection grows: 1 by character, 2 by word, 3 by line (internal).
+	 **/
+	internal var sel_unit = 1
+	/**
+	 * Where the selection started: a line (scrollback lines first, then the screen) and
+	 * column (internal).
+	 **/
+	internal var anchor_line = 0
+	/**
+	 * The selection's starting column (internal).
+	 **/
+	internal var anchor_col = 0
+	/**
+	 * Where the selection ends now: line (internal).
+	 **/
+	internal var point_line = 0
+	/**
+	 * Where the selection ends now: column (internal).
+	 **/
+	internal var point_col = 0
+	/**
+	 * Bytes for the program, not yet taken (internal).
+	 **/
+	internal mv output = StringBuilder()
+	/**
+	 * The title last reported by `take_title_changed` (internal).
+	 **/
+	internal mv seen_title = ""
+	/**
+	 * Bells rung since `take_bell` (internal).
+	 **/
+	internal var bells = 0
+	/**
+	 * Whether every row must be drawn next update (internal).
+	 **/
+	internal var redraw_all = true
+	/**
+	 * Whether the canvas had the keyboard at the last draw (internal).
+	 **/
+	internal var drawn_focus = false
+	/**
+	 * The pty size last set by `run_pty` (internal).
+	 **/
+	internal var pty_cols = 0
+	/**
+	 * The pty rows last set by `run_pty` (internal).
+	 **/
+	internal var pty_rows = 0
+
+	/**
+	 * A terminal in `window`, `cols` × `rows` characters until it's laid out, keeping
+	 * `scrollback` lines of history, in the system monospaced font at 13 points.
+	 **/
+	pub func #init = (
+		ref self { canvas, palette, term },
+		Window window,
+		int cols = 80,
+		int rows = 24,
+		int scrollback = 1000
+	) {
+		self.canvas = Canvas(window)
+		self.handle = self.canvas.handle
+		self.term = Terminal(cols, rows, scrollback)
+		self.font = Font.monospace(13.0)
+		var i = 0
+		while i < 16; i += 1 {
+			self.palette.push(TermColor.palette_rgb(i))
+		}
+	}
+
+	// ── Control trait conformance ──
+
+	/**
+	 * Place the control at (`x`, `y`) with the given size, in points. Layout containers
+	 * call this for you (`Control` conformance). The terminal takes as many rows and
+	 * columns as fit, at the next `update`.
+	 **/
+	pub func set_frame = (ref self, int x, int y, int width, int height) {
+		self.canvas.set_frame(x, y, width, height)
+	}
+
+	/**
+	 * The size the terminal's current rows and columns take, in points (`Control`
+	 * conformance).
+	 **/
+	pub func intrinsic_size = (self, out Size) {
+		var s = Size()
+		s.width = (self.term.cols() as float * self.font.cell_width() + self.pad * 2.0) as int
+		s.height = (self.term.rows() as float * self.font.cell_height() + self.pad * 2.0) as int
+		return s
+	}
+
+	/**
+	 * The size the control wants, within `constraints` (`Control` conformance).
+	 **/
+	pub func measure = (self, BoxConstraints constraints, out Size) {
+		var s = self.intrinsic_size()
+		if s.width > constraints.max_width {
+			s.width = constraints.max_width
+		}
+		if s.width < constraints.min_width {
+			s.width = constraints.min_width
+		}
+		if s.height > constraints.max_height {
+			s.height = constraints.max_height
+		}
+		if s.height < constraints.min_height {
+			s.height = constraints.min_height
+		}
+		return s
+	}
+
+	// ── Settings ──
+
+	/**
+	 * Draw in `font`. The grid's rows and columns follow at the next `update`.
+	 **/
+	pub func set_font = (ref self, Font font) {
+		self.font = font
+		self.fit()
+		self.redraw_all = true
+	}
+
+	/**
+	 * Use `fg` and `bg` (0xRRGGBB) for text and background that the program hasn't colored.
+	 **/
+	pub func set_colors = (ref self, int fg, int bg) {
+		self.fg = fg
+		self.bg = bg
+		self.redraw_all = true
+	}
+
+	/**
+	 * Use `rgb` (0xRRGGBB) for ANSI color `index` (0 to 15: black, red, green, yellow,
+	 * blue, magenta, cyan, white, then their bright forms).
+	 **/
+	pub func set_palette = (ref self, int index, int rgb) {
+		if index >= 0 && index < 16 {
+			self.palette.set_or_panic(index, rgb)
+			self.redraw_all = true
+		}
+	}
+
+	/**
+	 * Draw the cursor in `rgb` (0xRRGGBB).
+	 **/
+	pub func set_cursor_color = (ref self, int rgb) {
+		self.cursor_rgb = rgb
+		self.redraw_all = true
+	}
+
+	/**
+	 * Show the selection on an `rgb` (0xRRGGBB) background.
+	 **/
+	pub func set_selection_color = (ref self, int rgb) {
+		self.selection_rgb = rgb
+		self.redraw_all = true
+	}
+
+	/**
+	 * Draw the cursor as a block (0), a bar (1) or an underline (2); -1 (the default) lets
+	 * the program choose.
+	 **/
+	pub func set_cursor_style = (ref self, int shape) {
+		self.cursor_shape = shape
+		self.redraw_all = true
+	}
+
+	/**
+	 * Make Option work as Meta: Option-key sends ESC then the key, instead of typing the
+	 * character Option makes.
+	 **/
+	pub func set_option_as_meta = (ref self, bool on) {
+		self.meta_option = on
+	}
+
+	// ── Reading it ──
+
+	/**
+	 * The number of columns.
+	 **/
+	pub func cols = (self, out int) {
+		return self.term.cols()
+	}
+
+	/**
+	 * The number of rows.
+	 **/
+	pub func rows = (self, out int) {
+		return self.term.rows()
+	}
+
+	/**
+	 * The screen's text in row `row`, without trailing blanks.
+	 **/
+	pub func row_text = (self, int row, out string) {
+		return self.term.row_text(row)
+	}
+
+	/**
+	 * How many lines the view is scrolled back into the scrollback (0 shows the screen).
+	 **/
+	pub func scrolled = (self, out int) {
+		return self.scroll
+	}
+
+	/**
+	 * The color drawn at (`x`, `y`) points, 0xRRGGBB (-1 outside the view): as of the last
+	 * `update`.
+	 **/
+	pub func pixel = (self, int x, int y, out int) {
+		return self.canvas.pixel(x, y)
+	}
+
+	/**
+	 * The title the program set (OSC 0 or 2), or "".
+	 **/
+	pub func title = (self, out string) {
+		return self.term.title()
+	}
+
+	/**
+	 * Whether the title changed since the last call.
+	 **/
+	pub func take_title_changed = (ref self, out bool) {
+		var now = self.term.title()
+		if now == self.seen_title {
+			return false
+		}
+		self.seen_title = mv now
+		return true
+	}
+
+	/**
+	 * Whether the program rang the bell since the last call.
+	 **/
+	pub func take_bell = (ref self, out bool) {
+		const rung = self.bells > 0
+		self.bells = 0
+		return rung
+	}
+
+	/**
+	 * The selected text, without trailing blanks, its lines joined by "\n" ("" when nothing is
+	 * selected).
+	 **/
+	pub func selection_text = (self, out string) {
+		var sb = StringBuilder()
+		if !self.sel_on {
+			return sb.to_string()
+		}
+		var line = self.sel_first_line()
+		const last = self.sel_last_line()
+		while line <= last; line += 1 {
+			var start = 0
+			var end = self.term.cols()
+			if line == self.sel_first_line() {
+				start = self.sel_first_col()
+			}
+			if line == last {
+				end = self.sel_last_col() + 1
+			}
+			sb.append_string_view(self.line_text(line, start, end).trim_end())
+			if line < last {
+				sb.append_char('\n')
+			}
+		}
+		return sb.to_string()
+	}
+
+	// ── Feeding it ──
+
+	/**
+	 * Show `bytes`, output from the program (text and escape sequences, UTF-8).
+	 **/
+	pub func feed = (ref self, view string bytes) {
+		self.term.feed(bytes)
+	}
+
+	/**
+	 * The bytes to send the program since the last call: typed keys, pastes and the
+	 * terminal's replies to its queries.
+	 **/
+	pub func take_output = (ref self, mv out string) {
+		const replies = self.term.take_replies()
+		self.output.append_string_view(replies)
+		return self.output.to_string()
+	}
+
+	/**
+	 * Paste `text` as if typed, wrapped for bracketed paste when the program asked for it.
+	 **/
+	pub func paste = (ref self, view string text) {
+		if text.length == 0 {
+			return
+		}
+		self.output.append_string_view(self.term.encode_paste(text))
+		self.scroll = 0
+		self.redraw_all = true
+	}
+
+	/**
+	 * Copy the selection to the clipboard. False when nothing is selected.
+	 **/
+	pub func copy_selection = (self, out bool) {
+		if !self.sel_on {
+			return false
+		}
+		Clipboard.write_text(self.selection_text())
+		return true
+	}
+
+	/**
+	 * Give the terminal the keyboard.
+	 **/
+	pub func focus = (self) {
+		self.canvas.focus()
+	}
+
+	/**
+	 * Handle this frame's keys, mouse and scrolling, fit the grid to the view, and draw
+	 * what changed. Call it every frame (`run_pty` calls it for you).
+	 **/
+	pub func update = (ref self) {
+		self.bells += self.term.take_bells()
+		self.handle_input()
+		self.fit()
+		self.draw()
+	}
+
+	/**
+	 * Run the program on `child`'s pty in the terminal for a frame: show what it wrote,
+	 * `update`, send it what was typed, and keep its size in step. False once the program
+	 * has closed the terminal (it exited); the last of its output is shown first.
+	 **/
+	pub func run_pty = (ref self, ref PtyChild child, out bool) {
+		var open = true
+		var reads = 0
+		// A bounded number of reads per frame keeps input and drawing responsive
+		// under a flood of output.
+		while reads < 64; reads += 1 {
+			match child.read() {
+				case .ok(chunk) {
+					if chunk.length == 0 {
+						break
+					}
+					self.term.feed(chunk)
+				}
+				case .fail(e) {
+					open = false
+					break
+				}
+			}
+		}
+		self.update()
+		if self.term.cols() != self.pty_cols || self.term.rows() != self.pty_rows {
+			self.pty_cols = self.term.cols()
+			self.pty_rows = self.term.rows()
+			child.resize(self.pty_cols, self.pty_rows)
+		}
+		const pending = self.take_output()
+		if open && pending.length > 0 {
+			var _ = child.write(pending)
+		}
+		return open
+	}
+
+	// ── Input ──
+
+	/**
+	 * Drain the canvas's queued events (internal).
+	 **/
+	internal func handle_input = (ref self) {
+		var ev = CanvasEvent()
+		while self.canvas.take_event(ref ev) {
+			switch {
+				case ev.kind == CANVAS_KEY {
+					self.key(ev)
+				}
+				case ev.kind == CANVAS_SCROLL {
+					self.wheel(ev.dy)
+				}
+				case ev.kind == CANVAS_MOUSE_DOWN {
+					self.mouse_down(ev)
+				}
+				case ev.kind == CANVAS_MOUSE_DRAG {
+					self.mouse_drag(ev)
+				}
+				case ev.kind == CANVAS_MOUSE_UP {
+					self.selecting = false
+				}
+				case _ {
+				}
+			}
+		}
+	}
+
+	/**
+	 * Handle a key press (internal).
+	 **/
+	internal func key = (ref self, CanvasEvent ev) {
+		const command = (ev.modifiers & 0x100000) != 0
+		const shift = (ev.modifiers & 0x20000) != 0
+		if command {
+			self.shortcut(ev.base_text)
+			return
+		}
+		// Shift-Page Up / Page Down page through the scrollback.
+		if shift && (ev.key_code == 116 || ev.key_code == 121) {
+			var page = self.term.rows() - 1
+			if ev.key_code == 121 {
+				page = -page
+			}
+			self.scroll_by(page)
+			return
+		}
+		var mods = 0
+		if shift {
+			mods = mods | MOD_SHIFT
+		}
+		if (ev.modifiers & 0x40000) != 0 {
+			mods = mods | MOD_CTRL
+		}
+		const option = (ev.modifiers & 0x80000) != 0
+		if option && self.meta_option {
+			mods = mods | MOD_ALT
+		}
+		var bytes = ""
+		switch {
+			case ev.key_code == 36 || ev.key_code == 76 {
+				bytes = self.term.encode_key(TermKey.enter, mods, "")
+			}
+			case ev.key_code == 48 {
+				bytes = self.term.encode_key(TermKey.tab, mods, "")
+			}
+			case ev.key_code == 51 {
+				bytes = self.term.encode_key(TermKey.backspace, mods, "")
+			}
+			case ev.key_code == 53 {
+				bytes = self.term.encode_key(TermKey.escape, mods, "")
+			}
+			case ev.key_code == 117 {
+				bytes = self.term.encode_key(TermKey.delete, mods, "")
+			}
+			case ev.key_code == 114 {
+				bytes = self.term.encode_key(TermKey.insert, mods, "")
+			}
+			case ev.key_code == 123 {
+				bytes = self.term.encode_key(TermKey.left, mods, "")
+			}
+			case ev.key_code == 124 {
+				bytes = self.term.encode_key(TermKey.right, mods, "")
+			}
+			case ev.key_code == 125 {
+				bytes = self.term.encode_key(TermKey.down, mods, "")
+			}
+			case ev.key_code == 126 {
+				bytes = self.term.encode_key(TermKey.up, mods, "")
+			}
+			case ev.key_code == 115 {
+				bytes = self.term.encode_key(TermKey.home, mods, "")
+			}
+			case ev.key_code == 119 {
+				bytes = self.term.encode_key(TermKey.end, mods, "")
+			}
+			case ev.key_code == 116 {
+				bytes = self.term.encode_key(TermKey.page_up, mods, "")
+			}
+			case ev.key_code == 121 {
+				bytes = self.term.encode_key(TermKey.page_down, mods, "")
+			}
+			case function_key(ev.key_code) > 0 {
+				bytes = self.term.encode_key(TermKey.function(function_key(ev.key_code)), mods, "")
+			}
+			case (mods & MOD_CTRL) != 0 || (mods & MOD_ALT) != 0 {
+				// Control and Meta act on the key itself ("c" for Control-C), not
+				// on the character the modifiers make of it.
+				bytes = self.term.encode_key(TermKey.text, mods, ev.base_text)
+			}
+			case _ {
+				bytes = self.term.encode_key(TermKey.text, mods, ev.text)
+			}
+		}
+		if bytes.length > 0 {
+			self.output.append_string_view(bytes)
+			self.scroll = 0
+			self.sel_on = false
+			self.redraw_all = true
+		}
+	}
+
+	/**
+	 * A Command shortcut (internal): copy, paste, clear the scrollback, select all.
+	 **/
+	internal func shortcut = (ref self, view string base) {
+		switch {
+			case base == "c" {
+				var _ = self.copy_selection()
+			}
+			case base == "v" {
+				self.paste(Clipboard.read_text())
+			}
+			case base == "k" {
+				self.term.clear_scrollback()
+				self.scroll = 0
+				self.sel_on = false
+				self.redraw_all = true
+			}
+			case base == "a" {
+				self.anchor_line = 0
+				self.anchor_col = 0
+				self.point_line = self.term.scrollback_lines() + self.term.rows() - 1
+				self.point_col = self.term.cols() - 1
+				self.sel_unit = 1
+				self.sel_on = true
+				self.redraw_all = true
+			}
+			case _ {
+			}
+		}
+	}
+
+	/**
+	 * Scroll by a wheel or trackpad movement of `dy` points (internal). On the alternate
+	 * screen (full-screen programs, which have no scrollback) it sends arrow keys instead.
+	 **/
+	internal func wheel = (ref self, float dy) {
+		self.scroll_rest += dy / self.font.cell_height()
+		var lines = self.scroll_rest as int
+		if lines == 0 {
+			return
+		}
+		self.scroll_rest -= lines as float
+		if self.term.alternate_screen() {
+			var key = TermKey.up
+			var n = lines
+			if lines < 0 {
+				key = TermKey.down
+				n = -lines
+			}
+			const bytes = self.term.encode_key(key, 0, "")
+			while n > 0; n -= 1 {
+				self.output.append_string_view(bytes)
+			}
+			return
+		}
+		self.scroll_by(lines)
+	}
+
+	/**
+	 * Scroll `lines` back into the scrollback (negative: toward the present) (internal).
+	 **/
+	internal func scroll_by = (ref self, int lines) {
+		var s = self.scroll + lines
+		if s > self.term.scrollback_lines() {
+			s = self.term.scrollback_lines()
+		}
+		if s < 0 {
+			s = 0
+		}
+		if s != self.scroll {
+			self.scroll = s
+			self.redraw_all = true
+		}
+	}
+
+	/**
+	 * Start a selection where the mouse went down (internal).
+	 **/
+	internal func mouse_down = (ref self, CanvasEvent ev) {
+		self.anchor_line = self.line_at(ev.y)
+		self.anchor_col = self.col_at(ev.x)
+		self.point_line = self.anchor_line
+		self.point_col = self.anchor_col
+		self.selecting = true
+		self.sel_unit = ev.clicks
+		if self.sel_unit > 3 {
+			self.sel_unit = 3
+		}
+		if self.sel_unit < 1 {
+			self.sel_unit = 1
+		}
+		// A click clears the selection; a double or triple click selects at once.
+		self.sel_on = self.sel_unit > 1
+		self.redraw_all = true
+	}
+
+	/**
+	 * Grow the selection to where the mouse is (internal).
+	 **/
+	internal func mouse_drag = (ref self, CanvasEvent ev) {
+		if !self.selecting {
+			return
+		}
+		self.point_line = self.line_at(ev.y)
+		self.point_col = self.col_at(ev.x)
+		self.sel_on = true
+		self.redraw_all = true
+	}
+
+	/**
+	 * The line (scrollback lines first, then the screen) at `y` points (internal).
+	 **/
+	internal func line_at = (self, float y, out int) {
+		var row = ((y - self.pad) / self.font.cell_height()) as int
+		if y < self.pad {
+			row = 0
+		}
+		if row >= self.term.rows() {
+			row = self.term.rows() - 1
+		}
+		return self.term.scrollback_lines() - self.scroll + row
+	}
+
+	/**
+	 * The column at `x` points (internal).
+	 **/
+	internal func col_at = (self, float x, out int) {
+		var col = ((x - self.pad) / self.font.cell_width()) as int
+		if x < self.pad {
+			col = 0
+		}
+		if col >= self.term.cols() {
+			col = self.term.cols() - 1
+		}
+		return col
+	}
+
+	// ── The selection ──
+
+	/**
+	 * Whether the anchor comes before the moving end (internal).
+	 **/
+	internal func anchor_first = (self, out bool) {
+		if self.anchor_line != self.point_line {
+			return self.anchor_line < self.point_line
+		}
+		return self.anchor_col <= self.point_col
+	}
+
+	/**
+	 * The selection's first line (internal).
+	 **/
+	internal func sel_first_line = (self, out int) {
+		if self.anchor_first() {
+			return self.anchor_line
+		}
+		return self.point_line
+	}
+
+	/**
+	 * The selection's last line (internal).
+	 **/
+	internal func sel_last_line = (self, out int) {
+		if self.anchor_first() {
+			return self.point_line
+		}
+		return self.anchor_line
+	}
+
+	/**
+	 * The selection's first column, on its first line (internal).
+	 **/
+	internal func sel_first_col = (self, out int) {
+		if self.sel_unit == 3 {
+			return 0
+		}
+		var line = self.point_line
+		var col = self.point_col
+		if self.anchor_first() {
+			line = self.anchor_line
+			col = self.anchor_col
+		}
+		if self.sel_unit == 2 {
+			// (The text is fetched in the body: a string temp in a loop
+			// condition leaks per check on aarch64 — FOLLOWUP.md.)
+			while col > 0 {
+				if !is_word_text(self.line_text(line, col - 1, col)) {
+					break
+				}
+				col -= 1
+			}
+		}
+		return col
+	}
+
+	/**
+	 * The selection's last column, on its last line (internal).
+	 **/
+	internal func sel_last_col = (self, out int) {
+		if self.sel_unit == 3 {
+			return self.term.cols() - 1
+		}
+		var line = self.anchor_line
+		var col = self.anchor_col
+		if self.anchor_first() {
+			line = self.point_line
+			col = self.point_col
+		}
+		if self.sel_unit == 2 {
+			while col + 1 < self.term.cols() {
+				if !is_word_text(self.line_text(line, col + 1, col + 2)) {
+					break
+				}
+				col += 1
+			}
+		}
+		return col
+	}
+
+	/**
+	 * Whether the cell at `line`, `col` is selected (internal).
+	 **/
+	internal func selected = (self, int line, int col, out bool) {
+		if !self.sel_on {
+			return false
+		}
+		const first = self.sel_first_line()
+		const last = self.sel_last_line()
+		if line < first || line > last {
+			return false
+		}
+		if line == first && col < self.sel_first_col() {
+			return false
+		}
+		if line == last && col > self.sel_last_col() {
+			return false
+		}
+		return true
+	}
+
+	// ── Lines (scrollback, then screen) ──
+
+	/**
+	 * The cell at `col` of `line` (internal).
+	 **/
+	internal func line_cell = (self, int line, int col, out Cell) {
+		const back = self.term.scrollback_lines()
+		if line < back {
+			return self.term.scrollback_cell(line, col)
+		}
+		return self.term.cell(line - back, col)
+	}
+
+	/**
+	 * The text of columns `start` to `end` of `line`, blanks as spaces (internal).
+	 **/
+	internal func line_text = (self, int line, int start, int end, out string) {
+		const back = self.term.scrollback_lines()
+		if line < back {
+			return self.term.scrollback_text(line, start, end)
+		}
+		return self.term.row_text(line - back, start, end)
+	}
+
+	// ── Drawing ──
+
+	/**
+	 * Fit the grid to the canvas: as many columns and rows as fit (internal).
+	 **/
+	internal func fit = (ref self) {
+		const resized = self.canvas.take_resized()
+		const w = self.canvas.width() as float - self.pad * 2.0
+		const h = self.canvas.height() as float - self.pad * 2.0
+		var cols = (w / self.font.cell_width()) as int
+		var rows = (h / self.font.cell_height()) as int
+		if cols < 1 {
+			cols = 1
+		}
+		if rows < 1 {
+			rows = 1
+		}
+		if cols != self.term.cols() || rows != self.term.rows() {
+			self.term.resize(cols, rows)
+			self.sel_on = false
+			self.redraw_all = true
+		}
+		if resized {
+			self.redraw_all = true
+		}
+		if self.scroll > self.term.scrollback_lines() {
+			self.scroll = self.term.scrollback_lines()
+		}
+	}
+
+	/**
+	 * Draw the rows that changed and show them (internal).
+	 **/
+	internal func draw = (ref self) {
+		const focused = self.canvas.is_focused()
+		if focused != self.drawn_focus {
+			self.drawn_focus = focused
+			self.redraw_all = true
+		}
+		// Scrolled back, the screen rows don't line up with the view's rows: draw them all.
+		if self.scroll > 0 {
+			self.redraw_all = true
+		}
+		var drew = false
+		if self.redraw_all {
+			self.canvas.clear(self.bg)
+			var r = 0
+			while r < self.term.rows(); r += 1 {
+				self.draw_row(r)
+			}
+			drew = true
+		}
+		if !self.redraw_all {
+			const rows = self.term.dirty_rows()
+			for r of rows {
+				self.draw_row(r)
+				drew = true
+			}
+		}
+		self.redraw_all = false
+		self.term.clear_dirty()
+		if drew {
+			self.canvas.invalidate()
+		}
+	}
+
+	/**
+	 * Draw view row `row` (internal).
+	 **/
+	internal func draw_row = (self, int row) {
+		const cw = self.font.cell_width()
+		const ch = self.font.cell_height()
+		const y = self.pad + row as float * ch
+		const line = self.term.scrollback_lines() - self.scroll + row
+		const cols = self.term.cols()
+		const width = self.canvas.width() as float
+		// The padding at both ends of the row.
+		self.canvas.fill_rect(0.0, y, self.pad, ch, self.bg)
+		const right = self.pad + cols as float * cw
+		self.canvas.fill_rect(right, y, width - right, ch, self.bg)
+		var col = 0
+		while col < cols {
+			const cell = self.line_cell(line, col)
+			const look = self.look(line, col, cell)
+			var end = col + 1
+			if cell.width == 2 {
+				end = col + 2
+			}
+			if cell.width == 1 {
+				// Extend the run over narrow cells that look the same.
+				while end < cols {
+					const next = self.line_cell(line, end)
+					if next.width != 1 || self.look(line, end, next) != look {
+						break
+					}
+					end += 1
+				}
+			}
+			if end > cols {
+				end = cols
+			}
+			self.draw_run(line, col, end, y, look)
+			col = end
+		}
+		self.draw_cursor(row, line, y)
+	}
+
+	/**
+	 * Draw columns `start` to `end` of `line` at `y`, looking like `look` (internal).
+	 **/
+	internal func draw_run = (self, int line, int start, int end, float y, int look) {
+		const cw = self.font.cell_width()
+		const ch = self.font.cell_height()
+		const x = self.pad + start as float * cw
+		const w = (end - start) as float * cw
+		const fg = look & 0xffffff
+		const bg = (look >> 24) & 0xffffff
+		self.canvas.fill_rect(x, y, w, ch, bg)
+		const text = self.line_text(line, start, end)
+		if text.trim_end().length > 0 {
+			const bold = (look & LOOK_BOLD) != 0
+			const italic = (look & LOOK_ITALIC) != 0
+			self.canvas.draw_text(x, y, text, self.font, fg, bold = bold, italic = italic)
+		}
+		if (look & LOOK_UNDERLINE) != 0 {
+			self.canvas.fill_rect(x, y + self.font.ascent() + 2.0, w, 1.0, fg)
+		}
+		if (look & LOOK_STRIKE) != 0 {
+			self.canvas.fill_rect(x, y + ((ch / 2.0) as int) as float, w, 1.0, fg)
+		}
+	}
+
+	/**
+	 * Draw the cursor if it is on view row `row` (internal).
+	 **/
+	internal func draw_cursor = (self, int row, int line, float y) {
+		const cur = self.term.cursor()
+		if !cur.visible || self.scroll != 0 || cur.row != row {
+			return
+		}
+		const cw = self.font.cell_width()
+		const ch = self.font.cell_height()
+		const x = self.pad + cur.col as float * cw
+		var shape = self.cursor_shape
+		if shape < 0 {
+			// DECSCUSR: 0-2 block, 3-4 underline, 5-6 bar.
+			shape = 0
+			if cur.style == 3 || cur.style == 4 {
+				shape = 2
+			}
+			if cur.style == 5 || cur.style == 6 {
+				shape = 1
+			}
+		}
+		const focused = self.canvas.is_focused()
+		switch {
+			case shape == 1 {
+				self.canvas.fill_rect(x, y, 2.0, ch, self.cursor_rgb)
+			}
+			case shape == 2 {
+				self.canvas.fill_rect(x, y + ch - 2.0, cw, 2.0, self.cursor_rgb)
+			}
+			case focused {
+				// A solid block, the character drawn over it in the background color.
+				const cell = self.line_cell(line, cur.col)
+				var w = cw
+				if cell.width == 2 {
+					w = cw * 2.0
+				}
+				self.canvas.fill_rect(x, y, w, ch, self.cursor_rgb)
+				const text = self.line_text(line, cur.col, cur.col + cell.width)
+				if text.trim_end().length > 0 {
+					const bold = cell.has(ATTR_BOLD)
+					const italic = cell.has(ATTR_ITALIC)
+					self.canvas.draw_text(
+						x,
+						y,
+						text,
+						self.font,
+						self.bg,
+						bold = bold,
+						italic = italic,
+					)
+				}
+			}
+			case _ {
+				// Without the keyboard, a hollow box.
+				self.canvas.fill_rect(x, y, cw, 1.0, self.cursor_rgb)
+				self.canvas.fill_rect(x, y + ch - 1.0, cw, 1.0, self.cursor_rgb)
+				self.canvas.fill_rect(x, y, 1.0, ch, self.cursor_rgb)
+				self.canvas.fill_rect(x + cw - 1.0, y, 1.0, ch, self.cursor_rgb)
+			}
+		}
+	}
+
+	/**
+	 * How the cell at `line`, `col` looks, packed: text color in bits 0-23, background in
+	 * 24-47, then the LOOK_* flags (internal).
+	 **/
+	internal func look = (self, int line, int col, Cell cell, out int) {
+		const bold = cell.has(ATTR_BOLD)
+		var fg = self.color(cell.fg, true, bold)
+		var bg = self.color(cell.bg, false, false)
+		if cell.has(ATTR_INVERSE) {
+			const t = fg
+			fg = bg
+			bg = t
+		}
+		if cell.has(ATTR_DIM) {
+			fg = blend(fg, bg)
+		}
+		if cell.has(ATTR_HIDDEN) {
+			fg = bg
+		}
+		if self.selected(line, col) {
+			bg = self.selection_rgb
+		}
+		var flags = 0
+		if bold {
+			flags = flags | LOOK_BOLD
+		}
+		if cell.has(ATTR_ITALIC) {
+			flags = flags | LOOK_ITALIC
+		}
+		if cell.has(ATTR_UNDERLINE) {
+			flags = flags | LOOK_UNDERLINE
+		}
+		if cell.has(ATTR_STRIKE) {
+			flags = flags | LOOK_STRIKE
+		}
+		return fg | (bg << 24) | flags
+	}
+
+	/**
+	 * The 0xRRGGBB for terminal color `color` (internal): the defaults, the palette (bold
+	 * text in the first eight colors brightens), the 256-color table, or RGB.
+	 **/
+	internal func color = (self, int color, bool is_fg, bool bold, out int) {
+		if TermColor.is_default(color) {
+			if is_fg {
+				return self.fg
+			}
+			return self.bg
+		}
+		if TermColor.is_palette(color) {
+			var i = TermColor.index(color)
+			if is_fg && bold && i < 8 {
+				i += 8
+			}
+			if i < 16 {
+				return self.palette.at_or(i, 0)
+			}
+			return TermColor.palette_rgb(i)
+		}
+		return TermColor.rgb(color)
+	}
+}
+
+/**
+ * A run is drawn bold (internal).
+ **/
+const LOOK_BOLD = 0x1000000000000
+/**
+ * A run is drawn italic (internal).
+ **/
+const LOOK_ITALIC = 0x2000000000000
+/**
+ * A run is underlined (internal).
+ **/
+const LOOK_UNDERLINE = 0x4000000000000
+/**
+ * A run is struck through (internal).
+ **/
+const LOOK_STRIKE = 0x8000000000000
+
+/**
+ * The function key number for macOS key code `code`, or 0 (internal).
+ **/
+func function_key = (int code, out int) {
+	switch {
+		case code == 122 {
+			return 1
+		}
+		case code == 120 {
+			return 2
+		}
+		case code == 99 {
+			return 3
+		}
+		case code == 118 {
+			return 4
+		}
+		case code == 96 {
+			return 5
+		}
+		case code == 97 {
+			return 6
+		}
+		case code == 98 {
+			return 7
+		}
+		case code == 100 {
+			return 8
+		}
+		case code == 101 {
+			return 9
+		}
+		case code == 109 {
+			return 10
+		}
+		case code == 103 {
+			return 11
+		}
+		case code == 111 {
+			return 12
+		}
+		case _ {
+			return 0
+		}
+	}
+}
+
+/**
+ * Whether `text` (one cell's) is part of a word, for double-click selection (internal).
+ **/
+func is_word_text = (view string text, out bool) {
+	if text.length == 0 || text == " " {
+		return false
+	}
+	const c = text.char_code_at_or(0, 0)
+	if c >= 128 {
+		return true
+	}
+	if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+		return true
+	}
+	return c == 95 || c == 45 || c == 46 || c == 47 || c == 126
+}
+
+/**
+ * Halfway between `a` and `b` (0xRRGGBB), for dim text (internal).
+ **/
+func blend = (int a, int b, out int) {
+	const r = (((a >> 16) & 255) + ((b >> 16) & 255)) / 2
+	const g = (((a >> 8) & 255) + ((b >> 8) & 255)) / 2
+	const bl = ((a & 255) + (b & 255)) / 2
+	return (r << 16) | (g << 8) | bl
+}

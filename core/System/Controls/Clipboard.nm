@@ -1,0 +1,101 @@
+/**
+ * The system clipboard's text
+ *
+ * `Clipboard.read_text()` returns the text on the clipboard ("" when it holds none);
+ * `Clipboard.write_text(text)` replaces the clipboard's contents with `text`.
+ **/
+pub struct Clipboard {
+	/**
+	 * The text on the clipboard, or "" when it holds no text.
+	 **/
+	pub func read_text = (out string) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+					const char *p = s ? [s UTF8String] : "";
+					if (!p) p = "";
+					return (nomen_string){ strdup(p), (long)strlen(p) };
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+					const char *p = s ? [s UTF8String] : "";
+					if (!p) p = "";
+					return (nomen_string){ strdup(p), (long)strlen(p) };
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				@autoreleasepool {
+					NSString *s = [[UIPasteboard generalPasteboard] string];
+					const char *p = s ? [s UTF8String] : "";
+					if (!p) p = "";
+					return (nomen_string){ strdup(p), (long)strlen(p) };
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				@autoreleasepool {
+					NSString *s = [[UIPasteboard generalPasteboard] string];
+					const char *p = s ? [s UTF8String] : "";
+					if (!p) p = "";
+					return (nomen_string){ strdup(p), (long)strlen(p) };
+				}
+			}
+		}
+	}
+
+	/**
+	 * Put `text` on the clipboard, replacing what was there.
+	 **/
+	pub func write_text = (view string text) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:text.ptr length:(NSUInteger)text.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					if (!s) return;
+					NSPasteboard *pb = [NSPasteboard generalPasteboard];
+					[pb clearContents];
+					[pb setString:s forType:NSPasteboardTypeString];
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:text.ptr length:(NSUInteger)text.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					if (!s) return;
+					NSPasteboard *pb = [NSPasteboard generalPasteboard];
+					[pb clearContents];
+					[pb setString:s forType:NSPasteboardTypeString];
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:text.ptr length:(NSUInteger)text.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					if (s) [UIPasteboard generalPasteboard].string = s;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:text.ptr length:(NSUInteger)text.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					if (s) [UIPasteboard generalPasteboard].string = s;
+				}
+			}
+		}
+	}
+}
