@@ -21,7 +21,9 @@ import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/comptime.ts";
 import { check_enumerable_bound } from "./utils/enumerable.ts";
 import { display_field_set } from "./utils/field_effects.ts";
+import is_visible from "./utils/is_visible.ts";
 import { slot_requires_mv } from "./utils/mv_rule.ts";
+import { decl_namespace } from "./utils/namespaces.ts";
 import {
 	is_class_type,
 	is_owning_struct_type_requiring_move,
@@ -192,11 +194,31 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// fields has no finite layout. The error prescribes the fix: declare the
 	// closing field `Box<T>` (the box is a pointer — the cycle breaks).
 	detect_inline_containment_cycle(struct, status);
+	const unreachable_traits = new Set<string>();
 	for (let i = 0; i < struct.traits.length; i++) {
 		const trait_name = struct.traits[i];
 		const trait = status.traits.find((t) => t.name === trait_name);
 		if (!trait) {
 			add_error(status, `Unknown trait: ${trait_name}`, struct.start);
+			continue;
+		}
+		// The conformance clause names the trait like any type reference:
+		// an `internal` trait (System's `Appendable`) is out of reach from
+		// another package. A mono clone re-runs this with no source to gate.
+		if (
+			!struct.generic_name &&
+			!status.allow_internal &&
+			trait.visibility !== "pub" &&
+			!is_visible(
+				decl_namespace(trait),
+				trait.visibility,
+				struct.namespace,
+				struct.file_id !== undefined ? status.namespace_imports?.get(struct.file_id) : undefined,
+				status.package_roots,
+			)
+		) {
+			add_error(status, `Can't access ${trait.visibility} type: ${trait_name}`, struct.start);
+			unreachable_traits.add(trait_name);
 			continue;
 		}
 		// Validate generic-trait conformance arity: `struct Users: Viewable<User>`
@@ -231,7 +253,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// Runs after synthesize_generic_trait_defaults (so generic-trait default
 	// clones are present) and after the block-level auto-derive pre-pass
 	// (so auto-derived to_string/eq/hash satisfy their traits).
-	check_trait_conformance(struct, status);
+	check_trait_conformance(struct, status, unreachable_traits);
 	check_enumerable_bound(struct, status);
 
 	for (let i = 0; i < struct.fields.length; i++) {
@@ -721,8 +743,13 @@ export function resolve_struct_field_types(status: CheckStatus, only?: Set<strin
  * `#destroy` and `#spawn` are lifecycle hooks, not contract methods, so
  * they're skipped.
  */
-function check_trait_conformance(struct: StructNode, status: CheckStatus) {
+function check_trait_conformance(
+	struct: StructNode,
+	status: CheckStatus,
+	unreachable: Set<string>,
+) {
 	for (let i = 0; i < struct.traits.length; i++) {
+		if (unreachable.has(struct.traits[i])) continue;
 		const trait = status.traits.find((t) => t.name === struct.traits[i]);
 		if (!trait) continue;
 
@@ -842,9 +869,15 @@ function signature_matches(
 	);
 }
 
+// A method with no return spells its type "" until its body is checked,
+// then "void" (a mono clone's methods are checked before conformance runs).
+function no_return(name: string | undefined): boolean {
+	return !name || name === "void";
+}
+
 function types_match(a: Type, b: Type): boolean {
 	return (
-		a.name === b.name &&
+		(a.name === b.name || (no_return(a.name) && no_return(b.name))) &&
 		!!a.is_ref === !!b.is_ref &&
 		!!a.is_view === !!b.is_view &&
 		!!a.is_array === !!b.is_array

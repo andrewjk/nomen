@@ -47,3 +47,25 @@ export function keeps_element_borrows(
 		return Number.isInteger(n) && n > 0;
 	});
 }
+
+/**
+ * Whether `func`'s `out` contract declares `self.length += 1` — the commit
+ * the in-place push lowering performs after building into the append slot.
+ */
+export function bumps_length_by_one(func: FunctionNode): boolean {
+	return (func.length_effects ?? []).some((e) => {
+		if (e.operator !== "+=" || e.right_value?.node_type !== "value") return false;
+		if ((e.right_value as ValueNode).value !== "1") return false;
+		const lhs = e.left_value as {
+			node_type: string;
+			target?: ValueNode;
+			access?: { name?: string };
+		};
+		return (
+			lhs.node_type === "access" &&
+			lhs.target?.node_type === "value" &&
+			lhs.target.value === "self" &&
+			lhs.access?.name === "length"
+		);
+	});
+}
