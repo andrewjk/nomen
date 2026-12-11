@@ -157,6 +157,24 @@ function collect_nested_whiles(stmts: readonly NirStmt[], out: NestedWhile[]): "
 	return "ok";
 }
 
+/**
+ * Whether an AST subtree holds a lambda (a `func` node). Walks enumerable
+ * child nodes only: resolved callees are non-enumerable, so a call to a
+ * named function doesn't count.
+ */
+function contains_lambda(node: unknown, seen = new Set<object>()): boolean {
+	if (!node || typeof node !== "object" || seen.has(node)) return false;
+	seen.add(node);
+	if (Array.isArray(node)) return node.some((x) => contains_lambda(x, seen));
+	if ((node as { node_type?: unknown }).node_type === "func") return true;
+	for (const value of Object.values(node)) {
+		if (Array.isArray(value) || (value && typeof value === "object" && "node_type" in value)) {
+			if (contains_lambda(value, seen)) return true;
+		}
+	}
+	return false;
+}
+
 /** Statements that make a body un-unrollable when they appear at THIS
  *  loop's level; nested-loop bodies get their own context. */
 function stmt_unrollable(s: NirStmt, nested: boolean): boolean {
@@ -168,6 +186,7 @@ function stmt_unrollable(s: NirStmt, nested: boolean): boolean {
 			// Scalars only: per-copy re-declaration must not interact with
 			// destroy/cleanup machinery.
 			const name = s.decl.type?.name ?? "";
+			if (contains_lambda(s.node)) return false;
 			return (
 				name === "float" ||
 				name === "int" ||
@@ -183,7 +202,9 @@ function stmt_unrollable(s: NirStmt, nested: boolean): boolean {
 		case "assign":
 		case "eval":
 		case "spawn":
-			return true;
+			// A lambda in an expression (`pick(() => i * 2)`) is emitted as a
+			// function per copy, all under one label.
+			return !contains_lambda(s.node);
 		case "if":
 			return (
 				s.then_branch.every((x) => stmt_unrollable(x, nested)) &&

@@ -237,6 +237,11 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 
 	const old_scoped_declarations = status.scoped_declarations;
 	status.scoped_declarations = [];
+	// A nested function (a lambda inside a loop body) starts with no outer
+	// frames: a return in it must not destroy the enclosing function's
+	// locals, as build_inline_method already ensures.
+	const old_outer_scope_declarations = status.outer_scope_declarations;
+	status.outer_scope_declarations = [];
 	status.last_result_is_heap = false;
 
 	// heap_strings / heap_string_arrays / heap_class_arrays are GLOBAL
@@ -1660,6 +1665,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	}
 
 	status.scoped_declarations = old_scoped_declarations;
+	status.outer_scope_declarations = old_outer_scope_declarations;
 	status.moved = old_moved;
 	status.mv_owns_flag = old_mv_owns_flag;
 	status.heap_string_fields = old_heap_string_fields;
