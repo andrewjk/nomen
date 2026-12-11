@@ -116,14 +116,6 @@ discussion settled its content:
   consume-after-the-brace must keep compiling, and timeout/race recovery
   choreography relies on cross-block sends.
 
-## Phase 4 remainder
-
-8 KB initial stacks + growth (guard page + SIGSEGV handler vs
-compiler-inserted stack-limit checks), `await` sugar, an io_uring runtime,
-the parking lint (above), plus the Phase 3 leftover: the 10k-connection
-acceptance run (N = 64 is the tested ceiling). ASYNC.md's "Roadmap" is
-the source of truth.
-
 ## Opaque-closure spawn result leaks the original string (closure form)
 
 The function-value spawn construction (`Thread(() => …)` / `Coroutine(() => …)`,
@@ -1197,16 +1189,6 @@ ahead of the library code. Still to do: build a release binary on Linux, read
 its disassembly for a Tcp send loop, and confirm `__nomen_errno_location` is
 called after each park.
 
-## Deadlock test "intra-block cycle" is order-dependent
-
-`test/concurrency_regressions.test.ts` ("mutex held across a park, its only
-releaser parked too") expects a deadlock abort (exit 2), but the cycle only
-forms when `a_side` takes the mutex before `b_side`. If `b_side` runs first it
-sends, unlocks, and `a_side` then receives the value, so the program prints
-"done" and exits 0. Seen once under full-suite load (2026-12-11); it passed six
-reruns alone. Making `b_side` wait until `a_side` holds the mutex (e.g. a
-second channel `a_side` signals after locking) would make it deterministic.
-
 ## Share non-empty string literals too
 
 Recorded 2026-12-08. An owned empty string now points at a shared,
@@ -1246,12 +1228,6 @@ whether a per-task kill (threads only) is worth having.
 - JS backend: nothing is ever cancelled; `Task.check_cancelled()` and
   `Task.sleep_ms()` always succeed.
 - A cancelled thread waiter polls and can take up to 20ms to notice.
-- A task whose error type is an anonymous set (`! [.a, .b]`) keeps its
-  `Result` nested inside `result()`'s value instead of flattening with
-  `Cancelled`.
-- `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
-  method in a generic struct's mono body by name, so an overloaded static
-  method gets its first overload's return type.
 
 ## In-place push assumes the bumped field is `length`
 

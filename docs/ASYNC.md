@@ -670,9 +670,9 @@ what is task-specific is the region, not the spelling:
   move the concrete struct instead, or mediate the share through the
   primitives below.
 - **`Channel`**: one-way queue; ownership transfers per message.
-- **`Locked<T>` / `Mutex` / `Atomic`**: explicit shared mutable state. Opt-in, never the
-  default. Low-level escape hatch — prefer an actor (see "Shared mutable
-  state: actors vs. Mutex" below).
+- **`Locked<T>` / `Mutex` / `Atomic`**: explicit shared mutable state. Opt-in,
+  never the default. Reach for `Locked<T>` first; `Mutex` and `Atomic` are
+  the low-level layer (see "Shared mutable state: actors vs. Mutex" below).
 
 Default stance: **no shared mutable state.** Tasks communicate by moving
 values (directly or through channels); anything actually shared is a
@@ -725,11 +725,6 @@ shipped; what remains, in rough value order:
 
 Open questions, intentionally not yet in scope:
 
-- **Struct payloads for `Channel<T>`.** Channel nodes carry a two-word
-  payload slot, so `T` is limited to one-word values and `string`. Wider
-  structs, floats (which ride floating-point registers in the raw bodies)
-  and payloads that own resources need per-type copy and destroy support in
-  the queue.
 - **Effect handlers.** A future effect system (a la Koka/OCaml 5) could give
   colorless concurrency without OS-thread-per-task — and `switch_context`
   quietly makes handlers a possible library/stdlib feature later, without
@@ -748,25 +743,27 @@ Open questions, intentionally not yet in scope:
 
 ## Shared mutable state: actors vs. Mutex
 
-`Mutex` is the current tier-3 escape hatch for shared mutable state. It is
-error-prone (deadlocks, forgotten unlock, no compiler help) and is really a
-low-level primitive, not a recommended default. Nomen's stated stance is "no
-shared mutable state," and **actors fit that stance better than `Mutex` does.**
+`Locked<T>` and the `with` block are the default for shared mutable state: the
+value lives inside its lock, so it can only be reached while the lock is held,
+and the borrow `with` hands out can't outlive the block (SPEC, "Locked"). The
+compiler warns when code waits on a channel or a task while holding a lock.
+The bare `Mutex` is the low-level primitive underneath, for cases where the
+guarded data isn't one value (FFI, lock-free structures, the runtime's own
+queues).
 
-An actor serializes access to its state by construction: a task drains a
-mailbox and is the only thing that touches the state. No locks, no discipline
-required from the caller. Nomen already has the building blocks — an actor is
-essentially "an `mv struct` holding state + a `Channel` + a `spawn`ed
-processor loop."
+Actors remain the other answer, and fit the "no shared mutable state" stance
+best: a task drains a mailbox and is the only thing that touches the state.
+No locks, no discipline required from the caller. Nomen already has the
+building blocks — an actor is essentially "an `mv struct` holding state + a
+`Channel` + a `spawn`ed processor loop" — and channels carry structs, floats,
+`Box<T>` and owning `mv` values.
 
 ### Plan
 
-1. **Pattern first, no new keyword.** Codify the actor idiom in stdlib/docs as
-   the recommended way to hold shared mutable state (an `mv struct` +
-   `Channel` + processor task, possibly with a small `Actor` base helper).
-   `Mutex` stays
-   available for genuinely low-level cases (implementing the actor's own
-   queue, lock-free structures, FFI) but is no longer the documented default.
+1. **Pattern first, no new keyword.** Codify the actor idiom in stdlib/docs
+   (an `mv struct` + `Channel` + processor task, possibly with a small `Actor`
+   base helper) as the choice when state should be owned by one task rather
+   than guarded by a `Locked<T>`.
 2. **Promote to a first-class `actor` type only if needed.** A keyword earns
    its keep only when we want the _compiler_ to enforce isolation — reject
    direct field access from outside the actor, guarantee all mutation goes
@@ -783,6 +780,5 @@ processor loop."
   synchronously calls back into a caller that is waiting on it_ (reentrancy).
   Swift's actor reentrancy rules exist for exactly this; Nomen would need an
   equivalent rule, or a documented "don't call back synchronously" contract.
-- **`Mutex` stays regardless.** Even actor-first languages need a lock for
-  low-level cases. Actors replace `Mutex` as the _default_ for shared mutable
-  state, not as a primitive.
+- **Locks stay regardless.** Even actor-first languages need a lock for
+  low-level cases; `Locked<T>` and `Mutex` remain alongside any actor support.
