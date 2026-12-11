@@ -2,7 +2,7 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
-import { is_scalar_type } from "../built_in_types.ts";
+import { ALL_FLOAT_TYPES, ALL_INT_TYPES, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -540,10 +540,13 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		// like `const int[] T = [...]`: a heap array needs code to build it,
 		// and file scope runs none (C emitted a malloc outside any function,
 		// aarch64 a malformed `ldr x9, [T]`). Being const, it can never be
-		// reassigned, so the static form is the same value.
+		// reassigned, so the static form is the same value. A local one of
+		// primitives or strings takes the stack form `const t = [...]` gets
+		// instead of a heap allocation per call; the stack form copies where
+		// it escapes (a return, an `mv` argument).
 		if (
 			declaration === "const" &&
-			!in_function(status) &&
+			(!in_function(status) || is_primitive_element(decl.type.name)) &&
 			decl.value?.node_type === "array" &&
 			decl.type.storage_kind === "heap_array" &&
 			!decl.type.elem &&
@@ -2005,5 +2008,16 @@ function is_with_slot_value(value: BaseNode | undefined): boolean {
 	const access = (value as AccessNode).access;
 	return (
 		access.node_type === "access_func" && (access as AccessFunctionCallNode).is_with_slot === true
+	);
+}
+
+/** A scalar or string element type, which a fixed array holds by value. */
+function is_primitive_element(name: string): boolean {
+	return (
+		ALL_INT_TYPES.includes(name) ||
+		ALL_FLOAT_TYPES.includes(name) ||
+		name === "bool" ||
+		name === "char" ||
+		name === "string"
 	);
 }

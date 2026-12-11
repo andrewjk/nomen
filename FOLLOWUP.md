@@ -1253,6 +1253,12 @@ whether a per-task kill (threads only) is worth having.
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
 
+## System::Term character-width tables as `const Array<int>`
+
+CharWidth's tables are hex-record strings parsed at lookup, from when
+file-scope `const Array<int>` tables didn't build. They do now (static data),
+so the tables could become integer arrays.
+
 ## In-place push assumes the bumped field is `length`
 
 The in-place `push` lowering follows the receiver's `Appendable<T>`
@@ -1282,14 +1288,6 @@ it copies them into its nodes as bytes. It isn't `Sendable` (a `Sendable`
 class is still rejected), so no existing trait states it. A declared bound
 (`Channel<T: ChannelElement>` with a compiler-derived marker trait, the way
 `Sendable` auto-derives) would replace the name check.
-
-## Local `const Array<int>` literals allocate per call
-
-A local `const Array<int> x = [...]` is heap-allocated on every call (the
-untyped `const x = [...]` is stack storage). A const literal of scalars could
-be static data, as file-scope ones now are. System::Term's character-width
-tables are hex-record strings from when file-scope `const Array<int>` tables
-didn't build; they could become `const Array<int>` globals now.
 
 ## Terminal stack: remaining gaps
 
