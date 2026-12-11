@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import parse_with_imports from "./parse_with_imports";
 import { compile_module } from "./spec/_helpers.ts";
 
 // Typed Channel<T>: the element type is checked at every send/receive, and
-// the payload rides one queue whatever T is (a string is copied in and
-// moved out). Runs on both native backends and the JS backend.
+// the payload rides one queue whatever T is (an owned string moves in with
+// `mv`, like `List.push`, and moves out). Runs on both native backends and the JS backend.
 
 describe("Channel<T>", () => {
 	test("int channel across a thread", async () => {
@@ -30,12 +31,13 @@ Console.write_line("total: \\{total}")
 		await build_and_check_output(input, "channel_typed_int", "total: 2\n", false, { js: true });
 	});
 
-	test("string channel copies in and moves out", async () => {
+	test("string channel: a copy keeps the sender's, mv moves it in", async () => {
 		const input = `
 var ch = Channel<string>()
 var greeting = "hel" + "lo"
-ch.send(greeting)
-ch.send("world")
+var name = "wor" + "ld"
+ch.send(greeting.copy())
+ch.send(mv name)
 ch.send("never received")
 Console.write_line(greeting)
 const a = ch.receive() !! ""
@@ -45,6 +47,17 @@ Console.write_line("\\{a} \\{b}")
 		await build_and_check_output(input, "channel_typed_string", "hello\nhello world\n", false, {
 			js: true,
 		});
+	});
+
+	test("sending an owned string variable needs mv, like List.push", () => {
+		const parsed = parse_with_imports(`
+var ch = Channel<string>()
+var greeting = "hel" + "lo"
+ch.send(greeting)
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Missing 'mv' keyword for mv parameter 'value'",
+		]);
 	});
 
 	test("channels of two element types in one program", async () => {
