@@ -251,8 +251,12 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// different target than any same-named function. The capture-free
 	// DECLARATION-lambda shape (`var func f = () => …`) pushes no values
 	// entry (the binding IS the emitted function) and keeps its direct call.
+	// A zero-argument signature (`func (out int) make`) carries only its
+	// return type, so match the same shapes as the func-value path below.
 	const callee_slot = status.values.findLast(
-		(v) => v.name === node.name && v.func_params !== undefined,
+		(v) =>
+			v.name === node.name &&
+			(v.func_params !== undefined || v.func_return_type !== undefined || v.type?.name === "func"),
 	);
 	let func = callee_slot ? undefined : find_free_function(status, node.name, node.qualifier);
 	if (!node.qualifier && typeof node.start === "number" && node.start > 0) {

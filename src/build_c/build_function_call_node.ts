@@ -167,7 +167,9 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		// is cloned but never re-checked, so in a generic body it can still
 		// carry `T`; fall back to it, then to the argument types.
 		const enclosing_param = status.current_function?.params.find((p) => p.name === node.name);
-		const sig_params = enclosing_param?.func_params ?? func?.params;
+		// A zero-argument signature has no func_params: it is still the
+		// parameter's (empty), not a same-named free function's.
+		const sig_params = enclosing_param ? (enclosing_param.func_params ?? []) : func?.params;
 		// First NON-EMPTY name wins: an out-less signature may stamp an
 		// empty-named return Type, which must read as void.
 		const ret =
