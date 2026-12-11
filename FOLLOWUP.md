@@ -1290,6 +1290,24 @@ The checker hoists a call argument out of the whole condition, so in
 runs even when `col > 0` is false (both native backends; C evaluates it inside
 the condition's statement expression before the `&&`). Harmless for pure
 calls, wrong for calls with side effects or preconditions (an index of -1).
+Also a plain `if t.length > 100 && is_word(piece(t, 0, 1))` (aarch64 calls
+`piece`; JS is right).
+
+A likely fix: in check_operation_node, move the temps hoisted while checking
+an `&&`/`||` right operand onto `op.right_value.allocations` (as
+check_switch_node does for case conditions), have collect_allocations skip
+that operand, and split each such temp into a zeroed declaration at the
+statement (so scope-exit cleanup still finds it, freeing null when the
+operand never ran) plus an initialization the backends emit inside the right
+operand: in the C statement expression after the `&&`, and in aarch64's
+emit_cond_branch after the left side's branch. Desugaring to an `if`
+expression doesn't work today; see the next entry.
+
+## An `if` expression as a `while` condition miscompiles (native)
+
+`while if col > 0 -> is_word(piece(text, col - 1, col)) else -> false { … }`
+returns wrong results on aarch64 (the loop never runs) and emits
+`while (if (col > 0L) {` on C, which doesn't compile. JS is right.
 
 ## Local `const Array<int>` literals allocate per call
 
