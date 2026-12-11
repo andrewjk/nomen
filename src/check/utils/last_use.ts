@@ -1,3 +1,4 @@
+import { mono_type_name } from "../../build_common/mono_name.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
@@ -579,9 +580,10 @@ function scan_function(func: FunctionNode): LastUseSite[] {
  *  move-on-last-use candidate shape. Two flavors:
  *    - `container: false` — the SYNTHESIZED struct deep copy
  *      (`is_synthesized_copy`; a user-written `copy` never carries it).
- *    - `container: true` — the List/Map/Set library copy, the
- *      container-typed donor sibling (a user struct named `List` cannot
- *      exist; the receiver's stamped type names the container).
+ *    - `container: true` — a library container's copy: a library
+ *      `copy` whose plain result is the receiver's own instantiated
+ *      generic type (`List<int>.copy()`, `Map<K, V>.copy()`, ...), read
+ *      off the signature, not the container's name.
  *  Undefined for everything else (other node kinds, other methods,
  *  non-identifier receivers such as `f().copy()` or `obj.field.copy()`). */
 function copy_receiver(
@@ -598,8 +600,20 @@ function copy_receiver(
 	const vn = target as ValueNode;
 	if (typeof vn.value !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(vn.value)) return undefined;
 	if (af.resolved_function.is_synthesized_copy) return { receiver: vn, container: false };
-	const tname = vn.type?.name ?? af.resolved_function.return_type?.name;
-	if (tname === "List" || tname === "Map" || tname === "Set") {
+	const func = af.resolved_function;
+	const ret = func.return_type;
+	const recv = vn.type;
+	if (
+		func.is_library &&
+		!!ret &&
+		!ret.is_ref &&
+		!ret.is_view &&
+		!!recv?.type_args?.length &&
+		!recv.is_array &&
+		!recv.is_ref &&
+		!recv.is_view &&
+		mono_type_name(ret) === mono_type_name(recv)
+	) {
 		return { receiver: vn, container: true };
 	}
 	return undefined;

@@ -203,6 +203,36 @@ pub func main = (Init init) {
 		expect(result.code).not.toMatch(/List_int_copy\(&/);
 	});
 
+	test("container-typed donor (StableList) transfers instead of deep-copying", async () => {
+		// The container case is read off the copy's signature (a library copy
+		// returning the receiver's own instantiated type), so a StableList
+		// takes the same transfer as List.
+		const input = `
+import System
+
+pub func main = (Init init) {
+	var acc = 0
+	var int i = 0
+	while i < 5 {
+		var list = StableList<int>()
+		list.push(i)
+		list.push(i * 10)
+		var dst = list.copy()
+		acc = acc + dst.at_or(1, 0)
+		i += 1
+	}
+	Console.write("\\{acc}")
+}
+`;
+		// 0+10+20+30+40 = 100
+		await build_and_check_output(input, "struct_lu_stable_list_donor", "100", true);
+		const parsed = parse_program(input);
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "c" });
+		expect(result.errors ?? []).toEqual([]);
+		expect(result.code).not.toMatch(/StableList_int_copy\(&/);
+	});
+
 	test("free-call mv-param donor transfers instead of deep-copying", async () => {
 		// `consume(src.copy())` where consume takes `mv Rec`: the rewritten
 		// argument is the explicit `mv src` donor spelling — no `_param_N`
