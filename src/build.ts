@@ -1,4 +1,6 @@
 import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts";
+import { arith_fuse_lines } from "./build_aarch64/asm_arith_fuse.ts";
+import { branch_cinc_lines } from "./build_aarch64/asm_branch_cinc.ts";
 import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
 import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
@@ -982,6 +984,10 @@ export default function build(
 		// expand_large_mov_immediates (the chunk chains exist only after it)
 		// and before the validators (which accept the literal ldr form).
 		step(fold_64bit_arithmetic_lines);
+		// Shift + low mask → `ubfx`; `mul` + `add`/`sub` → `madd`/`msub`
+		// (see asm_arith_fuse.ts). After fold64, which gives the shifts
+		// their immediate counts.
+		step(arith_fuse_lines);
 		// Unused callee-saved elision — a prologue save of x23–x28 whose
 		// register the passes above left with no use (loop-promotion claims
 		// that coalescing and dead-move removal emptied) drops with its
@@ -1005,6 +1011,10 @@ export default function build(
 		// before the frame drop looks at the function.
 		step(eliminate_dead_fp_values_lines);
 		step(zero_branch_lines);
+		// A branch around one `add xN, xN, #1` becomes `cinc` (see
+		// asm_branch_cinc.ts): a counting `if` no longer mispredicts. After
+		// zero_branch, whose cbz/tbz forms it also takes.
+		step(branch_cinc_lines);
 		step(drop_leaf_frames_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one

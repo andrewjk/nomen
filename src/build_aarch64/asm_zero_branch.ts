@@ -128,7 +128,7 @@ export function dead_from(
 	return false;
 }
 
-const flags_probe: Probe = (t, op) => {
+export const flags_probe: Probe = (t, op) => {
 	if (COND_B_OP_RE.test(op) || FLAG_READER_RE.test(op)) return "live";
 	if (FLAG_SETTERS.has(op) || op === "bl" || op === "blr" || op === "ret") return "dead";
 	return "on";

@@ -30,7 +30,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 3   | ~~Int-to-string two digits per divide~~ **LANDED Dec 2026: −10% to −30%**               | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
 | 4   | Single-probe get-or-insert on Map (**LANDED Dec 2026**)                                 | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
 | 5   | ~~More bounds-check discharge facts~~ **LANDED Dec 2026: 6 new index shapes**           | compiler | S–M    | code-size wins, 15–45% smaller methods            |
-| 6   | Branch rewrites and aarch64 peepholes                                                   | compiler | S each | code-size wins, 1–2 instructions per site         |
+| 6   | Branch rewrites and aarch64 peepholes (**PARTLY LANDED Dec 2026: −15% to −88%**)        | compiler | S each | code-size wins, 1–2 instructions per site         |
 | 7   | Stack allocation of non-escaping temps                                                  | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
 | 8   | Regex literal search, atomicity, bumping                                                | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
 | 9   | Channel and coroutine fast paths                                                        | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
@@ -199,7 +199,45 @@ Not done:
   indexes and overflow-check removal are runtime costs Nomen doesn't pay,
   and a store proving `len > k` is already the `set` contract.
 
-## 6. Branch rewrites and aarch64 peepholes
+## 6. Branch rewrites and aarch64 peepholes — PARTLY LANDED (Dec 2026)
+
+Landed (release builds; aarch64, 100,000 elements × 2,000 passes, best of
+5):
+
+| Kernel                                    | Before  | After   | Change                 |
+| ----------------------------------------- | ------- | ------- | ---------------------- |
+| `t += a[i] * b[i]`                        | 0.098 s | 0.073 s | `madd`                 |
+| `t += (a[i] >> 8) & 255`                  | 0.116 s | 0.099 s | `ubfx`                 |
+| `if v >= 100 && v <= 600 { n += 1 }`      | 0.637 s | 0.079 s | `cinc`, no mispredicts |
+| `h = h * 33 + c`                          | 0.249 s | 0.205 s | `add x, x, x, lsl #5`  |
+| `if c == ' ' \|\| … { n += 1 }` (4 cases) | 0.305 s | 0.295 s | loop rotation only     |
+
+- Range `for` loops emitted their exit test as `bge`, which the loop
+  rotation pass (`asm_loop_rotate.ts`) didn't recognize, so every range loop
+  kept a test at the top and a jump at the bottom. They now emit `b.ge` and
+  rotate.
+- asm_branch_cinc.ts: a conditional branch (or `cbz`/`tbz`) around one
+  `add xN, xN, #1` becomes `cinc`. A counting `if` over random data
+  mispredicted about half the time.
+- asm_arith_fuse.ts: a right shift then a low mask → `ubfx`; `mul` then a
+  one-use `add`/`sub` → `madd`/`msub`; a multiply by `2^k`, `2^k + 1` or
+  `2^k - 1` → a shift, an add of the shifted value, or a shift and a
+  subtract.
+- asm_fold64.ts: a shift by a constant register takes the immediate even
+  when the register is read again (the mov stays).
+
+Already in place before this: `x - lo <= hi - lo` for range checks,
+`and`+`cbz` → `tbz`, and `cset`/`cinc` from compare-and-add.
+
+Not done:
+
+- `&&`/`||` chains → `ccmp` (the asm validator has no `ccmp` yet), and
+  membership in a small constant set → a bit test against a mask. The
+  whitespace kernel above is the case both would help.
+- `match` over constant strings, default-then-overwrite selects, adjacent
+  stores → `stp`.
+
+The original list:
 
 - `x == 0 || x == 1 || x == 2` → one unsigned compare; `lo <= x <= hi` →
   `(uint)(x - lo) <= hi - lo`.

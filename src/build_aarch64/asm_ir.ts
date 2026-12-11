@@ -249,6 +249,9 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	movn: { shapes: [["r", "i"]] },
 	madd: { shapes: [["r", "r", "r", "r"]] },
 	msub: { shapes: [["r", "r", "r", "r"]] },
+	// Unsigned bitfield extract: `ubfx xD, xS, #lsb, #width` (a right shift
+	// then a low mask, asm_arith_fuse.ts).
+	ubfx: { shapes: [["r", "r", "i", "i"]] },
 	// Sign-extend word/half/byte to 64-bit (build_cast_node widening forms).
 	sxtb: { shapes: [["r", "r"]] },
 	sxth: { shapes: [["r", "r"]] },

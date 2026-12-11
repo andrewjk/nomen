@@ -54,10 +54,11 @@ test("count reg != dest folds when the count reg is redefined before its next re
 	expect(out).not.toContain("mov x9, #5");
 });
 
-test("count reg read after the shift keeps the register form", () => {
+test("count reg read after the shift keeps its mov; the shift takes the immediate", () => {
 	const out = fold(["f:", "mov x9, #5", "lsl x1, x2, x9", "add x3, x9, x4", "ret"]);
 	expect(out).toContain("mov x9, #5");
-	expect(out).toContain("lsl x1, x2, x9");
+	expect(out).toContain("lsl x1, x2, #5");
+	expect(out).toContain("add x3, x9, x4");
 });
 
 test("count reg feeding the DATA path never folds", () => {

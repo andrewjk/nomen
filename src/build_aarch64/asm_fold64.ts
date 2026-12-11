@@ -168,11 +168,13 @@ function fold_immediate_shifts(
 		if (n > (s_dst.name.startsWith("x") ? 63n : 31n)) continue;
 		// A count register the shift does not redefine must be provably
 		// dead after the shift (no reader observes the deleted mov).
-		if (s_dst.name !== dst.name && !dead_until_redefined(parsed, kind, j + 1, dst.name)) {
-			continue;
-		}
+		// When that can't be shown (a loop's back-edge ends the walk) the
+		// mov stays and only the shift takes the immediate: the register
+		// holds exactly N there, so the two forms agree.
+		const keep_mov =
+			s_dst.name !== dst.name && !dead_until_redefined(parsed, kind, j + 1, dst.name);
 		const indent = lines[i].match(INDENT_RE)?.[0] ?? "";
-		lines[i] = "";
+		if (!keep_mov) lines[i] = "";
 		lines[j] = `${indent}${shift.op} ${s_dst.name}, ${s_src.name}, #${n}`;
 		changed = true;
 	}

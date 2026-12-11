@@ -199,7 +199,9 @@ pub func main = () {}
 `);
 	const fn = function_body(code, "f7");
 	expect(fn).not.toMatch(/adds x\d+/);
-	expect(fn).not.toMatch(/cinc x\d+/);
+	// The carry fold would read adds' flag (cs/hs); a plain compare feeding a
+	// cinc (asm_branch_cinc.ts) is fine.
+	expect(fn).not.toMatch(/cinc x\d+, x\d+, (?:cs|hs)/);
 });
 
 test("behavioral: folded carries print exact results on both backends", async () => {
