@@ -146,7 +146,7 @@ struct Plain {
 }
 `;
 		expect(compile_module(input).map((e) => e.message)).toContain(
-			"'Plain' cannot be Copyable — field 'xs' owns heap memory --> mark the struct `mv struct Plain`, or remove the field",
+			"'Plain' cannot be copyable — field 'xs' owns heap memory --> mark the struct `mv struct Plain`, or remove the field",
 		);
 	});
 });

@@ -102,7 +102,7 @@ pub struct Transaction {
 `;
 		const errors = compile_module(input);
 		expect(
-			errors.some((e) => e.message.includes("cannot be Copyable — it declares #destroy")),
+			errors.some((e) => e.message.includes("cannot be copyable — it declares #destroy")),
 		).toBe(true);
 	});
 
@@ -145,7 +145,7 @@ pub func main = () {
 `;
 		const errors = compile_module(input);
 		expect(
-			errors.some((e) => e.message.includes("cannot be Copyable — it declares #destroy")),
+			errors.some((e) => e.message.includes("cannot be copyable — it declares #destroy")),
 		).toBe(true);
 	});
 });
@@ -249,6 +249,43 @@ func add_five = (int x, out int) {
 }
 `;
 		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("a Copyable struct's own copy runs for each element of Array.copy()", () => {
+		const input = `
+mv struct Tag: Copyable {
+    mv string name
+
+    func copy = (self, out Tag) {
+        return Tag(self.name.copy())
+    }
+}
+
+func run = () {
+    const tags = [Tag("a".copy()), Tag("b".copy())]
+    const again = tags.copy()   // calls Tag.copy() for each element
+    Console.write(again.at(0).name)
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("an mv struct that writes copy must declare Copyable", () => {
+		const input = `
+mv struct Label {
+    mv string text
+
+    func copy = (self, out Label) {   // Error: 'Label' writes its own copy() but doesn't declare 'Copyable'
+        return Label(self.text.copy())
+    }
+}
+`;
+		const errors = compile_module(input);
+		expect(
+			errors.some((e) =>
+				e.message.includes("'Label' writes its own copy() but doesn't declare 'Copyable'"),
+			),
+		).toBe(true);
 	});
 });
 

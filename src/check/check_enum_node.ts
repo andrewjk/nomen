@@ -46,7 +46,7 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 	// STRUCT_PLAN_3 B1a + B1 full cutover — the Copyable verifier: a bare
 	// `enum` with a case payload typed an OWNING type (`type_owns_heap` —
 	// `string` (D3), a declared-`mv` struct/enum, a struct the inferred
-	// walk flags, or an enum whose payloads are mv) cannot be Copyable —
+	// walk flags, or an enum whose payloads are mv) cannot be copyable —
 	// case construction transfers the payload, and a value copy of the enum
 	// would alias it. Name the fix. GENERATED monos (`template_name` set) are
 	// exempt: their ownership is derived from the substituted payloads at
@@ -58,7 +58,7 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 				if (type_owns_heap(p.type, status)) {
 					add_error(
 						status,
-						`'${node.name}' cannot be Copyable — case '.${c.name}' owns heap memory (its '${p.name}' payload is \`mv\`) --> mark it \`mv enum ${node.name}\``,
+						`'${node.name}' cannot be copyable — case '.${c.name}' owns heap memory (its '${p.name}' payload is \`mv\`) --> mark it \`mv enum ${node.name}\``,
 						p.start || node.start,
 					);
 				}

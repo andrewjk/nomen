@@ -105,7 +105,7 @@ struct Wrapper {
 	mv Box<Wrapper>? child
 }
 `;
-		expect(check(input).some((e) => e.message.includes("'Wrapper' cannot be Copyable"))).toBe(true);
+		expect(check(input).some((e) => e.message.includes("'Wrapper' cannot be copyable"))).toBe(true);
 	});
 });
 

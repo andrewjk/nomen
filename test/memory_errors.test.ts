@@ -235,7 +235,7 @@ var List<int> b = a
 
 	test("a Copyable struct declaring #destroy is rejected (named fix)", () => {
 		// Token's #destroy just sets self.id = 0 -- no resource release -- but
-		// a destructor cannot be Copyable: copies would run it once per copy.
+		// a destructor cannot be copyable: copies would run it once per copy.
 		// The declaration is the ownership contract, so the struct must be
 		// declared `mv struct` (mirrors the mv-field verifier).
 		const input = `
@@ -250,7 +250,7 @@ var Token a = Token(1)
 `;
 		const parsed = parse_with_imports(input, { arch: "aarch64" });
 		expect(parsed.errors.map((e) => e.message)).toContainEqual(
-			expect.stringContaining("cannot be Copyable — it declares #destroy"),
+			expect.stringContaining("cannot be copyable — it declares #destroy"),
 		);
 	});
 

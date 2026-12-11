@@ -327,7 +327,7 @@ const d = p.distance_from_origin()
 
 ### Owning Structs
 
-A bare `struct` is Copyable — assigning it copies the fields. `mv struct`
+A bare `struct` is copyable — assigning it copies the fields. `mv struct`
 is the single-owner form: bindings move instead of copy, and the type owns
 its heap resources until scope exit. Methods use `ref self` for mutable
 access:
@@ -1195,7 +1195,7 @@ See [MEMORY.md](docs/MEMORY.md) for the full model.
 ## Ownership & Borrows
 
 As shown above, a `mv struct` is the single-owner form and a bare `struct` is
-Copyable. `string` is mv too: copying one binding to another requires `mv`
+copyable. `string` is mv too: copying one binding to another requires `mv`
 (transfer) or `.copy()` (deep copy), and `.copy()` on a struct field or
 `return self.name` is the spelled deep copy. `view string` remains the cheap
 non-mv borrow.

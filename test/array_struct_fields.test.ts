@@ -251,7 +251,7 @@ struct Plain {
 }
 `),
 		).toContain(
-			"'Plain' cannot be Copyable — field 'xs' owns heap memory --> mark the struct `mv struct Plain`, or remove the field",
+			"'Plain' cannot be copyable — field 'xs' owns heap memory --> mark the struct `mv struct Plain`, or remove the field",
 		);
 	});
 
@@ -437,7 +437,7 @@ pub func main = () {
 		await run(
 			"array_field_self",
 			`
-mv struct Node {
+mv struct Node: Copyable {
 	var int v
 	var Array<Node> kids
 
@@ -545,7 +545,7 @@ pub func main = () {
 		await run(
 			"array_set_owning_elems",
 			`
-mv struct Node {
+mv struct Node: Copyable {
 	var int v
 	var Array<int> xs
 
@@ -607,7 +607,7 @@ pub func main = () {
 	test("Array<Self> elements run the user #destroy and the field walk", async () => {
 		await build_and_check_output(
 			`import System
-mv struct Node {
+mv struct Node: Copyable {
 	var int v
 	mv string tag
 	var Array<Node> kids
@@ -649,7 +649,7 @@ pub func main = () {
 	test("set() on a user-#destroy element destroys the displaced slot", async () => {
 		await build_and_check_output(
 			`import System
-mv struct Leaf {
+mv struct Leaf: Copyable {
 	var int v
 	mv string s
 

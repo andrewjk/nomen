@@ -1,7 +1,7 @@
 /**
  * A growable, ordered list of values (`push`/`pop`/`at`)
  **/
-pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T> {
+pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Copyable {
 	/**
 	 * The number of elements in the list.
 	 **/

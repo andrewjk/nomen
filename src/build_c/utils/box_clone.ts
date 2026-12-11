@@ -5,6 +5,7 @@ import {
 	box_pointee_type,
 	enum_copy_is_deep,
 } from "../../build_common/box_clone.ts";
+import { has_copy_protocol } from "../../build_common/copy_protocol.ts";
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import { owns_strings_uniformly } from "../../build_common/has_string_fields.ts";
 import { is_load_deep_copy_container, resolve_struct_type } from "../../build_common/mono_name.ts";
@@ -105,7 +106,7 @@ function emit_pointee_owned_copies(
 			!field_struct.is_class &&
 			is_load_deep_copy_container(field_struct.name) &&
 			struct_needs_destroy(field_struct, status) &&
-			field_struct.functions.find((f) => f.name === "copy")
+			has_copy_protocol(field_struct)
 		) {
 			out.push(`${flv} = ${field_struct.name}_copy(&${flv});\n`);
 			continue;

@@ -210,7 +210,7 @@ used throughout this document wherever a typed array is needed (e.g. tuples
 vs. arrays).
 
 A dynamic `Array<T>` struct field owns its heap buffer, so only an
-`mv struct` may declare one — a plain struct is Copyable, and a copy would
+`mv struct` may declare one — a plain struct is copyable, and a copy would
 share the buffer. The struct frees the buffer (and any element strings) when
 it is destroyed, and reassigning the field frees the displaced buffer. The
 stored array must be fresh or explicitly moved in with `mv`. The struct's
@@ -248,7 +248,7 @@ func clone_names = (Names src, mv out Names) {
 
 ```
 struct Plain {
-    var Array<int> xs    // Error: 'Plain' cannot be Copyable — field 'xs' owns heap memory
+    var Array<int> xs    // Error: 'Plain' cannot be copyable — field 'xs' owns heap memory
 }
 ```
 
@@ -988,8 +988,8 @@ pub struct Point {
 If a struct has a `#destroy` function, it runs automatically when the struct goes out of scope. The destroy function declares only its receiver (`self`, or `ref self` when it clears fields) and cannot be called manually — like every instance method, the receiver is required.
 
 A struct declaring `#destroy` must be `mv struct` — the type is single-owner.
-A destructor on a Copyable struct would run once per copy, and every copy
-would release the same resource; the checker rejects the Copyable spelling,
+A destructor on a copyable struct would run once per copy, and every copy
+would release the same resource; the checker rejects the copyable spelling,
 naming the fix.
 
 ```
@@ -1008,7 +1008,7 @@ pub mv struct Transaction {
 
 ### Owning Structs
 
-An `mv struct` is the single-owner escape hatch from Copyable structs: its
+An `mv struct` is the single-owner escape hatch from copyable structs: its
 bindings MOVE instead of copy, and the declaration — not a field walk — is the
 ownership contract (a `#destroy` member requires the `mv struct` form).
 Heap resources (a `Box<T>`, a `List<T>`, an OS handle) live exactly as long
@@ -1056,7 +1056,7 @@ owned by `p`. A plain `var` copy of an alias source is a compile error —
 spell what you mean: `ref` to share, `mv` to transfer, `.copy()` for an
 independent copy.
 
-See [Move-Only Structs](#move-only-structs) for the field rules, the Copyable
+See [Move-Only Structs](#move-only-structs) for the field rules, the copyable
 verifier, `Box<T>`, and the nullable lowerings.
 
 ### Copies, Moves and Borrows
@@ -1080,7 +1080,7 @@ copy of an owning value is rejected:
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                               | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
 | `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                           | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` lends the element (`ref out`)                                                                                               |
-| Copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                                  | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
+| copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                                  | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
 | `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                               | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
 | `Box<T>`                                            | move only: `mv t = b`                                                                                              | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
 | Array (`T[]`)                                       | copy                                                                                                               | passes (the parameter is const — mutation needs `ref`); a `mv` parameter + `mv xs` hands the buffer over | banned — arrays are heap-backed                             | `.at(i)` copies the element out                                                                                                                                                                |
@@ -3059,10 +3059,10 @@ const d = p.distance_from_origin()   // 3*3 + 4*4 = 25
 
 `mv struct` declares the type MOVE-ONLY: bindings move
 instead of copy, and the declaration — not a field walk — is the ownership
-contract. A bare `struct` is Copyable; the checker verifies that claim: a bare
+contract. A bare `struct` is copyable; the checker verifies that claim: a bare
 struct with a declared-`mv` field is rejected, naming the fix. A struct
 declaring `#destroy` must be declared `mv struct` too — a destructor cannot
-be Copyable, and the checker rejects the Copyable spelling.
+be copyable, and the checker rejects the copyable spelling.
 
 ```
 mv struct Config {
@@ -3080,7 +3080,7 @@ mv struct Config {
     mv string name
 }
 
-struct Wrapper {          // Error: 'Wrapper' cannot be Copyable — field 'c'
+struct Wrapper {          // Error: 'Wrapper' cannot be copyable — field 'c'
     var Config c          //   owns heap memory --> mark the struct
 }                         //   `mv struct Wrapper` and declare the field
                           //   `mv Config c`, or remove the field
@@ -3089,6 +3089,44 @@ struct Wrapper {          // Error: 'Wrapper' cannot be Copyable — field 'c'
 The same verifier applies to enums: a bare `enum` with a case payload typed a
 declared-`mv` struct must be declared `mv enum`, and bindings of
 a declared-`mv` enum move instead of copy.
+
+**Deep copies: `Copyable`.** An `mv struct` whose fields can all be deep
+copied gets a synthesized `copy()`, like `c.copy()` above. A struct that
+writes its own `copy` declares the `Copyable` trait, whose one method is
+`copy = (self, out #self)`. The compiler calls that method whenever it
+copies the struct's values itself: `Array.copy()` copying each element, or
+a `List` or `Map` copying its slots. `List`, `StableList`, `Set` and `Map`
+are `Copyable`.
+
+```
+mv struct Tag: Copyable {
+    mv string name
+
+    func copy = (self, out Tag) {
+        return Tag(self.name.copy())
+    }
+}
+
+func run = () {
+    const tags = [Tag("a".copy()), Tag("b".copy())]
+    const again = tags.copy()   // calls Tag.copy() for each element
+    Console.write(again.at(0).name)
+}
+```
+
+Without the declaration those copies would share what the struct owns, so
+an `mv struct` that writes `copy` without declaring `Copyable` is an error.
+On a plain `struct`, `copy` is an ordinary method:
+
+```
+mv struct Label {
+    mv string text
+
+    func copy = (self, out Label) {   // Error: 'Label' writes its own copy() but doesn't declare 'Copyable'
+        return Label(self.text.copy())
+    }
+}
+```
 
 **Fields: slots that receive moves spell `mv`.** `mv` marks a slot an owned
 value can move into — it is the slot's transfer protocol, not its ownership.
@@ -3121,7 +3159,7 @@ is the fix while the boxed-handle field lowering is pending).
 **Nullable lowerings.** `T?` keeps one language-level semantic with two
 mechanical lowerings, chosen by shape: `Box<T>?` (and any pointer-shaped
 handle) is the null pointer — the natural null slot; an inline struct `T?`
-(mv or Copyable) keeps the companion `<slot>_has` flag. Nothing boxes
+(mv or copyable) keeps the companion `<slot>_has` flag. Nothing boxes
 silently and no presence byte is spent on types with a natural null slot.
 
 #### Box

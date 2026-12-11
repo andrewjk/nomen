@@ -59,14 +59,14 @@ mv struct Holder {
 }
 ```
 
-- A bare `struct` is Copyable, so it cannot hold these fields — the Copyable
+- A bare `struct` is copyable, so it cannot hold these fields — the copyable
   verifier rejects it, naming the fix (the field clause appears when the field
   itself still needs the `mv` spelling):
-  `'Wrapper' cannot be Copyable — field 'c' owns heap memory --> mark the
+  `'Wrapper' cannot be copyable — field 'c' owns heap memory --> mark the
 struct `mv struct Wrapper`and declare the field`mv Config c`, or remove the
 field`.
 - `mv` is allowed on class, trait, and mv struct types. `mv int` or `mv Point`
-  (a Copyable struct) is a compile error:
+  (a copyable struct) is a compile error:
   "mv is only allowed for class, trait, or mv struct types, not 'Point'".
 - A trait-typed field is not supported yet — declare the concrete type or
   `Box<Concrete>` (the boxed-handle field lowering is pending; see
@@ -266,7 +266,7 @@ immutable borrow — assigning to its fields is a compile error ("Cannot mutate
 ## Implementation status
 
 - `mv struct` declarations, `mv` parameters, use-after-move detection, and the
-  Copyable verifier ("a bare struct cannot hold mv-typed fields") are enforced
+  copyable verifier ("a bare struct cannot hold mv-typed fields") are enforced
   at compile time on both backends.
 - Child-group borrow invalidation is enforced statically (check phase), rooted
   at the ultimate owner variable name; branch/loop invalidations merge

@@ -60,7 +60,7 @@ struct Wrapper {
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"'Wrapper' cannot be Copyable — field 'c' owns heap memory --> mark the struct `mv struct Wrapper`, or remove the field",
+				"'Wrapper' cannot be copyable — field 'c' owns heap memory --> mark the struct `mv struct Wrapper`, or remove the field",
 				6,
 				2,
 			),
@@ -144,7 +144,7 @@ enum Holder {
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"'Holder' cannot be Copyable — case '.some' owns heap memory (its 'c' payload is `mv`) --> mark it `mv enum Holder`",
+				"'Holder' cannot be copyable — case '.some' owns heap memory (its 'c' payload is `mv`) --> mark it `mv enum Holder`",
 				6,
 				12,
 			),

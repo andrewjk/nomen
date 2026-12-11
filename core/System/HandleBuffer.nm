@@ -7,7 +7,7 @@
 /**
  * A flat buffer of owned handles of type T — the backing store for collections of class instances and traits
  **/
-pub mv struct HandleBuffer<T> {
+pub mv struct HandleBuffer<T>: Copyable {
 	internal var uint64 data = 0
 	/**
 	 * The number of slots. Read-only: only the buffer's own methods change it.

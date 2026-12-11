@@ -128,6 +128,8 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	) {
 		const copy = build_wrapper_copy(struct, inner);
 		struct.functions.push(copy);
+		// The compiler wrote this copy, so it is the wrapper's deep copy.
+		struct.traits.push("Copyable");
 		check_late_method(copy, struct, status);
 	}
 	return struct;
