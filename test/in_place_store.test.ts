@@ -501,3 +501,42 @@ pub func main = (Init init) {
 		await build_and_check_output(input, "inplace_set_donor_ordinary", "donor", true);
 	});
 });
+
+describe("in-place store: only the System slot traits opt in", () => {
+	test("a user struct with its own set and slot_ptr keeps the ordinary set call", () => {
+		// The lowering follows `SlotStorable<T>` conformance, not method names:
+		// a user container never skips its own `set`.
+		const input = `
+import System
+
+func fake_parse = (string line, out string) {
+	return line.copy()
+}
+
+mv struct Bag {
+	mv List<string> items
+	pub func set = (ref self { items }, int i: i >= 0 && i < self.items.length, mv string value) {
+		Console.write("own set ")
+		self.items.set(i, mv value)
+	}
+	pub func slot_ptr = (ref self, int i, out int) {
+		return i
+	}
+}
+
+pub func main = (Init init) {
+	var l = List<string>()
+	l.push("a".copy())
+	var b = Bag(mv l)
+	if b.items.length > 0 {
+		b.set(0, fake_parse("x"))
+	}
+}
+`;
+		const parsed = parse_raw(input);
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "c", platform: default_platform() });
+		expect(result.errors ?? []).toEqual([]);
+		expect(result.code ?? "").toContain("Bag_set(&b");
+	});
+});

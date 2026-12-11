@@ -72,7 +72,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
-import { bumps_length_by_one, conforms_to } from "./utils/indexable.ts";
+import { bumps_length_by_one, conforms_to, implements_trait_method } from "./utils/indexable.ts";
 import {
 	build_interp_name,
 	interp_arg_rewrite,
@@ -2150,10 +2150,15 @@ export default function check_function_call(
 		// List/Buffer families: `set(i, f(x))` constructs the value argument
 		// straight into element i, reclaiming the displaced slot first.
 		const in_place_store_is_array = !!target_type?.is_array;
-		const in_place_store_declares = (prim: string): boolean =>
-			in_place_store_is_array
-				? prim === "slot_ptr"
-				: !!in_place_store_struct?.functions.some((f) => f.name === prim && f.has_body);
+		// A struct container states the slot contract by conforming to a
+		// System trait: `SlotStorable<T>` (its `set(i, v)` stores into
+		// `slot_ptr(i)`: List, StableList, Buffer) or `KeyBorrowable<K, V>`
+		// (its `set(k, v)` stores into `set_slot_ptr(k)`: Map). The call must
+		// be the receiver's implementation of that trait's `set`.
+		const in_place_store_trait = (trait: string, prim: string): boolean =>
+			implements_trait_method(in_place_store_struct?.name, trait, func.name, status) &&
+			func.name !== prim &&
+			!!in_place_store_struct?.functions.some((f) => f.name === prim && f.has_body);
 		const in_place_store_receiver_ok =
 			in_statement_position(node, status) &&
 			// Array receivers keep the bare-local rule (the element-base math
@@ -2161,7 +2166,7 @@ export default function check_function_call(
 			// field-path tranche too.
 			in_place_receiver_ok(self_value, self_path, self_target, status, !in_place_store_is_array);
 		const in_place_store_kind: "slot_ptr" | "set_slot_ptr" | undefined =
-			func.name === "set" &&
+			(in_place_store_is_array ? func.name === "set" : true) &&
 			func_param === func.params[func.params.length - 1] &&
 			// The mv requirement belongs to the container families whose `set`
 			// takes ownership (List/Buffer/Map store a `mv` value and deep-copy
@@ -2174,15 +2179,13 @@ export default function check_function_call(
 			!func_param.is_variadic &&
 			node.params.length === func.params.length - 1 &&
 			in_place_store_receiver_ok
-				? // Map first: its `set` probes with the key, so the value slot
-					// only exists after `set_slot_ptr` runs. A container declaring
-					// both primitives is not a shape that exists; the Map
-					// primitive is the specific contract.
-					in_place_store_declares("set_slot_ptr")
-					? "set_slot_ptr"
-					: in_place_store_declares("slot_ptr")
-						? "slot_ptr"
-						: undefined
+				? in_place_store_is_array
+					? "slot_ptr"
+					: in_place_store_trait("KeyBorrowable", "set_slot_ptr")
+						? "set_slot_ptr"
+						: in_place_store_trait("SlotStorable", "slot_ptr")
+							? "slot_ptr"
+							: undefined
 				: undefined;
 		// The value-producing call quality gate, shared by the direct form's
 		// argument and the donor declaration's initializer: a body (foreign

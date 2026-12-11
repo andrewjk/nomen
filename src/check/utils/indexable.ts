@@ -44,6 +44,22 @@ export function is_indexable_slot_write(
 }
 
 /**
+ * Whether `method` is the receiver's implementation of a method that
+ * `trait_name` declares: the receiver conforms to the trait, and the trait
+ * declares a function of that name.
+ */
+export function implements_trait_method(
+	type_name: string | undefined,
+	trait_name: string,
+	method: string,
+	status: CheckStatus,
+): boolean {
+	if (!conforms_to(type_name, trait_name, status)) return false;
+	const trait = status.traits.find((t) => t.name === trait_name);
+	return !!trait?.functions.some((f) => f.name === method);
+}
+
+/**
  * Whether `func` called on `type_name` keeps borrows of the receiver's
  * elements alive: the receiver is `StableIndexable` (elements never move
  * once added) and the method's `out` contract only GROWS a count

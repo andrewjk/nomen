@@ -1,0 +1,19 @@
+// Trait for System containers whose `set(i, value)` stores into the slot
+// `slot_ptr(i)` addresses. The compiler's in-place store relies on that: a
+// statement `xs.set(i, f(x))` reclaims the displaced value and builds
+// `f(x)`'s result straight into the slot, without calling `set`. `slot_ptr`
+// hands out a raw address, so the trait is internal to System.
+/**
+ * A trait for containers whose `set` stores into a numbered slot
+ **/
+internal trait SlotStorable<T> {
+	/**
+	 * Replace the element at index `i` with `value`.
+	 **/
+	func set = (ref self, int i, mv T value)
+
+	/**
+	 * The address of the slot at index `i`.
+	 **/
+	func slot_ptr = (ref self, int i, out ptr T)
+}

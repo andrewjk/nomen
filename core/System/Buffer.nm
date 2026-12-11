@@ -15,7 +15,7 @@
  * other collections are built on. It has a capacity but no length, so you track which
  * slots are filled yourself; most code should use `List` instead.
  **/
-pub mv struct Buffer<T>: Copyable {
+pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 	internal var uint64 data = 0
 	/**
 	 * The number of slots. Read-only: only the buffer's own methods change it.
