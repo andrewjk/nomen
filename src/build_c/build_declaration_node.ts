@@ -1562,7 +1562,7 @@ function build_declaration(
 					return;
 				}
 				status.code += `;\n`;
-				status.code += `${safe_name} = malloc(sizeof(struct Array_${elem_name}) + ${count}L * sizeof(${elem_c}));\n`;
+				status.code += array_buffer_c(node, safe_name, elem_name, `${count}L`, elem_c);
 				status.code += `${safe_name}->_vt = 0;\n`;
 				status.code += `${safe_name}->length = ${count}L;\n`;
 				status.code += `memcpy((char *)${safe_name} + sizeof(struct Array_${elem_name}), (${elem_c}[])`;
@@ -1576,7 +1576,7 @@ function build_declaration(
 				const elem_c = heap_elem_c_type(elem_name, status);
 				const count = range_count_c(range);
 				status.code += `;\n`;
-				status.code += `${safe_name} = malloc(sizeof(struct Array_${elem_name}) + ${count}L * sizeof(${elem_c}));\n`;
+				status.code += array_buffer_c(node, safe_name, elem_name, `${count}L`, elem_c);
 				status.code += `${safe_name}->_vt = 0;\n`;
 				status.code += `${safe_name}->length = ${count}L;\n`;
 				status.code += `memcpy((char *)${safe_name} + sizeof(struct Array_${elem_name}), (${elem_c}[])`;
@@ -1598,7 +1598,7 @@ function build_declaration(
 				const elem_c = heap_elem_c_type(elem_name, status);
 				const count = src_type.length ? parseInt((src_type.length as ValueNode).value || "0") : 0;
 				status.code += `;\n`;
-				status.code += `${safe_name} = malloc(sizeof(struct Array_${elem_name}) + ${count}L * sizeof(${elem_c}));\n`;
+				status.code += array_buffer_c(node, safe_name, elem_name, `${count}L`, elem_c);
 				status.code += `${safe_name}->_vt = 0;\n`;
 				status.code += `${safe_name}->length = ${count}L;\n`;
 				if (node.type.elem) {
@@ -2270,4 +2270,26 @@ function range_count_c(range: RangeNode): number {
 	const end = evaluate_constant(range.right_value);
 	if (start !== undefined && end !== undefined) return end - start;
 	return 0;
+}
+
+/**
+ * Point `name` at a new `Array_<T>` buffer for `count` elements: a `malloc`,
+ * or, for a borrowed call-argument temp (`stack_buffer`), a block in this
+ * frame, which auto-free leaves alone.
+ */
+function array_buffer_c(
+	node: DeclarationNode,
+	name: string,
+	elem_name: string,
+	count: string,
+	elem_c: string,
+): string {
+	const bytes = `sizeof(struct Array_${elem_name}) + ${count} * sizeof(${elem_c})`;
+	if (node.stack_buffer) {
+		return (
+			`_Alignas(16) unsigned char ${name}_buf[${bytes}];\n` +
+			`${name} = (struct Array_${elem_name}*)${name}_buf;\n`
+		);
+	}
+	return `${name} = malloc(${bytes});\n`;
 }

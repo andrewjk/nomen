@@ -31,7 +31,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 4   | Single-probe get-or-insert on Map (**LANDED Dec 2026**)                                 | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
 | 5   | ~~More bounds-check discharge facts~~ **LANDED Dec 2026: 6 new index shapes**           | compiler | S–M    | code-size wins, 15–45% smaller methods            |
 | 6   | Branch rewrites and aarch64 peepholes (**PARTLY LANDED Dec 2026: −15% to −88%**)        | compiler | S each | code-size wins, 1–2 instructions per site         |
-| 7   | Stack allocation of non-escaping temps                                                  | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
+| 7   | ~~Stack allocation of non-escaping temps~~ **PARTLY LANDED Dec 2026: 20 → 3 ns**        | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
 | 8   | ~~Regex literal search, atomicity, bumping~~ **LANDED Dec 2026: 9× to 470×**            | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
 | 9   | Channel and coroutine fast paths                                                        | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
 
@@ -251,7 +251,35 @@ The original list:
 - Default-then-overwrite (`var x = false; if c { x = true }`) canonicalized to
   the same select as an explicit else, and if-conversion inside loops.
 
-## 7. Stack allocation of non-escaping temporaries
+## 7. Stack allocation of non-escaping temporaries — PARTLY LANDED (Dec 2026)
+
+A local array literal is already a stack array, and so is a literal passed
+to a raw `T[]` parameter. The heap traffic was at the `Array<T>` boundary:
+an array literal passed to an `Array<T>` parameter, or a stack array copied
+into one, became a `malloc`'d `_param_N` buffer freed when the caller's
+scope ended. When the parameter borrows the array (not `mv`, not `ref`), the
+argument can't outlive the call, so that buffer now lives in the caller's
+frame (DeclarationNode.stack_buffer, set by check_function_call's
+stack_array_arg): flat arrays of scalars or strings, up to 1 KiB of
+elements. String elements are still freed one by one.
+
+| `sum(Array<int>)` called 20M times | Before  | After       |
+| ---------------------------------- | ------- | ----------- |
+| `sum([i, i + 1, i + 2])`, aarch64  | 20 ns   | 3 ns        |
+| `sum(local)` (stack copy), aarch64 | 21.5 ns | 5.5 ns      |
+| both, C (clang -O3)                | 18.5 ns | folded away |
+
+test/stack_array_args.test.ts covers the literal, copy, string-element,
+in-loop, `mv` and over-size cases on both backends under the audit.
+
+Not done:
+
+- The other `_param_N` hoists: an operator operand (`a + [1, 2]`), a
+  receiver or row argument, and nested arrays.
+- Closures and iterator state: a non-escaping lambda's environment.
+- Larger arrays, or a length known only at run time (alloca with a cap).
+
+The original notes:
 
 .NET 9–11's main allocation work: prove a heap allocation does not escape the
 frame and put it on the stack, dropping the free. Ownership makes the escape

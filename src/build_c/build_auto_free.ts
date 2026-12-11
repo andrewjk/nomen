@@ -774,7 +774,8 @@ export function free_scoped_declarations(
 					);
 					status.code += `}\n`;
 				}
-				status.code += `free(${cname});\n`;
+				// A frame buffer (a borrowed call-argument temp) isn't the heap's.
+				if (!dec.stack_buffer) status.code += `free(${cname});\n`;
 			}
 			if (null_guard) status.code += `}\n`;
 		}

@@ -2590,12 +2590,8 @@ function build_declaration(
 			if (status.function_return_label) {
 				const offset = allocate_stack_space(status, 8);
 				status.stack_offsets!.set(node.name, offset);
-				// x0 = malloc(8 + count * element_size)
-				emit_asm(status, `mov x0, #${values.length}\n`);
-				emit_asm(status, `mov x1, #${element_size}\n`);
-				emit_asm(status, `mul x0, x0, x1\n`);
-				emit_asm(status, `add x0, x0, #8\n`);
-				emit_malloc(status);
+				// x0 = malloc(8 + count * element_size), or a frame block
+				emit_array_buffer(status, node, values.length, element_size);
 				emit_asm(status, `str x0, [x29, #${offset}]\n`);
 				emit_asm(status, `ldr x9, [x29, #${offset}]\n`);
 				emit_asm(status, `mov x0, #${values.length}\n`);
@@ -2809,11 +2805,7 @@ function build_declaration(
 			if (status.function_return_label) {
 				const offset = allocate_stack_space(status, 8);
 				status.stack_offsets!.set(node.name, offset);
-				emit_asm(status, `mov x0, #${count}\n`);
-				emit_asm(status, `mov x1, #${element_size}\n`);
-				emit_asm(status, `mul x0, x0, x1\n`);
-				emit_asm(status, `add x0, x0, #8\n`);
-				emit_malloc(status);
+				emit_array_buffer(status, node, count, element_size);
 				emit_asm(status, `str x0, [x29, #${offset}]\n`);
 				emit_asm(status, `ldr x9, [x29, #${offset}]\n`);
 				emit_asm(status, `mov x0, #${count}\n`);
@@ -4839,4 +4831,35 @@ function emit_static_array_literal(
 	emit_asm(status, `add x0, x0, ${label}@PAGEOFF\n`);
 	emit_asm(status, `str x0, [x29, #${offset}]\n`);
 	return true;
+}
+
+/**
+ * x0 = a new heap-array buffer for `count` elements of `element_size` bytes
+ * (the 8-byte length word first): a `malloc`, or, for a borrowed
+ * call-argument temp (DeclarationNode.stack_buffer) inside a function, a block
+ * of this frame that scope-exit cleanup never frees (stack_buffer_arrays).
+ */
+function emit_array_buffer(
+	status: BuildStatus,
+	node: DeclarationNode,
+	count: number,
+	element_size: number,
+): void {
+	if (node.stack_buffer && status.function_return_label) {
+		const block = allocate_stack_space(status, 8 + count * element_size, 16);
+		if (!status.stack_buffer_arrays) status.stack_buffer_arrays = new Set();
+		status.stack_buffer_arrays.add(node.name);
+		if (block <= 4095) {
+			emit_asm(status, `add x0, x29, #${block}\n`);
+		} else {
+			emit_asm(status, `ldr x0, =${block}\n`);
+			emit_asm(status, `add x0, x29, x0\n`);
+		}
+		return;
+	}
+	emit_asm(status, `mov x0, #${count}\n`);
+	emit_asm(status, `mov x1, #${element_size}\n`);
+	emit_asm(status, `mul x0, x0, x1\n`);
+	emit_asm(status, `add x0, x0, #8\n`);
+	emit_malloc(status);
 }

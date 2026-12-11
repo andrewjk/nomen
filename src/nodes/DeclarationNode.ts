@@ -209,6 +209,14 @@ export default class DeclarationNode extends BaseNode {
 	 *  storage at build time. Set at check time by check_function_call;
 	 *  consumed by the build backends' declaration emitters. */
 	is_heap_array_copy?: boolean;
+	/** An `is_heap_array_literal` / `is_heap_array_copy` call-argument temp
+	 *  whose buffer (the `Array_<T>` header plus its elements) lives in the
+	 *  caller's frame instead of a `malloc`: the argument is borrowed (not
+	 *  `mv`, not `ref`), so it can't outlive the call. The elements' own frees
+	 *  still run at scope exit; only the buffer's free is skipped. Set at
+	 *  check time by check_function_call (stack_array_arg); consumed by both
+	 *  backends' declaration emitters and auto-free. */
+	stack_buffer?: boolean;
 	/** Trait name for a trait-typed local whose concrete storage is a class
 	 *  instance (`var Speaker s = Dog()`): the C backend reclaims it at scope
 	 *  exit / reassignment through the `<Trait>_destroy` vtable shim. Carried

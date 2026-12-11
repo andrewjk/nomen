@@ -482,6 +482,10 @@ export default interface BuildStatus {
 	function_return_label?: string;
 	moved_class_params?: Map<string, string>;
 	heap_array_vars?: Set<string>;
+	/** aarch64: `heap_array_vars` locals whose buffer is a block of this frame
+	 *  (DeclarationNode.stack_buffer): scope-exit cleanup frees their elements
+	 *  but never the buffer. */
+	stack_buffer_arrays?: Set<string>;
 	/**
 	 * For each registered NESTED-array variable (a heap outer buffer whose
 	 * slots are row pointers — `type.elem` set), the variable's full nested

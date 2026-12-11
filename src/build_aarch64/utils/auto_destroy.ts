@@ -293,6 +293,7 @@ const OWNERSHIP_TRACKERS = [
 	"moved",
 	"heap_strings",
 	"heap_array_vars",
+	"stack_buffer_arrays",
 	"heap_class_arrays",
 	"heap_nested_array_types",
 	"heap_owned_string_arrays",
@@ -1346,8 +1347,7 @@ export function emit_moved_local_cleanup(
 		const skip = `.Lskip_mvowns_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 		emit_asm(status, `ldr x9, [x29, #${owns_flag}]\n`);
 		emit_asm(status, `cbnz x9, ${skip}\n`);
-		emit_var_load(status, "x0", decl.name, 8);
-		emit_free(status);
+		emit_decl_buffer_free(status, decl.name);
 		emit_asm(status, `${skip}:\n`);
 		return;
 	}
@@ -1524,8 +1524,7 @@ function emit_nested_heap_decl_destroy(status: BuildStatus, decl_name: string): 
 	emit_nested_rows_destroy(status, type);
 	// The rows are gone — free the outer buffer itself (re-load: the walk
 	// clobbered x0).
-	emit_var_load(status, "x0", decl_name, 8);
-	emit_free(status);
+	emit_decl_buffer_free(status, decl_name);
 	emit_asm(status, `${skip}:\n`);
 	return true;
 }
@@ -1678,8 +1677,7 @@ function emit_heap_string_array_walk(
 		emit_free(status);
 		emit_asm(status, `${skip}:\n`);
 	}
-	emit_var_load(status, "x0", decl_name, 8);
-	emit_free(status);
+	emit_decl_buffer_free(status, decl_name);
 	emit_asm(status, `${done}:\n`);
 }
 
@@ -1744,8 +1742,7 @@ function emit_heap_array_decl_destroy_body(
 		emit_asm(status, `cbnz x20, ${label}\n`);
 		emit_asm(status, `${skip}:\n`);
 		// Free the malloc'd buffer itself (see the hosa arm below).
-		emit_var_load(status, "x0", decl_name, 8);
-		emit_free(status);
+		emit_decl_buffer_free(status, decl_name);
 		emit_asm(status, `ldr x20, [sp], #16\n`);
 		emit_asm(status, `ldr x19, [sp], #16\n`);
 		return true;
@@ -1777,8 +1774,7 @@ function emit_heap_array_decl_destroy_body(
 			emit_asm(status, `b ${loop}\n`);
 			emit_asm(status, `${done}:\n`);
 		}
-		emit_var_load(status, "x0", decl_name, 8);
-		emit_free(status);
+		emit_decl_buffer_free(status, decl_name);
 		emit_asm(status, `ldr x20, [sp], #16\n`);
 		emit_asm(status, `ldr x19, [sp], #16\n`);
 		return true;
@@ -2651,8 +2647,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 				emit_asm(status, `cbnz x20, ${label}\n`);
 				emit_asm(status, `.Lskip_cls_${decl.name}:\n`);
 				// Free the malloc'd buffer itself (see the heap_slots branch).
-				emit_var_load(status, "x0", decl.name, 8);
-				emit_free(status);
+				emit_decl_buffer_free(status, decl.name);
 				emit_asm(status, `ldr x20, [sp], #16\n`);
 				emit_asm(status, `ldr x19, [sp], #16\n`);
 				close_guard();
@@ -2711,21 +2706,18 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 					emit_asm(status, `sub x20, x20, #1\n`);
 					emit_asm(status, `b ${loop}\n`);
 					emit_asm(status, `.Lhosa_done_${decl.name}:\n`);
-					emit_var_load(status, "x0", decl.name, 8);
-					emit_free(status);
+					emit_decl_buffer_free(status, decl.name);
 					emit_asm(status, `ldr x20, [sp], #16\n`);
 					emit_asm(status, `ldr x19, [sp], #16\n`);
 					close_guard();
 					continue;
 				}
-				emit_var_load(status, "x0", decl.name, 8);
-				emit_free(status);
+				emit_decl_buffer_free(status, decl.name);
 				close_guard();
 				continue;
 			}
 			if (status.heap_strings?.has(decl.name)) {
-				emit_var_load(status, "x0", decl.name, 8);
-				emit_free(status);
+				emit_decl_buffer_free(status, decl.name);
 				continue;
 			}
 			// A TUPLE variable's normalized heap string fields (a
@@ -2866,8 +2858,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			emit_asm(status, `cbnz x20, ${label}\n`);
 			emit_asm(status, `.Lskip_cls_${decl.name}:\n`);
 			// Free the malloc'd buffer itself (see the heap_slots branch).
-			emit_var_load(status, "x0", decl.name, 8);
-			emit_free(status);
+			emit_decl_buffer_free(status, decl.name);
 			emit_asm(status, `ldr x20, [sp], #16\n`);
 			emit_asm(status, `ldr x19, [sp], #16\n`);
 			close_guard();
@@ -2934,21 +2925,18 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 				emit_asm(status, `sub x20, x20, #1\n`);
 				emit_asm(status, `b ${loop}\n`);
 				emit_asm(status, `.Lhosa_done_${decl.name}:\n`);
-				emit_var_load(status, "x0", decl.name, 8);
-				emit_free(status);
+				emit_decl_buffer_free(status, decl.name);
 				emit_asm(status, `ldr x20, [sp], #16\n`);
 				emit_asm(status, `ldr x19, [sp], #16\n`);
 				close_guard();
 				continue;
 			}
-			emit_var_load(status, "x0", decl.name, 8);
-			emit_free(status);
+			emit_decl_buffer_free(status, decl.name);
 			close_guard();
 			continue;
 		}
 		if (status.heap_strings?.has(decl.name)) {
-			emit_var_load(status, "x0", decl.name, 8);
-			emit_free(status);
+			emit_decl_buffer_free(status, decl.name);
 			continue;
 		}
 		// A TUPLE variable's normalized heap string fields (see the
@@ -3345,4 +3333,15 @@ export function emit_string_field_strdups_at(
 /** The frame-slot name of a func local's runtime "owns its closure" flag. */
 export function closure_owned_slot(name: string): string {
 	return `_closure_owned_${name}`;
+}
+
+/**
+ * Free the heap buffer a local points at: load it and call free, unless the
+ * local's buffer lives in this frame (a borrowed call-argument temp, see
+ * DeclarationNode.stack_buffer), which is left alone.
+ */
+function emit_decl_buffer_free(status: BuildStatus, name: string): void {
+	if (status.stack_buffer_arrays?.has(name)) return;
+	emit_var_load(status, "x0", name, 8);
+	emit_free(status);
 }
