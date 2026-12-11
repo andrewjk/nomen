@@ -82,7 +82,11 @@ function emit_method(
 	label?: string,
 ): void {
 	const old_ref_params = status.ref_params;
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const old_slot_aliases = status.slot_aliases;
 	status.ref_params = new Set();
+	status.slot_aliases = undefined;
 	const params = func.params.map((param) => boxed_param_signature(param, status)).join(", ");
 	emit(status, `function ${label ?? user_method_label(struct, func)}(${params}) {`);
 	status.indent += 1;
@@ -91,6 +95,7 @@ function emit_method(
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
+	status.slot_aliases = old_slot_aliases;
 }
 
 /** The literal for a freshly-constructed struct before its `#init` runs:

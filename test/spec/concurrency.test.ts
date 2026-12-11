@@ -476,20 +476,19 @@ pub func main = () {
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("a with binding can't be replaced as a whole", () => {
+	test("a with binding can be replaced but not moved out", () => {
 		const input = `
 const jobs = Locked(List<int>())
 
 pub func main = () {
 	with(jobs) (ref q) {
 		q = List<int>()
+		var stolen = mv q
 	}
 }
 `;
 		const errors = compile_module(input);
-		expect(errors.map((e) => e.message)).toEqual([
-			"'q' is the locked value itself — change it through its fields and methods (e.g. 'q.clear()'); it can't be replaced as a whole",
-		]);
+		expect(errors.map((e) => e.message)).toEqual(["'q' is a ref — mv the owner instead"]);
 	});
 });
 

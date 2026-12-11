@@ -40,13 +40,6 @@ was dropped: `Locked<T>` is the lock and the slot in one type. The parser
 lowers `with` to a `MutexHold` guard declaration (its `#destroy` unlocks)
 plus a slot `ref` to the value, so every exit releases the lock. Left:
 
-- **Replacing the value as a whole** (`q = List<int>()`) is a compile error.
-  A whole-struct store through a slot borrow re-points the binding on the C
-  backend (`l = &List_string_init()`) after destroying the old value, which
-  leaks the new one and leaves the slot dangling. The same bug hits element
-  borrows (`ref v = xs.at(0); v = List()`), which still compile — the error
-  only covers `ref` bindings that borrow a slot. A store-through needs
-  backend support; then both errors can go.
 - Maybe: a warning for parking (a `Channel.receive`, a `Task.result`)
   while holding the lock; a read-only snapshot form (`with(x) (T v)`) if
   anyone asks.

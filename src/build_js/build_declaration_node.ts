@@ -70,11 +70,12 @@ function zero_value(type: Type | undefined, status: BuildStatus): string {
 }
 
 /**
- * `ref string s = ss.at(i)` (the checker's `slot_ptr` element borrow, or a
- * Map value's `get_ptr`) of a JS value type (strings and scalars): pin the
- * container and the index/key in temps and make the name an alias for the
- * slot, so a store through `s` lands in the container as it does natively.
- * (A struct element is a JS object — the plain binding already aliases it.)
+ * `ref s = ss.at(i)` (the checker's `slot_ptr` element borrow, or a Map
+ * value's `get_ptr`): pin the container and the index/key in temps and make
+ * the name an alias for the slot, so a store through `s` lands in the
+ * container as it does natively — a scalar or string, or a whole struct
+ * (`v = List<int>()` replaces the element; a plain binding to the element
+ * object would only re-bind the local).
  */
 function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): boolean {
 	const value = node.value;
@@ -94,7 +95,7 @@ function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): bool
 	}
 	const is_list = call.name === "slot_ptr";
 	if ((!is_list && call.name !== "get_ptr") || call.params.length !== 1) return false;
-	if (!node.type || node.type.is_array || node.type.is_view || !get_built_in_type(node.type.name)) {
+	if (!node.type || node.type.is_array || node.type.is_view) {
 		return false;
 	}
 	const container = next_temp(status, "slot");

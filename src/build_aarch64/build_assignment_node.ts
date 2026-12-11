@@ -2284,6 +2284,31 @@ function build_assignment_inner(
 				}
 			} else if (paramReg) {
 				emit_asm(status, `// cannot assign to const param\n`);
+			} else if (is_local_ref_var(name, status) && !rhs_struct && status.ref_slot_vars?.has(name)) {
+				// A slot borrow (`ref v = xs.at(i)`, a `with` binding): the
+				// alias addresses a value the container owns, so the new value
+				// replaces it IN the slot — destroy the displaced value through
+				// the alias, then copy the new bytes in. (The RHS is already
+				// built into its temp, so a RHS that reads the alias saw the
+				// old value.) Repointing would strand the slot and leak the
+				// new value.
+				const slot_struct_name = resolve_struct_name(
+					lhs_type_name,
+					lhs_decl_type?.type_args,
+					status,
+				);
+				const slot_struct = status.structs.find((st) => st.name === slot_struct_name);
+				if (
+					slot_struct &&
+					(has_destroy(slot_struct) || struct_needs_auto_destroy(slot_struct, status))
+				) {
+					emit_asm(status, `str x0, [sp, #-16]!\n`);
+					emit_var_load(status, "x0", name, 8);
+					emit_asm(status, `bl ${slot_struct.name}_destroy\n`);
+					emit_asm(status, `ldr x0, [sp], #16\n`);
+				}
+				emit_var_load(status, "x1", name, 8);
+				emit_struct_copy("x0", "x1", 0, struct_size, status);
 			} else if (is_local_ref_var(name, status)) {
 				if (rhs_struct) {
 					const anchor = find_anchor_slot(status, name);

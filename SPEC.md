@@ -5647,15 +5647,16 @@ with(jobs) (ref q) {
 The binding is a `ref` to the value inside the lock, not a copy, so it works
 for any `T` — a number, a `string`, or an owning struct like a `List`. Its
 type is `T`; write it to say so: `with(jobs) (ref List<int> q)`. Inside the
-block, change the value through the binding — assign a number or a
-`string`, call a struct's methods or set its fields. The binding can't be
-replaced as a whole or moved out:
+block, change the value through the binding: call its methods, set its
+fields, or assign a new value. Assigning replaces the value inside the lock
+(the old one is destroyed). The binding can't be moved out, because that
+would leave the lock empty:
 
 ```
 with(jobs) (ref q) {
-    q = List<int>()
-    // Error: 'q' is the locked value itself — change it through its fields
-    //   and methods (e.g. 'q.clear()'); it can't be replaced as a whole
+    q = List<int>()      // replaces the locked list
+    var stolen = mv q
+    // Error: 'q' is a ref — mv the owner instead
 }
 ```
 

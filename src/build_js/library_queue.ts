@@ -162,7 +162,11 @@ function emit_library_method(struct: StructNode, func: FunctionNode, status: Bui
 	}
 
 	const old_ref_params = status.ref_params;
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const old_slot_aliases = status.slot_aliases;
 	status.ref_params = new Set();
+	status.slot_aliases = undefined;
 	const params = func.params.map((param) => boxed_param_signature(param, status)).join(", ");
 	emit(status, `function ${label}(${params}) {`);
 	status.indent += 1;
@@ -171,6 +175,7 @@ function emit_library_method(struct: StructNode, func: FunctionNode, status: Bui
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
+	status.slot_aliases = old_slot_aliases;
 }
 
 function emit_library_function(func: FunctionNode, status: BuildStatus): void {
@@ -181,7 +186,11 @@ function emit_library_function(func: FunctionNode, status: BuildStatus): void {
 	}
 
 	const old_ref_params = status.ref_params;
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const old_slot_aliases = status.slot_aliases;
 	status.ref_params = new Set();
+	status.slot_aliases = undefined;
 	const params = func.params.map((param) => boxed_param_signature(param, status)).join(", ");
 	emit(status, `function ${label}(${params}) {`);
 	status.indent += 1;
@@ -190,6 +199,7 @@ function emit_library_function(func: FunctionNode, status: BuildStatus): void {
 	status.indent -= 1;
 	emit(status, "}");
 	status.ref_params = old_ref_params;
+	status.slot_aliases = old_slot_aliases;
 }
 
 /** Emit a library struct's constructor factory (no methods, no `$type`). */
@@ -213,7 +223,11 @@ export function emit_library_init(struct: StructNode, status: BuildStatus): void
  *  program keeps running without it (the call site sees a zero value). */
 function emit_library_stub(label: string, func: FunctionNode, status: BuildStatus): void {
 	const old_ref_params = status.ref_params;
+	// Slot aliases (`ref v = xs.at(i)`) name the temps of the body that
+	// declared them: another function's body must not read them.
+	const old_slot_aliases = status.slot_aliases;
 	status.ref_params = new Set();
+	status.slot_aliases = undefined;
 	const params = func.params.map((param) => boxed_param_signature(param, status)).join(", ");
 	const returned = func.return_type ? ` return ${zero_js_value(func.return_type)};` : "";
 	emit(
@@ -221,6 +235,7 @@ function emit_library_stub(label: string, func: FunctionNode, status: BuildStatu
 		`function ${label}(${params}) { __skip(${JSON.stringify(`library ${label}`)});${returned} }`,
 	);
 	status.ref_params = old_ref_params;
+	status.slot_aliases = old_slot_aliases;
 }
 
 /** The JS value a skipped library body yields for its declared return type. */

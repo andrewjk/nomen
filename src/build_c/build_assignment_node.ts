@@ -2173,10 +2173,9 @@ function build_assignment_inner(
 	// rather than writing through it. A `var ref` local is emitted as a C
 	// pointer, so `current = &otherVar` makes it alias the new variable.
 	// EXCEPTION — an ELEMENT BORROW local (slot-load-initialized, the
-	// `ref_slot_vars` set): the alias names a container SLOT, so a scalar
-	// store must land IN the slot (`*v = 10`) — repointing at an rvalue
-	// would strand the borrow. Struct borrows keep the repoint behavior
-	// (their stores go through the `->`-field paths instead).
+	// `ref_slot_vars` set): the alias names a container SLOT, so a store
+	// must land IN the slot (`*v = 10`, `*v = List_int_init()`) —
+	// repointing at an rvalue would strand the borrow.
 	if (
 		!node.operator &&
 		node.left_value.node_type === "value" &&
@@ -2214,15 +2213,30 @@ function build_assignment_inner(
 			status.code += `*${lhs_name} = ${tmp};\n`;
 			return;
 		}
-		const is_scalar_slot_borrow =
-			status.ref_slot_vars?.has(lhs_name) === true &&
-			!!lhs_type &&
-			!lhs_type.is_array &&
-			!status.structs.some((s) => s.name === lhs_type.name && !s.is_simple_type);
-		if (is_scalar_slot_borrow) {
+		// Every other slot borrow stores into the slot too — a scalar, or a
+		// whole struct (`v = List<int>()`): the ref-param path above already
+		// destroyed the displaced value (or kept it aside when the RHS reads
+		// the alias), so the new value replaces it in place.
+		const is_slot_store =
+			status.ref_slot_vars?.has(lhs_name) === true && !!lhs_type && !lhs_type.is_array;
+		if (is_slot_store) {
 			status.code += `*${lhs_name} = `;
 			build_node(node.right_value, status);
 			status.code += `;\n`;
+			// `v = mv fresh`: the slot owns the donor's bytes now, so the
+			// donor's scope exit must not destroy them (its moved flag, or
+			// drop its declaration from the frame — as the ordinary mv store).
+			const rhs = node.right_value;
+			if (rhs.node_type === "value" && (rhs as ValueNode).is_moved) {
+				const donor = (rhs as ValueNode).value;
+				const donor_flag = status.c_mv_owns_flags?.get(donor);
+				if (donor_flag) {
+					status.pending_mv_owns_sets ??= [];
+					status.pending_mv_owns_sets.push(`${donor_flag} = 1;`);
+				} else {
+					splice_decl_from_c_scopes(status, donor);
+				}
+			}
 			return;
 		}
 		status.code += `${lhs_name} = &`;

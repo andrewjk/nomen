@@ -126,10 +126,9 @@ export default interface StackValue {
 	ref_source?: string;
 	/**
 	 * A `ref` binding to a container or lock SLOT (`ref x = list.at(i)`,
-	 * a `with` binding): the alias addresses storage another value owns. A
-	 * scalar or string assignment through it stores into the slot; a whole
-	 * struct can't be replaced through it (change it through its fields and
-	 * methods).
+	 * a `with` binding): the alias addresses storage another value owns, so
+	 * an assignment through it — a scalar, a string or a whole struct —
+	 * replaces the value in the slot, and the binding keeps naming the slot.
 	 */
 	is_slot_borrow?: boolean;
 	/** The binding a `with(x) (ref v)` block lends (parse_with). */

@@ -224,9 +224,6 @@ func misuse = (Locked<List<int>> jobs, Mutex mu, Locked<int> n) {
 		take(mv q)
 	}
 	with(jobs) (ref q) {
-		q = List<int>()
-	}
-	with(jobs) (ref q) {
 		with(jobs) (ref r) {
 			r.push(1)
 		}
@@ -256,12 +253,11 @@ pub func main = () {
 		expect(errors).toEqual([
 			"9: 'q' is a ref — mv the owner instead",
 			"12: 'q' is a ref — mv the owner instead",
-			"15: 'q' is the locked value itself — change it through its fields and methods (e.g. 'q.clear()'); it can't be replaced as a whole",
-			"18: 'jobs' is already held by an enclosing 'with' — taking it again would deadlock",
-			"25: A Mutex guards no value to bind — hold a Locked<T> to work on a value ('with(mu) { … }' just locks)",
-			"28: 'with' on a Locked<T> needs a binding for its value: 'with(jobs) (ref value) { … }'",
-			"31: Type mismatch in declaration: int (expected string)",
-			"35: 'with' takes a Mutex or a Locked<T>, but 'k' is a int",
+			"15: 'jobs' is already held by an enclosing 'with' — taking it again would deadlock",
+			"22: A Mutex guards no value to bind — hold a Locked<T> to work on a value ('with(mu) { … }' just locks)",
+			"25: 'with' on a Locked<T> needs a binding for its value: 'with(jobs) (ref value) { … }'",
+			"28: Type mismatch in declaration: int (expected string)",
+			"32: 'with' takes a Mutex or a Locked<T>, but 'k' is a int",
 		]);
 	});
 
