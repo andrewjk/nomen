@@ -1082,7 +1082,7 @@ export function monomorphize(
 		// each call's receiver type by tracing the access chain (using the
 		// concrete types set by the substitution passes above) and derives
 		// the annotations from the resolved method's signature and contracts.
-		stamp_static_calls(retype_roots, generic_struct, mono_name, substitution, status.structs);
+		stamp_static_calls(retype_roots, generic_struct, mono_name, substitution, status);
 		rederive_access_func_annotations(retype_roots, status);
 		cloned.checked = true;
 		if (func.type_params.length > 0) {
@@ -2260,7 +2260,15 @@ function derive_annotations_for_access_func(
 	// ordinary method call.
 	const struct = status.structs.find((s) => s.name === receiver_type);
 	if (!struct) return;
-	const func = struct.functions.find((f) => f.name === fc.name);
+	// An overload already picked (stamp_static_calls names it by its
+	// mangled label) is the one to derive from; otherwise pick by the call's
+	// arguments, not the first by name.
+	const func =
+		(fc.mangled_name &&
+			struct.functions.find(
+				(f) => f.name === fc.name && mangled_label(f, struct.name) === fc.mangled_name,
+			)) ||
+		pick_overload(struct, fc as unknown as Record<string, any>, undefined, status);
 	if (!func) return;
 
 	// Derive the call's RESULT type when the generic-body check left it unset
@@ -4887,8 +4895,9 @@ function stamp_static_calls(
 	generic: StructNode,
 	mono_name: string,
 	substitution: Map<string, string>,
-	structs: StructNode[],
+	status: CheckStatus,
 ): void {
+	const structs = status.structs;
 	const own = new Set([generic.name, generic.source_name].filter((n): n is string => !!n));
 	const seen = new Set<object>();
 	const visit = (n: unknown): void => {
@@ -4905,10 +4914,19 @@ function stamp_static_calls(
 					: own.has(name)
 						? generic
 						: structs.find((s) => s.name === name && !s.is_generic);
-			const method = owner?.functions.find((f) => f.name === call!.name);
+			const method = owner
+				? pick_overload(owner, call!, owner === generic ? substitution : undefined, status)
+				: undefined;
 			if (owner && method && !method.params[0]?.is_self_param) {
-				target.type = new Type(owner === generic ? mono_name : owner.name);
+				const owner_name = owner === generic ? mono_name : owner.name;
+				target.type = new Type(owner_name);
 				call!.is_static = true;
+				// An overloaded static is emitted under its mangled label:
+				// name the one these arguments pick (the builders otherwise
+				// take the first overload).
+				if (is_overloaded(owner, call!.name)) {
+					call!.mangled_name = mangled_label(method, owner_name);
+				}
 				if (method.return_type) {
 					const ret =
 						owner === generic
@@ -4925,6 +4943,42 @@ function stamp_static_calls(
 		}
 	};
 	for (const root of roots) visit(root);
+}
+
+/**
+ * The method a call in a mono body names. Overloads are picked by
+ * argument count, then by the argument types known before the body is
+ * checked (literals, stamped values) against the parameter types with the
+ * struct's type parameters substituted; an unknown argument type matches
+ * anything. Falls back to the first overload with the right count.
+ */
+function pick_overload(
+	owner: StructNode,
+	call: Record<string, any>,
+	substitution: Map<string, string> | undefined,
+	status: CheckStatus,
+): FunctionNode | undefined {
+	const candidates = owner.functions.filter((f) => f.name === call.name);
+	if (candidates.length <= 1) return candidates[0];
+	const args: BaseNode[] = call.params ?? [];
+	const by_count = candidates.filter((f) => {
+		const params = f.params.filter((p) => !p.is_self_param);
+		const required = params.filter((p) => !p.default_value).length;
+		return args.length >= required && args.length <= params.length;
+	});
+	if (by_count.length <= 1) return by_count[0] ?? candidates[0];
+	const arg_types = overload_arg_types(args, status);
+	const matches = (f: FunctionNode): boolean => {
+		const params = f.params.filter((p) => !p.is_self_param);
+		return arg_types.every((t, i) => {
+			if (!t?.name) return true;
+			const p = params[i]?.type;
+			if (!p) return false;
+			const want = substitution ? substitute_type(p, substitution) : p;
+			return want.name === t.name;
+		});
+	};
+	return by_count.find(matches) ?? by_count[0];
 }
 
 export function bind_and_check_trait_defaults(
