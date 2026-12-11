@@ -272,4 +272,50 @@ pub func main = () {
 `;
 		expect(warned_lines(source)).toEqual([40]);
 	});
+
+	test("a check whose failure is swallowed doesn't count", () => {
+		const source = `import System
+
+func discards = () {
+	while true {
+		var _ = Task.sleep_ms(1)
+	}
+}
+
+func falls_back = (Channel<int> ch) {
+	var total = 0
+	while total >= 0 {
+		total += ch.receive() !! 0
+	}
+}
+
+func skips = (Channel<int> ch) {
+	var total = 0
+	while total >= 0 {
+		const v = ch.receive() !! continue
+		total += v
+	}
+}
+
+func leaves = (Channel<int> ch) {
+	var total = 0
+	while total >= 0 {
+		const v = ch.receive() !! break
+		total += v
+	}
+}
+
+pub func main = () {
+	var ch = Channel<int>()
+	async {
+		Thread(discards()).start()
+		Coroutine(falls_back(ch)).start()
+		Coroutine(skips(ch)).start()
+		Coroutine(leaves(ch)).start()
+		ch.close()
+	}
+}
+`;
+		expect(warned_lines(source)).toEqual([4, 11, 18]);
+	});
 });

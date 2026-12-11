@@ -24,6 +24,13 @@ export interface UncancellableLoop {
 interface Call {
 	name: string;
 	type?: string;
+	/**
+	 * The result's failure is acted on: propagated with `!`, matched, or
+	 * `!! break`/`!! return`. False when it is thrown away (`var _ = …`) or
+	 * swallowed by a `!!` fallback value or `!! continue` — the loop goes round
+	 * again, so the call can't stop it.
+	 */
+	handled: boolean;
 }
 
 /**
@@ -33,9 +40,11 @@ interface Call {
  * `ProcessError`, ...), or a composed set with such a member. Waits that
  * return early without saying so (`wait()`, `Time.sleep_ms`) don't count.
  * `current_cancelled()` is the one name: the `bool` poll says nothing in its
- * type. A user function that checks inside (`checking`) counts too.
+ * type. A user function that checks inside (`checking`) counts too. Either
+ * way the result has to be acted on (`Call.handled`).
  */
 function is_checking_call(c: Call, checking: Set<string>, status: CheckStatus): boolean {
+	if (!c.handled) return false;
 	if (c.name === "current_cancelled" || checking.has(c.name)) return true;
 	return reports_cancellation(c.type, status);
 }
@@ -146,7 +155,12 @@ export default function find_uncancellable_loops(
 				const loop = n as WhileLoopNode;
 				const calls = loop.update ? [] : loop_calls(loop);
 				if (!loop.update && !calls.some((c) => is_checking_call(c, checking, status))) {
-					loops.push({ loop, sleeps: calls.some((c) => c.name === "sleep_ms") });
+					loops.push({
+						loop,
+						sleeps: calls.some(
+							(c) => c.name === "sleep_ms" && !reports_cancellation(c.type, status),
+						),
+					});
 					continue;
 				}
 			}
@@ -213,19 +227,73 @@ function call_name(n: BaseNode): string | undefined {
  */
 function called_names(node: BaseNode | BaseNode[]): Call[] {
 	const spawned = new Set<BaseNode>();
+	const parents = new Map<BaseNode, BaseNode>();
+	// `x !! <statement>` lowers to `const __r_N = x` and a match whose
+	// early-exit branch holds the statement: does that statement leave?
+	const fallback_exits = new Map<string, boolean>();
 	walk_body(node, (n) => {
 		const target = spawn_target(n);
 		if (target) spawned.add(target);
+		for (const c of child_nodes(n)) if (c) parents.set(c, n);
+		if (n.node_type === "match" && (n as { from_early_exit?: boolean }).from_early_exit) {
+			const subject = child_nodes(n)[0];
+			if (subject?.node_type === "value") {
+				fallback_exits.set(String((subject as ValueNode).value), early_exit_leaves(n));
+			}
+		}
 	});
 	const out: Call[] = [];
 	walk_body(node, (n) => {
 		if (spawned.has(n)) return;
 		if (n.node_type === "func_call" || n.node_type === "access_func") {
 			const call = n as unknown as { name: string; type?: { name?: string } };
-			out.push({ name: call.name, type: call.type?.name || undefined });
+			// The call expression: `target.f()` is the access around the access_func.
+			let expr: BaseNode = n;
+			const up = parents.get(n);
+			if (n.node_type === "access_func" && up?.node_type === "access") expr = up;
+			out.push({
+				name: call.name,
+				type: call.type?.name || undefined,
+				handled: result_handled(expr, parents.get(expr), fallback_exits),
+			});
 		}
 	});
 	return out;
+}
+
+/** Whether the result of `expr` (a call), used by `parent`, is acted on. */
+function result_handled(
+	expr: BaseNode,
+	parent: BaseNode | undefined,
+	fallback_exits: Map<string, boolean>,
+): boolean {
+	if (!parent) return true;
+	if (parent.node_type === "declare") {
+		const name = (parent as unknown as { name: string }).name;
+		if (name.startsWith("_disc_")) return false;
+		if (name.startsWith("__r_")) return fallback_exits.get(name) ?? true;
+		return true;
+	}
+	if (parent.node_type === "op") {
+		const op = parent as unknown as { op: string; left_value?: BaseNode };
+		if (op.op === "!!" && op.left_value === expr) return false;
+	}
+	return true;
+}
+
+/** The early-exit branch of a lowered `!! <statement>` leaves the loop. */
+function early_exit_leaves(match: BaseNode): boolean {
+	for (const branch of child_nodes(match)) {
+		if (!(branch as { is_early_exit?: boolean })?.is_early_exit) continue;
+		let leaves = false;
+		walk_body(branch, (n) => {
+			if (n.node_type === "break" || n.node_type === "return" || n.node_type === "panic") {
+				leaves = true;
+			}
+		});
+		return leaves;
+	}
+	return true;
 }
 
 /** Visit every node below `node`, not entering nested functions (lambdas). */
