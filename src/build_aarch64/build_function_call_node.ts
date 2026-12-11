@@ -514,6 +514,16 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		// AFTER the arg builds is required: build_node clobbers x8/x9
 		// freely, so the descriptor's source (slot / param register / label)
 		// is re-read at the last moment.
+		// A struct (or other sret) result: the callee writes it through x8.
+		// A preset destination (a `var s = make()` initializer, an in-place
+		// window) arrives in x8 or its frame slot; park a bare preset now,
+		// since the argument builds may clobber x8. Otherwise the result goes
+		// to a fresh temp, as for a named call.
+		let x8_park: number | undefined;
+		if (status.call_x8_preset && status.call_x8_slot_offset === undefined) {
+			x8_park = allocate_stack_space(status, 8);
+			emit_asm(status, `str x8, [x29, #${x8_park}]\n`);
+		}
 		const func_offset = status.stack_offsets?.get(node.name);
 		const env_off = status.closure_env_offsets?.get(node.name);
 		const paramReg =
@@ -601,10 +611,31 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 
 		emit_asm(status, desc_source);
 		// x9 holds the descriptor address; load { code, env } from it
-		// (descriptors live in __DATA — see closure_a64.ts).
-		emit_asm(status, `ldr x8, [x9]\n`);
+		// (descriptors live in __DATA — see closure_a64.ts). The code pointer
+		// goes in x10: x8 is the result address for an sret return.
+		emit_asm(status, `ldr x10, [x9]\n`);
 		emit_asm(status, `ldr x0, [x9, #8]\n`);
-		emit_asm(status, `blr x8\n`);
+		if (status.call_x8_preset && status.call_x8_slot_offset !== undefined) {
+			emit_asm(status, `ldr x8, [x29, #${status.call_x8_slot_offset}]\n`);
+		} else if (x8_park !== undefined) {
+			emit_asm(status, `ldr x8, [x29, #${x8_park}]\n`);
+		} else {
+			const sret_size = func_param_sret_size(node.type, status);
+			if (sret_size !== undefined) {
+				const temp_name = `_call_ret_${temp_counter++}`;
+				const offset = allocate_stack_space(status, sret_size);
+				status.stack_offsets!.set(temp_name, offset);
+				if (
+					is_nullable_struct_type(node.type, status) ||
+					is_nullable_scalar_type(node.type, status)
+				) {
+					const value_size = sret_size - 8;
+					status.stack_offsets!.set(has_flag_name(temp_name), offset + value_size);
+				}
+				emit_asm(status, `add x8, x29, #${offset}\n`);
+			}
+		}
+		emit_asm(status, `blr x10\n`);
 		// Inline capturing lambda args were borrowed by the call — reclaim
 		// their one-shot heap descriptors (x0 is preserved).
 		emit_dispose_lambda_args_a64(status, lambda_arg_slots);
@@ -2192,4 +2223,24 @@ export function emit_box_call_in_place(
 	ensure_newline(status);
 	emit_asm(status, `ldr x0, [x29, #${slot}]\n`);
 	emit_asm(status, `sub x0, x0, #${value_offset}\n`);
+}
+
+/**
+ * The size of the caller-owned result buffer a call through a func value
+ * needs (x8, AAPCS64 indirect result), or undefined for a register result.
+ * The same rule as a named call's: value structs, enums with data, and
+ * nullable scalars and structs (value plus the `_has` word) ride sret;
+ * arrays, views and pointers are one word.
+ */
+function func_param_sret_size(type: Type | undefined, status: BuildStatus): number | undefined {
+	if (!type?.name || type.is_array || type.is_view || type.is_pointer) return undefined;
+	const struct = status.structs.find(
+		(s) => s.name === type.name && !s.is_simple_type && !s.is_class,
+	);
+	if (struct) {
+		const size = get_struct_size(type.name, status);
+		return is_nullable_struct_type(type, status) ? size + 8 : size;
+	}
+	if (is_nullable_scalar_type(type, status)) return 16;
+	return get_enum_sret_size(type.name, status);
 }
