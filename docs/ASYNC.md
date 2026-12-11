@@ -66,9 +66,10 @@ targets.
   each open, empty channel's `selects` list; a send or close there signals
   it (channel mutex, then set mutex). `set.wait_for(ms)` adds a deadline
   (`int ! ChannelTimeoutError`): a thread waits in slices of at most 100ms
-  up to it; a coroutine parks with a `nomen_timer` on its stack, which a
+  up to it; a coroutine parks with a `nomen_timer` on its stack, kept in a
+  binary min-heap of deadlines (O(log n) to add, cancel or fire), which a
   lazily started timer thread fires by unlinking the coroutine from the
-  wait list and scheduling it. Pending timers keep the deadlock detector
+  wait list and scheduling it. `Time.sleep_ms` parks the same way. Pending timers keep the deadlock detector
   quiet. `ch.receive_for(ms)` is the one-channel form: it parks on the
   channel's own wait list with the same timer (`__nomen_channel_take_for`).
 - **`Process` / `ChildProcess`** — child-process waits park a coroutine

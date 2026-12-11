@@ -840,6 +840,10 @@ struct nomen_fiber {
 	struct nomen_fiber *fwait_next;
 	// 1 when the stack came from an unguarded slab (fiber_stack_guard.ts).
 	int stack_unguarded;
+	// Back link in the all-fibers registry, so a finished fiber unlinks in
+	// O(1) (a scan from the head made many finishing fibers quadratic, all
+	// under __nomen_fq_mu).
+	struct nomen_fiber *all_prev;
 };
 ${fiber_stack_guard("static ")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
@@ -940,9 +944,9 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	if (done) {
 		// Unlink from the all-fibers registry before freeing.
 		pthread_mutex_lock(&__nomen_fq_mu);
-		struct nomen_fiber **all = &__nomen_fiber_all;
-		while (*all && *all != f) all = &(*all)->all_next;
-		if (*all) *all = f->all_next;
+		if (f->all_prev) f->all_prev->all_next = f->all_next;
+		else __nomen_fiber_all = f->all_next;
+		if (f->all_next) f->all_next->all_prev = f->all_prev;
 		pthread_mutex_unlock(&__nomen_fq_mu);
 		// Safe: we are back on this thread's own stack; the fiber's is dead.
 		__nomen_stack_free(f->stack, f->stack_unguarded);
@@ -1095,7 +1099,9 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	__nomen_stack_stamp(f->stack, f->stack_unguarded);
 	// Join the all-fibers registry (deadlock dump) before first schedule.
 	pthread_mutex_lock(&__nomen_fq_mu);
+	f->all_prev = NULL;
 	f->all_next = __nomen_fiber_all;
+	if (__nomen_fiber_all) __nomen_fiber_all->all_prev = f;
 	__nomen_fiber_all = f;
 	pthread_mutex_unlock(&__nomen_fq_mu);
 	__nomen_fiber_schedule(f);

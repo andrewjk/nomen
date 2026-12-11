@@ -42,8 +42,8 @@ struct nomen_timer {
 	pthread_mutex_t *mu;        // that list's mutex
 	long long deadline;         // monotonic ms
 	int fired;                  // the timer, not a waker, woke the coroutine
-	int linked;                 // still in the timer list
-	struct nomen_timer *next;
+	int linked;                 // still in the timer heap
+	long long idx;              // its slot in the heap while linked
 };
 #endif
 // Called by Channel.send / Channel.close under the channel's mutex.
@@ -90,9 +90,10 @@ ${linkage}void __nomen_select_close(struct nomen_select *s) {
 	s->len = 0;
 	s->cap = 0;
 }
-// ---- timed parks (ChannelSet.wait_for) ----
+// ---- timed parks (ChannelSet.wait_for, Time.sleep_ms) ----
 // A timed park links a timer, kept on the parked task's own stack, into a
-// list a timer thread watches. On expiry the thread unlinks the coroutine
+// binary min-heap of deadlines a timer thread watches (adding, removing and
+// firing are O(log n), so many sleepers don't cost a scan each). On expiry the thread unlinks the coroutine
 // from the primitive's wait list under that primitive's mutex: whichever of
 // the timer and a waker unlinks it first schedules it, so it wakes once.
 // Lock order is the timer list, then the primitive's mutex. The parker adds
@@ -101,8 +102,52 @@ ${linkage}void __nomen_select_close(struct nomen_select *s) {
 // never touches a primitive whose waiter has moved on.
 ${linkage}pthread_mutex_t __nomen_timer_mu = PTHREAD_MUTEX_INITIALIZER;
 ${linkage}pthread_cond_t __nomen_timer_cv = PTHREAD_COND_INITIALIZER;
-${linkage}struct nomen_timer *__nomen_timers = NULL;
+${linkage}struct nomen_timer **__nomen_timer_heap = NULL;
+${linkage}long long __nomen_timer_len = 0;
+${linkage}long long __nomen_timer_cap = 0;
 ${linkage}int __nomen_timer_started = 0;
+// Heap helpers; all run under __nomen_timer_mu.
+${linkage}void __nomen_timer_put(long long i, struct nomen_timer *t) {
+	__nomen_timer_heap[i] = t;
+	t->idx = i;
+}
+${linkage}void __nomen_timer_sift_up(long long i) {
+	struct nomen_timer *t = __nomen_timer_heap[i];
+	while (i > 0) {
+		long long parent = (i - 1) / 2;
+		struct nomen_timer *p = __nomen_timer_heap[parent];
+		if (p->deadline <= t->deadline) break;
+		__nomen_timer_put(i, p);
+		i = parent;
+	}
+	__nomen_timer_put(i, t);
+}
+${linkage}void __nomen_timer_sift_down(long long i) {
+	long long n = __nomen_timer_len;
+	struct nomen_timer *t = __nomen_timer_heap[i];
+	for (;;) {
+		long long c = 2 * i + 1;
+		if (c >= n) break;
+		if (c + 1 < n && __nomen_timer_heap[c + 1]->deadline < __nomen_timer_heap[c]->deadline) c++;
+		if (t->deadline <= __nomen_timer_heap[c]->deadline) break;
+		__nomen_timer_put(i, __nomen_timer_heap[c]);
+		i = c;
+	}
+	__nomen_timer_put(i, t);
+}
+${linkage}void __nomen_timer_unlink(struct nomen_timer *t) {
+	long long i = t->idx;
+	long long last = __nomen_timer_len - 1;
+	__atomic_store_n(&__nomen_timer_len, last, __ATOMIC_RELEASE);
+	t->linked = 0;
+	if (i == last) return;
+	__nomen_timer_put(i, __nomen_timer_heap[last]);
+	if (i > 0 && __nomen_timer_heap[(i - 1) / 2]->deadline > __nomen_timer_heap[i]->deadline) {
+		__nomen_timer_sift_up(i);
+	} else {
+		__nomen_timer_sift_down(i);
+	}
+}
 // Milliseconds on the monotonic clock, for wait deadlines.
 ${linkage}long long __nomen_timer_now_ms(void) {
 	struct timespec ts;
@@ -124,17 +169,9 @@ ${linkage}void *__nomen_timer_thread(void *arg) {
 	pthread_mutex_lock(&__nomen_timer_mu);
 	for (;;) {
 		long long now = __nomen_timer_now_ms();
-		long long next = 0;
-		struct nomen_timer **p = &__nomen_timers;
-		while (*p) {
-			struct nomen_timer *t = *p;
-			if (t->deadline > now) {
-				if (!next || t->deadline < next) next = t->deadline;
-				p = &t->next;
-				continue;
-			}
-			*p = t->next;
-			t->linked = 0;
+		while (__nomen_timer_len > 0 && __nomen_timer_heap[0]->deadline <= now) {
+			struct nomen_timer *t = __nomen_timer_heap[0];
+			__nomen_timer_unlink(t);
 			pthread_mutex_lock(t->mu);
 			struct nomen_fiber **w = t->head;
 			while (*w && *w != t->fiber) w = &(*w)->wait_next;
@@ -147,6 +184,7 @@ ${linkage}void *__nomen_timer_thread(void *arg) {
 			}
 			pthread_mutex_unlock(t->mu);
 		}
+		long long next = __nomen_timer_len > 0 ? __nomen_timer_heap[0]->deadline : 0;
 		if (!next) {
 			pthread_cond_wait(&__nomen_timer_cv, &__nomen_timer_mu);
 		} else {
@@ -165,16 +203,28 @@ ${linkage}void __nomen_timer_add(struct nomen_timer *t) {
 		pthread_create(&th, NULL, __nomen_timer_thread, NULL);
 		pthread_detach(th);
 	}
-	t->next = __nomen_timers;
-	__nomen_timers = t;
+	if (__nomen_timer_len == __nomen_timer_cap) {
+		long long cap = __nomen_timer_cap ? __nomen_timer_cap * 2 : 64;
+		// A process-lifetime table, never freed: \`(realloc)\` keeps the audit
+		// build's allocator rewrite (and its leak count) away from it.
+		struct nomen_timer **heap = (struct nomen_timer **)(realloc)(__nomen_timer_heap, (size_t)cap * sizeof(*heap));
+		if (!heap) abort();
+		__nomen_timer_heap = heap;
+		__nomen_timer_cap = cap;
+	}
+	long long i = __nomen_timer_len;
+	__atomic_store_n(&__nomen_timer_len, i + 1, __ATOMIC_RELEASE);
+	__nomen_timer_put(i, t);
+	__nomen_timer_sift_up(i);
 	t->linked = 1;
-	pthread_cond_signal(&__nomen_timer_cv);
+	// Only a new earliest deadline changes how long the thread should wait.
+	if (t->idx == 0) pthread_cond_signal(&__nomen_timer_cv);
 	pthread_mutex_unlock(&__nomen_timer_mu);
 }
 // Any timed park outstanding: the deadlock detector treats it as a pending
 // wake. A racy read is enough — the detector re-verifies before firing.
 ${linkage}int __nomen_timers_pending(void) {
-	return __atomic_load_n(&__nomen_timers, __ATOMIC_ACQUIRE) != NULL;
+	return __atomic_load_n(&__nomen_timer_len, __ATOMIC_ACQUIRE) != 0;
 }
 // __nomen_fiber_waitq_park with a deadline (monotonic ms). Returns 0 when
 // cancelled, 1 when woken, 2 when the deadline passed first.
@@ -199,7 +249,7 @@ ${linkage}__attribute__((noinline)) int __nomen_fiber_waitq_park_until(struct no
 	t.deadline = deadline;
 	t.fired = 0;
 	t.linked = 0;
-	t.next = NULL;
+	t.idx = -1;
 	self->wait_next = *head;
 	*head = self;
 	self->park_head = head;
@@ -210,12 +260,7 @@ ${linkage}__attribute__((noinline)) int __nomen_fiber_waitq_park_until(struct no
 	__nomen_timer_add(&t);
 	__nomen_fiber_pause_cancellable();
 	pthread_mutex_lock(&__nomen_timer_mu);
-	if (t.linked) {
-		struct nomen_timer **p = &__nomen_timers;
-		while (*p && *p != &t) p = &(*p)->next;
-		if (*p) *p = t.next;
-		t.linked = 0;
-	}
+	if (t.linked) __nomen_timer_unlink(&t);
 	int fired = t.fired;
 	pthread_mutex_unlock(&__nomen_timer_mu);
 	pthread_mutex_lock((pthread_mutex_t *)mu);
