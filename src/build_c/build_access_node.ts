@@ -2383,7 +2383,9 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					is_nullable_enum_with_data(method_ret_type, status)
 				) {
 					const flag_name = status.current_nullable_call_flag;
-					status.code += `, `;
+					// A zero-argument static call (`Console.size()`) has no
+					// argument to follow.
+					if (!status.code.endsWith("(")) status.code += `, `;
 					status.code += flag_name ? `&${flag_name}` : `(unsigned char *)&(unsigned char){0}`;
 				}
 				status.code += ")";

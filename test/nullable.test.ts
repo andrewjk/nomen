@@ -1168,3 +1168,29 @@ Console.write_line("done")
 		await build_and_check_output(input, "nullable_base_box_guard", "done\n");
 	});
 });
+
+// C: a zero-argument static method returning a nullable struct forwarded its
+// hidden `_ret_has` flag after a stray comma (`T_make(, &flag)`).
+test("zero-argument static method returning a nullable struct", async () => {
+	const input = `
+struct Pair {
+	var int a
+	var int b
+
+	pub func make = (out Pair?) {
+		return Pair(3, 4)
+	}
+
+	pub func none = (out Pair?) {
+		return null
+	}
+}
+
+const p = Pair.make()
+const q = Pair.none()
+if p != null {
+	Console.write("\\{p.a} \\{p.b} \\{q == null}")
+}
+`;
+	await build_and_check_output(input, "nullable_static_zero_arg", "3 4 true");
+});
