@@ -1223,6 +1223,23 @@ export default function check_function_call(
 				`Missing 'mv' keyword for mv parameter '${func_param.name}' — pass 'mv ${name}' to move the enum in, or '${name}.copy()' to keep it`,
 				param.start,
 			);
+		} else if (
+			func_param.is_moved &&
+			!has_mov_keyword &&
+			arg_is_owned_value &&
+			param_is_mv_array(func_param.type) &&
+			arg_is_owned_heap_array(param as ValueNode, status)
+		) {
+			// The callee owns and frees a `mv Array<T>` parameter, and the
+			// caller frees its array at scope exit: a bare argument would hand
+			// over the caller's buffer and free it twice. (A literal, a call
+			// result or a fixed-size array is copied to a fresh heap array.)
+			const name = (param as ValueNode).value;
+			add_error(
+				status,
+				`Missing 'mv' keyword for mv parameter '${func_param.name}' — pass 'mv ${name}' to move the array in, or '${name}.copy()' to keep it`,
+				param.start,
+			);
 		} else if (!func_param.is_moved && has_mov_keyword) {
 			add_error(
 				status,
@@ -3082,4 +3099,31 @@ function path_entry_bounds(key: string, entry: import("./StackValue.ts").PathBou
 	for (const e of entry.upper ?? []) add("<", e);
 	for (const e of entry.upper_inclusive ?? []) add("<=", e);
 	return out;
+}
+
+/** A `mv Array<T>` parameter: the callee takes the heap buffer and frees it. */
+function param_is_mv_array(type: Type): boolean {
+	return (
+		type.storage_kind === "heap_array" &&
+		!type.is_ref &&
+		!type.is_view &&
+		!type.elem &&
+		!type.is_nullable_array
+	);
+}
+
+/** A named local holding its own heap array (not a fixed-size array, which
+ *  the call copies, nor a compiler temp, which is dying anyway). */
+function arg_is_owned_heap_array(arg: ValueNode, status: CheckStatus): boolean {
+	if (typeof arg.value !== "string" || arg.value.startsWith("_")) return false;
+	const binding = status.values.findLast((v) => v.name === arg.value);
+	const type = binding?.type;
+	return (
+		!!type &&
+		type.storage_kind === "heap_array" &&
+		!type.is_ref &&
+		!type.is_view &&
+		!type.elem &&
+		!type.is_nullable_array
+	);
 }

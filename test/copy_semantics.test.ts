@@ -148,6 +148,50 @@ consume(a)
 		]);
 	});
 
+	test("an owned array into a mv Array<T> parameter requires the mv keyword", () => {
+		// The callee frees the buffer and so does the caller's scope exit: a
+		// bare argument was a double free.
+		const input = `
+func keep = (mv Array<int> xs, out int) {
+	return xs.length
+}
+var Array<int> v = [1, 2]
+const c = Array<int>.with(0, 4)
+Console.write_line("\\{keep(v)} \\{keep(c)}")
+`;
+		const parsed = parse_with_imports(input);
+		expect(parsed.errors).toEqual([
+			expect.objectContaining({
+				message: expect.stringContaining("pass 'mv v' to move the array in, or 'v.copy()'"),
+			}),
+			expect.objectContaining({
+				message: expect.stringContaining("pass 'mv c' to move the array in, or 'c.copy()'"),
+			}),
+		]);
+	});
+
+	test("mv Array<T> arguments: moved, copied, fresh or fixed-size", async () => {
+		await build_and_check_output(
+			`
+func keep = (mv Array<int> xs, out int) {
+	return xs.length
+}
+func make = (out Array<int>) {
+	return [4, 5, 6]
+}
+var Array<int> v = [1, 2]
+const c = Array<int>.with(0, 4)
+const Array<int> t = [7, 8, 9]
+const fixed = [1, 2, 3, 4, 5]
+Console.write_line("\\{keep(mv v)} \\{keep(mv c)} \\{keep(t.copy())} \\{keep([1])} \\{keep(make())} \\{keep(fixed)} \\{fixed.length} \\{t.length}")
+`,
+			"mv_array_param_arguments",
+			"2 4 3 1 3 5 5 3\n",
+			false,
+			{ js: true },
+		);
+	});
+
 	test("transferred source is invalidated", () => {
 		const input = `
 mv struct Info { mv string name = "" }

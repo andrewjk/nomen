@@ -1296,25 +1296,6 @@ class is still rejected), so no existing trait states it. A declared bound
   row is cut at the row's end). Mouse reporting covers presses, drags and the wheel; mode 1003's
   motion without a button isn't sent (Canvas has no hover events).
 
-## A local const heap array passed to an `mv` parameter is freed twice
-
-```
-func keep = (mv Array<int> xs, out int) {
-	return xs.length
-}
-
-pub func main = () {
-	const Array<int> table = [5, 6, 7]
-	Console.write_line("\{keep(table)}")
-}
-```
-
-The C build dies with SIGTRAP (double free): the call moves `table` into
-`keep`, which frees it, and `main` frees it again at scope exit. The
-checker accepts the implicit move of a `const` binding without `mv`, so
-either that should be an error ("transfer it with `mv table`") or the move
-should mark the binding moved. Seen on aarch64 too as an audit stale free.
-
 ## Local const Array<T> literals allocate per call
 
 A local `const Array<int> t = [...]` is built on the heap every call. Making
