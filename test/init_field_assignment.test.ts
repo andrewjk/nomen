@@ -1,6 +1,7 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
+import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
 import test_error from "./test_error";
 
@@ -351,5 +352,39 @@ func main = () {
 		expect(parsed.errors).toEqual([
 			test_error(input, "Field 'stamp' is not assigned by '#init' and has no default", 4, 3),
 		]);
+	});
+});
+
+// The C backend's #init body is its own statement loop: it now surfaces a
+// statement's nested call-argument temps first, as a block does
+// (`self.b = Pair.twice(self.a)` declared `_param_N` mid-assignment).
+describe("#init call arguments", () => {
+	test("a static call on a field read inside #init", async () => {
+		const input = `
+import System
+
+struct Pair {
+	var uint64 a = 0
+	var b = 0
+
+	pub func #init = (ref self {}, int seed) {
+		self.a = seed as uint64
+		self.b = Pair.twice(self.a)
+	}
+
+	func twice = (uint64 x, out int) {
+		return (x * 2) as int
+	}
+}
+
+pub func main = () {
+	const p = Pair(4)
+	Console.write_line("\\{p.b}")
+}
+`;
+		await build_and_check_output(input, "init_call_arg_temp", "8\n", true, {
+			audit: true,
+			js: true,
+		});
 	});
 });

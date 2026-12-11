@@ -51,6 +51,7 @@ import c_function_name from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import emit_allocations from "./utils/emit_allocations.ts";
 import mark_unused_params from "./utils/mark_unused_params.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import {
@@ -402,6 +403,11 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			const old_init_scope = status.scoped_declarations;
 			status.scoped_declarations = enter_c_scope(status);
 			for (let child of custom_init.statements) {
+				// Surface the statement's nested call-argument temps first, as a
+				// block does (`self.b = Pair.twice(self.a)` otherwise declared
+				// the `_param_N` temp in the middle of the assignment). A while
+				// statement re-evaluates its own condition temps.
+				if (child.node_type !== "while") emit_allocations(child, status);
 				build_node(child, status, true);
 			}
 			if (statements_definitely_return(custom_init.statements)) {
