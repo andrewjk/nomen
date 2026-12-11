@@ -42,10 +42,23 @@ pub struct int: Stringable, Hashable, Equatable {
 				// Magnitude via the two's-complement negate (correct for INT64_MIN,
 				// whose positive counterpart is not representable).
 				unsigned long long u = v < 0 ? (unsigned long long)(-(v + 1)) + 1ULL : (unsigned long long)v;
-				do {
-					tmp[--pos] = (char)('0' + (int)(u % 10));
-					u /= 10;
-				} while (u != 0);
+				// Two digits per step from a pair table: half the divides.
+				static const char pairs[201] =
+					"00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+					"40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+					"8081828384858687888990919293949596979899";
+				while (u >= 100) {
+					unsigned q = (unsigned)(u % 100);
+					u /= 100;
+					pos -= 2;
+					memcpy(tmp + pos, pairs + q * 2, 2);
+				}
+				if (u >= 10) {
+					pos -= 2;
+					memcpy(tmp + pos, pairs + u * 2, 2);
+				} else {
+					tmp[--pos] = (char)('0' + (int)u);
+				}
 				if (v < 0) tmp[--pos] = '-';
 				long long len = 24 - pos;
 				char* str = (char*)malloc((size_t)len + 1);
@@ -68,20 +81,48 @@ pub struct int: Stringable, Hashable, Equatable {
 				.Lit_pos:
 				add x11, sp, #48
 				mov x12, x11
-				movz x13, #0xCCCD          // ceil(2^67 / 10): v / 10 = umulh(v, m) >> 3
-				movk x13, #0xCCCC, lsl #16
-				movk x13, #0xCCCC, lsl #32
-				movk x13, #0xCCCC, lsl #48
-				.Lit_digit:
-				umulh x14, x10, x13
-				lsr x14, x14, #3
-				add x15, x14, x14, lsl #2
-				sub x15, x10, x15, lsl #1  // rem = v - q*10
-				add x15, x15, #48
-				sub x12, x12, #1
-				strb w15, [x12]
+				// Two digits per step: v / 100 = umulh(v >> 2, m) >> 2 with
+				// m = 0x28F5C28F5C28F5C3, and a pair r (0..99) splits as
+				// tens = (r * 103) >> 10, ones = r - tens * 10.
+				movz x13, #0xF5C3
+				movk x13, #0x5C28, lsl #16
+				movk x13, #0xC28F, lsl #32
+				movk x13, #0x28F5, lsl #48
+				mov x16, #100
+				mov x17, #103
+				mov x5, #10
+				cmp x10, #100
+				b.lo .Lit_tail
+				.Lit_pair:
+				lsr x14, x10, #2
+				umulh x14, x14, x13
+				lsr x14, x14, #2           // q = v / 100
+				msub x15, x14, x16, x10    // r = v - q * 100
+				mul x3, x15, x17
+				lsr x3, x3, #10            // tens
+				msub x4, x3, x5, x15       // ones
+				add x4, x4, #48
+				add x3, x3, #48
+				strb w4, [x12, #-1]!
+				strb w3, [x12, #-1]!
 				mov x10, x14
-				cbnz x10, .Lit_digit
+				cmp x10, #100
+				b.hs .Lit_pair
+				.Lit_tail:
+				cmp x10, #10
+				b.lo .Lit_one
+				mul x3, x10, x17
+				lsr x3, x3, #10
+				msub x4, x3, x5, x10
+				add x4, x4, #48
+				add x3, x3, #48
+				strb w4, [x12, #-1]!
+				strb w3, [x12, #-1]!
+				b .Lit_sign
+				.Lit_one:
+				add x4, x10, #48
+				strb w4, [x12, #-1]!
+				.Lit_sign:
 				cmp x9, #0
 				b.ge .Lit_store
 				sub x12, x12, #1
@@ -94,19 +135,11 @@ pub struct int: Stringable, Hashable, Equatable {
 				add x0, x1, #1
 				bl _malloc
 				str x0, [sp, #8]           // buf
-				ldr x1, [sp, #0]
-				ldr x12, [sp, #16]
-				mov x3, x1
-				.Lit_cl:
-				cbz x3, .Lit_done
-				ldrb w4, [x12]
-				strb w4, [x0]
-				add x12, x12, #1
-				add x0, x0, #1
-				sub x3, x3, #1
-				b .Lit_cl
-				.Lit_done:
+				ldr x1, [sp, #16]          // src = pos
+				ldr x2, [sp, #0]           // len
+				bl _memcpy
 				ldr x0, [sp, #8]
+				ldr x1, [sp, #0]
 				add x2, x0, x1
 				strb wzr, [x2]             // buf[len] = 0
 				ldr x0, [sp, #8]

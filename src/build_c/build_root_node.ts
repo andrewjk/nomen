@@ -258,6 +258,12 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 		const range = Array.from({ length: arity }, (_, i) => i);
 		status.code += `${declaration.replace(/^nomen_string /, "static nomen_string ")}\n`;
 		status.code += `{\n`;
+		if (kinds.some((k) => k === "i" || k === "u")) {
+			status.code += `    static const char nomen_digit_pairs[201] =\n`;
+			status.code += `        "00010203040506070809101112131415161718192021222324252627282930313233343536373839"\n`;
+			status.code += `        "40414243444546474849505152535455565758596061626364656667686970717273747576777879"\n`;
+			status.code += `        "8081828384858687888990919293949596979899";\n`;
+		}
 		status.code += `    const char *ptrs[${arity}];\n`;
 		status.code += `    long long lens[${arity}];\n`;
 		for (const n of range) {
@@ -279,10 +285,19 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 				} else {
 					status.code += `        unsigned long long u = (unsigned long long)${arg};\n`;
 				}
-				status.code += `        do {\n`;
-				status.code += `            scratch_${n}[--pos] = (char)('0' + (int)(u % 10));\n`;
-				status.code += `            u /= 10;\n`;
-				status.code += `        } while (u != 0);\n`;
+				// Two digits per step from the pair table (half the divides).
+				status.code += `        while (u >= 100) {\n`;
+				status.code += `            unsigned q = (unsigned)(u % 100);\n`;
+				status.code += `            u /= 100;\n`;
+				status.code += `            pos -= 2;\n`;
+				status.code += `            memcpy(scratch_${n} + pos, nomen_digit_pairs + q * 2, 2);\n`;
+				status.code += `        }\n`;
+				status.code += `        if (u >= 10) {\n`;
+				status.code += `            pos -= 2;\n`;
+				status.code += `            memcpy(scratch_${n} + pos, nomen_digit_pairs + u * 2, 2);\n`;
+				status.code += `        } else {\n`;
+				status.code += `            scratch_${n}[--pos] = (char)('0' + (int)u);\n`;
+				status.code += `        }\n`;
 				if (k === "i") {
 					status.code += `        if (${arg} < 0) scratch_${n}[--pos] = '-';\n`;
 				}

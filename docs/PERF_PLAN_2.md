@@ -27,7 +27,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | --- | --------------------------------------------------------------------------------------- | -------- | ------ | ------------------------------------------------- |
 | 1   | ~~Shortest float-to-string in one pass~~ **LANDED Dec 2026: −96% / −94% (C / aarch64)** | library  | M      | double ToString 2018 → 258 ns (Linux, Core 2.1)   |
 | 2   | ~~Substring search via first-byte scan~~ **LANDED Dec 2026: −87% / −42% (aarch64 / C)** | library  | S–M    | 1,063 → 56 µs on a book text (.NET 7)             |
-| 3   | Int-to-string two digits per divide                                                     | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
+| 3   | ~~Int-to-string two digits per divide~~ **LANDED Dec 2026: −10% to −30%**               | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
 | 4   | Single-probe get-or-insert on Map                                                       | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
 | 5   | More bounds-check discharge facts                                                       | compiler | S–M    | code-size wins, 15–45% smaller methods            |
 | 6   | Branch rewrites and aarch64 peepholes                                                   | compiler | S each | code-size wins, 1–2 instructions per site         |
@@ -93,12 +93,36 @@ their fixed distance (NEON), which skips most false candidates (pick the
 rarer byte; a rare first byte alone regressed 1.11×). `last_index_of` could
 use the same primitive backwards (glibc has `memrchr`; macOS does not).
 
-## 3. Int-to-string two digits per divide
+## 3. Int-to-string two digits per divide — LANDED (Dec 2026)
 
-`int.to_string` emits one digit per `% 10` / `/ 10`. A 100-entry digit-pair
-table halves the divisions; a table-based digit count sizes the output without
-a loop. .NET's small-int string cache does not fit: `to_string` returns an owned
-string the caller frees, so a shared one would need a non-owning flag.
+`int.to_string` emitted one digit per `% 10` / `/ 10`. Every decimal int
+renderer now produces two digits per step: the C bodies (`int.to_string`,
+`StringBuilder.append_int`, the C interpolation helper) use a 200-byte
+digit-pair table; the aarch64 bodies (`int.to_string`, the aarch64
+interpolation helper) divide by 100 with a multiply (`umulh(v >> 2,
+0x28F5C28F5C28F5C3) >> 2`) and split the pair with `(r * 103) >> 10`.
+aarch64 `int.to_string` also copies with `memcpy` instead of a byte loop. The
+aarch64 interpolation helper used `udiv` per digit before.
+
+Receipt (10M random ints over 1–19 digits, user time, best of 3):
+
+| shape           | C           | aarch64     |
+| --------------- | ----------- | ----------- |
+| `v.to_string()` | 0.33 → 0.23 | 1.04 → 0.94 |
+| `sb.append(v)`  | 0.50 → 0.41 | 0.48 → 0.48 |
+| `"\{v}"`        | 0.96 → 0.90 | 1.40 → 1.04 |
+
+Validated against BigInt formatting on 20,000 values (every digit-count
+boundary, both extremes, negatives) through all three shapes on both
+backends. aarch64 `append_int` already built digits in registers and was left
+alone.
+
+Remaining: the rest of the time is the per-string `malloc` (aarch64
+`to_string` is still ~4x C's, which inlines and fuses better). The table-based
+digit count was not needed: rendering backward into a stack scratch already
+sizes the output. .NET's small-int string cache does not fit: `to_string`
+returns an owned string the caller frees, so a shared one would need a
+non-owning flag.
 
 ## 4. Single-probe get-or-insert on Map
 

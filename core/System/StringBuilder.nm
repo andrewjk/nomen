@@ -121,10 +121,23 @@ pub mv struct StringBuilder {
 				// Magnitude via the two's-complement negate (u stays correct for
 				// INT64_MIN, whose positive counterpart is not representable).
 				unsigned long long u = v < 0 ? (unsigned long long)(-(v + 1)) + 1ULL : (unsigned long long)v;
-				do {
-					tmp[--pos] = (char)('0' + (int)(u % 10));
-					u /= 10;
-				} while (u != 0);
+				// Two digits per step from a pair table: half the divides.
+				static const char pairs[201] =
+					"00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+					"40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+					"8081828384858687888990919293949596979899";
+				while (u >= 100) {
+					unsigned q = (unsigned)(u % 100);
+					u /= 100;
+					pos -= 2;
+					memcpy(tmp + pos, pairs + q * 2, 2);
+				}
+				if (u >= 10) {
+					pos -= 2;
+					memcpy(tmp + pos, pairs + u * 2, 2);
+				} else {
+					tmp[--pos] = (char)('0' + (int)u);
+				}
 				if (v < 0) tmp[--pos] = '-';
 				long long sl = 24 - pos;
 				long long idx = self->len;
