@@ -100,6 +100,25 @@ pub func main = (Init init) {
 	});
 });
 
+// `\a` (bell) and `\v` have no GAS spelling and `\a` none in JS (where it
+// reads as a plain "a"): the emitters re-encode them as byte escapes. An
+// escaped backslash before an `x` (`\\x41`) stays two characters.
+describe("bell and vertical tab escapes", () => {
+	test("\\a and \\v reach the program as bytes 7 and 11 (all backends)", async () => {
+		const input = String.raw`
+import System
+
+pub func main = (Init init) {
+	const s = "\a\v\\x41"
+	Console.write("\{s.length} \{s.at(0) as int} \{s.at(1) as int} \{s.at(3) as int}\n")
+}
+`.trimStart();
+		await build_and_check_output(input, "string_bell_escape", "6 7 11 120\n", true, {
+			js: true,
+		});
+	});
+});
+
 // A string that reaches a line break without its closing quote used to run
 // on silently: inside a call it surfaced as "Expected )" past the end of the
 // file, and as an arrow body it swallowed the next lines' tokens. It's now an

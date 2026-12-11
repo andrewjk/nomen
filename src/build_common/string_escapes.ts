@@ -19,16 +19,23 @@
  * length counter's pair-counting and what clang/GAS actually decode.
  */
 
-/** Re-encode `\xHH` hex escapes as 3-digit octal. All other escapes and
- *  raw bytes pass through untouched (raw control characters are the
- *  caller's business — see escape_c_string / escape_asciz). */
+/** Re-encode `\xHH` hex escapes as 3-digit octal, and `\a` / `\v` (which
+ *  C knows but GAS does not) likewise. All other escapes and raw bytes
+ *  pass through untouched (raw control characters are the caller's
+ *  business — see escape_c_string / escape_asciz). */
 export default function reencode_hex_escapes(raw: string): string {
-	if (!raw.includes("\\x")) return raw;
+	if (!raw.includes("\\x") && !raw.includes("\\a") && !raw.includes("\\v")) return raw;
 	let out = "";
 	let i = 0;
 	while (i < raw.length) {
 		const c = raw[i];
-		if (c === "\\" && raw[i + 1] === "x") {
+		if (c !== "\\" || i + 1 >= raw.length) {
+			out += c;
+			i += 1;
+			continue;
+		}
+		const next = raw[i + 1];
+		if (next === "x") {
 			let j = i + 2;
 			let value = 0;
 			let digits = 0;
@@ -45,8 +52,16 @@ export default function reencode_hex_escapes(raw: string): string {
 			// Degenerate bare `\x`: rejected at check time; kept verbatim so
 			// the emitter never invents bytes for an invalid program.
 		}
-		out += c;
-		i += 1;
+		if (next === "a") {
+			out += "\\007";
+		} else if (next === "v") {
+			out += "\\013";
+		} else {
+			// Any other escape, `\\` included, is copied whole, so its second
+			// character never starts an escape of its own.
+			out += c + next;
+		}
+		i += 2;
 	}
 	return out;
 }

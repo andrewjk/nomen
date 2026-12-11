@@ -14,8 +14,16 @@ import { function_label, js_name } from "./names.ts";
  */
 function string_inner(raw: string): string {
 	let out = "";
+	let escaped = false;
 	for (const c of raw) {
-		if (c === "\n") out += "\\n";
+		if (escaped) {
+			// `\a` (bell) is a Nomen/C escape JS doesn't have: there it means "a".
+			out += c === "a" ? "x07" : c;
+			escaped = false;
+		} else if (c === "\\") {
+			out += c;
+			escaped = true;
+		} else if (c === "\n") out += "\\n";
 		else if (c === "\r") out += "\\r";
 		else if (c === "\t") out += "\\t";
 		else out += c;
