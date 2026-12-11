@@ -405,7 +405,7 @@ pub mv struct Window: Control {
 						nomen_last_click_y = (int)(frame.size.height - loc.y);
 						nomen_last_click_button = (int)(((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("buttonNumber"))) + 1;
 						nomen_last_click_count = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
-						nomen_last_click_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_click_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFFF0000ULL);
 					}
 					// A scroll-wheel event (NSEventTypeScrollWheel = 22): accumulate
 					// the deltas for this frame. AppKit deltaY is positive scrolling
@@ -421,7 +421,7 @@ pub mv struct Window: Control {
 					// first-press-only shortcuts).
 					if (type == 10) {
 						nomen_last_key_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
-						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFFF0000ULL);
 						nomen_last_key_repeat = ((BOOL(*)(id, SEL))objc_msgSend)(event, sel_registerName("isARepeat")) ? 1 : 0;
 					}
 					// A key-up (NSEventTypeKeyUp = 11): press-and-hold handling.
@@ -515,7 +515,7 @@ pub mv struct Window: Control {
 						nomen_last_click_y = (int)(frame.size.height - loc.y);
 						nomen_last_click_button = (int)(((long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("buttonNumber"))) + 1;
 						nomen_last_click_count = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
-						nomen_last_click_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_click_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFFF0000ULL);
 					}
 					// A scroll-wheel event (NSEventTypeScrollWheel = 22): accumulate
 					// the deltas for this frame. AppKit deltaY is positive scrolling
@@ -531,7 +531,7 @@ pub mv struct Window: Control {
 					// first-press-only shortcuts).
 					if (type == 10) {
 						nomen_last_key_code = (int)((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("keyCode"));
-						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFF00000ULL);
+						nomen_last_key_modifiers = (int)(((unsigned long long(*)(id, SEL))objc_msgSend)(event, sel_registerName("modifierFlags")) & 0xFFFF0000ULL);
 						nomen_last_key_repeat = ((BOOL(*)(id, SEL))objc_msgSend)(event, sel_registerName("isARepeat")) ? 1 : 0;
 					}
 					// A key-up (NSEventTypeKeyUp = 11): press-and-hold handling.
