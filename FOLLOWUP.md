@@ -1253,12 +1253,6 @@ whether a per-task kill (threads only) is worth having.
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
 
-## System::Term character-width tables as `const Array<int>`
-
-CharWidth's tables are hex-record strings parsed at lookup, from when
-file-scope `const Array<int>` tables didn't build. They do now (static data),
-so the tables could become integer arrays.
-
 ## In-place push assumes the bumped field is `length`
 
 The in-place `push` lowering follows the receiver's `Appendable<T>`
