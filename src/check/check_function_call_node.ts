@@ -1063,6 +1063,7 @@ export function monomorphize(
 		// and lowers them as scalars (wrong arg passing / storing). Sufficient
 		// for List<T>, whose only struct-typed value is the element param.
 		retype_param_references(retype_roots, cloned.params);
+		stamp_func_param_calls(retype_roots, cloned.params);
 		retype_local_references(retype_roots);
 		// Unsafe-body index nodes: the generic body was checked AFTER this
 		// clone was made (user code triggers monomorphization first), so the
@@ -1725,6 +1726,82 @@ function retype_param_references(nodes: BaseNode[], params: ParameterNode[]) {
 		const t = map.get(name);
 		return t ? new Type(t.name, t.is_static, t.is_array, t.length) : undefined;
 	});
+}
+
+/**
+ * Re-stamp calls through a func-typed parameter (`make()` for `func (out TV)
+ * make`) in a monomorphised method body. The clone is taken from the generic
+ * body BEFORE that body is checked whenever a use triggers the mono first
+ * (every System library generic, and any user generic declared below its
+ * first use), so the checker's `is_func_param` stamp and the call's return
+ * type are absent: the backends then emit a plain call to a closure pointer
+ * and an untyped local (`value = make();`). The param's signature is already
+ * substituted here, so its return type is the call's type; a declaration
+ * initialized by such a call (`const value = make()`) takes it too, before
+ * retype_local_references reads the declaration types.
+ */
+function stamp_func_param_calls(nodes: BaseNode[], params: ParameterNode[]) {
+	const sigs = new Map<string, Type | undefined>();
+	for (const p of params) {
+		if (!p.name || p.is_self_param) continue;
+		if (p.type?.name === "func" || p.func_params || p.func_return_type) {
+			sigs.set(p.name, p.func_return_type);
+		}
+	}
+	if (!sigs.size) return;
+	const ret_type = (t: Type | undefined): Type | undefined =>
+		t?.name ? new Type(t.name, t.is_static, t.is_array, t.length) : undefined;
+	const visit = (node: BaseNode | undefined | null) => {
+		if (!node || typeof node !== "object") return;
+		const any_node = node as any;
+		// A nested lambda has its own scope (and its own params may shadow).
+		if (node.node_type === "func") return;
+		if (node.node_type === "func_call" && sigs.has(any_node.name)) {
+			any_node.is_func_param = true;
+			const t = ret_type(sigs.get(any_node.name));
+			if (t && !any_node.type?.name) any_node.type = t;
+		}
+		for (const key of [
+			"statements",
+			"params",
+			"allocations",
+			"value",
+			"left_value",
+			"right_value",
+			"target",
+			"access",
+			"condition",
+			"if_branch",
+			"else_branch",
+			"item",
+			"list",
+			"constraint",
+		]) {
+			const child = any_node[key];
+			if (Array.isArray(child)) {
+				for (const c of child) if (c && typeof c === "object" && "node_type" in c) visit(c);
+			} else if (child && typeof child === "object" && "node_type" in child) {
+				visit(child);
+			}
+		}
+		if (Array.isArray(any_node.cases)) {
+			for (const c of any_node.cases) {
+				if (c.branch) visit(c.branch);
+				if (c.match_value) visit(c.match_value);
+				if (c.condition) visit(c.condition);
+			}
+		}
+		if (
+			node.node_type === "declare" &&
+			!any_node.type?.name &&
+			any_node.value?.node_type === "func_call" &&
+			any_node.value.is_func_param &&
+			any_node.value.type?.name
+		) {
+			any_node.type = ret_type(any_node.value.type);
+		}
+	};
+	for (const node of nodes) visit(node);
 }
 
 /**
