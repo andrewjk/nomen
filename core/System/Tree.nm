@@ -137,7 +137,7 @@ pub mv struct Tree<T>: Enumerable<T> {
 	/**
 	 * The number of nodes.
 	 **/
-	pub func length = (self, out int) {
+	pub func length = (self, out int: out == self.count) {
 		return self.count
 	}
 }

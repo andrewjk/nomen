@@ -751,6 +751,36 @@ mv struct Bag {
 }
 ```
 
+#### Returned Fields
+
+A method that returns one of its receiver's fields can say so in its `out`
+contract: `out int: out == self.count`. A call then counts as that field
+when constraints are checked, so a guard or loop bound on the call proves
+constraints on the field. The body must return exactly that field:
+
+```
+mv struct Shelf {
+    mv items = List<int>()
+
+    pub func size = (self, out int: out == self.items.length) {
+        return self.items.length
+    }
+
+    pub func get = (self, int i: i >= 0 && i < self.items.length, out int) {
+        return self.items.at(i)
+    }
+}
+
+func show = (Shelf s) {
+    if s.size() > 0 {
+        Console.write("\{s.get(0)}")   // OK — size() is items.length
+    }
+}
+```
+
+`LinkedList.length()` and `Tree.length()` declare it, so
+`for i of 0..ll.length()` can read `ll.at(i)`.
+
 ### Reference Types
 
 Any type can be made a reference type by prefixing with `ref`:

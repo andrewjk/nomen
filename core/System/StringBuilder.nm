@@ -329,7 +329,7 @@ pub mv struct StringBuilder {
 	 * The number of bytes currently in the buffer. Record it as a mark before appending a
 	 * section to use with `truncate` or `take_since`.
 	 **/
-	pub func length = (self, out int) {
+	pub func length = (self, out int: out == self.len) {
 		return self.len
 	}
 

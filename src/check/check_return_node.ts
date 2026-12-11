@@ -26,6 +26,7 @@ import {
 	hoist_case_string_arg_temp,
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
+import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import {
 	borrowed_param_transfer_error,
@@ -73,6 +74,18 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		}
 		ret.type = new Type("void");
 		return;
+	}
+
+	// `out int: out == self.count` is a promise callers build facts on
+	// (`ll.length()` reads as `ll.count`), so every return must be that
+	// field, read directly.
+	const returned_field = func ? declared_returned_field(func as FunctionNode) : undefined;
+	if (returned_field && expr_to_string(ret.value) !== `self.${returned_field}`) {
+		add_error(
+			status,
+			`This function's 'out' contract says it returns 'self.${returned_field}' --> return 'self.${returned_field}'`,
+			ret.value.start,
+		);
 	}
 
 	// ERRORS_PLAN: bare-return lifting for the `T ! E` result form (single)

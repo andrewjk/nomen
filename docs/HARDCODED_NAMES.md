@@ -143,6 +143,14 @@ four (and any future one) and delete the special cases.
 > drops the length facts on that receiver, user containers included.
 > Each body is checked against its declaration (check_length_effects). The
 > text below describes the behaviour before both fixes.
+>
+> **The length-property name list is gone too:** a no-argument method
+> counts as a field path only when its `out` contract says which field it
+> returns (`length = (self, out int: out == self.count)`), so
+> `ll.length()` reads as `ll.count` and `for i of 0..ll.length()` proves
+> `ll.at(i)`. Every `return` in such a method must return that field.
+> `LinkedList`/`Tree.length`, `Graph.node_length`/`edge_length` and
+> `StringBuilder.length` declare it.
 
 `check/utils/flow_bounds.ts:1746–1850` (`apply_list_length_effect`) keeps an
 exact length for `List`/`StableList`/`LinkedList`/`Tree` locals and proven
