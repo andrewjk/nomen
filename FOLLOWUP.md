@@ -1295,3 +1295,35 @@ class is still rejected), so no existing trait states it. A declared bound
   shows (OSC 8 hyperlinks aren't kept, and a URL that wraps onto the next
   row is cut at the row's end). Mouse reporting covers presses, drags and the wheel; mode 1003's
   motion without a button isn't sent (Canvas has no hover events).
+
+## A local const heap array passed to an `mv` parameter is freed twice
+
+```
+func keep = (mv Array<int> xs, out int) {
+	return xs.length
+}
+
+pub func main = () {
+	const Array<int> table = [5, 6, 7]
+	Console.write_line("\{keep(table)}")
+}
+```
+
+The C build dies with SIGTRAP (double free): the call moves `table` into
+`keep`, which frees it, and `main` frees it again at scope exit. The
+checker accepts the implicit move of a `const` binding without `mv`, so
+either that should be an error ("transfer it with `mv table`") or the move
+should mark the binding moved. Seen on aarch64 too as an audit stale free.
+
+## Local const Array<T> literals allocate per call
+
+A local `const Array<int> t = [...]` is built on the heap every call. Making
+it static storage (as file-scope ones are) by switching its type to the
+fixed-array form changed what the binding IS: `var x = t` inferred `int[N]`,
+and `xs ?? t` mixed a static element pointer with a heap-array pointer on
+aarch64 (wrong length). A version that keeps the `Array<T>` type and
+converts at the places it flows into a heap-array slot (`??`, aliasing,
+assignment, returns) would avoid both; until then they stay heap arrays. A file-scope
+`const Array<T>` is still the fixed form (it couldn't be built at all
+before); `??` copies it to a heap temp.
+

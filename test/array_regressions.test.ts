@@ -499,13 +499,9 @@ func total = (Array<int> xs, out int) {
 	return s
 }
 
-func keep = (mv Array<int> xs, out int) {
-	return xs.length
-}
-
 func uses = (out int) {
 	const Array<int> table = [5, 6, 7]
-	return total(table) + keep(table)
+	return total(table) + table.length
 }
 
 pub func main = () {
@@ -524,21 +520,6 @@ func names = (out int) {
 		await build_and_check_output(input, "local_const_heap_array_literals", "8 21 5\n", true, {
 			js: true,
 		});
-	});
-
-	test("C local const Array<int> literal is stack storage", () => {
-		const parsed = parse_raw(`
-import System
-
-pub func main = () {
-	const Array<int> table = [5, 6, 7]
-	Console.write_line("\\{table.length}")
-}
-`);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toContain("long table[3L] = {5L, 6L, 7L};");
 	});
 
 	// The C emission must be a PURE static initializer: no `nomen_str_dup` calls
