@@ -139,8 +139,9 @@ export function enforce_root_not_frozen(
 	status: CheckStatus,
 	start: number,
 	path?: string[],
+	writes_iterated_element = false,
 ): boolean {
-	if (enforce_not_iterated(name, status, start, path)) return true;
+	if (!writes_iterated_element && enforce_not_iterated(name, status, start, path)) return true;
 	const frames = status.nursery_frozen_roots;
 	if (!frames?.length) return false;
 	const lender = frames[frames.length - 1].get(name);

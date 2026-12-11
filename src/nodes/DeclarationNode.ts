@@ -149,6 +149,10 @@ export default class DeclarationNode extends BaseNode {
 	 *  iteration by the loop, not by user code, so the `var`-never-changed
 	 *  warning must not fire for it. */
 	is_loop_iterator?: boolean;
+	/** True for the `for ref x of xs` item over a List/StableList: the
+	 *  element borrow the desugaring binds is writable (writes land in the
+	 *  slot), where the plain `for x of xs` borrow is read-only. */
+	writable_loop_borrow?: boolean;
 	/** Set by the build's mv-on-last-use pass (STRING_PLAN tranche 4, see
 	 *  check/utils/last_use.ts) when this declare is `var u = t` with t an
 	 *  owned string local proven never read or written again: the backends

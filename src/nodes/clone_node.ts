@@ -279,6 +279,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// owning copy of the aliased slot (a value init from the slot_ptr
 			// call on C; a double-free at scope exit on aarch64).
 			c.is_ref_binding = n.is_ref_binding;
+			c.writable_loop_borrow = n.writable_loop_borrow;
 			// A `#`-spliced comptime name/type rides the clone (member/type
 			// generation re-resolves it per iteration).
 			c.comptime_name = n.comptime_name;

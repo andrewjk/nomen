@@ -342,7 +342,7 @@ pub func main = () {
 		expect(errs.some((m) => m.includes("'ref' can't alias the copy 'at_or_panic'"))).toBe(true);
 	});
 
-	test("'ref' iteration is rejected, naming StableList", () => {
+	test("'ref' iteration over a StableList is allowed", () => {
 		const errs = errors(`
 import System
 
@@ -353,9 +353,7 @@ pub func main = () {
 		Console.write("\\{x}")
 	}
 }`);
-		expect(errs.some((m) => m.includes("'ref' iteration is not supported for StableList<T>"))).toBe(
-			true,
-		);
+		expect(errs).toEqual([]);
 	});
 });
 

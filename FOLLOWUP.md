@@ -56,12 +56,17 @@ Until it lands: lock-mediated sharing goes through the existing hand-locked
 `Mutex` primitive, and `Atomic<T>` covers the lock-free protected-slot
 cases.
 
-## `for ref x of` over an Enumerable
+## `for ref x of` over node-based and user Enumerables
 
-`for x of y` iterates the elements of any `Enumerable<T>` conformer (List,
-StableList, LinkedList, Tree, Graph, user types). `for ref x of` over one is
-still rejected with a dedicated error: `set` takes `mv T`, so the array
-writeback shape doesn't transfer — needs its own design.
+`for ref x of xs` works over `List` and `StableList`: the item is a writable
+borrow of the slot (`ref x = xs.at(i)`, lowered to the container's
+`slot_ptr`). `LinkedList`, `Tree`, `Graph` and user `Enumerable` types still
+reject it, because a `ref` binding from their `at` isn't an in-place borrow.
+Which containers qualify is decided by `element_slot_load`
+(check_declaration_node): a library struct with an `internal slot_ptr` (or
+`get_ptr` for `Map.get_or_panic`), matched by name. A trait (or a declared
+`ref out T` that the backends can lower to a slot address for any
+conformer) would let node-based and user containers join.
 
 ## Buffer `modify_T` displaced containers/closures leak
 

@@ -554,6 +554,18 @@ for ref n of nums {
 		expect(compile_main(input)).toEqual([]);
 	});
 
+	test("for ref over a List borrows each element in place", () => {
+		const input = `
+var scores = List<int>()
+scores.push(10)
+scores.push(20)
+for ref s of scores {
+    s = s + 1       // the list now holds 11, 21
+}
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
 	test("for ref on const array is an error", () => {
 		const errors = compile_main(`
 const int[] nums = [1, 2, 3]

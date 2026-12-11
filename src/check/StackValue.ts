@@ -133,6 +133,10 @@ export default interface StackValue {
 	 * which sanctions writes only through user-written `ref` aliases).
 	 */
 	read_only_borrow?: boolean;
+	/** The `for ref x of xs` item: a writable borrow of the element the
+	 *  loop is visiting. A write through it changes that slot, which the
+	 *  loop's freeze on `xs` (no push, set, or other change) allows. */
+	is_writable_loop_borrow?: boolean;
 	/**
 	 * Block scope depth at which this variable was declared (status.scope_depth
 	 * when pushed). Used by borrow-lifetime checking.

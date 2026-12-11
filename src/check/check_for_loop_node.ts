@@ -309,15 +309,22 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// must-be-array-or-Enumerable error below.
 		const list_elem = list_element_type(list_type, status);
 		if (list_elem) {
-			if (for_loop.item_is_ref) {
+			// `for ref x of xs` binds each element in place — a writable
+			// element borrow (`ref x = xs.at(i)`, the container's `slot_ptr`),
+			// so writes land in the slot like `for ref` over an array. Only a
+			// container whose elements can be borrowed in place (List,
+			// StableList) has one.
+			if (for_loop.item_is_ref && !slot_borrowable(for_loop.list, list_elem, status)) {
 				add_error(
 					status,
-					`'ref' iteration is not supported for ${iterated_container_name(list_type, status)} — index explicitly (for i of 0..xs.length) and use .set to write back`,
+					`'ref' iteration isn't available for ${iterated_container_name(list_type, status)}: its elements can't be borrowed in place — index explicitly (for i of 0..xs.length) and use .set to write back`,
 					for_loop.item.start,
 				);
 				return;
 			}
-			desugar_array_for_loop(for_loop, list_type, list_elem, status, true);
+			const writable = !!for_loop.item_is_ref;
+			for_loop.item_is_ref = false;
+			desugar_array_for_loop(for_loop, list_type, list_elem, status, true, writable);
 			check_for_loop_node(for_loop, status);
 			return;
 		}
@@ -624,6 +631,20 @@ function element_type_is_borrowable(t: Type, status: CheckStatus): boolean {
 	return !!elem && !elem.is_class && !elem.is_simple_type && !elem.is_generic;
 }
 
+/**
+ * Whether `list.at(i)` can bind its element in place: the container exposes
+ * the slot-borrow primitive (element_slot_load: `List`, `StableList`) and
+ * the element is a plain binding target (not nullable, an array or a view).
+ */
+function slot_borrowable(list: BaseNode, elem: Type, status: CheckStatus): boolean {
+	if (elem.is_nullable || elem.is_array || elem.is_view) return false;
+	if (value_from_value_node(list) === "?") return false;
+	const probe = new AccessFunctionCallNode(list.start, "at", new Type(""), [
+		new ValueNode(list.start, "__for_probe"),
+	]);
+	return !!element_slot_load(new AccessNode(list.start, clone_node(list), probe), status);
+}
+
 /** What `.at` on a view yields: a row (view of a nested array's rows), a
  *  `char` (a string's own view), or the view's `T` (undefined: the name). */
 function view_element_type(view: Type): Type | undefined {
@@ -638,6 +659,7 @@ function desugar_array_for_loop(
 	elem_type?: Type,
 	status?: CheckStatus,
 	is_list = false,
+	writable = false,
 ) {
 	const list = for_loop.list;
 	// A List-shaped container: the body may read it but not change it
@@ -664,18 +686,17 @@ function desugar_array_for_loop(
 	// Reads see the same values, writes through the binding are rejected in
 	// both worlds (deep-const), and `mv x` outcomes are identical, so the
 	// elision never changes behavior.
-	let loop_borrow = false;
-	if (elem_type && status) {
+	// A `for ref` item is always the element borrow (the caller checked
+	// the container supports it), and a writable one.
+	let loop_borrow = writable;
+	if (!writable && elem_type && status) {
 		const container_name = value_from_value_node(list);
 		if (
 			container_name !== "?" &&
 			!body_nests_funcs(for_loop.statements) &&
 			element_type_is_borrowable(elem_type, status)
 		) {
-			const probe = new AccessFunctionCallNode(start, "at", new Type(""), [
-				new ValueNode(start, idx_name),
-			]);
-			loop_borrow = !!element_slot_load(new AccessNode(start, clone_node(list), probe), status);
+			loop_borrow = slot_borrowable(list, elem_type, status);
 		}
 	}
 
@@ -721,6 +742,12 @@ function desugar_array_for_loop(
 	);
 	decl.is_loop_iterator = true;
 	if (loop_borrow) decl.is_ref_binding = true;
+	if (writable) {
+		// Like a written `ref x = xs.at(i)`, which normalizes to `var`: the
+		// alias can be written through (and take `ref self` calls).
+		decl.declaration = "var";
+		decl.writable_loop_borrow = true;
+	}
 	for_loop.statements.unshift(decl);
 }
 
