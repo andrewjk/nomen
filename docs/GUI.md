@@ -919,6 +919,8 @@ the click count) and scrolling (`dx`/`dy` in points). A click makes the
 canvas the first responder; `focus()` does it from code. Command-C/V/A
 arrive as key events, so the owner decides what copy and paste mean;
 `Clipboard.read_text()` / `write_text(text)` are the plain-text pasteboard.
+`Window.open_url(url)` opens a URL the way the system does (a web page in
+the browser, a file in its app).
 A resize keeps the old pixels at the top left and sets `take_resized()`.
 
 ## Waiting loops: wait_for_events, watch_fd, wake
@@ -942,7 +944,9 @@ xterm does (`Terminal.encode_key` / `encode_paste`, bracketed paste when
 the program asks) and wait in `take_output()` with the terminal's replies to
 the program's queries. Drag selects (double-click a word, triple-click a
 line), the wheel scrolls back (on the alternate screen it sends arrow keys
-instead), Command-C/V copy and paste, Command-K clears the scrollback. A
+instead), Command-C/V copy and paste, Command-K clears the scrollback, and
+Command-click opens the `http`/`https`/`file` URL under the pointer
+(`url_at(col, row)` finds it, without the punctuation after it). A
 program that turns on mouse reporting (modes 1000/1002/1003, SGR 1006) gets
 the clicks, drags and wheel instead, encoded by `Terminal.encode_mouse`;
 holding Shift still selects.

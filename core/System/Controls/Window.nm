@@ -2212,6 +2212,59 @@ pub mv struct Window: Control {
 		}
 	}
 
+	/**
+	 * Open `url` the way the system does: a web page in the browser, a file in its app.
+	 * False when it isn't a URL or nothing could open it.
+	 **/
+	pub func open_url = (view string url, out bool) {
+		#if META.arch == "c" && META.platform == "macos" {
+			#raw {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:url.ptr length:(NSUInteger)url.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					NSURL *u = s ? [NSURL URLWithString:s] : nil;
+					if (!u) return false;
+					return [[NSWorkspace sharedWorkspace] openURL:u] ? true : false;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "macos" {
+			#raw("c") {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:url.ptr length:(NSUInteger)url.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					NSURL *u = s ? [NSURL URLWithString:s] : nil;
+					if (!u) return false;
+					return [[NSWorkspace sharedWorkspace] openURL:u] ? true : false;
+				}
+			}
+		}
+		#if META.arch == "c" && META.platform == "ios" {
+			#raw {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:url.ptr length:(NSUInteger)url.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					NSURL *u = s ? [NSURL URLWithString:s] : nil;
+					if (!u) return false;
+					[[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+					return true;
+				}
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "ios" {
+			#raw("c") {
+				@autoreleasepool {
+					NSString *s = [[[NSString alloc] initWithBytes:url.ptr length:(NSUInteger)url.len
+						encoding:NSUTF8StringEncoding] autorelease];
+					NSURL *u = s ? [NSURL URLWithString:s] : nil;
+					if (!u) return false;
+					[[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+					return true;
+				}
+			}
+		}
+	}
+
 	// ── Control trait conformance ──
 	// The window is the layout root: it measures to its content-view size and
 	// applies a frame to the native NSWindow/UIWindow.

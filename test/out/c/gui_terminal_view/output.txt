@@ -18,4 +18,5 @@ wheel true 2
 paste [^[[200~hi^[[201~]
 title true Shell false bell true false
 reply [^[[12;1R]
+urls [] [https://ex.com/a_(b)] [] [file:///x] [http://x.y] [] []
 resized 30x6

@@ -140,6 +140,12 @@ pub func main = () {
 	Console.write_line("title \\{tv.take_title_changed()} \\{tv.title()} \\{tv.take_title_changed()} bell \\{tv.take_bell()} \\{tv.take_bell()}")
 	Console.write_line("reply [\\{shown(tv.take_output())}]")
 
+	// URLs (Command-click opens them): not the punctuation after one, nor a
+	// closing parenthesis it didn't open.
+	tv.feed("\\x1b[2J\\x1b[1;1H(https://ex.com/a_(b)), \\"file:///x\\" http://x.y.")
+	tv.update()
+	Console.write_line("urls [\\{tv.url_at(0, 0)}] [\\{tv.url_at(10, 0)}] [\\{tv.url_at(21, 0)}] [\\{tv.url_at(30, 0)}] [\\{tv.url_at(40, 0)}] [\\{tv.url_at(46, 0)}] [\\{tv.url_at(1, 1)}]")
+
 	tv.set_frame(0, 0, 248, 104)
 	tv.update()
 	Console.write_line("resized \\{tv.cols()}x\\{tv.rows()}")
@@ -166,6 +172,7 @@ pub func main = () {
 			"paste [^[[200~hi^[[201~]\n" +
 			"title true Shell false bell true false\n" +
 			"reply [^[[12;1R]\n" +
+			"urls [] [https://ex.com/a_(b)] [] [file:///x] [http://x.y] [] []\n" +
 			"resized 30x6\n";
 		await build_and_check_output(input, "gui_terminal_view", expected, true);
 	});

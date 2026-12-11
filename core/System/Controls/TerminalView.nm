@@ -325,6 +325,75 @@ pub mv struct TerminalView: Control {
 	}
 
 	/**
+	 * The web or file URL (`http://`, `https://`, `file://`) shown at column `col` of view
+	 * row `row`, or "" when there's none. Command-click opens it.
+	 **/
+	pub func url_at = (self, int col, int row, out string) {
+		const cols = self.term.cols()
+		if col < 0 || col >= cols || row < 0 || row >= self.term.rows() {
+			return ""
+		}
+		const line = self.term.scrollback_lines() - self.scroll + row
+		if !url_char(self.line_cell(line, col).code) {
+			return ""
+		}
+		// The run of URL characters around the column, one column each.
+		var start = col
+		while start > 0 && url_char(self.line_cell(line, start - 1).code) {
+			start -= 1
+		}
+		var end = col + 1
+		while end < cols && url_char(self.line_cell(line, end).code) {
+			end += 1
+		}
+		const word = self.line_text(line, start, end)
+		var at = -1
+		for scheme of ["https://", "http://", "file://"] {
+			const i = word.index_of(scheme)
+			if i >= 0 && (at < 0 || i < at) {
+				at = i
+			}
+		}
+		if at < 0 || col < start + at {
+			return ""
+		}
+		// Not the punctuation after it, nor a closing parenthesis it didn't open.
+		var opens = 0
+		var closes = 0
+		var c = start + at
+		while c < end; c += 1 {
+			const code = self.line_cell(line, c).code
+			if code == 40 {
+				opens += 1
+			}
+			if code == 41 {
+				closes += 1
+			}
+		}
+		var stop = end
+		var trimming = true
+		while trimming && stop > start + at {
+			const code = self.line_cell(line, stop - 1).code
+			switch {
+				case code == 41 && closes > opens {
+					closes -= 1
+					stop -= 1
+				}
+				case code == 46 || code == 44 || code == 59 || code == 58 || code == 33 || code == 63 {
+					stop -= 1
+				}
+				case _ {
+					trimming = false
+				}
+			}
+		}
+		if col >= stop {
+			return ""
+		}
+		return word.substring(at, stop - start)
+	}
+
+	/**
 	 * How many lines the view is scrolled back into the scrollback (0 shows the screen).
 	 **/
 	pub func scrolled = (self, out int) {
@@ -524,7 +593,7 @@ pub mv struct TerminalView: Control {
 					}
 				}
 				case ev.kind == CANVAS_MOUSE_DOWN {
-					if !self.report_mouse(ev, MOUSE_PRESS) {
+					if !self.open_link(ev) && !self.report_mouse(ev, MOUSE_PRESS) {
 						self.mouse_down(ev)
 					}
 				}
@@ -733,6 +802,21 @@ pub mv struct TerminalView: Control {
 		// A click clears the selection; a double or triple click selects at once.
 		self.sel_on = self.sel_unit > 1
 		self.redraw_all = true
+	}
+
+	/**
+	 * Open the URL under a Command-click (internal). False for any other press.
+	 **/
+	internal func open_link = (self, CanvasEvent ev, out bool) {
+		if (ev.modifiers & 0x100000) == 0 {
+			return false
+		}
+		const url = self.url_at(self.col_at(ev.x), self.row_at(ev.y))
+		if url.length == 0 {
+			return false
+		}
+		var _ = Window.open_url(url)
+		return true
 	}
 
 	/**
@@ -1391,4 +1475,15 @@ func blend = (int a, int b, out int) {
 	const g = (((a >> 8) & 255) + ((b >> 8) & 255)) / 2
 	const bl = ((a & 255) + (b & 255)) / 2
 	return (r << 16) | (g << 8) | bl
+}
+
+/**
+ * Whether a cell with character `code` can be part of a URL: printable ASCII but for
+ * quotes, angle brackets and the backquote (internal).
+ **/
+func url_char = (int code, out bool) {
+	if code <= 32 || code >= 127 {
+		return false
+	}
+	return code != 34 && code != 39 && code != 60 && code != 62 && code != 96
 }
