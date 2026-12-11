@@ -18,6 +18,7 @@ import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
+import { is_int_literal, to_decimal_string } from "../int_literal.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import RootNode from "../nodes/RootNode.ts";
@@ -1215,8 +1216,10 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 						continue;
 					}
 					emit_asm(status, `mov x1, #0\n`);
-				} else if (/^(\+|-)*\d+$/.test(val)) {
-					emit_asm(status, `ldr x1, =${val}\n`);
+				} else if (/^(\+|-)*\d+$/.test(val) || is_int_literal(val)) {
+					// Hex/binary/octal and `_`-grouped literals too: `ldr =` takes
+					// only the decimal spelling.
+					emit_asm(status, `ldr x1, =${to_decimal_string(val)}\n`);
 				} else if (/^(\+|-)*\d+\.\d+$/.test(val)) {
 					// A float literal default: a .double pool entry loaded as BITS
 					// (floats ride x registers as bit patterns on this backend).
@@ -1804,8 +1807,10 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 						continue;
 					}
 					emit_asm(status, `mov x1, #0\n`);
-				} else if (/^(\+|-)*\d+$/.test(val)) {
-					emit_asm(status, `ldr x1, =${val}\n`);
+				} else if (/^(\+|-)*\d+$/.test(val) || is_int_literal(val)) {
+					// Hex/binary/octal and `_`-grouped literals too: `ldr =` takes
+					// only the decimal spelling.
+					emit_asm(status, `ldr x1, =${to_decimal_string(val)}\n`);
 				} else if (/^(\+|-)*\d+\.\d+$/.test(val)) {
 					// A float literal default: a .double pool entry loaded as BITS
 					// (floats ride x registers as bit patterns on this backend).

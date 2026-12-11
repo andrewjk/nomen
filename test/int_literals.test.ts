@@ -254,3 +254,43 @@ Console.write("\\{b * o}")
 		await build_and_check_output(input, "int_lit_large_bin_oct_operand", "524288");
 	});
 });
+
+// A based or grouped literal as a struct field default: the aarch64 ctor
+// loaded it with `ldr x1, =` only when it was decimal digits, and otherwise
+// took it for a constant's name (`adr x1, 0xd4d4d4`, an assembler error).
+describe("integer literal field defaults", () => {
+	test("hex, binary, octal and grouped defaults, with and without #init", async () => {
+		const input = `
+import System
+
+struct Colors {
+	var fg = 0xd4d4d4
+	var mask = 0b1010
+	var mode = 0o755
+	var big = 1_000_000
+}
+
+mv struct Named {
+	var bg = 0x1e1e1e
+	mv name = ""
+
+	pub func #init = (ref self {}, int add) {
+		self.bg += add
+	}
+}
+
+pub func main = () {
+	const c = Colors()
+	const n = Named(1)
+	Console.write_line("\\{c.fg} \\{c.mask} \\{c.mode} \\{c.big} \\{n.bg}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"int_literal_field_defaults",
+			"13948116 10 493 1000000 1973791\n",
+			true,
+			{ js: true },
+		);
+	});
+});
