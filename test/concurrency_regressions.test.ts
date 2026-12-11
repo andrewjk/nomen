@@ -231,13 +231,15 @@ pub func main = () {
 			const input = `
 import System
 
-func a_side = (Mutex m, Channel<uint64> ch) {
+func a_side = (Mutex m, Channel<uint64> ch, Channel<uint64> locked) {
 	m.lock()
+	locked.send(1)                     // b_side may go now: m is held
 	var uint64 v = ch.receive() !! 0   // parks holding m
 	m.unlock()
 }
 
-func b_side = (Mutex m, Channel<uint64> ch) {
+func b_side = (Mutex m, Channel<uint64> ch, Channel<uint64> locked) {
+	var uint64 go = locked.receive() !! 0   // waits until a_side holds m
 	m.lock()      // parks on m — held by a_side, which parks on ch
 	ch.send(1)    // the only send, never reached
 	m.unlock()
@@ -246,9 +248,10 @@ func b_side = (Mutex m, Channel<uint64> ch) {
 pub func main = () {
 	var Mutex m = Mutex()
 	var ch = Channel<uint64>()
+	var locked = Channel<uint64>()
 	async {
-		Coroutine(a_side(m, ch)).start()
-		Coroutine(b_side(m, ch)).start()
+		Coroutine(a_side(m, ch, locked)).start()
+		Coroutine(b_side(m, ch, locked)).start()
 	}
 	Console.write_line("done")
 }
