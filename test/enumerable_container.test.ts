@@ -7,7 +7,7 @@ import parse_with_imports from "./parse_with_imports";
 // `at(self, int i)` contract bounds `i` by one of its own fields, so
 // `for x of` iterates its elements and a fresh no-argument construction pins
 // the count field at its default. Declared conformance is the trigger, not
-// the members (docs/HARDCODED_NAMES.md §5): `Plain` has the same members and
+// the members: `Plain` has the same members and
 // gets neither.
 
 const TYPES = `

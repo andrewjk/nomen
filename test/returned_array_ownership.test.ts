@@ -3,8 +3,7 @@ import { describe, test } from "vite-plus/test";
 import build_and_check_output from "./build_and_check_output";
 
 // A call that returns `Array<T>` through a plain `out` hands its caller a
-// fresh array, elements included — whatever the method is called
-// (docs/HARDCODED_NAMES.md §2). A `ref out` array lends the owner's buffer:
+// fresh array, elements included — whatever the method is called. A `ref out` array lends the owner's buffer:
 // the caller frees neither the buffer nor its elements.
 
 const PRELUDE = `import System

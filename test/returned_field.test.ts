@@ -7,9 +7,7 @@ import parse_with_imports from "./parse_with_imports";
 // (`length = (self, out int: out == self.count)`) reads as that field path
 // in bounds checking: `ll.length()` is `ll.count`, so a loop or guard over
 // the call meets the facts `at`'s contract needs. The name of the method
-// doesn't matter, and a method without the contract gets nothing
-// (docs/HARDCODED_NAMES.md §4: this replaces the `length`/`size`/`count`/
-// `cap` name list).
+// doesn't matter, and a method without the contract gets nothing.
 
 function errors_of(src: string): string[] {
 	return parse_with_imports(src).errors.map((e) => e.message.split("\n")[0]);

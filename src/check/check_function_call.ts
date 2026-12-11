@@ -373,7 +373,7 @@ export default function check_function_call(
 	// Any other element that owns heap memory (a class, a struct without a
 	// `copy()`) would be shared between the arrays and freed twice. The
 	// signature says so — a plain `out` array of the receiver's own element
-	// type — not the method's name (docs/HARDCODED_NAMES.md §2).
+	// type — not the method's name.
 	const fresh_array =
 		!!func.is_library &&
 		(!!func.return_type?.is_array || func.return_type?.storage_kind === "heap_array") &&

@@ -181,7 +181,7 @@ pub func main = () {
 
 	// `+` / `*` lower to `add` / `mul`, which copy the elements the same way:
 	// the check follows the signature (a fresh array of the receiver's
-	// elements), not the name `copy` (docs/HARDCODED_NAMES.md §2).
+	// elements), not the name `copy`.
 	for (const [expr, name] of [
 		["a + a", "add"],
 		["a * 2", "mul"],

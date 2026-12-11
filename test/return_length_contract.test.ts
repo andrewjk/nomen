@@ -4,8 +4,8 @@ import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
 
 // A call's result length comes from its `out.length == …` contract,
-// evaluated over the operands' literal lengths — not from the method's name
-// (docs/HARDCODED_NAMES.md §3). `copy` and `add` (`+`) are library
+// evaluated over the operands' literal lengths — not from the method's name.
+// `copy` and `add` (`+`) are library
 // instances; any method with such a contract gets the same inference.
 
 const TWICE = `

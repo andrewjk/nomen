@@ -63,7 +63,7 @@ import {
 } from "./utils/generic_arg_wrap.ts";
 import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
-import { is_indexable, keeps_element_borrows } from "./utils/indexable.ts";
+import { is_indexable_slot_write, keeps_element_borrows } from "./utils/indexable.ts";
 import is_visible from "./utils/is_visible.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
@@ -1438,7 +1438,7 @@ export function check_access_function_node(
 	// `to_array()` copies the same way, with the same hazard. The signature
 	// says which calls copy — a library method whose plain `out` result is a
 	// fresh list of the receiver's own type or a fresh array — not the
-	// method's name (docs/HARDCODED_NAMES.md §2).
+	// method's name.
 	const ret = func.return_type;
 	const ret_is_array = !!ret?.is_array || ret?.storage_kind === "heap_array";
 	const copies_elements =
@@ -1687,16 +1687,13 @@ export function check_access_function_node(
 					? [receiver_path.path[0]]
 					: func.params[0]?.field_set;
 			// Modeled place effect (the exact-length model's sibling): an
-			// `Indexable<T>` conformer's `set` (and its checked twin
-			// `set_or_panic`) displaces exactly the slot `i` — no realloc, no
-			// shift — so an element borrow whose stamped place is provably
-			// disjoint from the call's index survives the call. Everything
-			// else (unindexed stamps, non-element borrows) keeps the
-			// declared-set behavior.
-			if (
-				is_indexable(target_type.name, status) &&
-				(func.name === "set" || func.name === "set_or_panic")
-			) {
+			// `Indexable<T>` conformer's slot writers (the trait's `ref self`
+			// methods: `set` and its checked twin `set_or_panic`) displace
+			// exactly the slot `i` — no realloc, no shift — so an element
+			// borrow whose stamped place is provably disjoint from the call's
+			// index survives the call. Everything else (unindexed stamps,
+			// non-element borrows) keeps the declared-set behavior.
+			if (is_indexable_slot_write(target_type.name, func.name, status)) {
 				invalidate_borrows_of(status, owner, fields, {
 					via_prefix: receiver_path ? receiver_path.path.join(".") : "",
 					index: place_index_arg(node),

@@ -1,6 +1,7 @@
 // Trait for collections whose elements live in numbered slots. The checker
 // tracks a borrow of an element (`ref x = xs.at(2)`) by its slot, and a
-// `set(i, value)` replaces only slot `i`: borrows of other slots survive it.
+// `set(i, value)` or `set_or_panic(i, value)` replaces only slot `i`: borrows
+// of other slots survive it.
 /**
  * A trait for collections whose elements can be read and replaced by index
  **/
@@ -15,4 +16,10 @@ pub trait Indexable<T> {
 	 * element where it is.
 	 **/
 	func set = (ref self, int i, mv T value)
+
+	/**
+	 * Replace the element at index `i` with `value`, like `set`, but check
+	 * `i` at runtime: panics when it's out of range.
+	 **/
+	func set_or_panic = (ref self, int i, mv T value)
 }
