@@ -404,8 +404,8 @@ verified by probe (all rejected at compile time):
   file-scope global container — same rejection;
 - storing a borrow into a mv field (`dst.inner = src.inner`) — "cannot
   assign mv field 'X' from another owner, use move with swap";
-- a mv-typed field on a bare `struct` is the Copyable-verifier error
-  ("'S' cannot be Copyable — field 'f' owns heap memory --> mark the struct
+- a mv-typed field on a bare `struct` is the copyable-verifier error
+  ("'S' cannot be copyable — field 'f' owns heap memory --> mark the struct
   `mv struct S` and declare the field `mv T f`, or remove the field"), so no
   struct can carry owned state silently.
 

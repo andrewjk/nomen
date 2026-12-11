@@ -1,3 +1,4 @@
+import { has_copy_protocol } from "../../build_common/copy_protocol.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
 import built_in_types from "../../built_in_types.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
@@ -59,7 +60,7 @@ export function element_read_needs_copy(
 	status: CheckStatus,
 ): boolean {
 	const struct = owning_element_read_struct(value, type, status);
-	return !!struct && struct.functions.some((f) => f.name === "copy");
+	return has_copy_protocol(struct);
 }
 
 /**

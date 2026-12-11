@@ -20,7 +20,7 @@
 // match still falls through to `==`, so the truncation costs nothing). The
 // tag's low bits give the home slot, so rehash and deletion never call
 // `value.hash()` again.
-pub mv struct Set<T: Hashable + Equatable> {
+pub mv struct Set<T: Hashable + Equatable>: Copyable {
 	/**
 	 * The number of values in the set.
 	 **/

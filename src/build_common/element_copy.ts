@@ -5,12 +5,13 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import { has_copy_protocol } from "./copy_protocol.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
 
 /**
  * The value struct whose own `copy()` deep-copies an `Array<T>` element of
- * type `name`, or undefined when the element byte-copies. Only a zero-arg
- * `copy(self)` counts (the synthesized one or a user method of that shape).
+ * type `name`, or undefined when the element byte-copies. Only its deep-copy
+ * method counts: the synthesized `copy` or a `Copyable` conformer's own.
  * `Array.copy()` calls it per element (`T_HAS_COPY` / `T_copy` in the
  * library body, and the backends' inline nested-row copies).
  */
@@ -27,10 +28,7 @@ export function element_copy_struct(
 		(s) => s.name === name && !s.is_class && !s.is_simple_type && !s.is_generic,
 	);
 	if (!st) return undefined;
-	const copy = st.functions.find(
-		(f) => f.name === "copy" && f.params.filter((p) => !p.is_self_param).length === 0,
-	);
-	return copy ? st : undefined;
+	return has_copy_protocol(st) ? st : undefined;
 }
 
 /** True for a call whose result is a fresh heap array it hands to the

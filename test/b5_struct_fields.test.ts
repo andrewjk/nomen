@@ -278,7 +278,7 @@ struct Holder {
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"'Holder' cannot be Copyable — field 'd' owns heap memory --> mark the struct `mv struct Holder`, or remove the field",
+				"'Holder' cannot be copyable — field 'd' owns heap memory --> mark the struct `mv struct Holder`, or remove the field",
 				6,
 				2,
 			),

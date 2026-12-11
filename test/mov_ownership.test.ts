@@ -30,7 +30,7 @@ struct Holder {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"'Holder' cannot be Copyable — field 'content' owns heap memory --> mark the struct `mv struct Holder`, or remove the field",
+					"'Holder' cannot be copyable — field 'content' owns heap memory --> mark the struct `mv struct Holder`, or remove the field",
 					6,
 					3,
 				),
@@ -64,7 +64,7 @@ struct Holder {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"'Holder' cannot be Copyable — field 'content' owns heap memory --> mark the struct `mv struct Holder` and declare the field `mv Box content`, or remove the field",
+					"'Holder' cannot be copyable — field 'content' owns heap memory --> mark the struct `mv struct Holder` and declare the field `mv Box content`, or remove the field",
 					6,
 					3,
 				),

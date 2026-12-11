@@ -1,3 +1,4 @@
+import { has_copy_protocol } from "../../build_common/copy_protocol.ts";
 import { owned_fixed_string_array_length } from "../../build_common/destroy_analysis.ts";
 import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { direct_string_fields } from "../../build_common/has_string_fields.ts";
@@ -370,7 +371,7 @@ function ctor_arg_deep_copy(type: Type, status: CheckStatus): boolean {
 	);
 	if (!nested) return false;
 	if (nested.name.startsWith("_Tuple_") || nested.name.startsWith("_Anon_")) return false;
-	return struct_has_function(nested, "copy") || struct_is_copyable(nested, status);
+	return has_copy_protocol(nested) || struct_is_copyable(nested, status);
 }
 
 /**

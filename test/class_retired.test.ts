@@ -34,7 +34,7 @@ var Holder h = Holder()
 `;
 		const parsed = parse(input);
 		// A bare-struct continuation would cascade with the Copyable
-		// verifier ("'Holder' cannot be Copyable — field 'items' owns heap
+		// verifier ("'Holder' cannot be copyable — field 'items' owns heap
 		// memory"); the mv continuation yields only the retirement
 		// error.
 		expect(parsed.errors).toEqual([test_error(input, RETIRED, 2, 1)]);

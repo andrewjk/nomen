@@ -1,0 +1,16 @@
+// Trait for `mv struct`s that deep-copy. An eligible `mv struct` gets a
+// synthesized `copy()` and counts as Copyable without declaring it; a struct
+// that writes its own `copy` declares `: Copyable` so the compiler calls that
+// method when it copies the struct (`Array.copy()` copying each element, a
+// field or payload copy). A `copy` on a struct that doesn't declare it is an
+// ordinary method.
+/**
+ * A trait for structs that can make an independent deep copy of themselves
+ **/
+pub trait Copyable {
+	/**
+	 * An independent copy of `self`: nothing the copy owns is shared with
+	 * `self`.
+	 **/
+	func copy = (self, out #self)
+}

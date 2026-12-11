@@ -1272,3 +1272,14 @@ whether a per-task kill (threads only) is worth having.
 - `stamp_static_calls` (src/check/check_function_call_node.ts) picks a static
   method in a generic struct's mono body by name, so an overloaded static
   method gets its first overload's return type.
+
+## Map/Set drop `copy` by name for class/trait elements
+
+`specialize_struct` (`check_function_call_node.ts`, `is_map_or_set_generic`)
+skips cloning `copy` onto a `Map`/`Set` mono whose type args include a class
+or trait, matched on the template's name, and `check_access_node` rejects the
+call with a Map/Set-specific message (also by name). Since `Copyable` landed,
+the mono also drops `Copyable`. The rule underneath is "the store's
+`HandleBuffer` has no copy for owning reference elements", so a struct-level
+fact (the `HandleBuffer<T>` field's copy being unavailable for `T`) would
+replace both name checks and cover a user container built the same way.

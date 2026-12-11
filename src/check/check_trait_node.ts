@@ -87,7 +87,9 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 		// generic (Self as a type param) defers the body (R3); the
 		// per-conformer clones (utils/trait_defaults.ts) are checked fresh.
 		if (trait.type_params.length === 0 && !func.type_params.includes("#self")) {
-			if (uses_comptime_self(func)) {
+			// A required method may also return the conformer (`Copyable`'s
+			// `copy = (self, out #self)`).
+			if (uses_comptime_self(func) || func.return_type?.name === "#self") {
 				func.type_params.push("#self");
 			}
 		}

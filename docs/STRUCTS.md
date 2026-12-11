@@ -24,7 +24,7 @@ English prose still says "move/move-only" for the semantics; the keyword is
 `class` bundled a semantic axis (value vs reference at bindings) with a
 representation axis (heap), producing silent aliasing, an unchecked
 per-type decision, and a backend `->`/`.` duality. The final design (v3)
-dissolved it: every type is a struct; **`struct` means Copyable and the
+dissolved it: every type is a struct; **`struct` means copyable and the
 checker verifies it**; `mv struct` is the declared move-only escape
 hatch; `Box<T>` is the spelled mv pointer (cycles, stable addresses);
 `string` is mv; sharing is structure, not refcounts — nurseries give
@@ -113,8 +113,8 @@ tranches; 38 feat commits plus ~30 fix commits; 589 files changed,
 ### Phase B1 + D3 — declared ownership and the string rule (cutovers)
 
 - **B1/B1a**: `mv struct` / `mv enum` parse, bind, and are
-  verified — the Copyable verifier fails at the definition
-  ("'Config' cannot be Copyable — field 'history' owns heap memory -->
+  verified — the copyable verifier fails at the definition
+  ("'Config' cannot be copyable — field 'history' owns heap memory -->
   mark the struct `mv struct Config`"); `is_owning_struct_type`
   reads the declared flag (the field walk became the verifier);
   built-ins migrated (`List`, `Map`, `Buffer`, `Channel`, `Mutex`,
@@ -161,7 +161,7 @@ User-visible language changes (before → after):
 Code-level changes:
 
 - **Checker**: declared-ownership flags on `StructNode`/`EnumNode`; the
-  Copyable verifier; `ref` binding checks; `spawn_region.ts` (R2 region
+  copyable verifier; `ref` binding checks; `spawn_region.ts` (R2 region
   rule, R3 freeze/write gate); detach/`Sendable` boundary validation;
   `check/utils/box.ts`; the tier system deleted.
 - **Backends (C and aarch64)**: `Box` magic (constructor, destroy =

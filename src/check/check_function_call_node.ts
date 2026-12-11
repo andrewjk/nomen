@@ -960,6 +960,14 @@ export function monomorphize(
 					(s) => s.name === arg.name && s.is_class && !is_box_type(s.name, status.structs),
 				),
 		);
+	// Without its `copy` the instantiation doesn't deep-copy, so it isn't
+	// Copyable either. (The traits array is the template's: filter, don't
+	// splice.)
+	const copyable_at = has_ref_type_arg ? mono_struct.traits.indexOf("Copyable") : -1;
+	if (copyable_at >= 0) {
+		mono_struct.traits = mono_struct.traits.filter((_, i) => i !== copyable_at);
+		mono_struct.trait_args = mono_struct.trait_args.filter((_, i) => i !== copyable_at);
+	}
 	for (const func of generic_struct.functions) {
 		if (func.name === "#init") continue;
 		if (func.name === "copy" && has_ref_type_arg) continue;
@@ -3215,7 +3223,7 @@ function substitute_raw_in_node(
 				vn.type = new Type("bool", true);
 				return;
 			}
-			// T_HAS_COPY: true when the element struct has its own `copy()`
+			// T_HAS_COPY: true when the element struct deep-copies (synthesized or `Copyable`)
 			// (element_copy_struct) — `List.copy()` rebuilds each slot with it.
 			if (vn.value === `${param}_HAS_COPY`) {
 				vn.value = element_copy_struct(type, structs) ? "true" : "false";
@@ -3421,7 +3429,7 @@ function substitute_raw_in_node(
 				new RegExp(`\\b${param}_IS_FLOAT\\b`, "g"),
 				type.startsWith("float") ? "1" : "0",
 			);
-			// T_HAS_COPY / T_copy: an element struct with its own `copy()`
+			// T_HAS_COPY / T_copy: an element struct that deep-copies (Copyable)
 			// (element_copy_struct) — `Array.copy()` calls `T_copy` per
 			// element so the copy owns its own heap state.
 			const copy_struct = element_copy_struct(type, structs);

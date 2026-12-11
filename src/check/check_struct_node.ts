@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { mono_type_name } from "../build_common/mono_name.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -162,7 +163,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// pre-pass already placed one for forward references — replace it when
 	// expansion changed the member shape.
 	//
-	// A destructor cannot be Copyable: copying a struct that declares
+	// A destructor cannot be copyable: copying a struct that declares
 	// `#destroy` would run the destructor once per copy, and every copy would
 	// release the same resource. The declaration is the ownership contract,
 	// so the Copyable claim is rejected here, naming the fix — the same
@@ -174,7 +175,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	if (!struct.is_class && !struct.is_owning && destroy_func) {
 		add_error(
 			status,
-			`'${struct.name}' cannot be Copyable — it declares #destroy --> mark the struct \`mv struct ${struct.name}\`, or remove the destructor`,
+			`'${struct.name}' cannot be copyable — it declares #destroy --> mark the struct \`mv struct ${struct.name}\`, or remove the destructor`,
 			destroy_func.start,
 		);
 	}
@@ -255,6 +256,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// (so auto-derived to_string/eq/hash satisfy their traits).
 	check_trait_conformance(struct, status, unreachable_traits);
 	check_enumerable_bound(struct, status);
+	check_copy_declared(struct, status);
 
 	for (let i = 0; i < struct.fields.length; i++) {
 		for (let j = i + 1; j < struct.fields.length; j++) {
@@ -413,7 +415,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 						: "";
 				add_error(
 					status,
-					`'${struct.name}' cannot be Copyable — field '${decl.name}' owns heap memory --> mark the struct \`mv struct ${struct.name}\`${field_fix}, or remove the field`,
+					`'${struct.name}' cannot be copyable — field '${decl.name}' owns heap memory --> mark the struct \`mv struct ${struct.name}\`${field_fix}, or remove the field`,
 					decl.start,
 				);
 			} else {
@@ -876,11 +878,41 @@ function no_return(name: string | undefined): boolean {
 }
 
 function types_match(a: Type, b: Type): boolean {
+	// A mono clone's method keeps the spelled form (`List<int>`) where the
+	// substituted trait type names the mono (`List_int`).
+	const same_name = a.name === b.name || (!!b.type_args?.length && a.name === mono_type_name(b));
 	return (
-		(a.name === b.name || (no_return(a.name) && no_return(b.name))) &&
+		(same_name || (no_return(a.name) && no_return(b.name))) &&
 		!!a.is_ref === !!b.is_ref &&
 		!!a.is_view === !!b.is_view &&
 		!!a.is_array === !!b.is_array
+	);
+}
+
+/**
+ * An `mv struct` that writes its own `copy()` must declare `Copyable`: the
+ * compiler deep-copies its values (`Array.copy()` per element, container
+ * loads, payload copies) only through a declared or synthesized copy, so
+ * an undeclared one would leave those copies byte-for-byte, sharing — and
+ * freeing twice — what the struct owns. Mono clones carry the template's
+ * traits and are checked at the template.
+ */
+function check_copy_declared(struct: StructNode, status: CheckStatus): void {
+	if (struct.is_class || struct.is_simple_type || !struct.is_owning || struct.generic_name) return;
+	if (struct.traits.includes("Copyable")) return;
+	const copy = struct.functions.find(
+		(f) =>
+			f.name === "copy" &&
+			!f.is_synthesized_copy &&
+			f.params.some((p) => p.is_self_param) &&
+			f.params.filter((p) => !p.is_self_param).length === 0,
+	);
+	if (!copy) return;
+	const name = struct.source_name ?? struct.name;
+	add_error(
+		status,
+		`'${name}' writes its own copy() but doesn't declare 'Copyable', so copies the compiler makes (like Array.copy()) wouldn't call it --> declare it 'mv struct ${name}: Copyable'`,
+		copy.start,
 	);
 }
 

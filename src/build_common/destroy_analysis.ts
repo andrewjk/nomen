@@ -3,6 +3,7 @@ import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
+import { has_copy_protocol } from "./copy_protocol.ts";
 import type { StructTable } from "./mono_name.ts";
 import { is_load_deep_copy_container, resolve_struct_type } from "./mono_name.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
@@ -95,7 +96,7 @@ export function enum_payload_deep_copy_struct(
 ): StructNode | undefined {
 	const struct = enum_payload_destroy_struct(p, table);
 	if (!struct) return undefined;
-	return struct.functions.some((f) => f.name === "copy") ? struct : undefined;
+	return has_copy_protocol(struct) ? struct : undefined;
 }
 
 /**
@@ -245,7 +246,7 @@ export function field_load_deep_copy(struct: StructNode, table: StructTable): bo
 		!struct.is_class &&
 		!struct.is_generic &&
 		struct_needs_destroy(struct, table) &&
-		struct.functions.some((f) => f.name === "copy")
+		has_copy_protocol(struct)
 	);
 }
 
