@@ -29,7 +29,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 2   | ~~Substring search via first-byte scan~~ **LANDED Dec 2026: −87% / −42% (aarch64 / C)** | library  | S–M    | 1,063 → 56 µs on a book text (.NET 7)             |
 | 3   | ~~Int-to-string two digits per divide~~ **LANDED Dec 2026: −10% to −30%**               | library  | S      | 10-digit int 27 → 17 ns (.NET 8)                  |
 | 4   | Single-probe get-or-insert on Map (**LANDED Dec 2026**)                                 | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
-| 5   | More bounds-check discharge facts                                                       | compiler | S–M    | code-size wins, 15–45% smaller methods            |
+| 5   | ~~More bounds-check discharge facts~~ **LANDED Dec 2026: 6 new index shapes**           | compiler | S–M    | code-size wins, 15–45% smaller methods            |
 | 6   | Branch rewrites and aarch64 peepholes                                                   | compiler | S each | code-size wins, 1–2 instructions per site         |
 | 7   | Stack allocation of non-escaping temps                                                  | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
 | 8   | Regex literal search, atomicity, bumping                                                | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
@@ -167,18 +167,37 @@ Receipt (30M ops over 4,096 int keys, best of 3):
 was tried first and dropped: building and freeing the fallback on every hit
 made grouping 13% (C) and 19% (aarch64) slower than the old idiom.
 
-## 5. More bounds-check discharge facts
+## 5. More bounds-check discharge facts — LANDED (Dec 2026)
 
-The checker already discharges bounds checks from range facts. Cheap cases from
-.NET 5–11 to check against it:
+Nomen has no runtime bounds checks to drop: an index the checker can't prove
+is a compile error, so each new fact removes a guard or an `at_or` the user
+had to write. A probe of 30 shapes found these already proved: `xs.length -
+1` after a length guard, `i ± 1` under guards, ranges from 1, the last
+element after `push`, and a length snapshot (`const n = xs.length`).
 
-- `x & (len - 1)` (with `len` a power of two) and unsigned `x % len` are in range.
-- After `len >= 2`, `s[len - 1]` and `s[0]` are in range.
-- Several constant-index reads in one block share one check of the largest index
-  (.NET 11: Sum16 2.96 → 1.83 ns).
-- A successful store at index k proves `len > k` for later reads; after an
-  unsigned `i < len` guard, `i - 1` needs no lower-bound check.
-- Overflow checks on length arithmetic drop when ranges prove no overflow.
+Added (check/utils/compound_index_bounds.ts, summarizing a compound argument
+from facts about its operands, plus two prover rules):
+
+- `x % n` is `< n` when `n > 0`, and `>= 0` when also `x >= 0`.
+- `x & m` (literal `m >= 0`) is in `[0, m]`; a literal bound `x < 8` now
+  chains through a guard `xs.length >= 8`.
+- `e / c` is `>= 0` when `e` is, and `< e` when `e > 0` and `c >= 2`.
+- `lo + (hi - lo) / c` lies in `[lo, hi]` when `lo <= hi`.
+- `n - c - i` is `< n` when `i >= 0`, and `>= 0` when `i <= n - c`.
+- `a == b` (neither side a literal) records both `a <= b` and `a >= b`, so a
+  bound carries across equal lengths.
+
+Each has a negative test that drops one needed fact (test/
+compound_index_bounds.test.ts). SPEC.md lists them under the provable fact
+set.
+
+Not done:
+
+- The full binary-search loop (`lo = mid + 1` reassigns `lo`, which drops
+  `lo >= 0`); it needs facts that survive an assignment from a proved value.
+- `.NET`'s other items don't apply: shared checks for several constant
+  indexes and overflow-check removal are runtime costs Nomen doesn't pay,
+  and a store proving `len > k` is already the `set` contract.
 
 ## 6. Branch rewrites and aarch64 peepholes
 

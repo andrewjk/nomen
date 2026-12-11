@@ -253,6 +253,17 @@ function evaluate_operation(
 								if (known !== undefined && Number(lit) + (op.op === "<=" ? 1 : 0) <= known) {
 									return true;
 								}
+								// Or a lower-bound guard on the target: `x < 8` and
+								// `xs.length >= 8` give `x < xs.length` (a masked
+								// index, `xs.at(h & 7)`).
+								if (
+									evaluate_const_condition(
+										new OperationNode(0, ">=", op.right_value, new ValueNode(0, lit)),
+										status,
+									) === true
+								) {
+									return true;
+								}
 							}
 						}
 						// Symbolic: a tighter stored bound (e.g. `len - 5`) implies a

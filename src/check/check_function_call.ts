@@ -44,6 +44,7 @@ import { value_owns_closure } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import compound_index_bounds from "./utils/compound_index_bounds.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
 import evaluate_const_condition, {
@@ -1893,6 +1894,22 @@ export default function check_function_call(
 					range_lower = path_bounds.range_lower;
 					range_upper = path_bounds.range_upper;
 				}
+			}
+		}
+		// Compound index shapes the offset path can't summarize (`x % n`,
+		// `x & 7`, `n / 2`, `lo + (hi - lo) / 2`, `n - 1 - i`): derive their
+		// bounds from facts about the operands.
+		const compound = compound_index_bounds(param, status);
+		if (compound) {
+			if (compound.nonnegative) {
+				lower_bound_inclusive_exprs = [...(lower_bound_inclusive_exprs ?? []), "0"];
+				if (range_lower === undefined) range_lower = compound.range_lower ?? 0;
+			}
+			if (compound.upper.length) {
+				upper_bound_exprs = [...(upper_bound_exprs ?? []), ...compound.upper];
+			}
+			if (compound.range_upper !== undefined && range_upper === undefined) {
+				range_upper = compound.range_upper;
 			}
 		}
 		// Fold in bounds propagated from a nested call's return contract, so a

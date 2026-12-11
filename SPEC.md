@@ -601,6 +601,21 @@ func last = (string[] a, string[] b, out string) {
 }
 ```
 
+A few index shapes are proved from facts about their parts:
+
+- **Equal lengths.** `if a.length == b.length` carries every bound on one
+  side to the other, so `i < a.length` also proves `i < b.length`.
+- **Remainder.** `x % n` is below `n` when `n > 0`, and non-negative when
+  `x >= 0` too.
+- **Mask.** `x & m` with a literal `m >= 0` is in `0..m`.
+- **Division.** `e / c` with a literal `c >= 1` is non-negative when `e` is,
+  and below `e` when `e > 0` and `c >= 2`: `xs.at(xs.length / 2)` needs only
+  `xs.length > 0`.
+- **Midpoint.** `lo + (hi - lo) / c` lies between `lo` and `hi` when
+  `lo <= hi`.
+- **Reverse index.** `n - 1 - i` is below `n` when `i >= 0`, and
+  non-negative when `i < n`.
+
 The same walk narrows nullables: `x != null` is true in the arm where it
 holds, and `x == null` false. So a single guard can cover several bindings,
 and the facts flow through either arm:

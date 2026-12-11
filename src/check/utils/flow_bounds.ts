@@ -490,6 +490,29 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 		}
 	}
 
+	// Equality of two non-literal sides (`a.length == b.length`): both
+	// inequalities hold, so a bound on one side carries to the other
+	// (`i < a.length` gives `i < b.length`).
+	if (condition.node_type === "op") {
+		const eq = condition as OperationNode;
+		const is_int_lit = (x: BaseNode): boolean =>
+			x.node_type === "value" && /^[+-]?\d+$/.test((x as ValueNode).value);
+		if (eq.op === "==" && !is_int_lit(eq.left_value) && !is_int_lit(eq.right_value)) {
+			const type = eq.type;
+			apply_bounds(
+				new OperationNode(eq.start, "<=", eq.left_value, eq.right_value, type),
+				status,
+				is_loop,
+			);
+			apply_bounds(
+				new OperationNode(eq.start, ">=", eq.left_value, eq.right_value, type),
+				status,
+				is_loop,
+			);
+			return;
+		}
+	}
+
 	// Non-zero guard: `n != 0` (either operand order, integer zero literal)
 	// proves the variable non-zero for the guarded scope — the divisor
 	// contract's discharge (`x / n`, `x % n` carry an implicit `n != 0`).
