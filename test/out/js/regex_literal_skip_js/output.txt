@@ -1,0 +1,18 @@
+a stephen|3|#
+no
+#
+#|0|9;ax|2|x
+#
+#
+|2|4;aab|3|#
+#
+#|0|3;end|2|x
+#
+#|2|5;inging|3|S#; # ing #|1|7;singing |2|go #now, #it, ring|3|11;12px|2|abc px # 3 px #|7|11;aaab|2|a# ab #|1|5; running |3|a#sing##x|1|10;abcdx|3|# # # ax|0|5;xy|2|# # xaay|0|2;foo|3|# # #|0|3;abxcd|2|# ab
+cd abcd #|0|5;5|2|ab
+#c
+#
+q|3|4;ay|2|x
+#
+#
+x|2|4;

@@ -32,7 +32,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 5   | ~~More bounds-check discharge facts~~ **LANDED Dec 2026: 6 new index shapes**           | compiler | S–M    | code-size wins, 15–45% smaller methods            |
 | 6   | Branch rewrites and aarch64 peepholes (**PARTLY LANDED Dec 2026: −15% to −88%**)        | compiler | S each | code-size wins, 1–2 instructions per site         |
 | 7   | Stack allocation of non-escaping temps                                                  | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
-| 8   | Regex literal search, atomicity, bumping                                                | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
+| 8   | ~~Regex literal search, atomicity, bumping~~ **LANDED Dec 2026: 9× to 470×**            | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
 | 9   | Channel and coroutine fast paths                                                        | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
 
 ## 1. Shortest float-to-string in one pass — LANDED (Dec 2026)
@@ -259,7 +259,48 @@ proof easier than in a GC language. PERF_PLAN item 1 found the tree benches are
 not allocation-bound, so the win is in short-lived temporaries (array literals
 passed to helpers, closures, iterator state), not those benches.
 
-## 8. Regex: literal search, atomicity, bump-along
+## 8. Regex: literal search, atomicity, bump-along — LANDED (Dec 2026)
+
+Two skips in the compiled engine's search loops (core/System/Text/Regex.nm,
+`rx_candidate` and `rx_after_fail`), used by test, match, find, captures,
+count and replace_all:
+
+- Required literal: in a one-alternative pattern, the longest run of plain
+  literal steps among the leading single-byte steps. The search finds it with
+  `index_of_from` (memchr/memcmp), then backs off to the earliest start that
+  could reach it: the most bytes the leading steps consume when that's
+  bounded, else as far back as the bytes before it all belong to the set
+  those steps consume.
+- Leading `.*` (or `.+`, `.{n,}`): a failed attempt has already tried the
+  rest of the pattern at every split up to the newline, so the next attempt
+  is the next line.
+
+Counts over 5 MB of English-like text, aarch64 release, CPU seconds (the
+bigger ones measured on 50 MB and divided by 10):
+
+| Pattern                 | Before | After |
+| ----------------------- | ------ | ----- |
+| `.*stephen`             | 3.81   | 0.008 |
+| `[a-zA-Z]+ing`          | 0.526  | 0.014 |
+| `[a-z]+ing `            | 0.534  | 0.014 |
+| `\s[a-zA-Z]{0,12}ing\s` | 0.296  | 0.032 |
+| `[a-q][^u-z]{13}x`      | 0.674  | 0.003 |
+
+Unchanged: literal and alternation patterns (`Sherlock|Holmes|Watson`, all
+of regex-redux's counts) already take the shift-and path, and patterns that
+start with a group (`(the|of|and) [a-z]+ house`) or have several top-level
+alternatives get neither skip. regex-redux spends most of its time in the
+shift-and loop (about 2.4 ns a byte), so it doesn't move.
+
+test/regex_literal_skip.test.ts checks each skip against RegExp's answers on
+all three backends.
+
+Not done:
+
+- Auto-atomic loops; alternation dispatch on the first byte and shared-prefix
+  factoring; a literal inside a leading group or across alternatives.
+
+The original notes:
 
 The compiled engine already has a first-character bitmap prefilter. Next steps:
 

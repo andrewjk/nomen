@@ -180,6 +180,21 @@ pub mv struct CompiledRegex {
 	internal var prefilter = false
 	// The pattern's capture groups.
 	internal var groups = 0
+	// A literal every match contains ("" = none found), with the least and
+	// most bytes a match can consume before it (lit_max -1: no limit). When
+	// there is no limit, lit_u0..lit_u3 hold the bytes those leading steps can
+	// consume (a 256-bit set). See rx_literal_plan.
+	internal mv lit = ""
+	internal var lit_min = 0
+	internal var lit_max = 0
+	internal var lit_u0 = 0
+	internal var lit_u1 = 0
+	internal var lit_u2 = 0
+	internal var lit_u3 = 0
+	// The pattern starts with an unbounded `.` loop (`.*stephen`): an attempt
+	// that fails at one position has tried every split up to the end of its
+	// line. See rx_after_fail.
+	internal var dot_lead = false
 
 	/**
 	 * Whether the pattern matches anywhere in `input`.
@@ -292,11 +307,13 @@ pub mv struct CompiledRegex {
 		var caps = rx_new_caps(self)
 		var total = 0
 		var pos = 0
+		var lit_at = -1
+		var lit_lo = 0
 		while pos < len {
 			if self.anchored && pos > 0 {
 				break
 			}
-			pos = rx_next_start(self, input, pos, true)
+			pos = rx_candidate(self, input, pos, true, ref lit_at, ref lit_lo)
 			if pos >= len {
 				break
 			}
@@ -309,7 +326,7 @@ pub mv struct CompiledRegex {
 					pos = end
 				}
 			} else {
-				pos += 1
+				pos = rx_after_fail(self, input, pos)
 			}
 		}
 		return total
@@ -329,6 +346,8 @@ pub mv struct CompiledRegex {
 		var caps = rx_new_caps(self)
 		var pos = 0
 		var run_start = 0
+		var lit_at = -1
+		var lit_lo = 0
 		while pos < len {
 			if self.anchored && pos > 0 {
 				break
@@ -336,7 +355,7 @@ pub mv struct CompiledRegex {
 			// Prefilter: jump to the next candidate byte. The skipped run
 			// stays pending — it is copied in bulk at the next match, or by
 			// the tail copy below.
-			pos = rx_next_start(self, input, pos, true)
+			pos = rx_candidate(self, input, pos, true, ref lit_at, ref lit_lo)
 			if pos >= len {
 				break
 			}
@@ -354,7 +373,7 @@ pub mv struct CompiledRegex {
 					run_start = pos
 				}
 			} else {
-				pos += 1
+				pos = rx_after_fail(self, input, pos)
 			}
 		}
 		sb.append_string_view(input.slice(run_start, len))
@@ -374,6 +393,23 @@ func rx_build = (string source, bool shift_and_tables, mv out CompiledRegex) {
 	if rx_compile(source, ref p) >= 0 {
 		re.compiled = true
 		re.anchored = rx_anchored(p)
+		re.dot_lead = rx_dot_lead(p)
+		var lit = StringBuilder()
+		var lmin = 0
+		var lmax = 0
+		var u0 = 0
+		var u1 = 0
+		var u2 = 0
+		var u3 = 0
+		if rx_literal_plan(p, ref lit, ref lmin, ref lmax, ref u0, ref u1, ref u2, ref u3) > 0 {
+			re.lit = lit.to_string()
+			re.lit_min = lmin
+			re.lit_max = lmax
+			re.lit_u0 = u0
+			re.lit_u1 = u1
+			re.lit_u2 = u2
+			re.lit_u3 = u3
+		}
 		// Flags bit 0: may start with any byte; bit 1: may match empty.
 		re.prefilter = (p.seq_flags.load_int(0) & 3) == 0
 		if shift_and_tables {
@@ -409,6 +445,207 @@ func rx_anchored = (RxProg p, out bool) {
 		alt = rx_next_alt(p, alt)
 	}
 	return true
+}
+
+// The pattern's only top-level alternative's first step, or -1 when it has
+// several alternatives or no steps.
+func rx_sole_first_step = (RxProg p, out int) {
+	if p.seq_nalt.load_int(0) != 1 {
+		return -1
+	}
+	const alt = p.seq_alt0.load_int(0)
+	if alt < 0 || alt >= p.nsteps.cap || alt >= p.step0.cap {
+		return -1
+	}
+	if p.nsteps.load_int(alt) <= 0 {
+		return -1
+	}
+	return p.step0.load_int(alt)
+}
+
+// Whether the pattern is one alternative that starts with `.` repeated with
+// no upper limit (`.*`, `.+`, `.{2,}`, greedy or lazy) — see rx_after_fail.
+func rx_dot_lead = (RxProg p, out bool) {
+	const st = rx_sole_first_step(p)
+	if st < 0 || st >= p.step_atom.cap || st >= p.step_q.cap || st >= p.step_max.cap {
+		return false
+	}
+	const atom = p.step_atom.load_int(st)
+	if atom < 0 || atom >= p.atom_kind.cap {
+		return false
+	}
+	if p.atom_kind.load_int(atom) != RX_A_ANY {
+		return false
+	}
+	const q = p.step_q.load_int(st)
+	if q == RX_Q_STAR || q == RX_Q_PLUS {
+		return true
+	}
+	return q == RX_Q_COUNTED && p.step_max.load_int(st) < 0
+}
+
+// Find a literal every match contains: the longest run of unquantified
+// literal steps in a one-alternative pattern, among the steps before the
+// first one that isn't a single-byte atom (a group, anchor, lookaround or
+// backreference ends the scan). Appends it to `lit` and returns 1, or returns
+// 0 when there is none. `lmin`/`lmax` get the least and most bytes the steps
+// before it consume (lmax -1: no limit), and u0..u3 the bytes they can
+// consume, 64 codes a word.
+func rx_literal_plan = (
+	RxProg p,
+	ref StringBuilder lit {},
+	ref int lmin,
+	ref int lmax,
+	ref int u0,
+	ref int u1,
+	ref int u2,
+	ref int u3,
+	out int
+) {
+	const first = rx_sole_first_step(p)
+	if first < 0 {
+		return 0
+	}
+	const alt = p.seq_alt0.load_int(0)
+	const last = first + p.nsteps.load_int(alt)
+	// Running totals over the steps scanned so far.
+	var mn = 0
+	var mx = 0
+	var w0 = 0
+	var w1 = 0
+	var w2 = 0
+	var w3 = 0
+	var best = -1
+	var best_len = 0
+	var st = first
+	while st < last {
+		if st < 0 || st >= p.step_atom.cap || st >= p.step_q.cap {
+			break
+		}
+		if st >= p.step_min.cap || st >= p.step_max.cap {
+			break
+		}
+		const atom = p.step_atom.load_int(st)
+		if atom < 0 || atom >= p.atom_kind.cap || atom >= p.atom_v0.cap {
+			break
+		}
+		const kind = p.atom_kind.load_int(atom)
+		if kind != RX_A_LIT && kind != RX_A_ANY && kind != RX_A_CLASS {
+			break
+		}
+		const q = p.step_q.load_int(st)
+		// The run of plain literal steps starting here.
+		var run = 0
+		if kind == RX_A_LIT && q == RX_Q_NONE {
+			run = rx_literal_run(p, st, last)
+		}
+		if run > best_len {
+			best = st
+			best_len = run
+			lmin = mn
+			lmax = mx
+			u0 = w0
+			u1 = w1
+			u2 = w2
+			u3 = w3
+		}
+		var cmin = 1
+		var cmax = 1
+		if q == RX_Q_STAR {
+			cmin = 0
+			cmax = -1
+		}
+		if q == RX_Q_PLUS {
+			cmax = -1
+		}
+		if q == RX_Q_OPT {
+			cmin = 0
+		}
+		if q == RX_Q_COUNTED {
+			cmin = p.step_min.load_int(st)
+			cmax = p.step_max.load_int(st)
+		}
+		mn += cmin
+		if mx >= 0 {
+			mx += cmax
+		}
+		if cmax < 0 {
+			mx = -1
+		}
+		switch {
+			case kind == RX_A_LIT {
+				const v = p.atom_v0.load_int(atom)
+				const bit = 1 << (v & 63)
+				switch {
+					case v < 64 {
+						w0 = w0 | bit
+					}
+					case v < 128 {
+						w1 = w1 | bit
+					}
+					case v < 192 {
+						w2 = w2 | bit
+					}
+					case _ {
+						w3 = w3 | bit
+					}
+				}
+			}
+			case kind == RX_A_ANY {
+				// Every byte but the newline.
+				w0 = -1 - 1024
+				w1 = -1
+				w2 = -1
+				w3 = -1
+			}
+			case _ {
+				// A class: its 256-bit membership set.
+				const base = p.atom_v0.load_int(atom) * 4
+				if base >= 0 && base + 3 < p.bits.cap {
+					w0 = w0 | p.bits.load_int(base)
+					w1 = w1 | p.bits.load_int(base + 1)
+					w2 = w2 | p.bits.load_int(base + 2)
+					w3 = w3 | p.bits.load_int(base + 3)
+				}
+			}
+		}
+		st += 1
+	}
+	if best < 0 {
+		return 0
+	}
+	var k = best
+	while k < best + best_len; k += 1 {
+		if k >= 0 && k < p.step_atom.cap {
+			const atom = p.step_atom.load_int(k)
+			if atom >= 0 && atom < p.atom_v0.cap {
+				lit.append_char(p.atom_v0.load_int(atom) as char)
+			}
+		}
+	}
+	return 1
+}
+
+// The number of unquantified literal steps from `st` (before `last`).
+func rx_literal_run = (RxProg p, int st, int last, out int) {
+	var k = st
+	while k < last {
+		if k < 0 || k >= p.step_atom.cap || k >= p.step_q.cap {
+			break
+		}
+		if p.step_q.load_int(k) != RX_Q_NONE {
+			break
+		}
+		const atom = p.step_atom.load_int(k)
+		if atom < 0 || atom >= p.atom_kind.cap {
+			break
+		}
+		if p.atom_kind.load_int(atom) != RX_A_LIT {
+			break
+		}
+		k += 1
+	}
+	return k - st
 }
 
 // Whether alternative `alt`'s first step is a `^` anchor. (The index is a
@@ -495,9 +732,11 @@ func rx_search = (
 		last = 0
 	}
 	var i = 0
-	while i <= last; i += 1 {
+	var lit_at = -1
+	var lit_lo = 0
+	while i <= last {
 		if i < len {
-			i = rx_next_start(re, input, i, charset_ok)
+			i = rx_candidate(re, input, i, charset_ok, ref lit_at, ref lit_lo)
 			if i > last {
 				break
 			}
@@ -507,8 +746,92 @@ func rx_search = (
 			start = i
 			return end
 		}
+		i = rx_after_fail(re, input, i)
 	}
 	return -1
+}
+
+// The first position at or after `i` where a match can start: past the
+// required-literal skip (rx_literal_plan), then the first-byte prefilter
+// (rx_next_start). The input's length when no later position can start a
+// match.
+//
+// The literal skip: every match contains `lit` at least lit_min bytes after
+// its start, so a match starting at or after `i` has its literal at or after
+// `lit_at`, the first occurrence at or after i + lit_min. It starts at most
+// lit_max bytes before that, or, with no limit, at most as far back as the
+// bytes before `lit_at` all belong to the set the leading steps consume.
+// `lit_at` and that bound (`lit_lo`) carry between calls: they stay right
+// while `i` hasn't passed lit_at - lit_min (no occurrence lies in between).
+func rx_candidate = (
+	CompiledRegex re,
+	string input,
+	int i,
+	bool charset_ok,
+	ref int lit_at,
+	ref int lit_lo,
+	out int
+) {
+	const len = input.length
+	var j = i
+	if re.lit.length > 0 {
+		if lit_at < 0 || lit_at < j + re.lit_min {
+			lit_at = input.index_of_from(re.lit, j + re.lit_min)
+			if lit_at < 0 {
+				return len
+			}
+			if re.lit_max >= 0 {
+				lit_lo = lit_at - re.lit_max
+			} else {
+				var lo = lit_at
+				while lo >= 1 && lo > j && lo <= len {
+					if rx_lit_set_has(re, input.at(lo - 1) as int) == false {
+						break
+					}
+					lo -= 1
+				}
+				lit_lo = lo
+			}
+		}
+		if lit_lo > j {
+			j = lit_lo
+		}
+	}
+	return rx_next_start(re, input, j, charset_ok)
+}
+
+// Whether byte `code` is in the set the steps before the required literal
+// can consume (lit_u0..lit_u3, 64 codes a word).
+func rx_lit_set_has = (CompiledRegex re, int code, out bool) {
+	var w = re.lit_u0
+	if code >= 64 {
+		w = re.lit_u1
+	}
+	if code >= 128 {
+		w = re.lit_u2
+	}
+	if code >= 192 {
+		w = re.lit_u3
+	}
+	return ((w >> (code & 63)) & 1) == 1
+}
+
+// Where to try next after the attempt at `i` failed: i + 1, or, for a pattern
+// that starts with an unbounded `.` loop, just past the end of i's line. The
+// attempt at i already tried the rest of the pattern at every position from
+// i (plus the loop's minimum) to the newline, and an attempt at a later
+// position on the line tries only some of those (the rest doesn't depend on
+// where the match started), so it would fail too. Past the end of the input
+// when there is no newline.
+func rx_after_fail = (CompiledRegex re, string input, int i, out int) {
+	if re.dot_lead {
+		const nl = input.index_of_from("\n", i)
+		if nl < 0 {
+			return input.length + 1
+		}
+		return nl + 1
+	}
+	return i + 1
 }
 
 // Rewrite pattern so the case-sensitive engine matches case-insensitively:
