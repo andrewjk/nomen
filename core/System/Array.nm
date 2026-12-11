@@ -379,7 +379,10 @@ pub struct Array<T>: Viewable {
 			.Larray_with_plain:
 			// Store the value (parked at [sp+8]) using a width that matches
 			// T_SIZE. For T_SIZE <= 8 the value is a scalar; T_SIZE > 8 (a
-			// non-fat struct) byte-copies from the parked pointer.
+			// non-fat struct) byte-copies from the parked pointer. Reload
+			// T_SIZE after the label so the constant folder (which forgets
+			// registers at labels) can resolve this dispatch.
+			mov x3, #T_SIZE
 			cmp x3, #8
 			b.gt .Larray_with_copy_loop
 			cmp x3, #4
