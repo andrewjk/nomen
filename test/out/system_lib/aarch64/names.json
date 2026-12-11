@@ -282,7 +282,6 @@
 	"CharWidth_init",
 	"CharWidth_of",
 	"CharWidth_in_table",
-	"CharWidth_hex",
 	"Terminal_init",
 	"Terminal_allocate",
 	"Terminal_reset_tabs",
