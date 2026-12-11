@@ -8,7 +8,7 @@
  * stores a value as node `length()` (read it before adding), `set_next` / `set_previous` link
  * nodes, and -1 means "no node".
  **/
-pub mv struct LinkedList<T>: Enumerable<T> {
+pub mv struct LinkedList<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * Node values, by node index (internal storage).
 	 **/
@@ -105,6 +105,14 @@ pub mv struct LinkedList<T>: Enumerable<T> {
 	 **/
 	pub func at = (self, int idx: idx >= 0 && idx < self.count, ref out T) {
 		return self.values.load(idx)
+	}
+
+	// Address of node `i`'s value (INTERNAL — the element borrow primitive):
+	// `ref x = c.at(i)` and `for ref x of c` lower to this, binding the slot
+	// itself. Any `ref self` call on the container (an `add` may grow the
+	// buffer) invalidates the borrow through the ordinary rules.
+	internal func slot_ptr = (ref self { values }, int i: i >= 0 && i < self.count, out ptr T) {
+		return self.values.slot_ptr(i)
 	}
 
 	/**

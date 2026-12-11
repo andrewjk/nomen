@@ -3,4 +3,4 @@ nomen-lang: minor
 nomen: minor
 ---
 
-Feat: `for ref x of` a `List` or `StableList` borrows each element in place; writes land in it
+Feat: `for ref x of` a List, StableList, LinkedList, Tree or Graph borrows each element in place

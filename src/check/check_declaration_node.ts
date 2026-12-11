@@ -1781,15 +1781,12 @@ function element_copy_read_name(
 	if (access.access.node_type !== "access_func") return undefined;
 	const name = (access.access as AccessFunctionCallNode).name;
 	if (name !== "at_or_panic" && name !== "at_or" && name !== "at_or_null") return undefined;
-	// Only where `.at(i)` really borrows: the container exposes `slot_ptr`
-	// (StableList deliberately doesn't — its slots move on growth).
+	// Only where `.at(i)` really borrows: the container is `SlotBorrowable`.
 	const target_type = type_from_value_node(access.target, status);
 	const container = status.structs.find(
 		(s) => s.name === target_type.name || s.name === mono_type_name(target_type),
 	);
-	return container?.is_library && container.functions.some((f) => f.name === "slot_ptr")
-		? name
-		: undefined;
+	return container?.traits.includes("SlotBorrowable") ? name : undefined;
 }
 
 /**
@@ -1816,15 +1813,17 @@ export function element_slot_load(
 	const call = access.access as AccessFunctionCallNode;
 	if (call.params.length !== 1) return undefined;
 	if (call.name !== "at" && call.name !== "get_or_panic") return undefined;
-	// A library container exposing the element-borrow primitive (the
-	// List/Map monos). A user struct never opts in, whatever its methods are
-	// named: its `at` is an ordinary call.
+	// A container that conforms to the element-borrow trait: `at` needs
+	// `SlotBorrowable` (List, StableList, LinkedList, Tree, Graph) and
+	// `get_or_panic` needs `KeyBorrowable` (Map). Both traits are internal
+	// to System, so a user struct never opts in: its `at` is an ordinary
+	// call.
 	const target_type = type_from_value_node(access.target, status);
 	const container = status.structs.find(
 		(s) => s.name === target_type.name || s.name === mono_type_name(target_type),
 	);
-	if (!container?.is_library) return undefined;
-	if (!container.functions.some((f) => f.name === slot_load_primitive(call))) return undefined;
+	const trait = call.name === "at" ? "SlotBorrowable" : "KeyBorrowable";
+	if (!container?.traits.includes(trait)) return undefined;
 	return call;
 }
 

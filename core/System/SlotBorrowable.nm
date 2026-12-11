@@ -1,0 +1,14 @@
+// Trait for System containers whose elements live in numbered slots that can
+// be borrowed in place. A `ref x = xs.at(i)` binding, a `for ref x of xs`
+// loop, and the compiler's own element-read elision lower to `slot_ptr`, so
+// the binding is the slot itself rather than a copy. `slot_ptr` hands out a
+// raw address, so the trait is internal to System.
+/**
+ * A trait for containers whose elements can be borrowed in place by index
+ **/
+internal trait SlotBorrowable<T> {
+	/**
+	 * The address of the element at index `i`.
+	 **/
+	func slot_ptr = (ref self, int i, out ptr T)
+}

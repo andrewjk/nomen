@@ -225,3 +225,35 @@ Console.write("\\{total}")
 		await build_and_check_output(input, "tree_sum_recursive", "60");
 	});
 });
+
+// Tree stored its values with the int-only buffer primitives, so any other
+// element type failed to compile.
+describe("Tree<T> with non-int elements", () => {
+	for (const arch of ["c", "aarch64"] as const) {
+		test(`string and struct values (${arch})`, async () => {
+			await build_and_check_output(
+				`
+import System
+struct Point {
+	var int x
+	var int y
+}
+pub func main = () {
+	var t = Tree<string>()
+	t.add("root".copy())
+	t.add("leaf".copy())
+	var p = Tree<Point>()
+	p.add(Point(3, 4))
+	if t.length() > 1 && p.length() > 0 {
+		Console.write(t.first() + " " + t.at(1) + " \\{p.at(0).x},\\{p.at(0).y}")
+	}
+}
+`,
+				`tree_non_int_${arch}`,
+				"root leaf 3,4",
+				true,
+				{ arches: [arch], audit: true },
+			);
+		});
+	}
+});

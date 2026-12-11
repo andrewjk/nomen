@@ -1,0 +1,13 @@
+// Trait for System maps whose values can be borrowed in place by key. A
+// `ref v = m.get_or_panic(k)` binding lowers to `get_ptr`, so the binding is
+// the stored value itself rather than a copy. `get_ptr` hands out a raw
+// address, so the trait is internal to System.
+/**
+ * A trait for maps whose values can be borrowed in place by key
+ **/
+internal trait KeyBorrowable<K, V> {
+	/**
+	 * The address of the value stored under `key`.
+	 **/
+	func get_ptr = (self, K key, out ptr V)
+}

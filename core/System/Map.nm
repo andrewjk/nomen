@@ -23,7 +23,7 @@
 // to `==`, so the truncation costs nothing). The tag's low bits are the
 // hash's, so the home slot (`tag & (cap - 1)`) comes from the word too —
 // rehash and backward-shift deletion never call `key.hash()` again.
-pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable {
+pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV> {
 	/**
 	 * The number of entries in the map.
 	 **/

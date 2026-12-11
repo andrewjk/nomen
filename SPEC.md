@@ -3593,9 +3593,10 @@ fixed-length, so the slot address is stable for the loop's lifetime.
 `for ref` requires a `var` array (a `const` array is rejected) and is not
 valid for ranges.
 
-`for ref` over a `List` or `StableList` works the same way: each element is
-borrowed in place, so writes land in the list. The body can't change the
-list itself (no `push` or `set` while it is iterated):
+`for ref` over a `List`, `StableList`, `LinkedList`, `Tree` or `Graph`
+works the same way: each element is borrowed in place, so writes land in the
+container. The body can't change the container itself (no `push`, `add` or
+`set` while it is iterated):
 
 ```
 var scores = List<int>()
@@ -3606,9 +3607,9 @@ for ref s of scores {
 }
 ```
 
-Other `Enumerable` types (`LinkedList`, `Tree`, user containers) can't
-borrow their elements in place, so `for ref` over them is an error; loop
-over the indices and use `.set` to write back.
+A user `Enumerable` type can't borrow its elements in place, so `for ref`
+over one is an error; loop over the indices and write back through its own
+methods.
 
 With update clause:
 

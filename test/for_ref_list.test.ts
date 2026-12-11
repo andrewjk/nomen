@@ -1,13 +1,17 @@
+import path from "node:path";
+
 import { describe, expect, test } from "vite-plus/test";
 
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
 
-// `for ref x of xs` over a List or StableList binds each element in place —
-// a writable borrow of the slot (`ref x = xs.at(i)`) — so writes land in the
-// container, like `for ref` over an array. The loop still freezes `xs`
-// itself. An Enumerable whose elements can't be borrowed in place
-// (LinkedList, Tree, a user type) rejects `for ref`.
+// `for ref x of xs` over a System container binds each element in place —
+// a writable borrow of the slot (`ref x = xs.at(i)`, the container's
+// `SlotBorrowable` `slot_ptr`) — so writes land in the container, like
+// `for ref` over an array. The loop still freezes `xs` itself. A user
+// Enumerable can't borrow its elements in place, so it rejects `for ref`.
 
 function errors_of(src: string): string[] {
 	return parse_with_imports(src).errors.map((e) => e.message.split("\n")[0]);
@@ -79,18 +83,39 @@ pub func main = () {
 		).toEqual(["Assignment to const: p"]);
 	});
 
-	test("an Enumerable without in-place elements rejects for ref", () => {
+	test("a user Enumerable rejects for ref", () => {
 		expect(
 			errors_of(`${POINT}
+mv struct Bag: Enumerable<Point> {
+	mv List<Point> items
+	func at = (self, int i: i >= 0 && i < self.items.length, ref out Point) {
+		return self.items.at(i)
+	}
+}
 pub func main = () {
-	var ps = LinkedList<Point>()
-	for ref p of ps {
+	var l = List<Point>()
+	var b = Bag(mv l)
+	for ref p of b {
 		p.x = 1
 	}
 }
 `),
 		).toEqual([
-			"'ref' iteration isn't available for LinkedList<T>: its elements can't be borrowed in place — index explicitly (for i of 0..xs.length) and use .set to write back",
+			"'ref' iteration isn't available for Bag: its elements can't be borrowed in place — index explicitly (for i of 0..xs.length) and use .set to write back",
+		]);
+	});
+
+	test("a user container can't conform to SlotBorrowable", () => {
+		const system = get_library(path.resolve(import.meta.dirname, "../core"));
+		const input = `import System
+mv struct Bag: SlotBorrowable<int> {
+	mv List<int> items
+}
+pub func main = () {
+}
+`;
+		expect(parse(input, system).errors.map((e) => e.message)).toEqual([
+			"Can't access internal type: SlotBorrowable",
 		]);
 	});
 });
@@ -126,6 +151,53 @@ pub func main = () {
 `,
 			`for_ref_list_${arch}`,
 			"12 14 103 104 a!b!",
+			true,
+			{ arches: [arch], audit: true },
+		);
+	});
+}
+
+for (const arch of ["c", "aarch64"] as const) {
+	test(`for ref and ref bindings over LinkedList, Tree and Graph (${arch})`, async () => {
+		await build_and_check_output(
+			`
+import System
+${POINT}
+pub func main = () {
+	var ll = LinkedList<Point>()
+	ll.add(Point(1))
+	ll.add(Point(2))
+	for ref p of ll {
+		p.bump()
+	}
+	var t = Tree<string>()
+	t.add("a".copy())
+	t.add("b".copy())
+	for ref s of t {
+		s = s + "!"
+	}
+	var g = Graph<int>()
+	g.add_node(5)
+	for ref n of g {
+		n = n * 3
+	}
+	if ll.length() > 0 {
+		ref first = ll.at(0)
+		first.x = first.x + 1
+	}
+	for p of ll {
+		Console.write("\\{p.x} ")
+	}
+	for s of t {
+		Console.write(s)
+	}
+	for n of g {
+		Console.write(" \\{n}")
+	}
+}
+`,
+			`for_ref_nodes_${arch}`,
+			"12 12 a!b! 15",
 			true,
 			{ arches: [arch], audit: true },
 		);

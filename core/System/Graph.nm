@@ -8,7 +8,7 @@
  * `add_node` stores a value as node `node_length()` and `add_edge` connects two nodes. Walk a
  * node's outgoing edges with `edges_of` and `next_edge` until -1.
  **/
-pub mv struct Graph<T>: Enumerable<T> {
+pub mv struct Graph<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * Node values, by node index (internal storage).
 	 **/
@@ -98,6 +98,14 @@ pub mv struct Graph<T>: Enumerable<T> {
 	 **/
 	pub func at = (self, int idx: idx >= 0 && idx < self.node_count, ref out T) {
 		return self.values.load(idx)
+	}
+
+	// Address of node `i`'s value (INTERNAL — the element borrow primitive):
+	// `ref x = c.at(i)` and `for ref x of c` lower to this, binding the slot
+	// itself. Any `ref self` call on the container (an `add` may grow the
+	// buffer) invalidates the borrow through the ordinary rules.
+	internal func slot_ptr = (ref self { values }, int i: i >= 0 && i < self.node_count, out ptr T) {
+		return self.values.slot_ptr(i)
 	}
 
 	/**

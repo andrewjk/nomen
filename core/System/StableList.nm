@@ -30,7 +30,7 @@
 // slot is ever walked. Chunk 0 (`items`) and the directory's own slab are
 // reclaimed by the ordinary field destroy: the specialized per-element
 // destroy guards zeroed slots and frees its slab.
-pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appendable<T>, Copyable {
+pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appendable<T>, Copyable, SlotBorrowable<T> {
 	/**
 	 * The number of elements in the list.
 	 **/

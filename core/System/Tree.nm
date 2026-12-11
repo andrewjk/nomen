@@ -8,7 +8,7 @@
  * value as node `length()` (read it before adding), `set_left` / `set_right` attach children,
  * and -1 means "no node".
  **/
-pub mv struct Tree<T>: Enumerable<T> {
+pub mv struct Tree<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * Node values, by node index (internal storage).
 	 **/
@@ -34,16 +34,21 @@ pub mv struct Tree<T>: Enumerable<T> {
 	 * Store `value` as a new node with no parent or children; its index is the node count
 	 * before the call.
 	 **/
-	// Values are stored as ints (`store_int`), so T must be int-shaped.
 	pub func add = (
 		ref self { lefts, parents, rights, values },
 		mv T value,
 		out: self.count += 1
 	) {
 		const int idx = self.count
-		self.values.grow_int(idx + 1)
-		const int v = value
-		self.values.store_int(idx, v)
+		self.values.grow(idx + 1)
+		// The value arrives owned (`mv T value`): move a value-struct element
+		// that OWNS resources into the fresh slot; anything else (scalars,
+		// strings, non-owning structs) takes the copying store.
+		if T_TAKES_OWNERSHIP {
+			self.values.store_take(idx, value)
+		} else {
+			self.values.store(idx, value)
+		}
 		self.lefts.grow_int(idx + 1)
 		self.lefts.store_int(idx, -1)
 		self.rights.grow_int(idx + 1)
@@ -94,14 +99,22 @@ pub mv struct Tree<T>: Enumerable<T> {
 	 * The value of node 0. The tree must be provably non-empty.
 	 **/
 	pub func first = (self: self.count > 0, ref out T) {
-		return self.values.load_int(0)
+		return self.values.load(0)
 	}
 
 	/**
 	 * The value of node `idx`. The index must be provably within `[0, count)`.
 	 **/
 	pub func at = (self, int idx: idx >= 0 && idx < self.count, ref out T) {
-		return self.values.load_int(idx)
+		return self.values.load(idx)
+	}
+
+	// Address of node `i`'s value (INTERNAL — the element borrow primitive):
+	// `ref x = c.at(i)` and `for ref x of c` lower to this, binding the slot
+	// itself. Any `ref self` call on the container (an `add` may grow the
+	// buffer) invalidates the borrow through the ordinary rules.
+	internal func slot_ptr = (ref self { values }, int i: i >= 0 && i < self.count, out ptr T) {
+		return self.values.slot_ptr(i)
 	}
 
 	/**
