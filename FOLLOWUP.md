@@ -1305,12 +1305,13 @@ runs even when `col > 0` is false (both native backends; C evaluates it inside
 the condition's statement expression before the `&&`). Harmless for pure
 calls, wrong for calls with side effects or preconditions (an index of -1).
 
-## Global const arrays; local const arrays allocate per call
+## Local `const Array<int>` literals allocate per call
 
-A file-scope `const Array<int>` table is broken on both native backends (in
-the System library and in user programs alike), and a local
-`const Array<int> x = [...]` is heap-allocated on every call. System::Term's
-character-width tables are string literals of hex records because of this.
+A local `const Array<int> x = [...]` is heap-allocated on every call (the
+untyped `const x = [...]` is stack storage). A const literal of scalars could
+be static data, as file-scope ones now are. System::Term's character-width
+tables are hex-record strings from when file-scope `const Array<int>` tables
+didn't build; they could become `const Array<int>` globals now.
 
 ## Terminal stack: remaining gaps
 

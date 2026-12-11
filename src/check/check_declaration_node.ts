@@ -536,6 +536,24 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		) {
 			decl.type.storage_kind = "heap_array";
 		}
+		// A file-scope `const Array<int> T = [...]` is static data, exactly
+		// like `const int[] T = [...]`: a heap array needs code to build it,
+		// and file scope runs none (C emitted a malloc outside any function,
+		// aarch64 a malformed `ldr x9, [T]`). Being const, it can never be
+		// reassigned, so the static form is the same value.
+		if (
+			declaration === "const" &&
+			!in_function(status) &&
+			decl.value?.node_type === "array" &&
+			decl.type.storage_kind === "heap_array" &&
+			!decl.type.elem &&
+			!decl.type.is_view &&
+			!decl.type.is_ref &&
+			!decl.type.is_nullable_array
+		) {
+			decl.type = clone_type(decl.type);
+			decl.type.storage_kind = "stack_array";
+		}
 		if (decl.type.name) {
 			check_type_exists(decl.type, status, decl.type_start!);
 		}

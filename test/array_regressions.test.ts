@@ -444,6 +444,41 @@ pub func main = (Init init) {
 		);
 	});
 
+	// `const Array<T> X = [...]` at file scope took the heap-array path, which
+	// needs code to build it: C emitted a malloc outside any function and
+	// aarch64 a malformed `ldr x9, [X]`. It is now static data like `T[]`.
+	test("global const Array<int> and Array<string> literals", async () => {
+		const input = `
+import System
+
+const Array<int> TABLE = [3, 1, 4, 1, 5, 9]
+pub const Array<string> NAMES = ["ab", "cde"]
+
+func total = (Array<int> xs, out int) {
+	var s = 0
+	for v of xs {
+		s += v
+	}
+	return s
+}
+
+func widths = (out int) {
+	var w = 0
+	for n of NAMES {
+		w += n.length
+	}
+	return w * 100 + NAMES.length + TABLE.at_or(2, 0) * 1000
+}
+
+pub func main = () {
+	Console.write_line("\\{total(TABLE)} \\{widths()} \\{NAMES.at_or(1, "")}")
+}
+`;
+		await build_and_check_output(input, "global_const_heap_array_literals", "23 4502 cde\n", true, {
+			js: true,
+		});
+	});
+
 	// The C emission must be a PURE static initializer: no `nomen_str_dup` calls
 	// anywhere in the global's definition (they are what made the file invalid C).
 	test("C global string array initializer is static", async () => {
