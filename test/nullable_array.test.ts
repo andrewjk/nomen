@@ -52,6 +52,22 @@ pub func main = () {
 		await build_and_check_output(input, "nullable_array_coalesce", "2 4 3 3", true, opts);
 	});
 
+	test("a ?? result isn't freed when its function returns", async () => {
+		// The binding borrows the fallback: aarch64's return-path cleanup
+		// freed it (SIGTRAP), and the fallback's own free then ran twice.
+		const input = `import System
+func pick_length = (Array<int>? a, out int) {
+	const Array<int> t = [5, 6, 7]
+	const pick = a ?? t
+	return pick.length
+}
+pub func main = () {
+	Console.write_line("\\{pick_length(null)} \\{pick_length([1])}")
+}
+`;
+		await build_and_check_output(input, "nullable_array_coalesce_return", "3 1", true, opts);
+	});
+
 	test("parameters and returns", async () => {
 		const input = `import System
 func count = (Array<int>? xs, out int) {

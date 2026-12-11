@@ -1917,10 +1917,12 @@ export function emit_destroy_for_decl(
 	// TOP-LEVEL variable names only.
 	// An `Array<T>` buffer moved into an owning struct (`moved_to_owner`) is
 	// the struct's to free — the return-path walks reach it by name.
+	// A borrowing binding (`transferred_to_outer`: the result of `xs ?? fb`,
+	// a nested array's row) frees nothing.
 	if (
 		addr_offset === undefined &&
 		all_scope_frames(status).some((frame) =>
-			frame.some((d) => d.name === decl_name && d.moved_to_owner),
+			frame.some((d) => d.name === decl_name && (d.moved_to_owner || d.transferred_to_outer)),
 		)
 	) {
 		return;
