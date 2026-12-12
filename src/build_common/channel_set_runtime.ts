@@ -321,10 +321,18 @@ ${linkage}long long __nomen_select_wait_for(struct nomen_select *s, long long ms
 	long long found = -1;
 	long long deadline = ms >= 0 ? __nomen_timer_now_ms() + ms : 0;
 	int timed_out = 0;
+	// Whether this wait linked into any channel: a channel that is ready
+	// on the first scan (the common case) leaves nothing to unlink.
+	int linked = 0;
 	while (n) {
-		pthread_mutex_lock((pthread_mutex_t *)s->mu);
-		s->signalled = 0;
-		pthread_mutex_unlock((pthread_mutex_t *)s->mu);
+		// Clear the signal before a rescan (a send after this point sets it
+		// again). The first scan skips the lock: a signal left over from an
+		// earlier wait at worst costs one more scan, which clears it.
+		if (linked) {
+			pthread_mutex_lock((pthread_mutex_t *)s->mu);
+			s->signalled = 0;
+			pthread_mutex_unlock((pthread_mutex_t *)s->mu);
+		}
 		unsigned long long open = 0;
 		for (unsigned long long k = 0; k < n; k++) {
 			unsigned long long i = (s->start + k) % n;
@@ -337,6 +345,7 @@ ${linkage}long long __nomen_select_wait_for(struct nomen_select *s, long long ms
 			}
 			if (!c->closed) {
 				open++;
+				linked = 1;
 				// Link in (once) so a send or close signals this ChannelSet.
 				struct nomen_select_link *l = (struct nomen_select_link *)c->selects;
 				while (l && l->sel != s) l = l->next;
@@ -379,7 +388,7 @@ ${linkage}long long __nomen_select_wait_for(struct nomen_select *s, long long ms
 		}
 	}
 	// Unlink from every channel: a ChannelSet is only linked while it waits.
-	for (unsigned long long i = 0; i < n; i++) {
+	for (unsigned long long i = 0; linked && i < n; i++) {
 		struct nomen_channel_hdr *c = chans[i];
 		pthread_mutex_lock((pthread_mutex_t *)c->mu);
 		struct nomen_select_link **p = (struct nomen_select_link **)&c->selects;
