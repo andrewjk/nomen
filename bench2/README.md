@@ -35,11 +35,6 @@ prints the tables below.
   - `levenshtein` reads its words from upstream's `input.txt` instead of
     taking them as arguments, because `Init` holds at most 16 arguments.
     The read is inside the timed run.
-  - `levenshtein` uses its two rows alternately rather than swapping them.
-    Swapping two arrays through a `mv` temporary double-frees today (see
-    FOLLOWUP.md).
-  - `levenshtein` guards each cell so the checker can prove every index.
-    The guard always holds.
   - Costs are `int` (64-bit). Upstream's Rust and Zig use `u32` and Go uses
     `int`.
 
@@ -55,37 +50,59 @@ Wall time, mean ± stddev in ms:
 
 | Benchmark   | Nomen (aarch64) |   Nomen (C) |           Go |         Zig |        Rust | Nomen ÷ fastest other |
 | ----------- | --------------: | ----------: | -----------: | ----------: | ----------: | --------------------: |
-| fibonacci   |     897.5 ± 0.9 | 448.4 ± 2.1 |  686.6 ± 3.1 | 462.0 ± 1.2 | 447.9 ± 0.7 |                  1.00 |
-| loops       |   3518.2 ± 35.6 | 581.5 ± 1.5 | 1922.2 ± 4.9 | 592.7 ± 0.7 | 579.8 ± 1.1 |                  1.00 |
-| levenshtein |    1214.2 ± 0.5 | 1412 ± 492¹ | 1082.1 ± 1.9 | 500.6 ± 4.7 |  531.7 ± 32 |                  2.43 |
-| hello-world |       1.7 ± 0.0 |   1.5 ± 0.0 |    2.1 ± 0.0 |   1.4 ± 0.0 |   1.7 ± 0.0 |                  1.04 |
-
-¹ Bimodal: the best run was 1173 ms, and an occasional run takes twice as
-long, probably one scheduled on an efficiency core.
+| fibonacci   |    883.4 ± 10.1 | 439.7 ± 5.3 |  686.7 ± 3.8 | 450.1 ± 1.2 | 435.9 ± 1.1 |                  1.01 |
+| loops       |    3442.7 ± 5.4 | 581.8 ± 1.0 | 1925.8 ± 2.1 | 593.2 ± 1.6 | 579.7 ± 1.0 |                  1.00 |
+| levenshtein |    1119.8 ± 2.0 | 512.2 ± 1.2 | 1080.4 ± 2.1 | 495.1 ± 1.4 |  535.7 ± 42 |                  1.03 |
+| hello-world |       1.6 ± 0.1 |   1.5 ± 0.0 |    2.1 ± 0.0 |   1.4 ± 0.0 |   1.7 ± 0.0 |                  1.06 |
 
 Peak resident memory, MB:
 
 | Benchmark   | Nomen (aarch64) | Nomen (C) |  Go | Zig | Rust |
 | ----------- | --------------: | --------: | --: | --: | ---: |
 | fibonacci   |             1.6 |       1.6 | 4.0 | 1.7 |  1.7 |
-| loops       |             1.7 |       1.7 | 4.1 | 1.7 |  1.7 |
-| levenshtein |             6.0 |       6.3 | 9.2 | 1.9 |  2.3 |
+| loops       |             1.7 |       1.7 | 4.0 | 1.7 |  1.7 |
+| levenshtein |             6.0 |       6.4 | 9.4 | 1.9 |  2.3 |
 | hello-world |             1.6 |       1.6 | 4.1 | 1.6 |  1.7 |
 
 ## Reading it
 
-- **C backend**: Nomen ties Rust and Zig on fibonacci and loops (clang does
-  the work, as LLVM does for them) and beats Go on both. Startup is level
-  with Zig and Rust.
-- **levenshtein is the gap**: 2.4× behind Zig and Rust on the C backend
-  (best run against best run). What it isn't: `string.at` is a plain byte
-  load, and the array accessors inline. Switching the rows to `int32` (as
-  upstream's `u32`) gains only 18%: with `int` elements a store could alias
-  the arrays' `length` fields, so clang reloads them. The rest needs a
-  profile.
-- **aarch64 backend**: 2× behind on fibonacci and 6× behind on loops: these
-  are the kernels where an optimizing backend (clang, LLVM, Zig's) earns
-  the most over Nomen's own code generator. Its levenshtein is within 3% of
-  the C backend's best run, and steadier.
+- **C backend**: within 3% of the fastest of Go, Zig and Rust on all three
+  compute benchmarks (clang does the work, as LLVM does for Rust and Zig),
+  ahead of Go on all three, and level with Zig and Rust on startup.
+- **levenshtein** was 2.4× behind in the first version of this port. That
+  version proved its indexes with a guard on every cell and alternated its
+  rows through a helper that took them as parameters, so clang reloaded
+  both rows' lengths and data pointers on every cell. Three compiler fixes
+  let it be written the way the other languages write it:
+  - swapping two arrays through a `mv` temporary no longer double-frees;
+  - an array's length contract proves indexes through a named length
+    (`const len = m + 1`, `Array.with(0, len)`, `for i of 1..len`);
+  - a `const` defined as `x + k` bounds a range loop by its definition, so
+    `s1.at(i - 1)` proves with `i < len`.
+- **aarch64 backend**: 2× behind on fibonacci and levenshtein and 6× behind
+  on loops: the kernels where an optimizing backend earns the most over
+  Nomen's own code generator. The levenshtein profile below shows where.
 - **Memory**: Nomen's levenshtein peaks at 6 MB, against 1.9 to 2.3 MB for
   Zig and Rust; not yet looked into.
+
+## Profile: the aarch64 levenshtein loop
+
+The inner loop is about 30 instructions per cell against clang's 13. Each
+change below was made by hand to the generated assembly, relinked and
+timed (best of 10), each building on the one before:
+
+| Change                                                                      |    Time |
+| --------------------------------------------------------------------------- | ------: |
+| Nomen's aarch64 code as generated                                           | 1.117 s |
+| loop test in registers (it went through a stack push and pop)               | 1.087 s |
+| carry `curr[i - 1]` in a register instead of reloading what was just stored | 0.916 s |
+| also carry `prev[i]` as the next cell's `prev[i - 1]`                       | 0.904 s |
+| also `csel`/`cset` for the minimum and the cost, instead of branches        | 0.633 s |
+| clang -O3 (C backend)                                                       | 0.512 s |
+
+The cell depends on its left neighbour, so the store and reload of
+`curr[i - 1]` sat on the critical path every iteration. Branch-free
+selects made it 16% _slower_ while that reload was still there (the
+branches predict well on this input), and 30% faster once it was gone.
+The rest of clang's lead is post-increment addressing and one fewer
+compare per cell.

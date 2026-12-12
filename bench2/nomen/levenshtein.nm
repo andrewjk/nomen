@@ -22,59 +22,40 @@ func levenshtein = (string a, string b, out int) {
 	return distance(a, b)
 }
 
-// One row of the Wagner-Fischer table: curr from prev, for column j + 1.
-// The per-cell guard lets the checker prove every index; it always holds.
-func row = (string s1, char c2, int j, Array<int> prev, ref Array<int> curr) {
-	if curr.length > 0 {
-		curr.set(0, j + 1)
+// Wagner-Fischer with two rows of m + 1 costs, swapped after each column.
+func distance = (string s1, string s2, out int) {
+	const m = s1.length
+	const len = m + 1
+	var prev = Array<int>.with(0, len)
+	var curr = Array<int>.with(0, len)
+	for i of 0..len {
+		prev.set(i, i)
 	}
-	for i of 0..s1.length {
-		const k = i + 1
-		if k < prev.length && k < curr.length && i < prev.length && i < curr.length {
+	for j of 1..s2.length + 1 {
+		curr.set(0, j)
+		const c2 = s2.at(j - 1)
+		for i of 1..len {
 			var cost = 1
-			if s1.at(i) == c2 {
+			if s1.at(i - 1) == c2 {
 				cost = 0
 			}
-			var best = prev.at(k) + 1
-			const insertion = curr.at(i) + 1
+			var best = prev.at(i) + 1
+			const insertion = curr.at(i - 1) + 1
 			if insertion < best {
 				best = insertion
 			}
-			const substitution = prev.at(i) + cost
+			const substitution = prev.at(i - 1) + cost
 			if substitution < best {
 				best = substitution
 			}
-			curr.set(k, best)
+			curr.set(i, best)
 		}
+		const t = mv prev
+		prev = mv curr
+		curr = mv t
 	}
-}
-
-// Two rows of m + 1 costs, used alternately (the other languages swap them).
-func distance = (string s1, string s2, out int) {
-	var a = Array<int>.with(0, s1.length + 1)
-	var b = Array<int>.with(0, s1.length + 1)
-	for i of 0..a.length {
-		a.set(i, i)
-	}
-	for j of 0..s2.length {
-		const c2 = s2.at(j)
-		if j % 2 == 0 {
-			row(s1, c2, j, a, ref b)
-		} else {
-			row(s1, c2, j, b, ref a)
-		}
-	}
-	const last = s1.length
-	if s2.length % 2 == 1 {
-		if last < b.length {
-			return b.at(last)
-		}
-		return 0
-	}
-	if last < a.length {
-		return a.at(last)
-	}
-	return 0
+	// prev is reassigned in the loop, so its length isn't known here.
+	return prev.at_or(m, 0)
 }
 
 pub func main = (Init init) {
