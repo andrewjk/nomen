@@ -295,6 +295,7 @@ static void __nomen_fiber_park_on_future(struct nomen_future *f, int join);
 static void __nomen_fiber_wake_waiters(struct nomen_fiber *w);
 static void __nomen_cancel_wake_tree(unsigned long long *cell);
 static void __nomen_fiber_coop_drain(void);
+static int __nomen_fiber_help(void);
 // Tentative; the fiber header defines it with an initializer.
 static int __nomen_fiber_coop;
 // Non-fiber threads currently committed to a blocking wait (the condvar
@@ -335,6 +336,16 @@ static __attribute__((noinline)) void __nomen_future_wait_mode(struct nomen_futu
 			pthread_mutex_unlock(&f->mu);
 			__nomen_cwait_remove(&_cw);
 			return;
+		}
+		// Run a queued coroutine here rather than sleep (usually the very
+		// task this waits on): see __nomen_fiber_help.
+		// Only when one is queued: the lock is let go, so the loop must
+		// recheck done (a completion in that gap signalled no one).
+		if (__nomen_fiber_pending()) {
+			pthread_mutex_unlock(&f->mu);
+			__nomen_fiber_help();
+			pthread_mutex_lock(&f->mu);
+			continue;
 		}
 		// Block-forever commit: publish the waiter (the worker-side check
 		// needs it), then let the detector judge the whole runtime. The
@@ -979,6 +990,16 @@ static __attribute__((noinline)) int __nomen_fiber_waitq_park(struct nomen_fiber
 		// nursery join's grace period while the block exit tears the
 		// channel down under the still-blocked task.
 		if (__nomen_cancelled()) return 0;
+		// Run a queued coroutine here rather than sleep (often the one
+		// that will satisfy this wait): see __nomen_fiber_help. The caller
+		// rechecks its predicate on a 1 (the lock was let go: a send in that
+		// gap signalled no one), so this runs only when one is queued.
+		if (__nomen_fiber_pending()) {
+			pthread_mutex_unlock((pthread_mutex_t *)mu);
+			__nomen_fiber_help();
+			pthread_mutex_lock((pthread_mutex_t *)mu);
+			return __nomen_cancelled() ? 0 : 1;
+		}
 		struct timespec ts;
 		clock_gettime(CLOCK_REALTIME, &ts);
 		ts.tv_nsec += 100 * 1000 * 1000;
@@ -1059,6 +1080,23 @@ static void __nomen_fiber_drain_all(void) {
 }
 static void __nomen_fiber_coop_drain(void) {
 	__nomen_fiber_drain_all();
+}
+// A plain thread about to block (a channel wait, a task result, a nursery
+// join) runs one queued coroutine itself first, then rechecks what it waits
+// for. The coroutine it waits on is usually the one just queued (it was
+// spawned or woken by this thread), so the handoff stays on this thread
+// instead of paying two cross-thread wakes (an idle worker's, then this
+// thread's). 1 when it ran one. The coroutine runs until it suspends; the
+// thread's own cancellation cell is restored after.
+static int __nomen_fiber_help(void) {
+	if (__nomen_current_fiber) return 0;
+	struct nomen_fiber *f = __nomen_runq_pop_global();
+	if (!f) return 0;
+	unsigned long long *flag = __nomen_current_cancel_flag;
+	__nomen_fiber_run_here(f);
+	__nomen_current_fiber = NULL;
+	__nomen_current_cancel_flag = flag;
+	return 1;
 }
 static __attribute__((noinline)) int __nomen_fiber_is_active(void) {
 	return __nomen_current_fiber != NULL;
