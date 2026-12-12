@@ -346,8 +346,8 @@ static void *__nomen_pool_worker(void *arg) {
 	// steal bookkeeping on this stack. The worker loop never runs on a
 	// coroutine stack, so these thread-locals are safe to touch here.
 	int self = (int)(intptr_t)arg;
-	unsigned long seen[NOMEN_RUNQ_MAX];
-	for (int i = 0; i < NOMEN_RUNQ_MAX; i++) seen[i] = (unsigned long)-1;
+	unsigned long long seen[NOMEN_RUNQ_MAX];
+	for (int i = 0; i < NOMEN_RUNQ_MAX; i++) seen[i] = (unsigned long long)-1;
 	__nomen_worker_index = self;
 	__nomen_steal_seen = seen;
 	int watch = 0;  // watch periods left while this worker is the watcher
