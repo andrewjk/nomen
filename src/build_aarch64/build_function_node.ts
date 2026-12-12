@@ -338,6 +338,14 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	const old_code = status.code;
 	const old_local_data_labels = status.local_data_labels;
 	status.local_data_labels = undefined;
+	// The pooled data too, for a nested function (a lambda in the body): it
+	// flushes its own data into its text, which must not carry the enclosing
+	// function's pending data — that is renamed (rename_local_data_labels)
+	// only when the enclosing function finishes. A top-level function keeps
+	// flushing whatever is pending (constructors built outside this pool
+	// into it).
+	const old_function_data = is_nested ? status.function_data : undefined;
+	if (is_nested) status.function_data = undefined;
 	status.code = "";
 
 	// A `view T` return is a (ptr, len) pair in x0/x1 — never a sret struct,
@@ -1638,8 +1646,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	if (is_nested) {
 		if (status.function_data) {
 			emit_asm(status, status.function_data);
-			status.function_data = undefined;
 		}
+		status.function_data = old_function_data;
 		if (!status.nested_functions) status.nested_functions = "";
 		status.nested_functions += status.code;
 		status.code = old_code;
