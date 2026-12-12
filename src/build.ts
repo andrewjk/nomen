@@ -31,6 +31,7 @@ import {
 } from "./build_aarch64/asm_load_cse.ts";
 import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
+import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
 import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
 import { rotate_loops_lines } from "./build_aarch64/asm_loop_rotate.ts";
 import {
@@ -1020,6 +1021,10 @@ export default function build(
 		// asm_branch_cinc.ts): a counting `if` no longer mispredicts. After
 		// zero_branch, whose cbz/tbz forms it also takes.
 		step(branch_cinc_lines);
+		// Loop-carried store forwarding — a load of the element the previous
+		// iteration stored reads a register instead (see asm_loop_carry.ts).
+		// After branch_cinc, whose selects leave loop bodies straight-line.
+		step(loop_carry_lines);
 		step(drop_leaf_frames_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one
