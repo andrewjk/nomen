@@ -1,0 +1,23 @@
+import System
+
+// bddicken/languages loops: 10k x 100k nested loop summing j % u into an
+// int32 array, plus a random offset; prints one element.
+pub func main = (Init init) {
+	const u = parse_int(init.args.at(1)) as int32
+	if u == 0 {
+		panic("the divisor must not be 0")
+	}
+	var rng = Random()
+	const r = rng.below(10000) as int
+	if r < 0 || r >= 10000 {
+		panic("random index out of range")
+	}
+	var int32[10000] a
+	for i of 0..10000 {
+		for j of 0..100000 {
+			a.set(i, a.at(i) + (j as int32) % u)
+		}
+		a.set(i, a.at(i) + r as int32)
+	}
+	Console.write_line("\{a.at(r)}")
+}

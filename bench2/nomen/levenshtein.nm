@@ -1,0 +1,107 @@
+import System
+import System::Stream
+
+// bddicken/languages levenshtein: the distance between every ordered pair
+// of words (Wagner-Fischer, two rows), reporting the count and the minimum.
+// The other languages take the words as arguments; `Init` holds at most 16,
+// so this reads the same input.txt, whose path is the one argument.
+func levenshtein = (string a, string b, out int) {
+	if a == b {
+		return 0
+	}
+	if a.length == 0 {
+		return b.length
+	}
+	if b.length == 0 {
+		return a.length
+	}
+	// The shorter string indexes the rows.
+	if a.length > b.length {
+		return distance(b, a)
+	}
+	return distance(a, b)
+}
+
+// One row of the Wagner-Fischer table: curr from prev, for column j + 1.
+// The per-cell guard lets the checker prove every index; it always holds.
+func row = (string s1, char c2, int j, Array<int> prev, ref Array<int> curr) {
+	if curr.length > 0 {
+		curr.set(0, j + 1)
+	}
+	for i of 0..s1.length {
+		const k = i + 1
+		if k < prev.length && k < curr.length && i < prev.length && i < curr.length {
+			var cost = 1
+			if s1.at(i) == c2 {
+				cost = 0
+			}
+			var best = prev.at(k) + 1
+			const insertion = curr.at(i) + 1
+			if insertion < best {
+				best = insertion
+			}
+			const substitution = prev.at(i) + cost
+			if substitution < best {
+				best = substitution
+			}
+			curr.set(k, best)
+		}
+	}
+}
+
+// Two rows of m + 1 costs, used alternately (the other languages swap them).
+func distance = (string s1, string s2, out int) {
+	var a = Array<int>.with(0, s1.length + 1)
+	var b = Array<int>.with(0, s1.length + 1)
+	for i of 0..a.length {
+		a.set(i, i)
+	}
+	for j of 0..s2.length {
+		const c2 = s2.at(j)
+		if j % 2 == 0 {
+			row(s1, c2, j, a, ref b)
+		} else {
+			row(s1, c2, j, b, ref a)
+		}
+	}
+	const last = s1.length
+	if s2.length % 2 == 1 {
+		if last < b.length {
+			return b.at(last)
+		}
+		return 0
+	}
+	if last < a.length {
+		return a.at(last)
+	}
+	return 0
+}
+
+pub func main = (Init init) {
+	const text = File.read_all(init.args.at(1)) !! ""
+	// Split on runs of whitespace, as the shell does for the other languages.
+	var words = List<string>()
+	for line of text.split("\n") {
+		for word of line.split(" ") {
+			const w = word.trim()
+			if w.length > 0 {
+				words.push(w.copy())
+			}
+		}
+	}
+	var min_d = -1
+	var times = 0
+	for i of 0..words.length {
+		for j of 0..words.length {
+			if i != j {
+				const d = levenshtein(words.at(i), words.at(j))
+				if min_d == -1 || d < min_d {
+					min_d = d
+				}
+				times += 1
+			}
+		}
+	}
+	Console.write_line("times: \{times}")
+	Console.write_line("min_distance: \{min_d}")
+}

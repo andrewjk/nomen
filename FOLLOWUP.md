@@ -1315,3 +1315,21 @@ substitution, and the local's scope-exit destroy never gets registered).
 Related: without the guard, `const x = mv string_param` double-frees on C but
 not on aarch64, so the backends disagree on who frees a moved string
 parameter.
+
+## Swapping two arrays through a `mv` temporary double-frees
+
+```
+var prev = Array<int>.with(1, n)
+var curr = Array<int>.with(2, n)
+const t = mv prev
+prev = mv curr
+curr = mv t
+```
+
+traps (exit 133) on both C and aarch64. The C shows why: `const t = mv prev`
+copies the pointer but leaves `prev` set, so `prev = mv curr` frees the
+buffer `t` still points to (and `curr = mv t` then frees `curr`'s old value,
+which is now `prev`). The checker accepts the program. The second and third
+lines do null their source (`curr = NULL`, `t = NULL`); only the declaration
+form misses it. Found porting levenshtein for bench2/, which alternates its
+two rows by parity instead.

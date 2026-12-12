@@ -1,0 +1,21 @@
+import System
+
+// bddicken/languages fibonacci: sum fib(i) for i in 0..n, naive recursion.
+func fibonacci = (int n, out int) {
+	if n == 0 {
+		return 0
+	}
+	if n == 1 {
+		return 1
+	}
+	return fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+pub func main = (Init init) {
+	const u = parse_int(init.args.at(1))
+	var r = 0
+	for i of 0..u {
+		r += fibonacci(i)
+	}
+	Console.write_line("\{r}")
+}
