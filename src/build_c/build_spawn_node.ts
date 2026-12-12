@@ -823,7 +823,59 @@ export const FIBER_HEADER = `
 #include <stddef.h>
 #include <stdlib.h>
 enum { NOMEN_FIBER_READY, NOMEN_FIBER_RUNNING, NOMEN_FIBER_PARKED, NOMEN_FIBER_DONE };
+// On arm64 (clang) a fiber switch saves and restores the callee-saved
+// registers itself: swapcontext also swaps the signal mask, a syscall on
+// every switch (about a microsecond each way on macOS). Elsewhere it stays
+// ucontext.
+#if defined(__aarch64__) && defined(__clang__)
+#define NOMEN_FIBER_ASM_SWITCH 1
+// 21 saved words: x19-x28, x29 (FP), x30 (LR), SP, and d8-d15.
+typedef struct { void *regs[21]; } nomen_fiber_ctx;
+// Save the current context into *from, restore *to, and return into it
+// (ret branches through the restored LR).
+__attribute__((naked, noinline)) static void __nomen_fiber_switch(nomen_fiber_ctx *from, nomen_fiber_ctx *to) {
+	__asm__ volatile(
+		"stp x19, x20, [x0, #0]\\n\\t"
+		"stp x21, x22, [x0, #16]\\n\\t"
+		"stp x23, x24, [x0, #32]\\n\\t"
+		"stp x25, x26, [x0, #48]\\n\\t"
+		"stp x27, x28, [x0, #64]\\n\\t"
+		"stp x29, x30, [x0, #80]\\n\\t"
+		"mov x2, sp\\n\\t"
+		"str x2, [x0, #96]\\n\\t"
+		"stp d8, d9, [x0, #104]\\n\\t"
+		"stp d10, d11, [x0, #120]\\n\\t"
+		"stp d12, d13, [x0, #136]\\n\\t"
+		"stp d14, d15, [x0, #152]\\n\\t"
+		"ldp x19, x20, [x1, #0]\\n\\t"
+		"ldp x21, x22, [x1, #16]\\n\\t"
+		"ldp x23, x24, [x1, #32]\\n\\t"
+		"ldp x25, x26, [x1, #48]\\n\\t"
+		"ldp x27, x28, [x1, #64]\\n\\t"
+		"ldp x29, x30, [x1, #80]\\n\\t"
+		"ldp d8, d9, [x1, #104]\\n\\t"
+		"ldp d10, d11, [x1, #120]\\n\\t"
+		"ldp d12, d13, [x1, #136]\\n\\t"
+		"ldp d14, d15, [x1, #152]\\n\\t"
+		"ldr x2, [x1, #96]\\n\\t"
+		"mov sp, x2\\n\\t"
+		"ret\\n\\t"
+	);
+}
+// First entry into a fiber: the spawn built a frame holding the fiber at
+// [sp] and the body function at [sp, #8]. Never returns.
+__attribute__((naked, noinline)) static void __nomen_fiber_start(void) {
+	__asm__ volatile(
+		"ldp x0, x1, [sp]\\n\\t"
+		"blr x1\\n\\t"
+		"brk #1\\n\\t"
+	);
+}
+#define NOMEN_FIBER_SWAP(from, to) __nomen_fiber_switch((from), (to))
+#else
 typedef ucontext_t nomen_fiber_ctx;
+#define NOMEN_FIBER_SWAP(from, to) swapcontext((from), (to))
+#endif
 struct nomen_fiber {
 	nomen_fiber_ctx ctx;
 	void *stack;
@@ -873,7 +925,7 @@ ${fiber_runqueue_runtime("static ")}${cancel_wake_runtime()}${cancel_watch_dog()
 // entry trampoline; the runner frees DONE fibers when it observes them).
 static __attribute__((noinline)) void __nomen_fiber_pause(void) {
 	struct nomen_fiber *self = __nomen_current_fiber;
-	swapcontext(&self->ctx, __nomen_fiber_ret);
+	NOMEN_FIBER_SWAP(&self->ctx, __nomen_fiber_ret);
 }
 // Pause for a wait that cancellation interrupts. The caller has just set
 // PARKED; a cancel that set the flag before that saw no parked fiber to wake,
@@ -943,7 +995,7 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	// tasks since this fiber last ran, so the trampoline's entry-time values
 	// are long gone (and a stale NULL would hide cancellation).
 	__nomen_current_cancel_flag = f->owning_future ? f->owning_future->cancel_flag : NULL;
-	swapcontext(&ret, &f->ctx);
+	NOMEN_FIBER_SWAP(&ret, &f->ctx);
 	__nomen_current_fiber = NULL;
 	// Read DONE before releasing the fiber: once on_worker clears, another
 	// worker may resume (and finish and free) it. Only the fiber itself sets
@@ -965,12 +1017,14 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	}
 	__atomic_fetch_sub(&__nomen_pool_busy, 1, __ATOMIC_SEQ_CST);
 }
-static void __nomen_fiber_entry(uint32_t lo, uint32_t hi) {
-	struct nomen_fiber *self = (struct nomen_fiber *)(((uintptr_t)hi << 32) | (uintptr_t)lo);
+static void __nomen_fiber_body(struct nomen_fiber *self) {
 	__nomen_current_fiber = self;
 	((void (*)(struct nomen_closure *))self->task->code)(self->task);
 	self->state = NOMEN_FIBER_DONE;
 	__nomen_fiber_pause();
+}
+static void __nomen_fiber_entry(uint32_t lo, uint32_t hi) {
+	__nomen_fiber_body((struct nomen_fiber *)(((uintptr_t)hi << 32) | (uintptr_t)lo));
 }
 // Park the current fiber on a primitive's wait queue. The caller holds the
 // primitive's mutex (*mu) and has just checked its predicate false. The
@@ -1122,6 +1176,20 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->owning_future = future;
 	if (future) future->owning_fiber = f;
 	f->stack = __nomen_stack_alloc(&f->stack_unguarded);
+#ifdef NOMEN_FIBER_ASM_SWITCH
+	// Build the first frame: 16-byte-aligned top holding the fiber and the
+	// body function (__nomen_fiber_start loads both), zeroed callee-saved
+	// registers, FP = 0 (ends backtraces), LR = the start stub.
+	{
+		uintptr_t sp = ((uintptr_t)f->stack + __nomen_fiber_stack_size) & ~(uintptr_t)15;
+		sp -= 16;
+		((void **)sp)[0] = f;
+		((void **)sp)[1] = (void *)__nomen_fiber_body;
+		for (int i = 0; i < 21; i++) f->ctx.regs[i] = 0;
+		f->ctx.regs[11] = (void *)__nomen_fiber_start;
+		f->ctx.regs[12] = (void *)sp;
+	}
+#else
 	// Initialize and make the context IN PLACE: uc_mcontext may point into
 	// the ucontext itself, so copying one by value would dangle it.
 	getcontext(&f->ctx);
@@ -1134,6 +1202,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->ctx.uc_link = NULL;
 	uintptr_t fp = (uintptr_t)f;
 	makecontext(&f->ctx, (void (*)(void))__nomen_fiber_entry, 2, (uint32_t)fp, (uint32_t)(fp >> 32));
+#endif
 	__nomen_stack_stamp(f->stack, f->stack_unguarded);
 	// Join the all-fibers registry (deadlock dump) before first schedule.
 	pthread_mutex_lock(&__nomen_fq_mu);
