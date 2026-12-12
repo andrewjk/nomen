@@ -79,9 +79,10 @@ Peak resident memory, MB:
     (`const len = m + 1`, `Array.with(0, len)`, `for i of 1..len`);
   - a `const` defined as `x + k` bounds a range loop by its definition, so
     `s1.at(i - 1)` proves with `i < len`.
-- **aarch64 backend**: 2× behind on fibonacci and levenshtein and 6× behind
-  on loops: the kernels where an optimizing backend earns the most over
-  Nomen's own code generator. The levenshtein profile below shows where.
+- **aarch64 backend**: 2× behind on fibonacci and 6× behind on loops: the
+  kernels where an optimizing backend earns the most over Nomen's own code
+  generator. Its levenshtein was 2× behind too; the profile below shows
+  why, and the compiler changes that followed it.
 - **Memory**: Nomen's levenshtein peaks at 6 MB, against 1.9 to 2.3 MB for
   Zig and Rust; not yet looked into.
 
@@ -106,3 +107,20 @@ selects made it 16% _slower_ while that reload was still there (the
 branches predict well on this input), and 30% faster once it was gone.
 The rest of clang's lead is post-increment addressing and one fewer
 compare per cell.
+
+The compiler now makes three of these changes itself (all aarch64 release
+passes):
+
+- `asm_push_pop.ts`: a value pushed and popped on a straight line becomes a
+  register move (the loop test);
+- `asm_branch_cinc.ts`: a branch around one register move becomes `csel`
+  (or `csinc` for `#1`);
+- `asm_loop_carry.ts`: in a straight-line rotated loop, a load of the
+  element the previous iteration stored reads a register instead.
+
+Carrying `prev[i]` is left out: that needs the two rows proven distinct,
+and it was worth only 1% by hand. With the three passes the generated loop
+took 0.660 s against 1.130 s for the previous compiler, timed side by side
+in one session (the C backend took 0.546 s in the same session; the
+machine was busier than for the tables above, so compare within the
+session). The full tables above predate these passes.
