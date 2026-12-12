@@ -42,6 +42,7 @@ import {
 import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_functions.ts";
+import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
@@ -933,6 +934,10 @@ export default function build(
 		// test plus the back-edge `b` (see asm_loop_rotate.ts). After the
 		// inversion, which simplifies the exit tests it keys on.
 		step(rotate_loops_lines);
+		// Push/pop forwarding — a value pushed and popped on a straight line
+		// becomes a register move (see asm_push_pop.ts). After rotation,
+		// which copies the range loop's stack-staged test into the body.
+		step(push_pop_forward_lines);
 		// A second forwarding round: the dead-move, FP-DCE and rotation
 		// passes above leave store/reload pairs adjacent that were not when
 		// the first round ran.
