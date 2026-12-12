@@ -108,6 +108,13 @@ pub mv struct Channel<T> {
 	// each one. The layout through here is read by the ChannelSet runtime
 	// (src/build_common/channel_set_runtime.ts) — keep the field order.
 	internal var uint64 selects = 0
+	/**
+	 * Runtime handle (internal).
+	 **/
+	// One queue node kept for reuse (swapped atomically, no lock): a receive
+	// leaves its node here and the next send takes it, so a channel that
+	// never holds more than one message at a time stops allocating.
+	internal var uint64 spare = 0
 
 	/**
 	 * An empty, unbounded channel.
@@ -162,6 +169,7 @@ pub mv struct Channel<T> {
 				self->count = 0;
 				self->send_waiters = 0;
 				self->selects = 0;
+				self->spare = 0;
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -190,6 +198,7 @@ pub mv struct Channel<T> {
 				str xzr, [x19, #64]       // count
 				str xzr, [x19, #80]       // send_waiters
 				str xzr, [x19, #88]       // selects
+				str xzr, [x19, #96]       // spare
 			}
 		}
 	}
@@ -205,7 +214,9 @@ pub mv struct Channel<T> {
 			#raw {
 				// The payload area is sized for T (at least the two-word default).
 				size_t _bytes = sizeof(T) > sizeof(unsigned long long[2]) ? sizeof(T) : sizeof(unsigned long long[2]);
-				struct nomen_channel_node *n = (struct nomen_channel_node *)malloc(
+				struct nomen_channel_node *n = (struct nomen_channel_node *)__atomic_exchange_n(
+					&self->spare, 0, __ATOMIC_ACQUIRE);
+				if (!n) n = (struct nomen_channel_node *)malloc(
 					sizeof(struct nomen_channel_node *) + _bytes);
 				memset(n->value, 0, _bytes);
 				T _v = value;
@@ -269,8 +280,12 @@ pub mv struct Channel<T> {
 				mov x2, #0                // one-word payload: second word is zero
 				1:
 				stp x1, x2, [sp, #0]
+				add x9, x19, #96          // reuse the spare node, if any
+				swpal xzr, x0, [x9]
+				cbnz x0, 20f
 				mov x0, #24               // node = { next, value[2] }
 				bl _malloc
+				20:
 				str x0, [sp, #16]         // save node across the copy call
 				mov x9, #T_FAT
 				cmp x9, #0
@@ -296,9 +311,13 @@ pub mv struct Channel<T> {
 				5:
 				// Value struct: byte-copy T_SIZE bytes from its address.
 				str x1, [sp, #0]          // source address
+				add x9, x19, #96          // reuse the spare node, if any
+				swpal xzr, x0, [x9]
+				cbnz x0, 21f
 				mov x0, #T_SIZE
 				add x0, x0, #8            // next + payload
 				bl _malloc
+				21:
 				str x0, [sp, #16]
 				add x0, x0, #8            // dest = node->value
 				ldr x1, [sp, #0]
@@ -562,7 +581,10 @@ pub mv struct Channel<T> {
 				struct nomen_channel_node *n = (struct nomen_channel_node *)node;
 				T _r;
 				memcpy(&_r, n->value, sizeof(T));
-				free(n);
+				// Keep the node for the next send; free the one it replaces.
+				n = (struct nomen_channel_node *)__atomic_exchange_n(
+					&self->spare, (unsigned long long)n, __ATOMIC_RELEASE);
+				if (n) free(n);
 				return _r;
 			}
 		}
@@ -582,14 +604,23 @@ pub mv struct Channel<T> {
 				add x1, x1, #8            // src = node->value
 				mov x2, #T_SIZE
 				bl _memcpy
-				ldr x0, [sp, #8]          // node
+				ldr x0, [sp, #8]          // node: keep it for the next send
+				add x9, x19, #96
+				swpal x0, x10, [x9]       // x10 = the spare it replaces
+				mov x0, x10
+				cbz x0, 4f
 				bl _free
 				b 4f
 				6:
 				ldp x0, x2, [x1, #8]      // payload words
 				stp x0, x2, [sp, #-16]!   // push payload
-				mov x0, x1                // x0 = node (for free) — the payload moved out
+				mov x0, x1                // x0 = node — the payload moved out
+				add x9, x19, #96          // keep it for the next send
+				swpal x0, x10, [x9]       // x10 = the spare it replaces
+				mov x0, x10
+				cbz x0, 22f
 				bl _free
+				22:
 				ldp x0, x1, [sp], #16     // pop payload → x0/x1 (return)
 				4:
 				ldr x8, [sp], #16         // restore the result buffer
@@ -663,6 +694,8 @@ pub mv struct Channel<T> {
 						free(n);
 						n = next;
 					}
+					if (self->spare) free((void *)self->spare);
+					self->spare = 0;
 					pthread_mutex_destroy((pthread_mutex_t *)self->mu);
 					pthread_cond_destroy((pthread_cond_t *)self->not_empty_cv);
 					pthread_cond_destroy((pthread_cond_t *)self->not_full_cv);
@@ -737,7 +770,10 @@ pub mv struct Channel<T> {
 				bl _pthread_cond_destroy
 				ldr x0, [x19, #72]
 				bl _pthread_cond_destroy
-				// Free mutex and condvar allocations
+				// Free mutex and condvar allocations, and the spare node
+				ldr x0, [x19, #96]
+				bl _free                  // free(NULL) is a no-op
+				str xzr, [x19, #96]
 				ldr x0, [x19, #8]
 				bl _free
 				ldr x0, [x19, #16]
