@@ -64,10 +64,11 @@ import {
 	closure_env_layout_a64,
 	emit_descriptor_address,
 	emit_env_free_a64,
+	frame_closures_a64,
 	materialize_lambda_descriptor_a64,
 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
-import { emit_var_address } from "./utils/stack_var.ts";
+import { allocate_stack_space, emit_var_address } from "./utils/stack_var.ts";
 import { get_struct_size } from "./utils/struct_layout.ts";
 
 /**
@@ -77,10 +78,30 @@ import { get_struct_size } from "./utils/struct_layout.ts";
  * pointer in x0. The env pointer is parked on the stack across the capture
  * builds (build_node clobbers x9/x10 freely).
  */
+/** x0 = x29 + offset (a frame block's address). */
+function emit_frame_address(status: BuildStatus, offset: number): void {
+	if (offset <= 4095) {
+		emit_asm(status, `add x0, x29, #${offset}\n`);
+	} else {
+		emit_asm(status, `ldr x0, =${offset}\n`);
+		emit_asm(status, `add x0, x29, x0\n`);
+	}
+}
+
 function emit_capturing_closure_value_a64(fn: FunctionNode, status: BuildStatus): void {
 	const { offsets, size: env_size } = closure_env_layout_a64(fn, status);
-	emit_asm(status, `mov x0, #${env_size}\n`);
-	emit_malloc(status);
+	// An inline argument the call site disposes of (mark_frame_closure_a64)
+	// lives in this frame: one block, the 32-byte descriptor then the env.
+	const frame_block =
+		frame_closures_a64.has(fn) && status.function_return_label
+			? allocate_stack_space(status, 32 + Math.ceil(env_size / 16) * 16, 16)
+			: undefined;
+	if (frame_block !== undefined) {
+		emit_frame_address(status, frame_block + 32);
+	} else {
+		emit_asm(status, `mov x0, #${env_size}\n`);
+		emit_malloc(status);
+	}
 	emit_asm(status, `str x0, [sp, #-16]!\n`);
 	for (const cap of fn.captures!) {
 		const off = offsets.get(cap.name)!;
@@ -138,14 +159,22 @@ function emit_capturing_closure_value_a64(fn: FunctionNode, status: BuildStatus)
 			}
 		}
 	}
-	emit_asm(status, `mov x0, #32\n`);
-	emit_malloc(status);
+	if (frame_block !== undefined) {
+		emit_frame_address(status, frame_block);
+	} else {
+		emit_asm(status, `mov x0, #32\n`);
+		emit_malloc(status);
+	}
 	emit_asm(status, `ldr x9, [sp], #16\n`);
 	emit_asm(status, `str x9, [x0, #8]\n`);
 	emit_asm(status, `adr x10, ${emission_label(fn)}\n`);
 	emit_asm(status, `str x10, [x0]\n`);
-	emit_asm(status, `mov w10, #1\n`);
-	emit_asm(status, `str w10, [x0, #16]\n`);
+	if (frame_block !== undefined) {
+		emit_asm(status, `str wzr, [x0, #16]\n`);
+	} else {
+		emit_asm(status, `mov w10, #1\n`);
+		emit_asm(status, `str w10, [x0, #16]\n`);
+	}
 	const destroy = emit_env_free_a64(fn, status);
 	if (destroy) {
 		emit_asm(status, `adr x10, ${destroy}\n`);

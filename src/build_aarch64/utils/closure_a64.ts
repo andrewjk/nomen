@@ -1,6 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import emission_label from "../../build_common/emission_label.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import { emit_free } from "./audit.ts";
 import { emit_asm } from "./code_buffer.ts";
@@ -335,16 +336,28 @@ export function materialize_lambda_descriptor_a64(func: FunctionNode, status: Bu
  * (ptr, len) pair) — are preserved across the whole sequence; x9/x10 are
  * caller-saved scratch.
  */
+export const frame_closures_a64 = new WeakSet<FunctionNode>();
+
+/**
+ * Mark an inline capturing lambda argument whose call site disposes of it
+ * after the call (emit_dispose_lambda_args_a64): its closure is built in the
+ * caller's frame, not on the heap (build_node's capturing closure path).
+ */
+export function mark_frame_closure_a64(node: BaseNode): void {
+	if (node.node_type === "func") frame_closures_a64.add(node as FunctionNode);
+}
+
 export function emit_dispose_lambda_args_a64(status: BuildStatus, slots: number[]): void {
 	if (slots.length === 0) return;
 	emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
 	for (const slot of slots) {
 		const skip = `.Llambda_arg_done_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 		const no_destroy = `.Llambda_arg_nodestroy_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+		// A frame closure (owned = 0, built in this frame) still runs its
+		// env destructor; a static descriptor has none. Only an owned
+		// (heap) closure is freed.
 		emit_asm(status, `ldr x0, [x29, #${slot}]\n`);
 		emit_asm(status, `cbz x0, ${skip}\n`);
-		emit_asm(status, `ldr w9, [x0, #16]\n`);
-		emit_asm(status, `cbz w9, ${skip}\n`);
 		// Park the descriptor across the destructor call (it clobbers x9/x10).
 		emit_asm(status, `str x0, [sp, #-16]!\n`);
 		emit_asm(status, `ldr x10, [x0, #24]\n`);
@@ -353,10 +366,15 @@ export function emit_dispose_lambda_args_a64(status: BuildStatus, slots: number[
 		emit_asm(status, `blr x10\n`);
 		emit_asm(status, `${no_destroy}:\n`);
 		emit_asm(status, `ldr x9, [sp]\n`);
+		emit_asm(status, `ldr w10, [x9, #16]\n`);
+		emit_asm(status, `cbz w10, ${skip}_pop\n`);
 		emit_asm(status, `ldr x0, [x9, #8]\n`);
 		emit_free(status);
 		emit_asm(status, `ldr x0, [sp], #16\n`);
 		emit_free(status);
+		emit_asm(status, `b ${skip}\n`);
+		emit_asm(status, `${skip}_pop:\n`);
+		emit_asm(status, `add sp, sp, #16\n`);
 		emit_asm(status, `${skip}:\n`);
 	}
 	emit_asm(status, `ldp x0, x1, [sp], #16\n`);

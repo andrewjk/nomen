@@ -48,7 +48,7 @@ import {
 	transfer_string_donor,
 } from "./utils/auto_destroy.ts";
 import { build_swap_params } from "./utils/build_swap.ts";
-import { emit_dispose_lambda_args_a64 } from "./utils/closure_a64.ts";
+import { emit_dispose_lambda_args_a64, mark_frame_closure_a64 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
@@ -584,8 +584,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		for (let i = node.params.length - 1; i >= 0; i--) {
 			const param = node.params[i];
 			const is_pair = type_from_value_node(param)?.name === "string";
+			const disposes_lambda =
+				param.node_type === "func" && !!(param as FunctionNode).captures?.length;
+			if (disposes_lambda) mark_frame_closure_a64(param);
 			build_node(param, status);
-			if (param.node_type === "func" && (param as FunctionNode).captures?.length) {
+			if (disposes_lambda) {
 				const dispose_slot = allocate_stack_space(status, 8);
 				emit_asm(status, `str x0, [x29, #${dispose_slot}]\n`);
 				lambda_arg_slots.push(dispose_slot);
@@ -694,6 +697,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				const cp = callee_params?.[i];
 				if (!cp || !(cp.func_params || cp.func_return_type)) continue;
 				lambda_arg_indices.add(i);
+				mark_frame_closure_a64(p);
 			}
 		}
 		const lambda_arg_slots: number[] = [];

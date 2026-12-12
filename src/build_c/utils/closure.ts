@@ -161,7 +161,14 @@ function materialize_lambda_descriptor(func: FunctionNode, status: BuildStatus):
 function capturing_closure_value(node: FunctionNode, status: BuildStatus): string {
 	const env_name = emit_closure_env_type(node, status);
 	const label = c_function_name(emission_label(node));
-	let out = `({ struct ${env_name} *_e = (struct ${env_name} *)malloc(sizeof(struct ${env_name}));\n`;
+	// An inline argument's closure builds into its call wrapper's frame
+	// storage (lambda_arg_decl).
+	const frame_tmp = frame_closure_temp.get(node);
+	const frame = frame_tmp ? frame_closures.get(frame_tmp) : undefined;
+	if (frame_tmp) frame_closure_temp.delete(node);
+	let out = frame
+		? `({ struct ${env_name} *_e = &${frame_tmp}_e;\n`
+		: `({ struct ${env_name} *_e = (struct ${env_name} *)malloc(sizeof(struct ${env_name}));\n`;
 	for (const cap of node.captures ?? []) {
 		const field = c_function_name(cap.name);
 		out += `_e->${field} = `;
@@ -209,9 +216,11 @@ function capturing_closure_value(node: FunctionNode, status: BuildStatus): strin
 			}
 		}
 	}
-	out += `struct nomen_closure *_c = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n`;
+	out += frame
+		? `struct nomen_closure *_c = &${frame_tmp}_d;\n`
+		: `struct nomen_closure *_c = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n`;
 	const destroy = emit_closure_env_free(node, status);
-	out += `_c->code = (void *)${label};\n_c->env = (void *)_e;\n_c->owned = 1;\n`;
+	out += `_c->code = (void *)${label};\n_c->env = (void *)_e;\n_c->owned = ${frame ? 0 : 1};\n`;
 	out += `_c->destroy_env = ${destroy ? `(void (*)(void *))${destroy}` : "NULL"};\n`;
 	out += `_c; })`;
 	return out;
@@ -252,9 +261,42 @@ export function materialize_func_value(resolved: FunctionNode, status: BuildStat
 let lambda_arg_temp_counter = 0;
 let lambda_ret_temp_counter = 0;
 
+/**
+ * An inline capturing lambda argument's closure lives in the caller's frame:
+ * the callee only borrows it and the call site disposes of it as soon as the
+ * call returns (CLOSURE.md), so the descriptor and env are locals of the
+ * call's wrapper instead of two mallocs and two frees. The descriptor is
+ * `owned = 0` (nothing ever frees it), and the call site runs the env
+ * destructor, if any, by name. Keyed by the temp's name: `lambda` is the
+ * lambda, `destroy` its env destructor (filled in by lambda_arg_decl).
+ */
+interface FrameClosure {
+	lambda: FunctionNode;
+	destroy?: string;
+}
+const frame_closures = new Map<string, FrameClosure>();
+const frame_closure_temp = new WeakMap<FunctionNode, string>();
+
 /** A unique C temp name for one inline-lambda argument's captured descriptor. */
-export function next_lambda_arg_temp(): string {
-	return `_nomen_lambda_arg_${lambda_arg_temp_counter++}`;
+export function next_lambda_arg_temp(lambda?: FunctionNode): string {
+	const tmp = `_nomen_lambda_arg_${lambda_arg_temp_counter++}`;
+	if (lambda) {
+		frame_closures.set(tmp, { lambda });
+		frame_closure_temp.set(lambda, tmp);
+	}
+	return tmp;
+}
+
+/**
+ * The wrapper declarations for an inline lambda argument's temp: the
+ * descriptor pointer, plus the frame storage its closure builds into.
+ */
+export function lambda_arg_decl(tmp: string, status: BuildStatus): string {
+	const frame = frame_closures.get(tmp);
+	if (!frame) return `struct nomen_closure *${tmp}; `;
+	const env = emit_closure_env_type(frame.lambda, status);
+	frame.destroy = emit_closure_env_free(frame.lambda, status);
+	return `struct nomen_closure *${tmp}; struct ${env} ${tmp}_e; struct nomen_closure ${tmp}_d; `;
 }
 
 /** A unique C temp name forwarding a wrapped call's value out of a wrapper. */
@@ -269,5 +311,7 @@ export function next_lambda_ret_temp(): string {
  * point at static descriptors (owned = 0) and pass through untouched.
  */
 export function closure_dispose_arm(tmp: string): string {
+	const frame = frame_closures.get(tmp);
+	if (frame) return frame.destroy ? `${frame.destroy}(&${tmp}_e)` : `(void)${tmp}`;
 	return `if (${tmp}->owned) { if (${tmp}->destroy_env) ${tmp}->destroy_env(${tmp}->env); free(${tmp}->env); free(${tmp}); }`;
 }

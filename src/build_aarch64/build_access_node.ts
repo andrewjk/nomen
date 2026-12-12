@@ -72,6 +72,7 @@ import {
 import {
 	emit_descriptor_address,
 	emit_dispose_lambda_args_a64,
+	mark_frame_closure_a64,
 	materialize_func_value_a64,
 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
@@ -3874,6 +3875,7 @@ function build_access_method(
 		const cp = access_callee_params?.[i];
 		if (!cp || !(cp.func_params || cp.func_return_type)) continue;
 		lambda_arg_indices.add(i);
+		mark_frame_closure_a64(p);
 	}
 	const lambda_arg_slots: number[] = [];
 	// STRUCT_PLAN_3 B1 cutover: HEAP string-result args (a method's

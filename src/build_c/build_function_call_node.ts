@@ -40,6 +40,7 @@ import {
 	closure_dispose_arm,
 	c_return_type,
 	materialize_func_value,
+	lambda_arg_decl,
 	next_lambda_arg_temp,
 	next_lambda_ret_temp,
 } from "./utils/closure.ts";
@@ -245,7 +246,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			if (!(p as FunctionNode).captures?.length) continue;
 			const cp = callee_params?.[i];
 			if (!cp || !(cp.func_params || cp.func_return_type)) continue;
-			lambda_arg_temps.set(i, next_lambda_arg_temp());
+			lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 		}
 	}
 	// A raw array handed to an `Array<T>` param gets a header temp. Opened
@@ -256,7 +257,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	if (lambda_arg_temps.size > 0) {
 		status.code += `({ `;
 		for (const tmp of lambda_arg_temps.values()) {
-			status.code += `struct nomen_closure *${tmp}; `;
+			status.code += lambda_arg_decl(tmp, status);
 		}
 	}
 	const lambda_ret_c = lambda_arg_temps.size > 0 ? c_return_type(node.type, status) : undefined;

@@ -48,6 +48,7 @@ import {
 	closure_dispose_arm,
 	c_return_type,
 	materialize_func_value,
+	lambda_arg_decl,
 	next_lambda_arg_temp,
 	next_lambda_ret_temp,
 } from "./utils/closure.ts";
@@ -107,12 +108,12 @@ function build_func_field_call(
 		if (!(p as FunctionNode).captures?.length) continue;
 		const fp = field.func_params[i];
 		if (!fp || !(fp.func_params || fp.func_return_type)) continue;
-		lambda_arg_temps.set(i, next_lambda_arg_temp());
+		lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 	}
 	if (lambda_arg_temps.size > 0) {
 		status.code += `({ `;
 		for (const tmp of lambda_arg_temps.values()) {
-			status.code += `struct nomen_closure *${tmp}; `;
+			status.code += lambda_arg_decl(tmp, status);
 		}
 	}
 	const lambda_ret_tmp =
@@ -1291,12 +1292,12 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					if (!(p as FunctionNode).captures?.length) continue;
 					const tp = trait_callee_params[i];
 					if (!tp || !(tp.func_params || tp.func_return_type)) continue;
-					lambda_arg_temps.set(i, next_lambda_arg_temp());
+					lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 				}
 				if (lambda_arg_temps.size > 0) {
 					status.code += `({ `;
 					for (const tmp of lambda_arg_temps.values()) {
-						status.code += `struct nomen_closure *${tmp}; `;
+						status.code += lambda_arg_decl(tmp, status);
 					}
 				}
 				let lambda_ret_tmp: string | undefined;
@@ -1650,7 +1651,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					if (!(p as FunctionNode).captures?.length) continue;
 					const mp = method_callee_params?.[i];
 					if (!mp || !(mp.func_params || mp.func_return_type)) continue;
-					lambda_arg_temps.set(i, next_lambda_arg_temp());
+					lambda_arg_temps.set(i, next_lambda_arg_temp(p as FunctionNode));
 				}
 				// A raw array handed to an Array method's `Array<T>` param gets a
 				// header temp. Opened before the lambda wrapper so it closes
@@ -1666,7 +1667,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				if (lambda_arg_temps.size > 0) {
 					status.code += `({ `;
 					for (const tmp of lambda_arg_temps.values()) {
-						status.code += `struct nomen_closure *${tmp}; `;
+						status.code += lambda_arg_decl(tmp, status);
 					}
 				}
 				const lambda_ret_c =

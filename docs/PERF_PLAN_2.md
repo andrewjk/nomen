@@ -31,7 +31,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 4   | Single-probe get-or-insert on Map (**LANDED Dec 2026**)                                 | library  | S      | counting loop 95 → 50 µs (.NET 6)                 |
 | 5   | ~~More bounds-check discharge facts~~ **LANDED Dec 2026: 6 new index shapes**           | compiler | S–M    | code-size wins, 15–45% smaller methods            |
 | 6   | Branch rewrites and aarch64 peepholes (**PARTLY LANDED Dec 2026: −15% to −88%**)        | compiler | S each | code-size wins, 1–2 instructions per site         |
-| 7   | ~~Stack allocation of non-escaping temps~~ **PARTLY LANDED Dec 2026: 20 → 3 ns**        | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
+| 7   | ~~Stack allocation of non-escaping temps~~ **PARTLY LANDED Dec 2026: 7× to 11×**        | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
 | 8   | ~~Regex literal search, atomicity, bumping~~ **LANDED Dec 2026: 9× to 470×**            | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
 | 9   | ~~Channel and coroutine fast paths~~ **LANDED Dec 2026: handoffs 2× to 4×**             | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
 
@@ -272,11 +272,29 @@ elements. String elements are still freed one by one.
 test/stack_array_args.test.ts covers the literal, copy, string-element,
 in-loop, `mv` and over-size cases on both backends under the audit.
 
+Inline capturing lambdas: a capturing lambda written as a call argument
+(`pick(() => i * 2)`, `m.get_or_insert(k, () => k * 3)`) was a malloc'd env
+and a malloc'd 32-byte descriptor, both freed once the call returned. The
+call site already disposed of them, so nothing could hold them past the
+call; both now live in the caller's frame (`owned = 0`), and the call site
+runs the env destructor for string and struct captures (CLOSURE.md,
+"Current restrictions"). On C, clang then inlines the whole call.
+
+| 10M calls / 3M map ops (wall, per op)        | C before | C after     | aarch64 before | aarch64 after |
+| -------------------------------------------- | -------- | ----------- | -------------- | ------------- |
+| `pick(() => i * 2)`                          | 37 ns    | folded away | 41 ns          | 3.7 ns        |
+| `m.get_or_insert(k, () => k * 3)`, then `+=` | 39 ns    | 2 ns        | 43 ns          | 5.7 ns        |
+
+test/frame_closures.test.ts covers plain, method and `get_or_insert` calls
+with scalar, string and struct captures under the audit.
+
 Not done:
 
 - The other `_param_N` hoists: an operator operand (`a + [1, 2]`), a
   receiver or row argument, and nested arrays.
-- Closures and iterator state: a non-escaping lambda's environment.
+- A capturing lambda bound to a local and only ever passed as a borrow
+  (`const f = () => ...; pick(f)`) is still a heap closure: it needs an
+  escape check on the local.
 - Larger arrays, or a length known only at run time (alloca with a cap).
 
 The original notes:

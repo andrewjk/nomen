@@ -71,7 +71,9 @@ structs applies unchanged:
 
 - **Scalars**: copied (snapshot semantics — a later write to the source is
   not seen).
-- **Strings**: deep-copied (`nomen_str_dup`); the local keeps its own.
+- **Strings**: moved at the language level (the donating local is
+  invalidated, SPEC "Anonymous Functions"); the env holds its own copy
+  (`nomen_str_dup`), and the donor's buffer is still freed at its scope exit.
 - **Non-mv value structs**: copied (C holds a pointer to a malloc'd
   copy — the struct's full definition lands after the env typedef —
   aarch64 stores the bytes inline).
@@ -150,9 +152,12 @@ returns can only be fresh heap, boundary literals, or input-derived.
   sugar's nursery borrows exist (ASYNC.md, "Nursery borrows").
 - An INLINE capturing lambda passed directly as a call argument — plain,
   method, or trait-dispatched — is a one-shot: the parameter is a borrow,
-  so the call site disposes the temporary heap descriptor + env once the
-  call returns (both backends). Capture-free inline lambdas were always
-  fine (static descriptors).
+  so the call site disposes of it once the call returns. Its descriptor and
+  env live in the caller's frame, not on the heap: `owned = 0` (nothing ever
+  frees it), and the call site runs the env destructor when there is one (C
+  calls it by name on the wrapper's `_e` local; aarch64's dispose arm runs a
+  non-null `destroy_env` whatever `owned` says, and frees only an owned
+  descriptor). Capture-free inline lambdas use static descriptors.
 - A func FIELD call (`s.f(...)`) cannot carry lambda arguments today: a
   field's func signature cannot declare a nested `func (...)` param in the
   field-declaration grammar (`var func (func (out int), out int) f` does
