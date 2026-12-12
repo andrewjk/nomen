@@ -33,7 +33,7 @@ Sources (the .NET 7 post uses an underscore slug; the hyphenated one 404s):
 | 6   | Branch rewrites and aarch64 peepholes (**PARTLY LANDED Dec 2026: −15% to −88%**)        | compiler | S each | code-size wins, 1–2 instructions per site         |
 | 7   | ~~Stack allocation of non-escaping temps~~ **PARTLY LANDED Dec 2026: 20 → 3 ns**        | compiler | L      | array passed to helper 11.6 → 4.0 ns, 48 B → 0    |
 | 8   | ~~Regex literal search, atomicity, bumping~~ **LANDED Dec 2026: 9× to 470×**            | library  | M      | `.*stephen` 104 ms → 0.34 ms (bump-along, .NET 7) |
-| 9   | Channel and coroutine fast paths                                                        | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
+| 9   | ~~Channel and coroutine fast paths~~ **LANDED Dec 2026: handoffs 2× to 4×**             | runtime  | M      | completed-chain 21 ns/144 B → 6 ns/0 B (.NET 11)  |
 
 ## 1. Shortest float-to-string in one pass — LANDED (Dec 2026)
 
@@ -342,16 +342,60 @@ The compiled engine already has a first-character bitmap prefilter. Next steps:
 
 regex-redux in bench/ measures this directly.
 
-## 9. Channel and coroutine fast paths
+## 9. Channel and coroutine fast paths — LANDED (Dec 2026)
 
-PERF_PLAN item 16 (async paths audit) is unexplored; these are its checklist:
+PERF_PLAN item 16 (async paths audit) had never been measured. Two of the
+.NET checklist items were already true here: a waiter is the fiber itself
+(`wait_next` is an intrusive link), so parking and waking allocate nothing,
+and a cancelled waiter unlinks itself on resume. What cost time was
+elsewhere:
 
-- A send/receive that completes immediately allocates no waiter.
-- The waiter record is its own queue node (intrusive), so waking allocates
-  nothing and a cancelled waiter unlinks at once.
-- A dedicated two-channel select (most selects have two arms).
-- An awaited call that completes synchronously returns its value directly;
-  only the outermost boundary boxes it.
+- A plain thread (`main`, a `Thread` task) waiting on a coroutine paid two
+  cross-thread kernel wakes per handoff: the coroutine went to a sleeping
+  pool worker, and its reply woke the thread's condition variable. Now a
+  plain thread about to block on a channel, a task result or a nursery join
+  first runs a queued coroutine itself (`__nomen_fiber_help`), which is
+  usually the one it waits on. This covers the "awaited call that completes
+  synchronously" item: `Coroutine(f(x)).start().result()` runs `f` inline.
+- The C runtime switched fibers with `swapcontext`, which on macOS swaps
+  the signal mask (a syscall) on every switch. On arm64 with clang it now
+  uses the same register switch as the aarch64 backend; other hosts keep
+  ucontext.
+- `ChannelSet.wait` took the set's lock and every channel's lock again to
+  unlink, even when the first channel it checked was ready and it had linked
+  into nothing. That case now takes one channel lock.
+- Every message was a malloc'd queue node, freed on receive (macOS's free
+  reads the clock). A channel keeps its last received node as a spare,
+  swapped atomically, so a send and receive in step allocate nothing.
+
+Found and fixed on the way (aarch64): a `float` argument to `Thread(...)` or
+`Coroutine(...)` crashed, a `float` result came back as garbage, and the
+fiber switch didn't save d8–d15, so two coroutines keeping floats across a
+channel wait corrupted each other's.
+
+Wall time per operation, release builds, M-series Mac:
+
+| Bench (per operation)                       | C before | C after | aarch64 before | aarch64 after |
+| ------------------------------------------- | -------- | ------- | -------------- | ------------- |
+| send then receive, one thread               | 30 ns    | 23.5 ns | 33 ns          | 27.5 ns       |
+| coroutine producer → main, capacity 64      | 118 ns   | 49 ns   | 129 ns         | 57 ns         |
+| ping-pong round trip, main ↔ coroutine      | 6.7 µs   | 1.6 µs  | 5.6 µs         | 1.75 µs       |
+| `Coroutine(f(x)).start()` then `.result()`  | 9.3 µs   | 2.85 µs | 5.2 µs         | 3.1 µs        |
+| select over two ready channels (one thread) | +18 ns   | +6.5 ns | +20 ns         | +9 ns         |
+| select over two coroutine producers         | 230 ns   | 172 ns  | 235 ns         | 207 ns        |
+
+Not done:
+
+- A dedicated two-channel select: once the extra locks were gone, select's
+  own cost was a few nanoseconds; the concurrent case is lock contention
+  between the producers and the selecting thread.
+- A channel holding several messages still allocates a node per message
+  (one spare only).
+- A coroutine an idle worker grabs before the waiting thread can run it
+  still costs the cross-thread wake, and every schedule from a plain thread
+  signals an idle worker.
+- The C runtime on hosts other than arm64 (or without clang) keeps
+  `swapcontext`.
 
 ## Not pursued
 
