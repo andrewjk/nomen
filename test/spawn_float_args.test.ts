@@ -33,3 +33,43 @@ pub func main = () {
 `;
 	await build_and_check_output(input, "spawn_float_args", "14 3.75\n", true);
 });
+
+// Two coroutines that keep a float across a channel wait. The aarch64 fiber
+// switch saved x19-x30 and sp but not d8-d15, so a coroutine resumed with the
+// other one's float registers and the sums came out wrong.
+test("coroutines keep float registers across a switch", async () => {
+	const input = `import System
+
+func acc = (Channel<int> inbox, Channel<float> res, float scale) {
+	var total = 0.0
+	var k = scale
+	while true {
+		const v = inbox.receive() !! break
+		total += k * (v as float)
+		k += 0.5
+	}
+	res.send(total)
+}
+
+pub func main = () {
+	var a = Channel<int>()
+	var b = Channel<int>()
+	var res = Channel<float>()
+	var sum = 0.0
+	async {
+		Coroutine(acc(a, res, 1.0)).start()
+		Coroutine(acc(b, res, 1000.0)).start()
+		for i of 0..1000 {
+			a.send(i)
+			b.send(i)
+		}
+		a.close()
+		b.close()
+		sum += res.receive() !! 0.0
+		sum += res.receive() !! 0.0
+	}
+	Console.write_line("\\{sum}")
+}
+`;
+	await build_and_check_output(input, "coroutine_float_registers", "832833000.0\n", true);
+});

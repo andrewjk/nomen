@@ -640,8 +640,10 @@ export const FIBER_HEADER_C = `
 #include <stddef.h>
 #include <stdlib.h>
 enum { NOMEN_FIBER_READY, NOMEN_FIBER_RUNNING, NOMEN_FIBER_PARKED, NOMEN_FIBER_DONE };
-// 13 saved words: x19-x28 (callee-saved), x29 (FP), x30 (LR), and SP.
-typedef struct { void *regs[13]; } nomen_fiber_ctx;
+// 21 saved words: x19-x28 (callee-saved), x29 (FP), x30 (LR), SP, and
+// d8-d15 (callee-saved too: code keeps floats there across a call that
+// may suspend the fiber).
+typedef struct { void *regs[21]; } nomen_fiber_ctx;
 struct nomen_fiber {
 	nomen_fiber_ctx ctx;
 	void *stack;
@@ -696,12 +698,20 @@ __attribute__((naked)) void ___nomen_fiber_switch(nomen_fiber_ctx *from, nomen_f
 		"stp x29, x30, [x0, #80]\\n\\t"
 		"mov x2, sp\\n\\t"
 		"str x2, [x0, #96]\\n\\t"
+		"stp d8, d9, [x0, #104]\\n\\t"
+		"stp d10, d11, [x0, #120]\\n\\t"
+		"stp d12, d13, [x0, #136]\\n\\t"
+		"stp d14, d15, [x0, #152]\\n\\t"
 		"ldp x19, x20, [x1, #0]\\n\\t"
 		"ldp x21, x22, [x1, #16]\\n\\t"
 		"ldp x23, x24, [x1, #32]\\n\\t"
 		"ldp x25, x26, [x1, #48]\\n\\t"
 		"ldp x27, x28, [x1, #64]\\n\\t"
 		"ldp x29, x30, [x1, #80]\\n\\t"
+		"ldp d8, d9, [x1, #104]\\n\\t"
+		"ldp d10, d11, [x1, #120]\\n\\t"
+		"ldp d12, d13, [x1, #136]\\n\\t"
+		"ldp d14, d15, [x1, #152]\\n\\t"
 		"ldr x2, [x1, #96]\\n\\t"
 		"mov sp, x2\\n\\t"
 		"ret\\n\\t"
@@ -937,6 +947,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->ctx.regs[10] = 0;
 	f->ctx.regs[11] = (void *)___nomen_fiber_entry;
 	f->ctx.regs[12] = (void *)sp;
+	for (int i = 13; i < 21; i++) f->ctx.regs[i] = 0;
 	// Join the all-fibers registry (deadlock dump) before first schedule.
 	pthread_mutex_lock(&__nomen_fq_mu);
 	f->all_prev = NULL;
