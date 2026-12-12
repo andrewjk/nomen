@@ -474,7 +474,9 @@ function rewrite_and_drop_derived(
 		}
 	};
 	const scan = (node: unknown): void => {
-		if (!node || typeof node !== "object" || skip.has(node) || rewrite_seen.has(node)) return;
+		// A Type holds no calls or derived functions to find.
+		if (!node || typeof node !== "object" || node instanceof Type) return;
+		if (skip.has(node) || rewrite_seen.has(node)) return;
 		(gathering ? skip : rewrite_seen).add(node);
 		if (Array.isArray(node)) {
 			for (const child of node) scan(child);

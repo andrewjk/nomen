@@ -7,6 +7,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import GroupedNode from "../../nodes/GroupedNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import PragmaIfNode from "../../nodes/PragmaIfNode.ts";
+import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type { MemberHost } from "./comptime.ts";
@@ -323,7 +324,8 @@ export function fold_pragma_ifs(
 	status: CheckStatus,
 	owner_func?: FunctionNode,
 ): void {
-	if (!node || typeof node !== "object") return;
+	// A Type holds no statement lists or pragmas.
+	if (!node || typeof node !== "object" || node instanceof Type) return;
 	if (Array.isArray(node)) {
 		for (const child of node) fold_pragma_ifs(child, consts, status, owner_func);
 		return;

@@ -1,4 +1,5 @@
 import BaseNode from "./BaseNode.ts";
+import Type from "./Type.ts";
 
 /** Whether `value` is an AST node (carries a string `node_type`). */
 export function is_ast_node(value: unknown): value is BaseNode {
@@ -51,6 +52,13 @@ export function child_nodes(node: BaseNode, skip?: string[]): BaseNode[] {
 /** Collect the node-valued fields of a plain (non-BaseNode) wrapper object. */
 function unwrap_wrapper(value: unknown, out: BaseNode[]): void {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return;
+	// Every node carries a Type, whose only node-valued field is a fixed
+	// array's `length` expression: read it directly instead of listing the
+	// Type's ~20 keys per visited node (the generic walks' hottest path).
+	if (value instanceof Type) {
+		if (is_ast_node(value.length)) out.push(value.length);
+		return;
+	}
 	for (const key of Object.keys(value)) {
 		const inner = (value as Record<string, unknown>)[key];
 		if (is_ast_node(inner)) out.push(inner);

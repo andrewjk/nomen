@@ -10,6 +10,7 @@ import emit_warnings from "./check/warnings.ts";
 import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
+import Type from "./nodes/Type.ts";
 import type CheckResult from "./types/CheckResult.ts";
 export default function check(
 	root: BaseNode,
@@ -188,7 +189,8 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
  * the two separate walks this replaced produced, one after the other).
  */
 function flatten_checked_statements(node: unknown): void {
-	if (!node || typeof node !== "object") return;
+	// A Type holds no statement lists (the walk's hottest dead end).
+	if (!node || typeof node !== "object" || node instanceof Type) return;
 	if (Array.isArray(node)) {
 		for (const child of node) flatten_checked_statements(child);
 		return;

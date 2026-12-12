@@ -854,6 +854,8 @@ function resolve_types_with_deps(
 
 function format_errors(source: string, errors: CompileError[], root: RootNode) {
 	errors = errors.sort((a, b) => a.start - b.start).filter((e) => e.start >= 0);
+	// Most compiles report nothing: skip the whole-tree spawned-start scan.
+	if (errors.length === 0) return errors;
 
 	// Two-location diagnostics: an error raised on generated code keeps the
 	// generated node's offset — a position inside the `#for` arm's source —

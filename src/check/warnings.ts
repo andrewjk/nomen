@@ -46,7 +46,11 @@ import value_from_value_node from "./utils/value_from_value_node.ts";
 export default function emit_warnings(root: BaseNode, status: CheckStatus): void {
 	if (!status.warnings) status.warnings = [];
 
-	const referenced = collect_referenced_names(root);
+	// The lints below only report on user code, so they walk the user's own
+	// top-level declarations — the appended System library is most of the
+	// tree and none of its nodes can warn.
+	const user = user_statements(root, status);
+	const referenced = referenced_names(root, user);
 
 	// Unused functions: non-library top-level functions, and methods of structs
 	// that conform to no trait (a trait conformance makes any method reachable
@@ -70,13 +74,15 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 
 	// A call that waits (a channel receive, a task result, a sleep) inside a
 	// `with` body: the lock stays held the whole time (utils/lock_parking.ts).
-	for (const { start, message } of find_parking_under_lock(root, status)) {
-		add_warning(status, message, start);
+	for (const stmt of user) {
+		for (const { start, message } of find_parking_under_lock(stmt, status)) {
+			add_warning(status, message, start);
+		}
 	}
 
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every
 	// FunctionNode in the tree (top-level, methods, and lambdas).
-	for_each_function(root, (func) => analyse_function(func, status));
+	for (const stmt of user) for_each_function(stmt, (func) => analyse_function(func, status));
 
 	// An accessor forwarding a `ref out` borrow through a plain `out T`
 	// hands its caller a copy — usually a forgotten `ref`.
@@ -242,9 +248,11 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 
 	// Redundant type annotations: a declaration whose annotation repeats what
 	// its initializer already infers (see warn_redundant_annotation).
-	for_each_node(root, (node) => {
-		if (node.node_type === "declare") warn_redundant_annotation(node as DeclarationNode, status);
-	});
+	for (const stmt of user) {
+		for_each_node(stmt, (node) => {
+			if (node.node_type === "declare") warn_redundant_annotation(node as DeclarationNode, status);
+		});
+	}
 
 	// Monomorphised clones share their original's offsets, so the same warning
 	// can be emitted more than once — collapse exact duplicates.
@@ -267,7 +275,7 @@ function dedupe_warnings(warnings: CompileError[]): CompileError[] {
 
 function warn_unused_function(
 	func: FunctionNode,
-	referenced: Set<string>,
+	referenced: ReferencedNames,
 	status: CheckStatus,
 	struct?: StructNode,
 ): void {
@@ -496,9 +504,41 @@ function type_display(t: Type): string {
 
 // --- Collection --------------------------------------------------------------
 
+/** The top-level statements that belong to user code (not the System library). */
+function user_statements(root: BaseNode, status: CheckStatus): BaseNode[] {
+	const boundary = status.library_boundary;
+	return (root as RootNode).statements.filter(
+		(node) =>
+			!(node as { is_library?: boolean }).is_library &&
+			!(boundary !== undefined && node.start >= boundary),
+	);
+}
+
+interface ReferencedNames {
+	has(name: string): boolean;
+}
+
+/**
+ * Names that count as a "use", for the unused-function lint. The user's own
+ * code is scanned first; the whole tree (library code included, which can
+ * reach a user function through a monomorphised generic) only when a name
+ * isn't used there — rare, so most compiles never walk the library.
+ */
+function referenced_names(root: BaseNode, user: BaseNode[]): ReferencedNames {
+	const own = new Set<string>();
+	for (const stmt of user) collect_referenced_names(stmt, own);
+	let all: Set<string> | undefined;
+	return {
+		has(name: string): boolean {
+			if (own.has(name)) return true;
+			all ??= collect_referenced_names(root, new Set<string>());
+			return all.has(name);
+		},
+	};
+}
+
 /** Names that count as a "use": call targets, method names, and value reads. */
-function collect_referenced_names(root: BaseNode): Set<string> {
-	const names = new Set<string>();
+function collect_referenced_names(root: BaseNode, names: Set<string>): Set<string> {
 	for_each_node(root, (node) => {
 		switch (node.node_type) {
 			case "func_call":
