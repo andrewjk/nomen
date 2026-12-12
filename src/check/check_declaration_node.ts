@@ -1282,6 +1282,8 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					enforce_root_not_frozen((decl.value as ValueNode).value, status, decl.value.start);
 					if (!status.moved_variables) status.moved_variables = new Set();
 					status.moved_variables.add((decl.value as ValueNode).value);
+					status.move_donor_nodes ??= new Map();
+					status.move_donor_nodes.set((decl.value as ValueNode).value, decl.value);
 				}
 			}
 		}

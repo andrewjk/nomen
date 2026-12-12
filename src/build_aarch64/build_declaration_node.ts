@@ -59,7 +59,11 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { emit_address_of } from "./build_access_node.ts";
 import build_array_values_node, { resolve_static_value } from "./build_array_values_node.ts";
-import { emit_swap_value, get_source_address } from "./build_assignment_node.ts";
+import {
+	emit_swap_value,
+	get_source_address,
+	release_moved_heap_array,
+} from "./build_assignment_node.ts";
 import { emit_box_call_in_place } from "./build_function_call_node.ts";
 import { build_in_place_donor_declaration } from "./build_in_place_push.ts";
 import build_node from "./build_node.ts";
@@ -2400,18 +2404,26 @@ function build_declaration(
 		node.type.storage_kind === "heap_array" &&
 		status.function_return_label
 	) {
-		// `const w = mv q`: the donor's buffer transfers to the binding (the
-		// donor is no longer freed at scope exit).
+		// `const w = mv q`: the donor's buffer transfers to the binding. A
+		// local donor is cleared rather than dropped from scope-exit cleanup,
+		// so a later `q = mv other` displaces nothing it no longer owns and
+		// the null-guarded free covers the new buffer.
 		const donor = (node.value as ValueNode).value;
-		const donor_decl = all_scope_frames(status)
-			.flat()
-			.find((d) => d.name === donor);
-		if (donor_decl) donor_decl.moved_to_owner = true;
+		let cleared: string | undefined;
+		if ((node.value as ValueNode).donor_reinit) {
+			cleared = release_moved_heap_array(node.value, status);
+		} else {
+			const donor_decl = all_scope_frames(status)
+				.flat()
+				.find((d) => d.name === donor);
+			if (donor_decl) donor_decl.moved_to_owner = true;
+		}
 		emit_var_load(status, "x0", donor, 8);
 		ensure_newline(status);
 		const offset = allocate_stack_space(status, 8);
 		status.stack_offsets!.set(node.name, offset);
 		emit_asm(status, `str x0, [x29, #${offset}]\n`);
+		if (cleared) emit_var_store(status, "xzr", cleared, 8);
 		if (!status.heap_array_vars) status.heap_array_vars = new Set();
 		status.heap_array_vars.add(node.name);
 		if (node.type.elem) {

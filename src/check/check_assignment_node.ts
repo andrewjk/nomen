@@ -345,6 +345,8 @@ export default function check_assignment_node(
 	) {
 		status.moved_variables.delete((assign.left_value as ValueNode).value);
 		reinit_after_move = true;
+		const donor_node = status.move_donor_nodes?.get((assign.left_value as ValueNode).value);
+		if (donor_node) donor_node.donor_reinit = true;
 	}
 	for (let n = assign.left_value; n?.node_type === "access"; n = (n as AccessNode).target) {
 		(n as AccessNode).is_assign_lhs = true;

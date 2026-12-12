@@ -145,6 +145,11 @@ export default interface CheckStatus {
 	 * Variables that have been moved via `mv` and can no longer be used
 	 */
 	moved_variables?: Set<string>;
+	/**
+	 * The `mv x` initializer that moved each local in moved_variables, so a
+	 * later reassignment can stamp it `donor_reinit`. Function-wide.
+	 */
+	move_donor_nodes?: Map<string, import("../nodes/BaseNode.ts").default>;
 	/** The enclosing loop's early-exit moves (utils/moved_variables.ts). */
 	loop_exit_moves?: import("./utils/moved_variables.ts").LoopExitMoves;
 

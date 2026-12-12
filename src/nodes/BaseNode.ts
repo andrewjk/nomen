@@ -19,6 +19,13 @@ export default class BaseNode {
 	/** Set when this expression was written with a leading `mv` (e.g. `b = mv a`,
 	 *  `var X b = mv a`). Marks an ownership transfer rather than a copy. */
 	is_moved?: boolean;
+	/**
+	 * On a `mv x` initializer (`const t = mv x`): `x` is assigned again later
+	 * (`x = mv y`, a swap). The backends then keep `x` in scope-exit cleanup
+	 * with a run-time moved state instead of dropping it, so the reassignment
+	 * displaces nothing it no longer owns and the new value is freed.
+	 */
+	donor_reinit?: boolean;
 
 	/**
 	 * The `start` offset of the compile-time `#for` that generated this

@@ -1657,7 +1657,7 @@ function build_assignment_inner(
 						build_node(node.right_value, status);
 						status.join_needs_owned_string = old_join_owned;
 						status.return_assign = old_return_assign;
-						status.code += `free(${lhs_name}.ptr);\n${lhs_name} = ${temp};\n`;
+						status.code += `${string_displaced_free(status, lhs_name)}${lhs_name} = ${temp};\n`;
 						if (!status.heap_strings) status.heap_strings = new Set();
 						status.heap_strings.add(lhs_name);
 						return;
@@ -1668,14 +1668,14 @@ function build_assignment_inner(
 					} else {
 						emit_rhs_value(node.right_value, nir_rhs, status);
 					}
-					status.code += `;\nfree(${lhs_name}.ptr);\n${lhs_name} = ${temp};\n`;
+					status.code += `;\n${string_displaced_free(status, lhs_name)}${lhs_name} = ${temp};\n`;
 					if (rhs_is_view) {
 						if (!status.heap_strings) status.heap_strings = new Set();
 						status.heap_strings.add(lhs_name);
 					}
 					return;
 				}
-				status.code += `free(${lhs_name}.ptr);\n`;
+				status.code += string_displaced_free(status, lhs_name);
 			}
 
 			// A bare string LITERAL reassignment (`s = "abc"`): the variable keeps
@@ -2661,7 +2661,7 @@ export function string_var_owns_heap(status: BuildStatus, name: string): boolean
  * null-guarded free still reclaims the buffer on the paths that kept it.
  * Anything else keeps the static splice. Returns the C name to clear.
  */
-function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | undefined {
+export function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | undefined {
 	if (rhs.node_type !== "value" || !(rhs as ValueNode).is_moved) return undefined;
 	const name = (rhs as ValueNode).value;
 	const hit = find_decl_in_c_scopes(status, name);
@@ -2740,6 +2740,18 @@ function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): 
 		return true;
 	}
 	return false;
+}
+
+/**
+ * Free the buffer a reassignment of string local `name` displaces. A local
+ * with a moved-out flag (c_mv_owns_flags) whose pair was moved away (`a =
+ * mv b` sets b's flag) no longer owns that buffer; the store that follows
+ * makes it an owner again.
+ */
+function string_displaced_free(status: BuildStatus, name: string): string {
+	const flag = status.c_mv_owns_flags?.get(name);
+	if (!flag) return `free(${name}.ptr);\n`;
+	return `if (!${flag}) { free(${name}.ptr); }\n${flag} = 0;\n`;
 }
 
 /**

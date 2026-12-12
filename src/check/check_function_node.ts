@@ -182,6 +182,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// `s`, …) look moved. Block clones (if/while/match bodies) DO inherit
 	// — they stay in the same function.
 	function_status.moved_variables = undefined;
+	function_status.move_donor_nodes = undefined;
 	// Deferred return-bounds are likewise name-keyed to the enclosing
 	// function's declarations; a fresh function must not consume (or be
 	// fed by) the caller's pending entries.

@@ -58,7 +58,11 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_array_values_node from "./build_array_values_node.ts";
-import { nullable_value_flag_expr, string_var_owns_heap } from "./build_assignment_node.ts";
+import {
+	nullable_value_flag_expr,
+	release_moved_heap_array,
+	string_var_owns_heap,
+} from "./build_assignment_node.ts";
 import { struct_needs_destroy_by_name } from "./build_auto_free.ts";
 import { pointer_element_c_type } from "./build_index_node.ts";
 import build_node from "./build_node.ts";
@@ -1141,7 +1145,16 @@ function build_declaration(
 			!move_swap_string_value &&
 			!moved_string_donor
 		) {
-			splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
+			// A donor that keeps a run-time "moved out" state stays declared,
+			// so a later reassignment (`prev = mv curr` after `const t = mv
+			// prev`) displaces nothing it no longer owns and its scope-exit
+			// free covers the new value: a heap array is cleared, a string
+			// pair's buffer is dropped (the new binding holds the copied
+			// pair), and a flagged mv struct sets its flag. Splicing instead
+			// made the reassignment free the buffer the new binding owns.
+			if (!(node.value as ValueNode).donor_reinit || !release_moved_donor(node, status)) {
+				splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
+			}
 			// A moved fixed array (`const m = mv a`, a pointer alias in C)
 			// takes over the element cleanup its source was registered for.
 			const moved_source = (node.value as ValueNode).value;
@@ -2292,4 +2305,35 @@ function array_buffer_c(
 		);
 	}
 	return `${name} = malloc(${bytes});\n`;
+}
+
+/**
+ * Invalidate the donor of `const t = mv x` in place instead of dropping it
+ * from scope tracking. Returns false when the donor has no run-time moved
+ * state (the caller splices it).
+ */
+function release_moved_donor(node: DeclarationNode, status: BuildStatus): boolean {
+	const donor = (node.value as ValueNode).value;
+	const hit = find_decl_in_c_scopes(status, donor);
+	const decl = hit?.frame[hit.index];
+	if (!decl || decl.type?.is_ref || decl.type?.is_view) return false;
+	if (decl.type?.storage_kind === "heap_array") {
+		const cleared = release_moved_heap_array(node.value!, status);
+		if (cleared) {
+			status.pending_mv_owns_sets ??= [];
+			status.pending_mv_owns_sets.push(`${cleared} = NULL;`);
+			return true;
+		}
+		// release_moved_heap_array spliced it already.
+		return true;
+	}
+	const flag = status.c_mv_owns_flags?.get(donor);
+	if (!flag) return false;
+	status.pending_mv_owns_sets ??= [];
+	if (decl.type?.name === "string" && !decl.type.is_array) {
+		status.pending_mv_owns_sets.push(`${c_function_name(donor)}.ptr = NULL;`);
+	} else {
+		status.pending_mv_owns_sets.push(`${flag} = 1;`);
+	}
+	return true;
 }

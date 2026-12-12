@@ -2914,6 +2914,20 @@ function build_assignment_inner(
 					emit_free(status);
 					status.heap_strings!.delete(name);
 					emit_asm(status, `${skip_disp}:\n`);
+				} else if (status.mv_owns_flag?.has(name)) {
+					// A local whose pair was moved out (`a = mv b` set b's
+					// flag) no longer owns it: free only while the flag says
+					// it owns, and the store below makes it an owner again.
+					const moved_flag = status.mv_owns_flag.get(name)!;
+					const skip_moved = `.Lskip_moved_disp_${(status.label_counter =
+						(status.label_counter ?? 0) + 1)}`;
+					emit_asm(status, `ldr x0, [x29, #${moved_flag}]\n`);
+					emit_asm(status, `cbnz x0, ${skip_moved}\n`);
+					emit_var_load(status, "x0", name, 8);
+					emit_free(status);
+					emit_asm(status, `${skip_moved}:\n`);
+					emit_asm(status, `str xzr, [x29, #${moved_flag}]\n`);
+					status.heap_strings!.delete(name);
 				} else {
 					emit_var_load(status, "x0", name, 8);
 					emit_free(status);
@@ -4165,7 +4179,7 @@ function build_index_store(node: AssignmentNode, status: BuildStatus, nir_rhs?: 
  * Anything else keeps the static `moved_to_owner` skip. Returns the name to
  * clear.
  */
-function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | undefined {
+export function release_moved_heap_array(rhs: BaseNode, status: BuildStatus): string | undefined {
 	if (rhs.node_type !== "value" || !(rhs as ValueNode).is_moved) return undefined;
 	const donor = (rhs as ValueNode).value;
 	const decl = all_scope_frames(status)
