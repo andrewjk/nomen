@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_branch_cinc_enabled } from "../src/build_aarch64/asm_branch_cinc";
 import { set_cset_lowering_enabled } from "../src/build_aarch64/cset_lower";
 import { parse_raw } from "./parse_with_imports";
 
@@ -50,6 +51,9 @@ test("declare + if fuses into cmp/cset with no branch", () => {
 
 test("kill switch restores the branchy shape", () => {
 	set_cset_lowering_enabled(false);
+	// The late branch-over-move select (asm_branch_cinc.ts) would turn the
+	// restored branch into csinc: hold it off too.
+	set_branch_cinc_enabled(false);
 	try {
 		const code = compile(CARRY_SHAPE);
 		const fn = code.slice(code.indexOf("\ncarries:"), code.indexOf("\n_main:"));
@@ -59,6 +63,7 @@ test("kill switch restores the branchy shape", () => {
 		expect(fn).toMatch(/b\.hs end_\d+/);
 	} finally {
 		set_cset_lowering_enabled(true);
+		set_branch_cinc_enabled(true);
 	}
 });
 

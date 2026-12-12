@@ -22,6 +22,21 @@
  * the iterations; `cinc` has no branch to mispredict (clang's form for the
  * same loop).
  *
+ * A branch around one register move is a select the same way — the
+ * `if x < best { best = x }` minimum, and a flag cleared on one path:
+ *
+ *     b.ge L                       csel x23, x0, x23, lt
+ *     mov x23, x0           →    L:
+ *   L:
+ *
+ *     b.ne L                       csel x26, xzr, x26, eq
+ *     mov x26, #0           →    L:
+ *   L:
+ *
+ * (`mov xD, #1` becomes `csinc xD, xD, xzr, <inverse>`.) x registers only:
+ * a `mov wD, wS` zeroes xD's upper half, which a select that keeps the old
+ * value would not.
+ *
  * Soundness:
  * - Only the fall-through path changes: it now runs the `cinc` instead of
  *   the branch and the add, which together computed the same value. Other
@@ -68,6 +83,7 @@ const COND_B_RE = /^b\.?(eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le) (\S+)$
 const CB_RE = /^(cbz|cbnz) (x\d+), (\S+)$/;
 const TB_RE = /^(tbz|tbnz) (x\d+), #(\d+), (\S+)$/;
 const INC_RE = /^add (x\d+), (x\d+), #1$/;
+const MOV_RE = /^mov (x\d+), (x\d+|xzr|#0|#1)$/;
 
 function code(line: string): string {
 	const at = line.indexOf("//");
@@ -79,7 +95,7 @@ export function branch_cinc_lines(input: string[]): string[] {
 	if (!branch_cinc_on) return input;
 	let any = false;
 	for (const line of input) {
-		if (line.includes("add ") && line.endsWith("#1")) {
+		if ((line.includes("add ") && line.endsWith("#1")) || line.includes("mov x")) {
 			any = true;
 			break;
 		}
@@ -139,15 +155,25 @@ export function branch_cinc_lines(input: string[]): string[] {
 		}
 		const j = next_code(i + 1);
 		if (j >= lines.length) break;
-		const inc = INC_RE.exec(code(lines[j]));
-		if (!inc || inc[1] !== inc[2]) continue;
+		const body = code(lines[j]);
+		const inc = INC_RE.exec(body);
+		const mov = inc ? undefined : MOV_RE.exec(body);
+		let select: string;
+		if (inc && inc[1] === inc[2]) {
+			select = `cinc ${inc[1]}, ${inc[1]}, ${cond}`;
+		} else if (mov) {
+			const [, d, src] = mov;
+			if (src === "#1") select = `csinc ${d}, ${d}, xzr, ${INVERSE[cond]}`;
+			else select = `csel ${d}, ${src === "#0" ? "xzr" : src}, ${d}, ${cond}`;
+		} else {
+			continue;
+		}
 		const at = lands_at(j + 1, target);
 		if (at === undefined) continue;
 		if (setup && !dead_from(lines, labels, at + 1, flags_probe, 0)) continue;
 		const indent = lines[i].match(/^\s*/)?.[0] ?? "";
-		const cinc = `${indent}cinc ${inc[1]}, ${inc[1]}, ${cond}`;
 		lines[i] = setup ? `${indent}${setup}` : "";
-		lines[j] = cinc;
+		lines[j] = `${indent}${select}`;
 		changed = true;
 	}
 	return changed ? lines.filter((l, k) => l !== "" || input[k] === "") : input;

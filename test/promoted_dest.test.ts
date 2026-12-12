@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_branch_cinc_enabled } from "../src/build_aarch64/asm_branch_cinc";
 import { cset_cinc_enabled, set_cset_cinc_enabled } from "../src/build_aarch64/asm_cset_cinc";
 import { set_float_forwarding_enabled } from "../src/build_aarch64/asm_opt";
 import { set_cset_lowering_enabled } from "../src/build_aarch64/cset_lower";
@@ -103,6 +104,8 @@ test("cset kill switch still restores the branchy shape", () => {
 	// so this test proves the tranche-B kill switch alone restores the
 	// pre-B branchy shape.
 	set_flag_form_enabled(false);
+	// So is the late branch-over-move select (asm_branch_cinc.ts).
+	set_branch_cinc_enabled(false);
 	try {
 		const code = compile(CARRY_LOOP);
 		const fn = code.slice(code.indexOf("\ncarries:"), code.indexOf("\n_main:"));
@@ -111,6 +114,7 @@ test("cset kill switch still restores the branchy shape", () => {
 	} finally {
 		set_cset_lowering_enabled(true);
 		set_flag_form_enabled(true);
+		set_branch_cinc_enabled(true);
 	}
 });
 

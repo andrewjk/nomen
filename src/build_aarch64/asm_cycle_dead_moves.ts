@@ -118,6 +118,7 @@ const PURE_DEF_OPS = new Set([
 	"sxtw",
 	"cset",
 	"csel",
+	"csinc",
 	"cinc",
 	"adr",
 	"adrp",

@@ -805,7 +805,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 			)
 				return false;
 			if (instr.setsFlags) return false;
-			if (instr.op === "cset" || instr.op === "cinc" || instr.op === "csel") return false;
+			if (instr.readsFlags) return false;
 			for (const o of instr.operands) {
 				if (o.kind === "reg" && (o.name === xT_local || o.name === xA_local || o.name === xH_local))
 					return false;
