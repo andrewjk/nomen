@@ -506,6 +506,13 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (for_loop.list instanceof RangeNode && range_upper === undefined) {
 				upper_bound_expr = expr_to_string((for_loop.list as RangeNode).right_value, for_status);
 			}
+			// An end that names a const defined as `x ± k` (`const len = m +
+			// 1`) bounds the item by the definition too, as `0..m + 1` would.
+			const upper_bound_exprs = upper_bound_expr ? [upper_bound_expr] : undefined;
+			if (upper_bound_expr && /^[A-Za-z_]\w*$/.test(upper_bound_expr)) {
+				const def = for_status.values.findLast((v) => v.name === upper_bound_expr)?.defined_as;
+				if (def) upper_bound_exprs!.push(def);
+			}
 
 			for_status.values.push({
 				declaration: for_loop.item_is_ref ? "var" : "const",
@@ -514,7 +521,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				is_set: true,
 				range_lower,
 				range_upper,
-				upper_bound_exprs: upper_bound_expr ? [upper_bound_expr] : undefined,
+				upper_bound_exprs,
 				upper_bound_expr,
 			});
 		}

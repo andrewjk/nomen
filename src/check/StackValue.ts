@@ -102,6 +102,12 @@ export default interface StackValue {
 	 */
 	alias_of?: string;
 	/**
+	 * A const int bound to `x + k` / `x - k` (`const len = m + 1`): its
+	 * definition, so a bound written against the name also holds against the
+	 * expression (`i < len` gives `i < m + 1`).
+	 */
+	defined_as?: string;
+	/**
 	 * For an object-level alias (`var Box b = a`): the owner variable whose
 	 * instance b currently shares. Unlike `borrowed_from` (field/method borrows)
 	 * this does NOT trigger borrow-invalidation when the owner is mutated — the

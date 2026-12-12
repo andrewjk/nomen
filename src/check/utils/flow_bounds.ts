@@ -499,16 +499,26 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 			x.node_type === "value" && /^[+-]?\d+$/.test((x as ValueNode).value);
 		if (eq.op === "==" && !is_int_lit(eq.left_value) && !is_int_lit(eq.right_value)) {
 			const type = eq.type;
-			apply_bounds(
-				new OperationNode(eq.start, "<=", eq.left_value, eq.right_value, type),
-				status,
-				is_loop,
-			);
-			apply_bounds(
-				new OperationNode(eq.start, ">=", eq.left_value, eq.right_value, type),
-				status,
-				is_loop,
-			);
+			// Each inequality is recorded from both sides: a bound is kept on
+			// the left operand's own entry, so `a.length == n` must also say
+			// `n <= a.length` for `i < n` to chain into `i < a.length`.
+			for (const [l, r] of [
+				[eq.left_value, eq.right_value],
+				[eq.right_value, eq.left_value],
+			]) {
+				apply_bounds(new OperationNode(eq.start, "<=", l, r, type), status, is_loop);
+				apply_bounds(new OperationNode(eq.start, ">=", l, r, type), status, is_loop);
+				// A known numeric floor on one side holds for the other: with
+				// `curr.length == len` and `len >= 1`, `0 < curr.length`.
+				const floor = variable_floor(r, status);
+				if (l.node_type === "access" && floor !== undefined) {
+					apply_bounds(
+						new OperationNode(eq.start, ">=", l, new ValueNode(eq.start, `${floor}`, type), type),
+						status,
+						is_loop,
+					);
+				}
+			}
 			return;
 		}
 	}
@@ -573,6 +583,24 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 	if (!bound) {
 		apply_shifted_bound(condition, status, is_loop);
 		return;
+	}
+	// A bound against a const defined as `x ± k` holds against its definition
+	// too, so the shift-aware paths that match `m + 1` see `i < len`.
+	if (/^[A-Za-z_]\w*$/.test(bound.expr)) {
+		const def = status.values.findLast((v) => v.name === bound.expr)?.defined_as;
+		if (def && def !== bound.var_name) {
+			apply_bounds(
+				new OperationNode(
+					condition.start,
+					bound.op as OperationNode["op"],
+					string_to_node(bound.var_name),
+					string_to_node(def),
+					(condition as OperationNode).type,
+				),
+				status,
+				is_loop,
+			);
+		}
 	}
 
 	// For dotted names like "self.length", the StackValue is stored under
@@ -890,6 +918,14 @@ export function intersect_strs(
  * `if i + 5 < len { arr.at(i + 1) }` verify. Sets both the numeric range and
  * the string bound expr (shifted) so the flow path also matches.
  */
+/** The proven numeric lower bound of a plain variable, if any. */
+function variable_floor(node: BaseNode, status: CheckStatus): number | undefined {
+	if (node.node_type !== "value") return undefined;
+	const name = (node as ValueNode).value;
+	if (!/^[A-Za-z_]\w*$/.test(name)) return undefined;
+	return status.values.findLast((v) => v.name === name)?.range_lower;
+}
+
 export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is_loop = false) {
 	if (condition.node_type !== "op") return;
 	const op = condition as OperationNode;
@@ -942,17 +978,26 @@ export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is
 
 	// String bound expr (shifted) so the flow path also matches accesses that
 	// reference the same `E` directly.
+	// `<=` / `>=` keep their inclusive sense: `v + 1 <= E` is `v <= E - 1`,
+	// not `v < E - 1`.
 	const expr_str = expr_to_string(op.right_value, status);
 	if (expr_str) {
 		const shifted = `${expr_str} ${offset >= 0 ? "-" : "+"} ${Math.abs(offset)}`;
-		if (op.op === "<" || op.op === "<=") {
-			if (!var_decl.upper_bound_exprs) var_decl.upper_bound_exprs = [];
-			if (!var_decl.upper_bound_exprs.includes(shifted)) var_decl.upper_bound_exprs.push(shifted);
+		const push = (arr: string[] | undefined): string[] => {
+			const out = arr ?? [];
+			if (!out.includes(shifted)) out.push(shifted);
+			return out;
+		};
+		if (op.op === "<") {
+			var_decl.upper_bound_exprs = push(var_decl.upper_bound_exprs);
 			var_decl.upper_bound_expr = shifted;
-		} else {
-			if (!var_decl.lower_bound_exprs) var_decl.lower_bound_exprs = [];
-			if (!var_decl.lower_bound_exprs.includes(shifted)) var_decl.lower_bound_exprs.push(shifted);
+		} else if (op.op === "<=") {
+			var_decl.upper_bound_inclusive_exprs = push(var_decl.upper_bound_inclusive_exprs);
+		} else if (op.op === ">") {
+			var_decl.lower_bound_exprs = push(var_decl.lower_bound_exprs);
 			var_decl.lower_bound_expr = shifted;
+		} else {
+			var_decl.lower_bound_inclusive_exprs = push(var_decl.lower_bound_inclusive_exprs);
 		}
 	}
 }
@@ -1292,6 +1337,12 @@ export function collect_return_length(
  * in `status.values` would find an already-cleared StackValue. The snapshot
  * lets case (4) below see the original bounds (e.g. `i >= 0` ⇒ new `i >= N`).
  */
+function push_new(arr: string[] | undefined, expr: string): string[] {
+	const out = arr ?? [];
+	if (!out.includes(expr)) out.push(expr);
+	return out;
+}
+
 export function track_assignment_bounds(
 	var_name: string,
 	value: BaseNode,
@@ -1408,6 +1459,33 @@ export function track_assignment_bounds(
 						decl.range_lower = base_decl.range_lower + offset;
 					if (base_decl.range_upper !== undefined)
 						decl.range_upper = base_decl.range_upper + offset;
+					// The reverse relation, kept on the base: `const len = m + 1`
+					// gives `m < len`, so a bound on `len` (`len <= a.length`)
+					// carries to `m`. Only for a const binding of a live base;
+					// facts naming `len` are swept if `len` could change.
+					if (
+						decl.declaration === "const" &&
+						base_decl === status.values.findLast((v) => v.name === base_name)
+					) {
+						decl.defined_as = `${base_name} ${offset >= 0 ? "+" : "-"} ${Math.abs(offset)}`;
+						const live = base_decl as StackValue;
+						const k = Math.abs(offset);
+						if (offset === 1) {
+							live.upper_bound_exprs = push_new(live.upper_bound_exprs, var_name);
+						} else if (offset > 0) {
+							live.upper_bound_inclusive_exprs = push_new(
+								live.upper_bound_inclusive_exprs,
+								`${var_name} - ${k}`,
+							);
+						} else if (offset === -1) {
+							live.lower_bound_exprs = push_new(live.lower_bound_exprs, var_name);
+						} else {
+							live.lower_bound_inclusive_exprs = push_new(
+								live.lower_bound_inclusive_exprs,
+								`${var_name} + ${k}`,
+							);
+						}
+					}
 				}
 			}
 		}
