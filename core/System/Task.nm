@@ -218,6 +218,11 @@ pub mv struct Task<T> : Awaitable {
 				mov x0, #0
 				mov x1, #0
 				.Lresult_end:
+				// A float result rides d0 (the caller reads it there).
+				mov x14, #T_IS_FLOAT
+				cbz x14, .Lresult_not_float
+				fmov d0, x0
+				.Lresult_not_float:
 			}
 		}
 	}

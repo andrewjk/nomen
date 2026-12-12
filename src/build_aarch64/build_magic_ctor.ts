@@ -247,7 +247,11 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			}
 		} else {
 			arg_classes.push("plain");
-			arg_c_types.push(c_type(mono_name));
+			// A float rides an x register here (its bits, as everywhere in
+			// this backend's calls), so the helper and the trampoline carry
+			// the bits: a C `double` would read and pass d0 instead.
+			const ct = c_type(mono_name);
+			arg_c_types.push(ct === "double" || ct === "float" ? "unsigned long long" : ct);
 			struct_mono_names.push("");
 			struct_owns.push(false);
 			struct_string_fieldss.push([]);
