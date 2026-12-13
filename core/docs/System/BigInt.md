@@ -23,6 +23,8 @@ An arbitrary-precision integer
 - `sub_to(BigInt a, BigInt b) -> void`
 - `mul_to(BigInt a, BigInt b, ref BigInt scratch) -> void`
 - `div_to(BigInt a, BigInt b, ref BigInt remainder) -> void`
+- `pow_to(BigInt base, int exp, ref BigInt scratch) -> void`
+- `to_string() -> string`
 - `to_digit() -> int`
 - `copy_from(BigInt other)`
 - `set_int(int val)`

@@ -2431,4 +2431,195 @@ pub mv struct BigInt {
 			self.sign = 1
 		}
 	}
+
+	/**
+	 * Set this to `base` raised to the power `exp`. An `exp` of 0 or below gives 1.
+	 * `scratch` is working storage for the multiplications, as in `mul_to`, and must be a
+	 * different value from this one.
+	 *
+	 * ```
+	 * var r = BigInt()
+	 * var scratch = BigInt()
+	 * r.pow_to(BigInt(10), 30, ref scratch)
+	 * ```
+	 **/
+	// Left-to-right binary exponentiation: one squaring per exponent bit
+	// below the top one, plus one multiply by `base` per set bit. Against a
+	// one-limb base (the usual 10^k shape) that multiply is mul_to's O(n)
+	// single-limb path, where a right-to-left ladder pays a full product at
+	// every set bit. The two working values (self and `tmp`) trade roles at
+	// each step instead of copying, so limbs are copied at most once, at
+	// the end.
+	pub func pow_to = (ref self { digits }, BigInt base, int exp, ref BigInt scratch { digits }) {
+		if exp <= 0 {
+			self.set_int(1)
+			return
+		}
+		if base.len == 0 {
+			self.set_int(0)
+			return
+		}
+		// self may share storage with base, so multiply by a copy.
+		var b = BigInt()
+		b.copy_from(base)
+		var tmp = BigInt()
+		var bit = 62
+		while ((exp >> bit) & 1) == 0 {
+			bit -= 1
+		}
+		self.copy_from(b)
+		var in_self = true
+		bit -= 1
+		while bit >= 0; bit -= 1 {
+			if in_self {
+				tmp.mul_to(self, self, ref scratch)
+			} else {
+				self.mul_to(tmp, tmp, ref scratch)
+			}
+			in_self = !in_self
+			if ((exp >> bit) & 1) == 1 {
+				if in_self {
+					tmp.mul_to(self, b, ref scratch)
+				} else {
+					self.mul_to(tmp, b, ref scratch)
+				}
+				in_self = !in_self
+			}
+		}
+		if !in_self {
+			self.copy_from(tmp)
+		}
+	}
+
+	/**
+	 * The value in base 10, with a leading `-` when it is negative.
+	 *
+	 * ```
+	 * var r = BigInt()
+	 * var scratch = BigInt()
+	 * r.pow_to(BigInt(2), 100, ref scratch)
+	 * Console.write_line(r.to_string())   // 1267650600228229401496703205376
+	 * ```
+	 **/
+	// Divide-and-conquer radix conversion (what math/big and ibig do): split
+	// the value at a power of 10^18 at most half its limb count, convert the
+	// low half and the high half, and recurse down to short values, which a
+	// chain of single-limb divisions finishes. The powers — 10^(18 * 2^h),
+	// each the square of the one before — are built once per call and shared
+	// by every split. Digits are written straight into the result buffer,
+	// right to left, 18 per chunk.
+	pub func to_string = (self, mv out string) {
+		var sb = StringBuilder()
+		if self.len == 0 || self.eff_sign() == 0 {
+			sb.append_char('0')
+			return sb.to_string()
+		}
+		// The magnitude, which the conversion consumes.
+		var x = BigInt()
+		x.copy_from(self)
+		x.sign = 1
+		// Chunks of 18 digits: a limb holds fewer than 19.3 digits, so 20 per
+		// limb (plus slack) never under-counts. Byte 0 is kept for the sign.
+		const int span = (x.len * 20) / 18 + 2
+		const int width = span * 18 + 1
+		sb.ensure(width)
+		var ladder = List<BigInt>()
+		var p = BigInt()
+		p.set_u64(1000000000000000000)
+		ladder.push(mv p)
+		var top = 0
+		while top >= 0 && top < ladder.length {
+			if ladder.at(top).len * 4 > x.len {
+				break
+			}
+			var sq = BigInt()
+			var sq_scratch = BigInt()
+			sq.mul_to(ladder.at(top), ladder.at(top), ref sq_scratch)
+			ladder.push(mv sq)
+			top += 1
+		}
+		x.put_decimal(sb.data, width, span, ladder, top)
+		var first = 1
+		unsafe {
+			var ptr char chars = sb.data as ptr char
+			while first < width - 1 {
+				if chars[first] != '0' {
+					break
+				}
+				first += 1
+			}
+			if self.sign < 0 {
+				first -= 1
+				chars[first] = '-'
+			}
+		}
+		sb.len = width
+		return sb.take_since(first)
+	}
+
+	/**
+	 * Internal: write this non-negative value's digits, right-aligned and zero-padded, into
+	 * the `span` 18-digit chunks that end at byte `end` of `dst`. Consumes the value.
+	 **/
+	// `ladder[h]` is 10^(18 * 2^h); `top` is a rung longer than a quarter of
+	// this value, so the split below always finds one. A split rung is the
+	// shortest one longer than a quarter of the value — the one before it
+	// was at most a quarter, so this one is at most half — so both halves
+	// are strictly smaller than the value and the high half is nonzero.
+	internal func put_decimal = (
+		ref self { digits },
+		uint64 dst,
+		int end,
+		int span,
+		List<BigInt> ladder,
+		int top
+	) {
+		if self.len <= 7 {
+			// Short value: peel 18 digits at a time off the bottom, then pad
+			// the rest of the span with zeros (real digits of the number).
+			var q18 = BigInt()
+			q18.set_u64(1000000000000000000)
+			var q = BigInt()
+			var r = BigInt()
+			var pos = end
+			var written = 0
+			while written < span; written += 1 {
+				var uint64 chunk = 0
+				if self.len > 1 || (self.len == 1 && self.get(0) != 0) {
+					q.div_to(self, q18, ref r)
+					chunk = r.get(0)
+					self.copy_from(q)
+				}
+				unsafe {
+					var ptr char chars = dst as ptr char
+					var c = 0
+					while c < 18; c += 1 {
+						pos -= 1
+						chars[pos] = (48 + (chunk % 10) as int) as char
+						chunk = chunk / 10
+					}
+				}
+			}
+			return
+		}
+		var h = 0
+		while h < top && h < ladder.length {
+			if ladder.at(h).len * 4 > self.len {
+				break
+			}
+			h += 1
+		}
+		var span_low = 1
+		var k = 0
+		while k < h; k += 1 {
+			span_low = span_low + span_low
+		}
+		var hi = BigInt()
+		var lo = BigInt()
+		if h >= 0 && h < ladder.length {
+			hi.div_to(self, ladder.at(h), ref lo)
+		}
+		lo.put_decimal(dst, end, span_low, ladder, top)
+		hi.put_decimal(dst, end - span_low * 18, span - span_low, ladder, top)
+	}
 }
