@@ -2587,7 +2587,11 @@ pub mv struct BigInt {
 				var uint64 chunk = 0
 				if self.len > 1 || (self.len == 1 && self.get(0) != 0) {
 					q.div_to(self, q18, ref r)
-					chunk = r.get(0)
+					// get() is an unchecked limb read: a zero remainder may
+					// have no limbs, so read limb 0 only when there is one.
+					if r.len > 0 {
+						chunk = r.get(0)
+					}
 					self.copy_from(q)
 				}
 				unsafe {

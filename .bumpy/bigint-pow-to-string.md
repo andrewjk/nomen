@@ -1,6 +1,6 @@
 ---
-nomen-lang: patch
-nomen: patch
+nomen-lang: minor
+nomen: minor
 ---
 
-Fix: add BigInt.pow_to and BigInt.to_string (divide-and-conquer decimal conversion)
+Feat: add BigInt.pow_to and BigInt.to_string (divide-and-conquer decimal conversion)
