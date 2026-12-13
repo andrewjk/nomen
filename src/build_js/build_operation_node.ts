@@ -81,6 +81,9 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	if (op === "==") return `(${left} === ${right})`;
 	if (op === "!=") return `(${left} !== ${right})`;
 
+	// A shift count is taken modulo 64, as the native backends take it (a
+	// bigint shift by 70 or by a negative count would not wrap).
+	if ((op === "<<" || op === ">>") && result_kind === "int") right = `(${right} & 63n)`;
 	const result = `(${left} ${op} ${right})`;
 	if (arithmetic && result_kind === "int") {
 		return wrap_int_expression(result, stamped_type(node)?.name);

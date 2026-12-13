@@ -4142,6 +4142,21 @@ Only a literal that does not fit its target type is a compile error (see
 what you want, widen the type (`int64`, `uint64`) or constrain the operands
 before the operation.
 
+A shift (`<<`, `>>`) takes its count modulo 64 and shifts the value as a
+64-bit integer, then wraps the result to the operand's type like any other
+arithmetic. A 64-bit value's count is therefore taken modulo its width, and a
+narrower value shifted by its width or more loses its bits:
+
+```
+var x = 1
+x = x << 70
+Console.write("\{x}")   // 64 — 70 modulo 64 is 6
+
+var int32 y = 1
+y = y << 32
+Console.write("\{y}")   // 0 — the bit moved past 32 bits
+```
+
 ### Evaluation Order
 
 Operands are evaluated left to right. Call arguments are evaluated left to

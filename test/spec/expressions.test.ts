@@ -676,6 +676,21 @@ Console.write("\\{b}")
 	});
 });
 
+describe("spec: integer overflow (shifts)", () => {
+	test("shift counts are taken modulo 64", () => {
+		const input = `
+var x = 1
+x = x << 70
+Console.write("\\{x}")
+
+var int32 y = 1
+y = y << 32
+Console.write("\\{y}")
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+});
+
 describe("spec: literal coercion", () => {
 	test("valid literal coercion", () => {
 		const input = `

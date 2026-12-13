@@ -218,6 +218,63 @@ shr_i32_u8 -16
 div_u32_lit 400000000
 `;
 
+// Shift counts are taken modulo 64 and the shift is done at 64 bits, then
+// wrapped to the type (SPEC "Integer Overflow"): what aarch64's lsl/asr/lsr
+// do on a 64-bit register. C leaves a shift by the width or more undefined,
+// so the C backend masks the count and widens the narrower types.
+const SHIFT_PROGRAM = `
+func shl = (int x, int n, out int) {
+	return x << n
+}
+func shr = (int x, int n, out int) {
+	return x >> n
+}
+func shr_u = (uint64 x, int n, out uint64) {
+	return x >> n
+}
+func shl32 = (int32 x, int32 n, out int32) {
+	return x << n
+}
+func shr32 = (int32 x, int32 n, out int32) {
+	return x >> n
+}
+func shr_u32 = (uint32 x, uint32 n, out uint32) {
+	return x >> n
+}
+func shl_u8 = (uint8 x, uint8 n, out uint8) {
+	return x << n
+}
+func shr_i8 = (int8 x, int8 n, out int8) {
+	return x >> n
+}
+func shl_lit = (int x, out int) {
+	return x << 70
+}
+func shr32_lit = (int32 x, out int32) {
+	return x >> 40
+}
+Console.write_line("shl \\{shl(1, 70)} \\{shl(1, 64)} \\{shl(1, -1)} \\{shl(3, 2)}")
+Console.write_line("shr \\{shr(-256, 68)} \\{shr(-256, 64)} \\{shr(1024, -54)}")
+Console.write_line("shr_u \\{shr_u(1024, 68)} \\{shr_u(0xFFFFFFFFFFFFFFFF, 127)}")
+Console.write_line("shl32 \\{shl32(1, 40)} \\{shl32(1, 31)} \\{shl32(3, 64)} \\{shl32(-1, 33)}")
+Console.write_line("shr32 \\{shr32(-256, 40)} \\{shr32(256, 40)} \\{shr32(-256, 66)}")
+Console.write_line("shr_u32 \\{shr_u32(4000000000, 33)} \\{shr_u32(4000000000, 65)}")
+Console.write_line("shl_u8 \\{shl_u8(200, 9)} \\{shl_u8(3, 66)} \\{shl_u8(1, 200)}")
+Console.write_line("shr_i8 \\{shr_i8(-128, 100)} \\{shr_i8(-128, -63)}")
+Console.write_line("lit \\{shl_lit(1)} \\{shr32_lit(-256)}")
+`;
+
+const SHIFT_EXPECTED = `shl 64 1 -9223372036854775808 12
+shr -16 -256 1
+shr_u 64 1
+shl32 0 -2147483648 3 0
+shr32 -1 0 -64
+shr_u32 0 2000000000
+shl_u8 0 12 0
+shr_i8 -1 -64
+lit 64 -1
+`;
+
 describe("integer wrap semantics agree across backends", () => {
 	test("overflowing arithmetic wraps", async () => {
 		await build_and_check_output(WRAP_PROGRAM, "int_wrap_arith", WRAP_EXPECTED);
@@ -229,6 +286,23 @@ describe("integer wrap semantics agree across backends", () => {
 
 	test("mixed-signedness operands", async () => {
 		await build_and_check_output(MIXED_PROGRAM, "int_wrap_mixed", MIXED_EXPECTED);
+	});
+
+	test("shift counts are taken modulo 64", async () => {
+		await build_and_check_output(SHIFT_PROGRAM, "int_wrap_shift", SHIFT_EXPECTED, false, {
+			js: true,
+		});
+	});
+
+	test("C masks a shift count it can't prove in range", () => {
+		const parsed = parse_with_imports(
+			`func f = (int x, int n, out int) {\n\treturn (x << n) + (x >> 3)\n}\nConsole.write("\\{f(1, 2)}")`,
+			{ arch: "c" },
+		);
+		expect(parsed.errors).toEqual([]);
+		const code = build(parsed.root, { arch: "c" }).code;
+		expect(code).toContain("(x << ((n) & 63))");
+		expect(code).toContain("(x >> 3L)");
 	});
 
 	test("int8 lowers to signed char on the C backend", () => {
@@ -275,8 +349,12 @@ async function run_release(name: string, input: string, arch: "c" | "aarch64"): 
 describe("integer wrap semantics in release builds", () => {
 	for (const arch of ["c", "aarch64"] as const) {
 		test(`wrapping and MIN / -1 at -O3 (${arch})`, async () => {
-			const out = await run_release("int_wrap_release", WRAP_PROGRAM + DIV_PROGRAM, arch);
-			expect(out).toBe(WRAP_EXPECTED + DIV_EXPECTED);
+			const out = await run_release(
+				"int_wrap_release",
+				WRAP_PROGRAM + DIV_PROGRAM + SHIFT_PROGRAM,
+				arch,
+			);
+			expect(out).toBe(WRAP_EXPECTED + DIV_EXPECTED + SHIFT_EXPECTED);
 		});
 	}
 });

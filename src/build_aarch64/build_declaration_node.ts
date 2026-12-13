@@ -1196,10 +1196,12 @@ function apply_const_op(op: string, left: string, right: string): string | null 
 			return b === 0n ? null : (a / b).toString();
 		case "%":
 			return b === 0n ? null : (a % b).toString();
+		// The count is taken modulo 64, as `lsl`/`asr` take it at run time;
+		// a left shift wraps to 64 bits.
 		case "<<":
-			return (a << b).toString();
+			return BigInt.asIntN(64, a << (b & 63n)).toString();
 		case ">>":
-			return (a >> b).toString();
+			return (a >> (b & 63n)).toString();
 		case "&":
 			return (a & b).toString();
 		case "|":

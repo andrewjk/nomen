@@ -7,7 +7,8 @@ import {
 } from "../build_common/nullable_struct.ts";
 import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
-import { is_float_type } from "../built_in_types.ts";
+import { get_built_in_type, is_float_type } from "../built_in_types.ts";
+import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -800,6 +801,7 @@ function build_default_binary(node: OperationNode, status: BuildStatus) {
 		status.code += `)`;
 		return;
 	}
+	if (build_masked_shift(node, status)) return;
 	// Wrap binary operations in parens so C's precedence can't misinterpret
 	// them when they're nested as operands of other expressions.
 	status.code += `(`;
@@ -807,6 +809,55 @@ function build_default_binary(node: OperationNode, status: BuildStatus) {
 	status.code += ` ${node.op} `;
 	build_node(node.right_value, status);
 	status.code += `)`;
+}
+
+/**
+ * Integer `<<` / `>>` by a count C doesn't define (SPEC "Integer Overflow"):
+ * C leaves a shift by the operand's width or more undefined, and -fwrapv
+ * doesn't cover it. The aarch64 backend shifts the 64-bit register by the
+ * count modulo 64 (`lsl`/`asr`/`lsr` read its low 6 bits) and narrows the
+ * result to the type, so lower it the same way: mask the count, and shift a
+ * type narrower than 64 bits as a 64-bit value (unsigned for `<<`, so no
+ * signed overflow) before casting back. A literal count C already defines
+ * (below 64 for a 64-bit type, below 32 for the narrower types, which C
+ * promotes to int) emits the plain shift.
+ */
+function build_masked_shift(node: OperationNode, status: BuildStatus): boolean {
+	if (node.op !== "<<" && node.op !== ">>") return false;
+	if (node.operator_func) return false;
+	const type = node.type;
+	if (!type || type.is_array || type.is_nullable || type.is_pointer || type.is_ref) return false;
+	const info = get_built_in_type(type.name);
+	if (info?.kind !== "int" || !info.c_type) return false;
+	const wide = (info.bits ?? 64) === 64;
+	const count = literal_shift_count(node.right_value);
+	if (count !== undefined && count >= 0n && count < (wide ? 64n : 32n)) return false;
+	if (wide) {
+		status.code += `(`;
+		build_node(node.left_value, status);
+		status.code += ` ${node.op} ((`;
+		build_node(node.right_value, status);
+		status.code += `) & 63))`;
+		return true;
+	}
+	const wide_type = node.op === ">>" && info.signed ? "long long" : "unsigned long long";
+	status.code += `((${info.c_type})((${wide_type})(`;
+	build_node(node.left_value, status);
+	status.code += `) ${node.op} ((`;
+	build_node(node.right_value, status);
+	status.code += `) & 63)))`;
+	return true;
+}
+
+/** An integer literal shift count (through parentheses), or undefined. */
+function literal_shift_count(node: BaseNode): bigint | undefined {
+	while (node.node_type === "grouped") {
+		node = (node as unknown as { value: BaseNode }).value;
+	}
+	if (node.node_type !== "value") return undefined;
+	const value = (node as ValueNode).value;
+	if (typeof value !== "string" || !is_int_literal(value)) return undefined;
+	return parse_int_literal_bigint(value) ?? undefined;
 }
 
 /**
