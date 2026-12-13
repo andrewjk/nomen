@@ -248,3 +248,41 @@ pub func main = () {
 		true,
 	);
 });
+
+test("behavioral: a window declare sharing a leaf's plain register blocks forwarding", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	// `t1 = t + r1` has one read (the `acc` line), but `r1`'s last
+	// pre-forwarding read is `r2`'s initializer, so the planner gives `r3`
+	// the same plain register: forwarding `t + r1` past `r3` read `r3`.
+	await build_and_check_output(
+		`
+import System
+
+func run = (int n, out int) {
+	var t = 0
+	var acc = 0
+	var j = 0
+	while j < n; j += 1 {
+		const s = j
+		const r1 = s + 1
+		const t1 = t + r1
+		const r2 = r1 + s + 2
+		const t2 = t + r2
+		const r3 = r2 + s + 3
+		const t3 = t + r3
+		acc = acc + t1 * 3 + t2 * 5 + t3 * 7
+		const r4 = r3 + s + 4
+		t = t + r4
+	}
+	return acc + t
+}
+
+pub func main = () {
+	Console.write("\\{run(5)} \\{run(1000)}\\n")
+}
+`,
+		"forward_shared_plain_register",
+		"2830 10063996000\n",
+		true,
+	);
+});

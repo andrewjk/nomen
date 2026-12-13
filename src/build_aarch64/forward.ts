@@ -930,11 +930,17 @@ function process_list(
 				window_ok = false;
 				break;
 			}
-			// A window declare whose site register collides with a promoted
+			// A window declare whose register collides with a promoted
 			// leaf's register would rewrite the leaf mid-window (the div_to
-			// two-claim-systems receipt).
+			// two-claim-systems receipt). Both claim kinds count: a decl-site
+			// register, and a plain function-wide binding — the planner
+			// shares one plain register between names whose live ranges
+			// (computed BEFORE forwarding stretches the leaf's to the use)
+			// don't overlap, so `const r3 = …` may take the register of a
+			// leaf `r1` whose last pre-forwarding read sat before it.
 			const wreg = status.nir_site_allocs?.get(w.decl.key)?.reg;
-			if (wreg && regs.has(wreg)) {
+			const wplain = status.register_allocations?.get(w.decl.name);
+			if ((wreg && regs.has(wreg)) || (wplain && regs.has(wplain))) {
 				window_ok = false;
 				break;
 			}
