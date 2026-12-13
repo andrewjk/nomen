@@ -934,7 +934,8 @@ pub func main = () {
 		const fn = compiled_aarch64_fn("TaggedItem");
 		expect(fn).toContain("mov x1, #32");
 		expect(fn).not.toContain("mov x1, #16");
-		expect(fn).toContain("bl foreign_calloc");
+		// The pass-through foreign adapter is skipped: calloc is called directly.
+		expect(fn).toMatch(/bl (foreign_calloc|_calloc)\b/);
 		expect(fn).not.toContain("T_SIZE");
 	});
 

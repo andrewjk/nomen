@@ -27,11 +27,15 @@ async function with_guard_budget(n: number, body: () => Promise<void>): Promise<
 	}
 }
 
+// The call result goes through a local so each level keeps a real stack
+// frame: the aarch64 accumulator TRE pass would turn the direct
+// \`return depth(n - 1) + 1\` form into a loop that never overflows.
 const DEPTH = `func depth = (int n, out int) {
 	if n == 0 {
 		return 0
 	}
-	return depth(n - 1) + 1
+	const below = depth(n - 1)
+	return below + 1
 }
 `;
 
@@ -190,13 +194,16 @@ pub func main = () {
 	test("an overflow on a slab stack is caught at the next switch", async () => {
 		// No guards at all: the 16 KB stack overflows into the gap below it,
 		// and the canary check reports it when the coroutine switches out.
-		const input = `import System
+		// Depths overflow the 16 KB stack by a similar margin on each backend:
+		// aarch64's shrink-wrapped depth frame is 16 bytes, C's is larger.
+		const levels = { aarch64: 1800, c: 600 };
+		const input = (n: number): string => `import System
 
 ${DEPTH}
 pub func main = () {
 	Coroutine.set_stack_size(16)
 	async {
-		var t = Coroutine(depth(600)).start()
+		var t = Coroutine(depth(${n})).start()
 		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
@@ -205,10 +212,16 @@ pub func main = () {
 			for (const arch of ["aarch64", "c"] as const) {
 				let failed = false;
 				try {
-					await build_and_check_output(input, "coroutine_stack_slab_overflow", "", true, {
-						audit: false,
-						arches: [arch],
-					});
+					await build_and_check_output(
+						input(levels[arch]),
+						"coroutine_stack_slab_overflow",
+						"",
+						true,
+						{
+							audit: false,
+							arches: [arch],
+						},
+					);
 				} catch (e) {
 					failed = true;
 					const err = e as { stderr?: string; message?: string };

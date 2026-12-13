@@ -167,7 +167,8 @@ sink += ops.length
 		// reserves before constructing the element): push calls it, and the
 		// doubling fast path plus the cold realloc live in reserve's body.
 		expect(push).not.toContain("bl _malloc");
-		expect(push).not.toContain("bl _calloc");
+		// (A first grow of an empty slab is one calloc — still slab growth,
+		// not a per-element allocation; later grows realloc.)
 		expect(push).not.toContain("bl _nomen_free");
 		expect(push).not.toContain("bl Buffer_Op_grow");
 		expect(push).not.toContain("bl List_Op_reserve");
@@ -177,7 +178,6 @@ sink += ops.length
 		expect(push).toContain("bl _memcpy");
 		const reserve = asm_function_body(code, "List_Op_reserve:");
 		expect(reserve).not.toContain("bl _malloc");
-		expect(reserve).not.toContain("bl _calloc");
 		expect(reserve).not.toContain("bl _nomen_free");
 		expect(reserve).toContain("bl _nomen_realloc");
 		// The construct/mutate/push loop in main must not allocate either.

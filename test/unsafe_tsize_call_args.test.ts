@@ -59,7 +59,8 @@ test("aarch64 call args carry the substituted literal (int: 8, string: 16)", () 
 		int_code.indexOf(".return_TSizeCallBox_int_alloc_in_constant_if:"),
 	);
 	expect(int_fn).toContain("mov x1, #8");
-	expect(int_fn).toContain("bl foreign_calloc");
+	// (Called directly: the pass-through foreign adapter is skipped.)
+	expect(int_fn).toMatch(/bl (foreign_calloc|_calloc)\b/);
 	expect(int_fn).not.toContain("T_SIZE");
 
 	// string element: T_FAT is true, so the THEN arm survives (calloc runs
@@ -70,7 +71,7 @@ test("aarch64 call args carry the substituted literal (int: 8, string: 16)", () 
 		string_code.indexOf(".return_TSizeCallBox_string_alloc_in_constant_if:"),
 	);
 	expect(string_fn).toContain("mov x1, #16");
-	expect(string_fn).toContain("bl foreign_calloc");
+	expect(string_fn).toMatch(/bl (foreign_calloc|_calloc)\b/);
 	expect(string_fn).not.toContain("T_SIZE");
 });
 
