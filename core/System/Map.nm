@@ -23,6 +23,11 @@
 // to `==`, so the truncation costs nothing). The tag's low bits are the
 // hash's, so the home slot (`tag & (cap - 1)`) comes from the word too —
 // rehash and backward-shift deletion never call `key.hash()` again.
+//
+// The table grows when it would pass 7/16 full. Linear probing degrades fast
+// with load (expected probes per miss grow as 1/(1-a)^2), and backward-shift
+// deletion walks the rest of the cluster, so a remove-heavy workload at the
+// old 3/4 threshold ran 2-4x slower than at 7/16.
 pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV> {
 	/**
 	 * The number of entries in the map.
@@ -73,7 +78,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.values.alloc(8)
 			self.used.alloc_u32(8)
 		}
-		if self.length * 4 >= cap * 3 {
+		if self.length * 16 >= cap * 7 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 		}
@@ -182,7 +187,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.used.alloc_u32(8)
 			idx = -1
 		}
-		if self.length * 4 >= cap * 3 {
+		if self.length * 16 >= cap * 7 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 			idx = -1
@@ -223,7 +228,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.values.alloc(8)
 			self.used.alloc_u32(8)
 		}
-		if self.length * 4 >= cap * 3 {
+		if self.length * 16 >= cap * 7 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 		}
@@ -297,7 +302,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.values.alloc(8)
 			self.used.alloc_u32(8)
 		}
-		if self.length * 4 >= cap * 3 {
+		if self.length * 16 >= cap * 7 {
 			self.rehash(cap * 2)
 			cap = self.keys.cap
 		}

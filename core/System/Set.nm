@@ -44,7 +44,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 			cap = self.slots.alloc(8)
 			self.used.alloc_u32(8)
 		}
-		if self.length * 4 >= cap * 3 {
+		if self.length * 16 >= cap * 7 {
 			self.rehash(cap * 2)
 			cap = self.slots.cap
 		}
