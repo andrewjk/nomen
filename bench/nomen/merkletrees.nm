@@ -87,11 +87,15 @@ pub func main = (Init init) {
 		max_depth = min_depth + 2
 	}
 
-	const int stretch_depth = max_depth + 1
-	const MerkleNode stretch_node = make_merkle(stretch_depth)
-	var stretch_tree = Box<MerkleNode>(mv stretch_node)
-	cal_hash(ref stretch_tree)
-	Console.write("stretch tree of depth \{stretch_depth}\t root hash: \{stretch_tree.hash} check: \{check_merkle(ref stretch_tree)}\n")
+	// The stretch tree lives in its own block, as in the Rust and Zig versions, so
+	// it is freed before the long-lived tree is built.
+	{
+		const int stretch_depth = max_depth + 1
+		const MerkleNode stretch_node = make_merkle(stretch_depth)
+		var stretch_tree = Box<MerkleNode>(mv stretch_node)
+		cal_hash(ref stretch_tree)
+		Console.write("stretch tree of depth \{stretch_depth}\t root hash: \{stretch_tree.hash} check: \{check_merkle(ref stretch_tree)}\n")
+	}
 
 	const MerkleNode long_lived_node = make_merkle(max_depth)
 	var long_lived_tree = Box<MerkleNode>(mv long_lived_node)
