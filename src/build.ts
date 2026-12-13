@@ -8,6 +8,7 @@ import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts"
 import { copy_fold_lines } from "./build_aarch64/asm_copy_fold.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
+import { drop_dead_frames_lines } from "./build_aarch64/asm_dead_frame.ts";
 import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
 import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
@@ -1058,6 +1059,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// loaded before it and stored after it (see asm_element_promote.ts).
 		step(element_promote_lines);
 		step(drop_leaf_frames_lines);
+		// A calling function's local area that the slot passes emptied (no
+		// x29- or sp-relative access left) drops its `sub`/`add sp` (see
+		// asm_dead_frame.ts).
+		step(drop_dead_frames_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one
 		// `stp`, their pops one `ldp` (see asm_pair_saves.ts). Last, so
