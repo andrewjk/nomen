@@ -48,12 +48,12 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 
 Wall time, mean ± stddev in ms:
 
-| Benchmark   | Nomen (aarch64) |   Nomen (C) |            Go |          Zig |        Rust | Nomen ÷ fastest other |
-| ----------- | --------------: | ----------: | ------------: | -----------: | ----------: | --------------------: |
-| fibonacci   |     749.8 ± 4.7 | 450.9 ± 7.6 |   686.9 ± 2.8 | 474.1 ± 10.6 | 448.7 ± 0.8 |                  1.00 |
-| loops       |    969.9 ± 30.6 | 582.7 ± 1.2 | 2016.2 ± 60.2 |  592.7 ± 1.2 | 581.3 ± 1.4 |                  1.00 |
-| levenshtein |     447.1 ± 7.9 | 671.1 ± 5.0 | 1092.6 ± 14.4 |  508.5 ± 1.3 | 511.5 ± 0.3 |                  0.88 |
-| hello-world |       1.5 ± 0.0 |   1.5 ± 0.1 |     2.2 ± 0.0 |    1.5 ± 0.0 |   1.8 ± 0.0 |                  0.99 |
+| Benchmark   | Nomen (aarch64) |   Nomen (C) |           Go |         Zig |        Rust | Nomen ÷ fastest other |
+| ----------- | --------------: | ----------: | -----------: | ----------: | ----------: | --------------------: |
+| fibonacci   |     725.8 ± 2.1 | 446.9 ± 0.6 |  685.0 ± 1.9 | 463.7 ± 2.9 | 448.2 ± 0.4 |                  1.00 |
+| loops       |    971.0 ± 16.8 | 581.7 ± 1.0 | 1923.5 ± 6.2 | 592.9 ± 1.3 | 580.1 ± 1.0 |                  1.00 |
+| levenshtein |     431.4 ± 0.7 | 394.0 ± 0.7 | 1082.8 ± 1.2 | 507.6 ± 0.6 | 510.8 ± 0.5 |                  0.78 |
+| hello-world |       1.5 ± 0.0 |   1.5 ± 0.0 |    2.1 ± 0.0 |   1.5 ± 0.0 |   1.7 ± 0.0 |                  0.99 |
 
 Peak resident memory, MB:
 
@@ -61,17 +61,18 @@ Peak resident memory, MB:
 | ----------- | --------------: | --------: | --: | --: | ---: |
 | fibonacci   |             1.6 |       1.6 | 4.0 | 1.7 |  1.7 |
 | loops       |             1.6 |       1.6 | 4.1 | 1.7 |  1.7 |
-| levenshtein |             2.2 |       2.5 | 9.4 | 1.9 |  2.3 |
+| levenshtein |             2.2 |       2.5 | 9.3 | 1.9 |  2.3 |
 | hello-world |             1.6 |       1.6 | 4.1 | 1.6 |  1.7 |
 
 ## Reading it
 
 - **C backend**: level with the fastest of Go, Zig and Rust on fibonacci
-  and loops (clang does the work, as LLVM does for Rust and Zig), and ahead
-  of Go everywhere. Its levenshtein is 1.3× behind Zig: the generated C is
-  now compiled with `-fwrapv` (SPEC's integer overflow wraps), and that
-  costs this loop 20% (646 ms vs 536 ms for the same C without it), because
-  clang can no longer assume `i - 1` and `i + 1` don't overflow.
+  and loops (clang does the work, as LLVM does for Rust and Zig), ahead of
+  Go everywhere, and fastest of all on levenshtein (394 ms, 22% ahead of
+  Zig). The generated C is compiled with `-fwrapv` (SPEC's integer overflow
+  wraps), which cost this loop 20% until the backend started applying the
+  cell's loop-carried minimum last (src/build_common/reorder_minmax_updates.ts),
+  taking one compare-and-select off the cell-to-cell dependency.
 - **levenshtein** was 2.4× behind in the first version of this port. That
   version proved its indexes with a guard on every cell and alternated its
   rows through a helper that took them as parameters, so clang reloaded
@@ -82,9 +83,9 @@ Peak resident memory, MB:
     (`const len = m + 1`, `Array.with(0, len)`, `for i of 1..len`);
   - a `const` defined as `x + k` bounds a range loop by its definition, so
     `s1.at(i - 1)` proves with `i < len`.
-- **aarch64 backend**: fastest of everything on levenshtein (447 ms, 12%
-  ahead of Zig) now that the hand edits in the profile below are compiler
-  passes. fibonacci and loops are 1.7× behind: fibonacci gained 15% from
+- **aarch64 backend**: ahead of Go, Zig and Rust on levenshtein (431 ms,
+  15% ahead of Zig) now that the hand edits in the profile below are compiler
+  passes. fibonacci and loops are 1.6× and 1.7× behind: fibonacci gained 15% from
   accumulator tail-recursion elimination (`fib(n - 1) + fib(n - 2)` makes
   one call per level and loops on the other), loops 3.5× from carrying its
   values in registers, but clang still unrolls and vectorizes further.
@@ -106,7 +107,7 @@ timed (best of 10), each building on the one before:
 | also carry `prev[i]` as the next cell's `prev[i - 1]`                        | 0.904 s |
 | also `csel`/`cset` for the minimum and the cost, instead of branches         | 0.633 s |
 | clang -O3 (C backend, before `-fwrapv`)                                      | 0.512 s |
-| Nomen's aarch64 code as generated now (the changes above as compiler passes) | 0.447 s |
+| Nomen's aarch64 code as generated now (the changes above as compiler passes) | 0.431 s |
 
 The cell depends on its left neighbour, so the store and reload of
 `curr[i - 1]` sat on the critical path every iteration. Branch-free
