@@ -100,6 +100,23 @@ test("redefining the holding register invalidates the record", () => {
 	});
 });
 
+test("a load of another address into the holding register invalidates the record", () => {
+	with_passes(() => {
+		// d17's [x29, #312] record dies when d17 is reloaded from #320: the
+		// third load must stay (deleting it read #320's value as #312's —
+		// the hand-scalarized n-body miscompile).
+		const code = [
+			"ldr d17, [x29, #312]",
+			"fmul d16, d17, d18",
+			"ldr d17, [x29, #320]",
+			"fmul d16, d17, d18",
+			"ldr d17, [x29, #312]",
+			"fmul d16, d17, d18",
+		].join("\n");
+		expect(eliminate_duplicate_fpr_loads(code)).toBe(code);
+	});
+});
+
 test("a call clears every record", () => {
 	with_passes(() => {
 		const code = ["ldr d0, [x7, x23, lsl #3]", "bl _malloc", "ldr d0, [x7, x23, lsl #3]"].join(

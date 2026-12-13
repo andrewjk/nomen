@@ -254,6 +254,10 @@ export function eliminate_duplicate_fpr_loads_lines(input: string[]): string[] {
 						out.push(`${indent}${mv}`);
 						continue;
 					}
+					// A miss still defines dst: the records it held die
+					// (a later reload of their key must not be deleted as a
+					// no-op against the overwritten register).
+					drop_reg(dst.name);
 					recs.push({
 						key,
 						fam: reg_family(dst.name),
