@@ -279,6 +279,8 @@ export default async function check_output(
 	}
 
 	fs.writeFileSync(codefile, code);
+	// Link as the CLI does (cli/src/index.ts): dead-stripped on macOS.
+	const strip_flags = process.platform === "darwin" ? " -Wl,-dead_strip" : "";
 	let compileCmd: string;
 	if (arch === "aarch64") {
 		const main_obj = path.join(folder, "main.o");
@@ -293,7 +295,7 @@ export default async function check_output(
 		if (system_obj) link_inputs += ` ${system_obj}`;
 		if (system_companion) link_inputs += ` ${system_companion}`;
 		if (audit_obj) link_inputs += ` ${audit_obj}`;
-		steps.push(`clang ${link_inputs} -o ${outfile}${framework_flags}`);
+		steps.push(`clang${strip_flags} ${link_inputs} -o ${outfile}${framework_flags}`);
 		compileCmd = steps.join(" && ");
 	} else {
 		let link_inputs = codefile;
@@ -301,7 +303,7 @@ export default async function check_output(
 		if (system_obj) link_inputs += ` ${system_obj}`;
 		if (system_companion) link_inputs += ` ${system_companion}`;
 		if (audit_obj) link_inputs += ` ${audit_obj}`;
-		compileCmd = `clang -o ${outfile} ${link_inputs}${framework_flags}`;
+		compileCmd = `clang${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`;
 	}
 	const compile_result = await execPromise(compileCmd, { maxBuffer: 10 * 1024 * 1024 });
 

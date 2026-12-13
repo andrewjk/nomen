@@ -80,6 +80,11 @@ fs.mkdirSync(folder, { recursive: true });
 // The companion file includes Foundation/Cocoa headers on apple platforms,
 // so it must be compiled as Objective-C (.m) there.
 const comp_ext = process.platform === "darwin" ? ".m" : ".c";
+// Dead-strip on macOS: the aarch64 companion carries the whole fiber, pool and
+// kqueue runtime, and without stripping every binary binds its ~70 imports at
+// launch (about 0.25 ms per process). The generated .s has no
+// .subsections_via_symbols, so it stays one atom and is kept whole.
+const strip = process.platform === "darwin" ? "-Wl,-dead_strip" : "";
 
 if (arch === "c") {
 	// C backend: emit headers to main.h (so the generated #include "main.h"
@@ -99,7 +104,7 @@ if (arch === "c") {
 	// Measured against -O2 (docs/PERFORMANCE.md): nbody -14% (clang unrolls
 	// the pair loop), binarytrees, lru and json-serde -2 to -4%, the rest
 	// flat.
-	execSync(`clang ${release ? "-O3" : ""} ${link_inputs} -o ${out} -lm`);
+	execSync(`clang ${release ? "-O3" : ""} ${strip} ${link_inputs} -o ${out} -lm`);
 } else {
 	let code = result.code;
 	code = code.replace(/\bbl printf\b/g, "bl _printf");
@@ -123,5 +128,5 @@ if (arch === "c") {
 	// The .s is assembled verbatim (its optimizations are the codegen
 	// passes enabled via `optimize` above), but the companion C file (if
 	// any) is a real compilation — give it the same -O3 the C backend gets.
-	execSync(`clang ${release ? "-O3" : ""} ${link_inputs} -o ${out}`);
+	execSync(`clang ${release ? "-O3" : ""} ${strip} ${link_inputs} -o ${out}`);
 }

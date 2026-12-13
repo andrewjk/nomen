@@ -555,8 +555,13 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// The aarch64 .s itself is assembled verbatim — its optimizations are
 	// the codegen passes enabled via `optimize` above.
 	const opt_flags = config.release ? " -O3" : "";
+	// Dead-strip on macOS: the aarch64 companion carries the whole fiber, pool and
+	// kqueue runtime, and without stripping every binary binds its ~70 imports at
+	// launch (about 0.25 ms per process). The generated .s has no
+	// .subsections_via_symbols, so it stays one atom and is kept whole.
+	const strip_flags = process.platform === "darwin" ? " -Wl,-dead_strip" : "";
 	try {
-		execSync(`clang${opt_flags} -o ${outfile} ${link_inputs}${framework_flags}`);
+		execSync(`clang${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`);
 	} catch {
 		// clang has already printed its diagnostics to stderr.
 		console.error(`Failed to compile or link ${codefile}`);
