@@ -1000,6 +1000,18 @@ so every step read the first alternative's atoms. The C backend was correct.
   reproduce, so the trigger needs more of the function (the nested class loop,
   the `p` field count, or the region pool's register pressure).
 
+## aarch64 stores the wrong value through a ref param in a loop
+
+Seen while adding the shift-and skip prefilter to `core/System/Text/Regex.nm`
+(`rx_sa_take`). The loop body computed `const s = i + 1 - alen` and, under an
+`if`, stored `best = s` and `best_end = i + 1` through `ref int` params. The
+aarch64 build hoisted `i + 1` into x0 before the loop, reused x0 as scratch
+inside it, and then stored `s`'s register (x12) through `best_end` as well,
+so `count` looped forever re-matching at the same position. The C backend
+was correct. Naming the sum once (`const e = i + 1`, then `s = e - alen`,
+`best_end = e`) is the shipped workaround; undo it to reproduce with
+`Regex.count("aND|caN|Ha[DS]|WaS", "xxcaNyyHaS")` on aarch64.
+
 ## mandelbrot: aarch64 kernel is 1.2x C in cycles, cause not found
 
 `mbrot8` on aarch64 runs about 2.3x the instructions of the C build and about
@@ -1379,8 +1391,22 @@ BREAKING bump line.
 - nbody: inlining the single-call-site `advance` and scalar-replacing the
   local `Body[5]` found no small sound piece with a real gain.
 - Finding 52 (nsieve's Buffer cap/data reloaded every iteration because the
-  struct's address escapes) and the regex shift-and first-byte prefilter
-  (regex-redux at large inputs) are open.
+  struct's address escapes) is open.
+- The regex shift-and skip prefilter (rx_sa_prefilter in Regex.nm) landed for
+  rare sets only (weight 7: uppercase, digits, punctuation, no lowercase).
+  Scanning for a byte as common as one DNA base (`a[NSt]|BY` -> {a, B}, about
+  25% of regex-redux's input) lost 3% instructions and up to 10% cycles on
+  both backends, and scanning on every pattern (the plain first-byte set,
+  {a, t} for the variant counts) lost 20% instructions and 50% cycles: the
+  scan/step switching mispredicts. A two-byte or rarest-byte filter can't
+  help the nine DNA counts either, since every byte there is equally common;
+  their remaining cost is the automaton step itself (17 aarch64
+  instructions a byte against about 9 hand-written), which is the next lever.
+- Moving the shift-and loop's match/alive bookkeeping into helper functions
+  (rx_sa_take / rx_sa_alive) cut the C build's regex-redux counts by 13%
+  instructions but cost aarch64 8%: a call anywhere in a loop makes the
+  allocator spill the loop's invariants (starts, finals) to the frame. The
+  plain loop keeps them inline for that reason.
 
 ## aarch64 keeps loop-invariant constants inside loops with calls
 

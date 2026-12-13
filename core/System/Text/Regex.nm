@@ -170,6 +170,9 @@ pub mv struct CompiledRegex {
 	internal mv charset = ""
 	// Shift-and tables, when `shift_and` (count / replace_all fast path).
 	internal mv sa = Buffer<int>()
+	// The skip prefilter's byte, when its set holds just one ("" otherwise):
+	// the shift-and matcher finds it with memchr.
+	internal mv sa_byte = ""
 	// Whether `prog` holds the pattern; false routes to the fallback engine.
 	internal var compiled = false
 	internal var shift_and = false
@@ -301,7 +304,7 @@ pub mv struct CompiledRegex {
 	 **/
 	pub func count = (self, string input, out int) {
 		if self.shift_and {
-			return rx_shift_and_count(self.sa, input)
+			return rx_shift_and_count(self.sa, input, self.sa_byte)
 		}
 		const len = input.length
 		var caps = rx_new_caps(self)
@@ -339,7 +342,7 @@ pub mv struct CompiledRegex {
 	// per run) — the old loop appended per byte.
 	pub func replace_all = (self, string input, string replacement, out string) {
 		if self.shift_and {
-			return rx_shift_and_replace(self.sa, input, replacement)
+			return rx_shift_and_replace(self.sa, input, self.sa_byte, replacement)
 		}
 		var sb = StringBuilder()
 		const len = input.length
@@ -418,6 +421,12 @@ func rx_build = (string source, bool shift_and_tables, mv out CompiledRegex) {
 			var sa = Buffer<int>()
 			if rx_shift_and(p, ref sa) > 0 {
 				re.shift_and = true
+				const only = sa.load_int(RX_SA_PF_BYTE)
+				if sa.load_int(RX_SA_PF) != 0 && only >= 0 {
+					var b = StringBuilder()
+					b.append_char(only as char)
+					re.sa_byte = b.to_string()
+				}
 				re.sa = mv sa
 			}
 		}
@@ -2965,12 +2974,25 @@ func rx_class_has = (RxProg p, int cls, char b, out bool) {
 const RX_SA_STARTS = 256
 const RX_SA_FINALS = 257
 const RX_SA_NALT = 258
+// The skip prefilter (rx_sa_skip): the state bits of the step each
+// alternative scans for (0: no prefilter), the least and most of those
+// steps' offsets, and the scanned byte when the set holds just one (-1
+// otherwise).
+const RX_SA_PF = 259
+const RX_SA_PF_KMIN = 260
+const RX_SA_PF_KMAX = 261
+const RX_SA_PF_BYTE = 262
 // Then (offset, length) per alternative.
-const RX_SA_ALT0 = 259
+const RX_SA_ALT0 = 263
+// The heaviest scan set the prefilter takes (rx_byte_weight summed): any
+// set without a lowercase letter or space, up to a few rarer bytes. A set
+// holding a byte as common as a DNA base made regex-redux slower, as the
+// matcher switched between scanning and stepping (FOLLOWUP.md).
+const RX_SA_PF_MAX_WEIGHT = 7
 
-// Fill `t` (256 byte masks, the start and final masks, then each
-// alternative's bit offset and length) and return 1, or 0 when the pattern
-// doesn't have the shape.
+// Fill `t` (256 byte masks, the start and final masks, the prefilter, then
+// each alternative's bit offset and length) and return 1, or 0 when the
+// pattern doesn't have the shape.
 func rx_shift_and = (RxProg p, ref Buffer<int> t {}, out int: t.cap += 0) {
 	var int na = p.seq_nalt.load_int(0)
 	var int alt = p.seq_alt0.load_int(0)
@@ -3059,12 +3081,151 @@ func rx_shift_and = (RxProg p, ref Buffer<int> t {}, out int: t.cap += 0) {
 	t.store_int(RX_SA_STARTS, starts)
 	t.store_int(RX_SA_FINALS, finals)
 	t.store_int(RX_SA_NALT, na)
+	rx_sa_prefilter(p, ref t)
 	return 1
+}
+
+// Choose the skip prefilter: in each alternative, the step whose byte set is
+// lightest (rx_byte_weight; the earliest on a tie). A match of alternative a
+// starting at s has its byte s + k_a in that step's set, so while no match is
+// pending the matcher can jump to the next byte in the union of the chosen
+// sets (rx_sa_skip). Off (RX_SA_PF 0) when the union is too heavy to gain.
+func rx_sa_prefilter = (RxProg p, ref Buffer<int> t {}) {
+	var int na = t.load_int(RX_SA_NALT)
+	var pf = 0
+	var kmin = 64
+	var kmax = 0
+	var alt = p.seq_alt0.load_int(0)
+	var k = 0
+	while k < na; k += 1 {
+		var int off = t.load_int(RX_SA_ALT0 + 2 * k)
+		var int alen = t.load_int(RX_SA_ALT0 + 2 * k + 1)
+		var int s0 = p.step0.load_int(alt)
+		var best_j = 0
+		var best_w = -1
+		var j = 0
+		while j < alen; j += 1 {
+			var int atom = p.step_atom.load_int(s0 + j)
+			var int v = p.atom_v0.load_int(atom)
+			var w = 0
+			if p.atom_kind.load_int(atom) == RX_A_LIT {
+				w = rx_byte_weight(v)
+			} else {
+				var code = 0
+				while code < 256; code += 1 {
+					var int word = p.bits.load_int(v * 4 + (code >> 6))
+					if ((word >> (code & 63)) & 1) == 1 {
+						w += rx_byte_weight(code)
+					}
+				}
+			}
+			if best_w < 0 || w < best_w {
+				best_w = w
+				best_j = j
+			}
+		}
+		pf = pf | (1 << (off + best_j))
+		if best_j < kmin {
+			kmin = best_j
+		}
+		if best_j > kmax {
+			kmax = best_j
+		}
+		alt = rx_next_alt(p, alt)
+	}
+	// The union's weight, and its byte when it holds just one.
+	var total = 0
+	var members = 0
+	var only = -1
+	var code = 0
+	while code < 256; code += 1 {
+		if (t.load_int(code) & pf) != 0 {
+			total += rx_byte_weight(code)
+			members += 1
+			only = code
+		}
+	}
+	if members != 1 {
+		only = -1
+	}
+	if total > RX_SA_PF_MAX_WEIGHT || kmin > kmax {
+		pf = 0
+	}
+	t.store_int(RX_SA_PF, pf)
+	t.store_int(RX_SA_PF_KMIN, kmin)
+	t.store_int(RX_SA_PF_KMAX, kmax)
+	t.store_int(RX_SA_PF_BYTE, only)
+}
+
+// A rough frequency weight for byte `c` in typical input: lowercase letters
+// and spaces are common, digits, whitespace and everyday punctuation less so,
+// uppercase letters rarer, and other bytes rare.
+func rx_byte_weight = (int c, out int) {
+	if (c >= 97 && c <= 122) || c == 32 {
+		return 8
+	}
+	if c >= 65 && c <= 90 {
+		return 2
+	}
+	if (c >= 48 && c <= 57) || c == 9 || c == 10 || c == 13 {
+		return 3
+	}
+	if c == 44 || c == 46 || c == 39 || c == 34 || c == 45 || c == 40 || c == 41 {
+		return 3
+	}
+	return 1
+}
+
+// Where the shift-and matcher resumes when no match is pending at `i`: the
+// earliest start a match can have, given the next byte at or after i + kmin
+// in the prefilter set (see rx_sa_prefilter) — found by memchr (`byte`, the
+// set's one member) when the set holds one byte. The input's length when
+// there is none.
+func rx_sa_skip = (Buffer<int> t, string input, view string byte, int i, int pf, out int) {
+	var int len = input.length
+	var int kmin = t.load_int(RX_SA_PF_KMIN)
+	var int kmax = t.load_int(RX_SA_PF_KMAX)
+	var j = i + kmin
+	if byte.length > 0 {
+		j = input.index_of_from(byte, j)
+		if j < 0 {
+			return len
+		}
+	} else {
+		while j < len {
+			const code = input.at(j) as int
+			if code >= 0 && code < 256 {
+				if (t.load_int(code) & pf) != 0 {
+					break
+				}
+			}
+			j += 1
+		}
+		if j >= len {
+			return len
+		}
+	}
+	var s = j - kmax
+	if s < i {
+		s = i
+	}
+	return s
 }
 
 // The start of the leftmost-first match at or after `from` (-1 when there is
 // none), with `end` set just past it.
-func rx_shift_and_next = (Buffer<int> t, string input, int from, ref int end, out int) {
+func rx_shift_and_next = (
+	Buffer<int> t,
+	string input,
+	view string byte,
+	int from,
+	ref int end,
+	out int
+) {
+	var int pf = t.load_int(RX_SA_PF)
+	if pf != 0 {
+		return rx_sa_next_skip(t, input, byte, from, pf, ref end)
+	}
 	var int starts = t.load_int(RX_SA_STARTS)
 	var int finals = t.load_int(RX_SA_FINALS)
 	var int na = t.load_int(RX_SA_NALT)
@@ -3082,6 +3243,8 @@ func rx_shift_and_next = (Buffer<int> t, string input, int from, ref int end, ou
 		} else {
 			d = 0
 		}
+		// Inline, not rx_sa_take / rx_sa_alive: on aarch64 the calls cost
+		// this loop its registers (about 8% more instructions on DNA).
 		if (d & finals) != 0 {
 			var a = 0
 			while a < na; a += 1 {
@@ -3132,13 +3295,115 @@ func rx_shift_and_next = (Buffer<int> t, string input, int from, ref int end, ou
 	return best
 }
 
+// rx_shift_and_next with the skip prefilter `pf`: whenever no match is
+// pending, jump to where the next one can start (rx_sa_skip) instead of
+// stepping the automaton over bytes that cannot start one.
+func rx_sa_next_skip = (
+	Buffer<int> t,
+	string input,
+	view string byte,
+	int from,
+	int pf,
+	ref int end,
+	out int
+) {
+	var int starts = t.load_int(RX_SA_STARTS)
+	var int finals = t.load_int(RX_SA_FINALS)
+	var int len = input.length
+	var best = -1
+	var best_alt = 0
+	var best_end = 0
+	var d = 0
+	var i = rx_sa_skip(t, input, byte, from, pf)
+	while i >= 0 && i < len {
+		const code = input.at(i) as int
+		if code >= 0 && code < 256 {
+			d = ((d << 1) | starts) & t.load_int(code)
+		} else {
+			d = 0
+		}
+		if (d & finals) != 0 {
+			rx_sa_take(t, d, i, ref best, ref best_alt, ref best_end)
+		}
+		if best >= 0 {
+			if !rx_sa_alive(t, d, i, best, best_alt) {
+				end = best_end
+				return best
+			}
+		}
+		i += 1
+		if d == 0 && best < 0 {
+			i = rx_sa_skip(t, input, byte, i, pf)
+		}
+	}
+	if best >= 0 {
+		end = best_end
+	}
+	return best
+}
+
+// Take the matches that complete at byte `i` (state `d`) into best /
+// best_alt / best_end when one starts earlier than the best so far, or at
+// the same byte in an earlier alternative.
+func rx_sa_take = (
+	Buffer<int> t,
+	int d,
+	int i,
+	ref int best,
+	ref int best_alt,
+	ref int best_end
+) {
+	var int na = t.load_int(RX_SA_NALT)
+	const e = i + 1
+	var a = 0
+	while a < na; a += 1 {
+		var int off = t.load_int(RX_SA_ALT0 + 2 * a)
+		var int alen = t.load_int(RX_SA_ALT0 + 2 * a + 1)
+		if ((d >> (off + alen - 1)) & 1) == 1 {
+			const s = e - alen
+			if best < 0 || s < best || (s == best && a < best_alt) {
+				best = s
+				best_alt = a
+				best_end = e
+			}
+		}
+	}
+}
+
+// Whether a partial match in state `d` at byte `i` can still beat the held
+// match `best` (alternative `best_alt`). A partial match of alternative a at
+// progress k started at i - k: it beats `best` when it started earlier
+// (k > i - best), or at the same byte in an earlier alternative
+// (k == i - best).
+func rx_sa_alive = (Buffer<int> t, int d, int i, int best, int best_alt, out bool) {
+	var int na = t.load_int(RX_SA_NALT)
+	const m = i - best
+	var a = 0
+	while a < na; a += 1 {
+		var int off = t.load_int(RX_SA_ALT0 + 2 * a)
+		var int alen = t.load_int(RX_SA_ALT0 + 2 * a + 1)
+		var lo = m + 1
+		if a < best_alt {
+			lo = m
+		}
+		// Partial bits are progress 0 .. alen - 2.
+		if lo <= alen - 2 {
+			const mask = ((1 << (alen - 1 - lo)) - 1) << (off + lo)
+			if (d & mask) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // The number of non-overlapping matches, by the shift-and table.
-func rx_shift_and_count = (Buffer<int> t, string input, out int) {
+func rx_shift_and_count = (Buffer<int> t, string input, view string byte, out int) {
 	var total = 0
 	var pos = 0
 	var end = 0
 	while true {
-		const start = rx_shift_and_next(t, input, pos, ref end)
+		const start = rx_shift_and_next(t, input, byte, pos, ref end)
 		if start < 0 {
 			break
 		}
@@ -3149,13 +3414,19 @@ func rx_shift_and_count = (Buffer<int> t, string input, out int) {
 }
 
 // `replace_all` by the shift-and table.
-func rx_shift_and_replace = (Buffer<int> t, string input, string replacement, out string) {
+func rx_shift_and_replace = (
+	Buffer<int> t,
+	string input,
+	view string byte,
+	string replacement,
+	out string
+) {
 	var sb = StringBuilder()
 	var int len = input.length
 	var run_start = 0
 	var end = 0
 	while true {
-		const start = rx_shift_and_next(t, input, run_start, ref end)
+		const start = rx_shift_and_next(t, input, byte, run_start, ref end)
 		if start < 0 {
 			break
 		}
