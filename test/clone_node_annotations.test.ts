@@ -178,18 +178,19 @@ list.push(1)
 });
 
 test("rederive return_bounds with a self-referencing contract inside mono body", () => {
-	// Map<K,V>'s get/has/set bodies call self.find_slot(key, cap);
+	// Map<K,V>'s set/remove bodies call self.find_slot(key, h, cap) (the
+	// lookups inline the probe);
 	// find_slot declares `out int: out >= 0 && out < cap` — no self
 	// reference, but Tree.left/right do reference self (`out < self.count`).
 	// Use Map (substitutes both a param bound and the receiver).
 	const parsed = parse_with_system(`
 var Map<string, int> m = Map<string, int>()
 m.set("a", 1)
-const int v = m.get("a")
+m.remove("a")
 `);
 	expect(parsed.errors).toEqual([]);
 
-	const calls = find_mono_method_calls(parsed.root as RootNode, "Map_string_int", "get");
+	const calls = find_mono_method_calls(parsed.root as RootNode, "Map_string_int", "remove");
 	const find_slot_call = calls.find((c) => c.name === "find_slot");
 	expect(find_slot_call).toBeDefined();
 	expect(find_slot_call!.return_bounds).toBeDefined();
