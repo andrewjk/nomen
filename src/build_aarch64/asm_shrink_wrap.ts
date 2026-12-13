@@ -1,3 +1,5 @@
+import { function_end, function_names } from "./asm_function_extent.ts";
+
 /**
  * Shrink-wrapping: frameless early returns run before the prologue.
  *
@@ -238,6 +240,8 @@ function branch_of(t: string, ok: RegOk): { label: string; cond: boolean } | nul
 export interface ProgramIndex {
 	label_at: Map<string, number>;
 	refs: Map<string, number>;
+	/** function_names (asm_function_extent.ts), for function extents. */
+	names: Set<string>;
 }
 
 function index_program(lines: string[]): ProgramIndex {
@@ -258,7 +262,7 @@ function index_program(lines: string[]): ProgramIndex {
 			refs.set(m[0], (refs.get(m[0]) ?? 0) + 1);
 		}
 	}
-	return { label_at, refs };
+	return { label_at, refs, names: function_names(lines) };
 }
 
 /** The header labels above the frame-record push at `p` (null when the push
@@ -431,8 +435,9 @@ export function shrink_wrap_plan(
 		return false;
 	});
 	if (touched.length > 0) {
-		let end = p + 1;
-		while (end < lines.length && !/^\.(?:p2align|data|text)/.test(code(lines[end]))) end++;
+		// The whole function, past any mid-body `.p2align` too
+		// (asm_function_extent.ts), names none of the scratch registers.
+		const end = function_end(lines, p, index.names);
 		const named = new Set<string>();
 		for (let i = p; i < end; i++) {
 			for (const m of code(lines[i]).matchAll(/\b[xw](\d+)\b/g)) named.add(m[1]);

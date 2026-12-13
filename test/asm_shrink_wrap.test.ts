@@ -265,6 +265,17 @@ test("shrink wrap -- a park with no spare scratch register, or an unparked saved
 	expect(shrink_wrap_lines(unparked)).toBe(unparked);
 });
 
+test("shrink wrap -- the scratch register is one named nowhere, past a mid-body .p2align too", () => {
+	const lines = parked(
+		["ldr x19, [x19]", "cbnz x19, end_1", "mov x0, #0", "b L.return_f"],
+		["cbz x0, Lfar_f"],
+	).concat([".p2align 4", "Lfar_f:", "mov x9, #0", "mov x0, x9", ...EPILOGUE]);
+	const out = code(shrink_wrap_lines(lines));
+	expect(out).toContain("mov x10, x0");
+	expect(out).toContain("mov x19, x10");
+	expect(out).not.toContain("mov x9, x0");
+});
+
 test("shrink wrap -- recursive base cases, guards and early returns", async () => {
 	await build_and_check_output(
 		`
