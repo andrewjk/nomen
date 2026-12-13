@@ -1,0 +1,5 @@
+mark: 184 120
+fib: 121392
+ack: 9 61
+sum: 398
+negative n=55

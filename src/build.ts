@@ -47,6 +47,7 @@ import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_fun
 import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
+import { shrink_wrap_lines } from "./build_aarch64/asm_shrink_wrap.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
 import { keep_slots_in_scratch_lines } from "./build_aarch64/asm_slot_scratch.ts";
@@ -1049,6 +1050,11 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// every pass above still sees one push per line.
 		step(pair_saves_lines);
 		step(drop_self_moves_lines);
+		// Shrink-wrapping — frameless early returns (a recursive function's
+		// base cases) run before the prologue and return directly (see
+		// asm_shrink_wrap.ts). After the save pairing, once the prologue is
+		// final.
+		step(shrink_wrap_lines);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).
