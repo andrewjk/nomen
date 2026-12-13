@@ -28,7 +28,7 @@ import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import { emit_free, emit_strdup } from "./audit.ts";
 import { emit_asm } from "./code_buffer.ts";
-import { allocate_stack_space } from "./stack_var.ts";
+import { allocate_stack_space, share_scalar_reserve } from "./stack_var.ts";
 import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts";
 import { emit_string_pair_load_at, emit_strdup_string, emit_pair_store_to } from "./string_pair.ts";
 import {
@@ -259,7 +259,9 @@ export function enter_scope_frame(status: BuildStatus): DeclarationNode[] {
 	status.scoped_declarations = [];
 	if (!status.stack_offsets_frames) status.stack_offsets_frames = [];
 	status.stack_offsets_frames.push(status.stack_offsets ?? new Map());
+	const enclosing_offsets = status.stack_offsets;
 	status.stack_offsets = new Map(status.stack_offsets ?? []);
+	share_scalar_reserve(enclosing_offsets, status.stack_offsets);
 	if (!status.register_allocations_frames) status.register_allocations_frames = [];
 	status.register_allocations_frames.push(status.register_allocations);
 	status.register_allocations = status.register_allocations
@@ -351,7 +353,10 @@ export function exit_scope_frame(status: BuildStatus, old: DeclarationNode[]) {
 	status.scoped_declarations = old;
 	status.trait_class_frames?.pop();
 	const saved_offsets = status.stack_offsets_frames?.pop();
-	if (saved_offsets) status.stack_offsets = saved_offsets;
+	if (saved_offsets) {
+		share_scalar_reserve(status.stack_offsets, saved_offsets);
+		status.stack_offsets = saved_offsets;
+	}
 	const saved_allocs = status.register_allocations_frames?.pop();
 	status.register_allocations = saved_allocs;
 }

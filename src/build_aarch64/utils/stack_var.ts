@@ -2,11 +2,95 @@ import type BuildStatus from "../../build_c/BuildStatus.ts";
 import aarch64_size from "./aarch64_size.ts";
 import { emit_asm } from "./code_buffer.ts";
 
-export function allocate_stack_space(status: BuildStatus, size: number, alignment = 8): number {
+/**
+ * Large-frame layout (finding: "lay out large fixed arrays above scalar
+ * locals"). The frame is a bump allocator in emission order, so a big stack
+ * array declared early pushes every later scalar slot (loop counters, temps)
+ * past the `[x29, #imm]` range: asm_large_frame then rewrites each access
+ * through an x16/x17 shim, and the slot passes (loop promotion, store
+ * forwarding, select registers) refuse the function.
+ *
+ * When an allocation of at least LARGE_SLOT_BYTES lands in a frame, a
+ * SCALAR_RESERVE_BYTES region is bumped FIRST and the big block goes after
+ * it. Later small allocations (<= RESERVE_MAX_SLOT bytes) draw from that
+ * reserve — still a bump, still disjoint from everything else — until it
+ * can't fit one, after which they fall back to the main bump for good. Only
+ * the offsets change; every access is emitted exactly as before.
+ *
+ * The reserve is keyed by the frame's `stack_offsets` map (each function /
+ * synthesized-method frame installs a fresh one), so a nested frame build
+ * never draws from its parent's reserve, and the reserve must lie inside the
+ * current bump (`end <= stack_size`) to be used. Scope frames copy the map
+ * (enter_scope_frame), so they hand the reserve along with
+ * `share_scalar_reserve`.
+ *
+ * Kill switch: `set_large_frame_layout_enabled(false)` restores pure bump order.
+ */
+let large_frame_layout_on = true;
+
+export function set_large_frame_layout_enabled(enabled: boolean): void {
+	large_frame_layout_on = enabled;
+}
+
+export function large_frame_layout_enabled(): boolean {
+	return large_frame_layout_on;
+}
+
+const LARGE_SLOT_BYTES = 2048;
+const SCALAR_RESERVE_BYTES = 1024;
+const RESERVE_MAX_SLOT = 16;
+
+interface ScalarReserve {
+	next: number;
+	end: number;
+	exhausted: boolean;
+}
+
+const scalar_reserves = new WeakMap<Map<string, number>, ScalarReserve>();
+
+/** Carry a frame's scalar reserve from one `stack_offsets` map to another
+ *  map of the SAME frame (a scope frame's copy, or back to the enclosing map
+ *  on scope exit when the reserve was created inside the scope). */
+export function share_scalar_reserve(
+	from: Map<string, number> | undefined,
+	to: Map<string, number> | undefined,
+): void {
+	if (!from || !to || from === to) return;
+	const reserve = scalar_reserves.get(from);
+	if (reserve && !scalar_reserves.has(to)) scalar_reserves.set(to, reserve);
+}
+
+function bump(status: BuildStatus, size: number, alignment: number): number {
 	if (!status.stack_size) status.stack_size = 0;
 	const aligned_size = Math.ceil(status.stack_size / alignment) * alignment;
 	status.stack_size = aligned_size + size;
 	return aligned_size;
+}
+
+export function allocate_stack_space(status: BuildStatus, size: number, alignment = 8): number {
+	const frame = status.stack_offsets;
+	if (!large_frame_layout_on || !frame) return bump(status, size, alignment);
+	const reserve = scalar_reserves.get(frame);
+	if (reserve && size <= RESERVE_MAX_SLOT && alignment <= 16) {
+		if (!reserve.exhausted && reserve.end <= (status.stack_size ?? 0)) {
+			const at = Math.ceil(reserve.next / alignment) * alignment;
+			if (at + size <= reserve.end) {
+				reserve.next = at + size;
+				return at;
+			}
+		}
+		reserve.exhausted = true;
+		return bump(status, size, alignment);
+	}
+	if (!reserve && size >= LARGE_SLOT_BYTES) {
+		const start = bump(status, SCALAR_RESERVE_BYTES, 16);
+		scalar_reserves.set(frame, {
+			next: start,
+			end: start + SCALAR_RESERVE_BYTES,
+			exhausted: false,
+		});
+	}
+	return bump(status, size, alignment);
 }
 
 export function get_stack_offset(status: BuildStatus, name: string): number | undefined {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { rewrite_large_frame_offsets } from "../src/build_aarch64/asm_large_frame";
+import { set_large_frame_layout_enabled } from "../src/build_aarch64/utils/stack_var";
 import check_output from "./check_output";
 import { parse_raw } from "./parse_with_imports";
 
@@ -167,6 +168,9 @@ describe("large frames (aarch64)", () => {
 	// (asm_large_frame.ts). Cover the access kinds the shim rewrites:
 	// address-of (ref param), 64-bit load/store, and a call.
 	test("a local past frame offset 4095 can be addressed, read, and written", async () => {
+		// The scalar reserve would put x below the array; keep it above so
+		// the shims stay covered.
+		set_large_frame_layout_enabled(false);
 		const input = `
 import System
 
@@ -184,7 +188,13 @@ pub func main = () {
 		const parsed = parse_raw(input, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
 		const options = { arch: "aarch64", audit: true } as const;
-		const result = build(parsed.root, options);
+		let result;
+		try {
+			result = build(parsed.root, options);
+		} finally {
+			set_large_frame_layout_enabled(true);
+		}
+		expect(result.code).toMatch(/\[x29, x\d+\]|add x\d+, x29, x\d+/);
 		await check_output("large_frame_basic", result, "7\n", options);
 	});
 });
