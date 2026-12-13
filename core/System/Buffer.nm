@@ -57,8 +57,15 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			new_cap = 8
 		}
 		while new_cap < needed; new_cap *= 2 { }
-		self.data = realloc(self.data, new_cap * 4)
-		memset(self.data + self.cap * 4, 0, (new_cap - self.cap) * 4)
+		// A fresh slab comes zeroed from calloc: one call instead of the
+		// realloc(NULL) + memset pair (most BigInt temporaries and small
+		// lists only ever take this path).
+		if self.data == 0 {
+			self.data = calloc(new_cap, 4)
+		} else {
+			self.data = realloc(self.data, new_cap * 4)
+			memset(self.data + self.cap * 4, 0, (new_cap - self.cap) * 4)
+		}
 		self.cap = new_cap
 		return self.cap
 	}
@@ -168,8 +175,15 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			new_cap = 4
 		}
 		while new_cap < needed; new_cap *= 2 { }
-		self.data = realloc(self.data, new_cap * 8)
-		memset(self.data + self.cap * 8, 0, (new_cap - self.cap) * 8)
+		// A fresh slab comes zeroed from calloc: one call instead of the
+		// realloc(NULL) + memset pair (most BigInt temporaries and small
+		// lists only ever take this path).
+		if self.data == 0 {
+			self.data = calloc(new_cap, 8)
+		} else {
+			self.data = realloc(self.data, new_cap * 8)
+			memset(self.data + self.cap * 8, 0, (new_cap - self.cap) * 8)
+		}
 		self.cap = new_cap
 		return self.cap
 	}
@@ -422,8 +436,15 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			new_cap = 4
 		}
 		while new_cap < needed; new_cap *= 2 { }
-		self.data = realloc(self.data, new_cap * T_SIZE)
-		memset(self.data + self.cap * T_SIZE, 0, (new_cap - self.cap) * T_SIZE)
+		// A fresh slab comes zeroed from calloc: one call instead of the
+		// realloc(NULL) + memset pair (most BigInt temporaries and small
+		// lists only ever take this path).
+		if self.data == 0 {
+			self.data = calloc(new_cap, T_SIZE)
+		} else {
+			self.data = realloc(self.data, new_cap * T_SIZE)
+			memset(self.data + self.cap * T_SIZE, 0, (new_cap - self.cap) * T_SIZE)
+		}
 		self.cap = new_cap
 		return self.cap
 	}
