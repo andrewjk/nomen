@@ -505,13 +505,20 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				if (self->chunks.data == 0) {
 					return;
 				}
-				long long n_dir = (self->length - 1L) / 256L;
-				for (long long c = 0; c < n_dir; c++) {
+				// Every allocated slab, not just those under `length`: truncate
+				// keeps the slabs past it (zeroed), and they are freed here.
+				for (long long c = 0; c < self->chunks.cap; c++) {
 					unsigned long long slab = ((unsigned long long*)self->chunks.data)[c];
 					if (slab == 0) {
 						continue;
 					}
-					long long filled = (c == n_dir - 1L) ? (self->length - n_dir * 256L) : 256L;
+					long long filled = self->length - (c + 1L) * 256L;
+					if (filled < 0L) {
+						filled = 0L;
+					}
+					if (filled > 256L) {
+						filled = 256L;
+					}
 					T_buffer _tmp;
 					_tmp._vt = 0;
 					_tmp.data = slab;
@@ -522,35 +529,31 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self. n_dir = (length - 1) / 256; per chunk, a cap=filled
-				// view on the stack and `bl T_buffer_destroy`. Refuses a drained
+				// x19 = self. Per allocated directory slab (every entry up to
+				// chunks.cap — truncate keeps slabs past `length`, zeroed), a
+				// cap=filled view on the stack, filled = clamp(length - (c+1)*256,
+				// 0, 256), and `bl T_buffer_destroy`. Refuses a drained
 				// directory (the destroy is idempotent end to end).
 				sub sp, sp, #48
 				ldr x9, [x19, #48]
 				cbz x9, .Lsl_dt_end
-				ldr x20, [x19, #8]
-				sub x20, x20, #1
-				mov x9, #256
-				sdiv x20, x20, x9
 				str xzr, [sp, #24]
 				.Lsl_dt_loop:
 				ldr x21, [sp, #24]
-				cmp x21, x20
+				ldr x9, [x19, #56]
+				cmp x21, x9
 				b.ge .Lsl_dt_end
-				lsl x22, x21, #3
 				ldr x9, [x19, #48]
-				ldr x10, [x9, x22]
-				cmp x10, #0
-				b.eq .Lsl_dt_next
-				mov x11, #256
-				cmp x21, x20
-				b.ne .Lsl_dt_full
+				ldr x10, [x9, x21, lsl #3]
+				cbz x10, .Lsl_dt_next
 				ldr x11, [x19, #8]
-				msub x11, x20, x9, x11
-				b .Lsl_dt_have
-				.Lsl_dt_full:
-				mov x11, #256
-				.Lsl_dt_have:
+				add x12, x21, #1
+				sub x11, x11, x12, lsl #8
+				cmp x11, #0
+				csel x11, x11, xzr, gt
+				mov x12, #256
+				cmp x11, x12
+				csel x11, x11, x12, lt
 				str xzr, [sp]
 				str x10, [sp, #8]
 				str x11, [sp, #16]

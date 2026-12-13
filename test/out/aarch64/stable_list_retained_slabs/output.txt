@@ -1,0 +1,5 @@
+ints 10 55
+names 120 340
+nameds 300 45940
+ps 512 131840
+full 300
