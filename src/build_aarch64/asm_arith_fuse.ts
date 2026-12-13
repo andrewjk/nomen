@@ -27,7 +27,8 @@
  *   unless its register is dead after the multiply.
  *
  * Soundness: the two instructions must be adjacent (blank lines and
- * comments aside), and the intermediate register must be dead after the
+ * comments aside, and for the multiply-add, up to four constant loads into
+ * other registers between them), and the intermediate register must be dead after the
  * second one unless the second one overwrites it (the forward walk of
  * asm_zero_branch.ts). The fused form reads the first instruction's
  * sources at the second one's position, which is the same point when they
@@ -54,6 +55,8 @@ const AND_RE = /^and (x\d+), (x\d+), #(0x[0-9a-fA-F]+|\d+)$/;
 const MUL_RE = /^mul (x\d+), (x\d+), (x\d+)$/;
 const MOV_IMM_RE = /^mov (x\d+), #(\d+)$/;
 const ADD_SUB_RE = /^(add|sub) (x\d+), (x\d+), (x\d+)$/;
+/** A constant load: touches only its own register (movk keeps its other bits). */
+const CONST_LOAD_RE = /^(?:mov|movz|movn|movk) (x\d+), #/;
 
 function code(line: string): string {
 	const at = line.indexOf("//");
@@ -156,7 +159,16 @@ export function arith_fuse_lines(input: string[]): string[] {
 		}
 		const mul = MUL_RE.exec(t);
 		if (mul) {
-			const j = next_code(i + 1);
+			// Constant loads into other registers may sit between the two
+			// (the addend's `mov x2, #12345` of an LCG step): they write
+			// neither the product nor the multiply's sources, so the fused
+			// instruction, placed at the add, reads the same values.
+			let j = next_code(i + 1);
+			for (let skips = 0; j < lines.length && skips < 4; skips++) {
+				const k = CONST_LOAD_RE.exec(code(lines[j]));
+				if (!k || k[1] === mul[1] || k[1] === mul[2] || k[1] === mul[3]) break;
+				j = next_code(j + 1);
+			}
 			if (j >= lines.length) break;
 			const as = ADD_SUB_RE.exec(code(lines[j]));
 			if (!as) continue;

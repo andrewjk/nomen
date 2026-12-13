@@ -49,6 +49,21 @@ test("a product added or subtracted once is a madd or msub", () => {
 	]);
 });
 
+test("constant loads into other registers may sit between the mul and the add", () => {
+	// An LCG step: the addend's constant is loaded after the multiply.
+	expect(
+		fuse(["mul x0, x0, x24", "mov x2, #12345", "add x0, x0, x2", "and x24, x0, #255", "ret"]),
+	).toEqual(["mov x2, #12345", "madd x0, x0, x24, x2", "and x24, x0, #255", "ret"]);
+	expect(
+		fuse(["mul x0, x1, x2", "movz x3, #1", "movk x3, #2, lsl #16", "add x0, x0, x3", "ret"]),
+	).toEqual(["movz x3, #1", "movk x3, #2, lsl #16", "madd x0, x1, x2, x3", "ret"]);
+	// A load into a multiply source or the product blocks the fusion.
+	const src = ["mul x0, x1, x2", "mov x1, #7", "add x0, x0, x1", "ret"];
+	expect(fuse(src)).toEqual(src);
+	const prod = ["mul x0, x1, x2", "mov x0, #7", "add x3, x3, x0", "ret"];
+	expect(fuse(prod)).toEqual(prod);
+});
+
 test("the product minus something is not an msub", () => {
 	const lines = ["mul x0, x1, x2", "sub x3, x0, x4", "mov x0, #1", "ret"];
 	expect(fuse(lines)).toEqual(lines);
