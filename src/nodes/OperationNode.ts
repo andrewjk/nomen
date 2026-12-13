@@ -100,6 +100,13 @@ export default class OperationNode extends BaseNode {
 	 * whichever buffer is live, stamped by the checker.
 	 */
 	null_array_coalesce?: boolean;
+	/**
+	 * Set on integer `+`/`-` synthesized by a regrouping pass
+	 * (reroot_carried_adds): the regrouped sums may wrap where the source's
+	 * did not, so the C backend lowers it through unsigned arithmetic (signed
+	 * overflow is UB in C; Nomen integers wrap).
+	 */
+	wrap_safe?: boolean;
 	operator_func?: {
 		struct_name: string;
 		func_name: string;

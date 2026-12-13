@@ -32,6 +32,12 @@ const PROMOTED_SIZED: Record<string, string> = {
 	uint16: "unsigned short",
 };
 
+/** 64-bit signed integer types: their C spelling and unsigned counterpart. */
+const WRAP_SAFE_SIGNED: Record<string, [string, string]> = {
+	int: ["long long", "unsigned long long"],
+	int64: ["long long", "unsigned long long"],
+};
+
 export default function build_operation_node(node: OperationNode, status: BuildStatus) {
 	// C promotes 8- and 16-bit operands to `int`, so `uint8 200 + 100` is 300
 	// until it is stored: cast the result back so a comparison or a wider use
@@ -46,6 +52,18 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		!node.type?.is_array
 			? PROMOTED_SIZED[node.type?.name ?? ""]
 			: undefined;
+	// A regrouped integer sum (reroot_carried_adds) may wrap where the
+	// source's did not: lower it through unsigned arithmetic, since signed
+	// overflow is UB in C (SPEC "Integer Overflow": Nomen integers wrap).
+	const signed_wrap = node.wrap_safe ? WRAP_SAFE_SIGNED[node.type?.name ?? ""] : undefined;
+	if (signed_wrap && (node.op === "+" || node.op === "-")) {
+		status.code += `((${signed_wrap[0]})((${signed_wrap[1]})`;
+		build_node(node.left_value, status);
+		status.code += ` ${node.op} (${signed_wrap[1]})`;
+		build_node(node.right_value, status);
+		status.code += `))`;
+		return;
+	}
 	if (narrow) status.code += `((${narrow})(`;
 	build_operation_node_inner(node, status);
 	if (narrow) status.code += `))`;

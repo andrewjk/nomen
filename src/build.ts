@@ -94,6 +94,7 @@ import type BuildStatus from "./build_c/BuildStatus.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
+import { reroot_carried_adds } from "./build_common/reroot_carried_adds.ts";
 import { A64_LIT_END, A64_LIT_SECTION, A64_LIT_START } from "./build_common/static_lit.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
@@ -127,37 +128,48 @@ function user_symbols(root: BaseNode): { names: Set<string>; prefixes: string[] 
 	return { names, prefixes };
 }
 
-export default function build(
-	root: BaseNode,
-	options: {
-		arch?: "c" | "aarch64" | "js";
-		/** JS backend: `node` (default) or `browser` (no imports, host-captured
-		 *  Console output — used by the site's REPL). */
-		js_target?: "node" | "browser";
-		platform?: string;
-		audit?: boolean;
-		emit_mode?: "all" | "system" | "user";
-		system_struct_names?: Set<string>;
-		/** Release mode: run the optimization passes over the generated code.
-		 *  For the aarch64 backend this is the asm-level equivalent of the
-		 *  clang -O2 the C backend receives at link time (clang's optimizer
-		 *  never sees the assembly — it goes straight to the assembler). */
-		optimize?: boolean;
-		/** Opt in to FP reassociation (the analog of clang's `-ffast-math`
-		 *  reduction behavior): float loop reductions (`acc = acc + …`)
-		 *  vectorize under NEON, which changes summation order — results may
-		 *  differ in the last ulp vs the scalar loop. Everything else
-		 *  (elementwise vectorization) is bit-exact and unaffected. */
-		fast_math?: boolean;
-		/** aarch64: rename internal control-flow labels to the platform's
-		 *  assembler-local prefix (asm_local_labels.ts), keeping them out of
-		 *  the symbol table so profilers attribute samples to functions. */
-		local_labels?: boolean;
-		/** User-TU builds only (set by build_split): whether the system TU
-		 *  emitted the WeakHandle registry definition. */
-		system_defines_weak_runtime?: boolean;
-	} = {},
-): BuildResult {
+type BuildOptions = {
+	arch?: "c" | "aarch64" | "js";
+	/** JS backend: `node` (default) or `browser` (no imports, host-captured
+	 *  Console output — used by the site's REPL). */
+	js_target?: "node" | "browser";
+	platform?: string;
+	audit?: boolean;
+	emit_mode?: "all" | "system" | "user";
+	system_struct_names?: Set<string>;
+	/** Release mode: run the optimization passes over the generated code.
+	 *  For the aarch64 backend this is the asm-level equivalent of the
+	 *  clang -O2 the C backend receives at link time (clang's optimizer
+	 *  never sees the assembly — it goes straight to the assembler). */
+	optimize?: boolean;
+	/** Opt in to FP reassociation (the analog of clang's `-ffast-math`
+	 *  reduction behavior): float loop reductions (`acc = acc + …`)
+	 *  vectorize under NEON, which changes summation order — results may
+	 *  differ in the last ulp vs the scalar loop. Everything else
+	 *  (elementwise vectorization) is bit-exact and unaffected. */
+	fast_math?: boolean;
+	/** aarch64: rename internal control-flow labels to the platform's
+	 *  assembler-local prefix (asm_local_labels.ts), keeping them out of
+	 *  the symbol table so profilers attribute samples to functions. */
+	local_labels?: boolean;
+	/** User-TU builds only (set by build_split): whether the system TU
+	 *  emitted the WeakHandle registry definition. */
+	system_defines_weak_runtime?: boolean;
+};
+
+export default function build(root: BaseNode, options: BuildOptions = {}): BuildResult {
+	// Release-mode AST pre-pass shared by both native backends: re-root
+	// loop-carried integer add chains (reroot_carried_adds.ts). The AST is
+	// shared between builds, so the rewrite is undone afterwards.
+	const undo = options.optimize && options.arch !== "js" ? reroot_carried_adds(root) : undefined;
+	try {
+		return build_impl(root, options);
+	} finally {
+		undo?.();
+	}
+}
+
+function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	reset_foreign_arg_reads();
 	const checked_arch = (root as RootNode).checked_arch;
 	if (checked_arch && checked_arch !== (options.arch ?? "c")) {

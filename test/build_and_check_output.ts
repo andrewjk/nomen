@@ -62,6 +62,8 @@ export default async function build_and_check_output(
 		/** Run only these native backends (default both) — for a test that
 		 *  expects each build to fail on its own. */
 		arches?: readonly ("aarch64" | "c")[];
+		/** Release build: run the optimization passes (build's `optimize`). */
+		optimize?: boolean;
 	} = {},
 	check_options: Parameters<typeof check_output>[3] = {},
 ): Promise<Record<string, { code: string; headers: string; companion?: string }>> {
@@ -88,6 +90,7 @@ export default async function build_and_check_output(
 			fast_math: options.fast_math,
 			platform: options.platform,
 			fresh: system_lib_fresh(arch, options.audit),
+			extra: options.optimize ? "optimize" : undefined,
 		});
 		const cached = load_build(folder, key);
 		if (cached) {
