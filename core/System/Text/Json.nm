@@ -413,6 +413,9 @@ pub func json_decode_into<T> = (string text, ref T target) {
 // `stringify`'s `ref JsonTree`.
 pub func json_encode<T> = (ref T value, out string) {
 	var sb = StringBuilder()
+	// A record's encoding is rarely under a few hundred bytes; starting there
+	// skips the builder's 16, 32, 64... doubling reallocs.
+	sb.ensure(256)
 	json_encode_element(ref value, ref sb)
 	return sb.to_string()
 }
