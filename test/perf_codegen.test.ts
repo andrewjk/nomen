@@ -160,7 +160,7 @@ sink += ops.length
 
 	test("aarch64: push is slab-grow + inline memcpy, no per-element malloc/free", () => {
 		const code = build_aarch64(IDIOM);
-		const push = asm_function_body(code, "List_Op_push:");
+		const push = asm_function_body(code, "_List_Op_push:");
 		// The only allocation is amortized slab growth, and the element store
 		// is the naked-inlined memcpy path. Growth sits behind List.reserve
 		// (the reserve/store split — the compiler's in-place push
@@ -171,12 +171,12 @@ sink += ops.length
 		// not a per-element allocation; later grows realloc.)
 		expect(push).not.toContain("bl _nomen_free");
 		expect(push).not.toContain("bl Buffer_Op_grow");
-		expect(push).not.toContain("bl List_Op_reserve");
+		expect(push).not.toContain("bl _List_Op_reserve");
 		// realloc is a pass-through foreign func, called directly (the
 		// empty-string runtime's `_nomen_realloc` wraps `_realloc`).
 		expect(push).toContain("bl _nomen_realloc");
 		expect(push).toContain("bl _memcpy");
-		const reserve = asm_function_body(code, "List_Op_reserve:");
+		const reserve = asm_function_body(code, "_List_Op_reserve:");
 		expect(reserve).not.toContain("bl _malloc");
 		expect(reserve).not.toContain("bl _nomen_free");
 		expect(reserve).toContain("bl _nomen_realloc");

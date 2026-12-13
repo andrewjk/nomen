@@ -222,7 +222,7 @@ pub func main = (Init init) {
 		expect(c).not.toContain("List_Rec_at(&rs, __for_idx_x)");
 		const a = build_aarch64(SRC);
 		expect(a).toContain("List_Rec_slot_ptr");
-		expect(a).not.toContain("bl List_Rec_at");
+		expect(a).not.toContain("bl _List_Rec_at");
 	});
 
 	test("string elements borrow the slot too (the store convention landed)", () => {
@@ -254,8 +254,8 @@ pub func main = (Init init) {
 `);
 		// The borrow takes the slot address (List.slot_ptr → Buffer.slot_ptr
 		// now splice inline on aarch64), never the copying `at`.
-		expect(a).not.toContain("bl List_string_at");
-		expect(a).not.toContain("bl List_string_slot_ptr");
+		expect(a).not.toContain("bl _List_string_at");
+		expect(a).not.toContain("bl _List_string_slot_ptr");
 	});
 
 	test("a body that reads the container still borrows", () => {

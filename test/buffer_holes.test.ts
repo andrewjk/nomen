@@ -131,7 +131,7 @@ describe("residual Buffer holes", () => {
 		const asm = String(result.code ?? result);
 		// The store path calls the container destroy in place (the displaced
 		// reclaim), and alloc calls the element destroy over the old slab.
-		expect(asm).toContain("bl List_string_destroy");
+		expect(asm).toContain("bl _List_string_destroy");
 		expect(asm).toContain("bl _nomen_calloc_wrap");
 	});
 });

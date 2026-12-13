@@ -137,7 +137,7 @@ test("in-place push fast reserve -- aarch64 guards the call with length < cap", 
 	expect(slow_labels.length).toBeGreaterThanOrEqual(5);
 	for (const label of slow_labels) {
 		const at = fast.indexOf(label);
-		expect(fast.slice(at + 1, at + 8).join("\n")).toMatch(/bl (List|StableList)_\w+_reserve/);
+		expect(fast.slice(at + 1, at + 8).join("\n")).toMatch(/bl _?(List|StableList)_\w+_reserve/);
 	}
 	// The Pt stride (four words) and the string pair.
 	expect(code).toMatch(/mov x11, #32\n\s*madd x0, x9, x11, x10/);

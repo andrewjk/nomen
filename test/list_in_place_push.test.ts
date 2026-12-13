@@ -362,9 +362,9 @@ pub func main = (Init init) {
 		let at = -1;
 		let seq = "";
 		for (
-			let pos = code.indexOf("bl List_string_reserve");
+			let pos = code.indexOf("bl _List_string_reserve");
 			pos >= 0;
-			pos = code.indexOf("bl List_string_reserve", pos + 1)
+			pos = code.indexOf("bl _List_string_reserve", pos + 1)
 		) {
 			const window = code.slice(pos, pos + 420);
 			if (window.includes("str x0, [x10]") && window.includes("str x1, [x10, #8]")) {
@@ -378,7 +378,7 @@ pub func main = (Init init) {
 		// append_slot_ptr, spilled, the result pair stored through it, the
 		// length bumped.
 		expect(seq).toContain("str x0, [x29, #");
-		expect(seq).not.toContain("bl List_string_push");
+		expect(seq).not.toContain("bl _List_string_push");
 		expect(seq).not.toContain("_param_");
 	});
 
@@ -408,9 +408,9 @@ pub func main = (Init init) {
 		// window stores the result pair through the spilled slot address.
 		let at = -1;
 		for (
-			let pos = code.indexOf("bl List_string_reserve");
+			let pos = code.indexOf("bl _List_string_reserve");
 			pos >= 0;
-			pos = code.indexOf("bl List_string_reserve", pos + 1)
+			pos = code.indexOf("bl _List_string_reserve", pos + 1)
 		) {
 			const window = code.slice(pos, pos + 400);
 			if (window.includes("str x0, [x10]") && window.includes("str x1, [x10, #8]")) {
@@ -428,7 +428,7 @@ pub func main = (Init init) {
 		// body legitimately calls the mono'd push elsewhere in the TU.
 		const main_start = code.indexOf("\n_main:\n");
 		const main_body = code.slice(main_start, code.indexOf(".p2align", main_start));
-		expect(main_body).not.toContain("bl List_string_push");
+		expect(main_body).not.toContain("bl _List_string_push");
 		expect(main_body).not.toMatch(/_param_\d+ = main_fake_parse/);
 	});
 });
@@ -661,12 +661,12 @@ pub func main = (Init init) {
 		const main_body = code.slice(main_start, code.indexOf(".p2align", main_start));
 		// The in-place sequence: reserve, the slot address spilled, the ctor
 		// destination loaded from the spill, the ctor called, the length bump.
-		expect(main_body).toContain("bl List_Rec_reserve");
-		expect(main_body).toContain("bl List_Rec_append_slot_ptr");
+		expect(main_body).toContain("bl _List_Rec_reserve");
+		expect(main_body).toContain("bl _List_Rec_append_slot_ptr");
 		expect(main_body).toMatch(/str x0, \[x29, #\d+\]\n[\s\S]*?bl Rec_init/);
 		expect(main_body).toContain("add x10, x10, #1");
 		// The hoisted lowering is gone.
-		expect(main_body).not.toContain("bl List_Rec_push");
+		expect(main_body).not.toContain("bl _List_Rec_push");
 		expect(main_body).not.toContain("_param_");
 	});
 });
@@ -1183,12 +1183,12 @@ pub func main = (Init init) {
 		// is headerless — + `events` at 8). The first hop may read self
 		// from x0, the register x19 was copied from.
 		expect(seq).toMatch(
-			/ldr x0, \[x(?:19|0), #8\]\nadd x0, x0, #8\nmov x1, #1\nbl List_string_reserve/,
+			/ldr x0, \[x(?:19|0), #8\]\nadd x0, x0, #8\nmov x1, #1\nbl _List_string_reserve/,
 		);
-		expect(seq).toContain("ldr x0, [x19, #8]\nadd x0, x0, #8\nbl List_string_append_slot_ptr");
+		expect(seq).toContain("ldr x0, [x19, #8]\nadd x0, x0, #8\nbl _List_string_append_slot_ptr");
 		expect(seq).toContain("ldr x9, [x19, #8]\nadd x9, x9, #8");
 		expect(seq).toContain("str x10, [x9, #8]");
-		expect(seq).not.toContain("bl List_string_push");
+		expect(seq).not.toContain("bl _List_string_push");
 		expect(seq).not.toContain("_param_");
 	});
 
@@ -1310,15 +1310,15 @@ pub func main = (Init init) {
 		// for the reserve/append calls and for the re-derived length bump.
 		// The first use still has the receiver in x0 (x19's source), and the
 		// copy coalescer reads it from there.
-		expect(seq).toMatch(/add x0, (x19|x0), #8\n+mov x1, #1\nbl List_Node_reserve/);
-		expect(seq).toContain("add x0, x19, #8\nbl List_Node_append_slot_ptr");
+		expect(seq).toMatch(/add x0, (x19|x0), #8\n+mov x1, #1\nbl _List_Node_reserve/);
+		expect(seq).toContain("add x0, x19, #8\nbl _List_Node_append_slot_ptr");
 		// The slot pointer goes straight to the init's result register (the
 		// frame spill and its reload are dead and dropped).
 		expect(seq).toContain("mov x8, x0\nbl Node_init");
 		expect(seq).toContain("add x9, x19, #8");
 		expect(seq).toContain("str x10, [x9, #8]");
 		expect(seq).toContain("bl Node_init");
-		expect(seq).not.toContain("bl List_Node_push");
+		expect(seq).not.toContain("bl _List_Node_push");
 		expect(seq).not.toContain("_param_");
 	});
 

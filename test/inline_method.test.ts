@@ -54,7 +54,7 @@ Console.write("\\{sum}\\n")
 		);
 		expect(parsed.errors).toEqual([]);
 		const code = build(parsed.root, { arch: "aarch64", audit: false }).code;
-		expect(code).not.toContain("bl List_int_at\n");
+		expect(code).not.toContain("bl _List_int_at\n");
 	});
 
 	test("inline label rewrite spares sibling method labels", () => {
@@ -130,7 +130,7 @@ Console.write("\\{xs.at_or(0, "fallback")}\\{xs.at_or(5, "fallback")}")
 		// Slice from the label definition to the LAST occurrence of the
 		// return label (branch targets precede the definition).
 		const at_or_body = code.slice(
-			code.indexOf("List_string_at_or:"),
+			code.indexOf("_List_string_at_or:"),
 			code.lastIndexOf(".return_List_string_at_or:"),
 		);
 		const strdups = at_or_body.match(/\/\/ str_copy/g) ?? [];

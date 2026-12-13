@@ -423,14 +423,14 @@ pub func main = (Init init) {
 		const code = result.code ?? "";
 		// Nomen symbols carry no `_` prefix in aarch64 asm (that is the C
 		// backend's Mach-O convention).
-		expect(code).toContain("bl List_string_slot_ptr");
+		expect(code).toContain("bl _List_string_slot_ptr");
 		// The displaced reclaim frees the old pair, then the fresh pair
 		// stores raw into the slot: bl slot_ptr → spill → bl free → bl
 		// fake_parse → pair store. The bounded windows prove this sequence
 		// is one statement — the set mono's body may exist (and set_or_panic
 		// may call it internally), but this statement never does.
 		expect(code).toMatch(
-			/bl List_string_slot_ptr\n[\s\S]{0,200}?bl _nomen_free\n[\s\S]{0,200}?bl fake_parse\n[\s\S]{0,200}?str x0, \[x10\]\nstr x1, \[x10, #8\]\n/,
+			/bl _List_string_slot_ptr\n[\s\S]{0,200}?bl _nomen_free\n[\s\S]{0,200}?bl fake_parse\n[\s\S]{0,200}?str x0, \[x10\]\nstr x1, \[x10, #8\]\n/,
 		);
 	});
 
