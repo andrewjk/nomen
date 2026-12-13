@@ -70,16 +70,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 **/
 	pub func set = (ref self { keys, used, values }, mv TK key, mv TV value) {
 		var int cap = self.keys.cap
-		if cap == 0 {
-			// alloc_T: for Buffer<TK> it is T_SIZE-aware (string keys are
-			// 16-byte slots); for HandleBuffer<TV> it delegates to alloc_int
-			// (one pointer per slot). Both have it for generic parity.
-			cap = self.keys.alloc(8)
-			self.values.alloc(8)
-			self.used.alloc_u32(8)
-		}
+		// The first insert allocates through rehash: an empty map's load
+		// test (0 >= 0) passes, and rehash on an empty table allocates the
+		// same three buffers. Keeping the allocs out of line keeps them (and
+		// the registers they need) out of every insert's prologue.
+		// `new_cap` is annotated: a generic mono body is not re-checked, so an
+		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length * 16 >= cap * 7 {
-			self.rehash(cap * 2)
+			var int new_cap = cap * 2
+			if new_cap == 0 {
+				new_cap = 8
+			}
+			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
 		var uint32 h = (key.hash() as uint32) | 2147483648
@@ -181,14 +183,13 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	internal func add_insert = (ref self { keys, used, values }, mv TK key, TV amount, uint32 h, int probed) {
 		var int cap = self.keys.cap
 		var idx = probed
-		if cap == 0 {
-			cap = self.keys.alloc(8)
-			self.values.alloc(8)
-			self.used.alloc_u32(8)
-			idx = -1
-		}
+		// The first insert allocates through rehash, as in `set`.
 		if self.length * 16 >= cap * 7 {
-			self.rehash(cap * 2)
+			var int new_cap = cap * 2
+			if new_cap == 0 {
+				new_cap = 8
+			}
+			self.rehash(new_cap)
 			cap = self.keys.cap
 			idx = -1
 		}
@@ -220,16 +221,13 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// again (both paths leave it owning nothing).
 	internal func set_slot_ptr = (ref self { keys, used, values }, TK key, out ptr TV) {
 		var int cap = self.keys.cap
-		if cap == 0 {
-			// alloc_T: for Buffer<TK> it is T_SIZE-aware (string keys are
-			// 16-byte slots); for HandleBuffer<TV> it delegates to alloc_int
-			// (one pointer per slot). Both have it for generic parity.
-			cap = self.keys.alloc(8)
-			self.values.alloc(8)
-			self.used.alloc_u32(8)
-		}
+		// The first insert allocates through rehash, as in `set`.
 		if self.length * 16 >= cap * 7 {
-			self.rehash(cap * 2)
+			var int new_cap = cap * 2
+			if new_cap == 0 {
+				new_cap = 8
+			}
+			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
 		var uint32 h = (key.hash() as uint32) | 2147483648
@@ -297,13 +295,13 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// Probe for `key`; on a miss store it and `make()`'s value. Returns the slot.
 	internal func insert_slot = (ref self { keys, used, values }, mv TK key, func (out TV) make, out int) {
 		var int cap = self.keys.cap
-		if cap == 0 {
-			cap = self.keys.alloc(8)
-			self.values.alloc(8)
-			self.used.alloc_u32(8)
-		}
+		// The first insert allocates through rehash, as in `set`.
 		if self.length * 16 >= cap * 7 {
-			self.rehash(cap * 2)
+			var int new_cap = cap * 2
+			if new_cap == 0 {
+				new_cap = 8
+			}
+			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
 		var uint32 h = (key.hash() as uint32) | 2147483648

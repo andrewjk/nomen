@@ -40,12 +40,18 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 	 **/
 	pub func add = (ref self { slots, used }, mv T value) {
 		var int cap = self.slots.cap
-		if cap == 0 {
-			cap = self.slots.alloc(8)
-			self.used.alloc_u32(8)
-		}
+		// The first insert allocates through rehash: an empty set's load
+		// test (0 >= 0) passes, and rehash on an empty table allocates the
+		// same two buffers. Keeping the allocs out of line keeps them (and
+		// the registers they need) out of every insert's prologue.
+		// `new_cap` is annotated: a generic mono body is not re-checked, so an
+		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length * 16 >= cap * 7 {
-			self.rehash(cap * 2)
+			var int new_cap = cap * 2
+			if new_cap == 0 {
+				new_cap = 8
+			}
+			self.rehash(new_cap)
 			cap = self.slots.cap
 		}
 		var uint32 h = (value.hash() as uint32) | 2147483648
