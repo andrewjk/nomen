@@ -131,7 +131,9 @@ test("unsigned chains regroup without casts", () => {
 	return v
 `,
 			"uint n",
-		).replace("out int", "out uint"),
+		)
+			.replace("out int", "out uint")
+			.replace("run(init.argc)", "run(init.argc as uint)"),
 		"c",
 	);
 	expect(code).toContain("unsigned long long _rr_1 = (k + 1L);");

@@ -334,7 +334,12 @@ test("region-scoped source variable binds a loop-contained local to a borrowed r
 
 test("kill-switch keeps region vars off (slot-resident shape restored)", () => {
 	const saved = region_pool_enabled();
+	const saved_promote = loop_slot_promotion_enabled();
 	set_region_pool_enabled(false);
+	// The late read-only loop-slot round (asm_loop_promote) hoists the same
+	// Buffer data reload once the pool is off, so it goes off too: this test
+	// measures the pool on its own.
+	set_loop_slot_promotion_enabled(false);
 	try {
 		const parsed = parse_raw(REGION_VAR_SHAPE, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
@@ -353,11 +358,13 @@ test("kill-switch keeps region vars off (slot-resident shape restored)", () => {
 		);
 		expect(main_code).toMatch(/ldr x9, \[x29, #\d+\]\n+str x\d+, \[x9, x\d+, lsl #3\]/);
 		set_region_pool_enabled(true);
+		set_loop_slot_promotion_enabled(saved_promote);
 		const on = build(parse_raw(REGION_VAR_SHAPE, { arch: "aarch64" }).root, { arch: "aarch64" });
 		const on_main = on.code.slice(on.code.indexOf("_main:"), on.code.indexOf(".return_0:"));
 		expect(on_main).not.toMatch(/ldr x9, \[x29, #\d+\]\n+str x\d+, \[x9, x\d+, lsl #3\]/);
 	} finally {
 		set_region_pool_enabled(saved);
+		set_loop_slot_promotion_enabled(saved_promote);
 	}
 });
 
