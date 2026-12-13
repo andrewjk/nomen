@@ -344,11 +344,23 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return 0
 		}
-		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
-		if self.used.load_u32(idx) == 0 {
-			return 0
+		var uint32 h = (key.hash() as uint32) | 2147483648
+		// find_slot's probe, inlined (as in Map.add): a hit returns from
+		// inside the loop, and the loop only ends on an empty slot, so the
+		// slot's tag isn't loaded a second time to tell the two apart.
+		var int i = (h as int) & (cap - 1)
+		var t = self.used.load_u32(i)
+		while t != 0 {
+			if t == h && self.keys.load(i) == key {
+				return self.values.load(i)
+			}
+			i += 1
+			if i >= cap {
+				i = 0
+			}
+			t = self.used.load_u32(i)
 		}
-		return self.values.load(idx)
+		return 0
 	}
 
 	/**
@@ -361,11 +373,23 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return fallback
 		}
-		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
-		if self.used.load_u32(idx) == 0 {
-			return fallback
+		var uint32 h = (key.hash() as uint32) | 2147483648
+		// find_slot's probe, inlined (as in Map.add): a hit returns from
+		// inside the loop, and the loop only ends on an empty slot, so the
+		// slot's tag isn't loaded a second time to tell the two apart.
+		var int i = (h as int) & (cap - 1)
+		var t = self.used.load_u32(i)
+		while t != 0 {
+			if t == h && self.keys.load(i) == key {
+				return self.values.load(i)
+			}
+			i += 1
+			if i >= cap {
+				i = 0
+			}
+			t = self.used.load_u32(i)
 		}
-		return self.values.load(idx)
+		return fallback
 	}
 
 	/**
@@ -420,8 +444,23 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return false
 		}
-		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
-		return self.used.load_u32(idx) != 0
+		var uint32 h = (key.hash() as uint32) | 2147483648
+		// find_slot's probe, inlined (as in Map.add): a hit returns from
+		// inside the loop, and the loop only ends on an empty slot, so the
+		// slot's tag isn't loaded a second time to tell the two apart.
+		var int i = (h as int) & (cap - 1)
+		var t = self.used.load_u32(i)
+		while t != 0 {
+			if t == h && self.keys.load(i) == key {
+				return true
+			}
+			i += 1
+			if i >= cap {
+				i = 0
+			}
+			t = self.used.load_u32(i)
+		}
+		return false
 	}
 
 	/**
