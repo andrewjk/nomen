@@ -965,7 +965,8 @@ Effects](#length-effects)). A function that calls such a method on a `ref`
 parameter declares it too. That way a caller can tell from a signature
 alone which calls leave the field's facts intact.
 
-Writing a `readonly` field from outside its declaring type is an error:
+Writing a `readonly` field from outside its declaring type is an error, and so
+is passing it to a `ref` parameter there (the callee could write it):
 
 ```
 struct Counter {

@@ -3,6 +3,7 @@ import { describe, expect, test } from "vite-plus/test";
 import parse from "../src/parse";
 import type CompileError from "../src/types/CompileError";
 import build_and_check_output from "./build_and_check_output";
+import parse_with_imports from "./parse_with_imports";
 
 /** Build the expected error by locating `needle` in `source`. */
 function at(source: string, needle: string, message: string): CompileError {
@@ -55,6 +56,63 @@ pub func main = () {
 		expect(parse(input).errors).toEqual([
 			at(input, "count += 1", "Cannot assign to readonly field 'count' from outside Counter"),
 		]);
+	});
+
+	test("a readonly field can't be passed to a ref parameter from outside", () => {
+		// The callee could write it: the same hole as assigning it directly.
+		const input = `
+struct Counter {
+	readonly count = 0
+}
+func set_neg = (ref int x) {
+	x = -5
+}
+pub func main = () {
+	var Counter c = Counter()
+	set_neg(ref c.count)
+}
+`;
+		expect(parse(input).errors).toEqual([
+			at(
+				input,
+				"c.count)",
+				"Cannot pass readonly field 'count' to ref parameter 'x' from outside Counter",
+			),
+		]);
+	});
+
+	test("a readonly field can be passed to a ref parameter inside its declaring struct", () => {
+		const input = `
+func set_zero = (ref int x) {
+	x = 0
+}
+struct Counter {
+	readonly count = 3
+
+	func reset = (ref self) {
+		set_zero(ref self.count)
+	}
+}
+pub func main = () {
+	var Counter c = Counter()
+	c.reset()
+}
+`;
+		expect(parse(input).errors).toEqual([]);
+	});
+
+	test("Buffer.cap can't be passed by ref from user code", () => {
+		const input = `
+func set_neg = (ref int x) {
+	x = -5
+}
+var buf = Buffer<int>()
+set_neg(ref buf.cap)
+`;
+		const errors = parse_with_imports(input).errors.map((e) => e.message);
+		expect(errors).toContain(
+			"Cannot pass readonly field 'cap' to ref parameter 'x' from outside Buffer",
+		);
 	});
 
 	test("readonly field is assignable inside the declaring struct's methods", () => {

@@ -1056,6 +1056,42 @@ export default function check_function_call(
 				);
 			}
 		}
+		// A `ref` argument lets the callee write the field, so a `const` field,
+		// or a `readonly` one outside its declaring type, cannot be passed by
+		// ref — the same rule as assigning it directly (check_assignment_node).
+		// Without this, `set(ref buf.cap)` could store a negative capacity that
+		// the verifier and the aarch64 bounds fold both assume can't exist.
+		if (func_param.type.is_ref && has_ref_keyword && param.node_type === "access") {
+			const access = param as AccessNode;
+			if (access.access.node_type === "access_field") {
+				const field_access = access.access as AccessFieldNode;
+				const target_type = type_from_value_node(access.target, status);
+				const struct = status.structs.findLast((s) => s.name === target_type.name);
+				const field = struct?.fields.find((f) => f.name === field_access.name);
+				const is_const_field = field?.declaration === "const" && !field.is_view_keyword;
+				if (field && (is_const_field || field.is_readonly)) {
+					const enclosing_func = status.stack.findLast((n) => n.node_type === "func") as
+						| FunctionNode
+						| undefined;
+					const owner = enclosing_func?.scope as { node_type?: string; name?: string } | undefined;
+					const inside_declaring_type =
+						!!owner && owner.node_type === "struct" && owner.name === struct?.name;
+					if (is_const_field) {
+						add_error(
+							status,
+							`Cannot pass const field '${field_access.name}' to ref parameter '${func_param.name}'`,
+							param.start,
+						);
+					} else if (!inside_declaring_type) {
+						add_error(
+							status,
+							`Cannot pass readonly field '${field_access.name}' to ref parameter '${func_param.name}' from outside ${struct?.name ?? "its declaring type"}`,
+							param.start,
+						);
+					}
+				}
+			}
+		}
 		// A `ref` argument must be a mutable LVALUE — a named variable or an
 		// access chain rooted at one (`ref p.f`). Literals (`ref 5`) and
 		// computed expressions (`ref a * 2`) have no caller storage to borrow:
