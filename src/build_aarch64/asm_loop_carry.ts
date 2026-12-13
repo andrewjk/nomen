@@ -123,7 +123,7 @@ function regs_named(t: string): Set<string> {
 	return out;
 }
 
-interface Loop {
+export interface Loop {
 	head: number;
 	label: string;
 	back: number;
@@ -131,7 +131,7 @@ interface Loop {
 }
 
 /** Every rotated straight-line loop: header label, body, back-edge. */
-function find_loops(lines: string[]): Loop[] {
+export function find_loops(lines: string[]): Loop[] {
 	const refs = new Map<string, number>();
 	for (const line of lines) {
 		const t = code(line);

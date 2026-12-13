@@ -34,6 +34,7 @@ import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.t
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
 import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
 import { rotate_loops_lines } from "./build_aarch64/asm_loop_rotate.ts";
+import { minmax_reassoc_lines } from "./build_aarch64/asm_minmax_reassoc.ts";
 import {
 	eliminate_dead_copy_moves_lines,
 	eliminate_redundant_widen_masks_lines,
@@ -1025,6 +1026,10 @@ export default function build(
 		// iteration stored reads a register instead (see asm_loop_carry.ts).
 		// After branch_cinc, whose selects leave loop bodies straight-line.
 		step(loop_carry_lines);
+		// A chain of min/max selects applies its loop-carried candidate last
+		// (see asm_minmax_reassoc.ts). After loop_carry, which turns the
+		// carried reload into a register the chain can be traced through.
+		step(minmax_reassoc_lines);
 		step(drop_leaf_frames_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one
