@@ -262,12 +262,24 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 				b .Lbuffer_load_from_end
 				.Lbuffer_load_from_1:
 				ldrb w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_load_from_end
+				sxtb x0, w0
 				b .Lbuffer_load_from_end
 				.Lbuffer_load_from_2:
 				ldrh w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_load_from_end
+				sxth x0, w0
 				b .Lbuffer_load_from_end
 				.Lbuffer_load_from_4:
 				ldr w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_load_from_end
+				sxtw x0, w0
 				b .Lbuffer_load_from_end
 				.Lbuffer_load_from_pair:
 				// Word-pair load (T_SIZE <= 16): both words into the sret
@@ -486,12 +498,24 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 				b .Lbuffer_load_T_end
 				.Lbuffer_load_T_1:
 				ldrb w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_load_T_end
+				sxtb x0, w0
 				b .Lbuffer_load_T_end
 				.Lbuffer_load_T_2:
 				ldrh w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_load_T_end
+				sxth x0, w0
 				b .Lbuffer_load_T_end
 				.Lbuffer_load_T_4:
 				ldr w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_load_T_end
+				sxtw x0, w0
 				b .Lbuffer_load_T_end
 				.Lbuffer_load_T_pair:
 				// Word-pair load (T_SIZE <= 16): both words into the sret
@@ -701,14 +725,26 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 				.Lbuffer_move_T_1:
 				ldrb w0, [x5]
 				strb wzr, [x5]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_move_T_end
+				sxtb x0, w0
 				b .Lbuffer_move_T_end
 				.Lbuffer_move_T_2:
 				ldrh w0, [x5]
 				strh wzr, [x5]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_move_T_end
+				sxth x0, w0
 				b .Lbuffer_move_T_end
 				.Lbuffer_move_T_4:
 				ldr w0, [x5]
 				str wzr, [x5]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lbuffer_move_T_end
+				sxtw x0, w0
 				b .Lbuffer_move_T_end
 				.Lbuffer_move_T_pair:
 				// Word-pair move (T_SIZE <= 16): the sret pair takes both

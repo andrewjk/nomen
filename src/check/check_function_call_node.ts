@@ -3518,6 +3518,14 @@ function substitute_raw_in_node(
 				new RegExp(`\\b${param}_IS_FLOAT\\b`, "g"),
 				type.startsWith("float") ? "1" : "0",
 			);
+			// T_SIGNED: 1 when T is a signed sub-word int (int8/int16/int32).
+			// A raw aarch64 body loads such an element with a width-matched
+			// ldrb/ldrh/ldr w (which zero-extend) and must sign-extend it to
+			// the canonical 64-bit register form the rest of the code expects.
+			value = value.replace(
+				new RegExp(`\\b${param}_SIGNED\\b`, "g"),
+				type === "int8" || type === "int16" || type === "int32" ? "1" : "0",
+			);
 			// T_HAS_COPY / T_copy: an element struct that deep-copies (Copyable)
 			// (element_copy_struct) — `Array.copy()` calls `T_copy` per
 			// element so the copy owns its own heap state.

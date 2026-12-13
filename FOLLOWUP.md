@@ -1328,17 +1328,6 @@ startup code on both backends (`build_c/build_function_node.ts` and
 `build_aarch64/build_function_node.ts`, the `is_main_with_init` paths) to
 allocate and fill it.
 
-## aarch64 reads int8 container elements zero-extended
-
-On aarch64, an `int8` read back from a container is zero-extended, so
-negative values come back wrong. With `var l = List<int8>(); l.push(-1)`,
-`l.at(0) < 0` is false on aarch64 (true on C); `Map<int8, int>` with key -5
-misses on `get_or(-5, 0)`; summing 300 `-1` elements gives 38250 instead of
--150. Present before the signed-narrowing fix (the cast path now
-sign-extends; the container element load path does not). Look at the
-sub-word element loads in the Buffer/List accessors (`ldrb` where a signed
-element needs `ldrsb`).
-
 ## Checker accepts signed values into unsigned types
 
 `can_coerce_type` (src/check/utils/check_type_and_value_match.ts) returns

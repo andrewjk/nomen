@@ -261,12 +261,24 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				b .Lsl_lt_end
 				.Lsl_lt_1:
 				ldrb w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lsl_lt_end
+				sxtb x0, w0
 				b .Lsl_lt_end
 				.Lsl_lt_2:
 				ldrh w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lsl_lt_end
+				sxth x0, w0
 				b .Lsl_lt_end
 				.Lsl_lt_4:
 				ldr w0, [x0]
+				mov x9, #T_SIGNED
+				cmp x9, #0
+				b.eq .Lsl_lt_end
+				sxtw x0, w0
 				b .Lsl_lt_end
 				.Lsl_lt_pair:
 				ldp x9, x10, [x0]
