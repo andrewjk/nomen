@@ -3,7 +3,10 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_cycle_dead_moves_enabled } from "../src/build_aarch64/asm_cycle_dead_moves";
 import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
-import { set_value_numbering_enabled } from "../src/build_aarch64/value_number";
+import { set_value_numbering_enabled, value_number_loops } from "../src/build_aarch64/value_number";
+import type BuildStatus from "../src/build_c/BuildStatus";
+import { lower_function } from "../src/nir/from_ast";
+import type FunctionNode from "../src/nodes/FunctionNode";
 import { parse_raw } from "./parse_with_imports";
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
@@ -175,4 +178,93 @@ test("behavioral: hoisted loops produce exact results on both backends", async (
 	// values across every iteration (cross-iteration reuse), including the
 	// wrapping regrouping of the invariant prefix.
 	await build_and_check_output(HOIST_LOOP, "value_number_basic", "24", true);
+});
+
+/** The rx_sa_take receipt (Regex.nm): `best_end = i + 1` sits under nested
+ *  `if`s. The occurrence collector walks arm lists and the AST splice
+ *  rewrites the store to read `_vn_1` at emission, but the NIR spine only
+ *  rewrote top-level statements — the register plan saw the temp dead after
+ *  its declare, so loop promotion shared its register with `alen` (live in
+ *  the loop) and the store wrote `alen` through `best_end`. */
+const NESTED_ARM_TAKE = `
+import System
+
+func take = (Buffer<int> t, int d, int i, int e1, ref int best, ref int best_alt, ref int best_end) {
+	var na = 0
+	if t.cap > 0 {
+		na = t.load_int(0)
+	}
+	var a = 0
+	while a < na; a += 1 {
+		var off = 0
+		var alen = 0
+		const k = 1 + 2 * a
+		if k >= 0 && k + 1 < t.cap {
+			off = t.load_int(k)
+			alen = t.load_int(k + 1)
+		}
+		if ((d >> (off + alen - e1)) & 1) == 1 {
+			const s = i + 1 - alen
+			if best < 0 || s < best || (s == best && a < best_alt) {
+				best = s
+				best_alt = a
+				best_end = i + 1
+			}
+		}
+	}
+}
+
+pub func main = () {
+	var t = Buffer<int>()
+	t.alloc_int(9)
+	t.store_int(0, 4)
+	t.store_int(1, 0)
+	t.store_int(2, 3)
+	t.store_int(3, 3)
+	t.store_int(4, 3)
+	t.store_int(5, 6)
+	t.store_int(6, 3)
+	t.store_int(7, 9)
+	t.store_int(8, 3)
+	var best = -1
+	var best_alt = 0
+	var best_end = 0
+	take(t, 36, 7, 1, ref best, ref best_alt, ref best_end)
+	Console.write("\\{best} \\{best_alt} \\{best_end}")
+}
+`;
+
+test("the spine rewrite reaches occurrences inside if arms", () => {
+	const parsed = parse_raw(NESTED_ARM_TAKE, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const fn = parsed.root.statements.find(
+		(s) => s.node_type === "func" && (s as FunctionNode).name === "take",
+	) as FunctionNode;
+	const vn = value_number_loops(lower_function(fn).body, fn.statements, {} as BuildStatus, false);
+	expect([...vn.temp_names].length).toBeGreaterThan(0);
+	// Every hoisted temp must be READ somewhere in the spine the register
+	// plan sees — here, only inside the nested arms.
+	const reads = new Set<string>();
+	const walk = (v: unknown): void => {
+		if (!v || typeof v !== "object") return;
+		if (Array.isArray(v)) {
+			for (const x of v) walk(x);
+			return;
+		}
+		const o = v as Record<string, unknown>;
+		if (o.kind === "leaf" && typeof o.name === "string") reads.add(o.name);
+		for (const [k, x] of Object.entries(o)) {
+			if (k !== "node" && k !== "decl") walk(x);
+		}
+		if (o.kind === "declare") walk((o.decl as { init?: unknown }).init);
+	};
+	walk(vn.stmts);
+	for (const name of vn.temp_names) expect(reads.has(name)).toBe(true);
+});
+
+test("behavioral: a temp read only inside if arms keeps its own register", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	// Alternatives (0,3) (3,3) (6,3) (9,3); bits 2 and 5 of d complete the
+	// first two at i = 7, both starting at 5 — the first wins, ending at 8.
+	await build_and_check_output(NESTED_ARM_TAKE, "value_number_nested_arm", "5 0 8", true);
 });

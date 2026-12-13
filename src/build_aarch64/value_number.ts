@@ -1089,19 +1089,36 @@ function hoist_loop_invariants(
 }
 
 /** Rebuild a statement list, applying replacement roots to the hosted
- *  value positions of every statement. */
+ *  value positions of every statement — descending into the same arm lists
+ *  the occurrence collectors walk (if / switch arms / async bodies; nested
+ *  loops process their own occurrences). The collectors find chains inside
+ *  those arms and the AST splice rewrites them at emission, so the spine
+ *  must carry the same reads: a temp whose only reads sit in an arm would
+ *  otherwise look dead to the register plan, and loop promotion could then
+ *  share its register with a variable live across the loop (the
+ *  rx_sa_take receipt: `best_end = i + 1` under an `if` read `_vn_1`
+ *  from x12, which `s` and `off` also held). */
 function rewrite_spine_list(
 	list: readonly NirStmt[],
 	reps: Map<NirExpr, NirExpr>,
 ): readonly NirStmt[] {
 	let changed = false;
-	const out = list.map((s) => {
+	const out = list.map((s0) => {
+		let s = s0;
 		const hosted = hosted_value_expr(s);
-		if (!hosted?.expr) return s;
-		const rewritten = apply_replacements(hosted.expr, reps);
-		if (rewritten === hosted.expr) return s;
-		changed = true;
-		return stmt_with_value_expr(s, rewritten);
+		if (hosted?.expr) {
+			const rewritten = apply_replacements(hosted.expr, reps);
+			if (rewritten !== hosted.expr) s = stmt_with_value_expr(s, rewritten);
+		}
+		if (s.kind === "if" || s.kind === "switch_match" || s.kind === "async_block") {
+			const lists = nested_lists(s);
+			for (let n = 0; n < lists.length; n++) {
+				const rewritten = rewrite_spine_list(lists[n], reps);
+				if (rewritten !== lists[n]) s = with_nested_list(s, n, rewritten);
+			}
+		}
+		if (s !== s0) changed = true;
+		return s;
 	});
 	return changed ? out : list;
 }

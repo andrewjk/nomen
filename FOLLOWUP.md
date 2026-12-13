@@ -981,18 +981,6 @@ compiler-generated structs that never dispatch through a vtable would cut the
 slot to `{ value, value_has }`; the aarch64 field-offset walk and the C
 `build_struct_body` both assume the word today.
 
-## aarch64 stores the wrong value through a ref param in a loop
-
-Seen while adding the shift-and skip prefilter to `core/System/Text/Regex.nm`
-(`rx_sa_take`). The loop body computed `const s = i + 1 - alen` and, under an
-`if`, stored `best = s` and `best_end = i + 1` through `ref int` params. The
-aarch64 build hoisted `i + 1` into x0 before the loop, reused x0 as scratch
-inside it, and then stored `s`'s register (x12) through `best_end` as well,
-so `count` looped forever re-matching at the same position. The C backend
-was correct. Naming the sum once (`const e = i + 1`, then `s = e - alen`,
-`best_end = e`) is the shipped workaround; undo it to reproduce with
-`Regex.count("aND|caN|Ha[DS]|WaS", "xxcaNyyHaS")` on aarch64.
-
 ## mandelbrot: aarch64 kernel is 1.2x C in cycles, cause not found
 
 `mbrot8` on aarch64 runs about 2.3x the instructions of the C build and about

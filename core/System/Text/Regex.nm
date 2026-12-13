@@ -3352,17 +3352,16 @@ func rx_sa_take = (
 	ref int best_end
 ) {
 	var int na = t.load_int(RX_SA_NALT)
-	const e = i + 1
 	var a = 0
 	while a < na; a += 1 {
 		var int off = t.load_int(RX_SA_ALT0 + 2 * a)
 		var int alen = t.load_int(RX_SA_ALT0 + 2 * a + 1)
 		if ((d >> (off + alen - 1)) & 1) == 1 {
-			const s = e - alen
+			const s = i + 1 - alen
 			if best < 0 || s < best || (s == best && a < best_alt) {
 				best = s
 				best_alt = a
-				best_end = e
+				best_end = i + 1
 			}
 		}
 	}
