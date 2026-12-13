@@ -162,10 +162,11 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 	}
 
 	if (!is_from_float && is_to_float) {
-		emit_asm(status, `fmov d0, x0\n`);
+		// Convert straight from the integer register (one instruction; the
+		// d-source form needs an fmov into d0 first).
 		// A 64-bit unsigned source converts unsigned: the signed form reads
 		// the top half of the range as negative.
-		emit_asm(status, from === "uint" || from === "uint64" ? `ucvtf d0, d0\n` : `scvtf d0, d0\n`);
+		emit_asm(status, from === "uint" || from === "uint64" ? `ucvtf d0, x0\n` : `scvtf d0, x0\n`);
 		emit_asm(status, `fmov x0, d0\n`);
 		return;
 	}
