@@ -86,6 +86,42 @@ function is_small_counted_loop(node: WhileLoopNode): boolean {
 	return count_nodes(node.statements, MAX_UNROLL_NODES / trips) * trips <= MAX_UNROLL_NODES;
 }
 
+/**
+ * `while j < n; j += step` with a non-literal step (nsieve's sieve walk). Signed
+ * induction lets clang compute the trip count, so it interleaves the store
+ * loop 4x — and hoists the trip-count setup (a division) into the OUTER loop,
+ * where it runs on every outer iteration. The walk is memory-bound, so the
+ * interleave buys nothing; measured 12-20% slower than the plain loop. Loops
+ * that update a scalar local keep interleaving: that is where it adds ILP.
+ */
+function is_variable_stride_loop(node: WhileLoopNode): boolean {
+	const cond = node.condition as OperationNode;
+	if (cond?.node_type !== "op") return false;
+	const left = cond.left_value as ValueNode;
+	if (left?.node_type !== "value") return false;
+	const update = node.update as AssignmentNode;
+	if (update?.node_type !== "assign") return false;
+	if (update.operator !== "+=" && update.operator !== "-=") return false;
+	const target = update.left_value as ValueNode;
+	if (target?.node_type !== "value" || target.value !== left.value) return false;
+	const step = update.right_value as ValueNode;
+	if (step?.node_type === "value" && /^\d+$/.test(step.value)) return false;
+	return !assigns_scalar_local(node.statements);
+}
+
+function assigns_scalar_local(node: BaseNode | BaseNode[] | undefined): boolean {
+	if (!node) return false;
+	if (Array.isArray(node)) return node.some((n) => assigns_scalar_local(n));
+	if (node.node_type === "assign") {
+		const target = (node as AssignmentNode).left_value as BaseNode;
+		if (target?.node_type === "value") return true;
+	}
+	for (const child of child_nodes(node)) {
+		if (assigns_scalar_local(child as BaseNode)) return true;
+	}
+	return false;
+}
+
 export default function build_while_loop_node(
 	node: WhileLoopNode,
 	status: BuildStatus,
@@ -211,6 +247,7 @@ export default function build_while_loop_node(
 	};
 	if (node.update) {
 		if (is_small_counted_loop(node)) status.code += `NOMEN_UNROLL\n`;
+		else if (is_variable_stride_loop(node)) status.code += `NOMEN_NO_INTERLEAVE\n`;
 		status.code += `for (; `;
 		const has_reeval = emit_condition_reeval();
 		build_condition(node.condition, status);

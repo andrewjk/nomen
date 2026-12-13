@@ -39,12 +39,15 @@ export default function build_root_node(node: RootNode, status: BuildStatus) {
 // Full-unroll hint for counted loops with a small constant bound (see
 // build_while_loop_node): clang then keeps the iterations in registers and
 // can vectorize across them. A loop it can't unroll just stays a loop, so
-// the "unable to unroll" diagnostic is silenced.
+// the "unable to unroll" diagnostic is silenced. NOMEN_NO_INTERLEAVE marks a
+// variable-stride walk whose interleave setup would land in the outer loop.
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wpass-failed"
 #define NOMEN_UNROLL _Pragma("clang loop unroll(full)")
+#define NOMEN_NO_INTERLEAVE _Pragma("clang loop interleave(disable)")
 #else
 #define NOMEN_UNROLL
+#define NOMEN_NO_INTERLEAVE
 #endif
 #include <stdio.h>
 #include <stdlib.h>
