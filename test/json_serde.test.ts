@@ -28,7 +28,7 @@ Console.write_line(json_encode(ref p))
 	await build_and_check_output(
 		input,
 		"json_serde_flat",
-		"Ada\n36\n9.5\ntrue\n" + '{"name":"Ada","age":36,"score":9.500000,"active":true}\n',
+		"Ada\n36\n9.5\ntrue\n" + '{"name":"Ada","age":36,"score":9.5,"active":true}\n',
 	);
 });
 
@@ -145,7 +145,7 @@ Console.write_line(json_encode(ref g))
 	await build_and_check_output(
 		input,
 		"json_serde_nested_containers",
-		'rows=2\nrow0=2\n{"cells":[[1.500000,2.500000],[3.500000]]}\n',
+		'rows=2\nrow0=2\n{"cells":[[1.5,2.5],[3.5]]}\n',
 	);
 });
 
@@ -207,7 +207,7 @@ Console.write_line(json_encode(ref g))
 	await build_and_check_output(
 		input,
 		"json_serde_refill_truncate",
-		'rows=2 row0=3\nrows=1 row0=1\n{"cells":[[9.000000]]}\n',
+		'rows=2 row0=3\nrows=1 row0=1\n{"cells":[[9.0]]}\n',
 	);
 });
 
@@ -326,10 +326,11 @@ Console.write(a.tag + " " + b.tag + " [" + c.tag + "] \\{b.retryable}")
 	);
 });
 
-// A float is parsed where it stands and `strtod` reports where it ends (no
-// scan of the number first); a number that ends the text, or that `strtod`
-// would read differently (`-.5`, `+3`), takes the scan-and-copy path. Both
-// consume the same token, malformed ones included.
+// A float is parsed where it stands by `float.parse_at`, which reports where
+// it ends (no scan of the number first), at the end of the text too, and
+// `-.5` / `+3` as `strtod` reads them; malformed tokens (`1.5.7`, `2e`) are
+// consumed whole. The encoder writes the shortest round-trip text (`-0.0`,
+// `0.30000000000000004`).
 test("json serde -- floats: in place, at the end of the text, and malformed", async () => {
 	const input = `
 mv struct P {
@@ -353,12 +354,12 @@ show("{\\"r\\":3.75")
 		input,
 		"json_serde_float_forms",
 		[
-			'{"xs":[1.500000,-2.250000,300.000000,0.050000,7.000000,0.000000,12345678.125000],"r":12.500000,"k":3}',
-			'{"xs":[1.500000,2.000000,4.000000],"r":1.000000,"k":9}',
-			'{"xs":[-0.500000,3.000000,0.250000],"r":12.500000,"k":1}',
-			'{"xs":[0.100000,0.200000,0.300000],"r":0.100000,"k":4}',
-			'{"xs":[1.000000,2.500000],"r":0.000000,"k":0}',
-			'{"xs":[],"r":3.750000,"k":0}',
+			'{"xs":[1.5,-2.25,300.0,0.05,7.0,-0.0,12345678.125],"r":12.5,"k":3}',
+			'{"xs":[1.5,2.0,4.0],"r":1.0,"k":9}',
+			'{"xs":[-0.5,3.0,0.25],"r":12.5,"k":1}',
+			'{"xs":[0.1,0.2,0.30000000000000004],"r":0.1,"k":4}',
+			'{"xs":[1.0,2.5],"r":0.0,"k":0}',
+			'{"xs":[],"r":3.75,"k":0}',
 			"",
 		].join("\n"),
 	);

@@ -2,4 +2,4 @@ Ada
 36
 9.5
 true
-{"name":"Ada","age":36,"score":9.500000,"active":true}
+{"name":"Ada","age":36,"score":9.5,"active":true}

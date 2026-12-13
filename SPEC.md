@@ -5569,8 +5569,11 @@ func round_trip = (string text, out string) {
 
 `json_decode_into(text, ref value)` infers the struct type from the `ref`
 argument — the value is filled in through the pointer; `json_encode(ref value)`
-infers it from the value. `@rename` and `@skip` are read from FIELDS — a struct-level
-attribute with those names has no effect on the JSON shape.
+infers it from the value. A float field encodes as its shortest round-trip text
+(`0.1`, `1e-07`, as `float.to_string` writes it), so decoding it gives back exactly
+the same value; infinities and NaN encode as `null`. `@rename` and `@skip` are
+read from FIELDS — a struct-level attribute with those names has no effect on the
+JSON shape.
 
 ### Task
 

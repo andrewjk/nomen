@@ -1277,95 +1277,338 @@ pub struct float: Stringable {
 		}
 	}
 
-	// Append f * 10^e (f > 0) in `to_string`'s layout.
+	// Append f * 10^e10 (f > 0) in `to_string`'s layout.
 	internal func append_decimal = (ref StringBuilder sb {}, uint64 digits, int e10) {
-		var f = digits
-		var e = e10
-		while f % 10 == 0 {
-			f = f / 10
-			e += 1
-		}
-		var n = float.digit_count(f)
-		const exp = e + n - 1
-		switch {
-			case exp >= 16 || exp < -4 {
-				const top = float.pow10(n - 1)
-				const lead = f / top
-				sb.append_int(lead as int)
-				if n > 1 {
-					sb.append_char('.')
-					float.append_padded(ref sb, f - lead * top, n - 1)
+		// The writer below stores whole 8- and 16-byte words, so it may write
+		// up to 48 bytes past the text's end: reserve them all up front.
+		sb.ensure(sb.length() + 64)
+		float.write_decimal(ref sb, digits, e10)
+	}
+
+	// Write f * 10^e10 (f > 0) at the end of `sb`, whose capacity holds 64
+	// more bytes. All 20 digit places of f are made at once, with no table
+	// and no divide loop: f splits into a 4-digit and two 8-digit parts, and
+	// each part becomes its ASCII bytes in one 64-bit word by SWAR (a lane
+	// per digit group, halved twice: x / 10000, then / 100, then / 10, each
+	// a multiply by a reciprocal). The leading and trailing zero digits are
+	// counted from those words with clz/ctz, so the digit count and the
+	// trailing-zero strip need no loop either. The layout is then a few
+	// word-sized copies out of the scratch buffer, which over-copy into the
+	// reserved slack.
+	internal func write_decimal = (ref StringBuilder sb {}, uint64 f, int e10) {
+		#if META.arch == "c" {
+			#raw {
+				unsigned long long v = (unsigned long long)f;
+				unsigned long long q1 = v / 100000000ULL;
+				unsigned long long lo = v - q1 * 100000000ULL;
+				unsigned long long hi = q1 / 100000000ULL;
+				unsigned long long mid = q1 - hi * 100000000ULL;
+				unsigned long long w[2];
+				unsigned long long x[2] = { mid, lo };
+				for (int i = 0; i < 2; i++) {
+					unsigned long long a = (x[i] * 0xD1B71759ULL) >> 45;
+					unsigned long long y = a | ((x[i] - a * 10000ULL) << 32);
+					unsigned long long q = ((y * 10486ULL) >> 20) & 0x0000007F0000007FULL;
+					y = q | ((y - q * 100ULL) << 16);
+					q = ((y * 103ULL) >> 10) & 0x000F000F000F000FULL;
+					w[i] = q | ((y - q * 10ULL) << 8);
 				}
-				var mag = exp
-				if exp < 0 {
-					mag = 0 - exp
-					sb.append("e-")
-				} else {
-					sb.append("e+")
-				}
-				if mag < 10 {
-					sb.append_char('0')
-				}
-				sb.append_int(mag)
-			}
-			case exp >= 0 {
-				const whole = exp + 1
-				if n > whole {
-					const top = float.pow10(n - whole)
-					const head = f / top
-					sb.append_int(head as int)
-					sb.append_char('.')
-					float.append_padded(ref sb, f - head * top, n - whole)
-				} else {
-					sb.append_int(f as int)
-					var pad = whole - n
-					while pad > 0 {
-						sb.append_char('0')
-						pad -= 1
+				unsigned long long h = hi;
+				unsigned long long hq = ((h * 10486ULL) >> 20) & 0x7FULL;
+				h = hq | ((h - hq * 100ULL) << 16);
+				hq = ((h * 103ULL) >> 10) & 0x000F000FULL;
+				h = hq | ((h - hq * 10ULL) << 8);
+				char buf[48];
+				unsigned int h4 = (unsigned int)(h | 0x30303030ULL);
+				unsigned long long m8 = w[0] | 0x3030303030303030ULL;
+				unsigned long long l8 = w[1] | 0x3030303030303030ULL;
+				memcpy(buf, &h4, 4);
+				memcpy(buf + 4, &m8, 8);
+				memcpy(buf + 12, &l8, 8);
+				memset(buf + 20, '0', 28);
+				int s, z;
+				if (h != 0) s = __builtin_ctzll(h) >> 3;
+				else if (w[0] != 0) s = 4 + (__builtin_ctzll(w[0]) >> 3);
+				else s = 12 + (__builtin_ctzll(w[1]) >> 3);
+				if (w[1] != 0) z = __builtin_clzll(w[1]) >> 3;
+				else if (w[0] != 0) z = 8 + (__builtin_clzll(w[0]) >> 3);
+				else z = 16 + (__builtin_clz((unsigned int)h) >> 3);
+				int n = 20 - s - z;
+				int exp = (int)e10 + z + n - 1;
+				const char *p = buf + s;
+				char *dst = (char *)(unsigned long long)sb->data + sb->len;
+				int pos;
+				if (exp >= 16 || exp < -4) {
+					dst[0] = p[0];
+					pos = 1;
+					if (n > 1) {
+						dst[1] = '.';
+						memcpy(dst + 2, p + 1, 24);
+						pos = n + 1;
 					}
-					sb.append(".0")
+					int mag = exp;
+					dst[pos] = 'e';
+					dst[pos + 1] = '+';
+					if (exp < 0) {
+						mag = -exp;
+						dst[pos + 1] = '-';
+					}
+					pos += 2;
+					if (mag >= 100) {
+						int hd = mag / 100;
+						dst[pos++] = (char)('0' + hd);
+						mag -= hd * 100;
+					}
+					dst[pos] = (char)('0' + mag / 10);
+					dst[pos + 1] = (char)('0' + mag % 10);
+					pos += 2;
+				} else if (exp >= 0) {
+					int whole = exp + 1;
+					memcpy(dst, p, 16);
+					if (n > whole) {
+						dst[whole] = '.';
+						memcpy(dst + whole + 1, p + whole, 24);
+						pos = n + 1;
+					} else {
+						memset(dst + n, '0', 16);
+						dst[whole] = '.';
+						dst[whole + 1] = '0';
+						pos = whole + 2;
+					}
+				} else {
+					memcpy(dst, "0.000000", 8);
+					memcpy(dst + 1 - exp, p, 24);
+					pos = 1 - exp + n;
 				}
-			}
-			case _ {
-				sb.append("0.")
-				var pad = 0 - exp - 1
-				while pad > 0 {
-					sb.append_char('0')
-					pad -= 1
-				}
-				sb.append_int(f as int)
+				sb->len += pos;
 			}
 		}
-	}
-
-	// Append v (> 0) as exactly `width` digits, zero-padded on the left.
-	internal func append_padded = (ref StringBuilder sb {}, uint64 v, int width) {
-		var pad = width - float.digit_count(v)
-		while pad > 0 {
-			sb.append_char('0')
-			pad -= 1
+		#if META.arch == "aarch64" {
+			#raw {
+				// x0 = sb (its address: data at #8, len at #16), x1 = f, x2 = e10.
+				// sp[0, 48) is the digit scratch: places 0-3 (x3's word, the
+				// part above 10^16), 4-11 (x4) and 12-19 (x5), then '0' fill
+				// so the 24-byte over-copies below read only initialized bytes.
+				sub sp, sp, #48
+				// q1 = f / 10^8 (umulh by the reciprocal, then >> 26).
+				movz x6, #0xCEFD
+				movk x6, #0x8461, lsl #16
+				movk x6, #0x7711, lsl #32
+				movk x6, #0xABCC, lsl #48
+				movz x7, #0xE100
+				movk x7, #0x5F5, lsl #16      // 10^8
+				umulh x8, x1, x6
+				lsr x8, x8, #26               // q1
+				msub x5, x8, x7, x1           // lo = f - q1 * 10^8
+				umulh x3, x8, x6
+				lsr x3, x3, #26               // hi = q1 / 10^8
+				msub x4, x3, x7, x8           // mid = q1 - hi * 10^8
+				movz x6, #0x1759
+				movk x6, #0xD1B7, lsl #16     // 2^45 / 10^4, rounded up
+				mov x7, #10000
+				mov x8, #10486                // 2^20 / 100, rounded up
+				mov x9, #100
+				mov x10, #103                 // 2^10 / 10, rounded up
+				mov x11, #10
+				// mid: 8 digits into x4's bytes, the leading digit lowest.
+				mul x12, x4, x6
+				lsr x12, x12, #45             // a = mid / 10^4
+				msub x13, x12, x7, x4
+				orr x4, x12, x13, lsl #32     // a in lane 0, mid % 10^4 in lane 1
+				mul x12, x4, x8
+				lsr x12, x12, #20
+				and x12, x12, #0x0000007F0000007F
+				msub x13, x12, x9, x4
+				orr x4, x12, x13, lsl #16
+				mul x12, x4, x10
+				lsr x12, x12, #10
+				and x12, x12, #0x000F000F000F000F
+				msub x13, x12, x11, x4
+				orr x4, x12, x13, lsl #8
+				// lo: the same into x5.
+				mul x12, x5, x6
+				lsr x12, x12, #45
+				msub x13, x12, x7, x5
+				orr x5, x12, x13, lsl #32
+				mul x12, x5, x8
+				lsr x12, x12, #20
+				and x12, x12, #0x0000007F0000007F
+				msub x13, x12, x9, x5
+				orr x5, x12, x13, lsl #16
+				mul x12, x5, x10
+				lsr x12, x12, #10
+				and x12, x12, #0x000F000F000F000F
+				msub x13, x12, x11, x5
+				orr x5, x12, x13, lsl #8
+				// hi (below 1845): 4 digits into x3's low 32 bits.
+				mul x12, x3, x8
+				lsr x12, x12, #20
+				and x12, x12, #0x7F
+				msub x13, x12, x9, x3
+				orr x3, x12, x13, lsl #16
+				mul x12, x3, x10
+				lsr x12, x12, #10
+				and x12, x12, #0x000F000F000F000F
+				msub x13, x12, x11, x3
+				orr x3, x12, x13, lsl #8
+				// The ASCII text: digit | '0' in every byte.
+				mov x12, #0x3030303030303030
+				orr w13, w3, w12
+				str w13, [sp]
+				orr x13, x4, x12
+				str x13, [sp, #4]
+				orr x13, x5, x12
+				str x13, [sp, #12]
+				str x12, [sp, #20]
+				str x12, [sp, #28]
+				str x12, [sp, #36]
+				str w12, [sp, #44]
+				// s (x6) = the leading zero places: ctz of the first nonzero
+				// word, in bytes.
+				cbz x3, .Lfwd_s_mid
+				rbit x6, x3
+				clz x6, x6
+				lsr x6, x6, #3
+				b .Lfwd_z
+				.Lfwd_s_mid:
+				cbz x4, .Lfwd_s_lo
+				rbit x6, x4
+				clz x6, x6
+				lsr x6, x6, #3
+				add x6, x6, #4
+				b .Lfwd_z
+				.Lfwd_s_lo:
+				rbit x6, x5
+				clz x6, x6
+				lsr x6, x6, #3
+				add x6, x6, #12
+				// z (x7) = the trailing zero places: clz of the last nonzero
+				// word, in bytes.
+				.Lfwd_z:
+				cbz x5, .Lfwd_z_mid
+				clz x7, x5
+				lsr x7, x7, #3
+				b .Lfwd_n
+				.Lfwd_z_mid:
+				cbz x4, .Lfwd_z_hi
+				clz x7, x4
+				lsr x7, x7, #3
+				add x7, x7, #8
+				b .Lfwd_n
+				.Lfwd_z_hi:
+				clz w7, w3
+				lsr x7, x7, #3
+				add x7, x7, #16
+				.Lfwd_n:
+				mov x8, #20
+				sub x8, x8, x6
+				sub x8, x8, x7                // n = 20 - s - z
+				add x9, x2, x7
+				add x9, x9, x8
+				sub x9, x9, #1                // exp = e10 + z + n - 1
+				add x6, sp, x6                // p = the first significant digit
+				ldr x10, [x0, #8]
+				ldr x11, [x0, #16]
+				add x10, x10, x11             // dst = data + len
+				cmp x9, #16
+				b.ge .Lfwd_sci
+				cmn x9, #4
+				b.lt .Lfwd_sci
+				tbnz x9, #63, .Lfwd_small
+				// Fixed, exp in [0, 15]: whole = exp + 1 digits before the point.
+				add x12, x9, #1
+				ldp x13, x14, [x6]
+				stp x13, x14, [x10]
+				cmp x8, x12
+				b.le .Lfwd_whole
+				mov w13, #46                  // '.'
+				strb w13, [x10, x12]
+				add x13, x6, x12
+				add x14, x10, x12
+				add x14, x14, #1
+				ldp x15, x16, [x13]
+				ldr x13, [x13, #16]
+				stp x15, x16, [x14]
+				str x13, [x14, #16]
+				add x15, x8, #1               // n + 1 bytes
+				b .Lfwd_done
+				.Lfwd_whole:
+				// n <= whole: zeros up to the point, then ".0".
+				mov x13, #0x3030303030303030
+				add x14, x10, x8
+				stp x13, x13, [x14]
+				mov w13, #0x302E              // ".0"
+				strh w13, [x10, x12]
+				add x15, x12, #2              // whole + 2 bytes
+				b .Lfwd_done
+				.Lfwd_small:
+				// exp in [-4, -1]: "0.", -exp - 1 zeros, the digits.
+				mov x13, #0x2E30
+				movk x13, #0x3030, lsl #16
+				movk x13, #0x3030, lsl #32
+				movk x13, #0x3030, lsl #48    // "0.000000"
+				str x13, [x10]
+				mov x13, #1
+				sub x13, x13, x9              // 1 - exp
+				add x14, x10, x13
+				ldp x15, x16, [x6]
+				ldr x12, [x6, #16]
+				stp x15, x16, [x14]
+				str x12, [x14, #16]
+				add x15, x13, x8              // 1 - exp + n bytes
+				b .Lfwd_done
+				.Lfwd_sci:
+				// d.ddde±XX: the lead digit, the rest after a point, the exponent.
+				ldrb w13, [x6]
+				strb w13, [x10]
+				mov x15, #1
+				cmp x8, #1
+				b.le .Lfwd_exp
+				mov w13, #46                  // '.'
+				strb w13, [x10, #1]
+				add x16, x6, #1
+				ldp x13, x14, [x16]
+				ldr x12, [x16, #16]
+				add x16, x10, #2
+				stp x13, x14, [x16]
+				str x12, [x16, #16]
+				add x15, x8, #1
+				.Lfwd_exp:
+				add x14, x10, x15             // the exponent's start
+				mov w13, #0x2B65              // "e+"
+				mov x12, x9                   // magnitude
+				tbz x9, #63, .Lfwd_mag
+				mov w13, #0x2D65              // "e-"
+				neg x12, x9
+				.Lfwd_mag:
+				strh w13, [x14], #2
+				cmp x12, #100
+				b.lt .Lfwd_two
+				mov x13, #5243
+				mul x13, x12, x13
+				lsr x13, x13, #19             // hundreds = mag / 100
+				mov x16, #100
+				msub x12, x13, x16, x12
+				add w13, w13, #48
+				strb w13, [x14], #1
+				.Lfwd_two:
+				mov x13, #103
+				mul x13, x12, x13
+				lsr x13, x13, #10             // tens = mag / 10
+				mov x16, #10
+				msub x12, x13, x16, x12       // ones
+				add w13, w13, #48
+				add w12, w12, #48
+				strb w13, [x14]
+				strb w12, [x14, #1]
+				add x14, x14, #2
+				sub x15, x14, x10             // the bytes written
+				.Lfwd_done:
+				add x11, x11, x15
+				str x11, [x0, #16]            // len += bytes written
+				add sp, sp, #48
+			}
 		}
-		sb.append_int(v as int)
-	}
-
-	internal func digit_count = (uint64 v, out int) {
-		var n = 1
-		var uint64 p = 10
-		while n < 19 && v >= p {
-			p = p * 10
-			n += 1
-		}
-		return n
-	}
-
-	internal func pow10 = (int n, out uint64) {
-		var uint64 p = 1
-		var i = 0
-		while i < n {
-			p = p * 10
-			i += 1
-		}
-		return p
 	}
 }
 

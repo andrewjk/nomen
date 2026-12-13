@@ -114,7 +114,7 @@ pub func main = () {
 }
 `,
 			"fable_25_json_float_encode",
-			'{"ratio":null} {"ratio":null} {"ratio":1e+19} {"ratio":-2.5e+30} {"ratio":-1.500000}',
+			'{"ratio":null} {"ratio":null} {"ratio":1e+19} {"ratio":-2.5e+30} {"ratio":-1.5}',
 			true,
 			{ audit: true, js: true },
 		);

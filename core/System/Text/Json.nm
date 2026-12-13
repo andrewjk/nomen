@@ -406,7 +406,8 @@ pub func json_decode_into<T> = (string text, ref T target) {
 /**
  * Encode the struct `value` as a JSON object string. Keys are the field names, or their
  * `@rename("…")` values; `@skip` fields are left out. Supports the same field types as
- * `json_decode_into`.
+ * `json_decode_into`. A float is written as `float.to_string` writes it, the shortest text
+ * that decodes to exactly the same value (`0.1`, `1e-07`); infinities and NaN become `null`.
  **/
 // `value` is BORROWED (`ref`): the walk reads fields and element slots in place, so
 // encoding a reused value (a decode-refill loop) moves no container — the mirror of
@@ -1029,13 +1030,11 @@ func json_encode_element<T> = (ref T value, ref StringBuilder sb {}) {
 	}
 }
 
-// Fixed 6-decimal float formatting without snprintf: integer math on the
-// whole/fraction split (the serializer's hot path).
+// A float as `float.to_string` writes it: the shortest decimal that reads
+// back as exactly the same double (`0.1`, `-65.613616999999977`, `1e-07`),
+// so encode then decode round-trips every finite value.
 func json_append_float = (ref StringBuilder sb {}, float v) {
-	var float f = v
-	// JSON has no `inf` or `nan`: they encode as `null`. A magnitude past the
-	// int range can't take the fixed-decimal path below, so it is written in
-	// the float's own form (`1e+19`).
+	// JSON has no `inf` or `nan`: they encode as `null`.
 	var magnitude = v
 	if magnitude < 0.0 {
 		magnitude = 0.0 - magnitude
@@ -1044,39 +1043,7 @@ func json_append_float = (ref StringBuilder sb {}, float v) {
 		sb.append_string("null")
 		return
 	}
-	if magnitude >= 9000000000000000000.0 {
-		sb.append_string(v.to_string())
-		return
-	}
-	if f < 0.0 {
-		sb.append_char('-')
-		f = 0.0 - f
-	}
-	var int whole = f as int
-	var float scaled = (f - (whole as float)) * 1000000.0 + 0.5
-	var int frac = scaled as int
-	if frac >= 1000000 {
-		whole += 1
-		frac = 0
-	}
-	sb.append_int(whole)
-	sb.append_char('.')
-	if frac < 100000 {
-		sb.append_char('0')
-	}
-	if frac < 10000 {
-		sb.append_char('0')
-	}
-	if frac < 1000 {
-		sb.append_char('0')
-	}
-	if frac < 100 {
-		sb.append_char('0')
-	}
-	if frac < 10 {
-		sb.append_char('0')
-	}
-	sb.append_int(frac)
+	sb.append_float(v)
 }
 
 func json_encode_list<E> = (ref StableList<E> list, ref StringBuilder sb {}) {
