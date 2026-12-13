@@ -407,14 +407,14 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			const value_offset = get_field_offset(node.name, "__value", status);
 			emit_asm(status, `mov x0, #${box_size}\n`);
 			emit_malloc(status);
-			// The skipped `<Box>_init` zeroed the wrapper's vt slot first;
-			// x0 still holds the fresh pointer.
-			emit_asm(status, `str xzr, [x0]\n`);
+			// The skipped `<Box>_init` zeroed the wrapper's vt slot first (a
+			// headerless wrapper has none); x0 still holds the fresh pointer.
+			if (value_offset > 0) emit_asm(status, `str xzr, [x0]\n`);
 			emit_asm(status, `str x0, [sp, #-16]!\n`);
 			const inner_regs = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 			const outgoing = build_constructor_params(inner, inner_regs, status);
 			emit_asm(status, `ldr x0, [sp]\n`);
-			emit_asm(status, `add x0, x0, #${value_offset}\n`);
+			if (value_offset > 0) emit_asm(status, `add x0, x0, #${value_offset}\n`);
 			emit_asm(status, `bl ${inner.mangled_name ?? `${inner.name}_init`}\n`);
 			if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 			if (inner.move_param_indices?.length) {
@@ -440,8 +440,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		if (call) {
 			emit_asm(status, `mov x0, #${get_struct_size(node.name, status)}\n`);
 			emit_malloc(status);
-			// The skipped `<Box>_init` zeroed the wrapper's vt slot first.
-			emit_asm(status, `str xzr, [x0]\n`);
+			// The skipped `<Box>_init` zeroed the wrapper's vt slot first (a
+			// headerless wrapper has none).
+			if (get_field_offset(node.name, "__value", status) > 0) {
+				emit_asm(status, `str xzr, [x0]\n`);
+			}
 			emit_box_call_in_place(node.name, call, status);
 			if (
 				status.heap_returning_functions?.has(node.name) ||
@@ -2210,8 +2213,13 @@ export function emit_box_call_in_place(
 ): void {
 	const value_offset = get_field_offset(box_name, "__value", status);
 	const slot = allocate_stack_space(status, 8);
-	emit_asm(status, `add x9, x0, #${value_offset}\n`);
-	emit_asm(status, `str x9, [x29, #${slot}]\n`);
+	// A headerless wrapper's payload is the box itself.
+	if (value_offset > 0) {
+		emit_asm(status, `add x9, x0, #${value_offset}\n`);
+		emit_asm(status, `str x9, [x29, #${slot}]\n`);
+	} else {
+		emit_asm(status, `str x0, [x29, #${slot}]\n`);
+	}
 	emit_asm(status, `ldr x8, [x29, #${slot}]\n`);
 	const old_preset = status.call_x8_preset;
 	const old_var = status.struct_return_buffer_var;
@@ -2226,7 +2234,7 @@ export function emit_box_call_in_place(
 	status.call_x8_slot_offset = old_slot;
 	ensure_newline(status);
 	emit_asm(status, `ldr x0, [x29, #${slot}]\n`);
-	emit_asm(status, `sub x0, x0, #${value_offset}\n`);
+	if (value_offset > 0) emit_asm(status, `sub x0, x0, #${value_offset}\n`);
 }
 
 /**

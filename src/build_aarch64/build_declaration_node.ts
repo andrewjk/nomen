@@ -3601,8 +3601,9 @@ function build_declaration(
 					// `_init` memcpy of the intermediate.
 					const box_inner = box_ctor_direct_ctor_arg(func_call, status.structs);
 					const box_call = box_inner ? undefined : box_ctor_direct_call_arg(func_call);
-					if (box_inner || box_call) {
-						// x0 still holds the fresh pointer.
+					if ((box_inner || box_call) && get_field_offset(func_call.name, "__value", status) > 0) {
+						// x0 still holds the fresh pointer. (A headerless
+						// wrapper has no vt slot to zero.)
 						emit_asm(status, `str xzr, [x0]\n`);
 					}
 					// Anchor the instance so it's freed at scope exit. For
@@ -3620,10 +3621,8 @@ function build_declaration(
 					if (box_inner) {
 						const outgoing = build_constructor_params(box_inner, param_regs, status);
 						emit_var_load(status, "x0", node.name, 8);
-						emit_asm(
-							status,
-							`add x0, x0, #${get_field_offset(func_call.name, "__value", status)}\n`,
-						);
+						const value_offset = get_field_offset(func_call.name, "__value", status);
+						if (value_offset > 0) emit_asm(status, `add x0, x0, #${value_offset}\n`);
 						emit_asm(status, `bl ${box_inner.mangled_name ?? `${box_inner.name}_init`}\n`);
 						if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 						if (box_inner.move_param_indices?.length) {

@@ -199,8 +199,8 @@ interface RecomputeCandidate {
 
 const LABEL_LINE_RE = /^([A-Za-z_.$][\w.$]*):\s*$/;
 
-/** Form-C pairs: `add xS, xB, #K` + `str xS, [sp, #-16]!` … `ldr xS,
- *  [sp], #16`, where the middle may reuse xS but never touches sp or
+/** Form-C pairs: `add xS, xB, #K` (or `mov xS, xB`) + `str xS, [sp,
+ *  #-16]!` … `ldr xS, [sp], #16`, where the middle may reuse xS but never touches sp or
  *  redefines xB, and is straight-line (no control transfer; a label is
  *  allowed only when nothing in `lines` references it, so the push is the
  *  only way in). The pop then equals a fresh `add xS, xB, #K`: the push is
@@ -239,9 +239,17 @@ export function find_recompute_pairs(lines: string[]): RecomputeCandidate[] {
 		let a = i - 1;
 		while (a >= 0 && !parsed[a] && (!lines[a].trim() || lines[a].trim().startsWith("//"))) a--;
 		const add = a >= 0 ? parsed[a] : null;
-		if (!add || add.op !== "add" || add.operands.length !== 3) continue;
+		// `mov xS, xB` is the K = 0 address (a headerless Box wrapper's
+		// `__value`): it recomputes as itself.
+		const is_copy = !!add && add.op === "mov" && add.operands.length === 2;
+		if (!add || (!is_copy && (add.op !== "add" || add.operands.length !== 3))) continue;
 		const [d, b, k] = add.operands;
-		if (d.kind !== "reg" || d.name !== xS || b.kind !== "reg" || k.kind !== "imm") continue;
+		if (d.kind !== "reg" || d.name !== xS || b.kind !== "reg") continue;
+		let k_text = "";
+		if (!is_copy) {
+			if (k.kind !== "imm") continue;
+			k_text = k.raw;
+		}
 		const xB = b.name;
 		if (xB === xS || !/^x(\d+)$/.test(xB) || Number(xB.slice(1)) > 29) continue;
 		const xB_w = sibling_reg(xB);
@@ -267,7 +275,11 @@ export function find_recompute_pairs(lines: string[]): RecomputeCandidate[] {
 			middle++;
 		}
 		if (stop < 0) continue;
-		out.push({ push_idx: i, pop_idx: stop, add_text: `add ${xS}, ${xB}, ${k.raw}` });
+		out.push({
+			push_idx: i,
+			pop_idx: stop,
+			add_text: is_copy ? `mov ${xS}, ${xB}` : `add ${xS}, ${xB}, ${k_text}`,
+		});
 	}
 	return out;
 }

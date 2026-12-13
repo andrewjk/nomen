@@ -29,6 +29,29 @@ test("a base redefined between the add and the load blocks the fold", () => {
 	expect(fold(lines)).toEqual(lines);
 });
 
+test("a register copy feeding an access folds like a zero-offset add", () => {
+	const out = fold([
+		"f:",
+		"mov x0, x19",
+		"ldr x2, [x19, #16]",
+		"str x2, [x0, #8]",
+		"mov x0, #0",
+		"ret",
+	]);
+	expect(out).toContain("str x2, [x19, #8]");
+	expect(out).not.toContain("mov x0, x19");
+});
+
+test("a register copy still read after the access stays", () => {
+	const lines = ["f:", "mov x0, x19", "str x2, [x0, #8]", "mov x1, x0", "ret"];
+	expect(fold(lines)).toEqual(lines);
+});
+
+test("a frame-pointer copy is left alone", () => {
+	const lines = ["f:", "mov x0, x29", "str x2, [x0, #8]", "mov x0, #0", "ret"];
+	expect(fold(lines)).toEqual(lines);
+});
+
 test("a scaled index feeding a zero-offset access folds into the address", () => {
 	const out = fold([
 		"f:",

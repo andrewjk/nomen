@@ -88,6 +88,7 @@ import {
 	get_struct_size,
 	get_type_size,
 	layout_fields,
+	layout_header_size,
 } from "./utils/struct_layout.ts";
 
 export function emit_typed_store(
@@ -675,7 +676,7 @@ function build_destroy_function(node: StructNode, func: FunctionNode, status: Bu
 
 /**
  * A class whose auto destroy only invalidates weak handles and destroys
- * one embedded value (`Box<T>`: `add x0, x19, #8; bl T_destroy`) needs no
+ * one embedded value (`Box<T>`: `mov x0, x19; bl T_destroy`) needs no
  * frame on the common path. Rewrite it so the weak-handle guard runs first,
  * a frame exists only around the rare `__nomen_weak_invalidate` call, and
  * the payload destroy is a tail call: one call and one prologue fewer per
@@ -696,8 +697,11 @@ function frameless_wrapper_destroy(func_label: string, status: BuildStatus): voi
 		.filter((t) => t !== "" && !t.startsWith("//"));
 	// `add x0, x19, #K` — or, before the peepholes fold it,
 	// `mov x0, x19; add x0, x0, #K` — then the payload's destroy call.
+	// A headerless wrapper (`__value` at offset 0) passes self as is:
+	// `mov x0, x19` (or `add x0, x19, #0`) then the call.
 	if (body.length === 3 && body[0] === "mov x0, x19")
 		body.splice(0, 2, body[1].replace("x0, x0", "x0, x19"));
+	if (body.length === 2 && body[0] === "mov x0, x19") body[0] = "add x0, x19, #0";
 	if (body.length !== 2) return;
 	const add = /^add x0, x19, #(\d+)$/.exec(body[0]);
 	const call = /^bl ([A-Za-z_.$][\w.$]*)$/.exec(body[1]);
@@ -710,6 +714,10 @@ function frameless_wrapper_destroy(func_label: string, status: BuildStatus): voi
 	const exports = head.filter((t) => t.startsWith(".globl ") || / = /.test(t));
 	const guard = head.filter((t) => t.startsWith("adrp x9, ___nomen_weak_slots"));
 	if (guard.length !== 1) return;
+	// A headerless wrapper (`__value` at offset 0) hands self over
+	// unchanged: no adjustment after the skip label. (The guard can't branch
+	// straight to the payload destroy: a System type's destroy is an
+	// external symbol in a user TU, which a conditional branch can't name.)
 	const skip = `.Lnoweak_${func_label}`;
 	const rewritten = [
 		`${func_label}:`,
@@ -724,7 +732,7 @@ function frameless_wrapper_destroy(func_label: string, status: BuildStatus): voi
 		`ldr x0, [sp], #16`,
 		`ldp x29, x30, [sp], #16`,
 		`${skip}:`,
-		`add x0, x0, #${add[1]}`,
+		...(add[1] === "0" ? [] : [`add x0, x0, #${add[1]}`]),
 		`b ${call[1]}`,
 		"",
 	].join("\n");
@@ -904,7 +912,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 		// the inline counterpart of HandleBuffer's NULL pointer-slot guard.
 		emit_asm(status, `mov x9, #1\n`);
 		emit_asm(status, `str x9, [x19]\n`);
-	} else {
+	} else if (layout_header_size(node) > 0) {
 		emit_asm(status, `str xzr, [x19]\n`);
 	}
 	const param_regs = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];

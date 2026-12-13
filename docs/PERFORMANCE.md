@@ -1002,6 +1002,11 @@ under limits these functions don't meet.
     (`META.size_of`), MEMORY.md, both backends' struct emitters (`VT_SIZE`
     users in `src/build_aarch64/` and `src/build_c/`) and the drop/weak
     machinery that reads the stamp.
+  - Done for the Box wrapper itself: `Box<T>` is now headerless (heap
+    `{ T }`, `__value` at offset 0; `layout_header_size` in
+    `src/build_common/layout.ts`). Its word was never read — a Box is not a
+    trait object and carries no stamp — so a boxed MerkleNode is 48 bytes
+    and lands in malloc's 48-byte class. The payload keeps its own header.
 - **Drop flags and "destroy previous value".** Assigning to a `mv` field
   emits a destroy of the old value guarded by a runtime flag. When the
   struct was just constructed with that field null, the path is dead, but

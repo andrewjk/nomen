@@ -3,6 +3,7 @@ import {
 	layout_enum_size,
 	layout_field_offset,
 	layout_field_offset_of_fields,
+	layout_header_size,
 	layout_struct_size,
 	layout_type_size,
 	packed_layout_fields,
@@ -19,6 +20,8 @@ import { emit_pair_store_x29 } from "./string_pair.ts";
  * walk, so they cannot drift. The target defaults to the aarch64 ABI; see
  * layout.ts for the one C-target divergence (fixed stack-array fields).
  */
+
+export { layout_header_size };
 
 export function get_struct_size(name: string, status: BuildStatus): number {
 	return layout_struct_size(name, status);
@@ -61,8 +64,9 @@ export function get_field_offset_of_fields(
 	fields: DeclarationNode[],
 	field_name: string,
 	status: BuildStatus,
+	header?: number,
 ): number {
-	return layout_field_offset_of_fields(fields, field_name, status);
+	return layout_field_offset_of_fields(fields, field_name, status, "aarch64", header);
 }
 
 /**

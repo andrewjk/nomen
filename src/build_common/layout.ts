@@ -34,6 +34,26 @@ import { packed_own_fields, packed_trait_extra_fields } from "./struct_packing.t
 /** Byte size of the vtable pointer every struct value starts with. */
 export const LAYOUT_VT_SIZE = 8;
 
+/**
+ * Bytes before a struct's first field: the vtable word — except in the
+ * compiler-generated `Box<T>` wrapper (the only class: `is_class` with its
+ * single `__value` field), which is headerless, `__value` at offset 0. The
+ * wrapper's word was never read: a Box is not a trait object (it conforms
+ * to nothing and can't be passed as a trait), carries no constructed stamp
+ * (it is always a heap pointer, never an inline slot), and weak handles key
+ * on its address. Dropping it keeps a boxed value in its own malloc size
+ * class (a 48-byte node took a 64-byte block). The payload keeps its own
+ * header, so trait dispatch through `box.__value` is unchanged.
+ */
+export function layout_header_size(
+	struct: { is_class?: boolean; fields: DeclarationNode[] } | undefined,
+): number {
+	if (struct?.is_class && struct.fields.length === 1 && struct.fields[0].name === "__value") {
+		return 0;
+	}
+	return LAYOUT_VT_SIZE;
+}
+
 /** Which backend's ABI a layout walk answers for. */
 export type LayoutTarget = "aarch64" | "c";
 
@@ -167,7 +187,7 @@ export function layout_struct_size(
 	const struct = tables.structs.find((s) => s.name === name);
 	if (!struct) return LAYOUT_VT_SIZE;
 	if (struct.is_simple_type) return LAYOUT_VT_SIZE;
-	let size = LAYOUT_VT_SIZE;
+	let size = layout_header_size(struct);
 	for (const field of packed_layout_fields(struct, tables)) {
 		size = layout_align_to(size, layout_type_alignment(field.type, tables, target));
 		size += layout_type_size(field.type, tables, target);
@@ -266,6 +286,7 @@ export function layout_field_offset(
 		field_name,
 		tables,
 		target,
+		layout_header_size(struct),
 	);
 }
 
@@ -273,15 +294,17 @@ export function layout_field_offset(
  * Aligned field-offset walk shared by every consumer of struct layout
  * (field access, destroy emission, ctor copies): each field starts at the
  * next position aligned to its natural alignment, with an extra 8-byte
- * `_has` flag word after a nullable struct field.
+ * `_has` flag word after a nullable struct field. `header` is the owning
+ * struct's `layout_header_size` (0 for the Box wrapper).
  */
 export function layout_field_offset_of_fields(
 	fields: DeclarationNode[],
 	field_name: string,
 	tables: LayoutTables,
 	target: LayoutTarget = "aarch64",
+	header: number = LAYOUT_VT_SIZE,
 ): number {
-	let offset = LAYOUT_VT_SIZE;
+	let offset = header;
 	for (const field of fields) {
 		offset = layout_align_to(offset, layout_type_alignment(field.type, tables, target));
 		if (field.name === field_name) return offset;

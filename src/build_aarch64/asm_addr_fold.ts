@@ -16,10 +16,10 @@
  *     ldr x0, [x19, #48]
  *     ldr x0, [x0, x24, lsl #3]
  *
- * Form A (`add xA, xB, #k1` … an access `[xA, #k2]`): a load into xA
- * kills the add's result there; any other load or store needs xA dead
- * after it (exact liveness). The instructions between (a short
- * straight-line run) must not touch xA or redefine xB. The folded offset
+ * Form A (`add xA, xB, #k1` … an access `[xA, #k2]`; a `mov xA, xB` is the
+ * k1 = 0 case): a load into xA kills the add's result there; any other
+ * load or store needs xA dead after it (exact liveness). The instructions
+ * between (a short straight-line run) must not touch xA or redefine xB. The folded offset
  * must encode (scaled unsigned, or the unscaled `ldur` range for x/w).
  *
  * Form B (`lsl xT, xI, #s` + `add xA, xB, xT` + an access `[xA]`,
@@ -49,6 +49,9 @@ export function set_addr_fold_enabled(enabled: boolean): void {
 }
 
 const ADD_IMM_RE = /^(\s*)add (x\d+), (x\d+), #(\d+)\s*$/;
+// A register copy is Form A's `add xA, xB, #0` (a headerless Box wrapper's
+// `__value` hop is one: `mov x0, x19` then `str x2, [x0, #8]`).
+const MOV_REG_RE = /^(\s*)mov (x\d+), (x\d+)\s*$/;
 const LSL_RE = /^\s*lsl (x\d+), (x\d+), #(\d+)\s*$/;
 const ADD_REG_RE = /^\s*add (x\d+), (x\d+), (x\d+)\s*$/;
 // A plain access through a register base with an optional immediate.
@@ -135,7 +138,7 @@ export function fold_address_arithmetic(code: string): string {
 /** fold_address_arithmetic over lines: returns `input` itself when nothing changed. */
 export function fold_address_arithmetic_lines(input: string[]): string[] {
 	if (!addr_fold_on) return input;
-	if (!lines_include(input, "add x")) return input;
+	if (!lines_include(input, "add x") && !lines_include(input, "mov x")) return input;
 	const lines = input.slice();
 	let changed = false;
 	const chunk_memo = new Map<number, { a: Analysis; offset: number } | null>();
@@ -197,7 +200,8 @@ export function fold_address_arithmetic_lines(input: string[]): string[] {
 			continue;
 		}
 		// Form A: add #k1 … ldr xA, [xA, #k2].
-		const m = ADD_IMM_RE.exec(t);
+		const mv = ADD_IMM_RE.exec(t) ? undefined : MOV_REG_RE.exec(t);
+		const m = ADD_IMM_RE.exec(t) ?? (mv ? [mv[0], mv[1], mv[2], mv[3], "0"] : null);
 		if (!m) continue;
 		const [, , xA, xB, k1s] = m;
 		// An address the next instruction overwrites without reading

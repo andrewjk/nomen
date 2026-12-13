@@ -297,6 +297,41 @@ test("an address push is recomputed at the pop (the Map add receipt)", () => {
 	expect(text).toContain("add x2, x0, x2\nadd x0, x19, #40\nldr x0, [x0, #8]");
 });
 
+test("a register-copy push is recomputed at the pop (the headerless Box receipt)", () => {
+	// `node.hash = node.value` through a headerless Box: `__value` is the box
+	// itself, so the staged address is a plain copy of the box register.
+	const out = elide([
+		"f:",
+		"mov x0, x19",
+		"str x0, [sp, #-16]!",
+		"mov x0, x19",
+		"ldr x0, [x0, #16]",
+		"mov x2, x0",
+		"ldr x0, [sp], #16",
+		"str x2, [x0, #8]",
+		"ret",
+	]);
+	const text = out.join("\n");
+	expect(text).not.toContain("[sp, #-16]!");
+	expect(text).not.toContain("[sp], #16");
+	expect(text).toContain("mov x2, x0\nmov x0, x19\nstr x2, [x0, #8]");
+});
+
+test("a register-copy push stays when its source changes in the middle", () => {
+	const out = elide([
+		"f:",
+		"mov x0, x19",
+		"str x0, [sp, #-16]!",
+		"ldr x0, [x19]",
+		"ldr x19, [x0, #8]",
+		"ldr x0, [sp], #16",
+		"str x2, [x0, #8]",
+		"ret",
+	]).join("\n");
+	expect(out).toContain("str x0, [sp, #-16]!");
+	expect(out).toContain("ldr x0, [sp], #16");
+});
+
 test("an address push stays when the base changes or a label is a target", () => {
 	const base_changes = elide([
 		"f:",

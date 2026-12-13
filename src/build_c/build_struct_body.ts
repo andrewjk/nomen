@@ -1,3 +1,4 @@
+import { layout_header_size } from "../build_common/layout.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
@@ -80,7 +81,8 @@ export default function build_struct_body(node: StructNode, status: BuildStatus)
 	// layouts reference it); only the TYPEDEF name is mangled when a GUI build
 	// pulls in MacTypes.h (see set_c_typedef_mangling).
 	status.code += `typedef struct ${node.name}\n{\n`;
-	status.code += `void *_vt;\n`;
+	// The Box wrapper is headerless (see layout_header_size).
+	if (layout_header_size(node) > 0) status.code += `void *_vt;\n`;
 	// Fields from the struct, in PACKED layout order — the same order the
 	// aarch64 offset walk (`layout_fields`) and the check-side T_SIZE mirror
 	// use, so C's naturally-aligned layout of these members places every

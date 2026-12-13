@@ -1,7 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { runtime_declarations } from "../../build_c/runtime_split.ts";
 import c_type from "../../build_c/utils/c_type.ts";
-import { is_fixed_array } from "../../build_common/layout.ts";
+import { is_fixed_array, layout_header_size } from "../../build_common/layout.ts";
 import {
 	is_load_deep_copy_container,
 	mono_struct_name,
@@ -366,7 +366,8 @@ function member_c_decl(field: DeclarationNode, status: BuildStatus): string {
 
 function generate_struct_definition(struct: StructNode, status: BuildStatus): string {
 	let out = `typedef struct ${struct.name}\n{\n`;
-	out += `void *_vt;\n`;
+	// The Box wrapper is headerless (see layout_header_size).
+	if (layout_header_size(struct) > 0) out += `void *_vt;\n`;
 	// Members in PACKED layout order — companion-C raw bodies read these
 	// fields through C's naturally-aligned layout of THIS typedef, so the
 	// member order must match the aarch64 offset walk (`layout_fields`).

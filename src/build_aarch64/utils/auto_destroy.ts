@@ -40,6 +40,7 @@ import {
 	get_struct_size,
 	get_type_size,
 	layout_fields,
+	layout_header_size,
 } from "./struct_layout.ts";
 
 /**
@@ -888,8 +889,9 @@ function emit_field_destroys_at(
 	const layout = layout_fields(struct_type, status);
 	const fields =
 		struct_type.is_class || owns_strings_uniformly(struct_type) ? layout : struct_type.fields;
+	const header = layout_header_size(struct_type);
 	for (const field of fields) {
-		const offset = get_field_offset_of_fields(layout, field.name, status);
+		const offset = get_field_offset_of_fields(layout, field.name, status, header);
 		const field_struct =
 			is_struct_type(resolve_struct_name(field.type.name, field.type.type_args, status), status) ||
 			is_struct_type(field.type.name, status);
@@ -2211,8 +2213,9 @@ export function emit_field_destroys(
 	const layout = layout_fields(struct_type, status);
 	const destroy_fields =
 		struct_type.is_class || owns_strings_uniformly(struct_type) ? layout : struct_type.fields;
+	const header = layout_header_size(struct_type);
 	for (const field of destroy_fields) {
-		const offset = get_field_offset_of_fields(layout, field.name, status);
+		const offset = get_field_offset_of_fields(layout, field.name, status, header);
 		// An enum-with-data field owns its ACTIVE case's payloads (case
 		// construction strdups string args / transfers reference pointers, and
 		// every enum-field store takes mv copies). Free them regardless of
@@ -2448,6 +2451,7 @@ function emit_nested_field_destroys(
 			layout_fields(struct_type, status),
 			field.name,
 			status,
+			layout_header_size(struct_type),
 		);
 		const field_struct =
 			is_struct_type(resolve_struct_name(field.type.name, field.type.type_args, status), status) ||

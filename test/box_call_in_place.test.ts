@@ -51,11 +51,12 @@ test("the call's result is built into the box slot (aarch64)", () => {
 	const calls = lines.flatMap((l, i) => (l === "bl create_tree" ? [i] : []));
 	expect(calls.length).toBe(2);
 	for (const at of calls) {
-		// malloc, vt zero, x8 = box + __value, then the call
+		// malloc, x8 = box + __value (the headerless wrapper's payload is at
+		// offset 0: no vt word to zero, no offset to add), then the call
 		const window = lines.slice(at - 8, at);
 		expect(window).toContain("bl _malloc");
-		expect(window).toContain("str xzr, [x0]");
-		expect(window.some((l) => /^add x9, x0, #8$/.test(l))).toBe(true);
+		expect(window).not.toContain("str xzr, [x0]");
+		expect(window.some((l) => /^(mov x8, x0|ldr x8, \[x29, #\d+\])$/.test(l))).toBe(true);
 		// no payload copy after the call
 		const after = lines.slice(at + 1, at + 8);
 		expect(after.some((l) => /^ldr x9, \[x1, #0\]$/.test(l))).toBe(false);
