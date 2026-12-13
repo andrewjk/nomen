@@ -67,3 +67,54 @@ test("inferred locals in a generic declared above its use build on C", async () 
 	});
 	expect(true).toBe(true);
 });
+
+// An inferred `uint32` local with bit 31 set (Map's probe-tag shape) must
+// widen with a zero extension: `as uint64`, `as int`, a compare against a
+// uint64, and a spill/reload across a call in a loop.
+const TAGS = `struct Tags<T> {
+	var int n = 0
+	pub func wide = (self, T key, uint32 tag, out uint64) {
+		const h = tag | 2147483648
+		var t = h
+		var uint64 total = 0
+		var i = 0
+		while i < 3 {
+			total += self.bump(t as uint64)
+			i += 1
+		}
+		return total - 3 - (t as uint64) * 3 + (h as uint64)
+	}
+	pub func as_int = (self, T key, uint32 tag, out int) {
+		const h = tag | 2147483648
+		const back = h as int
+		return back
+	}
+	pub func equal = (self, T key, uint32 tag, out bool) {
+		const h = tag | 2147483648
+		const t = h
+		var uint64 big = 2147483653
+		return (t as uint64) == big && t == h
+	}
+	func bump = (self, uint64 v, out uint64) {
+		return v + 1
+	}
+}
+`;
+
+const TAGS_MAIN = `pub func main = () {
+	const t = Tags<int>()
+	Console.write("\\{t.wide(1, 5)} \\{t.as_int(1, 5)} \\{t.equal(1, 5)}")
+}
+`;
+
+test("an inferred uint32 local with bit 31 set widens unsigned", async () => {
+	const input = `import System\n\n${TAGS_MAIN}\n${TAGS}`;
+	await build_and_check_output(
+		input,
+		"generic_inferred_locals_uint32",
+		"2147483653 2147483653 true",
+		true,
+		{ audit: true },
+	);
+	expect(true).toBe(true);
+});

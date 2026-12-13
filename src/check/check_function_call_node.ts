@@ -1830,11 +1830,15 @@ function retype_local_references(nodes: BaseNode[]) {
 	if (!map.size) return;
 	retype_value_nodes(nodes, (name) => {
 		const t = map.get(name);
-		if (!t) return undefined;
-		const copy = new Type(t.name, t.is_static, t.is_array, t.length);
-		if (t.type_args) copy.type_args = t.type_args.map((a) => new Type(a.name));
-		return copy;
+		return t ? local_reference_type(t) : undefined;
 	});
+}
+
+/** The type a reference to a local declared `t` is stamped with. */
+function local_reference_type(t: Type): Type {
+	const copy = new Type(t.name, t.is_static, t.is_array, t.length);
+	if (t.type_args) copy.type_args = t.type_args.map((a) => new Type(a.name));
+	return copy;
 }
 
 /**
@@ -1848,23 +1852,31 @@ function retype_local_references(nodes: BaseNode[]) {
  * bare assignment (`top = hi;`). Walks the body in source order, block-
  * scoped, so a local's type is known by the time a later initializer reads
  * it; types come from the stamps the retype passes left (self field chains,
- * params, call results), casts, literals and arithmetic over those. Untyped
- * references to an inferred local are stamped with its type too. Idempotent:
- * only empty types are filled, so it re-runs after the call re-derivation
- * stamps call results.
+ * params, call results), casts, literals and arithmetic over those.
+ *
+ * Only what was missing is filled: a declaration whose initializer already
+ * carries its own type stamp (`var t = self.used.load_u32(i)`) stays
+ * untyped — the backends take that stamp at build time, as they always
+ * have — so a body that already built keeps its codegen (typing Map's
+ * `var t = self.used.load_u32(i)` as `uint32` spilled and re-extended the
+ * probe tag in the hot loop). Only references to the locals it types are
+ * stamped. Idempotent, so it re-runs after the call re-derivation stamps
+ * call results.
  */
 function infer_mono_local_types(nodes: BaseNode[]) {
 	let scope = new Map<string, Type>();
+	// The locals this run typed: their references take the type too. A
+	// declaration typed `uint32` is stored as a word, and an untyped read of
+	// it loads the whole 8-byte slot (garbage upper half).
+	let fresh = new Map<string, Type>();
 	const visit = (node: BaseNode | undefined | null): void => {
 		if (!node || typeof node !== "object") return;
 		const any_node = node as any;
 		// A nested lambda has its own scope (its params may shadow).
 		if (node.node_type === "func") return;
 		if (node.node_type === "value") {
-			if (!any_node.type?.name) {
-				const t = scope.get(any_node.value);
-				if (t) any_node.type = clone_node_type(t);
-			}
+			const t = fresh.get(any_node.value);
+			if (t) any_node.type = local_reference_type(t);
 			return;
 		}
 		if (Array.isArray(any_node.allocations)) {
@@ -1872,12 +1884,19 @@ function infer_mono_local_types(nodes: BaseNode[]) {
 		}
 		const block = Array.isArray(any_node.statements);
 		const saved = block ? scope : undefined;
-		if (block) scope = new Map(scope);
+		const saved_fresh = block ? fresh : undefined;
+		if (block) {
+			scope = new Map(scope);
+			fresh = new Map(fresh);
+		}
 		// A loop's item (and index) binding shadows any same-named local.
 		if (node.node_type === "for") {
 			visit(any_node.list);
-			if (any_node.item?.value) scope.delete(any_node.item.value);
-			if (any_node.index?.node_type === "value") scope.delete(any_node.index.value);
+			for (const binding of [any_node.item, any_node.index]) {
+				if (binding?.node_type !== "value") continue;
+				scope.delete(binding.value);
+				fresh.delete(binding.value);
+			}
 		}
 		for (const key of [
 			"value",
@@ -1908,17 +1927,41 @@ function infer_mono_local_types(nodes: BaseNode[]) {
 			}
 		}
 		if (saved) scope = saved;
+		if (saved_fresh) fresh = saved_fresh;
 		if (node.node_type === "declare" && any_node.name) {
 			const decl = node as DeclarationNode;
-			if (!decl.type?.name && decl.value && !decl.func_params && !decl.type?.is_view) {
-				const t = infer_mono_expr_type(decl.value, scope);
-				if (t?.name && t.name !== "null") decl.type = clone_node_type(t);
+			let t: Type | undefined = decl.type?.name ? decl.type : undefined;
+			fresh.delete(decl.name);
+			if (!t && decl.value && !decl.func_params && !decl.type?.is_view) {
+				const inferred = infer_mono_expr_type(decl.value, scope);
+				if (inferred?.name && inferred.name !== "null") {
+					t = inferred;
+					if (!stamped_value_type(decl.value)) {
+						decl.type = clone_node_type(inferred);
+						fresh.set(decl.name, decl.type);
+					}
+				}
 			}
-			if (decl.type?.name) scope.set(decl.name, decl.type);
+			if (t) scope.set(decl.name, t);
 			else scope.delete(decl.name);
 		}
 	};
 	for (const node of nodes) visit(node);
+}
+
+/** Whether an initializer carries its own type stamp — the one the
+ *  backends' declaration fallback (build_c type_from_value_node) reads. */
+function stamped_value_type(node: BaseNode): boolean {
+	const any_node = node as any;
+	switch (node.node_type) {
+		case "access":
+			return stamped_value_type((node as AccessNode).access);
+		case "grouped":
+			return stamped_value_type((node as GroupedNode).value);
+		case "cast":
+			return !!any_node.target_type?.name;
+	}
+	return !!any_node.type?.name;
 }
 
 /** The type an initializer evaluates to in a mono clone, from the stamps on
