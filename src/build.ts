@@ -101,6 +101,7 @@ import type BuildStatus from "./build_c/BuildStatus.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
+import { reorder_minmax_updates } from "./build_common/reorder_minmax_updates.ts";
 import { reroot_carried_adds } from "./build_common/reroot_carried_adds.ts";
 import { A64_LIT_END, A64_LIT_SECTION, A64_LIT_START } from "./build_common/static_lit.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
@@ -169,9 +170,14 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 	// loop-carried integer add chains (reroot_carried_adds.ts). The AST is
 	// shared between builds, so the rewrite is undone afterwards.
 	const undo = options.optimize && options.arch !== "js" ? reroot_carried_adds(root) : undefined;
+	// C only: the aarch64 backend reorders the same chains in its assembly
+	// (asm_minmax_reassoc.ts).
+	const undo_minmax =
+		options.optimize && (options.arch ?? "c") === "c" ? reorder_minmax_updates(root) : undefined;
 	try {
 		return build_impl(root, options);
 	} finally {
+		undo_minmax?.();
 		undo?.();
 	}
 }
