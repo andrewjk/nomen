@@ -66,6 +66,7 @@ import {
 	wrap_type_arg,
 	wrapped_type_arg,
 } from "./utils/generic_arg_wrap.ts";
+import is_plain_element from "./utils/is_plain_element.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
 import { literal_length_of } from "./utils/literal_length.ts";
@@ -3249,6 +3250,14 @@ function substitute_raw_in_node(
 			}
 			if (vn.value === `${param}_NEEDS_STRDUP` || vn.value === `${param}_FAT`) {
 				vn.value = type === "string" ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
+			// T_IS_PLAIN: true when the element owns nothing, so zeroing its
+			// slot is its whole destroy (StableList.truncate zeroes a range
+			// instead of destroying slot by slot).
+			if (vn.value === `${param}_IS_PLAIN`) {
+				vn.value = is_plain_element(type, structs, tables) ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
 			}

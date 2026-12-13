@@ -333,6 +333,7 @@ function is_unchecked_constant_condition(cond: BaseNode | undefined, status: Che
 			value === `${tp}_FAT` ||
 			value === `${tp}_IS_VALUE_STRUCT` ||
 			value === `${tp}_IS_NUMBER` ||
+			value === `${tp}_IS_PLAIN` ||
 			value === `${tp}_TAKES_OWNERSHIP` ||
 			value === `${tp}_ENUM_OWNS` ||
 			value === `${tp}_BOX_OWNS` ||

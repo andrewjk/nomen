@@ -83,10 +83,11 @@ export default function build_value_node(node: ValueNode, status: BuildStatus): 
 	}
 	// A generic library body's template constants. Only monomorphized clones
 	// see these natively; the JS backend lowers the generic body as written.
-	// JS has no ownership distinction, so the copying arms are correct, and
-	// the size constants are only read inside raw bodies (never lowered).
+	// JS has no ownership distinction, so the copying (and per-slot
+	// destroying) arms are correct, and the size constants are only read
+	// inside raw bodies (never lowered).
 	if (
-		/^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|HAS_COPY|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT)$/.test(
+		/^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|HAS_COPY|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT|IS_PLAIN)$/.test(
 			value,
 		)
 	)

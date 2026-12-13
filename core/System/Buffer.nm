@@ -1223,6 +1223,33 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 		memset(self.data, 0, len * T_SIZE)
 	}
 
+	// Internal: zeroes slots `lo` up to (not including) `hi` without
+	// reclaiming them — only for elements that own nothing (`T_IS_PLAIN`),
+	// where zeroing is the whole destroy (StableList.truncate's range path).
+	// The aarch64 arm is a raw call to memset, so it stays a call: a caller
+	// built on it (truncate) is not spliced into hot loops whose common
+	// case truncates nothing.
+	internal func zero_range = (
+		ref self {},
+		int lo: lo >= 0,
+		int hi: hi >= lo && hi <= self.cap
+	) {
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = lo, x2 = hi; self->data at [x19, #8].
+				ldr x0, [x19, #8]
+				mov x3, #T_SIZE
+				madd x0, x1, x3, x0
+				sub x2, x2, x1
+				mul x2, x2, x3
+				mov x1, #0
+				bl _memset
+			}
+		} else {
+			memset(self.data + (lo * T_SIZE) as uint64, 0, (hi - lo) * T_SIZE)
+		}
+	}
+
 	/**
 	 * A deep copy: a new buffer of the same capacity with an independent copy of every
 	 * slot.

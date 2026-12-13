@@ -391,19 +391,68 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		int n: n >= 0 && n <= self.length,
 		out: self.length = n
 	) {
-		var int i = n
-		while i < self.length {
-			if i < self.items.cap {
-				self.items.destroy_at(i)
-			} else {
-				var int dir_index = i / 256 - 1
-				self.stage.init_view(self.chunks.load(dir_index), 256)
-				self.stage.destroy_at(i % 256)
-				self.stage.clear_view()
+		// Elements that own nothing (scalars, structs of scalars) need only
+		// their slots zeroed: one memset per chunk the tail spans (zero_tail)
+		// instead of a destroy per slot.
+		if T_IS_PLAIN {
+			if n < self.length {
+				self.zero_tail(n)
 			}
-			i += 1
+		} else {
+			var int i = n
+			while i < self.length {
+				if i < self.items.cap {
+					self.items.destroy_at(i)
+				} else {
+					var int dir_index = i / 256 - 1
+					self.stage.init_view(self.chunks.load(dir_index), 256)
+					self.stage.destroy_at(i % 256)
+					self.stage.clear_view()
+				}
+				i += 1
+			}
 		}
 		self.length = n
+	}
+
+	// Zero slots `n` up to `length` without reclaiming them (truncate's path
+	// for elements that own nothing): chunk 0's share, then each directory
+	// chunk's, one memset apiece. Out of line from truncate, so a truncate
+	// that drops nothing (a refill to the same length) stays a short call.
+	internal func zero_tail = (
+		ref self { chunks, items, stage },
+		int n: n >= 0 && n < self.length
+	) {
+		// The guard folds the body away for every element that owns
+		// something (truncate never calls this for them; HandleBuffer-backed
+		// lists have no zero_range).
+		if T_IS_PLAIN {
+			// (Typed declarations: the generic body is checked before T is
+			// bound, so the locals spell out their int type.)
+			var int lo = n
+			const int hi = self.length
+			if lo < self.items.cap {
+				var int top = hi
+				if top > self.items.cap {
+					top = self.items.cap
+				}
+				self.items.zero_range(lo, top)
+				lo = top
+			}
+			while lo < hi {
+				// Past chunk 0 (lo >= 256): the chunk's base slot, and the
+				// tail's end within it.
+				const int base = (lo >> 8) << 8
+				var int top = hi
+				if top > base + 256 {
+					top = base + 256
+				}
+				self.stage.init_view(self.chunks.load((lo >> 8) - 1), 256)
+				self.stage.zero_range(lo - base, top - base)
+				self.stage.clear_view()
+				lo = top
+			}
+		}
 	}
 
 	// Address of element `i` (INTERNAL — the ELEMENT BORROW primitive):

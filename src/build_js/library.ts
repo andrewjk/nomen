@@ -255,6 +255,8 @@ export function buffer_method(
 		case "zero_int":
 		case "zero_u32":
 			return `__buffer_zero(${buf}, ${args[0]}, ${zero})`;
+		case "zero_range":
+			return `${buf}.fill(${zero}, Number(${args[0]}), Number(${args[1]}))`;
 		case "slice":
 			return `${buf}.slice(Number(${args[0]}), Number(${args[1]}))`;
 		case "copy":
