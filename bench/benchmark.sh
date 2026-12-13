@@ -63,6 +63,52 @@ nomen_compare() {
 	if [ -z "$out" ]; then echo "-"; else echo "$out"; fi
 }
 
+# Peak resident memory of one run of a command, in MB with one decimal ("-"
+# when it can't be read). macOS `/usr/bin/time -l` reports bytes; GNU
+# `/usr/bin/time -v` reports kilobytes. The report goes to a file (-o) so the
+# program's own stderr can't mix into it. Leading VAR=value words are passed
+# through `env` so per-language settings (GOMAXPROCS, RAYON_NUM_THREADS)
+# apply to the measured run as they do to the timed ones.
+MEM_REPORT="$TMPDIR/mem_report.txt"
+if /usr/bin/time -l -o /dev/null true > /dev/null 2>&1; then
+	TIME_MEM_FLAG="-l"
+else
+	TIME_MEM_FLAG="-v"
+fi
+peak_mb() {
+	rm -f "$MEM_REPORT"
+	# A failed run (or a missing `time`) reads as unknown, not as the memory
+	# of whatever failed.
+	if ! /usr/bin/time "$TIME_MEM_FLAG" -o "$MEM_REPORT" env "$@" > /dev/null 2>&1 \
+		|| [ ! -s "$MEM_REPORT" ]; then
+		echo "-"
+		return 0
+	fi
+	awk '
+		/maximum resident set size/ { printf "%.1f", $1 / 1048576; found = 1; exit }
+		/Maximum resident set size \(kbytes\)/ { printf "%.1f", $NF / 1024; found = 1; exit }
+		END { if (!found) printf "-" }
+	' "$MEM_REPORT"
+}
+
+# Peak-memory rows collected while a run table prints, shown as their own
+# table right after it (see print_mem_table).
+MEM_ROWS=()
+
+print_mem_table() {
+	[ "${#MEM_ROWS[@]}" -eq 0 ] && return 0
+	echo "Peak resident memory, MB:"
+	echo ""
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust"
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:"
+	local row
+	for row in "${MEM_ROWS[@]}"; do
+		echo "$row"
+	done
+	echo ""
+	MEM_ROWS=()
+}
+
 # ── Benchmark definitions ────────────────────────────────────────────────────
 # Format: name|small_args|large_args|zig_src|rust_src
 # `$BENCH_DIR` in args expands now (at array-definition time).
@@ -369,6 +415,15 @@ print_run_row() {
 	local compare
 	compare=$(nomen_compare "$nomen_num" "${nums[@]}")
 	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "$bench" "$nomen_ms" "$nomen_c_ms" "$go_ms" "$zig_ms" "$rust_ms" "$compare"
+
+	# One more run per language, measured for peak resident memory (untimed).
+	local m_nomen="-" m_nomen_c="-" m_go="-" m_zig="-" m_rust="-"
+	[ -x "$bin_nomen" ] && m_nomen=$(peak_mb "$bin_nomen" $bn)
+	[ -x "$bin_nomen_c" ] && m_nomen_c=$(peak_mb "$bin_nomen_c" $bn)
+	[ -x "$bin_go" ] && m_go=$(peak_mb GOMAXPROCS=$threads "$bin_go" $bn)
+	[ -x "$bin_zig" ] && m_zig=$(peak_mb "$bin_zig" $bn)
+	[ -x "$bin_rust" ] && m_rust=$(peak_mb RAYON_NUM_THREADS=$threads "$bin_rust" $bn)
+	MEM_ROWS+=("$(printf "| %-22s | %7s | %7s | %7s | %7s | %7s |" "$bench" "$m_nomen" "$m_nomen_c" "$m_go" "$m_zig" "$m_rust")")
 }
 
 # Single-size benchmarks (small == large) get their own table, shown first.
@@ -381,6 +436,7 @@ if [ "${#SINGLE_BENCHES[@]}" -gt 0 ]; then
 		print_run_row "$bench" "$small_args"
 	done
 	echo ""
+	print_mem_table
 fi
 
 # Remaining benchmarks measured at both sizes.
@@ -394,4 +450,5 @@ for which in small large; do
 		print_run_row "$bench" "$bn"
 	done
 	echo ""
+	print_mem_table
 done

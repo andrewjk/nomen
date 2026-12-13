@@ -143,3 +143,12 @@ The "Compile times" table measures `compile_nomen.ts` end to end (join + parse
   artifact with `node` — a from-source `tsx` invocation would re-transpile the
   compiler's ~140k lines of TypeScript inside every timed run, which is harness
   overhead, not compilation.
+
+## Peak memory (methodology)
+
+Each run-time table is followed by a "Peak resident memory, MB" table for the
+same rows. After its three timed runs, every binary runs once more, untimed,
+under `/usr/bin/time -l` (macOS, which reports bytes) or `/usr/bin/time -v`
+(GNU, kilobytes), with the same `GOMAXPROCS` / `RAYON_NUM_THREADS` settings,
+and the table shows that run's maximum resident set size. A failed run shows
+`-`. This is the measure bench2 reports through hyperfine.
