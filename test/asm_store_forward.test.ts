@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 
 import { forward_stores_to_loads_lines } from "../src/build_aarch64/asm_store_forward";
+import build_and_check_output from "./build_and_check_output";
 
 function run(lines: string[]): string[] {
 	return forward_stores_to_loads_lines(lines).filter((l) => l.trim() !== "");
@@ -23,6 +24,39 @@ test("w, byte and half reloads keep their zero extension", () => {
 	// Same-register w reload: deleting it would skip the upper-half zeroing.
 	const same = ["str w3, [x29, #16]", "ldr w3, [x29, #16]"];
 	expect(run(same)).toEqual(same);
+});
+
+test("sign-extending reloads of a sub-word store become sxtw/sxth/sxtb", () => {
+	expect(run(["str w0, [x29, #96]", "ldrsw x2, [x29, #96]"])).toEqual([
+		"str w0, [x29, #96]",
+		"sxtw x2, w0",
+	]);
+	// Into the stored register too: the extension is the whole effect.
+	expect(run(["str w3, [x29, #16]", "ldrsw x3, [x29, #16]"])).toContain("sxtw x3, w3");
+	expect(run(["strh w3, [x9, #2]", "ldrsh w5, [x9, #2]"])).toContain("sxth w5, w3");
+	expect(run(["strh w3, [x9, #2]", "ldrsh x5, [x9, #2]"])).toContain("sxth x5, w3");
+	expect(run(["strb w3, [x9, #1]", "ldrsb w5, [x9, #1]"])).toContain("sxtb w5, w3");
+	expect(run(["strb w3, [x29, #8]", "ldrsb x3, [x29, #8]"])).toContain("sxtb x3, w3");
+});
+
+test("sign-extending reloads that do not match the store are left alone", () => {
+	for (const lines of [
+		// Width mismatches: the load reads other bytes than the store wrote.
+		["str x3, [x29, #16]", "ldrsw x5, [x29, #16]"],
+		["strh w3, [x29, #16]", "ldrsw x5, [x29, #16]"],
+		["str w3, [x29, #16]", "ldrsh x5, [x29, #16]"],
+		["strb w3, [x29, #16]", "ldrsh w5, [x29, #16]"],
+		// A float store is not a GPR value.
+		["str s3, [x29, #16]", "ldrsw x5, [x29, #16]"],
+		// Another address.
+		["str w3, [x29, #16]", "ldrsw x5, [x29, #20]"],
+		// The stored register changed in between.
+		["str w3, [x29, #16]", "add w3, w3, #1", "ldrsw x5, [x29, #16]"],
+		// An overlapping store in between.
+		["str w3, [x29, #16]", "strb w4, [x29, #17]", "ldrsw x5, [x29, #16]"],
+	]) {
+		expect(run(lines)).toEqual(lines);
+	}
 });
 
 test("float reloads become fmov", () => {
@@ -182,4 +216,41 @@ test("a stored constant still forwards after its register is reused", () => {
 		"ldr x9, [x29, #40]",
 	];
 	expect(run(other)).toEqual(other);
+});
+
+test("sub-word temps round-trip the same on both backends", async () => {
+	const source = `
+// int32/int16/int8 arguments staged through frame temps and read back
+// sign-extended: negative values must survive the forwarding.
+func sums = (int32 seed, out string) {
+	if seed == 0 {
+		return "zero"
+	}
+	var int32[8] a
+	var int16[8] h
+	var int8[8] b
+	for i of 0..8 {
+		for j of 0..20 {
+			a.set(i, a.at(i) - seed + (j as int32) % seed)
+			h.set(i, h.at(i) - 3)
+			b.set(i, b.at(i) - 1)
+		}
+		a.set(i, a.at(i) * -1000)
+	}
+	var int32 low = a.at(0)
+	for i of 0..8 {
+		if a.at(i) < low {
+			low = a.at(i)
+		}
+	}
+	return "\\{a.at(0)} \\{a.at(7)} \\{low} \\{h.at(3)} \\{b.at(5)}"
+}
+
+Console.write_line("\\{sums(7)} \\{sums(-3)} \\{sums(0)}")
+`;
+	await build_and_check_output(
+		source,
+		"asm_store_forward_subword",
+		"83000 83000 83000 -60 -20 -79000 -79000 -79000 -60 -20 zero\n",
+	);
 });

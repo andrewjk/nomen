@@ -25,7 +25,8 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  *   branch does not: its fall-through is the same straight line.
  * Width: the load must match the store's width and register family, and
  * the replacement reproduces the load's extension exactly — `mov wD, wT`
- * and the byte/half `and` masks zero-extend like `ldr w`/`ldrb`/`ldrh`;
+ * and the byte/half `and` masks zero-extend like `ldr w`/`ldrb`/`ldrh`,
+ * and `sxtw`/`sxth`/`sxtb` sign-extend like `ldrsw`/`ldrsh`/`ldrsb`;
  * a same-register 32-bit (w or s) reload is left alone, since deleting it
  * would skip the zeroing of the upper bits.
  */
@@ -149,6 +150,19 @@ function forward(
 	line: string,
 	addr: string,
 ): string | null | undefined {
+	// A sign-extending reload of a sub-word store is the extension of the
+	// stored register's low bits: `str wT` + `ldrsw xD` reads back exactly
+	// `sxtw xD, wT`, and likewise `strh`/`ldrsh` (sxth) and `strb`/`ldrsb`
+	// (sxtb) into a w or x destination.
+	if (cls === "w") {
+		const sx = st_op === "strb" ? "ldrsb" : st_op === "strh" ? "ldrsh" : "ldrsw";
+		const dst = st_op === "str" ? "x" : "[wx]";
+		const ms = new RegExp(`^${sx} (${dst})(\\d+), (\\[[^\\]!]*\\])$`).exec(line);
+		if (ms && ms[3] === addr) {
+			const ext = st_op === "strb" ? "sxtb" : st_op === "strh" ? "sxth" : "sxtw";
+			return `${ext} ${ms[1]}${ms[2]}, w${t}`;
+		}
+	}
 	const want = st_op === "strb" ? "ldrb" : st_op === "strh" ? "ldrh" : "ldr";
 	const m = new RegExp(`^${want} (${cls})(\\d+), (\\[[^\\]!]*\\])$`).exec(line);
 	if (!m || m[3] !== addr) return undefined; // not a matching load
