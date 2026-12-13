@@ -1377,3 +1377,29 @@ borrowed string the caller later frees (AUDIT-STALE-FREE). Found when the
 shared test programs named their wrappers `__t_N`; they now use
 `batch_test_N`. The fix is to mark synthetic types explicitly rather than by
 their first character.
+
+## Compile times grew about 5× since September 2026
+
+pidigits with the bundled compiler (bench/compile_nomen.ts), 7ca8180a
+(2026-09-08) against now: aarch64 0.44 s → 2.4 s, C 0.30 s → 1.3 s. Every
+phase grew. The System library went from 12.5k to 62k lines of `.nm`, and
+pidigits' output from 5.4k to 13.7k `.s` lines (2k to 7k lines of C), almost
+all of it referenced (BigInt and the List/Buffer code under it). The
+aarch64 passes also do about 3× the work per output line.
+
+Where an aarch64 pidigits compile goes now: library load 0.1 s, parse and
+check 0.36 s, codegen 0.27 s, asm passes about 1.2 s, clang 0.35 s
+(assembling 0.13, the companion at -O3 0.18, linking 0.03). On C, clang -O3
+over the 7k lines is 0.68 s.
+
+Done: the inline-rebind pass looked up function extents with two scans per
+candidate region (0.29 s → 0.12 s, `FunctionExtents` in
+asm_function_extent.ts). Left:
+- The asm passes are spread thin (dead float values, dead cycle moves,
+  copy coalescing about 0.1 s each, then a long tail); each re-parses the
+  lines, so one shared parsed form across passes is the bigger lever.
+- Checking walks every linked library type on every compile; a cached
+  check of the System library would take most of the 0.36 s.
+- The companion is compiled at -O3 on every build. Its text differs per
+  program (38 of 42 bench programs), so a content-keyed object cache only
+  helps rebuilds of the same program.

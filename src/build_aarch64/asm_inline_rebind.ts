@@ -1,4 +1,4 @@
-import { function_end, function_names, function_start } from "./asm_function_extent.ts";
+import { FunctionExtents, function_names } from "./asm_function_extent.ts";
 
 /**
  * Inlined-method receiver rebinding without the save.
@@ -180,11 +180,21 @@ let added = new Map<number, string[]>();
  *  and blanks lines, never a label, branch or call). */
 let names: Set<string> | null = null;
 
+/** Function extents of that text, memoized: the pass's edits are all in
+ *  place (no line added or removed, labels and frame pushes untouched), so
+ *  they hold for the whole pass. */
+let extents: FunctionExtents | null = null;
+
+function extents_of(lines: string[]): FunctionExtents {
+	names ??= function_names(lines);
+	extents ??= new FunctionExtents(lines, names);
+	return extents;
+}
+
 function fresh_register(lines: string[], i: number, j: number): string | null {
 	// The function's real entry: a label after a mid-body `.p2align`
 	// (asm_function_extent.ts) belongs to the function above it.
-	names ??= function_names(lines);
-	const start = function_start(lines, i, names);
+	const start = extents_of(lines).start(i);
 	if (start < 0) return null;
 	const mine = added.get(start) ?? [];
 	for (const r of mine) {
@@ -210,8 +220,7 @@ function parts(line: string): string[] {
 function add_function_save(lines: string[], start: number, at: number): string | null {
 	// Every epilogue gets the restore, those past a mid-body `.p2align`
 	// included: the function runs to its real end.
-	names ??= function_names(lines);
-	const end = function_end(lines, start, names);
+	const end = extents_of(lines).end(start);
 	if (end <= at) return null;
 	let entry = start + 1;
 	while (entry < end) {
@@ -263,6 +272,7 @@ export function remove_inline_rebinds_lines(input: string[]): string[] {
 	if (!enabled) return input;
 	added = new Map();
 	names = null;
+	extents = null;
 	let lines: string[] | null = null;
 	const refs = branch_refs(input);
 	// Innermost first: walk pushes from the bottom up, repeating while a

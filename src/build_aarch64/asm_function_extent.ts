@@ -203,3 +203,59 @@ export function function_start(lines: string[], at: number, names: Set<string>):
 	}
 	return best;
 }
+
+/**
+ * function_start / function_end, memoized over one text: for a pass that
+ * asks many times (once per candidate region) and rewrites lines only in
+ * place — no line inserted or removed, and no label, branch, `.p2align` or
+ * frame-record push changed — so every extent stays what it was. Each
+ * function's end is then found once, and a start lookup is a binary search
+ * over the entry labels instead of a backward scan plus a forward one.
+ */
+export class FunctionExtents {
+	private readonly entries: number[] = [];
+	private readonly ends = new Map<number, number>();
+
+	constructor(
+		private readonly lines: string[],
+		private readonly names: Set<string>,
+	) {
+		for (let i = 0; i < lines.length; i++) if (is_entry_label(lines, i)) this.entries.push(i);
+	}
+
+	/** function_end(lines, start, names). */
+	end(start: number): number {
+		let e = this.ends.get(start);
+		if (e === undefined) {
+			e = function_end(this.lines, start, this.names);
+			this.ends.set(start, e);
+		}
+		return e;
+	}
+
+	/** function_start(lines, at, names). */
+	start(at: number): number {
+		let lo = 0;
+		let hi = this.entries.length - 1;
+		let k = -1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			if (this.entries[mid] <= at) {
+				k = mid;
+				lo = mid + 1;
+			} else {
+				hi = mid - 1;
+			}
+		}
+		let best = -1;
+		for (; k >= 0; k--) {
+			const q = this.entries[k];
+			if (this.end(q) <= at) break;
+			best = q;
+			let n = q + 1;
+			while (n < this.lines.length && first_of(this.lines[n]) === "") n++;
+			if (n < this.lines.length && first_of(this.lines[n]) === STP_FRAME) break;
+		}
+		return best;
+	}
+}
