@@ -77,7 +77,7 @@ pub struct Json {
 	 * Parse the JSON document `s` into `tree` and return the index of its root node. `tree`
 	 * is reset first, so any earlier document in it is discarded.
 	 **/
-	pub func parse = (string s, ref JsonTree tree { nodes }, out int) {
+	pub func parse = (string s, ref JsonTree tree { nodes, arena }, out int) {
 		tree.reset()
 		var int pos = 0
 		var int len = s.length
@@ -87,8 +87,9 @@ pub struct Json {
 	/**
 	 * The JSON text of the node `root` in `tree` (and everything under it).
 	 **/
-	pub func stringify = (ref JsonTree tree { nodes }, int root, out string) {
+	pub func stringify = (ref JsonTree tree { nodes, arena }, int root, out string) {
 		var sb = StringBuilder()
+		sb.ensure(tree.arena.length() + tree.nodes.length * 4 + 16)
 		json_ser_value(ref tree, root, ref sb)
 		return sb.to_string()
 	}
@@ -111,7 +112,7 @@ func json_ws_end = (string s, int pos, int len, out int) {
 	return i
 }
 
-func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
+func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
 	var int i = pos
 	i += 1
 	// Fast path: a string with no escapes is one copy of its bytes, with no
@@ -166,7 +167,7 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { no
 	return n
 }
 
-func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
+func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
 	var int i = pos
 	var int start = i
 	while i < len {
@@ -184,7 +185,7 @@ func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { no
 	return tree.alloc_text(2, s.slice(start, i))
 }
 
-func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
+func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
 	var int i = pos
 	var int code = s.at(i) as int
 	var kind = 0
@@ -202,7 +203,7 @@ func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { n
 	return tree.alloc_kind(kind)
 }
 
-func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
+func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
 	pos = json_ws_end(s, pos, len)
 	var int i = pos
 	if i >= len {
@@ -232,7 +233,7 @@ func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nod
 
 // A loop, not recursion: one frame for the whole array however long it is.
 // Each element links to the next (a fresh node's `next` is already -1).
-func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
+func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
 	var first = -1
 	var prev = -1
 	while true {
@@ -264,7 +265,7 @@ func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { 
 }
 
 // A loop like json_parse_elements: each key links to the next.
-func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nodes }, out int) {
+func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
 	var first = -1
 	var prev = -1
 	while true {
@@ -304,7 +305,7 @@ func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nod
 	return first
 }
 
-func json_ser_list = (ref JsonTree tree { nodes }, int first, ref StringBuilder sb {}) {
+func json_ser_list = (ref JsonTree tree { nodes, arena }, int first, ref StringBuilder sb {}) {
 	var n = first
 	while true {
 		json_ser_value(ref tree, n, ref sb)
@@ -316,7 +317,7 @@ func json_ser_list = (ref JsonTree tree { nodes }, int first, ref StringBuilder 
 	}
 }
 
-func json_ser_pairs = (ref JsonTree tree { nodes }, int first, ref StringBuilder sb {}) {
+func json_ser_pairs = (ref JsonTree tree { nodes, arena }, int first, ref StringBuilder sb {}) {
 	var n = first
 	while true {
 		json_append_quoted_view(ref sb, tree.get_text_view(n))
@@ -335,7 +336,7 @@ func json_ser_pairs = (ref JsonTree tree { nodes }, int first, ref StringBuilder
 	}
 }
 
-func json_ser_value = (ref JsonTree tree { nodes }, int n, ref StringBuilder sb {}) {
+func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuilder sb {}) {
 	var int k = tree.get_kind(n)
 	if k == 0 {
 		sb.append_string("null")

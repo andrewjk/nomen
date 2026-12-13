@@ -439,6 +439,8 @@ export function string_builder_method(
 			return `((__sbs) => ((${sb}.s = ""), __sbs))(${sb}.s)`;
 		case "truncate":
 			return `(${sb}.s = ${sb}.s.slice(0, Number(${args[0]})))`;
+		case "view_range":
+			return `${sb}.s.slice(Number(${args[0]}), Number(${args[1]}))`;
 		case "chomp":
 			return `(${sb}.s = ${sb}.s.replace(/\\n$/, ""))`;
 		case "ends_with":

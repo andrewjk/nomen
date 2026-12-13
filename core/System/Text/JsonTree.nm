@@ -1,12 +1,12 @@
 // JsonTree: a flat pool of JSON tree nodes backed by a StableList<JsonNode>.
 // Each node is a value struct appended to the list; node indices are list
 // indices, and list slots never move. The caller creates a JsonTree once and
-// calls reset() per document. The pool owns its node texts end to end —
-// set_text/take_text's interior field write frees the displaced text and the
-// list's own destroy reclaims every node — so there is no manual text
-// lifecycle. (The pre-StableList version kept a raw Buffer slab with a
-// hand-encoded element layout and a strdup/free dance; see the stable grow-only
-// arrays".)
+// calls reset() per document. Node texts live end to end in one tree-owned
+// StringBuilder (the arena); a node records its text's offset and length. A
+// parse therefore allocates nothing per node, and reset() truncates the node
+// list and the arena, keeping both buffers for the next document. (Per-node
+// owned strings cost one malloc per number/string/key plus a free of every one
+// at reset: over a third of a small-document parse/serialize loop.)
 //
 // Accessors read and write through the slot alias (`ref JsonNode n =
 // self.nodes.at(idx)`), the checked interior-mutation form: the alias binds
@@ -16,15 +16,14 @@
 //   kind: 0=null, 1=true, 2=number, 3=string, 4=array, 5=object, 6=false
 //   child/next/val are node indices, -1 = none.
 //
-// `text` is nullable and seeds as `null` (the in-band zero pair): the auto
-// constructor stores no pointer for it, so a fresh node costs NO allocation
-// — every parsed node used to pay a strdup-of-"" seed plus the free when
-// take_text displaced it (or at destroy for kinds that never carry text).
-// set_text/take_text install the owned value; until then the field holds
-// null and every read (get_text/get_text_view) answers the empty string.
+// ts/tl are the text's start offset and length in the tree's arena. A node
+// with no text keeps tl = 0, so every read answers the empty string. Setting
+// a node's text again appends the new bytes; the old ones stay in the arena
+// until the next reset.
 mv struct JsonNode {
 	var kind = 0
-	mv string? text = null
+	var int ts = 0
+	var int tl = 0
 	var int child = -1
 	var int next = -1
 	var int val = -1
@@ -46,18 +45,22 @@ pub mv struct JsonTree {
 	 * The node pool (internal storage; use the accessors).
 	 **/
 	internal mv nodes = StableList<JsonNode>()
+	/**
+	 * Every node's text, back to back (internal storage; use the accessors).
+	 **/
+	internal mv arena = StringBuilder()
 
 	/**
 	 * Append a fresh null node and return its index.
 	 **/
-	func alloc_node = (ref self { nodes }, out int) {
+	func alloc_node = (ref self { nodes, arena }, out int) {
 		self.nodes.push(JsonNode())
 		return self.nodes.length - 1
 	}
 
 	// A fresh node of `kind`: one call where the parser used to make two (alloc_node,
 	// set_kind), each with its own bounds check and slot lookup.
-	internal func alloc_kind = (ref self { nodes }, int kind, out int) {
+	internal func alloc_kind = (ref self { nodes, arena }, int kind, out int) {
 		self.nodes.push(JsonNode())
 		const idx = self.nodes.length - 1
 		ref JsonNode n = self.nodes.at(idx)
@@ -67,59 +70,58 @@ pub mv struct JsonTree {
 
 	// A fresh node of `kind` holding one exact-size copy of `text`'s bytes: the parse
 	// path's store for a number or a string with no escapes (no StringBuilder).
-	internal func alloc_text = (ref self { nodes }, int kind, view string text, out int) {
+	internal func alloc_text = (ref self { nodes, arena }, int kind, view string text, out int) {
 		self.nodes.push(JsonNode())
 		const idx = self.nodes.length - 1
 		ref JsonNode n = self.nodes.at(idx)
 		n.kind = kind
-		n.text = text.copy()
+		n.ts = self.arena.length()
+		n.tl = text.length
+		self.arena.append_string_view(text)
 		return idx
 	}
 
 	/**
 	 * Discard every node, leaving an empty tree. `Json.parse` calls this itself.
 	 **/
-	// The fresh StableList displaces the old one, whose destroy frees every node (texts
-	// included) and its slabs.
-	func reset = (ref self { nodes }) {
-		self.nodes = StableList<JsonNode>()
+	// Truncating keeps the list's slabs and the arena's buffer, so a reused tree
+	// stops allocating once it has seen its largest document.
+	func reset = (ref self { nodes, arena }) {
+		self.nodes.truncate(0)
+		self.arena.truncate(0)
 	}
 
 	/**
 	 * Set node `idx`'s text to `text`, which moves into the tree (pass `s.copy()` to keep
 	 * the original).
 	 **/
-	// The D3 mv convention: `set_text(n, mv s)` transfers the caller's buffer into the
-	// pool with no copy anywhere — the field store moves the pair raw and the caller's
-	// variable is invalidated. The pool owns its node texts end to end, so the
-	// transferred buffer is freed exactly once, by the list's destroy or the next text
-	// store. For strings produced by a StringBuilder, `take_text` installs the
-	// builder's buffer with no copy at all.
-	func set_text = (ref self {}, int idx, mv string text) {
+	// The bytes are appended to the arena; the caller's string is freed as any
+	// consumed mv argument is.
+	func set_text = (ref self { nodes, arena }, int idx, mv string text) {
 		if idx < 0 || idx >= self.nodes.length {
 			panic("index out of range")
 		}
 		ref JsonNode n = self.nodes.at(idx)
-		n.text = mv text
+		n.ts = self.arena.length()
+		n.tl = text.length
+		self.arena.append_string_view(text.slice(0, text.length))
 	}
 
 	/**
-	 * Set node `idx`'s text to the contents of `sb`, taking the builder's buffer without a
-	 * copy (the builder is left empty).
+	 * Set node `idx`'s text to the contents of `sb`, leaving the builder empty.
 	 **/
-	// The parse path's zero-copy store. `to_string` is a take (the builder hands its
-	// heap buffer over and resets), and a fresh-call RHS stores into the field
-	// directly, so per parsed string/key the only allocation in the whole node
-	// lifecycle is the builder's own buffer — the node's null seed costs nothing and
-	// there is no copy malloc, no seed free, no temp free. (A `mv string` parameter
-	// cannot do this: the string-arg ownership convention makes mv string arguments
-	// caller-owned borrows, forcing the callee-side copy this method exists to skip.)
-	func take_text = (ref self {}, int idx, ref StringBuilder sb {}) {
+	// The parse path's store for an escaped string: the builder's bytes are appended
+	// to the arena and the builder is truncated, keeping its buffer for the next
+	// escaped string.
+	func take_text = (ref self { nodes, arena }, int idx, ref StringBuilder sb {}) {
 		if idx < 0 || idx >= self.nodes.length {
 			panic("index out of range")
 		}
 		ref JsonNode n = self.nodes.at(idx)
-		n.text = sb.to_string()
+		n.ts = self.arena.length()
+		n.tl = sb.length()
+		self.arena.append_string_view(sb.view_range(0, sb.length()))
+		sb.truncate(0)
 	}
 
 	/**
@@ -187,35 +189,25 @@ pub mv struct JsonTree {
 			panic("index out of range")
 		}
 		ref JsonNode n = self.nodes.at(idx)
-		// The aarch64 `??` yields the left pair AS-IS (no dup), so the
-		// coalesce spelling would return a borrow of the node's text — the
-		// caller's free would take the pool's buffer. Spell the owned copy:
-		// a null text answers a fresh "" and a non-null one takes
-		// `.copy()` (the return contract — the caller owns the result —
-		// is the `.copy()` shape the method always had).
-		if n.text == null {
-			return ""
-		}
-		return n.text.copy()
+		// An owned copy out of the arena: the caller frees the result.
+		return self.arena.view_range(n.ts, n.ts + n.tl).to_string()
 	}
 
 	/**
 	 * A borrowed view of node `idx`'s text without copying it; "" when it has none. The
-	 * view is invalidated when the tree is reset or reused for another parse.
+	 * view is invalidated when the tree is reset or reused for another parse, or when any
+	 * node's text is set.
 	 **/
 	// The borrow roots at `self` and re-roots at the call-site receiver (the `slice`
 	// convention). Callers that immediately append, hash, or inspect the text take
-	// this instead of paying `get_text`'s per-read copy allocation. A node that never
-	// had text installed views the empty string (a rodata-rooted empty borrow).
+	// this instead of paying `get_text`'s per-read copy allocation. The view points
+	// into the arena, which a later set_text/take_text may move.
 	func get_text_view = (self, int idx, out view string) {
 		if idx < 0 || idx >= self.nodes.length {
 			panic("index out of range")
 		}
 		ref JsonNode n = self.nodes.at(idx)
-		if n.text == null {
-			return "".slice(0, 0)
-		}
-		return n.text.slice(0, n.text.length)
+		return self.arena.view_range(n.ts, n.ts + n.tl)
 	}
 
 	/**

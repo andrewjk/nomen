@@ -337,6 +337,27 @@ pub mv struct StringBuilder {
 		}
 	}
 
+	// A view of bytes [start, end) of the builder, for library code that keeps
+	// several strings in one builder (JsonTree's text arena). The view points into
+	// the builder's buffer, so any later append or to_string invalidates it.
+	internal func view_range = (self, int start, int end, out view string) {
+		#if META.arch == "c" {
+			#raw {
+				nomen_view _r;
+				_r.ptr = (void*)(unsigned long long)(self->data + start);
+				_r.len = (long long)(end - start);
+				return _r;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr x0, [x19, #8]
+				add x0, x0, x1
+				sub x1, x2, x1
+			}
+		}
+	}
+
 	/**
 	 * The number of bytes currently in the buffer. Record it as a mark before appending a
 	 * section to use with `truncate` or `take_since`.
