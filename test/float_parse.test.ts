@@ -287,3 +287,24 @@ ${shows}
 		{ audit: true, js: true },
 	);
 });
+
+test("a long significand and a long exponent still cancel", async () => {
+	// The exponent saturates far above any real value but on the same scale
+	// as the significand's digit count, so they cancel: "1" + a million
+	// zeros + "e-1000000" is 1, not inf (a 10^5 cap made it inf).
+	await build_and_check_output(
+		`
+var sb = StringBuilder()
+sb.append_string("1")
+var i = 0
+while i < 1000000; i += 1 {
+	sb.append_string("0")
+}
+sb.append_string("e-1000000")
+const s = sb.to_string()
+Console.write_line("\\{float.parse(s)} \\{float.parse("1e400")} \\{float.parse("1e-99999999999")}")
+`,
+		"float_parse_long_exponent",
+		"1.0 inf 0.0\n",
+	);
+});
