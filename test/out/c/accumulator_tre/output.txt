@@ -1,0 +1,13 @@
+fib 75025
+trib 85525
+sum 500500
+count 500
+fact 7034535277573963776
+5 4 3 2 1 0 1 2 1 0 3 2 1 0 1 trace 5
+4 3 2 1 left 10
+pairs 2178308
+mixed 1
+xors 903
+usum 5050
+flag 30
+fsum 5.0

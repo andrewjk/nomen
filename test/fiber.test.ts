@@ -147,11 +147,13 @@ pub func main = () {
 		const input = `
 import System
 
+// Subtraction is not associative, so the recursion stays a recursion
+// (depth(n - 1) + 1 becomes a loop: build_aarch64/accumulator_tre.ts).
 func depth = (int n, out int) {
 	if n == 0 {
 		return 0
 	}
-	return depth(n - 1) + 1
+	return 1 - depth(n - 1)
 }
 
 func deep = () {

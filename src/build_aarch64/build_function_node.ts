@@ -16,6 +16,7 @@ import type { NirFunction, NirStmt } from "../nir/nir.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import type Type from "../nodes/Type.ts";
+import { accumulator_tre } from "./accumulator_tre.ts";
 import build_block_node from "./build_block_node.ts";
 import build_foreign from "./build_foreign.ts";
 import { check_c_fallback } from "./build_raw_node.ts";
@@ -216,6 +217,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		return;
 	}
 	if (check_c_fallback(node, undefined, status)) return;
+	// Accumulator tail-recursion elimination builds a rewritten copy (the
+	// original AST is shared with the C build).
+	node = accumulator_tre(node) ?? node;
 
 	const old_function_name = status.current_function_name;
 	status.current_function_name = emission_label(node);
