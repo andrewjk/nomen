@@ -19,6 +19,7 @@ import {
 	is_scalar_type,
 	is_signed_type,
 	is_unsigned_int_type as name_is_unsigned_int_type,
+	type_bits,
 } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { mangled_label } from "../check/utils/function_overload.ts";
@@ -520,9 +521,9 @@ function build_int_tree_inner(
 			const rreg = rs ?? `x${INT_TREE_FIRST + next.v++}`;
 			if (!rs) build_int_tree(op.right_value, rreg, next, status);
 			ensure_newline(status);
-			const unsigned = is_unsigned_type(op.left_value) || is_unsigned_type(op.right_value);
+			const unsigned = int_op_is_unsigned(op);
 			emit_asm(status, `${map_op(op.op, unsigned)} ${dest}, ${lreg}, ${rreg}\n`);
-			if (WRAPPING_OPS.has(op.op)) emit_sized_wrap(dest, op.type?.name, status);
+			if (op_result_wraps(op)) emit_sized_wrap(dest, op.type?.name, status);
 			return dest;
 		}
 	}
@@ -778,8 +779,7 @@ export function emit_cond_branch(
 				build_operand(op_node.left_value, "x1", status);
 				ensure_newline(status);
 			}
-			const unsigned =
-				is_unsigned_type(op_node.left_value) || is_unsigned_type(op_node.right_value);
+			const unsigned = int_op_is_unsigned(op_node);
 			emit_asm(status, `cmp x1, x2\n`);
 			const cond = map_cmp(op, unsigned);
 			emit_asm(status, `b.${on_true ? cond : invert_cond(cond)} ${target}\n`);
@@ -1061,7 +1061,7 @@ export function emit_cond_cset(node: BaseNode, status: BuildStatus, dest_reg = "
 		build_operand(lv, "x1", status);
 		ensure_newline(status);
 	}
-	const unsigned = is_unsigned_type(lv) || is_unsigned_type(rv);
+	const unsigned = int_op_is_unsigned(op_node);
 	emit_asm(status, `cmp x1, x2\n`);
 	emit_asm(status, `cset ${dest_reg}, ${map_cmp(op_node.op, unsigned)}\n`);
 }
@@ -1394,6 +1394,68 @@ function w_view(reg: string): string {
 	return `w${reg.slice(1)}`;
 }
 
+/** Register width of an integer operand's type: `int`/`uint` are 64-bit. */
+function int_operand_bits(node: BaseNode): number {
+	const name = type_from_value_node(node)?.name || "";
+	if (name === "int" || name === "uint") return 64;
+	return type_bits(name) || 64;
+}
+
+function is_nonneg_int_literal(node: BaseNode): boolean {
+	if (node.node_type !== "value") return false;
+	const value = (node as ValueNode).value;
+	if (typeof value !== "string" || !is_int_literal(value)) return false;
+	const big = parse_int_literal_bigint(value);
+	return big !== null && big !== undefined && big >= 0n;
+}
+
+/**
+ * Whether an integer op's signedness-sensitive instruction (`/`, `%`, `>>`,
+ * an ordering compare) takes the unsigned form. Same-signedness operands
+ * decide it outright. A MIXED pair follows C's usual arithmetic conversions
+ * (which the C backend gets for free), so the two backends agree:
+ *
+ * - `>>`: only the shifted value's type matters (asr vs lsr).
+ * - a non-negative literal reads the same either way: the other side
+ *   decides (`u32 / 10` keeps udiv).
+ * - an unsigned operand of 16 bits or fewer — or a uint32 against a 64-bit
+ *   signed one — converts to the signed type, so the op is signed. Both
+ *   values sit exactly in 64-bit registers (zero- / sign-extended), so the
+ *   signed 64-bit instruction gives the exact result (`int32 -100 /
+ *   uint16 7` is -14; it used to pick udiv).
+ * - otherwise (uint32 vs a 32-bit-or-narrower signed type, uint64 vs any
+ *   signed type) C goes unsigned, and so does this.
+ */
+function int_op_is_unsigned(op: OperationNode): boolean {
+	const left_unsigned = is_unsigned_type(op.left_value);
+	if (op.op === ">>") return left_unsigned;
+	const right_unsigned = is_unsigned_type(op.right_value);
+	if (left_unsigned === right_unsigned) return left_unsigned;
+	const [u_side, s_side] = left_unsigned
+		? [op.left_value, op.right_value]
+		: [op.right_value, op.left_value];
+	if (is_nonneg_int_literal(s_side)) return true;
+	const u_bits = int_operand_bits(u_side);
+	if (u_bits <= 16) return false;
+	if (u_bits === 32 && int_operand_bits(s_side) === 64) return false;
+	return true;
+}
+
+/**
+ * Whether an op's 64-bit register result can leave its sized integer type's
+ * range, so it must be wrapped (emit_sized_wrap). `/` overflows for a signed
+ * MIN / -1 (`int32 -2147483648 / -1` is 2^31 in the register) and for a
+ * signed quotient in an unsigned-typed op (`uint16 / int32`, which the
+ * checker accepts); `%` only for the latter.
+ */
+function op_result_wraps(op: OperationNode): boolean {
+	if (WRAPPING_OPS.has(op.op)) return true;
+	if (op.op !== "/" && op.op !== "%") return false;
+	const mixed = is_unsigned_type(op.left_value) !== is_unsigned_type(op.right_value);
+	if (mixed) return true;
+	return op.op === "/" && !is_unsigned_type(op.left_value);
+}
+
 export function build_float_operand(node: BaseNode, target_reg: string, status: BuildStatus) {
 	if (node.node_type === "value") {
 		const raw = (node as ValueNode).value;
@@ -1547,7 +1609,7 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	status.int_dest_hint = undefined;
 	build_operation_node_root(node, status, root);
 	if (!root.used && root.hint !== undefined) status.int_dest_hint = root.hint;
-	if (WRAPPING_OPS.has(node.op)) {
+	if (op_result_wraps(node)) {
 		// The root emits into the hint register when it took one (the same
 		// test the int direct-source path applies), else x0.
 		const dest = root.used && root.hint && /^x(1[2-5]|2[3-8])$/.test(root.hint) ? root.hint : "x0";
@@ -2822,7 +2884,7 @@ function build_operation_node_root(
 			const reg = status.register_allocations?.get(name);
 			return reg && reg.startsWith("x") ? reg : null;
 		};
-		const unsigned = is_unsigned_type(node.left_value) || is_unsigned_type(node.right_value);
+		const unsigned = int_op_is_unsigned(node);
 		const mnemonic = map_op(node.op, unsigned);
 		// `/` on int32/uint32 divides in w registers (w32_divide_type).
 		const w32 = w32_divide_type(node);
@@ -2909,7 +2971,7 @@ function build_operation_node_root(
 		ensure_newline(status);
 	}
 
-	const unsigned = is_unsigned_type(node.left_value) || is_unsigned_type(node.right_value);
+	const unsigned = int_op_is_unsigned(node);
 
 	if (is_comparison(node.op)) {
 		emit_asm(status, `cmp x1, x2\n`);

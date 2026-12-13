@@ -20,6 +20,21 @@ function collect_traits(node: BaseNode, acc: TraitNode[] = []): TraitNode[] {
 
 export default function build_root_node(node: RootNode, status: BuildStatus) {
 	status.headers += `#include <stdint.h>\n`;
+	// Signed `/` and `%` (SPEC "Integer Overflow"): MIN / -1 wraps to MIN
+	// and MIN % -1 is 0, as on the aarch64 backend (sdiv). In C both are
+	// undefined even under -fwrapv (x86 traps; clang folds them to garbage
+	// at -O3), so build_operation_node routes 32/64-bit signed division
+	// through these. The -1 test folds away for a constant divisor and is
+	// one predictable branch otherwise. Guarded: a split user TU can see
+	// the system TU's header too.
+	status.headers += `#ifndef NOMEN_SDIV_HELPERS
+#define NOMEN_SDIV_HELPERS
+static inline int nomen_sdiv32(int a, int b) { return b == -1 ? (int)(0u - (unsigned int)a) : a / b; }
+static inline int nomen_smod32(int a, int b) { return b == -1 ? 0 : a % b; }
+static inline long long nomen_sdiv64(long long a, long long b) { return b == -1 ? (long long)(0ull - (unsigned long long)a) : a / b; }
+static inline long long nomen_smod64(long long a, long long b) { return b == -1 ? 0 : a % b; }
+#endif
+`;
 	// Closure descriptors (CLOSURE.md) — the struct must precede
 	// every function prototype: a tag first appearing inside a prototype has
 	// prototype scope in C, and a later file-scope definition would be a

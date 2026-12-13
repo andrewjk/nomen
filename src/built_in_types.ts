@@ -46,7 +46,9 @@ const TYPE_INFO: BuiltInTypeInfo[] = [
 	{ name: "int", kind: "int", signed: true, bits: 32, bytes: 8, c_type: "long long" },
 	{ name: "uint", kind: "int", signed: false, bits: 32, bytes: 8, c_type: "unsigned long long" },
 	// Sized ints
-	{ name: "int8", kind: "int", signed: true, bits: 8, bytes: 1, c_type: "char" },
+	// `signed char`, not `char`: plain char is unsigned on Linux aarch64, so
+	// an int8 -1 would read back as 255 there.
+	{ name: "int8", kind: "int", signed: true, bits: 8, bytes: 1, c_type: "signed char" },
 	{ name: "uint8", kind: "int", signed: false, bits: 8, bytes: 1, c_type: "unsigned char" },
 	{ name: "int16", kind: "int", signed: true, bits: 16, bytes: 2, c_type: "short" },
 	{ name: "uint16", kind: "int", signed: false, bits: 16, bytes: 2, c_type: "unsigned short" },

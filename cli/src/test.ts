@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 
 import { default_platform } from "../../src/build.ts";
+import { C_SEMANTICS_FLAGS } from "../../src/c_flags.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
 import { build_dir_for } from "./paths.ts";
@@ -443,7 +444,7 @@ export async function run_test_file(
 	// companion C) with -O3, matching the run/build command; the aarch64 .s is
 	// assembled verbatim — its optimizations are the passes enabled via
 	// `optimize` above.
-	const link_args = ["-o", outfile, codefile];
+	const link_args = [...C_SEMANTICS_FLAGS, "-o", outfile, codefile];
 	if (companionfile) link_args.push(companionfile);
 	if (release) link_args.unshift("-O3");
 	if (audit_obj) link_args.push(audit_obj);

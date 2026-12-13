@@ -42,10 +42,15 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// C promotes 8- and 16-bit operands to `int`, so `uint8 200 + 100` is 300
 	// until it is stored: cast the result back so a comparison or a wider use
 	// sees the wrapped value (SPEC "Integer Overflow").
+	// `/` too: `int8 -128 / -1` is 128 in C's int. (`%` only leaves the
+	// range for a mixed-signedness operand pair — `uint16 % int32` — but
+	// the cast is free when it doesn't.)
 	const narrow =
 		(node.op === "+" ||
 			node.op === "-" ||
 			node.op === "*" ||
+			node.op === "/" ||
+			node.op === "%" ||
 			node.op === "<<" ||
 			node.op === "u-") &&
 		!node.operator_func &&
@@ -784,6 +789,17 @@ function build_default_binary(node: OperationNode, status: BuildStatus) {
 		status.code += `)`;
 		return;
 	}
+	// Signed 32/64-bit `/` and `%`: MIN / -1 is undefined in C (see the
+	// nomen_sdiv helpers in build_root_node) — route through the helper.
+	const sdiv = signed_div_helper(node, left_is_float || right_is_float);
+	if (sdiv) {
+		status.code += `${sdiv}(`;
+		build_node(node.left_value, status);
+		status.code += `, `;
+		build_node(node.right_value, status);
+		status.code += `)`;
+		return;
+	}
 	// Wrap binary operations in parens so C's precedence can't misinterpret
 	// them when they're nested as operands of other expressions.
 	status.code += `(`;
@@ -792,6 +808,25 @@ function build_default_binary(node: OperationNode, status: BuildStatus) {
 	build_node(node.right_value, status);
 	status.code += `)`;
 }
+
+/**
+ * The nomen_sdiv/smod helper for a signed integer `/` or `%` whose C
+ * arithmetic is 32 or 64 bits wide (`int32` → int, `int`/`int64` → long
+ * long), or undefined when plain C division is already defined: unsigned
+ * types never overflow, and 8/16-bit operands promote to int (where
+ * MIN / -1 fits; the narrowing cast in build_operation_node wraps it).
+ */
+function signed_div_helper(node: OperationNode, is_float: boolean): string | undefined {
+	if (node.op !== "/" && node.op !== "%") return undefined;
+	if (is_float || node.operator_func) return undefined;
+	const type = node.type;
+	if (!type || type.is_array || type.is_nullable || type.is_pointer) return undefined;
+	const width = SIGNED_DIV_WIDTH[type.name];
+	if (!width) return undefined;
+	return `nomen_${node.op === "/" ? "sdiv" : "smod"}${width}`;
+}
+
+const SIGNED_DIV_WIDTH: Record<string, string> = { int32: "32", int: "64", int64: "64" };
 
 /** True if one side of an ==/!= is the `null` literal. */
 function is_null_comparison(node: OperationNode): boolean {

@@ -6,6 +6,7 @@ import util from "node:util";
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { parse_raw } from "./parse_with_imports";
@@ -193,7 +194,9 @@ describe("deadlock", () => {
 			link_inputs += ` ${companionfile}`;
 		}
 		const outfile = path.join(folder, "main.out");
-		await execPromise(`clang -o ${outfile} ${link_inputs}`, { maxBuffer: 10 * 1024 * 1024 });
+		await execPromise(`clang${C_SEMANTICS_FLAGS_STR} -o ${outfile} ${link_inputs}`, {
+			maxBuffer: 10 * 1024 * 1024,
+		});
 		const run = spawnSync(outfile, { cwd: folder, encoding: "utf-8", timeout: 30000 });
 		expect(run.status).toBe(2);
 		expect(run.stderr).toContain("fatal error: all tasks are asleep - deadlock!");

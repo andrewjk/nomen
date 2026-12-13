@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import build from "../src/build.ts";
+import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags.ts";
 import join from "../src/join.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
@@ -104,7 +105,9 @@ if (arch === "c") {
 	// Measured against -O2 (docs/PERFORMANCE.md): nbody -14% (clang unrolls
 	// the pair loop), binarytrees, lru and json-serde -2 to -4%, the rest
 	// flat.
-	execSync(`clang ${release ? "-O3" : ""} ${strip} ${link_inputs} -o ${out} -lm`);
+	execSync(
+		`clang${C_SEMANTICS_FLAGS_STR} ${release ? "-O3" : ""} ${strip} ${link_inputs} -o ${out} -lm`,
+	);
 } else {
 	let code = result.code;
 	code = code.replace(/\bbl printf\b/g, "bl _printf");
@@ -128,5 +131,7 @@ if (arch === "c") {
 	// The .s is assembled verbatim (its optimizations are the codegen
 	// passes enabled via `optimize` above), but the companion C file (if
 	// any) is a real compilation — give it the same -O3 the C backend gets.
-	execSync(`clang ${release ? "-O3" : ""} ${strip} ${link_inputs} -o ${out}`);
+	execSync(
+		`clang${C_SEMANTICS_FLAGS_STR} ${release ? "-O3" : ""} ${strip} ${link_inputs} -o ${out}`,
+	);
 }

@@ -6,6 +6,7 @@ import util from "node:util";
 
 import build from "../src/build";
 import built_in_types from "../src/built_in_types";
+import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import { build_library, get_library } from "../src/lib";
 import RootNode from "../src/nodes/RootNode";
 import parse from "../src/parse";
@@ -469,7 +470,15 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 	};
 	write_names(SYSTEM_NAMES, JSON.stringify([...c_struct_names], null, "\t") + "\n");
 
-	const c_hash = hash_of(lib_source_hash, built_c.code, built_c.headers ?? "", "c");
+	// The compile flags shape the object as much as the source does (a
+	// pre-`-fwrapv` object must not be reused as warm), so they key the hash.
+	const c_hash = hash_of(
+		lib_source_hash,
+		built_c.code,
+		built_c.headers ?? "",
+		"c",
+		C_SEMANTICS_FLAGS_STR,
+	);
 	const c_warm =
 		c_hash === (fs.existsSync(c_paths.hash) ? fs.readFileSync(c_paths.hash, "utf8") : "") &&
 		fs.existsSync(c_paths.obj) &&
@@ -492,7 +501,9 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 		fs.writeFileSync(c_paths.h, built_c.headers ?? "");
 		const tmp = `${c_paths.obj}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
 		try {
-			await execPromise(`clang -c ${c_paths.src} -o ${tmp}`, { maxBuffer: 10 * 1024 * 1024 });
+			await execPromise(`clang${C_SEMANTICS_FLAGS_STR} -c ${c_paths.src} -o ${tmp}`, {
+				maxBuffer: 10 * 1024 * 1024,
+			});
 			fs.renameSync(tmp, c_paths.obj);
 			fs.writeFileSync(c_paths.hash, c_hash);
 			write_state(c_paths, { input_hash });
@@ -537,7 +548,13 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 	write_names(SYSTEM_NAMES_A64, JSON.stringify(a64_fn_names, null, "\t") + "\n");
 
 	const a64_companion = built_a64.companion ?? "";
-	const a64_hash = hash_of(lib_source_hash, a64_asm, a64_companion, "aarch64");
+	const a64_hash = hash_of(
+		lib_source_hash,
+		a64_asm,
+		a64_companion,
+		"aarch64",
+		C_SEMANTICS_FLAGS_STR,
+	);
 	const a64_warm =
 		a64_hash === (fs.existsSync(a64_paths.hash) ? fs.readFileSync(a64_paths.hash, "utf8") : "") &&
 		fs.existsSync(a64_paths.obj) &&
@@ -565,7 +582,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 				const comp_src = path.join(path.dirname(a64_paths.src), "system_companion.m");
 				const comp_tmp = `${a64_paths.companion}.tmp.${process.pid}`;
 				fs.writeFileSync(comp_src, a64_companion);
-				await execPromise(`clang -c ${comp_src} -o ${comp_tmp}`, {
+				await execPromise(`clang${C_SEMANTICS_FLAGS_STR} -c ${comp_src} -o ${comp_tmp}`, {
 					maxBuffer: 10 * 1024 * 1024,
 				});
 				fs.renameSync(comp_tmp, a64_paths.companion!);

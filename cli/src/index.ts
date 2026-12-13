@@ -7,6 +7,7 @@ import path from "node:path";
 import chokidar from "chokidar";
 
 import build, { default_platform } from "../../src/build.ts";
+import { C_SEMANTICS_FLAGS_STR } from "../../src/c_flags.ts";
 import { format_source, type FormatOptions } from "../../src/format.ts";
 import { apply_ownership_spellings } from "../../src/format_ownership.ts";
 import join from "../../src/join.ts";
@@ -561,7 +562,9 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// .subsections_via_symbols, so it stays one atom and is kept whole.
 	const strip_flags = process.platform === "darwin" ? " -Wl,-dead_strip" : "";
 	try {
-		execSync(`clang${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`);
+		execSync(
+			`clang${C_SEMANTICS_FLAGS_STR}${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`,
+		);
 	} catch {
 		// clang has already printed its diagnostics to stderr.
 		console.error(`Failed to compile or link ${codefile}`);

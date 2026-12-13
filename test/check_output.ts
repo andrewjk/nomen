@@ -6,6 +6,7 @@ import util from "node:util";
 
 import { expect } from "vite-plus/test";
 
+import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import type BuildResult from "../src/types/BuildResult";
 import { postprocess_macos, postprocess_macos_for_user } from "./postprocess";
 import { system_paths } from "./system_lib";
@@ -207,10 +208,15 @@ export default async function check_output(
 		system_hash = fs.existsSync(hash_file) ? fs.readFileSync(hash_file, "utf8") : "";
 	}
 
-	const cache_key = compute_cache_key(code + system_hash + (built.companion ?? ""), {
-		...options,
-		arch,
-	});
+	// The generated-C flags (-fwrapv) decide what the binary computes, so a
+	// flag change must not replay stdout cached from the old flags.
+	const cache_key = compute_cache_key(
+		code + system_hash + (built.companion ?? "") + C_SEMANTICS_FLAGS_STR,
+		{
+			...options,
+			arch,
+		},
+	);
 
 	// The System library's `Tester.audit_count` body calls `nomen_audit_count`
 	// unconditionally (it is the harness's per-test leak poll), so the runtime
@@ -289,7 +295,7 @@ export default async function check_output(
 		steps.push(`clang -c -x assembler ${codefile} -o ${main_obj}`);
 		let link_inputs = main_obj;
 		if (has_companion) {
-			steps.push(`clang -c ${companionfile} -o ${comp_obj}`);
+			steps.push(`clang${C_SEMANTICS_FLAGS_STR} -c ${companionfile} -o ${comp_obj}`);
 			link_inputs += ` ${comp_obj}`;
 		}
 		if (system_obj) link_inputs += ` ${system_obj}`;
@@ -303,7 +309,7 @@ export default async function check_output(
 		if (system_obj) link_inputs += ` ${system_obj}`;
 		if (system_companion) link_inputs += ` ${system_companion}`;
 		if (audit_obj) link_inputs += ` ${audit_obj}`;
-		compileCmd = `clang${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`;
+		compileCmd = `clang${C_SEMANTICS_FLAGS_STR}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`;
 	}
 	const compile_result = await execPromise(compileCmd, { maxBuffer: 10 * 1024 * 1024 });
 

@@ -17,6 +17,7 @@ import path from "node:path";
 import util from "node:util";
 
 import build from "../src/build.ts";
+import { C_SEMANTICS_FLAGS } from "../src/c_flags.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 import { postprocess_macos } from "../test/postprocess.ts";
@@ -55,7 +56,7 @@ async function build_bench(name: string, arch: "c" | "aarch64"): Promise<string>
 			const comp = path.join(dir, "main_companion.m");
 			fs.writeFileSync(comp, result.companion);
 			const comp_obj = path.join(dir, "main_companion.o");
-			await execFileAsync("clang", ["-c", comp, "-o", comp_obj]);
+			await execFileAsync("clang", [...C_SEMANTICS_FLAGS, "-c", comp, "-o", comp_obj]);
 		}
 		const main_obj = path.join(dir, "main.o");
 		await execFileAsync("clang", ["-c", "-x", "assembler", sfile, "-o", main_obj]);
@@ -77,7 +78,7 @@ async function build_bench(name: string, arch: "c" | "aarch64"): Promise<string>
 		inputs.push(comp);
 	}
 	const out = path.join(dir, "main.out");
-	await execFileAsync("clang", ["-O3", ...inputs, "-o", out, "-lm"]);
+	await execFileAsync("clang", [...C_SEMANTICS_FLAGS, "-O3", ...inputs, "-o", out, "-lm"]);
 	return out;
 }
 

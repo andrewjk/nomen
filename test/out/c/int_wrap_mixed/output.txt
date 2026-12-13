@@ -1,0 +1,7 @@
+div_i32_u16 -14
+mod_i32_u16 -2
+div_i64_u32 -14
+lt_i32_u16 true false
+lt_i64_u32 true
+shr_i32_u8 -16
+div_u32_lit 400000000
