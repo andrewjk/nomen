@@ -93,8 +93,8 @@ done
 LANGS=(nomen nomen_c go zig rust)
 label() {
 	case "$1" in
-		nomen) echo "Nomen (aarch64)" ;;
-		nomen_c) echo "Nomen (C)" ;;
+		nomen) echo "Nomen/A" ;;
+		nomen_c) echo "Nomen/C" ;;
 		go) echo "Go" ;;
 		zig) echo "Zig" ;;
 		rust) echo "Rust" ;;
@@ -148,7 +148,8 @@ print("%s\t%s\t%.2f\t%.2f\t%.2f\t%.1f" % (sys.argv[2], sys.argv[3], t["mean"] * 
 	done
 done
 
-# Markdown table: mean ± stddev in ms, then Nomen (aarch64) / fastest other.
+# Markdown tables: mean ± stddev in ms and peak memory, each with a Compare
+# column (the slower Nomen backend against each other language).
 echo
 python3 -I - "$RESULTS" << 'EOF'
 import sys
@@ -171,22 +172,34 @@ for line in open(sys.argv[1]):
     b, l, mean, sd, mn, mem = line.rstrip("\n").split("\t")
     rows.setdefault(b, {})[l] = (float(mean), float(sd), float(mem))
 langs = ["nomen", "nomen_c", "go", "zig", "rust"]
-names = ["Nomen (aarch64)", "Nomen (C)", "Go", "Zig", "Rust"]
+names = ["Nomen/A", "Nomen/C", "Go", "Zig", "Rust"]
+
+# Compare column, as in bench/benchmark.sh: the SLOWER Nomen backend's figure
+# as a ratio of each competitor's, competitors slowest first ("vs-slowest
+# vs-middle vs-fastest"). Above 1.0 Nomen is behind that competitor, below
+# 1.0 ahead.
+def compare(nomen, others):
+    others = sorted((v for v in others if v > 0), reverse=True)
+    if nomen <= 0 or not others:
+        return "-"
+    return " ".join("%.1f" % (nomen / v) for v in others)
+
 print("Wall time, mean ± stddev in ms:")
 print()
 body = []
 for b, r in rows.items():
     cells = ["%.1f ± %.1f" % r[l][:2] for l in langs]
-    best = min(r[l][0] for l in ("go", "zig", "rust"))
-    nomen = min(r["nomen"][0], r["nomen_c"][0])
-    body.append([b] + cells + ["%.2f" % (nomen / best)])
-table(["Benchmark"] + names + ["Nomen ÷ fastest other"], body)
+    nomen = max(r["nomen"][0], r["nomen_c"][0])
+    body.append([b] + cells + [compare(nomen, [r[l][0] for l in ("go", "zig", "rust")])])
+table(["Benchmark"] + names + ["Compare"], body)
 if any(v[2] for r in rows.values() for v in r.values()):
     print()
     print("Peak resident memory, MB:")
     print()
-    table(
-        ["Benchmark"] + names,
-        [[b] + ["%.1f" % r[l][2] for l in langs] for b, r in rows.items()],
-    )
+    body = []
+    for b, r in rows.items():
+        nomen = max(r["nomen"][2], r["nomen_c"][2])
+        others = [r[l][2] for l in ("go", "zig", "rust")]
+        body.append([b] + ["%.1f" % r[l][2] for l in langs] + [compare(nomen, others)])
+    table(["Benchmark"] + names + ["Compare"], body)
 EOF

@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Each benchmark has hardcoded per-benchmark sizes: "small" and "large"
-# (defined below in the BENCHES array). Sizes are tuned so the slowest language
-# (Nomen) lands in a measurable range (~50ms-5s); they roughly follow the
-# Programming-Language-Benchmarks conventions where the workload allows.
-# Benchmarks whose small/large args are identical run once (single-size table);
-# the rest are measured at both sizes.
+# Each benchmark has one hardcoded size (defined below in the BENCHES array),
+# tuned so the workload dominates process startup and Nomen lands in a
+# measurable range; sizes roughly follow the Programming-Language-Benchmarks
+# conventions where the workload allows.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BENCH_DIR="$ROOT/bench"
@@ -40,26 +38,25 @@ to_ms() {
 	echo "$min * 60000 + $sec * 1000" | bc | cut -d. -f1
 }
 
-# "Nomen compare" column: Nomen's time as a ratio of each competitor's time,
-# competitors sorted slowest-first, space-separated: "vs-slowest vs-middle
-# vs-fastest". A value >1.0 means Nomen is slower than that competitor, <1.0
-# means faster. "-" when there are no competitor times or it would divide by
-# zero.
+# "Compare" column: the SLOWER Nomen backend's figure (time or memory) as a
+# ratio of each competitor's, competitors sorted slowest-first, space-separated:
+# "vs-slowest vs-middle vs-fastest". A value >1.0 means Nomen is behind that
+# competitor, <1.0 means ahead. Taking the slower backend keeps the column
+# honest: neither backend is picked for its good rows. Non-numeric figures
+# (FAIL, SKIP, "-") are left out; "-" when nothing is left to compare.
+# Usage: nomen_compare <nomen_a> <nomen_c> <competitor>...
 nomen_compare() {
-	local nomen_num="$1"; shift
-	local times=("$@")
-	if [ -z "$nomen_num" ] || [ "${#times[@]}" -eq 0 ]; then
+	local nomen_a="$1" nomen_c="$2"
+	shift 2
+	local nomen
+	nomen=$(printf '%s\n' "$nomen_a" "$nomen_c" | awk '$1 ~ /^[0-9.]+$/ && $1 > 0' | sort -rn | head -1)
+	if [ -z "$nomen" ] || [ "$#" -eq 0 ]; then
 		echo "-"
 		return 0
 	fi
-	local sorted
-	sorted=($(printf '%s\n' "${times[@]}" | sort -rn))
-	local out="" sep="" v
-	for v in "${sorted[@]}"; do
-		[ "$v" -le 0 ] && continue
-		out="$out$sep$(awk -v e="$nomen_num" -v t="$v" 'BEGIN { printf "%.1f", e/t }')"
-		sep=" "
-	done
+	local out
+	out=$(printf '%s\n' "$@" | awk '$1 ~ /^[0-9.]+$/ && $1 > 0' | sort -rn \
+		| awk -v e="$nomen" '{ printf "%s%.1f", (NR > 1 ? " " : ""), e / $1 }')
 	if [ -z "$out" ]; then echo "-"; else echo "$out"; fi
 }
 
@@ -99,8 +96,8 @@ print_mem_table() {
 	[ "${#MEM_ROWS[@]}" -eq 0 ] && return 0
 	echo "Peak resident memory, MB:"
 	echo ""
-	printf "| %-22s | %7s | %7s | %7s | %7s | %7s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust"
-	printf "| %-22s | %7s | %7s | %7s | %7s | %7s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:"
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust" "Compare"
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:" "-----------:"
 	local row
 	for row in "${MEM_ROWS[@]}"; do
 		echo "$row"
@@ -110,20 +107,20 @@ print_mem_table() {
 }
 
 # ── Benchmark definitions ────────────────────────────────────────────────────
-# Format: name|small_args|large_args|zig_src|rust_src
+# Format: name|args|zig_src|rust_src
 # `$BENCH_DIR` in args expands now (at array-definition time).
-# NOTE: knucleotide/regex-redux only have one input file each, so small==large.
 # json-serde runs in two variants: the DOM row (generic tree parse + serialize:
 # Nomen JsonTree, Go/Zig map/Value, Rust serde_json::Value) and the typed row
 # (decode into structs: Nomen json_decode_into/json_encode, Go struct tags,
 # Zig parseFromSlice(T), Rust serde derive).
 #
-# Sizing rule: every tier's WORKLOAD should dominate process startup (~2ms for
-# every language here) and land Nomen/aarch64 inside ~20ms-5s. Tiers sized
-# below that mostly measure startup and per-op noise, not the data structure
-# or algorithm under test (lru's old 200k tier was 4-14ms of compute over a
-# 2ms startup — useless for comparing maps). Fixed-input benches
-# (knucleotide/regex-redux) are exempt — their inputs can't scale.
+# Sizing rule: every WORKLOAD should dominate process startup (~2ms for every
+# language here) and land Nomen inside ~20ms-5s. Sizes below that mostly
+# measure startup and per-op noise, not the data structure or algorithm under
+# test (lru's old 200k size was 4-14ms of compute over a 2ms startup —
+# useless for comparing maps); that is why the old "small" tier was dropped.
+# Fixed-input benches (knucleotide/regex-redux) are exempt — their inputs
+# can't scale.
 
 # Concurrent (-mt) rows: every other row is single-threaded in every language
 # (Go under GOMAXPROCS=1, Rust under RAYON_NUM_THREADS=1, and no program spawns
@@ -137,44 +134,29 @@ print_mem_table() {
 NCPU=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 
 BENCHES=(
-	"pidigits|1000|4000|pidigits1.zig|pidigits1.rs"
-	"helloworld|0|0|helloworld1.zig|helloworld1.rs"
-	"fannkuch-redux|10|11|fannkuch-redux1.zig|fannkuch-redux1.rs"
-	"binarytrees|15|18|binarytrees1.zig|binarytrees5.rs"
-	"merkletrees|15|17|merkletrees1.zig|merkletrees1.rs"
-	"nsieve|10|12|nsieve1.zig|nsieve1.rs"
-	"lru|100 1000000|1000 20000000|lru1.zig|lru1.rs"
-	"knucleotide|$BENCH_DIR/knucleotide_input.txt|$BENCH_DIR/knucleotide_input.txt|knucleotide1.zig|knucleotide8.rs"
-	"json-serde|$BENCH_DIR/sample.json 1000|$BENCH_DIR/sample.json 25000|json-serde1.zig|json-serde1.rs"
-	"json-serde-typed|$BENCH_DIR/sample.json 1000|$BENCH_DIR/sample.json 25000|json-serde-typed1.zig|json-serde-typed1.rs"
-	"regex-redux|$BENCH_DIR/25000_in|$BENCH_DIR/25000_in|regex-redux1.zig|regex-redux6.rs"
-	"nbody|500000|5000000|nbody1.zig|nbody1.rs"
-	"spectral-norm|500|1500|spectral-norm1.zig|spectral-norm1.rs"
-	"mandelbrot|1000|2000|mandelbrot1.zig|mandelbrot8.rs"
-	"edigits|20000|50000|edigits1.zig|edigits1.rs"
+	"pidigits|4000|pidigits1.zig|pidigits1.rs"
+	"helloworld|0|helloworld1.zig|helloworld1.rs"
+	"fannkuch-redux|11|fannkuch-redux1.zig|fannkuch-redux1.rs"
+	"binarytrees|18|binarytrees1.zig|binarytrees5.rs"
+	"merkletrees|17|merkletrees1.zig|merkletrees1.rs"
+	"nsieve|12|nsieve1.zig|nsieve1.rs"
+	"lru|1000 20000000|lru1.zig|lru1.rs"
+	"knucleotide|$BENCH_DIR/knucleotide_input.txt|knucleotide1.zig|knucleotide8.rs"
+	"json-serde|$BENCH_DIR/sample.json 25000|json-serde1.zig|json-serde1.rs"
+	"json-serde-typed|$BENCH_DIR/sample.json 25000|json-serde-typed1.zig|json-serde-typed1.rs"
+	"regex-redux|$BENCH_DIR/25000_in|regex-redux1.zig|regex-redux6.rs"
+	"nbody|5000000|nbody1.zig|nbody1.rs"
+	"spectral-norm|1500|spectral-norm1.zig|spectral-norm1.rs"
+	"mandelbrot|2000|mandelbrot1.zig|mandelbrot8.rs"
+	"edigits|50000|edigits1.zig|edigits1.rs"
 	# Concurrent variants: the same algorithm as the row without -mt, fanned
 	# out over every core (see "Concurrent (-mt) rows" below). The trailing
 	# $NCPU is Nomen's worker-pool size; the other languages ignore it.
-	"fannkuch-redux-mt|10 $NCPU|11 $NCPU|fannkuch-redux-mt.zig|fannkuch-redux-mt.rs"
-	"binarytrees-mt|18 $NCPU|19 $NCPU|binarytrees-mt.zig|binarytrees-mt.rs"
-	"mandelbrot-mt|4000 $NCPU|16000 $NCPU|mandelbrot-mt.zig|mandelbrot-mt.rs"
-	"spectral-norm-mt|4000 $NCPU|8000 $NCPU|spectral-norm-mt.zig|spectral-norm-mt.rs"
+	"fannkuch-redux-mt|11 $NCPU|fannkuch-redux-mt.zig|fannkuch-redux-mt.rs"
+	"binarytrees-mt|19 $NCPU|binarytrees-mt.zig|binarytrees-mt.rs"
+	"mandelbrot-mt|16000 $NCPU|mandelbrot-mt.zig|mandelbrot-mt.rs"
+	"spectral-norm-mt|8000 $NCPU|spectral-norm-mt.zig|spectral-norm-mt.rs"
 )
-
-# Split benchmarks by whether the small and large args differ. Benches with
-# identical args (single input) are measured once and shown in their own table
-# first; the rest are measured at both sizes.
-SINGLE_BENCHES=()
-DUAL_BENCHES=()
-for _entry in "${BENCHES[@]}"; do
-	IFS='|' read -r _b _small _large _z _r <<< "$_entry"
-	if [ "$_small" = "$_large" ]; then
-		SINGLE_BENCHES+=("$_entry")
-	else
-		DUAL_BENCHES+=("$_entry")
-	fi
-done
-unset _entry _b _small _large _z _r
 
 # ── Compile all ──────────────────────────────────────────────────────────────
 
@@ -187,21 +169,21 @@ unset _entry _b _small _large _z _r
 # Rust warm-up above. Uses the per-run GOCACHE exported above, so results don't
 # depend on whatever happens to be in the user's persistent cache.
 for _entry in "${BENCHES[@]}"; do
-	IFS='|' read -r _bench _small _large _z _r <<< "$_entry"
+	IFS='|' read -r _bench _args _z _r <<< "$_entry"
 	if [ -f "$BENCH_DIR/go/$_bench.go" ]; then
 		go build -o /dev/null "$BENCH_DIR/go/$_bench.go" 2>/dev/null || true
 	fi
 done
-unset _entry _bench _small _large _z _r
+unset _entry _bench _args _z _r
 
 echo "### Compile times"
 echo ""
 
-printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust" "Compare"
-printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:" "----------:"
+printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust" "Compare"
+printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:" "-----------:"
 
 for entry in "${BENCHES[@]}"; do
-	IFS='|' read -r bench small_args large_args zig_src rust_src <<< "$entry"
+	IFS='|' read -r bench args zig_src rust_src <<< "$entry"
 	nomen_ms="-" nomen_c_ms="-" go_ms="-" zig_ms="-" rust_ms="-"
 	nomen_num="" nomen_c_num="" go_num="" zig_num="" rust_num=""
 
@@ -277,8 +259,8 @@ for entry in "${BENCHES[@]}"; do
 	[ -n "$go_num" ] && nums+=("$go_num")
 	[ -n "$zig_num" ] && nums+=("$zig_num")
 	[ -n "$rust_num" ] && nums+=("$rust_num")
-	compare=$(nomen_compare "$nomen_num" "${nums[@]}")
-	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "$bench" "$nomen_ms" "$nomen_c_ms" "$go_ms" "$zig_ms" "$rust_ms" "$compare"
+	compare=$(nomen_compare "$nomen_num" "$nomen_c_num" ${nums[@]+"${nums[@]}"})
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "$bench" "$nomen_ms" "$nomen_c_ms" "$go_ms" "$zig_ms" "$rust_ms" "$compare"
 done
 
 echo ""
@@ -286,8 +268,8 @@ echo ""
 # ── Run all ──────────────────────────────────────────────────────────────────
 
 print_run_header() {
-	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust" "Compare"
-	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:" "----------:"
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "Benchmark" "Nomen/A" "Nomen/C" "Go" "Zig" "Rust" "Compare"
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "----------------------" "------:" "------:" "------:" "------:" "------:" "-----------:"
 }
 
 # Run one benchmark row: best-of-3 per language, then the "Nomen compare"
@@ -413,8 +395,8 @@ print_run_row() {
 	[ -n "$zig_num" ] && nums+=("$zig_num")
 	[ -n "$rust_num" ] && nums+=("$rust_num")
 	local compare
-	compare=$(nomen_compare "$nomen_num" "${nums[@]}")
-	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %11s |\n" "$bench" "$nomen_ms" "$nomen_c_ms" "$go_ms" "$zig_ms" "$rust_ms" "$compare"
+	compare=$(nomen_compare "$nomen_num" "$nomen_c_num" ${nums[@]+"${nums[@]}"})
+	printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |\n" "$bench" "$nomen_ms" "$nomen_c_ms" "$go_ms" "$zig_ms" "$rust_ms" "$compare"
 
 	# One more run per language, measured for peak resident memory (untimed).
 	local m_nomen="-" m_nomen_c="-" m_go="-" m_zig="-" m_rust="-"
@@ -423,32 +405,17 @@ print_run_row() {
 	[ -x "$bin_go" ] && m_go=$(peak_mb GOMAXPROCS=$threads "$bin_go" $bn)
 	[ -x "$bin_zig" ] && m_zig=$(peak_mb "$bin_zig" $bn)
 	[ -x "$bin_rust" ] && m_rust=$(peak_mb RAYON_NUM_THREADS=$threads "$bin_rust" $bn)
-	MEM_ROWS+=("$(printf "| %-22s | %7s | %7s | %7s | %7s | %7s |" "$bench" "$m_nomen" "$m_nomen_c" "$m_go" "$m_zig" "$m_rust")")
+	local m_compare
+	m_compare=$(nomen_compare "$m_nomen" "$m_nomen_c" "$m_go" "$m_zig" "$m_rust")
+	MEM_ROWS+=("$(printf "| %-22s | %7s | %7s | %7s | %7s | %7s | %12s |" "$bench" "$m_nomen" "$m_nomen_c" "$m_go" "$m_zig" "$m_rust" "$m_compare")")
 }
 
-# Single-size benchmarks (small == large) get their own table, shown first.
-if [ "${#SINGLE_BENCHES[@]}" -gt 0 ]; then
-	echo "### Run times (single-size)"
-	echo ""
-	print_run_header
-	for entry in "${SINGLE_BENCHES[@]}"; do
-		IFS='|' read -r bench small_args large_args zig_src rust_src <<< "$entry"
-		print_run_row "$bench" "$small_args"
-	done
-	echo ""
-	print_mem_table
-fi
-
-# Remaining benchmarks measured at both sizes.
-for which in small large; do
-	echo "### Run times ($which)"
-	echo ""
-	print_run_header
-	for entry in "${DUAL_BENCHES[@]}"; do
-		IFS='|' read -r bench small_args large_args zig_src rust_src <<< "$entry"
-		if [ "$which" = small ]; then bn="$small_args"; else bn="$large_args"; fi
-		print_run_row "$bench" "$bn"
-	done
-	echo ""
-	print_mem_table
+echo "### Run times"
+echo ""
+print_run_header
+for entry in "${BENCHES[@]}"; do
+	IFS='|' read -r bench args zig_src rust_src <<< "$entry"
+	print_run_row "$bench" "$args"
 done
+echo ""
+print_mem_table

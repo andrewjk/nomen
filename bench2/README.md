@@ -48,21 +48,25 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 
 Wall time, mean ± stddev in ms:
 
-| Benchmark   | Nomen (aarch64) |   Nomen (C) |           Go |         Zig |        Rust | Nomen ÷ fastest other |
-| ----------- | --------------: | ----------: | -----------: | ----------: | ----------: | --------------------: |
-| fibonacci   |     725.8 ± 2.1 | 446.9 ± 0.6 |  685.0 ± 1.9 | 463.7 ± 2.9 | 448.2 ± 0.4 |                  1.00 |
-| loops       |    971.0 ± 16.8 | 581.7 ± 1.0 | 1923.5 ± 6.2 | 592.9 ± 1.3 | 580.1 ± 1.0 |                  1.00 |
-| levenshtein |     431.4 ± 0.7 | 394.0 ± 0.7 | 1082.8 ± 1.2 | 507.6 ± 0.6 | 510.8 ± 0.5 |                  0.78 |
-| hello-world |       1.5 ± 0.0 |   1.5 ± 0.0 |    2.1 ± 0.0 |   1.5 ± 0.0 |   1.7 ± 0.0 |                  0.99 |
+| Benchmark   |      Nomen/A |     Nomen/C |           Go |         Zig |        Rust |     Compare |
+| ----------- | -----------: | ----------: | -----------: | ----------: | ----------: | ----------: |
+| fibonacci   |  725.8 ± 2.1 | 446.9 ± 0.6 |  685.0 ± 1.9 | 463.7 ± 2.9 | 448.2 ± 0.4 | 1.1 1.6 1.6 |
+| loops       | 971.0 ± 16.8 | 581.7 ± 1.0 | 1923.5 ± 6.2 | 592.9 ± 1.3 | 580.1 ± 1.0 | 0.5 1.6 1.7 |
+| levenshtein |  431.4 ± 0.7 | 394.0 ± 0.7 | 1082.8 ± 1.2 | 507.6 ± 0.6 | 510.8 ± 0.5 | 0.4 0.8 0.8 |
+| hello-world |    1.5 ± 0.0 |   1.5 ± 0.0 |    2.1 ± 0.0 |   1.5 ± 0.0 |   1.7 ± 0.0 | 0.7 0.9 1.0 |
 
 Peak resident memory, MB:
 
-| Benchmark   | Nomen (aarch64) | Nomen (C) |  Go | Zig | Rust |
-| ----------- | --------------: | --------: | --: | --: | ---: |
-| fibonacci   |             1.6 |       1.6 | 4.0 | 1.7 |  1.7 |
-| loops       |             1.6 |       1.6 | 4.1 | 1.7 |  1.7 |
-| levenshtein |             2.2 |       2.5 | 9.3 | 1.9 |  2.3 |
-| hello-world |             1.6 |       1.6 | 4.1 | 1.6 |  1.7 |
+| Benchmark   | Nomen/A | Nomen/C |  Go | Zig | Rust |     Compare |
+| ----------- | ------: | ------: | --: | --: | ---: | ----------: |
+| fibonacci   |     1.6 |     1.6 | 4.0 | 1.7 |  1.7 | 0.4 0.9 0.9 |
+| loops       |     1.6 |     1.6 | 4.1 | 1.7 |  1.7 | 0.4 0.9 0.9 |
+| levenshtein |     2.2 |     2.5 | 9.3 | 1.9 |  2.3 | 0.3 1.1 1.3 |
+| hello-world |     1.6 |     1.6 | 4.1 | 1.6 |  1.7 | 0.4 0.9 1.0 |
+
+Compare is the slower Nomen backend's figure divided by each other
+language's, slowest language first: above 1.0 Nomen is behind it, below 1.0
+ahead of it.
 
 ## Reading it
 
