@@ -3,6 +3,7 @@ import emission_label from "../build_common/emission_label.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import StructNode from "../nodes/StructNode.ts";
+import { register_passthrough_foreign } from "./asm_foreign_direct.ts";
 import { register_foreign_arg_reads } from "./asm_liveness.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 
@@ -118,6 +119,18 @@ export default function build_foreign(
 			}
 		}
 		emit_asm(status, `bl ${symbol}\n`);
+
+		// A bare forward — no argument moves, no result fixup, nothing on
+		// the stack: callers may call the symbol directly
+		// (asm_foreign_direct.ts).
+		if (
+			moves.every((m) => m.out === m.in) &&
+			!node.params.some((p) => p.is_variadic || p.type.name.startsWith("float")) &&
+			node.return_type.name !== "string" &&
+			!node.return_type.name.startsWith("float")
+		) {
+			register_passthrough_foreign(label, symbol);
+		}
 
 		if (node.return_type.name === "string") {
 			// The caller owns (and frees) a string result. `mv out string`

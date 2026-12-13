@@ -13,6 +13,10 @@ import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
+import {
+	foreign_direct_calls_lines,
+	reset_passthrough_foreign,
+} from "./build_aarch64/asm_foreign_direct.ts";
 import { eliminate_dead_fp_values_lines } from "./build_aarch64/asm_fp_dce.ts";
 import { global_copy_prop_lines } from "./build_aarch64/asm_global_copy_prop.ts";
 import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
@@ -173,6 +177,7 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 
 function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	reset_foreign_arg_reads();
+	reset_passthrough_foreign();
 	const checked_arch = (root as RootNode).checked_arch;
 	if (checked_arch && checked_arch !== (options.arch ?? "c")) {
 		throw new Error(
@@ -757,6 +762,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			if (next !== asm) asm = flat_lines(next);
 		};
 		set_tail_targets(new Set());
+		// Calls to pass-through foreign adapters call the C symbol directly
+		// (asm_foreign_direct.ts) — first, so the prune below drops the
+		// adapters nothing else references.
+		step(foreign_direct_calls_lines);
 		// Drop the functions `main` can't reach before anything analyzes
 		// them (asm_prune_functions.ts). Whole programs only: a split build's
 		// halves call each other, and a GUI build's ObjC companion may call

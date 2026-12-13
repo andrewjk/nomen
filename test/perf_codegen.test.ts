@@ -171,13 +171,15 @@ sink += ops.length
 		expect(push).not.toContain("bl _nomen_free");
 		expect(push).not.toContain("bl Buffer_Op_grow");
 		expect(push).not.toContain("bl List_Op_reserve");
-		expect(push).toContain("bl foreign_realloc");
+		// realloc is a pass-through foreign func, called directly (the
+		// empty-string runtime's `_nomen_realloc` wraps `_realloc`).
+		expect(push).toContain("bl _nomen_realloc");
 		expect(push).toContain("bl _memcpy");
 		const reserve = asm_function_body(code, "List_Op_reserve:");
 		expect(reserve).not.toContain("bl _malloc");
 		expect(reserve).not.toContain("bl _calloc");
 		expect(reserve).not.toContain("bl _nomen_free");
-		expect(reserve).toContain("bl foreign_realloc");
+		expect(reserve).toContain("bl _nomen_realloc");
 		// The construct/mutate/push loop in main must not allocate either.
 		const main = asm_function_body(code, "_main:");
 		expect(main).not.toContain("bl _malloc");
