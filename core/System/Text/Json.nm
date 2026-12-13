@@ -839,8 +839,8 @@ func json_int_at = (string s, int start, int len, ref int end, out int) {
 	return value
 }
 
-// A float field: the number's text is parsed whole (`strtod`), so `0.3` is
-// the nearest double and exponents (`2e3`, `1.5E-7`) are honored.
+// A float field: the number's text is parsed whole by `float.parse_at`, so
+// `0.3` is the nearest double and exponents (`2e3`, `1.5E-7`) are honored.
 func json_read_float = (string s, ref int pos, int len, out float) {
 	var end = pos
 	const value = json_float_at(s, pos, len, ref end)
@@ -851,14 +851,17 @@ func json_read_float = (string s, ref int pos, int len, out float) {
 // The float at `start`, with `end` set just past its text.
 func json_float_at = (string s, int start, int len, ref int end, out float) {
 	#if META.arch != "js" {
-		if json_number_in_place(s, start, len) {
-			const value = json_strtod_end(s, start, ref end)
-			// Number characters `strtod` left behind (`1.5.7`, `2e`) still
-			// belong to this token, as they do on the path below. It stops
-			// only at a non-digit.
-			const code = s.at(end) as int
-			if code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
-				end = json_number_end(s, end, len)
+		var stop = start
+		const value = float.parse_at(s, start, len, ref stop)
+		if stop != start {
+			end = stop
+			// Number characters left behind (`1.5.7`, `2e`) still belong to
+			// this token, as they do on the path below.
+			if end < len {
+				const code = s.at(end) as int
+				if code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
+					end = json_number_end(s, end, len)
+				}
 			}
 			return value
 		}
@@ -879,62 +882,6 @@ func json_float_span = (string s, int start, int end, int len, out float) {
 		}
 	}
 	return float.parse(s.substring(start, end))
-}
-
-// `strtod` at byte `at` of `s`, with `end` set to the index just past the
-// number it read. The caller guarantees the number stops within `s`.
-func json_strtod_end = (string s, int at, ref int end, out float) {
-	#if META.arch == "c" {
-		#raw {
-			char *stop;
-			double value = strtod(s.ptr + at, &stop);
-			*end = (long long)(stop - s.ptr);
-			return value;
-		}
-	}
-	#if META.arch == "aarch64" {
-		#raw {
-			// s = (x0 ptr, x1 len), at = x2, end = x3 (the int's address).
-			// [sp] = end, [sp+8] = s.ptr, [sp+16] = the stop pointer strtod writes.
-			sub sp, sp, #32
-			str x3, [sp, #0]
-			str x0, [sp, #8]
-			add x0, x0, x2
-			add x1, sp, #16
-			bl _strtod
-			ldr x1, [sp, #16]
-			ldr x2, [sp, #8]
-			sub x1, x1, x2
-			ldr x3, [sp, #0]
-			str x1, [x3]
-			add sp, sp, #32
-			fmov x0, d0
-		}
-	}
-}
-
-// Whether the number at `start` can be parsed where it stands, by `strtod`
-// alone: it opens with a digit (after an optional '-') and is not a `0x`
-// hex literal, so `strtod` reads decimal number characters only, and the
-// text's last byte is not one of them, so the number stops inside `s`.
-func json_number_in_place = (string s, int start, int len, out bool) {
-	var i = start
-	if i < len && (s.at(i) as int) == 45 {
-		i += 1
-	}
-	if i + 1 >= len {
-		return false
-	}
-	const first = s.at(i) as int
-	if first < 48 || first > 57 {
-		return false
-	}
-	const second = s.at(i + 1) as int
-	if second == 120 || second == 88 {
-		return false
-	}
-	const last = s.at(len - 1) as int
-	return !((last >= 48 && last <= 57) || last == 46 || last == 45 || last == 101 || last == 69 || last == 43)
 }
 
 // `strtod` at byte `at` of `s`. The caller guarantees a non-number byte

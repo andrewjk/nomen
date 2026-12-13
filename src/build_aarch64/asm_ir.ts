@@ -167,6 +167,9 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	// absorbed by the operand parser (a shift may follow an immediate).
 	movk: { shapes: [["r", "i"]] },
 	mvn: { shapes: [["r", "r"]] },
+	// Count leading zeros: the float parser's normalize shift
+	// (core/System/float.nm raw blocks).
+	clz: { shapes: [["r", "r"]] },
 	fmov: {
 		shapes: [
 			["f", "f"],
