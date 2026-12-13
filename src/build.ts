@@ -9,6 +9,7 @@ import { copy_fold_lines } from "./build_aarch64/asm_copy_fold.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
 import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
+import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
@@ -1043,6 +1044,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// (see asm_minmax_reassoc.ts). After loop_carry, which turns the
 		// carried reload into a register the chain can be traced through.
 		step(minmax_reassoc_lines);
+		// Loop-invariant element promotion — an element the loop reads and
+		// writes at one fixed address lives in a register for the loop,
+		// loaded before it and stored after it (see asm_element_promote.ts).
+		step(element_promote_lines);
 		step(drop_leaf_frames_lines);
 		step(elide_unused_saves_lines);
 		// Paired saves — two neighbouring callee-saved pushes become one

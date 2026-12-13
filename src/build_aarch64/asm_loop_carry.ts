@@ -83,10 +83,11 @@ const ADD_SUB_IMM_RE = /^(add|sub) (x\d+), (x\d+), #(\d+)$/;
 const MOV_RE = /^mov (x\d+), (x\d+)$/;
 const INDEXED_RE = /^(ldr|str) (x\d+), \[(x\d+), (x\d+), lsl #3\]$/;
 /** Pure register arithmetic the dead-code sweep may remove. */
-const PURE_RE = /^(?:add|sub|mov|orr|and|eor|lsl|lsr|asr|madd|msub|mul) ([xw]\d+),/;
+const PURE_RE =
+	/^(?:add|sub|mov|orr|and|eor|lsl|lsr|asr|madd|msub|mul|sxtw|sxth|sxtb|uxth|uxtb) ([xw]\d+),/;
 /** Carry register candidates: caller-saved, the scratch pair first, never
  *  x18 (the platform register). */
-const CANDIDATES = [
+export const CANDIDATES = [
 	"x16",
 	"x17",
 	"x15",
@@ -112,7 +113,7 @@ interface Sym {
 	off: number;
 }
 
-function code(line: string): string {
+export function code(line: string): string {
 	const at = line.indexOf("//");
 	return (at < 0 ? line : line.slice(0, at)).trim();
 }
@@ -264,7 +265,7 @@ function plan_loop(lines: string[], loop: Loop): Plan | null {
 	};
 }
 
-function writes_memory(instr: AsmInstruction): boolean {
+export function writes_memory(instr: AsmInstruction): boolean {
 	return /^(?:st|swp|cas|ldadd|ldclr|ldeor|ldset|prfm|dc)/.test(instr.op);
 }
 
@@ -329,7 +330,7 @@ export function loop_carry_lines(input: string[]): string[] {
 
 /** Remove pure arithmetic whose result is dead from the loop headed by
  *  `label`, to a fixpoint. */
-function sweep_dead(lines: string[], label: string): string[] {
+export function sweep_dead(lines: string[], label: string): string[] {
 	for (let round = 0; round < 8; round++) {
 		const head = lines.findIndex((l) => code(l) === `${label}:`);
 		if (head < 0) return lines;
