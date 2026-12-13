@@ -84,7 +84,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(key, h, cap)
 		// The key is already present: an owning duplicate key is still ours
 		// to free (it arrived `mv`), so it takes the key slot and the old
@@ -144,14 +144,14 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// key and amount never have to survive a call here.
 		// The hash and the probed slot go on to `add_insert`, so a new key is
 		// hashed once and probed once unless the table has to grow first.
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		var idx = -1
 		const cap = self.keys.cap
 		if cap > 0 {
 			// find_slot's probe, inlined: a hit returns from inside the loop,
 			// so the found slot's tag isn't loaded a second time to tell a
 			// hit from an empty slot.
-			var int i = (h as int) & (cap - 1)
+			var i = (h as int) & (cap - 1)
 			var t = self.used.load_u32(i)
 			while t != 0 {
 				if t == h && self.keys.load(i) == key {
@@ -230,7 +230,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(key, h, cap)
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)
@@ -304,7 +304,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		const idx = self.find_slot(key, h, cap)
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)
@@ -344,11 +344,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return 0
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
-		var int i = (h as int) & (cap - 1)
+		var i = (h as int) & (cap - 1)
 		var t = self.used.load_u32(i)
 		while t != 0 {
 			if t == h && self.keys.load(i) == key {
@@ -373,11 +373,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return fallback
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
-		var int i = (h as int) & (cap - 1)
+		var i = (h as int) & (cap - 1)
 		var t = self.used.load_u32(i)
 		while t != 0 {
 			if t == h && self.keys.load(i) == key {
@@ -444,11 +444,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return false
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
-		var int i = (h as int) & (cap - 1)
+		var i = (h as int) & (cap - 1)
 		var t = self.used.load_u32(i)
 		while t != 0 {
 			if t == h && self.keys.load(i) == key {
@@ -634,7 +634,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 				// move_T results.
 				var TK k = old_keys.move(i)
 				var TV v = old_values.move(i)
-				var uint32 h = old_used.load_u32(i)
+				const h = old_used.load_u32(i)
 				var int idx = (h as int) & (new_cap - 1)
 				while self.used.load_u32(idx) != 0 {
 					idx += 1

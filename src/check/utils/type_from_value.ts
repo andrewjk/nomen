@@ -95,7 +95,7 @@ export default function type_from_value(
 
 /** The type of a literal (`null`, `true`, `"text"`, `'c'`, `42`, `1.5`), or
  *  undefined for anything else. No declared name can look like one. */
-function literal_type(value: string): Type | undefined {
+export function literal_type(value: string): Type | undefined {
 	if (value === "null") {
 		const t = new Type("null", true);
 		t.is_nullable = true;

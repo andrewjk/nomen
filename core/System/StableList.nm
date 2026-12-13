@@ -439,12 +439,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		// something (truncate never calls this for them; HandleBuffer-backed
 		// lists have no zero_range).
 		if T_IS_PLAIN {
-			// (Typed declarations: the generic body is checked before T is
-			// bound, so the locals spell out their int type.)
-			var int lo = n
-			const int hi = self.length
+			var lo = n
+			const hi = self.length
 			if lo < self.items.cap {
-				var int top = hi
+				var top = hi
 				if top > self.items.cap {
 					top = self.items.cap
 				}
@@ -454,8 +452,8 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 			while lo < hi {
 				// Past chunk 0 (lo >= 256): the chunk's base slot, and the
 				// tail's end within it.
-				const int base = (lo >> 8) << 8
-				var int top = hi
+				const base = (lo >> 8) << 8
+				var top = hi
 				if top > base + 256 {
 					top = base + 256
 				}

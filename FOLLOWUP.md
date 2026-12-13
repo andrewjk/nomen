@@ -1372,13 +1372,6 @@ Open design questions, which is why it wasn't done:
 It's a breaking checker change, so it needs a `!Fix:` commit and a
 BREAKING bump line.
 
-## Locals in a constant-folded `if T_X` block lose their C type
-
-In a generic body, a local declared inside a nested block of a
-constant-folded `if T_X { ... }` can be emitted by the C backend as a bare
-assignment with no declaration (`top = hi;`). StableList's zero_tail works
-around it with explicit `var int` / `const int`.
-
 ## Other asm passes end a function at its first `.p2align`
 
 drop_leaf_frames now finds the function end past a mid-body `.p2align`

@@ -11,7 +11,7 @@ import { get_built_in_type } from "../built_in_types.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
-import clone_node from "../nodes/clone_node.ts";
+import clone_node, { clone_type as clone_node_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode, { specialization_key } from "../nodes/FunctionNode.ts";
@@ -91,7 +91,7 @@ import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { specialize_task_result } from "./utils/task_result.ts";
 import { bind_trait_defaults } from "./utils/trait_defaults.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
-import type_from_value from "./utils/type_from_value.ts";
+import type_from_value, { literal_type } from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
 import type_name from "./utils/type_name.ts";
@@ -1069,6 +1069,7 @@ export function monomorphize(
 		// for List<T>, whose only struct-typed value is the element param.
 		retype_param_references(retype_roots, cloned.params);
 		stamp_func_param_calls(retype_roots, cloned.params);
+		infer_mono_local_types(retype_roots);
 		retype_local_references(retype_roots);
 		// Unsafe-body index nodes: the generic body was checked AFTER this
 		// clone was made (user code triggers monomorphization first), so the
@@ -1090,6 +1091,8 @@ export function monomorphize(
 		// the annotations from the resolved method's signature and contracts.
 		stamp_static_calls(retype_roots, generic_struct, mono_name, substitution, status);
 		rederive_access_func_annotations(retype_roots, status);
+		// Call results are stamped now: type the locals they initialize.
+		infer_mono_local_types(retype_roots);
 		cloned.checked = true;
 		if (func.type_params.length > 0) {
 			// A generic METHOD stays a template on the mono struct: each call
@@ -1112,6 +1115,7 @@ export function monomorphize(
 	// either guarded or a pure overwrite with the same value.
 	for (const cloned of cloned_methods) {
 		rederive_access_func_annotations(cloned.statements, status);
+		infer_mono_local_types([...cloned.statements, ...((cloned.allocations ?? []) as BaseNode[])]);
 	}
 
 	const init_return_type = new Type(generic_struct.name);
@@ -1831,6 +1835,155 @@ function retype_local_references(nodes: BaseNode[]) {
 		if (t.type_args) copy.type_args = t.type_args.map((a) => new Type(a.name));
 		return copy;
 	});
+}
+
+/**
+ * Fill the type of every INFERRED local in a monomorphised method body
+ * (`const h = (key.hash() as uint32) | 2147483648`, `var top = hi`). The
+ * clone is never re-checked, and is usually taken from the generic body
+ * before that body is checked at all (user code triggers the mono first) —
+ * and even a checked body leaves the locals of a `T_*`-guarded arm untyped,
+ * since the checker skips those arms (fold_substituted_constant_ifs keeps
+ * the live one). Without a type, the C backend emits the declaration as a
+ * bare assignment (`top = hi;`). Walks the body in source order, block-
+ * scoped, so a local's type is known by the time a later initializer reads
+ * it; types come from the stamps the retype passes left (self field chains,
+ * params, call results), casts, literals and arithmetic over those. Untyped
+ * references to an inferred local are stamped with its type too. Idempotent:
+ * only empty types are filled, so it re-runs after the call re-derivation
+ * stamps call results.
+ */
+function infer_mono_local_types(nodes: BaseNode[]) {
+	let scope = new Map<string, Type>();
+	const visit = (node: BaseNode | undefined | null): void => {
+		if (!node || typeof node !== "object") return;
+		const any_node = node as any;
+		// A nested lambda has its own scope (its params may shadow).
+		if (node.node_type === "func") return;
+		if (node.node_type === "value") {
+			if (!any_node.type?.name) {
+				const t = scope.get(any_node.value);
+				if (t) any_node.type = clone_node_type(t);
+			}
+			return;
+		}
+		if (Array.isArray(any_node.allocations)) {
+			for (const c of any_node.allocations) visit(c);
+		}
+		const block = Array.isArray(any_node.statements);
+		const saved = block ? scope : undefined;
+		if (block) scope = new Map(scope);
+		// A loop's item (and index) binding shadows any same-named local.
+		if (node.node_type === "for") {
+			visit(any_node.list);
+			if (any_node.item?.value) scope.delete(any_node.item.value);
+			if (any_node.index?.node_type === "value") scope.delete(any_node.index.value);
+		}
+		for (const key of [
+			"value",
+			"left_value",
+			"right_value",
+			"target",
+			"access",
+			"params",
+			"condition",
+			"update",
+			"statements",
+			"if_branch",
+			"else_branch",
+			"constraint",
+		]) {
+			const child = any_node[key];
+			if (Array.isArray(child)) {
+				for (const c of child) if (c && typeof c === "object" && "node_type" in c) visit(c);
+			} else if (child && typeof child === "object" && "node_type" in child) {
+				visit(child);
+			}
+		}
+		if (Array.isArray(any_node.cases)) {
+			for (const c of any_node.cases) {
+				if (c.match_value) visit(c.match_value);
+				if (c.condition) visit(c.condition);
+				if (c.branch) visit(c.branch);
+			}
+		}
+		if (saved) scope = saved;
+		if (node.node_type === "declare" && any_node.name) {
+			const decl = node as DeclarationNode;
+			if (!decl.type?.name && decl.value && !decl.func_params && !decl.type?.is_view) {
+				const t = infer_mono_expr_type(decl.value, scope);
+				if (t?.name && t.name !== "null") decl.type = clone_node_type(t);
+			}
+			if (decl.type?.name) scope.set(decl.name, decl.type);
+			else scope.delete(decl.name);
+		}
+	};
+	for (const node of nodes) visit(node);
+}
+
+/** The type an initializer evaluates to in a mono clone, from the stamps on
+ *  its nodes and the inferred locals in `scope` (infer_mono_local_types). */
+function infer_mono_expr_type(node: BaseNode, scope: Map<string, Type>): Type | undefined {
+	const any_node = node as any;
+	switch (node.node_type) {
+		case "value": {
+			if (any_node.type?.name) return any_node.type;
+			const local = scope.get(any_node.value);
+			if (local) return local;
+			const literal = literal_type(any_node.value);
+			return literal?.name ? new Type(literal.name) : undefined;
+		}
+		case "grouped":
+			return infer_mono_expr_type((node as GroupedNode).value, scope);
+		case "access":
+			return infer_mono_expr_type((node as AccessNode).access, scope);
+		case "cast":
+			return any_node.target_type?.name ? any_node.target_type : undefined;
+		case "op": {
+			const op = node as OperationNode;
+			if (op.type?.name) return op.type;
+			switch (op.op) {
+				case "==":
+				case "!=":
+				case "<":
+				case "<=":
+				case ">":
+				case ">=":
+				case "&&":
+				case "||":
+				case "!":
+					return new Type("bool");
+				case "u-":
+					return infer_mono_expr_type(op.left_value, scope);
+				case "<<":
+				case ">>":
+					return infer_mono_expr_type(op.left_value, scope);
+				case "+":
+				case "-":
+				case "*":
+				case "/":
+				case "%":
+				case "&":
+				case "|":
+				case "^": {
+					// A literal operand takes the other side's type (`h | 2147483648`).
+					const is_literal = (n: BaseNode) =>
+						n.node_type === "value" && !!literal_type((n as ValueNode).value);
+					if (!is_literal(op.left_value)) return infer_mono_expr_type(op.left_value, scope);
+					return infer_mono_expr_type(op.right_value, scope);
+				}
+			}
+			return undefined;
+		}
+		case "func_call":
+		case "access_field":
+		case "access_func":
+		case "index":
+		case "array":
+		case "range":
+			return any_node.type?.name ? any_node.type : undefined;
+	}
+	return undefined;
 }
 
 function collect_local_decl_types(node: BaseNode | undefined | null, map: Map<string, Type>) {

@@ -54,7 +54,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 			self.rehash(new_cap)
 			cap = self.slots.cap
 		}
-		var uint32 h = (value.hash() as uint32) | 2147483648
+		const h = (value.hash() as uint32) | 2147483648
 		var int idx = self.find_slot(value, h, cap)
 		// An equal value is already present: an owning duplicate is still
 		// ours to free (it arrived `mv`), so it takes the slot and the old
@@ -94,11 +94,11 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return false
 		}
-		var uint32 h = (value.hash() as uint32) | 2147483648
+		const h = (value.hash() as uint32) | 2147483648
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
-		var int i = (h as int) & (cap - 1)
+		var i = (h as int) & (cap - 1)
 		var t = self.used.load_u32(i)
 		while t != 0 {
 			if t == h && self.slots.load(i) == value {
@@ -123,11 +123,11 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return 0
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
-		var int i = (h as int) & (cap - 1)
+		var i = (h as int) & (cap - 1)
 		var t = self.used.load_u32(i)
 		while t != 0 {
 			if t == h && self.slots.load(i) == key {
@@ -150,11 +150,11 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return fallback
 		}
-		var uint32 h = (key.hash() as uint32) | 2147483648
+		const h = (key.hash() as uint32) | 2147483648
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
-		var int i = (h as int) & (cap - 1)
+		var i = (h as int) & (cap - 1)
 		var t = self.used.load_u32(i)
 		while t != 0 {
 			if t == h && self.slots.load(i) == key {
@@ -334,7 +334,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 				// once the new buffer has made its own copy — passing it inline
 				// would orphan the move_T result.
 				var T v = old_slots.move(i)
-				var uint32 h = old_used.load_u32(i)
+				const h = old_used.load_u32(i)
 				var int idx = (h as int) & (new_cap - 1)
 				while self.used.load_u32(idx) != 0 {
 					idx += 1
