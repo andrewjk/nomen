@@ -120,7 +120,7 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 		if (len_park) probe = probe.replace(/\b[xw]20\b/g, "");
 		if (FORBIDDEN_REG_RE.test(probe)) return undefined;
 		body.push(t);
-		// (The limit applies after zero_stores below; a constructor's
+		// (The limit applies after zero_stores and tidy_body below; a constructor's
 		// `mov x1, #0` / `str x1, ..` pairs each fold to one store.)
 		if (body.length > 2 * MAX_BODY) return undefined;
 	}
@@ -132,7 +132,7 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 			let out: string[] | undefined = body;
 			if (self_park) out = rename_park(out, "19", "0");
 			if (out && len_park) out = rename_park(out, "20", "1");
-			if (out) out = zero_stores(out);
+			if (out) out = tidy_body(zero_stores(out));
 			return out && out.length <= MAX_BODY ? out : undefined;
 		}
 		if (!EPILOGUE_RE.test(t)) return undefined;
@@ -150,7 +150,7 @@ function frameless_body(lines: string[], i: number): string[] | undefined {
 		if (t === "" || /^\.return_[\w.$]*:$/.test(t)) continue;
 		if (/^b \.return_[\w.$]*$/.test(t)) continue;
 		if (t === "ret") {
-			const out = zero_stores(body);
+			const out = tidy_body(zero_stores(body));
 			return out.length <= MAX_BODY ? out : undefined;
 		}
 		if (t.endsWith(":") || t.startsWith(".")) return undefined;
@@ -195,7 +195,61 @@ function zero_stores(body: string[]): string[] {
 	return out;
 }
 
+const MOV_IMM_RE = /^(?:mov|ldr) ([xw])(\d+), [#=](-?\d+)$/;
+// A store that writes no register (no pre/post-index writeback).
+const PLAIN_STORE_RE = /^(str|strb|strh|stp|stur)\s[^!]*\]$/;
+const STR_X_RE = /^str (x\d+|xzr), \[(x\d+)(?:, #(-?\d+))?\]$/;
+
+/** A body's re-materialized constants and adjacent word stores, tidied: a
+ *  `mov xN, #imm` (or `ldr xN, =imm`, the emitter's form for constants a
+ *  later pass turns into moves) that repeats the constant xN already holds
+ *  goes (only
+ *  plain stores and other constant moves since the last one, so nothing
+ *  else can have written xN); then two `str`s of whole x registers to
+ *  consecutive words off the same base become one `stp`. A constructor
+ *  that sets several fields to the same default (`mov x1, #-1` before each
+ *  store) shrinks to one move and paired stores, so it fits MAX_BODY. No
+ *  register's final value changes. */
+function tidy_body(body: string[]): string[] {
+	if (!leaf_tidy_on) return body;
+	const deduped: string[] = [];
+	const known = new Map<string, string>();
+	for (const line of body) {
+		const m = MOV_IMM_RE.exec(line);
+		if (m) {
+			const value = `${m[1]}${m[3]}`;
+			if (known.get(m[2]) === value) continue;
+			known.set(m[2], value);
+		} else if (!PLAIN_STORE_RE.test(line)) {
+			known.clear();
+		}
+		deduped.push(line);
+	}
+	const out: string[] = [];
+	for (let k = 0; k < deduped.length; k++) {
+		const a = STR_X_RE.exec(deduped[k]);
+		const b = k + 1 < deduped.length ? STR_X_RE.exec(deduped[k + 1]) : null;
+		if (a && b && a[2] === b[2]) {
+			const off = Number(a[3] ?? 0);
+			if (Number(b[3] ?? 0) === off + 8 && off % 8 === 0 && off >= -512 && off <= 504) {
+				out.push(`stp ${a[1]}, ${b[1]}, [${a[2]}${off === 0 ? "" : `, #${off}`}]`);
+				k++;
+				continue;
+			}
+		}
+		out.push(deduped[k]);
+	}
+	return out;
+}
+
 let leaf_inline_on = true;
+let leaf_tidy_on = true;
+
+/** Kill-switch for tidy_body (repeated-constant moves and store pairing in
+ *  a spliced body). */
+export function set_leaf_body_tidy_enabled(enabled: boolean): void {
+	leaf_tidy_on = enabled;
+}
 
 /** Kill-switch, for tests that pin a call's marshalling shape. */
 export function set_leaf_call_inline_enabled(enabled: boolean): void {

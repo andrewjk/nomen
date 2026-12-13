@@ -1,7 +1,10 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import { inline_tiny_leaf_calls } from "../src/build_aarch64/asm_leaf_call_inline";
+import {
+	inline_tiny_leaf_calls,
+	set_leaf_body_tidy_enabled,
+} from "../src/build_aarch64/asm_leaf_call_inline";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
 
@@ -44,8 +47,8 @@ test("a straight-line constructor replaces its call", () => {
 	expect(out).not.toContain("bl Thing_init");
 	const main = out.slice(out.indexOf("main:"));
 	expect(main).toContain("mov x9, #1");
-	// The zero store uses the zero register.
-	expect(main).toContain("str xzr, [x0, #8]");
+	// The zero store uses the zero register (paired with its neighbour).
+	expect(main).toContain("stp x9, xzr, [x0]");
 	// The definition stays.
 	expect(out).toContain("Thing_init:");
 });
@@ -136,7 +139,8 @@ test("a string self (x19, x20) becomes x0, x1, and a body may write x0 last", ()
 });
 
 test("a body over the size limit keeps the call", () => {
-	const body = Array.from({ length: 11 }, (_, k) => `str xzr, [x0, #${k * 8}]`);
+	// (Byte stores: word stores would pair into stp and fit.)
+	const body = Array.from({ length: 11 }, (_, k) => `strb wzr, [x0, #${k}]`);
 	const asm = program(body);
 	expect(inline_tiny_leaf_calls(asm)).toBe(asm);
 });
@@ -246,7 +250,7 @@ test("a constructor over the limit until its zero stores fold still inlines", ()
 	const main = out.slice(out.indexOf("main:"));
 	expect(main).not.toContain("bl Thing_init");
 	expect(main).toContain("strb wzr, [x0, #41]");
-	expect(main).toContain("str xzr, [x0, #32]");
+	expect(main).toContain("stp xzr, xzr, [x0, #24]");
 });
 
 test("a frameless leaf replaces its call", () => {
@@ -286,4 +290,97 @@ test("a frameless function with a branch keeps its call", () => {
 		"ret",
 	].join("\n");
 	expect(lines(inline_tiny_leaf_calls(asm))).toContain("bl Thing_init");
+});
+
+test("repeated constants and adjacent word stores are tidied", () => {
+	// JsonNode_init's shape: a stamp, three zero fields and three -1 fields
+	// — fourteen lines, six once the zeros fold, the repeated -1 loads go
+	// (`ldr =imm` and `mov #imm` alike) and the word stores pair.
+	const callee = [
+		"mov x9, #1",
+		"str x9, [x0]",
+		"mov x1, #0",
+		"str x1, [x0, #8]",
+		"mov x1, #0",
+		"str x1, [x0, #16]",
+		"mov x1, #0",
+		"str x1, [x0, #24]",
+		"ldr x1, =-1",
+		"str x1, [x0, #32]",
+		"ldr x1, =-1",
+		"str x1, [x0, #40]",
+		"mov x1, #-1",
+		"str x1, [x0, #48]",
+	];
+	const out = lines(inline_tiny_leaf_calls(program(callee, [])));
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).toEqual([
+		"main:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"add x0, x29, #16",
+		"mov x9, #1",
+		"stp x9, xzr, [x0]",
+		"stp xzr, xzr, [x0, #16]",
+		"ldr x1, =-1",
+		"stp x1, x1, [x0, #32]",
+		"str x1, [x0, #48]",
+		"ldr x0, [x0, #8]",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+});
+
+test("tidying keeps a constant move once anything else may have written it", () => {
+	const callee = [
+		"mov x1, #-1",
+		"str x1, [x0], #8",
+		"mov x1, #-1",
+		"strb w1, [x0]",
+		"add x1, x1, #1",
+		"mov x1, #-1",
+		"strh w1, [x0, #2]",
+		"mov w1, #-1",
+		"strh w1, [x0, #4]",
+	];
+	const out = lines(inline_tiny_leaf_calls(program(callee, [])));
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).not.toContain("bl Thing_init");
+	// The writeback store, the add and the narrower move each keep the next.
+	expect(main.filter((l) => /^mov [xw]1, #-1$/.test(l))).toHaveLength(4);
+});
+
+test("store pairing needs the same base, consecutive words and an stp offset", () => {
+	const callee = [
+		"str x1, [x0, #8]",
+		"str x2, [x3, #16]",
+		"str x1, [x0, #32]",
+		"str x2, [x0, #48]",
+		"str x1, [x0, #504]",
+		"str x2, [x0, #512]",
+		"str x1, [x0, #-520]",
+		"str x2, [x0, #-512]",
+		"str w1, [x0, #64]",
+		"str w2, [x0, #68]",
+	];
+	const out = lines(inline_tiny_leaf_calls(program(callee, [])));
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).not.toContain("bl Thing_init");
+	expect(main.filter((l) => /^stp x[12], /.test(l))).toEqual(["stp x1, x2, [x0, #504]"]);
+});
+
+test("the tidy kill switch leaves a spliced body as it was", () => {
+	set_leaf_body_tidy_enabled(false);
+	try {
+		const out = lines(
+			inline_tiny_leaf_calls(
+				program(["mov x1, #-1", "str x1, [x0]", "mov x1, #-1", "str x1, [x0, #8]"], []),
+			),
+		);
+		const main = out.slice(out.indexOf("main:"));
+		expect(main.filter((l) => l === "mov x1, #-1")).toHaveLength(2);
+		expect(main).toContain("str x1, [x0, #8]");
+	} finally {
+		set_leaf_body_tidy_enabled(true);
+	}
 });
