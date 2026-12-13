@@ -1327,3 +1327,73 @@ second field (`argv: Array<string>`, all `argc` entries), which needs the
 startup code on both backends (`build_c/build_function_node.ts` and
 `build_aarch64/build_function_node.ts`, the `is_main_with_init` paths) to
 allocate and fill it.
+
+## aarch64 reads int8 container elements zero-extended
+
+On aarch64, an `int8` read back from a container is zero-extended, so
+negative values come back wrong. With `var l = List<int8>(); l.push(-1)`,
+`l.at(0) < 0` is false on aarch64 (true on C); `Map<int8, int>` with key -5
+misses on `get_or(-5, 0)`; summing 300 `-1` elements gives 38250 instead of
+-150. Present before the signed-narrowing fix (the cast path now
+sign-extends; the container element load path does not). Look at the
+sub-word element loads in the Buffer/List accessors (`ldrb` where a signed
+element needs `ldrsb`).
+
+## Checker accepts signed values into unsigned types
+
+`can_coerce_type` (src/check/utils/check_type_and_value_match.ts) returns
+true for any signed-to-unsigned coercion (int32 into uint16), but SPEC says
+signed cannot coerce to unsigned, so `uint16 / int32` and `uint64 & int`
+type-check. core/ relies on it ("Type mismatch in operation: int (expected
+uint64)" everywhere when tightened), so fixing it is a language-level change.
+Both backends now follow C's promotions for these pairs, but uint32 against a
+negative int32, and uint64 against a negative signed value, can still differ
+(C works in 32 bits, aarch64 in 64). Related quirks: `int` has `bits: 32` in
+the type table (so `int / uint32` is rejected); the constant range evaluators
+(build_c/build_range_node.ts, build_aarch64/build_declaration_node.ts) fold
+`/` with Math.floor instead of truncation; C left shifts by the type width or
+more are still UB (-fwrapv doesn't cover them; SPEC doesn't define them).
+
+## C backend weak handle reads non-null after its Box is reassigned
+
+On the C backend a weak handle still reads non-null after the Box it pointed
+at is reassigned; aarch64 reads null. Seen while removing Box's header word
+(the check was dropped from that test); old and new compilers behave the same.
+
+## Locals in a constant-folded `if T_X` block lose their C type
+
+In a generic body, a local declared inside a nested block of a
+constant-folded `if T_X { ... }` can be emitted by the C backend as a bare
+assignment with no declaration (`top = hi;`). StableList's zero_tail works
+around it with explicit `var int` / `const int`.
+
+## asm pass gaps noted in review
+
+- asm_load_cse treats only plain str/stur/strb/strh/stp as stores, so
+  st1/stnp/stlr would not clear its records; its memory key ignores the
+  extend kind (`[x0, w1, sxtw #3]` vs `uxtw #3`); a frame-base store clears
+  only frame records. No current codegen emits the problem shapes.
+- drop_leaf_frames (asm_leaf_param_regs.ts) ends a function at its first
+  `.p2align`, so a call-free function with an epilogue past a mid-body
+  `.p2align` could lose its frame on one path only. No known trigger.
+- find_loops (shared by loop_carry and element_promote) treats a numeric raw
+  label (`1:`) inside a loop body as an unreferenced join label, so a `b 1f`
+  into the body would skip element_promote's entry load. Needs hand-written
+  raw asm to trigger.
+
+## readonly struct fields can still be mutated through ref-self methods
+
+`ref` arguments now reject a readonly field from outside its type, but a
+mutating method called on a readonly field of struct type
+(`obj.ro_list.push(x)`) is not checked, nor is assigning an inner field of a
+readonly struct field (`obj.ro.inner = 1`; only the last segment is checked).
+
+## Perf ideas investigated but not landed
+
+- Inlining Map.add's hit path on aarch64 (knucleotide) made it ~25% slower
+  with the current inline-splice codegen.
+- nbody: inlining the single-call-site `advance` and scalar-replacing the
+  local `Body[5]` found no small sound piece with a real gain.
+- Finding 52 (nsieve's Buffer cap/data reloaded every iteration because the
+  struct's address escapes) and the regex shift-and first-byte prefilter
+  (regex-redux at large inputs) are open.
