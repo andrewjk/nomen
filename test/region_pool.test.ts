@@ -366,3 +366,99 @@ test("behavioral: region-scoped source variables print exact results on both bac
 	// t = 0+1+2+3 = 6 per outer iteration; sum = 4 * 6 = 24.
 	await build_and_check_output(REGION_VAR_SHAPE, "region_pool_vars", "24", true);
 });
+
+/** The rx_shift_and receipt (Regex.nm): two sibling loops each declare `s0`,
+ *  so the plan keys them per site (`s0@N`). The first site holds a pool
+ *  register and is dead in the second loop's inner loop, which borrows that
+ *  register for a receiver pin. The emitter spills a displaced occupant by
+ *  SOURCE name — and `s0`'s slot is the second site's home, live across the
+ *  bracket — so the spill overwrote it with the first loop's stale value. */
+const SITE_OCCUPANT_SHAPE = `
+import System
+
+func g = (int x, out int) {
+	return x * 3 + 1
+}
+
+func bump = (ref int x) {
+	x += 1
+}
+
+func f = (Buffer<int> a, int n, out int) {
+	var total = 0
+	var k = 0
+	while k < n; k += 1 {
+		var s0 = g(k)
+		total += g(s0) + s0 * s0 + s0
+	}
+	k = 0
+	while k < n; k += 1 {
+		var s0 = k * 7 + n
+		bump(ref s0)
+		var j = 0
+		while j < a.cap; j += 1 {
+			total += a.load_int(j)
+		}
+		total += s0
+	}
+	return total
+}
+
+pub func main = () {
+	var a = Buffer<int>()
+	a.alloc_int(16)
+	var i = 0
+	while i < 16; i += 1 {
+		a.store_int(i, i * i)
+	}
+	Console.write(f(a, 6).to_string())
+}
+`;
+
+test("behavioral: a bracket borrowing a site-keyed register keeps the sibling's slot", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	await build_and_check_output(SITE_OCCUPANT_SHAPE, "region_pool_site_occupant", "8388", true);
+});
+
+test("a base fold refuses a multi-declared base written inside the loop", () => {
+	// `s0 + j` reaches the fold through its hoisted `_param` (AST names:
+	// plain `s0`) while the loop's writes carry the site key (`s0@N`), so
+	// the write went unseen and the bracket folded the ENTRY `s0` into the
+	// pointer — every later access read `[fold, j]` from a stale base. User
+	// code can't prove this index in bounds (library code isn't asked to),
+	// so the build runs past that one check error and the asm is read.
+	const source = `
+import System
+
+func f = (int n, out int) {
+	var a = Buffer<int>()
+	a.alloc_int(16)
+	var total = 0
+	if n > 100 {
+		var s0 = n & 7
+		total += s0
+	}
+	var s0 = n & 7
+	var j = 0
+	while j < n && j < 8; j += 1 {
+		total += a.load_int(s0 + j)
+		s0 = (s0 + 3) & 7
+	}
+	return total
+}
+
+pub func main = () {
+	Console.write(f(5).to_string())
+}
+`;
+	const parsed = parse_raw(source, { arch: "aarch64" });
+	expect(parsed.errors.length).toBeGreaterThan(0);
+	for (const e of parsed.errors) {
+		expect(e.message).toMatch(/^Parameter constraint cannot be verified/);
+	}
+	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+	const fn = code.slice(code.indexOf("\nf:"), code.indexOf("\n_main:"));
+	// The fold preload: `add <fold>, <pin>, <base>, lsl #3` ahead of the
+	// loop. Without it the access stages `s0 + j` from the live `s0`.
+	expect(fn).not.toMatch(/add x[4-8], x\d+, x\d+, lsl #3\n/);
+});

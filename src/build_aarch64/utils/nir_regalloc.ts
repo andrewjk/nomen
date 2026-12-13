@@ -1457,7 +1457,8 @@ export function plan_nir_registers(
 				// single-slot round-trip is its fix.) Site-keyed occupants
 				// (ambiguous identity) can never supply the home slot, but no
 				// longer veto the register — only the displaced occupant's
-				// slot round-trips.
+				// slot round-trips. A register held only by site keys has no
+				// home slot and stays unborrowed.
 				let free = true;
 				const displaced: { name: string; key: string; type_name: string }[] = [];
 				const dead: string[] = [];
@@ -1469,8 +1470,15 @@ export function plan_nir_registers(
 					}
 					dead.push(key);
 					if (displaced.length > 0) continue;
-					const source = sites.get(key)?.source ?? key;
-					if (source.includes("@")) continue;
+					// A site-keyed occupant (`name@N`) has no home slot of its
+					// own: the emitter spills by SOURCE name, and that slot is
+					// shared with every other site of the name — one of which
+					// may be live across the bracket (the rx_shift_and receipt:
+					// the dead first-loop `s0`'s spill overwrote the second
+					// loop's live `s0`, which the inner loop's base fold then
+					// read back).
+					if (sites.has(key)) continue;
+					const source = key;
 					const type_name = decl_types.get(key) ?? "";
 					// The emitter pre-allocates an 8-byte slot for the spill;
 					// anything else (floats ride d-regs; unknown types are
@@ -1930,6 +1938,16 @@ export function plan_nir_registers(
 			const fold_start = free_regs.length === 0 ? receiver_count0 : 0;
 			const receiver_folds = new Map<string, { base: string; reg: string }[]>();
 			let fold_used = 0;
+			// Writes by SOURCE name: the `_param_N` terms are AST names
+			// (plain `s0`) while loop_writes holds the renamed view's keys
+			// (`s0@3` for a multi-declared name), so a site-keyed write of
+			// the base would otherwise pass as loop-invariant and the fold
+			// would keep the entry value after the loop rewrote it. Any
+			// site of the name written in the loop counts.
+			const write_sources = new Set<string>();
+			for (const d of loop_writes) write_sources.add(sites.get(d)?.source ?? d);
+			const written_in_loop = (t: string): boolean =>
+				loop_writes.has(t) || write_sources.has(sites.get(t)?.source ?? t);
 			if (scratch_ok && fold_start < NIR_SCRATCH_X.length && fold_calls.length > 0) {
 				for (const [key] of [...receivers.entries()].slice(0, 2)) {
 					const folds: { base: string; reg: string }[] = [];
@@ -1962,12 +1980,11 @@ export function plan_nir_registers(
 							}
 						}
 						if (!ln || !rn || ln === rn) continue;
-						const lW = loop_writes.has(ln);
-						const rW = loop_writes.has(rn);
+						const lW = written_in_loop(ln);
+						const rW = written_in_loop(rn);
 						if (lW === rW) continue;
 						const ind = lW ? ln : rn;
 						const base = lW ? rn : ln;
-						if (loop_writes.has(base)) continue;
 						if (base.startsWith("_param_")) continue;
 						if (bases.has(base)) continue;
 						// The induction must ride a register at access time —

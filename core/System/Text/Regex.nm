@@ -3048,14 +3048,12 @@ func rx_shift_and = (RxProg p, ref Buffer<int> t {}, out int: t.cap += 0) {
 	alt = p.seq_alt0.load_int(0)
 	k = 0
 	while k < na; k += 1 {
-		// Not `s0`: a second `var int s0` in this sibling loop miscompiles on
-		// aarch64 (FOLLOWUP.md, "Same-named locals in sibling loops").
-		var int first = p.step0.load_int(alt)
+		var int s0 = p.step0.load_int(alt)
 		var int alen = p.nsteps.load_int(alt)
 		var j = 0
 		while j < alen; j += 1 {
 			const bit = 1 << (off + j)
-			var int atom = p.step_atom.load_int(first + j)
+			var int atom = p.step_atom.load_int(s0 + j)
 			var int v = p.atom_v0.load_int(atom)
 			if p.atom_kind.load_int(atom) == RX_A_LIT {
 				if v >= 0 && v < 256 {
