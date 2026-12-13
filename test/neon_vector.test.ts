@@ -1592,3 +1592,133 @@ test("behavioral: resident kernel prints exact results", async () => {
 		true,
 	);
 });
+
+// --- Min/max reductions: the direction follows the accumulator's side ---
+
+const MIN_MAX_SPELLINGS = `
+import System
+
+func lo1 = (ref Buffer<float> u, int n, out int) {
+	if n <= u.cap {
+		var float m = 1000.0
+		var i = 0
+		while i < n; i += 1 {
+			const float s = u.load_float(i) * u.load_float(i)
+			if s < m {
+				m = s
+			}
+		}
+		if m < 2.0 {
+			return 1
+		}
+		if m < 5.0 {
+			return 2
+		}
+		return 3
+	}
+	return 0
+}
+
+func lo2 = (ref Buffer<float> u, int n, out int) {
+	if n <= u.cap {
+		var float m = 1000.0
+		var i = 0
+		while i < n; i += 1 {
+			const float s = u.load_float(i) * u.load_float(i)
+			if m > s {
+				m = s
+			}
+		}
+		if m < 2.0 {
+			return 1
+		}
+		if m < 5.0 {
+			return 2
+		}
+		return 3
+	}
+	return 0
+}
+
+func hi1 = (ref Buffer<float> u, int n, out int) {
+	if n <= u.cap {
+		var float m = -1000.0
+		var i = 0
+		while i < n; i += 1 {
+			const float s = u.load_float(i) * u.load_float(i)
+			if s > m {
+				m = s
+			}
+		}
+		if m > 20.0 {
+			return 1
+		}
+		if m > 10.0 {
+			return 2
+		}
+		return 3
+	}
+	return 0
+}
+
+func hi2 = (ref Buffer<float> u, int n, out int) {
+	if n <= u.cap {
+		var float m = -1000.0
+		var i = 0
+		while i < n; i += 1 {
+			const float s = u.load_float(i) * u.load_float(i)
+			if m < s {
+				m = s
+			}
+		}
+		if m > 20.0 {
+			return 1
+		}
+		if m > 10.0 {
+			return 2
+		}
+		return 3
+	}
+	return 0
+}
+
+pub func main = () {
+	var u = Buffer<float>()
+	u.alloc_float(16)
+	if u.cap >= 16 {
+		var i = 0
+		while i < 16; i += 1 {
+			u.store_float(i, 4.5 - (i as float) * 0.25)
+		}
+		Console.write("\\{lo1(ref u, 16)} \\{lo2(ref u, 16)} \\{hi1(ref u, 16)} \\{hi2(ref u, 16)}\\n")
+		Console.write("\\{lo1(ref u, 7)} \\{lo2(ref u, 7)} \\{hi1(ref u, 3)} \\{hi2(ref u, 3)}\\n")
+	}
+}
+`;
+
+test("min/max reductions read the direction from the accumulator's side", () => {
+	// `if e < acc { acc = e }` and `if acc > e { acc = e }` both keep the
+	// smaller value; `if e > acc` and `if acc < e` keep the larger. The
+	// mirrored min spelling used to be planned as a max.
+	const code = compile_aarch64(MIN_MAX_SPELLINGS);
+	for (const name of ["lo1", "lo2"]) {
+		const body = func_body(code, name);
+		expect(body).toContain("fminnm v2.2d");
+		expect(body).not.toContain("fmaxnm");
+	}
+	for (const name of ["hi1", "hi2"]) {
+		const body = func_body(code, name);
+		expect(body).toContain("fmaxnm v2.2d");
+		expect(body).not.toContain("fminnm");
+	}
+});
+
+test("behavioral: every min/max spelling prints exact results", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	await build_and_check_output(
+		MIN_MAX_SPELLINGS,
+		"neon_min_max_spellings",
+		"1 1 1 1\n3 3 1 1\n",
+		true,
+	);
+});

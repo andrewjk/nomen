@@ -1203,9 +1203,13 @@ function extract_bound(
  * the pre-pass loop-invariant; `elem` must have been pinned by some access.
  */
 
-/** Min/max reduction shape: `if (e < acc) { acc = e }` (or `>`) with both
- *  sides plain float leaves and an empty else arm — the scalar min/max
- *  chain the references' `absz.iter().all(...)` compiles to. */
+/** Min/max reduction shape: `if (e < acc) { acc = e }` (or one of its
+ *  mirrored spellings) with both sides plain float leaves and an empty else
+ *  arm — the scalar min/max chain the references' `absz.iter().all(...)`
+ *  compiles to. The accumulator is the then-branch's target, and the
+ *  direction follows from which side of the compare it sits on:
+ *  `e < acc` / `acc > e` keep the smaller value (min), `e > acc` /
+ *  `acc < e` the larger (max). */
 function min_max_candidate(
 	s: NirStmt & { kind: "if" },
 ): { name: string; op: "min" | "max"; operand: NirExpr } | null {
@@ -1213,16 +1217,22 @@ function min_max_candidate(
 	if (s.cond.kind !== "binary") return null;
 	const cond = s.cond.node as OperationNode;
 	if (cond.op !== "<" && cond.op !== ">") return null;
-	const acc_side = cond.op === "<" ? s.cond.right : s.cond.left;
-	const e_side = cond.op === "<" ? s.cond.left : s.cond.right;
-	if (acc_side.kind !== "leaf" || !acc_side.name) return null;
-	if (e_side.kind !== "leaf" || !e_side.name) return null;
 	if (s.then_branch.length !== 1) return null;
 	const only = s.then_branch[0];
 	if (only.kind !== "assign" || only.operator !== null || only.swap) return null;
-	if (only.target.kind !== "leaf" || only.target.name !== acc_side.name) return null;
-	if (only.rhs.kind !== "leaf" || only.rhs.name !== e_side.name) return null;
-	return { name: acc_side.name, op: cond.op === "<" ? "min" : "max", operand: e_side };
+	if (only.target.kind !== "leaf" || !only.target.name) return null;
+	if (only.rhs.kind !== "leaf" || !only.rhs.name) return null;
+	const { left, right } = s.cond;
+	if (left.kind !== "leaf" || !left.name || right.kind !== "leaf" || !right.name) return null;
+	const acc = only.target.name;
+	const e = only.rhs.name;
+	if (acc === e) return null;
+	let acc_left: boolean;
+	if (left.name === acc && right.name === e) acc_left = true;
+	else if (right.name === acc && left.name === e) acc_left = false;
+	else return null;
+	const keeps_smaller = (cond.op === "<") !== acc_left;
+	return { name: acc, op: keeps_smaller ? "min" : "max", operand: acc_left ? right : left };
 }
 
 /** Exactness gate for min/max reductions: every post-loop read of the
