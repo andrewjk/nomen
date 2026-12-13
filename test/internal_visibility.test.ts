@@ -56,6 +56,7 @@ const library = {
 			},
 		],
 	]),
+	private_functions: new Map(),
 	namespaces: new Map<string, Set<string>>(),
 	dir: TEST_LIB_DIR,
 };
@@ -97,6 +98,7 @@ const hidden_library = {
 			},
 		],
 	]),
+	private_functions: new Map(),
 	namespaces: new Map<string, Set<string>>(),
 	dir: TEST_LIB_DIR,
 };
