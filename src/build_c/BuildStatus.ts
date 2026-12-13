@@ -749,6 +749,16 @@ export default interface BuildStatus {
 		node: import("../nodes/BaseNode.js").default;
 		plan: import("../build_aarch64/neon_plan.js").NeonPlan;
 	};
+	/** Two-level resident nest (neon_plan.plan_resident_nest) being emitted:
+	 *  its middle loop skips the per-iteration load/store groups, and its
+	 *  reduction loops take their register-reading plans from here. */
+	resident_nest?: import("../build_aarch64/neon_plan.js").ResidentNest;
+	/** The resident nest's plans that were emitted in vector form (an
+	 *  emission-time check that no inner loop fell back to memory). */
+	resident_nest_seen?: Set<import("../build_aarch64/neon_plan.js").NeonPlan>;
+	/** Inside a resident nest's outer loop: every `return` first stores the
+	 *  carried registers back to their (caller-visible) buffers. */
+	resident_exit_plan?: import("../build_aarch64/neon_plan.js").NeonPlan;
 	/** Resident-kernel splat hoist: the enclosing loop's builder emits the
 	 *  kernel's splats right after its promotion loads (a promoted scalar
 	 *  operand is loaded there, so a splat emitted any earlier would read

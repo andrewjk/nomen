@@ -7,6 +7,7 @@ import {
 	neon_vectorization_enabled,
 	set_neon_vectorization_enabled,
 } from "../src/build_aarch64/neon_emit";
+import { resident_nest_enabled, set_resident_nest_enabled } from "../src/build_aarch64/neon_plan";
 import { cached_compile } from "./build_cache";
 import { parse_raw } from "./parse_with_imports";
 
@@ -30,7 +31,9 @@ function compile_aarch64(source: string): string {
 		raw: true,
 		audit: true,
 		folder: path.resolve("test", "out", "neon_vector_cache"),
-		extra: neon_vectorization_enabled() ? "neon:on" : "neon:off",
+		extra:
+			(neon_vectorization_enabled() ? "neon:on" : "neon:off") +
+			(resident_nest_enabled() ? "" : ",nest:off"),
 		parse: (s) => parse_raw(s, { arch: "aarch64" }),
 		build: (root, options) => build(root as never, options as never),
 	});
@@ -1719,6 +1722,182 @@ test("behavioral: every min/max spelling prints exact results", async () => {
 		MIN_MAX_SPELLINGS,
 		"neon_min_max_spellings",
 		"1 1 1 1\n3 3 1 1\n",
+		true,
+	);
+});
+
+// --- Resident nest: the lane state stays in v16-v31 across the block loop ---
+
+const RESIDENT_NEST = `
+import System
+
+func esc = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci, int blocks, out int) {
+	if zi.cap == 8 && zr.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		var l = 0
+		var block = 0
+		while block < blocks; block += 1 {
+			var j = 0
+			while j < 2; j += 1 {
+				l = 0
+				while l < 8; l += 1 {
+					const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
+					const float zr1 = d.load_float(l) + cr.load_float(l)
+					zi.store_float(l, zi1)
+					zr.store_float(l, zr1)
+					d.store_float(l, zr1 * zr1 - zi1 * zi1)
+				}
+			}
+			var float min_s = 1000000000000000000000000000000.0
+			l = 0
+			while l < 8; l += 1 {
+				const float s = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+				if s < min_s {
+					min_s = s
+				}
+			}
+			if min_s > 4.0 {
+				return 100
+			}
+			var float max_s = 0.0
+			l = 0
+			while l < 8; l += 1 {
+				const float s2 = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+				if s2 > max_s {
+					max_s = s2
+				}
+			}
+			if max_s > 1000.0 {
+				return 200
+			}
+		}
+		return block
+	}
+	return -1
+}
+
+`;
+
+const RESIDENT_NEST_MAIN = `
+func show = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, int r) {
+	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 {
+		Console.write("\\{r}:")
+		var i = 0
+		while i < 8; i += 1 {
+			Console.write(" \\{zr.load_float(i)},\\{zi.load_float(i)},\\{d.load_float(i)}")
+		}
+		Console.write("\\n")
+	}
+}
+
+func reset = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float base, float step) {
+	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 && cr.cap == 8 {
+		var i = 0
+		while i < 8; i += 1 {
+			zr.store_float(i, 0.0)
+			zi.store_float(i, 0.0)
+			d.store_float(i, 0.0)
+			cr.store_float(i, base + (i as float) * step)
+		}
+	}
+}
+
+pub func main = () {
+	var zr = Buffer<float>()
+	var zi = Buffer<float>()
+	var d = Buffer<float>()
+	var cr = Buffer<float>()
+	zr.alloc_float(8)
+	zi.alloc_float(8)
+	d.alloc_float(8)
+	cr.alloc_float(8)
+	// every lane escapes: the min check returns (the return edge syncs)
+	reset(ref zr, ref zi, ref d, ref cr, 1.0, 0.125)
+	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 1.0, 5))
+	// one lane far out: the max check returns
+	reset(ref zr, ref zi, ref d, ref cr, -0.5, 0.0)
+	cr.store_float(7, 6.0)
+	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.0, 5))
+	// bounded orbits: runs every block and falls through
+	reset(ref zr, ref zi, ref d, ref cr, -0.5, 0.0625)
+	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.125, 3))
+	// resumes from the state the previous call left in memory
+	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.125, 2))
+	// zero blocks: the loop never runs, memory is untouched
+	show(ref zr, ref zi, ref d, esc(ref zr, ref zi, ref d, ref cr, 0.125, 0))
+}
+`;
+
+/** Whether `esc` loads the lane state once, before its block loop (the
+ *  nest), rather than inside it (the one-level kernel). */
+function nested(code: string): boolean {
+	const body = func_body(code, "esc");
+	const load = body.indexOf("ldr q16,");
+	const rot = body.search(/\n\S*while_\d+_rot:\n/);
+	expect(load).toBeGreaterThan(-1);
+	expect(rot).toBeGreaterThan(-1);
+	return load < rot;
+}
+
+test("resident nest keeps the lane state across the block loop", () => {
+	const code = compile_aarch64(RESIDENT_NEST + "pub func main = () {}\n");
+	expect(nested(code)).toBe(true);
+	const body = func_body(code, "esc");
+	// One load group (before the block loop) ...
+	expect(body.match(/ldr q16,/g)?.length).toBe(1);
+	// ... and the store group on each exit edge: the two returns and the
+	// fall-through after the loop. Read-only cr is never written back.
+	expect(body.match(/str q27, \[x\d+, #48\]/g)?.length).toBe(3);
+	expect(body).not.toMatch(/str q2[89]|str q3[01]/);
+	// The reductions read the registers (no memory, no counted loop) and
+	// fold the four groups pairwise.
+	expect(body).toContain("fmul v15.2d, v20.2d, v20.2d");
+	expect(body).toContain("fminnm v1.2d, v4.2d, v5.2d");
+	expect(body).toContain("fmaxnm v1.2d, v4.2d, v5.2d");
+	expect(body).not.toContain(".Lneon_");
+});
+
+test("resident nest kill switch restores the one-level kernel", () => {
+	set_resident_nest_enabled(false);
+	try {
+		const code = compile_aarch64(RESIDENT_NEST + "pub func main = () {}\n");
+		expect(nested(code)).toBe(false);
+		expect(func_body(code, "esc")).toContain(".Lneon_");
+	} finally {
+		set_resident_nest_enabled(true);
+	}
+});
+
+test("resident nest refuses outer bodies that could touch the lane registers", () => {
+	const variants = [
+		// a float written ahead of the kernel loop is live across its splats
+		RESIDENT_NEST.replace("\t\t\tvar j = 0\n", "\t\t\tvar float t = 0.5\n\t\t\tvar j = 0\n"),
+		// a reduction operand with a scalar would take a splat register
+		RESIDENT_NEST.replace(
+			"const float s = zr.load_float(l) * zr.load_float(l)",
+			"const float s = zr.load_float(l) * ci",
+		),
+		// a reduction loop that also stores
+		RESIDENT_NEST.replace(
+			"\t\t\t\tif s2 > max_s {",
+			"\t\t\t\tzr.store_float(l, s2)\n\t\t\t\tif s2 > max_s {",
+		),
+		// an exit that does more than return
+		RESIDENT_NEST.replace("\t\t\t\treturn 200\n", "\t\t\t\tblock = 0\n\t\t\t\treturn 200\n"),
+		// a float expression after the kernel loop (tree temps are v16+)
+		RESIDENT_NEST.replace("\t\t\tvar float max_s = 0.0\n", "\t\t\tvar float max_s = ci * ci\n"),
+	];
+	for (const src of variants) {
+		expect(src).not.toBe(RESIDENT_NEST);
+		expect(nested(compile_aarch64(src + "pub func main = () {}\n"))).toBe(false);
+	}
+});
+
+test("behavioral: resident nest syncs memory on every exit", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	await build_and_check_output(
+		RESIDENT_NEST + RESIDENT_NEST_MAIN,
+		"neon_resident_nest",
+		"100: 1.0,3.0,-8.0 1.390625,3.25,-8.628662109375 1.8125,3.5,-8.96484375 2.265625,3.75,-8.929443359375 2.75,4.0,-8.4375 3.265625,4.25,-7.398193359375 3.8125,4.5,-5.71484375 4.390625,4.75,-3.284912109375\n200: -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 42.0,0.0,1764.0\n3: -0.36026002044461125,0.0364742741109324,0.12845690965883227 -0.33209263256473404,0.05660116734848032,0.10708182445856478 -0.29661133619040425,0.07050220773760266,0.08300772346078093 -0.25657970814565934,0.08009885008439885,0.059417320847268716 -0.2136053037600677,0.08727271406636392,0.038010699173921476 -0.16832321831716873,0.09369922595934962,0.01955316087926799 -0.12058367055711078,0.10078772625340082,0.0043822558416953625 -0.06966627697883841,0.10969570299137185,-0.007179757106679036\n2: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n0: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n",
 		true,
 	);
 });

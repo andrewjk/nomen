@@ -167,8 +167,11 @@ export default function build_while_loop_node(
 		);
 		// Field-pair SLP (ASM_PLAN_4): a pair hosting v8 (the NEON
 		// accumulator) makes the vector plan unsafe for this loop — drop
-		// it and emit the scalar loop.
-		if (vector && status.slp_pair_vregs?.has("v8")) {
+		// it and emit the scalar loop. Resident plans never touch v8 (the
+		// straight-line peel and reductions keep to v0-v5/v9-v15 and their
+		// carried registers) and must not be dropped: their state lives in
+		// v-registers, so a scalar loop would read and write stale memory.
+		if (vector && !vector.resident && status.slp_pair_vregs?.has("v8")) {
 			vector = null;
 		}
 	}

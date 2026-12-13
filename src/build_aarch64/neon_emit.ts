@@ -602,20 +602,7 @@ function emit_lane_stmt(
 		// fadd/fmul; integer `+` rides `add` (wrap-exact).
 		emit_lane_expr(lane.operand, status, plan, buffer_regs, shifted_regs, idx, 0, "v0", splats);
 		const acc = acc_regs.get(lane.name) ?? "v2";
-		// Min/max ride FMINNM/FMAXNM (minNum semantics: NaN operands are
-		// suppressed exactly like the scalar `<`/`>` compare skips them);
-		// the ±0-sign difference is unobservable under the planner's
-		// comparison-only-use gate.
-		const mn =
-			lane.op === "min"
-				? "fminnm"
-				: lane.op === "max"
-					? "fmaxnm"
-					: lane.op === "+"
-						? plan.elem.float
-							? "fadd"
-							: "add"
-						: "fmul";
+		const mn = reduction_mnemonic(lane, plan);
 		emit_asm(
 			status,
 			`${mn} ${acc}.${plan.elem.arr}, ${acc}.${plan.elem.arr}, v0.${plan.elem.arr}\n`,
@@ -680,6 +667,139 @@ function materialize_splats(plan: NeonPlan, status: BuildStatus): Map<string, st
 	return splats;
 }
 
+/** Splat each accumulator's loop-entry value into v2/v3. */
+function emit_reduction_inits(plan: NeonPlan, status: BuildStatus): Map<string, string> {
+	const acc_regs = new Map<string, string>();
+	plan.reductions.forEach((r, i) => {
+		const reg = REDUCTION_REGS[i] ?? "v2";
+		if (plan.elem.float) {
+			build_float_operand(r.init_node, "d0", status);
+			emit_asm(status, `dup ${reg}.2d, v0.d[0]\n`);
+		} else {
+			build_node(r.init_node, status);
+			ensure_newline(status);
+			emit_asm(status, `dup ${reg}.${plan.elem.arr}, ${plan.elem.arr === "2d" ? "x0" : "w0"}\n`);
+		}
+		acc_regs.set(r.name, reg);
+	});
+	return acc_regs;
+}
+
+function emit_reduction_combines(
+	plan: NeonPlan,
+	acc_regs: Map<string, string>,
+	status: BuildStatus,
+): void {
+	// Horizontal-combine each accumulator into its scalar and store — the
+	// scalar tail continues from the combined value. Floats: FADDP (pair) or
+	// the scalar FMUL element form. Integer `+` is wrap-exact under any
+	// association, so no opt-in is needed: `.2d` combines with ADDP
+	// (scalar), `.4s` with ADDV (add-across). The combined bits route
+	// through x0 so `emit_var_store` can resolve slots, promoted x-regs or
+	// promoted d-regs (float accumulators store directly from d0 — they can
+	// only be slots or d-promoted).
+	for (const r of plan.reductions) {
+		const reg = acc_regs.get(r.name) ?? "v2";
+		if (plan.elem.float) {
+			if (r.op === "+") {
+				emit_asm(status, `faddp d0, ${reg}.2d\n`);
+			} else if (r.op === "min" || r.op === "max") {
+				// Scalar minNum/maxNum across the two lanes — one rounding-free
+				// combine (no accumulation order to preserve). The scalar
+				// two-source form takes scalar registers, so the high lane
+				// moves into a scratch d first.
+				const mn = r.op === "min" ? "fminnm" : "fmaxnm";
+				emit_asm(status, `mov d1, ${reg}.d[1]\n`);
+				emit_asm(status, `${mn} d0, d${reg.slice(1)}, d1\n`);
+			} else {
+				emit_asm(status, `fmul d0, ${reg}.d[0], ${reg}.d[1]\n`);
+			}
+			emit_var_store(status, "d0", r.name, 8);
+		} else if (plan.elem.arr === "2d") {
+			emit_asm(status, `addp d0, ${reg}.2d\n`);
+			emit_asm(status, `fmov x0, d0\n`);
+			emit_var_store(status, "x0", r.name, 8);
+		} else {
+			emit_asm(status, `addv s0, ${reg}.4s\n`);
+			emit_asm(status, `fmov w0, s0\n`);
+			emit_var_store(status, "x0", r.name, 4);
+		}
+	}
+}
+
+/** The vector accumulate mnemonic for a reduction op. */
+function reduction_mnemonic(op: NeonLaneStmt & { kind: "reduction" }, plan: NeonPlan): string {
+	// Min/max ride FMINNM/FMAXNM (minNum semantics: NaN operands are
+	// suppressed exactly like the scalar `<`/`>` compare skips them);
+	// the ±0-sign difference is unobservable under the planner's
+	// comparison-only-use gate.
+	return op.op === "min"
+		? "fminnm"
+		: op.op === "max"
+			? "fmaxnm"
+			: op.op === "+"
+				? plan.elem.float
+					? "fadd"
+					: "add"
+				: "fmul";
+}
+
+/**
+ * A resident nest's lane reduction (see plan_resident_nest): the four
+ * groups straight-line, every load a read of the carried v-registers (no
+ * memory, no pointer pins, no counted loop). The groups fold as a tree
+ * — exact, because the planner admits only reductions that are
+ * associative and commutative bit-for-bit (FMINNM/FMAXNM, and wrap-exact
+ * integer `+`; float `+`/`*` need fast_math, which it refuses); the planner bounds
+ * the loop at exactly the carried width, so no scalar tail remains and the
+ * induction lands on the bound.
+ */
+/** Per-group operand registers of a resident reduction (clear of the
+ *  v2/v3 accumulators and the v11-v15 operand slots). */
+const RESIDENT_GROUP_REGS = ["v0", "v1", "v4", "v5"];
+
+function emit_resident_reduction(plan: NeonPlan, status: BuildStatus): void {
+	const acc_regs = emit_reduction_inits(plan, status);
+	const defs = new Map<string, NeonLaneExpr>();
+	for (const lane of plan.lanes) {
+		if (lane.kind === "temp_def") defs.set(lane.name, lane.value);
+	}
+	const none = new Map<string, string>();
+	const arr = plan.elem.arr;
+	for (const lane of plan.lanes) {
+		if (lane.kind !== "reduction") continue; // temps are inlined
+		// Each group's operand lands in its own register (the evaluation
+		// only writes its target and the v11-v15 operand slots), then a
+		// pairwise tree folds them into the accumulator: two independent
+		// chains instead of one serial chain of four.
+		const r = [0, 1, 2, 3].map((g) =>
+			emit_peel_expr(
+				lane.operand,
+				status,
+				plan,
+				none,
+				none,
+				g,
+				RESIDENT_GROUP_REGS[g],
+				0,
+				none,
+				new Map(),
+				defs,
+				new Map(),
+			),
+		);
+		const mn = reduction_mnemonic(lane, plan);
+		const acc = acc_regs.get(lane.name) ?? "v2";
+		emit_asm(status, `${mn} v0.${arr}, ${r[0]}.${arr}, ${r[1]}.${arr}\n`);
+		emit_asm(status, `${mn} v1.${arr}, ${r[2]}.${arr}, ${r[3]}.${arr}\n`);
+		emit_asm(status, `${mn} v0.${arr}, v0.${arr}, v1.${arr}\n`);
+		emit_asm(status, `${mn} ${acc}.${arr}, ${acc}.${arr}, v0.${arr}\n`);
+	}
+	emit_reduction_combines(plan, acc_regs, status);
+	emit_asm(status, `mov x0, #${4 * plan.elem.group_elems}\n`);
+	emit_var_store(status, "x0", plan.induction, 8);
+}
+
 /**
  * Emit the vector loop for `plan` into `status.code`. Returns true (the
  * caller then emits the scalar loop as the tail). Assumes the planner
@@ -702,8 +822,15 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	const saved_d0 = status.float_result_in_d0;
 	status.float_result_in_d0 = false;
 	const shift = plan.elem.shift;
+	status.resident_nest_seen?.add(plan);
 
 	ensure_newline(status);
+
+	if (plan.resident && plan.reductions.length > 0) {
+		emit_resident_reduction(plan, status);
+		status.float_result_in_d0 = saved_d0;
+		return "complete";
+	}
 
 	// Preheader: pin one data pointer per Buffer (emit_buffer_struct_addr
 	// targets x9, so these come before the limit lands there).
@@ -752,19 +879,7 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	}
 
 	// Preheader: splat each accumulator's loop-entry value into v2/v3.
-	const acc_regs = new Map<string, string>();
-	plan.reductions.forEach((r, i) => {
-		const reg = REDUCTION_REGS[i] ?? "v2";
-		if (plan.elem.float) {
-			build_float_operand(r.init_node, "d0", status);
-			emit_asm(status, `dup ${reg}.2d, v0.d[0]\n`);
-		} else {
-			build_node(r.init_node, status);
-			ensure_newline(status);
-			emit_asm(status, `dup ${reg}.${plan.elem.arr}, ${plan.elem.arr === "2d" ? "x0" : "w0"}\n`);
-		}
-		acc_regs.set(r.name, reg);
-	});
+	const acc_regs = emit_reduction_inits(plan, status);
 
 	// Resident kernels with hoisted splats had them materialized once in
 	// the enclosing loop's preheader (emit_resident_preheader).
@@ -832,41 +947,7 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	emit_asm(status, `b ${label}\n`);
 	emit_asm(status, `${label}_end:\n`);
 
-	// Horizontal-combine each accumulator into its scalar and store — the
-	// scalar tail continues from the combined value. Floats: FADDP (pair) or
-	// the scalar FMUL element form. Integer `+` is wrap-exact under any
-	// association, so no opt-in is needed: `.2d` combines with ADDP
-	// (scalar), `.4s` with ADDV (add-across). The combined bits route
-	// through x0 so `emit_var_store` can resolve slots, promoted x-regs or
-	// promoted d-regs (float accumulators store directly from d0 — they can
-	// only be slots or d-promoted).
-	for (const r of plan.reductions) {
-		const reg = acc_regs.get(r.name) ?? "v2";
-		if (plan.elem.float) {
-			if (r.op === "+") {
-				emit_asm(status, `faddp d0, ${reg}.2d\n`);
-			} else if (r.op === "min" || r.op === "max") {
-				// Scalar minNum/maxNum across the two lanes — one rounding-free
-				// combine (no accumulation order to preserve). The scalar
-				// two-source form takes scalar registers, so the high lane
-				// moves into a scratch d first.
-				const mn = r.op === "min" ? "fminnm" : "fmaxnm";
-				emit_asm(status, `mov d1, ${reg}.d[1]\n`);
-				emit_asm(status, `${mn} d0, d${reg.slice(1)}, d1\n`);
-			} else {
-				emit_asm(status, `fmul d0, ${reg}.d[0], ${reg}.d[1]\n`);
-			}
-			emit_var_store(status, "d0", r.name, 8);
-		} else if (plan.elem.arr === "2d") {
-			emit_asm(status, `addp d0, ${reg}.2d\n`);
-			emit_asm(status, `fmov x0, d0\n`);
-			emit_var_store(status, "x0", r.name, 8);
-		} else {
-			emit_asm(status, `addv s0, ${reg}.4s\n`);
-			emit_asm(status, `fmov w0, s0\n`);
-			emit_var_store(status, "x0", r.name, 4);
-		}
-	}
+	emit_reduction_combines(plan, acc_regs, status);
 
 	// Sync the induction: the scalar tail resumes at the vector loop's exit
 	// counter (group units → element index). (int = 8-byte slot / x-reg.)
