@@ -4750,7 +4750,8 @@ function evaluate_range_const(node: any): number | undefined {
 				case "*":
 					return left * right;
 				case "/":
-					return Math.floor(left / right);
+					// Integer division truncates toward zero, like C (-7 / 2 is -3).
+					return right === 0 ? undefined : Math.trunc(left / right);
 			}
 		}
 	}

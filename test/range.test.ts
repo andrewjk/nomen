@@ -93,6 +93,18 @@ Console.write("\\{x.at(0)}\\{x.at(1)}\\{x.at(2)}")
 `;
 		await build_and_check_output(input, "range_as_array", "123");
 	});
+
+	test("constant range bounds divide toward zero", async () => {
+		// -7 / 2 is -3 (truncation, like C), not -4 (floor)
+		const input = `
+const x = (-7 / 2)..(7 / -2 + 5)
+Console.write("\\{x.length} ")
+for v of x {
+  Console.write("\\{v} ")
+}
+`;
+		await build_and_check_output(input, "range_const_div_trunc", "5 -3 -2 -1 0 1 ");
+	});
 });
 
 // ERRORS
