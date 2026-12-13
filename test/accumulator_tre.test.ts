@@ -189,10 +189,62 @@ func g = (int n, out int) {
 }`,
 			"g",
 		],
+		// the commuted operand reads a global the recursion writes: it must be
+		// read after the call returns, not before the loop runs the call's work
+		[
+			`var counter = 0
+func g = (int n, out int) {
+	counter = counter + 1
+	if n == 0 { return 0 }
+	return g(n - 1) + counter
+}`,
+			"g",
+		],
+		// the tail call's argument reads a global the left call writes
+		[
+			`var bump = 0
+func g = (int n, out int) {
+	bump = bump + 1
+	if n <= 0 { return 1 }
+	return g(n - 1) + g(n - 2 - bump)
+}`,
+			"g",
+		],
 	];
 	for (const [src, name] of refused) {
 		expect(accumulator_tre(func(src, name)), src).toBeNull();
 	}
+});
+
+test("accumulator tre -- globals keep the recursion's results", async () => {
+	await build_and_check_output(
+		`
+import System
+
+var counter = 0
+func f = (int n, out int) {
+	counter = counter + 1
+	if n == 0 {
+		return 0
+	}
+	return f(n - 1) + counter
+}
+var bump = 0
+func h = (int n, out int) {
+	bump = bump + 1
+	if n <= 0 {
+		return 1
+	}
+	return h(n - 1) + h(n - 2 - bump)
+}
+pub func main = () {
+	Console.write_line("\\{f(3)} \\{h(12)} \\{bump}")
+}
+`,
+		"accumulator_tre_globals",
+		"12 38 75\n",
+		true,
+	);
 });
 
 test("accumulator tre -- kill switch", () => {

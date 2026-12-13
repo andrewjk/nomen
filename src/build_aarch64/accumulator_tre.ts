@@ -195,6 +195,18 @@ function call_ok(c: FunctionCallNode, s: Scan): boolean {
 	return c.params.every((a) => expr_ok(a, s));
 }
 
+/**
+ * A name the rewrite may read or write: a parameter, a local declared earlier
+ * in the function, or a literal. Never a file-scope global: the rewrite moves
+ * the commuted operand and the tail call's argument temps across the left
+ * call's work, which is only order-safe for values no call can change.
+ */
+function local_name(name: string, s: Scan): boolean {
+	if (s.params.has(name) || s.declared.has(name)) return true;
+	if (is_int_literal(name)) return true;
+	return name === "true" || name === "false" || name.startsWith("'");
+}
+
 function expr_ok(n: BaseNode | undefined, s: Scan): boolean {
 	if (!n || n.is_moved || !allocations_ok(n, s)) return false;
 	switch (n.node_type) {
@@ -204,6 +216,7 @@ function expr_ok(n: BaseNode | undefined, s: Scan): boolean {
 			const v = n as ValueNode;
 			if (typeof v.value !== "string" || v.is_struct_zero || v.qualifier) return false;
 			if (v.value.startsWith("_tre_")) return false;
+			if (!local_name(v.value, s)) return false;
 			return is_scalar(v.type);
 		}
 		case "op": {
@@ -231,6 +244,8 @@ function stmts_ok(list: BaseNode[], s: Scan): boolean {
 				const left = a.left_value;
 				if (a.swap || !allocations_ok(a, s) || left.node_type !== "value") return false;
 				if (!is_scalar((left as ValueNode).type)) return false;
+				const target = (left as ValueNode).value;
+				if (typeof target !== "string" || !local_name(target, s)) return false;
 				if (a.operator && !SAFE_OPS.has(a.operator)) return false;
 				if (!expr_ok(a.right_value, s)) return false;
 				break;
