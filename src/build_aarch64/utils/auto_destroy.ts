@@ -26,7 +26,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
-import { emit_free, emit_strdup } from "./audit.ts";
+import { emit_free, emit_heap_free, emit_strdup } from "./audit.ts";
 import { emit_asm } from "./code_buffer.ts";
 import { allocate_stack_space, share_scalar_reserve } from "./stack_var.ts";
 import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts";
@@ -2302,7 +2302,9 @@ export function emit_field_destroys(
 					`bl ${resolve_struct_name(field_struct.name, field.type.type_args, status)}_destroy\n`,
 				);
 				emit_asm(status, `ldr x0, [sp], #16\n`);
-				emit_free(status);
+				// A Box wrapper (the only class) is always malloc'd by its
+				// constructor or clone: free it directly.
+				emit_heap_free(status);
 				emit_asm(status, `${skip_label}:\n`);
 			} else {
 				// Call the nested struct's OWN destroy if it has one (an explicit

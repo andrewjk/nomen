@@ -83,7 +83,7 @@ import { reset_string_counter as reset_value_string_counter } from "./build_aarc
 import { reset_label_counter as reset_while_label_counter } from "./build_aarch64/build_while_loop_node.ts";
 import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
-import { emit_malloc } from "./build_aarch64/utils/audit.ts";
+import { emit_malloc, HEAP_FREE_SYMBOL } from "./build_aarch64/utils/audit.ts";
 import { companion_function_label, generate_companion } from "./build_aarch64/utils/c_companion.ts";
 import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
 import { scan_heap_returning_functions } from "./build_aarch64/utils/scan_heap_returns.ts";
@@ -1095,7 +1095,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 					.replace(/^(\s*)bl _calloc\b/gm, "$1bl _nomen_calloc_wrap")
 					.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc_wrap")
 					.replace(/^(\s*)bl _strdup\b/gm, "$1bl _nomen_strdup_wrap")
-					.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free_wrap"),
+					.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free_wrap")
+					.replace(HEAP_FREE_CALL_RE, "$1bl _nomen_free_wrap"),
 			);
 		} else {
 			// Every free/realloc skips the shared empty-string buffer
@@ -1105,7 +1106,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			asm = split_lines(
 				join_lines(asm)
 					.replace(/^(\s*)bl _free\b/gm, "$1bl _nomen_free")
-					.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc"),
+					.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc")
+					// A heap-only free (a Box wrapper: emit_heap_free) needs
+					// neither check — it calls free itself.
+					.replace(HEAP_FREE_CALL_RE, "$1bl _free"),
 			);
 		}
 		// Validate the final assembly (lift it into structured form and check
@@ -1539,6 +1543,9 @@ export const C_EMPTY_STRING_RUNTIME =
 	`\t\treturn q;\n\t}\n` +
 	`\treturn (realloc)(p, n);\n}\n` +
 	`#endif\n`;
+
+/** A heap-only free call (emit_heap_free's placeholder symbol). */
+const HEAP_FREE_CALL_RE = new RegExp(`^(\\s*)bl ${HEAP_FREE_SYMBOL}\\b`, "gm");
 
 /** The aarch64 (Mach-O) twin of C_EMPTY_STRING_RUNTIME: the shared buffer
  *  and the `_nomen_free` / `_nomen_realloc` helpers every `bl _free` /

@@ -1620,10 +1620,15 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 			// is not required (and is in fact spelled `var`). On a class the
 			// declaration still gates: only `mv` fields are owned.
 			const field_is_owned = field.declaration === "mv" || node.is_owning === true;
+			// A Box wrapper (the only class) is always malloc'd by its
+			// constructor or clone, never the empty-string buffer or a
+			// literal: the parenthesized `(free)` skips route_c_frees'
+			// nomen_free checks. Audit builds keep `free(` for the wrapper.
+			const free_fn = status.audit ? "free" : "(free)";
 			if (field_has_destroy) {
 				status.code += `if (self->${field.name}) {\n`;
 				status.code += `${field_struct.name}_destroy(self->${field.name});\n`;
-				status.code += `free(self->${field.name});\n`;
+				status.code += `${free_fn}(self->${field.name});\n`;
 				status.code += `}\n`;
 			} else if (field_is_owned) {
 				// Always null-guard: a Buffer slot's zeroed bytes (grow/move_T
@@ -1632,7 +1637,7 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 				// guard keeps Dog_destroy(0) from dereferencing.
 				status.code += `if (self->${field.name}) {\n`;
 				status.code += `${field_struct.name}_destroy(self->${field.name});\n`;
-				status.code += `free(self->${field.name});\n`;
+				status.code += `${free_fn}(self->${field.name});\n`;
 				status.code += `}\n`;
 			}
 		} else if (field_struct.functions.find((f) => f.name === "#destroy")) {

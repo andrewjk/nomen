@@ -10,6 +10,25 @@ export function emit_free(status: BuildStatus) {
 }
 
 /**
+ * The symbol a heap-only free is emitted as outside audit builds. Every
+ * `bl _free` is rewritten to `bl _nomen_free`, which skips the shared empty
+ * string buffer and returned literals (build.ts); a pointer that only ever
+ * comes from malloc — a `Box<T>` wrapper — needs neither check, so its free
+ * is emitted under this name and rewritten to a plain `bl _free` after that
+ * pass (see build.ts).
+ */
+export const HEAP_FREE_SYMBOL = "_nomen_heap_free";
+
+/**
+ * Free a pointer that is always a malloc'd block (never a string, never the
+ * empty buffer or a literal): a direct `free`, skipping `_nomen_free`'s
+ * checks. Audit builds count it through the wrapper like any other free.
+ */
+export function emit_heap_free(status: BuildStatus) {
+	emit_asm(status, status.audit ? "bl _nomen_free_wrap\n" : `bl ${HEAP_FREE_SYMBOL}\n`);
+}
+
+/**
  * Heap-copy the fat string in (x0=ptr, x1=len), leaving the owned copy's
  * pair in (x0, x1). Length-based (malloc + memcpy + NUL terminator), not
  * strdup: strings are byte arrays and may hold NUL bytes, which strdup
