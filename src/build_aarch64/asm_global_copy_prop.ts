@@ -117,8 +117,12 @@ function step(
 			let changed = false;
 			const mv = mov_copy_operands(instr);
 			for (const r of reads_of(instr)) {
-				const src = copies.get(r.reg);
-				if (src === undefined || !is_xfam(r.reg)) continue;
+				if (!is_xfam(r.reg)) continue;
+				// Copies are x-to-x (all 64 bits equal), so a w read of the
+				// destination takes the source's w view.
+				const x_src = r.reg[0] === "w" ? copies.get(`x${r.reg.slice(1)}`) : undefined;
+				const src = x_src !== undefined ? `w${x_src.slice(1)}` : copies.get(r.reg);
+				if (src === undefined) continue;
 				// `mov xS, xD` with D == S stays (no self move).
 				if (mv && mv.dst === src) continue;
 				if (r.operand.kind === "reg") r.operand.name = src;

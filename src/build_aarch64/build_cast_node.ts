@@ -1,6 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
-import { is_float_type } from "../built_in_types.ts";
+import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import { CASE_CAST_PANIC_MESSAGE } from "../check/utils/case_enum.ts";
 import CastNode from "../nodes/CastNode.ts";
 import build_node from "./build_node.ts";
@@ -150,8 +150,13 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		// not the raw d0: any call between the value's production and this
 		// cast leaves d0 holding something else (a stored float's `as int`
 		// printed 0 for 100.0).
+		// `fcvtzs` truncates toward zero and saturates at the 64-bit signed
+		// range (NaN is 0) — SPEC "Cast Operator" — and the result then
+		// narrows to a sub-word target like an int cast (`300.7 as uint8`
+		// is 44).
 		emit_asm(status, `fmov d0, x0\n`);
 		emit_asm(status, `fcvtzs x0, d0\n`);
+		emit_narrow_to(to, status);
 		emit_asm(status, `fmov d0, x0\n`);
 		return;
 	}
@@ -165,35 +170,80 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		return;
 	}
 
-	if (from === to || (fs === ts && !is_from_float)) {
+	// float → float is a bit no-op (every float rides as a double); a
+	// same-width int cast still re-canonicalizes below when the signedness
+	// flips (`int32` ↔ `uint32`).
+	if (from === to || is_from_float) {
 		return;
 	}
 
 	if (ts > fs) {
 		if (from === "bool" || from === "int8" || from === "uint8" || from === "char") {
 			if (from === "int8") {
-				emit_asm(status, `sxtb x0, x0\n`);
+				emit_asm(status, `sxtb x0, w0\n`);
 			} else {
 				// bool, uint8, char: zero-extend (char is an unsigned code point).
 				emit_asm(status, `and x0, x0, #0xFF\n`);
 			}
 		} else if (from === "int16") {
-			emit_asm(status, `sxth x0, x0\n`);
+			emit_asm(status, `sxth x0, w0\n`);
 		} else if (from === "uint16") {
 			emit_asm(status, `and x0, x0, #0xFFFF\n`);
 		} else if (from === "int32" || from === "int") {
-			emit_asm(status, `sxtw x0, x0\n`);
+			emit_asm(status, `sxtw x0, w0\n`);
 		} else if (from === "uint32" || from === "uint") {
 			emit_asm(status, `and x0, x0, #0xFFFFFFFF\n`);
 		}
-	} else if (ts < fs) {
-		if (to === "bool" || to === "int8" || to === "uint8" || to === "char") {
-			emit_asm(status, `and x0, x0, #0xFF\n`);
-		} else if (to === "int16" || to === "uint16") {
-			emit_asm(status, `and x0, x0, #0xFFFF\n`);
-		} else if (to === "int32" || to === "uint32") {
-			emit_asm(status, `and x0, x0, #0xFFFFFFFF\n`);
+		// The source now holds its exact 64-bit value. Widening keeps it in
+		// range of the target — except a negative signed source into a
+		// wider UNSIGNED sub-word target (`-1 as int8 as uint16` is 65535).
+		if (is_signed_int(from) && !is_signed_int(to)) {
+			emit_narrow_to(to, status);
 		}
+	} else {
+		// Narrowing, or a same-width signedness change (`int32` ↔ `uint32`):
+		// re-canonicalize to the TARGET's register form. Sub-word values ride
+		// x registers sign-extended when signed (the `ldrsw`/`ldrsh`/`ldrsb`
+		// loads, `emit_sized_wrap`) and zero-extended when unsigned, and the
+		// 64-bit `sdiv`/`cmp` consumers rely on it: a zero-extending mask for
+		// a signed target made `(3000000005 as int32) % 7` 2 instead of -2.
+		emit_narrow_to(to, status);
+	}
+}
+
+/** Whether `type` is a signed integer type (int, int8..int64). */
+function is_signed_int(type: string): boolean {
+	const info = get_built_in_type(type);
+	return !!info && info.kind === "int" && info.signed;
+}
+
+/**
+ * Bring x0 to `type`'s canonical register form when `type` is a sub-word
+ * integer (or char/bool storage): sign-extend from the target width for
+ * signed types, zero-extend for unsigned ones. 64-bit targets keep x0.
+ */
+function emit_narrow_to(type: string, status: BuildStatus) {
+	switch (type) {
+		case "int8":
+			emit_asm(status, `sxtb x0, w0\n`);
+			break;
+		case "int16":
+			emit_asm(status, `sxth x0, w0\n`);
+			break;
+		case "int32":
+			emit_asm(status, `sxtw x0, w0\n`);
+			break;
+		case "uint8":
+		case "char":
+		case "bool":
+			emit_asm(status, `and x0, x0, #0xFF\n`);
+			break;
+		case "uint16":
+			emit_asm(status, `and x0, x0, #0xFFFF\n`);
+			break;
+		case "uint32":
+			emit_asm(status, `and x0, x0, #0xFFFFFFFF\n`);
+			break;
 	}
 }
 

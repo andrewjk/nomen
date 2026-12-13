@@ -476,8 +476,21 @@ export function coalesce_copies_lines(input: string[]): string[] {
 		const roundtrip = render(instr, indent) === text;
 		if (!has_writeback_mem(instr) && !has_substitution_conflict(instr, defs) && roundtrip) {
 			for (const r of reads) {
-				const copy = copies.get(r.reg);
-				if (!copy || !is_xfam(r.reg)) continue;
+				if (!is_xfam(r.reg)) continue;
+				let copy = copies.get(r.reg);
+				let new_name = copy?.src;
+				if (!copy && r.reg[0] === "w") {
+					// A w read of an x copy: xD == xS (all 64 bits) makes
+					// wD == wS, so the read takes the source's w view. (A
+					// copy recorded on the w names never serves an x read —
+					// it says nothing about the upper half.)
+					const x_copy = copies.get(`x${r.reg.slice(1)}`);
+					if (x_copy && /^x\d+$/.test(x_copy.src)) {
+						copy = x_copy;
+						new_name = `w${x_copy.src.slice(1)}`;
+					}
+				}
+				if (!copy || new_name === undefined) continue;
 				// Never rewrite a mv's own source into a self-mv
 				// (`mov x0, x19` with x0==x19 would become the no-op
 				// `mov x0, x0`); the explicit deferral shape stays.
@@ -485,11 +498,10 @@ export function coalesce_copies_lines(input: string[]): string[] {
 					op === "mov" &&
 					instr.operands[0].kind === "reg" &&
 					r.operand.kind === "reg" &&
-					instr.operands[0].name === copy.src
+					instr.operands[0].name === new_name
 				) {
 					continue;
 				}
-				const new_name = copy.src;
 				if (r.operand.kind === "reg") {
 					r.operand.name = new_name;
 					changed = true;
@@ -629,8 +641,12 @@ export function coalesce_copies_lines(input: string[]): string[] {
 					if (!defined.has(`x${a}`)) live.add(`x${a}`);
 					if (!defined.has(`d${a}`)) live.add(`d${a}`);
 				}
-				for (let a = 0; a <= 17; a++) defined.add(`x${a}`);
+				for (let a = 0; a <= 17; a++) {
+					defined.add(`x${a}`);
+					defined.add(`w${a}`);
+				}
 				defined.add("x30");
+				defined.add("w30");
 				for (let a = 0; a <= 7; a++) defined.add(`d${a}`);
 				continue;
 			}
@@ -680,7 +696,14 @@ export function coalesce_copies_lines(input: string[]): string[] {
 			for (const r of reads_of(instr)) {
 				if (!defined.has(r.reg)) live.add(r.reg);
 			}
-			for (const d of exact_defs(instr)) defined.add(d);
+			// A whole-register write defines both views (see the backward
+			// transfer below); a partial write (movk, bfi) only its own.
+			const partial = PARTIAL_WRITE_OPS.has(op);
+			for (const d of exact_defs(instr)) {
+				defined.add(d);
+				const sib = sibling_reg(d);
+				if (sib && !partial) defined.add(sib);
+			}
 		}
 		return live;
 	};
@@ -797,18 +820,36 @@ export function coalesce_copies_lines(input: string[]): string[] {
 
 		if (flagged_movs.has(i)) {
 			const t = mov_copy_operands(instr);
-			if (t && /^x\d+$/.test(t.dst) && !live.has(t.dst) && !tainted.has(t.dst)) {
+			// Both views: a `w` read of the destination below (`str w1`)
+			// still needs the copy — it lives in the set under its w name.
+			const t_sib = t ? sibling_reg(t.dst) : null;
+			if (
+				t &&
+				t_sib &&
+				/^x\d+$/.test(t.dst) &&
+				!live.has(t.dst) &&
+				!tainted.has(t.dst) &&
+				!live.has(t_sib) &&
+				!tainted.has(t_sib)
+			) {
 				out[i] = null;
 				continue;
 			}
 		}
 
 		// Backward transfer: defs first (def-and-read keeps the need alive).
+		// A whole-register write of either view satisfies reads of both
+		// (a w write zero-extends into the x view), so it ends the
+		// sibling's liveness too; a partial write (movk, bfi) keeps it.
+		const partial = PARTIAL_WRITE_OPS.has(instr.op);
 		for (const d of exact_defs(instr)) {
 			live.delete(d);
 			tainted.delete(d);
 			const sib = sibling_reg(d);
-			if (sib) tainted.delete(sib);
+			if (sib) {
+				tainted.delete(sib);
+				if (!partial) live.delete(sib);
+			}
 		}
 		for (const r of reads_of(instr)) {
 			live.add(r.reg);
@@ -820,6 +861,10 @@ export function coalesce_copies_lines(input: string[]): string[] {
 
 	return out.map((l) => l ?? "");
 }
+
+/** Writes that keep the destination's other bits (the old value flows
+ *  through), so they don't end a sibling view's liveness. */
+const PARTIAL_WRITE_OPS = new Set(["movk", "bfi", "bfxil", "bfm", "ins"]);
 
 /** Substitution is skipped on instructions where a register appears BOTH
  *  as a leading def and as a memory base/offset — rewriting the shared

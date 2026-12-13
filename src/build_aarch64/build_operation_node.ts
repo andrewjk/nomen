@@ -14,6 +14,7 @@ import {
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
 import {
+	get_built_in_type,
 	is_float_type as name_is_float_type,
 	is_scalar_type,
 	is_signed_type,
@@ -1325,6 +1326,42 @@ function is_float_type(node: BaseNode): boolean {
 function is_unsigned_type(node: BaseNode): boolean {
 	const type = type_from_value_node(node);
 	return name_is_unsigned_int_type(type?.name || "");
+}
+
+let w32_divide_on = true;
+
+/** Kill switch for the 32-bit `sdiv`/`udiv` form of int32/uint32 `/` and `%`. */
+export function set_w32_divide_enabled(enabled: boolean): void {
+	w32_divide_on = enabled;
+}
+
+/**
+ * The 32-bit division form: an int32/uint32 `/` or `%` whose operands are
+ * both 32-bit-or-narrower ints divides in w registers (`sdiv w3, w1, w2`),
+ * which is cheaper than the 64-bit form. Sub-word operands ride x
+ * registers in their canonical form (sign-extended when signed,
+ * zero-extended when unsigned), so the low 32 bits ARE the operands and
+ * the 32-bit quotient is the 64-bit one — wrapped, for `INT32_MIN / -1`.
+ * Returns the result type (the caller re-canonicalizes an int32 result
+ * with `sxtw`; a w write already zero-extends a uint32 one), or undefined
+ * when the operand types can't be established as 32-bit — then the 64-bit
+ * form stays.
+ */
+function w32_divide_type(node: OperationNode): "int32" | "uint32" | undefined {
+	if (!w32_divide_on || (node.op !== "/" && node.op !== "%")) return undefined;
+	const result = node.type?.name;
+	if (result !== "int32" && result !== "uint32") return undefined;
+	for (const side of [node.left_value, node.right_value]) {
+		if (!side) return undefined;
+		const info = get_built_in_type(type_from_value_node(side)?.name ?? "");
+		if (!info || info.kind !== "int" || (info.bytes ?? 8) > 4) return undefined;
+	}
+	return result;
+}
+
+/** `xN` → `wN` (operands of the 32-bit division form). */
+function w_view(reg: string): string {
+	return `w${reg.slice(1)}`;
 }
 
 export function build_float_operand(node: BaseNode, target_reg: string, status: BuildStatus) {
@@ -2757,23 +2794,33 @@ function build_operation_node_root(
 		};
 		const unsigned = is_unsigned_type(node.left_value) || is_unsigned_type(node.right_value);
 		const mnemonic = map_op(node.op, unsigned);
+		// `/` on int32/uint32 divides in w registers (w32_divide_type).
+		const w32 = w32_divide_type(node);
+		const emit_op = (dest: string, a: string, b: string): void => {
+			if (w32) {
+				emit_asm(status, `${mnemonic} ${w_view(dest)}, ${w_view(a)}, ${w_view(b)}\n`);
+				if (w32 === "int32") emit_asm(status, `sxtw ${dest}, ${w_view(dest)}\n`);
+			} else {
+				emit_asm(status, `${mnemonic} ${dest}, ${a}, ${b}\n`);
+			}
+		};
 		const ls = int_source(node.left_value);
 		const rs = int_source(node.right_value);
 		if (ls && rs) {
 			const dest = hint ?? "x0";
-			emit_asm(status, `${mnemonic} ${dest}, ${ls}, ${rs}\n`);
+			emit_op(dest, ls, rs);
 			return;
 		}
 		if (ls) {
 			build_operand(node.right_value, "x0", status);
 			ensure_newline(status);
-			emit_asm(status, `${mnemonic} ${hint ?? "x0"}, ${ls}, x0\n`);
+			emit_op(hint ?? "x0", ls, "x0");
 			return;
 		}
 		if (rs) {
 			build_operand(node.left_value, "x0", status);
 			ensure_newline(status);
-			emit_asm(status, `${mnemonic} ${hint ?? "x0"}, x0, ${rs}\n`);
+			emit_op(hint ?? "x0", "x0", rs);
 			return;
 		}
 		if (hint) {
@@ -2801,7 +2848,7 @@ function build_operation_node_root(
 				build_operand(node.left_value, "x1", status);
 				ensure_newline(status);
 			}
-			emit_asm(status, `${mnemonic} ${hint}, x1, x2\n`);
+			emit_op(hint, "x1", "x2");
 			return;
 		}
 	}
@@ -2839,10 +2886,20 @@ function build_operation_node_root(
 		emit_asm(status, `cset x0, ${map_cmp(node.op, unsigned)}\n`);
 	} else {
 		const op = map_op(node.op, unsigned);
+		const w32 = w32_divide_type(node);
 		if (op === "mod") {
 			const div_op = unsigned ? "udiv" : "sdiv";
-			emit_asm(status, `${div_op} x3, x1, x2\n`);
-			emit_asm(status, `msub x0, x3, x2, x1\n`);
+			if (w32) {
+				emit_asm(status, `${div_op} w3, w1, w2\n`);
+				emit_asm(status, `msub w0, w3, w2, w1\n`);
+				if (w32 === "int32") emit_asm(status, `sxtw x0, w0\n`);
+			} else {
+				emit_asm(status, `${div_op} x3, x1, x2\n`);
+				emit_asm(status, `msub x0, x3, x2, x1\n`);
+			}
+		} else if (w32) {
+			emit_asm(status, `${op} w0, w1, w2\n`);
+			if (w32 === "int32") emit_asm(status, `sxtw x0, w0\n`);
 		} else {
 			emit_asm(status, `${op} x0, x1, x2\n`);
 		}
