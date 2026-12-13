@@ -1395,11 +1395,3 @@ counter `i` and the `n0`/`n1` temporaries round-trip through stack slots.
 asm_loop_promote only handles call-free cycles; a loop with calls needs a
 callee-saved register the function doesn't use (and the prologue/epilogue
 to save it). About 6 instructions per lru iteration, more in other loops.
-
-## Struct methods on types starting with `L` have no symbols on macOS
-
-A struct named `LRU` emits labels like `LRU_put:`, and the Mach-O assembler
-treats labels starting with `L` as assembler-local, so those functions have
-no symbol: profilers (`sample`, Instruments) show bare addresses and lldb
-can't break on them. Mangle such labels (e.g. a leading `_` or a prefix) on
-darwin.

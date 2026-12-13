@@ -40,6 +40,10 @@ import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.t
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
 import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
 import { rotate_loops_lines } from "./build_aarch64/asm_loop_rotate.ts";
+import {
+	is_macho_platform,
+	rename_macho_local_functions_lines,
+} from "./build_aarch64/asm_macho_labels.ts";
 import { minmax_reassoc_lines } from "./build_aarch64/asm_minmax_reassoc.ts";
 import {
 	eliminate_dead_copy_moves_lines,
@@ -790,6 +794,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				return prune_unreachable_functions_lines(lines, roots, is_user);
 			});
 		}
+		// Mach-O drops `L`-prefixed symbols (`struct LRU`'s methods): give
+		// those functions `_`-prefixed labels (asm_macho_labels.ts). After the
+		// prune, which keys the program's own functions on their source names.
+		if (is_macho_platform(status.platform)) step(rename_macho_local_functions_lines);
 		step(rewrite_large_frame_offsets_lines);
 		// Release mode: run the optimization pipeline over the whole
 		// aarch64 program (constant folding/propagation, dead-branch folding,
