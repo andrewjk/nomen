@@ -415,7 +415,7 @@ internal struct ProcessOs {
 			var i = 0
 			while i < packed.length && n < count; i += 1 {
 				if packed.at(i) == 0 as char {
-					slots[n] = base + start
+					slots[n] = base + start as uint64
 					n += 1
 					start = i + 1
 				}

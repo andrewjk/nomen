@@ -46,7 +46,7 @@ pub mv struct HandleBuffer<T>: Copyable {
 		}
 		while new_cap < needed; new_cap *= 2 { }
 		self.data = realloc(self.data, new_cap * 8)
-		memset(self.data + self.cap * 8, 0, (new_cap - self.cap) * 8)
+		memset(self.data + (self.cap * 8) as uint64, 0, (new_cap - self.cap) * 8)
 		self.cap = new_cap
 		return self.cap
 	}
@@ -113,7 +113,7 @@ pub mv struct HandleBuffer<T>: Copyable {
 		}
 		while new_cap < needed; new_cap *= 2 { }
 		self.data = realloc(self.data, new_cap * 8)
-		memset(self.data + self.cap * 8, 0, (new_cap - self.cap) * 8)
+		memset(self.data + (self.cap * 8) as uint64, 0, (new_cap - self.cap) * 8)
 		self.cap = new_cap
 		return self.cap
 	}

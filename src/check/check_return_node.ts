@@ -27,6 +27,7 @@ import {
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
 import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import {
@@ -646,7 +647,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				// evaluated for effect (stamped above) — no type comparison.
 			} else if (func.return_type.name !== "?") {
 				const return_type = type_from_value_node(ret.value, status);
-				const return_value = value_from_value_node(ret.value);
+				const return_value = coercion_value(ret.value, status, func.return_type);
 				const error_pos = ret.value.node_type === "grouped" ? ret.start + 2 : ret.value.start;
 				check_type_and_value_match(
 					func.return_type,

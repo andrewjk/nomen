@@ -53,6 +53,7 @@ import {
 	expr_to_string,
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import { hoist_heap_array_literal, is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import is_place from "./utils/is_place.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
@@ -1086,7 +1087,7 @@ export default function check_assignment_node(
 			check_type_and_value_match(
 				type_from_value_node(assign.left_value, status),
 				type_from_value_node(assign.right_value, status),
-				value_from_value_node(assign.right_value),
+				coercion_value(assign.right_value, status, type_from_value_node(assign.left_value, status)),
 				status,
 				assign.right_value.start,
 				"assignment",

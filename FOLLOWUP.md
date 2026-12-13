@@ -1340,50 +1340,6 @@ startup code on both backends (`build_c/build_function_node.ts` and
 `build_aarch64/build_function_node.ts`, the `is_main_with_init` paths) to
 allocate and fill it.
 
-## Checker accepts signed values into unsigned types
-
-`can_coerce_type` (src/check/utils/check_type_and_value_match.ts) returns
-true for any signed-to-unsigned coercion (int32 into uint16), but SPEC says
-signed cannot coerce to unsigned, so `uint16 / int32` and `uint64 & int`
-type-check. Both backends follow C's promotions for these pairs, but uint32
-against a negative int32, and uint64 against a negative signed value, can
-still differ (C works in 32 bits, aarch64 in 64).
-
-Scope, measured by adding `if (target_is_uint && !value_is_uint) return
-false` before the index fallback (literals still coerce where they fit,
-through `can_coerce`'s literal path):
-
-- core/: 12 sites in the canonical System program. Seven are pointer
-  arithmetic on a `uint64` data field in the Buffer/StringBuilder grow paths
-  (`self.data + self.cap * 8` passed to memset, `self.data + self.len` to
-  memcpy). The rest are BigInt carries (`var carry = 0` used as a uint64 in
-  `v + carry` and `a_val - borrow`) and one `slots[n] = base + start`. The
-  demos and bench programs fail only at these core sites.
-- 19 more core errors are shifts (`v >> (64 - s)` with an int count). Those
-  go away if a shift count may be any int type, which the checker should
-  allow anyway: today `int32 << int` is already rejected.
-- Tests: about 27 programs in 10 files (fn_value_spawn, thread_struct,
-  cset_lower, promoted_dest, stable-list, neon_vector, forward, atomic,
-  return_in_nursery, js_backend), mostly `out uint64` functions returning an
-  inferred `var n = 0`. Programs built with `${}` interpolation weren't
-  counted.
-
-Open design questions, which is why it wasn't done:
-
-- Shift counts: allow any int type for the right operand of `<<`/`>>`?
-- Constant expressions of literals: `b.store_u32(i, 4294967295 - 1000)`
-  (neon_vector) stops checking because the expression is typed `int`. Should
-  an all-literal expression coerce like a literal, or take the expected type?
-- Mixed-sign comparisons: `uint < int` and `int < uint` would both need a
-  cast. Is that wanted, or should comparisons get their own rule?
-- `Atomic<uint64>.fetch_add` returns `int` (atomic.test.ts), so the Atomic
-  API's typing needs a look.
-- `var n = 0` infers `int`, so unsigned code would need `var uint64 n = 0`
-  (or `0 as uint64`) everywhere a counter feeds a uint return.
-
-It's a breaking checker change, so it needs a `!Fix:` commit and a
-BREAKING bump line.
-
 ## Perf ideas investigated but not landed
 
 - Inlining Map.add's hit path on aarch64 (knucleotide) made it ~25% slower

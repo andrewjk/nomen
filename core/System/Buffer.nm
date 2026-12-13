@@ -64,7 +64,7 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			self.data = calloc(new_cap, 4)
 		} else {
 			self.data = realloc(self.data, new_cap * 4)
-			memset(self.data + self.cap * 4, 0, (new_cap - self.cap) * 4)
+			memset(self.data + (self.cap * 4) as uint64, 0, (new_cap - self.cap) * 4)
 		}
 		self.cap = new_cap
 		return self.cap
@@ -182,7 +182,7 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			self.data = calloc(new_cap, 8)
 		} else {
 			self.data = realloc(self.data, new_cap * 8)
-			memset(self.data + self.cap * 8, 0, (new_cap - self.cap) * 8)
+			memset(self.data + (self.cap * 8) as uint64, 0, (new_cap - self.cap) * 8)
 		}
 		self.cap = new_cap
 		return self.cap
@@ -455,7 +455,7 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			self.data = calloc(new_cap, T_SIZE)
 		} else {
 			self.data = realloc(self.data, new_cap * T_SIZE)
-			memset(self.data + self.cap * T_SIZE, 0, (new_cap - self.cap) * T_SIZE)
+			memset(self.data + (self.cap * T_SIZE) as uint64, 0, (new_cap - self.cap) * T_SIZE)
 		}
 		self.cap = new_cap
 		return self.cap

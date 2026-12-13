@@ -52,6 +52,16 @@ const items = [1, 2, 3]              // good — int[]
 Annotate when you need a wider type (`int64` rather than `int`), when there is
 no initializer, or on a `pub` API where the type is the contract.
 
+### Signed never converts to unsigned implicitly
+
+A signed value (`int`, `int32`, …) needs `as` to become unsigned, in
+assignments, arguments, returns and operator operands alike — including
+comparisons (`i < size` with `int i` and `uint64 size` is an error; write
+`(i as uint64) < size` after checking `i >= 0`). Literals and all-literal
+constant expressions (`1 << 40`, `4294967295 - 1000`) convert wherever their
+value fits. `var n = 0` is an `int`: declare `var uint64 n = 0` for an
+unsigned counter. A shift count may be any integer type.
+
 ### Loop updates go in the header
 
 `for` and `while` take a post-statement after the condition, C-`for` style.

@@ -68,7 +68,7 @@ func bg = (uint64 arg) {
 }
 
 pub func main = () {
-	var base = 20
+	var uint64 base = 20
 	var t = Thread(() => bg(base)).start()
 	t.wait()
 }

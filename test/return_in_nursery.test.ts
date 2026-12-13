@@ -99,7 +99,7 @@ func work = (uint64 n, out uint64) {
 
 func first_over = (uint64 limit, out uint64) {
 	async {
-		var int i = 0
+		var uint64 i = 0
 		while i < 5 {
 			var t = Thread(work(i)).start()
 			var uint64 r = t.result_uint64()

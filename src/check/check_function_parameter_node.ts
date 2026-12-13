@@ -9,11 +9,11 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { validate_field_set } from "./utils/field_effects.ts";
 import { apply_bounds, strip_length_equalities } from "./utils/flow_bounds.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import { is_pass_by_value_owning_struct } from "./utils/ownership.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import value_from_value_node from "./utils/value_from_value_node.ts";
 
 export default function check_function_parameter_node(
 	param: ParameterNode,
@@ -136,7 +136,7 @@ export default function check_function_parameter_node(
 		check_type_and_value_match(
 			param.type,
 			type_from_value_node(param.default_value, status),
-			value_from_value_node(param.default_value),
+			coercion_value(param.default_value, status, param.type),
 			status,
 			param.default_value_start!,
 			"param default",

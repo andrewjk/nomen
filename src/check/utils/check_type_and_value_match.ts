@@ -13,7 +13,7 @@ import {
 	is_unsigned_int_type,
 	type_bits,
 } from "../../built_in_types.ts";
-import { parse_int_literal, parse_int_literal_bigint } from "../../int_literal.ts";
+import { is_int_literal, parse_int_literal, parse_int_literal_bigint } from "../../int_literal.ts";
 import { clone_type } from "../../nodes/clone_node.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -148,6 +148,20 @@ export default function check_type_and_value_match(
 			if (effective_target.type_args?.length) {
 				const mono_name = mono_type_name(effective_target);
 				if (mono_name === value_type.name) return;
+			}
+
+			// A non-constant integer of the other signedness: name the cast. A
+			// literal (or folded constant) that doesn't fit keeps the plain
+			// mismatch — no cast is the right fix for an out-of-range value.
+			const mixed_sign =
+				(value !== undefined && is_int_literal(value)) ||
+				effective_target.is_array ||
+				value_type.is_array
+					? undefined
+					: mixed_sign_message(effective_target.name, value_type.name);
+			if (mixed_sign) {
+				add_error(status, `Type mismatch in ${node_type}: ${mixed_sign}`, i);
+				return;
 			}
 
 			add_error_message(status, i, node_type, type_name(value_type), type_name(effective_target));
@@ -307,7 +321,7 @@ function uint_is_valid(uint: number, bits: number) {
 	return uint >= 0 && uint < max;
 }
 
-function can_coerce_type(target_type: string, value_type: string): boolean {
+export function can_coerce_type(target_type: string, value_type: string): boolean {
 	const target_idx = ALL_INT_TYPES.indexOf(target_type);
 	const value_idx = ALL_INT_TYPES.indexOf(value_type);
 	if (target_idx === -1 || value_idx === -1) {
@@ -325,9 +339,27 @@ function can_coerce_type(target_type: string, value_type: string): boolean {
 	// Same signedness: any type at least as wide (`int64` and `int` are both
 	// 64 bits). Unsigned into signed: only a strictly wider type holds every
 	// value (`uint32` into `int`).
+	// Signed into unsigned: never implicitly (a negative value would turn
+	// into a huge one) — only a constant that fits converts, through
+	// `can_coerce`'s literal path.
 	if (target_is_uint === value_is_uint) return target_bits >= value_bits;
 	if (value_is_uint) return target_bits > value_bits;
-	return target_idx >= value_idx;
+	return false;
+}
+
+/**
+ * The message for an integer conversion the checker refuses between types of
+ * different signedness: name the cast that makes it explicit.
+ */
+function mixed_sign_message(target_type: string, value_type: string): string | undefined {
+	if (!is_int_type(target_type) || !is_int_type(value_type)) return undefined;
+	const target_is_uint = UINT_TYPES.includes(target_type);
+	const value_is_uint = UINT_TYPES.includes(value_type);
+	if (target_is_uint === value_is_uint) return undefined;
+	if (target_is_uint) {
+		return `cannot implicitly convert signed ${value_type} to unsigned ${target_type}; use 'as ${target_type}'`;
+	}
+	return `cannot implicitly convert unsigned ${value_type} to signed ${target_type} (it may not fit); use 'as ${target_type}'`;
 }
 
 function is_type_param(name: string, status: CheckStatus): boolean {

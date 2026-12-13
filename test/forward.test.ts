@@ -234,7 +234,7 @@ func estimate = (uint64 q, uint64 d, out uint64) {
 
 pub func main = () {
 	var uint64 acc = 0
-	var i = 0
+	var uint64 i = 0
 	while i < 5 {
 		acc = acc + estimate(i * 4294967296 + 3, 7)
 		i += 1

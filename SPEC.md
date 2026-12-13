@@ -126,7 +126,8 @@ those forms in PascalCase (`View`), which was never reserved.
 - **Void**: `void` (used for functions with no return value)
 
 Numeric literals coerce into sized numeric types when the value fits. Unsigned
-types (`uint*`) reject negative literals:
+types (`uint*`) reject negative literals, and a signed value never converts to
+an unsigned type without `as` (see [Type Coercion](#type-coercion)):
 
 ```
 const int16 small = 300
@@ -4144,7 +4145,8 @@ before the operation.
 
 A shift (`<<`, `>>`) takes its count modulo 64 and shifts the value as a
 64-bit integer, then wraps the result to the operand's type like any other
-arithmetic. A 64-bit value's count is therefore taken modulo its width, and a
+arithmetic. The count may be any integer type, signed or unsigned (see
+[Shift Counts](#shift-counts)). A 64-bit value's count is therefore taken modulo its width, and a
 narrower value shifted by its width or more loses its bits:
 
 ```
@@ -4243,7 +4245,8 @@ const cat = dog as Cat
 Automatic widening is allowed without `as` — the rules are exactly
 [Type-to-Type Coercion](#type-to-type-coercion) (larger or same-size type of
 the same signedness, unsigned to signed if the target is larger, signed never
-to unsigned).
+to unsigned, and constants wherever their value fits). That includes operator
+operands: `uint < int` and `int < uint` both need an `as`.
 
 ### String Operations
 
@@ -4676,9 +4679,40 @@ const uint8 y = 255    // Valid
 const int8 z = 256     // Error: value out of range
 ```
 
+An integer constant expression converts the same way. A constant expression is
+built only from integer literals, parentheses, unary `-`, and the arithmetic
+and bitwise operators (`+`, `-`, `*`, `/`, `%`, `<<`, `>>`, `&`, `|`, `^`). The
+compiler folds it to its value, which then converts to any integer type it
+fits in. A reference to a `const` initialized from a constant counts as that
+constant:
+
+```
+const uint32 limit = 4294967295 - 1000
+const uint64 bit = 1 << 40
+const mask = 0xFF << 8
+const uint16 field = mask
+var uint64 flags = 0
+flags = flags | (1 << 63)
+```
+
+A constant whose value does not fit is an error, and a negative constant
+never fits an unsigned type:
+
+```
+const uint8 big = 200 + 100   // Error: 300 does not fit in uint8
+const uint64 all = -1         // Error: negative
+```
+
+The fold follows the run-time arithmetic: every operand and intermediate value
+must fit in `int` (only the final value may be a large `uint64`), a shift count
+must be 0 to 63, and dividing by zero is not a constant. An expression that
+names a variable, calls a function or casts is not a constant, even when its
+operands are.
+
 ### Type-to-Type Coercion
 
-Integer types can coerce to larger or same-signedness types:
+An integer value converts implicitly only to a type that holds every value of
+its own type:
 
 ```
 const uint8 a = 255
@@ -4686,13 +4720,93 @@ const int b = a        // Valid: uint8 fits in int
 const uint c = a       // Valid: uint8 fits in uint
 const uint32 d = 4000000000
 const int e = d        // Valid: uint32 fits in int (64 bits)
+const int32 f = -7
+const int64 g = f      // Valid: int32 fits in int64
 ```
 
 Rules:
 
-- Can coerce to larger or same-size type of same signedness
-- Unsigned can coerce to signed if target is larger
-- Signed cannot coerce to unsigned
+- **Same signedness**: to a type at least as wide (`int32` to `int`, `uint8`
+  to `uint64`; `int` and `int64` are both 64 bits, as are `uint` and
+  `uint64`).
+- **Unsigned to signed**: only to a strictly wider type (`uint32` to `int`,
+  but not `uint64` to `int`).
+- **Signed to unsigned**: never. A negative value would silently become a huge
+  one, so the conversion must be written with `as`.
+- **Constants** (literals and constant expressions, above) convert to any
+  integer type their value fits in.
+
+The rules apply wherever a value meets a type: declarations, assignments,
+arguments and returns, and the operands of the arithmetic, bitwise and
+comparison operators (the right operand converts to the left operand's type;
+an integer constant on the left adapts to the right operand's type).
+
+```
+func add_count = (uint64 total, int count, out uint64) {
+    return total + count as uint64   // explicit: count is signed
+}
+
+func add_small = (int count, uint32 small, out int) {
+    return count + small             // Valid: uint32 converts to int
+}
+```
+
+```
+func add_count = (uint64 total, int count, out uint64) {
+    return total + count   // Error: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'
+}
+
+func mask = (uint64 bits, int keep, out uint64) {
+    return bits & keep     // Error: signed int into unsigned uint64
+}
+
+func add_back = (int count, uint64 total, out int) {
+    return count + total   // Error: unsigned uint64 may not fit in int
+}
+```
+
+`var n = 0` infers `int`, so a counter that feeds unsigned code is declared
+unsigned: `var uint64 n = 0`.
+
+#### Mixed-Sign Comparisons
+
+A comparison between a signed and an unsigned operand is an error in either
+order. In C, `-1 < 0u` is false, because the `-1` silently converts to the
+largest unsigned value. Nomen makes the conversion explicit, so the code says
+what it means:
+
+```
+func in_range = (int i, uint64 size, out bool) {
+    return i >= 0 && (i as uint64) < size
+}
+```
+
+```
+func in_range = (int i, uint64 size, out bool) {
+    return i < size        // Error: unsigned uint64 into signed int
+}
+
+func past_end = (uint64 size, int i, out bool) {
+    return size <= i       // Error: signed int into unsigned uint64
+}
+```
+
+#### Shift Counts
+
+The right operand of `<<` and `>>`, the count, may be any integer type, signed
+or unsigned. It is taken modulo 64 (see
+[Integer Overflow](#integer-overflow)), and the result has the left operand's
+type:
+
+```
+func shift = (uint32 bits, int n, out uint32) {
+    return bits << n        // a uint32, shifted by an int count
+}
+
+func power_of_two = (uint8 k, out int) {
+    return 1 << k           // an int: a literal left operand is an int
+}
+```
 
 ## Auto-free
 
@@ -6290,7 +6404,7 @@ afterwards is a use-after-move error. `.detach()` and a nursery's
 `.start(...)` accept the form too:
 
 ```
-var base = 20
+var uint64 base = 20
 var t = Thread(() => bg(base)).start()
 t.wait()
 ```

@@ -14,7 +14,7 @@ describe("Thread/Coroutine as library values (Phase 3b)", () => {
 		const input = `import System
 
 func work = (int n, out uint64) {
-	return n * 2
+	return (n * 2) as uint64
 }
 
 pub func main = () {
@@ -29,7 +29,7 @@ pub func main = () {
 		const input = `import System
 
 func work = (int n, out uint64) {
-	return n + 1
+	return (n + 1) as uint64
 }
 
 pub func main = () {
@@ -95,7 +95,7 @@ pub func main = () {
 		const input = `import System
 
 func work = (int n, out uint64) {
-	return n
+	return n as uint64
 }
 
 pub func main = () {
@@ -125,7 +125,7 @@ pub func main = () {
 		const input = `import System
 
 func work = (int n, out uint64) {
-	return n
+	return n as uint64
 }
 
 pub func main = () {
@@ -153,7 +153,7 @@ pub func main = () {
 		const input = `import System
 
 func work = (int n, out uint64) {
-	return n
+	return n as uint64
 }
 
 pub func main = () {
@@ -181,7 +181,7 @@ pub func main = () {
 		const input = `import System
 
 func work = (int n, out uint64) {
-	return n
+	return n as uint64
 }
 
 pub func main = () {

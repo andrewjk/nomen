@@ -722,6 +722,36 @@ const uint8 overflow = 0x100
 		const errors = compile_main(input);
 		expect(errors.length).toBeGreaterThan(0);
 	});
+
+	test("constant expressions convert where their value fits", () => {
+		const input = `
+const uint32 limit = 4294967295 - 1000
+const uint64 bit = 1 << 40
+const mask = 0xFF << 8
+const uint16 field = mask
+var uint64 flags = 0
+flags = flags | (1 << 63)
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("a constant that does not fit is an error", () => {
+		const errors = compile_main(`
+const uint8 big = 200 + 100
+`);
+		expect(errors.map((e) => e.message)).toEqual([
+			"Type mismatch in declaration: int (expected uint8)",
+		]);
+	});
+
+	test("a negative constant never fits an unsigned type", () => {
+		const errors = compile_main(`
+const uint64 all = -1
+`);
+		expect(errors.map((e) => e.message)).toEqual([
+			"Type mismatch in declaration: int (expected uint64)",
+		]);
+	});
 });
 
 describe("spec: type-to-type coercion", () => {
@@ -758,6 +788,97 @@ const int32 b = a
 `;
 		const errors = compile_main(input);
 		expect(errors.some((e) => e.message.includes("Type mismatch"))).toBe(true);
+	});
+
+	test("int32 widens to int64", () => {
+		const input = `
+const int32 f = -7
+const int64 g = f
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("signed to unsigned needs an explicit as; uint32 widens to int", () => {
+		const input = `
+func add_count = (uint64 total, int count, out uint64) {
+    return total + count as uint64   // explicit: count is signed
+}
+
+func add_small = (int count, uint32 small, out int) {
+    return count + small             // Valid: uint32 converts to int
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("implicit signed-to-unsigned and narrowing unsigned-to-signed are errors", () => {
+		const input = `
+func add_count = (uint64 total, int count, out uint64) {
+    return total + count
+}
+
+func mask = (uint64 bits, int keep, out uint64) {
+    return bits & keep
+}
+
+func add_back = (int count, uint64 total, out int) {
+    return count + total
+}
+`;
+		expect(compile_module(input).map((e) => e.message)).toEqual([
+			"Type mismatch in operation: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'",
+			"Type mismatch in operation: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'",
+			"Type mismatch in operation: cannot implicitly convert unsigned uint64 to signed int (it may not fit); use 'as int'",
+		]);
+	});
+
+	test("a signed value does not convert to unsigned in a declaration", () => {
+		const input = `
+var count = 3
+count += 1
+const uint64 total = count
+`;
+		expect(compile_main(input).map((e) => e.message)).toEqual([
+			"Type mismatch in declaration: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'",
+		]);
+	});
+
+	test("mixed-sign comparison with an explicit as", () => {
+		const input = `
+func in_range = (int i, uint64 size, out bool) {
+    return i >= 0 && (i as uint64) < size
+}
+`;
+		expect(compile_module(input)).toEqual([]);
+	});
+
+	test("mixed-sign comparisons are errors in either order", () => {
+		const input = `
+func in_range = (int i, uint64 size, out bool) {
+    return i < size
+}
+
+func past_end = (uint64 size, int i, out bool) {
+    return size <= i
+}
+`;
+		expect(compile_module(input).map((e) => e.message)).toEqual([
+			"Type mismatch in operation: cannot implicitly convert unsigned uint64 to signed int (it may not fit); use 'as int'",
+			"Type mismatch in operation: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'",
+		]);
+	});
+
+	test("a shift count may be any integer type", () => {
+		const input = `
+func shift = (uint32 bits, int n, out uint32) {
+    return bits << n        // a uint32, shifted by an int count
+}
+
+func power_of_two = (uint8 k, out int) {
+    return 1 << k           // an int: a literal left operand is an int
+}
+`;
+		expect(compile_module(input)).toEqual([]);
 	});
 });
 

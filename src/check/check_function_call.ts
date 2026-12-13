@@ -71,6 +71,7 @@ import {
 	forget_known_path_value,
 	string_to_node,
 } from "./utils/flow_bounds.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
 import { bumps_length_by_one, conforms_to, implements_trait_method } from "./utils/indexable.ts";
@@ -1582,7 +1583,7 @@ export default function check_function_call(
 			check_type_and_value_match(
 				expected_type,
 				param_type,
-				param_value,
+				coercion_value(param, status, expected_type),
 				status,
 				param.start,
 				"param",

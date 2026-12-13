@@ -2,7 +2,7 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
-import { is_scalar_type } from "../built_in_types.ts";
+import { is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -43,6 +43,7 @@ import {
 	invalidate_token_facts,
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
+import fold_int_constant, { coercion_value } from "./utils/fold_int_constant.ts";
 import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
 import { lock_root_of } from "./utils/lock_borrow.ts";
@@ -441,7 +442,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					check_type_and_value_match(
 						decl.type,
 						type_from_value_node(decl.value, status),
-						value_from_value_node(decl.value),
+						coercion_value(decl.value, status, decl.type),
 						status,
 						decl.value.start,
 						"declaration",
@@ -479,6 +480,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			start: decl.start,
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
+			const_int: const_int_of(declaration, decl, status),
 			constraint: decl.constraint,
 			func_params: decl.func_params?.map((p) => ({
 				name: p.name,
@@ -664,7 +666,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					check_type_and_value_match(
 						decl.type,
 						type_from_value_node(decl.value, status),
-						value_from_value_node(decl.value),
+						coercion_value(decl.value, status, decl.type),
 						status,
 						decl.value.start,
 						"declaration",
@@ -1422,6 +1424,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			start: decl.start,
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
+			const_int: const_int_of(declaration, decl, status),
 			constraint: decl.constraint,
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,
@@ -1596,6 +1599,24 @@ function check_constraint(decl: DeclarationNode, status: CheckStatus) {
  * Extract a compile-time literal value from a declaration's initializer node.
  * Returns a number, string, or boolean for simple literals; undefined otherwise.
  */
+/**
+ * A `const` integer binding initialized from a constant (a literal or an
+ * all-literal expression): its exact value, so a reference to it converts
+ * implicitly wherever the constant would (StackValue.const_int).
+ */
+function const_int_of(
+	declaration: string,
+	decl: DeclarationNode,
+	status: CheckStatus,
+): bigint | undefined {
+	if (declaration !== "const" || !decl.value) return undefined;
+	const type = decl.type;
+	if (!type || type.is_array || type.is_nullable || type.is_ref || !is_int_type(type.name)) {
+		return undefined;
+	}
+	return fold_int_constant(decl.value, status);
+}
+
 function extract_const_value(
 	value: import("../nodes/BaseNode.ts").default | undefined,
 ): number | string | boolean | undefined {

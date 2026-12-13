@@ -13,6 +13,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import { nullable_slot_element, wrap_slot_value } from "./utils/generic_arg_wrap.ts";
 import { is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
@@ -25,7 +26,6 @@ import {
 import { clone_type, get_or_create_tuple_struct, tuple_struct_name } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { default as type_name } from "./utils/type_name.ts";
-import value_from_value_node from "./utils/value_from_value_node.ts";
 
 export default function check_array_values_node(
 	array: ArrayValuesNode,
@@ -258,7 +258,7 @@ function check_as_tuple(
 		check_type_and_value_match(
 			tuple_element_types[i],
 			vt,
-			value_from_value_node(value),
+			coercion_value(value, status, tuple_element_types[i]),
 			status,
 			value.start,
 			"tuple",
@@ -701,7 +701,7 @@ function check_as_array_or_inferred_tuple(
 			check_type_and_value_match(
 				expected_type,
 				value_types[i],
-				value_from_value_node(array.values[i]),
+				coercion_value(array.values[i], status, expected_type),
 				status,
 				array.values[i].start,
 				"tuple",
@@ -747,7 +747,7 @@ function check_as_array_or_inferred_tuple(
 				check_type_and_value_match(
 					elem_types[i],
 					value_types[i],
-					value_from_value_node(array.values[i]),
+					coercion_value(array.values[i], status, elem_types[i]),
 					status,
 					array.values[i].start,
 					"tuple",
@@ -846,7 +846,7 @@ function check_as_array_or_inferred_tuple(
 		check_type_and_value_match(
 			array_item_type,
 			vt,
-			value_from_value_node(value),
+			coercion_value(value, status, array_item_type),
 			status,
 			value.start,
 			"array",

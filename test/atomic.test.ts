@@ -62,8 +62,8 @@ import System
 
 pub func main = () {
 	var Atomic<int> n = Atomic<int>()
-	var uint64 a = n.fetch_add(5)
-	var uint64 b = n.fetch_add(3)
+	var a = n.fetch_add(5)
+	var b = n.fetch_add(3)
 	Console.write_line("\\{a} \\{b}")
 	Console.write_line("\\{n.load()}")
 }

@@ -7,9 +7,9 @@ import type ReturningNode from "../nodes/ReturningNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import value_from_value_node from "./utils/value_from_value_node.ts";
 
 export default function check_let_node(node: LetNode, status: CheckStatus) {
 	let func: ReturningNode | null = null;
@@ -57,7 +57,7 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 		if (func.return_type.name) {
 			if (func.return_type.name !== "?") {
 				const value_type = type_from_value_node(node.value, status);
-				const value_str = value_from_value_node(node.value);
+				const value_str = coercion_value(node.value, status, func.return_type);
 				const error_pos = node.value.node_type === "grouped" ? node.start + 2 : node.value.start;
 				check_type_and_value_match(
 					func.return_type,

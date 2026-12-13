@@ -37,6 +37,11 @@ import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
+import fold_int_constant, {
+	coercion_value,
+	fits_int_type,
+	is_folded_constant_expression,
+} from "./utils/fold_int_constant.ts";
 import {
 	find_function_by_params,
 	is_overloaded,
@@ -497,8 +502,10 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	// Under the tuple context above, the expected elements after the left's
 	// arity are the right operand's expectation.
 	// `xs * n` repeats an array: the count is an int.
+	// A shift count (`x << n`) types itself: it may be any integer type.
+	const is_shift = op.op === "<<" || op.op === ">>";
 	let right_expected: Type | undefined =
-		left_type.is_array && op.op === "*" ? new Type("int") : left_type;
+		left_type.is_array && op.op === "*" ? new Type("int") : is_shift ? undefined : left_type;
 	const left_elems = op.op === "+" ? tuple_element_types(left_type, status) : undefined;
 	if (left_elems) {
 		right_expected = undefined;
@@ -522,11 +529,25 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 
 	// An int literal on the left adapts to a sized int on the right, as one
 	// on the right already does (`3 * x` with `x` an `int64` is `int64`, like
-	// `x * 3`). The literal is range-checked against that type.
-	if (
+	// `x * 3`). The literal is range-checked against that type. So does a
+	// constant expression of literals (`(1 << 40) & x`). Not for a shift: its
+	// result takes the left operand's own type, whatever the count's. A
+	// constant expression that does not fit stays an `int` (like a right
+	// operand's, see coercion_value).
+	const left_constant = is_folded_constant_expression(op.left_value, status)
+		? fold_int_constant(op.left_value, status)
+		: undefined;
+	const left_literal =
 		op.left_value.node_type === "value" &&
+		!Number.isNaN(parse_int_literal((op.left_value as ValueNode).value))
+			? (op.left_value as ValueNode).value
+			: left_constant !== undefined && fits_int_type(left_constant, right_type.name)
+				? left_constant.toString()
+				: undefined;
+	if (
+		!is_shift &&
+		left_literal !== undefined &&
 		left_type.name === "int" &&
-		!Number.isNaN(parse_int_literal((op.left_value as ValueNode).value)) &&
 		right_type.name !== "int" &&
 		is_int_type(right_type.name) &&
 		!right_type.is_array &&
@@ -536,7 +557,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		check_type_and_value_match(
 			right_type,
 			left_type,
-			(op.left_value as ValueNode).value,
+			left_literal,
 			status,
 			op.left_value.start,
 			"operation",
@@ -689,14 +710,33 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		return false;
 	}
 
-	check_type_and_value_match(
-		left_type,
-		right_type,
-		value_from_value_node(op.right_value),
-		status,
-		op.right_value.start,
-		"operation",
-	);
+	if (is_shift && is_int_type(left_type.name) && !left_type.is_array) {
+		// A shift count may be any integer type, signed or unsigned: it is
+		// taken modulo 64 (SPEC, Integer Overflow), and the result has the
+		// left operand's type.
+		if (
+			!is_int_type(right_type.name) &&
+			(get_built_in_type(right_type.name) ||
+				status.structs.some((s) => s.name === right_type.name) ||
+				right_type.is_array)
+		) {
+			add_error(
+				status,
+				`A shift count must be an integer — got ${type_name(right_type)}`,
+				op.right_value.start,
+			);
+			return false;
+		}
+	} else {
+		check_type_and_value_match(
+			left_type,
+			right_type,
+			coercion_value(op.right_value, status, left_type),
+			status,
+			op.right_value.start,
+			"operation",
+		);
+	}
 
 	// BUILT-IN SCALAR OPERATOR CONTRACTS: a simple (built-in) type's operator
 	// function declaration carries the contract for the native operator
@@ -969,7 +1009,7 @@ function find_custom_operator(
 		check_type_and_value_match(
 			param_type,
 			right_type,
-			value_from_value_node(op.right_value),
+			coercion_value(op.right_value, status, param_type),
 			status,
 			op.right_value.start,
 			"param",

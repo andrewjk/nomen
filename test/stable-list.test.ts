@@ -83,7 +83,7 @@ mv struct Res {
 var StableList<Res> items = StableList<Res>()
 items.push(Res(7))
 var Res r = items.at_or_panic(0)
-var int k = 0
+var uint64 k = 0
 while k < 40; k += 1 {
 	items.push(Res(k + 1))
 }
@@ -133,7 +133,7 @@ pub func main = () {
 	var StableList<Res> items = StableList<Res>()
 	items.push(Res(7))
 	var Res r = items.at_or_panic(0)
-	var int k = 0
+	var uint64 k = 0
 	while k < 40; k += 1 {
 		items.push(Res(k))
 	}
@@ -181,7 +181,7 @@ mv struct Res {
 var StableList<Res> items = StableList<Res>()
 items.push(Res(7))
 var Res r = items.at_or_panic(0)
-var int k = 0
+var uint64 k = 0
 while k < 299; k += 1 {
 	items.push(Res(k + 1))
 }

@@ -41,6 +41,13 @@ export default interface StackValue {
 	 */
 	const_value?: number | string | boolean;
 	/**
+	 * For a `const` local initialized from an integer constant (a literal or
+	 * an all-literal expression, see fold_int_constant), its exact value: a
+	 * reference converts implicitly to any integer type the value fits in,
+	 * as the constant itself would.
+	 */
+	const_int?: bigint;
+	/**
 	 * Constraint expression from the declaration (e.g. `var int x: x > 5`)
 	 */
 	constraint?: BaseNode;

@@ -6,8 +6,8 @@ import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { coercion_value } from "./utils/fold_int_constant.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import value_from_value_node from "./utils/value_from_value_node.ts";
 
 export default function check_range_node(range: RangeNode, status: CheckStatus): boolean {
 	let result = check_node(range.left_value, status) && check_node(range.right_value, status);
@@ -22,7 +22,7 @@ export default function check_range_node(range: RangeNode, status: CheckStatus):
 		check_type_and_value_match(
 			new Type("int"),
 			left_type,
-			value_from_value_node(range.left_value),
+			coercion_value(range.left_value, status, new Type("int")),
 			status,
 			range.left_value.start,
 			"range",
@@ -32,7 +32,7 @@ export default function check_range_node(range: RangeNode, status: CheckStatus):
 		check_type_and_value_match(
 			new Type("int"),
 			right_type,
-			value_from_value_node(range.right_value),
+			coercion_value(range.right_value, status, new Type("int")),
 			status,
 			range.right_value.start,
 			"range",

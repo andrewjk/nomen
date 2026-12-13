@@ -26,7 +26,7 @@ const CARRY_SHAPE = `
 import System
 
 func carries = (uint64 a, uint64 b, out uint64) {
-	var p_mc = 0
+	var uint64 p_mc = 0
 	if a < b {
 		p_mc = 1
 	}
@@ -89,7 +89,7 @@ test("negated comparisons emit the inverted cset", () => {
 import System
 
 func neg = (uint64 a, uint64 b, out uint64) {
-	var f = 0
+	var uint64 f = 0
 	if !(a < b) {
 		f = 1
 	}
@@ -107,7 +107,7 @@ test("compound conditions keep their branches", () => {
 import System
 
 func both = (uint64 a, uint64 b, out uint64) {
-	var f = 0
+	var uint64 f = 0
 	if a != 0 && b != 0 {
 		f = 1
 	}
@@ -128,11 +128,11 @@ test("behavioral: fused flags print exact results", async () => {
 import System
 
 func carries = (uint64 a, uint64 b, out uint64) {
-	var p_mc = 0
+	var uint64 p_mc = 0
 	if a < b {
 		p_mc = 1
 	}
-	var p_lo_c = 0
+	var uint64 p_lo_c = 0
 	if a == 7 {
 		p_lo_c = 1
 	}

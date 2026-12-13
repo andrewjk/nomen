@@ -1587,7 +1587,7 @@ Console.write("result=\\{task.result_uint64()} done=\\{task.is_done()} again=\\{
 			`
 func work = (int n, out uint64) {
 	Console.write("task \\{n} ")
-	return n
+	return n as uint64
 }
 async pool {
 	var task = pool.start(Thread(work(1)))

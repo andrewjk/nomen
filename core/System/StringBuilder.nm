@@ -301,7 +301,7 @@ pub mv struct StringBuilder {
 		unsafe {
 			var int sl = s.length
 			self.ensure(self.len + sl + 1)
-			memcpy(self.data + self.len, (s as ptr char) as uint64, sl)
+			memcpy(self.data + self.len as uint64, (s as ptr char) as uint64, sl)
 			self.len = self.len + sl
 		}
 	}
@@ -318,7 +318,7 @@ pub mv struct StringBuilder {
 		unsafe {
 			var int sl = s.length
 			self.ensure(self.len + sl + 1)
-			memcpy(self.data + self.len, (s as ptr char) as uint64, sl)
+			memcpy(self.data + self.len as uint64, (s as ptr char) as uint64, sl)
 			self.len = self.len + sl
 		}
 	}

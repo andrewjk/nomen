@@ -1160,7 +1160,7 @@ pub mv struct BigInt {
 			}
 			self.ensure(2)
 			self.set(0, sum)
-			self.set(1, carry)
+			self.set(1, carry as uint64)
 			self.len = 1 + carry
 			return
 		}
@@ -1180,14 +1180,14 @@ pub mv struct BigInt {
 			min_len = b_len
 			lp = ap
 		}
-		var carry = 0
+		var uint64 carry = 0
 		var i = 0
 		// The overlapping limbs: the add_n3 kernel on native targets (self
 		// may alias a or b exactly, which the kernel allows), a Nomen loop
 		// on JS (which has no raw kernels).
 		#if META.arch != "js" {
 			if min_len > 0 {
-				carry = self.add_n3(sp, ap, bp, min_len) as int
+				carry = self.add_n3(sp, ap, bp, min_len)
 			}
 			i = min_len
 		} else {
@@ -1195,12 +1195,12 @@ pub mv struct BigInt {
 				const uint64 a_val = a.get_at(ap, i)
 				const uint64 b_val = b.get_at(bp, i)
 				const uint64 sum = a_val + b_val
-				var c1 = 0
+				var uint64 c1 = 0
 				if sum < a_val {
 					c1 = 1
 				}
 				const uint64 sum2 = sum + carry
-				var c2 = 0
+				var uint64 c2 = 0
 				if sum2 < sum {
 					c2 = 1
 				}
@@ -1212,7 +1212,7 @@ pub mv struct BigInt {
 		while i < max_len; i += 1 {
 			const uint64 v = self.get_at(lp, i)
 			const uint64 sum = v + carry
-			var c1 = 0
+			var uint64 c1 = 0
 			if sum < v {
 				c1 = 1
 			}
@@ -1246,13 +1246,13 @@ pub mv struct BigInt {
 		if both > a_len {
 			both = a_len
 		}
-		var borrow = 0
+		var uint64 borrow = 0
 		var i = 0
 		// The overlapping limbs: the sub_n3 kernel on native targets (self
 		// may alias a or b exactly), a Nomen loop on JS.
 		#if META.arch != "js" {
 			if both > 0 {
-				borrow = self.sub_n3(sp, ap, bp, both) as int
+				borrow = self.sub_n3(sp, ap, bp, both)
 			}
 			i = both
 		} else {
@@ -1260,12 +1260,12 @@ pub mv struct BigInt {
 				const uint64 a_val = a.get_at(ap, i)
 				const uint64 b_val = b.get_at(bp, i)
 				const uint64 diff = a_val - borrow
-				var new_borrow = 0
+				var uint64 new_borrow = 0
 				if diff > a_val {
 					new_borrow = 1
 				}
 				const uint64 diff2 = diff - b_val
-				var b2 = 0
+				var uint64 b2 = 0
 				if diff2 > diff {
 					b2 = 1
 				}
@@ -1277,7 +1277,7 @@ pub mv struct BigInt {
 		while i < a_len; i += 1 {
 			const uint64 a_val = a.get_at(ap, i)
 			const uint64 diff = a_val - borrow
-			var new_borrow = 0
+			var uint64 new_borrow = 0
 			if diff > a_val {
 				new_borrow = 1
 			}
@@ -1478,7 +1478,7 @@ pub mv struct BigInt {
 					const uint64 lo_prod = sv * ov
 					const uint64 hi_prod = self.mul_wide_hi(sv, ov)
 					const uint64 result = lo_prod + carry
-					var c1 = 0
+					var uint64 c1 = 0
 					if result < lo_prod {
 						c1 = 1
 					}

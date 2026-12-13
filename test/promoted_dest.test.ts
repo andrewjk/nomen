@@ -44,9 +44,9 @@ func carries = (uint64 a, uint64 b, out uint64) {
 	var uint64 carry = 0
 	var i = 0
 	while i < 4; i += 1 {
-		var uint64 v = a + i
+		var uint64 v = a + i as uint64
 		const uint64 sum = v + b
-		var c1 = 0
+		var uint64 c1 = 0
 		if sum < v {
 			c1 = 1
 		}
@@ -86,7 +86,7 @@ func slotflag = (uint64 a, uint64 b, out uint64) {
 	var uint64 s3 = s2 ^ a
 	var uint64 s4 = s3 - b
 	var uint64 s5 = s4 | s1
-	var f = 0
+	var uint64 f = 0
 	if a < b {
 		f = 1
 	}
@@ -157,7 +157,7 @@ func carries = (uint64 a, uint64 b, out uint64) {
 	var i = 0
 	while i < 4; i += 1 {
 		const uint64 sum = a + b
-		var c1 = 0
+		var uint64 c1 = 0
 		if sum < a {
 			c1 = 1
 		}
