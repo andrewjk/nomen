@@ -21,7 +21,13 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 	 * The number of slots. Read-only: only the buffer's own methods change it.
 	 **/
 	// Publicly readable capacity (`i < self.cap` guards every accessor), but
-	// only Buffer's own methods may grow it — `readonly`.
+	// only Buffer's own methods may grow it — `readonly`. Invariant: `cap >= 0`.
+	// Every write below keeps it — the alloc family panics on a negative
+	// size, grow only exits with `new_cap >= needed > cap`, init_view
+	// requires `fill >= 0`, and the rest store 0. The aarch64 backend relies
+	// on it to fold `i >= 0 && i < buf.cap` into one unsigned compare for
+	// scalar-element buffers (emit_bounds_cond_branch; owning elements take
+	// compiler-specialized alloc bodies instead), so keep it in any new writer.
 	readonly cap = 0
 
 	// Allocation / sizing primitives are `unsafe` Nomen single-sourced for
@@ -29,6 +35,9 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 	// the aarch64 inline-method ABI cost that keeps the per-limb load/store
 	// primitives raw (see BigInt.nm) doesn't apply here.
 	internal func alloc_u32 = (ref self {}, int size, out int: out >= size && self.cap = size) {
+		if size < 0 {
+			panic("Buffer: negative size")
+		}
 		self.cap = size
 		// A zero-size slab stays null: `calloc(0, 4)` may return a live
 		// allocation, and an empty map's (e.g. a zeroed `mv` struct slot's
@@ -143,6 +152,9 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 	}
 
 	internal func alloc_int = (ref self {}, int size, out int: out >= size && self.cap = size) {
+		if size < 0 {
+			panic("Buffer: negative size")
+		}
 		self.cap = size
 		self.data = calloc(size, 8)
 		return self.cap
@@ -378,9 +390,12 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 
 	/**
 	 * Allocate `size` zeroed slots, replacing the current storage, and return the new
-	 * capacity.
+	 * capacity. Panics if `size` is negative.
 	 **/
 	func alloc = (ref self {}, int size, out int: out >= size && self.cap = size) {
+		if size < 0 {
+			panic("Buffer: negative size")
+		}
 		// Reclaim the old slab before the fresh calloc (the raw body runs
 		// for scalar / trivially-destructible elements — plain bytes, so a
 		// straight free is sound; mv element types take the specialized
@@ -1191,6 +1206,9 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 	}
 
 	internal func alloc_float = (ref self {}, int size, out int: out >= size && self.cap = size) {
+		if size < 0 {
+			panic("Buffer: negative size")
+		}
 		self.cap = size
 		self.data = calloc(size, 8)
 		return self.cap

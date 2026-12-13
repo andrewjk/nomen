@@ -48,6 +48,11 @@ function compile(source: string, force_region = false): string {
 	}
 }
 
+// A function label: an identifier label that isn't an inlined if/else's
+// `end_N` / `else_N` (an inlined library body, such as Buffer.alloc_int's
+// size check, can put those inside main).
+const NEXT_FN_LABEL = /^(?!(?:end|else)_\d+:)[A-Za-z_][A-Za-z0-9_]*:/m;
+
 // Core library functions with Nomen bodies (BigInt, String.hash, …) emit
 // their own `.while_N` loops before main's body, and loop labels are
 // numbered globally — so main's loop labels must be discovered AFTER the
@@ -62,7 +67,7 @@ function main_loops(code: string): number[] {
 	const start = code.indexOf("_main:");
 	const body_start = code.indexOf("\n", start) + 1;
 	let end = code.length;
-	const next_fn = code.slice(body_start).match(/^[A-Za-z_][A-Za-z0-9_]*:/m);
+	const next_fn = code.slice(body_start).match(NEXT_FN_LABEL);
 	if (next_fn && next_fn.index !== undefined) end = body_start + next_fn.index;
 	const nums: number[] = [];
 	for (const m of code.slice(start, end).matchAll(/^\.while_(\d+):/gm)) {
@@ -79,7 +84,7 @@ function main_loops(code: string): number[] {
 function main_bounds(code: string): [number, number] {
 	const start = code.indexOf("_main:");
 	const after_start = start + "_main:".length;
-	const next_fn = code.slice(after_start).match(/^[A-Za-z_][A-Za-z0-9_]*:/m);
+	const next_fn = code.slice(after_start).match(NEXT_FN_LABEL);
 	const end = next_fn && next_fn.index !== undefined ? after_start + next_fn.index : code.length;
 	return [after_start, end];
 }

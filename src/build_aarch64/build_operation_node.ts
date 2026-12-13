@@ -31,6 +31,7 @@ import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import { match_bounds_test } from "./bounds_fold.ts";
 import {
 	emit_address_of,
 	emit_direct_field_load,
@@ -661,6 +662,9 @@ export function emit_cond_branch(
 		if ((op === "&&" || op === "||") && emit_range_cond_branch(op_node, target, on_true, status)) {
 			return;
 		}
+		if ((op === "&&" || op === "||") && emit_bounds_cond_branch(op_node, target, on_true, status)) {
+			return;
+		}
 		if (op === "&&" && op_node.left_value && op_node.right_value) {
 			if (!on_true) {
 				// False if either side is false: branch out on the first
@@ -877,6 +881,32 @@ function emit_range_cond_branch(
 	// In range ⇔ `ls`; the `||` form is true outside the range.
 	const in_range = op_node.op === "&&" ? on_true : !on_true;
 	emit_asm(status, `b.${in_range ? "ls" : "hi"} ${target}\n`);
+	return true;
+}
+
+/**
+ * `i >= 0 && i < buf.cap` → `cmp i, cap; b.lo` (and `i < 0 || i >= buf.cap`
+ * → the same compare, branching on `hs`), when the bound is provably
+ * non-negative — see bounds_fold.ts for the equivalence and the guarantee.
+ * Operands build like the direct-branch fast path (the bound first, then
+ * the plain index variable, which can't clobber x2).
+ */
+function emit_bounds_cond_branch(
+	op_node: OperationNode,
+	target: string,
+	on_true: boolean,
+	status: BuildStatus,
+): boolean {
+	const m = match_bounds_test(op_node, status);
+	if (!m) return false;
+	build_operand(m.bound, "x2", status);
+	ensure_newline(status);
+	build_operand(m.index, "x1", status);
+	ensure_newline(status);
+	emit_asm(status, `cmp x1, x2\n`);
+	// In range ⇔ `lo`; the `||` form is true outside the range.
+	const in_range = op_node.op === "&&" ? on_true : !on_true;
+	emit_asm(status, `b.${in_range ? "lo" : "hs"} ${target}\n`);
 	return true;
 }
 
