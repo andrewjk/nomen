@@ -66,17 +66,59 @@ test("a store between the loads invalidates the record", () => {
 	});
 });
 
-test("frame-slot stores keep heap-load records alive", () => {
+test("a frame-slot store kills heap-load records (the base may be a frame address)", () => {
 	with_passes(() => {
+		// x7 points at the slot the store rewrites: the reload must stay.
+		const code = ["add x7, x29, #16", "ldr d0, [x7]", "str x2, [x29, #16]", "ldr d0, [x7]"].join(
+			"\n",
+		);
+		expect(eliminate_duplicate_fpr_loads(code)).toBe(code);
+	});
+});
+
+test("a push keeps heap-load records alive", () => {
+	with_passes(() => {
+		// `[sp, #-16]!` writes below the old sp, where no live address points.
 		const code = [
-			"ldr d0, [x7, x23, lsl #3]",
-			"str x2, [x29, #24]",
-			"ldr d0, [x7, x23, lsl #3]",
+			"ldr d0, [x9, x6, lsl #3]",
+			"str d0, [sp, #-16]!",
+			"ldr d1, [x9, x6, lsl #3]",
 		].join("\n");
-		// The frame store cannot alias the heap address, so the record
-		// survives and the duplicate load is still deleted.
-		const want = ["ldr d0, [x7, x23, lsl #3]", "str x2, [x29, #24]"].join("\n");
+		const want = ["ldr d0, [x9, x6, lsl #3]", "str d0, [sp, #-16]!", "fmov d1, d0"].join("\n");
 		expect(eliminate_duplicate_fpr_loads(code)).toBe(want);
+	});
+});
+
+test("stores the pass does not model clear every record", () => {
+	with_passes(() => {
+		for (const store of [
+			"stlr x1, [x2]",
+			"ldaddal x1, x3, [x2]",
+			"swpal x1, x3, [x2]",
+			"st1 {v0.2d}, [x2]",
+			"stnp d1, d2, [x2]",
+			"stxr w4, x1, [x2]",
+			"casal x1, x3, [x2]",
+		]) {
+			const code = ["ldr d0, [x7, #8]", store, "ldr d0, [x7, #8]"].join("\n");
+			expect(eliminate_duplicate_fpr_loads(code)).toBe(code);
+		}
+	});
+});
+
+test("a writeback load invalidates records addressed off its base", () => {
+	with_passes(() => {
+		const code = ["ldr d0, [x1]", "ldr x2, [x1], #8", "ldr d0, [x1]"].join("\n");
+		expect(eliminate_duplicate_fpr_loads(code)).toBe(code);
+		const pre = ["ldr d0, [x1, #8]", "ldr x2, [x1, #8]!", "ldr d0, [x1, #8]"].join("\n");
+		expect(eliminate_duplicate_fpr_loads(pre)).toBe(pre);
+	});
+});
+
+test("the extend kind is part of the address", () => {
+	with_passes(() => {
+		const code = ["ldr d0, [x0, w1, sxtw #3]", "ldr d1, [x0, w1, uxtw #3]"].join("\n");
+		expect(eliminate_duplicate_fpr_loads(code)).toBe(code);
 	});
 });
 

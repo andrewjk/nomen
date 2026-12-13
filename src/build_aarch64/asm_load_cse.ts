@@ -8,10 +8,12 @@
  * 1. Duplicate-FPR-load elimination — within a straight-line region, a
  *    `ldr dN/sN, <mem>` whose <mem> was already loaded into a still-valid
  *    register (no intervening def of that register or of any address
- *    register in <mem>, no non-frame store, no label, no call) is deleted
- *    (same destination) or rewritten to `fmov dN, dM` (different one).
- *    Frame stores ([x29]/[sp]) are call-private (the asm_opt soundness
- *    model) and keep records alive; every other store clears them.
+ *    register in <mem>, no store, no label, no call) is deleted (same
+ *    destination) or rewritten to `fmov dN, dM` (different one). A frame
+ *    store ([x29]/[sp], immediate offset) spares only the frame records of
+ *    other bytes; every other store, and any instruction that may write
+ *    memory in a way the pass does not model (st1, stlr, the atomics, …),
+ *    clears every record.
  *
  * 2. Float conditional-select conversion — `fcmp fA, fB` + `b.<cc> L` +
  *    exactly one `fmov dC, dD` + `L:` becomes `fcmp fA, fB` + `fcsel dC,
@@ -88,8 +90,12 @@ for (let i = 0; i <= 7; i++) {
 /** Canonical text for a plain memory operand plus the GPRs its address
  *  reads. `null` for forms the duplicate-load pass must not key on
  *  (writeback moves the base; pc-relative and literal forms are not
- *  repeatable data loads). */
-function mem_info(mem: Operand): { key: string; addrs: string[] } | null {
+ *  repeatable data loads). `text` is the instruction's source line: the
+ *  structured operand does not carry every addressing component (an
+ *  extend like `sxtw #3` vs `uxtw #3`), so the key also takes the
+ *  bracket's own components, and any component the key cannot account for
+ *  refuses the operand. */
+function mem_info(mem: Operand, text: string): { key: string; addrs: string[] } | null {
 	if (mem.kind !== "mem" || mem.writeback) return null;
 	if (mem.postOffset !== undefined) return null;
 	const parts: string[] = [mem.base];
@@ -105,7 +111,70 @@ function mem_info(mem: Operand): { key: string; addrs: string[] } | null {
 	if (mem.scale !== undefined) {
 		parts.push(`lsl #${mem.scale}`);
 	}
+	// The raw bracket: every component past the base/offset must be a
+	// shift or extend, and it joins the key verbatim (normalized).
+	const bracket = /\[([^\]]*)\]/.exec(text);
+	if (bracket === null) return null;
+	const comps = bracket[1]
+		.split(",")
+		.map((c) => c.trim().toLowerCase().replace(/\s+/g, " "))
+		.filter(Boolean);
+	for (const comp of comps.slice(1)) {
+		if (comp.startsWith("#")) continue;
+		if (reg_class(comp)) continue;
+		if (/^[a-z_.$][\w.$]*@[a-z0-9_]+$/.test(comp)) continue; // `_sym@PAGEOFF`
+		if (/^(lsl|[su]xt[bhwx])( #\d+)?$/.test(comp)) {
+			parts.push(`(${comp})`);
+			continue;
+		}
+		return null;
+	}
 	return { key: `[${parts.join(", ")}]`, addrs };
+}
+
+/** Pure loads: read memory, write only their destination register(s)
+ *  (and the base, under writeback — handled by the caller). Every other
+ *  instruction with a memory operand is treated as a possible store. */
+const PURE_LOADS = new Set([
+	"ldr",
+	"ldur",
+	"ldrb",
+	"ldrh",
+	"ldrsb",
+	"ldrsh",
+	"ldrsw",
+	"ldurb",
+	"ldurh",
+	"ldursb",
+	"ldursh",
+	"ldursw",
+	"ldp",
+	"ldpsw",
+	"ldnp",
+	"ldar",
+	"ldarb",
+	"ldarh",
+	"ldapr",
+	"ldaprb",
+	"ldaprh",
+	"ld1",
+	"ld2",
+	"ld3",
+	"ld4",
+	"ld1r",
+	"prfm",
+]);
+
+/** May this instruction write memory in a way the pass does not model
+ *  (anything but a plain str/stur/strb/strh/stp)? Conservative: any memory
+ *  operand on a non-load, plus the store/atomic/cache-op mnemonic families
+ *  whatever their operands parse as. */
+function may_write_memory_unmodeled(instr: AsmInstruction): boolean {
+	const op = instr.op;
+	if (/^(st|cas|swp|dc$|sys)/.test(op)) return true;
+	if (/^ld(add|clr|eor|set|smax|smin|umax|umin)/.test(op)) return true;
+	if (PURE_LOADS.has(op)) return false;
+	return instr.operands.some((o) => o.kind === "mem");
 }
 
 function is_frame_base(base: string): boolean {
@@ -229,7 +298,7 @@ export function eliminate_duplicate_fpr_loads_lines(input: string[]): string[] {
 		if ((op === "ldr" || op === "ldur") && instr.operands.length === 2) {
 			const dst = instr.operands[0];
 			if (dst.kind === "reg" && reg_class(dst.name) === "fpr") {
-				const mem = mem_info(instr.operands[1]);
+				const mem = mem_info(instr.operands[1], text);
 				if (mem !== null) {
 					// The record's width is part of the key: an s-load (32
 					// bits) does not satisfy a d-load (64), nor a d a q (128).
@@ -278,33 +347,55 @@ export function eliminate_duplicate_fpr_loads_lines(input: string[]): string[] {
 			out.push(text);
 			continue;
 		}
-		if (op === "str" || op === "stur" || op === "strb" || op === "strh" || op === "stp") {
-			const mem = instr.operands.length >= 2 ? instr.operands[1] : undefined;
+		const is_modeled_store =
+			op === "str" || op === "stur" || op === "strb" || op === "strh" || op === "stp";
+		if (is_modeled_store) {
+			const mem = instr.operands[instr.operands.length - 1];
 			if (mem === undefined || mem.kind !== "mem" || !is_frame_base(mem.base)) {
-				// A non-frame store may alias any heap address.
+				// A non-frame store may alias any address.
 				recs = [];
 				out.push(text);
 				continue;
 			}
-			// Frame-slot store: call-private, so it cannot touch heap loads,
-			// but it rewrites any recorded load of the bytes it covers (a
-			// reloaded slot must not be served from the stale register).
-			// Unknown ranges (register offsets, writeback, a different frame
-			// base) kill every frame record.
+			// Frame-slot store: it rewrites any recorded load of the bytes
+			// it covers (a reloaded slot must not be served from the stale
+			// register). Unknown ranges (register offsets, writeback, a
+			// different frame base) kill every frame record. A non-frame
+			// record dies too: its base may hold a frame address (`add x7,
+			// x29, #16` hands a slot out), which this straight-line pass
+			// cannot rule out — except under a push (`[sp, #-N]!`), which
+			// writes below the old sp, where no live address points.
 			const src = instr.operands[0];
 			let width = src && src.kind === "reg" ? reg_width(src.name) : 16;
 			if (op === "strb") width = 1;
 			if (op === "strh") width = 2;
 			if (op === "stp") width *= 2;
 			const st = frame_range(mem, width);
+			const is_push =
+				mem.base === "sp" &&
+				mem.writeback === "pre" &&
+				mem.offset !== undefined &&
+				mem.offset.kind === "imm" &&
+				mem.offset.value < 0n;
 			drop_where((r) => {
-				if (!r.frame) return false;
+				if (!r.frame) return !is_push;
 				if (!st || st.off === null || r.frame.off === null || st.base !== r.frame.base) return true;
 				return st.off < r.frame.off + r.frame.width && r.frame.off < st.off + st.width;
 			});
 			if (mem.writeback || mem.postOffset !== undefined) drop_reg(mem.base);
 			out.push(text);
 			continue;
+		}
+		if (may_write_memory_unmodeled(instr)) {
+			// st1/stnp/stlr/stxr, the LSE atomics, a cache op: the pass does
+			// not model the bytes written, so nothing recorded survives.
+			recs = [];
+			out.push(text);
+			continue;
+		}
+		// A writeback load moves its base: records addressed off it die.
+		for (const o of instr.operands) {
+			if (o.kind === "mem" && (o.writeback || o.postOffset !== undefined)) drop_reg(o.base);
 		}
 		for (const d of defs_of(instr)) drop_reg(d);
 		out.push(text);
