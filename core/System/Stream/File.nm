@@ -578,22 +578,33 @@ pub mv struct File {
 	}
 
 	/**
-	 * Whether a file exists at `path`. A missing file is `false`, not an error.
+	 * Whether a file exists at `path` (following symlinks): anything there that isn't a
+	 * directory, so devices, pipes and sockets count too. A missing path is `false`, not an
+	 * error, and so is a directory: use `Directory.exists` for those.
 	 **/
 	pub func exists = (string path, out bool) {
 		#if META.arch == "c" {
 			#raw {
 				struct stat st;
-				return stat(path.ptr, &st) == 0 ? 1 : 0;
+				return stat(path.ptr, &st) == 0 && !S_ISDIR(st.st_mode) ? 1 : 0;
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
+				// st_mode is the uint16 at offset 4 of macOS's struct stat;
+				// S_IFMT is 0xf000 and S_IFDIR 0x4000.
 				sub sp, sp, #160
 				mov x1, sp
 				bl _stat
-				cmp x0, #0
-				cset x0, eq
+				cbnz w0, .Lfile_exists_missing
+				ldrh w0, [sp, #4]
+				and w0, w0, #0xf000
+				cmp w0, #0x4000
+				cset x0, ne
+				b .Lfile_exists_done
+				.Lfile_exists_missing:
+				mov x0, #0
+				.Lfile_exists_done:
 				add sp, sp, #160
 				b .return_File_exists
 			}

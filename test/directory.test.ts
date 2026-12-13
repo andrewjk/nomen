@@ -27,6 +27,21 @@ if Directory.exists("dir_exists_test") {
 		await build_and_check_output(input, "directory_exists", "one");
 	});
 
+	test("Directory.exists is false for a file, File.exists for a directory", async () => {
+		const input = `
+var _ = Directory.create("kind_test_dir")
+var _ = File.write_all("kind_test_file.txt", "x")
+Console.write("\\{Directory.exists("kind_test_dir")} \\{Directory.exists("kind_test_file.txt")} ")
+Console.write("\\{File.exists("kind_test_file.txt")} \\{File.exists("kind_test_dir")} ")
+Console.write("\\{Directory.exists(".")} \\{File.exists(".")}")
+`;
+		await build_and_check_output(
+			input,
+			"exists_file_or_directory",
+			"true false true false true false",
+		);
+	});
+
 	test("Directory.list on missing path yields not_found", async () => {
 		const input = `
 match Directory.list("dir_no_such_xyz_123") {
