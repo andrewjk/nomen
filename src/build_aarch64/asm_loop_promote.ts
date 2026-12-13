@@ -208,6 +208,75 @@ function only_plain_x_loads(
 /** The 64-bit x-register store/load forms eligible for renaming. */
 const RENAME_FORMS = new Set(["ldr", "str"]);
 
+/** Bytes a frame access moves, for overlap checks (`ldrsw` reads 4 bytes
+ *  into an x register; pairs move two registers). */
+function frame_access_bytes(instr: AsmInstruction): number {
+	const op = instr.op;
+	if (/^(?:ldrb|strb|ldrsb|ldurb|sturb|ldursb)$/.test(op)) return 1;
+	if (/^(?:ldrh|strh|ldrsh|ldurh|sturh|ldursh)$/.test(op)) return 2;
+	if (op === "ldrsw" || op === "ldursw") return 4;
+	if (op === "ldpsw") return 8;
+	const r = instr.operands[0];
+	const name = r?.kind === "reg" ? r.name : "x";
+	const one =
+		name[0] === "q"
+			? 16
+			: name[0] === "w" || name[0] === "s"
+				? 4
+				: name[0] === "h"
+					? 2
+					: name[0] === "b"
+						? 1
+						: 8;
+	return /^(?:ldp|stp|ldnp|stnp)$/.test(op) ? one * 2 : one;
+}
+
+/** The 32-bit slot shapes the int32 renamer rewrites: `str wS` (S may be
+ *  wzr), the sign-extending `ldrsw xD`, and the zero-extending `ldr wD`. */
+type WordShape = "store" | "sload" | "zload";
+
+function word_shape(instr: AsmInstruction): WordShape | null {
+	const r = instr.operands[0];
+	if (r?.kind !== "reg") return null;
+	if (instr.op === "str" && /^w(?:\d+|zr)$/.test(r.name)) return "store";
+	if (instr.op === "ldrsw" && /^x\d+$/.test(r.name)) return "sload";
+	if (instr.op === "ldr" && /^w\d+$/.test(r.name)) return "zload";
+	return null;
+}
+
+/** The constant a large-frame shim staged in `reg` right before line `i`
+ *  (`mov xR, #N`, or the `movz`/`movk` pair), or null. asm_large_frame
+ *  spells an out-of-range `[x29, #N]` as `mov x17, #N` + `[x29, x17]`. */
+function staged_offset(lines: string[], i: number, reg: string): number | null {
+	const prev = (k: number): number => {
+		let p = k - 1;
+		while (p >= 0 && lines[p].trim() === "") p--;
+		return p;
+	};
+	const p = prev(i);
+	if (p < 0) return null;
+	const t = lines[p].trim();
+	const mv = new RegExp(`^mov ${reg}, #(\\d+)$`).exec(t);
+	if (mv) return Number(mv[1]);
+	const mk = new RegExp(`^movk ${reg}, #(\\d+), lsl #16$`).exec(t);
+	if (!mk) return null;
+	const q = prev(p);
+	const mz = q >= 0 ? new RegExp(`^movz ${reg}, #(\\d+)$`).exec(lines[q].trim()) : null;
+	return mz ? Number(mz[1]) + Number(mk[1]) * 65536 : null;
+}
+
+/** One `[x29, …]` access, for the int32 slot model. */
+interface FrameAccess {
+	line: number;
+	/** Byte offset, or null for a register-offset/write-back access (any
+	 *  frame byte). */
+	lo: number | null;
+	hi: number;
+	shape: WordShape | null;
+	/** Reads memory (any load). */
+	read: boolean;
+}
+
 export function promote_loop_slots(code: string): string {
 	return join_lines(promote_loop_slots_lines(split_lines(code)));
 }
@@ -238,6 +307,10 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 	const dirty_slots = new Set<string>();
 	/** x29-relative accesses by offset inside the whole file, per line. */
 	const slot_ops: { off: string; read: boolean; line: number }[] = [];
+	/** Every `[x29, …]` access per function chunk (the int32 slot model). */
+	const frame_accesses = new Map<number, FrameAccess[]>();
+	/** Escaped frame offsets per chunk (as numbers, for range checks). */
+	const escaped_offsets = new Map<number, number[]>();
 
 	const label_pos = new Map<string, number>();
 	for (let i = 0; i < lines.length; i++) {
@@ -288,7 +361,56 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 				!address_dies_unread(lines, i, instr.operands[0].name, label_pos)
 			) {
 				escaped_slots.add(key(i, instr.operands[2].value.toString()));
+				const list = escaped_offsets.get(chunk_of[i]);
+				const at = Number(instr.operands[2].value);
+				if (list) list.push(at);
+				else escaped_offsets.set(chunk_of[i], [at]);
 			}
+		}
+		// A frame address formed from a register (`add xD, x29, xR` — the
+		// large-frame pair shim) escapes the staged offset, or an unknown one.
+		if (
+			(op === "add" || op === "sub") &&
+			instr.operands.length === 3 &&
+			instr.operands[1].kind === "reg" &&
+			instr.operands[1].name === "x29" &&
+			instr.operands[2].kind === "reg"
+		) {
+			const at = op === "add" ? staged_offset(lines, i, instr.operands[2].name) : null;
+			const list = escaped_offsets.get(chunk_of[i]);
+			const e = at ?? -1;
+			if (list) list.push(e);
+			else escaped_offsets.set(chunk_of[i], [e]);
+			if (at === null) {
+				const accs = frame_accesses.get(chunk_of[i]);
+				const unknown: FrameAccess = { line: i, lo: null, hi: 0, shape: null, read: true };
+				if (accs) accs.push(unknown);
+				else frame_accesses.set(chunk_of[i], [unknown]);
+			}
+		}
+		for (const o of instr.operands) {
+			if (o.kind !== "mem" || o.base !== "x29") continue;
+			const fixed =
+				o.writeback === undefined && (o.offset === undefined || o.offset.kind === "imm");
+			let lo = fixed ? (o.offset?.kind === "imm" ? Number(o.offset.value) : 0) : null;
+			if (
+				o.writeback === undefined &&
+				o.offset?.kind === "reg" &&
+				!o.scale &&
+				text.includes(`[x29, ${o.offset.name}]`)
+			) {
+				lo = staged_offset(lines, i, o.offset.name);
+			}
+			const acc: FrameAccess = {
+				line: i,
+				lo,
+				hi: lo === null ? 0 : lo + frame_access_bytes(instr),
+				shape: fixed ? word_shape(instr) : null,
+				read: op.startsWith("ld"),
+			};
+			const list = frame_accesses.get(chunk_of[i]);
+			if (list) list.push(acc);
+			else frame_accesses.set(chunk_of[i], [acc]);
 		}
 		if (op === "ldr" || op === "str") {
 			const m = mem_slot(instr);
@@ -509,6 +631,59 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 			readonly_candidates.push(off);
 		}
 
+		// int32 slots (`str w` / `ldrsw x` / `ldr w` — the sub-word locals,
+		// params and `_param_N` argument temps). The promotion register
+		// holds the slot's value sign-extended: a store becomes `sxtw R,
+		// wS`, an `ldrsw xD` reads `mov xD, R`, an `ldr wD` reads `mov wD,
+		// wR` (both exactly what the load would extend), the entry load is
+		// `ldrsw R`, and a sync store writes `str wR` — the same four bytes
+		// the cycle's last store wrote.
+		// - Write carries: every access in the FUNCTION overlapping the
+		//   slot's four bytes is one of those shapes at exactly this
+		//   offset, the function has no unknown-offset frame access, and
+		//   no address escape lands in the slot.
+		// - Read-only: the cycle's accesses overlapping the slot are loads
+		//   of those shapes at this offset, and no in-cycle store can
+		//   reach it (cycle_frame_writes), as for the 64-bit read-only
+		//   slots; memory stays authoritative outside the cycle.
+		const word_candidates: string[] = [];
+		const word_readonly: string[] = [];
+		const word_read_outside = new Set<string>();
+		{
+			const chunk = chunk_of[headIdx];
+			const accs = frame_accesses.get(chunk) ?? [];
+			const escapes = escaped_offsets.get(chunk) ?? [];
+			const unknown_offset = accs.some((a) => a.lo === null);
+			const in_cycle = (a: FrameAccess): boolean => a.line > headIdx && a.line < end;
+			const offs = new Set<number>();
+			for (const a of accs) {
+				if (in_cycle(a) && a.lo !== null && a.shape !== null) offs.add(a.lo);
+			}
+			for (const k of offs) {
+				const off = String(k);
+				if (candidates.includes(off) || readonly_candidates.includes(off)) continue;
+				if (escapes.some((e) => e >= k && e < k + 4)) continue;
+				const overlaps = accs.filter((a) => a.lo !== null && a.lo < k + 4 && k < a.hi);
+				const cyc = overlaps.filter(in_cycle);
+				if (!cyc.every((a) => a.lo === k && a.shape !== null)) continue;
+				const stores = cyc.some((a) => a.shape === "store");
+				const loads = cyc.some((a) => a.shape === "sload" || a.shape === "zload");
+				if (!loads) continue;
+				if (stores) {
+					if (unknown_offset) continue;
+					if (!overlaps.every((a) => a.lo === k && a.shape !== null)) continue;
+					const outside_read = overlaps.some((a) => !in_cycle(a) && a.read);
+					if (outside_read && !exits_sync_safe) continue;
+					if (outside_read) word_read_outside.add(off);
+					word_candidates.push(off);
+				} else {
+					if (cycle_writes === null) continue;
+					if (cycle_writes.some(([a, b]) => a < k + 4 && k < b)) continue;
+					word_readonly.push(off);
+				}
+			}
+		}
+
 		// Promotion registers: unused as any operand inside the cycle.
 		const cycle_regs = new Set<string>();
 		for (let j = headIdx + 1; j < end; j++) {
@@ -531,7 +706,12 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		// header is free for the whole cycle (it is call-free), and the entry
 		// load / exit syncs sit at the cycle's edges. Exact liveness of the
 		// original text decides it.
-		const wanted = candidates.length + readonly_candidates.length + 2;
+		const wanted =
+			candidates.length +
+			readonly_candidates.length +
+			word_candidates.length +
+			word_readonly.length +
+			2;
 		if (promo.length < wanted) {
 			const fa = analyze_function_at_lines(input, headIdx);
 			const blk = fa ? fa.a.line_block[headIdx - fa.offset] : -1;
@@ -703,11 +883,15 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		// sync stores are the existing behavior); derivations next (2
 		// instructions per iteration); read-only slots get the remainder
 		// (no sync).
-		const renames: { off: string; reg: string; sync: boolean }[] = [];
+		const renames: { off: string; reg: string; sync: boolean; word?: boolean }[] = [];
 		let promo_idx = 0;
 		for (const off of candidates) {
 			if (promo_idx >= promo.length) break;
 			renames.push({ off, reg: promo[promo_idx++], sync: read_outside.has(off) });
+		}
+		for (const off of word_candidates) {
+			if (promo_idx >= promo.length) break;
+			renames.push({ off, reg: promo[promo_idx++], sync: word_read_outside.has(off), word: true });
 		}
 		const deriv_renames: { members: Deriv[]; reg: string }[] = [];
 		for (const members of deriv_groups) {
@@ -718,6 +902,10 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 			if (promo_idx >= promo.length) break;
 			renames.push({ off, reg: promo[promo_idx++], sync: false });
 		}
+		for (const off of word_readonly) {
+			if (promo_idx >= promo.length) break;
+			renames.push({ off, reg: promo[promo_idx++], sync: false, word: true });
+		}
 		if (renames.length === 0 && deriv_renames.length === 0) continue;
 		for (let j = headIdx; j <= end; j++) owned.add(j);
 
@@ -725,7 +913,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		for (let j = headIdx + 1; j < end; j++) {
 			const instr = parsed[j];
 			if (!instr) continue;
-			if (instr.op !== "ldr" && instr.op !== "str") continue;
+			if (instr.op !== "ldr" && instr.op !== "str" && instr.op !== "ldrsw") continue;
 			const m = mem_slot(instr);
 			if (!m || m.base !== "x29") continue;
 			const rn = renames.find((r) => r.off === m.off);
@@ -733,6 +921,21 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 			const dst = instr.operands[0];
 			if (dst.kind !== "reg") continue;
 			const indent = lines[j].match(/^\s*/)?.[0] ?? "";
+			if (rn.word) {
+				const shape = word_shape(instr);
+				const w = `w${rn.reg.slice(1)}`;
+				out[j] =
+					shape === "store"
+						? dst.name === "wzr"
+							? `${indent}mov ${rn.reg}, #0`
+							: `${indent}sxtw ${rn.reg}, ${dst.name}`
+						: shape === "sload"
+							? `${indent}mov ${dst.name}, ${rn.reg}`
+							: `${indent}mov ${dst.name}, ${w}`;
+				parsed[j] = parse_asm_instruction(out[j], j + 1);
+				continue;
+			}
+			if (instr.op === "ldrsw") continue;
 			out[j] =
 				instr.op === "ldr"
 					? `${indent}mov ${dst.name}, ${rn.reg}`
@@ -770,7 +973,9 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		// drop every load but the last, leaving the other registers
 		// uninitialized). Derivation pairs re-emit their two-instruction
 		// computation.
-		const slot_entry = renames.map((rn) => `ldr ${rn.reg}, [x29, #${rn.off}]`);
+		const slot_entry = renames.map((rn) =>
+			rn.word ? `ldrsw ${rn.reg}, [x29, #${rn.off}]` : `ldr ${rn.reg}, [x29, #${rn.off}]`,
+		);
 		const deriv_entry = deriv_renames.map(
 			(dr) =>
 				`add ${dr.reg}, ${dr.members[0].xB}, #${dr.members[0].imm}\nldr ${dr.reg}, [${dr.reg}, #${dr.members[0].imm2}]`,
@@ -780,7 +985,13 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		// Sync stores after each exit label — write-slot carries only.
 		const synced = renames.filter((rn) => rn.sync);
 		for (const [, exit_idx] of [...exits.entries()].sort((a, b) => b[1] - a[1])) {
-			const stores = synced.map((rn) => `str ${rn.reg}, [x29, #${rn.off}]`).join("\n");
+			const stores = synced
+				.map((rn) =>
+					rn.word
+						? `str w${rn.reg.slice(1)}, [x29, #${rn.off}]`
+						: `str ${rn.reg}, [x29, #${rn.off}]`,
+				)
+				.join("\n");
 			out[exit_idx] = `${lines[exit_idx]}\n${stores}`;
 		}
 
@@ -869,7 +1080,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 					(d.operands[1] as { name: string }).name === xA
 				) {
 					const cand = (d.operands[0] as { name: string }).name;
-					if (renames.some((r) => r.reg === cand)) {
+					if (renames.some((r) => r.reg === cand && !r.word)) {
 						home_idx = k;
 						xH = cand;
 						break;

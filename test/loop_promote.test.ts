@@ -504,3 +504,144 @@ test("another function's access shapes do not disqualify a slot", () => {
 	// The other function keeps its own access.
 	expect(out).toContain("strb w5, [x29, #288]");
 });
+
+// ---- int32 slots (str w / ldrsw x / ldr w) ----
+
+/** An int32 carry (slot 96) and an int32 read-only divisor (slot 16)
+ *  inside a call-free cycle, with `extra` lines before the loop. */
+function word_loop(extra: string[], after: string[] = ["ldrsw x2, [x29, #96]"]): string[] {
+	return [
+		"_f:",
+		"str w1, [x29, #16]",
+		"str wzr, [x29, #96]",
+		...extra,
+		".while_0:",
+		"cmp x28, x23",
+		"b.ge .end_while_0",
+		"ldrsw x0, [x29, #96]",
+		"ldrsw x2, [x29, #16]",
+		"sdiv x3, x0, x2",
+		"add x0, x0, x3",
+		"str w0, [x29, #96]",
+		"ldr w4, [x29, #96]",
+		"add x28, x28, #1",
+		"b .while_0",
+		".end_while_0:",
+		...after,
+		"ret",
+	];
+}
+
+test("an int32 carry and an int32 read-only slot live in registers", () => {
+	const out = promote(word_loop([]));
+	// Entry loads sign-extend like the slot's ldrsw reads.
+	expect(out).toContain("ldrsw x16, [x29, #96]");
+	expect(out).toContain("ldrsw x17, [x29, #16]");
+	// Loads read the register with the load's own extension; the store
+	// keeps the sign-extended word.
+	expect(out).toContain("mov x0, x16");
+	expect(out).toContain("mov x2, x17");
+	expect(out).toContain("sxtw x16, w0");
+	expect(out).toContain("mov w4, w16");
+	// The carry is read after the loop: one 4-byte sync store at the exit;
+	// the read-only slot needs none.
+	expect(out.filter((l) => l === "str w16, [x29, #96]").length).toBe(1);
+	expect(out.indexOf("str w16, [x29, #96]")).toBeLessThan(out.indexOf("ldrsw x2, [x29, #96]"));
+	expect(out).not.toContain("str w17, [x29, #16]");
+});
+
+test("an int32 carry never read after the loop needs no sync", () => {
+	const out = promote(word_loop([], []));
+	expect(out).toContain("sxtw x16, w0");
+	expect(out.some((l) => l.startsWith("str w16"))).toBe(false);
+});
+
+test("an int32 store of wzr in the loop becomes a zero move", () => {
+	const lines = word_loop([]);
+	lines.splice(lines.indexOf("ldr w4, [x29, #96]"), 0, "str wzr, [x29, #96]");
+	const out = promote(lines);
+	expect(out).toContain("mov x16, #0");
+});
+
+test("an overlapping access anywhere in the function keeps the int32 carry in memory", () => {
+	for (const extra of [
+		"str x5, [x29, #96]", // 64-bit over the word
+		"ldr x5, [x29, #92]", // straddles its low half
+		"strb w5, [x29, #97]", // a byte inside it
+		"ldrsh x5, [x29, #96]", // another width at the offset
+		"add x5, x29, #96", // an address escape
+		"str x5, [x29, x6]", // an unknown frame offset
+	]) {
+		const out = promote(word_loop([extra, "mov x6, x5"]));
+		expect(out).toContain("str w0, [x29, #96]");
+		// The read-only divisor is unaffected by the carry's history.
+		expect(out.some((l) => /^ldrsw x\d+, \[x29, #16\]$/.test(l))).toBe(true);
+	}
+});
+
+test("a resolved large-frame shim access is placed by its staged offset", () => {
+	// asm_large_frame's `mov x17, #N` + `[x29, x17]`: a far slot does not
+	// touch the carry, a staged offset that overlaps it does.
+	const far = promote(word_loop(["mov x17, #8192", "str x5, [x29, x17]"]));
+	expect(far).toContain("sxtw x16, w0");
+	const near = promote(word_loop(["mov x17, #96", "str x5, [x29, x17]"]));
+	expect(near).toContain("str w0, [x29, #96]");
+	const pair = promote(word_loop(["mov x17, #88", "add x17, x29, x17", "ldp x5, x6, [x17]"]));
+	expect(pair).toContain("sxtw x16, w0");
+	const unknown = promote(word_loop(["add x17, x29, x6", "ldp x5, x6, [x17]"]));
+	expect(unknown).toContain("str w0, [x29, #96]");
+});
+
+test("an in-loop write over an int32 read-only slot keeps it in memory", () => {
+	const lines = word_loop([]);
+	lines.splice(lines.indexOf("ldr w4, [x29, #96]"), 0, "strh w3, [x29, #18]");
+	const out = promote(lines);
+	expect(out).toContain("ldrsw x2, [x29, #16]");
+});
+
+test("an in-loop access of another width at an int32 slot refuses it", () => {
+	const lines = word_loop([]);
+	lines.splice(lines.indexOf("ldr w4, [x29, #96]"), 0, "ldr x7, [x29, #96]");
+	const out = promote(lines);
+	expect(out).toContain("str w0, [x29, #96]");
+});
+
+test("behavioral: int32 locals and temps in loops print the same on both backends", async () => {
+	const { default: build_and_check_output } = await import("./build_and_check_output");
+	await build_and_check_output(
+		`
+// int32/int16 locals, argument temps and a divisor read in call-free loops,
+// with the carries read after the loop (and after a break).
+func kernel = (int32 u, int n, out string) {
+	if u == 0 || n < 0 || n > 64 {
+		return "bad"
+	}
+	var int32[64] a
+	var int32 acc = 0
+	var int16 small = -7
+	for i of 0..64 {
+		if i >= n {
+			break
+		}
+		for j of 0..50 {
+			a.set(i, a.at(i) - (j as int32) % u)
+			acc = acc + u
+		}
+		small = small - 1
+	}
+	var int32 hits = 0
+	for i of 0..64 {
+		if i >= n || a.at(i) < -1000 {
+			break
+		}
+		hits = hits + 1
+	}
+	return "\\{a.at(0)} \\{acc} \\{small} \\{hits}"
+}
+
+Console.write_line("\\{kernel(7, 10)} \\{kernel(-3, 64)} \\{kernel(0, 1)} \\{kernel(5, 0)}")
+`,
+		"loop_promote_int32",
+		"-147 3500 -17 10 -49 -9600 -71 64 bad 0 0 -7 0\n",
+	);
+});
