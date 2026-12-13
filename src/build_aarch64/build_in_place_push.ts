@@ -120,7 +120,7 @@ export function build_in_place_push(
 function emit_in_place_push(facts: InPlacePushFacts, status: BuildStatus): void {
 	const { elem_is_string, list_mono, arg } = facts;
 	const emit_addr = (reg: string) => emit_receiver_address(facts, status, reg);
-	const slot = emit_reserve_and_slot(status, emit_addr, list_mono);
+	const slot = emit_reserve_and_slot(status, emit_addr, list_mono, facts.elem_name, elem_is_string);
 
 	// 3. Construct the argument call's result directly into the slot.
 	construct_into_frame_slot(arg, elem_is_string, slot, status);
@@ -225,6 +225,50 @@ function construct_into_frame_slot(
 	}
 }
 
+let fast_reserve_on = true;
+
+/** Kill-switch for the in-place push's inline reserve fast path. */
+export function set_in_place_push_fast_reserve_enabled(enabled: boolean): void {
+	fast_reserve_on = enabled;
+}
+
+/** Offsets for the inline fast path of a library List / StableList push:
+ *  the container's `length` and its chunk-0 `items` Buffer's `data` and
+ *  `cap` words (the Buffer mono of exactly this element), plus the element
+ *  stride. Undefined for any other container (user containers keep their
+ *  own reserve / append_slot_ptr calls) or a layout that doesn't match. */
+function fast_slot_layout(
+	status: BuildStatus,
+	list_mono: string,
+	elem_name: string,
+	elem_is_string: boolean,
+): { length: number; data: number; cap: number; stride: number } | undefined {
+	if (!fast_reserve_on) return undefined;
+	if (!list_mono.startsWith("List_") && !list_mono.startsWith("StableList_")) return undefined;
+	const structs = status.structs as readonly StructNode[];
+	const list = structs.find((s) => s.name === list_mono);
+	const items = list?.fields.find((f) => f.name === "items");
+	if (!list || !list.fields.some((f) => f.name === "length") || !items?.type) return undefined;
+	const buffer_mono = mono_type_name(items.type);
+	if (buffer_mono !== `Buffer_${elem_name}`) return undefined;
+	const buffer = structs.find((s) => s.name === buffer_mono);
+	if (
+		!buffer?.fields.some((f) => f.name === "data") ||
+		!buffer.fields.some((f) => f.name === "cap")
+	) {
+		return undefined;
+	}
+	const items_off = get_field_offset(list_mono, "items", status);
+	const stride = elem_is_string ? 16 : get_struct_size(elem_name, status);
+	if (!(stride > 0)) return undefined;
+	return {
+		length: get_field_offset(list_mono, "length", status),
+		data: items_off + get_field_offset(buffer_mono, "data", status),
+		cap: items_off + get_field_offset(buffer_mono, "cap", status),
+		stride,
+	};
+}
+
 /** Steps 1–2, shared by the direct form and the donor declaration: reserve
  *  one element of capacity, then spill the append slot's address to a frame
  *  slot (a `bl` in the constructing call cannot invalidate it). Returns the
@@ -232,12 +276,40 @@ function construct_into_frame_slot(
  *  container's own `append_slot_ptr` primitive (the same contract every
  *  container declares — List, StableList, user containers). `emit_addr`
  *  puts the receiver's address into a register (a bare local by name, or
- *  the field-path tranche's base-plus-offsets). */
+ *  the field-path tranche's base-plus-offsets).
+ *
+ *  For the library List and StableList the common case runs inline: when
+ *  `length < items.cap`, reserve(1) would do nothing (List grows only past
+ *  `cap`; StableList's chunk 0 is allocated at its full 256 slots, so a
+ *  non-zero cap above `length` means no directory work) and the append
+ *  slot is chunk 0's `items.data + length * stride` — both primitives'
+ *  own answers. Only the other case calls them. */
 function emit_reserve_and_slot(
 	status: BuildStatus,
 	emit_addr: (reg: string) => void,
 	list_mono: string,
+	elem_name: string,
+	elem_is_string: boolean,
 ): number {
+	const fast = fast_slot_layout(status, list_mono, elem_name, elem_is_string);
+	let done: string | undefined;
+	if (fast) {
+		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+		const slow = `.Lipp_slow_${id}`;
+		done = `.Lipp_slot_${id}`;
+		emit_addr("x0");
+		ensure_newline(status);
+		emit_asm(status, `ldr x9, [x0, #${fast.length}]\n`);
+		emit_asm(status, `ldr x10, [x0, #${fast.cap}]\n`);
+		emit_asm(status, `cmp x9, x10\n`);
+		emit_asm(status, `b.ge ${slow}\n`);
+		emit_asm(status, `ldr x10, [x0, #${fast.data}]\n`);
+		emit_asm(status, `mov x11, #${fast.stride}\n`);
+		emit_asm(status, `madd x0, x9, x11, x10\n`);
+		emit_asm(status, `b ${done}\n`);
+		emit_asm(status, `${slow}:\n`);
+	}
+
 	// 1. Reserve capacity for the new element. `extra` is push's own policy
 	// argument; the `out int` result (the new capacity) is discarded.
 	emit_addr("x0");
@@ -248,6 +320,7 @@ function emit_reserve_and_slot(
 	// primitive — spilled to the frame.
 	emit_addr("x0");
 	emit_asm(status, `bl ${list_mono}_append_slot_ptr\n`);
+	if (done) emit_asm(status, `${done}:\n`);
 	const slot = allocate_stack_space(status, 8);
 	emit_asm(status, `str x0, [x29, #${slot}]\n`);
 	return slot;
@@ -302,7 +375,7 @@ export function build_in_place_donor_declaration(
 	} else {
 		emit_addr = (reg) => emit_var_address(status, reg, slot_stamp.receiver);
 	}
-	const slot = emit_reserve_and_slot(status, emit_addr, list_mono);
+	const slot = emit_reserve_and_slot(status, emit_addr, list_mono, elem_type.name, elem_is_string);
 	if (elem_is_string) {
 		build_node(node.value, status);
 		ensure_newline(status);
