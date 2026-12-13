@@ -72,6 +72,35 @@ c.count = 5
 			),
 		).toBe(true);
 	});
+
+	test("mutating a readonly field's contents from outside is an error", () => {
+		const input = `
+struct Tally {
+    var n = 0
+
+    func add = (ref self) {
+        self.n += 1
+    }
+}
+
+struct Scores {
+    readonly tally = Tally()
+
+    func record = (ref self) {
+        self.tally.add()
+    }
+}
+
+var s = Scores()
+s.record()
+Console.write("\\{s.tally.n}")   // 1
+`;
+		expect(compile_main(input)).toEqual([]);
+		const errors = compile_main(`${input}s.tally.add()\n`);
+		expect(errors.map((e) => e.message)).toEqual([
+			"Cannot call mutating method 'add' on readonly field 'tally' from outside Scores",
+		]);
+	});
 });
 
 describe("spec: destroy functions", () => {

@@ -66,6 +66,7 @@ import {
 	is_owning_struct_type,
 	is_owning_struct_type_requiring_move,
 } from "./utils/ownership.ts";
+import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import {
@@ -1312,6 +1313,17 @@ export default function check_assignment_node(
 					);
 					return false;
 				}
+			}
+			// Assigning a field nested inside a readonly one (`obj.ro.inner = 1`)
+			// writes the readonly field's storage too.
+			const readonly_segment = readonly_field_on_path(access.target, status);
+			if (readonly_segment) {
+				add_error(
+					status,
+					`Cannot assign to readonly field '${readonly_segment.field}' from outside ${readonly_segment.struct_name}`,
+					readonly_segment.start,
+				);
+				return false;
 			}
 			// Owning fields take ownership of their instance — a CLASS field
 			// (`mv T f`) or an OWNING-STRUCT-typed field (`var T f`, B5:

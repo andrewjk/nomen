@@ -1364,13 +1364,6 @@ around it with explicit `var int` / `const int`.
   into the body would skip element_promote's entry load. Needs hand-written
   raw asm to trigger.
 
-## readonly struct fields can still be mutated through ref-self methods
-
-`ref` arguments now reject a readonly field from outside its type, but a
-mutating method called on a readonly field of struct type
-(`obj.ro_list.push(x)`) is not checked, nor is assigning an inner field of a
-readonly struct field (`obj.ro.inner = 1`; only the last segment is checked).
-
 ## Perf ideas investigated but not landed
 
 - Inlining Map.add's hit path on aarch64 (knucleotide) made it ~25% slower

@@ -978,6 +978,35 @@ c.count = 5
 // Error: Cannot assign to readonly field 'count' from outside Counter
 ```
 
+The restriction covers the field's whole value. From outside the declaring
+type, a field nested inside a readonly one can't be assigned
+(`s.tally.n = 0`), and a mutating (`ref self`) method can't be called on it.
+Reading it, and calling its non-mutating methods, is fine:
+
+```
+struct Tally {
+    var n = 0
+
+    func add = (ref self) {
+        self.n += 1
+    }
+}
+
+struct Scores {
+    readonly tally = Tally()
+
+    func record = (ref self) {
+        self.tally.add()
+    }
+}
+
+var s = Scores()
+s.record()
+Console.write("\{s.tally.n}")   // 1
+s.tally.add()
+// Error: Cannot call mutating method 'add' on readonly field 'tally' from outside Scores
+```
+
 A `const` field, by contrast, is immutable everywhere — even inside the
 declaring type.
 

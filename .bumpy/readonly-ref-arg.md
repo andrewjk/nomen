@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: passing a readonly field to a ref parameter from outside its type is now an error
+Fix: outside its type, a readonly field can't be passed by ref, assigned into or mutated by a method

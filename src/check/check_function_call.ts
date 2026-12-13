@@ -100,6 +100,7 @@ import {
 	is_pass_by_value_owning_struct,
 	type_owns_heap,
 } from "./utils/ownership.ts";
+import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts";
@@ -1068,28 +1069,23 @@ export default function check_function_call(
 				const target_type = type_from_value_node(access.target, status);
 				const struct = status.structs.findLast((s) => s.name === target_type.name);
 				const field = struct?.fields.find((f) => f.name === field_access.name);
-				const is_const_field = field?.declaration === "const" && !field.is_view_keyword;
-				if (field && (is_const_field || field.is_readonly)) {
-					const enclosing_func = status.stack.findLast((n) => n.node_type === "func") as
-						| FunctionNode
-						| undefined;
-					const owner = enclosing_func?.scope as { node_type?: string; name?: string } | undefined;
-					const inside_declaring_type =
-						!!owner && owner.node_type === "struct" && owner.name === struct?.name;
-					if (is_const_field) {
-						add_error(
-							status,
-							`Cannot pass const field '${field_access.name}' to ref parameter '${func_param.name}'`,
-							param.start,
-						);
-					} else if (!inside_declaring_type) {
-						add_error(
-							status,
-							`Cannot pass readonly field '${field_access.name}' to ref parameter '${func_param.name}' from outside ${struct?.name ?? "its declaring type"}`,
-							param.start,
-						);
-					}
+				if (field?.declaration === "const" && !field.is_view_keyword) {
+					add_error(
+						status,
+						`Cannot pass const field '${field_access.name}' to ref parameter '${func_param.name}'`,
+						param.start,
+					);
 				}
+			}
+			// A readonly field anywhere on the path (`ref c.count`, or
+			// `ref h.ro.inner`, which writes `ro`'s storage).
+			const readonly_segment = readonly_field_on_path(param, status);
+			if (readonly_segment) {
+				add_error(
+					status,
+					`Cannot pass readonly field '${readonly_segment.field}' to ref parameter '${func_param.name}' from outside ${readonly_segment.struct_name}`,
+					param.start,
+				);
 			}
 		}
 		// A `ref` argument must be a mutable LVALUE — a named variable or an

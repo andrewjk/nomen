@@ -79,6 +79,7 @@ import {
 	is_owning_ref_type,
 	is_owning_struct_type_requiring_move,
 } from "./utils/ownership.ts";
+import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import {
 	resolve_declared_struct,
 	default as resolve_declared_type,
@@ -1571,6 +1572,17 @@ export function check_access_function_node(
 		// touched field (or the callee's declared set, for a bare-parameter
 		// receiver) must be inside the caller's declared set.
 		verify_field_effects_at_receiver_call(target, func, status, node.start);
+		// A mutating call on a readonly field (`obj.items.push(x)`), or on a
+		// value nested inside one, writes that field from outside its type.
+		const readonly_segment = readonly_field_on_path(target, status);
+		if (readonly_segment) {
+			add_error(
+				status,
+				`Cannot call mutating method '${node.name}' on readonly field '${readonly_segment.field}' from outside ${readonly_segment.struct_name}`,
+				node.start,
+			);
+			return false;
+		}
 		// A mutating call may free or displace the receiver's contents, so every
 		// live child-group borrow rooted at this receiver is now stale. Resolve
 		// the ultimate owner so field-path receivers (e.g. z.animals.push) and

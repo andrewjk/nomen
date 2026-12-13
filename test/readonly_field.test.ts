@@ -277,6 +277,138 @@ struct Fixed {
 		]);
 	});
 
+	const TALLY = `
+struct Tally {
+	var n = 0
+	func add = (ref self) {
+		self.n += 1
+	}
+	func get = (self, out int) {
+		return self.n
+	}
+}
+struct Holder {
+	readonly tally = Tally()
+	func bump = (ref self) {
+		self.tally.add()
+		self.tally.n = 5
+	}
+}
+`;
+
+	test("a mutating method can't be called on a readonly field from outside", () => {
+		const input = `${TALLY}
+pub func main = () {
+	var h = Holder()
+	h.tally.add()
+}
+`;
+		expect(parse(input).errors).toEqual([
+			at(
+				input,
+				"add()\n}\n",
+				"Cannot call mutating method 'add' on readonly field 'tally' from outside Holder",
+			),
+		]);
+	});
+
+	test("a mutating method can't be called on a readonly List field from outside", () => {
+		const input = `
+mv struct Bag<T> {
+	readonly items = List<T>()
+}
+var b = Bag<int>()
+b.items.push(1)
+`;
+		expect(parse_with_imports(input).errors.map((e) => e.message)).toEqual([
+			"Cannot call mutating method 'push' on readonly field 'items' from outside Bag",
+		]);
+	});
+
+	test("an inner field of a readonly field can't be assigned from outside", () => {
+		const input = `${TALLY}
+pub func main = () {
+	var h = Holder()
+	h.tally.n = 1
+}
+`;
+		expect(parse(input).errors).toEqual([
+			at(input, "tally.n = 1", "Cannot assign to readonly field 'tally' from outside Holder"),
+		]);
+	});
+
+	test("an inner field of a readonly field can't be passed by ref from outside", () => {
+		const input = `${TALLY}
+func set_neg = (ref int x) {
+	x = -5
+}
+pub func main = () {
+	var h = Holder()
+	set_neg(ref h.tally.n)
+}
+`;
+		expect(parse(input).errors).toEqual([
+			at(
+				input,
+				"h.tally.n)",
+				"Cannot pass readonly field 'tally' to ref parameter 'x' from outside Holder",
+			),
+		]);
+	});
+
+	test("another type can't mutate a readonly field through a method", () => {
+		const input = `${TALLY}
+struct Meddler {
+	func clobber = (self, ref Holder h) {
+		h.tally.add()
+	}
+}
+`;
+		expect(parse(input).errors.map((e) => e.message)).toEqual([
+			"Cannot call mutating method 'add' on readonly field 'tally' from outside Holder",
+		]);
+	});
+
+	test("a readonly field's inner fields and non-mutating methods are readable", () => {
+		const input = `${TALLY}
+pub func main = () {
+	var h = Holder()
+	h.bump()
+	const n = h.tally.n
+	const m = h.tally.get()
+	const total = n + m
+}
+`;
+		expect(parse(input).errors).toEqual([]);
+	});
+
+	test("the declaring type's methods may mutate a readonly field's contents", () => {
+		const input = `${TALLY}
+extend struct Holder {
+	func reset = (ref self) {
+		self.tally.n = 0
+		self.tally.add()
+	}
+}
+`;
+		expect(parse(input).errors).toEqual([]);
+	});
+
+	test("a generic type's methods may mutate its readonly List field", () => {
+		const input = `
+mv struct Stack<T> {
+	readonly items = List<T>()
+	func put = (ref self, T x) {
+		self.items.push(x)
+	}
+}
+var s = Stack<int>()
+s.put(1)
+Console.write("\\{s.items.length}")
+`;
+		expect(parse_with_imports(input).errors).toEqual([]);
+	});
+
 	test("readonly field mutated by its own methods runs on both backends", async () => {
 		const input = `
 struct Counter {
