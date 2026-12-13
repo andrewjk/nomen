@@ -1394,11 +1394,9 @@ function w_view(reg: string): string {
 	return `w${reg.slice(1)}`;
 }
 
-/** Register width of an integer operand's type: `int`/`uint` are 64-bit. */
+/** Register width of an integer operand's type. */
 function int_operand_bits(node: BaseNode): number {
-	const name = type_from_value_node(node)?.name || "";
-	if (name === "int" || name === "uint") return 64;
-	return type_bits(name) || 64;
+	return type_bits(type_from_value_node(node)?.name || "") || 64;
 }
 
 function is_nonneg_int_literal(node: BaseNode): boolean {

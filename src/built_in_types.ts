@@ -21,14 +21,10 @@ export interface BuiltInTypeInfo {
 	 * wraps), see `is_negatable_type`.
 	 */
 	signed: boolean;
-	/** Value range in bits, used for literal validation (ints only). */
+	/** Value range in bits (ints only): literal validation and the
+	 *  coercion rules compare it. */
 	bits?: number;
-	/**
-	 * Storage width in bytes, shared by both backends' layouts. Note that
-	 * storage is wider than range for some types (`int`/`uint` occupy 8
-	 * bytes — C `long` / a full register — while literals validate against
-	 * 32-bit ranges), so both columns must stay independent.
-	 */
+	/** Storage width in bytes, shared by both backends' layouts. */
 	bytes?: number;
 	/**
 	 * The C type this name lowers to. Single source of truth for every C
@@ -42,9 +38,9 @@ export interface BuiltInTypeInfo {
 const TYPE_INFO: BuiltInTypeInfo[] = [
 	// True or false
 	{ name: "bool", kind: "bool", signed: false, bytes: 1, c_type: "unsigned char" },
-	// Alias to a 32-bit-range int stored in a full word (C long long: 64 bits on every target, Windows included)
-	{ name: "int", kind: "int", signed: true, bits: 32, bytes: 8, c_type: "long long" },
-	{ name: "uint", kind: "int", signed: false, bits: 32, bytes: 8, c_type: "unsigned long long" },
+	// 64-bit ints in a full word (C long long: 64 bits on every target, Windows included)
+	{ name: "int", kind: "int", signed: true, bits: 64, bytes: 8, c_type: "long long" },
+	{ name: "uint", kind: "int", signed: false, bits: 64, bytes: 8, c_type: "unsigned long long" },
 	// Sized ints
 	// `signed char`, not `char`: plain char is unsigned on Linux aarch64, so
 	// an int8 -1 would read back as 255 there.

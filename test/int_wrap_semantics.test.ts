@@ -175,6 +175,15 @@ func div_i64_u32 = (int64 a, uint32 b, out int64) {
 	}
 	return a / b
 }
+func div_int_u32 = (int a, uint32 b, out int) {
+	if b == 0 {
+		return 0
+	}
+	return a / b
+}
+func lt_int_u32 = (int a, uint32 b, out bool) {
+	return a < b
+}
 func lt_i32_u16 = (int32 a, uint16 b, out bool) {
 	return a < b
 }
@@ -190,6 +199,8 @@ func div_u32_lit = (uint32 a, out uint32) {
 Console.write_line("div_i32_u16 \\{div_i32_u16(-100, 7)}")
 Console.write_line("mod_i32_u16 \\{mod_i32_u16(-100, 7)}")
 Console.write_line("div_i64_u32 \\{div_i64_u32(-100, 7)}")
+Console.write_line("div_int_u32 \\{div_int_u32(-100, 7)} \\{div_int_u32(-100, 4000000000)}")
+Console.write_line("lt_int_u32 \\{lt_int_u32(-1, 5)} \\{lt_int_u32(5000000000, 4000000000)}")
 Console.write_line("lt_i32_u16 \\{lt_i32_u16(-1, 5)} \\{lt_i32_u16(70000, 5)}")
 Console.write_line("lt_i64_u32 \\{lt_i64_u32(-1, 5)}")
 Console.write_line("shr_i32_u8 \\{shr_i32_u8(-64, 2)}")
@@ -199,6 +210,8 @@ Console.write_line("div_u32_lit \\{div_u32_lit(4000000000)}")
 const MIXED_EXPECTED = `div_i32_u16 -14
 mod_i32_u16 -2
 div_i64_u32 -14
+div_int_u32 -14 0
+lt_int_u32 true false
 lt_i32_u16 true false
 lt_i64_u32 true
 shr_i32_u8 -16

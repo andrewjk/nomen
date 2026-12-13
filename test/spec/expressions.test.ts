@@ -715,8 +715,34 @@ describe("spec: type-to-type coercion", () => {
 const uint8 a = 255
 const int b = a
 const uint c = a
+const uint32 d = 4000000000
+const int e = d
 `;
 		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("same-width signed types coerce both ways", () => {
+		// `int` is 64 bits, the same width as `int64`
+		const input = `
+var int64 a = 1
+a += 1
+const int b = a
+const int64 c = b
+var uint64 d = 1
+d += 1
+const uint e = d
+`;
+		expect(compile_main(input)).toEqual([]);
+	});
+
+	test("narrowing is an error", () => {
+		const input = `
+var a = 1
+a += 1
+const int32 b = a
+`;
+		const errors = compile_main(input);
+		expect(errors.some((e) => e.message.includes("Type mismatch"))).toBe(true);
 	});
 });
 

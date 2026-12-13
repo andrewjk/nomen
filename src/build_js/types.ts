@@ -160,7 +160,7 @@ export function wrap_for_type(value: string, type: Type | undefined): string {
 export function wrap_int_expression(value: string, type_name: string | undefined): string {
 	const info = type_name ? get_built_in_type(type_name) : undefined;
 	if (info?.kind !== "int") return value;
-	const bits = type_name === "int" || type_name === "uint" ? 64 : (info.bits ?? 64);
+	const bits = info.bits ?? 64;
 	const bounded = bits >= 64 ? 64 : bits;
 	return info.signed
 		? `BigInt.asIntN(${bounded}, ${value})`

@@ -1337,9 +1337,9 @@ type-check. core/ relies on it ("Type mismatch in operation: int (expected
 uint64)" everywhere when tightened), so fixing it is a language-level change.
 Both backends now follow C's promotions for these pairs, but uint32 against a
 negative int32, and uint64 against a negative signed value, can still differ
-(C works in 32 bits, aarch64 in 64). Related quirks: `int` has `bits: 32` in
-the type table (so `int / uint32` is rejected); C left shifts by the type width
-or more are still UB (-fwrapv doesn't cover them; SPEC doesn't define them).
+(C works in 32 bits, aarch64 in 64). Related quirk: C left shifts by the type
+width or more are still UB (-fwrapv doesn't cover them; SPEC doesn't define
+them).
 
 ## Locals in a constant-folded `if T_X` block lose their C type
 

@@ -263,9 +263,7 @@ function can_coerce(target_type: string, value_type: string, value: string | und
 	}
 	const num = parse_int_literal(value);
 	if (!Number.isNaN(num) && is_int_type(target_type)) {
-		// `int` and `uint` are 64 bits wide (their `bits` is the width an
-		// untyped literal defaults to, not their range).
-		const bits = target_type === "int" || target_type === "uint" ? 64 : type_bits(target_type);
+		const bits = type_bits(target_type);
 		// 64-bit range checks use BigInt so values near 2^63/2^64 (e.g.
 		// 0xFFFFFFFFFFFFFFFF) aren't rounded by JS's double and wrongly rejected.
 		if (bits === 64) {
@@ -322,11 +320,13 @@ function can_coerce_type(target_type: string, value_type: string): boolean {
 	}
 	const target_is_uint = UINT_TYPES.includes(target_type);
 	const value_is_uint = UINT_TYPES.includes(value_type);
-	if (value_is_uint && !target_is_uint) {
-		const target_bits = type_bits(target_type);
-		const value_bits = type_bits(value_type);
-		return target_bits > value_bits;
-	}
+	const target_bits = type_bits(target_type);
+	const value_bits = type_bits(value_type);
+	// Same signedness: any type at least as wide (`int64` and `int` are both
+	// 64 bits). Unsigned into signed: only a strictly wider type holds every
+	// value (`uint32` into `int`).
+	if (target_is_uint === value_is_uint) return target_bits >= value_bits;
+	if (value_is_uint) return target_bits > value_bits;
 	return target_idx >= value_idx;
 }
 
