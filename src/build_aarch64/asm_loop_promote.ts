@@ -277,12 +277,149 @@ interface FrameAccess {
 	read: boolean;
 }
 
+/** LSE read-modify-write atomics (`ldaddal`, `swpal`, `casal`, …). */
+const ATOMIC_RMW_RE = /^(?:ldadd|ldclr|ldeor|ldset|swp|cas)/;
+
+/** The instruction that last defines `reg` before line `at` on the
+ *  straight line back to `stop` (exclusive), or null when a label (a join
+ *  point), a call, a write-back of `reg` or `stop` comes first. */
+function straight_def(
+	parsed: (AsmInstruction | null)[],
+	lines: string[],
+	at: number,
+	stop: number,
+	reg: string,
+): AsmInstruction | null {
+	const n = reg.slice(1);
+	const same = (r: string): boolean => (r[0] === "x" || r[0] === "w") && r.slice(1) === n;
+	for (let k = at - 1; k > stop; k--) {
+		if (label_of(lines[k])) return null;
+		const instr = parsed[k];
+		if (!instr) continue;
+		if (instr.op === "bl" || instr.op === "blr" || instr.op === "svc") return null;
+		for (const o of instr.operands) {
+			if (o.kind === "mem" && o.writeback !== undefined && same(o.base)) return null;
+		}
+		if (exact_defs(instr).some(same)) return instr;
+	}
+	return null;
+}
+
+/** True when frame slot `k` (8 bytes) can never hold a frame address: every
+ *  `[x29, …]` store that overlaps it is a 64-bit `str` of exactly the slot
+ *  whose value comes, on its straight line, from a load or an immediate (a
+ *  frame-derived `add xR, x29, #e`, a register copy or a call result could
+ *  be one). The function must have no `[sp, …]` store other than a push
+ *  (sp may alias the slot) and no unknown-offset frame store. */
+function slot_never_holds_frame(
+	parsed: (AsmInstruction | null)[],
+	lines: string[],
+	from: number,
+	to: number,
+	k: number,
+): boolean {
+	for (let i = from; i < to; i++) {
+		const instr = parsed[i];
+		if (!instr) continue;
+		// LSE atomics write memory too.
+		if (ATOMIC_RMW_RE.test(instr.op)) return false;
+		if (!instr.op.startsWith("st")) continue;
+		for (const o of instr.operands) {
+			if (o.kind !== "mem") continue;
+			if (o.base === "sp") {
+				if (o.writeback !== undefined && o.offset?.kind === "imm" && Number(o.offset.value) < 0) {
+					continue;
+				}
+				return false;
+			}
+			if (o.base !== "x29") continue;
+			if (o.writeback !== undefined || o.offset?.kind !== "imm") return false;
+			const lo = Number(o.offset.value);
+			if (lo + access_bytes(instr) <= k || k + 8 <= lo) continue;
+			const v = instr.operands[0];
+			if (instr.op !== "str" || lo !== k || v?.kind !== "reg") return false;
+			if (v.name === "xzr") continue;
+			if (!/^x\d+$/.test(v.name)) return false;
+			const def = straight_def(parsed, lines, i, from - 1, v.name);
+			if (!def) return false;
+			const loads = /^ld(?:r|ur)$/.test(def.op);
+			const imm =
+				/^mov[zkn]?$/.test(def.op) && def.operands.length >= 2 && def.operands[1].kind === "imm";
+			if (!loads && !imm) return false;
+		}
+	}
+	return true;
+}
+
+/** The late round's aliasing gate: every store in the cycle that is not a
+ *  `[x29, #imm]` store (those are priced by cycle_frame_writes) or a push
+ *  goes through a base register loaded, on the cycle's straight line, from
+ *  a frame slot that never holds a frame address — a heap pointer such as
+ *  a Buffer's `data`, which cannot point into this frame (MEMORY.md,
+ *  "Borrow Lifetimes": no reference to a local is ever stored into
+ *  longer-lived memory). Such a store cannot write a frame slot, so the
+ *  slots the cycle only reads stay invariant even when their struct's
+ *  address escaped. */
+function late_stores_private(
+	parsed: (AsmInstruction | null)[],
+	lines: string[],
+	head: number,
+	end: number,
+	from: number,
+	to: number,
+): boolean {
+	for (let j = head + 1; j < end; j++) {
+		const instr = parsed[j];
+		if (!instr) continue;
+		// LSE atomics write memory too.
+		if (ATOMIC_RMW_RE.test(instr.op)) return false;
+		if (!instr.op.startsWith("st")) continue;
+		for (const o of instr.operands) {
+			if (o.kind !== "mem" || o.base === "x29") continue;
+			if (o.base === "sp") {
+				if (o.writeback !== undefined && o.offset?.kind === "imm" && Number(o.offset.value) < 0) {
+					continue;
+				}
+				return false;
+			}
+			const def = straight_def(parsed, lines, j, head, o.base);
+			if (!def || def.op !== "ldr") return false;
+			const d = def.operands[0];
+			const m = def.operands[1];
+			if (d?.kind !== "reg" || !/^x\d+$/.test(d.name)) return false;
+			if (m?.kind !== "mem" || m.base !== "x29" || m.writeback !== undefined) return false;
+			if (m.offset?.kind !== "imm") return false;
+			if (!slot_never_holds_frame(parsed, lines, from, to, Number(m.offset.value))) return false;
+		}
+	}
+	return true;
+}
+
 export function promote_loop_slots(code: string): string {
 	return join_lines(promote_loop_slots_lines(split_lines(code)));
 }
 
 /** promote_loop_slots over lines: returns `input` itself when nothing changed. */
 export function promote_loop_slots_lines(input: string[]): string[] {
+	return promote_loop_slots_impl(input, false);
+}
+
+/**
+ * The late round (after the address fold, before loop rotation): the
+ * inlined accessors' `add x0, x29, #8` + `ldr x0, [x0, #16]` receiver
+ * derivations are plain `ldr x0, [x29, #24]` slot reads by then, so a
+ * local Buffer's `cap`/`data` fields read in a call-free loop (nsieve's
+ * crossing-off loop) hoist into registers. Only read-only slots promote
+ * here, and only when late_stores_private proves the cycle's stores
+ * cannot reach the frame: the struct's address escaped (its alloc /
+ * destroy take `&flags`), which the per-offset escape check does not see
+ * for fields past the base.
+ */
+export function promote_loop_slots_late_lines(input: string[]): string[] {
+	return promote_loop_slots_impl(input, true);
+}
+
+function promote_loop_slots_impl(input: string[], late: boolean): string[] {
 	if (!loop_promote_on) return input;
 	const lines = input.slice();
 
@@ -293,9 +430,10 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 	// function-local, so another function's `ldp x0, x1, [x29, #0]` says
 	// nothing about this one's slot #0.
 	const chunk_of = new Int32Array(lines.length);
+	const chunks = function_chunk_bounds(lines);
 	{
 		let c = 0;
-		for (const [a, b] of function_chunk_bounds(lines)) {
+		for (const [a, b] of chunks) {
 			for (let k = a; k < b; k++) chunk_of[k] = c;
 			c++;
 		}
@@ -589,8 +727,13 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 			if (instr.op === "ldr") reads.add(m.off);
 			if (instr.op === "str") writes.add(m.off);
 		}
+		// The late round promotes read-only slots only, behind its store gate.
+		if (late) {
+			const [from, to] = chunks[chunk_of[headIdx]] ?? [0, 0];
+			if (!late_stores_private(parsed, lines, headIdx, end, from, to)) continue;
+		}
 		const candidates: string[] = [];
-		for (const off of writes) {
+		for (const off of late ? [] : writes) {
 			if (!reads.has(off)) continue;
 			if (dirty(off)) continue;
 			// A carry read after the loop needs its sync stores, which every
@@ -622,7 +765,14 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		for (const off of reads) {
 			if (writes.has(off)) continue;
 			if (escaped_slots.has(key(headIdx, off))) continue;
-			if (dirty_slots.has(key(headIdx, off))) {
+			if (late) {
+				// Every in-cycle frame store is priced, not just those of
+				// slots with an odd access shape elsewhere.
+				if (cycle_writes === null) continue;
+				const lo = Number(off);
+				if (cycle_writes.some(([a, b]) => a < lo + 8 && lo < b)) continue;
+				if (!only_plain_x_loads(parsed, headIdx, end, off)) continue;
+			} else if (dirty_slots.has(key(headIdx, off))) {
 				if (cycle_writes === null) continue;
 				const lo = Number(off);
 				if (cycle_writes.some(([a, b]) => a < lo + 8 && lo < b)) continue;
@@ -670,6 +820,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 				const loads = cyc.some((a) => a.shape === "sload" || a.shape === "zload");
 				if (!loads) continue;
 				if (stores) {
+					if (late) continue;
 					if (unknown_offset) continue;
 					if (!overlaps.every((a) => a.lo === k && a.shape !== null)) continue;
 					const outside_read = overlaps.some((a) => !in_cycle(a) && a.read);
@@ -817,7 +968,7 @@ export function promote_loop_slots_lines(input: string[]): string[] {
 		// and no escape/field-store of the base struct exists outside
 		// them.
 		const deriv_groups: Deriv[][] = [];
-		{
+		if (!late) {
 			const groups = new Map<string, Deriv[]>();
 			for (const d of derivs) {
 				const key = `${d.xD}|${d.xB}|${d.imm}|${d.imm2}`;

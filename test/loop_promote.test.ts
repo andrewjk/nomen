@@ -3,6 +3,7 @@ import { expect, test } from "vite-plus/test";
 import {
 	loop_slot_promotion_enabled,
 	promote_loop_slots,
+	promote_loop_slots_late_lines,
 	set_loop_slot_promotion_enabled,
 } from "../src/build_aarch64/asm_loop_promote";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
@@ -644,4 +645,80 @@ Console.write_line("\\{kernel(7, 10)} \\{kernel(-3, 64)} \\{kernel(0, 1)} \\{ker
 		"loop_promote_int32",
 		"-147 3500 -17 10 -49 -9600 -71 64 bad 0 0 -7 0\n",
 	);
+});
+
+function promote_late(asm: string[]): string[] {
+	const out = promote_loop_slots_late_lines(asm).join("\n");
+	expect(validate_asm(out)).toEqual([]);
+	return out.split("\n").filter((l) => l.trim() !== "");
+}
+
+/** nsieve's crossing-off loop after the address fold: the local Buffer
+ *  lives at [x29, #8] (traits, data, cap) and its address escapes to the
+ *  alloc and destroy calls. `body` replaces the guarded store. */
+function sieve_loop(before: string[], body: string[]): string[] {
+	return [
+		"nsieve:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"add x0, x29, #8",
+		"bl Buffer_alloc",
+		...before,
+		".while_50:",
+		"cmp x24, x25",
+		"b.ge .end_while_50",
+		"ldr x0, [x29, #24]",
+		"cmp x24, x0",
+		"b.hs end_211",
+		"mov x2, #1",
+		...body,
+		"end_211:",
+		".while_update_50:",
+		"add x24, x24, x23",
+		"b .while_50",
+		".end_while_50:",
+		"add x0, x29, #8",
+		"bl Buffer_destroy",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	];
+}
+
+const SIEVE_STORE = ["ldr x0, [x29, #16]", "strb w2, [x0, x24]"];
+
+test("late round: an escaped local Buffer's cap and data hoist out of a store loop", () => {
+	const out = promote_late(sieve_loop([], SIEVE_STORE));
+	// Both fields load once before the header and never inside the loop.
+	expect(out).toContain("ldr x16, [x29, #24]");
+	expect(out).toContain("ldr x17, [x29, #16]");
+	expect(out.indexOf("ldr x16, [x29, #24]")).toBeLessThan(out.indexOf(".while_50:"));
+	expect(out).toContain("mov x0, x16");
+	expect(out).toContain("mov x0, x17");
+	// Read-only: memory stays authoritative, no sync stores.
+	expect(out.some((l) => /^str x1[67], /.test(l))).toBe(false);
+});
+
+test("late round: a store through a register live into the loop refuses", () => {
+	// x19 may hold the Buffer's own address (an inlined `ref self`).
+	const out = promote_late(sieve_loop([], ["strb w2, [x19, x24]"]));
+	expect(out).toContain("ldr x0, [x29, #24]");
+});
+
+test("late round: a store through a pointer reloaded from a frame-address slot refuses", () => {
+	const out = promote_late(
+		sieve_loop(
+			["add x9, x29, #8", "str x9, [x29, #48]"],
+			["ldr x0, [x29, #48]", "str x2, [x0, #16]"],
+		),
+	);
+	expect(out).toContain("ldr x0, [x29, #24]");
+});
+
+test("late round: an in-loop frame store over a read slot refuses it", () => {
+	const out = promote_late(sieve_loop([], [...SIEVE_STORE, "stp x2, x2, [x29, #16]"]));
+	expect(out).toContain("ldr x0, [x29, #24]");
+});
+
+test("late round: write carries stay with the early round", () => {
+	expect(promote_late(CARRY_LOOP)).toEqual(CARRY_LOOP);
 });

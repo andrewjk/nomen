@@ -1390,8 +1390,18 @@ BREAKING bump line.
   with the current inline-splice codegen.
 - nbody: inlining the single-call-site `advance` and scalar-replacing the
   local `Body[5]` found no small sound piece with a real gain.
-- Finding 52 (nsieve's Buffer cap/data reloaded every iteration because the
-  struct's address escapes) is open.
+- Finding 52 (nsieve's Buffer cap/data reloaded every iteration) is fixed on
+  aarch64. The C backend never had it: clang inlines `alloc`, scalarizes the
+  Buffer and hoists both fields. On aarch64 the early loop-promotion round
+  saw the inlined accessors' `add x0, x29, #8` + `ldr x0, [x0, #16]`
+  receiver derivations, which it refuses for frame bases; only the later
+  address fold turned them into plain `[x29, #24]`/`[x29, #16]` reads. A late
+  read-only round (`promote_loop_slots_late_lines`, before loop rotation)
+  now hoists them, gated on every in-loop store going through a pointer
+  loaded from a slot that never holds a frame address. nsieve 12: -16%
+  instructions, about -3% cycles (the strided byte stores dominate). Left:
+  the loop still rebuilds `mov x2, #1` every iteration (the
+  loop-invariant-constants item below).
 - The regex shift-and skip prefilter (rx_sa_prefilter in Regex.nm) landed for
   rare sets only (weight 7: uppercase, digits, punctuation, no lowercase).
   Scanning for a byte as common as one DNA base (`a[NSt]|BY` -> {a, B}, about

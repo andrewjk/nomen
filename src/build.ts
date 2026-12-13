@@ -38,7 +38,10 @@ import {
 import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
-import { promote_loop_slots_lines } from "./build_aarch64/asm_loop_promote.ts";
+import {
+	promote_loop_slots_late_lines,
+	promote_loop_slots_lines,
+} from "./build_aarch64/asm_loop_promote.ts";
 import { rotate_loops_lines } from "./build_aarch64/asm_loop_rotate.ts";
 import {
 	is_macho_platform,
@@ -969,6 +972,12 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// `b.!cc L2; L1:` (see asm_branch_invert.ts). Late, so the loop and
 		// cycle matchers above still see the emitted guard shapes.
 		step(invert_branch_over_branch_lines);
+		// Late read-only slot promotion — the address fold above turned the
+		// inlined accessors' frame-receiver derivations into plain slot
+		// reads, so a local struct's fields read in a call-free loop hoist
+		// (asm_loop_promote.ts). Before rotation, which reshapes the
+		// cycles it matches.
+		step(promote_loop_slots_late_lines);
 		// Loop rotation — a top-tested loop's header is copied to the
 		// bottom so each iteration runs one inverted test instead of the
 		// test plus the back-edge `b` (see asm_loop_rotate.ts). After the

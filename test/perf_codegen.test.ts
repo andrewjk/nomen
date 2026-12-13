@@ -86,6 +86,58 @@ Console.write("\\{v}\\n")
 	});
 });
 
+describe("local Buffer fields in a store loop", () => {
+	test("nsieve's crossing-off loop keeps cap and data in registers", () => {
+		// The Buffer's address escapes (alloc and destroy take it), and the
+		// inlined accessors read its fields through that address — the
+		// late loop-promotion round still hoists both loads, because the
+		// loop's only store goes through the heap data pointer.
+		const code = build_aarch64(`
+func sieve = (int n) {
+	var flags = Buffer<uint8>()
+	flags.alloc(n)
+	var count = 0
+	var i = 2
+	while i < n; i += 1 {
+		if i >= 0 && i < flags.cap && flags.load_u8(i) == 0 {
+			count += 1
+			var j = i * 2
+			while j < n; j += i {
+				if j >= 0 && j < flags.cap {
+					flags.store_u8(j, 1)
+				}
+			}
+		}
+	}
+	Console.write("\\{count}\\n")
+}
+sieve(100)
+`);
+		const all = code.split("\n").map((l) => l.trim());
+		// The un-pruned library bodies hold byte stores of their own.
+		const lines = all.slice(all.indexOf("main_sieve:"));
+		expect(lines.length).toBeLessThan(all.length);
+		const store = lines.findIndex((l) => /^strb w\d+, \[x\d+, x\d+\]$/.test(l));
+		expect(store).toBeGreaterThan(0);
+		// The rotated loop around the store: its conditional back-edge
+		// targets a label above the store.
+		let head = -1;
+		let back = -1;
+		for (let k = store + 1; k < lines.length && head < 0; k++) {
+			const m = /^b\.\w+ (\S+)$/.exec(lines[k]);
+			if (!m) continue;
+			const at = lines.lastIndexOf(`${m[1]}:`, store);
+			if (at >= 0) {
+				head = at;
+				back = k;
+			}
+		}
+		expect(head).toBeGreaterThan(0);
+		const body = lines.slice(head, back + 1);
+		expect(body.filter((l) => /^ldr x\d+, \[x29, #\d+\]$/.test(l))).toEqual([]);
+	});
+});
+
 describe("map mask indexing", () => {
 	test("find_slot uses a mask, not division", () => {
 		const code = build_aarch64(`
