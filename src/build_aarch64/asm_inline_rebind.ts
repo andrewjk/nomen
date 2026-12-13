@@ -1,3 +1,5 @@
+import { function_end, function_names, function_start } from "./asm_function_extent.ts";
+
 /**
  * Inlined-method receiver rebinding without the save.
  *
@@ -174,8 +176,15 @@ const CALLEE_SAVED = ["x28", "x27", "x26", "x25", "x24", "x23", "x22", "x21"];
  *  inside the regions that took it, and those never overlap. */
 let added = new Map<number, string[]>();
 
+/** function_names of the text being rewritten (the pass renames registers
+ *  and blanks lines, never a label, branch or call). */
+let names: Set<string> | null = null;
+
 function fresh_register(lines: string[], i: number, j: number): string | null {
-	const start = function_start(lines, i);
+	// The function's real entry: a label after a mid-body `.p2align`
+	// (asm_function_extent.ts) belongs to the function above it.
+	names ??= function_names(lines);
+	const start = function_start(lines, i, names);
 	if (start < 0) return null;
 	const mine = added.get(start) ?? [];
 	for (const r of mine) {
@@ -189,26 +198,6 @@ function fresh_register(lines: string[], i: number, j: number): string | null {
 	return fresh;
 }
 
-/** The label line opening the function that contains `at` (a label right
- *  after `.p2align`, `.globl` lines and aliases between); -1 if none. */
-function function_start(lines: string[], at: number): number {
-	for (let q = at; q >= 0; q--) {
-		const t = code_of(lines[q]);
-		if (!LABEL_RE.test(t)) continue;
-		let p = q - 1;
-		while (p >= 0) {
-			const pt = code_of(lines[p]);
-			if (pt === "" || pt.startsWith(".globl") || /^[\w.$]+ = [\w.$]+$/.test(pt)) {
-				p--;
-				continue;
-			}
-			break;
-		}
-		if (p >= 0 && code_of(lines[p]).startsWith(".p2align")) return q;
-	}
-	return -1;
-}
-
 /** A line's instructions: entries this pass extended hold several. */
 function parts(line: string): string[] {
 	return line.split("\n").map(code_of);
@@ -219,14 +208,11 @@ function parts(line: string): string[] {
  *  every `ldp x29, x30`) and returns it; null when the function's frame
  *  isn't the standard shape or no register is free. */
 function add_function_save(lines: string[], start: number, at: number): string | null {
-	let end = lines.length;
-	for (let q = at + 1; q < lines.length; q++) {
-		const t = code_of(lines[q]);
-		if (t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text")) {
-			end = q;
-			break;
-		}
-	}
+	// Every epilogue gets the restore, those past a mid-body `.p2align`
+	// included: the function runs to its real end.
+	names ??= function_names(lines);
+	const end = function_end(lines, start, names);
+	if (end <= at) return null;
 	let entry = start + 1;
 	while (entry < end) {
 		const t = code_of(lines[entry]);
@@ -276,6 +262,7 @@ function add_function_save(lines: string[], start: number, at: number): string |
 export function remove_inline_rebinds_lines(input: string[]): string[] {
 	if (!enabled) return input;
 	added = new Map();
+	names = null;
 	let lines: string[] | null = null;
 	const refs = branch_refs(input);
 	// Innermost first: walk pushes from the bottom up, repeating while a

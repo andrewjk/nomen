@@ -125,6 +125,36 @@ test("inline rebind -- a caller-saved source across a call gets a register of it
 	expect(out[at - 1]).toBe("ldr x28, [sp], #16");
 });
 
+test("inline rebind -- the added register is restored past a mid-body .p2align too", () => {
+	// The early exit's epilogue sits past a `.p2align`: it needs the restore
+	// as much as the fall-through one (an unpopped push returns with sp off).
+	const lines = func([
+		"str x19, [sp, #-16]!",
+		"mov x19, x0",
+		"bl g",
+		"str x0, [x19, #16]",
+		"ldr x19, [sp], #16",
+		"cbz x0, Learly_f",
+	]).concat([
+		".p2align 4",
+		"Learly_f:",
+		"mov x0, #1",
+		"add sp, sp, #32",
+		"ldr x20, [sp], #16",
+		"ldr x19, [sp], #16",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+		".p2align 2",
+		"g:",
+		"ret",
+	]);
+	const out = code(remove_inline_rebinds_lines(lines));
+	expect(out).toContain("mov x28, x0");
+	const pops = out.flatMap((l, k) => (l === "ldp x29, x30, [sp], #16" ? [k] : []));
+	expect(pops).toHaveLength(2);
+	for (const at of pops) expect(out[at - 1]).toBe("ldr x28, [sp], #16");
+});
+
 test("inline rebind -- disjoint regions share the added register", () => {
 	const region = [
 		"str x19, [sp, #-16]!",
