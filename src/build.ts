@@ -1578,7 +1578,25 @@ export function route_c_frees(code: string): string {
  * user typedef names (see set_c_typedef_mangling) so they don't collide with
  * MacTypes.h.
  */
+/**
+ * Whether the program links any GUI library declaration. The precompiled
+ * System object leaves out everything under System::Controls (its ObjC
+ * half can't be built without Cocoa), so a program that links only the
+ * plain-data half — `LayoutLength`, `Size`, `Frame` — must still build as
+ * one TU: the split would leave those types defined in neither object.
+ */
+function links_gui_library(root: BaseNode): boolean {
+	const statements = (root as { statements?: BaseNode[] }).statements ?? [];
+	return statements.some((n) => n.namespace?.startsWith("System::Controls") ?? false);
+}
+
+/**
+ * Whether the program must build as a single TU rather than against the
+ * precompiled System object: it uses the ObjC runtime, or it links any GUI
+ * library declaration at all (see links_gui_library).
+ */
 export function build_needs_objc(root: BaseNode, platform: string): boolean {
+	if (links_gui_library(root)) return true;
 	if (platform !== "macos" && platform !== "ios") return false;
 	return ast_uses_objc(root);
 }

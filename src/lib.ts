@@ -25,6 +25,15 @@ export interface Library {
 	 * "Function not found" unless something else referenced `Init`).
 	 */
 	functions: Map<string, LibraryType>;
+	/**
+	 * Top-level functions with no visibility marker (namespace-private),
+	 * mapped to their declaring file. Never callable from a program; indexed
+	 * so a sibling library file's call to one is a dependency, and so a
+	 * program calling one from an imported namespace links the file and gets
+	 * the checker's "Can't access private function" rather than "Function
+	 * not found".
+	 */
+	private_functions: Map<string, LibraryType>;
 	namespaces: Map<string, Set<string>>;
 	// Absolute path of the directory passed to `build_library` (the package
 	// root that owns `source`). Used to tell whether a given file is itself
@@ -178,11 +187,26 @@ function extract_free_func_names(source: string): string[] {
 	return names;
 }
 
+// Top-level `func` declarations with no visibility marker: namespace-private
+// helpers that sibling library files call without an `import`.
+function extract_private_func_names(source: string): string[] {
+	const names: string[] = [];
+	for (const line of source.split("\n")) {
+		const m = line.match(/^func\s+(\w+)/);
+		if (m) names.push(m[1]);
+	}
+	return names;
+}
+
 function build_type_map(
 	files: string[],
 	lib_dir: string,
 	file_texts?: Map<string, string>,
-): { types: Map<string, LibraryType>; functions: Map<string, LibraryType> } {
+): {
+	types: Map<string, LibraryType>;
+	functions: Map<string, LibraryType>;
+	private_functions: Map<string, LibraryType>;
+} {
 	// First pass: collect every declared type name. A library is concatenated
 	// into a single compilation unit at build time, so each file can reference
 	// any other library type — and any top-level free function in a sibling
@@ -195,6 +219,7 @@ function build_type_map(
 	// the full-line regex scans over every library file).
 	const file_type_names = new Map<string, string[]>();
 	const file_free_funcs = new Map<string, string[]>();
+	const file_private_funcs = new Map<string, string[]>();
 	// Map each top-level `pub func` name to a type declared in the same file,
 	// so body-scanning a file that *calls* the function pulls in the file that
 	// *declares* it (free functions aren't tracked by name in the type map).
@@ -212,15 +237,26 @@ function build_type_map(
 		const first_type = type_names[0];
 		const free_funcs = extract_free_func_names(source);
 		file_free_funcs.set(f, free_funcs);
+		file_private_funcs.set(f, extract_private_func_names(source));
 		if (first_type) {
 			for (const fname of free_funcs) {
 				if (!func_to_type.has(fname)) func_to_type.set(fname, first_type);
 			}
 		}
 	}
+	// Private helpers after every public name, so a public function keeps its
+	// file when a private one elsewhere shares the name. A file with no types
+	// resolves through its own private_functions entry (keyed by the name).
+	for (const f of files) {
+		const first_type = file_type_names.get(f)![0];
+		for (const fname of file_private_funcs.get(f)!) {
+			if (!func_to_type.has(fname)) func_to_type.set(fname, first_type ?? fname);
+		}
+	}
 
 	const types = new Map<string, LibraryType>();
 	const functions = new Map<string, LibraryType>();
+	const private_functions = new Map<string, LibraryType>();
 	for (const f of files) {
 		const source = file_sources.get(f)!;
 		const deps = extract_deps(source);
@@ -307,6 +343,15 @@ function build_type_map(
 				}
 			}
 		}
+		for (const fname of file_private_funcs.get(f)!) {
+			if (private_functions.has(fname)) continue;
+			private_functions.set(
+				fname,
+				type_names.length > 0
+					? types.get(type_names[0])!
+					: { name: fname, source, path: f, deps, namespace },
+			);
+		}
 	}
 
 	// The monomorphizer rewrites Buffer<T> fields to HandleBuffer<T> when T is
@@ -322,7 +367,7 @@ function build_type_map(
 		}
 	}
 
-	return { types, functions };
+	return { types, functions, private_functions };
 }
 
 export function resolve_types(needed: Set<string>, types: Map<string, LibraryType>): string {
@@ -381,7 +426,7 @@ export function build_library(lib_dir: string): Library {
 	// user-source markers) so the parser can attribute declarations to the
 	// file — and namespace — they came from (docs/SCOPING.md).
 	const source = all_files.map((f) => `// file://${f}\n${file_texts.get(f)}`).join("\n");
-	const { types, functions } = build_type_map(all_files, lib_dir, file_texts);
+	const { types, functions, private_functions } = build_type_map(all_files, lib_dir, file_texts);
 
 	const namespaces = new Map<string, Set<string>>();
 	for (const [name, type] of types) {
@@ -400,6 +445,7 @@ export function build_library(lib_dir: string): Library {
 		source,
 		types,
 		functions,
+		private_functions,
 		namespaces,
 		dir: path.resolve(lib_dir),
 	};

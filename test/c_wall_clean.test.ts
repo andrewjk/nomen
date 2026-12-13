@@ -462,10 +462,12 @@ describe("gui_typedef_collision", () => {
 	// `#import` Cocoa/UIKit, which drags in MacTypes.h. MacTypes defines typedefs
 	// like `Size`/`Point`/`Rect` that collide with Nomen's own
 	// `typedef struct Size {...} Size;`. This test exercises exactly that
-	// combination — `import System::Controls` brings both the objc raw blocks AND
-	// Geometry's `Size`/`BoxConstraints` structs into one translation unit — and
-	// must build + run on both backends. Without typedef mangling (the `nm_`
-	// strategy) the C backend fails to compile.
+	// combination — a `Window` reference brings the objc raw blocks, and
+	// Geometry's `Size`/`BoxConstraints` structs come into the same translation
+	// unit — and must build + run on both backends. Without typedef mangling
+	// (the `nm_` strategy) the C backend fails to compile. (An import alone
+	// no longer links every Controls type, so each program names `Window` in a
+	// function it never calls.)
 	async function run(name: string, program: string, expected: string) {
 		await build_and_check_output(program, name, expected, true, {
 			platform: "macos",
@@ -480,6 +482,10 @@ describe("gui_typedef_collision", () => {
 				`
 import System
 import System::Controls
+
+func links_window = (Window w) {
+	w.set_title("unused")
+}
 
 pub func main = () {
 	var Size s = Size()
@@ -501,6 +507,10 @@ pub func main = () {
 				`
 import System
 import System::Controls
+
+func links_window = (Window w) {
+	w.set_title("unused")
+}
 
 pub func main = () {
 	var Frame f = Frame()
@@ -524,6 +534,10 @@ pub func main = () {
 				`
 import System
 import System::Controls
+
+func links_window = (Window w) {
+	w.set_title("unused")
+}
 
 pub func main = () {
 	var LayoutLength w = LayoutLength.fixed(50)

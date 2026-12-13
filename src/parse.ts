@@ -609,22 +609,12 @@ export function resolve_linked_types(source: string, library: Library, file_path
 
 	const needed = new Set<string>(BASE_TYPES);
 
-	// Add types from explicitly imported namespaces. A library type the
-	// program also declares links too when something needs it: types live in
-	// per-namespace tables, so System's own references resolve to System's
-	// declaration and the program's to its own (check_block_node labels the
-	// program's copy apart).
-	for (const ns of namespace_imports) {
-		const ns_types = library.namespaces.get(ns);
-		if (ns_types) {
-			for (const name of ns_types) {
-				if (!user_defined.has(name)) {
-					needed.add(name);
-				}
-			}
-		}
-	}
-
+	// An `import System::<ns>` grants the namespace's names; it does not link
+	// every type in it. The token scan below links what the program names, and
+	// each library file's own dependencies come with it. (Linking the whole
+	// namespace made `import System::Stream` compile Tls for a program that
+	// only reads a file, and Tls's Network/Security/CoreFoundation links cost
+	// every such program ~3.5 MB of resident memory and ~1 ms of startup.)
 	// Auto-import any library types referenced in the source, plus any free
 	// library FUNCTION the source calls. Free functions aren't types, so a
 	// bare call like `parse_int("41")` used to resolve only when some other
@@ -685,6 +675,15 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		if (library.types.has(token.value) && !BASE_TYPES.includes(token.value)) {
 			needed.add(token.value);
 		} else if (library.functions.has(token.value) && !user_declared_funcs.has(token.value)) {
+			needed.add(token.value);
+		} else if (
+			library.private_functions.has(token.value) &&
+			!user_declared_funcs.has(token.value) &&
+			namespace_imports.has(library.private_functions.get(token.value)!.namespace ?? "")
+		) {
+			// A private helper of an imported namespace: link its file so the
+			// checker reports "Can't access private function" for the call,
+			// as it did when the import linked the whole namespace.
 			needed.add(token.value);
 		} else if (
 			(token.value === ".." || token.value === "..=") &&
@@ -806,7 +805,10 @@ function resolve_types_with_deps(
 	function resolve(name: string) {
 		if (resolved.has(name)) return;
 		resolved.add(name);
-		const entry = library.types.get(name) ?? library.functions.get(name);
+		const entry =
+			library.types.get(name) ??
+			library.functions.get(name) ??
+			library.private_functions.get(name);
 		if (!entry) {
 			// `name` may be a module-path import rather than a type name. Expand
 			// it to the module's declared types so its source gets pulled in.
