@@ -4,6 +4,7 @@ import {
 	element_promote_lines,
 	set_element_promote_enabled,
 } from "../src/build_aarch64/asm_element_promote";
+import { find_loops } from "../src/build_aarch64/asm_loop_carry";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
 import build_and_check_output from "./build_and_check_output";
 
@@ -189,6 +190,15 @@ test("unencodable addresses, unconditional loops and outside entries are refused
 	const entered = kernel();
 	entered.splice(3, 0, "cbz x5, L.top");
 	expect(run(entered)).toEqual(entered.map((l) => l.trim()));
+});
+
+test("a numeric label in the body is a jump target (`b 1f` from outside)", () => {
+	// `cbz x16, 1f` enters the body past the header: promoting would skip
+	// the entry load. Numeric labels are referenced as `1f`/`1b`.
+	const lines = kernel(["ldr x1, [x9, #16]", "1:", "add x1, x1, x16", "str x1, [x9, #16]"]);
+	lines.splice(3, 0, "cbz x16, 1f");
+	expect(run(lines)).toEqual(lines.map((l) => l.trim()));
+	expect(find_loops(lines)).toEqual([]);
 });
 
 test("the carry is a register the body never names and nothing reads after", () => {

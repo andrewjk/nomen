@@ -153,9 +153,11 @@ export function find_loops(lines: string[]): Loop[] {
 			const t = code(lines[k]);
 			if (t === "") continue;
 			// A label nothing jumps to (branch_cinc leaves its join labels)
-			// does not split the body.
+			// does not split the body. A numeric local label (`1:`) is
+			// referenced as `1f` / `1b`, which the name scan cannot see:
+			// it always counts as referenced.
 			const inner = LABEL_RE.exec(t);
-			if (inner && !refs.has(inner[1])) continue;
+			if (inner && !/^\d+$/.test(inner[1]) && !refs.has(inner[1])) continue;
 			if (inner || t.startsWith(".")) break;
 			const b = BACK_RE.exec(t);
 			if (b) {

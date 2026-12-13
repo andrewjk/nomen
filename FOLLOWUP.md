@@ -1350,19 +1350,17 @@ constant-folded `if T_X { ... }` can be emitted by the C backend as a bare
 assignment with no declaration (`top = hi;`). StableList's zero_tail works
 around it with explicit `var int` / `const int`.
 
-## asm pass gaps noted in review
+## Other asm passes end a function at its first `.p2align`
 
-- asm_load_cse treats only plain str/stur/strb/strh/stp as stores, so
-  st1/stnp/stlr would not clear its records; its memory key ignores the
-  extend kind (`[x0, w1, sxtw #3]` vs `uxtw #3`); a frame-base store clears
-  only frame records. No current codegen emits the problem shapes.
-- drop_leaf_frames (asm_leaf_param_regs.ts) ends a function at its first
-  `.p2align`, so a call-free function with an epilogue past a mid-body
-  `.p2align` could lose its frame on one path only. No known trigger.
-- find_loops (shared by loop_carry and element_promote) treats a numeric raw
-  label (`1:`) inside a loop body as an unreferenced join label, so a `b 1f`
-  into the body would skip element_promote's entry load. Needs hand-written
-  raw asm to trigger.
+drop_leaf_frames now finds the function end past a mid-body `.p2align`
+(loop alignment, inline data), but other passes still cut the function at
+the first one: asm_inline_rebind's add_function_save (adds a restore before
+each `ldp x29, x30` it sees, so an epilogue past the cut would miss it),
+asm_shrink_wrap's spare-register scan, asm_tail_calls, and
+module_arg_reads in asm_leaf_param_regs.ts. Codegen already emits the
+shape (Console_write's inline `.asciz` format string is followed by
+`.p2align 2` and the epilogue); whether those passes ever rewrite such a
+function is unchecked, and raw asm can produce it anywhere.
 
 ## Perf ideas investigated but not landed
 
