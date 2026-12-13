@@ -1628,72 +1628,75 @@ pub mv struct BigInt {
 		// all do). Skip Algorithm D's shift passes: estimate q_hat from the
 		// normalized top three limbs (Knuth D3, so it is q or q+1), subtract
 		// q_hat * b from a copy of a, and add b back once if that went
-		// negative. Saturated estimates fall through to the full algorithm.
-		if a.len == b.len && b.len >= 3 {
-			const int fn = b.len
-			const uint64 bt = b.get(fn - 1)
-			var fs = 0
-			var uint64 fmask = 9223372036854775808
-			while (fmask & bt) == 0 && fs < 63 {
-				fs += 1
-				fmask = fmask >> 1
-			}
-			var uint64 fu_hi = 0
-			var uint64 fu_lo = a.get(fn - 1)
-			var uint64 fu_mid = a.get(fn - 2)
-			var uint64 fv1 = bt
-			var uint64 fv2 = b.get(fn - 2)
-			if fs > 0 {
-				const int rs = 64 - fs
-				fu_hi = fu_lo >> rs
-				fu_lo = (fu_lo << fs) | (fu_mid >> rs)
-				fu_mid = (fu_mid << fs) | (a.get(fn - 3) >> rs)
-				fv1 = (fv1 << fs) | (fv2 >> rs)
-				fv2 = (fv2 << fs) | (b.get(fn - 3) >> rs)
-			}
-			if fu_hi < fv1 - 1 {
-				var uint64 fq = self.div128(fu_hi, fu_lo, fv1)
-				var uint64 fr = fu_lo - fq * fv1
-				var int frefine = 0
-				while frefine < 2; frefine += 1 {
-					const uint64 fpl = fq * fv2
-					const uint64 fph = self.mul_wide_hi(fq, fv2)
-					var int ftoo = 0
-					if fph > fr {
-						ftoo = 1
-					}
-					if fph == fr && fpl > fu_mid {
-						ftoo = 1
-					}
-					if ftoo == 0 {
-						break
-					}
-					fq -= 1
-					const uint64 fr2 = fr + fv1
-					if fr2 < fr {
-						break
-					}
-					fr = fr2
+		// negative. Saturated estimates fall through to the full algorithm. Native
+		// targets only: the JS backend has no raw limb pointers.
+		#if META.arch != "js" {
+			if a.len == b.len && b.len >= 3 {
+				const int fn = b.len
+				const uint64 bt = b.get(fn - 1)
+				var fs = 0
+				var uint64 fmask = 9223372036854775808
+				while (fmask & bt) == 0 && fs < 63 {
+					fs += 1
+					fmask = fmask >> 1
 				}
-				remainder.ensure(fn)
-				const uint64 frp = remainder.data_ptr()
-				memcpy(frp, a.data_ptr(), fn * 8)
-				var uint64 fborrow = 0
-				if fq != 0 {
-					fborrow = self.submul_row(frp, b.data_ptr(), fn, fq)
+				var uint64 fu_hi = 0
+				var uint64 fu_lo = a.get(fn - 1)
+				var uint64 fu_mid = a.get(fn - 2)
+				var uint64 fv1 = bt
+				var uint64 fv2 = b.get(fn - 2)
+				if fs > 0 {
+					const int rs = 64 - fs
+					fu_hi = fu_lo >> rs
+					fu_lo = (fu_lo << fs) | (fu_mid >> rs)
+					fu_mid = (fu_mid << fs) | (a.get(fn - 3) >> rs)
+					fv1 = (fv1 << fs) | (fv2 >> rs)
+					fv2 = (fv2 << fs) | (b.get(fn - 3) >> rs)
 				}
-				if fborrow != 0 {
-					remainder.add_n(frp, b.data_ptr(), fn)
-					fq -= 1
+				if fu_hi < fv1 - 1 {
+					var uint64 fq = self.div128(fu_hi, fu_lo, fv1)
+					var uint64 fr = fu_lo - fq * fv1
+					var int frefine = 0
+					while frefine < 2; frefine += 1 {
+						const uint64 fpl = fq * fv2
+						const uint64 fph = self.mul_wide_hi(fq, fv2)
+						var int ftoo = 0
+						if fph > fr {
+							ftoo = 1
+						}
+						if fph == fr && fpl > fu_mid {
+							ftoo = 1
+						}
+						if ftoo == 0 {
+							break
+						}
+						fq -= 1
+						const uint64 fr2 = fr + fv1
+						if fr2 < fr {
+							break
+						}
+						fr = fr2
+					}
+					remainder.ensure(fn)
+					const uint64 frp = remainder.data_ptr()
+					memcpy(frp, a.data_ptr(), fn * 8)
+					var uint64 fborrow = 0
+					if fq != 0 {
+						fborrow = self.submul_row(frp, b.data_ptr(), fn, fq)
+					}
+					if fborrow != 0 {
+						remainder.add_n(frp, b.data_ptr(), fn)
+						fq -= 1
+					}
+					remainder.len = fn
+					remainder.trim_len(frp)
+					remainder.finish_sign(r_sign)
+					self.ensure(1)
+					self.set(0, fq)
+					self.len = 1
+					self.finish_sign(q_sign)
+					return
 				}
-				remainder.len = fn
-				remainder.trim_len(frp)
-				remainder.finish_sign(r_sign)
-				self.ensure(1)
-				self.set(0, fq)
-				self.len = 1
-				self.finish_sign(q_sign)
-				return
 			}
 		}
 
