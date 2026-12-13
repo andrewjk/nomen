@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { is_float_type } from "../built_in_types.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type ParameterNode from "../nodes/ParameterNode.ts";
 import RawNode from "../nodes/RawNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import { build_body_with_cursor } from "./emit_nir.ts";
@@ -13,6 +14,53 @@ import { emit_owning_array_string_specialize } from "./utils/string_pair.ts";
 import { get_enum_sret_size } from "./utils/struct_layout.ts";
 
 let inline_counter = 0;
+
+/**
+ * Whether `param` is a mutable (`var`, or a monomorphized `mv T`) param
+ * whose value arrives BY VALUE in its ABI register: a scalar, pointer or
+ * data-less enum — not a struct/class/trait/enum-with-data (those arrive as
+ * an address and keep the callee-saved register path), a `ref`, an array or
+ * a nullable/view pair.
+ *
+ * The read/write emitters treat a name that is both in
+ * function_param_regs and function_param_vars as POINTER-TO-STORAGE
+ * (`ldr x0, [reg]`), so such a param must not be parked by value in a
+ * register: the splice homes it in a frame slot instead, exactly as the
+ * standalone prologue (build_function_node) homes every scalar param —
+ * reads load the slot and writes stay local to the splice.
+ */
+function is_by_value_var_param(param: ParameterNode, status: BuildStatus): boolean {
+	if (param.declaration !== "var" || param.is_self_param || param.is_variadic) return false;
+	const t = param.type;
+	if (!t || t.is_ref || t.is_array || t.is_nullable || t.is_view) return false;
+	if (t.name === "string") return false;
+	if (status.structs.find((s) => s.name === t.name && !s.is_simple_type)) return false;
+	if (status.traits.find((tr) => tr.name === t.name)) return false;
+	if (status.enums.find((e) => e.name === t.name && e.has_associated_data)) return false;
+	return true;
+}
+
+/**
+ * Home a by-value `var` param (is_by_value_var_param) in a fresh 8-byte
+ * frame slot and return its offset. The slot is always a full, aligned
+ * word holding the whole register: the body's reads load the declared
+ * width, and its writes may store either the declared width or a full word
+ * (the assignment emitter sizes a param store without a declaration as 8
+ * bytes), so a narrower slot would take a misaligned or overlapping store.
+ */
+function home_by_value_var_param(
+	param: ParameterNode,
+	reg: string,
+	status: BuildStatus,
+	inline_reloads: RawParamReloadLine[],
+): number {
+	const offset = allocate_stack_space(status, 8, 8);
+	status.stack_offsets!.set(param.name, offset);
+	emit_asm(status, `str ${reg}, [x29, #${offset}]\n`);
+	inline_reloads.push({ reg, asm: `ldr ${reg}, [x29, #${offset}]` });
+	status.function_param_vars!.add(param.name);
+	return offset;
+}
 
 export function reset_inline_counter() {
 	inline_counter = 0;
@@ -409,6 +457,10 @@ export default function build_inline_method(
 			homed_slots.push(offset, offset + 8);
 			continue;
 		}
+		if (is_by_value_var_param(param, status) && i < param_regs.length) {
+			homed_slots.push(home_by_value_var_param(param, param_regs[i], status, inline_reloads));
+			continue;
+		}
 		// Enum-with-data args arrive as a pointer to the tag+payload blob —
 		// same convention as struct args. A class arg is a heap pointer the
 		// body reads as a value, so it stays in the callee-saved register path
@@ -766,6 +818,10 @@ export function build_inline_function(func: FunctionNode, status: BuildStatus) {
 			emit_asm(status, `str ${param_regs[i]}, [x29, #${offset}]\n`);
 			status.function_ref_params!.add(param.name);
 			homed_slots.push(offset);
+			continue;
+		}
+		if (is_by_value_var_param(param, status) && i < param_regs.length) {
+			homed_slots.push(home_by_value_var_param(param, param_regs[i], status, inline_reloads));
 			continue;
 		}
 		const is_struct_type = !!status.structs.find(

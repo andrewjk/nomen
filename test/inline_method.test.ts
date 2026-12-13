@@ -206,4 +206,75 @@ Console.write("\\{items.at(0).value}\\{items.at(1).value}\\{items.at(2).value}\\
 `;
 		await build_and_check_output(input, "inline_array_at_class", "123\n");
 	});
+
+	test("inline method with an mv T param at a scalar T reads it by value", async () => {
+		// A monomorphized `mv T` param is a `var` param; at a scalar T its
+		// value arrives in the ABI register, not an address. The method
+		// splice used to park it in a callee-saved register AND mark it
+		// mutable, so the read/write emitters dereferenced the integer
+		// (`ldr x0, [x23]`, a segfault). It is now homed in a frame slot
+		// as the standalone prologue homes it: reads load the slot, writes
+		// (including narrow and float T) stay local to the splice.
+		const input = `
+mv struct Acc<T: Hashable + Equatable> {
+	var total = 0
+	var keys = Buffer<T>()
+
+	inline func bump = (ref self { keys }, mv T key, int amount) {
+		if self.keys.cap > 0 && self.keys.load(0) == key {
+			self.total = self.total + 100 * amount
+			return
+		}
+		self.total = self.total + amount
+	}
+
+	inline func bump_shift = (ref self, mv T key, int amount) {
+		key = key + amount
+		if key > 10 {
+			key += 1000
+		}
+		self.total = self.total + key
+	}
+}
+
+struct Sum<T> {
+	var T total
+
+	inline func add = (ref self, mv T v, T d) {
+		v = v + d
+		if v > d {
+			v = v + d
+		}
+		self.total = self.total + v
+	}
+}
+
+var a = Acc<int>()
+a.keys.alloc(4)
+a.keys.store(0, 3)
+var k = 0
+while k < 10; k += 1 {
+	a.bump(k, 2)
+}
+var b = Acc<int>()
+var j = 0
+var x = 5
+while j < 5; j += 1 {
+	b.bump_shift(j * 3, 2)
+	b.bump_shift(x, 1)
+}
+var s8 = Sum<uint8>(0)
+var sf = Sum<float64>(0.0)
+var s16 = Sum<int16>(0)
+var i = 0
+while i < 6; i += 1 {
+	s8.add(i as uint8, 3)
+	sf.add(i as float64, 0.5)
+	s16.add((i - 3) as int16, -2)
+}
+Console.write("\\{a.total} \\{b.total} \\{x}\\n")
+Console.write("\\{s8.total} \\{sf.total} \\{s16.total}\\n")
+`;
+		await build_and_check_output(input, "inline_mv_scalar_param", "218 2070 5\n48 20.5 -19\n");
+	});
 });
