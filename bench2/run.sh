@@ -152,6 +152,20 @@ done
 echo
 python3 -I - "$RESULTS" << 'EOF'
 import sys
+
+# Markdown tables padded to aligned columns, so they read in a terminal and
+# paste into a README unchanged (the first column left-aligned, the numbers
+# right-aligned, as the formatter lays them out).
+def table(header, rows):
+    widths = [max(len(r[i]) for r in [header] + rows) for i in range(len(header))]
+    def line(cells):
+        out = [cells[0].ljust(widths[0])] + [c.rjust(w) for c, w in zip(cells[1:], widths[1:])]
+        return "| " + " | ".join(out) + " |"
+    print(line(header))
+    print("| " + " | ".join(["-" * widths[0]] + ["-" * (w - 1) + ":" for w in widths[1:]]) + " |")
+    for r in rows:
+        print(line(r))
+
 rows = {}
 for line in open(sys.argv[1]):
     b, l, mean, sd, mn, mem = line.rstrip("\n").split("\t")
@@ -160,19 +174,19 @@ langs = ["nomen", "nomen_c", "go", "zig", "rust"]
 names = ["Nomen (aarch64)", "Nomen (C)", "Go", "Zig", "Rust"]
 print("Wall time, mean ± stddev in ms:")
 print()
-print("| Benchmark | " + " | ".join(names) + " | Nomen ÷ fastest other |")
-print("| --- | " + " | ".join("---:" for _ in names) + " | ---: |")
+body = []
 for b, r in rows.items():
     cells = ["%.1f ± %.1f" % r[l][:2] for l in langs]
     best = min(r[l][0] for l in ("go", "zig", "rust"))
     nomen = min(r["nomen"][0], r["nomen_c"][0])
-    print("| %s | %s | %.2f |" % (b, " | ".join(cells), nomen / best))
+    body.append([b] + cells + ["%.2f" % (nomen / best)])
+table(["Benchmark"] + names + ["Nomen ÷ fastest other"], body)
 if any(v[2] for r in rows.values() for v in r.values()):
     print()
     print("Peak resident memory, MB:")
     print()
-    print("| Benchmark | " + " | ".join(names) + " |")
-    print("| --- | " + " | ".join("---:" for _ in names) + " |")
-    for b, r in rows.items():
-        print("| %s | %s |" % (b, " | ".join("%.1f" % r[l][2] for l in langs)))
+    table(
+        ["Benchmark"] + names,
+        [[b] + ["%.1f" % r[l][2] for l in langs] for b, r in rows.items()],
+    )
 EOF
