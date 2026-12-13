@@ -1,3 +1,4 @@
+import { function_end, function_names } from "./asm_function_extent.ts";
 import { bump_liveness_epoch, set_tail_targets, tail_targets } from "./asm_liveness.ts";
 
 /**
@@ -52,7 +53,7 @@ function code(line: string): string {
 
 export function tail_calls_lines(input: string[]): string[] {
 	// Functions: a `name:` label whose previous non-blank line is `.p2align`
-	// or a `.globl`/alias header, up to the next `.p2align`/section line.
+	// or a `.globl`/alias header, up to the function's end.
 	const defined = new Set<string>();
 	for (const l of input) {
 		const m = /^\s*\.globl\s+(\S+)/.exec(l);
@@ -67,13 +68,11 @@ export function tail_calls_lines(input: string[]): string[] {
 	}
 	let out: string[] | null = null;
 	let start = 0;
+	const names = function_names(input);
 	while (start < input.length) {
-		let end = start + 1;
-		while (end < input.length) {
-			const t = code(input[end]);
-			if (t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text")) break;
-			end++;
-		}
+		// The function runs past a mid-body `.p2align` (asm_function_extent.ts):
+		// a frame escape or stack argument there must block the rewrite too.
+		const end = function_end(input, start, names);
 		const res = rewrite_function(input, start, end, defined);
 		if (res) {
 			out ??= input.slice();

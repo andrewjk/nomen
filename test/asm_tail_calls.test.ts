@@ -197,6 +197,32 @@ test("frameless leaves -- an epilogue past a mid-body .p2align goes with the res
 	expect(drop_leaf_frames_lines(call)).toBe(call);
 });
 
+test("tail calls -- a frame escape past a mid-body .p2align keeps the call", () => {
+	// The branch past the `.p2align` hands `bl g` a frame address: the frame
+	// must outlive the call.
+	const lines = [
+		".p2align 2",
+		".globl f",
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"sub sp, sp, #32",
+		"mov x29, sp",
+		"cbz x0, Lesc_f",
+		"Lcall_f:",
+		"bl g",
+		"add sp, sp, #32",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+		".p2align 4",
+		"Lesc_f:",
+		"add x0, x29, #8",
+		"b Lcall_f",
+		...CALLEE,
+	];
+	expect(tail_calls_lines(lines)).toBe(lines);
+	expect(tail_targets().has("g")).toBe(false);
+});
+
 test("frameless leaves -- a callee's argument read past a mid-body .p2align counts", () => {
 	// g2 reads x7 only on the path past its `.p2align`: x7 is no spare.
 	const out = with_callee([
