@@ -158,6 +158,10 @@ pub func main = () {
 		Console.write("live ")
 	}
 	held = Box<Node>(make(0))
+	var Box<Node>? gone = h.get()
+	if gone == null {
+		Console.write("dead ")
+	}
 
 	tree.left = Box<Node>(make(1))
 	tree.has_hash = false
@@ -169,7 +173,7 @@ pub func main = () {
 	await build_and_check_output(
 		input,
 		"box_headerless",
-		"16 8 true leaf7 25 5 zazb 3 1 live 10",
+		"16 8 true leaf7 25 5 zazb 3 1 live dead 10",
 		true,
 	);
 });

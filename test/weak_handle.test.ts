@@ -56,67 +56,37 @@ pub func main = () {
 		await build_and_check_output(input, "weak_handle_alive", "alive\n", true);
 	});
 
-	test("a handle stored in the tracked object's owner invalidates on reassignment (aarch64 eager free)", async () => {
+	// Reassigning the owner destroys the displaced instance at the
+	// reassignment on both backends (no live borrow of it), so the handle
+	// reads null from there on. The C backend used to defer that destroy to
+	// scope exit and kept reading the dead instance.
+	test("a handle invalidates when its owner is reassigned (both backends)", async () => {
 		const input = `
 import System
 ${widget}
 pub func main = () {
-	var Box<Cell> a = Box<Cell>(Cell(5))
-	var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a)
+	var a = Box<Cell>(Cell(5))
+	var h = WeakHandle<Box<Cell>>(a)
 	var Box<Cell>? now = h.get()
 	if now != null {
 		Console.write_line("alive")
 	}
-	a = Box<Cell>(Cell(9))
+	a = Box<Cell>(Cell(a.id + 4))
 	var Box<Cell>? after = h.get()
 	if after != null {
 		Console.write_line("stale")
 	} else {
 		Console.write_line("gone")
 	}
+	Console.write_line("\\{a.id}")
 }
 `;
-		const parsed = parse_raw(input, { arch: "aarch64" });
-		expect(parsed.errors).toEqual([]);
-		const built = build(parsed.root, { arch: "aarch64", audit: true });
-		await check_output(
-			"weak_handle_invalidate_a64",
-			built,
-			"alive\ndestroying\ngone\ndestroying\n",
-			{
-				arch: "aarch64",
-				audit: true,
-			},
+		await build_and_check_output(
+			input,
+			"weak_handle_invalidate",
+			"alive\ndestroying\ngone\n9\ndestroying\n",
+			true,
 		);
-	});
-
-	test("the C backend defers the displaced instance's free (lenient class frees), so the handle reads live until scope exit", async () => {
-		const input = `
-import System
-${widget}
-pub func main = () {
-	var Box<Cell> a = Box<Cell>(Cell(5))
-	var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a)
-	var Box<Cell>? now = h.get()
-	if now != null {
-		Console.write_line("alive")
-	}
-	a = Box<Cell>(Cell(9))
-	var Box<Cell>? after = h.get()
-	if after != null {
-		Console.write_line("deferred")
-	} else {
-		Console.write_line("gone")
-	}
-}
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		const built = build(parsed.root, { arch: "c", audit: true });
-		await check_output("weak_handle_deferred_c", built, "alive\ndeferred\n", {
-			arch: "c",
-			audit: true,
-		});
 	});
 
 	test("a handle in a child→parent field shape reads through the registry", async () => {

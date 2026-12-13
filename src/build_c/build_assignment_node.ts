@@ -1564,27 +1564,38 @@ function build_assignment_inner(
 					}
 				}
 			} else if (lhs_is_class && lhs_struct && !lhs_is_alias && (lhs_decl || lhs_in_class_vars)) {
-				// Deferred reclamation: capture the old instance into a temp
-				// and destroy+free it at scope exit (build_auto_free emits the
-				// deferred frees). Freeing eagerly here would invalidate
+				// Capture the old instance into a temp. With no live borrow
+				// of it (the checker's `has_live_borrow`), reclaim it at this
+				// statement's boundary — after the store, since the RHS may
+				// read the old value — so its destroy runs where the value
+				// dies: a WeakHandle to it reads null from here on, and a loop
+				// frees each displaced instance per iteration. Mirrors
+				// aarch64's eager reclamation.
+				//
+				// With a live borrow, defer to scope exit (build_auto_free
+				// emits the deferred frees): freeing here would invalidate
 				// borrows of the old value's fields — e.g.
 				// `var Box b = h.c; h = Holder(...)` must keep `b` pointing at
 				// the old Box until the scope ends. Mirrors aarch64's
 				// anchor-slot deferred reclamation. The temp is a plain local
 				// C pointer in this scope's block (not in scoped_declarations,
-				// so it is freed exactly once via deferred_frees).
+				// so it is freed exactly once).
 				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 				const temp = `_deferred_${id}`;
 				const destroy_name = lhs_struct.name.startsWith(lhs_type!.name)
 					? lhs_struct.name
 					: lhs_type!.name;
+				const is_nullable = !!lhs_type?.is_nullable;
 				status.code += `struct ${destroy_name}* ${temp} = ${lhs_name};\n`;
-				if (!status.deferred_frees) status.deferred_frees = [];
-				status.deferred_frees.push({
-					temp,
-					struct_name: destroy_name,
-					is_nullable: !!lhs_type?.is_nullable,
-				});
+				const self_assign = rhs_is_bare_value && (rhs as ValueNode).value === lhs_name;
+				if (!node.has_live_borrow && !self_assign) {
+					const reclaim = `${destroy_name}_destroy(${temp}); free(${temp});`;
+					status.pending_mv_owns_sets ??= [];
+					status.pending_mv_owns_sets.push(is_nullable ? `if (${temp}) { ${reclaim} }` : reclaim);
+				} else {
+					if (!status.deferred_frees) status.deferred_frees = [];
+					status.deferred_frees.push({ temp, struct_name: destroy_name, is_nullable });
+				}
 			} else if (lhs_is_class && lhs_is_alias && status.c_alias_owns_flags?.has(lhs_name)) {
 				// Alias reassignment to a fresh instance (`q = R(3)` where
 				// `var R q = p`): the alias only owns its value AFTER its first

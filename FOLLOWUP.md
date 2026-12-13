@@ -1343,12 +1343,6 @@ the type table (so `int / uint32` is rejected); the constant range evaluators
 `/` with Math.floor instead of truncation; C left shifts by the type width or
 more are still UB (-fwrapv doesn't cover them; SPEC doesn't define them).
 
-## C backend weak handle reads non-null after its Box is reassigned
-
-On the C backend a weak handle still reads non-null after the Box it pointed
-at is reassigned; aarch64 reads null. Seen while removing Box's header word
-(the check was dropped from that test); old and new compilers behave the same.
-
 ## Locals in a constant-folded `if T_X` block lose their C type
 
 In a generic body, a local declared inside a nested block of a
