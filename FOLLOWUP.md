@@ -1382,3 +1382,15 @@ counter `i` and the `n0`/`n1` temporaries round-trip through stack slots.
 asm_loop_promote only handles call-free cycles; a loop with calls needs a
 callee-saved register the function doesn't use (and the prologue/epilogue
 to save it). About 6 instructions per lru iteration, more in other loops.
+
+Tried (branch `worktree-agent-a400ac1cba4be2875`, commit d6afed07, not
+landed): a pass hoisting the constants into unused callee-saved registers,
+pushing them in the prologue (padded to 64 bytes) when no saved one is free.
+lru: -2.1% instructions but cycles flat within noise (about -0.4% median),
+other benchmarks at most -1.7% instructions, so the frame rewriting wasn't
+worth its risk. The bigger cost is the stack slots: main passes `&lru` to
+its calls, so at the assembly level nothing bounds that object and `i`,
+`n`, `n0`, `n1` can't be proved distinct from its fields. Promoting them
+needs the emitter (it knows the locals are separate); treating the update
+clause as a write in `promote_loop_locals` promoted `i` for another -1%
+on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
