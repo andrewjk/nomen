@@ -1,5 +1,6 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
+import { function_end, function_names } from "./asm_function_extent.ts";
 import {
 	compute_live_in,
 	foreign_arg_reads,
@@ -114,6 +115,7 @@ function module_arg_reads(lines: string[]): Map<string, string[]> {
 	const cached = arg_reads_cache.get(lines);
 	if (cached) return cached;
 	const funcs: { name: string; a: ReturnType<typeof analyze_cfg> }[] = [];
+	let names: Set<string> | null = null;
 	for (let i = 1; i < lines.length; i++) {
 		const m = /^([\w.$]+):$/.exec(lines[i].trim());
 		if (!m) continue;
@@ -121,12 +123,10 @@ function module_arg_reads(lines: string[]): Map<string, string[]> {
 		let q = i - 1;
 		while (q > 0 && (lines[q].trim() === "" || lines[q].trim().startsWith(".globl"))) q--;
 		if (!lines[q].trim().startsWith(".p2align")) continue;
-		let end = i + 1;
-		while (end < lines.length) {
-			const t = lines[end].trim();
-			if (t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text")) break;
-			end++;
-		}
+		// The body runs past a mid-body `.p2align` (asm_function_extent.ts):
+		// argument reads there count too.
+		names ??= function_names(lines);
+		const end = function_end(lines, i, names);
 		funcs.push({ name: m[1], a: analyze_cfg(lines.slice(i, end).join("\n")) });
 	}
 	const masks = new Map<string, RegMask>();
@@ -504,71 +504,15 @@ export function drop_leaf_frames_lines(input: string[]): string[] {
 		prev = t;
 	}
 	let any = false;
+	const names = entries.length > 0 ? function_names(lines) : new Set<string>();
 	for (let c = 0; c < entries.length; c++) {
+		// The function runs to its real end (asm_function_extent.ts), not
+		// to the first `.p2align`: an epilogue past a mid-body one must go
+		// with the rest.
 		const hard_end = c + 1 < entries.length ? entries[c + 1] : lines.length;
-		if (drop_frame(lines, entries[c], leaf_function_end(lines, entries[c], hard_end))) any = true;
+		if (drop_frame(lines, entries[c], function_end(lines, entries[c], names, hard_end))) any = true;
 	}
 	return any ? lines : input;
-}
-
-/** The first `.p2align` / `.data` / `.text` line in [from, hard_end), or hard_end. */
-function next_boundary(lines: string[], from: number, hard_end: number): number {
-	for (let k = from; k < hard_end; k++) {
-		const t = lines[k].trim();
-		if (t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text")) return k;
-	}
-	return hard_end;
-}
-
-const FRAME_POP = "ldp x29, x30, [sp], #16";
-
-/**
- * Where the function entered at `start` ends. A `.p2align` is usually the
- * next function's, but it also aligns a loop header or follows inline data
- * mid-body, with more of the function (an epilogue included) past it.
- * The segment after a `.p2align` belongs to the function while the frame
- * can still be live on entering it: the code before falls through into it,
- * or names one of its labels (a branch, an `adr`) other than as a tail jump
- * right after the frame pop, or makes a computed `br`. Otherwise it is
- * taken as the next function.
- */
-function leaf_function_end(lines: string[], start: number, hard_end: number): number {
-	const code_of = (i: number): string => {
-		const t = lines[i].trim();
-		const c = t.indexOf("//");
-		return c < 0 ? t : t.slice(0, c).trim();
-	};
-	let end = next_boundary(lines, start + 1, hard_end);
-	const named = new Set<string>();
-	let scanned = start;
-	let computed = false;
-	while (end < hard_end && code_of(end).startsWith(".p2align")) {
-		// The names the function's code so far mentions (tail jumps aside).
-		let prev = "";
-		for (let i = start; i < end; i++) {
-			const t = code_of(i);
-			if (t === "") continue;
-			if (i >= scanned && !(prev === FRAME_POP && /^b [\w.$]+$/.test(t))) {
-				if (/^br\b/.test(t)) computed = true;
-				const body = t.replace(/^[\w.$]+:/, "");
-				for (const m of body.matchAll(/[A-Za-z_.$][\w.$]*/g)) named.add(m[0]);
-			}
-			prev = t;
-		}
-		scanned = end;
-		let p = end - 1;
-		while (p > start && code_of(p) === "") p--;
-		const falls = !/^(ret|b|br)\b(?!\.)/.test(code_of(p));
-		const next_end = next_boundary(lines, end + 1, hard_end);
-		let entered = falls || computed;
-		for (let i = end + 1; i < next_end && !entered; i++) {
-			const m = /^([\w.$]+):/.exec(code_of(i));
-			if (m && named.has(m[1])) entered = true;
-		}
-		if (!entered) break;
-		end = next_end;
-	}
-	return end;
 }
 
 /** Drops `mov xN, xN` — a 64-bit self-move is a no-op (the 32-bit form

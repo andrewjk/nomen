@@ -197,6 +197,21 @@ test("frameless leaves -- an epilogue past a mid-body .p2align goes with the res
 	expect(drop_leaf_frames_lines(call)).toBe(call);
 });
 
+test("frameless leaves -- a callee's argument read past a mid-body .p2align counts", () => {
+	// g2 reads x7 only on the path past its `.p2align`: x7 is no spare.
+	const out = with_callee([
+		"cbz x0, Lfar_g2",
+		"add x0, x0, #1",
+		"ret",
+		".p2align 4",
+		"Lfar_g2:",
+		"mov x0, x7",
+		"ret",
+	]);
+	expect(out).not.toContain("mov x7, x0");
+	expect(out).toContain("mov x6, x0");
+});
+
 test("self moves -- a 64-bit self-move goes, a 32-bit one zero-extends and stays", () => {
 	expect(code(drop_self_moves_lines(["mov x3, x3", "mov w3, w3", "mov x3, x4"]))).toEqual([
 		"mov w3, w3",
