@@ -1372,18 +1372,6 @@ Open design questions, which is why it wasn't done:
 It's a breaking checker change, so it needs a `!Fix:` commit and a
 BREAKING bump line.
 
-## Other asm passes end a function at its first `.p2align`
-
-drop_leaf_frames now finds the function end past a mid-body `.p2align`
-(loop alignment, inline data), but other passes still cut the function at
-the first one: asm_inline_rebind's add_function_save (adds a restore before
-each `ldp x29, x30` it sees, so an epilogue past the cut would miss it),
-asm_shrink_wrap's spare-register scan, asm_tail_calls, and
-module_arg_reads in asm_leaf_param_regs.ts. Codegen already emits the
-shape (Console_write's inline `.asciz` format string is followed by
-`.p2align 2` and the epilogue); whether those passes ever rewrite such a
-function is unchecked, and raw asm can produce it anywhere.
-
 ## Perf ideas investigated but not landed
 
 - Inlining Map.add's hit path on aarch64 (knucleotide) made it ~25% slower

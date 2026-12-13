@@ -143,6 +143,34 @@ test("an alignment inside the body does not end the function", () => {
 	expect(two).toContain("h:");
 });
 
+test("a rotated loop past a mid-body alignment is the same function", () => {
+	// `b Lcheck_f` jumps over the `.p2align` to the loop's test, not to the
+	// label right after it: the second epilogue is still this function's.
+	const out = run([
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"sub sp, sp, #16",
+		"mov x29, sp",
+		"bl g",
+		"cbnz x1, Lgo_f",
+		"add sp, sp, #16",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+		"Lgo_f:",
+		"b Lcheck_f",
+		".p2align 4",
+		"Lbody_f:",
+		"bl g",
+		"Lcheck_f:",
+		"cmp x0, #0",
+		"b.ne Lbody_f",
+		"add sp, sp, #16",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	]);
+	expect(out.filter((l) => /sp, sp, #16/.test(l))).toEqual([]);
+});
+
 test("the kill switch leaves the frame", () => {
 	const lines = fn(["bl g"]);
 	set_dead_frame_drop_enabled(false);

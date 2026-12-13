@@ -1,3 +1,5 @@
+import { function_end, function_names } from "./asm_function_extent.ts";
+
 /**
  * Dead local areas in functions that make calls.
  *
@@ -143,55 +145,13 @@ export function drop_dead_frames_lines(input: string[]): string[] {
 		prev = t;
 	}
 	let any = false;
+	const names = entries.length > 0 ? function_names(lines) : new Set<string>();
 	for (let c = 0; c < entries.length; c++) {
-		const end = function_end(
-			lines,
-			entries[c],
-			c + 1 < entries.length ? entries[c + 1] : lines.length,
-		);
+		// The function's real end (asm_function_extent.ts): an epilogue past
+		// a mid-body `.p2align` must lose its `add sp` too.
+		const hard_end = c + 1 < entries.length ? entries[c + 1] : lines.length;
+		const end = function_end(lines, entries[c], names, hard_end);
 		if (drop_area(lines, entries[c], end)) any = true;
 	}
 	return any ? lines : input;
-}
-
-const LABEL_DEF_RE = /^([\w.$]+):/;
-const EXIT_RE = /^(ret|br x\d+|b [\w.$]+)$/;
-
-/**
- * Where the function starting at `start` ends: at a section switch, or at an
- * alignment directive that begins the next function. A function's own body
- * can hold one too (a literal string jumped over: `b Lend; Lfmt: .asciz …;
- * .p2align 2; Lend:`), so an alignment only ends it when the code before it
- * cannot fall through (an exit, or data after one) and nothing before it
- * branches to the label that follows. Ending too late is safe — the extra
- * lines only make drop_area refuse — ending too early is not (an epilogue
- * past the cut would keep its `add sp`).
- */
-function function_end(lines: string[], start: number, limit: number): number {
-	let last = "";
-	for (let k = start + 1; k < limit; k++) {
-		const t = code(lines[k]);
-		if (t === "") continue;
-		if (t.startsWith(".data") || t.startsWith(".text") || t.startsWith(".section")) return k;
-		if (t.startsWith(".p2align")) {
-			if (!EXIT_RE.test(last)) continue;
-			let n = k + 1;
-			while (n < limit && code(lines[n]) === "") n++;
-			const m = n < limit ? LABEL_DEF_RE.exec(code(lines[n])) : null;
-			if (!m) continue;
-			const target = new RegExp(`[\\s,]${m[1].replace(/[.$]/g, "\\$&")}$`);
-			let branched = false;
-			// (A call names a function, never a label of this one.)
-			for (let j = start + 1; j < k; j++) {
-				const tj = code(lines[j]);
-				if (!tj.startsWith("bl ") && target.test(tj)) branched = true;
-			}
-			if (!branched) return k;
-			continue;
-		}
-		// Data inside the body (`Lfmt: .asciz "%s"`) keeps the last exit.
-		if (LABEL_DEF_RE.test(t) && /:\s*\./.test(t)) continue;
-		last = t;
-	}
-	return limit;
 }
