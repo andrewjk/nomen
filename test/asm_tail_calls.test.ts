@@ -150,6 +150,53 @@ test("frameless leaves -- a frame slot, a call or an FP save keeps the frame", (
 	expect(drop_leaf_frames_lines(call)).toBe(call);
 });
 
+test("frameless leaves -- an epilogue past a mid-body .p2align goes with the rest", () => {
+	// The early exit's block sits past a `.p2align`: dropping the frame on
+	// the fall-through path only would pop an unpushed record on this one.
+	const lines = [
+		".p2align 2",
+		".globl f",
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"cbz x0, Lskip_f",
+		"add x0, x0, #1",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+		".p2align 4",
+		"Lskip_f:",
+		"mov x0, #7",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+		...CALLEE,
+	];
+	const out = code(drop_leaf_frames_lines(lines));
+	expect(out.join("\n")).not.toMatch(/x29|x30|sp/);
+	expect(out).toContain("Lskip_f:");
+	// A loop header aligned mid-body is entered by fall-through.
+	const loop = [
+		".p2align 2",
+		"f:",
+		"stp x29, x30, [sp, #-16]!",
+		"mov x29, sp",
+		"mov x1, #0",
+		".p2align 4",
+		"Lloop_f:",
+		"add x1, x1, #1",
+		"cmp x1, x0",
+		"b.lt Lloop_f",
+		"mov x0, x1",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+		...CALLEE,
+	];
+	expect(code(drop_leaf_frames_lines(loop)).join("\n")).not.toMatch(/x29|x30|sp/);
+	// A call past the `.p2align` keeps the frame.
+	const call = lines.slice();
+	call.splice(call.indexOf("mov x0, #7") + 1, 0, "bl g");
+	expect(drop_leaf_frames_lines(call)).toBe(call);
+});
+
 test("self moves -- a 64-bit self-move goes, a 32-bit one zero-extends and stays", () => {
 	expect(code(drop_self_moves_lines(["mov x3, x3", "mov w3, w3", "mov x3, x4"]))).toEqual([
 		"mov w3, w3",
