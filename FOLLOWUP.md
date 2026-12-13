@@ -1403,3 +1403,14 @@ treats labels starting with `L` as assembler-local, so those functions have
 no symbol: profilers (`sample`, Instruments) show bare addresses and lldb
 can't break on them. Mangle such labels (e.g. a leading `_` or a prefix) on
 darwin.
+
+## `-fwrapv` costs the C backend's levenshtein 20%
+
+The C backend now compiles with `-fwrapv` (src/c_flags.ts) so signed
+overflow wraps as SPEC says. On bench2's levenshtein the same generated C
+runs 646 ms with it and 536 ms without (Zig 508, Rust 512); the bench/
+programs were flat or faster (nsieve -10%). clang can no longer treat
+`i - 1` / `i + 1` on the row indexes as non-wrapping, which blocks its
+optimization of the two-row loop. Options: emit loop-bounded index
+arithmetic in a form clang can prove (the backend knows `1 <= i < len`),
+or decide per build whether the wrap guarantee is worth it on C.
