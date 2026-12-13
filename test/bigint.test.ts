@@ -910,3 +910,90 @@ Console.write_line(prod.cmp(neg).to_string())
 		await build_and_check_output(input, "bigint_signed_roundtrip", "-1\n0\n0\n0\n");
 	});
 });
+
+// ==================== division self-check ====================
+
+test("div_to: random multi-limb operands satisfy q * b + r == a", async () => {
+	// Exercises the equal-length (one-limb quotient) fast path and Algorithm D:
+	// operands of 1-9 limbs, a within a limb of b, exact multiples and
+	// multiples minus one (the q_hat == q + 1 add-back edge).
+	const input = `
+struct Rng {
+	var seed = 88172645463325252
+
+	func next = (ref self, out int) {
+		self.seed = self.seed ^ (self.seed << 13)
+		self.seed = self.seed ^ (self.seed >> 7)
+		self.seed = self.seed ^ (self.seed << 17)
+		var r = self.seed
+		if r < 0 {
+			r = 0 - r
+		}
+		if r < 0 {
+			r = 0
+		}
+		return r
+	}
+}
+
+// A random value of roughly parts 62-bit pieces.
+func rand_big = (ref Rng rng, int parts, out BigInt) {
+	var x = BigInt(rng.next())
+	var base = BigInt(4611686018427387904)
+	var t = BigInt(0)
+	var scratch = BigInt(0)
+	var i = 1
+	while i < parts; i += 1 {
+		t.mul_to(x, base, ref scratch)
+		x.add_to(t, BigInt(rng.next()))
+	}
+	return x
+}
+
+var rng = Rng()
+var bad = 0
+var checked = 0
+var zero = BigInt(0)
+var q = BigInt(0)
+var r = BigInt(0)
+var back = BigInt(0)
+var sum = BigInt(0)
+var scratch = BigInt(0)
+var trial = 0
+while trial < 3000; trial += 1 {
+	const bp = 1 + rng.next() % 9
+	var ap = bp + rng.next() % 3 - 1
+	if ap < 1 {
+		ap = 1
+	}
+	const a = rand_big(ref rng, ap)
+	var b = rand_big(ref rng, bp)
+	if b.cmp(zero) == 0 {
+		b = BigInt(7)
+	}
+	// Every few trials make a an exact multiple of b, or b + small,
+	// to hit the q_hat == q + 1 add-back and the q == 0 / 1 edges.
+	var aa = BigInt(0)
+	aa.copy_from(a)
+	const mode = trial % 4
+	if mode == 1 {
+		aa.mul_to(b, BigInt(1 + rng.next() % 9), ref scratch)
+	}
+	if mode == 2 {
+		var t = BigInt(0)
+		t.mul_to(b, BigInt(1 + rng.next() % 9), ref scratch)
+		aa.sub_to(t, BigInt(1))
+	}
+	q.div_to(aa, b, ref r)
+	back.mul_to(q, b, ref scratch)
+	sum.add_to(back, r)
+	checked += 1
+	var ok = sum.cmp(aa) == 0 && r.cmp(zero) >= 0 && r.cmp(b) < 0
+	if !ok {
+		bad += 1
+	}
+}
+Console.write_line("checked \\{checked} bad \\{bad}")
+`;
+	await build_and_check_output(input, "bigint_div_self_check", "checked 3000 bad 0\n");
+});
