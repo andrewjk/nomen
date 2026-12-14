@@ -900,6 +900,14 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 			build_foreign(func, status, node);
 			continue;
 		}
+		if (func.body_skipped) {
+			(status.skipped_labels ??= []).push(
+				is_overloaded(node, func.name)
+					? mangled_label(func, node.name)
+					: `${node.name}_${func.name.replace(/#/g, "")}`,
+			);
+			continue;
+		}
 
 		const old_ref_params = status.function_ref_params;
 		const old_ref_locals = status.ref_local_vars;

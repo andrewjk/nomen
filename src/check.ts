@@ -2,6 +2,7 @@ import built_in_types from "./built_in_types.ts";
 import { begin_static_mono_requests, materialize_static_monos } from "./check/check_access_node.ts";
 import check_node from "./check/check_node.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
+import { mark_dead_library_bodies } from "./check/utils/dead_library.ts";
 import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
 import { finalize_handler_hosts } from "./check/utils/handlers.ts";
 import {
@@ -31,6 +32,11 @@ export default function check(
 		 *  arm survives to codegen. */
 		arch?: string;
 		platform?: string;
+		/** Skip the bodies of System library functions nothing live names
+		 *  (check/utils/dead_library.ts). The build then reports whether it
+		 *  still reached one (BuildResult.skipped_reached); compile_program
+		 *  handles that by compiling again without skipping. */
+		skip_dead_library?: boolean;
 	},
 ): CheckResult {
 	const end_static_mono_requests = begin_static_mono_requests();
@@ -116,6 +122,9 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	// the stamp as an inferred `mv` when the element's type turns out to be
 	// a mv struct. The stamps don't change the tree's shape.
 	status.type_name_counts = count_declared_type_names(root, move_on_last_use_enabled());
+	// Library bodies nothing live names are skipped (after the `#if` fold,
+	// so a raw arm is visible as raw; see dead_library.ts).
+	if (options?.skip_dead_library) mark_dead_library_bodies(root);
 	status.root_type_namespaces = root_type_namespaces(root);
 	// A type named like a generic's type parameter (`struct T`) is labelled
 	// apart too, so raw-name lookups inside a generic body (where `T` is the

@@ -6,14 +6,14 @@ import path from "node:path";
 
 import chokidar from "chokidar";
 
-import build, { default_platform } from "../../src/build.ts";
+import { default_platform } from "../../src/build.ts";
 import { C_SEMANTICS_FLAGS_STR } from "../../src/c_flags.ts";
+import { build_program, parse_program } from "../../src/compile_program.ts";
 import { format_source, type FormatOptions } from "../../src/format.ts";
 import { apply_ownership_spellings } from "../../src/format_ownership.ts";
 import join from "../../src/join.ts";
 import { enable_library_scan_cache_for, get_library } from "../../src/lib.ts";
 import { find_project_root, strip_jsonc_comments } from "../../src/packages.ts";
-import parse from "../../src/parse.ts";
 import { parse_args, print_help, type Args } from "./args.ts";
 import { run_docs } from "./docs.ts";
 import render_errors, { render_warnings } from "./format_errors.ts";
@@ -459,7 +459,11 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// silently replaced by the `package.jsonc` `entry`.
 	const input = join(resolved, config.lib);
 	const library = config.lib ? get_library(config.lib) : undefined;
-	const parsed = parse(input, library, resolved, { arch, platform });
+	// The checker skips the System library bodies nothing in the program
+	// names; build_program compiles again in full should the build still
+	// reach one (src/compile_program.ts).
+	const parse_options = { arch, platform };
+	const parsed = parse_program(input, library, resolved, parse_options);
 
 	let errors = parsed.errors;
 
@@ -479,7 +483,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		return;
 	}
 
-	const result = build(parsed.root, {
+	const built = build_program(parsed, input, library, resolved, parse_options, {
 		arch,
 		platform,
 		audit: config.audit,
@@ -487,9 +491,15 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		fast_math: config.fast_math,
 		local_labels: true,
 	});
+	if (!built.result) {
+		console.error(render_errors(built.parsed.source, built.parsed.errors));
+		process.exitCode = 1;
+		return;
+	}
+	const result = built.result;
 
 	if (result.errors && result.errors.length > 0) {
-		console.error(render_errors(parsed.source, result.errors));
+		console.error(render_errors(built.parsed.source, result.errors));
 		process.exitCode = 1;
 		return;
 	}

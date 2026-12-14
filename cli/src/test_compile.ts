@@ -1,9 +1,9 @@
 import path from "node:path";
 
-import build, { default_platform } from "../../src/build.ts";
+import { default_platform } from "../../src/build.ts";
+import { build_program, parse_program } from "../../src/compile_program.ts";
 import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
-import parse from "../../src/parse.ts";
 import { error_location } from "./format_errors.ts";
 
 /** One test file's compile request: everything the parse and build need. */
@@ -42,11 +42,17 @@ export function compile_test_file(request: CompileRequest): CompileResult {
 	// file's unmarked-namespace functions), and every call to a test function
 	// fails with "Namespace  is not imported".
 	const source = input + "\n// file://" + resolved + "\n" + request.harness;
-	const parsed = parse(source, library, resolved, {
-		arch: request.arch,
-		platform: default_platform(),
-	});
-	if (parsed.errors.length) {
+	// Dead System library bodies are skipped (src/compile_program.ts).
+	const parse_options = { arch: request.arch, platform: default_platform() };
+	const first = parse_program(source, library, resolved, parse_options);
+	const { parsed, result: built } = first.errors.length
+		? { parsed: first, result: undefined }
+		: build_program(first, source, library, resolved, parse_options, {
+				arch: request.arch as "aarch64" | "c",
+				audit: request.audit,
+				optimize: request.release,
+			});
+	if (parsed.errors.length || !built) {
 		return {
 			ok: false,
 			phase: "parse",
@@ -55,12 +61,6 @@ export function compile_test_file(request: CompileRequest): CompileResult {
 				.join("\n"),
 		};
 	}
-
-	const built = build(parsed.root, {
-		arch: request.arch as "aarch64" | "c",
-		audit: request.audit,
-		optimize: request.release,
-	});
 	if (built.errors && built.errors.length) {
 		return {
 			ok: false,

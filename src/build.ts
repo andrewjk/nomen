@@ -1429,13 +1429,46 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			`#ifndef NOMEN_LOCAL\n#define NOMEN_LOCAL${companion ? "" : " static"}\n#endif\n` +
 			status.headers;
 	}
+	const skipped_reached = first_skipped_reference(status.skipped_labels, [
+		status.code,
+		status.headers,
+		companion,
+	]);
+	if (skipped_reached && process.env.NOMEN_SKIP_DEBUG) {
+		console.error(`nomen: a skipped library body is reached: ${skipped_reached}`);
+	}
 	return {
 		headers: status.headers,
 		code: status.code,
 		companion,
 		errors: status.build_errors?.map((e) => ({ ...e, line: 0, column: 0 })),
 		weak_runtime_defined: status.weak_runtime_emitted,
+		skipped_reached: !!skipped_reached,
 	};
+}
+
+/**
+ * The first label of a skipped (dead) library body that the output still
+ * names. Such a body was emitted nowhere, so the output would not link —
+ * or, through a companion, would call nothing: the caller compiles again
+ * without skipping (compile_program.ts). Matching whole identifiers, a `_`
+ * prefix (a Mach-O C symbol) included, can only over-report.
+ */
+function first_skipped_reference(
+	labels: string[] | undefined,
+	texts: (string | undefined)[],
+): string | undefined {
+	if (!labels?.length) return undefined;
+	const set = new Set(labels);
+	for (const text of texts) {
+		if (!text) continue;
+		for (const m of text.matchAll(/[A-Za-z_]\w*/g)) {
+			const t = m[0];
+			if (set.has(t)) return t;
+			if (t.charCodeAt(0) === 95 && set.has(t.slice(1))) return t.slice(1);
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -1485,6 +1518,7 @@ export function build_split(
 		system_headers: sys.headers,
 		companion: companions.length ? companions.join("\n") : undefined,
 		errors: [...(usr.errors ?? []), ...(sys.errors ?? [])],
+		skipped_reached: !!(sys.skipped_reached || usr.skipped_reached),
 	};
 }
 

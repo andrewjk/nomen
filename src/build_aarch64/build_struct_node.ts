@@ -2106,6 +2106,12 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			// The #spawn construction marker (ASYNC.md): the
 			// construction is compiler-generated; the member never emits.
 			if (func.name === "#spawn") continue;
+			if (func.body_skipped) {
+				(status.skipped_labels ??= []).push(
+					is_overloaded(node, func.name) ? mangled_label(func, node.name) : method_label,
+				);
+				continue;
+			}
 			if (func.name === "#init" && !func.has_body) continue;
 			if (func.name === "#init" && func.has_body) {
 				if (!check_c_fallback(func, node.name, status)) {

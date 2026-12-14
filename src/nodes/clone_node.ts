@@ -579,6 +579,9 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// bodies at call sites, so a mono clone without the flag would
 			// silently fall back to a plain call.
 			c.is_inline = n.is_inline;
+			// A dead library method's instances are dead too (dead_library.ts):
+			// unchecked and unbuilt, their labels left for the build's check.
+			c.body_skipped = n.body_skipped;
 			// Stage-5 coverage stamp: a mono clone of a raw-only body whose
 			// arms folded away must re-report the empty-implementation guard.
 			c.folded_away_raws = n.folded_away_raws;

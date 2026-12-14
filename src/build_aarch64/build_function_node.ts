@@ -212,6 +212,10 @@ export function peephole_function_body(code: string, label: string): string {
 
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {
 	if (node.is_generic) return;
+	if (node.body_skipped) {
+		(status.skipped_labels ??= []).push(emission_label(node));
+		return;
+	}
 	if (node.is_foreign) {
 		if (status.function_return_label) {
 			// Declared inside a function body: the adapter is a function of

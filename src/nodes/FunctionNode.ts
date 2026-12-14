@@ -64,6 +64,12 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	specialization_of?: string;
 	is_inline?: boolean;
 	/**
+	 * A System library function nothing live names
+	 * (check/utils/dead_library.ts): its body is not checked and the
+	 * backends emit nothing for it.
+	 */
+	body_skipped?: boolean;
+	/**
 	 * COMPTIME.md stage 5: how many raw statements were folded away from
 	 * this function's body because their `#if` arm did not hold for the
 	 * target (stamped by fold_pragma_ifs). With `has_body` and an empty

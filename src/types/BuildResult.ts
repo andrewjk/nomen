@@ -33,4 +33,10 @@ export default interface BuildResult {
 	 * all, so the user TU cannot assume the system object carries it.
 	 */
 	weak_runtime_defined?: boolean;
+	/**
+	 * The program was checked with dead library bodies skipped
+	 * (`skip_dead_library`), and the output still references one of them:
+	 * it is incomplete. Compile again without skipping (compile_program.ts).
+	 */
+	skipped_reached?: boolean;
 }

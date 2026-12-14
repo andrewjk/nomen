@@ -1414,6 +1414,10 @@ export default interface BuildStatus {
 	 *  pulled in by every class `#destroy` (the invalidate hook) and by the
 	 *  `WeakHandle<T>(obj)` construction build (STRUCT_PLAN_3 N3). */
 	weak_runtime_emitted?: boolean;
+	/** Labels of the functions whose bodies were skipped as dead
+	 *  (FunctionNode.body_skipped) — emitted nowhere, so a reference to one
+	 *  in the output means the skip was wrong (BuildResult.skipped_reached). */
+	skipped_labels?: string[];
 	/**
 	 * C split builds ("system" emit mode): the concurrency runtime text
 	 * globalized to external linkage, accumulated by

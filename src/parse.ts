@@ -29,6 +29,11 @@ export default function parse(
 		 *  `nomen check`/`build`/`run`/`test` agree on which arms survive. */
 		arch?: string;
 		platform?: string;
+		/** Skip the bodies of System library functions nothing live names
+		 *  (check/utils/dead_library.ts). The build then reports whether it
+		 *  still reached one (BuildResult.skipped_reached); compile_program
+		 *  handles that by compiling again without skipping. */
+		skip_dead_library?: boolean;
 	},
 ): ParseResult {
 	let user_source_length = source.length;
@@ -151,6 +156,7 @@ export default function parse(
 			: undefined,
 		arch: options?.arch,
 		platform: options?.platform,
+		skip_dead_library: options?.skip_dead_library && !!library,
 	});
 
 	return {

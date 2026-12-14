@@ -1,0 +1,288 @@
+import BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
+import Type from "../../nodes/Type.ts";
+
+/**
+ * Dead library bodies: a whole-program compile checks and builds every
+ * System library function the program links, used or not (`float`'s
+ * parsing and printing methods alone are about 40 ms of checking). This
+ * pass marks the library functions and methods that nothing live NAMES,
+ * so the checker skips their bodies (check_function_node) and the
+ * backends emit nothing for them (build_function_node, the struct method
+ * loops).
+ *
+ * Liveness is by name, over-approximated. User code is live. A live
+ * node's identifier-shaped strings and the types it names (a literal's
+ * type included: `1.5` names `float`) are used names. A library function
+ * is live once its name is used; a library struct (its declaration and
+ * methods) and a library trait once their name is; a live struct's method
+ * once its own name is used — or at once for a method the compiler calls
+ * without the source naming it (a trait member, a protocol method such as
+ * `to_string` or `hash`, a `#`-name or operator). Raw blocks name methods
+ * by their labels (`String_concat`, `Buffer_int_push__int`), so every
+ * `_`-prefix and `_`-suffix of a raw identifier counts as a name too.
+ *
+ * A miss is never silent: a skipped function the build still reaches
+ * leaves a reference to its label in the output, which the build reports
+ * (BuildResult.skipped_reached) so the caller compiles again without
+ * skipping (compile_program.ts). That is also why only functions whose
+ * absence the output would show are skipped — an inline method splices
+ * its body at call sites, and a raw body informs struct layout.
+ */
+
+/** Method names the compiler may call without the source spelling them. */
+const PROTOCOL_NAMES = new Set([
+	"append_slot_ptr",
+	"at",
+	"compare",
+	"copy",
+	"destroy",
+	"drop",
+	"equals",
+	"get",
+	"hash",
+	"init",
+	"iter",
+	"len",
+	"length",
+	"next",
+	"push",
+	// `for x of channel` receives (check_for_loop_node).
+	"receive",
+	"reserve",
+	"set",
+	"slot_ptr",
+	"to_string",
+	"write",
+]);
+
+const IDENT = /^[A-Za-z_]\w*$/;
+const RAW_IDENT = /[A-Za-z_]\w*/g;
+
+interface Unit {
+	func: FunctionNode;
+	live: boolean;
+}
+
+interface LibraryStruct {
+	node: BaseNode;
+	functions: FunctionNode[];
+}
+
+/** Mark dead library bodies (`body_skipped`); returns how many. */
+export function mark_dead_library_bodies(root: BaseNode): number {
+	const statements = (root as unknown as { statements?: BaseNode[] }).statements ?? [];
+	const units: Unit[] = [];
+	const used = new Set<string>();
+	const queue: BaseNode[] = [];
+	/** Units waiting for a name: functions by their own, methods of a
+	 *  named struct by theirs. */
+	const waiting = new Map<string, Unit[]>();
+	/** Library structs waiting for their name. */
+	const structs = new Map<string, LibraryStruct[]>();
+	/** Library traits and globals waiting for their name. */
+	const declarations = new Map<string, BaseNode[]>();
+	// Names every trait declares: a conformer's method of that name is
+	// reachable through the trait's table.
+	const trait_members = new Set<string>();
+	for (const st of statements) {
+		if (st.node_type !== "trait") continue;
+		for (const f of (st as unknown as { functions: FunctionNode[] }).functions ?? []) {
+			trait_members.add(f.name);
+		}
+	}
+
+	const push_to = <T>(map: Map<string, T[]>, name: string, item: T): void => {
+		let list = map.get(name);
+		if (!list) {
+			list = [];
+			map.set(name, list);
+		}
+		list.push(item);
+	};
+	const make_live = (unit: Unit): void => {
+		if (unit.live) return;
+		unit.live = true;
+		queue.push(unit.func);
+	};
+	const new_unit = (func: FunctionNode): Unit => {
+		const unit: Unit = { func, live: false };
+		units.push(unit);
+		return unit;
+	};
+	// A library struct is named: its declaration is live, and so is each
+	// method whose name is used (or that the compiler calls implicitly).
+	const open_struct = (s: LibraryStruct): void => {
+		queue.push(s.node);
+		for (const f of s.functions) {
+			const unit = new_unit(f);
+			const implicit = PROTOCOL_NAMES.has(f.name) || trait_members.has(f.name);
+			if (implicit || !skippable(f) || used.has(f.name)) make_live(unit);
+			else push_to(waiting, f.name, unit);
+		}
+	};
+	const add_name = (name: string): void => {
+		if (used.has(name)) return;
+		used.add(name);
+		// An `on_<event>` handler arm polls the control's `take_<event>`
+		// (check/utils/handlers.ts).
+		if (name.startsWith("on_") && name.length > 3) add_name(`take_${name.slice(3)}`);
+		const units_waiting = waiting.get(name);
+		if (units_waiting) {
+			waiting.delete(name);
+			for (const unit of units_waiting) make_live(unit);
+		}
+		const named_structs = structs.get(name);
+		if (named_structs) {
+			structs.delete(name);
+			for (const s of named_structs) open_struct(s);
+		}
+		const named = declarations.get(name);
+		if (named) {
+			declarations.delete(name);
+			queue.push(...named);
+		}
+	};
+
+	const method_nodes = new Set<BaseNode>();
+	for (const st of statements) {
+		const library = !!(st as { is_library?: boolean }).is_library;
+		if (st.node_type === "func") {
+			const func = st as unknown as FunctionNode;
+			const unit = new_unit(func);
+			if (!library || !skippable(func)) make_live(unit);
+			else push_to(waiting, func.name, unit);
+		} else if (st.node_type === "struct") {
+			const functions = (st as unknown as { functions: FunctionNode[] }).functions ?? [];
+			// A struct's methods are walked as units of their own; its
+			// declaration walk stops at them.
+			for (const f of functions) method_nodes.add(f);
+			const generic = st as unknown as { is_generic?: boolean; type_params?: string[] };
+			if (library && (generic.is_generic || generic.type_params?.length)) {
+				// The compiler instantiates some generics (`Buffer`) without
+				// the source naming them: a generic's methods are judged by
+				// their own names (an instance inherits `body_skipped`).
+				open_struct({ node: st, functions });
+			} else if (library) {
+				const name = (st as unknown as { name: string }).name;
+				push_to(structs, name, { node: st, functions });
+			} else {
+				queue.push(st);
+				for (const f of functions) make_live(new_unit(f));
+			}
+		} else if ((st.node_type === "trait" || st.node_type === "declare") && library) {
+			push_to(declarations, (st as unknown as { name: string }).name, st);
+		} else {
+			queue.push(st);
+		}
+	}
+
+	while (queue.length) collect_names(queue.pop()!, add_name, method_nodes);
+
+	let count = 0;
+	const mark = (func: FunctionNode): void => {
+		if (!skippable(func)) return;
+		func.body_skipped = true;
+		count++;
+	};
+	for (const unit of units) if (!unit.live) mark(unit.func);
+	// The methods of the structs nothing names.
+	for (const list of structs.values()) {
+		for (const s of list) for (const f of s.functions) mark(f);
+	}
+	return count;
+}
+
+/** Whether a library function's body may be skipped when unnamed. */
+function skippable(func: FunctionNode): boolean {
+	const name = func.name;
+	if (!name || !IDENT.test(name)) return false; // `#init`, operators
+	if (func.is_generic || func.type_params?.length) return false;
+	if (func.is_foreign || func.is_inline || func.is_closure) return false;
+	if (!func.has_body || !func.statements?.length) return false;
+	// A raw body is cheap to check and build, and its presence decides the
+	// owning struct's layout (struct_packing).
+	if (func.statements.some((s) => s.node_type === "raw")) return false;
+	// A body-inferred return type needs the body checked to be known.
+	if (!func.return_type?.name && returns_value(func.statements)) return false;
+	return true;
+}
+
+function returns_value(statements: BaseNode[]): boolean {
+	const stack = [...statements];
+	while (stack.length) {
+		const node = stack.pop()!;
+		if (node.node_type === "func") continue; // a nested function's returns
+		if (node.node_type === "return" && (node as { value?: unknown }).value) return true;
+		for (const child of child_nodes(node)) stack.push(child);
+	}
+	return false;
+}
+
+function add_type_names(type: Type, add: (name: string) => void): void {
+	if (type.name) add(type.name);
+	for (const arg of type.type_args ?? []) add_type_names(arg, add);
+	for (const p of type.func_params ?? []) if (p.type) add_type_names(p.type, add);
+	if (type.func_return_type) add_type_names(type.func_return_type, add);
+}
+
+/**
+ * Every identifier-shaped string and type name under `node`, to `add`.
+ * `skip` holds nodes not to enter below `node`.
+ */
+function collect_names(node: BaseNode, add: (name: string) => void, skip: Set<BaseNode>): void {
+	const stack: BaseNode[] = [node];
+	const seen = new Set<BaseNode>();
+	while (stack.length) {
+		const n = stack.pop()!;
+		if (seen.has(n)) continue;
+		seen.add(n);
+		const record = n as unknown as Record<string, unknown>;
+		for (const key in record) {
+			if (key === "parent" || key === "scope") continue;
+			// A function's own name declares it; it names nothing else.
+			if (n === node && (key === "name" || key === "label_name")) continue;
+			const value = record[key];
+			if (value instanceof Type) {
+				add_type_names(value, add);
+				continue;
+			}
+			if (Array.isArray(value)) {
+				// Type lists (`type_args`) and name lists (a struct's `traits`).
+				for (const item of value) {
+					if (item instanceof Type) add_type_names(item, add);
+					else if (typeof item === "string" && IDENT.test(item)) add(item);
+				}
+				continue;
+			}
+			if (typeof value !== "string") continue;
+			if (n.node_type === "raw" && key === "value") {
+				add_raw_names(value, add);
+			} else if (IDENT.test(value)) {
+				add(value);
+			}
+		}
+		for (const child of child_nodes(n)) {
+			if (!skip.has(child)) stack.push(child);
+		}
+	}
+}
+
+/** The names a raw block's identifiers may spell: each identifier, and
+ *  for a label (`Buffer_int_push__int`) its `_`-prefixes (`Buffer`,
+ *  `Buffer_int`) and `_`-suffixes (`int_push`, `push`). */
+function add_raw_names(text: string, add: (name: string) => void): void {
+	for (const m of text.matchAll(RAW_IDENT)) {
+		add(m[0]);
+		// An overload's parameter types follow a double underscore.
+		const ident = m[0].replace(/^_+/, "");
+		const dbl = ident.indexOf("__");
+		const label = dbl > 0 ? ident.slice(0, dbl) : ident;
+		add(label);
+		for (let i = label.indexOf("_"); i >= 0; i = label.indexOf("_", i + 1)) {
+			if (i > 0) add(label.slice(0, i));
+			if (i + 1 < label.length) add(label.slice(i + 1));
+		}
+	}
+}

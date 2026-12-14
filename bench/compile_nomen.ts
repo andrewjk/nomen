@@ -2,11 +2,10 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import build from "../src/build.ts";
 import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags.ts";
+import { build_program, parse_program } from "../src/compile_program.ts";
 import join from "../src/join.ts";
 import { enable_library_scan_cache_for, get_library } from "../src/lib.ts";
-import parse from "../src/parse.ts";
 
 // As the CLI does: reuse the System library's file scans between runs, so
 // compile times here match `nomen build`'s.
@@ -66,8 +65,10 @@ const library = lib_path ? get_library(lib_path) : undefined;
 // primitives directly, which `internal` hides from real user code. The parse
 // MUST carry the target (stage 5's per-target-parse contract): target-selected
 // raw arms fold at check, so a C-checked tree built through the aarch64
-// backend emits the C arms' text into the .s (and vice versa).
-const parsed = parse(source, library, undefined, { allow_internal: true, arch });
+// backend emits the C arms' text into the .s (and vice versa). Dead System
+// library bodies are skipped, as in the CLI (src/compile_program.ts).
+const parse_options = { allow_internal: true, arch };
+let parsed = parse_program(source, library, undefined, parse_options);
 
 if (parsed.errors.length) {
 	for (const error of parsed.errors) {
@@ -76,7 +77,17 @@ if (parsed.errors.length) {
 	process.exit(1);
 }
 
-const result = build(parsed.root, { arch, optimize: release, local_labels: true });
+const built = build_program(parsed, source, library, undefined, parse_options, {
+	arch,
+	optimize: release,
+	local_labels: true,
+});
+parsed = built.parsed;
+if (!built.result) {
+	for (const error of parsed.errors) console.error(`Error: ${error.message}`);
+	process.exit(1);
+}
+const result = built.result;
 
 const out = path.resolve(output_file);
 const folder = path.dirname(out);

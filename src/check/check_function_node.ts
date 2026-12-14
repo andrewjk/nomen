@@ -372,6 +372,11 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		func.has_return = true;
 	}
 
+	// A library body nothing live names (dead_library.ts): the signature is
+	// registered above, the body is neither checked nor built. It stays in
+	// place, so a copy that lost the mark is checked and built in full.
+	if (func.body_skipped) return;
+
 	// Devirtualization scan (PERF_PLAN item 11): one pass over the body for
 	// every name this function REBINDS (assignment / swap / `ref` argument —
 	// see collect_rebound_names). A trait-typed local outside this set may

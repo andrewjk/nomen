@@ -81,6 +81,10 @@ export function statements_definitely_return(statements?: BaseNode[]): boolean {
 
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {
 	if (node.is_generic) return;
+	if (node.body_skipped) {
+		(status.skipped_labels ??= []).push(c_function_name(emission_label(node)));
+		return;
+	}
 	if (node.is_foreign) {
 		build_foreign(node, status);
 		return;
