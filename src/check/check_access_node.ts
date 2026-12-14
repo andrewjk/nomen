@@ -8,6 +8,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -95,6 +96,7 @@ import value_from_value_node from "./utils/value_from_value_node.ts";
 import { view_fields_invalidated } from "./utils/view_fields.ts";
 
 export default function check_access_node(node: AccessNode, status: CheckStatus): boolean {
+	if (!hoist_branching_target(node, status)) return false;
 	const ok = check_access_node_inner(node, status);
 	// A `T` read out of a nullable or array type argument's instantiation is
 	// its wrapper struct: unwrap it to the real type (generic_arg_wrap.ts).
@@ -103,6 +105,38 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 		unwrap_generic_access(node, status);
 	}
 	return ok;
+}
+
+/**
+ * `(match …).to_string()` — an interpolated `try`/`match`, or a `!!` whose
+ * call fallback lowers to one: a branching expression is a statement-shaped
+ * join, so the access reads it from a `const` temp built ahead of the
+ * statement (and destroyed with the statement's other temps).
+ */
+function hoist_branching_target(node: AccessNode, status: CheckStatus): boolean {
+	const target = node.target;
+	const branching =
+		target.node_type === "match" ||
+		target.node_type === "if" ||
+		target.node_type === "switch" ||
+		(target.node_type === "op" &&
+			(target as OperationNode).op === "!!" &&
+			!(target as OperationNode).unchecked_ok &&
+			makes_call((target as OperationNode).right_value));
+	if (!branching) return true;
+	const name = `_param_${status.var_name_counter.value++}`;
+	const decl = new DeclarationNode(target.start, "private", "const", name, undefined, target);
+	if (!check_node(decl, status)) return false;
+	status.allocations.push(decl);
+	node.target = new ValueNode(target.start, name, decl.type);
+	return true;
+}
+
+function makes_call(node: BaseNode | undefined): boolean {
+	if (!node || typeof node !== "object") return false;
+	if (node.node_type === "func") return false;
+	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
+	return child_nodes(node).some(makes_call);
 }
 
 /**

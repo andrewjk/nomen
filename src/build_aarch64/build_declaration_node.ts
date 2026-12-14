@@ -3700,9 +3700,46 @@ function build_declaration(
 					}
 				}
 			} else if (node.value) {
+				const branching =
+					node.value.node_type === "match" ||
+					node.value.node_type === "if" ||
+					node.value.node_type === "switch";
 				if (node.value.node_type === "value") {
 					const src_name = (node.value as ValueNode).value;
 					emit_var_load(status, "x0", src_name, 8);
+				} else if (branching && status.stack_offsets?.has(node.name)) {
+					// A branching initializer joins through the return_assign
+					// slot: each arm stores its pointer there. The x0 left
+					// after the join is the match epilogue's scratch (a
+					// payload-free walk), not the arm's value.
+					emit_var_store(status, "xzr", node.name, 8);
+					const old_return_assign = status.return_assign;
+					const old_return_assign_size = status.return_assign_size;
+					const old_return_assign_struct_size = status.return_assign_struct_size;
+					status.return_assign = node.name;
+					status.return_assign_size = 8;
+					status.return_assign_struct_size = undefined;
+					emit_init_value(node.value, nir_init, status);
+					ensure_newline(status);
+					status.return_assign = old_return_assign;
+					status.return_assign_size = old_return_assign_size;
+					status.return_assign_struct_size = old_return_assign_struct_size;
+					emit_var_load(status, "x0", node.name, 8);
+					// Every arm a fresh instance (a call, a `mv out` method, a
+					// payload moved out of the scrutinee): this binding owns it.
+					const arms = collect_expression_branch_values(node.value);
+					const fresh = (arm: any): boolean =>
+						(arm?.node_type === "func_call" && !call_returns_borrow(arm)) ||
+						(arm?.node_type === "access" &&
+							arm.access?.node_type === "access_func" &&
+							!!arm.access.owned_return) ||
+						arm?.is_case_move === true ||
+						// A nested join (try/catch's flat error arms lower to an
+						// inner match over the error): fresh when all its arms are.
+						(["match", "if", "switch"].includes(arm?.node_type) &&
+							collect_expression_branch_values(arm).length > 0 &&
+							collect_expression_branch_values(arm).every(fresh));
+					if (arms.length > 0 && arms.every(fresh)) anchor_heap_pointer(status, node.name);
 				} else {
 					emit_init_value(node.value, nir_init, status);
 					ensure_newline(status);

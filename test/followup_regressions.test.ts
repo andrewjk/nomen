@@ -2784,3 +2784,81 @@ pub func main = () {
 		]);
 	});
 });
+
+// aarch64: a Box (pointer) local joined from match arms stored the match
+// epilogue's scratch x0 — the scrutinee's address — instead of the arm's
+// value, and leaked the box.
+describe("match joins", () => {
+	batch.test(
+		"a Box local from match or try arms",
+		`
+import System
+
+pub mv struct Node {
+	pub var value = 0
+	pub func #init = (ref self, int value) {
+		self.value = value
+	}
+}
+
+error Oops {
+	case bad
+}
+
+func get = (int i, mv out Box<Node> ! Oops) {
+	if i < 0 {
+		return Oops.bad
+	}
+	return Box<Node>(Node(i))
+}
+
+pub func main = () {
+	const a = match get(5) {
+		case .ok(v) -> v
+		case .fail(e) -> Box<Node>(Node(-1))
+	}
+	const b = try get(-1) catch {
+		case .bad -> Box<Node>(Node(-2))
+	}
+	const c = try get(-1) catch {
+		case _ -> Box<Node>(Node(-3))
+	}
+	Console.write_line("\\{a.value} \\{b.value} \\{c.value}")
+}
+`,
+		"box_match_join",
+		"5 -2 -3\n",
+		{ raw: true },
+	);
+	// `"\{try … catch { … }}"` emitted the match inline inside a call
+	// argument (both backends failed to compile it).
+	batch.test(
+		"an interpolated try or call-fallback !!",
+		`
+import System
+
+error E {
+	case bad
+}
+
+func fetch = (string s, out string ! E) {
+	if s == "" {
+		return .bad
+	}
+	return s + "!"
+}
+
+func other = (out string) {
+	return "o" + "x"
+}
+
+pub func main = () {
+	Console.write("\\{fetch("") !! other()} \\{fetch("v") !! other()}\\n")
+	Console.write("\\{try fetch("") catch { case .bad -> other() }}\\n")
+}
+`,
+		"interpolated_try",
+		"ox v!\nox\n",
+		{ raw: true },
+	);
+});
