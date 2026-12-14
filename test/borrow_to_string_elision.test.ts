@@ -464,3 +464,34 @@ test("kill-switch off restores the pre-tranche output", () => {
 	expect(off_c).toContain("string_to_string(s)");
 	expect(off_c).toContain("consume(_param_0);");
 });
+
+// An interpolation argument that names a string is a read-only consumer too:
+// the parse layer's `.to_string()` wrap is elided when no other argument
+// makes a call (which could change the string before the helper reads it).
+const GREET = `
+import System
+
+func greet = (string name, out string) {
+	return "hello \\{name}!"
+}
+
+pub func main = () {
+	Console.write(greet("pat"))
+}
+`;
+
+test("interpolation argument: the copy and its free disappear", () => {
+	const c = build_code(GREET, "c");
+	const start = c.indexOf("nomen_string greet(");
+	const c_body = c.slice(start, c.indexOf("\n}\n", start));
+	expect(c_body).toContain("_string_interpolate_1(");
+	expect(c_body).not.toContain("string_to_string");
+	expect(c_body).not.toContain("free");
+	const a64 = build_code(GREET, "aarch64");
+	const a64_start = a64.indexOf("\ngreet:\n");
+	expect(a64_start).toBeGreaterThanOrEqual(0);
+	const a64_body = a64.slice(a64_start, a64.indexOf("\nret\n", a64_start));
+	expect(a64_body).toContain("bl _string_interpolate_1");
+	expect(a64_body).not.toContain("string_to_string");
+	expect(a64_body).not.toContain("free");
+});
