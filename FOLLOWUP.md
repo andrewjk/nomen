@@ -1378,28 +1378,39 @@ shared test programs named their wrappers `__t_N`; they now use
 `batch_test_N`. The fix is to mark synthetic types explicitly rather than by
 their first character.
 
-## Compile times grew about 5× since September 2026
+## aarch64 compile times are still above 0.17.4
 
-pidigits with the bundled compiler (bench/compile_nomen.ts), 7ca8180a
-(2026-09-08) against now: aarch64 0.44 s → 2.4 s, C 0.30 s → 1.3 s. Every
-phase grew. The System library went from 12.5k to 62k lines of `.nm`, and
-pidigits' output from 5.4k to 13.7k `.s` lines (2k to 7k lines of C), almost
-all of it referenced (BigInt and the List/Buffer code under it). The
-aarch64 passes also do about 3× the work per output line.
+bench/compile_nomen.ts, median of 3, against nomen-lang@0.17.4 on the same
+machine (ms, total / check / build):
 
-Where an aarch64 pidigits compile goes now: library load 0.1 s, parse and
-check 0.36 s, codegen 0.27 s, asm passes about 1.2 s, clang 0.35 s
-(assembling 0.13, the companion at -O3 0.18, linking 0.03). On C, clang -O3
-over the 7k lines is 0.68 s.
+| program          | backend | 0.17.4            | now               |
+| ---------------- | ------- | ----------------- | ----------------- |
+| pidigits         | aarch64 | 1843 / 382 / 1123 | 2045 / 372 / 1396 |
+| pidigits         | C       | 965 / 285 / 147   | 1006 / 368 / 178  |
+| json-serde-typed | aarch64 | 2331 / 396 / 1549 | 2762 / 463 / 1935 |
+| json-serde-typed | C       | 1503 / 367 / 233  | 1519 / 467 / 304  |
+| regex-redux      | aarch64 | 2531 / 481 / 1539 | 3064 / 643 / 1998 |
+| regex-redux      | C       | 1605 / 477 / 204  | 1491 / 580 / 254  |
+| helloworld       | aarch64 | 550 / 149 / 159   | 604 / 221 / 205   |
+| helloworld       | C       | 501 / 142 / 71    | 498 / 213 / 103   |
 
-Done: the inline-rebind pass looked up function extents with two scans per
-candidate region (0.29 s → 0.12 s, `FunctionExtents` in
-asm_function_extent.ts). Left:
-- The asm passes are spread thin (dead float values, dead cycle moves,
-  copy coalescing about 0.1 s each, then a long tail); each re-parses the
-  lines, so one shared parsed form across passes is the bigger lever.
-- Checking walks every linked library type on every compile; a cached
-  check of the System library would take most of the 0.36 s.
-- The companion is compiled at -O3 on every build. Its text differs per
-  program (38 of 42 bench programs), so a content-keyed object cache only
-  helps rebuilds of the same program.
+C is back at 0.17.4: clang no longer sees library functions `main` can't
+reach (build_c/prune_c_functions.ts), and the literal-realloc path is out of
+line. The aarch64 companion no longer carries the concurrency runtime
+unless the program uses it, and the asm prune drops unused trait tables
+and constant arrays (helloworld's companion 2,600 → 190 lines, its asm
+1,100 → 190).
+
+Left:
+
+- Checking is 70–160 ms slower on every program. The linked library grew
+  (helloworld links 30 types, was 25), and every linked method body is
+  checked. Skipping bodies that no live code names saved 35–75 ms in a
+  prototype, but anything the backends call by a name the source never
+  spells would then fail to link, so it needs a fallback first.
+- The aarch64 build is 250–450 ms slower: about 15 passes added since
+  0.17.4 (10–30 ms each), and live code is about 20% larger (regex-redux
+  14.9k → 18.2k `.s` lines). The largest costs are still dead float
+  values, dead cycle moves and copy coalescing at about 0.1 s each; each
+  pass re-parses the lines, so one shared parsed form is the bigger lever.
+- The C prune itself costs about 30 ms per build.
