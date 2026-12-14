@@ -1099,32 +1099,14 @@ open questions are `+`-joined multiple bounds (as on structs), bounds on
 bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
 tree-sitter coverage.
 
-## aarch64: explicit `inline` splice mishandles `mv` scalar params
+## `Map.add` could be marked `inline`
 
-Marking `Map.add` (`ref self { keys, used, values }, mv TK key, TV amount`)
-as `pub inline func` makes knucleotide segfault on aarch64. In the spliced
-`count_all`, the moved `int` key is read as an address (`ldr x2, [x23]`
-where x23 holds the key value), and the body runs out of frame slots
-instead of registers. The auto-inline gate rejects `is_moved` params, so
-only explicit `inline` reaches this. Fixing the splice for moved scalars
-would let `Map.add`'s hit path inline into hot loops: C inlines it into
-`count_all` and runs knucleotide at ~25 instructions per window against
-aarch64's ~50 with the call.
-
-## A '!!' fallback's hoisted temps are evaluated eagerly
-
-Arguments hoisted out of a `!!` fallback (`r !! make([1, 2])`, or the
-wrapper ctor around `ch.receive() !! [0]`) become `_param_N` temps built
-BEFORE the statement, so they run even when the Result is ok — wasted work,
-and a side effect in the fallback's arguments happens on both paths. The
-heap-array case no longer leaks: the temp keeps its scope-exit free, and
-the backends clear it inside the fallback arm (`check_operation_node.ts`,
-`clear_fallback_moved_arrays` on aarch64, the `_rcf_` arm in the C
-`build_operation_node.ts`). The full fix is to scope the fallback's hoists
-to the fail path, e.g. by lowering `r !! fb` to the `try r catch` match
-(whose arms are blocks). A `try/catch` whose arms are array literals now
-builds on both backends (an arm's literal yields `[…].copy()`, see
-`check_let_node.ts`), so that lowering is no longer blocked.
+Explicit `inline` on `Map.add` used to segfault knucleotide on aarch64 (a
+moved `int` key spliced as an address). It no longer does: the hit path
+splices into `count_all` (only `add_insert` stays a call) and the output
+matches C. C inlines it already, at about half aarch64's instructions per
+window; whether `pub inline func add` pays off on aarch64 needs a timing run
+on a large input (bench/knucleotide_input.txt runs in ~10 ms).
 
 ## Generic methods on System structs don't link in split builds
 
@@ -1249,16 +1231,6 @@ Recorded 2026-12-12, when `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Scrypt`,
   not prove `v.set(base + k, …)`, so the scrypt copy loops keep a per-word
   guard.
 
-## `const x = mv param` inside a constant-folded `if` loses its destroy (aarch64)
-
-In a generic library body, `if TV_TAKES_OWNERSHIP { const unused = mv value }`
-frees `value` on C but not on aarch64 (the arm is checked only after
-substitution, and the local's scope-exit destroy never gets registered).
-`Map.get_or_insert` works around it by calling an empty `drop_key(mv key)`.
-Related: without the guard, `const x = mv string_param` double-frees on C but
-not on aarch64, so the backends disagree on who frees a moved string
-parameter.
-
 ## `Init.args` holds at most 16 arguments
 
 `Init.args` is a `string[16]`, so a program can't see its 17th argument.
@@ -1365,3 +1337,25 @@ Left:
   values, dead cycle moves and copy coalescing at about 0.1 s each; each
   pass re-parses the lines, so one shared parsed form is the bigger lever.
 - The C prune itself costs about 30 ms per build.
+
+## Generic struct methods aren't checked per instantiation
+
+A generic STRUCT's methods are specialized from a clone of the template
+that is never re-checked (`monomorphize` in `check_function_call_node.ts`);
+a run of re-derive passes stands in for the check. Generic FREE functions
+are cloned and checked per specialization (`specialize_function`), so they
+don't have these gaps. Still broken in a generic struct's method, on both
+backends:
+
+- `match` on a Result (`match self.take(n) { case .ok(v) … }`) emits a raw
+  `switch` over the Result struct with `case .ok:` labels (C) — whether the
+  struct is declared before or after its first use.
+- A composed error set in the signature (`out string ! A, B`) fails to
+  check with "Unknown type: anon_enum".
+
+`T ! E` returns, inferred locals over field chains, `Enum.case(args)`
+locals and unit-result fallthrough are handled by re-derive passes
+(`relift_mono_returns.ts`). The general fix is to check each mono method
+clone like a specialized free function (`check_late_method` already does
+this for synthesized methods), cloning from a pristine copy of the
+template rather than the checked one.

@@ -329,8 +329,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	}
 
 	// Empty on purpose: an `mv` parameter the body doesn't consume is
-	// destroyed on return. (A local `const x = mv v` inside a constant-folded
-	// `if` lost its destroy on aarch64, so the drop is a call.)
+	// destroyed on return.
 	internal func drop_key = (self, mv TK key) {
 	}
 
