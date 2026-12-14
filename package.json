@@ -26,6 +26,8 @@
 	"devDependencies": {
 		"@types/node": "^26.1.2",
 		"@varlock/bumpy": "^1.18.1",
+		"esbuild": "^0.28.2",
+		"tsx": "^4.23.15",
 		"typescript": "^7.0.2",
 		"vite": "catalog:",
 		"vite-plus": "catalog:"
