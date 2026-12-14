@@ -71,8 +71,18 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	test("a stored daemon detaches later", async () => {
-		const input = `import System
+	// Phase R tranche 3: Channel is a mv struct — a daemon has no
+	// join to bound a borrow, so the app-lifetime channel is a GLOBAL
+	// (process lifetime is its own region proof; the same exemption the
+	// detach rule takes). The construction is stored, then detached —
+	// the daemon capture rule does not flow-track stored constructions.
+	// Audit off, mirroring daemon.test.ts: a daemon killed or still
+	// running at process exit leaks its task closure by construction —
+	// the detached runner disposes it, but the audit check at main exit
+	// races it.
+	batch.test(
+		"a stored daemon detaches later",
+		`import System
 
 func bump = (Channel<uint64> report) {
 	report.send(1)
@@ -88,20 +98,11 @@ pub func main = () {
 		Console.write_line("detached")
 	}
 }
-`;
-		// Phase R tranche 3: Channel is a mv struct — a daemon has no
-		// join to bound a borrow, so the app-lifetime channel is a GLOBAL
-		// (process lifetime is its own region proof; the same exemption the
-		// detach rule takes). The construction is stored, then detached —
-		// the daemon capture rule does not flow-track stored constructions.
-		// Audit off, mirroring daemon.test.ts: a daemon killed or still
-		// running at process exit leaks its task closure by construction —
-		// the detached runner disposes it, but the audit check at main exit
-		// races it.
-		await build_and_check_output(input, "thread_struct_detach_store", "detached\n", true, {
-			audit: false,
-		});
-	});
+`,
+		"thread_struct_detach_store",
+		"detached\n",
+		{ raw: true, audit: false },
+	);
 
 	test("destroying an unstarted Thread aborts with an explanation", async () => {
 		const input = `import System

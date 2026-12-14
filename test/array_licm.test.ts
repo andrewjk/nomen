@@ -3,7 +3,10 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_array_licm_enabled } from "../src/build_aarch64/array_licm";
 import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("array_licm");
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
 beforeAll(() => set_loop_unrolling_enabled(false));
@@ -198,10 +201,9 @@ pub func main = () {
 	}
 });
 
-test("behavioral: struct-array pipeline prints exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: struct-array pipeline prints exact results",
+	`
 import System
 
 struct P {
@@ -240,11 +242,10 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"array_licm_pipeline",
-		"5.0\n-0.5\n17.0\n7.0",
-		true,
-	);
-});
+	"array_licm_pipeline",
+	"5.0\n-0.5\n17.0\n7.0",
+	{ raw: true },
+);
 
 test("struct-array loop bodies are call-free: consts promote and trees fire", () => {
 	// Fixed-array `.at(i)` inlines to a pure strided load (no `bl`), so the

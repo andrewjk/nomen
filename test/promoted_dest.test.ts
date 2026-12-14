@@ -6,7 +6,10 @@ import { cset_cinc_enabled, set_cset_cinc_enabled } from "../src/build_aarch64/a
 import { set_float_forwarding_enabled } from "../src/build_aarch64/asm_opt";
 import { set_cset_lowering_enabled } from "../src/build_aarch64/cset_lower";
 import { set_flag_form_enabled } from "../src/build_aarch64/flag_form";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("promoted_dest");
 
 /**
  * Stage-5 promoted-destination statement lowering (ASM_PLAN_3):
@@ -146,10 +149,9 @@ pub func main = () {}
 	expect(fn).toMatch(/#4096/);
 });
 
-test("behavioral: promoted flags and compound bumps stay exact", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: promoted flags and compound bumps stay exact",
+	`
 import System
 
 func carries = (uint64 a, uint64 b, out uint64) {
@@ -183,21 +185,19 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"promoted_dest_pipeline",
-		"0\n4\n14",
-		true,
-	);
-});
+	"promoted_dest_pipeline",
+	"0\n4\n14",
+	{ raw: true },
+);
 
-test("behavioral: inlined float param keeps its type through loop promotion", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// A float param of an inlined callee, called from a call-free loop:
-	// the expansion's loop promotion resolves the param type through
-	// function_param_types — a typeless float param fell into the
-	// ""→int default and claimed an x-register (the mbrot ci/cr receipt,
-	// via the expansion door).
-	await build_and_check_output(
-		`
+// A float param of an inlined callee, called from a call-free loop:
+// the expansion's loop promotion resolves the param type through
+// function_param_types — a typeless float param fell into the
+// ""→int default and claimed an x-register (the mbrot ci/cr receipt,
+// via the expansion door).
+batch.test(
+	"behavioral: inlined float param keeps its type through loop promotion",
+	`
 import System
 
 func scale = (float v, float k, out float) {
@@ -214,11 +214,10 @@ pub func main = () {
 	Console.write("\\{acc}")
 }
 `,
-		"expansion_float_param_pipeline",
-		"5.0625",
-		true,
-	);
-});
+	"expansion_float_param_pipeline",
+	"5.0625",
+	{ raw: true },
+);
 
 test("float-bits forwarding collapses the sqrt d0 crossing", () => {
 	set_float_forwarding_enabled(true);
@@ -261,10 +260,9 @@ pub func main = () {}
 	}
 });
 
-test("behavioral: forwarded float math stays exact", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: forwarded float math stays exact",
+	`
 import System
 
 func hyp = (float a, float b, out float) {
@@ -279,8 +277,7 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"float_forward_pipeline",
-		"5.0\n5.0",
-		true,
-	);
-});
+	"float_forward_pipeline",
+	"5.0\n5.0",
+	{ raw: true },
+);

@@ -7,8 +7,10 @@ import {
 	set_fold64_enabled,
 } from "../src/build_aarch64/asm_fold64";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("asm_fold64");
 
 // PERF_PLAN item 15 — the 64-bit arithmetic folds (the FOLLOWUP.md trio):
 // immediate shift counts, field-value forwarding, and constant
@@ -318,10 +320,9 @@ test("the splitmix body carries all three folds", () => {
 	expect(instrs.length).toBeLessThanOrEqual(28);
 });
 
-test("behavioral: the splitmix64 sequence is unchanged (both backends)", async () => {
-	await build_and_check_output(
-		SPLITMIX_PROGRAM,
-		"fold64_splitmix",
-		"13679457532755275413\n2949826092126892291\n",
-	);
-});
+batch.test(
+	"behavioral: the splitmix64 sequence is unchanged (both backends)",
+	SPLITMIX_PROGRAM,
+	"fold64_splitmix",
+	"13679457532755275413\n2949826092126892291\n",
+);

@@ -1,10 +1,13 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
-test("[ .. ctor, overrides ] declaration and factory chaining", async () => {
-	const input = `
+const batch = output_batch("base_literal");
+
+batch.test(
+	"[ .. ctor, overrides ] declaration and factory chaining",
+	`
 import System
 
 mv struct Node {
@@ -22,12 +25,15 @@ pub func main = () {
     var Node m = [ .. new_block("text", 3), content = "hi" ]
     Console.write("\\{m.node_type} \\{m.content} \\{m.index} \\{m.is_block}")
 }
-`;
-	await build_and_check_output(input, "base_literal_basic", "para 7 true ''text hi 3 true", true);
-});
+`,
+	"base_literal_basic",
+	"para 7 true ''text hi 3 true",
+	{ raw: true },
+);
 
-test("[ .. var, overrides ] across declaration/assignment/return/arg positions", async () => {
-	const input = `
+batch.test(
+	"[ .. var, overrides ] across declaration/assignment/return/arg positions",
+	`
 import System
 
 struct Pnt {
@@ -57,12 +63,15 @@ pub func main = () {
     Console.write(show(r))
     Console.write("\\n")
 }
-`;
-	await build_and_check_output(input, "base_literal_positions", "0,0\n3,0\n3,4\n5,4\n8,9\n", true);
-});
+`,
+	"base_literal_positions",
+	"0,0\n3,0\n3,4\n5,4\n8,9\n",
+	{ raw: true },
+);
 
-test("[ .. mv var, overrides ] transfers ownership", async () => {
-	const input = `
+batch.test(
+	"[ .. mv var, overrides ] transfers ownership",
+	`
 import System
 
 mv struct Node {
@@ -75,9 +84,11 @@ pub func main = () {
     var Node x = [ .. mv y, index = 6 ]
     Console.write("\\{x.node_type} \\{x.index}")
 }
-`;
-	await build_and_check_output(input, "base_literal_move", "moved 6", true);
-});
+`,
+	"base_literal_move",
+	"moved 6",
+	{ raw: true },
+);
 
 test("base literal error cases", () => {
 	const base = `
@@ -128,8 +139,9 @@ pub func main = () {
 	expect(parsed.errors.some((e) => e.message.includes("cannot copy 'Node' by value"))).toBe(true);
 });
 
-test("override value reading the destination sees pre-assignment state", async () => {
-	const input = `
+batch.test(
+	"override value reading the destination sees pre-assignment state",
+	`
 struct Meta {
     var int id
     var int flags = 5
@@ -141,9 +153,10 @@ x.flags = 200
 m = [ .. x, flags = m.flags ]
 Console.write_line(m.id.to_string())
 Console.write_line(m.flags.to_string())
-`;
-	await build_and_check_output(input, "fov_self_read", "2\n100");
-});
+`,
+	"fov_self_read",
+	"2\n100",
+);
 
 // Regression: an override that READS THE DESTINATION (`label = m.label`) must
 // be evaluated before the base copy lands — the base overwrites the
@@ -151,8 +164,9 @@ Console.write_line(m.flags.to_string())
 // ("leaf:none" instead of "leaf:mine"). The value is hoisted into a temp that
 // OWNS a copy of the pre-assignment field (the base copy may displace/free
 // the old field, so a borrow alias would dangle).
-test("[ .. mv base, override reading destination ]", async () => {
-	const input = `
+batch.test(
+	"[ .. mv base, override reading destination ]",
+	`
 mv struct Rec {
 	mv string kind
 	mv string label = "none"
@@ -164,14 +178,16 @@ m.label = "mine"
 var Rec x = Rec("leaf")
 m = [ .. mv x, label = m.label ]
 Console.write_line("\\{m.kind}:\\{m.label}")
-`;
-	await build_and_check_output(input, "base_literal_dest_read_string", "leaf:mine\n");
-});
+`,
+	"base_literal_dest_read_string",
+	"leaf:mine\n",
+);
 
 // Same clobber hazard for a STRUCT-typed override (a snapshot of the
 // destination's pre-assignment field).
-test("[ .. mv base, struct-typed override reading destination ]", async () => {
-	const input = `
+batch.test(
+	"[ .. mv base, struct-typed override reading destination ]",
+	`
 struct Inner {
 	var int v = 0
 }
@@ -186,17 +202,19 @@ m.inner.v = 7
 var Rec x = Rec()
 m = [ .. mv x, inner = m.inner ]
 Console.write_line("\\{m.inner.v}:\\{m.flags}")
-`;
-	await build_and_check_output(input, "base_literal_dest_read_struct", "7:0\n");
-});
+`,
+	"base_literal_dest_read_struct",
+	"7:0\n",
+);
 
 // Regression (C): `m = mv x` for a value struct mv heap string fields
 // freed the destination's recorded heap fields at the NEXT field write /
 // scope exit against the POST-COPY (base's) bytes — an invalid free of rodata
 // and a leak of the displaced copy. The recorded fields are now released
 // (and their records dropped) before the mv copy lands.
-test("mv reassignment releases displaced heap string fields", async () => {
-	const input = `
+batch.test(
+	"mv reassignment releases displaced heap string fields",
+	`
 mv struct Rec {
 	mv string kind
 	mv string label = "none"
@@ -208,14 +226,16 @@ m.label = "mine"
 var Rec x = Rec("leaf")
 m = mv x
 Console.write_line("\\{m.kind}:\\{m.label}")
-`;
-	await build_and_check_output(input, "base_literal_move_reassign", "leaf:none\n");
-});
+`,
+	"base_literal_move_reassign",
+	"leaf:none\n",
+);
 
 // A collection-typed field default initializes the field in `#init` and
 // reclaims it in the auto-destroy (both backends).
-test("List-typed field default", async () => {
-	const input = `
+batch.test(
+	"List-typed field default",
+	`
 mv struct TreeNode {
 	var int value = 0
 	mv List<int> children = List<int>()
@@ -225,6 +245,7 @@ var TreeNode t = TreeNode()
 Console.write_line("\\{t.value}")
 t.children.push(5)
 Console.write_line("\\{t.children.length}")
-`;
-	await build_and_check_output(input, "base_literal_list_field_default", "0\n1\n");
-});
+`,
+	"base_literal_list_field_default",
+	"0\n1\n",
+);

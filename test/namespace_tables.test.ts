@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("namespace_tables");
 
 /**
  * Per-namespace declaration tables: the same type or free-function name may
@@ -127,24 +129,23 @@ describe("per-namespace tables", () => {
 		expect(errors.map((e) => e.message)).toEqual([]);
 	});
 
-	test("same names in three namespaces resolve nearest-first", async () => {
-		await build_and_check_output(
-			COLLISIONS,
-			"namespace_table_collisions",
-			"100 1000 6/9/10/g 56/4/20/b\n",
-			true,
-			{ audit: true, js: true, file_path: `${dir}/main.nm` },
-		);
-	});
+	batch.test(
+		"same names in three namespaces resolve nearest-first",
+		COLLISIONS,
+		"namespace_table_collisions",
+		"100 1000 6/9/10/g 56/4/20/b\n",
+		{ raw: true, audit: true, js: true, file_path: `${dir}/main.nm` },
+	);
 
-	test("a program type named like a System internal leaves System's alone", async () => {
-		// List's `Buffer<T>` storage resolves to System's Buffer, the
-		// program's `Buffer` to its own.
-		await build_and_check_output(SHADOWS_SYSTEM, "namespace_table_shadow_system", "3 2 6\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+	// List's `Buffer<T>` storage resolves to System's Buffer, the
+	// program's `Buffer` to its own.
+	batch.test(
+		"a program type named like a System internal leaves System's alone",
+		SHADOWS_SYSTEM,
+		"namespace_table_shadow_system",
+		"3 2 6\n",
+		{ raw: true, audit: true, js: true },
+	);
 
 	test("a name imported from two namespaces is ambiguous", () => {
 		const source = `// file://${dir}/main.nm

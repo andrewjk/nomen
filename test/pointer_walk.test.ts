@@ -6,7 +6,9 @@ import {
 	set_pointer_walk_enabled,
 } from "../src/build_aarch64/asm_pointer_walk";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("pointer_walk");
 
 /**
  * Pointer-walk strength reduction (ASM_PLAN_7 tranche 6). Clang's
@@ -199,9 +201,9 @@ test("kill-switch restores the text byte-identically", () => {
 	}
 });
 
-test("behavioral: walked pointer loads exact values (both backends)", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: walked pointer loads exact values (both backends)",
+	`
 import System
 
 func sum_u64 = (ref Buffer<uint64> a, int n) {
@@ -225,8 +227,7 @@ pub func main = (Init init) {
 	sum_u64(ref a, 4)
 }
 `,
-		"pointer_walk",
-		"10\n",
-		true,
-	);
-});
+	"pointer_walk",
+	"10\n",
+	{ raw: true },
+);

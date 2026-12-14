@@ -61,70 +61,58 @@ pub func main = () {
 }
 
 describe("HttpServer", () => {
-	test("reads the request line, query, headers and body", async () => {
-		const input = server_program(
+	batch.test(
+		"reads the request line, query, headers and body",
+		server_program(
 			18121,
 			"POST /items?sort=name HTTP/1.1\\r\\nHost: example.test\\r\\nContent-Length: 5\\r\\n\\r\\nhello",
 			`var _ = conn.respond(201, "text/plain", "made")`,
-		);
-		await build_and_check_output(
-			input,
-			"http_server_request",
-			"POST|/items|sort=name|HTTP/1.1|hello\n" +
-				"host=example.test missing=none\n" +
-				"HTTP/1.1 201 Created|Content-Type: text/plain|Content-Length: 4|Connection: keep-alive||made\n",
-			true,
-			{ audit: true },
-		);
-	});
+		),
+		"http_server_request",
+		"POST|/items|sort=name|HTTP/1.1|hello\n" +
+			"host=example.test missing=none\n" +
+			"HTTP/1.1 201 Created|Content-Type: text/plain|Content-Length: 4|Connection: keep-alive||made\n",
+		{ raw: true, audit: true },
+	);
 
-	test("a request with no query or body, answered with respond_status", async () => {
-		const input = server_program(
+	batch.test(
+		"a request with no query or body, answered with respond_status",
+		server_program(
 			18122,
 			"GET /missing HTTP/1.1\\r\\nhost:  spaced  \\r\\n\\r\\n",
 			`var _ = conn.respond_status(404)`,
-		);
-		await build_and_check_output(
-			input,
-			"http_server_status",
-			"GET|/missing||HTTP/1.1|\n" +
-				"host=spaced missing=none\n" +
-				"HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: keep-alive||Not Found\n",
-			true,
-			{ audit: true },
-		);
-	});
+		),
+		"http_server_status",
+		"GET|/missing||HTTP/1.1|\n" +
+			"host=spaced missing=none\n" +
+			"HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 10|Connection: keep-alive||Not Found\n",
+		{ raw: true, audit: true },
+	);
 
-	test("a malformed request line fails with .malformed", async () => {
-		const input = server_program(18123, "NONSENSE\\r\\n\\r\\n", `var _ = conn.respond_status(200)`);
-		await build_and_check_output(
-			input,
-			"http_server_malformed",
-			"fail malformed\n" +
-				"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
-			true,
-			{ audit: true },
-		);
-	});
+	batch.test(
+		"a malformed request line fails with .malformed",
+		server_program(18123, "NONSENSE\\r\\n\\r\\n", `var _ = conn.respond_status(200)`),
+		"http_server_malformed",
+		"fail malformed\n" +
+			"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
+		{ raw: true, audit: true },
+	);
 
-	test("a client that stalls mid-request fails with .timed_out", async () => {
-		// The head never ends; the client keeps the socket open until the
-		// server gives up and answers.
-		const input = server_program(
+	// The head never ends; the client keeps the socket open until the
+	// server gives up and answers.
+	batch.test(
+		"a client that stalls mid-request fails with .timed_out",
+		server_program(
 			18125,
 			"GET /slow HTTP/1.1\\r\\nHost: x\\r\\n",
 			`var _ = conn.respond_status(200)`,
 			200,
-		);
-		await build_and_check_output(
-			input,
-			"http_server_timeout",
-			"fail timed_out\n" +
-				"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
-			true,
-			{ audit: true },
-		);
-	});
+		),
+		"http_server_timeout",
+		"fail timed_out\n" +
+			"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n",
+		{ raw: true, audit: true },
+	);
 
 	// One connection, served for as long as the client keeps it alive: each
 	// request is printed as the server parsed it, then the client prints the
@@ -180,73 +168,67 @@ ${sends.map((x) => `\t\tvar _ = c.send("${x}")`).join("\n")}
 		return `HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: ${body.length}|Connection: ${connection}||${body}`;
 	}
 
-	test("keep-alive serves pipelined requests and a chunked body until Connection: close", async () => {
-		const input = keep_alive_program(18126, [
+	batch.test(
+		"keep-alive serves pipelined requests and a chunked body until Connection: close",
+		keep_alive_program(18126, [
 			"GET /a HTTP/1.1\\r\\nHost: x\\r\\n\\r\\nPOST /b HTTP/1.1\\r\\nContent-Length: 3\\r\\n\\r\\nabc",
 			"POST /c HTTP/1.1\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n4;ext=1\\r\\nWiki\\r\\n",
 			"5\\r\\npedia\\r\\n0\\r\\nX-Trailer: 1\\r\\n\\r\\n",
 			"GET /d HTTP/1.1\\r\\nConnection: close\\r\\n\\r\\n",
-		]);
-		await build_and_check_output(
-			input,
-			"http_server_keep_alive",
-			"GET /a HTTP/1.1 []\n" +
-				"POST /b HTTP/1.1 [abc]\n" +
-				"POST /c HTTP/1.1 [Wikipedia]\n" +
-				"GET /d HTTP/1.1 []\n" +
-				"done\n" +
-				ok("/a") +
-				ok("/b") +
-				ok("/c") +
-				ok("/d", "close") +
-				"\n",
-			true,
-			{ audit: true },
-		);
-	});
+		]),
+		"http_server_keep_alive",
+		"GET /a HTTP/1.1 []\n" +
+			"POST /b HTTP/1.1 [abc]\n" +
+			"POST /c HTTP/1.1 [Wikipedia]\n" +
+			"GET /d HTTP/1.1 []\n" +
+			"done\n" +
+			ok("/a") +
+			ok("/b") +
+			ok("/c") +
+			ok("/d", "close") +
+			"\n",
+		{ raw: true, audit: true },
+	);
 
-	test("HTTP/1.0 closes unless it asks for keep-alive; the client closing ends the loop", async () => {
-		const input = keep_alive_program(18127, [
+	batch.test(
+		"HTTP/1.0 closes unless it asks for keep-alive; the client closing ends the loop",
+		keep_alive_program(18127, [
 			"GET /a HTTP/1.0\\r\\nConnection: Keep-Alive\\r\\n\\r\\nGET /b HTTP/1.0\\r\\n\\r\\n",
-		]);
-		await build_and_check_output(
-			input,
-			"http_server_http10",
-			"GET /a HTTP/1.0 []\n" +
-				"GET /b HTTP/1.0 []\n" +
-				"done\n" +
-				ok("/a") +
-				ok("/b", "close") +
-				"\n",
-			true,
-			{ audit: true },
-		);
-	});
+		]),
+		"http_server_http10",
+		"GET /a HTTP/1.0 []\n" +
+			"GET /b HTTP/1.0 []\n" +
+			"done\n" +
+			ok("/a") +
+			ok("/b", "close") +
+			"\n",
+		{ raw: true, audit: true },
+	);
 
-	test("Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed", async () => {
+	{
 		const input = keep_alive_program(18128, [
 			"POST /a HTTP/1.1\\r\\nContent-Length: 3\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n0\\r\\n\\r\\n",
 		]);
 		const bad_request =
 			"HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 12|Connection: close||Bad Request\n";
-		await build_and_check_output(
+		batch.test(
+			"Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed (http_server_smuggle)",
 			input,
 			"http_server_smuggle",
 			"fail malformed\ndone\n" + bad_request,
-			true,
-			{ audit: true },
+			{ raw: true, audit: true },
 		);
 		const chunk = keep_alive_program(18129, [
 			"POST /a HTTP/1.1\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\nzz\\r\\nhi\\r\\n0\\r\\n\\r\\n",
 		]);
-		await build_and_check_output(
+		batch.test(
+			"Content-Length with Transfer-Encoding, or a bad chunk size, is .malformed (http_server_bad_chunk)",
 			chunk,
 			"http_server_bad_chunk",
 			"fail malformed\ndone\n" + bad_request,
-			true,
-			{ audit: true },
+			{ raw: true, audit: true },
 		);
-	});
+	}
 
 	// The client sends the head, waits for the interim response, and only
 	// then the body.
@@ -285,7 +267,7 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	test("serve_file serves a file, refuses .. and 404s a missing one", async () => {
+	{
 		// The binary runs from its build folder, so the fixture root is absolute.
 		const root = path.resolve("test/fixtures/http_server");
 		const input = `
@@ -325,7 +307,8 @@ pub func main = () {
 	fetch(ref server, "/nope.css")
 }
 `;
-		await build_and_check_output(
+		batch.test(
+			"serve_file serves a file, refuses .. and 404s a missing one",
 			input,
 			"http_server_serve_file",
 			"/ -> 200\n" +
@@ -337,10 +320,9 @@ pub func main = () {
 				"/nope.css -> 404\n" +
 				"Content-Type: text/plain; charset=utf-8\n" +
 				"Not Found\n",
-			true,
-			{ audit: true },
+			{ raw: true, audit: true },
 		);
-	});
+	}
 
 	batch.test(
 		"reason_phrase and mime_type",
@@ -421,27 +403,23 @@ pub func main = () {
 		"[true POST /b hello] 0\n" +
 		"plain refused true\n";
 
-	test("listen_tls serves HTTPS with an EC (PKCS#8) key", async () => {
-		await build_and_check_output(
-			tls_program(18131, "ec_cert.pem", "ec_key.pem"),
-			"http_server_tls_ec",
-			tls_expected,
-			true,
-			{ audit: true },
-		);
-	});
+	batch.test(
+		"listen_tls serves HTTPS with an EC (PKCS#8) key",
+		tls_program(18131, "ec_cert.pem", "ec_key.pem"),
+		"http_server_tls_ec",
+		tls_expected,
+		{ raw: true, audit: true },
+	);
 
-	test("listen_tls serves HTTPS with an RSA key", async () => {
-		await build_and_check_output(
-			tls_program(18132, "rsa_cert.pem", "rsa_key.pem"),
-			"http_server_tls_rsa",
-			tls_expected,
-			true,
-			{ audit: true },
-		);
-	});
+	batch.test(
+		"listen_tls serves HTTPS with an RSA key",
+		tls_program(18132, "rsa_cert.pem", "rsa_key.pem"),
+		"http_server_tls_rsa",
+		tls_expected,
+		{ raw: true, audit: true },
+	);
 
-	test("a TLS client that never finishes its handshake times out", async () => {
+	{
 		// One client sends nothing at all; the next sends the first byte of a
 		// ClientHello and stalls. Each must time out instead of holding the
 		// connection open.
@@ -488,16 +466,16 @@ pub func main = () {
 	}
 }
 `;
-		await build_and_check_output(
+		batch.test(
+			"a TLS client that never finishes its handshake times out",
 			input,
 			"http_server_tls_timeout",
 			"timed out true\nsilent closed true\ntimed out true\npartial closed true\n",
-			true,
-			{ audit: true },
+			{ raw: true, audit: true },
 		);
-	});
+	}
 
-	test("listen_tls fails with last_error 7 for a missing file or a key that doesn't match", async () => {
+	{
 		const dir = path.resolve("test/fixtures/http_server");
 		const input = `
 import System
@@ -512,12 +490,12 @@ pub func main = () {
 	Console.write_line("plain \\{plain.is_open()} \\{plain.is_secure()} \\{plain.last_error}")
 }
 `;
-		await build_and_check_output(
+		batch.test(
+			"listen_tls fails with last_error 7 for a missing file or a key that doesn't match",
 			input,
 			"http_server_tls_failures",
 			"missing false 7\nmismatched false 7\nplain true false 0\n",
-			true,
-			{ audit: true },
+			{ raw: true, audit: true },
 		);
-	});
+	}
 });

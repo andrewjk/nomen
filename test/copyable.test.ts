@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("copyable");
 
 // `Copyable` names the deep-copy method the compiler calls when it copies a
 // struct's values (`Array.copy()` copying each element, container loads,
@@ -78,9 +80,9 @@ pub func main = () {
 });
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`Array.copy() calls a Copyable element's own copy (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`Array.copy() calls a Copyable element's own copy (${arch})`,
+		`
 import System
 mv struct Tag: Copyable {
 	mv string name
@@ -96,10 +98,8 @@ pub func main = () {
 	Console.write(b.at(0).name + b.at(1).name + a.at(0).name)
 }
 `,
-			`copyable_${arch}`,
-			"copy copy xyz",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`copyable_${arch}`,
+		"copy copy xyz",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }

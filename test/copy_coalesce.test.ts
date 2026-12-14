@@ -6,6 +6,9 @@ import {
 	set_copy_coalescing_enabled,
 } from "../src/build_aarch64/asm_coalesce";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("copy_coalesce");
 
 /**
  * Copy coalescing + derivation memoization (ASM_PLAN_4 item 2, tranche 1):
@@ -142,10 +145,9 @@ test("kill-switch restores the text byte-identically", () => {
 	}
 });
 
-test("behavioral: limb loop with carry ifs prints exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: limb loop with carry ifs prints exact results on both backends",
+	`
 import System
 
 pub func main = () {
@@ -164,8 +166,7 @@ pub func main = () {
 	Console.write("\\{buf.load_int(0)} \\{buf.load_int(5)} \\{carry}")
 }
 `,
-		"copy_coalesce_limbs",
-		"5 5 0",
-		true,
-	);
-});
+	"copy_coalesce_limbs",
+	"5 5 0",
+	{ raw: true },
+);

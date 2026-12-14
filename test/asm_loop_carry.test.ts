@@ -3,7 +3,9 @@ import { expect, test } from "vite-plus/test";
 import { branch_cinc_lines } from "../src/build_aarch64/asm_branch_cinc";
 import { loop_carry_lines } from "../src/build_aarch64/asm_loop_carry";
 import { push_pop_forward_lines } from "../src/build_aarch64/asm_push_pop";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("asm_loop_carry");
 
 function clean(lines: string[]): string[] {
 	return lines.map((l) => l.trim()).filter((l) => l !== "");
@@ -190,8 +192,9 @@ test("a call in the body keeps the reload", () => {
 
 // ---- end to end ----
 
-test("dynamic-programming rows run the same on both backends", async () => {
-	const source = `
+batch.test(
+	"dynamic-programming rows run the same on both backends",
+	`
 // Prefix sums, a running minimum, and an edit distance: each reads the
 // element the previous iteration stored.
 func prefix = (int n, out int) {
@@ -234,6 +237,7 @@ const d1 = distance("kitten", "sitting")
 const d2 = distance("", "abc")
 const d3 = distance("flaw", "lawn")
 Console.write_line("\\{prefix(0)} \\{prefix(1)} \\{prefix(10)} \\{d1} \\{d2} \\{d3}")
-`;
-	await build_and_check_output(source, "asm_loop_carry", "0 1 55 3 3 2\n");
-});
+`,
+	"asm_loop_carry",
+	"0 1 55 3 3 2\n",
+);

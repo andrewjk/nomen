@@ -7,7 +7,6 @@ import {
 	set_loop_slot_promotion_enabled,
 } from "../src/build_aarch64/asm_loop_promote.ts";
 import { validate_asm } from "../src/build_aarch64/lift_asm.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("loop_promote");
@@ -226,12 +225,11 @@ test("kill-switch restores the text byte-identically", () => {
 	}
 });
 
-test("behavioral: BigInt-style carry loop prints exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// 200 limbs of 9s + one wrap: the carry propagates through every
-	// iteration of the promoted loop.
-	await build_and_check_output(
-		`
+// 200 limbs of 9s + one wrap: the carry propagates through every
+// iteration of the promoted loop.
+batch.test(
+	"behavioral: BigInt-style carry loop prints exact results on both backends",
+	`
 import System
 
 pub func main = () {
@@ -251,11 +249,10 @@ pub func main = () {
 	Console.write("\\{carry} \\{buf.load_int(1)}")
 }
 `,
-		"loop_promote_carry",
-		"1 1",
-		true,
-	);
-});
+	"loop_promote_carry",
+	"1 1",
+	{ raw: true },
+);
 
 test("derivation pair hoists into a promotion register", () => {
 	// The ASM_PLAN_6 tranche-2 shape: the Buffer receiver derivation

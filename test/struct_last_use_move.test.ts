@@ -4,7 +4,10 @@ import build from "../src/build";
 import { scan_last_use_string_moves } from "../src/check/utils/last_use";
 import { set_move_on_last_use_enabled } from "../src/check/utils/last_use";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program, parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("struct_last_use_move");
 
 // Move-on-last-use for structs (PERF_PLAN item 3): `a = b.copy()` /
 // `var a = b.copy()` where the checker resolved the SYNTHESIZED deep-copy
@@ -45,19 +48,19 @@ pub func main = (Init init) {
 `;
 
 describe("struct move-on-last-use: readback", () => {
-	test("loop-local donor transfers instead of deep-copying", async () => {
-		// acc = (0+1+2+3+4+5) * 10 — the transferred rows stay intact (the
-		// string field reads back through dst.name's owner, the List pops in
-		// order), and the audit ledger asserts the transfer leaks nothing and
-		// frees nothing twice.
-		await build_and_check_output(LOOP_DONOR, "struct_lu_loop_donor", "150", true);
-	});
+	// acc = (0+1+2+3+4+5) * 10 — the transferred rows stay intact (the
+	// string field reads back through dst.name's owner, the List pops in
+	// order), and the audit ledger asserts the transfer leaks nothing and
+	// frees nothing twice.
+	batch.test(
+		"loop-local donor transfers instead of deep-copying",
+		LOOP_DONOR,
+		"struct_lu_loop_donor",
+		"150",
+		{ raw: true },
+	);
 
-	test("return-site donor transfers instead of deep-copying", async () => {
-		// `return src.copy()` at src's last use: the synthesized copy is
-		// elided, the donor's bytes transfer to the caller. Each iteration
-		// reads back through the transferred fields (audit on: exactly-once
-		// release).
+	{
 		const input = `
 import System
 
@@ -84,19 +87,28 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// (0+1+...+4)*2 + 5*2 = 20 + 10 = 30
-		await build_and_check_output(input, "struct_lu_return", "30", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).not.toMatch(/Rec_copy\(&/);
-	});
+		batch.test(
+			"return-site donor transfers instead of deep-copying",
+			input,
+			"struct_lu_return",
+			"30",
+			{ raw: true },
+		);
+		test("return-site donor transfers instead of deep-copying (checks)", () => {
+			// `return src.copy()` at src's last use: the synthesized copy is
+			// elided, the donor's bytes transfer to the caller. Each iteration
+			// reads back through the transferred fields (audit on: exactly-once
+			// release).
+			// (0+1+...+4)*2 + 5*2 = 20 + 10 = 30
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).not.toMatch(/Rec_copy\(&/);
+		});
+	}
 
-	test("container-store donor transfers instead of deep-copying", async () => {
-		// `list.push(src.copy())` at src's last use: the push's `mv T value`
-		// parameter takes the donor's state — the checker-hoisted `_param_N`
-		// copy temp drops out (audit on: every element released exactly once).
+	{
 		const input = `
 import System
 
@@ -123,23 +135,36 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_push", "10", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		// Only main's push site: List<Rec>'s own methods (to_array) copy by design.
-		const code = result.code as string;
-		const main_body = code.slice(code.indexOf("\nint main("));
-		expect(main_body).toContain("List_Rec_push");
-		expect(main_body).not.toMatch(/Rec_copy\(&/);
-	});
+		batch.test(
+			"container-store donor transfers instead of deep-copying",
+			input,
+			"struct_lu_push",
+			"10",
+			{ raw: true },
+		);
+		test("container-store donor transfers instead of deep-copying (checks)", () => {
+			// `list.push(src.copy())` at src's last use: the push's `mv T value`
+			// parameter takes the donor's state — the checker-hoisted `_param_N`
+			// copy temp drops out (audit on: every element released exactly once).
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			// Only main's push site: List<Rec>'s own methods (to_array) copy by design.
+			const code = result.code as string;
+			const main_body = code.slice(code.indexOf("\nint main("));
+			expect(main_body).toContain("List_Rec_push");
+			expect(main_body).not.toMatch(/Rec_copy\(&/);
+		});
+	}
 
-	test("field-store donor transfers instead of deep-copying", async () => {
-		// `holder.r = src.copy()` at src's last use: the field takes the
-		// donor's state (audit on: the displaced field value released, the
-		// donor not double-released).
-		const input = `
+	// `holder.r = src.copy()` at src's last use: the field takes the
+	// donor's state (audit on: the displaced field value released, the
+	// donor not double-released).
+	// (0+1+2+3) + 4*9 = 6 + 36 = 42, name = r3
+	batch.test(
+		"field-store donor transfers instead of deep-copying",
+		`
 import System
 
 mv struct Rec {
@@ -167,14 +192,13 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{acc}\\{h.r.name}")
 }
-`;
-		// (0+1+2+3) + 4*9 = 6 + 36 = 42, name = r3
-		await build_and_check_output(input, "struct_lu_field", "42r3", true);
-	});
+`,
+		"struct_lu_field",
+		"42r3",
+		{ raw: true },
+	);
 
-	test("container-typed donor (List) transfers instead of deep-copying", async () => {
-		// `var dst = list.copy()` at list's last use: the container mv
-		// transfer hands the slab over — the library copy malloc drops out.
+	{
 		const input = `
 import System
 
@@ -192,21 +216,28 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// 10+20+30+40+50 = 100
-		await build_and_check_output(input, "struct_lu_list_donor", "100", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		// The definition is still emitted (unconditional); nothing calls it.
-		expect(result.code).toContain("List_int_copy(struct List_int *self)");
-		expect(result.code).not.toMatch(/List_int_copy\(&/);
-	});
+		batch.test(
+			"container-typed donor (List) transfers instead of deep-copying",
+			input,
+			"struct_lu_list_donor",
+			"100",
+			{ raw: true },
+		);
+		test("container-typed donor (List) transfers instead of deep-copying (checks)", () => {
+			// `var dst = list.copy()` at list's last use: the container mv
+			// transfer hands the slab over — the library copy malloc drops out.
+			// 10+20+30+40+50 = 100
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			// The definition is still emitted (unconditional); nothing calls it.
+			expect(result.code).toContain("List_int_copy(struct List_int *self)");
+			expect(result.code).not.toMatch(/List_int_copy\(&/);
+		});
+	}
 
-	test("container-typed donor (StableList) transfers instead of deep-copying", async () => {
-		// The container case is read off the copy's signature (a library copy
-		// returning the receiver's own instantiated type), so a StableList
-		// takes the same transfer as List.
+	{
 		const input = `
 import System
 
@@ -224,19 +255,27 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// 0+10+20+30+40 = 100
-		await build_and_check_output(input, "struct_lu_stable_list_donor", "100", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).not.toMatch(/StableList_int_copy\(&/);
-	});
+		batch.test(
+			"container-typed donor (StableList) transfers instead of deep-copying",
+			input,
+			"struct_lu_stable_list_donor",
+			"100",
+			{ raw: true },
+		);
+		test("container-typed donor (StableList) transfers instead of deep-copying (checks)", () => {
+			// The container case is read off the copy's signature (a library copy
+			// returning the receiver's own instantiated type), so a StableList
+			// takes the same transfer as List.
+			// 0+10+20+30+40 = 100
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).not.toMatch(/StableList_int_copy\(&/);
+		});
+	}
 
-	test("free-call mv-param donor transfers instead of deep-copying", async () => {
-		// `consume(src.copy())` where consume takes `mv Rec`: the rewritten
-		// argument is the explicit `mv src` donor spelling — no `_param_N`
-		// copy temp, no synthesized copy (audit on).
+	{
 		const input = `
 import System
 
@@ -263,17 +302,29 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// (0+1+2+3+4)*3 = 30
-		await build_and_check_output(input, "struct_lu_call_arg", "30", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).not.toMatch(/Rec_copy\(&/);
-	});
+		batch.test(
+			"free-call mv-param donor transfers instead of deep-copying",
+			input,
+			"struct_lu_call_arg",
+			"30",
+			{ raw: true },
+		);
+		test("free-call mv-param donor transfers instead of deep-copying (checks)", () => {
+			// `consume(src.copy())` where consume takes `mv Rec`: the rewritten
+			// argument is the explicit `mv src` donor spelling — no `_param_N`
+			// copy temp, no synthesized copy (audit on).
+			// (0+1+2+3+4)*3 = 30
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).not.toMatch(/Rec_copy\(&/);
+		});
+	}
 
-	test("assignment form transfers and reads back", async () => {
-		const input = `
+	batch.test(
+		"assignment form transfers and reads back",
+		`
 import System
 
 mv struct Pair {
@@ -290,12 +341,17 @@ pub func main = (Init init) {
 	p2 = p1.copy()
 	Console.write("\\{p2.name} \\{p2.a}")
 }
-`;
-		await build_and_check_output(input, "struct_lu_assign_readback", "hello 7", true);
-	});
+`,
+		"struct_lu_assign_readback",
+		"hello 7",
+		{ raw: true },
+	);
 
-	test("nested-copyable field transfers without deep copies", async () => {
-		const input = `
+	// The synthesized copy recurses (inner routes through Inner.copy), so
+	// the whole subtree transfers in one move.
+	batch.test(
+		"nested-copyable field transfers without deep copies",
+		`
 import System
 
 mv struct Inner {
@@ -314,19 +370,15 @@ pub func main = (Init init) {
 	var p = o.copy()
 	Console.write("\\{p.name} \\{p.inner.text}")
 }
-`;
-		// The synthesized copy recurses (inner routes through Inner.copy), so
-		// the whole subtree transfers in one move.
-		await build_and_check_output(input, "struct_lu_nested_copy", "x deep", true);
-	});
+`,
+		"struct_lu_nested_copy",
+		"x deep",
+		{ raw: true },
+	);
 });
 
 describe("struct move-on-last-use: nested-expression arguments", () => {
-	test("free-call argument nested in an expression transfers instead of deep-copying", async () => {
-		// `acc = acc + consume(src.copy())`: the hoisted `_param_N` temp rides
-		// on the CALL node itself (a nested call's promote_allocations lands
-		// there, not on the statement), so the walk must frame it from the
-		// call — the rewrite splices it and stamps the bare `mv src` donor.
+	{
 		const input = `
 import System
 
@@ -352,20 +404,33 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// (0+1+2+3+4)*3 = 30
-		await build_and_check_output(input, "struct_lu_nested_call_arg", "30", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).not.toMatch(/Rec_copy\(&/);
-	});
+		batch.test(
+			"free-call argument nested in an expression transfers instead of deep-copying",
+			input,
+			"struct_lu_nested_call_arg",
+			"30",
+			{ raw: true },
+		);
+		test("free-call argument nested in an expression transfers instead of deep-copying (checks)", () => {
+			// `acc = acc + consume(src.copy())`: the hoisted `_param_N` temp rides
+			// on the CALL node itself (a nested call's promote_allocations lands
+			// there, not on the statement), so the walk must frame it from the
+			// call — the rewrite splices it and stamps the bare `mv src` donor.
+			// (0+1+2+3+4)*3 = 30
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).not.toMatch(/Rec_copy\(&/);
+		});
+	}
 
-	test("method-call argument nested in an expression transfers instead of deep-copying", async () => {
+	{
 		// Same shape through the ACCESS path: the hoisted temp lands on the
 		// whole `u.eat(src.copy())` access node, and the rewrite moves the
 		// access_func's parameter. The callee consumes the mv param (the
 		// method teardown both backends implement).
+		// (0+100)+(1+100)+(2+100)+(3+100) = 406
 		const input = `
 import System
 
@@ -396,21 +461,29 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// (0+100)+(1+100)+(2+100)+(3+100) = 406
-		await build_and_check_output(input, "struct_lu_nested_method_arg", "406", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).not.toMatch(/Rec_copy\(&src\)/);
-	});
+		batch.test(
+			"method-call argument nested in an expression transfers instead of deep-copying",
+			input,
+			"struct_lu_nested_method_arg",
+			"406",
+			{ raw: true },
+		);
+		test("method-call argument nested in an expression transfers instead of deep-copying (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).not.toMatch(/Rec_copy\(&src\)/);
+		});
+	}
 
-	test("Map.set two-argument store transfers instead of deep-copying", async () => {
+	{
 		// The value argument is index 1 (past the key): the same hoisted-temp
 		// splice applies, with Map.set's `mv TV value` as the taker. The
 		// read-back is the plain owning read — an owning read of a
 		// user-struct-valued Map returns an independent copy (the load
 		// specialization owns its string fields).
+		// (0+7+14+21) + 4*2 = 42 + 8 = 50
 		const input = `
 import System
 
@@ -437,21 +510,31 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// (0+7+14+21) + 4*2 = 42 + 8 = 50
-		await build_and_check_output(input, "struct_lu_map_set", "50", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		// (The Map<int, Rec> monos still call Rec_copy inside the library
-		// copies — the pin is the donor site, not the definitions.)
-		expect(result.code).not.toMatch(/Rec_copy\(&src\)/);
-	});
+		batch.test(
+			"Map.set two-argument store transfers instead of deep-copying",
+			input,
+			"struct_lu_map_set",
+			"50",
+			{ raw: true },
+		);
+		test("Map.set two-argument store transfers instead of deep-copying (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			// (The Map<int, Rec> monos still call Rec_copy inside the library
+			// copies — the pin is the donor site, not the definitions.)
+			expect(result.code).not.toMatch(/Rec_copy\(&src\)/);
+		});
+	}
 
-	test("nested-expression guard: a sibling/later read of the donor keeps the copy", async () => {
+	{
 		// The read of src.n sits after the call inside the same statement's
 		// wider expression — beyond the call's boundary, so the classify
 		// refuses and the copy stays.
+		// Emission-level pin only: the keep means the program then reads a
+		// still-owned src — 6 + 6 = 12. build_and_check_output asserts the
+		// readback; here we assert the rewrite decision.
 		const input = `
 import System
 
@@ -472,16 +555,21 @@ pub func main = (Init init) {
 	Console.write("\\{acc}")
 }
 `;
-		// Emission-level pin only: the keep means the program then reads a
-		// still-owned src — 6 + 6 = 12. build_and_check_output asserts the
-		// readback; here we assert the rewrite decision.
-		await build_and_check_output(input, "struct_lu_nested_guard", "12", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Rec_copy\(&src\)/);
-	});
+		batch.test(
+			"nested-expression guard: a sibling/later read of the donor keeps the copy",
+			input,
+			"struct_lu_nested_guard",
+			"12",
+			{ raw: true },
+		);
+		test("nested-expression guard: a sibling/later read of the donor keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Rec_copy\(&src\)/);
+		});
+	}
 
 	test("the kill-switch restores a nested site's hoisted temp on rebuild", () => {
 		const input = `
@@ -528,7 +616,7 @@ pub func main = (Init init) {
 });
 
 describe("struct move-on-last-use: guards keep the deep copy", () => {
-	test("a later read of the donor keeps the copy", async () => {
+	{
 		const input = `
 import System
 
@@ -544,15 +632,23 @@ pub func main = (Init init) {
 	Console.write("\\{p2.name}/\\{p1.name}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_later_read", "hello/hello", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Pair_copy\(&p1\)/);
-	});
+		batch.test(
+			"a later read of the donor keeps the copy",
+			input,
+			"struct_lu_later_read",
+			"hello/hello",
+			{ raw: true },
+		);
+		test("a later read of the donor keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Pair_copy\(&p1\)/);
+		});
+	}
 
-	test("a back-edge re-read of an outer-binding donor keeps the copy", async () => {
+	{
 		const input = `
 import System
 
@@ -574,13 +670,21 @@ pub func main = (Init init) {
 	Console.write("\\{acc}\\{keep.name}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_back_edge", "0k", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Pair_copy\(&keep\)/);
-	});
+		batch.test(
+			"a back-edge re-read of an outer-binding donor keeps the copy",
+			input,
+			"struct_lu_back_edge",
+			"0k",
+			{ raw: true },
+		);
+		test("a back-edge re-read of an outer-binding donor keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Pair_copy\(&keep\)/);
+		});
+	}
 
 	test("self-assignment keeps the copy (the RHS reads the target)", () => {
 		const input = `
@@ -609,7 +713,7 @@ pub func main = (Init init) {
 		expect(result.code).toMatch(/Pair_copy\(&p\)/);
 	});
 
-	test("a const donor and a param donor keep the copy", async () => {
+	{
 		const input = `
 import System
 
@@ -631,18 +735,26 @@ pub func main = (Init init) {
 	Console.write("\\{d1.n}\\{probe(mv d2)}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_const_param", "05", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		// The const-donor site keeps its copy; the param-donor site (inside
-		// probe, where the mv param is a pointer) keeps its copy too.
-		expect(result.code).toMatch(/Rec_copy\(&c\)/);
-		expect(result.code).toMatch(/Rec_copy\(r\)/);
-	});
+		batch.test(
+			"a const donor and a param donor keep the copy",
+			input,
+			"struct_lu_const_param",
+			"05",
+			{ raw: true },
+		);
+		test("a const donor and a param donor keep the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			// The const-donor site keeps its copy; the param-donor site (inside
+			// probe, where the mv param is a pointer) keeps its copy too.
+			expect(result.code).toMatch(/Rec_copy\(&c\)/);
+			expect(result.code).toMatch(/Rec_copy\(r\)/);
+		});
+	}
 
-	test("return-site guard: a later read of the donor keeps the copy", async () => {
+	{
 		const input = `
 import System
 
@@ -664,15 +776,23 @@ pub func main = (Init init) {
 	Console.write("\\{make(3).n}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_return_guard", "33", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Rec_copy\(&src\)/);
-	});
+		batch.test(
+			"return-site guard: a later read of the donor keeps the copy",
+			input,
+			"struct_lu_return_guard",
+			"33",
+			{ raw: true },
+		);
+		test("return-site guard: a later read of the donor keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Rec_copy\(&src\)/);
+		});
+	}
 
-	test("container-store guard: a later read of the donor keeps the copy", async () => {
+	{
 		const input = `
 import System
 
@@ -690,15 +810,26 @@ pub func main = (Init init) {
 	Console.write("\\{list.pop().n}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_push_guard", "44", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Rec_copy\(&src\)/);
-	});
+		batch.test(
+			"container-store guard: a later read of the donor keeps the copy",
+			input,
+			"struct_lu_push_guard",
+			"44",
+			{ raw: true },
+		);
+		test("container-store guard: a later read of the donor keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Rec_copy\(&src\)/);
+		});
+	}
 
-	test("field-store guard: a later read of the donor keeps the copy", async () => {
+	{
+		// The kept copy is a real deep copy whose displaced seed must be
+		// reclaimed at the store (audit on: the displaced h.r.name free runs
+		// exactly once and the copy's strdup is released at scope exit).
 		const input = `
 import System
 
@@ -721,18 +852,23 @@ pub func main = (Init init) {
 	Console.write("\\{src.n}\\{h.r.n + h.tag}")
 }
 `;
-		// The kept copy is a real deep copy whose displaced seed must be
-		// reclaimed at the store (audit on: the displaced h.r.name free runs
-		// exactly once and the copy's strdup is released at scope exit).
-		await build_and_check_output(input, "struct_lu_field_guard", "27", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Rec_copy\(&src\)/);
-	});
+		batch.test(
+			"field-store guard: a later read of the donor keeps the copy",
+			input,
+			"struct_lu_field_guard",
+			"27",
+			{ raw: true },
+		);
+		test("field-store guard: a later read of the donor keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Rec_copy\(&src\)/);
+		});
+	}
 
-	test("container-donor guard: a later read of the list keeps the copy", async () => {
+	{
 		const input = `
 import System
 
@@ -743,15 +879,23 @@ pub func main = (Init init) {
 	Console.write("\\{dst.pop()}\\{list.pop()}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_list_guard", "77", true);
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/List_int_copy\(&list\)/);
-	});
+		batch.test(
+			"container-donor guard: a later read of the list keeps the copy",
+			input,
+			"struct_lu_list_guard",
+			"77",
+			{ raw: true },
+		);
+		test("container-donor guard: a later read of the list keeps the copy (checks)", () => {
+			const parsed = parse_program(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/List_int_copy\(&list\)/);
+		});
+	}
 
-	test("a raw body in the copy's own function refuses every rewrite", async () => {
+	{
 		const input = `
 import System
 
@@ -777,13 +921,21 @@ pub func main = (Init init) {
 	Console.write("\\{p2.name}")
 }
 `;
-		await build_and_check_output(input, "struct_lu_raw_refusal", "x", true);
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		expect(result.code).toMatch(/Pair_copy\(&p1\)/);
-	});
+		batch.test(
+			"a raw body in the copy's own function refuses every rewrite",
+			input,
+			"struct_lu_raw_refusal",
+			"x",
+			{ raw: true },
+		);
+		test("a raw body in the copy's own function refuses every rewrite (checks)", () => {
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			expect(result.code).toMatch(/Pair_copy\(&p1\)/);
+		});
+	}
 });
 
 describe("struct move-on-last-use: lowering shape", () => {

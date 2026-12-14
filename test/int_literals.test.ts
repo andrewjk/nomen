@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -388,7 +387,7 @@ describe("int_to_string", () => {
 	// int.to_string, StringBuilder.append(int) and interpolation all render two
 	// digits per step now. The edges: every digit-count boundary (9/10, 99/100,
 	// …), single digits, zero, negatives and both int extremes.
-	test("int to_string digit boundaries", async () => {
+	{
 		const input = `import System
 
 pub func main = () {
@@ -412,14 +411,17 @@ pub func main = () {
 `;
 		let expected = "";
 		let p = 1n;
-		for (let k = 0; k < 19; k++) {
-			expected += `${p - 1n} ${p} ${p + 1n} ${-p} ${p - 1n}\n`;
-			p *= 10n;
-		}
-		expected +=
-			"9223372036854775807 -9223372036854775808 -9223372036854775808 -9223372036854775808 -7 -42\n";
-		await build_and_check_output(input, "int_to_string_boundaries", expected, true, {
+		batch.test("int to_string digit boundaries", input, "int_to_string_boundaries", expected, {
+			raw: true,
 			audit: true,
 		});
-	});
+		test("int to_string digit boundaries (checks)", () => {
+			for (let k = 0; k < 19; k++) {
+				expected += `${p - 1n} ${p} ${p + 1n} ${-p} ${p - 1n}\n`;
+				p *= 10n;
+			}
+			expected +=
+				"9223372036854775807 -9223372036854775808 -9223372036854775808 -9223372036854775808 -7 -42\n";
+		});
+	}
 });

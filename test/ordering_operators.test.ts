@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
 
@@ -92,8 +91,10 @@ const lt = Flag(true) < Flag(false)
 });
 
 describe("ordering in generic struct bodies", () => {
-	test("a mono body orders a struct T through #op_cmp", async () => {
-		const input = `${VERSION}
+	// Native only — the JS mono can't reach main-local methods (FOLLOWUP.md).
+	batch.test(
+		"a mono body orders a struct T through #op_cmp",
+		`${VERSION}
 struct Pair<T> {
     var T first
     var T second
@@ -112,8 +113,8 @@ Console.write_line("\\{top.major}.\\{top.minor}")
 const ns = Pair<int>(7, 3)
 const n = ns.larger()
 Console.write_line("\\{n}")
-`;
-		// Native only — the JS mono can't reach main-local methods (FOLLOWUP.md).
-		await build_and_check_output(input, "ordering_operators_mono", "2.0\n7\n");
-	});
+`,
+		"ordering_operators_mono",
+		"2.0\n7\n",
+	);
 });

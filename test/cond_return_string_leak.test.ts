@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("cond_return_string_leak");
 
 // A local OWNING string that is conditionally MOVED OUT by a `return` inside
 // a branch, while an alternate return path does not move it: the not-moved
@@ -41,12 +43,13 @@ pub func main = (Init init) {
 }
 `;
 
-	test("not-moved return path frees the local", async () => {
-		await build_and_check_output(SRC, "cond_return_string_leak", "len=1\n", true);
+	batch.test("not-moved return path frees the local", SRC, "cond_return_string_leak", "len=1\n", {
+		raw: true,
 	});
 
-	test("taken move path transfers without a double free", async () => {
-		const input = `
+	batch.test(
+		"taken move path transfers without a double free",
+		`
 import System
 
 func decode = (bool b, mv out string) {
@@ -62,12 +65,15 @@ pub func main = (Init init) {
 	const string d = decode(b)
 	Console.write_line("len=\\{d.length}")
 }
-`;
-		await build_and_check_output(input, "cond_return_string_moved", "len=0\n", true);
-	});
+`,
+		"cond_return_string_moved",
+		"len=0\n",
+		{ raw: true },
+	);
 
-	test("loop continue path frees the not-moved local", async () => {
-		const input = `
+	batch.test(
+		"loop continue path frees the not-moved local",
+		`
 import System
 
 func first_long = (ref List<string> items, out string) {
@@ -90,12 +96,15 @@ pub func main = (Init init) {
 	const string f = first_long(ref items)
 	Console.write_line("f=\\{f}")
 }
-`;
-		await build_and_check_output(input, "cond_return_string_continue", "f=none\n", true);
-	});
+`,
+		"cond_return_string_continue",
+		"f=none\n",
+		{ raw: true },
+	);
 
-	test("loop take path transfers the moved local", async () => {
-		const input = `
+	batch.test(
+		"loop take path transfers the moved local",
+		`
 import System
 
 func first_long = (ref List<string> items, out string) {
@@ -117,7 +126,9 @@ pub func main = (Init init) {
 	const string f = first_long(ref items)
 	Console.write_line("f=\\{f}")
 }
-`;
-		await build_and_check_output(input, "cond_return_string_take", "f=abcd\n", true);
-	});
+`,
+		"cond_return_string_take",
+		"f=abcd\n",
+		{ raw: true },
+	);
 });

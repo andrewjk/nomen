@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("interp_writer_form");
 
 // PERF_PLAN items 10/8 remainder — writer-form interpolation lowering: a
 // `\{expr}` whose expression is a numeric scalar no longer lowers through
@@ -53,24 +55,23 @@ Console.write("high \\{name} \\{i} \\{fv} \\{name} \\{neg} \\{fneg} \\{name} \\{
 `;
 
 describe("writer-form interpolation", () => {
-	test("numeric arguments render exactly (both backends, audit on)", async () => {
-		await build_and_check_output(
-			KINDS_PROGRAM,
-			"interp_writer_form",
-			"i=42 neg=-7 zero=0\n" +
-				"big=9223372036854775807 min=-9000000000000000000 wrap=-9223372036854775808\n" +
-				"u=18446744073709551615\n" +
-				"small=-3 small16=-300 small32=-70000\n" +
-				"usmall=250 uwide=3405705229\n" +
-				"fv=1.5 fneg=-2.25\n" +
-				"mix n 42 1.5!\n" +
-				"empty[] 42\n" +
-				"expr 84 -2 3.0\n" +
-				"pct 100% of 42\n" +
-				"struct field 5\n" +
-				"high n 42 1.5 n -7 -2.25 n 5\n",
-		);
-	});
+	batch.test(
+		"numeric arguments render exactly (both backends, audit on)",
+		KINDS_PROGRAM,
+		"interp_writer_form",
+		"i=42 neg=-7 zero=0\n" +
+			"big=9223372036854775807 min=-9000000000000000000 wrap=-9223372036854775808\n" +
+			"u=18446744073709551615\n" +
+			"small=-3 small16=-300 small32=-70000\n" +
+			"usmall=250 uwide=3405705229\n" +
+			"fv=1.5 fneg=-2.25\n" +
+			"mix n 42 1.5!\n" +
+			"empty[] 42\n" +
+			"expr 84 -2 3.0\n" +
+			"pct 100% of 42\n" +
+			"struct field 5\n" +
+			"high n 42 1.5 n -7 -2.25 n 5\n",
+	);
 
 	test("the call site passes numerics raw — no per-argument to_string", () => {
 		const parsed = parse_with_imports(KINDS_PROGRAM, { arch: "aarch64" });

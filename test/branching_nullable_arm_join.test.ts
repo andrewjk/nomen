@@ -5,7 +5,6 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 
@@ -154,8 +153,9 @@ describe("branch_string_field_store", () => {
 	// from the pre-branch records; the join keeps the union.
 
 	describe("exclusive-branch string field stores", () => {
-		test("class field store in else, call in if", async () => {
-			const input = `
+		batch.test(
+			"class field store in else, call in if",
+			`
 import System
 
 mv struct Pair {
@@ -182,17 +182,15 @@ pub func main = (Init init) {
 	commit(ref long, "hello")
 	Console.write("long a=\\{long.a}\\n")
 }
-`;
-			await build_and_check_output(
-				input,
-				"branch_field_store_else",
-				"short a=x\nlong a=[hello]\n",
-				true,
-			);
-		});
+`,
+			"branch_field_store_else",
+			"short a=x\nlong a=[hello]\n",
+			{ raw: true },
+		);
 
-		test("value-struct local field stores across branches", async () => {
-			const input = `
+		batch.test(
+			"value-struct local field stores across branches",
+			`
 import System
 
 mv struct Pair {
@@ -216,12 +214,15 @@ func commit = (string raw, out int) {
 pub func main = (Init init) {
 	Console.write("short=\\{commit("x")} long=\\{commit("hello")}\\n")
 }
-`;
-			await build_and_check_output(input, "branch_field_store_local", "short=3 long=5\n", true);
-		});
+`,
+			"branch_field_store_local",
+			"short=3 long=5\n",
+			{ raw: true },
+		);
 
-		test("class field store across switch cases", async () => {
-			const input = `
+		batch.test(
+			"class field store across switch cases",
+			`
 import System
 
 mv struct Pair {
@@ -257,14 +258,11 @@ pub func main = (Init init) {
 	pick(ref three, 3, "ab")
 	Console.write("three a=\\{three.a}\\n")
 }
-`;
-			await build_and_check_output(
-				input,
-				"switch_field_store",
-				"one a=ab\ntwo a=[ab]\nthree a=default\n",
-				true,
-			);
-		});
+`,
+			"switch_field_store",
+			"one a=ab\ntwo a=[ab]\nthree a=default\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -321,8 +319,9 @@ func commit = (ref Node holder, string attr_name, string raw_value, bool needs_d
 }
 `;
 
-	test("if/else: direct store into a local value-struct field in both arms", async () => {
-		const input = `
+	batch.test(
+		"if/else: direct store into a local value-struct field in both arms",
+		`
 import System
 
 ${Defs}
@@ -334,17 +333,15 @@ pub func main = (Init init) {
 	commit(ref n, "alt", "a&b", true)
 	Console.write("[1]\\{n.attributes.at_or_panic(1).value}\\n")
 }
-`;
-		await build_and_check_output(
-			input,
-			"branch_value_struct_field_store",
-			"[0]https://x\n[1]a&b\n",
-			true,
-		);
-	});
+`,
+		"branch_value_struct_field_store",
+		"[0]https://x\n[1]a&b\n",
+		{ raw: true },
+	);
 
-	test("switch: direct store into a local value-struct field across cases", async () => {
-		const input = `
+	batch.test(
+		"switch: direct store into a local value-struct field across cases",
+		`
 import System
 
 mv struct Pair {
@@ -380,14 +377,11 @@ pub func main = (Init init) {
 	commit(ref pairs, "x", 2)
 	Console.write("[2]\\{pairs.at_or_panic(2).a}\\n")
 }
-`;
-		await build_and_check_output(
-			input,
-			"branch_value_struct_field_store_switch",
-			"[0]zero\n[1]one\n[2]other\n",
-			true,
-		);
-	});
+`,
+		"branch_value_struct_field_store_switch",
+		"[0]zero\n[1]one\n[2]other\n",
+		{ raw: true },
+	);
 });
 
 describe("index_target_branch_join", () => {

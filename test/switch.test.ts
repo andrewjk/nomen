@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -328,12 +327,13 @@ Console.write("\\{result}")
 		"2",
 	);
 
-	test("case condition with string→view adapter arg (C backend)", async () => {
-		// The condition hoister used to split at EVERY semicolon, shredding
-		// the `({ ...; ...; })` statement-expression the C backend emits for
-		// a string argument borrowed into a `view string` param — the case's
-		// `if (` then landed at the END of the condition (invalid C).
-		const input = `
+	// The condition hoister used to split at EVERY semicolon, shredding
+	// the `({ ...; ...; })` statement-expression the C backend emits for
+	// a string argument borrowed into a `view string` param — the case's
+	// `if (` then landed at the END of the condition (invalid C).
+	batch.test(
+		"case condition with string→view adapter arg (C backend)",
+		`
 import System
 
 func is_hi = (view string s, out bool) {
@@ -351,9 +351,11 @@ pub func main = (Init init) {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "switch_case_view_adapter", "one", true);
-	});
+`,
+		"switch_case_view_adapter",
+		"one",
+		{ raw: true },
+	);
 });
 
 // ERRORS

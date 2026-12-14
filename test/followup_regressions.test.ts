@@ -169,8 +169,9 @@ if q == null {
 	);
 });
 
-test("a function returning string[]", async () => {
-	const input = `
+batch.test(
+	"a function returning string[]",
+	`
 func layout_dirs = (out string[]) {
 	return ["/bin", "/etc"]
 }
@@ -180,12 +181,15 @@ for s of d {
 	Console.write(s)
 }
 Console.write(" \\{d.length}")
-`;
-	await build_and_check_output(input, "return_string_array", "/bin/etc 2", false, { js: true });
-});
+`,
+	"return_string_array",
+	"/bin/etc 2",
+	{ js: true },
+);
 
-test("postfix ! propagation", async () => {
-	const input = `
+batch.test(
+	"postfix ! propagation",
+	`
 error ParseError {
 	case empty
 	case bad(int at)
@@ -246,20 +250,15 @@ match load("ab") {
 	case .ok(v) -> Console.write(" ok \\{v}")
 	case .fail(e) -> Console.write(" fail")
 }
-`;
-	await build_and_check_output(
-		input,
-		"postfix_propagate",
-		"ok 6 fail checkfail parse ok 3",
-		false,
-		{
-			js: true,
-		},
-	);
-});
+`,
+	"postfix_propagate",
+	"ok 6 fail checkfail parse ok 3",
+	{ js: true },
+);
 
-test("a copy of a string parameter in an array literal", async () => {
-	const input = `
+batch.test(
+	"a copy of a string parameter in an array literal",
+	`
 func arr = (string command, out int) {
 	const a = ["-c", command.copy()]
 	return a.length
@@ -267,14 +266,17 @@ func arr = (string command, out int) {
 
 const s = "echo".copy()
 Console.write("\\{arr(s)} \\{s}")
-`;
-	await build_and_check_output(input, "array_literal_mv_param", "2 echo", false, { js: true });
-});
+`,
+	"array_literal_mv_param",
+	"2 echo",
+	{ js: true },
+);
 
 // aarch64: the range loop's bound lived in a caller-saved register the loop
 // body's inlined call (StringBuilder's grow → realloc) clobbered.
-test("a range loop bound survives a call in the body", async () => {
-	const input = `
+batch.test(
+	"a range loop bound survives a call in the body",
+	`
 func tail = (List<string> lines, ref StringBuilder output {}, int count, out int) {
 	var start = 0
 	const len = lines.length
@@ -295,9 +297,11 @@ l.push("c".copy())
 var res = StringBuilder()
 var _ = tail(l, ref res, 2)
 Console.write(res.to_string())
-`;
-	await build_and_check_output(input, "range_bound_across_call", "b\nc\n", false, { js: true });
-});
+`,
+	"range_bound_across_call",
+	"b\nc\n",
+	{ js: true },
+);
 
 test("a scalar ref parameter gets no field-set advice", () => {
 	const parsed = parse_program(`
@@ -314,8 +318,9 @@ Console.write("\\{b}")
 
 // C: a List's slab teardown called `<T>_destroy`, which for a struct with a
 // user `#destroy` is that body alone, so the element's fields leaked.
-test("list elements with a user #destroy free their fields", async () => {
-	const input = `
+batch.test(
+	"list elements with a user #destroy free their fields",
+	`
 mv struct Res {
 	mv name = ""
 
@@ -329,13 +334,15 @@ var r = Res()
 r.name = "one".copy()
 l.push(mv r)
 Console.write("\\{l.length}")
-`;
-	await build_and_check_output(input, "list_user_destroy_fields", "1d");
-});
+`,
+	"list_user_destroy_fields",
+	"1d",
+);
 
 // aarch64: `bl b1` read the callee as the register b1.
-test("functions named like registers", async () => {
-	const input = `
+batch.test(
+	"functions named like registers",
+	`
 func b1 = (out int) {
 	return 1
 }
@@ -345,14 +352,17 @@ func x2 = (int a, out int) {
 }
 
 Console.write("\\{b1()} \\{x2(3)}")
-`;
-	await build_and_check_output(input, "register_named_functions", "1 5", false, { js: true });
-});
+`,
+	"register_named_functions",
+	"1 5",
+	{ js: true },
+);
 
 // JS: the constructor factory took every field in order, so `Pt(3)` set the
 // defaulted `x` instead of the required `y`.
-test("positional constructor arguments skip defaulted fields", async () => {
-	const input = `
+batch.test(
+	"positional constructor arguments skip defaulted fields",
+	`
 struct Pt {
 	var x = 0
 	var int y
@@ -360,12 +370,15 @@ struct Pt {
 
 const p = Pt(3)
 Console.write("\\{p.x} \\{p.y}")
-`;
-	await build_and_check_output(input, "ctor_skips_defaults", "0 3", false, { js: true });
-});
+`,
+	"ctor_skips_defaults",
+	"0 3",
+	{ js: true },
+);
 
-test("a copy of a string parameter into a mv string parameter", async () => {
-	const input = `
+batch.test(
+	"a copy of a string parameter into a mv string parameter",
+	`
 func sink = (mv string s, out int) {
 	return s.length
 }
@@ -376,16 +389,19 @@ func pass = (string s, out int) {
 
 const p = "ls".copy()
 Console.write("\\{pass(p)} \\{p}")
-`;
-	await build_and_check_output(input, "mv_param_into_mv_param", "2 ls", false, { js: true });
-});
+`,
+	"mv_param_into_mv_param",
+	"2 ls",
+	{ js: true },
+);
 
 // `const f = one` typed the binding as a bare `func`: calls through it
 // returned `func` (C called an undeclared `func_to_string`) and `g(2, 3)`
 // was "too many parameters". It now takes the function's signature, as the
 // annotated `func (out int) f = one` does.
-test("an inferred binding of a named function", async () => {
-	const input = `
+batch.test(
+	"an inferred binding of a named function",
+	`
 func one = (out int) {
 	return 1
 }
@@ -402,14 +418,17 @@ const f = one
 const g = add
 const v = f()
 Console.write("\\{v} \\{f()} \\{g(2, 3)} \\{twice(f)}")
-`;
-	await build_and_check_output(input, "inferred_func_binding", "1 1 5 2", false, { js: true });
-});
+`,
+	"inferred_func_binding",
+	"1 1 5 2",
+	{ js: true },
+);
 
 // JS: a func binding's stamped type is its return type, so `h = two`
 // int-wrapped the function (`BigInt.asIntN(64, two)`) and threw.
-test("reassigning a func binding to another function", async () => {
-	const input = `
+batch.test(
+	"reassigning a func binding to another function",
+	`
 func one = (out int) {
 	return 1
 }
@@ -423,9 +442,11 @@ var k = one
 h = two
 k = two
 Console.write("\\{h()} \\{k()}")
-`;
-	await build_and_check_output(input, "func_binding_reassign", "2 2", false, { js: true });
-});
+`,
+	"func_binding_reassign",
+	"2 2",
+	{ js: true },
+);
 
 describe("builtin_int_stringable_gaps", () => {
 	/**
@@ -1039,16 +1060,16 @@ Console.write("\\{hex_digit('7')} \\{json_skip_value("abc")} \\{Hex.encode("\\xA
 	// An escaped quote right before an interpolation (`"a\"\{app}"`) left a
 	// head fragment ending in `"`, which the parser took for a whole string
 	// literal ("Expected )"). Same for a `\"` between two interpolations.
-	test("escaped quote directly before an interpolation", async () => {
-		const input = `
+	batch.test(
+		"escaped quote directly before an interpolation",
+		`
 const app = "x"
 Console.write("a\\"\\{app}|\\{app}\\"\\{app}\\"|\\\\\\"\\{app}\\\\")
-`;
-		await build_and_check_output(input, "escaped_quote_before_interp", 'a"x|x"x"|\\"x\\', false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"escaped_quote_before_interp",
+		'a"x|x"x"|\\"x\\',
+		{ audit: true, js: true },
+	);
 
 	// The first `Process.run` sat inside an `if`: its Result mono was made in
 	// the branch's cloned scope (kept only in the root), and the method's
@@ -1990,11 +2011,12 @@ pub func main = () {
 		{ raw: true, js: true },
 	);
 
-	test("JSON escapes control characters and decodes \\u escapes", async () => {
-		// serialize left control bytes raw (invalid JSON), the parsers dropped
-		// the backslash of u/b/f escapes, and stringify wrote string nodes and
-		// keys without any escaping.
-		const input = String.raw`
+	// serialize left control bytes raw (invalid JSON), the parsers dropped
+	// the backslash of u/b/f escapes, and stringify wrote string nodes and
+	// keys without any escaping.
+	batch.test(
+		"JSON escapes control characters and decodes \\u escapes",
+		String.raw`
 import System
 import System::Text
 
@@ -2012,20 +2034,16 @@ pub func main = () {
 	const r2 = Json.parse("{\"q\x5c\"k\": \"a\x5c\"b\x5c\x5cc\x5cnd\"}", ref tree)
 	Console.write_line(Json.stringify(ref tree, r2))
 }
-`;
-		await build_and_check_output(
-			input,
-			"json_control_escapes",
-			String.raw`"a\"b\\\u001b[1m\tcafé"
+`,
+		"json_control_escapes",
+		String.raw`"a\"b\\\u001b[1m\tcafé"
 true
 "café 😀 \b\f/ u00 �!"
 {"k":"xé😀y","c":"\u001b"}
 {"q\"k":"a\"b\\c\nd"}
 `,
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		{ raw: true, audit: true, js: true },
+	);
 
 	// aarch64 returned a non-null garbage value when \`glue\` forwarded
 	// \`classify\`'s null (fixed with the nullable-call-return forwarding).
@@ -2327,7 +2345,7 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	test("a match-arm field assign of another file's mv struct", async () => {
+	{
 		const dir = "/virtual/proj";
 		const input = `// file://${dir}/main.nm
 import System
@@ -2358,13 +2376,16 @@ pub mv struct Decoded {
 	pub mv text = ""
 }
 `;
-		await build_and_check_output(input, "match_arm_field_other_file", "true hi\n", true, {
-			audit: true,
-			file_path: `${dir}/main.nm`,
-		});
-	});
+		batch.test(
+			"a match-arm field assign of another file's mv struct",
+			input,
+			"match_arm_field_other_file",
+			"true hi\n",
+			{ raw: true, audit: true, file_path: `${dir}/main.nm` },
+		);
+	}
 
-	test("floats print as their shortest round-trip text", async () => {
+	{
 		const input = `import System
 
 pub func main = () {
@@ -2383,17 +2404,14 @@ pub func main = () {
 `;
 		const line =
 			"0.1 3.0 0.3333333333333333 1e-09 1e+20 123456.789 0.0001 1e-05 1e+16 2.5 -0.0 -1.5 100.0 inf -inf nan 5e-324 ";
-		await build_and_check_output(
+		batch.test(
+			"floats print as their shortest round-trip text",
 			input,
 			"float_shortest_text",
 			`${line}\n${line}\n2.25 2.250\n`,
-			true,
-			{
-				audit: true,
-				js: true,
-			},
+			{ raw: true, audit: true, js: true },
 		);
-	});
+	}
 
 	// A fresh nullable string compared with null (`find(x) != null`) used to
 	// leak: the call's string was tested and never freed.

@@ -295,8 +295,9 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	test("fire-and-forget fiber runs to completion before process exit", async () => {
-		const input = `
+	batch.test(
+		"fire-and-forget fiber runs to completion before process exit",
+		`
 import System
 
 func bg = (uint64 arg) {
@@ -308,15 +309,12 @@ pub func main = () {
 	Coroutine(bg(0)).start()
 	Console.write_line("after start")
 }
-`;
-		await build_and_check_output(
-			input,
-			`fiber_fire_forget`,
-			// Cooperative: the fiber runs at the exit drain, after main.
-			"after start\nfrom fiber background\n",
-			true,
-		);
-	});
+`,
+		`fiber_fire_forget`,
+		// Cooperative: the fiber runs at the exit drain, after main.
+		"after start\nfrom fiber background\n",
+		{ raw: true },
+	);
 });
 
 describe("Coroutine checking", () => {

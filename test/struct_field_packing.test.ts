@@ -10,8 +10,10 @@ import {
 import type DeclarationNode from "../src/nodes/DeclarationNode";
 import type FunctionNode from "../src/nodes/FunctionNode";
 import type Type from "../src/nodes/Type";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("struct_field_packing");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -180,17 +182,22 @@ describe("packed layout emission", () => {
 });
 
 describe("packed layout runtime (both backends, audit on)", () => {
-	test("fields read back through the packed layout", async () => {
-		await build_and_check_output(PADDED_PROGRAM, "packed_fields_read", "13", true);
-	});
+	batch.test(
+		"fields read back through the packed layout",
+		PADDED_PROGRAM,
+		"packed_fields_read",
+		"13",
+		{ raw: true },
+	);
 
-	test("strings and containers in a packed struct survive copies and destroys", async () => {
-		// The destroy/strdup/copy walks must free exactly the packed offsets:
-		// a string field and an owned List field with bools interleaved.
-		// Packed: xs@8, name@48, hot@64, tag@65 (T_SIZE 72). Each owning read
-		// walks the deep-copy path over the packed layout; the scope destroys
-		// reclaim the copies' packed fields.
-		const input = `
+	// The destroy/strdup/copy walks must free exactly the packed offsets:
+	// a string field and an owned List field with bools interleaved.
+	// Packed: xs@8, name@48, hot@64, tag@65 (T_SIZE 72). Each owning read
+	// walks the deep-copy path over the packed layout; the scope destroys
+	// reclaim the copies' packed fields.
+	batch.test(
+		"strings and containers in a packed struct survive copies and destroys",
+		`
 import System
 
 mv struct Rec {
@@ -222,12 +229,15 @@ pub func main = (Init init) {
 	Console.write(t.name + ":" + t.xs.length.to_string())
 	if t.tag { Console.write("t") }
 }
-`;
-		await build_and_check_output(input, "packed_fields_ownership", "a:1h b:1t c:1 d:2t", true);
-	});
+`,
+		"packed_fields_ownership",
+		"a:1h b:1t c:1 d:2t",
+		{ raw: true },
+	);
 
-	test("a packed struct in a Map round-trips", async () => {
-		const input = `
+	batch.test(
+		"a packed struct in a Map round-trips",
+		`
 import System
 
 struct Pair {
@@ -246,7 +256,9 @@ pub func main = (Init init) {
 	if p.on { Console.write("on") }
 	if q.on { Console.write("qon") }
 }
-`;
-		await build_and_check_output(input, "packed_map_roundtrip", "110220on", true);
-	});
+`,
+		"packed_map_roundtrip",
+		"110220on",
+		{ raw: true },
+	);
 });

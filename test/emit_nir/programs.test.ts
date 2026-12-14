@@ -3,8 +3,11 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import { lower_function } from "../../src/nir/from_ast.ts";
+import { output_batch } from "../output_batch";
 import parse_with_imports from "../parse_with_imports.ts";
 import { expect_byte_identical } from "./_helpers.ts";
+
+const batch = output_batch("emit_nir_programs");
 
 describe("declare_assign_eval", () => {
 	// Split out of test/emit_nir.test.ts (one test per file): the shared
@@ -60,14 +63,13 @@ pub func main = () {
 describe("declare_assign_eval_binaries", () => {
 	// Split out of test/emit_nir.test.ts (one test per file): the shared
 	// byte-identity harness lives in ./_helpers.ts.
-	test("NIR-native declare/assign/eval binaries run correctly", async () => {
-		// Behavioral belt-and-braces for the tranche-4 paths. base: 10 → bump →
-		// 11 → +=2 → 13; scaled=30, grp=12, wide=10 at declaration time;
-		// ratio 0.5+0.25 → "0.75"; greeting "hi there" + "!";
-		// c.count 10+4=14; nums[0]=9. (Console.write adds no newline.)
-		const { default: build_and_check_output } = await import("../build_and_check_output");
-		await build_and_check_output(
-			`
+	// Behavioral belt-and-braces for the tranche-4 paths. base: 10 → bump →
+	// 11 → +=2 → 13; scaled=30, grp=12, wide=10 at declaration time;
+	// ratio 0.5+0.25 → "0.75"; greeting "hi there" + "!";
+	// c.count 10+4=14; nums[0]=9. (Console.write adds no newline.)
+	batch.test(
+		"NIR-native declare/assign/eval binaries run correctly",
+		`
 import System
 
 mv struct Counter {
@@ -101,25 +103,23 @@ pub func main = () {
     Console.write("\\{base} \\{ratio} \\{greeting} \\{c.count} \\{c.label} \\{nums.at(0)} \\{nums.at(1)}")
 }
 `,
-			"emit_nir_decl_assign_eval",
-			"13 0.75 hi there! 14 set 9 13",
-			true,
-		);
-	});
+		"emit_nir_decl_assign_eval",
+		"13 0.75 hi there! 14 set 9 13",
+		{ raw: true },
+	);
 });
 
 describe("for_match_binaries", () => {
 	// Split out of test/emit_nir.test.ts (one test per file): the shared
 	// byte-identity harness lives in ./_helpers.ts.
-	test("NIR-native for/match binaries run correctly", async () => {
-		// Behavioral belt-and-braces for the tranche-2 paths: array-iteration for
-		// (with nested if), for-ref writeback, and enum-with-data match arms with
-		// payload bindings. nums=[3,1,2] → sum of >1 elements = 3+2 = 5; ref loop
-		// decrements each element once → sum = 2+0+1 = 3; area(circle 2) = 6,
-		// area(unit) = 1. (Console.write adds no newline → "536 1".)
-		const { default: build_and_check_output } = await import("../build_and_check_output");
-		await build_and_check_output(
-			`
+	// Behavioral belt-and-braces for the tranche-2 paths: array-iteration for
+	// (with nested if), for-ref writeback, and enum-with-data match arms with
+	// payload bindings. nums=[3,1,2] → sum of >1 elements = 3+2 = 5; ref loop
+	// decrements each element once → sum = 2+0+1 = 3; area(circle 2) = 6,
+	// area(unit) = 1. (Console.write adds no newline → "536 1".)
+	batch.test(
+		"NIR-native for/match binaries run correctly",
+		`
 import System
 
 enum MyShape {
@@ -164,11 +164,10 @@ pub func main = () {
     Console.write("\\{area} \\{area_of(MyShape.unit)}")
 }
 `,
-			"emit_nir_for_match",
-			"536 1",
-			true,
-		);
-	});
+		"emit_nir_for_match",
+		"536 1",
+		{ raw: true },
+	);
 });
 
 describe("func_typed_declarations", () => {
@@ -288,14 +287,13 @@ Console.write("\\{nested_type()}")
 describe("promotion_binaries", () => {
 	// Split out of test/emit_nir.test.ts (one test per file): the shared
 	// byte-identity harness lives in ./_helpers.ts.
-	test("NIR-built binaries still run correctly", async () => {
-		// Behavioral belt-and-braces: the default (NIR-on) build must produce a
-		// binary whose output matches — loop promotion rides the shared helper,
-		// break/continue interaction included. sum_odd_to(5) = 1+3+5 = 9;
-		// sum_odd_to(20) stops at the break after i=9 → 1+3+5+7 = 16.
-		const { default: build_and_check_output } = await import("../build_and_check_output");
-		await build_and_check_output(
-			`
+	// Behavioral belt-and-braces: the default (NIR-on) build must produce a
+	// binary whose output matches — loop promotion rides the shared helper,
+	// break/continue interaction included. sum_odd_to(5) = 1+3+5 = 9;
+	// sum_odd_to(20) stops at the break after i=9 → 1+3+5+7 = 16.
+	batch.test(
+		"NIR-built binaries still run correctly",
+		`
 func sum_odd_to = (int n, out int) {
     var int total = 0
     var int i = 0
@@ -313,24 +311,22 @@ func sum_odd_to = (int n, out int) {
 }
 Console.write("\\{sum_odd_to(5)} \\{sum_odd_to(20)}")
 `,
-			"emit_nir_promotion",
-			"9 16",
-		);
-	});
+		"emit_nir_promotion",
+		"9 16",
+	);
 });
 
 describe("return_heavy_binaries", () => {
 	// Split out of test/emit_nir.test.ts (one test per file): the shared
 	// byte-identity harness lives in ./_helpers.ts.
-	test("NIR-native return-heavy binaries run correctly", async () => {
-		// Behavioral belt-and-braces for the return/expression tranche: returns of
-		// leaf/binary/call/grouped shapes across if/while/for arms, plus float (d0,
-		// %f-formatted) and string (borrow-normalized) returns — all through the
-		// NIR expression seam. first_hit(10)=5 (5²>20), scan_up(2)=0, scan_up(9)=40;
-		// shape_test row = 0 9 14 -9; scale row = 5.0 0.75; greet = "hi world" bob.
-		const { default: build_and_check_output } = await import("../build_and_check_output");
-		await build_and_check_output(
-			`
+	// Behavioral belt-and-braces for the return/expression tranche: returns of
+	// leaf/binary/call/grouped shapes across if/while/for arms, plus float (d0,
+	// %f-formatted) and string (borrow-normalized) returns — all through the
+	// NIR expression seam. first_hit(10)=5 (5²>20), scan_up(2)=0, scan_up(9)=40;
+	// shape_test row = 0 9 14 -9; scale row = 5.0 0.75; greet = "hi world" bob.
+	batch.test(
+		"NIR-native return-heavy binaries run correctly",
+		`
 func helper = (int v, out int) {
     return v * 2
 }
@@ -384,10 +380,9 @@ Console.write(" \\{shape_test(0)} \\{shape_test(1)} \\{shape_test(3)} \\{shape_t
 Console.write(" \\{scale(2.0)} \\{scale(0.5)}")
 Console.write(" \\{greet("world")} \\{greet("bob")}")
 `,
-			"emit_nir_returns",
-			"5 0 40 0 9 14 -9 5.0 0.75 hi world bob",
-		);
-	});
+		"emit_nir_returns",
+		"5 0 40 0 9 14 -9 5.0 0.75 hi world bob",
+	);
 });
 
 describe("return_match", () => {
@@ -429,14 +424,13 @@ Console.write("\\{pick(1)} \\{pick(2)}")
 describe("swap_address_binaries", () => {
 	// Split out of test/emit_nir.test.ts (one test per file): the shared
 	// byte-identity harness lives in ./_helpers.ts.
-	test("NIR-native swap and address-RHS binaries run correctly", async () => {
-		// Behavioral belt-and-braces for the tranche-5 paths: p = mk(3) → (3,4)
-		// → 7; a = b swap Box(7) → a=2, b=7 → 27; h1.content = h2.content swap
-		// Box(99) → h1=2, h2=99 → 299; var Pt c = mv w.pt swap Pt(5,5) → c.x=4,
-		// w.pt.x=5 → 45.
-		const { default: build_and_check_output } = await import("../build_and_check_output");
-		await build_and_check_output(
-			`
+	// Behavioral belt-and-braces for the tranche-5 paths: p = mk(3) → (3,4)
+	// → 7; a = b swap Box(7) → a=2, b=7 → 27; h1.content = h2.content swap
+	// Box(99) → h1=2, h2=99 → 299; var Pt c = mv w.pt swap Pt(5,5) → c.x=4,
+	// w.pt.x=5 → 45.
+	batch.test(
+		"NIR-native swap and address-RHS binaries run correctly",
+		`
 struct Pt {
   var int x
   var int y
@@ -477,10 +471,9 @@ func run_decl = (out int) {
 }
 Console.write("\\{run_addr()} \\{run_swap_var()} \\{run_swap_field()} \\{run_decl()}")
 `,
-			"emit_nir_swap_addr",
-			"7 27 299 45",
-		);
-	});
+		"emit_nir_swap_addr",
+		"7 27 299 45",
+	);
 });
 
 describe("thread_start_value_position", () => {

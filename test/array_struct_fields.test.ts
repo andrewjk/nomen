@@ -747,15 +747,13 @@ ${methods}
 		for (const [label, prelude, body, out] of cases) {
 			const slug = label.replaceAll(/[^a-z]+/gi, "_").toLowerCase();
 			for (const arch of ["c", "aarch64"] as const) {
-				test(`${label} (${arch})`, async () => {
-					await build_and_check_output(
-						`${prelude}\npub func main = () {\n\t${body}\n}\n`,
-						`array_field_default_${slug}_${arch}`,
-						out,
-						true,
-						{ arches: [arch] },
-					);
-				});
+				batch.test(
+					`${label} (${arch})`,
+					`${prelude}\npub func main = () {\n\t${body}\n}\n`,
+					`array_field_default_${slug}_${arch}`,
+					out,
+					{ raw: true, arches: [arch] },
+				);
 			}
 		}
 
@@ -773,9 +771,9 @@ ${methods}
 			["copies", `["x".copy(), "y".copy()]`],
 		] as const) {
 			for (const arch of ["c", "aarch64"] as const) {
-				test(`${label} (${arch})`, async () => {
-					await build_and_check_output(
-						`import System
+				batch.test(
+					`${label} (${arch})`,
+					`import System
 
 struct Maker {
 	var int seed = 0
@@ -791,12 +789,10 @@ pub func main = () {
 	Console.write_line("\\{xs.length} " + xs.at_or(1, "-"))
 }
 `,
-						`array_method_fresh_${label}_${arch}`,
-						"2 y",
-						true,
-						{ arches: [arch] },
-					);
-				});
+					`array_method_fresh_${label}_${arch}`,
+					"2 y",
+					{ raw: true, arches: [arch] },
+				);
 			}
 		}
 	});

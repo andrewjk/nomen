@@ -1,14 +1,16 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("enum_methods");
 
 // Enums declare methods, conform to traits, and derive copy / to_string /
 // hash / eq (src/check/utils/enum_methods.ts).
 
-test("methods and derived to_string, hash, copy", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"methods and derived to_string, hash, copy",
+	`import System
 
 pub mv enum Event: Stringable, Hashable {
 	case log(string line)
@@ -45,16 +47,14 @@ pub func main = () {
 	Console.write_line("\\{l.length} \\{e.hash() == c.hash()}")
 }
 `,
-		"enum_methods_derived",
-		"log 5 log 5 Event.log(line=hello) Event.tick(n=3)\n6 Shape.rect(w=2, h=3) Shape.dot true false\n1 true\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"enum_methods_derived",
+	"log 5 log 5 Event.log(line=hello) Event.tick(n=3)\n6 Shape.rect(w=2, h=3) Shape.dot true false\n1 true\n",
+	{ raw: true, js: true },
+);
 
-test("Equatable compares payloads", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"Equatable compares payloads",
+	`import System
 
 mv enum Tag: Hashable, Equatable {
 	case name(string s)
@@ -79,16 +79,14 @@ pub func main = () {
 	Console.write_line("\\{t.length} \\{t.get_or(Tag.name("b"), 0)}")
 }
 `,
-		"enum_methods_equatable",
-		"false true true true false true false false\n2 6\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"enum_methods_equatable",
+	"false true true true false true false false\n2 6\n",
+	{ raw: true, js: true },
+);
 
-test("enums as Map and Set keys", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"enums as Map and Set keys",
+	`import System
 
 enum Shape: Hashable, Equatable {
 	case rect(int w, int h)
@@ -113,16 +111,14 @@ pub func main = () {
 	Console.write_line("\\{m.length} \\{m.get_or(Shape.rect(1, 2), 0)} \\{s.has(Shape.dot)} \\{t.get_or(Tag.name("a"), 0)} \\{t.length}")
 }
 `,
-		"enum_methods_keys",
-		"2 3 true 5 2\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"enum_methods_keys",
+	"2 3 true 5 2\n",
+	{ raw: true, js: true },
+);
 
-test("mv enum parameters", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"mv enum parameters",
+	`import System
 
 mv enum Event {
 	case log(string line)
@@ -142,12 +138,10 @@ pub func main = () {
 	Console.write_line("\\{len(mv e)} \\{len(Event.tick(4))} \\{len(k.copy())} \\{len(mv k)}")
 }
 `,
-		"enum_methods_mv_param",
-		"5 4 3 3\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"enum_methods_mv_param",
+	"5 4 3 3\n",
+	{ raw: true, js: true },
+);
 
 const errors = (source: string): string[] =>
 	parse_program(`import System\n\n${source}\n\npub func main = () {}\n`).errors.map(

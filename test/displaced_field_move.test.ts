@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -100,8 +99,10 @@ describe("kept-copy field stores reclaim the displaced value", () => {
 	// classification now covers normalized method calls (the synthesized
 	// copy), and the copy is materialized before the displaced reclaim so a
 	// self-aliasing receiver (`h.r = h.r.copy()`) reads live state.
-	test("a loop of kept-copy stores stays audit clean", async () => {
-		const input = `
+	// (0+1+2+3) + 4*2 = 14, name = r3
+	batch.test(
+		"a loop of kept-copy stores stays audit clean",
+		`
 import System
 
 mv struct Rec {
@@ -128,13 +129,15 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{acc}\\{h.r.name}")
 }
-`;
-		// (0+1+2+3) + 4*2 = 14, name = r3
-		await build_and_check_output(input, "kept_copy_field_store", "14r3", true);
-	});
+`,
+		"kept_copy_field_store",
+		"14r3",
+		{ raw: true },
+	);
 
-	test("a self-aliasing kept-copy store reads the pre-store field", async () => {
-		const input = `
+	batch.test(
+		"a self-aliasing kept-copy store reads the pre-store field",
+		`
 import System
 
 mv struct Rec {
@@ -154,9 +157,11 @@ pub func main = (Init init) {
 	h.r = h.r.copy()
 	Console.write("\\{h.r.name} \\{h.r.n}")
 }
-`;
-		await build_and_check_output(input, "kept_copy_field_store_self", "hello 3", true);
-	});
+`,
+		"kept_copy_field_store_self",
+		"hello 3",
+		{ raw: true },
+	);
 });
 
 describe("displaced_free", () => {
@@ -334,16 +339,12 @@ o.take("ab")
 
 	describe("displaced free on owned-string reassignment", () => {
 		for (const shape of SHAPES) {
-			test(
+			batch.test(
 				`${shape.name} frees the displaced value (both backends, audit on)`,
+				shape.body,
+				`displaced_free_${SHAPES.indexOf(shape)}`,
+				shape.expected,
 				{ timeout: 120_000 },
-				async () => {
-					await build_and_check_output(
-						shape.body,
-						`displaced_free_${SHAPES.indexOf(shape)}`,
-						shape.expected,
-					);
-				},
 			);
 		}
 

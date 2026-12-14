@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
 import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll.ts";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("unroll");
 
 // The unroller ships default-off (pending ASM_PLAN_2 tranche B); these tests
 // exercise it explicitly.
@@ -227,12 +230,11 @@ test("default is off; kill-switch restores the loop emission", () => {
 	}
 });
 
-test("behavioral: unrolled recurrence chains print exact results", async () => {
-	// x = x*2 + 1 five times from x=0 → 31; nested 3×2 grid of the same →
-	// deterministic; both shapes ride the unrolled path.
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// x = x*2 + 1 five times from x=0 → 31; nested 3×2 grid of the same →
+// deterministic; both shapes ride the unrolled path.
+batch.test(
+	"behavioral: unrolled recurrence chains print exact results",
+	`
 import System
 
 func chain = (out float) {
@@ -259,11 +261,10 @@ pub func main = () {
 	Console.write("\\{chain()} \\{grid()}")
 }
 `,
-		"unroll_chain",
-		"31.0 3.0",
-		true,
-	);
-});
+	"unroll_chain",
+	"31.0 3.0",
+	{ raw: true },
+);
 
 test("comparison must be `<` — count-down shapes keep their loop", () => {
 	const code = compile(
@@ -308,10 +309,9 @@ pub func main = () {}
 	expect((fn.match(/mov x0, #[234]\n/g) ?? []).length).toBeGreaterThanOrEqual(3);
 });
 
-test("zero-trip loop unrolls to the post-loop store only", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"zero-trip loop unrolls to the post-loop store only",
+	`
 import System
 
 func f = (out int) {
@@ -325,11 +325,10 @@ pub func main = () {
 	Console.write("\\{f()}")
 }
 `,
-		"unroll_zero_trip",
-		"5",
-		true,
-	);
-});
+	"unroll_zero_trip",
+	"5",
+	{ raw: true },
+);
 
 test("composition: outer index-constant unroll constant-folds the inner init", () => {
 	const code = compile(
@@ -356,10 +355,9 @@ pub func main = () {}
 	expect(fn).not.toContain(".while_");
 });
 
-test("behavioral: composed double loop prints exact pair sums (incl. zero-trip copy)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: composed double loop prints exact pair sums (incl. zero-trip copy)",
+	`
 import System
 
 func pairs = (out float) {
@@ -377,11 +375,10 @@ pub func main = () {
 	Console.write("\\{pairs()}")
 }
 `,
-		"unroll_compose",
-		"54.0",
-		true,
-	);
-});
+	"unroll_compose",
+	"54.0",
+	{ raw: true },
+);
 
 test("composition gate: non-constant inner init keeps both loops", () => {
 	const code = compile(
@@ -485,16 +482,15 @@ pub func main = (Init init) {
 	});
 });
 
-test("behavioral: a composed pair loop with SLP-hinted declares stays exact", async () => {
-	// nbody's shape: `j = i + 1` composes under the outer copies, and the
-	// SLP planner hints (dx, dy) as a lane pair. Inside an unrolled copy the
-	// pair declares decline to fuse, so the `dx*dx + dy*dy` square-sum must
-	// not read dy from the vector lane (it lives in its slot) — and the
-	// duplicate-load pass must not serve copy 2's reload of dy's slot from
-	// copy 1's register.
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// nbody's shape: `j = i + 1` composes under the outer copies, and the
+// SLP planner hints (dx, dy) as a lane pair. Inside an unrolled copy the
+// pair declares decline to fuse, so the `dx*dx + dy*dy` square-sum must
+// not read dy from the vector lane (it lives in its slot) — and the
+// duplicate-load pass must not serve copy 2's reload of dy's slot from
+// copy 1's register.
+batch.test(
+	"behavioral: a composed pair loop with SLP-hinted declares stays exact",
+	`
 import System
 
 struct Body {
@@ -538,11 +534,10 @@ pub func main = () {
 	Console.write("\\{bodies.at(0).vx} \\{bodies.at(0).vy} \\{bodies.at(1).vx} \\{bodies.at(1).vy}")
 }
 `,
-		"unroll_pair_slp",
-		"65.25 173.75 -553.5 -553.5",
-		true,
-	);
-});
+	"unroll_pair_slp",
+	"65.25 173.75 -553.5 -553.5",
+	{ raw: true },
+);
 
 describe("unroll_callee_saves", () => {
 	// A fully-unrolled loop releases each copy's pinned element registers so

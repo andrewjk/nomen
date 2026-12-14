@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
@@ -166,8 +165,11 @@ pub func main = () {
 		expect(parsed.errors.some((e) => e.message.includes("used after mv"))).toBe(true);
 	});
 
-	test("a lambda daemon detaches", async () => {
-		const input = `import System
+	// Audit off, mirroring daemon.test.ts: a daemon still running (or
+	// killed) at process exit leaks its task closure by construction.
+	batch.test(
+		"a lambda daemon detaches",
+		`import System
 
 func bump = (Channel<uint64> report) {
 	report.send(1)
@@ -182,11 +184,11 @@ pub func main = () {
 	// goes into the void; main's output is deterministic.
 	Console.write_line("detached")
 }
-`;
-		// Audit off, mirroring daemon.test.ts: a daemon still running (or
-		// killed) at process exit leaks its task closure by construction.
-		await build_and_check_output(input, "fnval_detach", "detached\n", true, { audit: false });
-	});
+`,
+		"fnval_detach",
+		"detached\n",
+		{ raw: true, audit: false },
+	);
 
 	batch.test(
 		"a lambda spawned through the nursery escape hatch is joined",

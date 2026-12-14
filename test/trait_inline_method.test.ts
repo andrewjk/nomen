@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("trait_inline_method");
 
 // An `inline func` method on a trait-conforming struct must emit a
 // standalone body: the struct's vtable is generated unconditionally and
@@ -78,10 +80,10 @@ pub func main = (Init init) {
 		expect(code).toMatch(/mul\s+x0, x1, x2/);
 	});
 
-	test("runtime: devirtualized and vtable-dispatched inline calls agree", async () => {
-		await build_and_check_output(
-			PRELUDE +
-				`
+	batch.test(
+		"runtime: devirtualized and vtable-dispatched inline calls agree",
+		PRELUDE +
+			`
 var Shape t = Tile(7)
 var Shape u = Tile(9)
 Console.write("\\{t.area()} \\{u.area()}")
@@ -90,21 +92,19 @@ Console.write("\\{r.area()}")
 var Shape p = Tile(3)
 p = Rect(3, 4)
 Console.write("\\{p.area()}")`,
-			"trait_inline_runtime",
-			"49 811012",
-		);
-	});
+		"trait_inline_runtime",
+		"49 811012",
+	);
 
-	test("runtime: inline method through a trait param dispatches", async () => {
-		await build_and_check_output(
-			PRELUDE +
-				`
+	batch.test(
+		"runtime: inline method through a trait param dispatches",
+		PRELUDE +
+			`
 func report = (Shape s, out int) {
 	return s.area()
 }
 Console.write("\\{report(Tile(6))} \\{report(Rect(2, 3))}")`,
-			"trait_inline_param",
-			"36 6",
-		);
-	});
+		"trait_inline_param",
+		"36 6",
+	);
 });

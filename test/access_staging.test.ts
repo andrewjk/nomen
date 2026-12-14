@@ -5,7 +5,10 @@ import { set_access_staging_enabled } from "../src/build_aarch64/access_staging"
 import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_region_pool_enabled } from "../src/build_aarch64/utils/nir_regalloc";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("access_staging");
 
 /**
  * Access staging bypass (ASM_PLAN_3 tranche L): the per-statement x0 staging
@@ -169,13 +172,19 @@ pub func main = () {
 	expect(rebuilt || induction_direct).toBe(true);
 });
 
-test("behavioral: staged loops produce exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
+{
 	// load(i) + load(i+1) with the store back through the same pin:
 	// 1+2=3 -> store(0,3); 3+2+3=8 -> store(1,8); 8+3+4=15 -> store(2,15).
-	await build_and_check_output(LOAD_LOAD_STORE, "access_staging_basic", "15", true);
+	batch.test(
+		"behavioral: staged loops produce exact results on both backends (access_staging_basic)",
+		LOAD_LOAD_STORE,
+		"access_staging_basic",
+		"15",
+		{ raw: true },
+	);
 	// Term-write invalidation: the store must see the NEW i (buf=[1,1,2,4]).
-	await build_and_check_output(
+	batch.test(
+		"behavioral: staged loops produce exact results on both backends (access_staging_taint)",
 		`
 import System
 
@@ -207,6 +216,6 @@ pub func main = () {
 `,
 		"access_staging_taint",
 		"4",
-		true,
+		{ raw: true },
 	);
-});
+}

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports.ts";
 
@@ -48,9 +47,9 @@ for x of ss {
 	expect(parsed.errors).toEqual([]);
 });
 
-test("for-of over the count containers still runs (both backends)", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"for-of over the count containers still runs (both backends)",
+	`
 import System
 pub func main = (Init init) {
 	var arr = [3, 4]
@@ -65,16 +64,15 @@ pub func main = (Init init) {
 	}
 }
 `,
-		"forof_admitted_shapes",
-		"3\n4\n1\n2\n",
-		true,
-	);
-});
+	"forof_admitted_shapes",
+	"3\n4\n1\n2\n",
+	{ raw: true },
+);
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`for-of over LinkedList, Tree and Graph yields elements (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`for-of over LinkedList, Tree and Graph yields elements (${arch})`,
+		`
 import System
 pub func main = (Init init) {
 	var ll = LinkedList<int>()
@@ -97,12 +95,10 @@ pub func main = (Init init) {
 	}
 }
 `,
-			`enumerable_forof_collections_${arch}`,
-			"11 12 21 22 31 32 ",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`enumerable_forof_collections_${arch}`,
+		"11 12 21 22 31 32 ",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }
 
 describe("for_of_call_enum_arg", () => {

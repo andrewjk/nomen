@@ -4,7 +4,9 @@ import { eliminate_dead_cycle_moves } from "../src/build_aarch64/asm_cycle_dead_
 import { elide_unused_saves } from "../src/build_aarch64/asm_unused_saves";
 import { fold_asm_constants } from "../src/build_common/fold_asm_constants";
 import { remove_unreferenced_blocks } from "../src/build_common/optimize_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("asm_loop_folds");
 
 // In-loop folds on the aarch64 text (asm_cycle_dead_moves.ts), the
 // both-views GPR kill in the liveness model, the raw width-dispatch folds
@@ -218,8 +220,9 @@ test("a function reading its stack arguments keeps every save", () => {
 	expect(elide_unused_saves(asm)).toBe(asm);
 });
 
-test("behavioral: guarded sieve loop counts primes (both backends)", async () => {
-	const input = `
+batch.test(
+	"behavioral: guarded sieve loop counts primes (both backends)",
+	`
 func sieve = (int n, out int) {
 	var flags = List<int>()
 	var k = 0
@@ -243,6 +246,7 @@ func sieve = (int n, out int) {
 }
 
 Console.write("\\{sieve(100)} \\{sieve(10000)}")
-`;
-	await build_and_check_output(input, "asm_loop_folds_sieve", "25 1229");
-});
+`,
+	"asm_loop_folds_sieve",
+	"25 1229",
+);

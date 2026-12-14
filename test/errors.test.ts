@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { compile_module, core } from "./spec/_helpers.ts";
 import test_error from "./test_error.ts";
@@ -1457,8 +1456,11 @@ pub func main = () {
 		]);
 	});
 
-	test("a variable scrutinee copies (its declaration owns the payload)", async () => {
-		const input = `
+	// The variable scrutinee is owned by its declaration, which frees the
+	// payload at scope exit — the try result takes an independent copy.
+	batch.test(
+		"a variable scrutinee copies (its declaration owns the payload)",
+		`
 error FetchError {
 	case notfound
 }
@@ -1480,11 +1482,10 @@ var via_empty = try empty catch {
 	case .notfound -> "missing"
 }
 Console.write("\\{via_empty}\\n")
-`;
-		// The variable scrutinee is owned by its declaration, which frees the
-		// payload at scope exit — the try result takes an independent copy.
-		await build_and_check_output(input, "errors_try_var_scrutinee", "content:/y\nmissing\n");
-	});
+`,
+		"errors_try_var_scrutinee",
+		"content:/y\nmissing\n",
+	);
 
 	batch.test(
 		"a nested `.fail` match stays the explicit spelling",
@@ -1676,8 +1677,11 @@ Console.write("\\{describe("/offline")}\\n")
 		"ok:a\nmissing\noffline\n",
 	);
 
-	test("payload-carrying anonymous error sets match with bindings", async () => {
-		const input = `
+	// The nested enum payload (Result -> anon error set -> string) is
+	// reclaimed by the recursive per-backend walks.
+	batch.test(
+		"payload-carrying anonymous error sets match with bindings",
+		`
 func parse = (string text, out int ! [.syntax(string)]) {
 	if text == "" {
 		return .syntax("empty input")
@@ -1694,11 +1698,10 @@ match bad {
 		}
 	}
 }
-`;
-		// The nested enum payload (Result -> anon error set -> string) is
-		// reclaimed by the recursive per-backend walks.
-		await build_and_check_output(input, "errors_anon_payload", "syntax: empty input\n");
-	});
+`,
+		"errors_anon_payload",
+		"syntax: empty input\n",
+	);
 
 	test("the original success-enum + anonymous-error shape", () => {
 		const input = `import System
@@ -2518,8 +2521,11 @@ Console.write("\\{label(2)}\\n")
 		"ada\nanonymous\n",
 	);
 
-	test("chains test through `!= null` and `== null`", async () => {
-		const input = `
+	// The chain's nullness is the TARGET's nullness here (the score field
+	// is a plain int, so its own null test is always true when `p` exists).
+	batch.test(
+		"chains test through `!= null` and `== null`",
+		`
 struct Profile {
 	var int score
 }
@@ -2541,11 +2547,10 @@ func has = (int id, out bool) {
 
 Console.write("\\{has(1)}\\n")
 Console.write("\\{has(2)}\\n")
-`;
-		// The chain's nullness is the TARGET's nullness here (the score field
-		// is a plain int, so its own null test is always true when `p` exists).
-		await build_and_check_output(input, "nullable_chain_test", "true\ntrue\n");
-	});
+`,
+		"nullable_chain_test",
+		"true\ntrue\n",
+	);
 
 	batch.test(
 		"multi-hop chains test every hop",

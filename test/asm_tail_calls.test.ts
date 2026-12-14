@@ -11,7 +11,9 @@ import {
 	tail_targets,
 } from "../src/build_aarch64/asm_liveness";
 import { tail_calls_lines } from "../src/build_aarch64/asm_tail_calls";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("asm_tail_calls");
 
 // A call followed only by the epilogue becomes the epilogue and a jump
 // (asm_tail_calls.ts); a call-free function with no frame slot left drops
@@ -245,9 +247,9 @@ test("self moves -- a 64-bit self-move goes, a 32-bit one zero-extends and stays
 	]);
 });
 
-test("tail calls -- a map's hit and miss paths both count", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"tail calls -- a map's hit and miss paths both count",
+	`
 func bump = (ref Map<int, int> m, int k) {
 	m.add(k, 1)
 }
@@ -259,7 +261,6 @@ while i < 1000; i += 1 {
 }
 Console.write("\\{m.length} \\{m.get(0)} \\{m.get(36)}")
 `,
-		"asm_tail_calls_map",
-		"37 28 27",
-	);
-});
+	"asm_tail_calls_map",
+	"37 28 27",
+);

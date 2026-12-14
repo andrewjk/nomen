@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("ref_param_field_transfer");
 
 // A store to a string field through a `ref` struct param writes CALLER-owned
 // storage, but heap_string_fields records are scope-local — the callee's
@@ -32,24 +34,23 @@ func set = (ref Pair p, string raw) {
 }
 `;
 
-	test("borrow-RHS store is recorded for the caller", async () => {
-		await build_and_check_output(
-			`${SET_SRC}
+	batch.test(
+		"borrow-RHS store is recorded for the caller",
+		`${SET_SRC}
 pub func main = (Init init) {
 	var Pair p = Pair()
 	set(ref p, "hello")
 	Console.write("a=\\{p.a}\\n")
 }
 `,
-			"ref_transfer_basic",
-			"a=hello\n",
-			true,
-		);
-	});
+		"ref_transfer_basic",
+		"a=hello\n",
+		{ raw: true },
+	);
 
-	test("heap-RHS store is recorded for the caller", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"heap-RHS store is recorded for the caller",
+		`
 import System
 
 mv struct Pair {
@@ -67,19 +68,18 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 }
 `,
-			"ref_transfer_heap_rhs",
-			"a=hello!\n",
-			true,
-		);
-	});
+		"ref_transfer_heap_rhs",
+		"a=hello!\n",
+		{ raw: true },
+	);
 
-	test("callee param name colliding with an unrelated caller struct", async () => {
-		// The callee records its param's fields; the caller's local `p` is a
-		// DIFFERENT struct holding a RODATA literal. Without per-function
-		// isolation the record crossed the build boundary by name and the
-		// caller's scope exit freed the literal (SIGABRT).
-		await build_and_check_output(
-			`
+	// The callee records its param's fields; the caller's local `p` is a
+	// DIFFERENT struct holding a RODATA literal. Without per-function
+	// isolation the record crossed the build boundary by name and the
+	// caller's scope exit freed the literal (SIGABRT).
+	batch.test(
+		"callee param name colliding with an unrelated caller struct",
+		`
 import System
 
 mv struct Pair {
@@ -103,15 +103,14 @@ pub func main = (Init init) {
 	Console.write("q=\\{q.a}\\n")
 }
 `,
-			"ref_transfer_collision",
-			"o=lit\nq=hello\n",
-			true,
-		);
-	});
+		"ref_transfer_collision",
+		"o=lit\nq=hello\n",
+		{ raw: true },
+	);
 
-	test("callee param name not matching the caller variable", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"callee param name not matching the caller variable",
+		`
 import System
 
 mv struct Pair {
@@ -129,15 +128,14 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 }
 `,
-			"ref_transfer_rename",
-			"a=hello\n",
-			true,
-		);
-	});
+		"ref_transfer_rename",
+		"a=hello\n",
+		{ raw: true },
+	);
 
-	test("method with an extra ref struct param", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"method with an extra ref struct param",
+		`
 import System
 
 mv struct Pair {
@@ -156,18 +154,17 @@ pub func main = (Init init) {
 	Console.write("a=\\{q.a}\\n")
 }
 `,
-			"ref_transfer_method",
-			"a=filled\n",
-			true,
-		);
-	});
+		"ref_transfer_method",
+		"a=filled\n",
+		{ raw: true },
+	);
 
-	test("forwarded store through a helper is transferred transitively", async () => {
-		// main → fill(ref p) → set(ref p): the inner call transfers onto
-		// fill's records (dying there), so the scan must follow the
-		// forwarding call to attribute the store to main's variable.
-		await build_and_check_output(
-			`
+	// main → fill(ref p) → set(ref p): the inner call transfers onto
+	// fill's records (dying there), so the scan must follow the
+	// forwarding call to attribute the store to main's variable.
+	batch.test(
+		"forwarded store through a helper is transferred transitively",
+		`
 import System
 
 mv struct Pair {
@@ -189,21 +186,20 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 }
 `,
-			"ref_transfer_forwarded",
-			"a=via-fill\n",
-			true,
-		);
-	});
+		"ref_transfer_forwarded",
+		"a=via-fill\n",
+		{ raw: true },
+	);
 
-	test("repeated calls keep the final stored copy freed", async () => {
-		// The FINAL stored copy is freed (transferred record). The displaced
-		// copy of an EARLIER call ("one") stays a bounded leak: the callee's
-		// store cannot know the displaced value's ownership (that knowledge
-		// lives in the caller's records), and pre-freeing at the call site
-		// would be a use-after-free when the callee reads the field first.
-		// Runs with audit off for that accepted remainder.
-		await build_and_check_output(
-			`${SET_SRC}
+	// The FINAL stored copy is freed (transferred record). The displaced
+	// copy of an EARLIER call ("one") stays a bounded leak: the callee's
+	// store cannot know the displaced value's ownership (that knowledge
+	// lives in the caller's records), and pre-freeing at the call site
+	// would be a use-after-free when the callee reads the field first.
+	// Runs with audit off for that accepted remainder.
+	batch.test(
+		"repeated calls keep the final stored copy freed",
+		`${SET_SRC}
 pub func main = (Init init) {
 	var Pair p = Pair()
 	set(ref p, "one")
@@ -211,24 +207,22 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 }
 `,
-			"ref_transfer_repeat",
-			"a=two\n",
-			true,
-			{ audit: false },
-		);
-	});
+		"ref_transfer_repeat",
+		"a=two\n",
+		{ raw: true, audit: false },
+	);
 
-	test("branch store transfers too (allmark repro D)", async () => {
-		// The store sits inside an if/else — a CONDITIONAL store, which the
-		// plain transfer correctly ignored (a record over the not-taken
-		// path's pre-call value would be unsound). The callee now ENTRY
-		// DUPS such fields (field = strdup(field) at entry, recorded), so
-		// the field is heap-owned on every path out of the call and the
-		// call-site record is sound: the taken store frees the displaced
-		// dup, the not-taken path keeps it, and the caller frees the final
-		// copy. Audit ON — this used to report LEAK: 1 per call.
-		await build_and_check_output(
-			`
+	// The store sits inside an if/else — a CONDITIONAL store, which the
+	// plain transfer correctly ignored (a record over the not-taken
+	// path's pre-call value would be unsound). The callee now ENTRY
+	// DUPS such fields (field = strdup(field) at entry, recorded), so
+	// the field is heap-owned on every path out of the call and the
+	// call-site record is sound: the taken store frees the displaced
+	// dup, the not-taken path keeps it, and the caller frees the final
+	// copy. Audit ON — this used to report LEAK: 1 per call.
+	batch.test(
+		"branch store transfers too (allmark repro D)",
+		`
 import System
 
 mv struct Pair {
@@ -256,15 +250,14 @@ pub func main = (Init init) {
 	Console.write("D long a=\\{long.a} (expected [hello])\\n")
 }
 `,
-			"ref_transfer_branch_store",
-			"D short a=x (expected x)\nD long a=[hello] (expected [hello])\n",
-			true,
-		);
-	});
+		"ref_transfer_branch_store",
+		"D short a=x (expected x)\nD long a=[hello] (expected [hello])\n",
+		{ raw: true },
+	);
 
-	test("switch-case store transfers", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"switch-case store transfers",
+		`
 import System
 
 mv struct Pair {
@@ -295,18 +288,17 @@ pub func main = (Init init) {
 	Console.write("[1]\\{q.a}\\n")
 }
 `,
-			"ref_transfer_switch_store",
-			"[0]zero!\n[1]one\n",
-			true,
-		);
-	});
+		"ref_transfer_switch_store",
+		"[0]zero!\n[1]one\n",
+		{ raw: true },
+	);
 
-	test("loop store transfers", async () => {
-		// Each iteration's store frees the previous copy (the dup'd record
-		// makes the field tracked from entry), and the caller frees the
-		// final one — balanced under audit.
-		await build_and_check_output(
-			`
+	// Each iteration's store frees the previous copy (the dup'd record
+	// makes the field tracked from entry), and the caller frees the
+	// final one — balanced under audit.
+	batch.test(
+		"loop store transfers",
+		`
 import System
 
 mv struct Pair {
@@ -336,21 +328,20 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 }
 `,
-			"ref_transfer_loop_store",
-			"a=abab\n",
-			true,
-		);
-	});
+		"ref_transfer_loop_store",
+		"a=abab\n",
+		{ raw: true },
+	);
 
-	test("forwarded call nested in a branch keeps the bounded-leak posture", async () => {
-		// fill's nested helper(ref p) call is conditional; the callee's
-		// must-store is a may-store from fill's caller's perspective — but a
-		// FORWARDED one, so fill does NOT entry-dup the field: the helper
-		// builds with its own fresh record set and could not reclaim the
-		// displaced dup. The stored copy therefore stays a bounded leak
-		// (audit off; sound — never an invalid free).
-		await build_and_check_output(
-			`
+	// fill's nested helper(ref p) call is conditional; the callee's
+	// must-store is a may-store from fill's caller's perspective — but a
+	// FORWARDED one, so fill does NOT entry-dup the field: the helper
+	// builds with its own fresh record set and could not reclaim the
+	// displaced dup. The stored copy therefore stays a bounded leak
+	// (audit off; sound — never an invalid free).
+	batch.test(
+		"forwarded call nested in a branch keeps the bounded-leak posture",
+		`
 import System
 
 mv struct Pair {
@@ -376,10 +367,8 @@ pub func main = (Init init) {
 	Console.write("b=\\{q.a}\\n")
 }
 `,
-			"ref_transfer_nested_forward",
-			"a=x-set\nb=default\n",
-			true,
-			{ audit: false },
-		);
-	});
+		"ref_transfer_nested_forward",
+		"a=x-set\nb=default\n",
+		{ raw: true, audit: false },
+	);
 });

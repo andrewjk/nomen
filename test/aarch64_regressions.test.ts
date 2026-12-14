@@ -1,8 +1,10 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("aarch64_regressions");
 
 // Regression tests for aarch64 backend bugs found via the Differator port
 // (each ran correctly on C but crashed or corrupted memory on aarch64).
@@ -12,8 +14,9 @@ import { parse_raw } from "./parse_with_imports";
 // consumer must load the pointer — taking the slot's address is a double
 // indirection that forwarded garbage (histogram's 9-param find_anchor chain
 // SIGSEGV'd reading a bogus List length).
-test("spilled struct param forwarding", async () => {
-	const input = `
+batch.test(
+	"spilled struct param forwarding",
+	`
 func len_of = (List<int> xs, out int) {
   return xs.length
 }
@@ -43,17 +46,19 @@ le.push(3)
 le.push(4)
 le.push(5)
 Console.write("\\{spill(la, lb, lc, ld, le)}")
-`;
-	await build_and_check_output(input, "spilled_struct_param_forward", "15");
-});
+`,
+	"spilled_struct_param_forward",
+	"15",
+);
 
 // A value-struct declaration initialized from a non-`mv` field access —
 // including the checker-hoisted `_param_N` temp for a struct call argument —
 // is a shallow borrow whose buffer belongs to the owner. Destroying it at
 // scope exit freed the owner's data (render_text's `diff.changes` arg led to
 // a double-free abort once the diff list was destroyed).
-test("field struct borrow not destroyed", async () => {
-	const input = `
+batch.test(
+	"field struct borrow not destroyed",
+	`
 pub mv struct Holder {
   mv List<int> items = List<int>()
 }
@@ -69,16 +74,18 @@ h.items.push(3)
 const int n = count(h.items)
 h.items.push(4)
 Console.write("\\{n} \\{h.items.length}")
-`;
-	await build_and_check_output(input, "field_struct_borrow_kept", "3 4");
-});
+`,
+	"field_struct_borrow_kept",
+	"3 4",
+);
 
 // An inlined function body's returns run the heap-slot cleanup, which must
 // only free anchors the INLINE BODY created — walking the outer function's
 // cleanup stack freed its live class instances (find_anchor's inlined
 // abs_int aborted with POINTER_BEING_FREED_WAS_NOT_ALLOCATED).
-test("inline body does not free outer anchors", async () => {
-	const input = `
+batch.test(
+	"inline body does not free outer anchors",
+	`
 pub mv struct Thing {
   var v = 0
 }
@@ -97,16 +104,18 @@ a.v = r
 b.v = r + 1
 const int r2 = sign(9)
 Console.write("\\{a.v} \\{b.v} \\{r2}")
-`;
-	await build_and_check_output(input, "inline_outer_anchors_kept", "7 8 9");
-});
+`,
+	"inline_outer_anchors_kept",
+	"7 8 9",
+);
 
 // A class-typed declaration initialized from a NON-mv method call
 // (`diffs.at(i)`) is a borrow — the container owns the element. The scope-exit
 // auto-destroy wrongly destroyed (and zeroed) the borrowed instance's fields,
 // so a later `.at` on the same element crashed on a nulled buffer.
-test("class borrow from at() not destroyed", async () => {
-	const input = `
+batch.test(
+	"class borrow from at() not destroyed",
+	`
 import System
 
 pub mv struct Box {
@@ -149,9 +158,11 @@ pub func main = () {
   Console.write("\\{total}")
   Console.write("\\{boxes.length}")
 }
-`;
-	await build_and_check_output(input, "class_at_borrow_kept", "502", true);
-});
+`,
+	"class_at_borrow_kept",
+	"502",
+	{ raw: true },
+);
 
 // A bool local promoted into a callee-saved register across calls was
 // loaded with a full-width `ldr` from its 1-byte `strb` slot — dirty stack
@@ -159,8 +170,9 @@ pub func main = () {
 // the stored value, so `while ... && !done` never executed its body (the
 // writeback likewise `str`-ed 8 bytes into the 1-byte slot, corrupting a
 // neighbor). The cache load/store must use the slot's width (ldrb/strb).
-test("bool promoted across calls reads stored byte", async () => {
-	const input = `
+batch.test(
+	"bool promoted across calls reads stored byte",
+	`
 func pad = (int a, out int) {
   var x1 = a + 1
   var x2 = a + 2
@@ -184,16 +196,19 @@ while idx != -1 && !done && !done {
   done = true
 }
 Console.write("idx=\\{idx} n=\\{n}")
-`;
-	await build_and_check_output(input, "bool_promoted_byte_load", "idx=42 n=1");
-});
+`,
+	"bool_promoted_byte_load",
+	"idx=42 n=1",
+);
 
 // Whole-function register allocation (phase 4): a scalar local read ≥4 times
 // across the function is promoted into a callee-saved register at its
 // declaration (initialized in the register, no loop load/store brackets) and
 // must survive calls (callee-saved), reassignment, and sub-word widths.
-test("whole-function promoted int survives calls and reassignment", async () => {
-	const input = `
+// acc doubles + 1 each iteration: 2^10 - 1.
+batch.test(
+	"whole-function promoted int survives calls and reassignment",
+	`
 func step = (int v, out int) {
   return v + 1
 }
@@ -205,16 +220,18 @@ while guard < 10 {
   guard = guard + 1
 }
 Console.write("acc=\\{acc}")
-`;
-	// acc doubles + 1 each iteration: 2^10 - 1.
-	await build_and_check_output(input, "wholefunc_promoted_int", "acc=1023");
-});
+`,
+	"wholefunc_promoted_int",
+	"acc=1023",
+);
 
 // A ref-passed variable must NOT be whole-function promoted (the callee
 // writes through &slot; a register copy would go stale), while a hot sibling
 // local still promotes.
-test("ref-passed local excluded from whole-function promotion", async () => {
-	const input = `
+// 0+0+1+2+3+4 = 10, then four bumps → 14.
+batch.test(
+	"ref-passed local excluded from whole-function promotion",
+	`
 func bump = (ref int acc) {
   acc = acc + 1
 }
@@ -230,15 +247,16 @@ bump(ref total)
 bump(ref total)
 bump(ref total)
 Console.write("total=\\{total}")
-`;
-	// 0+0+1+2+3+4 = 10, then four bumps → 14.
-	await build_and_check_output(input, "wholefunc_ref_excluded", "total=14");
-});
+`,
+	"wholefunc_ref_excluded",
+	"total=14",
+);
 
 // A name shadowed by a second declaration anywhere in the function must not
 // be whole-function promoted (the two instances would share one register).
-test("shadowed name excluded from whole-function promotion", async () => {
-	const input = `
+batch.test(
+	"shadowed name excluded from whole-function promotion",
+	`
 var x = 1
 var i = 0
 while i < 3 {
@@ -252,17 +270,19 @@ if x > 4 {
   result = x
 }
 Console.write("out=\\{result}")
-`;
-	await build_and_check_output(input, "wholefunc_shadow_excluded", "out=101");
-});
+`,
+	"wholefunc_shadow_excluded",
+	"out=101",
+);
 
 // A variable shadowed inside an if-branch must not corrupt the OUTER variable:
 // the branch's declaration gets its own stack slot, and after the branch the
 // outer name resolves back to the outer slot. (stack_offsets used to be a flat
 // name-keyed map — the inner declaration clobbered the outer entry, so reads
 // after the branch saw the inner slot; the C backend always scoped correctly.)
-test("shadowed local read after its scope", async () => {
-	const input = `
+batch.test(
+	"shadowed local read after its scope",
+	`
 var x = 1
 var i = 0
 while i < 3 { x = x * 2  i = i + 1 }
@@ -272,14 +292,17 @@ if x > 4 {
   Console.write("inner=\\{x}")
 }
 Console.write("x=\\{x}")
-`;
-	await build_and_check_output(input, "shadowed_local_read_after_scope", "inner=101x=8");
-});
+`,
+	"shadowed_local_read_after_scope",
+	"inner=101x=8",
+);
 
 // A whole-function promoted float lives in a callee-saved d-register for the
 // entire function; its literal initializer must initialize the register.
-test("whole-function promoted float initializes in register", async () => {
-	const input = `
+// f doubles each iteration: 2^8 = 256.
+batch.test(
+	"whole-function promoted float initializes in register",
+	`
 var float f = 1.0
 var i = 0
 while i < 8 {
@@ -287,17 +310,21 @@ while i < 8 {
   i = i + 1
 }
 Console.write("f=\\{f}")
-`;
-	// f doubles each iteration: 2^8 = 256.
-	await build_and_check_output(input, "wholefunc_promoted_float", "f=256");
-});
+`,
+	"wholefunc_promoted_float",
+	"f=256",
+);
 
 // Whole-function register allocation (phase 4, params tranche): a hot scalar
 // PARAM initializes its callee-saved register in the prologue (mov/fmov from
 // the incoming param register instead of a slot spill) and must survive real
 // calls (callee-saved) inside loops.
-test("whole-function promoted int param survives calls and reassignment", async () => {
-	const input = `
+// t' = 3t - floor(t/2) from 6: 15, 38, 95, 238, 595, 1488, 3720, 9300,
+// 23250, 58125. Return 58125 + 12 = 58137. (`peek` contains a call, so it
+// is NOT inlined — n/x23 must survive the real bl each iteration.)
+batch.test(
+	"whole-function promoted int param survives calls and reassignment",
+	`
 func id = (int x, out int) {
   return x
 }
@@ -317,17 +344,18 @@ func spin = (int n, out int) {
 }
 
 Console.write("n=\\{spin(3)}")
-`;
-	// t' = 3t - floor(t/2) from 6: 15, 38, 95, 238, 595, 1488, 3720, 9300,
-	// 23250, 58125. Return 58125 + 12 = 58137. (`peek` contains a call, so it
-	// is NOT inlined — n/x23 must survive the real bl each iteration.)
-	await build_and_check_output(input, "wholefunc_promoted_int_param", "n=58137");
-});
+`,
+	"wholefunc_promoted_int_param",
+	"n=58137",
+);
 
 // A hot float param is promoted into a callee-saved d-register; the incoming
 // raw bits ride an x param register, so the prologue init is an fmov.
-test("whole-function promoted float param initializes via fmov", async () => {
-	const input = `
+// per iter: (a*b - a) * 2 = (1.0 - 2.0) * 2 = -2.0 → acc = -16;
+// -16 + 2.0 + 0.5 = -13.5.
+batch.test(
+	"whole-function promoted float param initializes via fmov",
+	`
 func scale = (float a, float b, out float) {
   var i = 0
   var float acc = 0.0
@@ -339,17 +367,18 @@ func scale = (float a, float b, out float) {
 }
 
 Console.write("r=\\{scale(2.0, 0.5)}")
-`;
-	// per iter: (a*b - a) * 2 = (1.0 - 2.0) * 2 = -2.0 → acc = -16;
-	// -16 + 2.0 + 0.5 = -13.5.
-	await build_and_check_output(input, "wholefunc_promoted_float_param", "r=-13.5");
-});
+`,
+	"wholefunc_promoted_float_param",
+	"r=-13.5",
+);
 
 // A sub-word (bool) promoted param keeps its spill but adds a width-aware
 // load (ldrb), so the register holds exactly the zero-extended byte a slot
 // read would produce — full-width compares on the register see clean bits.
-test("whole-function promoted bool param reads correct byte", async () => {
-	const input = `
+// false → +1 each = 4; true → +2 each = 8.
+batch.test(
+	"whole-function promoted bool param reads correct byte",
+	`
 func flagtest = (bool flag, out int) {
   var n = 0
   if flag {
@@ -376,15 +405,17 @@ func flagtest = (bool flag, out int) {
 }
 
 Console.write("\\{flagtest(false)} \\{flagtest(true)}")
-`;
-	// false → +1 each = 4; true → +2 each = 8.
-	await build_and_check_output(input, "wholefunc_promoted_bool_param", "4 8");
-});
+`,
+	"wholefunc_promoted_bool_param",
+	"4 8",
+);
 
 // A hot param promotes while a hot sibling LOCAL that is ref-passed must NOT
 // (the callee writes through &slot; a register copy would go stale).
-test("ref-passed local excluded beside promoted param", async () => {
-	const input = `
+// t = 5 * 12 = 60; shared 10 → 12; 60*100 + 12 = 6012.
+batch.test(
+	"ref-passed local excluded beside promoted param",
+	`
 func bump = (ref int acc) {
   acc = acc + 1
 }
@@ -403,15 +434,17 @@ func mix = (int hot, out int) {
 }
 
 Console.write("r=\\{mix(3)}")
-`;
-	// t = 5 * 12 = 60; shared 10 → 12; 60*100 + 12 = 6012.
-	await build_and_check_output(input, "wholefunc_param_ref_excluded", "r=6012");
-});
+`,
+	"wholefunc_param_ref_excluded",
+	"r=6012",
+);
 
 // A param whose name is redeclared as a local anywhere in the function must
 // not be promoted (the register would be shared by two variables).
-test("param shadowed by local excluded from whole-function promotion", async () => {
-	const input = `
+// t = 8; 8 > 4 → inner v = 100, t = 108.
+batch.test(
+	"param shadowed by local excluded from whole-function promotion",
+	`
 func shady = (int v, out int) {
   var t = v + v + v + v
   if t > 4 {
@@ -422,16 +455,18 @@ func shady = (int v, out int) {
 }
 
 Console.write("r=\\{shady(2)}")
-`;
-	// t = 8; 8 > 4 → inner v = 100, t = 108.
-	await build_and_check_output(input, "wholefunc_param_shadow_excluded", "r=108");
-});
+`,
+	"wholefunc_param_shadow_excluded",
+	"r=108",
+);
 
 // A promoted param past the 8 register-arg boundary arrives in the caller's
 // outgoing stack area; the prologue init must load it straight into the
 // promoted register via the overflow placeholder.
-test("overflow param promoted into callee-saved register", async () => {
-	const input = `
+// t = 4 * 40 = 160; + 36 = 196.
+batch.test(
+	"overflow param promoted into callee-saved register",
+	`
 func wide = (int a, int b, int c, int d, int e, int f, int g, int h, int hot, out int) {
   var i = 0
   var t = 0
@@ -443,18 +478,21 @@ func wide = (int a, int b, int c, int d, int e, int f, int g, int h, int hot, ou
 }
 
 Console.write("r=\\{wide(1, 2, 3, 4, 5, 6, 7, 8, 10)}")
-`;
-	// t = 4 * 40 = 160; + 36 = 196.
-	await build_and_check_output(input, "wholefunc_overflow_param", "r=196");
-});
+`,
+	"wholefunc_overflow_param",
+	"r=196",
+);
 
 // An inlined method's param sharing a name with the caller's promoted local
 // must read ITS OWN value, not the caller's register or slot: the inline
 // body previously saw the caller's register_allocations, and the
 // float-operand fast path also probed the caller's stack_offsets before the
 // inline param's register — so the body's `n` grabbed the caller's copy.
-test("inline body param does not alias caller's promoted register", async () => {
-	const input = `
+// 3+2=5, 4*2=8, 0.5+2=2.5, 8*2=16, n stays 2 (multi-arg interpolation
+// formats floats with %f).
+batch.test(
+	"inline body param does not alias caller's promoted register",
+	`
 struct F {
   inline func twice = (self, float n, out float) {
     return n + n
@@ -468,18 +506,20 @@ var float r2 = f.twice(n) * n
 var float r3 = f.twice(0.25) + n
 var float r4 = f.twice(4.0) * n
 Console.write("\\{r1} \\{r2} \\{r3} \\{r4} \\{n}")
-`;
-	// 3+2=5, 4*2=8, 0.5+2=2.5, 8*2=16, n stays 2 (multi-arg interpolation
-	// formats floats with %f).
-	await build_and_check_output(input, "inline_param_no_alias_promoted_reg", "5.0 8.0 2.5 16.0 2.0");
-});
+`,
+	"inline_param_no_alias_promoted_reg",
+	"5.0 8.0 2.5 16.0 2.0",
+);
 
 // An int16/uint16 param spills into a 2-byte slot; the store must be `strh`
 // (the old code fell through to a full-width `str`, writing 8 bytes into the
 // 2-byte slot). Same for a custom #init's sub-word params (that path used a
 // full-width `str` for EVERY sub-word size, including bool).
-test("int16 params spill with halfword stores", async () => {
-	const input = `
+// narrow: 2*(1000+2000) = 6000; x: 1000+1 = 1001; y: 50000 stores and
+// reloads through its 2-byte slot intact.
+batch.test(
+	"int16 params spill with halfword stores",
+	`
 func narrow = (int16 a, int16 b, out int16) {
   return a + b + a + b
 }
@@ -505,11 +545,10 @@ var uint16 big = 50000
 var S x = S(one as uint16, true)
 var S y = S(big, false)
 Console.write("\\{narrow(one, two) as int} \\{x.parts()} \\{y.parts()}")
-`;
-	// narrow: 2*(1000+2000) = 6000; x: 1000+1 = 1001; y: 50000 stores and
-	// reloads through its 2-byte slot intact.
-	await build_and_check_output(input, "int16_param_halfword_spill", "6000 1001 50000");
-});
+`,
+	"int16_param_halfword_spill",
+	"6000 1001 50000",
+);
 
 // A struct declared INSIDE a function with whole-function promotions: the
 // method body must build with the enclosing's promotion maps cleared (a
@@ -517,8 +556,12 @@ Console.write("\\{narrow(one, two) as int} \\{x.parts()} \\{y.parts()}")
 // the enclosing's claimed-register set must survive the method build (it was
 // cleared, dropping the enclosing's prologue saves — clobbering the CALLER's
 // promoted register across the bl).
-test("nested struct method under enclosing promotions", async () => {
-	const input = `
+// outer(12): t=24 (promoted in outer); P.read: t=7 (its OWN t, not
+// outer's 24), returns 7+7+7=21; n = 4*(21+72) = 372; return 24+372=396.
+// main's m (5 reads, whole-function promoted) must survive the bl outer.
+batch.test(
+	"nested struct method under enclosing promotions",
+	`
 func outer = (int a, out int) {
   struct P {
     var int x
@@ -546,19 +589,19 @@ func outer = (int a, out int) {
 var m = 3
 var r = outer(m + m + m + m)
 Console.write("m=\\{m} r=\\{r}")
-`;
-	// outer(12): t=24 (promoted in outer); P.read: t=7 (its OWN t, not
-	// outer's 24), returns 7+7+7=21; n = 4*(21+72) = 372; return 24+372=396.
-	// main's m (5 reads, whole-function promoted) must survive the bl outer.
-	await build_and_check_output(input, "nested_struct_under_promotions", "m=3 r=396");
-});
+`,
+	"nested_struct_under_promotions",
+	"m=3 r=396",
+);
 
 // A plain `func` nested inside another function body is an inline candidate
 // (the scan used to only visit root statements, so the test harness — which
 // wraps everything in main — never inlined user helpers). The checker
 // rejects closures, so a nested body is safe to inline anywhere.
-test("nested function statement is inlined at call sites", async () => {
-	const input = `
+// step(i) = 2i+1 summed over 0..4 = 2*10 + 5 = 25.
+batch.test(
+	"nested function statement is inlined at call sites",
+	`
 func step = (int x, out int) {
   return x + x + 1
 }
@@ -570,17 +613,19 @@ while i < 5 {
   i = i + 1
 }
 Console.write("t=\\{t}")
-`;
-	// step(i) = 2i+1 summed over 0..4 = 2*10 + 5 = 25.
-	await build_and_check_output(input, "nested_func_inlined", "t=25");
-});
+`,
+	"nested_func_inlined",
+	"t=25",
+);
 
 // Two siblings may each declare a same-named nested func: call resolution is
 // parent-scoped during checking, but both backends hoist nested funcs to file
 // scope — previously BOTH emitted the flat bare label (duplicate symbol,
 // assembler/linker error). Each now emits under `<parent>_<name>`.
-test("sibling nested functions share a name without colliding", async () => {
-	const input = `
+// Each parent's helper resolves to its OWN body: 5*2=10, 5*3=15.
+batch.test(
+	"sibling nested functions share a name without colliding",
+	`
 func one = (int x, out int) {
   func helper = (int a, out int) {
     return a * 2
@@ -596,16 +641,18 @@ func two = (int x, out int) {
 }
 
 Console.write("\\{one(5)} \\{two(5)}")
-`;
-	// Each parent's helper resolves to its OWN body: 5*2=10, 5*3=15.
-	await build_and_check_output(input, "sibling_nested_funcs_unique_labels", "10 15");
-});
+`,
+	"sibling_nested_funcs_unique_labels",
+	"10 15",
+);
 
 // Monomorphized clones of a generic parent duplicate the parent's body —
 // including its nested funcs. Previously every instantiation emitted the
 // same flat `pick:` label (duplicate symbol); each clone now gets its own.
-test("generic parent's nested func is uniquified per instantiation", async () => {
-	const input = `
+// pick(1,2)=1, pick(2,3)=2 → 3 per instantiation.
+batch.test(
+	"generic parent's nested func is uniquified per instantiation",
+	`
 mv struct Box<T> {
   var T value
 }
@@ -625,18 +672,19 @@ var Box<int> q = Box<int>(4)
 var Box<string> r = Box<string>("x")
 var Box<string> w = Box<string>("y")
 Console.write("\\{pickin(p, q)} \\{pickin(r, w)}")
-`;
-	// pick(1,2)=1, pick(2,3)=2 → 3 per instantiation.
-	await build_and_check_output(input, "mono_clone_nested_func_labels", "3 3");
-});
+`,
+	"mono_clone_nested_func_labels",
+	"3 3",
+);
 
 // A call whose LAST-built argument auto-derefs a `ref` scalar param, with a
 // hoisted class-typed variable as arg 0: the arg-0 materialization used the
 // stale AAPCS param register (x0 — the arg-0 target itself), so the `mov`
 // degenerated to a no-op and x0 still held the ref deref at the `bl` (the
 // list arg arrived as an int → SIGSEGV inside the callee).
-test("ref deref as later arg keeps hoisted arg 0", async () => {
-	const input = `
+batch.test(
+	"ref deref as later arg keeps hoisted arg 0",
+	`
 import System
 
 pub mv struct Token {
@@ -685,15 +733,18 @@ pub func main = (Init init) {
     Console.write_line("a=\\{cs.at(0).a}")
   }
 }
-`;
-	await build_and_check_output(input, "ref_deref_later_arg_keeps_arg0", "a=5", true);
-});
+`,
+	"ref_deref_later_arg_keeps_arg0",
+	"a=5",
+	{ raw: true },
+);
 
 // The same shape through a STATIC method call: the arg in slot 0 (x0) is
 // built in-loop (class types take the by-pointer branch before the deferral
 // check), then the deferred ref-deref leaf parks through x0 and clobbers it.
-test("ref deref as later static-call arg keeps x0 arg", async () => {
-	const input = `
+batch.test(
+	"ref deref as later static-call arg keeps x0 arg",
+	`
 import System
 
 pub mv struct Token {
@@ -734,9 +785,11 @@ pub func main = (Init init) {
   var int d = 0
   Console.write_line("a=\\{flush(ref d, ta)}")
 }
-`;
-	await build_and_check_output(input, "ref_deref_static_call_keeps_arg0", "a=5", true);
-});
+`,
+	"ref_deref_static_call_keeps_arg0",
+	"a=5",
+	{ raw: true },
+);
 
 // A lambda argument in a NON-FIRST interpolation slot used to swallow the
 // preceding slot's hoisted `_param_N` declaration into its own body: the
@@ -745,8 +798,9 @@ pub func main = (Init init) {
 // The checker now gives each nested function a fresh allocation scope, so an
 // enclosing expression's hoisted temporaries stay in the enclosing function.
 // Both backsends must compile and run this.
-test("lambda argument in a non-first interpolation slot", async () => {
-	const input = `import System
+batch.test(
+	"lambda argument in a non-first interpolation slot",
+	`import System
 
 func run = (func (out int) f, int x, out int) { return f() + x }
 
@@ -754,9 +808,11 @@ pub func main = (Init init) {
   var int a = 5
   Console.write_line("\\{a} \\{run(() => 9, 0)}")
 }
-`;
-	await build_and_check_output(input, "interp_lambda_second_slot", "5 9\n", true);
-});
+`,
+	"interp_lambda_second_slot",
+	"5 9\n",
+	{ raw: true },
+);
 
 // An owned-temp receiver of a consuming `mv out string` call
 // (`mk(3).to_string()`, the string_to_string path) frees the temp after the
@@ -764,7 +820,7 @@ pub func main = (Init init) {
 // (`bl _nomen_free_wrap`), so every NON-audit aarch64 link failed with
 // "Undefined symbols: _nomen_free_wrap" — the wrapper only exists in
 // audit_runtime.c. The emission must go through emit_free (audit-conditional).
-test("owned-temp to_string receiver links in non-audit builds", async () => {
+{
 	const input = `
 import System
 
@@ -777,17 +833,25 @@ pub func main = (Init init) {
 	Console.write_line("done")
 }
 `;
-	await build_and_check_output(input, "owned_temp_to_string_free_link", "3\ndone\n", true);
-	// The suite links the audit runtime unconditionally, so the broken config
-	// (a plain `nomen run`/`nomen build` without --audit) can't be exercised
-	// here — assert the emission instead: a non-audit aarch64 build must not
-	// reference the audit-only wrapper at all.
-	const parsed = parse_raw(input, { arch: "aarch64" });
-	expect(parsed.errors).toEqual([]);
-	const result = build(parsed.root, { arch: "aarch64", audit: false });
-	expect(result.errors ?? []).toEqual([]);
-	expect(result.code).not.toContain("_nomen_free_wrap");
-});
+	batch.test(
+		"owned-temp to_string receiver links in non-audit builds",
+		input,
+		"owned_temp_to_string_free_link",
+		"3\ndone\n",
+		{ raw: true },
+	);
+	test("owned-temp to_string receiver links in non-audit builds (checks)", () => {
+		// The suite links the audit runtime unconditionally, so the broken config
+		// (a plain `nomen run`/`nomen build` without --audit) can't be exercised
+		// here — assert the emission instead: a non-audit aarch64 build must not
+		// reference the audit-only wrapper at all.
+		const parsed = parse_raw(input, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "aarch64", audit: false });
+		expect(result.errors ?? []).toEqual([]);
+		expect(result.code).not.toContain("_nomen_free_wrap");
+	});
+}
 
 // A nullable STRUCT local (`var T? p = make()`) whose recorded heap string
 // fields are released at scope exit must honor the `_has` flag: the null
@@ -798,8 +862,9 @@ pub func main = (Init init) {
 // binaries aborted in parse_link_inline's null path once a successful parse
 // had warmed the slots). The aarch64 backend now guards the release on the
 // flag, mirroring the C backend's `if (<name>_has)` auto-free guard.
-test("nullable struct local frees guarded on _has flag", async () => {
-	const input = `
+batch.test(
+	"nullable struct local frees guarded on _has flag",
+	`
 import System
 
 pub mv struct Pair {
@@ -826,9 +891,11 @@ pub func main = (Init init) {
 	}
 	Console.write_line("done")
 }
-`;
-	await build_and_check_output(input, "nullable_struct_flag_guarded_free", "n1;n1;n1;done\n", true);
-});
+`,
+	"nullable_struct_flag_guarded_free",
+	"n1;n1;n1;done\n",
+	{ raw: true },
+);
 
 // A nullable struct local REASSIGNED mid-scope (`p = make(2)`, `p = null`)
 // must reclaim the old value's recorded heap string fields: the copy
@@ -840,8 +907,9 @@ pub func main = (Init init) {
 // ownership (constructors leave rodata borrows; variable copies alias).
 // Runs under audit on BOTH backends: any displaced value reports
 // `LEAK: N allocation(s)`.
-test("nullable struct reassignment reclaims old value", async () => {
-	const input = `
+batch.test(
+	"nullable struct reassignment reclaims old value",
+	`
 import System
 
 pub mv struct Pair {
@@ -869,9 +937,11 @@ pub func main = (Init init) {
 	}
 	Console.write_line("done")
 }
-`;
-	await build_and_check_output(input, "nullable_struct_reassign_reclaim", "n3\ndone\n", true);
-});
+`,
+	"nullable_struct_reassign_reclaim",
+	"n3\ndone\n",
+	{ raw: true },
+);
 
 // A method call whose receiver is a FIELD reached through a call result
 // (`s.get().children.push(7)`) used to take the field's VALUE for `ref self`
@@ -881,8 +951,9 @@ pub func main = (Init init) {
 // builds the object and adds the field offset for chains that cross a class
 // hop or contain a call segment; the field-VALUE read path (`.length` over
 // such a chain) takes the embedded struct field's address the same way.
-test("mutating a field through a call-chained receiver", async () => {
-	const input = `
+batch.test(
+	"mutating a field through a call-chained receiver",
+	`
 import System
 
 pub mv struct Box {
@@ -899,9 +970,11 @@ pub mv struct Store {
 	s.box.children.push(8)
 	Console.write_line("\\{s.box.children.length} \\{s.box.children.at_or_panic(1)}")
 }
-`;
-	await build_and_check_output(input, "chained_field_receiver_mutation", "2 8\n", true);
-});
+`,
+	"chained_field_receiver_mutation",
+	"2 8\n",
+	{ raw: true },
+);
 
 // The replacement value of a `mv ... swap` assignment (`x.f = mv y.f swap
 // T(...)`) inside an sret-returning function used to build its struct-returning
@@ -913,8 +986,9 @@ pub mv struct Store {
 // value is larger than the small sret local, so the misdirected build
 // deterministically overruns it (the allmark shape corrupted the returned
 // structure's node arena the same way).
-test("swap replacement in an sret function builds into a temp", async () => {
-	const input = `
+batch.test(
+	"swap replacement in an sret function builds into a temp",
+	`
 import System
 
 mv struct Big {
@@ -967,9 +1041,11 @@ pub func main = (Init init) {
 	caller()
 	Console.write_line("done")
 }
-`;
-	await build_and_check_output(input, "swap_replacement_sret_temp", "x: 3\ndone\n", true);
-});
+`,
+	"swap_replacement_sret_temp",
+	"x: 3\ndone\n",
+	{ raw: true },
+);
 
 // A string local initialized from a heap value (`src.substring(...)`, or any
 // owning call) and later reassigned a NON-heap value (a literal) drops its
@@ -980,8 +1056,9 @@ pub func main = (Init init) {
 // per `parse("a b")`). The target now takes an owned copy of the new
 // non-heap value so it stays uniformly heap-owned and the scope-exit free is
 // valid on every path.
-test("conditional literal reassignment of a heap string local", async () => {
-	const input = `
+batch.test(
+	"conditional literal reassignment of a heap string local",
+	`
 import System
 
 func probe = (string src, out bool) {
@@ -1002,9 +1079,11 @@ pub func main = (Init init) {
 	probe("c")
 	Console.write_line("done")
 }
-`;
-	await build_and_check_output(input, "heap_string_conditional_reassign", "done\n", true);
-});
+`,
+	"heap_string_conditional_reassign",
+	"done\n",
+	{ raw: true },
+);
 
 // A generic-typed local (`Task<string>`) reassigned inside a NESTED scope
 // (an `if` in `while`) displaced-destroys the old value through
@@ -1013,8 +1092,9 @@ pub func main = (Init init) {
 // emitted the bare `Task_destroy`, which nothing defines (link failure).
 // The fallback now keeps the full declared Type, so the mangled
 // `Task_string_destroy` is emitted.
-test("generic-typed reassignment in a nested scope mangles the displaced destroy", async () => {
-	const input = `
+batch.test(
+	"generic-typed reassignment in a nested scope mangles the displaced destroy",
+	`
 import System
 
 func work = (out string) {
@@ -1032,9 +1112,11 @@ pub func main = (Init init) {
 	}
 	Console.write_line("done")
 }
-`;
-	await build_and_check_output(input, "generic_displaced_destroy_nested_scope", "done\n", true);
-});
+`,
+	"generic_displaced_destroy_nested_scope",
+	"done\n",
+	{ raw: true },
+);
 
 // A float value rides x0 as BITS (the convention unary minus and int→float
 // materialize with `fmov d0, x0`). The float→int CAST converted the raw d0
@@ -1042,8 +1124,9 @@ pub func main = (Init init) {
 // between the value's production and the cast (here, the interpolated
 // label's own write) left d0 holding something else: a stored 100.0 cast to
 // int printed 0. The cast now materializes the bits first.
-test("stored float converted to int after an intervening call", async () => {
-	const input = `
+batch.test(
+	"stored float converted to int after an intervening call",
+	`
 import System
 
 func pos = (out float) {
@@ -1055,9 +1138,11 @@ pub func main = (Init init) {
 	Console.write_line("independent")
 	Console.write_line("p=\\{p as int}")
 }
-`;
-	await build_and_check_output(input, "float_stale_d0_cast", "independent\np=100\n", true);
-});
+`,
+	"float_stale_d0_cast",
+	"independent\np=100\n",
+	{ raw: true },
+);
 
 // A float field DEFAULT (`var float v = 0.0`) emitted `adr x1, 0.0` — the
 // default chain had no float branch, so the assembler saw the literal as an
@@ -1065,8 +1150,9 @@ pub func main = (Init init) {
 // a `.double` entry (via function_data) and loads the bits. The auto ctor
 // also never set function_return_label, so pooled literals landed INLINE in
 // the instruction stream — ctor function_data now flushes after the ret.
-test("float field default materializes through a .double pool entry", async () => {
-	const input = `
+batch.test(
+	"float field default materializes through a .double pool entry",
+	`
 import System
 
 pub mv struct Hold {
@@ -1080,16 +1166,19 @@ pub func main = (Init init) {
 	var h = Hold()
 	Console.write_line("v=\\{h.get()}")
 }
-`;
-	await build_and_check_output(input, "float_field_default", "v=2.5\n", true);
-});
+`,
+	"float_field_default",
+	"v=2.5\n",
+	{ raw: true },
+);
 
 // A float PARAM on an mv-struct method used to look broken — the failures
 // were stale binaries: the float-default bug blocked the rebuild, so an old
 // binary replayed. With the default bug fixed, a composite method takes a
 // float, stores it, and reads it back correctly on both backends.
-test("float param round-trips on an mv-struct method", async () => {
-	const input = `
+batch.test(
+	"float param round-trips on an mv-struct method",
+	`
 import System
 
 pub mv struct Hold {
@@ -1107,9 +1196,11 @@ pub func main = (Init init) {
 	h.set(1.25)
 	Console.write_line("got=\\{h.get()}")
 }
-`;
-	await build_and_check_output(input, "float_param_method", "got=1.25\n", true);
-});
+`,
+	"float_param_method",
+	"got=1.25\n",
+	{ raw: true },
+);
 
 // A string with 8+ `\{expr}` placeholders mis-lowered on aarch64: the
 // helper's fixed 80-byte frame overlapped arg 8's variadic slot with the
@@ -1117,8 +1208,9 @@ pub func main = (Init init) {
 // garbage). Arity <= 7 only worked because their variadic reads sat below
 // the temp slots; the frame now grows with the arity and the temporaries
 // live above the variadic area.
-test("eight interpolations in one string", async () => {
-	const input = `
+batch.test(
+	"eight interpolations in one string",
+	`
 var string s1 = "one"
 var string s2 = "two"
 var string s3 = "three"
@@ -1129,19 +1221,17 @@ var string s7 = "seven"
 var string s8 = "eight"
 Console.write_line("\\{s1}\\{s2}\\{s3}\\{s4}\\{s5}\\{s6}\\{s7}")
 Console.write_line("\\{s1}\\{s2}\\{s3}\\{s4}\\{s5}\\{s6}\\{s7}\\{s8}")
-`;
-	await build_and_check_output(
-		input,
-		"interp_eight_args",
-		"onetwothreefourfivesixseven\nonetwothreefourfivesixseveneight\n",
-	);
-});
+`,
+	"interp_eight_args",
+	"onetwothreefourfivesixseven\nonetwothreefourfivesixseveneight\n",
+);
 
 // Same bug, further along the arity curve: args 9/10 used to collide with
 // the buffer and pattern-ptr temp slots (the render corrupted even before
 // the length store). Pins the grow-with-arity frame at N=12.
-test("twelve interpolations in one string", async () => {
-	const input = `
+batch.test(
+	"twelve interpolations in one string",
+	`
 var string s1 = "a"
 var string s2 = "b"
 var string s3 = "c"
@@ -1155,9 +1245,10 @@ var string s10 = "j"
 var string s11 = "k"
 var string s12 = "l"
 Console.write_line("\\{s1} \\{s2} \\{s3} \\{s4} \\{s5} \\{s6} \\{s7} \\{s8} \\{s9} \\{s10} \\{s11} \\{s12}")
-`;
-	await build_and_check_output(input, "interp_twelve_args", "a b c d e f g h i j k l\n");
-});
+`,
+	"interp_twelve_args",
+	"a b c d e f g h i j k l\n",
+);
 
 // A `ref` scalar param used as a METHOD receiver (every `\{refparam}` in an
 // interpolation lowers to `param.to_string()`) handed the method the caller
@@ -1169,8 +1260,9 @@ Console.write_line("\\{s1} \\{s2} \\{s3} \\{s4} \\{s5} \\{s6} \\{s7} \\{s8} \\{s
 // with more than 8 parameters read garbage"). The value load now applies to
 // non-string ref receivers; struct/trait/class receivers keep passing
 // addresses and `ref self` methods keep receiving &storage.
-test("ref scalar params read as values through method calls", async () => {
-	const input = `
+batch.test(
+	"ref scalar params read as values through method calls",
+	`
 import System
 
 func describe = (ref int a, ref bool flag, ref float ratio, out string) {
@@ -1183,21 +1275,19 @@ pub func main = () {
   var float ratio = 2.5
   Console.write_line(describe(ref a, ref flag, ref ratio))
 }
-`;
-	await build_and_check_output(
-		input,
-		"ref_scalar_receiver_value",
-		"a=41 flag=true ratio=2.5\n",
-		true,
-	);
-});
+`,
+	"ref_scalar_receiver_value",
+	"a=41 flag=true ratio=2.5\n",
+	{ raw: true },
+);
 
 // A `ref` STRUCT param's methods still receive the instance by address (the
 // receiver deref stops at &caller-storage) and mutations through them reach
 // the caller's variable — guarding the fix above against over-dereferencing
 // non-simple receivers.
-test("ref struct param receiver stays by address", async () => {
-	const input = `
+batch.test(
+	"ref struct param receiver stays by address",
+	`
 import System
 
 mv struct Acc {
@@ -1220,9 +1310,11 @@ pub func main = () {
   Console.write_line(describe(ref a))
   Console.write_line("\\{a.n}")
 }
-`;
-	await build_and_check_output(input, "ref_struct_receiver_address", "n=1 raw=1\n1\n", true);
-});
+`,
+	"ref_struct_receiver_address",
+	"n=1 raw=1\n1\n",
+	{ raw: true },
+);
 
 // A method call returning an ENUM WITH DATA rides sret like a struct, but the
 // call site's sret temp was sized with get_struct_size — which answers the
@@ -1233,8 +1325,9 @@ pub func main = () {
 // first x29-relative access (SIGSEGV, exit 139) right after the pop returned.
 // Any `List<mv-enum>` element pop/shape crashed — `match l.pop() { … }` was
 // just the shape that surfaced it (the C backend ran the same program fine).
-test("enum-with-data method return sret temp holds the blob", async () => {
-	const input = `
+batch.test(
+	"enum-with-data method return sret temp holds the blob",
+	`
 import System
 
 mv enum Item {
@@ -1257,16 +1350,19 @@ pub func main = (Init init) {
   }
   Console.write("\\{total} \\{l.length}")
 }
-`;
-	await build_and_check_output(input, "enum_sret_call_temp", "10 0", true);
-});
+`,
+	"enum_sret_call_temp",
+	"10 0",
+	{ raw: true },
+);
 
 // The plain-variable form exercises the same path INSIDE the callee (pop's
 // own `return self.items.move(idx)` is a method call returning the enum) —
 // the standalone pop corrupted its own frame even when the caller never
 // matched on the result.
-test("enum-with-data pop into a variable", async () => {
-	const input = `
+batch.test(
+	"enum-with-data pop into a variable",
+	`
 import System
 
 mv enum Item {
@@ -1286,9 +1382,11 @@ pub func main = (Init init) {
   }
   Console.write("\\{l.length}")
 }
-`;
-	await build_and_check_output(input, "enum_pop_var", "7\n0", true);
-});
+`,
+	"enum_pop_var",
+	"7\n0",
+	{ raw: true },
+);
 
 // A `+` chain inside a match ARM (`total += a + b`) inside a loop is
 // loop-invariant ONLY in its arm-scoped payload terms. The VN hoist never
@@ -1298,8 +1396,9 @@ pub func main = (Init init) {
 // global symbols (`adrp x0, a@PAGE`) that failed to link. The hoist now
 // treats arm payload bindings as loop-internal names and refuses those
 // chains.
-test("match arm payload chain not hoisted out of scope", async () => {
-	const input = `
+batch.test(
+	"match arm payload chain not hoisted out of scope",
+	`
 import System
 
 mv enum Pair {
@@ -1321,15 +1420,18 @@ pub func main = (Init init) {
   }
   Console.write("\\{total}")
 }
-`;
-	await build_and_check_output(input, "match_arm_chain_scope", "18", true);
-});
+`,
+	"match_arm_chain_scope",
+	"18",
+	{ raw: true },
+);
 
 // The register allocator's backward liveness walk killed a variable at a
 // statement that reads AND writes it (`n = n * 16 + digit`), so `n` looked
 // dead above it and shared a register with `code` (921 instead of 233).
-test("a variable read and written by one statement stays live above it", async () => {
-	const input = `
+batch.test(
+	"a variable read and written by one statement stays live above it",
+	`
 func hex4 = (string raw, int at, out int) {
 	var n = 0
 	for k of 0 .. 4 {
@@ -1346,15 +1448,18 @@ func hex4 = (string raw, int at, out int) {
 }
 
 Console.write("\\{hex4("00e9", 0)} \\{hex4("x7FFF", 1)}")
-`;
-	await build_and_check_output(input, "regalloc_read_write_stmt", "233 32767", false, { js: true });
-});
+`,
+	"regalloc_read_write_stmt",
+	"233 32767",
+	{ js: true },
+);
 
 // `var s = ""` reassigned later is strdup'd at its declaration (malloc +
 // memcpy) — calls the NIR never showed, so `flag` landed in caller-saved x12
 // and the strdup clobbered it: the dead branch's store ran (printed 1).
-test("a literal string declaration is a call point for liveness", async () => {
-	const input = `
+batch.test(
+	"a literal string declaration is a call point for liveness",
+	`
 func f = (out int) {
 	var flag = false
 	var s = ""
@@ -1365,18 +1470,18 @@ func f = (out int) {
 }
 
 Console.write("\\{f()}")
-`;
-	await build_and_check_output(input, "regalloc_strdup_call_point", "0", false, {
-		audit: true,
-		js: true,
-	});
-});
+`,
+	"regalloc_strdup_call_point",
+	"0",
+	{ js: true },
+);
 
 // A method's float param read often enough to be planned into a callee-saved
 // d register: the entry load was emitted for x registers only, so every
 // read of `y` saw whatever d10 held (TerminalView's cursor drew at y = 0).
-test("a method's register-planned float param is loaded at entry", async () => {
-	const input = `
+batch.test(
+	"a method's register-planned float param is loaded at entry",
+	`
 struct Drawer {
 	var pad = 4.0
 	var cell = 16.0
@@ -1416,21 +1521,18 @@ struct Drawer {
 const d = Drawer()
 d.row(0)
 d.row(2)
-`;
-	await build_and_check_output(
-		input,
-		"method_float_param_entry_load",
-		"16.0 36.0 8.0 1.0\n16.0 51.0 8.0 1.0\n16.0 36.0 1.0 16.0\n23.0 36.0 1.0 16.0\n",
-		false,
-		{ js: true },
-	);
-});
+`,
+	"method_float_param_entry_load",
+	"16.0 36.0 8.0 1.0\n16.0 51.0 8.0 1.0\n16.0 36.0 1.0 16.0\n23.0 36.0 1.0 16.0\n",
+	{ js: true },
+);
 
-test("a ref arg inside a loop's if arm reaches the loop variable", async () => {
-	// The loop-promotion walk skipped `if`/`switch` arms, so `i` sat in a
-	// register while the call wrote its slot (the write was lost). The C
-	// side typed `i + 1` as `ref int` and took the address of an rvalue.
-	const input = `
+// The loop-promotion walk skipped `if`/`switch` arms, so `i` sat in a
+// register while the call wrote its slot (the write was lost). The C
+// side typed `i + 1` as `ref int` and took the address of an rvalue.
+batch.test(
+	"a ref arg inside a loop's if arm reaches the loop variable",
+	`
 mv struct Parser {
 	mv params = List<int>()
 
@@ -1475,15 +1577,18 @@ for v of [1, 38, 5, 9, 48, 5, 7, 2] {
 	p.params.push(v)
 }
 Console.write_line("\\{p.walk()}")
-`;
-	await build_and_check_output(input, "ref_arg_in_loop_arm", "73098\n", false, { js: true });
-});
+`,
+	"ref_arg_in_loop_arm",
+	"73098\n",
+	{ js: true },
+);
 
-test("local const arrays in different functions keep their own data", async () => {
-	// A local \`const\` array of literals is static data labelled with its
-	// own name, so two functions' \`codes\` (or a function named \`codes\`)
-	// failed to assemble: "symbol 'codes' is already defined".
-	const input = `
+// A local \`const\` array of literals is static data labelled with its
+// own name, so two functions' \`codes\` (or a function named \`codes\`)
+// failed to assemble: "symbol 'codes' is already defined".
+batch.test(
+	"local const arrays in different functions keep their own data",
+	`
 import System
 
 func codes = (out int) {
@@ -1503,15 +1608,18 @@ func second = (out int) {
 pub func main = () {
 	Console.write_line("\\{codes()} \\{first()} \\{second()}")
 }
-`;
-	await build_and_check_output(input, "local_const_array_labels", "7 17 4\n", true, { js: true });
-});
+`,
+	"local_const_array_labels",
+	"7 17 4\n",
+	{ raw: true, js: true },
+);
 
 // A fixed-length array param is passed as a pointer, but its type name is the
 // element's, so a `uint32[4]` (or `uint8`/`int16`/`float32` one) was spilled
 // to its slot with the element's width — `str w0` — cutting the address.
-test("narrow-element fixed array params keep their address", async () => {
-	const input = `
+batch.test(
+	"narrow-element fixed array params keep their address",
+	`
 func third = (uint32[4] xs, out uint32) => xs.at(2)
 func second = (uint8[4] xs, out uint8) => xs.at(1)
 func last = (int16[4] xs, out int16) => xs.at(3)
@@ -1528,6 +1636,7 @@ const float32[2] floats = [1.5, 2.5]
 var uint32[4] copied = [0, 0, 0, 0]
 copy_in(words, ref copied)
 Console.write("\\{third(words)} \\{second(bytes)} \\{last(halves)} \\{high(floats)} \\{copied.at(3)}")
-`;
-	await build_and_check_output(input, "narrow_fixed_array_params", "7 2 -4 2.5 8");
-});
+`,
+	"narrow_fixed_array_params",
+	"7 2 -4 2.5 8",
+);

@@ -5,7 +5,6 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import { run_test_file } from "../cli/src/test.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -572,9 +571,13 @@ pub func main = (Init init) {
 }
 `;
 
-		test("not-moved iterations free the loop-local string", async () => {
-			await build_and_check_output(SRC, "cond_move_string_leak", "prev=changed\n", true);
-		});
+		batch.test(
+			"not-moved iterations free the loop-local string",
+			SRC,
+			"cond_move_string_leak",
+			"prev=changed\n",
+			{ raw: true },
+		);
 	});
 });
 

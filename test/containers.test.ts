@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 
 const batch = output_batch("containers");
@@ -82,8 +81,13 @@ Console.write("nodes=\\{g.node_length()} edges_from_a=\\{total}\\n")
 		"nodes=3 edges_from_a=5\n",
 	);
 
-	test("LinkedList<Elephant> store and retrieve class pointers", async () => {
-		const input = `
+	// Elephants are moved into the list (ownership transfers), so they
+	// aren't freed at scope exit. The container doesn't free stored
+	// values on destroy yet — known limitation. Type safety (no UAF)
+	// is the guarantee; the leak is expected.
+	batch.test(
+		"LinkedList<Elephant> store and retrieve class pointers",
+		`
 mv struct Elephant {
   var char letter
   var bool visited = false
@@ -113,13 +117,10 @@ for i of 0 .. list.count {
   Console.write("\\{cur.letter}")
 }
 Console.write("\\n")
-`;
-		// Elephants are moved into the list (ownership transfers), so they
-		// aren't freed at scope exit. The container doesn't free stored
-		// values on destroy yet — known limitation. Type safety (no UAF)
-		// is the guarantee; the leak is expected.
-		await build_and_check_output(input, "linkedlist_class", "A B C\n");
-	});
+`,
+		"linkedlist_class",
+		"A B C\n",
+	);
 
 	batch.test(
 		"Tree<Box<Elephant>> store and traverse boxed elements",

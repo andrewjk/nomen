@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("generic_enum_class_payload");
 
 // Generic enums monomorphized with a CLASS or TRAIT element type. The case
 // payload of such a mono rides as a `struct Tag *` (a class instance is a
@@ -13,8 +15,9 @@ import { parse_raw } from "./parse_with_imports";
 // payload. A borrowed argument is rejected at check time.
 
 describe("generic enum with class/trait payloads", () => {
-	test("Option<Box> fresh construction, match, field access (both backends)", async () => {
-		const input = `
+	batch.test(
+		"Option<Box> fresh construction, match, field access (both backends)",
+		`
 import System
 
 mv struct Box {
@@ -36,12 +39,15 @@ pub func main = (Init init) {
 		case .none -> "missing"
 	})
 }
-`;
-		await build_and_check_output(input, "generic_enum_class_payload", "42\nmissing", true);
-	});
+`,
+		"generic_enum_class_payload",
+		"42\nmissing",
+		{ raw: true },
+	);
 
-	test("Option<Trait> mv construction, match, vtable dispatch (both backends)", async () => {
-		const input = `
+	batch.test(
+		"Option<Trait> mv construction, match, vtable dispatch (both backends)",
+		`
 import System
 
 trait Animal {
@@ -69,16 +75,19 @@ pub func main = (Init init) {
 	}
 	Console.write_line(m.to_string())
 }
-`;
-		await build_and_check_output(input, "generic_enum_trait_payload", "4\n0", true);
-	});
+`,
+		"generic_enum_trait_payload",
+		"4\n0",
+		{ raw: true },
+	);
 
 	// A fresh-constructor argument (not a moved local) must also be boxed into
 	// the trait payload — the constructor result is materialized directly in
 	// the heap box, so the enum's scope-exit free reclaims a heap instance
 	// (not the constructor's stack temporary).
-	test("Option<Trait> fresh-constructor payload (both backends)", async () => {
-		const input = `
+	batch.test(
+		"Option<Trait> fresh-constructor payload (both backends)",
+		`
 import System
 
 trait Animal {
@@ -109,16 +118,19 @@ pub func main = (Init init) {
 	}
 	Console.write_line(m.to_string())
 }
-`;
-		await build_and_check_output(input, "generic_enum_trait_ctor_payload", "4\n9", true);
-	});
+`,
+		"generic_enum_trait_ctor_payload",
+		"4\n9",
+		{ raw: true },
+	);
 
 	// A string-field conformer: the mv transfers its (uniformly heap) string
 	// to the box, so the box owns it and no copy is orphaned (LEAK). The case
 	// method returns an int (a string-returning dispatch inside a match has a
 	// separate pre-existing C leak — see FOLLOWUP.md).
-	test("Option<Trait> string-field conformer payload (both backends)", async () => {
-		const input = `
+	batch.test(
+		"Option<Trait> string-field conformer payload (both backends)",
+		`
 import System
 
 trait Counter {
@@ -145,15 +157,18 @@ pub func main = (Init init) {
 		case _ -> "0"
 	})
 }
-`;
-		await build_and_check_output(input, "generic_enum_trait_str_payload", "3\n3", true);
-	});
+`,
+		"generic_enum_trait_str_payload",
+		"3\n3",
+		{ raw: true },
+	);
 
 	// A trait-dispatched `string` method bound in a match case returns an OWNED
 	// heap copy (the conformer's return boundary strdups the literal). The
 	// binding's mv wrapper must free it — it previously leaked on C.
-	test("Option<Trait> string-returning dispatch in a match binding (both backends)", async () => {
-		const input = `
+	batch.test(
+		"Option<Trait> string-returning dispatch in a match binding (both backends)",
+		`
 import System
 
 trait Speaker {
@@ -174,12 +189,15 @@ pub func main = (Init init) {
 		case _ -> "?"
 	})
 }
-`;
-		await build_and_check_output(input, "generic_enum_trait_str_return_match", "spoke", true);
-	});
+`,
+		"generic_enum_trait_str_return_match",
+		"spoke",
+		{ raw: true },
+	);
 
-	test("owned local transfers implicitly and stays sound (both backends)", async () => {
-		const input = `
+	batch.test(
+		"owned local transfers implicitly and stays sound (both backends)",
+		`
 import System
 
 mv struct Box {
@@ -194,9 +212,11 @@ pub func main = (Init init) {
 	var Option<Box> o = Option.some(b)
 	Console.write_line("owned")
 }
-`;
-		await build_and_check_output(input, "generic_enum_class_owned_local", "owned", true);
-	});
+`,
+		"generic_enum_class_owned_local",
+		"owned",
+		{ raw: true },
+	);
 
 	test("borrowed value into a case payload is rejected", () => {
 		const input = `

@@ -4,8 +4,10 @@ import { expect, describe, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("unsafe");
 
 // `unsafe` — the minimal typed-pointer subset that lets core memory
 // primitives be written as plain Nomen (docs/CORE_RAW.md roadmap item 2):
@@ -232,7 +234,7 @@ describe("unsafe semantics (exercised through core)", () => {
 	// These pins cover the language-level shapes through core functions that
 	// build on them.
 
-	test("Buffer-backed container round-trips on both backends", async () => {
+	{
 		const input = `import System
 pub func main = () {
 	var a = [7, 8, 9]
@@ -240,10 +242,16 @@ pub func main = () {
 }
 `;
 		const expected = "789";
-		await build_and_check_output(input, "unsafe_array_roundtrip", expected, true);
-	});
+		batch.test(
+			"Buffer-backed container round-trips on both backends",
+			input,
+			"unsafe_array_roundtrip",
+			expected,
+			{ raw: true },
+		);
+	}
 
-	test("string slot set deep-copies (T_NEEDS_STRDUP constant folds per instantiation)", async () => {
+	{
 		const input = `import System
 pub func main = () {
 	var Array<string> strings = Array<string>.with("aa", 2)
@@ -255,6 +263,12 @@ pub func main = () {
 }
 `;
 		const expected = "cc aa";
-		await build_and_check_output(input, "unsafe_string_slot_set", expected, true);
-	});
+		batch.test(
+			"string slot set deep-copies (T_NEEDS_STRDUP constant folds per instantiation)",
+			input,
+			"unsafe_string_slot_set",
+			expected,
+			{ raw: true },
+		);
+	}
 });

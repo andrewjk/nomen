@@ -5,10 +5,9 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import check_output from "./check_output.ts";
 import { output_batch } from "./output_batch.ts";
-import parse_with_imports, { parse_program } from "./parse_with_imports.ts";
+import parse_with_imports from "./parse_with_imports.ts";
 
 const batch = output_batch("ref_param");
 
@@ -432,8 +431,9 @@ Console.write("\\{p.f}")
 });
 
 describe("local_ref_var", () => {
-	test("local ref var -- field access and assignment", async () => {
-		const input = `
+	batch.test(
+		"local ref var -- field access and assignment",
+		`
 import System
 
 struct Character {
@@ -469,19 +469,15 @@ pub func main = () {
     levelUp(ref glorp, 200)
     Console.write("after:\\{glorp.experience}.\\n")
 }
-`;
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"local_ref1",
-			"1:false!. 2:true!. 3:true!. XP before:0, after:200.\n",
-			true,
-		);
-	});
+`,
+		"local_ref1",
+		"1:false!. 2:true!. 3:true!. XP before:0, after:200.\n",
+		{ raw: true },
+	);
 
-	test("local ref var -- reassignment updates pointer", async () => {
-		const input = `
+	batch.test(
+		"local ref var -- reassignment updates pointer",
+		`
 import System
 
 struct Elephant {
@@ -503,14 +499,15 @@ pub func main = () {
 
     Console.write("A:\\{elephantA.visited} B:\\{elephantB.visited}\\n")
 }
-`;
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "local_ref2", "A B A:true B:true\n", true);
-	});
+`,
+		"local_ref2",
+		"A B A:true B:true\n",
+		{ raw: true },
+	);
 
-	test("local ref var -- passed to function", async () => {
-		const input = `
+	batch.test(
+		"local ref var -- passed to function",
+		`
 import System
 
 struct Point {
@@ -536,11 +533,11 @@ pub func main = () {
     bump(ref current)
     Console.write("b:\\{b.x},\\{b.y}\\n")
 }
-`;
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "local_ref3", "a:6,1 b:11,1\n", true);
-	});
+`,
+		"local_ref3",
+		"a:6,1 b:11,1\n",
+		{ raw: true },
+	);
 });
 
 describe("ref_arg_eval", () => {
@@ -643,9 +640,13 @@ pub func main = () {
 }
 `;
 
-	test("scalar ref method args marshal with & on C (statement + hoisted)", async () => {
-		await build_and_check_output(SRC, "ref_arg_marshal_c", "42 010", true);
-	});
+	batch.test(
+		"scalar ref method args marshal with & on C (statement + hoisted)",
+		SRC,
+		"ref_arg_marshal_c",
+		"42 010",
+		{ raw: true },
+	);
 });
 
 describe("ref_scalar_inferred_copy", () => {

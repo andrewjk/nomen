@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("ctor_field_copy");
 
 // The synthesized copy body no longer hands the shell constructor a raw
 // `self.<field>` borrow for a required nested-copyable-struct field — that
@@ -16,8 +18,9 @@ import build_and_check_output from "./build_and_check_output";
 // semantics (single ownership — no auto-clone).
 
 describe("ctor field seeds and the synthesized copy body", () => {
-	test("mv donor keeps its transfer semantics (audit clean)", async () => {
-		const input = `
+	batch.test(
+		"mv donor keeps its transfer semantics (audit clean)",
+		`
 import System
 
 mv struct Inner {
@@ -35,12 +38,17 @@ pub func main = (Init init) {
 	m.inner.text = "changed"
 	Console.write("m: \\{m.inner.text}\\n")
 }
-`;
-		await build_and_check_output(input, "ctor_field_mv_donor", "m: changed\n", true);
-	});
+`,
+		"ctor_field_mv_donor",
+		"m: changed\n",
+		{ raw: true },
+	);
 
-	test("copy() of a struct with a required struct field is independent (audit clean)", async () => {
-		const input = `
+	// The copy's `inner` seed comes from the body's owned `.copy()` temp,
+	// so mutating m2's field must not touch m's.
+	batch.test(
+		"copy() of a struct with a required struct field is independent (audit clean)",
+		`
 import System
 
 mv struct Inner {
@@ -60,14 +68,15 @@ pub func main = (Init init) {
 	Console.write("m: \\{m.inner.text}\\n")
 	Console.write("m2: \\{m2.inner.text}\\n")
 }
-`;
-		// The copy's `inner` seed comes from the body's owned `.copy()` temp,
-		// so mutating m2's field must not touch m's.
-		await build_and_check_output(input, "ctor_field_copy_body", "m: abc\nm2: xyz\n", true);
-	});
+`,
+		"ctor_field_copy_body",
+		"m: abc\nm2: xyz\n",
+		{ raw: true },
+	);
 
-	test("container field: mv keeps the transfer convention (audit clean)", async () => {
-		const input = `
+	batch.test(
+		"container field: mv keeps the transfer convention (audit clean)",
+		`
 import System
 
 mv struct Holder {
@@ -81,12 +90,16 @@ pub func main = (Init init) {
 	h.items.push("b")
 	Console.write("h: \\{h.items.length} \\{h.items.at_or_panic(0)}\\n")
 }
-`;
-		await build_and_check_output(input, "ctor_field_container", "h: 2 a\n", true);
-	});
+`,
+		"ctor_field_container",
+		"h: 2 a\n",
+		{ raw: true },
+	);
 
-	test("nested in a loop: repeated construction + teardown stays audit clean", async () => {
-		const input = `
+	// "t0".."t7" are 2 chars each: (2 + 2) * 8 = 32
+	batch.test(
+		"nested in a loop: repeated construction + teardown stays audit clean",
+		`
 import System
 
 mv struct Inner {
@@ -111,8 +124,9 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{total}\\n")
 }
-`;
-		// "t0".."t7" are 2 chars each: (2 + 2) * 8 = 32
-		await build_and_check_output(input, "ctor_field_loop", "32\n", true);
-	});
+`,
+		"ctor_field_loop",
+		"32\n",
+		{ raw: true },
+	);
 });

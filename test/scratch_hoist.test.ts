@@ -3,8 +3,10 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_loop_rotate_enabled } from "../src/build_aarch64/asm_loop_rotate";
 import { scratch_hoist_enabled, set_scratch_hoist_enabled } from "../src/build_aarch64/region_pool";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("scratch_hoist");
 
 // These tests slice loops by their structured labels (`.while_N:` …
 // `.end_while_N:`); loop rotation moves the header label to the bottom.
@@ -144,6 +146,10 @@ test("a real call in the inner loop refuses the fallback", () => {
 	expect(loop.body).not.toMatch(/ldr x0, \[x[4-8], x\d+, lsl #3\]/);
 });
 
-test("behavioral: scratch-hoisted nested receivers (both backends)", async () => {
-	await build_and_check_output(NESTED_SHAPE, "scratch_hoist_nested", "10\n", true);
-});
+batch.test(
+	"behavioral: scratch-hoisted nested receivers (both backends)",
+	NESTED_SHAPE,
+	"scratch_hoist_nested",
+	"10\n",
+	{ raw: true },
+);

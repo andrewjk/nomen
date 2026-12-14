@@ -6,7 +6,10 @@ import { set_leaf_general_slots_enabled } from "../src/build_aarch64/asm_leaf_pa
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_store_forward_enabled } from "../src/build_aarch64/asm_store_forward";
 import { set_forwarding_enabled } from "../src/build_aarch64/forward";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("forward");
 
 /**
  * Stage-4 straight-line store-to-load traffic elimination (ASM_PLAN_3):
@@ -167,13 +170,12 @@ pub func main = () {}
 	expect(on).toEqual(off);
 });
 
-test("behavioral: forwarded products stay exact on both shapes", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// (2^32+3)(2^32+7) mod 2^64 = 10*2^32 + 21 = 42949672981 — the carry
-	// paths (p_mc/p_lo_c = 1 shapes... both flags read 0 here) and the
-	// forwarded d_hi/q_hi re-emissions all participate.
-	await build_and_check_output(
-		`
+// (2^32+3)(2^32+7) mod 2^64 = 10*2^32 + 21 = 42949672981 — the carry
+// paths (p_mc/p_lo_c = 1 shapes... both flags read 0 here) and the
+// forwarded d_hi/q_hi re-emissions all participate.
+batch.test(
+	"behavioral: forwarded products stay exact on both shapes",
+	`
 import System
 
 func estimate = (uint64 q, uint64 d, out uint64) {
@@ -206,17 +208,18 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"forward_pipeline",
-		"42949672981\n64424509440\n121932631112635269",
-		true,
-	);
-});
+	"forward_pipeline",
+	"42949672981\n64424509440\n121932631112635269",
+	{ raw: true },
+);
 
-test("behavioral: forwarding survives loop re-execution", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// The div_to inner-loop shape: the forwards re-emit every iteration.
-	await build_and_check_output(
-		`
+// The div_to inner-loop shape: the forwards re-emit every iteration. Alone:
+// a sibling test's `estimate` shares the name, which stops inlining, and the
+// out-of-line aarch64 body miscompiles (FOLLOWUP "aarch64 miscompiles
+// non-inlined small functions").
+batch.test(
+	"behavioral: forwarding survives loop re-execution",
+	`
 import System
 
 func estimate = (uint64 q, uint64 d, out uint64) {
@@ -243,19 +246,17 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"forward_loop_pipeline",
-		"300647710825",
-		true,
-	);
-});
+	"forward_loop_pipeline",
+	"300647710825",
+	{ raw: true, alone: true },
+);
 
-test("behavioral: a window declare sharing a leaf's plain register blocks forwarding", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// `t1 = t + r1` has one read (the `acc` line), but `r1`'s last
-	// pre-forwarding read is `r2`'s initializer, so the planner gives `r3`
-	// the same plain register: forwarding `t + r1` past `r3` read `r3`.
-	await build_and_check_output(
-		`
+// `t1 = t + r1` has one read (the `acc` line), but `r1`'s last
+// pre-forwarding read is `r2`'s initializer, so the planner gives `r3`
+// the same plain register: forwarding `t + r1` past `r3` read `r3`.
+batch.test(
+	"behavioral: a window declare sharing a leaf's plain register blocks forwarding",
+	`
 import System
 
 func run = (int n, out int) {
@@ -281,8 +282,7 @@ pub func main = () {
 	Console.write("\\{run(5)} \\{run(1000)}\\n")
 }
 `,
-		"forward_shared_plain_register",
-		"2830 10063996000\n",
-		true,
-	);
-});
+	"forward_shared_plain_register",
+	"2830 10063996000\n",
+	{ raw: true },
+);

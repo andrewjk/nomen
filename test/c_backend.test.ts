@@ -3,7 +3,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
 
@@ -152,9 +151,13 @@ pub func main = (Init init) {
 		expect(body_of(c_code(), "long big")).not.toContain("NOMEN_UNROLL");
 	});
 
-	test("behavioral: hinted loops compute the same result", async () => {
-		await build_and_check_output(`import System\n${SOURCE}`, "c_unroll_hint", "85 4956\n", true);
-	});
+	batch.test(
+		"behavioral: hinted loops compute the same result",
+		`import System\n${SOURCE}`,
+		"c_unroll_hint",
+		"85 4956\n",
+		{ raw: true },
+	);
 
 	// A variable-stride walk (nsieve's `while j < n; j += i`) gets
 	// NOMEN_NO_INTERLEAVE: with signed induction clang interleaves it and hoists
@@ -193,12 +196,11 @@ pub func main = (Init init) {
 		expect(body_of(code, "long walk").match(/NOMEN_NO_INTERLEAVE/g)?.length).toBe(1);
 	});
 
-	test("behavioral: the no-interleave walk computes the same result", async () => {
-		await build_and_check_output(
-			`import System\n${STRIDE_SOURCE}`,
-			"c_no_interleave_hint",
-			"1\n",
-			true,
-		);
-	});
+	batch.test(
+		"behavioral: the no-interleave walk computes the same result",
+		`import System\n${STRIDE_SOURCE}`,
+		"c_no_interleave_hint",
+		"1\n",
+		{ raw: true },
+	);
 });

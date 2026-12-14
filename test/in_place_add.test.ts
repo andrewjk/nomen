@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("in_place_add");
 
 // The in-place construction guarantee, `add`/`alloc` sibling tranche: the
 // container `add`/`alloc` family takes an owned `mv T value` and stores it
@@ -36,8 +38,9 @@ ${body}
 }
 `;
 
-	test("LinkedList.add moves the produced value into the node slot", async () => {
-		const input = rec_program(`
+	batch.test(
+		"LinkedList.add moves the produced value into the node slot",
+		rec_program(`
 	var l = LinkedList<Rec>()
 	l.add(make(1))
 	l.add(make(2))
@@ -47,12 +50,15 @@ ${body}
 	Console.write(" ")
 	Console.write(l.at_or_panic(2).n.to_string())
 	Console.write("\\n")
-`);
-		await build_and_check_output(input, "inplace_add_linked_list", "3 3\n", true);
-	});
+`),
+		"inplace_add_linked_list",
+		"3 3\n",
+		{ raw: true },
+	);
 
-	test("Map.set's insert path moves the produced value into the value slot", async () => {
-		const input = rec_program(`
+	batch.test(
+		"Map.set's insert path moves the produced value into the value slot",
+		rec_program(`
 	var m = Map<int, Rec>()
 	m.set(1, make(1))
 	m.set(2, make(2))
@@ -60,12 +66,15 @@ ${body}
 	Console.write(" ")
 	Console.write(m.has(2).to_string())
 	Console.write("\\n")
-`);
-		await build_and_check_output(input, "inplace_add_map_insert", "2 true\n", true);
-	});
+`),
+		"inplace_add_map_insert",
+		"2 true\n",
+		{ raw: true },
+	);
 
-	test("string elements keep the deep-copying store (the pair arrives by value)", async () => {
-		const input = `
+	batch.test(
+		"string elements keep the deep-copying store (the pair arrives by value)",
+		`
 import System
 
 func make = (int i, out string) {
@@ -82,11 +91,13 @@ pub func main = (Init init) {
 	m.set(1, make(4))
 	Console.write(s.length.to_string() + " " + l.count.to_string() + " " + m.length.to_string() + "\\n")
 }
-`;
-		await build_and_check_output(input, "inplace_add_strings", "2 1 1\n", true);
-	});
+`,
+		"inplace_add_strings",
+		"2 1 1\n",
+		{ raw: true },
+	);
 
-	test("scalar elements keep the plain store", async () => {
+	{
 		const input = `
 import System
 
@@ -103,18 +114,22 @@ pub func main = (Init init) {
 	Console.write(l.count.to_string() + " " + m.length.to_string() + "\\n")
 }
 `;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c", platform: default_platform() });
-		expect(result.errors ?? []).toEqual([]);
-		const code = result.code ?? "";
-		const add_at = code.indexOf("void LinkedList_int_add(");
-		expect(add_at).toBeGreaterThan(0);
-		const add_body = code.slice(add_at, add_at + 400);
-		expect(add_body).toContain("Buffer_int_store(");
-		expect(add_body).not.toContain("store_take");
-		await build_and_check_output(input, "inplace_add_scalars", "2 1\n", true);
-	});
+		batch.test("scalar elements keep the plain store", input, "inplace_add_scalars", "2 1\n", {
+			raw: true,
+		});
+		test("scalar elements keep the plain store (checks)", () => {
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c", platform: default_platform() });
+			expect(result.errors ?? []).toEqual([]);
+			const code = result.code ?? "";
+			const add_at = code.indexOf("void LinkedList_int_add(");
+			expect(add_at).toBeGreaterThan(0);
+			const add_body = code.slice(add_at, add_at + 400);
+			expect(add_body).toContain("Buffer_int_store(");
+			expect(add_body).not.toContain("store_take");
+		});
+	}
 
 	test("the emitted add/push/store_in_slab bodies take; the string mono copies", async () => {
 		const input = `

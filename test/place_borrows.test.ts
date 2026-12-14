@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_program, parse_raw } from "./parse_with_imports";
 
@@ -259,8 +258,9 @@ describe("borrowed_accessor_return", () => {
 
 	describe("self-rooted borrowed returns", () => {
 		// residual (FOLLOWUP). C runs the same program green ("first second").
-		test("accessor returns a boxed element handle (mutation through it lands)", async () => {
-			const input = `
+		batch.test(
+			"accessor returns a boxed element handle (mutation through it lands)",
+			`
 import System
 
 mv struct Node {
@@ -293,17 +293,18 @@ pub func main = (Init init) {
 	Console.write("\\{ns.node(0).name} \\{ns.node(1).name}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "borrowed_accessor_return", "first second\ndone\n", true);
-		});
+`,
+			"borrowed_accessor_return",
+			"first second\ndone\n",
+			{ raw: true },
+		);
 
-		test("accessor reads through the boxed field", async () => {
-			// The class-era "return the field borrow" accessor has no R shape (a
-			// box-by-value return shares the pointee — rejected); the surviving
-			// form reads through the handle.
-			const input = `
+		// The class-era "return the field borrow" accessor has no R shape (a
+		// box-by-value return shares the pointee — rejected); the surviving
+		// form reads through the handle.
+		batch.test(
+			"accessor reads through the boxed field",
+			`
 import System
 
 mv struct Cell {
@@ -324,11 +325,11 @@ pub func main = (Init init) {
 	Console.write("v=\\{got}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "borrowed_field_return", "v=9\ndone\n", true);
-		});
+`,
+			"borrowed_field_return",
+			"v=9\ndone\n",
+			{ raw: true },
+		);
 
 		test("a mv-field read is still rejected as a return", async () => {
 			const input = `
@@ -519,8 +520,9 @@ describe("force_heap_decl_borrow", () => {
 	// executes. Run without --audit: the invalid free aborts libmalloc (the
 	// regression), and the surrounding shape carries unrelated bounded leaks.
 	describe("force-heap string declarations own their storage", () => {
-		test("borrow-initialized force-heap local is not freed as a borrow", async () => {
-			const input = `
+		batch.test(
+			"borrow-initialized force-heap local is not freed as a borrow",
+			`
 mv struct Attr {
 	mv string value = ""
 }
@@ -548,15 +550,11 @@ while i < box.items.length; i += 1 {
 }
 box.items = mv filtered
 Console.write("count=\\{box.items.length} kept=\\{box.items.at_or_panic(0).value}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"force_heap_decl_borrow",
-				"saw=keep-hello\ncount=1 kept=\n",
-				false,
-				{ audit: false },
-			);
-		});
+`,
+			"force_heap_decl_borrow",
+			"saw=keep-hello\ncount=1 kept=\n",
+			{ audit: false },
+		);
 
 		batch.test(
 			"the assignment-path twin: an unrecorded source never marks the target",

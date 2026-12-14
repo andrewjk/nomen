@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
+
+const batch = output_batch("array_param_varying_lengths");
 
 // A heap `Array<T>` parameter carries its own runtime length (the `Array_<T>`
 // header field), so one parameter must accept varying-length array literals
@@ -56,8 +58,9 @@ pub func main = (Init init) {
 	);
 });
 
-test("Array<string> param runs with varying-length literals", async () => {
-	const input = `
+batch.test(
+	"Array<string> param runs with varying-length literals",
+	`
 import System
 
 ${FUNC}
@@ -68,12 +71,15 @@ pub func main = (Init init) {
 	var b = total_len(["http", "https", "irc", "ircs", "mailto", "xmpp"])
 	Console.write("b=\\{b}\\n")
 }
-`;
-	await build_and_check_output(input, "array_param_varying_lengths", "a=9\nb=26\n", true);
-});
+`,
+	"array_param_varying_lengths",
+	"a=9\nb=26\n",
+	{ raw: true },
+);
 
-test("Array<int> param runs with varying-length literals", async () => {
-	const input = `
+batch.test(
+	"Array<int> param runs with varying-length literals",
+	`
 import System
 
 func total = (Array<int> values, out int) {
@@ -90,9 +96,11 @@ pub func main = (Init init) {
 	var b = total([1, 2, 3, 4])
 	Console.write("b=\\{b}\\n")
 }
-`;
-	await build_and_check_output(input, "array_param_varying_lengths_int", "a=3\nb=10\n", true);
-});
+`,
+	"array_param_varying_lengths_int",
+	"a=3\nb=10\n",
+	{ raw: true },
+);
 
 // A raw `T[]` param given a heap array (no compile-time length) reads the
 // length from the heap header on C, so it can't also take a length-stamped
@@ -202,15 +210,13 @@ pub func main = () {
 
 	describe("a raw array param as an Array<T> argument", () => {
 		for (const arch of ["c", "aarch64"] as const) {
-			test(`xs + xs, xs.add(ys), and forwarding (${arch})`, async () => {
-				await build_and_check_output(
-					SRC,
-					`array_param_operand_${arch}`,
-					"1 2 3 1 2 3 | 1 2 3 4 5 | 7 8 7 8 | 4 5 4 5 | 6",
-					true,
-					{ arches: [arch], audit: true },
-				);
-			});
+			batch.test(
+				`xs + xs, xs.add(ys), and forwarding (${arch})`,
+				SRC,
+				`array_param_operand_${arch}`,
+				"1 2 3 1 2 3 | 1 2 3 4 5 | 7 8 7 8 | 4 5 4 5 | 6",
+				{ raw: true, arches: [arch], audit: true },
+			);
 		}
 	});
 });

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("nullable_array");
 
 const opts = { audit: true, js: true };
 
@@ -9,8 +11,9 @@ const opts = { audit: true, js: true };
 // `is_nullable` on an array type means its ELEMENTS are nullable). A heap
 // array is a pointer, so null is the null pointer.
 describe("nullable arrays", () => {
-	test("declare, store, compare and narrow", async () => {
-		const input = `import System
+	batch.test(
+		"declare, store, compare and narrow",
+		`import System
 pub func main = () {
 	var Array<int>? a = null
 	var Array<string>? s = null
@@ -33,12 +36,15 @@ pub func main = () {
 	}
 	Console.write_line(o)
 }
-`;
-		await build_and_check_output(input, "nullable_array_locals", "true yy null 3 3", true, opts);
-	});
+`,
+		"nullable_array_locals",
+		"true yy null 3 3",
+		{ raw: true, ...opts },
+	);
 
-	test("?? borrows the live array", async () => {
-		const input = `import System
+	batch.test(
+		"?? borrows the live array",
+		`import System
 pub func main = () {
 	var Array<int>? a = null
 	const Array<int> fb = [7, 8]
@@ -48,14 +54,17 @@ pub func main = () {
 	const t2 = a ?? fb
 	Console.write_line("\\{t1.length} \\{n0} \\{(a ?? fb).length} \\{t2.at_or(2, 0)}")
 }
-`;
-		await build_and_check_output(input, "nullable_array_coalesce", "2 4 3 3", true, opts);
-	});
+`,
+		"nullable_array_coalesce",
+		"2 4 3 3",
+		{ raw: true, ...opts },
+	);
 
-	test("a ?? result isn't freed when its function returns", async () => {
-		// The binding borrows the fallback: aarch64's return-path cleanup
-		// freed it (SIGTRAP), and the fallback's own free then ran twice.
-		const input = `import System
+	// The binding borrows the fallback: aarch64's return-path cleanup
+	// freed it (SIGTRAP), and the fallback's own free then ran twice.
+	batch.test(
+		"a ?? result isn't freed when its function returns",
+		`import System
 func pick_length = (Array<int>? a, out int) {
 	const Array<int> t = [5, 6, 7]
 	const pick = a ?? t
@@ -64,12 +73,15 @@ func pick_length = (Array<int>? a, out int) {
 pub func main = () {
 	Console.write_line("\\{pick_length(null)} \\{pick_length([1])}")
 }
-`;
-		await build_and_check_output(input, "nullable_array_coalesce_return", "3 1", true, opts);
-	});
+`,
+		"nullable_array_coalesce_return",
+		"3 1",
+		{ raw: true, ...opts },
+	);
 
-	test("parameters and returns", async () => {
-		const input = `import System
+	batch.test(
+		"parameters and returns",
+		`import System
 func count = (Array<int>? xs, out int) {
 	if xs == null {
 		return -1
@@ -95,12 +107,15 @@ pub func main = () {
 	}
 	Console.write_line(o)
 }
-`;
-		await build_and_check_output(input, "nullable_array_params", "2 -1 3ab none", true, opts);
-	});
+`,
+		"nullable_array_params",
+		"2 -1 3ab none",
+		{ raw: true, ...opts },
+	);
 
-	test("struct fields", async () => {
-		const input = `import System
+	batch.test(
+		"struct fields",
+		`import System
 mv struct Bag {
 	var Array<string>? items
 }
@@ -120,12 +135,15 @@ pub func main = () {
 	}
 	Console.write_line(o)
 }
-`;
-		await build_and_check_output(input, "nullable_array_fields", "true 2 true 3", true, opts);
-	});
+`,
+		"nullable_array_fields",
+		"true 2 true 3",
+		{ raw: true, ...opts },
+	);
 
-	test("nested nullable arrays", async () => {
-		const input = `import System
+	batch.test(
+		"nested nullable arrays",
+		`import System
 pub func main = () {
 	var Array<Array<string>>? g = null
 	var Array<Array<int>>? never = null
@@ -140,12 +158,15 @@ pub func main = () {
 	o = o + " \\{h.length}"
 	Console.write_line(o)
 }
-`;
-		await build_and_check_output(input, "nullable_array_nested", "true true 2 1", true, opts);
-	});
+`,
+		"nullable_array_nested",
+		"true true 2 1",
+		{ raw: true, ...opts },
+	);
 
-	test("at_or_null on a nested array returns a nullable row", async () => {
-		const input = `import System
+	batch.test(
+		"at_or_null on a nested array returns a nullable row",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -174,9 +195,11 @@ pub func main = () {
 	const qy = q.at_or_null(9) ?? [Rec("f")]
 	Console.write_line(o + " \\{z.length} \\{w.length} \\{qy.length}")
 }
-`;
-		await build_and_check_output(input, "nested_at_or_null", "1 none b 2 2 3 1", true, opts);
-	});
+`,
+		"nested_at_or_null",
+		"1 none b 2 2 3 1",
+		{ raw: true, ...opts },
+	);
 
 	test("a nullable array cannot be used as a plain one", () => {
 		const parsed = parse_with_imports(`var Array<int>? a = [1]
@@ -201,8 +224,9 @@ const t = a ?? s`);
 		]);
 	});
 
-	test("?. reads a member of a nullable array", async () => {
-		const input = `import System
+	batch.test(
+		"?. reads a member of a nullable array",
+		`import System
 mv struct Bag {
 	var Array<string>? names
 }
@@ -224,18 +248,15 @@ pub func main = () {
 	o = o + " \\{b.names?.at_or(1, "-") ?? "none"}"
 	Console.write_line(o)
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_array_chain",
-			"-1 -1 true 3 5 false 3 -1 2 0 y",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_array_chain",
+		"-1 -1 true 3 5 false 3 -1 2 0 y",
+		{ raw: true, ...opts },
+	);
 
-	test("?. through a nullable struct to its nullable array field", async () => {
-		const input = `import System
+	batch.test(
+		"?. through a nullable struct to its nullable array field",
+		`import System
 mv struct Bag {
 	var Array<int>? xs
 }
@@ -254,12 +275,15 @@ pub func main = () {
 	}
 	Console.write_line("\\{p?.xs?.length ?? -1} \\{q?.xs?.length ?? -1} \\{r?.xs?.length ?? -1} \\{p?.xs?.at_or(1, 0) ?? -1}")
 }
-`;
-		await build_and_check_output(input, "nullable_array_chain_field", "3 -1 -1 2", true, opts);
-	});
+`,
+		"nullable_array_chain_field",
+		"3 -1 -1 2",
+		{ raw: true, ...opts },
+	);
 
-	test("?. yields owned and borrowed arrays", async () => {
-		const input = `import System
+	batch.test(
+		"?. yields owned and borrowed arrays",
+		`import System
 mv struct Bag {
 	var Array<int>? xs
 }
@@ -294,27 +318,26 @@ pub func main = () {
 	const r1 = g?.at(1)
 	Console.write_line("\\{c0 == null} \\{total(c1)} \\{total(px)} \\{qx == null} \\{r0 == null} \\{total(r1)} \\{total(a?.copy())} \\{total(p?.xs)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_array_chain_arrays",
-			"true 9 6 true true 12 9 6",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_array_chain_arrays",
+		"true 9 6 true true 12 9 6",
+		{ raw: true, ...opts },
+	);
 
-	test("an owned ?. array can be stored", async () => {
-		const input = `import System
+	batch.test(
+		"an owned ?. array can be stored",
+		`import System
 pub func main = () {
 	var Array<int>? a = [1, 2]
 	var Array<int>? y = null
 	y = a?.copy()
 	Console.write_line("\\{y?.length ?? -1}")
 }
-`;
-		await build_and_check_output(input, "nullable_array_chain_store", "2", true, opts);
-	});
+`,
+		"nullable_array_chain_store",
+		"2",
+		{ raw: true, ...opts },
+	);
 
 	test("a borrowed ?. array must be const", () => {
 		const parsed = parse_with_imports(`mv struct Bag {
@@ -330,8 +353,9 @@ var px = p?.xs`);
 
 // Storing into an owned heap `Array<T>` local frees the displaced buffer.
 describe("heap array reassignment", () => {
-	test("copies, with and literals replace the buffer", async () => {
-		const input = `import System
+	batch.test(
+		"copies, with and literals replace the buffer",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -348,12 +372,15 @@ pub func main = () {
 	r = [Rec("b"), Rec("c")]
 	Console.write_line(o + "\\{x.length} \\{x.at_or(3, 0)} \\{r.length}")
 }
-`;
-		await build_and_check_output(input, "heap_array_reassign", "1 3 2 4 7 2", true, opts);
-	});
+`,
+		"heap_array_reassign",
+		"1 3 2 4 7 2",
+		{ raw: true, ...opts },
+	);
 
-	test("mv transfers a buffer into a local", async () => {
-		const input = `import System
+	batch.test(
+		"mv transfers a buffer into a local",
+		`import System
 pub func main = () {
 	var Array<string> x = ["a"]
 	var Array<string> y = ["b", "c"]
@@ -367,9 +394,11 @@ pub func main = () {
 	}
 	Console.write_line(o)
 }
-`;
-		await build_and_check_output(input, "heap_array_mv_reassign", "2 3", true, opts);
-	});
+`,
+		"heap_array_mv_reassign",
+		"2 3",
+		{ raw: true, ...opts },
+	);
 
 	test("storing another array's buffer is rejected", () => {
 		const parsed = parse_with_imports(`var Array<int> x = [1]

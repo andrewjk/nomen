@@ -1,16 +1,18 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("comptime_iterables");
 
 // Compile-time iterables (stage 6): the `#for` iterable surface beyond
 // `META.info(T).fields`. Ranges first — `#for i of 0..16`, exclusive end
 // like the runtime range-for; the binding is an int VALUE referenced as
 // `#i` in expressions and `#{i}` in name templates.
 
-test("comptime ranges drive generated functions and folded expressions", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"comptime ranges drive generated functions and folded expressions",
+	`
 import System
 
 #for i of 0..4 {
@@ -29,12 +31,10 @@ pub func main = () {
 	Console.write_line(slot_0().to_string())
 }
 `,
-		"comptime_range",
-		"3\n200\n0\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_range",
+	"3\n200\n0\n",
+	{ raw: true, js: true },
+);
 
 test("a comptime-constant condition over the range binding folds", () => {
 	const body = `

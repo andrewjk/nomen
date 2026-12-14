@@ -4,8 +4,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports.ts";
+
+const batch = output_batch("indexable");
 
 // The stable-address facts follow declared traits, not the type's name:
 //   - `Indexable<T>`: an element borrow is tracked by its slot, and `set(i)`
@@ -134,9 +136,9 @@ describe("StableIndexable: growing keeps element borrows", () => {
 });
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`StableList.set_or_panic replaces one slot (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`StableList.set_or_panic replaces one slot (${arch})`,
+		`
 import System
 pub func main = () {
 	var xs = StableList<string>()
@@ -146,12 +148,10 @@ pub func main = () {
 	Console.write(xs.at_or_panic(0) + xs.at_or_panic(1))
 }
 `,
-			`stablelist_set_or_panic_${arch}`,
-			"ac",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`stablelist_set_or_panic_${arch}`,
+		"ac",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }
 
 describe("appendable", () => {

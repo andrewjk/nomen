@@ -1,14 +1,15 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("enum_field");
 
 // Ownership of enum-with-string-payload values stored INSIDE structs, on both
 // backends: construction copies the payload into the field, reassignment frees
 // the displaced payload and copies the new one, struct destroy walks enum
 // fields, and the sret boundary takes mv copies on field-read returns.
 
-test("enum field constructed inline and matched through the field", async () => {
-	const input = `
+batch.test(
+	"enum field constructed inline and matched through the field",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -23,12 +24,14 @@ match h.m {
   case .some(v) -> Console.write("got:\\{v}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_field_inline", "got:inline");
-});
+`,
+	"enum_field_inline",
+	"got:inline",
+);
 
-test("enum field reassignment frees the displaced payload", async () => {
-	const input = `
+batch.test(
+	"enum field reassignment frees the displaced payload",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -49,12 +52,14 @@ match h.m {
   case .some(v) -> Console.write(" b:\\{v}")
   case .none -> Console.write(" b:none")
 }
-`;
-	await build_and_check_output(input, "enum_field_reassign", "a:first b:second");
-});
+`,
+	"enum_field_reassign",
+	"a:first b:second",
+);
 
-test("enum field survives a factory return boundary", async () => {
-	const input = `
+batch.test(
+	"enum field survives a factory return boundary",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -74,12 +79,14 @@ match h.m {
   case .some(v) -> Console.write("got:\\{v}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_field_factory", "got:factory");
-});
+`,
+	"enum_field_factory",
+	"got:factory",
+);
 
-test("enum field read returned through the sret boundary", async () => {
-	const input = `
+batch.test(
+	"enum field read returned through the sret boundary",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -97,6 +104,7 @@ match h.get() {
   case .some(v) -> Console.write("got:\\{v}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_field_sret", "got:sret");
-});
+`,
+	"enum_field_sret",
+	"got:sret",
+);

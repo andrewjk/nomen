@@ -5,6 +5,9 @@ import { expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("stack_array_assignment");
 
 // Assigning to a fixed-size array copies the elements (SPEC, "Copies, Moves
 // and Borrows"), on aarch64, C (audit leak-checked) and JS. It used to leave
@@ -104,9 +107,9 @@ test("the lengths must match, and a const array can't be assigned", () => {
 	]);
 });
 
-test("a source with no static length copies when its length is proven", async () => {
-	await build_and_check_output(
-		`${prelude}
+batch.test(
+	"a source with no static length copies when its length is proven",
+	`${prelude}
 func fill = (int[] xs: xs.length == 2, out int) {
 	var b = [0, 0]
 	b = xs
@@ -127,12 +130,10 @@ pub func main = () {
 	Console.write_line("\\{fill(a)} \\{a.at(0)} \\{fill_heap(d)} \\{d.at(1)}")
 }
 `,
-		"stack_array_assignment_unsized",
-		"19 1 48 4\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"stack_array_assignment_unsized",
+	"19 1 48 4\n",
+	{ raw: true, js: true },
+);
 
 test("a source with no static length must have a proven length", () => {
 	const system = get_library(path.resolve("core"));

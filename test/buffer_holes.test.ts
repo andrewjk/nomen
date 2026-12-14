@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("buffer_holes");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -45,14 +47,17 @@ Console.write_line("\\{xs.at_or_panic(0).items.length}")
 `;
 
 describe("residual Buffer holes", () => {
-	test("List of container-holding mv elements is audit-clean (both backends)", async () => {
-		// Every push lowers to store_T on a fresh slot — the new displaced
-		// pass runs (as a guarded no-op on zeroed slot state) on the hot
-		// path; set() lowers to replace_T (the full destroy). Any break in
-		// the pass's register discipline or guard shapes shows up as a
-		// crash, a STALE-FREE, or a LEAK under the audit runtime.
-		await build_and_check_output(HOLDER_PROGRAM, "buffer_holes_holder_list", "1\n");
-	});
+	// Every push lowers to store_T on a fresh slot — the new displaced
+	// pass runs (as a guarded no-op on zeroed slot state) on the hot
+	// path; set() lowers to replace_T (the full destroy). Any break in
+	// the pass's register discipline or guard shapes shows up as a
+	// crash, a STALE-FREE, or a LEAK under the audit runtime.
+	batch.test(
+		"List of container-holding mv elements is audit-clean (both backends)",
+		HOLDER_PROGRAM,
+		"buffer_holes_holder_list",
+		"1\n",
+	);
 
 	test("mv store_T reclaims the displaced slot's containers (C shape)", () => {
 		const parsed = parse_with_imports(HOLDER_PROGRAM);

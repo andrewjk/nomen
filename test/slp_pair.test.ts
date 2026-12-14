@@ -8,6 +8,9 @@ import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
 import { set_slp_pair_enabled } from "../src/build_aarch64/slp_pair";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("slp_pair");
 
 const system_lib = get_library(path.resolve("core"));
 
@@ -178,31 +181,31 @@ pub func main = (Init init) {
 	expect(off).not.toMatch(/faddp/);
 });
 
-test("pair-fused binaries still produce correct output on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// P(1,2,3), P(4,5,6), P(7,8,9), P(10,11,12); dt = 0.5 — one full
-	// advance-like pass, then ps.at(1) reads back (4.75, 5.75). Both
-	// backends must agree (the C backend is untouched by this pass).
-	await build_and_check_output(PAIR_PROGRAM, "slp_pair_behavior", "4.75\n5.75\n", true);
-});
+// P(1,2,3), P(4,5,6), P(7,8,9), P(10,11,12); dt = 0.5 — one full
+// advance-like pass, then ps.at(1) reads back (4.75, 5.75). Both
+// backends must agree (the C backend is untouched by this pass).
+batch.test(
+	"pair-fused binaries still produce correct output on both backends",
+	PAIR_PROGRAM,
+	"slp_pair_behavior",
+	"4.75\n5.75\n",
+	{ raw: true },
+);
 
-test("a real call in a nested loop disables pairs (foreign-sqrt nbody receipt)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// nbody with Math.sqrt swapped for Math.log: log is a real foreign
-	// (`bl`), so both of advance's loops go scalar. Pre-fix, the outer
-	// (vx,vy) lane pair still formed while the inner loop emitted scalar
-	// `fsub d10` updates — zeroing vy's high lane mid-flight — and
-	// aarch64 printed `2.630423` for the second energy instead of
-	// `-0.359333` (C correct throughout). Pairs only form in call-free
-	// scopes now, so both backends agree.
-	const source = read_bench_source("nbody").replaceAll("Math.sqrt", "Math.log");
-	await build_and_check_output(
-		source,
-		"slp_pair_nested_call",
-		"-0.402863690\n-0.359333406\n",
-		true,
-	);
-});
+// nbody with Math.sqrt swapped for Math.log: log is a real foreign
+// (`bl`), so both of advance's loops go scalar. Pre-fix, the outer
+// (vx,vy) lane pair still formed while the inner loop emitted scalar
+// `fsub d10` updates — zeroing vy's high lane mid-flight — and
+// aarch64 printed `2.630423` for the second energy instead of
+// `-0.359333` (C correct throughout). Pairs only form in call-free
+// scopes now, so both backends agree.
+batch.test(
+	"a real call in a nested loop disables pairs (foreign-sqrt nbody receipt)",
+	read_bench_source("nbody").replaceAll("Math.sqrt", "Math.log"),
+	"slp_pair_nested_call",
+	"-0.402863690\n-0.359333406\n",
+	{ raw: true },
+);
 
 test("scalar float field RMW skips the spill and x0 protocol", () => {
 	// The odd axis of a field-RMW group (no pair partner) — rhs builds

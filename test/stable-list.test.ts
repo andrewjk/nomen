@@ -4,7 +4,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("stable_list");
@@ -79,8 +78,13 @@ Console.write("\\{a.length} \\{b.length}")
 });
 
 describe("StableList borrows survive push", () => {
-	test("a #destroy-over-handle element read survives 40 pushes, destroyed once", async () => {
-		const input = `
+	// The read is a pure borrow (the slot keeps sole ownership). Growth
+	// reallocs the slot array mid-loop; the borrow holds the slot's bytes,
+	// so it stays valid. At scope exit the list destroys every slot once —
+	// 41 D's, and none for `r` itself.
+	batch.test(
+		"a #destroy-over-handle element read survives 40 pushes, destroyed once",
+		`
 mv struct Res {
 	var uint64 handle
 
@@ -97,16 +101,16 @@ while k < 40; k += 1 {
 	items.push(Res(k + 1))
 }
 Console.write("\\{r.handle}!")
-`;
-		// The read is a pure borrow (the slot keeps sole ownership). Growth
-		// reallocs the slot array mid-loop; the borrow holds the slot's bytes,
-		// so it stays valid. At scope exit the list destroys every slot once —
-		// 41 D's, and none for `r` itself.
-		await build_and_check_output(input, "stable_list_own_survives_push", "7!" + "D".repeat(41));
-	});
+`,
+		"stable_list_own_survives_push",
+		"7!" + "D".repeat(41),
+	);
 
-	test("a Box element mutated through a borrow keeps the mutation after pushes", async () => {
-		const input = `
+	// The Goose demo shape: the borrow holds the heap instance's pointer,
+	// so the write lands in the instance even after 99 pushes.
+	batch.test(
+		"a Box element mutated through a borrow keeps the mutation after pushes",
+		`
 mv struct Widget {
 	var int weight = 0
 }
@@ -120,11 +124,10 @@ while i < 100; i += 1 {
 }
 first.weight = 99
 Console.write("\\{first.weight}!")
-`;
-		// The Goose demo shape: the borrow holds the heap instance's pointer,
-		// so the write lands in the instance even after 99 pushes.
-		await build_and_check_output(input, "stable_list_box_mutate_after_pushes", "99!");
-	});
+`,
+		"stable_list_box_mutate_after_pushes",
+		"99!",
+	);
 
 	test("push while an element borrow is live checks clean", () => {
 		const errs = errors(`
@@ -153,8 +156,12 @@ pub func main = () {
 });
 
 describe("StableList v2 — chunked storage, interior addresses", () => {
-	test("a slot alias (ref T x = sl.at(i)) survives pushes and writes through", async () => {
-		const input = `
+	// The interior-address borrow: `ref Cell c` binds the SLOT itself,
+	// the push exemption keeps it alive across 40 pushes, and the write
+	// lands in the list (the slot address never moves).
+	batch.test(
+		"a slot alias (ref T x = sl.at(i)) survives pushes and writes through",
+		`
 mv struct Cell {
 	var int value
 }
@@ -170,15 +177,18 @@ if cells.length > 0 {
 	c.value = 99
 }
 Console.write("\\{cells.at_or_panic(0).value}!")
-`;
-		// The interior-address borrow: `ref Cell c` binds the SLOT itself,
-		// the push exemption keeps it alive across 40 pushes, and the write
-		// lands in the list (the slot address never moves).
-		await build_and_check_output(input, "stable_list_slot_alias_write", "99!");
-	});
+`,
+		"stable_list_slot_alias_write",
+		"99!",
+	);
 
-	test("300 elements across a chunk boundary destroy exactly once", async () => {
-		const input = `
+	// 300 elements = chunk 0 (256) + one directory chunk (44 filled).
+	// Chunk 0 is reclaimed by the field destroy (constructed-slot guard),
+	// the directory chunk through the cap=filled view — every element
+	// destroyed exactly once, no uninitialized-slot walks.
+	batch.test(
+		"300 elements across a chunk boundary destroy exactly once",
+		`
 mv struct Res {
 	var uint64 handle
 
@@ -195,13 +205,10 @@ while k < 299; k += 1 {
 	items.push(Res(k + 1))
 }
 Console.write("\\{r.handle}!")
-`;
-		// 300 elements = chunk 0 (256) + one directory chunk (44 filled).
-		// Chunk 0 is reclaimed by the field destroy (constructed-slot guard),
-		// the directory chunk through the cap=filled view — every element
-		// destroyed exactly once, no uninitialized-slot walks.
-		await build_and_check_output(input, "stable_list_multichunk_destroy", "7!" + "D".repeat(300));
-	});
+`,
+		"stable_list_multichunk_destroy",
+		"7!" + "D".repeat(300),
+	);
 
 	batch.test(
 		"strings across a chunk boundary iterate and read",
@@ -452,9 +459,9 @@ pub func main = () {
 	});
 
 	for (const arch of ["c", "aarch64"] as const) {
-		test(`copyable elements get their own copies (${arch})`, async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			`copyable elements get their own copies (${arch})`,
+			`import System
 mv struct Tag {
 	mv name = "x".copy()
 	mv xs = List<string>()
@@ -472,11 +479,9 @@ pub func main = () {
 	}
 }
 `,
-				`stable_list_copy_owned_${arch}`,
-				"1 hello 1",
-				true,
-				{ arches: [arch], audit: true },
-			);
-		});
+			`stable_list_copy_owned_${arch}`,
+			"1 hello 1",
+			{ raw: true, arches: [arch], audit: true },
+		);
 	}
 });

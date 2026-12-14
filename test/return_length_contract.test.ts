@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("return_length_contract");
 
 // A call's result length comes from its `out.length == …` contract,
 // evaluated over the operands' literal lengths — not from the method's name.
@@ -68,9 +70,9 @@ describe("result length from the return contract", () => {
 	});
 
 	for (const arch of ["c", "aarch64"] as const) {
-		test(`a free function's sized result runs (${arch})`, async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			`a free function's sized result runs (${arch})`,
+			`import System
 ${TWICE}
 pub func main = () {
 	var a = [1, 2, 3]
@@ -78,11 +80,9 @@ pub func main = () {
 	Console.write("\\{c.at(5)} \\{c.length} \\{five().at(4)} \\{Twice().of(a).at(4)}")
 }
 `,
-				`return_length_contract_${arch}`,
-				"3 6 7 2",
-				true,
-				{ arches: [arch], audit: true },
-			);
-		});
+			`return_length_contract_${arch}`,
+			"3 6 7 2",
+			{ raw: true, arches: [arch], audit: true },
+		);
 	}
 });

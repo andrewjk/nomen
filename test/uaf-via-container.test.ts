@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("uaf_via_container");
 
 // Generic containers now take `mv T value` on push/add/set. When T is a class,
 // the caller's variable is invalidated — ownership transfers into the container.
@@ -9,8 +11,14 @@ import parse_with_imports from "./parse_with_imports";
 // container holds it, even if the original variable's scope has ended.
 
 describe("container ownership via mv", () => {
-	test("class stored in list survives owner scope exit", async () => {
-		const input = `
+	// With mv, `a` is invalidated — its anchor is skipped at scope exit.
+	// The Animal survives in the list's buffer. pop() returns a valid pointer.
+	// The container's destroy reclaims stored elements (the old
+	// "container-stored values leak" limitation is closed — the audit
+	// runtime would fail this test with `LEAK:` otherwise).
+	batch.test(
+		"class stored in list survives owner scope exit",
+		`
 mv struct Animal { var char letter }
 var List<Animal> list = List<Animal>()
 if true {
@@ -19,14 +27,10 @@ if true {
 }
 var Animal dead = list.pop()
 Console.write("got: \\{dead.letter}\\n")
-`;
-		// With mv, `a` is invalidated — its anchor is skipped at scope exit.
-		// The Animal survives in the list's buffer. pop() returns a valid pointer.
-		// The container's destroy reclaims stored elements (the old
-		// "container-stored values leak" limitation is closed — the audit
-		// runtime would fail this test with `LEAK:` otherwise).
-		await build_and_check_output(input, "uaf_container_scope", "got: Z\n");
-	});
+`,
+		"uaf_container_scope",
+		"got: Z\n",
+	);
 
 	test("same class in two lists requires explicit ownership", async () => {
 		const input = `
@@ -48,11 +52,7 @@ Console.write("\\{x.letter} \\{y.letter}\\n")
 		expect(parsed.errors[0].message).toContain("used after mv");
 	});
 
-	test("cross-container element pushes are sound copies (R)", async () => {
-		// Class-era, `l2.push(l1.at(0))` shared the instance pointer — both
-		// lists freed it (SIGABRT). Post-R an `.at()` read of a mv
-		// element is a DEEP COPY, so each list owns independent elements and
-		// the shared-ownership hazard cannot arise.
+	{
 		const input = `
 mv struct Animal { var char letter }
 var List<Animal> l1 = List<Animal>()
@@ -62,10 +62,21 @@ l2.push(l1.at_or_panic(0))
 var Animal x = l2.pop()
 Console.write("\\{x.letter}\\n")
 `;
-		const parsed = parse_with_imports(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input + "\n", "uaf_cross_container_copy", "X\n");
-	});
+		batch.test(
+			"cross-container element pushes are sound copies (R)",
+			input + "\n",
+			"uaf_cross_container_copy",
+			"X\n",
+		);
+		test("cross-container element pushes are sound copies (R) (checks)", () => {
+			// Class-era, `l2.push(l1.at(0))` shared the instance pointer — both
+			// lists freed it (SIGABRT). Post-R an `.at()` read of a mv
+			// element is a DEEP COPY, so each list owns independent elements and
+			// the shared-ownership hazard cannot arise.
+			const parsed = parse_with_imports(input);
+			expect(parsed.errors).toEqual([]);
+		});
+	}
 
 	test("an element copy moved into another container is sound", async () => {
 		// Same family, via a local: the `.at()` copy is OWNED, so moving it

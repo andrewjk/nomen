@@ -1,7 +1,9 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("type_scoping");
 
 /**
  * Same-named type declarations in different scopes (and same-named nested vs
@@ -12,7 +14,7 @@ import { parse_raw } from "./parse_with_imports";
  * references outside resolve to the top-level type.
  */
 
-test("sibling nested structs with the same name resolve per scope", async () => {
+{
 	const src = `
 import System
 
@@ -44,11 +46,19 @@ pub func main = (Init init) {
 	Console.write("\\{f()}\\{g()}\\{top.b}\\n")
 }
 `;
-	expect(parse_raw(src).errors).toEqual([]);
-	await build_and_check_output(src, "type_scoping_structs", "20402\n", true);
-});
+	batch.test(
+		"sibling nested structs with the same name resolve per scope",
+		src,
+		"type_scoping_structs",
+		"20402\n",
+		{ raw: true },
+	);
+	test("sibling nested structs with the same name resolve per scope (checks)", () => {
+		expect(parse_raw(src).errors).toEqual([]);
+	});
+}
 
-test("nested generic type and List of the top-level struct do not collide", async () => {
+{
 	const src = `
 import System
 
@@ -70,11 +80,19 @@ pub func main = (Init init) {
 	Console.write("\\{use()}\\{boxes.length}\\{Box().n}\\n")
 }
 `;
-	expect(parse_raw(src).errors).toEqual([]);
-	await build_and_check_output(src, "type_scoping_generic", "4217\n", true);
-});
+	batch.test(
+		"nested generic type and List of the top-level struct do not collide",
+		src,
+		"type_scoping_generic",
+		"4217\n",
+		{ raw: true },
+	);
+	test("nested generic type and List of the top-level struct do not collide (checks)", () => {
+		expect(parse_raw(src).errors).toEqual([]);
+	});
+}
 
-test("sibling nested bitsets with the same name resolve per scope", async () => {
+{
 	const src = `
 import System
 
@@ -101,11 +119,19 @@ pub func main = (Init init) {
 	Console.write("\\{f()}-\\{g()}\\n")
 }
 `;
-	expect(parse_raw(src).errors).toEqual([]);
-	await build_and_check_output(src, "type_scoping_bitsets", "false-true\n", true);
-});
+	batch.test(
+		"sibling nested bitsets with the same name resolve per scope",
+		src,
+		"type_scoping_bitsets",
+		"false-true\n",
+		{ raw: true },
+	);
+	test("sibling nested bitsets with the same name resolve per scope (checks)", () => {
+		expect(parse_raw(src).errors).toEqual([]);
+	});
+}
 
-test("sibling nested enums with the same name resolve per scope", async () => {
+{
 	const src = `
 import System
 
@@ -137,6 +163,14 @@ pub func main = (Init init) {
 	Console.write("\\{f()}-\\{g()}\\n")
 }
 `;
-	expect(parse_raw(src).errors).toEqual([]);
-	await build_and_check_output(src, "type_scoping_enums", "green-yellow\n", true);
-});
+	batch.test(
+		"sibling nested enums with the same name resolve per scope",
+		src,
+		"type_scoping_enums",
+		"green-yellow\n",
+		{ raw: true },
+	);
+	test("sibling nested enums with the same name resolve per scope (checks)", () => {
+		expect(parse_raw(src).errors).toEqual([]);
+	});
+}

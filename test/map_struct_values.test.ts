@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("map_struct_values");
 
 // A Map whose value type is a user `mv struct` used to poison every
 // `<Struct>(...)` constructor call in the program: Map's variadic-pairs
@@ -51,8 +53,9 @@ pub func main = (Init init) {
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("scalar- and string-field values set, get, and destroy soundly", async () => {
-		const input = `
+	batch.test(
+		"scalar- and string-field values set, get, and destroy soundly",
+		`
 import System
 
 mv struct Config {
@@ -66,12 +69,15 @@ pub func main = (Init init) {
 	var Config c = m.get_or_panic("k")
 	Console.write("\\{c.name},\\{c.n} \\{m.length}")
 }
-`;
-		await build_and_check_output(input, "map_struct_values_set_get", "hello,7 1", true);
-	});
+`,
+		"map_struct_values_set_get",
+		"hello,7 1",
+		{ raw: true },
+	);
 
-	test("nested struct values (the swap synthesizes nested empties)", async () => {
-		const input = `
+	batch.test(
+		"nested struct values (the swap synthesizes nested empties)",
+		`
 import System
 
 mv struct Point {
@@ -90,12 +96,15 @@ pub func main = (Init init) {
 	var Outer o = m.get_or_panic("o")
 	Console.write("\\{o.p.x},\\{o.p.y} \\{o.tag}")
 }
-`;
-		await build_and_check_output(input, "map_struct_values_nested", "1,2 42", true);
-	});
+`,
+		"map_struct_values_nested",
+		"1,2 42",
+		{ raw: true },
+	);
 
-	test("variadic pairs constructor with struct values", async () => {
-		const input = `
+	batch.test(
+		"variadic pairs constructor with struct values",
+		`
 import System
 
 mv struct Point {
@@ -108,12 +117,15 @@ pub func main = (Init init) {
 	var Point pa = m.get_or_panic("a")
 	Console.write("\\{pa.x},\\{pa.y} \\{m.length}")
 }
-`;
-		await build_and_check_output(input, "map_struct_values_pairs_ctor", "5,6 1", true);
-	});
+`,
+		"map_struct_values_pairs_ctor",
+		"5,6 1",
+		{ raw: true },
+	);
 
-	test("mixed field kinds: bool, char, float, nullable Box, enum", async () => {
-		const input = `
+	batch.test(
+		"mixed field kinds: bool, char, float, nullable Box, enum",
+		`
 import System
 
 enum Color {
@@ -153,14 +165,11 @@ pub func main = (Init init) {
 		Console.write(" \\{held.n}")
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"map_struct_values_mixed_kinds",
-			"true x 1.5 ok true deep 3",
-			true,
-		);
-	});
+`,
+		"map_struct_values_mixed_kinds",
+		"true x 1.5 ok true deep 3",
+		{ raw: true },
+	);
 
 	test("a struct with no synthesizable empty value declares inertly", () => {
 		// A required non-nullable Box parameter has no zero literal — the
@@ -184,11 +193,12 @@ pub func main = (Init init) {
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("required-Box struct values set, get, and destroy soundly", async () => {
-		// The zeroed-slot swap must leave every moved-from pair slot holding
-		// NULL heap words — the audit run catches a leak, double-free, or
-		// stale free of the boxes on both backends.
-		const input = `
+	// The zeroed-slot swap must leave every moved-from pair slot holding
+	// NULL heap words — the audit run catches a leak, double-free, or
+	// stale free of the boxes on both backends.
+	batch.test(
+		"required-Box struct values set, get, and destroy soundly",
+		`
 import System
 
 mv struct Holds {
@@ -204,15 +214,18 @@ pub func main = (Init init) {
 	ref Holds hb = m.get_or_panic("b")
 	Console.write("\\{ha.b},\\{ha.n} \\{hb.b},\\{hb.n} \\{m.length}")
 }
-`;
-		await build_and_check_output(input, "map_struct_values_required_box", "7,5 9,2 2", true);
-	});
+`,
+		"map_struct_values_required_box",
+		"7,5 9,2 2",
+		{ raw: true },
+	);
 
-	test("nested struct whose field struct itself has no empty value", async () => {
-		// Wrap's required Holds parameter is itself unconstructible-empty, so
-		// BOTH levels swap in zeroed slots (a zeroed Wrap zero-fills its
-		// Holds field, whose zeroed Box word is NULL).
-		const input = `
+	// Wrap's required Holds parameter is itself unconstructible-empty, so
+	// BOTH levels swap in zeroed slots (a zeroed Wrap zero-fills its
+	// Holds field, whose zeroed Box word is NULL).
+	batch.test(
+		"nested struct whose field struct itself has no empty value",
+		`
 import System
 
 mv struct Holds {
@@ -231,18 +244,23 @@ pub func main = (Init init) {
 	ref Wrap v = w.get_or_panic("k")
 	Console.write("\\{v.h.b},\\{v.h.n},\\{v.tag}")
 }
-`;
-		await build_and_check_output(input, "map_struct_values_nested_required_box", "4,1,t", true);
-	});
+`,
+		"map_struct_values_nested_required_box",
+		"4,1,t",
+		{ raw: true },
+	);
 
-	test("plain get owning reads are sound: carrier and binding (both backends)", async () => {
-		// `get` sat outside the borrow-accessor family, so a `map.get(k)`
-		// receiver carrier took the generic owning-struct teardown and freed
-		// the slot's aliased string fields (stale frees at the map's
-		// teardown), and a `var v = m.get(k)` binding missed the B1 strdup
-		// repair its get_or sibling got. Audit on: every load's deep-copied
-		// container and strdup'd binding string released exactly once.
-		const input = `
+	// `get` sat outside the borrow-accessor family, so a `map.get(k)`
+	// receiver carrier took the generic owning-struct teardown and freed
+	// the slot's aliased string fields (stale frees at the map's
+	// teardown), and a `var v = m.get(k)` binding missed the B1 strdup
+	// repair its get_or sibling got. Audit on: every load's deep-copied
+	// container and strdup'd binding string released exactly once.
+	// 0 + 2 + 14 + 20 = 36 (pop is LIFO); r.name = r2; the SLOT's tags
+	// still own [0, 0] (the carrier's pop hit its own deep copy) → 0.
+	batch.test(
+		"plain get owning reads are sound: carrier and binding (both backends)",
+		`
 import System
 
 mv struct Rec {
@@ -268,9 +286,9 @@ pub func main = (Init init) {
 	acc = acc + r.n + r.tags.pop()
 	Console.write("\\{acc},\\{r.name},\\{m.get(0).tags.pop()}")
 }
-`;
-		// 0 + 2 + 14 + 20 = 36 (pop is LIFO); r.name = r2; the SLOT's tags
-		// still own [0, 0] (the carrier's pop hit its own deep copy) → 0.
-		await build_and_check_output(input, "map_struct_values_plain_get", "36,r2,0", true);
-	});
+`,
+		"map_struct_values_plain_get",
+		"36,r2,0",
+		{ raw: true },
+	);
 });

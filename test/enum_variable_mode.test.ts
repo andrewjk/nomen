@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("enum_variable_mode");
 
 // Variable-mode enums (PERF_PLAN item 13, GOOSE #6): a case-qualified type
 // spelling `Enum.case` (`Res.ok`) names the variable-mode form of the enum —
@@ -17,8 +19,9 @@ import { parse_raw } from "./parse_with_imports";
 // the enum machinery (match, ==, containers, ownership) applies verbatim.
 
 describe("enum variable mode: runtime", () => {
-	test("int payload round-trips through a case-typed local", async () => {
-		const input = `
+	batch.test(
+		"int payload round-trips through a case-typed local",
+		`
 import System
 
 mv enum Res {
@@ -34,12 +37,15 @@ pub func main = (Init init) {
 	}
 	Console.write("total=" + total.to_string())
 }
-`;
-		await build_and_check_output(input, "enum_vm_int_roundtrip", "total=42", true);
-	});
+`,
+		"enum_vm_int_roundtrip",
+		"total=42",
+		{ raw: true },
+	);
 
-	test("shorthand construction spelling takes the same lowering", async () => {
-		const input = `
+	batch.test(
+		"shorthand construction spelling takes the same lowering",
+		`
 import System
 
 mv enum Res {
@@ -53,12 +59,15 @@ pub func main = (Init init) {
 		case .ok(c) { Console.write(c.to_string()) }
 	}
 }
-`;
-		await build_and_check_output(input, "enum_vm_shorthand", "7", true);
-	});
+`,
+		"enum_vm_shorthand",
+		"7",
+		{ raw: true },
+	);
 
-	test("string payload: construct, match, reassign same case — audit clean", async () => {
-		const input = `
+	batch.test(
+		"string payload: construct, match, reassign same case — audit clean",
+		`
 import System
 
 mv enum Res {
@@ -73,12 +82,15 @@ pub func main = (Init init) {
 		case .ok(t) { Console.write(t) }
 	}
 }
-`;
-		await build_and_check_output(input, "enum_vm_string_replace", "second", true);
-	});
+`,
+		"enum_vm_string_replace",
+		"second",
+		{ raw: true },
+	);
 
-	test("case-typed List: push, read sweep, pop", async () => {
-		const input = `
+	batch.test(
+		"case-typed List: push, read sweep, pop",
+		`
 import System
 
 mv enum Item {
@@ -107,12 +119,15 @@ pub func main = (Init init) {
 	}
 	Console.write("sum=" + sum.to_string())
 }
-`;
-		await build_and_check_output(input, "enum_vm_list", "sum=0", true);
-	});
+`,
+		"enum_vm_list",
+		"sum=0",
+		{ raw: true },
+	);
 
-	test("case-typed List of string payloads: copy independence — audit clean", async () => {
-		const input = `
+	batch.test(
+		"case-typed List of string payloads: copy independence — audit clean",
+		`
 import System
 
 mv enum Note {
@@ -137,12 +152,15 @@ pub func main = (Init init) {
 	}
 	Console.write(got)
 }
-`;
-		await build_and_check_output(input, "enum_vm_list_strings", "alpha-beta", true);
-	});
+`,
+		"enum_vm_list_strings",
+		"alpha-beta",
+		{ raw: true },
+	);
 
-	test("zero-payload case mono is a single tag word", async () => {
-		const input = `
+	batch.test(
+		"zero-payload case mono is a single tag word",
+		`
 import System
 
 enum Shape {
@@ -163,12 +181,15 @@ pub func main = (Init init) {
 	}
 	Console.write("area=" + area.to_string())
 }
-`;
-		await build_and_check_output(input, "enum_vm_zero_payload", "area=82", true);
-	});
+`,
+		"enum_vm_zero_payload",
+		"area=82",
+		{ raw: true },
+	);
 
-	test("== on two case-mono values", async () => {
-		const input = `
+	batch.test(
+		"== on two case-mono values",
+		`
 import System
 
 enum Flag {
@@ -190,12 +211,15 @@ pub func main = (Init init) {
 		Console.write("-eq")
 	}
 }
-`;
-		await build_and_check_output(input, "enum_vm_eq", "eq-eq", true);
-	});
+`,
+		"enum_vm_eq",
+		"eq-eq",
+		{ raw: true },
+	);
 
-	test("struct field of case-mono type", async () => {
-		const input = `
+	batch.test(
+		"struct field of case-mono type",
+		`
 import System
 
 mv enum Res {
@@ -217,12 +241,15 @@ pub func main = (Init init) {
 	}
 	Console.write("total=" + total.to_string())
 }
-`;
-		await build_and_check_output(input, "enum_vm_struct_field", "total=33", true);
-	});
+`,
+		"enum_vm_struct_field",
+		"total=33",
+		{ raw: true },
+	);
 
-	test("case-mono param and return", async () => {
-		const input = `
+	batch.test(
+		"case-mono param and return",
+		`
 import System
 
 mv enum Res {
@@ -245,14 +272,17 @@ pub func main = (Init init) {
 		case .ok(c) { Console.write(c.to_string()) }
 	}
 }
-`;
-		await build_and_check_output(input, "enum_vm_param_return", "42", true);
-	});
+`,
+		"enum_vm_param_return",
+		"42",
+		{ raw: true },
+	);
 });
 
 describe("enum variable mode: case types over generic enums (remainder 13(2))", () => {
-	test("Option<int>.some: construct, match, == — audit clean", async () => {
-		const input = `
+	batch.test(
+		"Option<int>.some: construct, match, == — audit clean",
+		`
 import System
 
 pub enum Option<T> {
@@ -275,12 +305,15 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{total} \\{o == .some(4)} \\{n == .none}")
 }
-`;
-		await build_and_check_output(input, "enum_gen_case_option_int", "8 true true", true);
-	});
+`,
+		"enum_gen_case_option_int",
+		"8 true true",
+		{ raw: true },
+	);
 
-	test("Result<int, string>.ok with an mv string payload — audit clean", async () => {
-		const input = `
+	batch.test(
+		"Result<int, string>.ok with an mv string payload — audit clean",
+		`
 import System
 
 pub checked enum Result<T, E> {
@@ -309,12 +342,15 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{total}")
 }
-`;
-		await build_and_check_output(input, "enum_gen_case_result_mv", "2211", true);
-	});
+`,
+		"enum_gen_case_result_mv",
+		"2211",
+		{ raw: true },
+	);
 
-	test("case-mono construction through the explicit access spelling", async () => {
-		const input = `
+	batch.test(
+		"case-mono construction through the explicit access spelling",
+		`
 import System
 
 pub enum Option<T> {
@@ -330,9 +366,11 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{v + 1}")
 }
-`;
-		await build_and_check_output(input, "enum_gen_case_access_spelling", "42", true);
-	});
+`,
+		"enum_gen_case_access_spelling",
+		"42",
+		{ raw: true },
+	);
 
 	test("the case mono over a mono keeps the base tag (C tag typedef)", () => {
 		// `some` is declaration index 1 in the generic — the case mono's
@@ -360,12 +398,13 @@ pub func main = (Init init) {
 });
 
 describe("enum variable mode: base↔case conversions (remainder 13(3))", () => {
-	test("case → base conversion: declaration and assignment — audit clean", async () => {
-		// PERF_PLAN item 13(3), widening half: a case-mono value's layout
-		// (tag + its payload) is a byte-prefix of the parent enum's, so the
-		// conversion copies the case-size prefix into the base slot; the
-		// displaced payload frees run tag-guarded on the parent layout.
-		const input = `
+	// PERF_PLAN item 13(3), widening half: a case-mono value's layout
+	// (tag + its payload) is a byte-prefix of the parent enum's, so the
+	// conversion copies the case-size prefix into the base slot; the
+	// displaced payload frees run tag-guarded on the parent layout.
+	batch.test(
+		"case → base conversion: declaration and assignment — audit clean",
+		`
 import System
 
 mv enum Res {
@@ -394,9 +433,11 @@ func main_body = (out int) {
 pub func main = (Init init) {
 	Console.write("\\{main_body()}")
 }
-`;
-		await build_and_check_output(input, "enum_case_to_base_conv", "0 70", true);
-	});
+`,
+		"enum_case_to_base_conv",
+		"0 70",
+		{ raw: true },
+	);
 
 	test("an implicit base → case assignment stays a type error (the checked cast is the surface)", () => {
 		const input = `
@@ -424,14 +465,15 @@ pub func main = (Init init) {
 		expect(errors[0].message).toContain("Type mismatch");
 	});
 
-	test("checked cast `r as Res.ok` with the matching variant — audit clean", async () => {
-		// PERF_PLAN item 13(3), the narrowing half: an EXPLICIT checked cast —
-		// a runtime tag comparison plus panic on variant mismatch (the
-		// `_or_panic` philosophy; there is no implicit base→case conversion).
-		// COPY semantics: the result is an independent value, the source
-		// keeps ownership. The cast rides the `as` machinery: the target
-		// `Res.ok` is a real type (the case mono).
-		const input = `
+	// PERF_PLAN item 13(3), the narrowing half: an EXPLICIT checked cast —
+	// a runtime tag comparison plus panic on variant mismatch (the
+	// `_or_panic` philosophy; there is no implicit base→case conversion).
+	// COPY semantics: the result is an independent value, the source
+	// keeps ownership. The cast rides the `as` machinery: the target
+	// `Res.ok` is a real type (the case mono).
+	batch.test(
+		"checked cast `r as Res.ok` with the matching variant — audit clean",
+		`
 import System
 
 mv enum Res {
@@ -452,9 +494,11 @@ func main_body = (out int) {
 pub func main = (Init init) {
 	Console.write("\\{main_body()}")
 }
-`;
-		await build_and_check_output(input, "enum_case_cast_narrow_ok", "7", true);
-	});
+`,
+		"enum_case_cast_narrow_ok",
+		"7",
+		{ raw: true },
+	);
 
 	test("checked cast with a different variant panics with the message", async () => {
 		const input = `
@@ -502,8 +546,9 @@ pub func main = (Init init) {
 		}
 	});
 
-	test("widening cast `case_val as Res` — sound, no check — audit clean", async () => {
-		const input = `
+	batch.test(
+		"widening cast `case_val as Res` — sound, no check — audit clean",
+		`
 import System
 
 mv enum Res {
@@ -525,17 +570,20 @@ func main_body = (out int) {
 pub func main = (Init init) {
 	Console.write("\\{main_body()}")
 }
-`;
-		await build_and_check_output(input, "enum_case_cast_widen", "50", true);
-	});
+`,
+		"enum_case_cast_widen",
+		"50",
+		{ raw: true },
+	);
 
-	test("checked cast copies: reassigning the original leaves the result unaffected — audit clean", async () => {
-		// Copy semantics receipt: the cast result deep-copies the payloads
-		// (the `<Mono>_copy` story), so the displaced-payload free at the
-		// original's reassignment can never strand the result — with a
-		// shared-bytes lowering this run would free the result's payload
-		// out from under it (the auditor reports the stale free).
-		const input = `
+	// Copy semantics receipt: the cast result deep-copies the payloads
+	// (the `<Mono>_copy` story), so the displaced-payload free at the
+	// original's reassignment can never strand the result — with a
+	// shared-bytes lowering this run would free the result's payload
+	// out from under it (the auditor reports the stale free).
+	batch.test(
+		"checked cast copies: reassigning the original leaves the result unaffected — audit clean",
+		`
 import System
 
 mv enum Note {
@@ -562,9 +610,11 @@ func main_body = (out int) {
 pub func main = (Init init) {
 	Console.write("\\{main_body()}")
 }
-`;
-		await build_and_check_output(input, "enum_case_cast_copy_independence", "first-second", true);
-	});
+`,
+		"enum_case_cast_copy_independence",
+		"first-second",
+		{ raw: true },
+	);
 
 	test("checked cast on a non-copyable payload enum is rejected (use match)", () => {
 		// A trait payload is an owned instance pointer the copy cannot

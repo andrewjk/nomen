@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("view_elements_param");
 
 const opts = { audit: true, js: true };
 
@@ -9,8 +11,9 @@ const opts = { audit: true, js: true };
 // (what `words.slice(a, b)` yields); plain `view string` stays a view of one
 // string's chars.
 describe("view parameters of string elements", () => {
-	test("view string[] and view Array<string>", async () => {
-		const input = `import System
+	batch.test(
+		"view string[] and view Array<string>",
+		`import System
 func count = (view string[] words, out int) {
 	var t = 0
 	for w of words {
@@ -30,9 +33,11 @@ pub func main = () {
 	var Array<string> heap = Array<string>("x" + "yz", "w")
 	Console.write_line("\\{count(words.slice(0, 2))} \\{first(words.slice(1, 3))} \\{count(heap.slice(0, 2))}")
 }
-`;
-		await build_and_check_output(input, "view_elements_param", "5 ccc 6", true, opts);
-	});
+`,
+		"view_elements_param",
+		"5 ccc 6",
+		{ raw: true, ...opts },
+	);
 
 	test("a view of chars is not a view string[]", () => {
 		const parsed = parse_with_imports(`func f = (view string[] v, out int) {
@@ -64,8 +69,9 @@ const n = f("abc")`);
 		]);
 	});
 
-	test("view int[] is view int, and view int[][] views rows", async () => {
-		const input = `import System
+	batch.test(
+		"view int[] is view int, and view int[][] views rows",
+		`import System
 func g = (view int[] v, out int) {
 	var t = 0
 	for x of v {
@@ -88,7 +94,9 @@ pub func main = () {
 	const grid = [[1, 2], [3], [4, 5, 6]]
 	Console.write_line("\\{g(ints.slice(0, 2))} \\{h(ints.slice(1, 3))} \\{k(grid.slice(0, 2))}")
 }
-`;
-		await build_and_check_output(input, "view_elements_param_ints", "3 5 3", true, opts);
-	});
+`,
+		"view_elements_param_ints",
+		"3 5 3",
+		{ raw: true, ...opts },
+	);
 });

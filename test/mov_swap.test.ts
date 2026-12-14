@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -255,7 +254,10 @@ func maybe = (bool flip, out int) {
 Console.write_line("\\{arrays(4)} \\{lists()} \\{strings()} \\{maybe(true)} \\{maybe(false)}")
 `;
 
-	test("swapping owners through a mv temporary frees each buffer once", async () => {
-		await build_and_check_output(SOURCE, "mv_swap", "21 21 ba 21 12\n");
-	});
+	batch.test(
+		"swapping owners through a mv temporary frees each buffer once",
+		SOURCE,
+		"mv_swap",
+		"21 21 ba 21 12\n",
+	);
 });

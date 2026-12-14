@@ -1,7 +1,6 @@
 import { describe, test, expect } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
@@ -308,9 +307,12 @@ var State s = State()
 v.visit(ref s)
 Console.write("\\{s.v}")
 `;
-	test("mutation through the dispatched ref param lands in the caller's local", async () => {
-		await build_and_check_output(trait_input, "trait_ref_class_local_arg_a64", "1");
-	});
+	batch.test(
+		"mutation through the dispatched ref param lands in the caller's local",
+		trait_input,
+		"trait_ref_class_local_arg_a64",
+		"1",
+	);
 
 	batch.test(
 		"reassignment through the dispatched ref param propagates",

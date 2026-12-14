@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 
 const batch = output_batch("lambda_assignment");
@@ -85,7 +84,7 @@ describe("inferred_lambda_local", () => {
 	// `const func (int, out int) d = ...` spelling. It used to be anonymous with
 	// no signature, so calling it failed with "Function not found", in a block
 	// or at function scope.
-	test("self-typed lambda locals are callable", async () => {
+	{
 		const input = `import System
 
 func id = (int x, out int) => x
@@ -106,17 +105,22 @@ pub func main = () {
 	}
 }
 `;
-		await build_and_check_output(input, "inferred_lambda_local", "2 11 4 6 13 6", true, {
-			audit: true,
-			js: true,
+		batch.test(
+			"self-typed lambda locals are callable",
+			input,
+			"inferred_lambda_local",
+			"2 11 4 6 13 6",
+			{ raw: true, audit: true, js: true },
+		);
+		test("self-typed lambda locals are callable (checks)", () => {
+			expect(true).toBe(true);
 		});
-		expect(true).toBe(true);
-	});
+	}
 
 	// A capture-free lambda bound to a `var` used to become a plain function, so
 	// reassigning the `var` failed with "Unknown variable". A reassigned one is
 	// now a func value like a capturing one.
-	test("a capture-free lambda var can be reassigned", async () => {
+	{
 		const input = `import System
 
 func id = (int x, out int) => x
@@ -140,10 +144,15 @@ pub func main = () {
 	Console.write("\\{t(4)} \\{k(3)}")
 }
 `;
-		await build_and_check_output(input, "lambda_var_reassign", "4 3 8 8 6", true, {
-			audit: true,
-			js: true,
+		batch.test(
+			"a capture-free lambda var can be reassigned",
+			input,
+			"lambda_var_reassign",
+			"4 3 8 8 6",
+			{ raw: true, audit: true, js: true },
+		);
+		test("a capture-free lambda var can be reassigned (checks)", () => {
+			expect(true).toBe(true);
 		});
-		expect(true).toBe(true);
-	});
+	}
 });

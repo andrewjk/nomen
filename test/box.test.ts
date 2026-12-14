@@ -5,7 +5,6 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import check_output from "./check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import { parse_raw } from "./parse_with_imports.ts";
@@ -379,9 +378,9 @@ describe("box_infer_expected_mono", () => {
 	// be a container's bound element mono (`Box_int` — a `List<Box<int>>`'s
 	// `mv T value` parameter), not only a spelled `Box<int>`.
 
-	test("Box(…) infers from a container's element type", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"Box(…) infers from a container's element type",
+		`
 import System
 
 mv struct P {
@@ -400,12 +399,10 @@ pub func main = (Init init) {
 	Console.write("\\{l.at_or_panic(0)} \\{l.at_or_panic(1)} \\{ps.at_or_panic(0).name} \\{f}\\n")
 }
 `,
-			"box_infer_expected_mono",
-			"2 3 pq 0\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"box_infer_expected_mono",
+		"2 3 pq 0\n",
+		{ raw: true, js: true },
+	);
 
 	test("Box(…) with no expected type still asks for its type argument", () => {
 		const system = get_library(path.resolve("core"));
@@ -720,9 +717,9 @@ describe("list_box_elements", () => {
 	// leak-checked) and JS. A struct with a `List<Box<T>>` field gets a
 	// synthesized `copy()` that does the same.
 
-	test("List<Box<T>>.copy() clones the boxes", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"List<Box<T>>.copy() clones the boxes",
+		`
 import System
 
 mv struct P {
@@ -749,16 +746,14 @@ pub func main = (Init init) {
 	Console.write("\\{c.length}\\n")
 }
 `,
-			"list_box_elements_copy",
-			"a1:1 b2:2 zz:11 zz:12 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"list_box_elements_copy",
+		"a1:1 b2:2 zz:11 zz:12 2\n",
+		{ raw: true, js: true },
+	);
 
-	test("List<Box<int>>.copy() with set on the source", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"List<Box<int>>.copy() with set on the source",
+		`
 import System
 
 pub func main = (Init init) {
@@ -771,16 +766,14 @@ pub func main = (Init init) {
 	Console.write("\\{l.at_or_panic(0)} \\{l.at_or_panic(1)} \\{c.at_or_panic(0)} \\{c.at_or_panic(1)}\\n")
 }
 `,
-			"list_box_elements_int",
-			"5 7 5 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"list_box_elements_int",
+		"5 7 5 2\n",
+		{ raw: true, js: true },
+	);
 
-	test("a struct with a List<Box<T>> field gets copy()", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a struct with a List<Box<T>> field gets copy()",
+		`
 import System
 
 mv struct P {
@@ -810,12 +803,10 @@ pub func main = (Init init) {
 	Console.write("\\n")
 }
 `,
-			"list_box_elements_struct",
-			"a1:1 b2:2 q:0 b2:9 \n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"list_box_elements_struct",
+		"a1:1 b2:2 q:0 b2:9 \n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("trait_box_no_audit", () => {
@@ -826,8 +817,12 @@ describe("trait_box_no_audit", () => {
 	// The emission is plain `malloc(` now (wrap_c_allocators rewrites it under
 	// audit); this test pins the non-audit shape on the C backend.
 	describe("trait-typed mv parameter (C backend, no audit)", () => {
-		test("boxes the conformer without the audit runtime", { timeout: 120000 }, async () => {
-			const input = `
+		// build_and_check_output builds both architectures; the audit flag
+		// off is the regression's target (the C box previously referenced
+		// the audit wrapper with no declaration).
+		batch.test(
+			"boxes the conformer without the audit runtime",
+			`
 import System
 
 pub trait Shape {
@@ -852,14 +847,11 @@ pub func main = (Init init) {
 	sq.side = 3.0
 	Console.write_line(report(mv sq))
 }
-`;
-			// build_and_check_output builds both architectures; the audit flag
-			// off is the regression's target (the C box previously referenced
-			// the audit wrapper with no declaration).
-			await build_and_check_output(input, "trait_box_no_audit", "area 9", true, {
-				audit: false,
-			});
-		});
+`,
+			"trait_box_no_audit",
+			"area 9",
+			{ raw: true, audit: false, timeout: 120000 },
+		);
 	});
 
 	// aarch64 used to yield the ADDRESS of the Result's payload slot for a
@@ -958,9 +950,13 @@ pub func main = () {
 		}
 	});
 
-	test("behavioral: in-place boxed calls build the same trees (both backends)", async () => {
-		await build_and_check_output(TREE, "box_call_in_place", "15 7", true);
-	});
+	batch.test(
+		"behavioral: in-place boxed calls build the same trees (both backends)",
+		TREE,
+		"box_call_in_place",
+		"15 7",
+		{ raw: true },
+	);
 
 	batch.test(
 		"behavioral: a boxed call result with owned strings frees once",

@@ -8,8 +8,10 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions.ts";
 import { validate_stack_balance } from "../src/build_aarch64/lift_asm.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("nested_main_emission");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -91,21 +93,23 @@ pub func main = () {
 	assemble("arm64", result.code as string);
 });
 
-test("a nested pub func main compiles and runs on both backends (single entry)", async () => {
-	// The full-program-pasted-into-the-harness shape: the C backend used to
-	// emit `int main()` twice (the nested main at its declaration point plus
-	// the wrapper's) — clang rejects the redefinition. The nested main is an
-	// ordinary function (`main_main`) on both backends; the wrapper main is
-	// the entry, so its (empty) body runs.
-	const input = `
+// The full-program-pasted-into-the-harness shape: the C backend used to
+// emit `int main()` twice (the nested main at its declaration point plus
+// the wrapper's) — clang rejects the redefinition. The nested main is an
+// ordinary function (`main_main`) on both backends; the wrapper main is
+// the entry, so its (empty) body runs.
+batch.test(
+	"a nested pub func main compiles and runs on both backends (single entry)",
+	`
 pub func main = () {
 	var e = 1
 	if e < 0 { return }
 	Console.write("\\{e}\\n")
 }
-`;
-	await build_and_check_output(input, "nested_main_emission", "");
-});
+`,
+	"nested_main_emission",
+	"",
+);
 
 describe("nested_function_splice", () => {
 	// A function declared inside another function's body emits under its
@@ -137,7 +141,11 @@ pub func main = () {
 		expect(result.code).not.toMatch(/^bl main_add3$/m);
 	});
 
-	test("a spliced nested free function computes the same result", async () => {
-		await build_and_check_output(NESTED, "nested_function_splice", "25\n", true, { js: true });
-	});
+	batch.test(
+		"a spliced nested free function computes the same result",
+		NESTED,
+		"nested_function_splice",
+		"25\n",
+		{ raw: true, js: true },
+	);
 });

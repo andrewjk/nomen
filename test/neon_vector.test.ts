@@ -9,7 +9,10 @@ import {
 } from "../src/build_aarch64/neon_emit";
 import { resident_nest_enabled, set_resident_nest_enabled } from "../src/build_aarch64/neon_plan";
 import { cached_compile } from "./build_cache";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("neon_vector");
 
 /**
  * Phase 4 NEON auto-vectorization tranche 1 (ASM_PLAN): elementwise float
@@ -297,10 +300,9 @@ pub func main = () {}
 `);
 });
 
-test("behavioral: elementwise vector loop prints exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: elementwise vector loop prints exact results",
+	`
 import System
 
 func scale_into = (ref Buffer<float> a, ref Buffer<float> b, int n) {
@@ -330,16 +332,18 @@ pub func main = (Init init) {
 	}
 }
 `,
-		"neon_vector_elementwise",
-		"1.0 2.0 3.0 4.0 5.0 6.0 7.0 ",
-		true,
-	);
-});
+	"neon_vector_elementwise",
+	"1.0 2.0 3.0 4.0 5.0 6.0 7.0 ",
+	{ raw: true },
+);
 
-test("behavioral: fill loop vectorized on both buffers prints exact values", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(INIT_LOOP, "neon_vector_fill", "1.0 1.0 1.0", true);
-});
+batch.test(
+	"behavioral: fill loop vectorized on both buffers prints exact values",
+	INIT_LOOP,
+	"neon_vector_fill",
+	"1.0 1.0 1.0",
+	{ raw: true },
+);
 
 // --- Tranche 2: unroll-by-2, for-range, int/uint32 element kinds, threshold --
 
@@ -503,13 +507,12 @@ pub func main = () {
 `);
 });
 
-test("behavioral: unrolled vector loop handles every remainder size", async () => {
-	// a[i] = i * 0.5; b[i] = a[i] * 2 + 1 = i + 1. n=9 exercises one full
-	// double-group (elements 0..3), a partial second (4..7) and a tail
-	// element (8).
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// a[i] = i * 0.5; b[i] = a[i] * 2 + 1 = i + 1. n=9 exercises one full
+// double-group (elements 0..3), a partial second (4..7) and a tail
+// element (8).
+batch.test(
+	"behavioral: unrolled vector loop handles every remainder size",
+	`
 import System
 func scale_into = (ref Buffer<float> a, ref Buffer<float> b, int n) {
 	if n <= a.cap && n <= b.cap {
@@ -539,16 +542,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-		"neon_vector_unroll_edges",
-		"1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 ",
-		true,
-	);
-});
+	"neon_vector_unroll_edges",
+	"1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 ",
+	{ raw: true },
+);
 
-test("behavioral: int buffer vector loop prints exact values", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: int buffer vector loop prints exact values",
+	`
 import System
 func scale_into = (ref Buffer<int> a, ref Buffer<int> b, int n) {
 	if n <= a.cap && n <= b.cap {
@@ -579,16 +580,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-		"neon_vector_int",
-		"4 6 8 10 12 14 16 18 20 ",
-		true,
-	);
-});
+	"neon_vector_int",
+	"4 6 8 10 12 14 16 18 20 ",
+	{ raw: true },
+);
 
-test("behavioral: for-range vector loop prints exact values", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: for-range vector loop prints exact values",
+	`
 import System
 
 func fill = (ref Buffer<float> u, int n) {
@@ -611,11 +610,10 @@ pub func main = (Init init) {
 	}
 }
 `,
-		"neon_vector_range",
-		"1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 ",
-		true,
-	);
-});
+	"neon_vector_range",
+	"1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 ",
+	{ raw: true },
+);
 
 // --- Tranche 3: float reductions behind the fast_math opt-in -----------------
 
@@ -784,13 +782,12 @@ pub func main = () {}
 	}
 });
 
-test("behavioral: vectorized reductions print exact dyadic results", async () => {
-	// Dyadic values (halves/quarters) sum exactly in f64, so reassociation
-	// cannot change the printed output; n=9 (vector+tail) and n=1 (tail
-	// only, vector accumulator still horizontally combined) both covered.
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// Dyadic values (halves/quarters) sum exactly in f64, so reassociation
+// cannot change the printed output; n=9 (vector+tail) and n=1 (tail
+// only, vector accumulator still horizontally combined) both covered.
+batch.test(
+	"behavioral: vectorized reductions print exact dyadic results",
+	`
 import System
 
 func dot = (ref Buffer<float> a, ref Buffer<float> b, int n, out float) {
@@ -836,12 +833,10 @@ pub func main = () {
 	}
 }
 `,
-		"neon_vector_reduction",
-		"1.125 6.75 0.125 0.75",
-		true,
-		{ fast_math: true },
-	);
-});
+	"neon_vector_reduction",
+	"1.125 6.75 0.125 0.75",
+	{ raw: true, fast_math: true },
+);
 
 // --- Tranche 4: integer reductions (bit-exact, no opt-in) --------------------
 
@@ -920,13 +915,12 @@ pub func main = () {}
 	expect(code).not.toContain(".Lneon_");
 });
 
-test("behavioral: int reductions are exact (negatives, range-for, tail, wrap)", async () => {
-	// total(9) sums (i-4)*1e6 → 0 (negatives included); range_sum rides the
-	// range-for reduction; total(1) is tail-only; the uint32 sum wraps mod
-	// 2^32: 9 × (2^32 - 1000) ≡ 2^32 - 9009 = 4294958287.
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// total(9) sums (i-4)*1e6 → 0 (negatives included); range_sum rides the
+// range-for reduction; total(1) is tail-only; the uint32 sum wraps mod
+// 2^32: 9 × (2^32 - 1000) ≡ 2^32 - 9009 = 4294958287.
+batch.test(
+	"behavioral: int reductions are exact (negatives, range-for, tail, wrap)",
+	`
 import System
 
 func total = (ref Buffer<int> a, int n, out int) {
@@ -980,11 +974,10 @@ pub func main = () {
 	}
 }
 `,
-		"neon_vector_int_reduction",
-		"0 0 -4000000 4294958287",
-		true,
-	);
-});
+	"neon_vector_int_reduction",
+	"0 0 -4000000 4294958287",
+	{ raw: true },
+);
 
 // --- Tranche 5: loop-invariant path bounds (`while i < a.cap`) ---------------
 
@@ -1036,10 +1029,9 @@ pub func main = () {}
 `);
 });
 
-test("behavioral: guard-free capacity-bound loops print exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: guard-free capacity-bound loops print exact results",
+	`
 import System
 
 func fill = (ref Buffer<float> a) {
@@ -1086,11 +1078,10 @@ pub func main = () {
 	}
 }
 `,
-		"neon_vector_cap_bound",
-		"100.0 100.5 101.0 101.5 102.0 102.5 103.0 103.5 104.0 1 3 5 7 9 11 13 15 17 ",
-		true,
-	);
-});
+	"neon_vector_cap_bound",
+	"100.0 100.5 101.0 101.5 102.0 102.5 103.0 103.5 104.0 1 3 5 7 9 11 13 15 17 ",
+	{ raw: true },
+);
 
 // ── Shifted reads (`load_T(i + c)`, c >= 1 literal) ────────────────────────
 // The per-element event-order rule: scalar iteration k reads base+k+c before
@@ -1136,15 +1127,17 @@ test("shifted read (+1 literal) plans a vector loop", () => {
 	expect(code).toContain("sub x0, x0, #1");
 });
 
-test("shifted copy behavior matches the scalar reference on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// Oracle: buf = [1,4,...,190] (64 elems); shift-left by 1 -> [4,...,190,190];
-	// sum = sum(3k+1, k=1..63) + 190 = 6301.
-	await build_and_check_output(SHIFT1, "neon_shift1", "6301\n", true);
-});
+// Oracle: buf = [1,4,...,190] (64 elems); shift-left by 1 -> [4,...,190,190];
+// sum = sum(3k+1, k=1..63) + 190 = 6301.
+batch.test(
+	"shifted copy behavior matches the scalar reference on both backends",
+	SHIFT1,
+	"neon_shift1",
+	"6301\n",
+	{ raw: true },
+);
 
-test("max shift shrinks the trip limit (multi-shift loop, both backends)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
+{
 	const src = `
 import System
 
@@ -1171,16 +1164,24 @@ pub func main = (Init init) {
 	Console.write_line(sum.to_string())
 }
 `;
-	const code = compile_aarch64(src);
-	expect(code).toContain(".Lneon_");
-	// Two distinct shifted pointers (shifts 1 and 3 -> +8 and +24 bytes),
-	// materialized onto x15-x17 in first-appearance order.
-	expect(code).toMatch(/add x1[567], x\d+, #8\n/);
-	expect(code).toMatch(/add x1[567], x\d+, #24\n/);
-	// Oracle (grow_int rounds cap to 1024): buf[k]=k+5; buf[j]=buf[j+3]+buf[j+1]
-	// for j in 0..1020; sum = 1008977 (scalar reference verified identically).
-	await build_and_check_output(src, "neon_shift_multi", "1008977\n", true);
-});
+	batch.test(
+		"max shift shrinks the trip limit (multi-shift loop, both backends)",
+		src,
+		"neon_shift_multi",
+		"1008977\n",
+		{ raw: true },
+	);
+	test("max shift shrinks the trip limit (multi-shift loop, both backends) (checks)", () => {
+		const code = compile_aarch64(src);
+		expect(code).toContain(".Lneon_");
+		// Two distinct shifted pointers (shifts 1 and 3 -> +8 and +24 bytes),
+		// materialized onto x15-x17 in first-appearance order.
+		expect(code).toMatch(/add x1[567], x\d+, #8\n/);
+		expect(code).toMatch(/add x1[567], x\d+, #24\n/);
+		// Oracle (grow_int rounds cap to 1024): buf[k]=k+5; buf[j]=buf[j+3]+buf[j+1]
+		// for j in 0..1020; sum = 1008977 (scalar reference verified identically).
+	});
+}
 
 test("negative shift refuses (same-group fresh write)", () => {
 	const src = `
@@ -1258,12 +1259,15 @@ test("byte (+1 shifted read) plans a .16b vector loop", () => {
 	expect(code).toMatch(/ldr q0, \[x1[567], x\d+, lsl #4\]/);
 });
 
-test("byte copy behavior matches the scalar reference on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// Oracle (cap = 1024): buf[k] = k%251+1 everywhere; shift-left 1; the
-	// sum over the first 1000 slots = 125753 (scalar reference identical).
-	await build_and_check_output(BYTE_SHIFT, "neon_byte_shift", "125753", true);
-});
+// Oracle (cap = 1024): buf[k] = k%251+1 everywhere; shift-left 1; the
+// sum over the first 1000 slots = 125753 (scalar reference identical).
+batch.test(
+	"byte copy behavior matches the scalar reference on both backends",
+	BYTE_SHIFT,
+	"neon_byte_shift",
+	"125753",
+	{ raw: true },
+);
 
 test("byte reduction refuses (no 16-lane horizontal combine)", () => {
 	const src = `
@@ -1415,10 +1419,9 @@ test("fast_math plans keep the counted loop (no peel under contraction)", () => 
 	expect(body).not.toContain("mov x10, #4");
 });
 
-test("behavioral: peel matches scalar across trip regimes (5 / 8 / 20)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: peel matches scalar across trip regimes (5 / 8 / 20)",
+	`
 import System
 
 func step = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci, int lanes) {
@@ -1471,15 +1474,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-		"neon_peel_kernel",
-		[
-			"0.0,1.125,-1.265625 0.375,1.125,-1.125 0.75,1.125,-0.703125 1.125,1.125,0.0 1.5,1.125,0.984375 ",
-			"0.0,1.125,-1.265625 0.375,1.125,-1.125 0.75,1.125,-0.703125 1.125,1.125,0.0 1.5,1.125,0.984375 1.875,1.125,2.25 2.25,1.125,3.796875 2.625,1.125,5.625 ",
-			"0.0,1.125,-1.265625 0.375,1.125,-1.125 0.75,1.125,-0.703125 1.125,1.125,0.0 1.5,1.125,0.984375 1.875,1.125,2.25 2.25,1.125,3.796875 2.625,1.125,5.625 3.0,1.125,7.734375 3.375,1.125,10.125 3.75,1.125,12.796875 4.125,1.125,15.75 4.5,1.125,18.984375 4.875,1.125,22.5 5.25,1.125,26.296875 5.625,1.125,30.375 6.0,1.125,34.734375 6.375,1.125,39.375 6.75,1.125,44.296875 7.125,1.125,49.5 ",
-		].join("\n") + "\n",
-		true,
-	);
-});
+	"neon_peel_kernel",
+	[
+		"0.0,1.125,-1.265625 0.375,1.125,-1.125 0.75,1.125,-0.703125 1.125,1.125,0.0 1.5,1.125,0.984375 ",
+		"0.0,1.125,-1.265625 0.375,1.125,-1.125 0.75,1.125,-0.703125 1.125,1.125,0.0 1.5,1.125,0.984375 1.875,1.125,2.25 2.25,1.125,3.796875 2.625,1.125,5.625 ",
+		"0.0,1.125,-1.265625 0.375,1.125,-1.125 0.75,1.125,-0.703125 1.125,1.125,0.0 1.5,1.125,0.984375 1.875,1.125,2.25 2.25,1.125,3.796875 2.625,1.125,5.625 3.0,1.125,7.734375 3.375,1.125,10.125 3.75,1.125,12.796875 4.125,1.125,15.75 4.5,1.125,18.984375 4.875,1.125,22.5 5.25,1.125,26.296875 5.625,1.125,30.375 6.0,1.125,34.734375 6.375,1.125,39.375 6.75,1.125,44.296875 7.125,1.125,49.5 ",
+	].join("\n") + "\n",
+	{ raw: true },
+);
 
 test("a literal bound that the peel covers drops the counted loop", () => {
 	// mandelbrot's 8-lane kernel: with `l < 8` the 4-group peel IS the
@@ -1586,15 +1588,13 @@ test("resident splats stay in the loop when its body does more than count", () =
 	expect(resident_loop(body)).toContain("dup v9.2d");
 });
 
-test("behavioral: resident kernel prints exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		RESIDENT_KERNEL + RESIDENT_MAIN,
-		"neon_resident_kernel",
-		"-1.1875,0.75 -0.62109375,0.71875 -0.25,0.5 -0.12109375,0.28125 -0.1875,0.25 -0.30859375,0.59375 -0.25,1.5 0.31640625,3.15625 ",
-		true,
-	);
-});
+batch.test(
+	"behavioral: resident kernel prints exact results",
+	RESIDENT_KERNEL + RESIDENT_MAIN,
+	"neon_resident_kernel",
+	"-1.1875,0.75 -0.62109375,0.71875 -0.25,0.5 -0.12109375,0.28125 -0.1875,0.25 -0.30859375,0.59375 -0.25,1.5 0.31640625,3.15625 ",
+	{ raw: true },
+);
 
 // --- Min/max reductions: the direction follows the accumulator's side ---
 
@@ -1716,15 +1716,13 @@ test("min/max reductions read the direction from the accumulator's side", () => 
 	}
 });
 
-test("behavioral: every min/max spelling prints exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		MIN_MAX_SPELLINGS,
-		"neon_min_max_spellings",
-		"1 1 1 1\n3 3 1 1\n",
-		true,
-	);
-});
+batch.test(
+	"behavioral: every min/max spelling prints exact results",
+	MIN_MAX_SPELLINGS,
+	"neon_min_max_spellings",
+	"1 1 1 1\n3 3 1 1\n",
+	{ raw: true },
+);
 
 // --- Resident nest: the lane state stays in v16-v31 across the block loop ---
 
@@ -1892,12 +1890,10 @@ test("resident nest refuses outer bodies that could touch the lane registers", (
 	}
 });
 
-test("behavioral: resident nest syncs memory on every exit", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		RESIDENT_NEST + RESIDENT_NEST_MAIN,
-		"neon_resident_nest",
-		"100: 1.0,3.0,-8.0 1.390625,3.25,-8.628662109375 1.8125,3.5,-8.96484375 2.265625,3.75,-8.929443359375 2.75,4.0,-8.4375 3.265625,4.25,-7.398193359375 3.8125,4.5,-5.71484375 4.390625,4.75,-3.284912109375\n200: -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 42.0,0.0,1764.0\n3: -0.36026002044461125,0.0364742741109324,0.12845690965883227 -0.33209263256473404,0.05660116734848032,0.10708182445856478 -0.29661133619040425,0.07050220773760266,0.08300772346078093 -0.25657970814565934,0.08009885008439885,0.059417320847268716 -0.2136053037600677,0.08727271406636392,0.038010699173921476 -0.16832321831716873,0.09369922595934962,0.01955316087926799 -0.12058367055711078,0.10078772625340082,0.0043822558416953625 -0.06966627697883841,0.10969570299137185,-0.007179757106679036\n2: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n0: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n",
-		true,
-	);
-});
+batch.test(
+	"behavioral: resident nest syncs memory on every exit",
+	RESIDENT_NEST + RESIDENT_NEST_MAIN,
+	"neon_resident_nest",
+	"100: 1.0,3.0,-8.0 1.390625,3.25,-8.628662109375 1.8125,3.5,-8.96484375 2.265625,3.75,-8.929443359375 2.75,4.0,-8.4375 3.265625,4.25,-7.398193359375 3.8125,4.5,-5.71484375 4.390625,4.75,-3.284912109375\n200: -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 42.0,0.0,1764.0\n3: -0.36026002044461125,0.0364742741109324,0.12845690965883227 -0.33209263256473404,0.05660116734848032,0.10708182445856478 -0.29661133619040425,0.07050220773760266,0.08300772346078093 -0.25657970814565934,0.08009885008439885,0.059417320847268716 -0.2136053037600677,0.08727271406636392,0.038010699173921476 -0.16832321831716873,0.09369922595934962,0.01955316087926799 -0.12058367055711078,0.10078772625340082,0.0043822558416953625 -0.06966627697883841,0.10969570299137185,-0.007179757106679036\n2: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n0: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n",
+	{ raw: true },
+);

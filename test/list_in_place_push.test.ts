@@ -2,8 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build";
 import { set_leaf_call_inline_enabled } from "../src/build_aarch64/asm_leaf_call_inline";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("list_in_place_push");
 
 // The in-place construction guarantee, container-push tranche:
 // `items.push(parse(line))` constructs the parsed record directly into the
@@ -13,8 +15,9 @@ import parse_with_imports, { parse_raw } from "./parse_with_imports";
 // hoisted lowering; both spellings converge on the same semantics.
 
 describe("in-place push: string elements", () => {
-	test("push of a call result reads back", async () => {
-		const input = `
+	batch.test(
+		"push of a call result reads back",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -27,12 +30,16 @@ pub func main = (Init init) {
 	items.push(fake_parse("y"))
 	Console.write("\\{items.pop()}\\{items.pop()}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_string_readback", "yx", true);
-	});
+`,
+		"inplace_push_string_readback",
+		"yx",
+		{ raw: true },
+	);
 
-	test("push across the growth boundary", async () => {
-		const input = `
+	// LIFO pops appended: 11, 10, …, 0.
+	batch.test(
+		"push across the growth boundary",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -51,13 +58,18 @@ pub func main = (Init init) {
 	}
 	Console.write(s)
 }
-`;
-		// LIFO pops appended: 11, 10, …, 0.
-		await build_and_check_output(input, "inplace_push_growth", "11109876543210", true);
-	});
+`,
+		"inplace_push_growth",
+		"11109876543210",
+		{ raw: true },
+	);
 
-	test("named donor converges on the in-place lowering", async () => {
-		const input = `
+	// The donor form with a single adjacent use gets the SAME in-place
+	// lowering as the direct form: the declaration constructs into the
+	// slot and the push is just the length bump.
+	batch.test(
+		"named donor converges on the in-place lowering",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -70,15 +82,15 @@ pub func main = (Init init) {
 	items.push(mv p)
 	Console.write("\\{items.pop()}")
 }
-`;
-		// The donor form with a single adjacent use gets the SAME in-place
-		// lowering as the direct form: the declaration constructs into the
-		// slot and the push is just the length bump.
-		await build_and_check_output(input, "inplace_push_named_donor", "k", true);
-	});
+`,
+		"inplace_push_named_donor",
+		"k",
+		{ raw: true },
+	);
 
-	test("donor with a struct element lands in the slot", async () => {
-		const input = `
+	batch.test(
+		"donor with a struct element lands in the slot",
+		`
 import System
 
 mv struct Vec {
@@ -97,12 +109,18 @@ pub func main = (Init init) {
 	mv Vec w = vs.pop()
 	Console.write("\\{w.x},\\{w.y}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_donor_struct", "3,9", true);
-	});
+`,
+		"inplace_push_donor_struct",
+		"3,9",
+		{ raw: true },
+	);
 
-	test("op-tree and nested-call arguments under a struct sret", async () => {
-		const input = `
+	// `fake_int(i)` is a nested call (a `bl` mid-argument-build — the
+	// preset sret destination must be re-established) and `i * 10` an op
+	// tree. The construct lands in the slot: 6, 30.
+	batch.test(
+		"op-tree and nested-call arguments under a struct sret",
+		`
 import System
 
 func fake_int = (int k, out int) {
@@ -125,15 +143,15 @@ pub func main = (Init init) {
 	mv Vec v = vs.at_or_panic(0)
 	Console.write("\\{v.x},\\{v.y}")
 }
-`;
-		// `fake_int(i)` is a nested call (a `bl` mid-argument-build — the
-		// preset sret destination must be re-established) and `i * 10` an op
-		// tree. The construct lands in the slot: 6, 30.
-		await build_and_check_output(input, "inplace_push_op_args", "6,30", true);
-	});
+`,
+		"inplace_push_op_args",
+		"6,30",
+		{ raw: true },
+	);
 
-	test("string concat argument constructs in place", async () => {
-		const input = `
+	batch.test(
+		"string concat argument constructs in place",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -145,9 +163,11 @@ pub func main = (Init init) {
 	items.push(fake_parse("ab" + "cd"))
 	Console.write("\\{items.at_or_panic(0)}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_concat_arg", "abcd", true);
-	});
+`,
+		"inplace_push_concat_arg",
+		"abcd",
+		{ raw: true },
+	);
 });
 
 describe("in-place push: checker gating", () => {
@@ -174,8 +194,9 @@ pub func main = (Init init) {
 		expect(parsed.errors.length).toBeGreaterThan(0);
 	});
 
-	test("method-call argument (pop) keeps the hoisted lowering", async () => {
-		const input = `
+	batch.test(
+		"method-call argument (pop) keeps the hoisted lowering",
+		`
 import System
 
 pub func main = (Init init) {
@@ -187,12 +208,17 @@ pub func main = (Init init) {
 	const d = items.pop()
 	Console.write("\\{c}\\{d}\\{items.length}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_pop_arg", "ba0", true);
-	});
+`,
+		"inplace_push_pop_arg",
+		"ba0",
+		{ raw: true },
+	);
 
-	test("scalar pushes keep the ordinary lowering", async () => {
-		const input = `
+	// Scalar elements are excluded from the in-place shape (nothing to
+	// elide) — the ordinary hoisted lowering must keep working.
+	batch.test(
+		"scalar pushes keep the ordinary lowering",
+		`
 import System
 
 func fake_int = (int k, out int) {
@@ -205,16 +231,17 @@ pub func main = (Init init) {
 	const n = nums.pop()
 	Console.write("\\{n}")
 }
-`;
-		// Scalar elements are excluded from the in-place shape (nothing to
-		// elide) — the ordinary hoisted lowering must keep working.
-		await build_and_check_output(input, "inplace_push_scalar_excluded", "42", true);
-	});
+`,
+		"inplace_push_scalar_excluded",
+		"42",
+		{ raw: true },
+	);
 });
 
 describe("in-place push: value-struct elements (sret into the slot)", () => {
-	test("struct with a string field lands in the slot and survives", async () => {
-		const input = `
+	batch.test(
+		"struct with a string field lands in the slot and survives",
+		`
 import System
 
 mv struct Rec {
@@ -236,12 +263,17 @@ pub func main = (Init init) {
 	mv Rec r1 = recs.pop()
 	Console.write("\\{r1.name}\\{r2.n}\\{r3.name}\\{r1.n}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_struct_slot", "a2c1", true);
-	});
+`,
+		"inplace_push_struct_slot",
+		"a2c1",
+		{ raw: true },
+	);
 
-	test("plain int-field struct grows across the boundary", async () => {
-		const input = `
+	// Two pops: v = (8, 64) is the last push, w = (7, 49) precedes it;
+	// seven elements remain.
+	batch.test(
+		"plain int-field struct grows across the boundary",
+		`
 import System
 
 mv struct Vec {
@@ -263,11 +295,11 @@ pub func main = (Init init) {
 	mv Vec w = vs.pop()
 	Console.write("\\{vs.length}:\\{v.x},\\{v.y},\\{w.x}")
 }
-`;
-		// Two pops: v = (8, 64) is the last push, w = (7, 49) precedes it;
-		// seven elements remain.
-		await build_and_check_output(input, "inplace_push_vec_growth", "7:8,64,7", true);
-	});
+`,
+		"inplace_push_vec_growth",
+		"7:8,64,7",
+		{ raw: true },
+	);
 });
 
 describe("in-place push: lowering shape", () => {
@@ -434,8 +466,12 @@ pub func main = (Init init) {
 });
 
 describe("in-place push: constructor arguments (the dominant excluded shape)", () => {
-	test("ctor push with a string field lands in the slot and survives", async () => {
-		const input = `
+	// The constructor writes straight into the container's fresh slot: no
+	// `_param_N` temp, no push-callee copy, no temp teardown. Every slot
+	// owns its own heap string (each ctor strdups its seed).
+	batch.test(
+		"ctor push with a string field lands in the slot and survives",
+		`
 import System
 
 mv struct Rec {
@@ -452,15 +488,17 @@ pub func main = (Init init) {
 	mv Rec r1 = recs.at_or_panic(0)
 	Console.write("\\{r1.name}\\{r1.n}\\{r3.name}\\{r3.n}")
 }
-`;
-		// The constructor writes straight into the container's fresh slot: no
-		// `_param_N` temp, no push-callee copy, no temp teardown. Every slot
-		// owns its own heap string (each ctor strdups its seed).
-		await build_and_check_output(input, "inplace_push_ctor_slot", "a1c3", true);
-	});
+`,
+		"inplace_push_ctor_slot",
+		"a1c3",
+		{ raw: true },
+	);
 
-	test("zero-arg ctor pushes (the JsonNode pool shape)", async () => {
-		const input = `
+	// 40 zero-arg ctor pushes cross the growth boundary; every slot owns
+	// fresh ctor defaults, and the popped node reads them back.
+	batch.test(
+		"zero-arg ctor pushes (the JsonNode pool shape)",
+		`
 import System
 
 mv struct Node {
@@ -478,14 +516,17 @@ pub func main = (Init init) {
 	mv Node m = pool.pop()
 	Console.write("\\{pool.length}:\\{m.kind}:\\{m.child}:\\{pool.at_or_panic(0).kind}")
 }
-`;
-		// 40 zero-arg ctor pushes cross the growth boundary; every slot owns
-		// fresh ctor defaults, and the popped node reads them back.
-		await build_and_check_output(input, "inplace_push_ctor_zero_arg", "39:0:-1:0", true);
-	});
+`,
+		"inplace_push_ctor_zero_arg",
+		"39:0:-1:0",
+		{ raw: true },
+	);
 
-	test("computed ctor arguments construct in place", async () => {
-		const input = `
+	// A nested scalar call (`bl` mid-argument-build) and an op tree —
+	// the preset destination must survive both: 6, 30.
+	batch.test(
+		"computed ctor arguments construct in place",
+		`
 import System
 
 func fake_int = (int k, out int) {
@@ -504,14 +545,15 @@ pub func main = (Init init) {
 	mv Vec v = vs.at_or_panic(0)
 	Console.write("\\{v.x},\\{v.y}")
 }
-`;
-		// A nested scalar call (`bl` mid-argument-build) and an op tree —
-		// the preset destination must survive both: 6, 30.
-		await build_and_check_output(input, "inplace_push_ctor_computed", "6,30", true);
-	});
+`,
+		"inplace_push_ctor_computed",
+		"6,30",
+		{ raw: true },
+	);
 
-	test("plain-field ctor pushes across the growth boundary", async () => {
-		const input = `
+	batch.test(
+		"plain-field ctor pushes across the growth boundary",
+		`
 import System
 
 mv struct Vec {
@@ -529,12 +571,15 @@ pub func main = (Init init) {
 	mv Vec w = vs.pop()
 	Console.write("\\{vs.length}:\\{v.x},\\{v.y},\\{w.x}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_ctor_growth", "7:8,64,7", true);
-	});
+`,
+		"inplace_push_ctor_growth",
+		"7:8,64,7",
+		{ raw: true },
+	);
 
-	test("donor form with a ctor initializer converges on the in-place lowering", async () => {
-		const input = `
+	batch.test(
+		"donor form with a ctor initializer converges on the in-place lowering",
+		`
 import System
 
 mv struct Rec {
@@ -549,12 +594,18 @@ pub func main = (Init init) {
 	recs.push(Rec("j", 6))
 	Console.write("\\{recs.at_or_panic(0).name}\\{recs.at_or_panic(0).n}\\{recs.at_or_panic(1).name}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_ctor_donor", "k5j", true);
-	});
+`,
+		"inplace_push_ctor_donor",
+		"k5j",
+		{ raw: true },
+	);
 
-	test("a ctor argument that fails the arg-tree gate keeps the hoisted lowering", async () => {
-		const input = `
+	// `src.copy()` is an access (a method call) — the argument tree gate
+	// rejects the in-place shape and the ordinary hoisted lowering runs.
+	// Both pushes must still read back exactly.
+	batch.test(
+		"a ctor argument that fails the arg-tree gate keeps the hoisted lowering",
+		`
 import System
 
 mv struct Rec {
@@ -571,15 +622,15 @@ pub func main = (Init init) {
 	mv Rec r0 = recs.pop()
 	Console.write("\\{r0.name}\\{r0.n}\\{r1.name}\\{r1.n}")
 }
-`;
-		// `src.copy()` is an access (a method call) — the argument tree gate
-		// rejects the in-place shape and the ordinary hoisted lowering runs.
-		// Both pushes must still read back exactly.
-		await build_and_check_output(input, "inplace_push_ctor_fallback", "a1b2", true);
-	});
+`,
+		"inplace_push_ctor_fallback",
+		"a1b2",
+		{ raw: true },
+	);
 
-	test("a custom #init constructor constructs in place", async () => {
-		const input = `
+	batch.test(
+		"a custom #init constructor constructs in place",
+		`
 import System
 
 mv struct Tagged {
@@ -598,9 +649,11 @@ pub func main = (Init init) {
 	mv Tagged t = tags.pop()
 	Console.write("\\{t.label}:\\{t.n}")
 }
-`;
-		await build_and_check_output(input, "inplace_push_ctor_custom_init", "t:42", true);
-	});
+`,
+		"inplace_push_ctor_custom_init",
+		"t:42",
+		{ raw: true },
+	);
 
 	test("C backend constructs the ctor into the slot, no temp and no push call", async () => {
 		const input = `
@@ -672,8 +725,11 @@ pub func main = (Init init) {
 });
 
 describe("in-place push: StableList (chunked storage)", () => {
-	test("string pushes read back across the chunk-0 boundary", async () => {
-		const input = `
+	// 300 pushes cross chunk 0 (256 slots) into the directory slabs —
+	// the append_slot_ptr path — and audit mode polices every slot.
+	batch.test(
+		"string pushes read back across the chunk-0 boundary",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -688,14 +744,17 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{items.at_or_panic(0)}\\{items.at_or_panic(299)}\\{items.length}")
 }
-`;
-		// 300 pushes cross chunk 0 (256 slots) into the directory slabs —
-		// the append_slot_ptr path — and audit mode polices every slot.
-		await build_and_check_output(input, "inplace_slist_growth", "0299300", true);
-	});
+`,
+		"inplace_slist_growth",
+		"0299300",
+		{ raw: true },
+	);
 
-	test("first and middle slots survive directory growth", async () => {
-		const input = `
+	// Slot 0 was pushed before the directory ever grew; slot 257 lives in
+	// a directory slab — both must read back exactly.
+	batch.test(
+		"first and middle slots survive directory growth",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -711,14 +770,15 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{items.at_or_panic(0)}\\{items.at_or_panic(257)}\\{items.length}")
 }
-`;
-		// Slot 0 was pushed before the directory ever grew; slot 257 lives in
-		// a directory slab — both must read back exactly.
-		await build_and_check_output(input, "inplace_slist_slots", "firstx300", true);
-	});
+`,
+		"inplace_slist_slots",
+		"firstx300",
+		{ raw: true },
+	);
 
-	test("named donor on a StableList lands in the slot", async () => {
-		const input = `
+	batch.test(
+		"named donor on a StableList lands in the slot",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -732,12 +792,15 @@ pub func main = (Init init) {
 	items.push(fake_parse("t"))
 	Console.write("\\{items.at_or_panic(0)}\\{items.at_or_panic(1)}")
 }
-`;
-		await build_and_check_output(input, "inplace_slist_donor", "st", true);
-	});
+`,
+		"inplace_slist_donor",
+		"st",
+		{ raw: true },
+	);
 
-	test("struct elements land in chunk slots", async () => {
-		const input = `
+	batch.test(
+		"struct elements land in chunk slots",
+		`
 import System
 
 mv struct Vec {
@@ -758,13 +821,15 @@ pub func main = (Init init) {
 	mv Vec v = vs.at_or_panic(259)
 	Console.write("\\{vs.length}:\\{v.x},\\{v.y}")
 }
-`;
-		await build_and_check_output(input, "inplace_slist_struct", "260:259,260", true);
-	});
+`,
+		"inplace_slist_struct",
+		"260:259,260",
+		{ raw: true },
+	);
 });
 
 describe("in-place push: return-side NRVO (container returns)", () => {
-	test("a returned binding constructs in the caller's variable", async () => {
+	{
 		const input = `
 import System
 
@@ -785,27 +850,36 @@ pub func main = (Init init) {
 	Console.write("\\{result.at_or_panic(0)}\\{result.at_or_panic(1)}\\{result.length}")
 }
 `;
-		// Every return of `build` is a bare `return items` and items is read
-		// nowhere else — the pure-transfer shape: the binding constructs in
-		// the caller's variable and the returns copy nothing.
-		void default_platform;
-		await build_and_check_output(input, "nrvo_return_list", "firstsecond2", true);
-		// C shape: the binding IS `_return_val` (constructed once, no local
-		// `items`, no copy at the return).
-		const parsed = parse_raw(input);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		const code = result.code ?? "";
-		expect(code).toContain("struct List_string _return_val = make_two();");
-		const fn_start = code.indexOf("struct List_string build()");
-		const fn = code.slice(fn_start, code.indexOf("\n}\n", fn_start));
-		expect(fn).toContain("struct List_string _return_val = make_two();");
-		expect(fn).not.toContain("_return_val = items;");
-		expect(fn).not.toContain("items");
-	});
+		batch.test(
+			"a returned binding constructs in the caller's variable",
+			input,
+			"nrvo_return_list",
+			"firstsecond2",
+			{ raw: true },
+		);
+		test("a returned binding constructs in the caller's variable (checks)", () => {
+			// Every return of `build` is a bare `return items` and items is read
+			// nowhere else — the pure-transfer shape: the binding constructs in
+			// the caller's variable and the returns copy nothing.
+			void default_platform;
+			// C shape: the binding IS `_return_val` (constructed once, no local
+			// `items`, no copy at the return).
+			const parsed = parse_raw(input);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			const code = result.code ?? "";
+			expect(code).toContain("struct List_string _return_val = make_two();");
+			const fn_start = code.indexOf("struct List_string build()");
+			const fn = code.slice(fn_start, code.indexOf("\n}\n", fn_start));
+			expect(fn).toContain("struct List_string _return_val = make_two();");
+			expect(fn).not.toContain("_return_val = items;");
+			expect(fn).not.toContain("items");
+		});
+	}
 
-	test("multiple returns of the same binding stay NRVO'd", async () => {
-		const input = `
+	batch.test(
+		"multiple returns of the same binding stay NRVO'd",
+		`
 import System
 
 func build = (int n, out List<int>) {
@@ -823,12 +897,17 @@ pub func main = (Init init) {
 	var b = build(0)
 	Console.write("\\{a.at_or_panic(0)}\\{b.at_or_panic(0)}")
 }
-`;
-		await build_and_check_output(input, "nrvo_return_multi", "50", true);
-	});
+`,
+		"nrvo_return_multi",
+		"50",
+		{ raw: true },
+	);
 
-	test("a binding with other reads keeps the ordinary lowering", async () => {
-		const input = `
+	// items is READ inside build (the length print) — the return copies;
+	// both behaviors are identical, so this pins the fallback's runtime.
+	batch.test(
+		"a binding with other reads keeps the ordinary lowering",
+		`
 import System
 
 func build = (out List<int>) {
@@ -842,11 +921,11 @@ pub func main = (Init init) {
 	var result = build()
 	Console.write("\\{result.at_or_panic(0)}")
 }
-`;
-		// items is READ inside build (the length print) — the return copies;
-		// both behaviors are identical, so this pins the fallback's runtime.
-		await build_and_check_output(input, "nrvo_return_other_reads", "17", true);
-	});
+`,
+		"nrvo_return_other_reads",
+		"17",
+		{ raw: true },
+	);
 });
 
 describe("in-place push: checker gating", () => {
@@ -864,8 +943,12 @@ func main = () {
 });
 
 describe("in-place push: field-path receivers (the JsonTree.alloc_node shape)", () => {
-	test("self-list ctor push lands in the slot and survives", async () => {
-		const input = `
+	// The method receiver's field is the container: the ctor constructs
+	// straight into `self.nodes`' fresh slot (the JsonTree.alloc_node
+	// pool shape), audit-clean — every slot owns its ctor seed.
+	batch.test(
+		"self-list ctor push lands in the slot and survives",
+		`
 import System
 
 mv struct Node {
@@ -888,15 +971,17 @@ pub func main = (Init init) {
 	var int i = t.add()
 	Console.write("\\{i}:\\{t.nodes.at_or_panic(1).kind}:\\{t.nodes.at_or_panic(0).text}")
 }
-`;
-		// The method receiver's field is the container: the ctor constructs
-		// straight into `self.nodes`' fresh slot (the JsonTree.alloc_node
-		// pool shape), audit-clean — every slot owns its ctor seed.
-		await build_and_check_output(input, "inplace_push_field_path_ctor", "1:0:", true);
-	});
+`,
+		"inplace_push_field_path_ctor",
+		"1:0:",
+		{ raw: true },
+	);
 
-	test("field-path string push through a producer reads back across growth", async () => {
-		const input = `
+	// 12 pushes cross List's growth boundary through the field-path
+	// receiver; LIFO pops read every slot's own buffer back.
+	batch.test(
+		"field-path string push through a producer reads back across growth",
+		`
 import System
 
 func dup_str = (string s, out string) {
@@ -923,14 +1008,19 @@ pub func main = (Init init) {
 	}
 	Console.write(all)
 }
-`;
-		// 12 pushes cross List's growth boundary through the field-path
-		// receiver; LIFO pops read every slot's own buffer back.
-		await build_and_check_output(input, "inplace_push_field_path_growth", "11109876543210", true);
-	});
+`,
+		"inplace_push_field_path_growth",
+		"11109876543210",
+		{ raw: true },
+	);
 
-	test("field-path donor form converges on the in-place lowering", async () => {
-		const input = `
+	// The donor stamps carry the field path: the declaration constructs
+	// into the field container's slot and the push is the length bump —
+	// the same convergence the bare-local donor form got. The moved
+	// donor is destroyed exactly once and the slots read back.
+	batch.test(
+		"field-path donor form converges on the in-place lowering",
+		`
 import System
 
 mv struct Node {
@@ -954,16 +1044,17 @@ pub func main = (Init init) {
 	var int i = t.add()
 	Console.write("\\{i}:\\{t.nodes.at_or_panic(0).kind}:\\{t.nodes.at_or_panic(1).text}")
 }
-`;
-		// The donor stamps carry the field path: the declaration constructs
-		// into the field container's slot and the push is the length bump —
-		// the same convergence the bare-local donor form got. The moved
-		// donor is destroyed exactly once and the slots read back.
-		await build_and_check_output(input, "inplace_push_field_path_donor", "1:0:", true);
-	});
+`,
+		"inplace_push_field_path_donor",
+		"1:0:",
+		{ raw: true },
+	);
 
-	test("a local field path pushes in place", async () => {
-		const input = `
+	// The root need not be `self`: a local value-struct holder's field
+	// is the container, and nothing the splice runs can rebind it.
+	batch.test(
+		"a local field path pushes in place",
+		`
 import System
 
 mv struct Node {
@@ -981,14 +1072,19 @@ pub func main = (Init init) {
 	t.nodes.push(Node())
 	Console.write("\\{t.nodes.length}:\\{t.nodes.at_or_panic(1).kind}:\\{t.nodes.at_or_panic(0).text}")
 }
-`;
-		// The root need not be `self`: a local value-struct holder's field
-		// is the container, and nothing the splice runs can rebind it.
-		await build_and_check_output(input, "inplace_push_field_path_local", "2:0:", true);
-	});
+`,
+		"inplace_push_field_path_local",
+		"2:0:",
+		{ raw: true },
+	);
 
-	test("a Box field hop pushes in place (the shared-container shape)", async () => {
-		const input = `
+	// The transparent Box rewrite spells the chain `engine.__value.events`:
+	// the wrapper pointer loads (class hop), `__value` is inline in the
+	// pointee (add hop), and the ctor constructs into the shared list's
+	// fresh slot. Audit on: the shared engine's slots are freed once.
+	batch.test(
+		"a Box field hop pushes in place (the shared-container shape)",
+		`
 import System
 
 func dup_str = (string s, out string) {
@@ -1013,16 +1109,18 @@ pub func main = (Init init) {
 	a.run()
 	Console.write("\\{a.engine.events.at_or_panic(0)}\\{a.engine.events.at_or_panic(1)}\\{a.engine.events.length}")
 }
-`;
-		// The transparent Box rewrite spells the chain `engine.__value.events`:
-		// the wrapper pointer loads (class hop), `__value` is inline in the
-		// pointee (add hop), and the ctor constructs into the shared list's
-		// fresh slot. Audit on: the shared engine's slots are freed once.
-		await build_and_check_output(input, "inplace_push_field_path_box", "e1e22", true);
-	});
+`,
+		"inplace_push_field_path_box",
+		"e1e22",
+		{ raw: true },
+	);
 
-	test("a generic-owner field hop pushes in place", async () => {
-		const input = `
+	// The intermediate hop is a MATERIALIZED generic instance
+	// (`Holder_string`): the walk resolves the mono's layout, so the
+	// ctor-pushed string lands in the inner list's slot directly.
+	batch.test(
+		"a generic-owner field hop pushes in place",
+		`
 import System
 
 func dup_str = (string s, out string) {
@@ -1047,12 +1145,11 @@ pub func main = (Init init) {
 	b.add("b")
 	Console.write("\\{b.hold.items.at_or_panic(0)}\\{b.hold.items.at_or_panic(1)}")
 }
-`;
-		// The intermediate hop is a MATERIALIZED generic instance
-		// (`Holder_string`): the walk resolves the mono's layout, so the
-		// ctor-pushed string lands in the inner list's slot directly.
-		await build_and_check_output(input, "inplace_push_field_path_generic", "ab", true);
-	});
+`,
+		"inplace_push_field_path_generic",
+		"ab",
+		{ raw: true },
+	);
 
 	test("C backend constructs the field-path donor into the slot", async () => {
 		const input = `
@@ -1192,8 +1289,12 @@ pub func main = (Init init) {
 		expect(seq).not.toContain("_param_");
 	});
 
-	test("field-path store lands in the slot (the set sibling)", async () => {
-		const input = `
+	// The store tranche shares the receiver gate: `self.slots.set(i,
+	// make(i))` constructs the producer's result straight into the field
+	// container's slot (the displaced seed reclaimed first).
+	batch.test(
+		"field-path store lands in the slot (the set sibling)",
+		`
 import System
 
 func make = (int k, out string) {
@@ -1219,12 +1320,11 @@ pub func main = (Init init) {
 	s.fill()
 	Console.write("\\{s.slots.at_or_panic(0)}\\{s.slots.at_or_panic(2)}\\{s.slots.length}")
 }
-`;
-		// The store tranche shares the receiver gate: `self.slots.set(i,
-		// make(i))` constructs the producer's result straight into the field
-		// container's slot (the displaced seed reclaimed first).
-		await build_and_check_output(input, "inplace_store_field_path", "v0v23", true);
-	});
+`,
+		"inplace_store_field_path",
+		"v0v23",
+		{ raw: true },
+	);
 
 	test("C backend spells the field-path receiver through self", async () => {
 		const input = `

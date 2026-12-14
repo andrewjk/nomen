@@ -4,7 +4,9 @@ import { expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("core_trust");
 
 const system = get_library(path.resolve("core"));
 
@@ -77,23 +79,27 @@ Console.write("\\{f.probe(xs)}")
 	);
 });
 
-test("library code keeps its trust (List works end to end)", async () => {
-	const input = `
+batch.test(
+	"library code keeps its trust (List works end to end)",
+	`
 var List<int> xs = List<int>()
 xs.push(1)
 xs.push(2)
 Console.write("\\{xs.length} \\{xs.pop()}")
-`;
-	await build_and_check_output(input, "core_trust_list_ok", "2 2");
-});
+`,
+	"core_trust_list_ok",
+	"2 2",
+);
 
-test("BigInt internals still work (runtime-index limb loads)", async () => {
-	const input = `
+batch.test(
+	"BigInt internals still work (runtime-index limb loads)",
+	`
 var BigInt a = BigInt(42)
 Console.write("\\{a.sign} \\{a.len} \\{(a.get(0) as int)}")
-`;
-	await build_and_check_output(input, "core_trust_bigint_ok", "1 1 42");
-});
+`,
+	"core_trust_bigint_ok",
+	"1 1 42",
+);
 
 test("internal Buffer primitives stay callable from trusted-internal contexts", () => {
 	// `internal` members are the System containers' own unchecked primitives;

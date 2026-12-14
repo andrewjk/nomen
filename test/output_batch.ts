@@ -28,7 +28,9 @@ const execPromise = util.promisify(exec);
 // Each `batch.test(title, input, name, expected)` registers an ordinary vitest
 // test and records its body. The first test to run builds ONE program per
 // native backend holding every recorded body as its own function
-// (`func __t_3 = () { ...body... }`), with a `main` that runs the function
+// (`func batch_test_3 = () { ...body... }` — no leading underscore: the C
+// backend reads `_`-prefixed type names, which a nested struct's would be,
+// as compiler-internal), with a `main` that runs the function
 // named by the NOMEN_TEST environment variable. Each test then runs that
 // binary as its own process — so crashes, exit codes and the leak audit stay
 // per test — and checks its own stdout.
@@ -69,6 +71,14 @@ export interface BatchOptions {
 	js?: boolean;
 	/** `input` is a whole program (imports, declarations and `main`). */
 	raw?: boolean;
+	/** The test's own timeout. */
+	timeout?: number;
+	/** Build this test as its own program (with a comment saying why). */
+	alone?: boolean;
+	/** Any other `build_and_check_output` option (`audit: false`, `arches`,
+	 *  `platform`, …): the shared program can't honour it, so a test that
+	 *  sets one runs alone with its options intact. */
+	[option: string]: unknown;
 }
 
 /** How many times a shared program is rebuilt without the tests that broke it. */
@@ -101,16 +111,25 @@ export function output_batch(key: string) {
 			options: BatchOptions = {},
 		): void {
 			const index = entries.length;
-			const js = !!options.js;
-			const raw = !!options.raw;
+			const { js: js_option, raw: raw_option, timeout, audit, alone, ...extra } = options;
+			const js = !!js_option;
+			const raw = !!raw_option;
 			entries.push({ input, name, js, raw });
-			test(title, async () => {
+			const solo_options = audit === false ? { ...extra, audit } : extra;
+			if (alone || Object.keys(solo_options).length > 0) excluded.add(index);
+			// The shared program has no `Init` to hand a test's `main`, so its
+			// `(Init init)` becomes `()` (batch_source); a program that reads
+			// `init` runs alone.
+			if (raw && INIT_MAIN.test(input) && (input.match(INIT_USE) ?? []).length > 1) {
+				excluded.add(index);
+			}
+			test(title, { timeout: timeout as number | undefined }, async () => {
 				const arches = js ? [...NATIVE, "js" as Arch] : NATIVE;
 				const programs = await Promise.all(arches.map(get_built));
 				if (programs.some((p) => !p) || excluded.has(index)) {
 					// Not in the shared program: this test takes the ordinary
 					// per-test path, which reports its own error.
-					await build_and_check_output(input, name, expected, raw, { js });
+					await build_and_check_output(input, name, expected, raw, { js, ...solo_options });
 					return;
 				}
 				for (const program of programs) await run_one(program!, index, expected);
@@ -119,6 +138,10 @@ export function output_batch(key: string) {
 	};
 }
 
+/** A whole program's `main` taking the startup `Init`. */
+const INIT_MAIN = /^((?:pub\s+)?func main = )\(Init init\)/m;
+/** A mention of `init` (the signature's own counts as one; `#init` doesn't). */
+const INIT_USE = /(?<![#\w])init\b/g;
 const IMPORT_LINE = /^import\s+\S.*$/gm;
 
 /**
@@ -142,8 +165,10 @@ function batch_source(
 	const lines = new Map<number, [number, number]>();
 	for (const i of indices) {
 		const e = entries[i];
-		const body = e.raw ? `${e.input.replace(IMPORT_LINE, "")}\nmain()` : e.input;
-		const text = `func __t_${i} = () {\n${body}\n}`;
+		const body = e.raw
+			? `${e.input.replace(IMPORT_LINE, "").replace(INIT_MAIN, "$1()")}\nmain()`
+			: e.input;
+		const text = `func batch_test_${i} = () {\n${body}\n}`;
 		const count = text.split("\n").length;
 		lines.set(i, [line, line + count - 1]);
 		line += count;
@@ -152,7 +177,7 @@ function batch_source(
 	parts.push(`pub func main = () {`);
 	parts.push(`\tconst which = Env.get("NOMEN_TEST") ?? ""`);
 	parts.push(`\tswitch {`);
-	for (const i of indices) parts.push(`\t\tcase which == "${i}" {\n\t\t\t__t_${i}()\n\t\t}`);
+	for (const i of indices) parts.push(`\t\tcase which == "${i}" {\n\t\t\tbatch_test_${i}()\n\t\t}`);
 	parts.push(`\t}`, `}`, ``);
 	return { source: parts.join("\n"), lines };
 }
@@ -186,6 +211,8 @@ async function build_batch(
 	const { source } = batch_source(entries, slots);
 	const folder = path.resolve("test", "out", arch, `_batch_${key}`);
 	fs.mkdirSync(folder, { recursive: true });
+	// The shared program's source, for debugging a failing test in it.
+	fs.writeFileSync(path.join(folder, "main.nm"), source);
 
 	// Warm runs reuse the built program when nothing that shapes it changed:
 	// the program text, the compiler, the System library and its objects.

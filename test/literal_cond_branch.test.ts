@@ -1,8 +1,10 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("literal_cond_branch");
 
 // A condition comparing a plain scalar against an integer literal branches
 // straight off the value's register on aarch64 (emit_literal_cond_branch):
@@ -57,15 +59,20 @@ test("literal compares branch off the value register", () => {
 	expect(fn).not.toContain("cset");
 });
 
-test("behavioral: literal compares (both backends)", async () => {
-	// probe(37): x = 37, 18, 9, 4, 2, 1 → x >= 10 twice (+4), b > 5 six
-	// times (+30) = 34. probe(-3): x = -3, -1 → x == -1 once (+3) = 3.
-	// probe(0): no iterations, a == 0 (+7) = 7.
-	await build_and_check_output(probe, "literal_cond_branch", "34 3 7\n", true);
-});
+// probe(37): x = 37, 18, 9, 4, 2, 1 → x >= 10 twice (+4), b > 5 six
+// times (+30) = 34. probe(-3): x = -3, -1 → x == -1 once (+3) = 3.
+// probe(0): no iterations, a == 0 (+7) = 7.
+batch.test(
+	"behavioral: literal compares (both backends)",
+	probe,
+	"literal_cond_branch",
+	"34 3 7\n",
+	{ raw: true },
+);
 
-test("behavioral: unsigned and negative literals (both backends)", async () => {
-	const input = `
+batch.test(
+	"behavioral: unsigned and negative literals (both backends)",
+	`
 import System
 func classify = (uint64 u, int s, out int) {
 	var r = 0
@@ -89,9 +96,11 @@ func classify = (uint64 u, int s, out int) {
 pub func main = () {
 	Console.write_line("\\{classify(4001, -4095)} \\{classify(0, -1)} \\{classify(7, -5000)}")
 }
-`;
-	await build_and_check_output(input, "literal_cond_branch_signs", "1011 10000 1110\n", true);
-});
+`,
+	"literal_cond_branch_signs",
+	"1011 10000 1110\n",
+	{ raw: true },
+);
 
 // Range tests on one variable fold to one unsigned compare on aarch64
 // (emit_range_cond_branch): `x >= lo && x <= hi` is `(x - lo) <=u (hi - lo)`.
@@ -154,6 +163,10 @@ test("range tests fold to one unsigned compare", () => {
 	expect(fn).toMatch(/cmp x\d+, #4\nb\.hi /);
 });
 
-test("behavioral: range tests (both backends)", async () => {
-	await build_and_check_output(range_probe, "range_cond_branch", "377659455 3 525\n", true);
-});
+batch.test(
+	"behavioral: range tests (both backends)",
+	range_probe,
+	"range_cond_branch",
+	"377659455 3 525\n",
+	{ raw: true },
+);

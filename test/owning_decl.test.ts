@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -100,8 +99,9 @@ var Holder<int> h2 = h
 		);
 	});
 
-	test("moving a mono binding builds and runs (runtime)", async () => {
-		const input = `
+	batch.test(
+		"moving a mono binding builds and runs (runtime)",
+		`
 import System
 
 mv struct Holder<T> {
@@ -113,9 +113,11 @@ mv struct Holder<T> {
 		mv Holder<int> h2 = h
 		Console.write_line(h2.count.to_string())
 	}
-`;
-		await build_and_check_output(input, "owning_mono_move", "7\n", true);
-	});
+`,
+		"owning_mono_move",
+		"7\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"constructing a generic mono without call-site type args links the mono init",

@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("element_borrow_reads");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -49,9 +51,9 @@ mv struct Outer {
 `;
 
 describe("for-of element borrow (runtime, both backends)", () => {
-	test("reads see every element without the per-iteration copy", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"reads see every element without the per-iteration copy",
+		`
 import System
 ${STRUCTS}
 pub func main = (Init init) {
@@ -71,16 +73,16 @@ pub func main = (Init init) {
 	Console.write("\\{total} \\{names}")
 }
 `,
-			"for_of_borrow_reads",
-			"66 t0t1t2t3",
-			true,
-		);
-	});
+		"for_of_borrow_reads",
+		"66 t0t1t2t3",
+		{ raw: true },
+	);
 
-	test("a body that reads the container borrows; changing it is an error", async () => {
+	{
 		// The body can't change the iterated container, so a body that only
 		// READS it (`rs.length`) still takes the slot borrow.
-		await build_and_check_output(
+		batch.test(
+			"a body that reads the container borrows; changing it is an error",
 			`
 import System
 ${STRUCTS}
@@ -100,9 +102,10 @@ pub func main = (Init init) {
 `,
 			"for_of_borrow_reads_container",
 			"22 4",
-			true,
+			{ raw: true },
 		);
-		const parsed = parse_raw(`
+		test("a body that reads the container borrows; changing it is an error (checks)", () => {
+			const parsed = parse_raw(`
 import System
 ${STRUCTS}
 pub func main = (Init init) {
@@ -113,14 +116,15 @@ pub func main = (Init init) {
 	}
 }
 `);
-		expect(parsed.errors.map((e) => e.message)).toEqual([
-			"cannot change 'rs' while a for-of loop iterates it — loop over its indices instead (for i of 0..rs.length)",
-		]);
-	});
+			expect(parsed.errors.map((e) => e.message)).toEqual([
+				"cannot change 'rs' while a for-of loop iterates it — loop over its indices instead (for i of 0..rs.length)",
+			]);
+		});
+	}
 
-	test("StableList elements borrow too (stable-address container)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"StableList elements borrow too (stable-address container)",
+		`
 import System
 ${STRUCTS}
 pub func main = (Init init) {
@@ -137,15 +141,14 @@ pub func main = (Init init) {
 	Console.write("\\{total}")
 }
 `,
-			"for_of_borrow_stable_list",
-			"892",
-			true,
-		);
-	});
+		"for_of_borrow_stable_list",
+		"892",
+		{ raw: true },
+	);
 
-	test("element reads through a container param borrow the param's slots", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"element reads through a container param borrow the param's slots",
+		`
 import System
 ${STRUCTS}
 func sum_ids = (List<Rec> rs, out int) {
@@ -165,20 +168,19 @@ pub func main = (Init init) {
 	Console.write("\\{sum_ids(rs)}")
 }
 `,
-			"for_of_borrow_param_container",
-			"30",
-			true,
-		);
-	});
+		"for_of_borrow_param_container",
+		"30",
+		{ raw: true },
+	);
 
-	test("string elements read through the slot alias without a per-iteration copy", async () => {
-		// The string half of the elision: the loop binding aliases the
-		// container's slot (strings join the element borrow once the slot
-		// store landed), so reads see every element without the strdup per
-		// iteration. A mutating body keeps the owning copy (the reference
-		// gate below), so the alias is safe in the shapes it fires.
-		await build_and_check_output(
-			`
+	// The string half of the elision: the loop binding aliases the
+	// container's slot (strings join the element borrow once the slot
+	// store landed), so reads see every element without the strdup per
+	// iteration. A mutating body keeps the owning copy (the reference
+	// gate below), so the alias is safe in the shapes it fires.
+	batch.test(
+		"string elements read through the slot alias without a per-iteration copy",
+		`
 import System
 pub func main = (Init init) {
 	var List<string> ss = List<string>()
@@ -194,11 +196,10 @@ pub func main = (Init init) {
 	Console.write("\\{n} \\{acc}")
 }
 `,
-			"for_of_borrow_string_reads",
-			"10 w0|w1|w2|w3|w4|",
-			true,
-		);
-	});
+		"for_of_borrow_string_reads",
+		"10 w0|w1|w2|w3|w4|",
+		{ raw: true },
+	);
 });
 
 describe("for-of element borrow (emitted shape)", () => {
@@ -278,9 +279,9 @@ pub func main = (Init init) {
 });
 
 describe("receiver-temp element borrow (runtime, both backends)", () => {
-	test("field reads through an element read see the slot", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"field reads through an element read see the slot",
+		`
 import System
 ${STRUCTS}
 pub func main = (Init init) {
@@ -299,18 +300,17 @@ pub func main = (Init init) {
 	Console.write("\\{acc} \\{via_temp}")
 }
 `,
-			"temp_borrow_field_reads",
-			"10:11:0: 11",
-			true,
-		);
-	});
+		"temp_borrow_field_reads",
+		"10:11:0: 11",
+		{ raw: true },
+	);
 
-	test("a mutation through the temp keeps the owning copy (revert)", async () => {
-		// The chained push mutates through the hoisted alias, so the hoist
-		// reverts to the owning temp and the write lands in the copy — the
-		// element's tag count must stay 1 (today's lost-write semantics).
-		await build_and_check_output(
-			`
+	// The chained push mutates through the hoisted alias, so the hoist
+	// reverts to the owning temp and the write lands in the copy — the
+	// element's tag count must stay 1 (today's lost-write semantics).
+	batch.test(
+		"a mutation through the temp keeps the owning copy (revert)",
+		`
 import System
 ${STRUCTS}
 pub func main = (Init init) {
@@ -322,15 +322,14 @@ pub func main = (Init init) {
 	Console.write("\\{rs.at_or(0, Rec()).tags.length} \\{rs.at_or(0, Rec()).tags.at_or(0, "?")}")
 }
 `,
-			"temp_borrow_revert_mutation",
-			"1 only",
-			true,
-		);
-	});
+		"temp_borrow_revert_mutation",
+		"1 only",
+		{ raw: true },
+	);
 
-	test("a Map value read through get_or_panic aliases the slot", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a Map value read through get_or_panic aliases the slot",
+		`
 import System
 ${STRUCTS}
 pub func main = (Init init) {
@@ -341,11 +340,10 @@ pub func main = (Init init) {
 	Console.write("\\{m.get_or_panic(1).id}")
 }
 `,
-			"temp_borrow_map_value",
-			"5",
-			true,
-		);
-	});
+		"temp_borrow_map_value",
+		"5",
+		{ raw: true },
+	);
 });
 
 describe("receiver-temp element borrow (emitted shape)", () => {
@@ -422,9 +420,9 @@ describe("element borrows through generic specialization (runtime, both backends
 	// through d0 by the float-return marshals. Every shape here ran as
 	// owning copies (or crashed) before those fixes; each must now produce
 	// byte-identical output on both backends with the leak auditor on.
-	test("a borrow passed on to a generic element fn reads through the slot", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a borrow passed on to a generic element fn reads through the slot",
+		`
 import System
 func get_len<E> = (E elem, out int) {
 	var int n = 0
@@ -457,24 +455,23 @@ pub func main = (Init init) {
 	Console.write_line(sum_rows(rows).to_string())
 }
 `,
-			"generic_element_borrow",
-			"2",
-			true,
-		);
-	});
+		"generic_element_borrow",
+		"2",
+		{ raw: true },
+	);
 
-	test("float element borrows keep the slot address through the dispatcher", async () => {
-		// The ptr-float return path: StableList.slot_ptr dispatches through
-		// Buffer.slot_ptr, both `out ptr T` over a float pointee — the
-		// float-return marshals used to bit-cast the slot address through
-		// d0 at three sites (the call builders, the return join). The read
-		// here is the library's shape: the borrowed element feeds a CALL
-		// argument (json_encode_element(elem, …) in Json.nm's encode walk).
-		// (A borrowed scalar read inside an OPERATION — `total = total + f`
-		// — still misreads under the induction promotion; recorded in
-		// FOLLOWUP.md with a repro.)
-		await build_and_check_output(
-			`
+	// The ptr-float return path: StableList.slot_ptr dispatches through
+	// Buffer.slot_ptr, both `out ptr T` over a float pointee — the
+	// float-return marshals used to bit-cast the slot address through
+	// d0 at three sites (the call builders, the return join). The read
+	// here is the library's shape: the borrowed element feeds a CALL
+	// argument (json_encode_element(elem, …) in Json.nm's encode walk).
+	// (A borrowed scalar read inside an OPERATION — `total = total + f`
+	// — still misreads under the induction promotion; recorded in
+	// FOLLOWUP.md with a repro.)
+	batch.test(
+		"float element borrows keep the slot address through the dispatcher",
+		`
 import System
 func take = (float f, out float) {
 	return f
@@ -492,9 +489,8 @@ pub func main = (Init init) {
 	Console.write_line(all.to_string())
 }
 `,
-			"generic_float_element_borrow",
-			"3.75",
-			true,
-		);
-	});
+		"generic_float_element_borrow",
+		"3.75",
+		{ raw: true },
+	);
 });

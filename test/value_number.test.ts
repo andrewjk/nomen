@@ -7,7 +7,10 @@ import { set_value_numbering_enabled, value_number_loops } from "../src/build_aa
 import type BuildStatus from "../src/build_c/BuildStatus";
 import { lower_function } from "../src/nir/from_ast";
 import type FunctionNode from "../src/nodes/FunctionNode";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("value_number");
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
 beforeAll(() => set_loop_unrolling_enabled(false));
@@ -171,14 +174,17 @@ pub func main = () {
 	expect(preheader(code, "f")).toMatch(/add x\d+, x\d+, x\d+\n/);
 });
 
-test("behavioral: hoisted loops produce exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// base=1, off=0: the loop sums (1+0+i) + (1+0+i+1) for i in 0..3 →
-	// 1+2 + 2+3 + 3+4 + 4+5 = 24. The hoisted temps must hold the same
-	// values across every iteration (cross-iteration reuse), including the
-	// wrapping regrouping of the invariant prefix.
-	await build_and_check_output(HOIST_LOOP, "value_number_basic", "24", true);
-});
+// base=1, off=0: the loop sums (1+0+i) + (1+0+i+1) for i in 0..3 →
+// 1+2 + 2+3 + 3+4 + 4+5 = 24. The hoisted temps must hold the same
+// values across every iteration (cross-iteration reuse), including the
+// wrapping regrouping of the invariant prefix.
+batch.test(
+	"behavioral: hoisted loops produce exact results on both backends",
+	HOIST_LOOP,
+	"value_number_basic",
+	"24",
+	{ raw: true },
+);
 
 /** The rx_sa_take receipt (Regex.nm): `best_end = i + 1` sits under nested
  *  `if`s. The occurrence collector walks arm lists and the AST splice
@@ -262,9 +268,12 @@ test("the spine rewrite reaches occurrences inside if arms", () => {
 	for (const name of vn.temp_names) expect(reads.has(name)).toBe(true);
 });
 
-test("behavioral: a temp read only inside if arms keeps its own register", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// Alternatives (0,3) (3,3) (6,3) (9,3); bits 2 and 5 of d complete the
-	// first two at i = 7, both starting at 5 — the first wins, ending at 8.
-	await build_and_check_output(NESTED_ARM_TAKE, "value_number_nested_arm", "5 0 8", true);
-});
+// Alternatives (0,3) (3,3) (6,3) (9,3); bits 2 and 5 of d complete the
+// first two at i = 7, both starting at 5 — the first wins, ending at 8.
+batch.test(
+	"behavioral: a temp read only inside if arms keeps its own register",
+	NESTED_ARM_TAKE,
+	"value_number_nested_arm",
+	"5 0 8",
+	{ raw: true },
+);

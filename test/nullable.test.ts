@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports, { parse_raw } from "./parse_with_imports.ts";
 
@@ -670,8 +669,10 @@ if a != null {
 		"non",
 	);
 
-	test("nullable class with destroy reading self, freed when null", async () => {
-		const input = `
+	// Destroy must be skipped on null — no crash, no "destroyed" output.
+	batch.test(
+		"nullable class with destroy reading self, freed when null",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -683,13 +684,15 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		// Destroy must be skipped on null — no crash, no "destroyed" output.
-		await build_and_check_output(input, "nullable_class_destroy_null", "done");
-	});
+`,
+		"nullable_class_destroy_null",
+		"done",
+	);
 
-	test("nullable class with destroy reading self, freed when non-null", async () => {
-		const input = `
+	// Destroy must run exactly once when non-null.
+	batch.test(
+		"nullable class with destroy reading self, freed when non-null",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -701,10 +704,10 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		// Destroy must run exactly once when non-null.
-		await build_and_check_output(input, "nullable_class_destroy_non", "5\ndone");
-	});
+`,
+		"nullable_class_destroy_non",
+		"5\ndone",
+	);
 
 	batch.test(
 		"nullable class mv a class field, reclaimed at scope exit",
@@ -1264,8 +1267,9 @@ Console.write_line("done")
 
 // C: a zero-argument static method returning a nullable struct forwarded its
 // hidden `_ret_has` flag after a stray comma (`T_make(, &flag)`).
-test("zero-argument static method returning a nullable struct", async () => {
-	const input = `
+batch.test(
+	"zero-argument static method returning a nullable struct",
+	`
 struct Pair {
 	var int a
 	var int b
@@ -1284,9 +1288,10 @@ const q = Pair.none()
 if p != null {
 	Console.write("\\{p.a} \\{p.b} \\{q == null}")
 }
-`;
-	await build_and_check_output(input, "nullable_static_zero_arg", "3 4 true");
-});
+`,
+	"nullable_static_zero_arg",
+	"3 4 true",
+);
 
 describe("known_null_fields", () => {
 	// A field write right after `var x = T()` displaces the default `null`
@@ -1368,8 +1373,11 @@ pub func main = () {
 		expect(skips(built.code, "named")).toBe(1);
 	});
 
-	test("behavioral: fresh and rewritten nodes (both backends)", async () => {
-		const input = `${tree}
+	// fresh: root + 2 children = 3. twice: root + inner + inner's child = 3
+	// (the rewrite reclaimed the first left box).
+	batch.test(
+		"behavioral: fresh and rewritten nodes (both backends)",
+		`${tree}
 func fresh = (out Node) {
 	var n = Node()
 	n.left = Box<Node>(Node())
@@ -1389,9 +1397,9 @@ pub func main = () {
 	var b = Box<Node>(twice())
 	Console.write_line("\\{count(ref a)} \\{count(ref b)}")
 }
-`;
-		// fresh: root + 2 children = 3. twice: root + inner + inner's child = 3
-		// (the rewrite reclaimed the first left box).
-		await build_and_check_output(input, "known_null_fields", "3 3\n", true);
-	});
+`,
+		"known_null_fields",
+		"3 3\n",
+		{ raw: true },
+	);
 });

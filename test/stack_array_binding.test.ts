@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
+
+const batch = output_batch("stack_array_binding");
 
 // Binding a fixed-size array to a new name copies it (SPEC, "Copies, Moves
 // and Borrows"): writing through either name leaves the other alone. It used
@@ -138,9 +141,12 @@ const big = 0..200
 Console.write_line("\\{t} \\{sum(local)} \\{total_length([name.copy(), name + "c", "d"])} \\{first([9])} \\{sum(big)} \\{take([7, 8])}")
 `;
 
-	test("borrowed array arguments run balanced on both backends", async () => {
-		await build_and_check_output(SOURCE, "stack_array_args", "45 15 6 9 19900 2\n");
-	});
+	batch.test(
+		"borrowed array arguments run balanced on both backends",
+		SOURCE,
+		"stack_array_args",
+		"45 15 6 9 19900 2\n",
+	);
 
 	test("only the borrowed, small temps skip malloc (C)", () => {
 		const parsed = parse_with_imports(SOURCE, { arch: "c" });

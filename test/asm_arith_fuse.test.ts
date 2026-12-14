@@ -3,8 +3,10 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { arith_fuse_lines } from "../src/build_aarch64/asm_arith_fuse";
 import { branch_cinc_lines } from "../src/build_aarch64/asm_branch_cinc";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("asm_arith_fuse");
 
 function fuse(lines: string[]): string[] {
 	return arith_fuse_lines(lines).filter((l) => l.trim() !== "");
@@ -199,6 +201,10 @@ test("the loop kernels take the fused forms in a release build", () => {
 	expect(code).toMatch(/add x\d+, x\d+, x\d+, lsl #5/);
 });
 
-test("the loop kernels compute the same values", async () => {
-	await build_and_check_output(LOOPS, "asm_arith_fuse", "6003935 270 2 193485963\n", true);
-});
+batch.test(
+	"the loop kernels compute the same values",
+	LOOPS,
+	"asm_arith_fuse",
+	"6003935 270 2 193485963\n",
+	{ raw: true },
+);

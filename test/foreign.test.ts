@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("foreign");
@@ -11,7 +10,7 @@ const batch = output_batch("foreign");
 // end on both backends.
 
 describe("foreign functions", () => {
-	test("library foreign callable from user code (string param, int return)", async () => {
+	{
 		const input = `import System
 pub func main = () {
 	const string digits = "41"
@@ -19,10 +18,16 @@ pub func main = () {
 }
 `;
 		const expected = "42";
-		await build_and_check_output(input, "foreign_atoi", expected, true);
-	});
+		batch.test(
+			"library foreign callable from user code (string param, int return)",
+			input,
+			"foreign_atoi",
+			expected,
+			{ raw: true },
+		);
+	}
 
-	test("foreign returning a string re-wraps the fat pair (strdup via to_string)", async () => {
+	{
 		const input = `
 const string original = "owned copy"
 const string copy = original.to_string()
@@ -30,10 +35,15 @@ Console.write(copy)
 Console.write("\\{copy.length}")
 `;
 		const expected = "owned copy10";
-		await build_and_check_output(input, "foreign_strdup", expected);
-	});
+		batch.test(
+			"foreign returning a string re-wraps the fat pair (strdup via to_string)",
+			input,
+			"foreign_strdup",
+			expected,
+		);
+	}
 
-	test("method externs marshal sole float params (Math.sqrt/log)", async () => {
+	{
 		const input = `
 const float r = Math.sqrt(4.0)
 const float l = Math.log(1.0)
@@ -42,8 +52,13 @@ Console.write("\\n")
 Console.write("\\{l}")
 `;
 		const expected = "2.0\n0.0";
-		await build_and_check_output(input, "foreign_sqrt_log", expected);
-	});
+		batch.test(
+			"method externs marshal sole float params (Math.sqrt/log)",
+			input,
+			"foreign_sqrt_log",
+			expected,
+		);
+	}
 
 	// A plain \`out string\` result is the C function's memory (getenv's
 	// environment), so the adapter copies it; NULL reads as "".

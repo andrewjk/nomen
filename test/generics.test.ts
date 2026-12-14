@@ -6,7 +6,6 @@ import build from "../src/build.ts";
 import check from "../src/check.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
 import { compile_module } from "./spec/_helpers.ts";
@@ -246,7 +245,7 @@ var int total = sum(Point<int>(10, 20))
 	expect(parsed.errors).toEqual([]);
 });
 
-test("generics -- generic function build aarch64", async () => {
+{
 	const input = `
 struct Box<T> {
     var T value
@@ -260,14 +259,16 @@ func printBox<T> = (Box<T> box) {
 
 printBox(Box<int>(99))
 `;
-	const parsed = parse_with_imports(input, { arch: "aarch64" });
-	expect(parsed.errors).toEqual([]);
-	const built = build(parsed.root, { arch: "aarch64", audit: true });
-	expect(built.code).toContain("printBox_Box_int");
-	await build_and_check_output(input, "gen_func_box", "99\n");
-});
+	batch.test("generics -- generic function build aarch64", input, "gen_func_box", "99\n");
+	test("generics -- generic function build aarch64 (checks)", () => {
+		const parsed = parse_with_imports(input, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const built = build(parsed.root, { arch: "aarch64", audit: true });
+		expect(built.code).toContain("printBox_Box_int");
+	});
+}
 
-test("generics -- generic function two types build aarch64", async () => {
+{
 	const input = `
 mv struct Pair<T, U> {
     var T first
@@ -283,12 +284,19 @@ func printFirst<T, U> = (Pair<T, U> p) {
 printFirst(Pair<int, string>(10, "a"))
 printFirst(Pair<int, string>(20, "b"))
 `;
-	const parsed = parse_with_imports(input, { arch: "aarch64" });
-	expect(parsed.errors).toEqual([]);
-	const built = build(parsed.root, { arch: "aarch64", audit: true });
-	expect(built.code).toContain("printFirst_Pair_int_string");
-	await build_and_check_output(input, "gen_func_pair", "10\n20\n");
-});
+	batch.test(
+		"generics -- generic function two types build aarch64",
+		input,
+		"gen_func_pair",
+		"10\n20\n",
+	);
+	test("generics -- generic function two types build aarch64 (checks)", () => {
+		const parsed = parse_with_imports(input, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const built = build(parsed.root, { arch: "aarch64", audit: true });
+		expect(built.code).toContain("printFirst_Pair_int_string");
+	});
+}
 
 test("generics -- explicit type params on function", () => {
 	const input = `
@@ -572,8 +580,9 @@ func make = () {
 	expect(built.code).toContain("Box_Point_init");
 });
 
-test("generics -- struct-typed field access returns correct values (both backends)", async () => {
-	const input = `
+batch.test(
+	"generics -- struct-typed field access returns correct values (both backends)",
+	`
 struct Point {
 	var int x
 	var int y
@@ -595,17 +604,19 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-	await build_and_check_output(input, "generic_struct_field_access", "[x=31,y=42]0");
-});
+`,
+	"generic_struct_field_access",
+	"[x=31,y=42]0",
+);
 
-test("generics -- var mv declaration inside a folded constant arm", async () => {
-	// `var mv T name = ...` is accepted as the ownership-modifier spelling of
-	// the canonical `mv T name = ...`. Inside a folded-constant arm the body
-	// is never generically checked, so the mono pipeline alone must substitute
-	// the declaration's type: the misparsed `mv`-as-a-type form emitted
-	// `mv T;` + `<name> = ...` as garbage C.
-	const input = `
+// `var mv T name = ...` is accepted as the ownership-modifier spelling of
+// the canonical `mv T name = ...`. Inside a folded-constant arm the body
+// is never generically checked, so the mono pipeline alone must substitute
+// the declaration's type: the misparsed `mv`-as-a-type form emitted
+// `mv T;` + `<name> = ...` as garbage C.
+batch.test(
+	"generics -- var mv declaration inside a folded constant arm",
+	`
 mv struct Box<T> {
 	var T value
 	pub func probe = (ref self, out int) {
@@ -619,18 +630,21 @@ mv struct Box<T> {
 }
 var Box<string> b = Box("hi")
 Console.write(b.probe().to_string())
-`;
-	await build_and_check_output(input, "generic_const_arm_var_mv_decl", "2");
-});
+`,
+	"generic_const_arm_var_mv_decl",
+	"2",
+);
 
-test("generics -- var mv local declaration matches the mv spelling", async () => {
-	const input = `
+batch.test(
+	"generics -- var mv local declaration matches the mv spelling",
+	`
 var s = "hi".to_string()
 var mv string t = s.to_string()
 Console.write(t)
-`;
-	await build_and_check_output(input, "var_mv_local_decl", "hi");
-});
+`,
+	"var_mv_local_decl",
+	"hi",
+);
 
 test("generics -- var mv with no type word keeps the reserved-name error", () => {
 	const parsed = parse_with_imports(`var mv = 5`);
@@ -793,7 +807,7 @@ describe("generic_field_inferred_const", () => {
 	// struct's method could reach the C backend with no type: `Map.add`'s
 	// `const cap = self.keys.cap` came out as ` cap = self->keys.cap;` and clang
 	// rejected it. The C builder now takes the type from the initializer.
-	test("inferred const from a generic struct's field builds on C", async () => {
+	{
 		const input = `import System
 
 pub func main = () {
@@ -804,12 +818,17 @@ pub func main = () {
 	Console.write("\\{m.get_or("a", 0)} \\{m.get_or("b", 0)}")
 }
 `;
-		await build_and_check_output(input, "generic_field_inferred_const", "5 1", true, {
-			audit: true,
-			js: true,
+		batch.test(
+			"inferred const from a generic struct's field builds on C",
+			input,
+			"generic_field_inferred_const",
+			"5 1",
+			{ raw: true, audit: true, js: true },
+		);
+		test("inferred const from a generic struct's field builds on C (checks)", () => {
+			expect(true).toBe(true);
 		});
-		expect(true).toBe(true);
-	});
+	}
 });
 
 describe("generic_func_param_mono", () => {
@@ -863,12 +882,7 @@ describe("generic_hashable_keys", () => {
 	// nullable/array payloads on non-generic enums: every backend, leak- and
 	// double-free-clean under the audit runtime.
 	const run = (name: string, src: string, out: string) =>
-		test(name.replaceAll("_", " "), async () => {
-			await build_and_check_output(src, "hash_key_" + name, out, false, {
-				audit: true,
-				js: true,
-			});
-		});
+		batch.test(name.replaceAll("_", " "), src, "hash_key_" + name, out, { audit: true, js: true });
 
 	run(
 		"struct_key_nullable_int",
@@ -1153,11 +1167,9 @@ describe("generic_nullable_array_args", () => {
 	// `Option<int?>`): every generic keeps the `?`/`[]` (generic_arg_wrap.ts),
 	// on every backend, leak- and double-free-clean under the audit runtime.
 	const run = (name: string, src: string, out: string) =>
-		test(name.replaceAll("_", " "), async () => {
-			await build_and_check_output(src, "generic_wrap_" + name, out, false, {
-				audit: true,
-				js: true,
-			});
+		batch.test(name.replaceAll("_", " "), src, "generic_wrap_" + name, out, {
+			audit: true,
+			js: true,
 		});
 
 	run(

@@ -1,9 +1,10 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("smoke_file_api");
 
-test("File open/read/write round-trip via Results", async () => {
-	const input = `
+batch.test(
+	"File open/read/write round-trip via Results",
+	`
 var File w = File()
 match w.open("smoke.txt", "w") {
 	case .ok(did) {
@@ -39,12 +40,14 @@ match r.open("smoke.txt", "r") {
 		Console.write("open failed")
 	}
 }
-`;
-	await build_and_check_output(input, "smoke_file_api", "hello|world");
-});
+`,
+	"smoke_file_api",
+	"hello|world",
+);
 
-test("File.open on missing path returns not_found; later ops report not_open", async () => {
-	const input = `
+batch.test(
+	"File.open on missing path returns not_found; later ops report not_open",
+	`
 var File f = File()
 match f.open("no_such_smoke.txt", "r") {
 	case .ok(did) {
@@ -74,12 +77,14 @@ match f.readAll() {
 		}
 	}
 }
-`;
-	await build_and_check_output(input, "smoke_file_error", "not_foundnot_open");
-});
+`,
+	"smoke_file_error",
+	"not_foundnot_open",
+);
 
-test("File static helpers via Results", async () => {
-	const input = `
+batch.test(
+	"File static helpers via Results",
+	`
 var _ = File.write_all("smoke_static.txt", "static io")
 match File.read_all("smoke_static.txt") {
 	case .ok(body) {
@@ -103,12 +108,14 @@ if File.exists("smoke_static.txt") {
 		}
 	}
 }
-`;
-	await build_and_check_output(input, "smoke_file_static", "static iogone");
-});
+`,
+	"smoke_file_static",
+	"static iogone",
+);
 
-test("Directory create/list/remove via Results", async () => {
-	const input = `
+batch.test(
+	"Directory create/list/remove via Results",
+	`
 var _ = File.delete("smoke_dir/a.txt")
 var _ = File.delete("smoke_dir/b.txt")
 var _ = Directory.remove("smoke_dir")
@@ -145,6 +152,7 @@ match Directory.create("smoke_dir") {
 		Console.write("create failed")
 	}
 }
-`;
-	await build_and_check_output(input, "smoke_dir_api", "12removed");
-});
+`,
+	"smoke_dir_api",
+	"12removed",
+);

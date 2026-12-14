@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -132,8 +131,9 @@ Console.write("\\{r.area()}")
 		"30",
 	);
 
-	test("static function on struct", async () => {
-		const input = `
+	batch.test(
+		"static function on struct",
+		`
 struct Calc {
   func double = (int x, out int) {
     return x * 2
@@ -141,10 +141,10 @@ struct Calc {
 }
 const result = Calc.double(21)
 Console.write("\\{result}")
-`;
-
-		await build_and_check_output(input, "access_static_func", "42");
-	});
+`,
+		"access_static_func",
+		"42",
+	);
 
 	batch.test(
 		"array index access",

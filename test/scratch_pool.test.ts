@@ -11,7 +11,10 @@ import {
 	region_pool_enabled,
 	set_region_pool_enabled,
 } from "../src/build_aarch64/utils/nir_regalloc";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("scratch_pool");
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
 beforeAll(() => set_loop_unrolling_enabled(false));
@@ -240,21 +243,23 @@ test("kill-switch restores the pre-tranche shape", () => {
 	}
 });
 
-test("behavioral: scratch-pinned loop prints exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(EXHAUSTED_SHAPE, "scratch_pool_exhausted", "5732 27 44", true);
-});
+batch.test(
+	"behavioral: scratch-pinned loop prints exact results on both backends",
+	EXHAUSTED_SHAPE,
+	"scratch_pool_exhausted",
+	"5732 27 44",
+	{ raw: true },
+);
 
-test("behavioral: a loop whose break path hosts a live inner loop keeps its induction exact", async () => {
-	// Region brackets around a loop with a BREAK path: the inner loop sits
-	// outside the natural body yet executes inside the bracket, so the
-	// region set must include it for the pin/borrow decisions. The
-	// exhaust-shape regression this closure feeds rides test/containers.test.ts
-	// (the find/sh-loop receipt); this holds the break-path shape exact on
-	// both backends.
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// Region brackets around a loop with a BREAK path: the inner loop sits
+// outside the natural body yet executes inside the bracket, so the
+// region set must include it for the pin/borrow decisions. The
+// exhaust-shape regression this closure feeds rides test/containers.test.ts
+// (the find/sh-loop receipt); this holds the break-path shape exact on
+// both backends.
+batch.test(
+	"behavioral: a loop whose break path hosts a live inner loop keeps its induction exact",
+	`
 import System
 
 pub func main = () {
@@ -287,11 +292,10 @@ pub func main = () {
 	Console.write("\\{found} \\{order_len} \\{order.load_int(2)}")
 }
 `,
-		"scratch_pool_break_path",
-		"7 7 4",
-		true,
-	);
-});
+	"scratch_pool_break_path",
+	"7 7 4",
+	{ raw: true },
+);
 
 /** Base-folded addressing (ASM_PLAN_6 tranche 3): the pinned receiver's
  *  pointer folds an invariant index base at bracket entry, and matching
@@ -337,7 +341,10 @@ test("base-fold: the pin folds an invariant base and accesses index the bare ind
 	expect(loop).not.toMatch(/add x10, x10, x\d+/);
 });
 
-test("behavioral: base-folded accesses print exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(FOLD_SHAPE, "scratch_pool_base_fold", "188", true);
-});
+batch.test(
+	"behavioral: base-folded accesses print exact results on both backends",
+	FOLD_SHAPE,
+	"scratch_pool_base_fold",
+	"188",
+	{ raw: true },
+);

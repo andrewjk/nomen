@@ -1,7 +1,10 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("accumulator_promotion");
 
 /**
  * Accumulator-aware loop promotion (ASM_PLAN_2 tranche D): a variable
@@ -47,10 +50,9 @@ test("loop accumulator declared in the body gets promoted (spectral shape)", () 
 	expect(fn).toMatch(/fadd d\d+, d\d+, d\d+/);
 });
 
-test("behavioral: accumulator loop prints exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: accumulator loop prints exact results",
+	`
 import System
 
 func scale_rows = (ref Buffer<float> au, ref Buffer<float> u, int n) {
@@ -84,11 +86,10 @@ pub func main = () {
 	}
 }
 `,
-		"accumulator_promotion",
-		"20.0 20.0 20.0 20.0 ",
-		true,
-	);
-});
+	"accumulator_promotion",
+	"20.0 20.0 20.0 20.0 ",
+	{ raw: true },
+);
 
 /**
  * Declare-slot pre-allocation (ASM_PLAN_2 tranche D addendum): a local
@@ -142,10 +143,9 @@ test("body-declared locals promote in their own loop via pre-allocated slots", (
 	expect(fn).not.toMatch(/fmov d\d+, x0/);
 });
 
-test("behavioral: body-declared loop locals keep exact per-iteration semantics", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: body-declared loop locals keep exact per-iteration semantics",
+	`
 import System
 
 func sum_terms = () {
@@ -167,8 +167,7 @@ pub func main = () {
 	sum_terms()
 }
 `,
-		"declare_slot_promotion",
-		"30.0 31.0 32.0 33.0 ",
-		true,
-	);
-});
+	"declare_slot_promotion",
+	"30.0 31.0 32.0 33.0 ",
+	{ raw: true },
+);

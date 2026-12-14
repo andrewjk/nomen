@@ -1,6 +1,6 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("enum_container");
 
 // Enums with mv (string) payloads as generic-container element types:
 // Buffer_<Enum> slots own independent deep copies (store/replace/load/destroy),
@@ -8,8 +8,9 @@ import build_and_check_output from "./build_and_check_output";
 // a mv copy. Audit is ON in build_and_check_output, so any leak / double
 // free / use-after-free fails the test.
 
-test("List<enum> reads an element back twice", async () => {
-	const input = `
+batch.test(
+	"List<enum> reads an element back twice",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -30,12 +31,14 @@ match xs.at_or(0, Maybe.none) {
   case .some(v) -> Console.write(" c:\\{v}")
   case .none -> Console.write(" c:none")
 }
-`;
-	await build_and_check_output(input, "enum_container_read_twice", "a:one b:two c:one");
-});
+`,
+	"enum_container_read_twice",
+	"a:one b:two c:one",
+);
 
-test("List<enum> element bound to a local then matched", async () => {
-	const input = `
+batch.test(
+	"List<enum> element bound to a local then matched",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -48,12 +51,14 @@ match m {
   case .some(v) -> Console.write("got:\\{v}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_container_local", "got:bound");
-});
+`,
+	"enum_container_local",
+	"got:bound",
+);
 
-test("List<enum> set replaces the displaced payload", async () => {
-	const input = `
+batch.test(
+	"List<enum> set replaces the displaced payload",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -70,12 +75,14 @@ match xs.at_or(0, Maybe.none) {
   case .some(v) -> Console.write("got:\\{v}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_container_set", "got:second");
-});
+`,
+	"enum_container_set",
+	"got:second",
+);
 
-test("List<enum> pop transfers the payload out", async () => {
-	const input = `
+batch.test(
+	"List<enum> pop transfers the payload out",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -88,12 +95,14 @@ match m {
   case .some(v) -> Console.write("got:\\{v}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_container_pop", "got:popped");
-});
+`,
+	"enum_container_pop",
+	"got:popped",
+);
 
-test("Buffer<enum> direct store / load / destroy", async () => {
-	const input = `
+batch.test(
+	"Buffer<enum> direct store / load / destroy",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -111,12 +120,14 @@ match b.load(1) {
   case .some(v) -> Console.write(" b:\\{v}")
   case .none -> Console.write(" b:none")
 }
-`;
-	await build_and_check_output(input, "enum_container_buffer", "a:buf b:rep");
-});
+`,
+	"enum_container_buffer",
+	"a:buf b:rep",
+);
 
-test("a match binding escapes its branch through a return", async () => {
-	const input = `
+batch.test(
+	"a match binding escapes its branch through a return",
+	`
 mv enum Maybe {
   case some(string value)
   case none
@@ -131,6 +142,7 @@ func pick = (Maybe m, out string) {
 
 var Maybe m = Maybe.some("escaped")
 Console.write(pick(m))
-`;
-	await build_and_check_output(input, "enum_container_match_escape", "escaped");
-});
+`,
+	"enum_container_match_escape",
+	"escaped",
+);

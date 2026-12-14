@@ -9,7 +9,7 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
-import parse_raw__c_trait_forward_declaration, { parse_raw } from "./parse_with_imports";
+import parse_raw__c_trait_forward_declaration from "./parse_with_imports";
 import test_error from "./test_error";
 
 const batch = output_batch("traits");
@@ -224,8 +224,9 @@ struct Foo: Empty {}
 	);
 });
 
-test("trait struct in function", async () => {
-	const input = `
+batch.test(
+	"trait struct in function",
+	`
 trait Named {
   mv string name
 }
@@ -238,9 +239,10 @@ func get_name = (Alice a, out string) {
   return a.name.copy()
 }
 Console.write(get_name(Alice()))
-`;
-	await build_and_check_output(input, "trait_struct_in_func", "Alice");
-});
+`,
+	"trait_struct_in_func",
+	"Alice",
+);
 
 test("trait struct method without self", () => {
 	// A trait method must declare `self` — a method with no receiver is
@@ -292,8 +294,9 @@ mv struct Frank: Person {
 	expect(parsed.errors).toEqual(expected);
 });
 
-test("trait struct field update", async () => {
-	const input = `
+batch.test(
+	"trait struct field update",
+	`
 trait Counter {
   var int count
 }
@@ -305,12 +308,14 @@ struct MyCounter: Counter {
 var c = MyCounter()
 c.count = 10
 Console.write("\\{c.count}")
-`;
-	await build_and_check_output(input, "trait_field_update", "10");
-});
+`,
+	"trait_field_update",
+	"10",
+);
 
-test("trait with bool field", async () => {
-	const input = `
+batch.test(
+	"trait with bool field",
+	`
 trait Status {
   var bool active
 }
@@ -321,12 +326,14 @@ struct MyStatus: Status {
 
 const s = MyStatus()
 Console.write("\\{s.active}")
-`;
-	await build_and_check_output(input, "trait_bool_field", "true");
-});
+`,
+	"trait_bool_field",
+	"true",
+);
 
-test("trait struct with method using fields", async () => {
-	const input = `
+batch.test(
+	"trait struct with method using fields",
+	`
 trait Person {
   mv string name
   var int age
@@ -342,9 +349,10 @@ mv struct Frank: Person {
 
 const f = Frank()
 Console.write(f.describe())
-`;
-	await build_and_check_output(input, "trait_struct_method_fields", "hello");
-});
+`,
+	"trait_struct_method_fields",
+	"hello",
+);
 
 // ERRORS
 describe("trait errors", () => {
@@ -535,8 +543,13 @@ describe("trait_collection_retrieve", () => {
 	// exit).
 
 	describe("Trait-typed retrieval from HandleBuffer<Trait>", () => {
-		test("retrieve via .at and dispatch (borrow — not freed)", async () => {
-			const input = `
+		// p borrows the element from pets, so it must NOT be freed at
+		// scope exit — pets owns it and frees it once on its own destroy
+		// (no double-free, audit balances). Dispatch routes p.speak()
+		// through the Speaker vtable to Dog.speak → "Rex".
+		batch.test(
+			"retrieve via .at and dispatch (borrow — not freed)",
+			`
 trait Speaker { func speak = (self, out string) }
 mv struct Dog : Speaker {
 	mv string name
@@ -555,16 +568,18 @@ if true {
 	}
 }
 Console.write("\\ndone")
-`;
-			// p borrows the element from pets, so it must NOT be freed at
-			// scope exit — pets owns it and frees it once on its own destroy
-			// (no double-free, audit balances). Dispatch routes p.speak()
-			// through the Speaker vtable to Dog.speak → "Rex".
-			await build_and_check_output(input, "cb_trait_retrieve_at", "Rexdestroying Rex\ndone");
-		});
+`,
+			"cb_trait_retrieve_at",
+			"Rexdestroying Rex\ndone",
+		);
 
-		test("retrieve via pop (mv out — owned, freed at scope exit)", async () => {
-			const input = `
+		// pop() is `mv out T`, so ownership transfers to p. p is freed
+		// at scope exit via the trait's Speaker_destroy shim (→
+		// Dog_destroy → "destroying Rex"). pets' slot was nulled by
+		// move_int, so no double-free.
+		batch.test(
+			"retrieve via pop (mv out — owned, freed at scope exit)",
+			`
 trait Speaker { func speak = (self, out string) }
 mv struct Dog : Speaker {
 	mv string name
@@ -581,16 +596,18 @@ if true {
 	Console.write(p.speak())
 }
 Console.write("\\ndone")
-`;
-			// pop() is `mv out T`, so ownership transfers to p. p is freed
-			// at scope exit via the trait's Speaker_destroy shim (→
-			// Dog_destroy → "destroying Rex"). pets' slot was nulled by
-			// move_int, so no double-free.
-			await build_and_check_output(input, "cb_trait_retrieve_pop", "Rexdestroying Rex\ndone");
-		});
+`,
+			"cb_trait_retrieve_pop",
+			"Rexdestroying Rex\ndone",
+		);
 
-		test("heterogeneous retrieval dispatches each concrete type", async () => {
-			const input = `
+		// Both conformers share an identical speak (return self.name); the
+		// point is that each retrieval dispatches through the Speaker
+		// vtable to the correct concrete type (Dog vs Cat) — verified by
+		// the distinct names stuffed in at construction.
+		batch.test(
+			"heterogeneous retrieval dispatches each concrete type",
+			`
 trait Speaker { func speak = (self, out string) }
 mv struct Dog : Speaker {
 	mv string name
@@ -611,13 +628,10 @@ if true {
 	}
 }
 Console.write("\\ndone")
-`;
-			// Both conformers share an identical speak (return self.name); the
-			// point is that each retrieval dispatches through the Speaker
-			// vtable to the correct concrete type (Dog vs Cat) — verified by
-			// the distinct names stuffed in at construction.
-			await build_and_check_output(input, "cb_trait_retrieve_hetero", "dog Rexcat Tom\ndone");
-		});
+`,
+			"cb_trait_retrieve_hetero",
+			"dog Rexcat Tom\ndone",
+		);
 	});
 });
 
@@ -703,8 +717,9 @@ describe("trait_list_annotation", () => {
 	// HandleBuffer rewrite). Pin the annotated form on both backends.
 
 	describe("explicit trait-typed container annotations", () => {
-		test("annotated List<Animal> local pushes, dispatches, and frees", async () => {
-			const input = `
+		batch.test(
+			"annotated List<Animal> local pushes, dispatches, and frees",
+			`
 import System
 
 trait Animal {
@@ -732,11 +747,11 @@ pub func main = (Init init) {
 	Console.write("\\{first.speak()} \\{second.speak()}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "trait_list_annotation_local", "woof meow\ndone\n", true);
-		});
+`,
+			"trait_list_annotation_local",
+			"woof meow\ndone\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -750,8 +765,13 @@ describe("trait_local_destroy", () => {
 	// side effects.
 
 	describe("trait-typed local destroy (scope-exit propagation)", () => {
-		test("struct #destroy runs when trait-typed local goes out of scope", async () => {
-			const input = `
+		// The trait-typed local `s` has concrete `struct Dog` storage. At
+		// scope exit, Dog_destroy(&s) must run (printing "destroying Rex")
+		// before the frame is popped. Note: s.speak() has no trailing
+		// newline, so "destroying" follows immediately after "Rex".
+		batch.test(
+			"struct #destroy runs when trait-typed local goes out of scope",
+			`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -767,13 +787,10 @@ if true {
 	Console.write(s.speak())
 }
 Console.write("\\ndone")
-`;
-			// The trait-typed local `s` has concrete `struct Dog` storage. At
-			// scope exit, Dog_destroy(&s) must run (printing "destroying Rex")
-			// before the frame is popped. Note: s.speak() has no trailing
-			// newline, so "destroying" follows immediately after "Rex".
-			await build_and_check_output(input, "trait_local_destroy", "Rexdestroying Rex\ndone");
-		});
+`,
+			"trait_local_destroy",
+			"Rexdestroying Rex\ndone",
+		);
 
 		// Dog has no user #destroy, but its `string name` field is owned heap
 		// data. With audit on, this would leak without destroy propagation
@@ -832,8 +849,9 @@ describe("trait_rvalue_receiver", () => {
 	// once, and owned receivers are reclaimed.
 
 	describe("trait method calls on rvalue receivers", () => {
-		test("dispatch on a call result", async () => {
-			const input = `
+		batch.test(
+			"dispatch on a call result",
+			`
 import System
 
 trait Rule {
@@ -852,14 +870,16 @@ pub func main = (Init init) {
 	Console.write("\\{rules.at_or_panic(0).name()}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "trait_rvalue_receiver", "text\ndone\n", true);
-		});
+`,
+			"trait_rvalue_receiver",
+			"text\ndone\n",
+			{ raw: true },
+		);
 
-		test("args through an rvalue receiver, and single-evaluation of pop", async () => {
-			const input = `
+		// len=1 proves pop() ran exactly once (twice would leave 0).
+		batch.test(
+			"args through an rvalue receiver, and single-evaluation of pop",
+			`
 import System
 
 trait Greeter {
@@ -885,21 +905,16 @@ pub func main = (Init init) {
 	Console.write("len=\\{gs.length}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			// len=1 proves pop() ran exactly once (twice would leave 0).
-			await build_and_check_output(
-				input,
-				"trait_rvalue_receiver_args",
-				"1\nH\nlen=1\ndone\n",
-				true,
-			);
-		});
-		test("owned string results through trait dispatch do not leak", async () => {
-			// A trait method returning owned heap must get the concrete-call
-			// treatment (dup + free the original) on every conformer path.
-			const input = `
+`,
+			"trait_rvalue_receiver_args",
+			"1\nH\nlen=1\ndone\n",
+			{ raw: true },
+		);
+		// A trait method returning owned heap must get the concrete-call
+		// treatment (dup + free the original) on every conformer path.
+		batch.test(
+			"owned string results through trait dispatch do not leak",
+			`
 import System
 
 trait Greeter {
@@ -919,11 +934,11 @@ pub func main = (Init init) {
 	Console.write("\\{g.greet("!")}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "trait_owned_string_result", "hello!\ndone\n", true);
-		});
+`,
+			"trait_owned_string_result",
+			"hello!\ndone\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -1051,11 +1066,8 @@ pub func main = () {
 		// so it was latent), surfaced by making `Container` a class — not caused by
 		// the library change, and the app is unaffected (it calls `grid.layout`
 		// directly, never through the trait). Tracked as a compiler follow-up.
-		test(
-			"Container dispatches measure through a Control receiver",
-			{ timeout: 60000 },
-			async () => {
-				const input = `
+		{
+			const input = `
 import System
 import System::Controls
 
@@ -1074,11 +1086,18 @@ pub func main = () {
 	Console.write(measured(v) + "\\n")
 }
 `;
+			batch.test(
+				"Container dispatches measure through a Control receiver",
+				input,
+				"container_control_runtime",
+				"800x70",
+				{ raw: true, timeout: 60000 },
+			);
+			test("Container dispatches measure through a Control receiver (checks)", () => {
 				const parsed = parse(input, system);
 				expect(parsed.errors).toEqual([]);
-				await build_and_check_output(input, "container_control_runtime", "800x70", true);
-			},
-		);
+			});
+		}
 	});
 });
 

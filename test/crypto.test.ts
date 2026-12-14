@@ -2,9 +2,8 @@
 
 import crypto from "node:crypto";
 
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("crypto");
@@ -103,7 +102,7 @@ ${body}
 	}
 
 	describe("Ed25519", () => {
-		test("RFC 8032 vectors, public keys, and Node's signatures", async () => {
+		{
 			const seed3 = Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString("hex");
 			const msg3 = "The quick brown fox jumps over the lazy dog".repeat(3);
 			const n3 = node_sign(seed3, Buffer.from(msg3));
@@ -116,13 +115,16 @@ show(Ed25519.public_key(${lit(seed3)}))
 show(Ed25519.sign(${lit(seed3)}, "${msg3}"))
 `;
 			const expected = `${PUB1}\n${SIG1}\n${PUB2}\n${SIG2}\n` + `${n3.pub}\n${n3.sig}\n`;
-			await build_and_check_output(program(SHOW, body), "ed25519_vectors", expected, true, {
-				js: true,
-				audit: true,
-			});
-		});
+			batch.test(
+				"RFC 8032 vectors, public keys, and Node's signatures",
+				program(SHOW, body),
+				"ed25519_vectors",
+				expected,
+				{ raw: true, js: true, audit: true },
+			);
+		}
 
-		test("verify accepts good signatures and rejects tampering", async () => {
+		{
 			// S + L: the same signature with S pushed past the group order.
 			const L = (1n << 252n) + 27742317777372353535851937790883648493n;
 			const s1 = BigInt("0x" + Buffer.from(SIG1.slice(64), "hex").reverse().toString("hex"));
@@ -137,16 +139,16 @@ Console.write_line("\\{Ed25519.verify(${lit(PUB2)}, "", sig)} \\{Ed25519.verify(
 Console.write_line("\\{Ed25519.verify(pk, "", ${lit(SIG1.slice(0, 64) + big_s)})} \\{Ed25519.verify(pk, "", "short")}")
 Console.write_line("\\{Ed25519.verify(${lit(PUB2)}, "\\x72", ${lit(SIG2)})} \\{Ed25519.verify("bad key", "", sig)}")
 `;
-			await build_and_check_output(
+			batch.test(
+				"verify accepts good signatures and rejects tampering",
 				program("", body),
 				"ed25519_verify",
 				"true false\nfalse false\nfalse false\ntrue false\n",
-				true,
-				{ js: true, audit: true },
+				{ raw: true, js: true, audit: true },
 			);
-		});
+		}
 
-		test("64-byte seed-and-public keys and PEM keys", async () => {
+		{
 			const priv_pem =
 				"-----BEGIN PRIVATE KEY-----\\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\\n-----END PRIVATE KEY-----\\n";
 			const pub_pem =
@@ -160,14 +162,14 @@ Console.write_line("\\{Ed25519.verify("${pub_pem}", "", ${lit(SIG1)})} \\{Ed2551
 show(Ed25519.sign("${pub_pem}", ""))
 show(Ed25519.sign("short", ""))
 `;
-			await build_and_check_output(
+			batch.test(
+				"64-byte seed-and-public keys and PEM keys",
 				program(SHOW, body),
 				"ed25519_keys",
 				`${SIG1}\nerror\n${SIG1}\n${PUB1}\ntrue false\nerror\nerror\n`,
-				true,
-				{ js: true, audit: true },
+				{ raw: true, js: true, audit: true },
 			);
-		});
+		}
 	});
 });
 
@@ -190,7 +192,7 @@ ${body}
 	const sha = (data: string): string => crypto.createHash("sha512").update(data).digest("hex");
 
 	describe("Sha512", () => {
-		test("FIPS 180-4 vectors and boundary lengths", async () => {
+		{
 			const long =
 				"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
 			const lengths = [111, 112, 113, 127, 128, 129, 255, 256, 1000];
@@ -204,12 +206,19 @@ Console.write_line(Hex.encode(Sha512.hash("${long}")))
 				"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f\n" +
 				"8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909\n" +
 				lengths.map((n) => sha("a".repeat(n)) + "\n").join("");
-			await build_and_check_output(program(body), "sha512_vectors", expected, true, { js: true });
-		});
+			batch.test(
+				"FIPS 180-4 vectors and boundary lengths",
+				program(body),
+				"sha512_vectors",
+				expected,
+				{ raw: true, js: true },
+			);
+		}
 
-		test("chunked updates match the one-shot digest, and finish resets", async () => {
+		{
 			const msg = "The quick brown fox jumps over the lazy dog. ".repeat(7);
-			await build_and_check_output(
+			batch.test(
+				"chunked updates match the one-shot digest, and finish resets",
 				program(`
 const msg = "${msg}"
 const expected = Hex.encode(Sha512.hash(msg))
@@ -231,10 +240,9 @@ Console.write_line(expected)
 `),
 				"sha512_incremental",
 				"true true true true true true " + sha(msg) + "\n",
-				true,
-				{ js: true, audit: true },
+				{ raw: true, js: true, audit: true },
 			);
-		});
+		}
 	});
 });
 
@@ -308,7 +316,7 @@ describe("random", () => {
 	}
 
 	describe("Random (splitmix64)", () => {
-		test("next() matches the splitmix64 reference sequence", async () => {
+		{
 			const expected = seq(42n, 4);
 			const input = `
 var Random rng = Random(42)
@@ -321,10 +329,15 @@ Console.write(",")
 Console.write("\\{rng.next()}")
 `;
 			const expected_text = expected.join(",");
-			await build_and_check_output(input, "random_next", expected_text);
-		});
+			batch.test(
+				"next() matches the splitmix64 reference sequence",
+				input,
+				"random_next",
+				expected_text,
+			);
+		}
 
-		test("below() stays in [0, bound) and matches next() % bound", async () => {
+		{
 			const values = seq(7n, 8);
 			const bound = 100n;
 			const expected = values.map((v) => (v % bound).toString()).join(",");
@@ -339,10 +352,15 @@ while i < 8 {
 	i += 1
 }
 `;
-			await build_and_check_output(input, "random_below", expected);
-		});
+			batch.test(
+				"below() stays in [0, bound) and matches next() % bound",
+				input,
+				"random_below",
+				expected,
+			);
+		}
 
-		test("range() stays in [lo, hi] inclusive", async () => {
+		{
 			const values = seq(9n, 6);
 			const lo = 1000n;
 			const hi = 10000n;
@@ -358,7 +376,7 @@ while i < 6 {
 	i += 1
 }
 `;
-			await build_and_check_output(input, "random_range", expected);
-		});
+			batch.test("range() stays in [lo, hi] inclusive", input, "random_range", expected);
+		}
 	});
 });

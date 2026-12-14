@@ -4,7 +4,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("list_own_at");
@@ -26,8 +25,11 @@ function errors(src: string) {
  */
 
 describe("List<Own>.at() element-load borrows", () => {
-	test("a #destroy-over-handle element read destroys exactly once", async () => {
-		const input = `
+	// The slot's destroy fires at main's scope exit — after the "!". A
+	// second D before it would be the borrowed local's (the bug).
+	batch.test(
+		"a #destroy-over-handle element read destroys exactly once",
+		`
 mv struct Res {
 	var uint64 handle
 
@@ -43,11 +45,10 @@ for i of 0 .. items.length {
 	Console.write("\\{r.handle} ")
 }
 Console.write("!")
-`;
-		// The slot's destroy fires at main's scope exit — after the "!". A
-		// second D before it would be the borrowed local's (the bug).
-		await build_and_check_output(input, "list_own_at_handle", "7 !D");
-	});
+`,
+		"list_own_at_handle",
+		"7 !D",
+	);
 
 	batch.test(
 		"at_or_panic reads destroy exactly once",

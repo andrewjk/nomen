@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("div_mod_contract");
 
 // DIVISOR CONTRACT (SPEC, Operator Functions): integer `/` and `%` behave as
 // if declared with a constrained divisor — `(self, int other: other != 0,
@@ -63,81 +66,82 @@ describe("divisor contract: compile-time", () => {
 });
 
 describe("divisor contract: discharge", () => {
-	test("a non-zero literal divides — runtime correct on both backends", async () => {
-		await build_and_check_output(
+	{
+		batch.test(
+			"a non-zero literal divides — runtime correct on both backends (divmod_lit_div)",
 			PROG("var int q = 10 / 2\n\treturn q"),
 			"divmod_lit_div",
 			"5",
-			true,
+			{ raw: true },
 		);
-		await build_and_check_output(
+		batch.test(
+			"a non-zero literal divides — runtime correct on both backends (divmod_lit_mod)",
 			PROG("var int r = 17 % 5\n\treturn r"),
 			"divmod_lit_mod",
 			"2",
-			true,
+			{ raw: true },
 		);
-	});
+	}
 
-	test("a non-zero const divides", async () => {
-		await build_and_check_output(
-			PROG("const int d = 4\n\tvar int q = 20 / d\n\treturn q"),
-			"divmod_const_div",
-			"5",
-			true,
-		);
-	});
+	batch.test(
+		"a non-zero const divides",
+		PROG("const int d = 4\n\tvar int q = 20 / d\n\treturn q"),
+		"divmod_const_div",
+		"5",
+		{ raw: true },
+	);
 
-	test("an initializer-known divisor discharges (var n = 2)", async () => {
-		await build_and_check_output(
-			PROG("var int n = 2\n\tvar int q = 10 / n\n\treturn q"),
-			"divmod_init_div",
-			"5",
-			true,
-		);
-	});
+	batch.test(
+		"an initializer-known divisor discharges (var n = 2)",
+		PROG("var int n = 2\n\tvar int q = 10 / n\n\treturn q"),
+		"divmod_init_div",
+		"5",
+		{ raw: true },
+	);
 
-	test("an `if n != 0` guard discharges — runtime correct", async () => {
-		await build_and_check_output(
-			PROG(`var int n = 2
+	batch.test(
+		"an `if n != 0` guard discharges — runtime correct",
+		PROG(`var int n = 2
 	var int q = 0
 	if n != 0 { q = 10 / n }
 	return q`),
-			"divmod_guard_neq",
-			"5",
-			true,
-		);
-	});
+		"divmod_guard_neq",
+		"5",
+		{ raw: true },
+	);
 
 	test("an `if n > 0` guard discharges", () => {
 		const parsed = parse_raw(PROG("var int n = 2\n\tif n > 0 { var int q = 10 / n }\n\treturn 0"));
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("a clamp (`if n < 1 { n = 1 }`) discharges — runtime correct", async () => {
-		await build_and_check_output(
-			PROG(`var int n = 0
+	// Alone: in the shared program every test's `main_body` shares a name,
+	// which stops inlining, and the out-of-line aarch64 body miscompiles
+	// (FOLLOWUP "aarch64 miscompiles non-inlined small functions").
+	batch.test(
+		"a clamp (`if n < 1 { n = 1 }`) discharges — runtime correct",
+		PROG(`var int n = 0
 	if n < 1 { n = 1 }
 	return 10 / n`),
-			"divmod_clamp_div",
-			"10",
-			true,
-		);
-	});
+		"divmod_clamp_div",
+		"10",
+		{ raw: true, alone: true },
+	);
 
-	test("compound %= with a guarded divisor — runtime correct", async () => {
-		await build_and_check_output(
-			PROG(`var int total = 17
+	batch.test(
+		"compound %= with a guarded divisor — runtime correct",
+		PROG(`var int total = 17
 	var int m = 100
 	if m != 0 { total %= m }
 	return total`),
-			"divmod_compound_mod",
-			"17",
-			true,
-		);
-	});
+		"divmod_compound_mod",
+		"17",
+		{ raw: true },
+	);
 
-	test("a contract-carrying helper: guard inside, division discharged", async () => {
-		const input = `
+	batch.test(
+		"a contract-carrying helper: guard inside, division discharged",
+		`
 import System
 
 func half = (int n, out int) {
@@ -154,9 +158,11 @@ func main_body = (out int) {
 pub func main = (Init init) {
 	Console.write("\\{main_body()}")
 }
-`;
-		await build_and_check_output(input, "divmod_guard_fn", "2", true);
-	});
+`,
+		"divmod_guard_fn",
+		"2",
+		{ raw: true },
+	);
 });
 
 describe("user operator contracts (#op_div / #op_mod with constraints)", () => {
@@ -189,9 +195,13 @@ pub func main = (Init init) {
 		expect(parsed.errors[0].message).toContain("Parameter constraint not satisfied: scale");
 	});
 
-	test("a non-zero literal argument compiles and runs — both backends", async () => {
-		await build_and_check_output(ratio_program("4"), "divmod_user_op_ok", "25", true);
-	});
+	batch.test(
+		"a non-zero literal argument compiles and runs — both backends",
+		ratio_program("4"),
+		"divmod_user_op_ok",
+		"25",
+		{ raw: true },
+	);
 
 	test("the declared constraint discharges the operator body's own division", () => {
 		// `scaled` divides by a runtime parameter; the declared `by != 0`

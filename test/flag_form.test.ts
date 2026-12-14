@@ -3,7 +3,10 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { cset_cinc_enabled, set_cset_cinc_enabled } from "../src/build_aarch64/asm_cset_cinc";
 import { set_flag_form_enabled } from "../src/build_aarch64/flag_form";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("flag_form");
 
 /**
  * Flag-form carry lowering (ASM_PLAN_3 tranche J): a scalar declare whose
@@ -204,10 +207,9 @@ pub func main = () {}
 	expect(fn).not.toMatch(/cinc x\d+, x\d+, (?:cs|hs)/);
 });
 
-test("behavioral: folded carries print exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: folded carries print exact results on both backends",
+	`
 import System
 
 const uint64 MAX = 18446744073709551615
@@ -255,8 +257,7 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"flag_form_pipeline",
-		"1\n0\n1\n0\n42\n41",
-		true,
-	);
-});
+	"flag_form_pipeline",
+	"1\n0\n1\n0\n42\n41",
+	{ raw: true },
+);

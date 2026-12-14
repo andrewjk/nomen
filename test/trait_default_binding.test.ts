@@ -1,7 +1,9 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_main, compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("trait_default_binding");
 
 // The derive migration (the Comptime II backlog item): `Stringable` /
 // `Equatable` / `Hashable` carry their derivations as `#for`-based
@@ -51,9 +53,9 @@ test("the Hashable default dispatches scalars to uint casts, structs to .hash()"
 	expect(compile_main(body)).toEqual([]);
 });
 
-test("@hash_ignore keeps an identity-only field out of the hash", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"@hash_ignore keeps an identity-only field out of the hash",
+	`
 import System
 
 mv struct Token: Hashable {
@@ -69,12 +71,10 @@ pub func main = () {
 	Console.write_line("\\{a.hash() != c.hash()}")
 }
 `,
-		"derive_hash_ignore",
-		"true\ntrue\n",
-		true,
-		{ js: true },
-	);
-});
+	"derive_hash_ignore",
+	"true\ntrue\n",
+	{ raw: true, js: true },
+);
 
 test("a non-derivable Stringable field is a per-field error, not a silent skip", () => {
 	const errors = compile_module(`

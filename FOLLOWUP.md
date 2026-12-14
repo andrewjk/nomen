@@ -1363,3 +1363,37 @@ its calls, so at the assembly level nothing bounds that object and `i`,
 needs the emitter (it knows the locals are separate); treating the update
 clause as a write in `promote_loop_locals` promoted `i` for another -1%
 on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
+
+## C backend treats `_`-prefixed nested struct names as internal
+
+A struct nested in a function gets the function's name as a prefix
+(`func _setup` nesting `Node` emits `_setup_Node`). The C backend reads any
+type name starting with `_` as compiler-internal (`_Tuple_…`): no `nm_`
+typedef mangling, and no return-boundary string copy
+(`src/build_c/build_return_node.ts`, `!return_struct.name.startsWith("_")`).
+So a function whose name starts with `_` that nests a struct and returns it
+from an override constructor (`[ .. Node(), name = t ]`) hands the caller a
+borrowed string the caller later frees (AUDIT-STALE-FREE). Found when the
+shared test programs named their wrappers `__t_N`; they now use
+`batch_test_N`. The fix is to mark synthetic types explicitly rather than by
+their first character.
+
+## aarch64 miscompiles non-inlined small functions
+
+Two small functions compute wrong results on aarch64 (C is correct) when they
+are NOT inlined — reachable through a function value (`var f = g`), or when
+two nested functions share a name (the inline registry then skips both). The
+shared test programs exposed both; the two tests carry `alone: true` until
+this is fixed.
+
+1. Constant-initialized local plus a clamp: `var int n = 0; if n < 1 { n = 1 }`
+   then `return 10 / n` returns 0. The body keeps `n` in x12 but drops its
+   `mov x12, #0`, and the clamp is lowered to `cset x12, lt` (only equal to the
+   clamp when n is known to be 0) — `cmp x12, x2` then reads garbage.
+   (`test/div_mod_contract.test.ts`, "a clamp … discharges").
+2. A 64-bit multiply chain (`estimate` in `test/forward.test.ts`, "forwarding
+   survives loop re-execution"): called through `var f = estimate`, the sum of
+   five calls is 300647712190 instead of 300647710825.
+
+Repro: wrap either function in `var f = <name>` and call `f(...)`; compare
+`--arch aarch64` with `--arch c`.

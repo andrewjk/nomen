@@ -6,6 +6,9 @@ import {
 	set_function_dead_moves_enabled,
 } from "../src/build_aarch64/asm_cycle_dead_moves";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("asm_cycle_dead_moves");
 
 /**
  * Dead staging-mv elimination inside validated cycles (ASM_PLAN_6
@@ -258,12 +261,11 @@ test("kill-switch restores the text byte-identically", () => {
 	expect(eliminate_dead_cycle_moves(asm)).not.toBe(asm);
 });
 
-test("behavioral: uint32 store loop keeps staging through w views (both backends)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// The buffer_uint32 receipt as a program: the store's value staging
-	// rides a w-sibling read inside the promoted cycle.
-	await build_and_check_output(
-		`
+// The buffer_uint32 receipt as a program: the store's value staging
+// rides a w-sibling read inside the promoted cycle.
+batch.test(
+	"behavioral: uint32 store loop keeps staging through w views (both backends)",
+	`
 import System
 
 pub func main = () {
@@ -277,19 +279,17 @@ pub func main = () {
 	Console.write("\\{b.load(0)}\\n")
 }
 `,
-		"cycle_dead_moves_uint32",
-		"21\n0\n",
-		true,
-	);
-});
+	"cycle_dead_moves_uint32",
+	"21\n0\n",
+	{ raw: true },
+);
 
-test("behavioral: bigint-style multiply loop prints exact digits (both backends)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// A long multiply-accumulate over a Buffer<uint64>: every cycle in
-	// the lowering gets staging-leftover pruning, so the arithmetic must
-	// stay exact through hundreds of iterations.
-	await build_and_check_output(
-		`
+// A long multiply-accumulate over a Buffer<uint64>: every cycle in
+// the lowering gets staging-leftover pruning, so the arithmetic must
+// stay exact through hundreds of iterations.
+batch.test(
+	"behavioral: bigint-style multiply loop prints exact digits (both backends)",
+	`
 import System
 
 pub func main = () {
@@ -313,11 +313,10 @@ pub func main = () {
 	Console.write("\\{carry} \\{buf.load_int(0)} \\{buf.load_int(1)}")
 }
 `,
-		"cycle_dead_moves_muladd",
-		"0 1288490188500 900",
-		true,
-	);
-});
+	"cycle_dead_moves_muladd",
+	"0 1288490188500 900",
+	{ raw: true },
+);
 
 test("a staging load copied into a home register loads it directly", () => {
 	const out = prune([

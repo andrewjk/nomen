@@ -6,7 +6,9 @@ import {
 	unroll_loops_x2,
 } from "../src/build_aarch64/asm_unroll2";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("unroll2");
 
 /**
  * ×2 loop unrolling in validated cycles (ASM_PLAN_7 tranche 8). The
@@ -124,9 +126,9 @@ test("kill-switch restores the text byte-identically", () => {
 	}
 });
 
-test("behavioral: unrolled loop prints exact sums (both backends)", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: unrolled loop prints exact sums (both backends)",
+	`
 import System
 
 func weighted = (int n) {
@@ -146,8 +148,7 @@ pub func main = (Init init) {
 	Console.write("")
 }
 `,
-		"unroll2",
-		"0 0 12 20 ",
-		true,
-	);
-});
+	"unroll2",
+	"0 0 12 20 ",
+	{ raw: true },
+);

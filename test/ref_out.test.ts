@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
 
@@ -127,27 +126,26 @@ describe("ref out at run time", () => {
 		]);
 	});
 
-	test("lending and copying both run without leaks or double frees", async () => {
-		await build_and_check_output(
-			SHELF(
-				`	func first = (self, ref out string) {
+	batch.test(
+		"lending and copying both run without leaks or double frees",
+		SHELF(
+			`	func first = (self, ref out string) {
 		return self.titles.at_or(0, "none")
 	}
 
 	func label = (self, out string) {
 		return self.titles.at_or(0, "none")
 	}`,
-				`	var s = Shelf()
+			`	var s = Shelf()
 	s.titles.push("a".copy())
 	const f = s.first()
 	const l = s.label()
 	Console.write_line("\\{f} \\{l} \\{s.first()} \\{s.label()}")`,
-			),
-			"ref_out_run",
-			"a a a a",
-			true,
-		);
-	});
+		),
+		"ref_out_run",
+		"a a a a",
+		{ raw: true },
+	);
 });
 
 /**
@@ -205,8 +203,9 @@ ${FILLER}`,
 	];
 
 	runs.forEach(([name, body, expected], i) => {
-		test(name, async () => {
-			const source = `import System
+		batch.test(
+			name,
+			`import System
 mv struct Holder {
 	mv name = "n".copy()
 }
@@ -214,9 +213,11 @@ mv struct Holder {
 pub func main = () {
 ${body}
 }
-`;
-			await build_and_check_output(source, `ref_out_temp_${i}`, expected, true);
-		});
+`,
+			`ref_out_temp_${i}`,
+			expected,
+			{ raw: true },
+		);
 	});
 
 	test("a borrowing variable re-pointed at a temporary from an inner block is an error", () => {

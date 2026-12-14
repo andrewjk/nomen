@@ -232,10 +232,13 @@ pub func main = () {
 		expect(fn).not.toMatch(/ldr x\d+, \[x29, #8\]/);
 	});
 
-	test("behavioral: float params riding promoted d-registers keep exact results", async () => {
-		const { default: build_and_check_output } = await import("./build_and_check_output");
-		await build_and_check_output(FLOAT_PARAM_SHAPE, "param_float_promotion", "1\n", true);
-	});
+	batch.test(
+		"behavioral: float params riding promoted d-registers keep exact results",
+		FLOAT_PARAM_SHAPE,
+		"param_float_promotion",
+		"1\n",
+		{ raw: true },
+	);
 });
 
 describe("while_true_break_return_slot", () => {
@@ -252,8 +255,9 @@ describe("while_true_break_return_slot", () => {
 	// never share at all.
 
 	describe("while true + break in a return-slot function", () => {
-		test("raw-text scan shape (PORT.md repro E2)", async () => {
-			const input = `
+		batch.test(
+			"raw-text scan shape (PORT.md repro E2)",
+			`
 import System
 
 struct Span {
@@ -310,17 +314,15 @@ pub func main = (Init init) {
 	var span = find_raw_text_end(content, 16, "script")
 	Console.write("text_end=\\{span.text_end} next=\\{span.next}\\n")
 }
-`;
-			await build_and_check_output(
-				input,
-				"while_true_break_return_slot",
-				"text_end=24 next=33\n",
-				true,
-			);
-		});
+`,
+			"while_true_break_return_slot",
+			"text_end=24 next=33\n",
+			{ raw: true },
+		);
 
-		test("inner-loop locals shared onto a loop-carried register stay correct", async () => {
-			const input = `
+		batch.test(
+			"inner-loop locals shared onto a loop-carried register stay correct",
+			`
 import System
 
 struct Span {
@@ -362,14 +364,11 @@ pub func main = (Init init) {
 	var span = probe("ab<cd<ef", 0)
 	Console.write("text_end=\\{span.text_end} next=\\{span.next}\\n")
 }
-`;
-			await build_and_check_output(
-				input,
-				"while_true_break_inner_locals",
-				"text_end=2 next=3\n",
-				true,
-			);
-		});
+`,
+			"while_true_break_inner_locals",
+			"text_end=2 next=3\n",
+			{ raw: true },
+		);
 	});
 });
 

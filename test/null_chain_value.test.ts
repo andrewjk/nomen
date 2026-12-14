@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { core } from "./spec/_helpers.ts";
 
@@ -115,8 +114,10 @@ Console.write("\\{score_of(2) ?? -1}\\n")
 		{ js: true },
 	);
 
-	test("a chain returns a nullable string", async () => {
-		const input = `
+	// The result is consumed through a local (an owned pair either way).
+	batch.test(
+		"a chain returns a nullable string",
+		`
 mv struct Profile {
 	mv string nickname
 }
@@ -137,15 +138,19 @@ var a = nick_of(1)
 Console.write("\\{a ?? "none"}\\n")
 var b = nick_of(2)
 Console.write("\\{b ?? "none"}\\n")
-`;
-		// The result is consumed through a local (an owned pair either way).
-		await build_and_check_output(input, "null_chain_return_string", "ada\nnone\n", false, {
-			js: true,
-		});
-	});
+`,
+		"null_chain_return_string",
+		"ada\nnone\n",
+		{ js: true },
+	);
 
-	test("a nullable-string call coalesces without leaking (producer arms transfer)", async () => {
-		const input = `
+	// Audit-on: the call left transfers its fresh buffer (dup'ing it would
+	// leak the original — the pre-`?.`-v2 `??` shape), the producer
+	// fallback transfers too, and the alias arm is dup'd. Every arm yields
+	// exactly one owner (FOLLOWUP "`?.` nullable-value residuals").
+	batch.test(
+		"a nullable-string call coalesces without leaking (producer arms transfer)",
+		`
 import System
 
 func f = (out string?) {
@@ -165,21 +170,20 @@ pub func main = (Init init) {
 	var string? lit = "lit"
 	Console.write("\\{lit ?? "none"}\\n")
 }
-`;
-		// Audit-on: the call left transfers its fresh buffer (dup'ing it would
-		// leak the original — the pre-`?.`-v2 `??` shape), the producer
-		// fallback transfers too, and the alias arm is dup'd. Every arm yields
-		// exactly one owner (FOLLOWUP "`?.` nullable-value residuals").
-		await build_and_check_output(
-			input,
-			"null_chain_call_coalesce",
-			"s=hello\nt=fresh\nlit\n",
-			true,
-		);
-	});
+`,
+		"null_chain_call_coalesce",
+		"s=hello\nt=fresh\nlit\n",
+		{ raw: true },
+	);
 
-	test("a field read on a nullable base coalesces like the chain spelling", async () => {
-		const input = `
+	// The plain field spelling used to type as the FIELD type, so the `??`
+	// tested the raw field bytes and handed back garbage when the base was
+	// null (receipt: `val_of(0)?.v` correct, `var y = val_of(0); y.v ?? 0`
+	// garbage on aarch64). The checker now rewrites it to the chain
+	// spelling's node shape — the base's `_has` flag joins the test.
+	batch.test(
+		"a field read on a nullable base coalesces like the chain spelling",
+		`
 import System
 
 struct Val {
@@ -201,17 +205,15 @@ pub func main = (Init init) {
 	var t = y.v ?? -1
 	Console.write("\\{t}\\n")
 }
-`;
-		// The plain field spelling used to type as the FIELD type, so the `??`
-		// tested the raw field bytes and handed back garbage when the base was
-		// null (receipt: `val_of(0)?.v` correct, `var y = val_of(0); y.v ?? 0`
-		// garbage on aarch64). The checker now rewrites it to the chain
-		// spelling's node shape — the base's `_has` flag joins the test.
-		await build_and_check_output(input, "null_chain_field_coalesce", "0\n7\n-1\n", true);
-	});
+`,
+		"null_chain_field_coalesce",
+		"0\n7\n-1\n",
+		{ raw: true },
+	);
 
-	test("a string field read on a nullable base coalesces (owned on every arm)", async () => {
-		const input = `
+	batch.test(
+		"a string field read on a nullable base coalesces (owned on every arm)",
+		`
 import System
 
 mv struct Rec {
@@ -231,9 +233,11 @@ pub func main = (Init init) {
 	r = rec(1)
 	Console.write("\\{r.name ?? "none"}\\n")
 }
-`;
-		await build_and_check_output(input, "null_chain_field_coalesce_string", "none\nada\n", true);
-	});
+`,
+		"null_chain_field_coalesce_string",
+		"none\nada\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"a chain passes a nullable argument (the flag rides the companion param)",
@@ -345,8 +349,11 @@ Console.write("\\{mk(0)?.get().value ?? -1}\\n")
 		{ js: true },
 	);
 
-	test("a chain whose final member is itself nullable tests the member's flag", async () => {
-		const input = `
+	// The last hop is a plain `.` onto a nullable field — its own `_has`
+	// flag joins the chain's hop tests, so a null tag takes the fallback.
+	batch.test(
+		"a chain whose final member is itself nullable tests the member's flag",
+		`
 struct Inner {
 	var int? tag
 }
@@ -366,13 +373,11 @@ var a = mk(7)
 Console.write("\\{a?.inner.tag ?? -1}\\n")
 var b = mk(0)
 Console.write("\\{b?.inner.tag ?? -1}\\n")
-`;
-		// The last hop is a plain `.` onto a nullable field — its own `_has`
-		// flag joins the chain's hop tests, so a null tag takes the fallback.
-		await build_and_check_output(input, "null_chain_nullable_member", "7\n-1\n", false, {
-			js: true,
-		});
-	});
+`,
+		"null_chain_nullable_member",
+		"7\n-1\n",
+		{ js: true },
+	);
 
 	batch.test(
 		"a null tag on the final member takes the fallback",
@@ -528,15 +533,13 @@ pub func main = () {
 }
 `;
 
-	test("runs on the non-null and null paths", async () => {
-		await build_and_check_output(
-			input,
-			"null_chain_method_after_field",
-			"true false e none E 1",
-			true,
-			{ js: true },
-		);
-	});
+	batch.test(
+		"runs on the non-null and null paths",
+		input,
+		"null_chain_method_after_field",
+		"true false e none E 1",
+		{ raw: true, js: true },
+	);
 });
 
 describe("a read after a `?.` chain is nullable (`a?.b.c`)", () => {
@@ -591,15 +594,13 @@ pub func main = () {
 }
 `;
 
-	test("binds, reassigns, returns and passes on the non-null and null paths", async () => {
-		await build_and_check_output(
-			input,
-			"null_chain_bound_read",
-			"2 -1 7 -1 true false 0 -1\n-1\n7\n7 -1 7 -1",
-			true,
-			{ js: true },
-		);
-	});
+	batch.test(
+		"binds, reassigns, returns and passes on the non-null and null paths",
+		input,
+		"null_chain_bound_read",
+		"2 -1 7 -1 true false 0 -1\n-1\n7\n7 -1 7 -1",
+		{ raw: true, js: true },
+	);
 
 	test("binding it to a non-nullable type is an error", () => {
 		const parsed = parse(

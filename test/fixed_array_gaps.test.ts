@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("fixed_array_gaps");
 
 // An unused function looping over (and reading the length of) raw `T[]`
 // params: the C build crashed in build_for_loop_node — the loop bound comes
@@ -105,26 +107,33 @@ pub func main = (Init init) {
 // into a sized array used to alias it silently.
 
 describe("fixed-size array gaps", () => {
-	test("an uncalled function looping over raw array params builds", async () => {
-		await build_and_check_output(UNCALLED_RAW_ARRAY_LOOP, "fixed_gap_uncalled_loop", "ok", true);
+	batch.test(
+		"an uncalled function looping over raw array params builds",
+		UNCALLED_RAW_ARRAY_LOOP,
+		"fixed_gap_uncalled_loop",
+		"ok",
+		{ raw: true },
+	);
+
+	batch.test("copy of an inline array field", FIELD_ARRAY_COPY, "fixed_gap_field_copy", "60 3 1", {
+		raw: true,
 	});
 
-	test("copy of an inline array field", async () => {
-		await build_and_check_output(FIELD_ARRAY_COPY, "fixed_gap_field_copy", "60 3 1", true);
-	});
+	batch.test(
+		"long array copies and heap arrays filling fixed fields",
+		LONG_ARRAY_COPIES,
+		"fixed_gap_long_copies",
+		"1 7 9 1 5 1 700 100",
+		{ raw: true },
+	);
 
-	test("long array copies and heap arrays filling fixed fields", async () => {
-		await build_and_check_output(
-			LONG_ARRAY_COPIES,
-			"fixed_gap_long_copies",
-			"1 7 9 1 5 1 700 100",
-			true,
-		);
-	});
-
-	test("a range value is an array, JS included", async () => {
-		await build_and_check_output(RANGE_ARRAY, "fixed_gap_range_array", "6 4", true, { js: true });
-	});
+	batch.test(
+		"a range value is an array, JS included",
+		RANGE_ARRAY,
+		"fixed_gap_range_array",
+		"6 4",
+		{ raw: true, js: true },
+	);
 });
 
 describe("fixed_string_array_field", () => {
@@ -263,15 +272,13 @@ pub func main = () {
 
 	for (const [name, [body, out]] of Object.entries(cases)) {
 		for (const arch of ["c", "aarch64"] as const) {
-			test(`${name.replaceAll("_", " ")} (${arch})`, async () => {
-				await build_and_check_output(
-					`${prelude}\n${body}\n`,
-					`fixed_string_array_field_${name}_${arch}`,
-					out,
-					true,
-					{ arches: [arch] },
-				);
-			});
+			batch.test(
+				`${name.replaceAll("_", " ")} (${arch})`,
+				`${prelude}\n${body}\n`,
+				`fixed_string_array_field_${name}_${arch}`,
+				out,
+				{ raw: true, arches: [arch] },
+			);
 		}
 	}
 });

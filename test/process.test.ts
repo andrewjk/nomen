@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("process");
@@ -223,8 +222,9 @@ match Process("sleep", ["30"]).spawn() {
 
 // aarch64: an `#init` taking an `Array<T>` parameter read `.length` (and the
 // elements) as if it were a stack array — `Process("ls", ["-l"])` needs it.
-test("constructor with an Array<T> parameter", async () => {
-	const input = `
+batch.test(
+	"constructor with an Array<T> parameter",
+	`
 mv struct Cmd {
 	mv args = List<string>()
 	var n = 0
@@ -240,19 +240,23 @@ mv struct Cmd {
 const c = Cmd(["a", "bb"], [1, 2, 3])
 const d = Cmd([], [])
 Console.write("\\{c.args.length} \\{c.args.at_or(1, "?")} \\{c.n} \\{d.args.length} \\{d.n}")
-`;
-	await build_and_check_output(input, "init_array_param", "2 bb 3 0 0");
-});
+`,
+	"init_array_param",
+	"2 bb 3 0 0",
+);
 
-test("Process(program) with no arguments", async () => {
-	const input = `
+batch.test(
+	"Process(program) with no arguments",
+	`
 var p = Process("echo")
 p.arg("hi")
 const res = p.output() !! ProcessOutput()
 Console.write(res.stdout.trim())
-`;
-	await build_and_check_output(input, "process_no_args", "hi", false, { js: true });
-});
+`,
+	"process_no_args",
+	"hi",
+	{ js: true },
+);
 
 describe("Process.spawn_pty", () => {
 	// The child sees a terminal: a controlling tty of the requested size, TERM

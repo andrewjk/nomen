@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("override_ctor_return");
 
 // The ANONYMOUS override constructor return (`return [ .. R(), f = local ]`,
 // a func_call with `field_overrides`) was excluded from return-boundary
@@ -13,8 +15,9 @@ import build_and_check_output from "./build_and_check_output";
 // functions so caller bindings record and free every string field.
 
 describe("override-constructor return normalization", () => {
-	test("heap local override does not dangle (callee reclaims its own copy)", async () => {
-		const input = `
+	batch.test(
+		"heap local override does not dangle (callee reclaims its own copy)",
+		`
 import System
 
 mv struct Pair {
@@ -32,12 +35,15 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 	Console.write("b=\\{p.b}\\n")
 }
-`;
-		await build_and_check_output(input, "override_ctor_heap_local", "a=heap!\nb=x\n", true);
-	});
+`,
+		"override_ctor_heap_local",
+		"a=heap!\nb=x\n",
+		{ raw: true },
+	);
 
-	test("override from a fresh call result transfers raw (no extra copy)", async () => {
-		const input = `
+	batch.test(
+		"override from a fresh call result transfers raw (no extra copy)",
+		`
 import System
 
 mv struct Pair {
@@ -58,12 +64,15 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 	Console.write("b=\\{p.b}\\n")
 }
-`;
-		await build_and_check_output(input, "override_ctor_fresh_result", "a=fresh!\nb=x\n", true);
-	});
+`,
+		"override_ctor_fresh_result",
+		"a=fresh!\nb=x\n",
+		{ raw: true },
+	);
 
-	test("override via mv transfers the local's buffer", async () => {
-		const input = `
+	batch.test(
+		"override via mv transfers the local's buffer",
+		`
 import System
 
 mv struct Pair {
@@ -81,12 +90,15 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 	Console.write("b=\\{p.b}\\n")
 }
-`;
-		await build_and_check_output(input, "override_ctor_move_local", "a=heap!\nb=x\n", true);
-	});
+`,
+		"override_ctor_move_local",
+		"a=heap!\nb=x\n",
+		{ raw: true },
+	);
 
-	test("forwarded call with overrides normalizes through the base", async () => {
-		const input = `
+	batch.test(
+		"forwarded call with overrides normalizes through the base",
+		`
 import System
 
 mv struct Pair {
@@ -109,12 +121,15 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 	Console.write("b=\\{p.b}\\n")
 }
-`;
-		await build_and_check_output(input, "override_ctor_forwarded", "a=heap!\nb=x-base\n", true);
-	});
+`,
+		"override_ctor_forwarded",
+		"a=heap!\nb=x-base\n",
+		{ raw: true },
+	);
 
-	test("call-site override on a registered normalizer stays balanced", async () => {
-		const input = `
+	batch.test(
+		"call-site override on a registered normalizer stays balanced",
+		`
 import System
 
 mv struct Pair {
@@ -132,17 +147,15 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 	Console.write("b=\\{p.b}\\n")
 }
-`;
-		await build_and_check_output(
-			input,
-			"override_ctor_site_override",
-			"a=override\nb=x-base\n",
-			true,
-		);
-	});
+`,
+		"override_ctor_site_override",
+		"a=override\nb=x-base\n",
+		{ raw: true },
+	);
 
-	test("plain constructor return normalization unchanged", async () => {
-		const input = `
+	batch.test(
+		"plain constructor return normalization unchanged",
+		`
 import System
 
 mv struct Pair {
@@ -159,12 +172,15 @@ pub func main = (Init init) {
 	var Pair p = make_pair("x")
 	Console.write("b=\\{p.b}\\n")
 }
-`;
-		await build_and_check_output(input, "override_ctor_plain_regression", "b=x-s\n", true);
-	});
+`,
+		"override_ctor_plain_regression",
+		"b=x-s\n",
+		{ raw: true },
+	);
 
-	test("returned value consumed as a call argument stays sound", async () => {
-		const input = `
+	batch.test(
+		"returned value consumed as a call argument stays sound",
+		`
 import System
 
 mv struct Pair {
@@ -182,7 +198,9 @@ pub func main = (Init init) {
 	Console.write("a=\\{p.a}\\n")
 	Console.write("len=\\{p.a.length}\\n")
 }
-`;
-		await build_and_check_output(input, "override_ctor_expr_consumer", "a=heap!\nlen=5\n", true);
-	});
+`,
+		"override_ctor_expr_consumer",
+		"a=heap!\nlen=5\n",
+		{ raw: true },
+	);
 });

@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 
 const batch = output_batch("tree");
@@ -263,9 +262,9 @@ Console.write("\\{total}")
 // element type failed to compile.
 describe("Tree<T> with non-int elements", () => {
 	for (const arch of ["c", "aarch64"] as const) {
-		test(`string and struct values (${arch})`, async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			`string and struct values (${arch})`,
+			`
 import System
 struct Point {
 	var int x
@@ -282,12 +281,10 @@ pub func main = () {
 	}
 }
 `,
-				`tree_non_int_${arch}`,
-				"root leaf 3,4",
-				true,
-				{ arches: [arch], audit: true },
-			);
-		});
+			`tree_non_int_${arch}`,
+			"root leaf 3,4",
+			{ raw: true, arches: [arch], audit: true },
+		);
 	}
 });
 

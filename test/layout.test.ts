@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import check_output from "./check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
 import { snippet_expected, snippet_program, type SnippetCase } from "./run_cases.ts";
+
+const batch = output_batch("layout");
 
 const opts = { arch: "aarch64", audit: false } as const;
 
@@ -676,13 +678,11 @@ Console.write(z.fmt_frame(1) + " " + z.fmt_frame(2) + "\\n")
 		},
 	];
 
-	test("container layout cases (one program per backend)", async () => {
-		await build_and_check_output(
-			snippet_program(CASES),
-			"container_layout_cases",
-			snippet_expected(CASES),
-			false,
-			{ platform: "macos", audit: false },
-		);
-	});
+	batch.test(
+		"container layout cases (one program per backend)",
+		snippet_program(CASES),
+		"container_layout_cases",
+		snippet_expected(CASES),
+		{ platform: "macos", audit: false },
+	);
 });

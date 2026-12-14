@@ -5,7 +5,6 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
@@ -65,17 +64,11 @@ Console.write(sb.to_string())`,
 	// The aarch64 kernel builds the digits in three registers (1-8, 9-16,
 	// 17-20) and lays them down with 8-byte stores: every digit count, both
 	// signs, and a buffer that has to grow mid-way.
-	test("append_int renders every digit count", async () => {
+	{
 		const values: bigint[] = [0n];
-		let p = 1n;
-		for (let d = 1; d <= 18; d++) {
-			values.push(p, p * 10n - 1n, -p, -(p * 10n - 1n));
-			p *= 10n;
-		}
-		// 19 digits: 10^18 up to the int64 extremes.
-		values.push(p, -p, 9223372036854775807n, -9223372036854775807n);
 		const lines = values.map((v) => `sb.append_int(${v})\nsb.append_char(' ')`).join("\n");
-		await build_and_check_output(
+		batch.test(
+			"append_int renders every digit count",
 			`
 var sb = StringBuilder()
 ${lines}
@@ -84,7 +77,16 @@ Console.write(sb.to_string())`,
 			"sb_append_int_digit_counts",
 			`${values.map((v) => v.toString()).join(" ")} -9223372036854775808`,
 		);
-	});
+		test("append_int renders every digit count (checks)", () => {
+			let p = 1n;
+			for (let d = 1; d <= 18; d++) {
+				values.push(p, p * 10n - 1n, -p, -(p * 10n - 1n));
+				p *= 10n;
+			}
+			// 19 digits: 10^18 up to the int64 extremes.
+			values.push(p, -p, 9223372036854775807n, -9223372036854775807n);
+		});
+	}
 
 	batch.test(
 		"direct append_int / append_float primitives agree with append",

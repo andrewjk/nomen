@@ -1,6 +1,9 @@
 import { test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("array_with_strings");
 
 // `Array.with` over a string seed copies it into every slot. An empty seed
 // shares the never-freed empty buffer instead of allocating per slot; a
@@ -81,9 +84,9 @@ test("Array.with infers string from a concatenated seed", async () => {
 
 // A string array moved out (`mv a` zeroes the local) skips its scope-exit
 // slot walk: the aarch64 walk read slots through the NULL base and crashed.
-test("a moved Array.with string array is not freed at scope exit", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"a moved Array.with string array is not freed at scope exit",
+	`import System
 
 mv struct Holder {
 	var Array<string> items
@@ -105,12 +108,10 @@ pub func main = () {
 	Console.write_line("")
 }
 `,
-		"array_with_moved",
-		"4\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"array_with_moved",
+	"4\n",
+	{ raw: true, js: true },
+);
 
 // The seed's type comes from the operator's own result type, not a string
 // special case: arithmetic and `??` seeds infer the same way.

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -12,20 +11,23 @@ const batch = output_batch("buffer_modify");
 // handles ownership itself (displaced value freed, round-trip identity kept)
 // — unlike store, which assumes a fresh slot and leaks on overwrite.
 
-test("Buffer.modify int element", async () => {
-	const input = `
+batch.test(
+	"Buffer.modify int element",
+	`
 var Buffer<int> b = Buffer<int>()
 b.alloc(2)
 b.store(0, 1)
 var func (int, out int) add10 = (x, out int) => x + 10
 b.modify(0, add10)
 Console.write("\\{b.load(0)}")
-`;
-	await build_and_check_output(input, "buffer_modify_int", "11");
-});
+`,
+	"buffer_modify_int",
+	"11",
+);
 
-test("Buffer.modify string element (fresh + round-trip identity)", async () => {
-	const input = `
+batch.test(
+	"Buffer.modify string element (fresh + round-trip identity)",
+	`
 var Buffer<string> b = Buffer<string>()
 b.alloc(2)
 b.store(0, "a")
@@ -36,12 +38,14 @@ Console.write("\\{b.load(0)}")
 var func (string, out string) keep = (s, out string) => s
 b.modify(0, keep)
 Console.write("\\{b.load(0)}")
-`;
-	await build_and_check_output(input, "buffer_modify_string", "a!a!");
-});
+`,
+	"buffer_modify_string",
+	"a!a!",
+);
 
-test("Buffer.modify mv struct element", async () => {
-	const input = `
+batch.test(
+	"Buffer.modify mv struct element",
+	`
 mv struct Named {
 	mv string name
 	var int hits
@@ -59,12 +63,14 @@ var func (Named, out Named) touch = func (n, out Named) {
 b.modify(0, touch)
 b.modify(0, touch)
 Console.write("\\{b.load(0).name}:\\{b.load(0).hits}")
-`;
-	await build_and_check_output(input, "buffer_modify_struct", "x:3");
-});
+`,
+	"buffer_modify_struct",
+	"x:3",
+);
 
-test("Buffer.modify trivial struct element", async () => {
-	const input = `
+batch.test(
+	"Buffer.modify trivial struct element",
+	`
 struct Pair {
 	var int a
 	var int b
@@ -79,15 +85,17 @@ var func (Pair, out Pair) swap_or_add = func (p, out Pair) {
 b.modify(0, swap_or_add)
 var Pair p = b.load(0)
 Console.write("\\{p.a}:\\{p.b}")
-`;
-	await build_and_check_output(input, "buffer_modify_trivial_struct", "11:2");
-});
+`,
+	"buffer_modify_trivial_struct",
+	"11:2",
+);
 
-test("HandleBuffer.modify class element", async () => {
-	// HandleBuffer<T> stores pointer elements — the R shape is a Box<T>
-	// element (mv struct elements are inline and retire with the class
-	// tier).
-	const input = `
+// HandleBuffer<T> stores pointer elements — the R shape is a Box<T>
+// element (mv struct elements are inline and retire with the class
+// tier).
+batch.test(
+	"HandleBuffer.modify class element",
+	`
 mv struct Counter {
 	var int value
 }
@@ -111,15 +119,17 @@ struct Buffer_driver {
 var Buffer_driver d = Buffer_driver()
 d.drive(Box<Counter>(Counter(1)))
 Console.write_line("")
-`;
-	await build_and_check_output(input, "classbuffer_modify_class", "3\n");
-});
+`,
+	"classbuffer_modify_class",
+	"3\n",
+);
 
 // Regression: a generic struct method taking `func (T, out T)` must
 // substitute T through the nested function signature at monomorphization
 // (checker + both backends' emission).
-test("generic struct method with func (T, out T) param", async () => {
-	const input = `
+batch.test(
+	"generic struct method with func (T, out T) param",
+	`
 struct Box<T> {
 	var T value
 
@@ -133,17 +143,19 @@ var func (int, out int) add10 = (x, out int) => x + 10
 bi.modify(add10)
 bi.modify(add10)
 Console.write("\\{bi.value}")
-`;
-	await build_and_check_output(input, "generic_func_param", "21");
-});
+`,
+	"generic_func_param",
+	"21",
+);
 
 // Regression: a fresh constructor result passed straight into the container
 // transfers ownership at the store — `store`/`replace` take `mv T`, so
 // the hoisted instance temp is consumed and its scope-exit destroy+free is
 // suppressed (it used to run alongside the container's per-slot destroy —
 // `Counter_destroy` twice on one pointer, SIGABRT).
-test("ctor result straight into HandleBuffer.store", async () => {
-	const input = `
+batch.test(
+	"ctor result straight into HandleBuffer.store",
+	`
 mv struct Counter {
 	var int value
 }
@@ -166,15 +178,17 @@ func make_bumped = (mv Box<Counter> c, out Box<Counter>) {
 var Buffer_driver d = Buffer_driver()
 d.drive()
 Console.write_line("")
-`;
-	await build_and_check_output(input, "classbuffer_store_ctor", "2\n");
-});
+`,
+	"classbuffer_store_ctor",
+	"2\n",
+);
 
 // A class local loaded from a container aliases the slot (a borrow — the
 // container still owns the element): the local must NOT be destroy-tracked,
 // and storing it back with `mv` must not double-free.
-test("HandleBuffer slot borrow kept alive across mv", async () => {
-	const input = `
+batch.test(
+	"HandleBuffer slot borrow kept alive across mv",
+	`
 mv struct Counter {
 	var int value
 }
@@ -195,15 +209,17 @@ struct Buffer_driver {
 var Buffer_driver d = Buffer_driver()
 d.drive(Box<Counter>(Counter(1)))
 Console.write_line("")
-`;
-	await build_and_check_output(input, "classbuffer_load_borrow", "11\n");
-});
+`,
+	"classbuffer_load_borrow",
+	"11\n",
+);
 
 // Regression (aarch64): the auto-init strdup for a class's always-heap string
 // field clobbered every still-live incoming arg register — a ctor like
 // `Named("alice", 1)` stored garbage in the fields AFTER the string.
-test("ctor scalar args survive a preceding string field (aarch64)", async () => {
-	const input = `
+batch.test(
+	"ctor scalar args survive a preceding string field (aarch64)",
+	`
 mv struct Named {
 	mv string name
 	var int value
@@ -212,15 +228,17 @@ mv struct Named {
 var Named n = Named("alice", 1)
 Console.write_line("\\{n.value}")
 Console.write_line("\\{n.name}")
-`;
-	await build_and_check_output(input, "ctor_string_then_scalar", "1\nalice\n");
-});
+`,
+	"ctor_string_then_scalar",
+	"1\nalice\n",
+);
 
 // Regression (aarch64): the ctor call site computed its overflow-arg count
 // from the PARAM count, not the SLOT count — a fat-string arg consumes two
 // slots, so `Big(name, a..g)` dropped every overflow arg after the first.
-test("ctor overflow args after a string field (aarch64)", async () => {
-	const input = `
+batch.test(
+	"ctor overflow args after a string field (aarch64)",
+	`
 mv struct Big {
 	mv string name
 	var int a
@@ -236,9 +254,10 @@ var Big r = Big("n", 1, 2, 3, 4, 5, 6, 7)
 var string s = r.name + " " + r.a.to_string() + r.b.to_string() + r.c.to_string()
 	+ r.d.to_string() + r.e.to_string() + r.f.to_string() + r.g.to_string()
 Console.write_line(s)
-`;
-	await build_and_check_output(input, "ctor_string_overflow_args", "n 1234567\n");
-});
+`,
+	"ctor_string_overflow_args",
+	"n 1234567\n",
+);
 
 describe("buffer_uint32_split", () => {
 	/**
@@ -319,12 +338,15 @@ Console.write("\\{lst2.at_or_panic(0).v + lst2.at_or_panic(1).v}\\n")
 `;
 
 	describe("buffer word pairs (T_SIZE <= 16)", () => {
-		test("16-byte elements round-trip through set/at/pop/copy", async () => {
-			// fill v = 2i; replace sweep v = 3j → sum = 3*(0+..+5) = 45;
-			// pop returns v = 15, length drops to 5; the copy's first two
-			// slots sum to 0 + 3 = 3.
-			await build_and_check_output(PAIR_PROGRAM, "buffer_word_pairs_roundtrip", "45\n15\n5\n3\n");
-		});
+		// fill v = 2i; replace sweep v = 3j → sum = 3*(0+..+5) = 45;
+		// pop returns v = 15, length drops to 5; the copy's first two
+		// slots sum to 0 + 3 = 3.
+		batch.test(
+			"16-byte elements round-trip through set/at/pop/copy",
+			PAIR_PROGRAM,
+			"buffer_word_pairs_roundtrip",
+			"45\n15\n5\n3\n",
+		);
 
 		test("the spliced copies are pair moves, not memcpy calls", () => {
 			const code = build_aarch64(PAIR_PROGRAM);

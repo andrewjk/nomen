@@ -10,7 +10,10 @@ import { get_library } from "../src/lib";
 import { lower_function } from "../src/nir/from_ast";
 import parse from "../src/parse";
 import { build_cache_key, load_marker, save_marker } from "./build_cache";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("emit_c_nir");
 
 /**
  * Phase 4 canonical-IR stage 2+ (ASM_PLAN): the C backend consumes the same
@@ -620,15 +623,14 @@ test("whole benchmark corpus is byte-identical through the C NIR emission path",
 	}
 }, 180_000);
 
-test("C binaries built through the NIR path run correctly", async () => {
-	// Behavioral belt-and-braces (runs BOTH backends; the C half is the one
-	// under test here): while with break/continue, range for with nested if,
-	// and a match with payload bindings — all NIR-driven. sum_odd_to(20)
-	// stops at the break after i=9 → 1+3+5+7 = 16; count_even(10) = 5;
-	// area(circle 6) = 18, area(unit) = 1. (Console.write adds no newline.)
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// Behavioral belt-and-braces (runs BOTH backends; the C half is the one
+// under test here): while with break/continue, range for with nested if,
+// and a match with payload bindings — all NIR-driven. sum_odd_to(20)
+// stops at the break after i=9 → 1+3+5+7 = 16; count_even(10) = 5;
+// area(circle 6) = 18, area(unit) = 1. (Console.write adds no newline.)
+batch.test(
+	"C binaries built through the NIR path run correctly",
+	`
 import System
 
 func sum_odd_to = (int n, out int) {
@@ -683,21 +685,19 @@ pub func main = () {
     Console.write(" \\{area_of(s)} \\{area_of(MyShape.unit)}")
 }
 `,
-		"emit_c_nir_behavior",
-		"16 5 18 1",
-		true,
-	);
-});
+	"emit_c_nir_behavior",
+	"16 5 18 1",
+	{ raw: true },
+);
 
-test("C binaries built through the expression seam run correctly", async () => {
-	// Behavioral belt-and-braces for the expression-seam tranche: base 10 →
-	// bump → 11 → +=2 → 13; ratio 0.5+0.25 → 0.75; greeting "hi there" +
-	// "!"; c.count 10+4=14; c.label "set"; nums[0]=9, nums[1]=13; a = b swap
-	// 99 → a=2 (b's old value), b=99; var Pt c = mv w.pt swap Pt(5,5) →
-	// c.x=4, w.pt.x=5 → 45. (Console.write adds no newline.)
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// Behavioral belt-and-braces for the expression-seam tranche: base 10 →
+// bump → 11 → +=2 → 13; ratio 0.5+0.25 → 0.75; greeting "hi there" +
+// "!"; c.count 10+4=14; c.label "set"; nums[0]=9, nums[1]=13; a = b swap
+// 99 → a=2 (b's old value), b=99; var Pt c = mv w.pt swap Pt(5,5) →
+// c.x=4, w.pt.x=5 → 45. (Console.write adds no newline.)
+batch.test(
+	"C binaries built through the expression seam run correctly",
+	`
 import System
 
 mv struct Counter {
@@ -752,11 +752,10 @@ pub func main = () {
     Console.write(" \\{run_swap()} \\{run_decl_swap()}")
 }
 `,
-		"emit_c_nir_expr_seam_behavior",
-		"13 0.75 hi there! 14 set 9 13 27 45",
-		true,
-	);
-});
+	"emit_c_nir_expr_seam_behavior",
+	"13 0.75 hi there! 14 set 9 13 27 45",
+	{ raw: true },
+);
 
 test("value-position match/if/switch join through the seam byte-identically (C)", () => {
 	// The Container.nm pattern on the C backend: match/if/switch as a

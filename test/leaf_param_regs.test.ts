@@ -3,8 +3,10 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { keep_leaf_slots_in_registers } from "../src/build_aarch64/asm_leaf_param_regs";
 import collect_var_refs from "../src/build_aarch64/utils/collect_var_refs";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("leaf_param_regs");
 
 // A call-free function's prologue-spilled, never-rewritten frame slot rides
 // a spare caller-saved register for the whole body
@@ -164,9 +166,9 @@ Console.write("\\{p}")
 	expect(loop).not.toMatch(/\[x29, #\d+\]/);
 });
 
-test("behavioral: leaf slot registers and string scans (both backends)", async () => {
-	const input =
-		SKIP_WS +
+batch.test(
+	"behavioral: leaf slot registers and string scans (both backends)",
+	SKIP_WS +
 		`
 func count_words = (string s, out int) {
 	var n = 0
@@ -187,6 +189,7 @@ func count_words = (string s, out int) {
 var p = 0
 skip_ws(" \\t\\n x", ref p, 6)
 Console.write("\\{p} \\{count_words("  the quick  brown fox ")}")
-`;
-	await build_and_check_output(input, "leaf_param_regs", "4 4");
-});
+`,
+	"leaf_param_regs",
+	"4 4",
+);

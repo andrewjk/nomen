@@ -1,7 +1,9 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("comptime_extend");
 
 // Stage-6 follow-up: peer members on EXISTING types — `extend struct
 // #{t.name} { ... }` inside a file-scope `#for` arm. The extension merges
@@ -9,9 +11,9 @@ import { compile_module } from "./spec/_helpers.ts";
 // emitted exactly like in-body methods), and the body's `self` parameters
 // are retyped from the spliced target name.
 
-test("a generated extend adds methods and out-of-line conformance per type", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"a generated extend adds methods and out-of-line conformance per type",
+	`
 import System
 
 trait Named {
@@ -49,12 +51,10 @@ pub func main = () {
 	Console.write_line(o.bump().to_string())
 }
 `,
-		"comptime_extend_members",
-		"User\n2\nOrder\n11\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_extend_members",
+	"User\n2\nOrder\n11\n",
+	{ raw: true, js: true },
+);
 
 test("a generated extend may target a type declared later in the file", async () => {
 	const errors = compile_module(`

@@ -1,8 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("arena");
 
 // Arena<T>: a generational arena — one owner of a set of values, addressed by
 // copyable `ArenaRef<T>` handles. It is the single-ownership answer to "many
@@ -12,8 +14,9 @@ import { parse_raw } from "./parse_with_imports";
 // aliasing another value.
 
 describe("Arena<T> generational handles", () => {
-	test("alloc / get / free / is_valid — stale handle detected, slot reused", async () => {
-		const input = `import System
+	batch.test(
+		"alloc / get / free / is_valid — stale handle detected, slot reused",
+		`import System
 
 pub func main = (Init init) {
 	var Arena<string> a = Arena<string>()
@@ -36,23 +39,19 @@ pub func main = (Init init) {
 	Console.write("r0_still_stale=\\{a.is_valid(r0)}\\n")
 	Console.write("\\{a.get(r2)}\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"arena_basic",
-			"hello world\nr0-stale\nr1-live\nr0idx=0 r2idx=0\nr0_still_stale=false\nreused\n",
-			true,
-		);
-	});
+`,
+		"arena_basic",
+		"hello world\nr0-stale\nr1-live\nr0idx=0 r2idx=0\nr0_still_stale=false\nreused\n",
+		{ raw: true },
+	);
 
 	// Value-struct payloads exercise the mv-struct load/binding interplay:
 	// `get` is a slot borrow (the loaded copy's mv string fields alias the
 	// slot — admitted by is_library_container_get), so expression temps
 	// reclaim nothing and the slot keeps sole ownership through the `set`.
-	test("value-struct payloads (alloc / get / set)", async () => {
-		const input = `import System
+	batch.test(
+		"value-struct payloads (alloc / get / set)",
+		`import System
 
 pub mv struct Node {
 	pub var int v
@@ -68,14 +67,15 @@ pub func main = (Init init) {
 	a.set(r, mv m)
 	Console.write("\\{a.get(r).v} \\{a.get(r).label}\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "arena_value_struct", "7 seven\n8 eight\n", true);
-	});
+`,
+		"arena_value_struct",
+		"7 seven\n8 eight\n",
+		{ raw: true },
+	);
 
-	test("class payloads (owned instance reclaimed on free)", async () => {
-		const input = `import System
+	batch.test(
+		"class payloads (owned instance reclaimed on free)",
+		`import System
 
 pub mv struct Box {
 	pub var int v
@@ -89,16 +89,17 @@ pub func main = (Init init) {
 	var ArenaRef<Box> r2 = a.alloc(Box(6))
 	Console.write("\\{a.get(r2).v}\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "arena_class", "5\n6\n", true);
-	});
+`,
+		"arena_class",
+		"5\n6\n",
+		{ raw: true },
+	);
 
-	test("owned value releases on free (audit-clean)", async () => {
-		// A string payload's heap copy must be reclaimed when the slot is
-		// freed — audit on, repeated so a leak would surface.
-		const input = `import System
+	// A string payload's heap copy must be reclaimed when the slot is
+	// freed — audit on, repeated so a leak would surface.
+	batch.test(
+		"owned value releases on free (audit-clean)",
+		`import System
 
 pub func main = (Init init) {
 	var Arena<string> a = Arena<string>()
@@ -112,19 +113,20 @@ pub func main = (Init init) {
 	}
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "arena_owned_free", "done\n", true);
-	});
+`,
+		"arena_owned_free",
+		"done\n",
+		{ raw: true },
+	);
 
-	test("an ArenaRef handle copies freely — the same node in two lists", async () => {
-		// The allmark PORT blocker: `parent.children.push(node); open =
-		// open.push(node)` was impossible with direct references (`List.push`
-		// takes `mv T`, and a second store of the same instance is a
-		// double-own / borrow invalidation). A handle owns nothing, so it
-		// pushes into both lists without `mv` and stays usable.
-		const input = `import System
+	// The allmark PORT blocker: `parent.children.push(node); open =
+	// open.push(node)` was impossible with direct references (`List.push`
+	// takes `mv T`, and a second store of the same instance is a
+	// double-own / borrow invalidation). A handle owns nothing, so it
+	// pushes into both lists without `mv` and stays usable.
+	batch.test(
+		"an ArenaRef handle copies freely — the same node in two lists",
+		`import System
 
 pub mv struct Node {
 	pub var int v
@@ -144,16 +146,11 @@ pub func main = (Init init) {
 	var ArenaRef<Node> o0 = open_nodes.at_or_panic(0)
 	Console.write("same=\\{arena.get(c0).v == arena.get(o0).v}\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"arena_push_handle_twice",
-			"v=1\nc=1 o=1\nsame=true\n",
-			true,
-		);
-	});
+`,
+		"arena_push_handle_twice",
+		"v=1\nc=1 o=1\nsame=true\n",
+		{ raw: true },
+	);
 
 	test("stale get / free panic (build-and-inspect: panic paths exit non-zero)", () => {
 		// The run harness treats a non-zero exit as failure, so — like the

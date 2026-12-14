@@ -7,8 +7,10 @@ import {
 	set_cset_cinc_enabled,
 } from "../src/build_aarch64/asm_cset_cinc";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("cset_cinc");
 
 // Carry-chain fold (PERFORMANCE §7 item 12): `cset xT, cc` … `add xD, xA,
 // xT` → `cinc xD, xA, cc` when the flags are untouched in between; the
@@ -151,9 +153,13 @@ pub func main = () {
 }
 `;
 
-test("behavioral: a two-limb carry (both backends)", async () => {
-	const parsed = parse_raw(limbs, { arch: "aarch64" });
-	expect(parsed.errors).toEqual([]);
-	build(parsed.root, { arch: "aarch64" });
-	await build_and_check_output(limbs, "cset_cinc", "13 12\n", true);
-});
+{
+	batch.test("behavioral: a two-limb carry (both backends)", limbs, "cset_cinc", "13 12\n", {
+		raw: true,
+	});
+	test("behavioral: a two-limb carry (both backends) (checks)", () => {
+		const parsed = parse_raw(limbs, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		build(parsed.root, { arch: "aarch64" });
+	});
+}

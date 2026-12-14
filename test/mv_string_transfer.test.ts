@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
 
@@ -14,8 +13,9 @@ describe("mv string transfer (the D3 argument convention)", () => {
 	// invalidated. The set_text shape below is the motivating consumer: the
 	// pool takes the caller's buffer with no copy anywhere. Audit on, both
 	// backends — every shape must stay exactly-once balanced.
-	test("set_text installs the transferred buffer; the pool frees it once", async () => {
-		const input = `
+	batch.test(
+		"set_text installs the transferred buffer; the pool frees it once",
+		`
 var JsonTree tree = JsonTree()
 var int n = tree.alloc_node()
 tree.set_kind(n, 3)
@@ -25,9 +25,10 @@ Console.write(tree.get_text(n))
 Console.write("|")
 Console.write(Json.stringify(ref tree, n))
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "mv_string_set_text", 'transferred|"transferred"\n');
-	});
+`,
+		"mv_string_set_text",
+		'transferred|"transferred"\n',
+	);
 
 	batch.test(
 		"a literal argument is materialized — the callee frees its copy, not rodata",
@@ -46,8 +47,9 @@ Console.write("\\n")
 		"fresh literal|second\n",
 	);
 
-	test("an unconsumed mv string param is freed at the callee's exit", async () => {
-		const input = `
+	batch.test(
+		"an unconsumed mv string param is freed at the callee's exit",
+		`
 import System
 
 func consume_len = (mv string s, out int) {
@@ -62,12 +64,15 @@ pub func main = (Init init) {
 	Console.write(m.to_string())
 	Console.write("\\n")
 }
-`;
-		await build_and_check_output(input, "mv_string_unconsumed", "8|5\n", true);
-	});
+`,
+		"mv_string_unconsumed",
+		"8|5\n",
+		{ raw: true },
+	);
 
-	test("a conditional transfer keeps the not-taken path's free (the owns-flag)", async () => {
-		const input = `
+	batch.test(
+		"a conditional transfer keeps the not-taken path's free (the owns-flag)",
+		`
 import System
 
 pub func main = (Init init) {
@@ -86,12 +91,15 @@ pub func main = (Init init) {
 	Console.write(tree.get_text(b))
 	Console.write("\\n")
 }
-`;
-		await build_and_check_output(input, "mv_string_conditional", "|fallback\n", true);
-	});
+`,
+		"mv_string_conditional",
+		"|fallback\n",
+		{ raw: true },
+	);
 
-	test("forwarding a mv string param through another mv string param", async () => {
-		const input = `
+	batch.test(
+		"forwarding a mv string param through another mv string param",
+		`
 import System
 
 func inner = (mv string s, out int) {
@@ -105,12 +113,15 @@ pub func main = (Init init) {
 	Console.write(outer(mv s).to_string())
 	Console.write("\\n")
 }
-`;
-		await build_and_check_output(input, "mv_string_forwarded", "9\n", true);
-	});
+`,
+		"mv_string_forwarded",
+		"9\n",
+		{ raw: true },
+	);
 
-	test("plain reads of a mv string param keep the copy semantics", async () => {
-		const input = `
+	batch.test(
+		"plain reads of a mv string param keep the copy semantics",
+		`
 import System
 
 func store_twice = (ref JsonTree t, mv string s, out int) {
@@ -133,9 +144,11 @@ pub func main = (Init init) {
 	Console.write(total.to_string())
 	Console.write("\\n")
 }
-`;
-		await build_and_check_output(input, "mv_string_plain_reads", "twice|twice|1\n", true);
-	});
+`,
+		"mv_string_plain_reads",
+		"twice|twice|1\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"the keep-the-original spelling still works: set_text(n, s.copy())",

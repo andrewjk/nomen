@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("length_facts");
 
 // Exact-length facts for List<T> (one-value path ranges on `xs.length`) and the
 // contract-discharge extensions built on them. The verifier now models the
@@ -317,9 +319,9 @@ pub func main = () {
 // Runtime behavior on both backends under the audit runtime: the reads land
 // on real elements and the mv-enum match sums correctly.
 describe("length-fact shapes run correctly", () => {
-	test("unguarded at after push/pop", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"unguarded at after push/pop",
+		`
 import System
 
 pub func main = (Init init) {
@@ -332,15 +334,14 @@ pub func main = (Init init) {
 	Console.write(" \\{x.at(1)}")
 }
 `,
-			"len_facts_runtime",
-			"2 9",
-			true,
-		);
-	});
+		"len_facts_runtime",
+		"2 9",
+		{ raw: true },
+	);
 
-	test("scalar element borrow reads the pushed element", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"scalar element borrow reads the pushed element",
+		`
 import System
 
 pub func main = (Init init) {
@@ -350,11 +351,10 @@ pub func main = (Init init) {
 	Console.write("\\{v}")
 }
 `,
-			"len_facts_borrow",
-			"7",
-			true,
-		);
-	});
+		"len_facts_borrow",
+		"7",
+		{ raw: true },
+	);
 });
 
 describe("declared length effects (`out: self.length += k`)", () => {

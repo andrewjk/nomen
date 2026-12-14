@@ -9,8 +9,10 @@ import {
 	staging_elide_enabled,
 } from "../src/build_aarch64/asm_staging_elide";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("staging_elide");
 
 /**
  * Stack-staging elision (ASM_PLAN_7 tranche 5). The spectral-norm
@@ -246,9 +248,9 @@ pub func main = (Init init) {
 	expect(on).not.toBe(off);
 });
 
-test("behavioral: elided staging in a computed-index loop (both backends)", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: elided staging in a computed-index loop (both backends)",
+	`
 import System
 
 func pick = (int base, int other, int n, bool t) {
@@ -269,11 +271,10 @@ pub func main = (Init init) {
 	pick(10, 100, 3, false)
 }
 `,
-		"staging_elide",
-		"33 303 ",
-		true,
-	);
-});
+	"staging_elide",
+	"33 303 ",
+	{ raw: true },
+);
 
 test("an address push is recomputed at the pop (the Map add receipt)", () => {
 	const out = elide([

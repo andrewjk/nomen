@@ -1,14 +1,15 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("string_local_ownership");
 
 // String-slot bugs the HttpServer library work turned up on aarch64.
 
-test("a static method returning a match of string literals keeps the length", async () => {
-	// The `return match` join slot was sized from function_return_type, which
-	// a struct method's body builds without — an 8-byte slot took the arms'
-	// (ptr, len) pair, and the length half landed in the next slot over.
-	const input = `
+// The `return match` join slot was sized from function_return_type, which
+// a struct method's body builds without — an 8-byte slot took the arms'
+// (ptr, len) pair, and the length half landed in the next slot over.
+batch.test(
+	"a static method returning a match of string literals keeps the length",
+	`
 import System
 
 struct Codes {
@@ -28,18 +29,19 @@ pub func main = () {
 	const b = Codes.name(999)
 	Console.write_line("[\\{a}] \\{a.length} [\\{b}] \\{b.length}")
 }
-`;
-	await build_and_check_output(input, "static_method_string_match", "[Created] 7 [] 0\n", true, {
-		audit: true,
-	});
-});
+`,
+	"static_method_string_match",
+	"[Created] 7 [] 0\n",
+	{ raw: true },
+);
 
-test("a literal local a branch reassigns from a method call is freed only when owned", async () => {
-	// `b = other.substring(...)` on one branch: the force-heap scan missed
-	// the method call (its result type sits on the call node), so `b` kept
-	// its rodata initializer and the scope-exit free reclaimed it on the
-	// path that skipped the branch — an abort on aarch64.
-	const input = `
+// `b = other.substring(...)` on one branch: the force-heap scan missed
+// the method call (its result type sits on the call node), so `b` kept
+// its rodata initializer and the scope-exit free reclaimed it on the
+// path that skipped the branch — an abort on aarch64.
+batch.test(
+	"a literal local a branch reassigns from a method call is freed only when owned",
+	`
 import System
 
 mv struct One {
@@ -69,21 +71,18 @@ pub func main = () {
 	const y = make(true, "abc")
 	Console.write_line("[\\{x.b}][\\{y.b}]")
 }
-`;
-	await build_and_check_output(
-		input,
-		"branch_reassigned_literal_local",
-		"[]\n[ab]\n[][ab]\n",
-		true,
-		{ audit: true },
-	);
-});
+`,
+	"branch_reassigned_literal_local",
+	"[]\n[ab]\n[][ab]\n",
+	{ raw: true },
+);
 
-test("two functions with a same-named literal local each get their own owns-flag", async () => {
-	// The string owns-flags were name-keyed and never reset per function: the
-	// second function's \`b\` reused the first one's frame offset — never
-	// zeroed there, and outside its smaller frame (over the saved x29/x30).
-	const input = `
+// The string owns-flags were name-keyed and never reset per function: the
+// second function's \`b\` reused the first one's frame offset — never
+// zeroed there, and outside its smaller frame (over the saved x29/x30).
+batch.test(
+	"two functions with a same-named literal local each get their own owns-flag",
+	`
 import System
 
 mv struct Pair {
@@ -114,21 +113,18 @@ pub func main = () {
 	const r = second(true)
 	Console.write_line("[\\{p.a}][\\{q.b}][\\{r.b}]")
 }
-`;
-	await build_and_check_output(
-		input,
-		"owns_flag_per_function",
-		"paddingmore padding\n[x][][ab]\n",
-		true,
-		{ audit: true },
-	);
-});
+`,
+	"owns_flag_per_function",
+	"paddingmore padding\n[x][][ab]\n",
+	{ raw: true },
+);
 
-test("a string operator expression used as a method receiver is freed", async () => {
-	// The C backend freed call receivers (`make().to_lowercase()`) but not
-	// operator ones: `(name ?? "")` and `(a + b)` each build a fresh string
-	// that nobody freed after the method consumed it.
-	const input = `
+// The C backend freed call receivers (`make().to_lowercase()`) but not
+// operator ones: `(name ?? "")` and `(a + b)` each build a fresh string
+// that nobody freed after the method consumed it.
+batch.test(
+	"a string operator expression used as a method receiver is freed",
+	`
 import System
 
 func find = (string name, out string?) {
@@ -149,12 +145,8 @@ pub func main = () {
 	const e = (find("a") ?? "").contains("los")
 	Console.write_line("\\{a}|\\{b}|\\{c}|\\{d}|\\{e}")
 }
-`;
-	await build_and_check_output(
-		input,
-		"string_operator_receiver",
-		"close||abcd|NAMED|true\n",
-		true,
-		{ audit: true },
-	);
-});
+`,
+	"string_operator_receiver",
+	"close||abcd|NAMED|true\n",
+	{ raw: true },
+);

@@ -1,8 +1,10 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("c_const_ordering");
 
 /**
  * C output ordering: top-level (program-scope AND library-scope) global
@@ -85,12 +87,12 @@ pub func main = (Init init) {
 	expect(use).toBeGreaterThan(definition);
 });
 
-test("global const read by a function produces the same output on both backends", async () => {
-	// The const is declared AFTER its reader in source (the merged-source
-	// shape every library const lands in) — the exact shape that emitted the
-	// definition after the reading functions before the hoist.
-	await build_and_check_output(
-		`
+// The const is declared AFTER its reader in source (the merged-source
+// shape every library const lands in) — the exact shape that emitted the
+// definition after the reading functions before the hoist.
+batch.test(
+	"global const read by a function produces the same output on both backends",
+	`
 import System
 
 func triple = (int v, out int) {
@@ -103,8 +105,7 @@ pub func main = (Init init) {
 	Console.write("\\{triple(12)}")
 }
 `,
-		"c_const_ordering_global",
-		"36",
-		true,
-	);
-});
+	"c_const_ordering_global",
+	"36",
+	{ raw: true },
+);

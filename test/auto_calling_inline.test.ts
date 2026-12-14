@@ -8,8 +8,10 @@ import {
 	set_auto_calling_inline_enabled,
 	set_auto_method_inline_enabled,
 } from "../src/build_aarch64/utils/scan_inline_candidates";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("auto_calling_inline");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -196,7 +198,7 @@ pub func main = (Init init) {
 	expect(on).toContain("bl Chain_a");
 });
 
-test("behavioral: the expanded chain keeps capacity semantics on both backends", async () => {
+{
 	const src = `
 import System
 
@@ -268,8 +270,14 @@ pub func main = (Init init) {
 		"cap at 3: 32768",
 		"",
 	].join("\n");
-	await build_and_check_output(src, "auto_calling_caps", expected, true);
-});
+	batch.test(
+		"behavioral: the expanded chain keeps capacity semantics on both backends",
+		src,
+		"auto_calling_caps",
+		expected,
+		{ raw: true },
+	);
+}
 
 test("splice hygiene: a spliced call ahead of a loop leaves the loop untouched", () => {
 	// The leak receipt: build_inline_method cleared nir_site_allocs and

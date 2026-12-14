@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("fixed_array_args");
@@ -301,54 +300,53 @@ pub func main = (Init init) {
 `;
 
 describe("fixed-size array arguments", () => {
-	test("copies of arrays passed to array params", async () => {
-		await build_and_check_output(
-			ARRAY_COPY_ARGS,
-			"fixed_array_copy_args",
-			"142540166006 106 1",
-			true,
-		);
-	});
+	batch.test(
+		"copies of arrays passed to array params",
+		ARRAY_COPY_ARGS,
+		"fixed_array_copy_args",
+		"142540166006 106 1",
+		{ raw: true },
+	);
 
-	test("struct array fields passed by value", async () => {
-		await build_and_check_output(
-			FIELD_ARRAY_ARGS,
-			"fixed_array_field_args",
-			"11 110 70 abcd",
-			true,
-		);
-	});
+	batch.test(
+		"struct array fields passed by value",
+		FIELD_ARRAY_ARGS,
+		"fixed_array_field_args",
+		"11 110 70 abcd",
+		{ raw: true },
+	);
 
-	test("trait arrays: index, iterate, pass", async () => {
-		await build_and_check_output(TRAIT_ARRAYS, "fixed_array_traits", "19 19 19 10 9", true);
-	});
+	batch.test(
+		"trait arrays: index, iterate, pass",
+		TRAIT_ARRAYS,
+		"fixed_array_traits",
+		"19 19 19 10 9",
+		{ raw: true },
+	);
 
-	test("trait arrays: set", async () => {
-		await build_and_check_output(
-			TRAIT_ARRAY_SET,
-			"fixed_array_trait_set",
-			"25 t5 loop2 16 moved",
-			true,
-		);
-	});
+	batch.test(
+		"trait arrays: set",
+		TRAIT_ARRAY_SET,
+		"fixed_array_trait_set",
+		"25 t5 loop2 16 moved",
+		{ raw: true },
+	);
 
-	test("trait default methods with array params", async () => {
-		await build_and_check_output(
-			TRAIT_DEFAULT_ARRAYS,
-			"fixed_array_trait_defaults",
-			"160 260 160 260 13 23",
-			true,
-		);
-	});
+	batch.test(
+		"trait default methods with array params",
+		TRAIT_DEFAULT_ARRAYS,
+		"fixed_array_trait_defaults",
+		"160 260 160 260 13 23",
+		{ raw: true },
+	);
 
-	test("element field writes and differently named returned locals", async () => {
-		await build_and_check_output(
-			ELEMENT_FIELD_WRITES,
-			"fixed_array_element_field_writes",
-			"30 4zz 40 31 992",
-			true,
-		);
-	});
+	batch.test(
+		"element field writes and differently named returned locals",
+		ELEMENT_FIELD_WRITES,
+		"fixed_array_element_field_writes",
+		"30 4zz 40 31 992",
+		{ raw: true },
+	);
 });
 
 describe("fixed_array_add_length", () => {
@@ -488,23 +486,21 @@ pub func main = (Init init) {
 `;
 
 	describe("fixed-size array writes", () => {
-		test("element writes through a ref param and a local", async () => {
-			await build_and_check_output(
-				ELEMENT_WRITES,
-				"fixed_array_element_writes",
-				"112 13 27 152",
-				true,
-			);
-		});
+		batch.test(
+			"element writes through a ref param and a local",
+			ELEMENT_WRITES,
+			"fixed_array_element_writes",
+			"112 13 27 152",
+			{ raw: true },
+		);
 
-		test("struct array fields keep their neighbours", async () => {
-			await build_and_check_output(
-				STRUCT_ARRAY_FIELDS,
-				"fixed_array_struct_fields",
-				"9 12 15 7 9 10",
-				true,
-			);
-		});
+		batch.test(
+			"struct array fields keep their neighbours",
+			STRUCT_ARRAY_FIELDS,
+			"fixed_array_struct_fields",
+			"9 12 15 7 9 10",
+			{ raw: true },
+		);
 	});
 
 	// A fixed-array local bound from a call (`var o = make()`) is a heap

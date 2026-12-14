@@ -1,7 +1,8 @@
-import { expect, describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
-import { parse_raw } from "./parse_with_imports";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("trait_class_locals_scope");
 
 // trait_class_locals is name-keyed per-function state in both backends. A
 // trait-typed local named `v` inside the monomorphized List<Trait>.copy used
@@ -9,8 +10,9 @@ import { parse_raw } from "./parse_with_imports";
 // auto-free emitted `Trait_destroy(v)` for string/int elements — invalid C
 // (`passing 'nomen_string' to parameter of incompatible type 'void *'`).
 describe("trait_class_locals scoping", () => {
-	test("List<Trait> and List<string> fields coexist (C auto-free)", async () => {
-		const input = `
+	batch.test(
+		"List<Trait> and List<string> fields coexist (C auto-free)",
+		`
 import System
 
 trait Rule {
@@ -38,14 +40,15 @@ pub func main = (Init init) {
 	Console.write("\\{h.names.at_or_panic(0)}\\n")
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "trait_locals_scope_holder", "x\ndone\n", true);
-	});
+`,
+		"trait_locals_scope_holder",
+		"x\ndone\n",
+		{ raw: true },
+	);
 
-	test("by-value List<string> param after a trait list compiles", async () => {
-		const input = `
+	batch.test(
+		"by-value List<string> param after a trait list compiles",
+		`
 import System
 
 trait Rule {
@@ -71,19 +74,20 @@ pub func main = (Init init) {
 	Console.write("\\{count(items)}\\n")
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "trait_locals_scope_param", "2\ndone\n", true);
-	});
+`,
+		"trait_locals_scope_param",
+		"2\ndone\n",
+		{ raw: true },
+	);
 
 	// The trait record must be tied to the DECLARATION, not a body-global
 	// name map: a trait-typed local's binding used to outlive its scope, so
 	// a same-named string local in a SIBLING scope was reclaimed with
 	// `Rule_destroy(v)` — invalid C (`passing 'nomen_string' to parameter of
 	// incompatible type 'void *'`).
-	test("same-named string local in a sibling scope is not poisoned", async () => {
-		const input = `
+	batch.test(
+		"same-named string local in a sibling scope is not poisoned",
+		`
 import System
 
 trait Rule {
@@ -107,18 +111,19 @@ pub func main = (Init init) {
 	}
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "trait_locals_sibling_scope", "text\nstr\ndone\n", true);
-	});
+`,
+		"trait_locals_sibling_scope",
+		"text\nstr\ndone\n",
+		{ raw: true },
+	);
 
 	// Shadowing: an OUTER trait-typed local live across an inner same-named
 	// non-trait declaration. The inner scope's reclaim must not free the
 	// outer instance, and the outer local must still be reclaimed (and
 	// re-destroyed on reassignment) through its own trait shim.
-	test("inner same-named local shadows an outer trait local", async () => {
-		const input = `
+	batch.test(
+		"inner same-named local shadows an outer trait local",
+		`
 import System
 
 trait Rule {
@@ -147,11 +152,11 @@ pub func main = (Init init) {
 	Console.write("\\{v.name()}\\n")
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "trait_locals_shadowing", "inner\nbold\ndone\n", true);
-	});
+`,
+		"trait_locals_shadowing",
+		"inner\nbold\ndone\n",
+		{ raw: true },
+	);
 
 	// A class-backed trait local used to leave name-keyed state behind when
 	// its scope ended (C: class_vars, aarch64: trait_class_locals), and a
@@ -162,8 +167,9 @@ pub func main = (Init init) {
 	// scope their bindings (class_vars_frames / trait_class_frames), so
 	// each block dispatches through its own storage form: pointer + deref
 	// for the class, &local for the inline struct.
-	test("value-struct trait local after a same-named class-backed sibling", async () => {
-		const input = `
+	batch.test(
+		"value-struct trait local after a same-named class-backed sibling",
+		`
 import System
 
 trait Speak {
@@ -196,24 +202,20 @@ pub func main = (Init init) {
 	}
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"trait_locals_value_struct_sibling",
-			"woof\nbeep\ndone\n",
-			true,
-		);
-	});
+`,
+		"trait_locals_value_struct_sibling",
+		"woof\nbeep\ndone\n",
+		{ raw: true },
+	);
 });
 
-test("Map<string,string> rehash next to a trait list", async () => {
-	// The Map rehash body declares locals `k`/`v`; before the per-function
-	// scoping those names could be poisoned by a trait-typed local in
-	// another monomorphized body, emitting `Trait_destroy(v)` for the
-	// rehashed strings (invalid C).
-	const input = `
+// The Map rehash body declares locals `k`/`v`; before the per-function
+// scoping those names could be poisoned by a trait-typed local in
+// another monomorphized body, emitting `Trait_destroy(v)` for the
+// rehashed strings (invalid C).
+batch.test(
+	"Map<string,string> rehash next to a trait list",
+	`
 import System
 
 trait Rule {
@@ -241,15 +243,16 @@ pub func main = (Init init) {
 	var first = m.get_or("g", "")
 	Console.write("\\{first}\\n")
 }
-`;
-	const parsed = parse_raw(input);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "trait_locals_scope_map_rehash", "7\n", true);
-});
+`,
+	"trait_locals_scope_map_rehash",
+	"7\n",
+	{ raw: true },
+);
 
 describe("Map with struct values", () => {
-	test("Map<string, Struct> stores and loads value structs", async () => {
-		const input = `
+	batch.test(
+		"Map<string, Struct> stores and loads value structs",
+		`
 import System
 
 pub mv struct LinkReference {
@@ -271,14 +274,9 @@ pub func main = (Init init) {
 	}
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"map_struct_values_roundtrip",
-			"http://example Example\ndone\n",
-			true,
-		);
-	});
+`,
+		"map_struct_values_roundtrip",
+		"http://example Example\ndone\n",
+		{ raw: true },
+	);
 });

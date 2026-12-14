@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("tuples");
@@ -175,17 +174,19 @@ Console.write("\\{things._0} \\{things._1}")
 		"2 new",
 	);
 
-	test("tuple concatenation with +", async () => {
-		const input = `
+	// The trailing pair._1 proves the SOURCE tuple survives the concat —
+	// the result's string field is a copy, not an alias (the audit run
+	// would flag a double free otherwise).
+	batch.test(
+		"tuple concatenation with +",
+		`
 var pair = [1, "a"]
 var quad = pair + [2, true]
 Console.write("\\{quad._0} \\{quad._1} \\{quad._2} \\{quad._3} \\{pair._1}")
-`;
-		// The trailing pair._1 proves the SOURCE tuple survives the concat —
-		// the result's string field is a copy, not an alias (the audit run
-		// would flag a double free otherwise).
-		await build_and_check_output(input, "tuple_concat", "1 a 2 true a");
-	});
+`,
+		"tuple_concat",
+		"1 a 2 true a",
+	);
 
 	batch.test(
 		"tuple concatenation chained",
@@ -197,18 +198,20 @@ Console.write("\\{t._0} \\{t._2} \\{t._4}")
 		"1 2 3",
 	);
 
-	test("call-result string elements own heap storage", async () => {
-		const input = `
+	// aarch64 regression: a literal-returning callee used to hand the
+	// tuple ctor a rodata pointer that the field teardown freed.
+	batch.test(
+		"call-result string elements own heap storage",
+		`
 func make_str = (out string) {
 	return "zz"
 }
 var t = [1, make_str()]
 Console.write("\\{t._0} \\{t._1}")
-`;
-		// aarch64 regression: a literal-returning callee used to hand the
-		// tuple ctor a rodata pointer that the field teardown freed.
-		await build_and_check_output(input, "tuple_call_result_string", "1 zz");
-	});
+`,
+		"tuple_call_result_string",
+		"1 zz",
+	);
 
 	batch.test(
 		"call-result string elements in several positions",
@@ -482,15 +485,16 @@ Console.write("\\{t._0.name} \\{t._0.n} \\{t._1}")
 		"x 1 true",
 	);
 
-	test("tuple literal transfers ownership by last-use inference", async () => {
-		// No `mv` written anywhere: the return literal's elements are at
-		// their last use, so the literal TRANSFERS them (the check's
-		// literal-element last-use stamp + tuple-element ownership rule) —
-		// and the destructuring bindings off the returned temp own their
-		// lists (the temp dies after the bindings). Runs under audit on
-		// both backends: any double-free or leak of the transferred buffers
-		// fails the test.
-		const input = `
+	// No `mv` written anywhere: the return literal's elements are at
+	// their last use, so the literal TRANSFERS them (the check's
+	// literal-element last-use stamp + tuple-element ownership rule) —
+	// and the destructuring bindings off the returned temp own their
+	// lists (the temp dies after the bindings). Runs under audit on
+	// both backends: any double-free or leak of the transferred buffers
+	// fails the test.
+	batch.test(
+		"tuple literal transfers ownership by last-use inference",
+		`
 import System
 
 func make = (out [List<string>, List<int>]) {
@@ -505,14 +509,17 @@ pub func main = (Init init) {
 	var [a, b] = make()
 	Console.write_line("\\{a.length} \\{a.at_or_panic(0)} \\{b.at_or_panic(0)}")
 }
-`;
-		await build_and_check_output(input, "tuple_move_destructure", "1 hello 7\n", true);
-	});
+`,
+		"tuple_move_destructure",
+		"1 hello 7\n",
+		{ raw: true },
+	);
 
-	test("explicit mv destructuring from a named source", async () => {
-		// A NAMED source keeps the explicit form: plain bindings would be
-		// views into a live local (dangling), so `mv` transfers.
-		const input = `
+	// A NAMED source keeps the explicit form: plain bindings would be
+	// views into a live local (dangling), so `mv` transfers.
+	batch.test(
+		"explicit mv destructuring from a named source",
+		`
 import System
 
 pub func main = (Init init) {
@@ -524,15 +531,18 @@ pub func main = (Init init) {
 	var [mv a, mv b] = pair
 	Console.write_line("\\{a.length} \\{a.at_or_panic(0)} \\{b.at_or_panic(0)}")
 }
-`;
-		await build_and_check_output(input, "tuple_move_named_source", "1 hello 7\n", true);
-	});
+`,
+		"tuple_move_named_source",
+		"1 hello 7\n",
+		{ raw: true },
+	);
 
-	test("partial mv destructuring keeps the source usable", async () => {
-		// The moved element transfers (t is at its last use — nothing reads it
-		// after the literal); the scalar element stays a plain copy. The
-		// source `t` must not be read after the transfer — and it is not.
-		const input = `
+	// The moved element transfers (t is at its last use — nothing reads it
+	// after the literal); the scalar element stays a plain copy. The
+	// source `t` must not be read after the transfer — and it is not.
+	batch.test(
+		"partial mv destructuring keeps the source usable",
+		`
 import System
 
 pub func main = (Init init) {
@@ -541,9 +551,11 @@ pub func main = (Init init) {
 	var [mv a, n] = [mv t, 42]
 	Console.write_line("\\{a.at_or_panic(0)} \\{n}")
 }
-`;
-		await build_and_check_output(input, "tuple_move_partial", "hello 42\n", true);
-	});
+`,
+		"tuple_move_partial",
+		"hello 42\n",
+		{ raw: true },
+	);
 });
 
 describe("tuple_raw_block", () => {

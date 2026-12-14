@@ -400,7 +400,7 @@ Console.write("\\{hit} \\{miss}")
 });
 
 describe("Map mask-indexing stress (power-of-two capacity)", () => {
-	test("insert/verify/remove across several rehash boundaries", async () => {
+	{
 		const input = `
 var Map<int, int> m = Map<int, int>()
 var int i = 0
@@ -429,8 +429,13 @@ Console.write("\\{m.length} \\{sum} \\{sum2} \\{m.has(0)} \\{m.has(300)}")
 `;
 		const total = Array.from({ length: 200 }, (_, k) => k).reduce((a, b) => a + b, 0);
 		const kept = Array.from({ length: 100 }, (_, k) => k + 100).reduce((a, b) => a + b, 0);
-		await build_and_check_output(input, "map_mask_stress", `100 ${total} ${kept} false true`);
-	});
+		batch.test(
+			"insert/verify/remove across several rehash boundaries",
+			input,
+			"map_mask_stress",
+			`100 ${total} ${kept} false true`,
+		);
+	}
 
 	// (Removal with string keys leaks moved slots — a pre-existing
 	// backward-shift ownership gap, see FOLLOWUP.md — so this stress
@@ -461,8 +466,9 @@ describe("Map<string, int> rehash beside trait-typed lists (class fields)", () =
 	// backends must keep every value readable and the audit clean.
 	// Landed with the B1 backend cutover (uniform-heap mv-struct string
 	// fields).
-	test("rehashing map leaves neighbouring class fields intact", async () => {
-		const input = `
+	batch.test(
+		"rehashing map leaves neighbouring class fields intact",
+		`
 import System
 
 trait Render {
@@ -505,11 +511,11 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{h.output.length} \\{h.refs.length} \\{h.renders.length} \\{miss}")
 }
-`;
-		await build_and_check_output(input, "map_rehash_trait_lists_class_fields", "40 40 40 0", true, {
-			audit: true,
-		});
-	});
+`,
+		"map_rehash_trait_lists_class_fields",
+		"40 40 40 0",
+		{ raw: true },
+	);
 });
 
 describe("map_copy_mv_values", () => {
@@ -608,8 +614,9 @@ pub func main = (Init init) {
 			);
 		});
 
-		test("class/trait values set, get, and destroy soundly", async () => {
-			const input = `
+		batch.test(
+			"class/trait values set, get, and destroy soundly",
+			`
 import System
 
 trait Animal {
@@ -644,23 +651,19 @@ pub func main = (Init init) {
 	Console.write("len=\\{m.length}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(
-				input,
-				"map_reference_values",
-				"woof\nmeow\nlen=3\ndone\n",
-				true,
-			);
-		});
+`,
+			"map_reference_values",
+			"woof\nmeow\nlen=3\ndone\n",
+			{ raw: true },
+		);
 
-		test("value-struct values (allmark's LinkReference shape) set/get/overwrite", async () => {
-			// The allmark port's `Map<string, int>` + parallel `List<LinkReference>`
-			// pattern collapses back to `Map<string, LinkReference>` — a value
-			// struct of strings works as TV via `Map()` + `set()` (no variadic
-			// pairs literal; that form stays gated for reference/aggregate TVs).
-			const input = `
+		// The allmark port's `Map<string, int>` + parallel `List<LinkReference>`
+		// pattern collapses back to `Map<string, LinkReference>` — a value
+		// struct of strings works as TV via `Map()` + `set()` (no variadic
+		// pairs literal; that form stays gated for reference/aggregate TVs).
+		batch.test(
+			"value-struct values (allmark's LinkReference shape) set/get/overwrite",
+			`
 import System
 
 pub mv struct LinkReference {
@@ -684,16 +687,11 @@ pub func main = (Init init) {
 	Console.write("[\\{refs.get_or("b", LinkReference()).url}|\\{refs.get_or("b", LinkReference()).title}]\\n")
 	Console.write("[\\{refs.get_or("a", LinkReference()).url}]\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(
-				input,
-				"map_reference_values_struct",
-				"has=true len=2\n[https://two|Two]\n[]\n",
-				true,
-			);
-		});
+`,
+			"map_reference_values_struct",
+			"has=true len=2\n[https://two|Two]\n[]\n",
+			{ raw: true },
+		);
 	});
 });
 

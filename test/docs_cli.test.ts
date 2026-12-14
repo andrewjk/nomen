@@ -10,9 +10,11 @@ import { outfile_for, project_root_for } from "../cli/src/paths";
 import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_program, parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("docs_cli");
 
 // A tiny library: package.jsonc with `exports`, one root file and one nested
 // namespace, so namespaces and the library-mode file walk are exercised.
@@ -377,22 +379,26 @@ describe("embed_file", () => {
 	const CORPUS = 'hello\nembed "world"\ttab\x01end\n';
 
 	describe("embedFile", () => {
-		test("const initializer carries the file's bytes on both backends", async () => {
-			const input = `
+		batch.test(
+			"const initializer carries the file's bytes on both backends",
+			`
 const string corpus = #embed_file("test/fixtures/embed_corpus.txt")
 Console.write(corpus)
 Console.write("\\{corpus.length}\\n")
-`;
-			await build_and_check_output(input, "embed_file_const", CORPUS + `${CORPUS.length}\n`);
-		});
+`,
+			"embed_file_const",
+			CORPUS + `${CORPUS.length}\n`,
+		);
 
-		test("interpolation and slicing see an ordinary string", async () => {
-			const input = `
+		// banner = "NOMEN\ncompile-time embedded text\n" — length 33, slice(0,5) = "NOMEN"
+		batch.test(
+			"interpolation and slicing see an ordinary string",
+			`
 const string banner = #embed_file("assets/banner.txt")
 Console.write("\\{banner.length}|\\{banner.slice(0, 5).to_string()}|\\n")
-`;
-			// banner = "NOMEN\ncompile-time embedded text\n" — length 33, slice(0,5) = "NOMEN"
-			await build_and_check_output(input, "embed_file_methods", "33|NOMEN|\n");
-		});
+`,
+			"embed_file_methods",
+			"33|NOMEN|\n",
+		);
 	});
 });

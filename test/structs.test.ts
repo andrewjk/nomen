@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -406,13 +405,14 @@ Console.write("\\{t.m.a.v} \\{t.m.b.v}")
 		"1 1",
 	);
 
-	test("module-level const int as struct field default", async () => {
-		// `var int hi = INF` (with `const int INF = …` at module scope) must
-		// resolve the const's value at compile time on aarch64 — `ldr xN, =SYM`
-		// would load the symbol's ADDRESS and create an illegal text-relocation
-		// in __TEXT on macOS arm64. Uses parse_raw so the const is truly
-		// module-level (not a local inside main).
-		const source = `
+	// `var int hi = INF` (with `const int INF = …` at module scope) must
+	// resolve the const's value at compile time on aarch64 — `ldr xN, =SYM`
+	// would load the symbol's ADDRESS and create an illegal text-relocation
+	// in __TEXT on macOS arm64. Uses parse_raw so the const is truly
+	// module-level (not a local inside main).
+	batch.test(
+		"module-level const int as struct field default",
+		`
 import System
 const int INF = 2147483647
 struct Box {
@@ -422,9 +422,11 @@ pub func main = () {
   var Box b = Box()
   Console.write("\\{b.hi}")
 }
-`;
-		await build_and_check_output(source, "struct_const_field_default", "2147483647", true);
-	});
+`,
+		"struct_const_field_default",
+		"2147483647",
+		{ raw: true },
+	);
 
 	// `var T c = self` in a by-value method must dereference the self
 	// pointer and copy the struct (regression test for the GUI geometry

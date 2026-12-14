@@ -4,7 +4,9 @@ import { describe, test, expect } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("view_materialize");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -27,7 +29,7 @@ function errors(src: string) {
 }
 
 describe("view materialization (runtime, both backends)", () => {
-	test("named view returned as owned alongside a literal branch", async () => {
+	{
 		const input = `
 import System
 
@@ -47,11 +49,19 @@ pub func main = () {
 	Console.write("[\\{a}][\\{empty}][\\{b}]")
 }
 `;
-		expect(errors(input)).toEqual([]);
-		await build_and_check_output(input, "view_mat_owned_return", "[alpha][][bravo]", true);
-	});
+		batch.test(
+			"named view returned as owned alongside a literal branch",
+			input,
+			"view_mat_owned_return",
+			"[alpha][][bravo]",
+			{ raw: true },
+		);
+		test("named view returned as owned alongside a literal branch (checks)", () => {
+			expect(errors(input)).toEqual([]);
+		});
+	}
 
-	test("inline slice to_string chain in a loop", async () => {
+	{
 		const input = `
 import System
 
@@ -79,16 +89,19 @@ pub func main = () {
 	}
 }
 `;
-		expect(errors(input)).toEqual([]);
-		await build_and_check_output(
+		batch.test(
+			"inline slice to_string chain in a loop",
 			input,
 			"view_mat_inline_loop",
 			"[alpha][bravo][charlie][delta]",
-			true,
+			{ raw: true },
 		);
-	});
+		test("inline slice to_string chain in a loop (checks)", () => {
+			expect(errors(input)).toEqual([]);
+		});
+	}
 
-	test("at on an inline slice", async () => {
+	{
 		const input = `
 import System
 
@@ -98,11 +111,13 @@ pub func main = () {
 	Console.write(c.to_string())
 }
 `;
-		expect(errors(input)).toEqual([]);
-		await build_and_check_output(input, "view_mat_inline_at", "l", true);
-	});
+		batch.test("at on an inline slice", input, "view_mat_inline_at", "l", { raw: true });
+		test("at on an inline slice (checks)", () => {
+			expect(errors(input)).toEqual([]);
+		});
+	}
 
-	test("materialized slices as concat operands", async () => {
+	{
 		const input = `
 import System
 
@@ -112,11 +127,15 @@ pub func main = () {
 	Console.write("\\{joined}")
 }
 `;
-		expect(errors(input)).toEqual([]);
-		await build_and_check_output(input, "view_mat_concat", "alpha-bravo", true);
-	});
+		batch.test("materialized slices as concat operands", input, "view_mat_concat", "alpha-bravo", {
+			raw: true,
+		});
+		test("materialized slices as concat operands (checks)", () => {
+			expect(errors(input)).toEqual([]);
+		});
+	}
 
-	test("view param materialized and returned", async () => {
+	{
 		const input = `
 import System
 
@@ -130,7 +149,11 @@ pub func main = () {
 	Console.write("[\\{s}]")
 }
 `;
-		expect(errors(input)).toEqual([]);
-		await build_and_check_output(input, "view_mat_param", "[charlie]", true);
-	});
+		batch.test("view param materialized and returned", input, "view_mat_param", "[charlie]", {
+			raw: true,
+		});
+		test("view param materialized and returned (checks)", () => {
+			expect(errors(input)).toEqual([]);
+		});
+	}
 });

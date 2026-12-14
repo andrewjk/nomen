@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("copy_blocking");
 
 // A container can't copy when one of its type arguments can't be copied: an
 // owning class or trait instance (not a `Box`), or an owning struct with no
@@ -67,9 +69,9 @@ pub func main = () {
 });
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`a Map of copyable values still copies (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`a Map of copyable values still copies (${arch})`,
+		`
 import System
 mv struct Tag {
 	mv string name
@@ -82,10 +84,8 @@ pub func main = () {
 	Console.write(c.get_or_panic("a").name + m.get_or_panic("a").name)
 }
 `,
-			`copy_blocking_${arch}`,
-			"xy",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`copy_blocking_${arch}`,
+		"xy",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }

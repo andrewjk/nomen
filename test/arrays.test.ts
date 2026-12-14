@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
@@ -252,7 +251,7 @@ Console.write("\\{result.at(0)} \\{result.at(1)} \\{result.at(2)} \\{result.at(3
 		"10 20 30 40",
 	);
 
-	test("large string-literal array assembles (aarch64 cleanup labels are unique)", async () => {
+	{
 		// The scope-exit free walk runs more than once per declaration (scope
 		// exit + return-path cleanup) and its skip labels were keyed on
 		// name+element index only, so a big literal array produced duplicate
@@ -266,8 +265,13 @@ for word of words {
 }
 Console.write("\\{total}")
 `;
-		await build_and_check_output(input, "string_literal_array_large", "192");
-	});
+		batch.test(
+			"large string-literal array assembles (aarch64 cleanup labels are unique)",
+			input,
+			"string_literal_array_large",
+			"192",
+		);
+	}
 
 	batch.test(
 		"Array.set on a local persists across a re-read",

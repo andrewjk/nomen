@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports, { parse_raw } from "./parse_with_imports.ts";
 
@@ -281,7 +280,7 @@ describe("named_length_bounds", () => {
 	// `m + 1` too). The negative cases each break one of those facts.
 
 	describe("named length bounds", () => {
-		test("a two-row edit distance proves every index", async () => {
+		{
 			const input = `func distance = (string s1, string s2, out int) {
 	const m = s1.length
 	const len = m + 1
@@ -335,9 +334,16 @@ func last = (string s, out int) {
 
 Console.write_line("\\{distance("kitten", "sitting")} \\{distance("flaw", "lawn")} \\{guarded([1, 2, 3], 3)} \\{last("ab")}")
 `;
-			expect(parse_raw(`import System\n\n${input}`).errors).toEqual([]);
-			await build_and_check_output(input, "named_length_bounds", "3 2 6 7\n");
-		});
+			batch.test(
+				"a two-row edit distance proves every index",
+				input,
+				"named_length_bounds",
+				"3 2 6 7\n",
+			);
+			test("a two-row edit distance proves every index (checks)", () => {
+				expect(parse_raw(`import System\n\n${input}`).errors).toEqual([]);
+			});
+		}
 
 		const rejected: [string, string][] = [
 			// `x + 1 <= a.length` is `x <= a.length - 1`, not `x < a.length - 1`.
@@ -401,7 +407,7 @@ describe("compound_index_bounds", () => {
 	// needs and must still be rejected.
 
 	describe("compound index bounds", () => {
-		test("each shape verifies and reads the right element", async () => {
+		{
 			const input = `import System
 
 func ring = (int[] a, int x, out int) {
@@ -456,11 +462,17 @@ pub func main = () {
 	Console.write_line("\\{reversed_sum([1, 2, 3])} \\{dot([1, 2], [3, 4])}")
 }
 `;
-			expect(parse_raw(input).errors).toEqual([]);
-			await build_and_check_output(input, "compound_index_bounds", "3 6 5 5\n321 11\n", true, {
-				js: true,
+			batch.test(
+				"each shape verifies and reads the right element",
+				input,
+				"compound_index_bounds",
+				"3 6 5 5\n321 11\n",
+				{ raw: true, js: true },
+			);
+			test("each shape verifies and reads the right element (checks)", () => {
+				expect(parse_raw(input).errors).toEqual([]);
 			});
-		});
+		}
 
 		const rejected: [string, string][] = [
 			[

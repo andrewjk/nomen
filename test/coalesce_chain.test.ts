@@ -1,15 +1,17 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("coalesce_chain");
 
 // `??` groups to the right: `a ?? b ?? c` is `a ?? (b ?? c)`, so each
 // nullable is tried in turn. The fallback of a `??` must not be null, so a
 // chain ends in a non-null value.
 
-test("a ?? chain tries each nullable in turn", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"a ?? chain tries each nullable in turn",
+	`import System
 
 func num = (int i, out int?) {
 	if i > 0 {
@@ -33,12 +35,10 @@ pub func main = () {
 	Console.write_line("\\{a} \\{b} \\{c} \\{d}")
 }
 `,
-		"coalesce_chain",
-		"30 -1 v4 d",
-		true,
-		{ audit: true, js: true },
-	);
-});
+	"coalesce_chain",
+	"30 -1 v4 d",
+	{ raw: true, js: true },
+);
 
 test("a ?? fallback may not be null", () => {
 	const parsed = parse_with_imports(`func num = (int i, out int?) {
@@ -76,9 +76,9 @@ func f = (int? p, out int) {
 	expect(parsed.errors).toEqual([]);
 });
 
-test("a binding's ?? chain may end in an early exit", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"a binding's ?? chain may end in an early exit",
+	`import System
 
 func num = (int i, out int?) {
 	if i > 0 {
@@ -126,9 +126,7 @@ pub func main = () {
 	Console.write_line("\\{ints(1, 0, 0)} \\{ints(0, 0, 3)} \\{ints(0, 0, 0)} \\{loop_sum()}")
 }
 `,
-		"coalesce_chain_exit",
-		"v1! v2! none\nv5? v5? none v5\n11 31 -1 20\n",
-		true,
-		{ audit: true, js: true },
-	);
-});
+	"coalesce_chain_exit",
+	"v1! v2! none\nv5? v5? none v5\n11 31 -1 20\n",
+	{ raw: true, js: true },
+);

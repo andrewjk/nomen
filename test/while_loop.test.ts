@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -310,8 +309,9 @@ describe("while condition with hoisted view-adapter temps (C backend)", () => {
 	// loop — a temp capturing a loop-mutated variable froze the condition
 	// (infinite loop or early exit). They are re-evaluated inside the
 	// condition's statement expression on every check now.
-	test("call with string→view adapter arg re-evaluates per iteration", async () => {
-		const input = `
+	batch.test(
+		"call with string→view adapter arg re-evaluates per iteration",
+		`
 import System
 
 func is_a = (view string s, out bool) {
@@ -326,14 +326,15 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{i}")
 }
-`;
-		await build_and_check_output(input, "while_view_adapter_reeval", "3", true, {
-			audit: true,
-		});
-	});
+`,
+		"while_view_adapter_reeval",
+		"3",
+		{ raw: true },
+	);
 
-	test("compound condition with adapter arg (right side of &&)", async () => {
-		const input = `
+	batch.test(
+		"compound condition with adapter arg (right side of &&)",
+		`
 import System
 
 func is_space = (view string s, out bool) {
@@ -348,11 +349,11 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{q}")
 }
-`;
-		await build_and_check_output(input, "while_view_adapter_compound", "2", true, {
-			audit: true,
-		});
-	});
+`,
+		"while_view_adapter_compound",
+		"2",
+		{ raw: true },
+	);
 
 	batch.test(
 		"method call argument in a method body re-evaluates per iteration",
@@ -398,8 +399,9 @@ pub func main = () {
 // `is_word`) is freed before each re-store and once after the loop (C). It
 // was also auto-freed at the end of every pass without being cleared — the
 // next re-store freed it again — and the value the loop exited on leaked.
-test("a string temp in a re-evaluated condition is freed once per value", async () => {
-	const input = `
+batch.test(
+	"a string temp in a re-evaluated condition is freed once per value",
+	`
 import System
 
 func is_word = (view string text, out bool) {
@@ -426,14 +428,17 @@ pub func main = () {
 	const l = Line()
 	Console.write_line("\\{l.word_start(9)} \\{l.word_start(3)}")
 }
-`;
-	await build_and_check_output(input, "while_cond_string_temp", "6 0\n", true, { js: true });
-});
+`,
+	"while_cond_string_temp",
+	"6 0\n",
+	{ raw: true, js: true },
+);
 
 // The same temp on a loop left by `break` or `return`: the body has already
 // freed it, so the exit must not free it again.
-test("a re-evaluated string temp survives break and return exits", async () => {
-	const input = `
+batch.test(
+	"a re-evaluated string temp survives break and return exits",
+	`
 import System
 
 func is_word = (view string text, out bool) {
@@ -474,8 +479,8 @@ pub func main = () {
 	const l = Line()
 	Console.write_line("\\{l.until_o(11)} \\{l.find_l(5)} \\{l.find_l(15)}")
 }
-`;
-	await build_and_check_output(input, "while_cond_string_temp_exits", "8 40 12\n", true, {
-		js: true,
-	});
-});
+`,
+	"while_cond_string_temp_exits",
+	"8 40 12\n",
+	{ raw: true, js: true },
+);

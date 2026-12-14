@@ -6,7 +6,6 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import check_output from "./check_output.ts";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
@@ -239,14 +238,12 @@ Console.write("got \\{line}\\n")
 		);
 	});
 
-	test(
+	batch.test(
 		"build_and_check_output's js override runs all three backends",
-		{ timeout: 120_000 },
-		async () => {
-			await build_and_check_output('Console.write("hi\\n")', "js_override", "hi\n", false, {
-				js: true,
-			});
-		},
+		'Console.write("hi\\n")',
+		"js_override",
+		"hi\n",
+		{ js: true, timeout: 120_000 },
 	);
 
 	test("enums: tagged values and match", async () => {

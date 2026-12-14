@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("nrvo_fields");
 
 // Return-side NRVO with field uses (check/utils/nrvo_fields.ts): on aarch64
 // a returned binding that is only written/read through its fields, possibly
@@ -20,7 +22,7 @@ function function_asm(input: string, name: string): string {
 }
 
 describe("NRVO with field uses", () => {
-	test("a tree builder writes its node in the caller's buffer", async () => {
+	{
 		const input = `
 import System
 
@@ -59,15 +61,24 @@ pub func main = (Init init) {
 	Console.write("\\{sum(ref tree)}")
 }
 `;
-		await build_and_check_output(input, "nrvo_fields_tree", "16", true);
-		// No frame-local Node: every field store goes through the sret pointer.
-		const asm = function_asm(input, "make");
-		expect(asm).not.toMatch(/add x\d+, x29, #\d+\nstr xzr, \[x\d+\]\n/);
-		expect(asm).not.toMatch(/ldr x3, \[x0, #\d+\]\nstr x3, \[x8, #\d+\]/);
-	});
+		batch.test(
+			"a tree builder writes its node in the caller's buffer",
+			input,
+			"nrvo_fields_tree",
+			"16",
+			{ raw: true },
+		);
+		test("a tree builder writes its node in the caller's buffer (checks)", () => {
+			// No frame-local Node: every field store goes through the sret pointer.
+			const asm = function_asm(input, "make");
+			expect(asm).not.toMatch(/add x\d+, x29, #\d+\nstr xzr, \[x\d+\]\n/);
+			expect(asm).not.toMatch(/ldr x3, \[x0, #\d+\]\nstr x3, \[x8, #\d+\]/);
+		});
+	}
 
-	test("field reads see the earlier field writes", async () => {
-		const input = `
+	batch.test(
+		"field reads see the earlier field writes",
+		`
 import System
 
 struct Pair {
@@ -86,12 +97,15 @@ pub func main = (Init init) {
 	const p = make(3)
 	Console.write("\\{p.a} \\{p.b}")
 }
-`;
-		await build_and_check_output(input, "nrvo_fields_reads", "3 6", true);
-	});
+`,
+		"nrvo_fields_reads",
+		"3 6",
+		{ raw: true },
+	);
 
-	test("a struct parameter keeps the copying return", async () => {
-		const input = `
+	batch.test(
+		"a struct parameter keeps the copying return",
+		`
 import System
 
 struct Pair {
@@ -113,12 +127,15 @@ pub func main = (Init init) {
 	p = swap(p)
 	Console.write("\\{p.a} \\{p.b}")
 }
-`;
-		await build_and_check_output(input, "nrvo_fields_alias", "2 1", true);
-	});
+`,
+		"nrvo_fields_alias",
+		"2 1",
+		{ raw: true },
+	);
 
-	test("a shadowing declaration keeps the copying return", async () => {
-		const input = `
+	batch.test(
+		"a shadowing declaration keeps the copying return",
+		`
 import System
 
 struct Pair {
@@ -143,12 +160,15 @@ pub func main = (Init init) {
 	const y = make(false)
 	Console.write("\\{x.a}\\{x.b} \\{y.a}\\{y.b}")
 }
-`;
-		await build_and_check_output(input, "nrvo_fields_shadow", "07 59", true);
-	});
+`,
+		"nrvo_fields_shadow",
+		"07 59",
+		{ raw: true },
+	);
 
-	test("a loop that may skip the return keeps the copying return", async () => {
-		const input = `
+	batch.test(
+		"a loop that may skip the return keeps the copying return",
+		`
 import System
 
 mv struct Holder {
@@ -176,7 +196,9 @@ pub func main = (Init init) {
 	const b = make(9)
 	Console.write("\\{a.n} \\{b.n}")
 }
-`;
-		await build_and_check_output(input, "nrvo_fields_loop", "2 99", true);
-	});
+`,
+		"nrvo_fields_loop",
+		"2 99",
+		{ raw: true },
+	);
 });

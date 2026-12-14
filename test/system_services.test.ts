@@ -1,8 +1,7 @@
 // System services: environment, time, and terminal setup.
 
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 
 const batch = output_batch("system_services");
@@ -100,8 +99,9 @@ describe("init_tty", () => {
 	const HEADER = `import System\n`;
 
 	describe("Init.is_tty", () => {
-		test("is_tty is false when stdout is piped (test harness)", async () => {
-			const input = `${HEADER}
+		batch.test(
+			"is_tty is false when stdout is piped (test harness)",
+			`${HEADER}
 pub func main = (Init init) {
     if init.is_tty {
         Console.write("tty")
@@ -109,12 +109,15 @@ pub func main = (Init init) {
         Console.write("pipe")
     }
 }
-`;
-			await build_and_check_output(input, "init_is_tty_piped", "pipe", true);
-		});
+`,
+			"init_is_tty_piped",
+			"pipe",
+			{ raw: true },
+		);
 
-		test("is_tty reads as a bool and round-trips through a local", async () => {
-			const input = `${HEADER}
+		batch.test(
+			"is_tty reads as a bool and round-trips through a local",
+			`${HEADER}
 pub func main = (Init init) {
     var bool terminal = init.is_tty
     if terminal {
@@ -123,12 +126,17 @@ pub func main = (Init init) {
         Console.write("no")
     }
 }
-`;
-			await build_and_check_output(input, "init_is_tty_local", "no", true);
-		});
+`,
+			"init_is_tty_local",
+			"no",
+			{ raw: true },
+		);
 
-		test("argc/args still work alongside is_tty", async () => {
-			const input = `${HEADER}
+		// The harness runs the binary with no forwarded program args, so argc
+		// is 1 (program name only). stdout is piped, so is_tty is false.
+		batch.test(
+			"argc/args still work alongside is_tty",
+			`${HEADER}
 pub func main = (Init init) {
     Console.write("\\{init.argc}")
     if init.is_tty {
@@ -137,10 +145,10 @@ pub func main = (Init init) {
         Console.write("pipe")
     }
 }
-`;
-			// The harness runs the binary with no forwarded program args, so argc
-			// is 1 (program name only). stdout is piped, so is_tty is false.
-			await build_and_check_output(input, "init_args_and_tty", "1pipe", true);
-		});
+`,
+			"init_args_and_tty",
+			"1pipe",
+			{ raw: true },
+		);
 	});
 });

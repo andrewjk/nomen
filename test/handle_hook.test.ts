@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("handle_hook");
 
 // Prototype: the `#handle` construction hook. Declaring `#handle` on a
 // struct synthesizes `<Name>Handle` — a NON-mv twin (copies never destroy,
@@ -10,7 +12,7 @@ import { parse_raw } from "./parse_with_imports";
 //   - the mint is a snapshot (later owner writes don't show in the copy)
 //   - captures are copies: the owner stays usable after wiring
 describe("#handle construction hook", () => {
-	test("mint, capture, snapshot", { timeout: 300000 }, async () => {
+	{
 		const input = `
 import System
 
@@ -51,10 +53,14 @@ pub func main = (Init init) {
 	Console.write_line("\\{c.value()}")
 }
 `;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "handle_proto", "99\n42\n99", true, {
+		batch.test("mint, capture, snapshot", input, "handle_proto", "99\n42\n99", {
+			raw: true,
 			audit: false,
+			timeout: 300000,
 		});
-	});
+		test("mint, capture, snapshot (checks)", () => {
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+		});
+	}
 });

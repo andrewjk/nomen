@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("string_element_borrow");
 
 // `ref` element borrows of STRING values — the slot-store gap, closed
 // (FOLLOWUP.md carried the design). A List/Map slot holds a fat,
@@ -18,9 +20,9 @@ import parse_with_imports, { parse_program } from "./parse_with_imports";
 // displaced pair must balance.
 
 describe("string element borrow (runtime, both backends)", () => {
-	test("a write through a List slot borrow is visible to the container", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a write through a List slot borrow is visible to the container",
+		`
 import System
 pub func main = (Init init) {
 	var List<string> ss = List<string>()
@@ -34,20 +36,18 @@ pub func main = (Init init) {
 	Console.write(ss.at_or(0, "?"))
 }
 `,
-			"string_elem_borrow_list_store",
-			"first second second",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"string_elem_borrow_list_store",
+		"first second second",
+		{ raw: true, js: true },
+	);
 
-	test("a self-reading store keeps the old pair readable across the RHS", async () => {
-		// `s = s + "-more"` reads the alias on the RHS; the store must
-		// materialize the new pair into a temp BEFORE freeing the displaced
-		// one (freeing first would free what the RHS just read — the exact
-		// ordering the slot-store convention exists for).
-		await build_and_check_output(
-			`
+	// `s = s + "-more"` reads the alias on the RHS; the store must
+	// materialize the new pair into a temp BEFORE freeing the displaced
+	// one (freeing first would free what the RHS just read — the exact
+	// ordering the slot-store convention exists for).
+	batch.test(
+		"a self-reading store keeps the old pair readable across the RHS",
+		`
 import System
 pub func main = (Init init) {
 	var List<string> ss = List<string>()
@@ -60,16 +60,14 @@ pub func main = (Init init) {
 	Console.write(ss.at_or(0, "?"))
 }
 `,
-			"string_elem_borrow_self_read",
-			"head-more-more head-more-more",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"string_elem_borrow_self_read",
+		"head-more-more head-more-more",
+		{ raw: true, js: true },
+	);
 
-	test("repeated stores in a loop stay balanced", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"repeated stores in a loop stay balanced",
+		`
 import System
 pub func main = (Init init) {
 	var List<string> ss = List<string>()
@@ -84,16 +82,14 @@ pub func main = (Init init) {
 	Console.write(ss.at_or(0, "?"))
 }
 `,
-			"string_elem_borrow_loop_store",
-			"iter4 iter4",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"string_elem_borrow_loop_store",
+		"iter4 iter4",
+		{ raw: true, js: true },
+	);
 
-	test("a Map value borrow stores into the map's own slot", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a Map value borrow stores into the map's own slot",
+		`
 import System
 pub func main = (Init init) {
 	var Map<int, string> m = Map<int, string>()
@@ -105,12 +101,10 @@ pub func main = (Init init) {
 	Console.write(m.get_or(1, "?"))
 }
 `,
-			"string_elem_borrow_map_store",
-			"uno uno",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"string_elem_borrow_map_store",
+		"uno uno",
+		{ raw: true, js: true },
+	);
 });
 
 describe("string element borrow (emitted shape)", () => {

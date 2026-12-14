@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("enum_struct_payload");
 
 // Ownership of mv-STRUCT payloads in enum-with-data values: case construction
 // transfers the payload's heap state to the blob (enforce_case_payload_ownership
@@ -14,8 +16,9 @@ import { parse_raw } from "./parse_with_imports";
 // deaths (the enum teardown only freed STRING and class/trait payloads).
 
 describe("enum struct payload: teardown", () => {
-	test("struct payload with a string field is reclaimed at scope exit", async () => {
-		const input = `
+	batch.test(
+		"struct payload with a string field is reclaimed at scope exit",
+		`
 import System
 
 mv struct Rec {
@@ -35,12 +38,15 @@ pub func main = (Init init) {
 		case .miss -> Console.write("miss")
 	}
 }
-`;
-		await build_and_check_output(input, "enum_struct_teardown_local", "x1", true);
-	});
+`,
+		"enum_struct_teardown_local",
+		"x1",
+		{ raw: true },
+	);
 
-	test("reassignment frees the displaced blob's struct payload", async () => {
-		const input = `
+	batch.test(
+		"reassignment frees the displaced blob's struct payload",
+		`
 import System
 
 mv struct Rec {
@@ -63,12 +69,15 @@ pub func main = (Init init) {
 	r = .miss
 	Console.write("done")
 }
-`;
-		await build_and_check_output(input, "enum_struct_teardown_reassign", "y2done", true);
-	});
+`,
+		"enum_struct_teardown_reassign",
+		"y2done",
+		{ raw: true },
+	);
 
-	test("match on a call scrutinee reclaims the hoisted temp's struct payload", async () => {
-		const input = `
+	batch.test(
+		"match on a call scrutinee reclaims the hoisted temp's struct payload",
+		`
 import System
 
 mv struct Rec {
@@ -91,14 +100,17 @@ pub func main = (Init init) {
 		case .miss -> Console.write("miss")
 	}
 }
-`;
-		await build_and_check_output(input, "enum_struct_teardown_match_call", "q7", true);
-	});
+`,
+		"enum_struct_teardown_match_call",
+		"q7",
+		{ raw: true },
+	);
 });
 
 describe("enum struct payload: deep copies", () => {
-	test("struct payload stored into a struct field owns independent copies", async () => {
-		const input = `
+	batch.test(
+		"struct payload stored into a struct field owns independent copies",
+		`
 import System
 
 mv struct Rec {
@@ -122,12 +134,17 @@ pub func main = (Init init) {
 		case .miss -> Console.write("miss")
 	}
 }
-`;
-		await build_and_check_output(input, "enum_struct_copy_field", "x1", true);
-	});
+`,
+		"enum_struct_copy_field",
+		"x1",
+		{ raw: true },
+	);
 
-	test("struct payload survives container store/load round trips", async () => {
-		const input = `
+	// (1 + 1) + 100 + (2 + 1) = 105; every blob's struct payload is
+	// deep-copied into the slot and reclaimed exactly once (audit on).
+	batch.test(
+		"struct payload survives container store/load round trips",
+		`
 import System
 
 mv struct Rec {
@@ -156,11 +173,11 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{total}")
 }
-`;
-		// (1 + 1) + 100 + (2 + 1) = 105; every blob's struct payload is
-		// deep-copied into the slot and reclaimed exactly once (audit on).
-		await build_and_check_output(input, "enum_struct_copy_list", "105", true);
-	});
+`,
+		"enum_struct_copy_list",
+		"105",
+		{ raw: true },
+	);
 });
 
 describe("enum struct payload: emitted code", () => {

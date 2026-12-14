@@ -4,8 +4,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("for_ref_list");
 
 // `for ref x of xs` over a System container binds each element in place —
 // a writable borrow of the slot (`ref x = xs.at(i)`, the container's
@@ -121,9 +123,9 @@ pub func main = () {
 });
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`for ref writes land in List and StableList slots (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`for ref writes land in List and StableList slots (${arch})`,
+		`
 import System
 ${POINT}
 pub func main = () {
@@ -149,18 +151,16 @@ pub func main = () {
 	Console.write("\\{ps.at(0).x} \\{ps.at(1).x} \\{xs.at(0)} \\{xs.at(1)} \\{names.at(0)}\\{names.at(1)}")
 }
 `,
-			`for_ref_list_${arch}`,
-			"12 14 103 104 a!b!",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`for_ref_list_${arch}`,
+		"12 14 103 104 a!b!",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`for ref and ref bindings over LinkedList, Tree and Graph (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`for ref and ref bindings over LinkedList, Tree and Graph (${arch})`,
+		`
 import System
 ${POINT}
 pub func main = () {
@@ -196,10 +196,8 @@ pub func main = () {
 	}
 }
 `,
-			`for_ref_nodes_${arch}`,
-			"12 12 a!b! 15",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`for_ref_nodes_${arch}`,
+		"12 12 a!b! 15",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }

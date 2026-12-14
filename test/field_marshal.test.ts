@@ -3,7 +3,10 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_leaf_call_inline_enabled } from "../src/build_aarch64/asm_leaf_call_inline";
 import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("field_marshal");
 
 /**
  * Field-home marshalling (ASM_PLAN_2 tranche H follow-up slice — the
@@ -143,10 +146,9 @@ test("multi-hop chain operand loads direct from the receiver home", () => {
 	expect(body).not.toMatch(/mov x1, x0\n/);
 });
 
-test("multi-hop chain behavioral: three nested value structs, both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"multi-hop chain behavioral: three nested value structs, both backends",
+	`
 struct Inner {
   var int v
   pub func #init = (ref self, int v) {
@@ -170,18 +172,16 @@ var int a = o.mid.inner.v
 Console.write("\\{a}")
 Console.write("\\{o.mid.inner.v * 2 + 1}")
 `,
-		"field_marshal_chain_read",
-		"715",
-	);
-});
+	"field_marshal_chain_read",
+	"715",
+);
 
-test("field-write behavioral: plain, call-RHS, and compound writes keep values", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// The call-RHS shape pins the deferred ordering: the RHS call runs and
-	// completes before the store re-reads the receiver register; the
-	// compound shape exercises the operator path beside it.
-	await build_and_check_output(
-		`
+// The call-RHS shape pins the deferred ordering: the RHS call runs and
+// completes before the store re-reads the receiver register; the
+// compound shape exercises the operator path beside it.
+batch.test(
+	"field-write behavioral: plain, call-RHS, and compound writes keep values",
+	`
 struct Counter {
   var int len
   pub func set_len = (ref self, int n) {
@@ -204,10 +204,9 @@ Console.write("\\{c.len}")
 c.grow(4)
 Console.write("\\{c.len}")
 `,
-		"field_marshal_deferred_write",
-		"513",
-	);
-});
+	"field_marshal_deferred_write",
+	"513",
+);
 
 // Landed with the B1 backend cutover (uniform-heap mv-struct string
 // fields): the write strdups through the receiver register.
@@ -267,10 +266,9 @@ pub func main = () {
 // Landed with the B1 backend cutover (uniform-heap mv-struct string
 // fields): each overwrite frees the displaced heap value exactly once —
 // a mistake is an abort or an audit LEAK.
-test("string-field ownership behavioral: literal, heap, literal overwrites", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"string-field ownership behavioral: literal, heap, literal overwrites",
+	`
 pub mv struct Panel {
   mv string title = ""
   pub func set_title = (ref self, mv string t) {
@@ -289,7 +287,6 @@ Console.write("\\{f.title}")
 f.set_title(mv "again")
 Console.write("\\{f.title}")
 `,
-		"field_marshal_string_ownership",
-		"hello42again",
-	);
-});
+	"field_marshal_string_ownership",
+	"hello42again",
+);

@@ -1,6 +1,5 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -378,8 +377,10 @@ Console.write("\\{a.length}")
 // understate the arg's reach), and any reassignment/shadow/ref-binding of
 // the offset variable sweeps every stored fact referencing it.
 
-test("variable-shift load verifies under a sound guard (both backends)", async () => {
-	const input = `
+// buf[k] = k+5 (cap 64); shift-left by 3; sum = sum(3..65) = 2144.
+batch.test(
+	"variable-shift load verifies under a sound guard (both backends)",
+	`
 var Buffer<int> buf = Buffer<int>()
 buf.grow_int(64)
 var int i = 0
@@ -401,10 +402,10 @@ while k < 64; k += 1 {
 	}
 }
 Console.write("\\{total}\\n")
-`;
-	// buf[k] = k+5 (cap 64); shift-left by 3; sum = sum(3..65) = 2144.
-	await build_and_check_output(input, "bounds_varshift", "2519");
-});
+`,
+	"bounds_varshift",
+	"2519",
+);
 
 test("offset variable reassigned in the loop body invalidates the fact", () => {
 	const parsed = parse_with_imports(`
@@ -448,8 +449,12 @@ pub func main = (Init init) {
 	expect(parsed.errors[0].message).toContain("cannot be verified");
 });
 
-test("mutation AFTER the use in body order is sound and compiles", async () => {
-	const input = `
+// The condition re-establishes `j < buf.cap - d` with the CURRENT d at
+// every body entry, so a trailing mutation is sound: the use sees the
+// freshly-checked fact.
+batch.test(
+	"mutation AFTER the use in body order is sound and compiles",
+	`
 var Buffer<int> buf = Buffer<int>()
 buf.grow_int(32)
 var int d = 3
@@ -463,12 +468,10 @@ if buf.cap >= d {
 	}
 }
 Console.write("done")
-`;
-	// The condition re-establishes `j < buf.cap - d` with the CURRENT d at
-	// every body entry, so a trailing mutation is sound: the use sees the
-	// freshly-checked fact.
-	await build_and_check_output(input, "bounds_varshift_after", "done");
-});
+`,
+	"bounds_varshift_after",
+	"done",
+);
 
 // ── Frame-slot store-store kill (optimize_frame_slots) ─────────────────────
 // A pending store whose source register is clobbered materializes eagerly —
@@ -495,7 +498,9 @@ while k < 32; k += 1 {
 Console.write_line(total.to_string())
 `;
 
-test("frame-slot store-store kill keeps behavior identical (both backends)", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(STORE_STORE_SHAPE, "fslots_store_store", "1488\n");
-});
+batch.test(
+	"frame-slot store-store kill keeps behavior identical (both backends)",
+	STORE_STORE_SHAPE,
+	"fslots_store_store",
+	"1488\n",
+);

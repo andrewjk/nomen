@@ -7,7 +7,9 @@ import {
 	set_const_remat_enabled,
 } from "../src/build_aarch64/asm_remat";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("const_remat");
 
 /**
  * Constant rematerialization (ASM_PLAN_7 tranche 4). The spectral-norm
@@ -176,9 +178,9 @@ test("movz-range literal-pool loads become mov immediates", () => {
 	expect(out).toContain("ldr x20, =100000");
 });
 
-test("behavioral: rematerialized float loop constants (both backends)", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: rematerialized float loop constants (both backends)",
+	`
 import System
 
 func half_sum = (float x, int n, out float) {
@@ -194,8 +196,7 @@ pub func main = (Init init) {
 	Console.write("\\{half_sum(2.0, 4)}\\n")
 }
 `,
-		"const_remat",
-		"4.0\n",
-		true,
-	);
-});
+	"const_remat",
+	"4.0\n",
+	{ raw: true },
+);

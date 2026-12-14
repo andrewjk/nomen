@@ -4,9 +4,11 @@ import AccessNode from "../src/nodes/AccessNode";
 import type BaseNode from "../src/nodes/BaseNode";
 import FunctionCallNode from "../src/nodes/FunctionCallNode";
 import ValueNode from "../src/nodes/ValueNode";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import { compile_main } from "./spec/_helpers";
+
+const batch = output_batch("format_spec");
 
 // Compile-time-checked format specs on string interpolation (`\{expr:spec}`):
 // the checker validates each spec against the argument's type (precision on
@@ -62,43 +64,39 @@ Console.write("patw [\\{total:>14#,##0.00}] [\\{zero_i:#,##0}]\\n")
 `;
 
 describe("format specs", () => {
-	test(
+	batch.test(
 		"float precision, integer base, padding, and plain args render exactly (both backends)",
+		FORMATS_PROGRAM,
+		"format_specs",
+		"fixed 1.50\n" +
+			"width      1.500\n" +
+			"zero 00001.50\n" +
+			"left 1.5     |\n" +
+			"pad     Gojo|\n" +
+			"padl Gojo    |\n" +
+			"hex 2a 2A\n" +
+			"bin 101010 oct 52\n" +
+			"zint 042 -07\n" +
+			"neghex -7\n" +
+			"u64 ffffffffffffffff\n" +
+			"small -03 250\n" +
+			"flag true|  A|\n" +
+			"expr 0084\n" +
+			"mix Gojo: 0042 (1.50)\n" +
+			"plain 42 stays Gojo\n" +
+			"group 1,234,567 -9,876,543\n" +
+			"u64g 18,446,744,073,709,551,615\n" +
+			"gf 1,234,567.89 1.50\n" +
+			"gw [   1,234,567] [1,234,567   ]\n" +
+			"exp 1.500000e+00 1.50E+00\n" +
+			"expb 2.500000e-04 2.5e-04\n" +
+			"expw [    1.50e+00] [1.50e+00    ]\n" +
+			"pat 1,234,567 -9,876,543\n" +
+			"patf 1,234,567.89 1.5 1.50\n" +
+			"patp 12.5% 12.5%\n" +
+			"patn (9,876,543.00)\n" +
+			"patw [  1,234,567.89] [0]\n",
 		{ timeout: 120_000 },
-		async () => {
-			await build_and_check_output(
-				FORMATS_PROGRAM,
-				"format_specs",
-				"fixed 1.50\n" +
-					"width      1.500\n" +
-					"zero 00001.50\n" +
-					"left 1.5     |\n" +
-					"pad     Gojo|\n" +
-					"padl Gojo    |\n" +
-					"hex 2a 2A\n" +
-					"bin 101010 oct 52\n" +
-					"zint 042 -07\n" +
-					"neghex -7\n" +
-					"u64 ffffffffffffffff\n" +
-					"small -03 250\n" +
-					"flag true|  A|\n" +
-					"expr 0084\n" +
-					"mix Gojo: 0042 (1.50)\n" +
-					"plain 42 stays Gojo\n" +
-					"group 1,234,567 -9,876,543\n" +
-					"u64g 18,446,744,073,709,551,615\n" +
-					"gf 1,234,567.89 1.50\n" +
-					"gw [   1,234,567] [1,234,567   ]\n" +
-					"exp 1.500000e+00 1.50E+00\n" +
-					"expb 2.500000e-04 2.5e-04\n" +
-					"expw [    1.50e+00] [1.50e+00    ]\n" +
-					"pat 1,234,567 -9,876,543\n" +
-					"patf 1,234,567.89 1.5 1.50\n" +
-					"patp 12.5% 12.5%\n" +
-					"patn (9,876,543.00)\n" +
-					"patw [  1,234,567.89] [0]\n",
-			);
-		},
 	);
 
 	test("spec'd arguments lower to Format calls under an all-string helper", () => {

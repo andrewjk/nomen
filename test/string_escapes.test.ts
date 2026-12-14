@@ -1,8 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import tokenize from "../src/tokenize";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("string_escapes");
 
 // The tokenizer consumes escape pairs left-to-right, so a literal backslash
 // (`\\`) can sit next to braces, brackets, and quotes without mis-tokenizing:
@@ -49,8 +51,9 @@ describe("string and char escape pairing", () => {
 		expect(tokenize(String.raw`'h'`).map((t) => t.value)).toEqual([String.raw`'h'`]);
 	});
 
-	test("end-to-end: escape runs decode identically on both backends", async () => {
-		const input = String.raw`
+	batch.test(
+		"end-to-end: escape runs decode identically on both backends",
+		String.raw`
 import System
 
 pub func main = (Init init) {
@@ -69,54 +72,51 @@ pub func main = (Init init) {
 	Console.write("nl=\{nl as int} bs=\{bs as int}\n")
 	Console.write("done\n")
 }
-`.trimStart();
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(
-			input,
-			"string_escape_runs",
-			"a=[\\{code}]\nb=[a\\]\nc=[\\[x]]\ne=[a\\nb]\nf=[line1\nline2]\nnl=10 bs=92\ndone\n",
-			true,
-		);
-	});
+`.trimStart(),
+		"string_escape_runs",
+		"a=[\\{code}]\nb=[a\\]\nc=[\\[x]]\ne=[a\\nb]\nf=[line1\nline2]\nnl=10 bs=92\ndone\n",
+		{ raw: true },
+	);
 });
 
 describe("hex escapes do not glue across the following character", () => {
 	// The emitters re-encode `\xHH` as 3-digit octal (capped at 3 digits in
 	// both C and GAS, so the encoding is self-terminating). Without it,
 	// `"\x01AMP"` decoded as `\x01A` + `MP` (0x1A, 'M', 'P') — length 3.
-	test("\\x01AMP decodes as 0x01 'A' 'M' 'P' (both backends)", async () => {
-		const input = String.raw`
+	batch.test(
+		"\\x01AMP decodes as 0x01 'A' 'M' 'P' (both backends)",
+		String.raw`
 import System
 
 pub func main = (Init init) {
 	const string blob = "\x01AMP"
 	Console.write("\{blob.length} \{blob.at(1) as int} \{blob.at(2) as int} \{blob.at(3) as int}\n")
 }
-`.trimStart();
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "string_hex_escape_boundary", "4 65 77 80\n", true);
-	});
+`.trimStart(),
+		"string_hex_escape_boundary",
+		"4 65 77 80\n",
+		{ raw: true },
+	);
 });
 
 // `\a` (bell) and `\v` have no GAS spelling and `\a` none in JS (where it
 // reads as a plain "a"): the emitters re-encode them as byte escapes. An
 // escaped backslash before an `x` (`\\x41`) stays two characters.
 describe("bell and vertical tab escapes", () => {
-	test("\\a and \\v reach the program as bytes 7 and 11 (all backends)", async () => {
-		const input = String.raw`
+	batch.test(
+		"\\a and \\v reach the program as bytes 7 and 11 (all backends)",
+		String.raw`
 import System
 
 pub func main = (Init init) {
 	const s = "\a\v\\x41"
 	Console.write("\{s.length} \{s.at(0) as int} \{s.at(1) as int} \{s.at(3) as int}\n")
 }
-`.trimStart();
-		await build_and_check_output(input, "string_bell_escape", "6 7 11 120\n", true, {
-			js: true,
-		});
-	});
+`.trimStart(),
+		"string_bell_escape",
+		"6 7 11 120\n",
+		{ raw: true, js: true },
+	);
 });
 
 // A string that reaches a line break without its closing quote used to run

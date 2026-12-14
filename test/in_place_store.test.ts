@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
 
@@ -19,8 +18,9 @@ const batch = output_batch("in_place_store");
 // construct end to end. Scalars keep the hoisted path (nothing to elide).
 
 describe("in-place store: List.set with string elements", () => {
-	test("set of a call result reads back, displaced value freed", async () => {
-		const input = `
+	batch.test(
+		"set of a call result reads back, displaced value freed",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -37,12 +37,15 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{items.at_or(0, "?")}\\{items.at_or(1, "?")}")
 }
-`;
-		await build_and_check_output(input, "inplace_set_string_readback", "x0x1", true);
-	});
+`,
+		"inplace_set_string_readback",
+		"x0x1",
+		{ raw: true },
+	);
 
-	test("set across the growth boundary", async () => {
-		const input = `
+	batch.test(
+		"set across the growth boundary",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -66,19 +69,17 @@ pub func main = (Init init) {
 	}
 	Console.write(acc)
 }
-`;
-		await build_and_check_output(
-			input,
-			"inplace_set_string_growth",
-			"s0s1s2s3s4s5s6s7s8s9s10s11",
-			true,
-		);
-	});
+`,
+		"inplace_set_string_growth",
+		"s0s1s2s3s4s5s6s7s8s9s10s11",
+		{ raw: true },
+	);
 });
 
 describe("in-place store: List.set with value-struct elements", () => {
-	test("set of a ctor result into a struct slot", async () => {
-		const input = `
+	batch.test(
+		"set of a ctor result into a struct slot",
+		`
 import System
 
 mv struct Rec {
@@ -104,16 +105,19 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{total}")
 }
-`;
-		await build_and_check_output(input, "inplace_set_struct_readback", "5", true);
-	});
+`,
+		"inplace_set_struct_readback",
+		"5",
+		{ raw: true },
+	);
 
-	test("displaced struct value is destroyed exactly once", async () => {
-		// Every slot is overwritten in place, then the whole list is
-		// drained — audit counts one owner per heap string: the displaced
-		// values must be reclaimed by the store (not leaked, not
-		// double-freed at list teardown).
-		const input = `
+	// Every slot is overwritten in place, then the whole list is
+	// drained — audit counts one owner per heap string: the displaced
+	// values must be reclaimed by the store (not leaked, not
+	// double-freed at list teardown).
+	batch.test(
+		"displaced struct value is destroyed exactly once",
+		`
 import System
 
 mv struct Rec {
@@ -138,14 +142,17 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{total}")
 }
-`;
-		await build_and_check_output(input, "inplace_set_struct_destroy", "28", true);
-	});
+`,
+		"inplace_set_struct_destroy",
+		"28",
+		{ raw: true },
+	);
 });
 
 describe("in-place store: Buffer.set", () => {
-	test("buffer slot store of a call result", async () => {
-		const input = `
+	batch.test(
+		"buffer slot store of a call result",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -162,14 +169,20 @@ pub func main = (Init init) {
 	Console.write(buf.load(1))
 	Console.write("\\n")
 }
-`;
-		await build_and_check_output(input, "inplace_set_buffer", "Ab\n", true);
-	});
+`,
+		"inplace_set_buffer",
+		"Ab\n",
+		{ raw: true },
+	);
 });
 
 describe("in-place store: Map.set probe-then-construct", () => {
-	test("insert and replace paths read back", async () => {
-		const input = `
+	// The "a" replace path runs set_slot_ptr's displaced reclaim; the
+	// insert path runs the bookkeeping. Audit on: the displaced "1" must
+	// be freed exactly once.
+	batch.test(
+		"insert and replace paths read back",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -183,15 +196,15 @@ pub func main = (Init init) {
 	m.set("a", fake_parse("9"))
 	Console.write("\\{m.get_or("a", "?")}\\{m.get_or("b", "?")}\\{m.get_or("c", "?")}\\{m.length}")
 }
-`;
-		// The "a" replace path runs set_slot_ptr's displaced reclaim; the
-		// insert path runs the bookkeeping. Audit on: the displaced "1" must
-		// be freed exactly once.
-		await build_and_check_output(input, "inplace_map_set_readback", "92?2", true);
-	});
+`,
+		"inplace_map_set_readback",
+		"92?2",
+		{ raw: true },
+	);
 
-	test("replace path across rehash growth", async () => {
-		const input = `
+	batch.test(
+		"replace path across rehash growth",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -216,23 +229,21 @@ pub func main = (Init init) {
 	Console.write(acc)
 	Console.write("\\n\\{m.length}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"inplace_map_set_rehash",
-			"w0w1w2w3w4w5w6w7w8w9w10w11w12w13w14w15w16w17w18w19w20w21w22w23w24w25w26w27w28w29w30w31w32w33w34w35w36w37w38w39\n40",
-			true,
-		);
-	});
+`,
+		"inplace_map_set_rehash",
+		"w0w1w2w3w4w5w6w7w8w9w10w11w12w13w14w15w16w17w18w19w20w21w22w23w24w25w26w27w28w29w30w31w32w33w34w35w36w37w38w39\n40",
+		{ raw: true },
+	);
 
-	test("container values: ctor result into the probed slot", async () => {
-		// A container element makes the replace path reclaim a whole
-		// displaced List through `values.destroy_at` (its slab + slots) —
-		// audit-clean on both backends. (A user-struct element is
-		// unreachable in-source today: declaring `Map<string, SomeStruct>`
-		// poisons every later `SomeStruct(...)` ctor call — pre-existing,
-		// FOLLOWUP.md.)
-		const input = `
+	// A container element makes the replace path reclaim a whole
+	// displaced List through `values.destroy_at` (its slab + slots) —
+	// audit-clean on both backends. (A user-struct element is
+	// unreachable in-source today: declaring `Map<string, SomeStruct>`
+	// poisons every later `SomeStruct(...)` ctor call — pre-existing,
+	// FOLLOWUP.md.)
+	batch.test(
+		"container values: ctor result into the probed slot",
+		`
 import System
 
 func make = (int a, int b, out List<int>) {
@@ -258,13 +269,15 @@ pub func main = (Init init) {
 	m.set("k", make(30, 40))
 	Console.write("\\{total(m)}")
 }
-`;
-		await build_and_check_output(input, "inplace_map_set_container", "70", true);
-	});
+`,
+		"inplace_map_set_container",
+		"70",
+		{ raw: true },
+	);
 });
 
 describe("in-place store: shapes that keep the hoisted lowering", () => {
-	test("scalar elements keep the set callee", async () => {
+	{
 		const input = `
 import System
 
@@ -279,18 +292,29 @@ pub func main = (Init init) {
 	Console.write("\\{xs.at_or(0, -1)}\\{xs.at_or(1, -1)}")
 }
 `;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "c" });
-		expect(result.errors ?? []).toEqual([]);
-		const code = result.code ?? "";
-		// Scalars have nothing to elide: the ordinary set callee runs.
-		expect(code).toContain("List_int_set(&xs");
-		await build_and_check_output(input, "inplace_set_scalar_unchanged", "010", true);
-	});
+		batch.test(
+			"scalar elements keep the set callee",
+			input,
+			"inplace_set_scalar_unchanged",
+			"010",
+			{ raw: true },
+		);
+		test("scalar elements keep the set callee (checks)", () => {
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "c" });
+			expect(result.errors ?? []).toEqual([]);
+			const code = result.code ?? "";
+			// Scalars have nothing to elide: the ordinary set callee runs.
+			expect(code).toContain("List_int_set(&xs");
+		});
+	}
 
-	test("method-call value arguments keep the hoisted lowering", async () => {
-		const input = `
+	// A method call's receiver could alias the container — the hoisted
+	// path stays (the same rule as push).
+	batch.test(
+		"method-call value arguments keep the hoisted lowering",
+		`
 import System
 
 pub func main = (Init init) {
@@ -303,11 +327,11 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{items.at_or(0, "?")}\\{items.at_or(1, "?")}")
 }
-`;
-		// A method call's receiver could alias the container — the hoisted
-		// path stays (the same rule as push).
-		await build_and_check_output(input, "inplace_set_method_arg", "ab", true);
-	});
+`,
+		"inplace_set_method_arg",
+		"ab",
+		{ raw: true },
+	);
 });
 
 describe("in-place store: lowering shape", () => {
@@ -463,8 +487,9 @@ pub func main = (Init init) {
 });
 
 describe("in-place store: still-correct programs that must not regress", () => {
-	test("set_or_panic keeps its guarded callee", async () => {
-		const input = `
+	batch.test(
+		"set_or_panic keeps its guarded callee",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -477,12 +502,17 @@ pub func main = (Init init) {
 	items.set_or_panic(0, fake_parse("z"))
 	Console.write(items.at_or(0, "?"))
 }
-`;
-		await build_and_check_output(input, "inplace_set_or_panic_unchanged", "z", true);
-	});
+`,
+		"inplace_set_or_panic_unchanged",
+		"z",
+		{ raw: true },
+	);
 
-	test("donor form keeps the ordinary transfer", async () => {
-		const input = `
+	// The donor spelling for set is NOT part of this tranche — it must
+	// keep the ordinary (sound) mv transfer.
+	batch.test(
+		"donor form keeps the ordinary transfer",
+		`
 import System
 
 func fake_parse = (string line, out string) {
@@ -498,11 +528,11 @@ pub func main = (Init init) {
 	}
 	Console.write(items.at_or(0, "?"))
 }
-`;
-		// The donor spelling for set is NOT part of this tranche — it must
-		// keep the ordinary (sound) mv transfer.
-		await build_and_check_output(input, "inplace_set_donor_ordinary", "donor", true);
-	});
+`,
+		"inplace_set_donor_ordinary",
+		"donor",
+		{ raw: true },
+	);
 });
 
 describe("in-place store: only the System slot traits opt in", () => {

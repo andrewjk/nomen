@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("nullable_array_elements");
 
 const opts = { audit: true, js: true };
 
@@ -10,8 +12,9 @@ const opts = { audit: true, js: true };
 // (`_Wrap_int_opt { var int? value }`), so `0`/`false` stay distinct from
 // `null` and every backend reuses its struct-array layout, copy and cleanup.
 describe("nullable array elements", () => {
-	test("scalars: literals, set, reads and for-of", async () => {
-		const input = `import System
+	batch.test(
+		"scalars: literals, set, reads and for-of",
+		`import System
 pub func main = () {
 	var int?[] a = [1, null, 0]
 	var o = ""
@@ -28,18 +31,15 @@ pub func main = () {
 	const words = ["w", null]
 	Console.write_line("\\{inferred.first() ?? -1} \\{inferred.at_end() ?? -1} \\{words.at(0) ?? "-"}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_scalars",
-			"1 -1 0 | -2 7 true 3\ntrue true true\n3 -1 w\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_scalars",
+		"1 -1 0 | -2 7 true 3\ntrue true true\n3 -1 w\n",
+		{ raw: true, ...opts },
+	);
 
-	test("fixed-length arrays start null and raw params iterate", async () => {
-		const input = `import System
+	batch.test(
+		"fixed-length arrays start null and raw params iterate",
+		`import System
 func total = (int?[] xs, out int) {
 	var t = 0
 	for x of xs {
@@ -58,18 +58,15 @@ pub func main = () {
 	const int?[3] fixed = [1, null, 2]
 	Console.write_line(o + "| \\{fixed.at(1) ?? -1} \\{total(fixed)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_fixed",
-			"-1 -1 0 -1 | -1 103\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_fixed",
+		"-1 -1 0 -1 | -1 103\n",
+		{ raw: true, ...opts },
+	);
 
-	test("strings own their slots", async () => {
-		const input = `import System
+	batch.test(
+		"strings own their slots",
+		`import System
 func first_or = (Array<string?> xs, string d, out string) {
 	return xs.at_or(0, null) ?? d
 }
@@ -92,18 +89,15 @@ pub func main = () {
 		Console.write_line(x ?? "null")
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_strings",
-			"n1 k n1 o2 d\nq\nnull\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_strings",
+		"n1 k n1 o2 d\nq\nnull\n",
+		{ raw: true, ...opts },
+	);
 
-	test("enums, bitsets and structs", async () => {
-		const input = `import System
+	batch.test(
+		"enums, bitsets and structs",
+		`import System
 enum Color {
 	case red
 	case green
@@ -138,18 +132,15 @@ pub func main = () {
 	qs.set(1, null)
 	Console.write_line("\\{copied.at(1)?.n ?? -1} \\{qs.at(1) == null}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_enums_structs",
-			"true true true true\nfalse true true\nq1 5\n5 true\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_enums_structs",
+		"true true true true\nfalse true true\nq1 5\n5 true\n",
+		{ raw: true, ...opts },
+	);
 
-	test("with, constructors, operators, fields and destructuring", async () => {
-		const input = `import System
+	batch.test(
+		"with, constructors, operators, fields and destructuring",
+		`import System
 mv struct Holder {
 	var Array<int?> xs
 	var Array<string?> names
@@ -168,18 +159,15 @@ pub func main = () {
 	const [p, q] = pair
 	Console.write_line("\\{p ?? -1} \\{q ?? -1}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_ops",
-			"3 -1 -1 4 4\n4 -\n-1 2\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_ops",
+		"3 -1 -1 4 4\n4 -\n-1 2\n",
+		{ raw: true, ...opts },
+	);
 
-	test("nested arrays with nullable elements or rows", async () => {
-		const input = `import System
+	batch.test(
+		"nested arrays with nullable elements or rows",
+		`import System
 pub func main = () {
 	const int?[][] g = [[1, null], [null]]
 	var o = "\\{g.length} "
@@ -201,18 +189,15 @@ pub func main = () {
 		Console.write_line("\\{r?.at_or(0, 0) ?? -1}")
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_nested",
-			"2 1,-1,;-1,; -1\ntrue 1\n-1\n7\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_nested",
+		"2 1,-1,;-1,; -1\ntrue 1\n-1\n7\n",
+		{ raw: true, ...opts },
+	);
 
-	test("List.to_array keeps nullable elements", async () => {
-		const input = `import System
+	batch.test(
+		"List.to_array keeps nullable elements",
+		`import System
 enum Color {
 	case red
 	case green
@@ -237,18 +222,15 @@ pub func main = () {
 	Console.write_line("\\{arr.length} \\{arr.at_or(0, 1) ?? -1} \\{arr.at_or(1, null) ?? -1} \\{sarr.at_or(0, null) ?? "-"} \\{sarr.at_or(1, "q") ?? "-"}")
 	Console.write_line("\\{carr.at_or(0, null) == Color.green} \\{carr.at_or(1, Color.red) == null} \\{lb.to_array().at_or(0, null) == false}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_list_to_array",
-			"2 -1 0 s -\ntrue true true\n",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_list_to_array",
+		"2 -1 0 s -\ntrue true true\n",
+		{ raw: true, ...opts },
+	);
 
-	test("nullable structs that own heap memory", async () => {
-		const input = `import System
+	batch.test(
+		"nullable structs that own heap memory",
+		`import System
 mv struct Named {
 	mv string name
 }
@@ -273,15 +255,11 @@ pub func main = () {
 	const dup = l.copy()
 	Console.write("\\{arr.length} \\{arr.at_or(0, null)?.name ?? "-"} \\{dup.at_or(0, null)?.name ?? "-"}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_elems_owning_struct",
-			"ab - cd ab | - gh | ef - ef | 2 ef ef",
-			true,
-			opts,
-		);
-	});
+`,
+		"nullable_elems_owning_struct",
+		"ab - cd ab | - gh | ef - ef | 2 ef ef",
+		{ raw: true, ...opts },
+	);
 });
 
 describe("nullable array element errors", () => {
@@ -319,8 +297,9 @@ const string s = a
 // buffer), returned literals staged each element's ADDRESS, and returning a
 // local heap array copied it from the wrong offset (and leaked it).
 describe("returning struct-element arrays", () => {
-	test("literal and local returns", async () => {
-		const input = `import System
+	batch.test(
+		"literal and local returns",
+		`import System
 struct Q {
 	var int n
 }
@@ -339,7 +318,9 @@ pub func main = () {
 	const b = local()
 	Console.write_line("\\{a.at_or(0, Q(0)).n} \\{a.at_or(1, Q(0)).n} \\{b.at_or(0, Q(0)).n} \\{b.at_or(1, Q(0)).n}")
 }
-`;
-		await build_and_check_output(input, "struct_array_returns", "4 5 6 7\n", true, opts);
-	});
+`,
+		"struct_array_returns",
+		"4 5 6 7\n",
+		{ raw: true, ...opts },
+	);
 });

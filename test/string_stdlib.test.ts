@@ -203,8 +203,9 @@ describe("string_array_for_of", () => {
 	// 16-byte slot.
 
 	describe("string[] element iteration", () => {
-		test("for-of over a string[] parameter", async () => {
-			const input = `
+		batch.test(
+			"for-of over a string[] parameter",
+			`
 import System
 
 func join_words = (string[] words, out string) {
@@ -220,17 +221,15 @@ pub func main = (Init init) {
 	Console.write("joined=\\{join_words(items)}\\n")
 	Console.write("literal=\\{join_words(["x", "y", "z"])}\\n")
 }
-`;
-			await build_and_check_output(
-				input,
-				"string_array_param_iter",
-				"joined=abc\nliteral=xyz\n",
-				true,
-			);
-		});
+`,
+			"string_array_param_iter",
+			"joined=abc\nliteral=xyz\n",
+			{ raw: true },
+		);
 
-		test("collect string[] elements into a List", async () => {
-			const input = `
+		batch.test(
+			"collect string[] elements into a List",
+			`
 import System
 
 func collect = (string[] protocols, out List<string>) {
@@ -249,14 +248,11 @@ pub func main = (Init init) {
 		Console.write("item=\\{res.at(i)}\\n")
 	}
 }
-`;
-			await build_and_check_output(
-				input,
-				"string_array_param_collect",
-				"n=3\nitem=http\nitem=https\nitem=irc\n",
-				true,
-			);
-		});
+`,
+			"string_array_param_collect",
+			"n=3\nitem=http\nitem=https\nitem=irc\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -269,8 +265,9 @@ describe("string_array_param_length", () => {
 	// length-bearing array param now emits that stamped length directly.
 
 	describe("string[] parameter .length", () => {
-		test("items.length on a string[] parameter", async () => {
-			const input = `
+		batch.test(
+			"items.length on a string[] parameter",
+			`
 import System
 
 func sum_lengths = (string[] items, out int) {
@@ -286,12 +283,15 @@ pub func main = (Init init) {
 	var total = sum_lengths(["abc", "de"])
 	Console.write("total=\\{total}\\n")
 }
-`;
-			await build_and_check_output(input, "string_array_param_length", "total=5\n", true);
-		});
+`,
+			"string_array_param_length",
+			"total=5\n",
+			{ raw: true },
+		);
 
-		test("int[] parameter length drives a for loop", async () => {
-			const input = `
+		batch.test(
+			"int[] parameter length drives a for loop",
+			`
 import System
 
 func sum = (int[] values, out int) {
@@ -305,9 +305,11 @@ func sum = (int[] values, out int) {
 pub func main = (Init init) {
 	Console.write("sum=\\{sum([10, 20, 30])}\\n")
 }
-`;
-			await build_and_check_output(input, "int_array_param_length", "sum=60\n", true);
-		});
+`,
+			"int_array_param_length",
+			"sum=60\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -765,8 +767,9 @@ describe("class_string_default", () => {
 	// the default (both backends).
 
 	describe("class string field literal defaults", () => {
-		test("default is dup'd; init reassignment does not free rodata", async () => {
-			const input = `
+		batch.test(
+			"default is dup'd; init reassignment does not free rodata",
+			`
 import System
 
 mv struct Buffer2 {
@@ -788,19 +791,15 @@ pub func main = (Init init) {
 	Console.write("\\{b.content} \\{b.ready}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(
-				input,
-				"class_string_default_reassign",
-				"hello true\ndone\n",
-				true,
-			);
-		});
+`,
+			"class_string_default_reassign",
+			"hello true\ndone\n",
+			{ raw: true },
+		);
 
-		test("instance that never reassigns the field survives destroy", async () => {
-			const input = `
+		batch.test(
+			"instance that never reassigns the field survives destroy",
+			`
 import System
 
 mv struct LitOnly {
@@ -815,16 +814,11 @@ pub func main = (Init init) {
 	Console.write("\\{l.tag}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(
-				input,
-				"class_string_default_destroy",
-				"static-default\ndone\n",
-				true,
-			);
-		});
+`,
+			"class_string_default_destroy",
+			"static-default\ndone\n",
+			{ raw: true },
+		);
 	});
 });
 

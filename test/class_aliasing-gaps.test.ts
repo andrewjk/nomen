@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("class_aliasing_gaps");
@@ -205,8 +204,9 @@ describe("borrowed alias reassigned from another borrow stays a borrow", () => {
 	// element. Re-assigning from ANOTHER borrow (`n = store.at(j)`) must not
 	// flip the alias to owned — the scope-exit destroy/free would reclaim
 	// the container's live element (use-after-free at the next read).
-	test("re-borrow keeps the alias non-mv (C + aarch64)", async () => {
-		const input = `
+	batch.test(
+		"re-borrow keeps the alias non-mv (C + aarch64)",
+		`
 import System
 
 pub mv struct Node {
@@ -235,9 +235,9 @@ pub func main = (Init init) {
 	Console.write(" \\{n.v}")
 	Console.write_line("")
 }
-`;
-		await build_and_check_output(input, "alias_reborrow_stays_borrow", "7 9\n", true, {
-			audit: true,
-		});
-	});
+`,
+		"alias_reborrow_stays_borrow",
+		"7 9\n",
+		{ raw: true },
+	);
 });

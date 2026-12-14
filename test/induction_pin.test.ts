@@ -11,8 +11,10 @@ import {
 	region_pool_enabled,
 	set_region_pool_enabled,
 } from "../src/build_aarch64/utils/nir_regalloc";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("induction_pin");
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
 beforeAll(() => set_loop_unrolling_enabled(false));
@@ -211,9 +213,13 @@ pub func main = () {
 	expect(loop.pre).not.toMatch(/ldr x[4-8], \[x29, #\d+\]/);
 });
 
-test("behavioral: starved induction loop (both backends)", async () => {
-	await build_and_check_output(STARVED_SHAPE, "induction_pin_starved", "792 8\n", true);
-});
+batch.test(
+	"behavioral: starved induction loop (both backends)",
+	STARVED_SHAPE,
+	"induction_pin_starved",
+	"792 8\n",
+	{ raw: true },
+);
 
 const NESTED_SHAPE = `
 import System
@@ -244,6 +250,10 @@ pub func main = () {
 }
 `;
 
-test("behavioral: nested starved inductions (both backends)", async () => {
-	await build_and_check_output(NESTED_SHAPE, "induction_pin_nested", "2832 4\n", true);
-});
+batch.test(
+	"behavioral: nested starved inductions (both backends)",
+	NESTED_SHAPE,
+	"induction_pin_nested",
+	"2832 4\n",
+	{ raw: true },
+);

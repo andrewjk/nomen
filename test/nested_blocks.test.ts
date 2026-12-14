@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -128,8 +127,10 @@ Console.write("|done")
 		"7 8|done",
 	);
 
-	test("a destructuring declaration inside a #if arm", async () => {
-		const input = `
+	// Each backend takes a different arm; both destructure and print 7.
+	batch.test(
+		"a destructuring declaration inside a #if arm",
+		`
 func pair = (out [int, int]) {
 	return [3, 4]
 }
@@ -140,10 +141,10 @@ func pair = (out [int, int]) {
 	const [a, b] = pair()
 	Console.write("\\{b + a}")
 }
-`;
-		// Each backend takes a different arm; both destructure and print 7.
-		await build_and_check_output(input, "pragma_if_destructure", "7");
-	});
+`,
+		"pragma_if_destructure",
+		"7",
+	);
 
 	// Each block's `m` is destroyed by its own type: the second block's
 	// List must not be freed as the first block's string.

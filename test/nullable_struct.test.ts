@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("nullable_struct");
@@ -364,14 +363,13 @@ pub func main = () {
 }
 `;
 
-	test("nullable class-field method writes: null-guarded free, owned returns", async () => {
-		await build_and_check_output(
-			SRC,
-			"nullable_class_field_method",
-			"art=null\nart=1\nart=2\n",
-			true,
-		);
-	});
+	batch.test(
+		"nullable class-field method writes: null-guarded free, owned returns",
+		SRC,
+		"nullable_class_field_method",
+		"art=null\nart=1\nart=2\n",
+		{ raw: true },
+	);
 });
 
 describe("nullable_coalesce_string", () => {
@@ -383,8 +381,9 @@ describe("nullable_coalesce_string", () => {
 	// branches (nomen_str_dup — the prelude helper, null-safe).
 
 	describe("nullable string ?? fallback", () => {
-		test("fallback branch feeds interpolation, let, and return", async () => {
-			const input = `
+		batch.test(
+			"fallback branch feeds interpolation, let, and return",
+			`
 import System
 
 func probe = (string? p, out string) {
@@ -399,17 +398,15 @@ pub func main = (Init init) {
 	var string q = p ?? "fallback"
 	Console.write("c=\\{q}\\n")
 }
-`;
-			await build_and_check_output(
-				input,
-				"nullable_coalesce_fallback",
-				"a=none\nb=none\nc=fallback\n",
-				true,
-			);
-		});
+`,
+			"nullable_coalesce_fallback",
+			"a=none\nb=none\nc=fallback\n",
+			{ raw: true },
+		);
 
-		test("non-null branch result is independently owned", async () => {
-			const input = `
+		batch.test(
+			"non-null branch result is independently owned",
+			`
 import System
 
 pub func main = (Init init) {
@@ -418,9 +415,11 @@ pub func main = (Init init) {
 	Console.write("s1=\\{s1}\\n")
 	Console.write("lit=\\{lit ?? "unset"}\\n")
 }
-`;
-			await build_and_check_output(input, "nullable_coalesce_nonnull", "s1=lit\nlit=lit\n", true);
-		});
+`,
+			"nullable_coalesce_nonnull",
+			"s1=lit\nlit=lit\n",
+			{ raw: true },
+		);
 	});
 });
 

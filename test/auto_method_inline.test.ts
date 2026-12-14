@@ -6,7 +6,10 @@ import {
 	set_auto_method_inline_enabled,
 } from "../src/build_aarch64/utils/scan_inline_candidates";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("auto_method_inline");
 
 /**
  * Auto method inlining (ASM_PLAN_7 tranche 7). Small unmarked methods
@@ -141,12 +144,13 @@ pub func main = (Init init) {
 	expect(code).not.toMatch(/Keeper_reserve:/);
 });
 
-test("behavioral: splice isolates caller locals from body locals", async () => {
-	// Regression for the JsonTree receipt: a spliced method's stack-resident
-	// local (`var Inner n` — the JsonNode shape) used to overwrite the
-	// caller's same-named name→slot entry, so the caller read the body's
-	// slot after the splice, yielding 21 instead of 2 + 21.
-	const src = `
+// Regression for the JsonTree receipt: a spliced method's stack-resident
+// local (`var Inner n` — the JsonNode shape) used to overwrite the
+// caller's same-named name→slot entry, so the caller read the body's
+// slot after the splice, yielding 21 instead of 2 + 21.
+batch.test(
+	"behavioral: splice isolates caller locals from body locals",
+	`
 import System
 
 struct Inner {
@@ -177,9 +181,11 @@ pub func main = (Init init) {
 	var c = Counter()
 	Console.write("\\{c.outer(2)}\\n")
 }
-`;
-	await build_and_check_output(src, "inline_name_collision", "23\n", true);
-});
+`,
+	"inline_name_collision",
+	"23\n",
+	{ raw: true },
+);
 
 test("behavioral: spliced ref-self mutation is exact (both backends)", async () => {
 	set_auto_method_inline_enabled(true);
@@ -239,21 +245,21 @@ test("ON: methods with borrowed string params splice", () => {
 	expect(main).not.toContain("bl StringBuilder_append_string_view");
 });
 
-test("behavioral: spliced string params read the right pair (all backends)", async () => {
-	await build_and_check_output(
-		STRING_PARAMS,
-		"auto_method_inline_string_params",
-		"57 2 hello world\n",
-		true,
-	);
-});
+batch.test(
+	"behavioral: spliced string params read the right pair (all backends)",
+	STRING_PARAMS,
+	"auto_method_inline_string_params",
+	"57 2 hello world\n",
+	{ raw: true },
+);
 
 // A spliced method returning a float leaves its result in d0; the return
 // label copies it to x0 too, as for an inlined free function (`m.kern()`
 // read the last field load's x0 — 7.5 — instead of `cell - advance`).
 // Splicing into main must not emit main's exit hook either.
-test("behavioral: a spliced float-returning method hands back its result", async () => {
-	const input = `
+batch.test(
+	"behavioral: a spliced float-returning method hands back its result",
+	`
 import System
 
 struct Metrics {
@@ -279,8 +285,8 @@ pub func main = () {
 	show(1.0, m.kern())
 	Console.write_line("\\{m.kern() * 4.0}")
 }
-`;
-	await build_and_check_output(input, "auto_method_inline_float_return", "1.0 0.5\n2.0\n", true, {
-		audit: true,
-	});
-});
+`,
+	"auto_method_inline_float_return",
+	"1.0 0.5\n2.0\n",
+	{ raw: true },
+);

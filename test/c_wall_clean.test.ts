@@ -9,7 +9,10 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { strip_outer_parens } from "../src/build_c/utils/build_condition";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("c_wall_clean");
 
 const exec_file = promisify(execFile);
 
@@ -381,39 +384,43 @@ describe("C backend output is clang -Wall clean", () => {
 });
 
 describe("output of the fixed shapes is unchanged", () => {
-	test("ref fixed-size struct arrays write through to the caller", async () => {
-		await build_and_check_output(REF_STRUCT_ARRAYS, "cwall_ref_struct_arrays", "11 23", true);
+	batch.test(
+		"ref fixed-size struct arrays write through to the caller",
+		REF_STRUCT_ARRAYS,
+		"cwall_ref_struct_arrays",
+		"11 23",
+		{ raw: true },
+	);
+
+	batch.test(
+		"ref array fields, scalar elements, and method arguments",
+		REF_ARRAY_FIELDS_AND_SCALARS,
+		"cwall_ref_array_fields",
+		"4 12 33",
+		{ raw: true },
+	);
+
+	batch.test(
+		"uint64 constants above INT64_MAX",
+		UINT64_LITERALS,
+		"cwall_uint64_literals",
+		"1 4611686018427387904 18446744073709551615 18446744073709551615 9223372036854775807",
+		{ raw: true },
+	);
+
+	batch.test("paren char literal conditions", PAREN_CHARS, "cwall_paren_chars", "1 13 true false", {
+		raw: true,
 	});
 
-	test("ref array fields, scalar elements, and method arguments", async () => {
-		await build_and_check_output(
-			REF_ARRAY_FIELDS_AND_SCALARS,
-			"cwall_ref_array_fields",
-			"4 12 33",
-			true,
-		);
-	});
+	batch.test(
+		"unread match bindings, discards and moved-out locals",
+		UNREAD_LOCALS,
+		"cwall_unread_locals",
+		"2 7 false",
+		{ raw: true },
+	);
 
-	test("uint64 constants above INT64_MAX", async () => {
-		await build_and_check_output(
-			UINT64_LITERALS,
-			"cwall_uint64_literals",
-			"1 4611686018427387904 18446744073709551615 18446744073709551615 9223372036854775807",
-			true,
-		);
-	});
-
-	test("paren char literal conditions", async () => {
-		await build_and_check_output(PAREN_CHARS, "cwall_paren_chars", "1 13 true false", true);
-	});
-
-	test("unread match bindings, discards and moved-out locals", async () => {
-		await build_and_check_output(UNREAD_LOCALS, "cwall_unread_locals", "2 7 false", true);
-	});
-
-	test("-Wextra shapes", async () => {
-		await build_and_check_output(WEXTRA_SHAPES, "cwall_wextra_shapes", "6 7 1 4 c", true);
-	});
+	batch.test("-Wextra shapes", WEXTRA_SHAPES, "cwall_wextra_shapes", "6 7 1 4 c", { raw: true });
 });
 
 describe("c_alias_flag_cross_function", () => {
@@ -429,8 +436,9 @@ describe("c_alias_flag_cross_function", () => {
 	// aarch64 backend was unaffected.
 
 	describe("C backend: alias-own flags are per-function", () => {
-		test("borrow in one function does not guard a later function's owned variable", async () => {
-			const input = `
+		batch.test(
+			"borrow in one function does not guard a later function's owned variable",
+			`
 import System
 
 mv struct R {
@@ -450,9 +458,11 @@ pub func main = (Init init) {
 	var t = R(41)
 	Console.write("\\{first(xs)} \\{t.v}\\n")
 }
-`;
-			await build_and_check_output(input, "alias_flag_cross_function", "7 41\n", true);
-		});
+`,
+			"alias_flag_cross_function",
+			"7 41\n",
+			{ raw: true },
+		);
 	});
 });
 

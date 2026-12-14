@@ -4,7 +4,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -21,9 +20,9 @@ const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 // bytes. View comparisons are len + memcmp (a view is not NUL-terminated).
 
 describe("view string params and returns (runtime, both backends)", () => {
-	test("owned string arg gets strlen-wrapped into the pair", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"owned string arg gets strlen-wrapped into the pair",
+		`
 import System
 
 func view_len = (view string text, out int) {
@@ -35,15 +34,14 @@ pub func main = (Init init) {
 	Console.write("len \\{view_len(a)}")
 }
 `,
-			"view_param_owned_len",
-			"len 8",
-			true,
-		);
-	});
+		"view_param_owned_len",
+		"len 8",
+		{ raw: true },
+	);
 
-	test("slice result arg passes through as a pair", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"slice result arg passes through as a pair",
+		`
 import System
 
 func view_len = (view string text, out int) {
@@ -57,15 +55,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-			"view_param_slice_len",
-			"len 3",
-			true,
-		);
-	});
+		"view_param_slice_len",
+		"len 3",
+		{ raw: true },
+	);
 
-	test("view param from a class-field read in a loop (aarch64 SIGSEGV regression)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view param from a class-field read in a loop (aarch64 SIGSEGV regression)",
+		`
 import System
 
 func hash_it = (view string text, out int) {
@@ -96,15 +93,14 @@ pub func main = (Init init) {
 	Console.write("h \\{hash_it("one")} \\{total}")
 }
 `,
-			"view_param_field_loop",
-			"h ",
-			true,
-		);
-	});
+		"view_param_field_loop",
+		"h ",
+		{ raw: true },
+	);
 
-	test("view param forwarding to another view param", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view param forwarding to another view param",
+		`
 import System
 
 func inner = (view string text, out int) {
@@ -120,15 +116,14 @@ pub func main = (Init init) {
 	Console.write("r \\{outer(a)}")
 }
 `,
-			"view_param_forward",
-			"r 105",
-			true,
-		);
-	});
+		"view_param_forward",
+		"r 105",
+		{ raw: true },
+	);
 
-	test("view args shift later args' register slots", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view args shift later args' register slots",
+		`
 import System
 
 func pick = (int a, view string text, int b, out int) {
@@ -140,15 +135,14 @@ pub func main = (Init init) {
 	Console.write("p \\{pick(7, s, 9)}")
 }
 `,
-			"view_param_shift",
-			"p 7049",
-			true,
-		);
-	});
+		"view_param_shift",
+		"p 7049",
+		{ raw: true },
+	);
 
-	test("view pair at the register-arg boundary (8 slots)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view pair at the register-arg boundary (8 slots)",
+		`
 import System
 
 func far = (int a, int b, int c, int d, int e, int f, view string t, int g, out int) {
@@ -160,15 +154,14 @@ pub func main = (Init init) {
 	Console.write("far \\{far(1, 2, 3, 4, 5, 6, s, 7)}")
 }
 `,
-			"view_param_register_boundary",
-			"far 32",
-			true,
-		);
-	});
+		"view_param_register_boundary",
+		"far 32",
+		{ raw: true },
+	);
 
-	test("view pair fully past the register args (overflow area)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view pair fully past the register args (overflow area)",
+		`
 import System
 
 func far = (int a, int b, int c, int d, int e, int f, int g, view string t, int h, out int) {
@@ -180,15 +173,14 @@ pub func main = (Init init) {
 	Console.write("far \\{far(1, 2, 3, 4, 5, 6, 7, s, 8)}")
 }
 `,
-			"view_param_overflow",
-			"far 40",
-			true,
-		);
-	});
+		"view_param_overflow",
+		"far 40",
+		{ raw: true },
+	);
 
-	test("== on two view params compares len + bytes", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"== on two view params compares len + bytes",
+		`
 import System
 
 func same = (view string x, view string y, out bool) {
@@ -209,15 +201,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-			"view_param_eq",
-			"eqne",
-			true,
-		);
-	});
+		"view_param_eq",
+		"eqne",
+		{ raw: true },
+	);
 
-	test("view vs literal comparison is bounded (no NUL reliance)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view vs literal comparison is bounded (no NUL reliance)",
+		`
 import System
 
 pub func main = (Init init) {
@@ -233,15 +224,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-			"view_eq_literal",
-			"hit",
-			true,
-		);
-	});
+		"view_eq_literal",
+		"hit",
+		{ raw: true },
+	);
 
-	test("view string return of an owned string expr (strlen wrap)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view string return of an owned string expr (strlen wrap)",
+		`
 import System
 
 pub mv struct Item {
@@ -265,15 +255,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-			"view_return_owned",
-			"r hello",
-			true,
-		);
-	});
+		"view_return_owned",
+		"r hello",
+		{ raw: true },
+	);
 
-	test("view return consumed by a view local", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view return consumed by a view local",
+		`
 import System
 
 pub mv struct Item {
@@ -295,15 +284,14 @@ pub func main = (Init init) {
 	Console.write("l\\{v.length} \\{v.to_string()}")
 }
 `,
-			"view_return_local",
-			"l11 hello world",
-			true,
-		);
-	});
+		"view_return_local",
+		"l11 hello world",
+		{ raw: true },
+	);
 
-	test("materializing a view into an owned string copies exactly len bytes", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"materializing a view into an owned string copies exactly len bytes",
+		`
 import System
 
 pub func main = (Init init) {
@@ -315,15 +303,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-			"view_materialize_decl",
-			"owned two len 3",
-			true,
-		);
-	});
+		"view_materialize_decl",
+		"owned two len 3",
+		{ raw: true },
+	);
 
-	test("interpolating a view materializes a bounded copy", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"interpolating a view materializes a bounded copy",
+		`
 import System
 
 pub func main = (Init init) {
@@ -334,15 +321,14 @@ pub func main = (Init init) {
 	}
 }
 `,
-			"view_interpolate",
-			"[one]",
-			true,
-		);
-	});
+		"view_interpolate",
+		"[one]",
+		{ raw: true },
+	);
 
-	test("method with a view param", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"method with a view param",
+		`
 import System
 
 pub mv struct Scanner {
@@ -365,11 +351,10 @@ pub func main = (Init init) {
 	Console.write("m \\{s.fold(a)}")
 }
 `,
-			"view_param_method",
-			"m ",
-			true,
-		);
-	});
+		"view_param_method",
+		"m ",
+		{ raw: true },
+	);
 });
 
 // The checker must annotate view params on both call shapes (free functions
@@ -604,9 +589,9 @@ describe("view_string_methods", () => {
 	// caller-owned: no string method frees self.
 
 	describe("string methods on view string receivers (runtime, both backends)", () => {
-		test("char_code_at_or through a view param", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"char_code_at_or through a view param",
+			`
 import System
 
 func first_or_neg1 = (view string text, out int) {
@@ -618,15 +603,14 @@ pub func main = (Init init) {
 	Console.write("\\{first_or_neg1(a)} \\{first_or_neg1(a.slice(1, 3))}")
 }
 `,
-				"view_recv_char_code_at_or",
-				"104 101",
-				true,
-			);
-		});
+			"view_recv_char_code_at_or",
+			"104 101",
+			{ raw: true },
+		);
 
-		test("query methods through a view local", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"query methods through a view local",
+			`
 import System
 
 pub func main = (Init init) {
@@ -639,15 +623,14 @@ pub func main = (Init init) {
 	Console.write("\\{c} \\{i} \\{s} \\{e}")
 }
 `,
-				"view_recv_query_methods",
-				"true 2 true true",
-				true,
-			);
-		});
+			"view_recv_query_methods",
+			"true 2 true true",
+			{ raw: true },
+		);
 
-		test("transforming methods through a view receiver", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"transforming methods through a view receiver",
+			`
 import System
 
 pub func main = (Init init) {
@@ -656,11 +639,10 @@ pub func main = (Init init) {
 	Console.write("[" + v.trim() + "] [" + v.to_lowercase() + "] [" + v.to_uppercase() + "]")
 }
 `,
-				"view_recv_transform_methods",
-				"[MiXeD] [  mixed  ] [  MIXED  ]",
-				true,
-			);
-		});
+			"view_recv_transform_methods",
+			"[MiXeD] [  mixed  ] [  MIXED  ]",
+			{ raw: true },
+		);
 	});
 });
 
@@ -797,8 +779,9 @@ describe("view_struct_param", () => {
 	// A `view T` parameter is a borrowed SLICE of T elements (a (ptr, len) pair),
 	// whatever T is — a struct element type included.
 	describe("view parameters of struct elements", () => {
-		test("slices of value and mv structs", async () => {
-			const input = `import System
+		batch.test(
+			"slices of value and mv structs",
+			`import System
 struct P {
 	var int n
 }
@@ -820,9 +803,11 @@ pub func main = () {
 	const hs = [Holder("a" + "1"), Holder("b" + "2")]
 	Console.write_line("\\{total(arr.slice(0, 2))} \\{first(hs.slice(1, 2))}")
 }
-`;
-			await build_and_check_output(input, "view_struct_param_slices", "5 1", true, opts);
-		});
+`,
+			"view_struct_param_slices",
+			"5 1",
+			{ raw: true, ...opts },
+		);
 
 		test("a view is not a single struct", () => {
 			const parsed = parse_with_imports(`struct P {

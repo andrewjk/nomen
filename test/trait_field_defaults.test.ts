@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("trait_field_defaults");
@@ -148,8 +147,9 @@ Console.write(s.report("score:"))
 	// heap-displaced seed on the owning conformer leaks by the documented
 	// non-mv-corner posture). Output-only run: a fresh-RHS write into the
 	// non-owning conformer's field also leaks by that same posture.
-	test("mixed conformer set: trait-field reassign never frees rodata", async () => {
-		const input = `
+	batch.test(
+		"mixed conformer set: trait-field reassign never frees rodata",
+		`
 trait Tagged {
 	mv string tag = "seed"
 }
@@ -164,11 +164,11 @@ var V v = V()
 var Tagged t = mv v
 t.tag = "fresh"
 Console.write(t.tag)
-`;
-		await build_and_check_output(input, "trait_field_mixed_reassign", "fresh", false, {
-			audit: false,
-		});
-	});
+`,
+		"trait_field_mixed_reassign",
+		"fresh",
+		{ audit: false },
+	);
 
 	// A trait-declared field on a conformer NESTED inside another struct:
 	// (1) a custom `#init` left the trait default UNINITIALIZED (stack

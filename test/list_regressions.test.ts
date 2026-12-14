@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -203,16 +202,15 @@ Console.write("\\{sum} \\{nums.at_or_panic(0)}\\n")
 `;
 
 	describe("list remove_at bulk tail move", () => {
-		test("middle/front/last removals round-trip (strings, mv structs, ints)", async () => {
-			// "c" out of [a..e] (2 shifted); front removal shifts 3; the last-index
-			// removal shifts none; Rec r1 out of [r0..r3] then drain at 0
-			// (0+2+3 = 5); three index-1 removals from [0..9] leave [0,4..9], sum 39.
-			await build_and_check_output(
-				PROGRAM,
-				"list_remove_at_bulk",
-				"c 4\nabde\na b\ne 2\nr1 1\n3\n5\n39 0\n",
-			);
-		});
+		// "c" out of [a..e] (2 shifted); front removal shifts 3; the last-index
+		// removal shifts none; Rec r1 out of [r0..r3] then drain at 0
+		// (0+2+3 = 5); three index-1 removals from [0..9] leave [0,4..9], sum 39.
+		batch.test(
+			"middle/front/last removals round-trip (strings, mv structs, ints)",
+			PROGRAM,
+			"list_remove_at_bulk",
+			"c 4\nabde\na b\ne 2\nr1 1\n3\n5\n39 0\n",
+		);
 
 		test("the aarch64 removal lowers to the bulk memmove + memset splice", () => {
 			const code = build_aarch64(PROGRAM);
@@ -391,16 +389,15 @@ Console.write("\\{nsum} \\{nums.length}\\n")
 `;
 
 	describe("StableList tail push stores through the view", () => {
-		test("strings, mv structs, producers, ints across the chunk boundary", async () => {
-			// 300 elements = chunk 0 (256) + one directory chunk (44 filled).
-			// "n0" "n299" total 1090 (20 + 270 + 800) len 300; "r256" sum 44850;
-			// producer "p299" 300; ints sum 2*(0..299) = 89700.
-			await build_and_check_output(
-				PROGRAM,
-				"stable_list_tail_view",
-				"n0 n299 1090 300\nr256 44850 300\np299 300\n89700 300\n",
-			);
-		});
+		// 300 elements = chunk 0 (256) + one directory chunk (44 filled).
+		// "n0" "n299" total 1090 (20 + 270 + 800) len 300; "r256" sum 44850;
+		// producer "p299" 300; ints sum 2*(0..299) = 89700.
+		batch.test(
+			"strings, mv structs, producers, ints across the chunk boundary",
+			PROGRAM,
+			"stable_list_tail_view",
+			"n0 n299 1090 300\nr256 44850 300\np299 300\n89700 300\n",
+		);
 
 		test("the aarch64 tail push calls the view store, not a stage relay", () => {
 			const code = build_aarch64(PROGRAM);

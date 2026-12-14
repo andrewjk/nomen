@@ -1,9 +1,11 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("console");
 
 const opts = { arch: "aarch64", audit: true } as const;
 
@@ -101,12 +103,13 @@ Console.write(Console.platform())
 // Under the test harness stdin and stdout are pipes, not a terminal: no size,
 // no raw mode, and no resize. (The pty tests in process.test.ts cover the
 // terminal side.)
-test("Console size and raw mode off a terminal", async () => {
-	const input = `
+batch.test(
+	"Console size and raw mode off a terminal",
+	`
 const s = Console.size()
 Console.write("\\{s == null} \\{Console.set_raw(true)} \\{Console.resized()}")
-`;
-	await build_and_check_output(input, "console_no_terminal", "true false false", false, {
-		js: true,
-	});
-});
+`,
+	"console_no_terminal",
+	"true false false",
+	{ js: true },
+);

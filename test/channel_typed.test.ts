@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 import { compile_module } from "./spec/_helpers.ts";
@@ -634,9 +633,9 @@ describe("channel_send_mv", () => {
 	// whether the message is received or left in the queue.
 
 	for (const arch of ["c", "aarch64"] as const) {
-		test(`send(mv s) moves the string in without a leak or double free (${arch})`, async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			`send(mv s) moves the string in without a leak or double free (${arch})`,
+			`
 import System
 pub func main = () {
 	var ch = Channel<string>()
@@ -653,11 +652,9 @@ pub func main = () {
 	Console.write("\\{b}")
 }
 `,
-				`channel_send_mv_${arch}`,
-				"hello world",
-				true,
-				{ arches: [arch], audit: true },
-			);
-		});
+			`channel_send_mv_${arch}`,
+			"hello world",
+			{ raw: true, arches: [arch], audit: true },
+		);
 	}
 });

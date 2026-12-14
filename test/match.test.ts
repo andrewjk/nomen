@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 import test_error from "./test_error.ts";
@@ -828,8 +827,9 @@ func main = () {
 // size lookup fell back to 8 and the len half was left as garbage in the
 // slot; a user-function call arg reloads the pair (ptr, len) and got a
 // corrupt length.
-test("match result as user-function call arg (fat pair join)", async () => {
-	const input = `
+batch.test(
+	"match result as user-function call arg (fat pair join)",
+	`
 func shout = (string msg, out string) {
 	return msg + "!!"
 }
@@ -839,15 +839,17 @@ Console.write_line(shout(match true {
 	case true -> n.to_string()
 	case false -> n.to_string()
 }))
-`;
-	await build_and_check_output(input, "match_call_arg_pair", "42!!\n");
-});
+`,
+	"match_call_arg_pair",
+	"42!!\n",
+);
 
 // Regression (C): a match on the RHS of a REASSIGNMENT lowered the C `switch`
 // statement into the initializer expression position (clang: "expected
 // expression"). Lower it through a join temp like the declaration path.
-test("match as reassignment RHS (C switch statement)", async () => {
-	const input = `
+batch.test(
+	"match as reassignment RHS (C switch statement)",
+	`
 var int n = 42
 var string m = "x"
 m = match true {
@@ -855,17 +857,19 @@ m = match true {
 	case false -> n.to_string()
 }
 Console.write_line(m)
-`;
-	await build_and_check_output(input, "match_reassign_join", "42\n");
-});
+`,
+	"match_reassign_join",
+	"42\n",
+);
 
 // Regression (both backends): a match assigned to a SCALAR local emitted the
 // C `switch` statement into expression position (invalid C), and on aarch64
 // the match epilogue's scrutinee cleanup clobbered x0 so the destination
 // received the taken case's tag as a byte (a stray \u0001). Both lower the
 // RHS through a join temp now.
-test("a match assigned to an int local", async () => {
-	const input = `
+batch.test(
+	"a match assigned to an int local",
+	`
 enum Pick {
 	case one
 	case two
@@ -885,12 +889,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-	await build_and_check_output(input, "match_reassign_int", "22\n");
-});
+`,
+	"match_reassign_int",
+	"22\n",
+);
 
-test("a switch assigned to an int local", async () => {
-	const input = `
+batch.test(
+	"a switch assigned to an int local",
+	`
 func main_test = (out int) {
 	var x = 2
 	var n = 0
@@ -903,12 +909,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-	await build_and_check_output(input, "switch_reassign_int", "22\n");
-});
+`,
+	"switch_reassign_int",
+	"22\n",
+);
 
-test("an if assigned to an int local", async () => {
-	const input = `
+batch.test(
+	"an if assigned to an int local",
+	`
 func main_test = (out int) {
 	var n = 0
 	n = if 2 > 1 -> 22 else -> 11
@@ -916,16 +924,18 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-	await build_and_check_output(input, "if_reassign_int", "22\n");
-});
+`,
+	"if_reassign_int",
+	"22\n",
+);
 
 // Regression (aarch64): a match with a CALL scrutinee assigned to a string
 // local stored the scrutinee temp's address as the pair — the epilogue's
 // payload cleanup clobbered x0/x1 before the store. Join the branches into a
 // frame temp like the return path.
-test("a match assigned to a string local with a call scrutinee", async () => {
-	const input = `
+batch.test(
+	"a match assigned to a string local with a call scrutinee",
+	`
 func load = (string path, out Result<string, string>) {
 	if path == "/x" {
 		return .ok("real")
@@ -943,12 +953,14 @@ func main_test = (out string) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-	await build_and_check_output(input, "match_reassign_string_call", "real\n");
-});
+`,
+	"match_reassign_string_call",
+	"real\n",
+);
 
-test("a match assigned to a string field", async () => {
-	const input = `
+batch.test(
+	"a match assigned to a string field",
+	`
 mv struct Holder {
 	mv string label
 }
@@ -964,9 +976,10 @@ func main_test = (out string) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-	await build_and_check_output(input, "match_reassign_field", "one\n");
-});
+`,
+	"match_reassign_field",
+	"one\n",
+);
 
 // Struct-kind destinations (value structs, mv structs, enums with data,
 // nullable slots, container monos): the arms leave the value's ADDRESS (or
@@ -1383,15 +1396,13 @@ pub func main = () {
 
 	for (const [name, [body, out]] of Object.entries(cases)) {
 		for (const arch of ["c", "aarch64"] as const) {
-			test(`${name.replaceAll("_", " ")} (${arch})`, async () => {
-				await build_and_check_output(
-					`${prelude}\n${body}\n`,
-					`match_call_payload_return_${name}_${arch}`,
-					out,
-					true,
-					{ arches: [arch] },
-				);
-			});
+			batch.test(
+				`${name.replaceAll("_", " ")} (${arch})`,
+				`${prelude}\n${body}\n`,
+				`match_call_payload_return_${name}_${arch}`,
+				out,
+				{ raw: true, arches: [arch] },
+			);
 		}
 	}
 });

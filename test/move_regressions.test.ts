@@ -6,7 +6,6 @@ import build, { build_needs_objc, default_platform } from "../src/build";
 import { apply_ownership_spellings } from "../src/format_ownership";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
@@ -454,8 +453,8 @@ pub func main = (Init init) {
 }
 `;
 
-		test("continue path frees the not-moved copy", async () => {
-			await build_and_check_output(SRC, "cond_move_continue", "r=false\n", true);
+		batch.test("continue path frees the not-moved copy", SRC, "cond_move_continue", "r=false\n", {
+			raw: true,
 		});
 	});
 });
@@ -474,8 +473,10 @@ describe("spawn_mv_move", () => {
 	//    futures spawned so far — a stall, then a use-after-free.
 
 	describe("mv arguments into spawned tasks", () => {
-		test("a moved mv struct is destroyed exactly once, by the task", async () => {
-			const input = `import System
+		// One destroy, after the task body and before the join completes.
+		batch.test(
+			"a moved mv struct is destroyed exactly once, by the task",
+			`import System
 
 mv struct Handle {
 	pub var int id = 0
@@ -497,15 +498,11 @@ pub func main = () {
 	}
 	Console.write_line("joined")
 }
-`;
-			// One destroy, after the task body and before the join completes.
-			await build_and_check_output(
-				input,
-				"spawn_mv_struct_once",
-				"work 7\ndestroy 7\njoined\n",
-				true,
-			);
-		});
+`,
+			"spawn_mv_struct_once",
+			"work 7\ndestroy 7\njoined\n",
+			{ raw: true },
+		);
 
 		// The spawned fiber parks until main sends; if `h.is_ok()` joined the
 		// nursery, main would wait on the fiber before ever sending.
@@ -599,9 +596,13 @@ pub func main = (Init init) {
 `;
 
 	describe("struct methods: mv-owns flags are per-body", () => {
-		test("a later method's same-named local reuses no earlier method's flag", async () => {
-			await build_and_check_output(SRC, "struct_method_mv_owns_scope", "bag=0\nn=1\n", true);
-		});
+		batch.test(
+			"a later method's same-named local reuses no earlier method's flag",
+			SRC,
+			"struct_method_mv_owns_scope",
+			"bag=0\nn=1\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -634,8 +635,12 @@ pub func main = () {
 `;
 
 	describe("destroy requires mv", () => {
-		test("the destructor runs exactly once at scope exit", async () => {
-			await build_and_check_output(SRC, "destroy_requires_mv_once", "scope end\ndestroy 3\n", true);
-		});
+		batch.test(
+			"the destructor runs exactly once at scope exit",
+			SRC,
+			"destroy_requires_mv_once",
+			"scope end\ndestroy 3\n",
+			{ raw: true },
+		);
 	});
 });

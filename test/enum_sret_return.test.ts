@@ -1,6 +1,6 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("enum_sret_return");
 
 // Enum-with-data returns use the struct sret convention on aarch64 (the
 // caller-provided x8 buffer): a plain x0 return used to hand the caller a
@@ -9,8 +9,9 @@ import build_and_check_output from "./build_and_check_output";
 // the fixed contract: an enum built by ANOTHER CALL survives being returned
 // past cleanup `bl`s, on both backends.
 
-test("enum returned from a call survives return-path cleanup bls", async () => {
-	const input = `
+batch.test(
+	"enum returned from a call survives return-path cleanup bls",
+	`
 mv enum Load {
   case found(string text)
   case missing
@@ -29,12 +30,14 @@ match forward() {
   case .found(t) -> Console.write("got:\\{t}")
   case .missing -> Console.write("missing")
 }
-`;
-	await build_and_check_output(input, "enum_sret_return_call", "got:payload");
-});
+`,
+	"enum_sret_return_call",
+	"got:payload",
+);
 
-test("enum forwarding chain through nested calls", async () => {
-	const input = `
+batch.test(
+	"enum forwarding chain through nested calls",
+	`
 mv enum Load {
   case found(string text)
   case missing
@@ -58,12 +61,14 @@ match forward2() {
   case .found(t) -> Console.write("got:\\{t}")
   case .missing -> Console.write("missing")
 }
-`;
-	await build_and_check_output(input, "enum_sret_return_chain", "got:deep");
-});
+`,
+	"enum_sret_return_chain",
+	"got:deep",
+);
 
-test("method-call enum return with payload, matched at the call site", async () => {
-	const input = `
+batch.test(
+	"method-call enum return with payload, matched at the call site",
+	`
 mv enum Load {
   case found(string text)
   case missing
@@ -80,12 +85,14 @@ match s.load() {
   case .found(t) -> Console.write("m:\\{t}")
   case .missing -> Console.write("missing")
 }
-`;
-	await build_and_check_output(input, "enum_sret_return_method", "m:method");
-});
+`,
+	"enum_sret_return_method",
+	"m:method",
+);
 
-test("core Option returned from a call keeps its string payload", async () => {
-	const input = `
+batch.test(
+	"core Option returned from a call keeps its string payload",
+	`
 func produce = (out Option<string>) {
   return Option<string>.some("core")
 }
@@ -100,6 +107,7 @@ match r {
   case .some(t) -> Console.write("opt:\\{t}")
   case .none -> Console.write("none")
 }
-`;
-	await build_and_check_output(input, "enum_sret_return_core_option", "opt:core");
-});
+`,
+	"enum_sret_return_core_option",
+	"opt:core",
+);

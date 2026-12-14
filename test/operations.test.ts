@@ -1,6 +1,5 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -303,101 +302,117 @@ const Pt q = -p
 	});
 });
 
-test("comparison with && (both true)", async () => {
-	const input = `
+batch.test(
+	"comparison with && (both true)",
+	`
 const x = 5
 var int result = 0
 if x > 3 && x < 7 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_and_both_true", "1");
-});
+`,
+	"op_and_both_true",
+	"1",
+);
 
-test("comparison with && (one false)", async () => {
-	const input = `
+batch.test(
+	"comparison with && (one false)",
+	`
 const x = 10
 var int result = 0
 if x > 3 && x < 7 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_and_one_false", "0");
-});
+`,
+	"op_and_one_false",
+	"0",
+);
 
-test("comparison with || (both false)", async () => {
-	const input = `
+batch.test(
+	"comparison with || (both false)",
+	`
 const x = 2
 var int result = 0
 if x > 3 || x < 1 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_or_both_false", "0");
-});
+`,
+	"op_or_both_false",
+	"0",
+);
 
-test("comparison with || (one true)", async () => {
-	const input = `
+batch.test(
+	"comparison with || (one true)",
+	`
 const x = 10
 var int result = 0
 if x > 3 || x < 7 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_or_one_true", "1");
-});
+`,
+	"op_or_one_true",
+	"1",
+);
 
-test("chained && and ||", async () => {
-	const input = `
+batch.test(
+	"chained && and ||",
+	`
 const x = 5
 var int result = 0
 if x > 0 && x < 10 || x == 20 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_chained_and_or", "1");
-});
+`,
+	"op_chained_and_or",
+	"1",
+);
 
-test("equality with &&", async () => {
-	const input = `
+batch.test(
+	"equality with &&",
+	`
 const x = 5
 var int result = 0
 if x == 5 && x != 3 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_equality_and", "1");
-});
+`,
+	"op_equality_and",
+	"1",
+);
 
-test(">= and <= with &&", async () => {
-	const input = `
+batch.test(
+	">= and <= with &&",
+	`
 const x = 5
 var int result = 0
 if x >= 5 && x <= 5 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_gte_lte_and", "1");
-});
+`,
+	"op_gte_lte_and",
+	"1",
+);
 
-test("arithmetic with comparison and &&", async () => {
-	const input = `
+batch.test(
+	"arithmetic with comparison and &&",
+	`
 const x = 5
 var int result = 0
 if x + 1 > 3 && x - 1 < 7 {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-	await build_and_check_output(input, "op_arith_cmp_and", "1");
-});
+`,
+	"op_arith_cmp_and",
+	"1",
+);
 
 // ERRORS
 describe("operations errors", () => {

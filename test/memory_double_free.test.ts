@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -139,7 +138,7 @@ Console.write(t)
 		"42",
 	);
 
-	test("break runs struct destroy in loop", async () => {
+	{
 		const input = `
 mv struct Resource {
   var int handle
@@ -160,15 +159,17 @@ while i < 3 {
 }
 Console.write("done")
 `;
-		const parsed = parse_with_imports(input, { arch: "aarch64" });
-		const result = build(parsed.root, { arch: "aarch64", audit: true });
-		expect(parsed.errors).toEqual([]);
-		expect(result.code).toContain("bl Resource_destroy");
-		expect(result.code.match(/bl Resource_destroy/g)?.length).toBe(2);
-		await build_and_check_output(input, "leak_break_struct_destroy", "done");
-	});
+		batch.test("break runs struct destroy in loop", input, "leak_break_struct_destroy", "done");
+		test("break runs struct destroy in loop (checks)", () => {
+			const parsed = parse_with_imports(input, { arch: "aarch64" });
+			const result = build(parsed.root, { arch: "aarch64", audit: true });
+			expect(parsed.errors).toEqual([]);
+			expect(result.code).toContain("bl Resource_destroy");
+			expect(result.code.match(/bl Resource_destroy/g)?.length).toBe(2);
+		});
+	}
 
-	test("continue runs struct destroy in loop", async () => {
+	{
 		const input = `
 mv struct Resource {
   var int handle
@@ -188,14 +189,20 @@ while i < 3 {
 }
 Console.write("done")
 `;
-		const parsed = parse_with_imports(input, { arch: "aarch64" });
-		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "aarch64", audit: true });
-		expect(result.code).toContain("bl Resource_destroy");
-		expect(result.code.match(/bl Resource_destroy/g)?.length).toBe(2);
-
-		await build_and_check_output(input, "leak_continue_struct_destroy", "done");
-	});
+		batch.test(
+			"continue runs struct destroy in loop",
+			input,
+			"leak_continue_struct_destroy",
+			"done",
+		);
+		test("continue runs struct destroy in loop (checks)", () => {
+			const parsed = parse_with_imports(input, { arch: "aarch64" });
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "aarch64", audit: true });
+			expect(result.code).toContain("bl Resource_destroy");
+			expect(result.code.match(/bl Resource_destroy/g)?.length).toBe(2);
+		});
+	}
 
 	batch.test(
 		"assigning class to another does not double-free",
@@ -232,7 +239,7 @@ Console.write("\\{result.value}")
 		"42",
 	);
 
-	test("returning class from nested scope frees old instance", async () => {
+	{
 		const input = `
 mv struct Box {
   var int value
@@ -249,15 +256,21 @@ var Box result = get_box(42)
 Console.write("\\{result.value}")
 `;
 		const parsed = parse_with_imports(input, { arch: "aarch64" });
-		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch: "aarch64", audit: true });
-		expect(result.code).toContain("bl _nomen_free_wrap");
-		// The tiny constructor may be spliced at its call (asm_leaf_call_inline.ts);
-		// its definition is always emitted.
-		expect(result.code).toContain("Box_init:");
-
-		await build_and_check_output(input, "dfree_class_nested_scope_leaks", "42");
-	});
+		batch.test(
+			"returning class from nested scope frees old instance",
+			input,
+			"dfree_class_nested_scope_leaks",
+			"42",
+		);
+		test("returning class from nested scope frees old instance (checks)", () => {
+			expect(parsed.errors).toEqual([]);
+			expect(result.code).toContain("bl _nomen_free_wrap");
+			// The tiny constructor may be spliced at its call (asm_leaf_call_inline.ts);
+			// its definition is always emitted.
+			expect(result.code).toContain("Box_init:");
+		});
+	}
 
 	batch.test(
 		"break does not leak class in loop body",
@@ -679,8 +692,10 @@ describe("container ownership across function boundaries", () => {
 	// and the CORRECT pattern (`pop` to extract ownership) round-trips a
 	// class across a function boundary with no leak and no double-free.
 
-	test("pop transfers ownership across a function boundary (no double-free)", async () => {
-		const input = `
+	// Items pushed with values 0, 1, 2; popped in reverse; sum is 0+1+2 = 3.
+	batch.test(
+		"pop transfers ownership across a function boundary (no double-free)",
+		`
 mv struct Item { var int value = 0 }
 func fill = (ref List<Item> items, int n) {
   var int i = 0
@@ -708,8 +723,8 @@ while i < moved.length {
   i = i + 1
 }
 Console.write("\\{sum}")
-`;
-		// Items pushed with values 0, 1, 2; popped in reverse; sum is 0+1+2 = 3.
-		await build_and_check_output(input, "dfree_pop_across_fn", "3");
-	});
+`,
+		"dfree_pop_across_fn",
+		"3",
+	);
 });

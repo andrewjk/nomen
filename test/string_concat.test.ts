@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 
 const batch = output_batch("string_concat");
@@ -74,8 +73,12 @@ Console.write(r)
 	// completes. build_and_check_output asserts audit cleanliness (alloc/free
 	// balance) on BOTH backends, which is the regression: the aarch64 backend
 	// leaked these temps.
-	test("owned string temps consumed inline do not leak (audit)", async () => {
-		const input = `
+	// per iteration: 6 + 3 + 1 + 1 + 1 + 1 + 3 + 1 + 1 = 18; i==0 adds
+	// nothing extra here; 3 iterations = 54... plus the first-iteration
+	// interpolation-free shapes keep it deterministic.
+	batch.test(
+		"owned string temps consumed inline do not leak (audit)",
+		`
 func render = (string a, out string) {
 	return "v:" + a
 }
@@ -102,12 +105,10 @@ while i < 3 {
 	i = i + 1
 }
 Console.write("\\{n}")
-`;
-		// per iteration: 6 + 3 + 1 + 1 + 1 + 1 + 3 + 1 + 1 = 18; i==0 adds
-		// nothing extra here; 3 iterations = 54... plus the first-iteration
-		// interpolation-free shapes keep it deterministic.
-		await build_and_check_output(input, "concat_owned_temps_no_leak", "54");
-	});
+`,
+		"concat_owned_temps_no_leak",
+		"54",
+	);
 
 	// `!=` with a heap-temp operand dispatches to the string's `eq` and must
 	// invert the result — the spill-and-free path on the C backend used to

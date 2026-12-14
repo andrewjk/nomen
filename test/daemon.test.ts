@@ -2,7 +2,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("daemon");
 
 // `Thread(fn(args)).detach()` — the daemon form (ASYNC.md, "Daemon tasks";
 // SPEC.md, "Daemon tasks"): a process-lifetime service on its own dedicated
@@ -15,8 +17,9 @@ import build_and_check_output from "./build_and_check_output";
 // by construction. Each runtime test loops over the C and aarch64 backends.
 
 describe("daemon tasks (Thread.detach)", () => {
-	test("a daemon does not block main or process exit", async () => {
-		const input = `
+	batch.test(
+		"a daemon does not block main or process exit",
+		`
 import System
 
 func flusher = (Channel<uint64> ch) {
@@ -34,18 +37,19 @@ pub func main = () {
 	}
 	// returning does not wait for the daemon
 }
-`;
-		await build_and_check_output(input, "daemon_detached", "daemon alive\n", true, {
-			audit: false,
-		});
-	});
+`,
+		"daemon_detached",
+		"daemon alive\n",
+		{ raw: true, audit: false },
+	);
 
-	test("a tight-loop daemon that never parks still does not block exit", async () => {
-		// The shape that used to hang unconditionally: a never-ending pool
-		// task kept its worker inside the task body, so the atexit
-		// pthread_join never returned. A detached daemon is not a worker and
-		// is not joined — exit kills it mid-spin.
-		const input = `
+	// The shape that used to hang unconditionally: a never-ending pool
+	// task kept its worker inside the task body, so the atexit
+	// pthread_join never returned. A detached daemon is not a worker and
+	// is not joined — exit kills it mid-spin.
+	batch.test(
+		"a tight-loop daemon that never parks still does not block exit",
+		`
 import System
 
 func spinner = (Channel<uint64> ch) {
@@ -65,15 +69,18 @@ pub func main = () {
 		Console.write_line("spinner up")
 	}
 }
-`;
-		await build_and_check_output(input, "daemon_spin", "spinner up\n", true, { audit: false });
-	});
+`,
+		"daemon_spin",
+		"spinner up\n",
+		{ raw: true, audit: false },
+	);
 
-	test("detach inside a nursery is not tracked by the join", async () => {
-		// The escape from "the never-ending task blocks the brace join": a
-		// detached daemon inside async { } is invisible to the nursery, the
-		// block exits, and the program continues while the daemon runs.
-		const input = `
+	// The escape from "the never-ending task blocks the brace join": a
+	// detached daemon inside async { } is invisible to the nursery, the
+	// block exits, and the program continues while the daemon runs.
+	batch.test(
+		"detach inside a nursery is not tracked by the join",
+		`
 import System
 
 func heartbeat = (Channel<uint64> ch) {
@@ -97,15 +104,11 @@ pub func main = () {
 		Console.write_line("session done, daemon outlives it")
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"daemon_nursery_escape",
-			"session done, daemon outlives it\n",
-			true,
-			{ audit: false },
-		);
-	});
+`,
+		"daemon_nursery_escape",
+		"session done, daemon outlives it\n",
+		{ raw: true, audit: false },
+	);
 
 	// A daemon still running when main returns may be using a global, so
 	// main's exit ends the process before its scope-exit frees instead of
@@ -124,21 +127,23 @@ func hammer = (Channel<uint64> ch) {
 var sink = Channel<uint64>()
 `;
 
-	test("main's exit does not free a global a running daemon uses", async () => {
-		const input = `${hammer}
+	batch.test(
+		"main's exit does not free a global a running daemon uses",
+		`${hammer}
 pub func main = () {
 	Thread(hammer(sink)).detach()
 	Time.sleep_ms(5)
 	Console.write_line("main done")
 }
-`;
-		await build_and_check_output(input, "daemon_global_at_exit", "main done\n", true, {
-			audit: false,
-		});
-	});
+`,
+		"daemon_global_at_exit",
+		"main done\n",
+		{ raw: true, audit: false },
+	);
 
-	test("an early return from main does not free a global a running daemon uses", async () => {
-		const input = `${hammer}
+	batch.test(
+		"an early return from main does not free a global a running daemon uses",
+		`${hammer}
 pub func main = () {
 	Thread(hammer(sink)).detach()
 	Time.sleep_ms(5)
@@ -149,11 +154,11 @@ pub func main = () {
 	}
 	Console.write_line("not reached")
 }
-`;
-		await build_and_check_output(input, "daemon_global_at_return", "main done\n", true, {
-			audit: false,
-		});
-	});
+`,
+		"daemon_global_at_return",
+		"main done\n",
+		{ raw: true, audit: false },
+	);
 
 	test("a bare mv argument to a daemon is rejected outside a nursery (R1)", () => {
 		// Thread.start is a library method and the construction resolves

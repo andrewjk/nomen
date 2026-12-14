@@ -1,6 +1,5 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("many_params");
@@ -209,8 +208,11 @@ Console.write("\\{v.fixed_total}|\\{v.var_count}|\\{v.var_first}")
 	// including when a read feeds a method call (interpolation's to_string),
 	// which used to format the caller variable's ADDRESS instead of its
 	// value.
-	test("11 ref int params: overflow spill plus reads and writes", async () => {
-		const input = `
+	// a = 101, k = 100 + 101 = 201; the rest stay 100. Both written
+	// params (a: register slot 0, k: overflow slot 10) round-trip.
+	batch.test(
+		"11 ref int params: overflow spill plus reads and writes",
+		`
 import System
 
 func wide = (ref int a, ref int b, ref int c, ref int d, ref int e, ref int f, ref int g, ref int h, ref int i, ref int j, ref int k, out string) {
@@ -233,16 +235,11 @@ pub func main = () {
   var k = 100
   Console.write_line(wide(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h, ref i, ref j, ref k))
 }
-`;
-		// a = 101, k = 100 + 101 = 201; the rest stay 100. Both written
-		// params (a: register slot 0, k: overflow slot 10) round-trip.
-		await build_and_check_output(
-			input,
-			"many_params_eleven_refs",
-			"101 100 100 100 100 100 100 100 100 100 201\n",
-			true,
-		);
-	});
+`,
+		"many_params_eleven_refs",
+		"101 100 100 100 100 100 100 100 100 100 201\n",
+		{ raw: true },
+	);
 
 	// Fat `string` params consume TWO AAPCS64 slots each (ptr, len pair).
 	// With 4 ints + 5 strings (14 slots), the trailing pairs land past x7 —

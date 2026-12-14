@@ -79,8 +79,9 @@ Console.write("\\{h.status}")
 		"connect connect 0",
 	);
 
-	test("get over loopback Tcp returns the body and status", async () => {
-		const input = `
+	batch.test(
+		"get over loopback Tcp returns the body and status",
+		`
 import System
 
 func serve_one = (ref Tcp listener) {
@@ -126,14 +127,15 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(input, "http_get_loopback", "hello\n200\n", true, {
-			audit: false,
-		});
-	});
+`,
+		"http_get_loopback",
+		"hello\n200\n",
+		{ raw: true, audit: false },
+	);
 
-	test("post over loopback Tcp delivers the body", async () => {
-		const input = `
+	batch.test(
+		"post over loopback Tcp delivers the body",
+		`
 import System
 
 func serve_post = (ref Tcp listener) {
@@ -187,11 +189,11 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(input, "http_post_loopback", "got-post\n201\n", true, {
-			audit: false,
-		});
-	});
+`,
+		"http_post_loopback",
+		"got-post\n201\n",
+		{ raw: true, audit: false },
+	);
 	batch.test(
 		"set_header sends custom headers and a caller-chosen content type",
 		`import System
@@ -307,8 +309,9 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	test("put, patch, delete and send; response headers; chunked bodies", async () => {
-		const input = `import System
+	batch.test(
+		"put, patch, delete and send; response headers; chunked bodies",
+		`import System
 import System::Stream
 
 func serve = (ref Tcp listener, int count) {
@@ -385,18 +388,14 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(
-			input,
-			"http_methods_chunked",
-			'200 PUT /items/1 HTTP/1.1|{"a":1}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n' +
-				"200 PATCH /items/1 HTTP/1.1|{}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n" +
-				"200 DELETE /items/1 HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n" +
-				"200 OPTIONS / HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n",
-			true,
-			{ audit: true },
-		);
-	});
+`,
+		"http_methods_chunked",
+		'200 PUT /items/1 HTTP/1.1|{"a":1}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n' +
+			"200 PATCH /items/1 HTTP/1.1|{}! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n" +
+			"200 DELETE /items/1 HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n" +
+			"200 OPTIONS / HTTP/1.1|! loop - [X-Served-By=loop][Transfer-Encoding=chunked]\n",
+		{ raw: true, audit: true },
+	);
 });
 
 // https:// runs over Tls (System/Stream/Tls.nm) — the platform's TLS:

@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
 
@@ -136,11 +135,14 @@ Console.write("\\{arr.at(2)} \\{arr.length}\\n")
 `;
 
 	describe("Array.set in-place producer store", () => {
-		test("a producer call constructs straight into the array slot", async () => {
-			// Six producer stores through the stamped path, then one borrowed
-			// local through the ordinary deep-copy path.
-			await build_and_check_output(PROGRAM, "array_in_place_set", "m0 m1 m2 m3 m4 m5 \ntaken 6\n");
-		});
+		// Six producer stores through the stamped path, then one borrowed
+		// local through the ordinary deep-copy path.
+		batch.test(
+			"a producer call constructs straight into the array slot",
+			PROGRAM,
+			"array_in_place_set",
+			"m0 m1 m2 m3 m4 m5 \ntaken 6\n",
+		);
 
 		test("the aarch64 set splice computes the slot inline and calls the producer", () => {
 			const code = build_aarch64(PROGRAM);
@@ -388,15 +390,13 @@ pub func main = () {
 	];
 
 	for (const [name, body, out, prelude] of cases) {
-		test(`float array literal: ${name}`, async () => {
-			await build_and_check_output(
-				program(body, prelude),
-				"float_array_literal_" + name,
-				out + "\n",
-				true,
-				{ js: true, audit: true },
-			);
-		});
+		batch.test(
+			`float array literal: ${name}`,
+			program(body, prelude),
+			"float_array_literal_" + name,
+			out + "\n",
+			{ raw: true, js: true, audit: true },
+		);
 	}
 });
 
@@ -413,8 +413,9 @@ describe("global_const_array", () => {
 	// main's prologue stores the rodata label addresses at runtime (Mach-O arm64
 	// forbids pointer relocations in data sections). Primitive-element globals
 	// (`const int[]`) gain the same length prefix.
-	test("global const string[] and int[] literals", async () => {
-		const input = `
+	batch.test(
+		"global const string[] and int[] literals",
+		`
 import System
 
 pub const string[] WORDS = ["alpha", "beta", "gamma"]
@@ -426,14 +427,11 @@ pub func main = (Init init) {
 	Console.write_line("\\{WORDS.length} \\{WORDS.at_or_panic(1).length}")
 	Console.write_line("\\{NUMS.at_or_panic(2)} \\{NUMS.length}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"global_const_array_literals",
-			"alpha\ngamma\n3 4\n30 3\n",
-			true,
-		);
-	});
+`,
+		"global_const_array_literals",
+		"alpha\ngamma\n3 4\n30 3\n",
+		{ raw: true },
+	);
 
 	// `const Array<T> X = [...]` at file scope took the heap-array path, which
 	// needs code to build it: C emitted a malloc outside any function and
@@ -491,15 +489,13 @@ pub func main = () {
 }
 `;
 
-	test("local const Array<T> literals that are only read are static", async () => {
-		await build_and_check_output(
-			STATIC_LITERALS,
-			"local_const_static_literals",
-			"56 false b 255 -3 16\n57 false b 255 -3 16\n2 3\n",
-			true,
-			{ js: true },
-		);
-	});
+	batch.test(
+		"local const Array<T> literals that are only read are static",
+		STATIC_LITERALS,
+		"local_const_static_literals",
+		"56 false b 255 -3 16\n57 false b 255 -3 16\n2 3\n",
+		{ raw: true, js: true },
+	);
 
 	// Each inline expansion lays the literal out again: its labels must
 	// differ (aarch64 failed to assemble: "symbol already defined").

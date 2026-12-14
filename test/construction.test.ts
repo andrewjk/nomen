@@ -5,7 +5,6 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
@@ -197,9 +196,9 @@ describe("init_field_ownership", () => {
 	// reclaims the default.
 
 	describe("custom #init field assignment ownership (runtime, both backends)", () => {
-		test("first write to a mv class field skips the displaced reclaim", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"first write to a mv class field skips the displaced reclaim",
+			`
 import System
 
 pub mv struct Inner {
@@ -221,15 +220,14 @@ pub func main = (Init init) {
 	Console.write("\\{o.inner.v} \\{o.name}")
 }
 `,
-				"init_first_write_move_field",
-				"0 x",
-				true,
-			);
-		});
+			"init_first_write_move_field",
+			"0 x",
+			{ raw: true },
+		);
 
-		test("second write to a field reclaims the displaced value", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"second write to a field reclaims the displaced value",
+			`
 import System
 
 pub mv struct Twice {
@@ -246,12 +244,10 @@ pub func main = (Init init) {
 	Console.write(t.name)
 }
 `,
-				"init_second_write_reclaims",
-				"b",
-				true,
-				{ audit: true },
-			);
-		});
+			"init_second_write_reclaims",
+			"b",
+			{ raw: true },
+		);
 	});
 });
 
@@ -341,8 +337,9 @@ describe("init_param_abi", () => {
 	// backends.
 
 	describe("custom init param ABI", () => {
-		test("class #init: scalar after a string param", async () => {
-			const input = `
+		batch.test(
+			"class #init: scalar after a string param",
+			`
 import System
 
 mv struct N1 {
@@ -359,14 +356,15 @@ pub func main = (Init init) {
 	var n = N1("c", 7)
 	Console.write("\\{n.idx} \\{n.kind}\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "init_abi_class_string_int", "7 c\n", true);
-		});
+`,
+			"init_abi_class_string_int",
+			"7 c\n",
+			{ raw: true },
+		);
 
-		test("struct #init: two string params", async () => {
-			const input = `
+		batch.test(
+			"struct #init: two string params",
+			`
 import System
 
 pub mv struct S2 {
@@ -383,14 +381,15 @@ pub func main = (Init init) {
 	var r = S2("http://x", "t")
 	Console.write("\\{r.url} \\{r.title}\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "init_abi_struct_two_strings", "http://x t\n", true);
-		});
+`,
+			"init_abi_struct_two_strings",
+			"http://x t\n",
+			{ raw: true },
+		);
 
-		test("struct #init: string, int, string interleaved", async () => {
-			const input = `
+		batch.test(
+			"struct #init: string, int, string interleaved",
+			`
 import System
 
 pub mv struct P2 {
@@ -409,11 +408,11 @@ pub func main = (Init init) {
 	var p = P2("aa", 9, "bb")
 	Console.write("\\{p.a},\\{p.b},\\{p.c}\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "init_abi_struct_interleaved", "aa,9,bb\n", true);
-		});
+`,
+			"init_abi_struct_interleaved",
+			"aa,9,bb\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -441,9 +440,9 @@ mv struct Pair {
 }
 `;
 
-	test("override literals construct with an overloaded #init", async () => {
-		await build_and_check_output(
-			`${pair}
+	batch.test(
+		"override literals construct with an overloaded #init",
+		`${pair}
 func make = (out Pair) {
 	return [ .. Pair("r"), a = "ret" ]
 }
@@ -459,12 +458,10 @@ pub func main = (Init init) {
 	Console.write("\\{r.a} \\{r.b}\\n")
 }
 `,
-			"override_overloaded_init",
-			"override x\no2 n 5\no3 y\nret r\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"override_overloaded_init",
+		"override x\no2 n 5\no3 y\nret r\n",
+		{ raw: true, js: true },
+	);
 
 	test("the #init-parameter rule follows the resolved overload", () => {
 		const system = get_library(path.resolve("core"));

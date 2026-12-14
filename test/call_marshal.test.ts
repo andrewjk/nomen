@@ -3,7 +3,6 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch.ts";
 import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
 
@@ -87,20 +86,18 @@ test("receiver in a callee-saved register defers its self load past the args", (
 	expect(self_at).toBeGreaterThan(-1);
 });
 
-test("a func-typed leaf arg does not clobber already-parked registers", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// The deferred materialization parks registers in descending slot order:
-	// the func ref's `adr x0, <label>` fallback runs BEFORE `mov x0, #4`.
-	await build_and_check_output(
-		`
+// The deferred materialization parks registers in descending slot order:
+// the func ref's `adr x0, <label>` fallback runs BEFORE `mov x0, #4`.
+batch.test(
+	"a func-typed leaf arg does not clobber already-parked registers",
+	`
 func multiply = (int a, out int) => a * 5
 func apply = (int num, func (int, out int) f, out int) => f(num)
 Console.write("\\{apply(4, multiply)}")
 `,
-		"call_marshal_func_arg",
-		"20",
-	);
-});
+	"call_marshal_func_arg",
+	"20",
+);
 
 test("slot var args read their slot directly (no x0 round-trip)", () => {
 	// Slot scratch would move k into a register: this pins the slot read.
@@ -124,20 +121,19 @@ pub func main = () {
 	expect(main).not.toMatch(/ldr x0, \[x29, #[0-9]+\]\nmov x1, x0/);
 });
 
-test("call siblings hoisted by the checker keep exact semantics", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// The checker extracts call arguments into `const _param_N` temps before
-	// emission, so `t.bump(cell)` RUNS first (cell: 1 → 2, returns 2) and
-	// sub's leaf arg then reads the post-call value — identically with and
-	// without deferred leaf materialization. This pins that contract:
-	// sub(2, 2) = 22 on both backends.
-	//
-	// (The emitter's call-free sibling gate stays as defense-in-depth for
-	// any future shape the checker does not hoist. Heap-backed Buffer cells
-	// stand in for a ref local — the C backend's hoisted `ref`-arg temp has
-	// a separate pre-existing gap, recorded in FOLLOWUP.md.)
-	await build_and_check_output(
-		`
+// The checker extracts call arguments into `const _param_N` temps before
+// emission, so `t.bump(cell)` RUNS first (cell: 1 → 2, returns 2) and
+// sub's leaf arg then reads the post-call value — identically with and
+// without deferred leaf materialization. This pins that contract:
+// sub(2, 2) = 22 on both backends.
+//
+// (The emitter's call-free sibling gate stays as defense-in-depth for
+// any future shape the checker does not hoist. Heap-backed Buffer cells
+// stand in for a ref local — the C backend's hoisted `ref`-arg temp has
+// a separate pre-existing gap, recorded in FOLLOWUP.md.)
+batch.test(
+	"call siblings hoisted by the checker keep exact semantics",
+	`
 struct Calc {
   pub func sub = (self, int a, int b, out int) {
     return a * 10 + b
@@ -163,17 +159,15 @@ cell.alloc_int(1)
 cell.store_int(0, 1)
 Console.write("\\{c.sub(t.bump(ref cell), cell.load_int(0))}")
 `,
-		"call_marshal_hoisted_sibling_order",
-		"22",
-	);
-});
+	"call_marshal_hoisted_sibling_order",
+	"22",
+);
 
-test("promoted d-register floats still read their register as operands", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// The slot fast path must never fire for a promoted variable: its home
-	// is the d-register; the sync slot holds the stale pre-loop value.
-	await build_and_check_output(
-		`
+// The slot fast path must never fire for a promoted variable: its home
+// is the d-register; the sync slot holds the stale pre-loop value.
+batch.test(
+	"promoted d-register floats still read their register as operands",
+	`
 var float acc = 0.5
 var int i = 0
 while i < 3; i += 1 {
@@ -181,10 +175,9 @@ while i < 3; i += 1 {
 }
 Console.write("\\{acc}")
 `,
-		"call_marshal_promoted_float_operand",
-		"4.0",
-	);
-});
+	"call_marshal_promoted_float_operand",
+	"4.0",
+);
 
 describe("companion_stack_args", () => {
 	// A companion-C function (a `#raw("c")` body, compiled as C on aarch64) whose

@@ -1,6 +1,5 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -149,8 +148,12 @@ Console.write("\\{b.v}\\n")
 		"1\n",
 	);
 
-	test("class reassignment inside a loop keeps the live instance", async () => {
-		const input = `
+	// The replacement anchors in h's declaration frame, so it isn't freed
+	// at each iteration's scope exit; h holds the last value (5), audit
+	// balanced (old instances reclaimed at scope exit).
+	batch.test(
+		"class reassignment inside a loop keeps the live instance",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 var Holder h = Holder(mv Box(0))
@@ -161,12 +164,10 @@ while i <= 5 {
     i = i + 1
 }
 Console.write("\\{h.c.v}\\n")
-`;
-		// The replacement anchors in h's declaration frame, so it isn't freed
-		// at each iteration's scope exit; h holds the last value (5), audit
-		// balanced (old instances reclaimed at scope exit).
-		await build_and_check_output(input, "defer_reassign_loop", "5\n");
-	});
+`,
+		"defer_reassign_loop",
+		"5\n",
+	);
 });
 
 // Copying a mv struct out of a field (`var Own x = obj.field`) duplicates

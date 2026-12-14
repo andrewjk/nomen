@@ -11,7 +11,10 @@ import {
 	region_pool_enabled,
 	set_region_pool_enabled,
 } from "../src/build_aarch64/utils/nir_regalloc";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("region_pool");
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
 beforeAll(() => set_loop_unrolling_enabled(false));
@@ -185,10 +188,9 @@ test("kill-switch restores the pre-tranche shape", () => {
 	}
 });
 
-test("behavioral: pinned receiver loops print exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: pinned receiver loops print exact results on both backends",
+	`
 import System
 
 pub func main = () {
@@ -210,22 +212,20 @@ pub func main = () {
 	Console.write(acc.to_string())
 }
 `,
-		"region_pool_receivers",
-		"56",
-		true,
-	);
-});
+	"region_pool_receivers",
+	"56",
+	{ raw: true },
+);
 
-test("behavioral: nested pinned loops keep pin and induction registers apart on both backends", async () => {
-	// The knucleotide count_seq receipt: an outer region pin shared its
-	// register with an inner loop's induction (promotion's sharing path
-	// could not see the pin) and the loop loaded `[x26, x26, lsl #3]` —
-	// segfault. The lru receipt: an outer pin borrowed a register whose
-	// occupant was live in a nested loop the block set missed. Both now
-	// refuse; the nest still pins (3 brackets fire here) and prints exact.
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+// The knucleotide count_seq receipt: an outer region pin shared its
+// register with an inner loop's induction (promotion's sharing path
+// could not see the pin) and the loop loaded `[x26, x26, lsl #3]` —
+// segfault. The lru receipt: an outer pin borrowed a register whose
+// occupant was live in a nested loop the block set missed. Both now
+// refuse; the nest still pins (3 brackets fire here) and prints exact.
+batch.test(
+	"behavioral: nested pinned loops keep pin and induction registers apart on both backends",
+	`
 import System
 
 func f = (ref Buffer<int> buf, out int) {
@@ -255,11 +255,10 @@ pub func main = () {
 	Console.write("\\{f(ref buf)}")
 }
 `,
-		"region_pool_nested",
-		"120",
-		true,
-	);
-});
+	"region_pool_nested",
+	"120",
+	{ raw: true },
+);
 
 const REGION_VAR_SHAPE = `
 import System
@@ -368,11 +367,14 @@ test("kill-switch keeps region vars off (slot-resident shape restored)", () => {
 	}
 });
 
-test("behavioral: region-scoped source variables print exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	// t = 0+1+2+3 = 6 per outer iteration; sum = 4 * 6 = 24.
-	await build_and_check_output(REGION_VAR_SHAPE, "region_pool_vars", "24", true);
-});
+// t = 0+1+2+3 = 6 per outer iteration; sum = 4 * 6 = 24.
+batch.test(
+	"behavioral: region-scoped source variables print exact results on both backends",
+	REGION_VAR_SHAPE,
+	"region_pool_vars",
+	"24",
+	{ raw: true },
+);
 
 /** The rx_shift_and receipt (Regex.nm): two sibling loops each declare `s0`,
  *  so the plan keys them per site (`s0@N`). The first site holds a pool
@@ -422,10 +424,13 @@ pub func main = () {
 }
 `;
 
-test("behavioral: a bracket borrowing a site-keyed register keeps the sibling's slot", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(SITE_OCCUPANT_SHAPE, "region_pool_site_occupant", "8388", true);
-});
+batch.test(
+	"behavioral: a bracket borrowing a site-keyed register keeps the sibling's slot",
+	SITE_OCCUPANT_SHAPE,
+	"region_pool_site_occupant",
+	"8388",
+	{ raw: true },
+);
 
 test("a base fold refuses a multi-declared base written inside the loop", () => {
 	// `s0 + j` reaches the fold through its hoisted `_param` (AST names:

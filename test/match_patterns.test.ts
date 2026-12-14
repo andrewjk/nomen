@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers";
 
@@ -339,8 +338,9 @@ describe("match_scrutinee", () => {
 	// arm clones (the C builder also must not prefix `target = ` onto a
 	// nested if — its own branches assign the join target).
 	describe("match/if scrutinee hoisting", () => {
-		test("scrutinee call args and nested if-expressions emit valid C", async () => {
-			const input = `
+		batch.test(
+			"scrutinee call args and nested if-expressions emit valid C",
+			`
 import System
 
 func find = (int[] hay, int needle, out Option<int>) {
@@ -362,11 +362,10 @@ pub func main = (Init init) {
 	const w = if true -> 1 else -> if false -> 2 else -> 3
 	Console.write_line("\\{w}")
 }
-`;
-			await build_and_check_output(input, "match_scrutinee_hoist", "2\n1", true, {
-				platform: "macos",
-				audit: false,
-			});
-		});
+`,
+			"match_scrutinee_hoist",
+			"2\n1",
+			{ raw: true, platform: "macos", audit: false },
+		);
 	});
 });

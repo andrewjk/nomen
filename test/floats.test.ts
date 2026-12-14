@@ -1,8 +1,7 @@
 // Floats: bit casts, switch cases, and to_string.
 
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("floats");
@@ -111,12 +110,13 @@ pub func main = () {
 }
 `;
 
-	test("float comparisons in switch cases", async () => {
-		await build_and_check_output(program, "float_switch_case", "1 2 2 0 3 3 4 1 2 3\n", true, {
-			js: true,
-			audit: true,
-		});
-	});
+	batch.test(
+		"float comparisons in switch cases",
+		program,
+		"float_switch_case",
+		"1 2 2 0 3 3 4 1 2 3\n",
+		{ raw: true, js: true, audit: true },
+	);
 });
 
 describe("float_to_string", () => {
@@ -154,7 +154,7 @@ describe("float_to_string", () => {
 		["0x40fe240c9fbe76c9", "123456.789"],
 	];
 
-	test("float to_string gives the shortest round-trip decimal", async () => {
+	{
 		const lines = cases.map(
 			([bits]) => `\tConsole.write_line(float.from_bits(${bits}).to_string())`,
 		);
@@ -169,12 +169,12 @@ ${lines.join("\n")}
 	Console.write_line(sb.to_string())
 }
 `;
-		await build_and_check_output(
+		batch.test(
+			"float to_string gives the shortest round-trip decimal",
 			input,
 			"float_to_string_shortest",
 			cases.map(([, text]) => text + "\n").join("") + "0.1 5e-324\n",
-			true,
-			{ audit: true, js: true },
+			{ raw: true, audit: true, js: true },
 		);
-	});
+	}
 });

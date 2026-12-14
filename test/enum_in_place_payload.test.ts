@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("enum_in_place_payload");
 
 // The in-place construction guarantee, enum-payload tranche (PERF_PLAN
 // item 7): `Result.ok(parse(line))` constructs the producing call straight
@@ -15,8 +17,9 @@ import { parse_raw } from "./parse_with_imports";
 // arguments) keep the hoisted lowering verbatim.
 
 describe("enum in-place payload: runtime", () => {
-	test("string payload from a direct call reads back", async () => {
-		const input = `
+	batch.test(
+		"string payload from a direct call reads back",
+		`
 import System
 
 mv enum Res {
@@ -35,12 +38,15 @@ pub func main = (Init init) {
 		case .err(c) -> Console.write("err")
 	}
 }
-`;
-		await build_and_check_output(input, "enum_inplace_string_readback", "x", true);
-	});
+`,
+		"enum_inplace_string_readback",
+		"x",
+		{ raw: true },
+	);
 
-	test("shorthand spelling takes the same lowering", async () => {
-		const input = `
+	batch.test(
+		"shorthand spelling takes the same lowering",
+		`
 import System
 
 mv enum Res {
@@ -59,12 +65,19 @@ pub func main = (Init init) {
 		case .err(c) -> Console.write("err")
 	}
 }
-`;
-		await build_and_check_output(input, "enum_inplace_shorthand_readback", "y", true);
-	});
+`,
+		"enum_inplace_shorthand_readback",
+		"y",
+		{ raw: true },
+	);
 
-	test("a borrow-pair producer falls back to the owned copy", async () => {
-		const input = `
+	// The literal-returning producer hands back rodata — the raw store
+	// must not claim it (the payload free would free foreign storage);
+	// the strdup'd owned copy is the fallback. An owned method-call
+	// result at the same site stores raw.
+	batch.test(
+		"a borrow-pair producer falls back to the owned copy",
+		`
 import System
 
 mv enum Res {
@@ -88,16 +101,19 @@ pub func main = (Init init) {
 		case .err(c) -> Console.write("err")
 	}
 }
-`;
-		// The literal-returning producer hands back rodata — the raw store
-		// must not claim it (the payload free would free foreign storage);
-		// the strdup'd owned copy is the fallback. An owned method-call
-		// result at the same site stores raw.
-		await build_and_check_output(input, "enum_inplace_borrow_fallback", "abcxyz", true);
-	});
+`,
+		"enum_inplace_borrow_fallback",
+		"abcxyz",
+		{ raw: true },
+	);
 
-	test("value-struct payload from a ctor and from a function", async () => {
-		const input = `
+	// The payload struct carries a string field: the in-place lowering
+	// changes WHERE the payload is constructed, and the enum teardown
+	// destroys the payload's owned fields (test/enum_struct_payload.test.ts
+	// encodes that ownership contract) — the audit stays balanced.
+	batch.test(
+		"value-struct payload from a ctor and from a function",
+		`
 import System
 
 mv struct Rec {
@@ -127,16 +143,17 @@ pub func main = (Init init) {
 		case .miss -> Console.write("miss")
 	}
 }
-`;
-		// The payload struct carries a string field: the in-place lowering
-		// changes WHERE the payload is constructed, and the enum teardown
-		// destroys the payload's owned fields (test/enum_struct_payload.test.ts
-		// encodes that ownership contract) — the audit stays balanced.
-		await build_and_check_output(input, "enum_inplace_struct_payload", "x34r510", true);
-	});
+`,
+		"enum_inplace_struct_payload",
+		"x34r510",
+		{ raw: true },
+	);
 
-	test("mixed payload lists: call + scalar, construction in a loop", async () => {
-		const input = `
+	// (1+0) + (1+1) + (1+2) = 6; every construction claims its produced
+	// buffer and frees it at the local's scope exit (audit on).
+	batch.test(
+		"mixed payload lists: call + scalar, construction in a loop",
+		`
 import System
 
 mv enum Pair {
@@ -159,14 +176,18 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{acc}")
 }
-`;
-		// (1+0) + (1+1) + (1+2) = 6; every construction claims its produced
-		// buffer and frees it at the local's scope exit (audit on).
-		await build_and_check_output(input, "enum_inplace_mixed_payloads", "6", true);
-	});
+`,
+		"enum_inplace_mixed_payloads",
+		"6",
+		{ raw: true },
+	);
 
-	test("the whole-site rule: a literal second string payload keeps the hoisted lowering", async () => {
-		const input = `
+	// The C take-variant claims EVERY string argument — a site with any
+	// non-call string argument must keep `_init` (strdup) so nothing is
+	// double-owned. Correctness of the unstamped lowering is the assert.
+	batch.test(
+		"the whole-site rule: a literal second string payload keeps the hoisted lowering",
+		`
 import System
 
 mv enum Two {
@@ -183,15 +204,17 @@ pub func main = (Init init) {
 		case .both(a, b) -> Console.write("\\{a}\\{b}")
 	}
 }
-`;
-		// The C take-variant claims EVERY string argument — a site with any
-		// non-call string argument must keep `_init` (strdup) so nothing is
-		// double-owned. Correctness of the unstamped lowering is the assert.
-		await build_and_check_output(input, "enum_inplace_whole_site_rule", "xlit", true);
-	});
+`,
+		"enum_inplace_whole_site_rule",
+		"xlit",
+		{ raw: true },
+	);
 
-	test("construction in return and argument positions", async () => {
-		const input = `
+	// The sret window is active while the payload call builds inside a
+	// returned/argument construction; the owning scopes balance (audit).
+	batch.test(
+		"construction in return and argument positions",
+		`
 import System
 
 mv enum Res {
@@ -224,11 +247,11 @@ pub func main = (Init init) {
 	var int n = consume(Res.ok(fake_parse("abcd")), )
 	Console.write("\\{n}")
 }
-`;
-		// The sret window is active while the payload call builds inside a
-		// returned/argument construction; the owning scopes balance (audit).
-		await build_and_check_output(input, "enum_inplace_positions", "ret4", true);
-	});
+`,
+		"enum_inplace_positions",
+		"ret4",
+		{ raw: true },
+	);
 });
 
 describe("enum in-place payload: emitted code", () => {
@@ -366,8 +389,11 @@ pub func main = (Init init) {
 });
 
 describe("enum in-place payload: checker gating", () => {
-	test("method-call argument keeps the hoisted lowering", async () => {
-		const input = `
+	// The tranche stamps direct calls only (the same exclusion the
+	// in-place push stamps carry); the hoisted path stays correct.
+	batch.test(
+		"method-call argument keeps the hoisted lowering",
+		`
 import System
 
 mv enum Res {
@@ -382,14 +408,17 @@ pub func main = (Init init) {
 		case .err(c) -> Console.write("err")
 	}
 }
-`;
-		// The tranche stamps direct calls only (the same exclusion the
-		// in-place push stamps carry); the hoisted path stays correct.
-		await build_and_check_output(input, "enum_inplace_method_excluded", "x", true);
-	});
+`,
+		"enum_inplace_method_excluded",
+		"x",
+		{ raw: true },
+	);
 
-	test("scalar payload from a call keeps the ordinary store", async () => {
-		const input = `
+	// Scalars store their width straight from the producing call's
+	// register — no temp exists to elide, nothing changes.
+	batch.test(
+		"scalar payload from a call keeps the ordinary store",
+		`
 import System
 
 mv enum Res {
@@ -408,9 +437,9 @@ pub func main = (Init init) {
 		case .err(c) -> Console.write("\\{c}")
 	}
 }
-`;
-		// Scalars store their width straight from the producing call's
-		// register — no temp exists to elide, nothing changes.
-		await build_and_check_output(input, "enum_inplace_scalar_excluded", "42", true);
-	});
+`,
+		"enum_inplace_scalar_excluded",
+		"42",
+		{ raw: true },
+	);
 });

@@ -1,14 +1,14 @@
-import { expect, test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
-import { parse_program } from "./parse_with_imports";
+const batch = output_batch("nullable_ref");
 
 // Originally used `ref Node?` fields (now disallowed for soundness). Rewritten
 // to use the arena LinkedList: a flat buffer of value+next-index slots with a
 // single owner, so there is no dangling borrow. -1 plays the role of "null".
 
-test("arena linked list - basic", async () => {
-	const input = `
+batch.test(
+	"arena linked list - basic",
+	`
 import System
 
 pub func main = () {
@@ -24,14 +24,15 @@ pub func main = () {
         Console.write("b.value=\\{b}\\n")
     }
 }
-`;
-	const parsed = parse_program(input);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "nullable_ref_basic", "a.value=1 b.value=2\n", true);
-});
+`,
+	"nullable_ref_basic",
+	"a.value=1 b.value=2\n",
+	{ raw: true },
+);
 
-test("arena linked list - empty next is -1", async () => {
-	const input = `
+batch.test(
+	"arena linked list - empty next is -1",
+	`
 import System
 
 pub func main = () {
@@ -41,14 +42,15 @@ pub func main = () {
         Console.write("next is null\\n")
     }
 }
-`;
-	const parsed = parse_program(input);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "nullable_ref_null_check", "next is null\n", true);
-});
+`,
+	"nullable_ref_null_check",
+	"next is null\n",
+	{ raw: true },
+);
 
-test("ref struct param field access", async () => {
-	const input = `
+batch.test(
+	"ref struct param field access",
+	`
 import System
 
 struct Point {
@@ -64,14 +66,15 @@ pub func main = () {
     var Point pt = Point(5, 10)
     printX(ref pt)
 }
-`;
-	const parsed = parse_program(input);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "ref_struct_param", "5", true);
-});
+`,
+	"ref_struct_param",
+	"5",
+	{ raw: true },
+);
 
-test("ref struct param field assignment", async () => {
-	const input = `
+batch.test(
+	"ref struct param field assignment",
+	`
 import System
 
 struct Point {
@@ -88,14 +91,15 @@ pub func main = () {
     setX(ref pt, 42)
     Console.write("\\{pt.x}")
 }
-`;
-	const parsed = parse_program(input);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "ref_struct_assign", "42", true);
-});
+`,
+	"ref_struct_assign",
+	"42",
+	{ raw: true },
+);
 
-test("ref struct param bool field in while", async () => {
-	const input = `
+batch.test(
+	"ref struct param bool field in while",
+	`
 import System
 
 struct Item {
@@ -114,8 +118,8 @@ pub func main = () {
     var Item x = Item(7)
     process(ref x)
 }
-`;
-	const parsed = parse_program(input);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "ref_struct_bool", "7", true);
-});
+`,
+	"ref_struct_bool",
+	"7",
+	{ raw: true },
+);

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("tuple_string_return");
 
 const opts = { arch: "aarch64", audit: true } as const;
 
@@ -73,8 +75,9 @@ pub func main = (Init init) {
 // destructured binding takes ownership of the field and frees it at scope
 // exit. All four shapes run under audit on both backends.
 describe("tuple string return normalization", () => {
-	test("heap local element (call RHS) is owned by the binding", async () => {
-		const input = `
+	batch.test(
+		"heap local element (call RHS) is owned by the binding",
+		`
 import System
 
 func make = (mv out [string, int]) {
@@ -86,17 +89,15 @@ pub func main = (Init init) {
 	var [a, n] = make()
 	Console.write_line("\\{a} \\{n}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"tuple_norm_local",
-			"hello world, a string long enough to be heap 42\n",
-			true,
-		);
-	});
+`,
+		"tuple_norm_local",
+		"hello world, a string long enough to be heap 42\n",
+		{ raw: true },
+	);
 
-	test("fresh call-result element is owned by the binding", async () => {
-		const input = `
+	batch.test(
+		"fresh call-result element is owned by the binding",
+		`
 import System
 
 func make = (int x, mv out [string, int]) {
@@ -107,12 +108,15 @@ pub func main = (Init init) {
 	var [a, n] = make(7)
 	Console.write_line("\\{a} \\{n}")
 }
-`;
-		await build_and_check_output(input, "tuple_norm_call_result", "7 42\n", true);
-	});
+`,
+		"tuple_norm_call_result",
+		"7 42\n",
+		{ raw: true },
+	);
 
-	test("borrow element is copied on the return boundary", async () => {
-		const input = `
+	batch.test(
+		"borrow element is copied on the return boundary",
+		`
 import System
 
 func make = (List<string> src, mv out [string, int]) {
@@ -125,12 +129,15 @@ pub func main = (Init init) {
 	var [a, n] = make(src)
 	Console.write_line("\\{a} \\{n}")
 }
-`;
-		await build_and_check_output(input, "tuple_norm_borrow", "borrowed 42\n", true);
-	});
+`,
+		"tuple_norm_borrow",
+		"borrowed 42\n",
+		{ raw: true },
+	);
 
-	test("literal element is copied on the return boundary", async () => {
-		const input = `
+	batch.test(
+		"literal element is copied on the return boundary",
+		`
 import System
 
 func make = (mv out [string, int]) {
@@ -141,12 +148,15 @@ pub func main = (Init init) {
 	var [a, n] = make()
 	Console.write_line("\\{a} \\{n}")
 }
-`;
-		await build_and_check_output(input, "tuple_norm_literal", "literal title 42\n", true);
-	});
+`,
+		"tuple_norm_literal",
+		"literal title 42\n",
+		{ raw: true },
+	);
 
-	test("a named tuple variable owns its normalized fields", async () => {
-		const input = `
+	batch.test(
+		"a named tuple variable owns its normalized fields",
+		`
 import System
 
 func make = (mv out [string, int]) {
@@ -158,17 +168,15 @@ pub func main = (Init init) {
 	var pair = make()
 	Console.write_line("\\{pair._0} \\{pair._1}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"tuple_norm_named_var",
-			"hello world, a string long enough to be heap 42\n",
-			true,
-		);
-	});
+`,
+		"tuple_norm_named_var",
+		"hello world, a string long enough to be heap 42\n",
+		{ raw: true },
+	);
 
-	test("a named tuple literal variable frees only owned elements", async () => {
-		const input = `
+	batch.test(
+		"a named tuple literal variable frees only owned elements",
+		`
 import System
 
 pub func main = (Init init) {
@@ -178,19 +186,17 @@ pub func main = (Init init) {
 	var lit = ["literal element", 5]
 	Console.write_line("\\{lit._0} \\{lit._1}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"tuple_norm_named_literal",
-			"hello world, a string long enough to be heap 5\nliteral element 5\n",
-			true,
-		);
-	});
+`,
+		"tuple_norm_named_literal",
+		"hello world, a string long enough to be heap 5\nliteral element 5\n",
+		{ raw: true },
+	);
 
 	// A `const` binding owns the returned fields exactly like `var` — it
 	// used to skip the ownership record on aarch64 and leak the string.
-	test("a const tuple variable owns its returned string field", async () => {
-		const input = `
+	batch.test(
+		"a const tuple variable owns its returned string field",
+		`
 import System
 
 func pair = (out [int, string]) {
@@ -201,12 +207,15 @@ pub func main = (Init init) {
 	const p = pair()
 	Console.write_line("\\{p._0} \\{p._1}")
 }
-`;
-		await build_and_check_output(input, "tuple_const_named_var", "7 seven\n", true);
-	});
+`,
+		"tuple_const_named_var",
+		"7 seven\n",
+		{ raw: true },
+	);
 
-	test("a const destructure owns its returned string field", async () => {
-		const input = `
+	batch.test(
+		"a const destructure owns its returned string field",
+		`
 import System
 
 func pair = (out [int, string]) {
@@ -217,7 +226,9 @@ pub func main = (Init init) {
 	const [n, s] = pair()
 	Console.write_line("\\{n} \\{s}")
 }
-`;
-		await build_and_check_output(input, "tuple_const_destructure", "7 seven\n", true);
-	});
+`,
+		"tuple_const_destructure",
+		"7 seven\n",
+		{ raw: true },
+	);
 });

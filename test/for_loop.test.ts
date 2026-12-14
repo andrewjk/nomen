@@ -4,7 +4,6 @@ import { expect, describe, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
@@ -201,21 +200,25 @@ Console.write("\\{sum}")
 		"9",
 	);
 
-	test("for loop with range and update", async () => {
-		const input = `
+	// 0 + 0 + 2 + 4 + 6 + 8
+	batch.test(
+		"for loop with range and update",
+		`
 var sum = 0
 var i = 0
 for n of 0..5; i += 2 {
   sum = sum + i
 }
 Console.write("\\{sum}")
-`;
-		// 0 + 0 + 2 + 4 + 6 + 8
-		await build_and_check_output(input, "for_loop_range_update", "20");
-	});
+`,
+		"for_loop_range_update",
+		"20",
+	);
 
-	test("for loop with update and condition", async () => {
-		const input = `
+	// 0 + 0 + 0 + 1 + 3 + 2 + 6 + 3 + 9 + 4 + 12
+	batch.test(
+		"for loop with update and condition",
+		`
 const nums = Array(1, 2, 3, 4, 5)
 var sum = 0
 var i = 0
@@ -225,13 +228,15 @@ for n of nums; i += 1 {
   }
 }
 Console.write("\\{sum}")
-`;
-		// 0 + 0 + 0 + 1 + 3 + 2 + 6 + 3 + 9 + 4 + 12
-		await build_and_check_output(input, "for_loop_update_condition", "10");
-	});
+`,
+		"for_loop_update_condition",
+		"10",
+	);
 
-	test("for loop with update accessing outer variable", async () => {
-		const input = `
+	// 0 + 1 + 0 + 2 + 2 + 3 + 4
+	batch.test(
+		"for loop with update accessing outer variable",
+		`
 const nums = Array(1, 2, 3)
 var multiplier = 2
 var sum = 0
@@ -240,10 +245,10 @@ for n of nums; i += multiplier {
   sum = sum + n + i
 }
 Console.write("\\{sum}")
-`;
-		// 0 + 1 + 0 + 2 + 2 + 3 + 4
-		await build_and_check_output(input, "for_loop_update_outer_var", "12");
-	});
+`,
+		"for_loop_update_outer_var",
+		"12",
+	);
 
 	batch.test(
 		"for loop with side effect in update",
@@ -259,18 +264,20 @@ Console.write("\\n")
 		"1 2 3 \n",
 	);
 
-	test("update with compound operator on range", async () => {
-		const input = `
+	// 0 + 0 + 0 + 1 + 3 + 2 + 6 + 3 + 9 + 4 + 12
+	batch.test(
+		"update with compound operator on range",
+		`
 var sum = 0
 var i = 0
 for n of 0..5; i += 3 {
   sum = sum + n + i
 }
 Console.write("\\{sum}")
-`;
-		// 0 + 0 + 0 + 1 + 3 + 2 + 6 + 3 + 9 + 4 + 12
-		await build_and_check_output(input, "for_loop_range_compound_update", "40");
-	});
+`,
+		"for_loop_range_compound_update",
+		"40",
+	);
 });
 
 // BUILD (List element iteration)
@@ -349,8 +356,10 @@ Console.write("\\{count}")
 		"0",
 	);
 
-	test("nested for loops over Lists", async () => {
-		const input = `
+	// (1*10 + 1*20) + (2*10 + 2*20) = 90
+	batch.test(
+		"nested for loops over Lists",
+		`
 var List<int> xs = List<int>()
 xs.push(1)
 xs.push(2)
@@ -364,10 +373,10 @@ for x of xs {
   }
 }
 Console.write("\\{total}")
-`;
-		// (1*10 + 1*20) + (2*10 + 2*20) = 90
-		await build_and_check_output(input, "for_loop_list_nested", "90");
-	});
+`,
+		"for_loop_list_nested",
+		"90",
+	);
 
 	batch.test(
 		"for loop over List param",
@@ -608,8 +617,9 @@ for ref x of xs {
 	// the general path had no List handling. The desugar now accepts access
 	// chains (and the general path desugars chains whose type only resolves once
 	// checked), so field-chain iteration compiles and runs on both backends.
-	test("for loop over an access chain", async () => {
-		const input = `
+	batch.test(
+		"for loop over an access chain",
+		`
 import System
 
 pub mv struct Holder {
@@ -627,7 +637,9 @@ pub func main = (Init init) {
 	}
 	Console.write_line("\\{n}")
 }
-`;
-		await build_and_check_output(input, "for_loop_access_chain", "7\n8\n2\n", true);
-	});
+`,
+		"for_loop_access_chain",
+		"7\n8\n2\n",
+		{ raw: true },
+	);
 });

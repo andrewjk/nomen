@@ -5,8 +5,10 @@ import {
 	inline_tiny_leaf_calls,
 	set_leaf_body_tidy_enabled,
 } from "../src/build_aarch64/asm_leaf_call_inline";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("leaf_call_inline");
 
 // A `bl` to a tiny straight-line leaf (a synthesized default constructor
 // such as binarytrees' TreeNode_init) becomes the callee's body
@@ -183,8 +185,9 @@ Console.write("\\{n.left != null}")
 	expect(result.code).toContain("Node_init:");
 });
 
-test("behavioral: inlined constructors build the same trees (both backends)", async () => {
-	const input = `
+batch.test(
+	"behavioral: inlined constructors build the same trees (both backends)",
+	`
 mv struct Node {
 	mv Box<Node>? left = null
 	mv Box<Node>? right = null
@@ -224,9 +227,10 @@ while i < 5; i += 1 {
 	total += count_tree(make(4))
 }
 Console.write("\\{count_tree(make(6))} \\{total}")
-`;
-	await build_and_check_output(input, "leaf_call_inline", "127 155");
-});
+`,
+	"leaf_call_inline",
+	"127 155",
+);
 
 test("a constructor over the limit until its zero stores fold still inlines", () => {
 	// Twelve body lines; `mov x1, #0` + store pairs (byte stores included)

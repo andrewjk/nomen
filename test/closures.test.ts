@@ -3,14 +3,16 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
+
+const batch = output_batch("closures");
 
 describe("closure_owns_flag", () => {
 	// A func local that holds a borrowed closure at one point and an owned one at
 	// another frees only what it owns (a runtime flag), and one whose closure was
 	// moved out frees the closure it is given next.
-	test("func local that owns and borrows closures frees only its own", async () => {
+	{
 		const input = `import System
 
 func make_adder = (int n, out func (int, out int)) {
@@ -42,18 +44,23 @@ pub func main = () {
 	Console.write("\\{m(4)} \\{n(3)}")
 }
 `;
-		await build_and_check_output(input, "closure_owns_flag", "353 51 4 2 8 6", true, {
-			audit: true,
-			js: true,
+		batch.test(
+			"func local that owns and borrows closures frees only its own",
+			input,
+			"closure_owns_flag",
+			"353 51 4 2 8 6",
+			{ raw: true, audit: true, js: true },
+		);
+		test("func local that owns and borrows closures frees only its own (checks)", () => {
+			expect(true).toBe(true);
 		});
-		expect(true).toBe(true);
-	});
+	}
 
 	// A func local whose closure was moved out frees the closure it is given
 	// next even when that store sits in a nested block or a loop, or the move
 	// itself was conditional: the move clears the local's runtime owned flag
 	// and every store sets it, so scope exit frees exactly what the local owns.
-	test("func local reassigned in a nested block after a move frees it", async () => {
+	{
 		const input = `import System
 
 func id = (int x, out int) => x
@@ -105,15 +112,17 @@ pub func main = () {
 	Console.write("\\{k(1)} \\{w(10)} \\{c(1)} \\{a(1)} \\{b(1)}")
 }
 `;
-		await build_and_check_output(
+		batch.test(
+			"func local reassigned in a nested block after a move frees it",
 			input,
 			"closure_owns_flag_nested",
 			"4 4 2 10 11 12 2 2 2 13 8 6 101",
-			true,
-			{ audit: true, js: true },
+			{ raw: true, audit: true, js: true },
 		);
-		expect(true).toBe(true);
-	});
+		test("func local reassigned in a nested block after a move frees it (checks)", () => {
+			expect(true).toBe(true);
+		});
+	}
 });
 
 describe("frame_closures", () => {
@@ -165,9 +174,12 @@ for j of 0..6 {
 Console.write_line("\\{total} \\{len} \\{sum} \\{via_method} \\{m.get_or(2, -1)}")
 `;
 
-	test("inline capturing lambdas run balanced on both backends", async () => {
-		await build_and_check_output(SOURCE, "frame_closures", "90 5 22 105 22\n");
-	});
+	batch.test(
+		"inline capturing lambdas run balanced on both backends",
+		SOURCE,
+		"frame_closures",
+		"90 5 22 105 22\n",
+	);
 
 	test("an inline capturing lambda builds its closure in the frame (C)", () => {
 		const parsed = parse_with_imports(SOURCE, { arch: "c" });

@@ -1,15 +1,17 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("list_to_array");
 
 // `List<T>.to_array()` copies the elements into a new `Array<T>`, like
 // `copy()`: strings get their own bytes, so the list and the array are
 // independent.
 
-test("to_array copies strings, ints, enums and value structs", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"to_array copies strings, ints, enums and value structs",
+	`import System
 
 enum Color {
 	case red
@@ -50,16 +52,14 @@ pub func main = () {
 	Console.write_line("\\{carr.at_or(0, Color.red) == Color.green} \\{names.at_or(0, "")}")
 }
 `,
-		"list_to_array",
-		"a1,b,\n2 5 7 0\ntrue changed\n",
-		true,
-		{ audit: true, js: true },
-	);
-});
+	"list_to_array",
+	"a1,b,\n2 5 7 0\ntrue changed\n",
+	{ raw: true, js: true },
+);
 
-test("to_array copies struct elements through their copy()", async () => {
-	await build_and_check_output(
-		`mv struct Person {
+batch.test(
+	"to_array copies struct elements through their copy()",
+	`mv struct Person {
 	mv string name
 	var int age
 }
@@ -72,12 +72,10 @@ for p of arr {
 	Console.write("\\{p.name} ")
 }
 `,
-		"list_to_array_struct",
-		"Alice Bob ",
-		false,
-		{ audit: true, js: true },
-	);
-});
+	"list_to_array_struct",
+	"Alice Bob ",
+	{ js: true },
+);
 
 test("to_array rejects elements the array would share", () => {
 	const parsed = parse_with_imports(`mv struct Named {
@@ -91,9 +89,9 @@ const arr = ns.to_array()`);
 	]);
 });
 
-test("to_array of array elements gives a nested array", async () => {
-	await build_and_check_output(
-		`var b = List<int[]>()
+batch.test(
+	"to_array of array elements gives a nested array",
+	`var b = List<int[]>()
 b.push([1, 2])
 b.push([3])
 var rows = b.to_array()
@@ -108,16 +106,14 @@ for r of grid {
 	Console.write(r.at_or(1, "?"))
 }
 `,
-		"list_to_array_wrapped",
-		"2:1 1:3 q",
-		false,
-		{ audit: true, js: true },
-	);
-});
+	"list_to_array_wrapped",
+	"2:1 1:3 q",
+	{ js: true },
+);
 
-test("to_array of nullable owning structs", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"to_array of nullable owning structs",
+	`import System
 mv struct Named {
 	mv string name
 }
@@ -131,9 +127,7 @@ pub func main = () {
 	}
 }
 `,
-		"list_to_array_nullable_owning",
-		"ab - ",
-		true,
-		{ audit: true, js: true },
-	);
-});
+	"list_to_array_nullable_owning",
+	"ab - ",
+	{ raw: true, js: true },
+);

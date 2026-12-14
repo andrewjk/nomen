@@ -5,6 +5,9 @@ import { expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("copy_init_params");
 
 // A struct whose written `#init`s all take other parameters still gets a
 // synthesized `copy()` (on aarch64, C (audit leak-checked) and JS): the copy
@@ -101,9 +104,9 @@ test("+ and * copy the elements", async () => {
 	);
 });
 
-test("an #init with the fields' own parameter types", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"an #init with the fields' own parameter types",
+	`import System
 
 mv struct N {
 	mv string s
@@ -131,12 +134,10 @@ pub func main = () {
 	Console.write_line("")
 }
 `,
-		"copy_init_params_matching",
-		"ab! ab! c! c! d!\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"copy_init_params_matching",
+	"ab! ab! c! c! d!\n",
+	{ raw: true, js: true },
+);
 
 test("the field-wise constructor is not callable", () => {
 	const system = get_library(path.resolve("core"));

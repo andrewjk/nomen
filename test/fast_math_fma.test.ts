@@ -1,7 +1,10 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("fast_math_fma");
 
 /**
  * NEON/fast-math tranche 6: FMA contraction — the `-ffp-contract=fast`
@@ -127,10 +130,9 @@ pub func main = () {}
 	expect(code).not.toContain("fmla");
 });
 
-test("behavioral: FMA-contracted code prints exact dyadic results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: FMA-contracted code prints exact dyadic results",
+	`
 import System
 
 func fma_form = (float a, float b, float c, out float) {
@@ -167,17 +169,14 @@ pub func main = () {
 	}
 }
 `,
-		"fast_math_fma",
-		"1.625 10.0 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0",
-		true,
-		{ fast_math: true },
-	);
-});
+	"fast_math_fma",
+	"1.625 10.0 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0",
+	{ raw: true, fast_math: true },
+);
 
-test("behavioral: every contracted sub form keeps its sign", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: every contracted sub form keeps its sign",
+	`
 import System
 
 func mandel_step = (float zr, float zi, float cr, out float) {
@@ -196,9 +195,7 @@ pub func main = () {
 	Console.write("\\{mandel_step(3.0, 2.0, 0.5)} \\{sub_left(3.0, 2.0, 0.5)} \\{sub_right(3.0, 2.0, 0.5)} \\{mul_minus_mul(3.0, 2.0, 1.0, 4.0)}")
 }
 `,
-		"fast_math_fma_signs",
-		"5.5 5.5 -5.5 2.0",
-		true,
-		{ fast_math: true },
-	);
-});
+	"fast_math_fma_signs",
+	"5.5 5.5 -5.5 2.0",
+	{ raw: true, fast_math: true },
+);

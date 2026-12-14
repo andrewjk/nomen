@@ -1,9 +1,11 @@
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("free_inline_string_ref");
 
 // A loop-free free function with a borrowed `string` param and a `ref int`
 // param splices at its call sites on aarch64: both params are homed in
@@ -124,8 +126,9 @@ func skip_twice = (string s, ref int pos, int len) {
 	expect(main_body(built.code)).toContain("bl skip_twice");
 });
 
-test("behavioral: spliced scan loop advances the caller's position (both backends)", async () => {
-	const input = `
+batch.test(
+	"behavioral: spliced scan loop advances the caller's position (both backends)",
+	`
 import System
 ${skip_ws}
 pub func main = () {
@@ -137,9 +140,11 @@ pub func main = () {
 	skip_ws(t, ref pos, t.length)
 	Console.write_line("\\{first} \\{pos}")
 }
-`;
-	await build_and_check_output(input, "free_inline_string_ref_loop", "3 6\n", true);
-});
+`,
+	"free_inline_string_ref_loop",
+	"3 6\n",
+	{ raw: true },
+);
 
 test("a heap string argument is still freed once after the splice (audit)", async () => {
 	const built = build_main(
@@ -161,8 +166,9 @@ func pad = (int n, out string) {
 	});
 });
 
-test("behavioral: spliced bump_space advances the caller's position (both backends)", async () => {
-	const input = `
+batch.test(
+	"behavioral: spliced bump_space advances the caller's position (both backends)",
+	`
 import System
 ${bump_space}
 pub func main = () {
@@ -181,6 +187,8 @@ pub func main = () {
 	}
 	Console.write_line("\\{pos} \\{moved}")
 }
-`;
-	await build_and_check_output(input, "free_inline_string_ref", "3 1\n", true);
-});
+`,
+	"free_inline_string_ref",
+	"3 1\n",
+	{ raw: true },
+);

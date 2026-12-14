@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("map_get_ptr");
 
 // `Map.get_ptr` — the VALUE SLOT BORROW (PERF_PLAN item 4, the has+get
 // fusion). One probe returns the mapped slot's address (`Buffer.slot_ptr`
@@ -19,8 +21,9 @@ import parse_with_imports, { parse_program } from "./parse_with_imports";
 // with the leak auditor on.
 
 describe("Map element borrow (runtime, both backends)", () => {
-	test("ref binding aliases the slot: a write through it is visible to get", async () => {
-		const input = `
+	batch.test(
+		"ref binding aliases the slot: a write through it is visible to get",
+		`
 import System
 
 pub func main = (Init init) {
@@ -31,12 +34,15 @@ pub func main = (Init init) {
 	v = 10
 	Console.write("\\{m.get("a")} \\{m.get("b")}")
 }
-`;
-		await build_and_check_output(input, "map_elem_borrow_alias", "10 2", true);
-	});
+`,
+		"map_elem_borrow_alias",
+		"10 2",
+		{ raw: true },
+	);
 
-	test("compound assignment writes through the borrow", async () => {
-		const input = `
+	batch.test(
+		"compound assignment writes through the borrow",
+		`
 import System
 
 pub func main = (Init init) {
@@ -46,18 +52,21 @@ pub func main = (Init init) {
 	v += 5
 	Console.write("\\{m.get("a")}")
 }
-`;
-		await build_and_check_output(input, "map_elem_borrow_compound", "6", true);
-	});
+`,
+		"map_elem_borrow_compound",
+		"6",
+		{ raw: true },
+	);
 
-	test("struct value: the borrow skips the per-read deep copy", async () => {
-		// A Map<int, Holder> whose value owns a List: an owning read
-		// (`get_or_panic` bound to a var) deep-copies the container on every
-		// lookup; the ref binding aliases the slot, so a write through the
-		// borrow is the slot's own state and no copy is made. Reads go
-		// through `at_or` (contract-free) so the bounds verifier is not the
-		// thing under test.
-		const input = `
+	// A Map<int, Holder> whose value owns a List: an owning read
+	// (`get_or_panic` bound to a var) deep-copies the container on every
+	// lookup; the ref binding aliases the slot, so a write through the
+	// borrow is the slot's own state and no copy is made. Reads go
+	// through `at_or` (contract-free) so the bounds verifier is not the
+	// thing under test.
+	batch.test(
+		"struct value: the borrow skips the per-read deep copy",
+		`
 import System
 
 mv struct Holder {
@@ -74,12 +83,16 @@ pub func main = (Init init) {
 	var Holder copy = m.get_or_panic(5).copy()
 	Console.write("\\{copy.vals.at_or(0, -1)} \\{copy.vals.at_or(1, -1)} \\{copy.vals.length}")
 }
-`;
-		await build_and_check_output(input, "map_elem_borrow_struct_value", "7 9 2", true);
-	});
+`,
+		"map_elem_borrow_struct_value",
+		"7 9 2",
+		{ raw: true },
+	);
 
-	test("read-only alias: reads see the live slot without copying", async () => {
-		const input = `
+	// sum = 2 * (0+1+...+99) = 9900.
+	batch.test(
+		"read-only alias: reads see the live slot without copying",
+		`
 import System
 
 pub func main = (Init init) {
@@ -96,18 +109,20 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{sum}")
 }
-`;
-		// sum = 2 * (0+1+...+99) = 9900.
-		await build_and_check_output(input, "map_elem_borrow_readonly", "9900", true);
-	});
+`,
+		"map_elem_borrow_readonly",
+		"9900",
+		{ raw: true },
+	);
 
-	test("string value: the borrow aliases the slot, a write through it is visible to get", async () => {
-		// The slot-store gap, closed: a `ref string` value borrow binds the
-		// Map's own value slot (`get_ptr`), so a write through it replaces the
-		// slot's pair (temp-first, displaced pair reclaimed — the slot owns
-		// its element). The alias read sees the live value and `get` sees the
-		// write.
-		const input = `
+	// The slot-store gap, closed: a `ref string` value borrow binds the
+	// Map's own value slot (`get_ptr`), so a write through it replaces the
+	// slot's pair (temp-first, displaced pair reclaimed — the slot owns
+	// its element). The alias read sees the live value and `get` sees the
+	// write.
+	batch.test(
+		"string value: the borrow aliases the slot, a write through it is visible to get",
+		`
 import System
 
 pub func main = (Init init) {
@@ -121,20 +136,18 @@ pub func main = (Init init) {
 	Console.write(" ")
 	Console.write(m.get_or(1, "?"))
 }
-`;
-		await build_and_check_output(
-			input,
-			"map_elem_borrow_string_store",
-			"one one-uno one-uno",
-			true,
-		);
-	});
+`,
+		"map_elem_borrow_string_store",
+		"one one-uno one-uno",
+		{ raw: true },
+	);
 
-	test("string value: a literal store through the borrow stays balanced", async () => {
-		// The literal RHS is non-heap (rodata/adopted bytes), so the store must
-		// strdup it into the slot — twice over, to prove the displaced free
-		// keeps the slot's ownership invariant (audit on: every pair balances).
-		const input = `
+	// The literal RHS is non-heap (rodata/adopted bytes), so the store must
+	// strdup it into the slot — twice over, to prove the displaced free
+	// keeps the slot's ownership invariant (audit on: every pair balances).
+	batch.test(
+		"string value: a literal store through the borrow stays balanced",
+		`
 import System
 
 pub func main = (Init init) {
@@ -149,14 +162,11 @@ pub func main = (Init init) {
 	Console.write(" ")
 	Console.write(m.get_or(1, "?"))
 }
-`;
-		await build_and_check_output(
-			input,
-			"map_elem_borrow_string_literal",
-			"first second second",
-			true,
-		);
-	});
+`,
+		"map_elem_borrow_string_literal",
+		"first second second",
+		{ raw: true },
+	);
 
 	test("a set through the map after the lookup invalidates the borrow", () => {
 		const parsed = parse_with_imports(`

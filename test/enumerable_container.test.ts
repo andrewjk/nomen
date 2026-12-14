@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("enumerable_container");
 
 // A user `Enumerable<T>` conformer (src/check/utils/enumerable.ts): its
 // `at(self, int i)` contract bounds `i` by one of its own fields, so
@@ -88,9 +90,9 @@ struct Unbounded: Enumerable<int> {
 	});
 
 	for (const arch of ["c", "aarch64"] as const) {
-		test(`for x of iterates user containers (${arch})`, async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			`for x of iterates user containers (${arch})`,
+			`import System
 ${TYPES}
 pub func main = () {
 	for o of Odds() {
@@ -116,11 +118,9 @@ pub func main = () {
 	}
 }
 `,
-				`enumerable_container_${arch}`,
-				"1 3 10 20 x y 4",
-				true,
-				{ arches: [arch], audit: true },
-			);
-		});
+			`enumerable_container_${arch}`,
+			"1 3 10 20 x y 4",
+			{ raw: true, arches: [arch], audit: true },
+		);
 	}
 });

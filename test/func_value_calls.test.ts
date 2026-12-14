@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
-import { parse_program, parse_raw } from "./parse_with_imports.ts";
+import { parse_raw } from "./parse_with_imports.ts";
 
 const batch = output_batch("func_value_calls");
 
@@ -12,8 +11,9 @@ const batch = output_batch("func_value_calls");
 // call as an indirect load + call through the stored function pointer.
 
 describe("func-typed local values", () => {
-	test("no-return signature from a user function", async () => {
-		const input = `
+	batch.test(
+		"no-return signature from a user function",
+		`
 import System
 
 func shout = (string s) {
@@ -25,14 +25,15 @@ pub func main = (Init init) {
 	f1("hey\\n")
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "funcval_no_return", "hey\ndone\n", true);
-	});
+`,
+		"funcval_no_return",
+		"hey\ndone\n",
+		{ raw: true },
+	);
 
-	test("out-returning signature dispatches with the result", async () => {
-		const input = `
+	batch.test(
+		"out-returning signature dispatches with the result",
+		`
 import System
 
 func gt3 = (int i, out bool) => i > 3
@@ -47,14 +48,13 @@ pub func main = (Init init) {
 	Console.write("n=\\{n}\\n")
 	Console.write("done\\n")
 }
-`;
-		const parsed = parse_raw(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "funcval_out_return", "big=true\nn=4\ndone\n", true);
-	});
+`,
+		"funcval_out_return",
+		"big=true\nn=4\ndone\n",
+		{ raw: true },
+	);
 
-	test("reassignment swaps the target; mismatched signature rejected", async () => {
-		// valid reassignment runs
+	{
 		const ok_input = `
 import System
 
@@ -70,11 +70,18 @@ pub func main = (Init init) {
 	Console.write("done\\n")
 }
 `;
-		expect(parse_raw(ok_input).errors).toEqual([]);
-		await build_and_check_output(ok_input, "funcval_reassign", "a=true b=false\ndone\n", true);
-
-		// mismatched signature is rejected at check time
-		const bad_input = `
+		batch.test(
+			"reassignment swaps the target; mismatched signature rejected",
+			ok_input,
+			"funcval_reassign",
+			"a=true b=false\ndone\n",
+			{ raw: true },
+		);
+		test("reassignment swaps the target; mismatched signature rejected (checks)", () => {
+			// valid reassignment runs
+			expect(parse_raw(ok_input).errors).toEqual([]);
+			// mismatched signature is rejected at check time
+			const bad_input = `
 import System
 
 func gt3 = (int i, out bool) => i > 3
@@ -86,10 +93,11 @@ pub func main = (Init init) {
 	Console.write("done\\n")
 }
 `;
-		expect(
-			parse_raw(bad_input).errors.some((e) => e.message.includes("Function signature mismatch")),
-		).toBe(true);
-	});
+			expect(
+				parse_raw(bad_input).errors.some((e) => e.message.includes("Function signature mismatch")),
+			).toBe(true);
+		});
+	}
 
 	test("an inline lambda with extra params is rejected against a zero-param func type", () => {
 		// A zero-parameter func type (`func (out string)`) carries no params
@@ -115,13 +123,13 @@ pub func main = (Init init) {
 		).toBe(true);
 	});
 
-	test("an inline lambda's inferred parameter type is stamped", async () => {
-		// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
-		// OWNS the captured `prefix` — but env disposal does not free the
-		// owned capture: every string-capturing lambda leaks 1 allocation
-		// (compiler gap, src/). Re-enable when env string disposal is fixed.
-		await build_and_check_output(
-			`
+	// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
+	// OWNS the captured `prefix` — but env disposal does not free the
+	// owned capture: every string-capturing lambda leaks 1 allocation
+	// (compiler gap, src/). Re-enable when env string disposal is fixed.
+	batch.test(
+		"an inline lambda's inferred parameter type is stamped",
+		`
 import System
 
 struct Shout {
@@ -134,41 +142,42 @@ pub func main = (Init init) {
 	Console.write_line(s.exclaim((w, out string) => prefix + w))
 }
 `,
-			"funcval_inline_lambda_inferred_param",
-			"L> x!\n",
-			true,
-		);
-	});
+		"funcval_inline_lambda_inferred_param",
+		"L> x!\n",
+		{ raw: true },
+	);
 });
 
 describe("func_ref", () => {
-	test("bare func ref -- Console.write with explicit type", async () => {
-		const input = `
+	batch.test(
+		"bare func ref -- Console.write with explicit type",
+		`
 import System
 
 pub func main = () {
     var func (string,) print = Console.write
     print("hello world\\n")
 }
-`;
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "ziglings_func_ref1", "hello world\n", true);
-	});
+`,
+		"ziglings_func_ref1",
+		"hello world\n",
+		{ raw: true },
+	);
 
-	test("bare func ref -- Console.write inferred type", async () => {
-		const input = `
+	batch.test(
+		"bare func ref -- Console.write inferred type",
+		`
 import System
 
 pub func main = () {
     var f = Console.write
     f("inferred!\\n")
 }
-`;
-		const parsed = parse_program(input);
-		expect(parsed.errors).toEqual([]);
-		await build_and_check_output(input, "ziglings_func_ref2", "inferred!\n", true);
-	});
+`,
+		"ziglings_func_ref2",
+		"inferred!\n",
+		{ raw: true },
+	);
 });
 
 describe("func_value_args", () => {
@@ -274,9 +283,13 @@ pub func main = () {
 }
 `;
 
-	test("for x of call(): call-returned arrays iterate once, freed at exit", async () => {
-		await build_and_check_output(SRC, "for_of_call", "10\n", true);
-	});
+	batch.test(
+		"for x of call(): call-returned arrays iterate once, freed at exit",
+		SRC,
+		"for_of_call",
+		"10\n",
+		{ raw: true },
+	);
 });
 
 describe("func_param_shadows_function", () => {

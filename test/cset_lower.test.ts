@@ -3,7 +3,10 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_branch_cinc_enabled } from "../src/build_aarch64/asm_branch_cinc";
 import { set_cset_lowering_enabled } from "../src/build_aarch64/cset_lower";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("cset_lower");
 
 /**
  * Branch-free comparison-assign lowering (ASM_PLAN_3 tranche B):
@@ -121,10 +124,9 @@ pub func main = () {}
 	expect(fn).toMatch(/(?:b[a-z.]+|cbn?z x\d+,) end_\d+/);
 });
 
-test("behavioral: fused flags print exact results", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: fused flags print exact results",
+	`
 import System
 
 func carries = (uint64 a, uint64 b, out uint64) {
@@ -148,8 +150,7 @@ pub func main = () {
 	Console.write("\\n")
 }
 `,
-		"cset_lower_pipeline",
-		"10\n0\n1",
-		true,
-	);
-});
+	"cset_lower_pipeline",
+	"10\n0\n1",
+	{ raw: true },
+);

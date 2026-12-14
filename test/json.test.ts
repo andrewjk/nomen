@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
@@ -9,21 +8,25 @@ import parse_with_imports from "./parse_with_imports";
 const batch = output_batch("json");
 
 describe("Json serialize/deserialize", () => {
-	test("serialize quotes a plain string", async () => {
-		const input = `
+	batch.test(
+		"serialize quotes a plain string",
+		`
 const string s = Json.serialize("hello")
 Console.write(s)
-`;
-		await build_and_check_output(input, "json_serialize_plain", '"hello"');
-	});
+`,
+		"json_serialize_plain",
+		'"hello"',
+	);
 
-	test("serialize escapes special characters", async () => {
-		const input = `
+	batch.test(
+		"serialize escapes special characters",
+		`
 const string s = Json.serialize("a\\"b\\nc")
 Console.write(s)
-`;
-		await build_and_check_output(input, "json_serialize_escape", '"a\\"b\\nc"');
-	});
+`,
+		"json_serialize_escape",
+		'"a\\"b\\nc"',
+	);
 
 	batch.test(
 		"deserialize a JSON string literal",

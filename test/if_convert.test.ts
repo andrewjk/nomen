@@ -6,6 +6,9 @@ import {
 	set_if_conversion_enabled,
 } from "../src/build_aarch64/asm_if_convert";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("if_convert");
 
 /**
  * Loop-invariant branch if-conversion inside validated cycles
@@ -404,10 +407,9 @@ test("two diamonds in one loop both convert across rounds", () => {
 	expect(out.filter((l) => l === "add x0, x17, #4").length).toBe(1);
 });
 
-test("behavioral: both select paths compute exact results on both backends", async () => {
-	const { default: build_and_check_output } = await import("./build_and_check_output");
-	await build_and_check_output(
-		`
+batch.test(
+	"behavioral: both select paths compute exact results on both backends",
+	`
 import System
 
 func pick = (int base, int other, int n, bool t) {
@@ -428,8 +430,7 @@ pub func main = (Init init) {
 	pick(10, 100, 3, false)
 }
 `,
-		"if_convert_paths",
-		"33 303 ",
-		true,
-	);
-});
+	"if_convert_paths",
+	"33 303 ",
+	{ raw: true },
+);

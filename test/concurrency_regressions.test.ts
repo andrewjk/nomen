@@ -7,7 +7,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
@@ -335,8 +334,9 @@ describe("async_loop_string_accumulate", () => {
 	// `s` promoted as an 8-byte scalar: only its ptr half round-tripped, the
 	// len half never updated, and the function returned "" (leaking every
 	// concat result). Both backends now agree with the plain-loop shapes.
-	test("string accumulation in a loop inside async", async () => {
-		const input = `import System
+	batch.test(
+		"string accumulation in a loop inside async",
+		`import System
 
 func in_async = (out string) {
 	var string s = ""
@@ -355,17 +355,20 @@ pub func main = () {
 	Console.write_line(r)
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "async_loop_string_accumulate", "yyy\ndone\n", true);
-	}, 60000);
+`,
+		"async_loop_string_accumulate",
+		"yyy\ndone\n",
+		{ raw: true, timeout: 60000 },
+	);
 
 	// A read-only outer string (never reassigned, so never force-heap) read
 	// several times in a loop inside async: the same mis-promotion — the fat
 	// pair's ptr half cached in a scalar register, the len half read from an
 	// unrelated register. Correct only when the loop promotion's declare-type
 	// lookup rejects `string` outright.
-	test("read-only outer string read repeatedly in a loop inside async", async () => {
-		const input = `import System
+	batch.test(
+		"read-only outer string read repeatedly in a loop inside async",
+		`import System
 
 func probe = (out string) {
 	var string s = "abcd"
@@ -385,12 +388,15 @@ pub func main = () {
 	Console.write_line(r)
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "async_loop_readonly_string", "abcdabcdabcd\ndone\n", true);
-	}, 60000);
+`,
+		"async_loop_readonly_string",
+		"abcdabcdabcd\ndone\n",
+		{ raw: true, timeout: 60000 },
+	);
 
-	test("string accumulation in a nested loop (control)", async () => {
-		const input = `import System
+	batch.test(
+		"string accumulation in a nested loop (control)",
+		`import System
 
 func in_nested = (out string) {
 	var string s = ""
@@ -411,9 +417,11 @@ pub func main = () {
 	Console.write_line(r)
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "nested_loop_string_accumulate", "yyyyyy\ndone\n", true);
-	}, 60000);
+`,
+		"nested_loop_string_accumulate",
+		"yyyyyy\ndone\n",
+		{ raw: true, timeout: 60000 },
+	);
 });
 
 describe("kill_kick", () => {
@@ -426,8 +434,9 @@ describe("kill_kick", () => {
 	// cancellation, and exits.
 
 	describe("cancelled parked fibers are kicked at a timed-out join", () => {
-		test("receiver parked on a channel outlives its cancelled producer", async () => {
-			const input = `import System
+		batch.test(
+			"receiver parked on a channel outlives its cancelled producer",
+			`import System
 
 func never_sends = (Channel<uint64> ch) {
 	// A well-behaved task polls cancellation; the sleep slices keep the
@@ -452,10 +461,10 @@ pub func main = () {
 	}
 	Console.write_line("survived")
 }
-`;
-			await build_and_check_output(input, "kill_kick_channel", "receiver done\nsurvived\n", true, {
-				audit: false,
-			});
-		});
+`,
+			"kill_kick_channel",
+			"receiver done\nsurvived\n",
+			{ raw: true, audit: false },
+		);
 	});
 });

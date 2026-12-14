@@ -4,7 +4,9 @@ import { eliminate_dead_cycle_moves_lines } from "../src/build_aarch64/asm_cycle
 import { global_copy_prop_lines } from "../src/build_aarch64/asm_global_copy_prop";
 import { remove_inline_rebinds_lines } from "../src/build_aarch64/asm_inline_rebind";
 import { optimize_float_forwarding_lines } from "../src/build_aarch64/asm_opt";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("asm_copy_rebind");
 
 // Copies carried across labels (asm_global_copy_prop.ts), inlined-method
 // receiver rebinding without the save (asm_inline_rebind.ts), and float
@@ -193,9 +195,9 @@ test("float forwarding -- a staged float store stores the d register", () => {
 	expect(out).not.toContain("fmov x0, d0");
 });
 
-test("copy prop and rebinding -- a map program keeps its output", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"copy prop and rebinding -- a map program keeps its output",
+	`
 struct Acc {
 	var total = 0
 	var count = 0
@@ -225,10 +227,9 @@ while j < 500; j += 1 {
 m.remove(3)
 Console.write("\\{a.total} \\{a.count} \\{sb.length()} \\{m.length} \\{m.get_or(40, -1)}")
 `,
-		"asm_copy_rebind",
-		"44850 300 300 40 491",
-	);
-});
+	"asm_copy_rebind",
+	"44850 300 300 40 491",
+);
 
 test("global copy prop -- a shifted-register operand reads the copy's source", () => {
 	const out = code(

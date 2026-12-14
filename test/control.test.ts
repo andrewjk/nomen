@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
@@ -358,8 +357,9 @@ describe("while_update_owned_return", () => {
 	// statement-drop machinery as the body path (both backends).
 
 	describe("owned return discarded in a while post-statement", () => {
-		test("mv out call in the update clause frees each result", async () => {
-			const input = `
+		batch.test(
+			"mv out call in the update clause frees each result",
+			`
 import System
 
 func step = (ref int i, mv out string) {
@@ -373,12 +373,15 @@ pub func main = (Init init) {
 	}
 	Console.write_line("done i=\\{i}")
 }
-`;
-			await build_and_check_output(input, "while_update_owned_return", "done i=3\n", true);
-		});
+`,
+			"while_update_owned_return",
+			"done i=3\n",
+			{ raw: true },
+		);
 
-		test("List.pop in the update clause frees each popped element", async () => {
-			const input = `
+		batch.test(
+			"List.pop in the update clause frees each popped element",
+			`
 import System
 
 pub func main = (Init init) {
@@ -390,9 +393,11 @@ pub func main = (Init init) {
 	}
 	Console.write_line("len=\\{l.length}")
 }
-`;
-			await build_and_check_output(input, "while_update_list_pop", "len=0\n", true);
-		});
+`,
+			"while_update_list_pop",
+			"len=0\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -407,8 +412,9 @@ describe("switch_condition_allocation", () => {
 	// build_switch_node's statement splitter hoists them ahead of the `if`.
 
 	describe("switch case condition allocations", () => {
-		test("case condition is a method call with a computed argument", async () => {
-			const input = `
+		batch.test(
+			"case condition is a method call with a computed argument",
+			`
 import System
 
 struct Span {
@@ -438,12 +444,15 @@ pub func main = (Init init) {
 	var span = probe("a<b", 0)
 	Console.write("text_end=\\{span.text_end}\\n")
 }
-`;
-			await build_and_check_output(input, "switch_condition_alloc", "text_end=0\n", true);
-		});
+`,
+			"switch_condition_alloc",
+			"text_end=0\n",
+			{ raw: true },
+		);
 
-		test("case condition temp in a plain (void) switch", async () => {
-			const input = `
+		batch.test(
+			"case condition temp in a plain (void) switch",
+			`
 import System
 
 func classify = (string tag, out int) {
@@ -462,8 +471,10 @@ func classify = (string tag, out int) {
 pub func main = (Init init) {
 	Console.write("p=\\{classify("p")} x=\\{classify("x")}\\n")
 }
-`;
-			await build_and_check_output(input, "switch_condition_alloc_void", "p=1 x=2\n", true);
-		});
+`,
+			"switch_condition_alloc_void",
+			"p=1 x=2\n",
+			{ raw: true },
+		);
 	});
 });

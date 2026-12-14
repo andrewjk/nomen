@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("nonliteral_field_defaults");
 
 // Non-literal struct field DEFAULTS (`var string a = "de" + "fault"`,
 // `var int n = answer()`) are evaluated fresh by the constructor on both
@@ -13,9 +15,9 @@ import build_and_check_output from "./build_and_check_output";
 // (never freed).
 
 describe("non-literal struct field defaults", () => {
-	test("auto-ctor evaluates the default; reassignment re-evaluates and reclaims", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"auto-ctor evaluates the default; reassignment re-evaluates and reclaims",
+		`
 import System
 
 mv struct Pair {
@@ -32,15 +34,14 @@ pub func main = (Init init) {
 	Console.write("b=\\{p.b}\\n")
 }
 `,
-			"nonliteral_default_hold",
-			"a=default\nb=x\na=default\nb=y\n",
-			true,
-		);
-	});
+		"nonliteral_default_hold",
+		"a=default\nb=x\na=default\nb=y\n",
+		{ raw: true },
+	);
 
-	test("custom #init ctor evaluates the default before the body runs", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"custom #init ctor evaluates the default before the body runs",
+		`
 import System
 
 mv struct Pair {
@@ -58,15 +59,14 @@ pub func main = (Init init) {
 	Console.write("b=\\{p.b}\\n")
 }
 `,
-			"nonliteral_default_custom_init",
-			"a=default\nb=x\n",
-			true,
-		);
-	});
+		"nonliteral_default_custom_init",
+		"a=default\nb=x\n",
+		{ raw: true },
+	);
 
-	test("override displacing the evaluated default reclaims it (return + decl)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"override displacing the evaluated default reclaims it (return + decl)",
+		`
 import System
 
 mv struct Pair {
@@ -85,15 +85,14 @@ pub func main = (Init init) {
 	Console.write("q=\\{q.a}\\{q.b}\\n")
 }
 `,
-			"nonliteral_default_override",
-			"p=overridex\nq=o2x\n",
-			true,
-		);
-	});
+		"nonliteral_default_override",
+		"p=overridex\nq=o2x\n",
+		{ raw: true },
+	);
 
-	test("override displacing the evaluated default reclaims it (reassignment)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"override displacing the evaluated default reclaims it (reassignment)",
+		`
 import System
 
 mv struct Pair {
@@ -108,15 +107,14 @@ pub func main = (Init init) {
 	Console.write("b=\\{p.b}\\n")
 }
 `,
-			"nonliteral_default_override_reassign",
-			"a=after\nb=y\n",
-			true,
-		);
-	});
+		"nonliteral_default_override_reassign",
+		"a=after\nb=y\n",
+		{ raw: true },
+	);
 
-	test("class-typed struct evaluates the default; destroy owns it", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"class-typed struct evaluates the default; destroy owns it",
+		`
 import System
 
 mv struct Box {
@@ -128,15 +126,14 @@ pub func main = (Init init) {
 	Console.write("tag=\\{b.tag}\\n")
 }
 `,
-			"nonliteral_default_class",
-			"tag=default\n",
-			true,
-		);
-	});
+		"nonliteral_default_class",
+		"tag=default\n",
+		{ raw: true },
+	);
 
-	test("non-string default expression is evaluated by the auto-ctor", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"non-string default expression is evaluated by the auto-ctor",
+		`
 import System
 
 func answer = (out int) {
@@ -154,15 +151,14 @@ pub func main = (Init init) {
 	Console.write("m=\\{c.m}\\n")
 }
 `,
-			"nonliteral_default_scalar",
-			"n=42\nm=7\n",
-			true,
-		);
-	});
+		"nonliteral_default_scalar",
+		"n=42\nm=7\n",
+		{ raw: true },
+	);
 
-	test("literal-returning default stays rodata; heap-returning default is owned", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"literal-returning default stays rodata; heap-returning default is owned",
+		`
 import System
 
 func ro = (out string) {
@@ -188,9 +184,8 @@ pub func main = (Init init) {
 	Console.write("o=\\{o.s}\\n")
 }
 `,
-			"nonliteral_default_ownership",
-			"l=static\no=fresh\n",
-			true,
-		);
-	});
+		"nonliteral_default_ownership",
+		"l=static\no=fresh\n",
+		{ raw: true },
+	);
 });

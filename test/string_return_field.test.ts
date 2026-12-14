@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports.ts";
+
+const batch = output_batch("string_return_field");
 
 // A plain `out string` body may return a field: the return copies it, and the
 // field keeps its own buffer (SPEC, "Returned Ownership"). The audit runtime
@@ -71,15 +73,13 @@ const cases: [string, string, string][] = [
 
 for (const [label, body, out] of cases) {
 	for (const arch of ["c", "aarch64"] as const) {
-		test(`${label} (${arch})`, async () => {
-			await build_and_check_output(
-				`${prelude}\npub func main = () {\n\t${body}\n}\n`,
-				`string_return_field_${label}_${arch}`,
-				out,
-				true,
-				{ arches: [arch] },
-			);
-		});
+		batch.test(
+			`${label} (${arch})`,
+			`${prelude}\npub func main = () {\n\t${body}\n}\n`,
+			`string_return_field_${label}_${arch}`,
+			out,
+			{ raw: true, arches: [arch] },
+		);
 	}
 }
 
@@ -191,15 +191,13 @@ mv struct Pet {
 		for (const [label, body, out] of cases) {
 			const slug = label.replaceAll(" ", "_");
 			for (const arch of ["c", "aarch64"] as const) {
-				test(`${label} (${arch})`, async () => {
-					await build_and_check_output(
-						`${prelude}\npub func main = () {\n\t${body}\n}\n`,
-						`string_return_literal_${slug}_${arch}`,
-						out,
-						true,
-						{ arches: [arch] },
-					);
-				});
+				batch.test(
+					`${label} (${arch})`,
+					`${prelude}\npub func main = () {\n\t${body}\n}\n`,
+					`string_return_literal_${slug}_${arch}`,
+					out,
+					{ raw: true, arches: [arch] },
+				);
 			}
 		}
 	});

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
+
+const batch = output_batch("returned_field");
 
 // A no-argument method whose `out` contract says which field it returns
 // (`length = (self, out int: out == self.count)`) reads as that field path
@@ -80,9 +82,9 @@ struct Pen {
 });
 
 for (const arch of ["c", "aarch64"] as const) {
-	test(`index loops over length() run (${arch})`, async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		`index loops over length() run (${arch})`,
+		`
 import System
 pub func main = () {
 	var ll = LinkedList<int>()
@@ -98,12 +100,10 @@ pub func main = () {
 	}
 }
 `,
-			`returned_field_${arch}`,
-			"4 5 6",
-			true,
-			{ arches: [arch], audit: true },
-		);
-	});
+		`returned_field_${arch}`,
+		"4 5 6",
+		{ raw: true, arches: [arch], audit: true },
+	);
 }
 
 describe("returned_array_ownership", () => {
@@ -168,19 +168,17 @@ mv struct Holder {
 	describe("returned array ownership", () => {
 		for (const arch of ["c", "aarch64"] as const) {
 			for (const [name, body, expected] of cases) {
-				test(`${name} (${arch})`, async () => {
-					await build_and_check_output(
-						`${PRELUDE}
+				batch.test(
+					`${name} (${arch})`,
+					`${PRELUDE}
 pub func main = () {
 	${body}
 }
 `,
-						`returned_array_ownership_${name}_${arch}`,
-						expected,
-						true,
-						{ arches: [arch], audit: true },
-					);
-				});
+					`returned_array_ownership_${name}_${arch}`,
+					expected,
+					{ raw: true, arches: [arch], audit: true },
+				);
 			}
 		}
 	});

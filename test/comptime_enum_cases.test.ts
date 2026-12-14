@@ -1,15 +1,17 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("comptime_enum_cases");
 
 // Stage-6 iterable: enum cases. Two halves — `META.info(E).cases` as a
 // `#for` iterable (generate per-case members anywhere), and `#for` inside
 // an enum body generating the enum's own cases (`case #{c.name}`).
 
-test("enum cases iterate at file scope — one generated function per case", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"enum cases iterate at file scope — one generated function per case",
+	`
 import System
 
 pub enum Shape {
@@ -28,16 +30,14 @@ pub func main = () {
 	Console.write_line(describe_square())
 }
 `,
-		"comptime_enum_cases",
-		"shape: circle\nshape: square\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_enum_cases",
+	"shape: circle\nshape: square\n",
+	{ raw: true, js: true },
+);
 
-test("an enum body generates cases from another enum plus an #if-selected case", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"an enum body generates cases from another enum plus an #if-selected case",
+	`
 import System
 
 pub enum Shape {
@@ -66,16 +66,14 @@ pub func main = () {
 	Console.write_line("\\{a == b}")
 }
 `,
-		"comptime_enum_generate",
-		"circle\nfalse\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_enum_generate",
+	"circle\nfalse\n",
+	{ raw: true, js: true },
+);
 
-test("cases iterate over another enum's cases inside an enum body", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"cases iterate over another enum's cases inside an enum body",
+	`
 import System
 
 pub enum Source {
@@ -97,12 +95,10 @@ pub func main = () {
 	}
 }
 `,
-		"comptime_enum_copy",
-		"b\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_enum_copy",
+	"b\n",
+	{ raw: true, js: true },
+);
 
 test(".cases over a non-enum errors", () => {
 	const errors = compile_module(`
@@ -155,9 +151,9 @@ test("a case outside an enum body is a loud error", () => {
 	).toBe(true);
 });
 
-test("declaration generation: an enum per table entry", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"declaration generation: an enum per table entry",
+	`
 import System
 
 #for w of ["x", "y"] {
@@ -186,12 +182,10 @@ pub func main = () {
 	Console.write_line(read_y(E_y.off))
 }
 `,
-		"comptime_enum_decl",
-		"x:7\ny:off\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_enum_decl",
+	"x:7\ny:off\n",
+	{ raw: true, js: true },
+);
 
 test("a generated enum's body folds target-selected cases", () => {
 	const body = `

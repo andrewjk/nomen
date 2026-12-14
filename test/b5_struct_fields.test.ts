@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
 import test_error from "./test_error";
@@ -242,14 +241,15 @@ Console.write_line("done")
 		"Rex\nmoved\ndone\n",
 	);
 
-	test("a METHOD taking a mv struct param reclaims it (runtime, both backends)", async () => {
-		// The method path registered the mv param's save slot but never
-		// seeded its heap-string records (and missed the string-only owning
-		// gate), so the free-function shape reclaimed the param's fields
-		// while the method shape leaked them on aarch64. Audit on: the
-		// callee's teardown releases the param's string exactly once on both
-		// backends.
-		const input = `
+	// The method path registered the mv param's save slot but never
+	// seeded its heap-string records (and missed the string-only owning
+	// gate), so the free-function shape reclaimed the param's fields
+	// while the method shape leaked them on aarch64. Audit on: the
+	// callee's teardown releases the param's string exactly once on both
+	// backends.
+	batch.test(
+		"a METHOD taking a mv struct param reclaims it (runtime, both backends)",
+		`
 import System
 
 mv struct Rec {
@@ -278,9 +278,11 @@ pub func main = (Init init) {
 	}
 	Console.write("\\{acc}")
 }
-`;
-		await build_and_check_output(input, "b5_method_move_param", "406", true);
-	});
+`,
+		"b5_method_move_param",
+		"406",
+		{ raw: true },
+	);
 });
 
 describe("B5: verifier errors", () => {

@@ -1,7 +1,9 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("mv_element_read_copy");
 
 // Reading an element of an array of `mv` structs (`const s = a.at(0)`, a
 // chained `a.at(0).m.get_or(...)`, `s = a.at(1)`, `return xs.at(0)`) used
@@ -17,9 +19,9 @@ const S = `mv struct S {
 	mv Map<string, int> m
 }`;
 
-test("binding an array element .copy()", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"binding an array element .copy()",
+	`import System
 
 ${S}
 
@@ -32,16 +34,14 @@ pub func main = () {
 	Console.write_line("\\{s.m.get_or("b", 0)} \\{a.at(0).m.get_or("b", 0)} \\{a.at(1).m.get_or("a", 0)}")
 }
 `,
-		"mv_element_read_stack",
-		"2 0 1\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_read_stack",
+	"2 0 1\n",
+	{ raw: true, js: true },
+);
 
-test("binding a heap Array element .copy()", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"binding a heap Array element .copy()",
+	`import System
 
 ${S}
 
@@ -53,16 +53,14 @@ pub func main = () {
 	Console.write_line("\\{s.m.get_or("a", 0)} \\{b.at(0).m.get_or("a", 0)}")
 }
 `,
-		"mv_element_read_heap",
-		"1 1\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_read_heap",
+	"1 1\n",
+	{ raw: true, js: true },
+);
 
-test("binding a List element .copy() before a later push", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"binding a List element .copy() before a later push",
+	`import System
 
 ${S}
 
@@ -76,16 +74,14 @@ pub func main = () {
 	Console.write_line("\\{s.m.get_or("a", 0)} \\{l.length}")
 }
 `,
-		"mv_element_read_list",
-		"1 2\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_read_list",
+	"1 2\n",
+	{ raw: true, js: true },
+);
 
-test("assigning an array element .copy()", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"assigning an array element .copy()",
+	`import System
 
 ${S}
 
@@ -98,16 +94,14 @@ pub func main = () {
 	Console.write_line("\\{s.m.get_or("a", 0)}")
 }
 `,
-		"mv_element_read_assign",
-		"1\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_read_assign",
+	"1\n",
+	{ raw: true, js: true },
+);
 
-test("returning an array element .copy()", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"returning an array element .copy()",
+	`import System
 
 ${S}
 
@@ -123,16 +117,14 @@ pub func main = () {
 	Console.write_line("\\{s.m.get_or("a", 0)}")
 }
 `,
-		"mv_element_read_return",
-		"1\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_read_return",
+	"1\n",
+	{ raw: true, js: true },
+);
 
-test("List and Map element .copy() reads on every target", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"List and Map element .copy() reads on every target",
+	`import System
 
 mv struct S {
 	mv Map<string, int> m
@@ -156,12 +148,10 @@ pub func main = () {
 	Console.write_line("\\{s.m.get_or("b", 0)} \\{l.at(0).m.get_or("b", 0)} \\{l.at(0).n} \\{mm.get_or_panic("k").n}")
 }
 `,
-		"mv_element_read_containers",
-		"2 0 1 1\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_read_containers",
+	"2 0 1 1\n",
+	{ raw: true, js: true },
+);
 
 const COPY_ERROR = "cannot copy 'S' out of an array by value — it owns heap resources; use .copy()";
 
@@ -219,9 +209,9 @@ pub func main = () {
 // A chained read through an element borrows the slot: `a.at(0).m.copy()`
 // copies only the Map, `a.at(0).m.get_or(...)` copies nothing, and a write
 // through the chain lands in the array.
-test("chained reads through an array element borrow it", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"chained reads through an array element borrow it",
+	`import System
 
 mv struct S {
 	mv Map<string, int> m
@@ -244,20 +234,18 @@ pub func main = () {
 	Console.write_line("\\{h.at(1).m.get_or("a", 0)} \\{h.at(1).m.copy().length} \\{h.at(0).copy().n}")
 }
 `,
-		"mv_element_chain_borrow",
-		"1 1 2 2 2\n1 1 3\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_element_chain_borrow",
+	"1 1 2 2 2\n1 1 3\n",
+	{ raw: true, js: true },
+);
 
 // An `Array<S>` FIELD read (`h.items` passed as an argument):
 // aarch64 took the field's ADDRESS as if it were an embedded `S` (the
 // array type is named by its element), so the callee read garbage. C and
 // JS were right; a local `Array<S>` always worked.
-test("an Array<S> field passed as an argument", async () => {
-	await build_and_check_output(
-		`import System
+batch.test(
+	"an Array<S> field passed as an argument",
+	`import System
 
 mv struct S {
 	mv Map<string, int> m
@@ -289,9 +277,7 @@ pub func main = () {
 	Console.write_line("\\{whole(h.items)} \\{through(h)} \\{through_ref(ref h)}")
 }
 `,
-		"mv_array_field_argument",
-		"3 2 2\n",
-		true,
-		{ js: true, audit: true },
-	);
-});
+	"mv_array_field_argument",
+	"3 2 2\n",
+	{ raw: true, js: true },
+);

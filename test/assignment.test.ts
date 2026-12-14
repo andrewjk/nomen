@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -307,8 +306,9 @@ describe("field = mv local (value-struct field ownership transfer)", () => {
 	// The plain store shallow-copies the struct, so the source local's
 	// scope-exit destroy used to free the buffer the field points at
 	// (dangling field, use-after-free at first read).
-	test("C + aarch64 keep the field's buffer alive", async () => {
-		const input = `
+	batch.test(
+		"C + aarch64 keep the field's buffer alive",
+		`
 import System
 
 pub mv struct Node {
@@ -323,9 +323,9 @@ pub func main = (Init init) {
 	n.children = mv buf
 	Console.write("\\{n.children.length} \\{n.children.at_or_panic(1)}")
 }
-`;
-		await build_and_check_output(input, "field_move_local_transfer", "2 8", true, {
-			audit: true,
-		});
-	});
+`,
+		"field_move_local_transfer",
+		"2 8",
+		{ raw: true },
+	);
 });

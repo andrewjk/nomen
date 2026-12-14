@@ -1,6 +1,6 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("match_arm_exit");
 
 // Leaving a match arm early (return/break/continue) over a call scrutinee:
 // the arm's payload in the match-owned temp and the arm's own locals are
@@ -19,10 +19,10 @@ func fetch = (int u, out Fetch) {
 	return Fetch.ok("body\\{u}")
 }
 `;
-test("returning the binding itself transfers the payload", async () => {
-	await build_and_check_output(
-		pre +
-			`
+batch.test(
+	"returning the binding itself transfers the payload",
+	pre +
+		`
 func body = (int u, out string) {
 	match fetch(u) {
 		case .ok(v) { return v }
@@ -39,16 +39,14 @@ func shout = (int u, out string) {
 }
 Console.write_line(body(3))
 `,
-		"match_arm_exit_d",
-		"body3\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("returning an expression over the binding", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_d",
+	"body3\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"returning an expression over the binding",
+	pre +
+		`
 func shout = (int u, out string) {
 	match fetch(u) {
 		case .ok(v) { return v + "!" }
@@ -58,16 +56,14 @@ func shout = (int u, out string) {
 }
 Console.write_line(shout(4))
 `,
-		"match_arm_exit_d2",
-		"body4!\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("break and continue out of an arm in a loop", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_d2",
+	"body4!\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"break and continue out of an arm in a loop",
+	pre +
+		`
 var n = 0
 for i of 0..12 {
 	match fetch(i) {
@@ -82,16 +78,14 @@ for i of 0..12 {
 }
 Console.write_line("\\{n}")
 `,
-		"match_arm_exit_e",
-		"9\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("return inside a value-match block arm returns from the function", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_e",
+	"9\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"return inside a value-match block arm returns from the function",
+	pre +
+		`
 func len = (int u, out int) {
 	const n = match fetch(u) {
 		case .ok(v) -> v.length
@@ -103,16 +97,14 @@ func len = (int u, out int) {
 }
 Console.write_line("\\{len(3)} \\{len(0)}")
 `,
-		"match_arm_exit_f",
-		"50 -1\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("return inside a string-join branch", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_f",
+	"50 -1\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"return inside a string-join branch",
+	pre +
+		`
 func label = (int n, out string) {
 	const s = if n == 0 {
 		return "zero"
@@ -123,16 +115,14 @@ func label = (int n, out string) {
 }
 Console.write_line(label(0) + " " + label(4))
 `,
-		"match_arm_exit_g",
-		"zero n4!\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("a return in an arm over a call scrutinee frees its payload", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_g",
+	"zero n4!\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"a return in an arm over a call scrutinee frees its payload",
+	pre +
+		`
 func size = (int u, out int) {
 	match fetch(u) {
 		case .ok(v) { return v.length }
@@ -142,16 +132,14 @@ func size = (int u, out int) {
 }
 Console.write_line("\\{size(3)} \\{size(0)}")
 `,
-		"match_arm_exit_a",
-		"5 -1\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("a return frees the arm's own locals", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_a",
+	"5 -1\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"a return frees the arm's own locals",
+	pre +
+		`
 func size = (int u, out int) {
 	const r = fetch(u)
 	match r {
@@ -165,16 +153,14 @@ func size = (int u, out int) {
 }
 Console.write_line("\\{size(3)} \\{size(0)}")
 `,
-		"match_arm_exit_b",
-		"6 -1\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
-test("a payload moved out in a fall-through arm", async () => {
-	await build_and_check_output(
-		pre +
-			`
+	"match_arm_exit_b",
+	"6 -1\n",
+	{ audit: true, js: true },
+);
+batch.test(
+	"a payload moved out in a fall-through arm",
+	pre +
+		`
 func take = (int u, out string) {
 	var p = fetch(u)
 	var res = "none"
@@ -189,18 +175,17 @@ func take = (int u, out string) {
 }
 Console.write_line(take(3) + " " + take(0))
 `,
-		"match_arm_exit_c",
-		"body3 failed\n",
-		false,
-		{ audit: true, js: true },
-	);
-});
+	"match_arm_exit_c",
+	"body3 failed\n",
+	{ audit: true, js: true },
+);
 
 // A `case .ok(res)` binding of an mv-struct payload borrows the matched
 // value: an early return out of the arm (a call or a named scrutinee) frees
 // the payload once, through the value (aarch64 also destroyed the binding).
-test("returning from an arm frees a struct payload once", async () => {
-	const input = `
+batch.test(
+	"returning from an arm frees a struct payload once",
+	`
 mv struct Out {
 	mv string stdout
 	mv string stderr
@@ -253,24 +238,18 @@ func whole = (int n, mv out Out) {
 
 const w = whole(3)
 Console.write("\\{first(1)} \\{first(9)} \\{named(2)} \\{named(8)} \\{w.stdout.trim()} \\{whole(7).stdout}")
-`;
-	await build_and_check_output(
-		input,
-		"match_arm_return_struct_payload",
-		"hi1 - e - hi3 none",
-		false,
-		{
-			audit: true,
-			js: true,
-		},
-	);
-});
+`,
+	"match_arm_return_struct_payload",
+	"hi1 - e - hi3 none",
+	{ js: true },
+);
 
 // Returning from an arm of a match on an mv `Result` local inside a loop
 // freed the payload twice on aarch64 (audit: stale frees). distilled-nomen
 // worked around it by assigning in the arms and returning after the match.
-test("match_arm_return_in_loop", async () => {
-	const input = `
+batch.test(
+	"match_arm_return_in_loop",
+	`
 mv struct Value {
 	mv text = ""
 	mv items = List<string>()
@@ -328,9 +307,8 @@ match call() {
 	case .ok(v) -> Console.write(v.text + " \\{v.items.length}")
 	case .fail(_) -> Console.write("failed")
 }
-`;
-	await build_and_check_output(input, "match_arm_return_in_loop", "ok 2 1", false, {
-		audit: true,
-		js: true,
-	});
-});
+`,
+	"match_arm_return_in_loop",
+	"ok 2 1",
+	{ js: true },
+);

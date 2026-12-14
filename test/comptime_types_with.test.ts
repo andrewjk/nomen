@@ -1,16 +1,18 @@
 import { expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("comptime_types_with");
 
 // Stage-6 iterable: attribute-collected type sets — `META.types_with("x")`
 // iterates every non-generic struct carrying the attribute, in
 // registration order. The binding is a TYPE: `.name` folds to the type
 // name, `META.info(#t)` reflects over it, and `#{t.name}` splices names.
 
-test("attribute type sets generate per-type members, composed with field reflection", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"attribute type sets generate per-type members, composed with field reflection",
+	`
 import System
 
 @entity
@@ -47,12 +49,10 @@ pub func main = () {
 	Console.write_line(kind_Order())
 }
 `,
-		"comptime_types_with",
-		"name,age,\nid,\nOrder\n",
-		true,
-		{ js: true },
-	);
-});
+	"comptime_types_with",
+	"name,age,\nid,\nOrder\n",
+	{ raw: true, js: true },
+);
 
 test("types_with takes an attribute name string", () => {
 	const errors = compile_module(`

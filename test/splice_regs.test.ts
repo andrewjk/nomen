@@ -2,8 +2,10 @@ import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { rehome_splice_registers } from "../src/build_aarch64/asm_splice_regs";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("splice_regs");
 
 // Inline splices park self and params in x19–x22 behind push/pop pairs.
 // rehome_splice_registers (asm_splice_regs.ts) moves a call-free,
@@ -151,8 +153,9 @@ Console.write("\\{total}")
 	expect(result.code).not.toContain("bl Map_int_int_get_or");
 });
 
-test("behavioral: spliced map lookups and removals (both backends)", async () => {
-	const input = `
+batch.test(
+	"behavioral: spliced map lookups and removals (both backends)",
+	`
 var m = Map<int, int>()
 var i = 0
 while i < 500; i += 1 {
@@ -168,9 +171,10 @@ while k < 4000; k += 1 {
 	total += m.get_or(k, 1)
 }
 Console.write("\\{m.length} \\{total}")
-`;
-	await build_and_check_output(input, "splice_regs_map", "333 86834");
-});
+`,
+	"splice_regs_map",
+	"333 86834",
+);
 
 test("a region whose spares are all named elsewhere takes one dead at its start", () => {
 	// Every spare appears somewhere in the function; x15–x6 are live across

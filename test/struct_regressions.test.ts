@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
@@ -20,11 +19,8 @@ describe("struct_copy_snapshot", () => {
 	// synthesized `copy` method, so that spelling never compiled. The paths
 	// below cover the same contract through the copies that DO exist.)
 	describe("struct copy word count", () => {
-		test(
-			"value copy of a struct with a 2-word nested field is independent",
-			{ timeout: 300000 },
-			async () => {
-				const input = `
+		{
+			const input = `
 import System
 
 struct Inner {
@@ -46,26 +42,28 @@ pub func main = (Init init) {
 	Console.write_line("\\{o2.inner.a}")
 }
 `;
+			batch.test(
+				"value copy of a struct with a 2-word nested field is independent",
+				input,
+				"struct_copy_independent",
+				"5\n9",
+				{ raw: true, audit: false, timeout: 300000 },
+			);
+			test("value copy of a struct with a 2-word nested field is independent (checks)", () => {
 				const parsed = parse_raw(input);
 				expect(parsed.errors).toEqual([]);
 				// o1 untouched → 5; the copy mutated → 9 (a shared-tail under-copy
 				// reads 9 for both).
-				await build_and_check_output(input, "struct_copy_independent", "5\n9", true, {
-					audit: false,
-				});
-			},
-		);
+			});
+		}
 
 		// The on_click storage shape: a mono List whose element is a 2-word mv
 		// struct { uint64 handle, func () action }, assigned in a custom #init,
 		// pushed, drained, popped, and torn down under the auditor (a fields-
 		// counted copy leaves the cap/count word garbage → SIGABRT in the
 		// element-destroy walk).
-		test(
-			"mono List of 2-word mv elements survives assign/push/drain/pop/teardown",
-			{ timeout: 300000 },
-			async () => {
-				const input = `
+		{
+			const input = `
 import System
 
 mv struct Binding {
@@ -117,19 +115,18 @@ pub func main = (Init init) {
 	Console.write_line("\\{s.list.length}")
 }
 `;
+			batch.test(
+				"mono List of 2-word mv elements survives assign/push/drain/pop/teardown",
+				input,
+				"struct_copy_binding_list",
+				"one\ntwo\n2\ntwo\n1",
+				{ raw: true, audit: true, timeout: 300000 },
+			);
+			test("mono List of 2-word mv elements survives assign/push/drain/pop/teardown (checks)", () => {
 				const parsed = parse_raw(input);
 				expect(parsed.errors).toEqual([]);
-				await build_and_check_output(
-					input,
-					"struct_copy_binding_list",
-					"one\ntwo\n2\ntwo\n1",
-					true,
-					{
-						audit: true,
-					},
-				);
-			},
-		);
+			});
+		}
 	});
 });
 

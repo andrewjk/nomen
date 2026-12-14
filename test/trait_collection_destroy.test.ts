@@ -94,8 +94,12 @@ Console.write("done")
 		"done",
 	);
 
-	test("List<Speaker> with multiple conforming classes dispatches each", async () => {
-		const input = `
+	// Both Dog_destroy and Cat_destroy dispatch through the Speaker vtable
+	// destroy slot. Order matches insertion order (the buffer is walked
+	// front-to-back on destroy).
+	batch.test(
+		"List<Speaker> with multiple conforming classes dispatches each",
+		`
 trait Speaker { func speak = (self, out string) }
 mv struct Dog : Speaker {
 	mv string name
@@ -118,10 +122,8 @@ if true {
 	pets.push(mv Cat("Tom"))
 }
 Console.write(" done")
-`;
-		// Both Dog_destroy and Cat_destroy dispatch through the Speaker vtable
-		// destroy slot. Order matches insertion order (the buffer is walked
-		// front-to-back on destroy).
-		await build_and_check_output(input, "cb_trait_multi", "dog Rexcat Tom done");
-	});
+`,
+		"cb_trait_multi",
+		"dog Rexcat Tom done",
+	);
 });

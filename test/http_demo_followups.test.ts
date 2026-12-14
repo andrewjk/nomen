@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_program from "./parse_with_imports";
 
@@ -37,9 +36,10 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	test("for-of over init.args sees the program name and empty unused slots", async () => {
-		// The slots past argc were uninitialized stack on both backends.
-		const input = `import System
+	// The slots past argc were uninitialized stack on both backends.
+	batch.test(
+		"for-of over init.args sees the program name and empty unused slots",
+		`import System
 
 pub func main = (Init init) {
 	var i = 0
@@ -52,9 +52,11 @@ pub func main = (Init init) {
 	}
 	Console.write_line("\\{init.argc} \\{i} \\{empty} \\{init.args.at(0).length > 0}")
 }
-`;
-		await build_and_check_output(input, "init_args_for_of", "1 16 15 true\n", true);
-	});
+`,
+		"init_args_for_of",
+		"1 16 15 true\n",
+		{ raw: true },
+	);
 
 	// The consumed scan counted \`ref h\` as an ownership escape, so the
 	// teardown was skipped and the value leaked.

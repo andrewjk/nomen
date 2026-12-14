@@ -6,7 +6,7 @@ import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
-import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports.ts";
+import parse_with_imports, { parse_program } from "./parse_with_imports.ts";
 
 const batch = output_batch("constraints");
 
@@ -981,8 +981,9 @@ describe("constraint_proofs", () => {
 	// and an alias to the full path.
 
 	describe("constraint verification: literals and length arithmetic", () => {
-		test("slice on a string literal verifies against the literal length", async () => {
-			const input = `
+		batch.test(
+			"slice on a string literal verifies against the literal length",
+			`
 import System
 
 pub func main = (Init init) {
@@ -990,14 +991,15 @@ pub func main = (Init init) {
 	Console.write("\\{mid}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(input, "constraint_literal_slice", "bc\ndone\n", true);
-		});
+`,
+			"constraint_literal_slice",
+			"bc\ndone\n",
+			{ raw: true },
+		);
 
-		test("at(length - 1) under a length guard verifies", async () => {
-			const input = `
+		batch.test(
+			"at(length - 1) under a length guard verifies",
+			`
 import System
 
 pub func main = (Init init) {
@@ -1012,16 +1014,11 @@ pub func main = (Init init) {
 	Console.write("first=\\{first}\\n")
 	Console.write("done\\n")
 }
-`;
-			const parsed = parse_raw(input);
-			expect(parsed.errors).toEqual([]);
-			await build_and_check_output(
-				input,
-				"constraint_last_element",
-				"last=20\nfirst=10\ndone\n",
-				true,
-			);
-		});
+`,
+			"constraint_last_element",
+			"last=20\nfirst=10\ndone\n",
+			{ raw: true },
+		);
 	});
 });
 

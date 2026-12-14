@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("json_parse_bulk");
 
 // PERF_PLAN item 17 (minor batch): the JSON string scanner appended one byte
 // per loop iteration (`sb.append_char(s.at(i))` — a builder capacity check +
@@ -45,17 +47,16 @@ Console.write("\\n")
 `;
 
 describe("JSON string/number parse bulk appends", () => {
-	test("plain runs, every escape case, and number runs round-trip", async () => {
-		// 50 plain bytes → one bulk append (stringify adds the quotes: 52);
-		// escapes decode to a<TAB>b"c\d, and the unknown `\q` keeps `q`
-		// verbatim (stringify re-escapes them: a\tb\"c\\dq); the number run
-		// is copied in one append.
-		await build_and_check_output(
-			PROGRAM,
-			"json_parse_bulk",
-			"len=52 first=0 last=9\n97 92 116 98 92 34 99 92 92 100 113 \n[-12.5e+3,7]\n",
-		);
-	});
+	// 50 plain bytes → one bulk append (stringify adds the quotes: 52);
+	// escapes decode to a<TAB>b"c\d, and the unknown `\q` keeps `q`
+	// verbatim (stringify re-escapes them: a\tb\"c\\dq); the number run
+	// is copied in one append.
+	batch.test(
+		"plain runs, every escape case, and number runs round-trip",
+		PROGRAM,
+		"json_parse_bulk",
+		"len=52 first=0 last=9\n97 92 116 98 92 34 99 92 92 100 113 \n[-12.5e+3,7]\n",
+	);
 
 	test("the aarch64 scanner bulk-appends runs instead of per-byte chars", () => {
 		const code = build_aarch64(PROGRAM);
@@ -94,11 +95,11 @@ describe("JSON string/number parse bulk appends", () => {
 		expect(num_body).not.toContain("StringBuilder");
 	});
 
-	test("typed decode copies plain strings and decodes escaped ones", async () => {
-		// Plain and empty values take the one-copy fast path; the escaped one
-		// (an escaped quote and backslash) falls back to the builder path.
-		await build_and_check_output(
-			`
+	// Plain and empty values take the one-copy fast path; the escaped one
+	// (an escaped quote and backslash) falls back to the builder path.
+	batch.test(
+		"typed decode copies plain strings and decodes escaped ones",
+		`
 mv struct Item {
 	mv a = ""
 	mv b = ""
@@ -108,8 +109,7 @@ var item = Item()
 json_decode_into("{\\"a\\": \\"plain\\", \\"b\\": \\"x\\\\\\"y\\\\\\\\z\\", \\"c\\": \\"\\"}", ref item)
 Console.write("[\\{item.a}] [\\{item.b}] [\\{item.c}]\\n")
 `,
-			"json_parse_bulk_typed",
-			'[plain] [x"y\\z] []\n',
-		);
-	});
+		"json_parse_bulk_typed",
+		'[plain] [x"y\\z] []\n',
+	);
 });

@@ -1,12 +1,6 @@
-import path from "node:path";
+import { output_batch } from "./output_batch";
 
-import { expect, test } from "vite-plus/test";
-
-import { get_library } from "../src/lib.ts";
-import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output";
-
-const system = get_library(path.resolve("core"));
+const batch = output_batch("trait_dispatch_leaks");
 
 // Regression test for an aarch64 leak surfaced by making `Container` a `class`.
 //
@@ -24,59 +18,56 @@ const system = get_library(path.resolve("core"));
 // heap flag is forced before `check_heap` anchors it. These tests hold a
 // `Container` from each factory under `audit` on both backends.
 
-test("VStack result is freed (no leak) on both backends", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"VStack result is freed (no leak) on both backends",
+	`
 var Container v = VStack(0)
 v.add(0, 0, 30, 1)
 Console.write("ok\\n")
 `,
-		"factory_vstack_leak",
-		"ok",
-	);
-});
+	"factory_vstack_leak",
+	"ok",
+);
 
-test("HStack result is freed (no leak) on both backends", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"HStack result is freed (no leak) on both backends",
+	`
 var Container v = HStack(0)
 v.add(0, 30, 0, 1)
 Console.write("ok\\n")
 `,
-		"factory_hstack_leak",
-		"ok",
-	);
-});
+	"factory_hstack_leak",
+	"ok",
+);
 
-test("Grid result is freed (no leak) on both backends", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"Grid result is freed (no leak) on both backends",
+	`
 var Container v = Grid(2, 8)
 v.add(0, 0, 30, 2)
 Console.write("ok\\n")
 `,
-		"factory_grid_leak",
-		"ok",
-	);
-});
+	"factory_grid_leak",
+	"ok",
+);
 
-test("ZStack result is freed (no leak) on both backends", async () => {
-	await build_and_check_output(
-		`
+batch.test(
+	"ZStack result is freed (no leak) on both backends",
+	`
 var Container v = ZStack()
 v.add(0, 100, 50, 1)
 Console.write("ok\\n")
 `,
-		"factory_zstack_leak",
-		"ok",
-	);
-});
+	"factory_zstack_leak",
+	"ok",
+);
 
 // A trait-dispatched `measure` on the class conformer also stays leak-free once
 // the factory result is anchored (this is the path the original report came in
 // on — calling Container.measure through the Control vtable).
-test("Container driven through the Control trait is freed (no leak)", async () => {
-	const input = `
+batch.test(
+	"Container driven through the Control trait is freed (no leak)",
+	`
 import System
 import System::Controls
 func height_of = (Control c, out int) {
@@ -92,8 +83,8 @@ pub func main = () {
 	v.add(0, 0, 40, 1)
 	Console.write(height_of(v).to_string() + "\\n")
 }
-`;
-	const parsed = parse(input, system);
-	expect(parsed.errors).toEqual([]);
-	await build_and_check_output(input, "factory_trait_dispatch_leak", "70", true);
-});
+`,
+	"factory_trait_dispatch_leak",
+	"70",
+	{ raw: true },
+);
