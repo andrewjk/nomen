@@ -1514,6 +1514,16 @@ function build_declaration(
 					!!status.heap_strings?.has(src_name)
 				) {
 					mark_heap_string(status, node.name);
+				} else if (
+					param &&
+					param.node_type !== "value" &&
+					tuple_return_owned_element(param, status)
+				) {
+					// A fresh heap element (`[1, make_str()]`): the destructure
+					// temp never frees its fields (its bindings take them over),
+					// so the binding owns this buffer — without the mark it
+					// leaked.
+					mark_heap_string(status, node.name);
 				}
 			}
 		}

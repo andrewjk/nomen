@@ -282,6 +282,31 @@ Console.write("\\{a} \\{c}")
 		"tuple_destructure_discard",
 		"10 true",
 	);
+
+	// Each element shape owns differently: a fresh call result and a
+	// concatenation are owned by the binding, a literal stays static, a
+	// moved local transfers, and a borrowed call result stays a view.
+	batch.test(
+		"destructure tuple literal string element shapes",
+		`
+func make_str = (out string) {
+	return "z" + "z"
+}
+func borrow = (string s, out string) {
+	return s
+}
+var [a, b] = [1, make_str()]
+var [c, d] = [2, "lit"]
+var s = make_str()
+var [e, f] = [3, mv s]
+var keep = make_str()
+var [g, h] = [4, borrow(keep)]
+var [i, j] = [5, "x" + make_str()]
+Console.write("\\{a} \\{b} \\{c} \\{d} \\{e} \\{f} \\{g} \\{h} \\{keep} \\{i} \\{j}")
+`,
+		"tuple_destructure_element_shapes",
+		"1 zz 2 lit 3 zz 4 zz zz 5 xzz",
+	);
 });
 
 // VARIADIC TUPLES

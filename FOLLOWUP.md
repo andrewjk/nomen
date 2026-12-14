@@ -1364,15 +1364,6 @@ needs the emitter (it knows the locals are separate); treating the update
 clause as a write in `promote_loop_locals` promoted `i` for another -1%
 on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
 
-## aarch64 leaks a fresh heap string destructured from a tuple literal
-
-`var [a, b] = [1, make_str()]` (where `make_str` returns an owned string)
-reports `LEAK: 1 allocation(s)` on aarch64; C is clean. Seen while fixing the
-C backend's view handling for literal-element bindings
-(`DeclarationNode.c_string_view_binding`). The binding `b` should own the
-call's buffer (the temp's field is cleared by the inferred transfer) and free
-it at scope exit.
-
 ## Nested foreign func compiles but miscalls
 
 A `foreign func` declared inside a function body (rather than at file scope)

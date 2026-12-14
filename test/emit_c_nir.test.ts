@@ -595,6 +595,8 @@ Console.write("\\{run_decl()}")
 	);
 });
 
+// Compiles every benchmark program (~15 s alone, past 60 s under a cold
+// full-suite run), so it carries its own budget above the global timeout.
 test("whole benchmark corpus is byte-identical through the C NIR emission path", () => {
 	const bench_dir = "bench/nomen";
 	const lib = get_library("core");
@@ -616,7 +618,7 @@ test("whole benchmark corpus is byte-identical through the C NIR emission path",
 			set_c_nir_emission_enabled(true);
 		}
 	}
-});
+}, 180_000);
 
 test("C binaries built through the NIR path run correctly", async () => {
 	// Behavioral belt-and-braces (runs BOTH backends; the C half is the one
