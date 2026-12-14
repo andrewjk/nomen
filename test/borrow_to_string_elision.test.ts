@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build, { build_needs_objc, default_platform } from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions";
 import { set_borrow_to_string_elision_enabled } from "../src/check/utils/string_mutation_scan";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
@@ -11,8 +12,14 @@ import check_output from "./check_output";
 import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
 
 // These inspect functions the test programs never call.
-beforeAll(() => set_prune_functions_enabled(false));
-afterAll(() => set_prune_functions_enabled(true));
+beforeAll(() => {
+	set_prune_functions_enabled(false);
+	set_prune_c_functions_enabled(false);
+});
+afterAll(() => {
+	set_prune_functions_enabled(true);
+	set_prune_c_functions_enabled(true);
+});
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 

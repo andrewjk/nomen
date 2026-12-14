@@ -8,14 +8,21 @@ import {
 	set_auto_calling_inline_enabled,
 	set_auto_method_inline_enabled,
 } from "../src/build_aarch64/utils/scan_inline_candidates";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
 const batch = output_batch("auto_calling_inline");
 
 // These inspect functions the test programs never call.
-beforeAll(() => set_prune_functions_enabled(false));
-afterAll(() => set_prune_functions_enabled(true));
+beforeAll(() => {
+	set_prune_functions_enabled(false);
+	set_prune_c_functions_enabled(false);
+});
+afterAll(() => {
+	set_prune_functions_enabled(true);
+	set_prune_c_functions_enabled(true);
+});
 
 /**
  * Call-bearing auto inlining (the ASM_PLAN_7 follow-up). An auto

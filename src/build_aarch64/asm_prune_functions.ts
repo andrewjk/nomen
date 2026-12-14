@@ -10,7 +10,13 @@
  *   `.p2align` or section directive. A unit whose last instruction can fall
  *   through (no `ret`, `b` or `br`) is merged with the next unit, so a
  *   fall-through edge is never cut.
- * - Everything outside function units (data, file-scope code) is a root,
+ * - A trait table in a data section (`_T_traits:` or `_T_Copyable_funcs:`
+ *   and its `.quad` words, with the `.p2align` before it) is a unit too:
+ *   a type's tables name all its methods, and its methods name the tables
+ *   (a constructor stores `_T_traits`), so as roots they kept every
+ *   method of every monomorph the build emitted — helloworld carried all
+ *   of `List<string>` that way.
+ * - Everything else outside function units (data, file-scope code) is a root,
  *   as are the units defining `main`, any label the caller marks (the
  *   program's own functions: only library code is pruned), and any name
  *   the companion C text mentions (it may call back into the assembly).
@@ -32,6 +38,16 @@ const LABEL_RE = /^([A-Za-z_.$][\w.$]*):/;
 const NAME_RE = /[A-Za-z_.$][\w.$]*/g;
 const SECTION_RE = /^\.(data|text|section|cstring|const|bss)\b/;
 const TRANSFER_RE = /^(ret|b|br)\b(?!\.)/;
+const TABLE_LABEL_RE = /^_?[\w.$]+_(?:traits|funcs):$/;
+
+/** The next non-blank line after `i`, trimmed ("" past the end). */
+function next_code(input: string[], i: number): string {
+	for (let k = i + 1; k < input.length; k++) {
+		const t = input[k].trim();
+		if (t !== "") return t;
+	}
+	return "";
+}
 
 /** Whether a line's last instruction ends control flow. */
 function ends_flow(line: string): boolean {
@@ -64,6 +80,16 @@ export function prune_unreachable_functions_lines(
 		if (sec) {
 			in_text = sec[1] === "text";
 			cur = -1;
+		} else if (!in_text) {
+			// A trait table: its `.p2align`, label and words, up to the next
+			// label, alignment or section.
+			if (t.startsWith(".p2align") && TABLE_LABEL_RE.test(next_code(input, i))) {
+				cur = unit_start.length;
+				unit_start.push(i);
+				unit_end.push(i);
+			} else if (t.startsWith(".p2align") || (LABEL_RE.test(t) && !TABLE_LABEL_RE.test(t))) {
+				cur = -1;
+			}
 		} else if (t.startsWith(".p2align") && in_text) {
 			// Fall-through from the previous unit: keep extending it.
 			let p = i - 1;

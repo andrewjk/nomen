@@ -5,6 +5,7 @@ import { coalesce_copies_lines } from "../src/build_aarch64/asm_coalesce";
 import { global_copy_prop_lines } from "../src/build_aarch64/asm_global_copy_prop";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import { set_w32_divide_enabled } from "../src/build_aarch64/build_operation_node";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions";
 import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
 
@@ -16,8 +17,14 @@ import parse_with_imports from "./parse_with_imports";
 // `(3000000005 as int32) % 7` was 2 on aarch64 and -2 on C.
 
 // These inspect functions the test programs never call.
-beforeAll(() => set_prune_functions_enabled(false));
-afterAll(() => set_prune_functions_enabled(true));
+beforeAll(() => {
+	set_prune_functions_enabled(false);
+	set_prune_c_functions_enabled(false);
+});
+afterAll(() => {
+	set_prune_functions_enabled(true);
+	set_prune_c_functions_enabled(true);
+});
 
 function build_aarch64(source: string): string {
 	const parsed = parse_with_imports(source, { arch: "aarch64" });

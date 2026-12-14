@@ -2,14 +2,21 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
 const batch = output_batch("inline_method");
 
 // These inspect functions the test programs never call.
-beforeAll(() => set_prune_functions_enabled(false));
-afterAll(() => set_prune_functions_enabled(true));
+beforeAll(() => {
+	set_prune_functions_enabled(false);
+	set_prune_c_functions_enabled(false);
+});
+afterAll(() => {
+	set_prune_functions_enabled(true);
+	set_prune_c_functions_enabled(true);
+});
 
 // General-path (non-raw) method inlining: `List.at` is `pub inline`, so
 // `list.at(i)` splices the accessor body into the caller (on top of the

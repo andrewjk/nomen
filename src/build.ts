@@ -105,6 +105,7 @@ import { reset_match_temp_counter } from "./build_c/build_match_node.ts";
 import build_c_node from "./build_c/build_node.ts";
 import { reset_ns_tmp_counter } from "./build_c/build_operation_node.ts";
 import type BuildStatus from "./build_c/BuildStatus.ts";
+import { prune_unreachable_c_functions } from "./build_c/prune_c_functions.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
@@ -1278,6 +1279,18 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				status.code = status.system_file_scope_code + status.code;
 			}
 		}
+		// Drop the library functions `main` can't reach before clang sees
+		// them (build_c/prune_c_functions.ts): at -O3 it optimizes every
+		// external definition. Whole programs only, as on aarch64.
+		if (status.emit_mode === "all" && !build_needs_objc(root, status.platform)) {
+			const roots =
+				(status.file_scope_c ?? "") +
+				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");
+			const user = user_symbols(root);
+			const is_user = (name: string): boolean =>
+				user.names.has(name) || user.prefixes.some((p) => name.startsWith(p));
+			status.code = prune_unreachable_c_functions(status.code, status.headers, roots, is_user);
+		}
 		if (options.audit) {
 			// Route the C backend through audit_runtime.c (the same runtime
 			// aarch64 uses): wrap every malloc/calloc/realloc/free/strdup so
@@ -1321,14 +1334,17 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	// aarch64: the precompiled system object holds Coroutine's static wrappers
 	// (Coroutine.yield / is_coroutine / set_cooperative), which branch into the
 	// runtime. The system object is assembly-only — it cannot define those
-	// C symbols itself — so every user companion must carry the pool + fiber
-	// runtime, whether or not this program uses concurrency.
-	if (options.arch === "aarch64") ensure_concurrency_runtime_a64(status);
-	// Same contract for the WeakHandle registry (STRUCT_PLAN_3 N3): the
-	// system object's class destroys call __nomen_weak_invalidate, so every
-	// user companion must carry the registry, whether or not this program
-	// constructs handles.
-	if (options.arch === "aarch64") ensure_weak_runtime_a64(status);
+	// C symbols itself — so every user companion of a split build must carry
+	// the pool + fiber runtime, whether or not this program uses concurrency.
+	// A whole program has no system object: the code that uses the runtime
+	// pulled it in as it was emitted, and the rest of it (about 1,300 lines
+	// of C compiled at -O3 on every build) is dead weight.
+	if (options.arch === "aarch64" && status.emit_mode === "user") {
+		ensure_concurrency_runtime_a64(status);
+		// Same contract for the WeakHandle registry (STRUCT_PLAN_3 N3): the
+		// system object's class destroys call __nomen_weak_invalidate.
+		ensure_weak_runtime_a64(status);
+	}
 
 	let companion: string | undefined;
 	// Generate the companion file when there's anything to put in it:
@@ -1578,15 +1594,19 @@ export const C_EMPTY_STRING_RUNTIME =
 	`void *(memcpy)(void *, const void *, __SIZE_TYPE__);\n` +
 	`static inline void nomen_free(void *p) {\n` +
 	`\tif (p != (void *)nomen_empty_buf && !NOMEN_IS_STATIC_LIT(p)) (free)(p);\n}\n` +
+	// A returned literal grows into a fresh buffer: copy what the section
+	// holds from it (at most n bytes; never past the section's end). The
+	// copy stays out of line: nomen_realloc is inlined at every grow site,
+	// and a malloc + memcpy at each one cost clang about 40% more time on
+	// a BigInt-sized program for a path that runs once per literal.
+	`__attribute__((noinline, cold, unused)) static void *nomen_realloc_lit(void *p, __SIZE_TYPE__ n) {\n` +
+	`\t__SIZE_TYPE__ avail = NOMEN_LIT_AVAIL(p);\n` +
+	`\tvoid *q = (malloc)(n);\n` +
+	`\tif (q) (memcpy)(q, p, n < avail ? n : avail);\n` +
+	`\treturn q;\n}\n` +
 	`static inline void *nomen_realloc(void *p, __SIZE_TYPE__ n) {\n` +
 	`\tif (p == (void *)nomen_empty_buf) return (malloc)(n);\n` +
-	// A returned literal grows into a fresh buffer: copy what the section
-	// holds from it (at most n bytes; never past the section's end).
-	`\tif (NOMEN_IS_STATIC_LIT(p)) {\n` +
-	`\t\t__SIZE_TYPE__ avail = NOMEN_LIT_AVAIL(p);\n` +
-	`\t\tvoid *q = (malloc)(n);\n` +
-	`\t\tif (q) (memcpy)(q, p, n < avail ? n : avail);\n` +
-	`\t\treturn q;\n\t}\n` +
+	`\tif (NOMEN_IS_STATIC_LIT(p)) return nomen_realloc_lit(p, n);\n` +
 	`\treturn (realloc)(p, n);\n}\n` +
 	`#endif\n`;
 

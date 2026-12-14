@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
@@ -15,8 +16,14 @@ import test_error from "./test_error";
 const batch = output_batch("traits");
 
 // These inspect functions the test programs never call.
-beforeAll(() => set_prune_functions_enabled(false));
-afterAll(() => set_prune_functions_enabled(true));
+beforeAll(() => {
+	set_prune_functions_enabled(false);
+	set_prune_c_functions_enabled(false);
+});
+afterAll(() => {
+	set_prune_functions_enabled(true);
+	set_prune_c_functions_enabled(true);
+});
 
 // BUILD
 describe("trait build", () => {

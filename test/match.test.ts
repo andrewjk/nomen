@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions.ts";
 import parse from "../src/parse.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
@@ -403,7 +404,15 @@ func main = () {
 }
 `;
 		const parsed = parse_with_imports(input);
-		const result = build(parsed.root, { arch: "c" });
+		// main folds to `return 0` (the value is constant); the enum
+		// names live in the enum's helpers, which nothing calls.
+		set_prune_c_functions_enabled(false);
+		let result;
+		try {
+			result = build(parsed.root, { arch: "c" });
+		} finally {
+			set_prune_c_functions_enabled(true);
+		}
 		expect(parsed.errors).toEqual([]);
 		expect(result.code).toContain("switch");
 		expect(result.code).toContain("Direction_north");

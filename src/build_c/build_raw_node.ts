@@ -18,6 +18,15 @@ export default function build_raw_node(node: RawNode, status: BuildStatus) {
 			// block (pool infrastructure, type defs, etc.) multiple times.
 			if (status.emitted_file_scope_blocks.has(code)) return;
 			status.emitted_file_scope_blocks.add(code);
+			// A block's `static` helpers serve the functions around them,
+			// which the whole-program prune (prune_c_functions.ts) may drop:
+			// a helper left without callers is expected, not a warning.
+			const block =
+				`#pragma GCC diagnostic push\n` +
+				`#pragma GCC diagnostic ignored "-Wunused-function"\n` +
+				`#pragma GCC diagnostic ignored "-Wunused-variable"\n` +
+				`${code}\n` +
+				`#pragma GCC diagnostic pop\n`;
 			if (status.emit_mode === "system" && c_typedef_mangling()) {
 				// A GUI system TU: the Controls library's file-scope blocks
 				// DEFINE shared globals and helpers (nomen_last_click_kind,
@@ -25,9 +34,9 @@ export default function build_raw_node(node: RawNode, status: BuildStatus) {
 				// TU linked against it, so in the header each definition would
 				// land in both objects — they go in the system TU's own code
 				// instead (spliced after its `#include "main.h"` in build.ts).
-				status.system_file_scope_code = (status.system_file_scope_code ?? "") + `${code}\n`;
+				status.system_file_scope_code = (status.system_file_scope_code ?? "") + block;
 			} else {
-				status.headers += `${code}\n`;
+				status.headers += block;
 			}
 		} else {
 			// Raw bodies see fat nomen_string params directly (there is no

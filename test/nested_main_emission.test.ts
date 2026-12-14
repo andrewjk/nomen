@@ -8,14 +8,21 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions.ts";
 import { validate_stack_balance } from "../src/build_aarch64/lift_asm.ts";
+import { set_prune_c_functions_enabled } from "../src/build_c/prune_c_functions";
 import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports.ts";
 
 const batch = output_batch("nested_main_emission");
 
 // These inspect functions the test programs never call.
-beforeAll(() => set_prune_functions_enabled(false));
-afterAll(() => set_prune_functions_enabled(true));
+beforeAll(() => {
+	set_prune_functions_enabled(false);
+	set_prune_c_functions_enabled(false);
+});
+afterAll(() => {
+	set_prune_functions_enabled(true);
+	set_prune_c_functions_enabled(true);
+});
 
 // A `main` declared inside another function body (the parse_with_imports
 // harness wrapping a pasted full program — the shape behind the retired

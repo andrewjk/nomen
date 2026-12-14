@@ -146,10 +146,14 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	// (__nomen_io_wait, waitq park/wake, …), so the system companion
 	// declares the runtime instead of defining it — exactly one copy per
 	// process, resolved against the user companion at link.
+	// A whole program (emit_mode "all") has no system object: code that uses
+	// the runtime queued it into file_scope_c as it was emitted
+	// (ensure_concurrency_runtime_a64), and a program that never does
+	// skips the ~1,300 lines of runtime C that clang would compile at -O3.
 	if (status.emit_mode === "system") {
 		out += runtime_declarations(POOL_HEADER_C + FIBER_HEADER_C);
 		out += "\n";
-	} else {
+	} else if (status.emit_mode === "user") {
 		if (!status.pool_runtime_emitted) {
 			out += POOL_HEADER_C;
 			status.pool_runtime_emitted = true;
