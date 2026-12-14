@@ -169,6 +169,11 @@ export default class FunctionCallNode extends BaseNode {
 	 * string-length companion params (`ParameterNode.hidden_len`).
 	 */
 	resolved_function?: FunctionNode;
+	/**
+	 * A string `+` chain the checker flattened into one interpolation call
+	 * (check/utils/flatten_string_concat.ts): a further `+` extends it.
+	 */
+	concat_chain?: boolean;
 	/** Set when the callee is declared `ref out T`: the result is a borrow. */
 	borrow_return?: boolean;
 	/**

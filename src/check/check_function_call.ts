@@ -76,6 +76,7 @@ import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
 import { bumps_length_by_one, conforms_to, implements_trait_method } from "./utils/indexable.ts";
 import {
+	borrow_interp_string_args,
 	build_interp_name,
 	interp_arg_rewrite,
 	is_interp_name,
@@ -2886,6 +2887,7 @@ export default function check_function_call(
 	// An all-argument string interpolation keeps the unsuffixed name (the
 	// system TU's pre-emitted arities 1..7 keep resolving). The kinds cover
 	// the ARGUMENTS (param 0 is the pattern literal).
+	if (is_interp_name(node.name)) borrow_interp_string_args(node.params, status);
 	if (interp_kinds.length === node.params.length - 1 && interp_kinds.some((k) => k !== "s")) {
 		node.name = build_interp_name(node.params.length - 1, interp_kinds);
 		// The builds emit through the resolved FunctionNode's label

@@ -154,6 +154,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.variadic_param_index = n.variadic_param_index;
 			// Format specs are plain data (no child nodes) — share the entries.
 			c.format_specs = n.format_specs?.slice();
+			c.concat_chain = n.concat_chain;
 			c.is_enum_shorthand = n.is_enum_shorthand;
 			c.is_thread_ctor = n.is_thread_ctor;
 			c.is_fiber_ctor = n.is_fiber_ctor;
@@ -210,6 +211,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.mangled_name = n.mangled_name;
 			c.owned_return = n.owned_return;
 			c.borrow_return = n.borrow_return;
+			c.borrow_to_string = n.borrow_to_string;
 			c.nullable_param_indices = n.nullable_param_indices?.slice();
 			c.view_param_indices = n.view_param_indices?.slice();
 			c.return_bounds = n.return_bounds

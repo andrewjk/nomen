@@ -2,7 +2,11 @@ import { get_built_in_type } from "../../built_in_types.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import type DeclarationNode from "../../nodes/DeclarationNode.ts";
+import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { maybe_mark_borrow_to_string_operand } from "./string_mutation_scan.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -95,4 +99,72 @@ export function interp_arg_rewrite(param: BaseNode, status: CheckStatus): Interp
 	if (info.kind === "float") return none;
 	if (info.kind !== "int") return none;
 	return { kind: info.signed ? "i" : "u", target };
+}
+
+/**
+ * A string interpolation argument that names a string (`\{name}`,
+ * `\{p.name}`) passes its bytes as they are instead of a `to_string()` copy:
+ * the helper only reads them. Runs after every argument is checked, when the
+ * checker has already bound each argument to a `_param_N` temp; a borrowed
+ * argument goes back inline (the temp is dropped), as a borrowed argument of
+ * an ordinary call stays inline. The copy stays when another argument makes
+ * a call, which could change the string before the helper reads it
+ * (`"\{s} \{grow(ref s)}"` prints the old `s`).
+ */
+export function borrow_interp_string_args(params: BaseNode[], status: CheckStatus): void {
+	const values = params.map((param) => hoisted_value(param, status)?.value ?? param);
+	const calls = values.map((value, i) => i > 0 && arg_makes_call(value, status));
+	const call_count = calls.filter(Boolean).length;
+	for (let i = 1; i < params.length; i++) {
+		if (call_count > (calls[i] ? 1 : 0)) continue;
+		if (!maybe_mark_borrow_to_string_operand(values[i], status)) continue;
+		const hoisted = hoisted_value(params[i], status);
+		if (hoisted) status.allocations.splice(hoisted.index, 1);
+		params[i] = values[i];
+	}
+}
+
+/** The `_param_N` declaration an argument was bound to, if it is still
+ *  pending in this statement's allocations. */
+function hoisted_value(
+	param: BaseNode,
+	status: CheckStatus,
+): { value: BaseNode; index: number } | undefined {
+	if (param.node_type !== "value") return undefined;
+	const name = (param as ValueNode).value;
+	if (!name.startsWith("_param_")) return undefined;
+	const index = status.allocations.findIndex(
+		(a) => a.node_type === "declare" && (a as DeclarationNode).name === name,
+	);
+	const value = index >= 0 ? (status.allocations[index] as DeclarationNode).value : undefined;
+	return value ? { value, index } : undefined;
+}
+/** Whether an interpolation argument makes a call. The parse layer's
+ *  `.to_string()` wrap over a built-in value (a number, bool, string) only
+ *  renders that value, so the wrap itself doesn't count. */
+export function arg_makes_call(param: BaseNode, status: CheckStatus): boolean {
+	let node = param;
+	if (node.node_type === "access") {
+		const access = (node as AccessNode).access;
+		if (
+			access?.node_type === "access_func" &&
+			(access as AccessFunctionCallNode).name === "to_string" &&
+			(access as AccessFunctionCallNode).params.length === 0
+		) {
+			const target = (node as AccessNode).target;
+			const t = type_from_value_node(target, status);
+			if (!t.is_array && !t.is_ref && !t.is_pointer && get_built_in_type(t.name)) {
+				node = target;
+			}
+		}
+	}
+	return contains_call(node);
+}
+
+function contains_call(node: BaseNode): boolean {
+	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
+	if (node.node_type === "op" && (node as { operator_func?: unknown }).operator_func) {
+		return true;
+	}
+	return child_nodes(node).some(contains_call);
 }

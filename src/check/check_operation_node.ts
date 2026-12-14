@@ -40,6 +40,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
+import flatten_string_concat from "./utils/flatten_string_concat.ts";
 import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
 import fold_int_constant, {
 	coercion_value,
@@ -704,6 +705,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (op.op === "+" && op.type.name === "string") {
 			maybe_mark_borrow_to_string_operand(op.left_value, status);
 			maybe_mark_borrow_to_string_operand(op.right_value, status);
+			flatten_string_concat(op, status);
 		}
 
 		return true;
