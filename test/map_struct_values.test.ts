@@ -284,7 +284,7 @@ pub func main = (Init init) {
 	var acc = m.get(0).n + m.get(1).name.length
 	var Rec r = m.get(2)
 	acc = acc + r.n + r.tags.pop()
-	Console.write("\\{acc},\\{r.name},\\{m.get(0).tags.pop()}")
+	Console.write("\\{acc},\\{r.name},\\{m.get(0).tags.at_or(1, -1)}")
 }
 `,
 		"map_struct_values_plain_get",

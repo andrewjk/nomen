@@ -28,9 +28,11 @@ afterAll(() => {
 // list.at(i).field   →  a _recv_N slot alias, reads dereference the slot
 //
 // Both are policed to be semantics-invisible: any mutation the alias could
-// observe (a nested function, a ref-self call rooted at the temp or its
-// container) keeps or reverts to the owning copy, so the elision never changes
-// behavior. A for-of body can't change the container it iterates at all. Runtime tests run
+// observe (a nested function, a ref-self call on its container) keeps or
+// reverts to the owning copy, so the elision never changes behavior. A
+// ref-self call rooted at the temp itself (`rs.at(0).tags.push(x)`) is a
+// chained mutation of the element: it keeps the alias and writes the slot in
+// place, like `ref r = rs.at(0); r.tags.push(x)`. A for-of body can't change the container it iterates at all. Runtime tests run
 // on BOTH backends with the leak auditor on.
 
 function build_aarch64(source: string): string {
@@ -312,11 +314,10 @@ pub func main = (Init init) {
 		{ raw: true },
 	);
 
-	// The chained push mutates through the hoisted alias, so the hoist
-	// reverts to the owning temp and the write lands in the copy — the
-	// element's tag count must stay 1 (today's lost-write semantics).
+	// The chained push mutates through the hoisted alias, which keeps it:
+	// the write lands in the element itself.
 	batch.test(
-		"a mutation through the temp keeps the owning copy (revert)",
+		"a mutation through the temp writes the element in place",
 		`
 import System
 ${STRUCTS}
@@ -325,12 +326,12 @@ pub func main = (Init init) {
 	var Rec r0 = Rec()
 	r0.tags.push("only")
 	rs.push(mv r0)
-	rs.at(0).tags.push("lost")
+	rs.at(0).tags.push("kept")
 	Console.write("\\{rs.at_or(0, Rec()).tags.length} \\{rs.at_or(0, Rec()).tags.at_or(0, "?")}")
 }
 `,
 		"temp_borrow_revert_mutation",
-		"1 only",
+		"2 only",
 		{ raw: true },
 	);
 
@@ -351,6 +352,45 @@ pub func main = (Init init) {
 		"5",
 		{ raw: true },
 	);
+
+	// A chained mutation of a Map value or a List element changes the stored
+	// value (it used to push onto a copy and drop the write on C/aarch64).
+	batch.test(
+		"chained mutation of a Map value or List element is kept",
+		`
+import System
+
+pub func main = () {
+	var m = Map<string, List<int>>()
+	m.add("a", List<int>())
+	m.get_or_panic("a").push(1)
+	m.get_or_panic("a").push(2)
+	m.get_or_insert("b", () => List<int>()).push(9)
+	var l = List<List<int>>()
+	l.push(List<int>())
+	l.at(0).push(7)
+	l.push(List<int>())
+	l.at(0).push(8)
+	Console.write("\\{m.get_or_panic("a").length} \\{m.get_or_panic("b").length} \\{l.at(0).length} \\{l.at(1).length}")
+}
+`,
+		"chained_value_mutation",
+		"2 1 2 0",
+		{ raw: true, js: true },
+	);
+
+	test("a chained mutation through Map.get's copy is rejected", () => {
+		const parsed = parse_with_imports(`
+pub func main = () {
+	var m = Map<string, List<int>>()
+	m.add("a", List<int>())
+	m.get("a").push(1)
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Cannot call mutating method 'push' here: '.get(...)' returns a copy, so the change would be lost; use '.get_or_panic(k)' or '.get_or_insert(k, f)', which change the stored value",
+		]);
+	});
 });
 
 describe("receiver-temp element borrow (emitted shape)", () => {
@@ -370,7 +410,7 @@ pub func main = (Init init) {
 		expect(c).not.toContain("List_Rec_at(&rs, 0L)");
 	});
 
-	test("a ref-self call through the temp reverts it to the owning copy", () => {
+	test("a ref-self call through the temp keeps the slot alias", () => {
 		const c = build_c(`
 import System
 ${STRUCTS}
@@ -381,8 +421,8 @@ pub func main = (Init init) {
 	Console.write("\\{rs.length}")
 }
 `);
-		expect(c).toContain("struct Rec _recv_0 = List_Rec_at(&rs, 0L)");
-		expect(c).not.toContain("List_Rec_slot_ptr(&rs, 0L)");
+		expect(c).toContain("struct Rec *_recv_0 = List_Rec_slot_ptr(&rs, 0L)");
+		expect(c).not.toContain("List_Rec_at(&rs, 0L)");
 	});
 
 	test("a ref-self call on the container later in the statement reverts it", () => {

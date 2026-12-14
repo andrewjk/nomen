@@ -286,6 +286,13 @@ export default interface CheckStatus {
 		string,
 		{ decl: import("../nodes/DeclarationNode.ts").default; owner: string }
 	>;
+	/**
+	 * Hoisted receiver temps that hold an owning COPY of a container
+	 * element (an element read with no slot alias), keyed by temp name →
+	 * the accessor's name. A chained mutation through one is an error: the
+	 * write would land in the copy and be lost.
+	 */
+	hoisted_element_copies?: Map<string, string>;
 
 	/**
 	 * Every function EMISSION name seen so far (top-level source names,

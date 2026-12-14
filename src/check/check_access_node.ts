@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import { element_copy_struct } from "../build_common/element_copy.ts";
 import { mono_type_name, type_arg_needs_wrapper } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
+import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import built_in_types, { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -277,6 +278,19 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			slot_call.is_element_slot_load = true;
 			if (!status.hoisted_element_borrows) status.hoisted_element_borrows = new Map();
 			status.hoisted_element_borrows.set(decl.name, { decl, owner: borrow_owner });
+		} else if (
+			node.target.node_type === "access" &&
+			(node.target as AccessNode).access.node_type === "access_func" &&
+			call_returns_borrow((node.target as AccessNode).access as AccessFunctionCallNode)
+		) {
+			// An element read that can't alias its slot (no slot primitive,
+			// or an untracked container): the temp is an owning COPY, so a
+			// chained mutation through it would be silently lost.
+			if (!status.hoisted_element_copies) status.hoisted_element_copies = new Map();
+			status.hoisted_element_copies.set(
+				decl.name,
+				((node.target as AccessNode).access as AccessFunctionCallNode).name,
+			);
 		}
 		status.allocations.push(decl);
 		node.target = new ValueNode(node.target.start, decl.name, target_type);
@@ -1609,8 +1623,26 @@ export function check_access_function_node(
 			);
 			return false;
 		}
+		const copied_temp = status.hoisted_element_copies?.get(temp_base);
+		if (copied_temp) {
+			add_error(
+				status,
+				`Cannot call mutating method '${node.name}' here: '.${copied_temp}(...)' returns a copy, so the change would be lost; ${
+					copied_temp === "get"
+						? "use '.get_or_panic(k)' or '.get_or_insert(k, f)', which change the stored value"
+						: `borrow the element first ('ref item = container.${copied_temp}(...)') and change that`
+				}`,
+				node.start,
+			);
+			return false;
+		}
 		if (status.hoisted_element_borrows?.has(temp_base)) {
-			revert_hoisted_element_borrows(status, "", temp_base);
+			// A chained mutation through the element (`m.get_or_panic(k).push(x)`,
+			// `xs.at(0).tags.push(t)`) writes the slot in place, exactly like
+			// `ref v = m.get_or_panic(k); v.push(x)`: keep the alias and pin it
+			// (drop it from the revertible set), so no later mutation of the
+			// container turns it back into a copy that drops the write.
+			status.hoisted_element_borrows.delete(temp_base);
 		} else if (owner) {
 			revert_hoisted_element_borrows(status, owner);
 		}

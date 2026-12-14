@@ -111,6 +111,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// mutation inside a branch or nested lambda body reverts the alias
 		// the enclosing statement hoisted (see CheckStatus).
 		hoisted_element_borrows: status.hoisted_element_borrows,
+		hoisted_element_copies: status.hoisted_element_copies,
 		// May-be-null paths: deep-copy so a branch's `== null` narrowing (or a
 		// null assignment) doesn't leak into the parent (or a sibling branch).
 		// check_if_else_node reconciles the survivors explicitly.

@@ -1277,16 +1277,6 @@ Recorded 2026-12-12, when `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Scrypt`,
   not prove `v.set(base + k, …)`, so the scrypt copy loops keep a per-word
   guard.
 
-## Chained mutation of a Map value is lost on native backends
-
-`m.get_or_panic(k).push(x)` pushes onto a copy on C and aarch64, so the map
-is unchanged, but on JS it pushes into the stored list. The receiver hoist in
-`check_access_node.ts` makes the temp a slot alias, then reverts it to an
-owning copy because `push` is a `ref self` call on the temp. Either the
-chained form should mutate in place (as `ref v = m.get_or_panic(k)` does) or
-it should be an error; today it silently drops the write. The same applies to
-`list.at(i).push(x)` and `m.get_or_insert(k, f).push(x)`.
-
 ## `const x = mv param` inside a constant-folded `if` loses its destroy (aarch64)
 
 In a generic library body, `if TV_TAKES_OWNERSHIP { const unused = mv value }`
