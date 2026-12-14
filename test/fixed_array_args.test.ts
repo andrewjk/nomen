@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("fixed_array_args");
 
 // A fixed-size array bound to a new name (`var int[3] b = a`) is a heap
 // `Array<int>` copy. Passed to a `T[N]` / `ref T[N]` parameter (function or
@@ -353,9 +356,9 @@ describe("fixed_array_add_length", () => {
 	// indexing the result verifies. The operands are hoisted into temps typed
 	// without a length, which used to fail with "Parameter constraint cannot be
 	// verified".
-	test("adding fixed-size arrays keeps the summed length", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"adding fixed-size arrays keeps the summed length",
+		`import System
 
 pub func main = () {
 	const a = [1, 2, 3]
@@ -365,12 +368,10 @@ pub func main = () {
 	Console.write_line("\\{c.length} \\{c.at(4)} \\{d.at(3)} \\{(a + a).at(5)}")
 }
 `,
-			"fixed_array_add_length",
-			"5 5 4 3\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"fixed_array_add_length",
+		"5 5 4 3\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("fixed_array_copy", () => {
@@ -379,9 +380,9 @@ describe("fixed_array_copy", () => {
 	// constraint cannot be verified" despite `copy`'s `out.length ==
 	// self.length` contract.
 
-	test("copy of a fixed-size array keeps its length", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"copy of a fixed-size array keeps its length",
+		`import System
 
 struct H {
 	var int[3] xs
@@ -396,21 +397,19 @@ pub func main = () {
 	Console.write_line("\\{a.at(2)} \\{b.at(2)} \\{b.length} \\{c.at(2)}")
 }
 `,
-			"fixed_array_copy",
-			"3 7 3 6\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"fixed_array_copy",
+		"3 7 3 6\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("fixed_array_zero_init", () => {
 	// A fixed-size local with no initializer starts with zeroed elements. It used
 	// to be an uninitialized pointer on C (a crash on the first store), stale
 	// stack on aarch64, and an empty array on JS.
-	test("an uninitialized fixed-size array starts zeroed", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"an uninitialized fixed-size array starts zeroed",
+		`import System
 
 pub func main = () {
 	var int[3] a
@@ -421,12 +420,10 @@ pub func main = () {
 	Console.write_line("\\{a.at(0)} \\{a.at(1)} \\{a.at(2)} \\{flags.at(1)} [\\{names.at(0)}] \\{names.at(1)}")
 }
 `,
-			"fixed_array_zero_init",
-			"0 5 0 false [] x\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"fixed_array_zero_init",
+		"0 5 0 false [] x\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("fixed_array_writes", () => {
@@ -514,9 +511,9 @@ pub func main = (Init init) {
 	// `Array<int>` buffer. Returning it copied it as if it were a stack `T[N]`:
 	// C didn't compile, aarch64 copied the length word in as element 0 (and
 	// leaked the buffer).
-	test("returning a fixed-array local bound from a call", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"returning a fixed-array local bound from a call",
+		`import System
 
 const int[4] TABLE = [7, 8, 9, 10]
 
@@ -547,18 +544,16 @@ pub func main = () {
 	Console.write_line("\\{first(held)} \\{first(built())} \\{first(built_from(TABLE))}")
 }
 `,
-			"fixed_array_return_call_local",
-			"7010 7010 8011\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"fixed_array_return_call_local",
+		"7010 7010 8011\n",
+		{ raw: true, js: true },
+	);
 
 	// A `ref T[N]` parameter forwarded to a by-value `T[N]` one: aarch64 passed
 	// the address of the param's slot, and C dereferenced it (`first(*p)`).
-	test("forwarding a ref fixed-array param by value", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"forwarding a ref fixed-array param by value",
+		`import System
 
 func gf = (out int[4]) {
 	return [0, 0, 0, 0]
@@ -589,20 +584,18 @@ pub func main = () {
 	Console.write_line("\\{through_ref(ref x)} \\{through_value(x)} \\{through_ref(ref y)} \\{x.at(0)}")
 }
 `,
-			"fixed_array_forward_ref",
-			"62 62 83 6\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"fixed_array_forward_ref",
+		"62 62 83 6\n",
+		{ raw: true, js: true },
+	);
 
 	// A whole-array store into a `ref T[N]` parameter must copy the elements
 	// into the caller's array: aarch64 wrote a pointer into element 0 (and
 	// leaked a call's buffer, or emitted unparseable asm for a literal), and C
 	// didn't compile (`*o = gf()`).
-	test("assigning a whole array to a ref fixed-array param", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"assigning a whole array to a ref fixed-array param",
+		`import System
 
 func gf = (out int[4]) {
 	return [1, 2, 3, 4]
@@ -636,10 +629,8 @@ pub func main = () {
 	Console.write_line("\\{x.at(0)} \\{x.at(3)}")
 }
 `,
-			"fixed_array_ref_store",
-			"1 4 5 8 5 8 1 4 10 40\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"fixed_array_ref_store",
+		"1 4 5 8 5 8 1 4 10 40\n",
+		{ raw: true, js: true },
+	);
 });

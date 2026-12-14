@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("trait_collection_destroy");
 
 // Milestone 1: trait-typed heterogeneous storage works end-to-end. The
 // compiler now (a) routes a trait-T element type to HandleBuffer<Trait>
@@ -69,11 +72,12 @@ Console.write("\\ndone")
 		expect(built.aarch64.code).toMatch(/Speaker_destroy:/);
 	});
 
-	test("List<Speaker> without a user #destroy still reclaims class fields", async () => {
-		// Dog has no user #destroy, but the class auto-destroy walks its
-		// fields (string name) and frees them. With audit on, this would
-		// leak without proper destroy dispatch through the vtable.
-		const input = `
+	// Dog has no user #destroy, but the class auto-destroy walks its
+	// fields (string name) and frees them. With audit on, this would
+	// leak without proper destroy dispatch through the vtable.
+	batch.test(
+		"List<Speaker> without a user #destroy still reclaims class fields",
+		`
 trait Speaker { func speak = (self, out string) }
 mv struct Dog : Speaker {
 	mv string name
@@ -85,9 +89,10 @@ if true {
 	pets.push(mv Dog("Rex"))
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "cb_trait_auto_destroy", "done");
-	});
+`,
+		"cb_trait_auto_destroy",
+		"done",
+	);
 
 	test("List<Speaker> with multiple conforming classes dispatches each", async () => {
 		const input = `

@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("root_scope_trait_global");
 
 // BUGS.md #5's shaped gap for trait-typed root globals: a root-scope
 // `var Trait g = Concrete()` must keep MODULE-scope storage (so every other
@@ -9,8 +11,9 @@ import build_and_check_output from "./build_and_check_output";
 // test declares the trait and conformer at root, so `build_and_check_output`
 // is called with `raw = true` — the root statements run as main's prologue.
 describe("root-scope trait-typed globals", () => {
-	test("a constructor-initialized trait global is readable from a function", async () => {
-		const input = `
+	batch.test(
+		"a constructor-initialized trait global is readable from a function",
+		`
 import System
 trait Greeter { func greet = (self, out string) }
 mv struct Dog : Greeter {
@@ -23,12 +26,15 @@ func call_greet = (out string) {
 pub func main = () {
 	Console.write("\\{call_greet()}")
 }
-`;
-		await build_and_check_output(input, "root_trait_global", "woof", true);
-	});
+`,
+		"root_trait_global",
+		"woof",
+		{ raw: true },
+	);
 
-	test("a trait global with an owned field is destroyed at program exit", async () => {
-		const input = `
+	batch.test(
+		"a trait global with an owned field is destroyed at program exit",
+		`
 import System
 trait Speaker { func speak = (self, out string) }
 mv struct Dog : Speaker {
@@ -45,12 +51,15 @@ func call_speak = (out string) {
 pub func main = () {
 	Console.write(call_speak())
 }
-`;
-		await build_and_check_output(input, "root_trait_global_str", "Rex|destroy:Rex", true);
-	});
+`,
+		"root_trait_global_str",
+		"Rex|destroy:Rex",
+		{ raw: true },
+	);
 
-	test("a trait global works as a bare call argument and with method args", async () => {
-		const input = `
+	batch.test(
+		"a trait global works as a bare call argument and with method args",
+		`
 import System
 trait Greeter { func greet = (self, int n, out string) }
 mv struct Dog : Greeter {
@@ -66,12 +75,15 @@ func readg = (out string) {
 pub func main = () {
 	Console.write("\\{readg()} \\{use(g)}")
 }
-`;
-		await build_and_check_output(input, "root_trait_global_arg", "woof7 woof3", true);
-	});
+`,
+		"root_trait_global_arg",
+		"woof7 woof3",
+		{ raw: true },
+	);
 
-	test("a trait global passed between non-main functions", async () => {
-		const input = `
+	batch.test(
+		"a trait global passed between non-main functions",
+		`
 import System
 trait Greeter { func greet = (self, int n, out string) }
 mv struct Dog : Greeter {
@@ -87,12 +99,15 @@ func relay = (out string) {
 pub func main = () {
 	Console.write("\\{relay()}")
 }
-`;
-		await build_and_check_output(input, "root_trait_global_relay", "woof5", true);
-	});
+`,
+		"root_trait_global_relay",
+		"woof5",
+		{ raw: true },
+	);
 
-	test("a trait global from a free-function return and a moved trait local", async () => {
-		const input = `
+	batch.test(
+		"a trait global from a free-function return and a moved trait local",
+		`
 import System
 trait Greeter { func greet = (self, out string) }
 mv struct Dog : Greeter {
@@ -109,7 +124,9 @@ func readg = (out string) {
 pub func main = () {
 	Console.write("\\{readg()}")
 }
-`;
-		await build_and_check_output(input, "root_trait_global_return", "woof", true);
-	});
+`,
+		"root_trait_global_return",
+		"woof",
+		{ raw: true },
+	);
 });

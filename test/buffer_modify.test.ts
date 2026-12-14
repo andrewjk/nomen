@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("buffer_modify");
 
 // Buffer.modify / HandleBuffer.modify: the encoded load→modify→store
 // round-trip. The primitive applies a `func (T, out T)` to a live slot and
@@ -252,8 +255,9 @@ describe("buffer_uint32_split", () => {
 	 *   with `%u` snprintf bodies), following the `uint8.nm` template.
 	 */
 
-	test("Buffer<uint32> splits, links, and runs (both backends)", async () => {
-		const input = `
+	batch.test(
+		"Buffer<uint32> splits, links, and runs (both backends)",
+		`
 import System
 
 pub func main = () {
@@ -266,9 +270,11 @@ pub func main = () {
 	Console.write("\\{b.load_u32(3)}\\n")
 	Console.write("\\{b.load_u32(0)}\\n")
 }
-`;
-		await build_and_check_output(input, "buffer_uint32_split", "21\n0\n", true);
-	});
+`,
+		"buffer_uint32_split",
+		"21\n0\n",
+		{ raw: true },
+	);
 });
 
 describe("buffer_word_pairs", () => {

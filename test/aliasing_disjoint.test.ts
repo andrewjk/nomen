@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("aliasing_disjoint");
 
 // Aliasing relaxation for disjoint declared sets (the precision piece of
 // GROUP_BORROWING.md shortfall 5): two pure `ref` borrows of one object may
@@ -158,9 +160,9 @@ pub func main = () {
 		).toBe(true);
 	});
 
-	test("runtime: disjoint aliasing mutates each side, both backends", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"runtime: disjoint aliasing mutates each side, both backends",
+		`
 mv struct Store {
 	mv List<int> items = List<int>()
 	var int other = 0
@@ -175,8 +177,7 @@ var s = Store()
 poke(ref s, ref s)
 Console.write("\\{s.items.length} \\{s.other}")
 `,
-			"alias_disjoint",
-			"1 7",
-		);
-	});
+		"alias_disjoint",
+		"1 7",
+	);
 });

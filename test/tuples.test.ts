@@ -532,8 +532,9 @@ describe("tuple_raw_block", () => {
 	// `[int, int]` tuple (see GUI.md).
 
 	describe("tuple-returning raw-block free function", () => {
-		test("returns [int, int] from a #arch raw block on both backends", async () => {
-			const input = `
+		batch.test(
+			"returns [int, int] from a #arch raw block on both backends",
+			`
 import System
 
 func dims = (int a, int b, out [int, int]) {
@@ -551,12 +552,15 @@ pub func main = () {
 	var [w, h] = dims(4, 5)
 	Console.write("\\{w} \\{h}")
 }
-`;
-			await build_and_check_output(input, "tuple_raw_free_fn", "8 15", true);
-		});
+`,
+			"tuple_raw_free_fn",
+			"8 15",
+			{ raw: true },
+		);
 
-		test("tuple result is destructured and each field used", async () => {
-			const input = `
+		batch.test(
+			"tuple result is destructured and each field used",
+			`
 import System
 
 func dims = (int a, out [int, int]) {
@@ -574,8 +578,10 @@ pub func main = () {
 	var [w, h] = dims(10)
 	Console.write("\\{w} \\{h}")
 }
-`;
-			await build_and_check_output(input, "tuple_raw_free_fn_destructure", "11 12", true);
-		});
+`,
+			"tuple_raw_free_fn_destructure",
+			"11 12",
+			{ raw: true },
+		);
 	});
 });

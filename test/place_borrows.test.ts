@@ -225,10 +225,11 @@ for i of 0 .. people.length {
 			"Ada:2 ",
 		);
 
-		test("a bound borrow-accessor result still owns (and frees) its containers", async () => {
-			// Counterpoint: a real BINDING (`var g = groups.at(i)`) keeps the
-			// mv path — its destroy reclaims the containers recursively.
-			const input = `
+		// Counterpoint: a real BINDING (`var g = groups.at(i)`) keeps the
+		// mv path — its destroy reclaims the containers recursively.
+		batch.test(
+			"a bound borrow-accessor result still owns (and frees) its containers",
+			`
 mv struct Group {
   mv List<int> items = List<int>()
 }
@@ -243,9 +244,10 @@ for i of 0 .. groups.length {
   total = total + copy.items.length
 }
 Console.write("\\{total}")
-`;
-			await build_and_check_output(input, "borrow_accessor_carrier_binding", "2");
-		});
+`,
+			"borrow_accessor_carrier_binding",
+			"2",
+		);
 	});
 });
 

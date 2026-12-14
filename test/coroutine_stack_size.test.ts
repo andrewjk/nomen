@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("coroutine_stack_size");
 
 // Coroutine stacks are 1 MB by default (committed lazily, so the size costs
 // address space, not memory), and Coroutine.set_stack_size changes it before
@@ -40,8 +43,9 @@ const DEPTH = `func depth = (int n, out int) {
 `;
 
 describe("coroutine stack size", () => {
-	test("the default stack holds recursion that 64 KB could not", async () => {
-		const input = `import System
+	batch.test(
+		"the default stack holds recursion that 64 KB could not",
+		`import System
 
 ${DEPTH}
 pub func main = () {
@@ -50,12 +54,15 @@ pub func main = () {
 		Console.write_line("depth \\{t.result() !! 0}")
 	}
 }
-`;
-		await build_and_check_output(input, "coroutine_stack_default", "depth 5000\n", true);
-	});
+`,
+		"coroutine_stack_default",
+		"depth 5000\n",
+		{ raw: true },
+	);
 
-	test("set_stack_size raises the size, and is refused once a coroutine ran", async () => {
-		const input = `import System
+	batch.test(
+		"set_stack_size raises the size, and is refused once a coroutine ran",
+		`import System
 
 ${DEPTH}
 pub func main = () {
@@ -66,14 +73,11 @@ pub func main = () {
 	}
 	Console.write_line("later \\{Coroutine.set_stack_size(64)}, bad \\{Coroutine.set_stack_size(0)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"coroutine_stack_set",
-			"set 1, depth 200000\nlater 0, bad 0\n",
-			true,
-		);
-	});
+`,
+		"coroutine_stack_set",
+		"set 1, depth 200000\nlater 0, bad 0\n",
+		{ raw: true },
+	);
 
 	test("a smaller stack overflows with an explanation", async () => {
 		const input = `import System
@@ -104,8 +108,9 @@ pub func main = () {
 		}
 	});
 
-	test("reused stacks recurse deeply and keep their guard", async () => {
-		const input = `import System
+	batch.test(
+		"reused stacks recurse deeply and keep their guard",
+		`import System
 
 ${DEPTH}
 pub func main = () {
@@ -120,9 +125,11 @@ pub func main = () {
 	}
 	Console.write_line("total \\{total}")
 }
-`;
-		await build_and_check_output(input, "coroutine_stack_reuse", "total 1000900\n", true);
-	});
+`,
+		"coroutine_stack_reuse",
+		"total 1000900\n",
+		{ raw: true },
+	);
 
 	test("a reused stack still overflows with an explanation", async () => {
 		const input = `import System

@@ -1,6 +1,5 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("map_set_remove_strand");
@@ -149,13 +148,14 @@ Console.write("\\{s.length}")
 		"32",
 	);
 
-	test("value-struct key churn (Set<Rec>, C address-of-rvalue fix)", async () => {
-		// `find_slot` compares the slot's key with the probe value through the
-		// element's `==`. The C backend used to emit `&Buffer_Rec_load(...)` —
-		// the address of a BY-VALUE call result, which clang rejects — so a
-		// `Set<Rec>` never compiled. The operand is now materialized into a
-		// temp before the operator call.
-		const input = `
+	// `find_slot` compares the slot's key with the probe value through the
+	// element's `==`. The C backend used to emit `&Buffer_Rec_load(...)` —
+	// the address of a BY-VALUE call result, which clang rejects — so a
+	// `Set<Rec>` never compiled. The operand is now materialized into a
+	// temp before the operator call.
+	batch.test(
+		"value-struct key churn (Set<Rec>, C address-of-rvalue fix)",
+		`
 mv struct Rec: Hashable, Equatable {
 	var int key
 	mv string name
@@ -173,9 +173,10 @@ while r < 16 {
 	r += 2
 }
 Console.write("\\{s.length} \\{s.has(Rec(1, "k\\{1}"))} \\{s.has(Rec(2, "k\\{2}"))}")
-`;
-		await build_and_check_output(input, "strand_set_rec_keys_churn", "8 true false");
-	});
+`,
+		"strand_set_rec_keys_churn",
+		"8 true false",
+	);
 
 	batch.test(
 		"value-struct key churn (Map<Rec, int>)",

@@ -1,17 +1,20 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("tcp");
 
 // Tcp — non-blocking sockets whose waits park the calling fiber (Phase 3 of
 // ASYNC.md). The tests run a real loopback echo server and client on the
 // C and aarch64 backends.
 
 describe("Tcp", () => {
-	test("a fiber server echoes a request and the client reads it back", async () => {
-		const input = `
+	batch.test(
+		"a fiber server echoes a request and the client reads it back",
+		`
 import System
 
 func serve_one = (ref Tcp listener) {
@@ -48,12 +51,15 @@ pub func main = () {
 	}
 	server.close()
 }
-`;
-		await build_and_check_output(input, "tcp_echo", "echo:hello\n", true);
-	});
+`,
+		"tcp_echo",
+		"echo:hello\n",
+		{ raw: true },
+	);
 
-	test("a refused connection reports a connect error", async () => {
-		const input = `
+	batch.test(
+		"a refused connection reports a connect error",
+		`
 import System
 
 pub func main = () {
@@ -62,19 +68,22 @@ pub func main = () {
 		Console.write_line("connect error \\{client.last_error}")
 	}
 }
-`;
-		await build_and_check_output(input, "tcp_refused", "connect error 3\n", true);
-	});
+`,
+		"tcp_refused",
+		"connect error 3\n",
+		{ raw: true },
+	);
 
 	// The Phase 3 acceptance shape: N sockets in flight, handled by fibers that
 	// park on the netpoller (not by N blocked threads). The 64-fiber aarch64
 	// shape used to hang: the nursery join's scratch registers (x20/x22/x23)
 	// clobbered a whole-function-promoted local (`n`, reused as the receive
 	// loop bound), so the join waited one message too many (BUGS.md #16).
-	test("many concurrent fiber connections echo on few workers", async () => {
-		// The Phase 3 acceptance shape: N sockets in flight, handled by
-		// fibers that park on the netpoller (not by N blocked threads).
-		const input = `
+	// The Phase 3 acceptance shape: N sockets in flight, handled by
+	// fibers that park on the netpoller (not by N blocked threads).
+	batch.test(
+		"many concurrent fiber connections echo on few workers",
+		`
 import System
 
 // The connection is handed to the handler as a bare fd: a mv struct local in the
@@ -149,9 +158,11 @@ pub func main = () {
 	listener.close()
 	Console.write_line("echoed \\{ok}/\\{n}")
 }
-`;
-		await build_and_check_output(input, "tcp_scale", "echoed 64/64\n", true);
-	});
+`,
+		"tcp_scale",
+		"echoed 64/64\n",
+		{ raw: true },
+	);
 
 	test("Tcp resolves through the precompiled system object (aarch64 split)", async () => {
 		// The canonical system program now carries Stream/Tcp: the raw-asm

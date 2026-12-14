@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -301,9 +300,9 @@ describe("nullable scalar loop locals", () => {
 	// A nullable local declared in a loop body keeps its value and flag in the
 	// slot pair (a call result writes both through the sret buffer), so the
 	// per-loop register promotion must not cache the value half in a register.
-	test("a reassigned int? in a loop body reads the call's value", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a reassigned int? in a loop body reads the call's value",
+		`import System
 
 func num = (int i, out int?) {
 	if i > 0 {
@@ -326,10 +325,8 @@ pub func main = () {
 	Console.write_line("\\{total}")
 }
 `,
-			"nullable_loop_local",
-			"20\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"nullable_loop_local",
+		"20\n",
+		{ raw: true, js: true },
+	);
 });

@@ -4,7 +4,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -142,8 +141,9 @@ mv struct Holder {
 		"7",
 	);
 
-	test("a root-scope ref alias is readable in main and at the root", async () => {
-		const input = `
+	batch.test(
+		"a root-scope ref alias is readable in main and at the root",
+		`
 import System
 mv struct Cell { var int v }
 var Box<Cell> p = Box<Cell>(Cell(1))
@@ -152,9 +152,11 @@ Console.write("\\{q.v} \\{p.v}\\n")
 pub func main = () {
 	Console.write("\\{q.v}")
 }
-`;
-		await build_and_check_output(input, "ref_binding_root_scope", "1 1\n1", true);
-	});
+`,
+		"ref_binding_root_scope",
+		"1 1\n1",
+		{ raw: true },
+	);
 
 	batch.test(
 		"mv transfer (prefix form) invalidates the source and destroys once",
@@ -244,19 +246,18 @@ pub func main = () {
 		]);
 	});
 
-	test("a user type's at reads its own result as a receiver", async () => {
-		await build_and_check_output(
-			`${user_shelf}
+	batch.test(
+		"a user type's at reads its own result as a receiver",
+		`${user_shelf}
 pub func main = () {
 	const s = Shelf()
 	Console.write_line("\\{s.at(1).v}")
 }
 `,
-			"ref_user_at_receiver",
-			"8",
-			true,
-		);
-	});
+		"ref_user_at_receiver",
+		"8",
+		{ raw: true },
+	);
 
 	test("an unspelled class alias is an error", () => {
 		const input = `

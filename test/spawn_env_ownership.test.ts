@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("spawn_env_ownership");
 
 // CLOSURE.md Phase 3d, ASYNC.md: the spawn sugar's packed env is
 // an OWNING struct. String arguments are duplicated at pack (the env frees
@@ -14,8 +16,9 @@ import { parse_raw } from "./parse_with_imports";
 // inside a nursery or out.
 
 describe("spawn env ownership + shrunk Sendable (Phase 3d, ASYNC.md)", () => {
-	test("a string argument is deep-copied into the task env", async () => {
-		const input = `import System
+	batch.test(
+		"a string argument is deep-copied into the task env",
+		`import System
 
 func shout = (string msg) {
 	Console.write_line(msg)
@@ -27,9 +30,11 @@ pub func main = () {
 	s = "changed" // frees the old buffer; the env's copy must not care
 	t.wait()
 }
-`;
-		await build_and_check_output(input, "spawn_env_string", "original\n", true);
-	});
+`,
+		"spawn_env_string",
+		"original\n",
+		{ raw: true },
+	);
 
 	test("a mv value-struct argument outside a nursery is rejected (R1)", () => {
 		// STRUCT_PLAN_3 N1a R1: a mv value struct passed bare to a spawn

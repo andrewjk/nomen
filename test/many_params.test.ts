@@ -248,8 +248,9 @@ pub func main = () {
 	// With 4 ints + 5 strings (14 slots), the trailing pairs land past x7 —
 	// the prologue must spill BOTH halves of each overflow pair, including a
 	// pair that straddles the register/overflow boundary.
-	test("fat string pairs past slot 8", async () => {
-		const input = `
+	batch.test(
+		"fat string pairs past slot 8",
+		`
 import System
 
 func join5 = (int a, string s1, int b, string s2, int c, string s3, int d, string s4, string s5, out string) {
@@ -259,12 +260,9 @@ func join5 = (int a, string s1, int b, string s2, int c, string s3, int d, strin
 pub func main = () {
   Console.write_line(join5(1, "aa", 2, "bb", 3, "cc", 4, "dd", "ee"))
 }
-`;
-		await build_and_check_output(
-			input,
-			"many_params_fat_strings_overflow",
-			"1 aa 2 bb 3 cc 4 dd ee\n",
-			true,
-		);
-	});
+`,
+		"many_params_fat_strings_overflow",
+		"1 aa 2 bb 3 cc 4 dd ee\n",
+		{ raw: true },
+	);
 });

@@ -3,16 +3,19 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("spawn");
 
 describe("spawn_float_args", () => {
 	// A float argument to a spawned call. On aarch64 the construction helper and
 	// the trampoline were declared with C `double` parameters, so they read and
 	// passed d0 while the Nomen side carries a float's bits in an x register:
 	// the task got garbage and the program crashed.
-	test("float arguments to Thread and Coroutine", async () => {
-		const input = `import System
+	batch.test(
+		"float arguments to Thread and Coroutine",
+		`import System
 
 func half = (float scale, out int) {
 	return (scale * 0.5) as int
@@ -35,15 +38,18 @@ pub func main = () {
 	}
 	Console.write_line("\\{total} \\{mixed}")
 }
-`;
-		await build_and_check_output(input, "spawn_float_args", "14 3.75\n", true);
-	});
+`,
+		"spawn_float_args",
+		"14 3.75\n",
+		{ raw: true },
+	);
 
 	// Two coroutines that keep a float across a channel wait. The aarch64 fiber
 	// switch saved x19-x30 and sp but not d8-d15, so a coroutine resumed with the
 	// other one's float registers and the sums came out wrong.
-	test("coroutines keep float registers across a switch", async () => {
-		const input = `import System
+	batch.test(
+		"coroutines keep float registers across a switch",
+		`import System
 
 func acc = (Channel<int> inbox, Channel<float> res, float scale) {
 	var total = 0.0
@@ -75,9 +81,11 @@ pub func main = () {
 	}
 	Console.write_line("\\{sum}")
 }
-`;
-		await build_and_check_output(input, "coroutine_float_registers", "832833000.0\n", true);
-	});
+`,
+		"coroutine_float_registers",
+		"832833000.0\n",
+		{ raw: true },
+	);
 });
 
 describe("spawn_ref_atomic", () => {
@@ -117,9 +125,9 @@ pub func main = () {
 		expect(atomic![1]).not.toBe(base_add![1]);
 	});
 
-	test("a looping worker with a ref Atomic runs when spawned", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a looping worker with a ref Atomic runs when spawned",
+		`
 import System
 ${WORKER}
 pub func main = () {
@@ -134,11 +142,10 @@ pub func main = () {
 	Console.write("a \\{a.load()}")
 }
 `,
-			"spawn_ref_atomic_loop",
-			"a 30",
-			true,
-		);
-	});
+		"spawn_ref_atomic_loop",
+		"a 30",
+		{ raw: true },
+	);
 });
 
 describe("work_stealing", () => {
@@ -147,11 +154,12 @@ describe("work_stealing", () => {
 	// workers steal what a busy worker cannot get to.
 
 	describe("coroutine work stealing", () => {
-		test("a coroutine woken by one that never parks still runs", async () => {
-			// The waker keeps its worker busy after the send, so the woken
-			// receiver, queued on that worker, only runs if another worker
-			// steals it.
-			const input = `import System
+		// The waker keeps its worker busy after the send, so the woken
+		// receiver, queued on that worker, only runs if another worker
+		// steals it.
+		batch.test(
+			"a coroutine woken by one that never parks still runs",
+			`import System
 
 var Atomic<int> seen = Atomic<int>()
 
@@ -187,12 +195,15 @@ pub func main = () {
 		Console.write_line("receiver starved")
 	}
 }
-`;
-			await build_and_check_output(input, "work_stealing_starve", "receiver ran\n", true);
-		});
+`,
+			"work_stealing_starve",
+			"receiver ran\n",
+			{ raw: true },
+		);
 
-		test("ping-pong and fan-out coroutines finish with the right totals", async () => {
-			const input = `import System
+		batch.test(
+			"ping-pong and fan-out coroutines finish with the right totals",
+			`import System
 
 func ponger = (Channel<int> ping, Channel<int> pong, int n) {
 	for i of 0..n {
@@ -242,8 +253,10 @@ pub func main = () {
 	}
 	Console.write_line("\\{total}")
 }
-`;
-			await build_and_check_output(input, "work_stealing_totals", "5000\n1999000\n", true);
-		});
+`,
+			"work_stealing_totals",
+			"5000\n1999000\n",
+			{ raw: true },
+		);
 	});
 });

@@ -11,8 +11,9 @@ describe("env", () => {
 	// Env reads and changes this program's environment; a child process started
 	// afterwards inherits the change.
 	describe("Env", () => {
-		test("get, has, set, remove, and a child sees the change", async () => {
-			const input = `import System
+		batch.test(
+			"get, has, set, remove, and a child sees the change",
+			`import System
 
 pub func main = () {
 	const home = Env.get("HOME")
@@ -30,15 +31,11 @@ pub func main = () {
 		case .fail(e) -> Console.write_line("spawn failed")
 	}
 }
-`;
-			await build_and_check_output(
-				input,
-				"env_api",
-				"true unset false\ntwo=2 true false\n[]\nunset false\nseen\n",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+`,
+			"env_api",
+			"true unset false\ntwo=2 true false\n[]\nunset false\nseen\n",
+			{ raw: true, js: true },
+		);
 	});
 });
 

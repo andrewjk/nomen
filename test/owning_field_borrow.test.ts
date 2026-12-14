@@ -1,6 +1,5 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -87,11 +86,12 @@ test()
 		expect(parsed.errors.some((e) => e.message.includes("mv field 'art'"))).toBe(true);
 	});
 
-	test("owned local transfers into the field implicitly (both backends)", async () => {
-		// The established corpus idiom (`var TreeNode l = create_tree(...);
-		// node.left = l`): the local owns the instance and the backends
-		// implicitly mv it into the field, suppressing the local's cleanup.
-		const input = `
+	// The established corpus idiom (`var TreeNode l = create_tree(...);
+	// node.left = l`): the local owns the instance and the backends
+	// implicitly mv it into the field, suppressing the local's cleanup.
+	batch.test(
+		"owned local transfers into the field implicitly (both backends)",
+		`
 mv struct Art {
 	var int v
 }
@@ -111,9 +111,10 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "owning_field_owned_local_ok", "transferred\ndone");
-	});
+`,
+		"owning_field_owned_local_ok",
+		"transferred\ndone",
+	);
 
 	test("ref-parameter source stored into the field is rejected", () => {
 		const input = `

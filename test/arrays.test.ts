@@ -189,11 +189,12 @@ Console.write("\\{result.length}")
 		"7",
 	);
 
-	test("multiple Array.with element types in one function resolve per call site", async () => {
-		// Each call must monomorphize to its own element type — the builders
-		// used to pick one `Array_*` mono by name prefix for every call in the
-		// program, so a second element type failed to compile.
-		const input = `
+	// Each call must monomorphize to its own element type — the builders
+	// used to pick one `Array_*` mono by name prefix for every call in the
+	// program, so a second element type failed to compile.
+	batch.test(
+		"multiple Array.with element types in one function resolve per call site",
+		`
 struct Pt {
 	var x = 0
 	var y = 0
@@ -203,9 +204,10 @@ var int[] ints = Array.with(7, 4)
 var string[] strs = Array.with("hi", 2)
 Console.write("\\{pts.length} \\{ints.length} \\{strs.length}")
 Console.write(" \\{ints.at(1)} \\{strs.at(0)}")
-`;
-		await build_and_check_output(input, "array_with_mixed_monos", "3 4 2 7 hi");
-	});
+`,
+		"array_with_mixed_monos",
+		"3 4 2 7 hi",
+	);
 
 	batch.test(
 		"array from Array.with() filled in a loop and iterated",
@@ -386,16 +388,19 @@ if nums.length == 3 {
 		"123",
 	);
 
-	test("global (root-scope) array .at() inside main", async () => {
-		const input = `
+	batch.test(
+		"global (root-scope) array .at() inside main",
+		`
 import System
 const nums = Array(10, 20, 30)
 pub func main = () {
   Console.write("\\{nums.at(0)} \\{nums.at(1)} \\{nums.at(2)}")
 }
-`;
-		await build_and_check_output(input, "array_global_at_in_func", "10 20 30", true);
-	});
+`,
+		"array_global_at_in_func",
+		"10 20 30",
+		{ raw: true },
+	);
 
 	batch.test(
 		"function returning out string[] with array literal",
@@ -665,8 +670,9 @@ Console.write("\\{n} \\{v.at(1)}")
 		"12 4",
 	);
 
-	test("const global stack array to Array<int> param with mono struct", async () => {
-		const input = `
+	batch.test(
+		"const global stack array to Array<int> param with mono struct",
+		`
 import System
 const g = [2, 4, 6]
 pub func main = () {
@@ -681,9 +687,11 @@ var Array<int> filler = Array<int>.with(0, 1)
 const n = sum(g)
 Console.write("\\{n}")
 }
-`;
-		await build_and_check_output(input, "array_literal_wrap_stack_global", "12", true);
-	});
+`,
+		"array_literal_wrap_stack_global",
+		"12",
+		{ raw: true },
+	);
 
 	batch.test(
 		"stack-array variable arg before mono struct exists",
@@ -1014,8 +1022,9 @@ const s = names(v)
 	// A literal's elements are fresh instances, so the heap materialisation
 	// owns their strings outright (a stack-array VARIABLE is still rejected
 	// above: its copy would share the caller's strings).
-	test("mv value-struct literal to Array param", async () => {
-		const input = `
+	batch.test(
+		"mv value-struct literal to Array param",
+		`
 import System
 mv struct Person {
   mv string name
@@ -1032,17 +1041,17 @@ pub func main = () {
   const s = names([Person("Alice", 30), Person("Bob", 4)])
   Console.write_line(s)
 }
-`;
-		await build_and_check_output(input, "array_mv_struct_literal_arg", "Alice30Bob4", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"array_mv_struct_literal_arg",
+		"Alice30Bob4",
+		{ raw: true, js: true },
+	);
 
 	// Nested `at_or` calls the row-keyed library mono, so its row-literal
 	// fallback is an `Array<Rec>` argument like any other.
-	test("mv value-struct row literal as a nested at_or fallback", async () => {
-		const input = `
+	batch.test(
+		"mv value-struct row literal as a nested at_or fallback",
+		`
 import System
 mv struct Rec {
   mv string name
@@ -1061,12 +1070,11 @@ pub func main = () {
   const v = Rec("v")
   Console.write_line(names(x) + names(y) + "\\{y.length} " + names([v.copy()]) + v.name)
 }
-`;
-		await build_and_check_output(input, "array_nested_at_or_mv_row", "zc1 vv", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"array_nested_at_or_mv_row",
+		"zc1 vv",
+		{ raw: true, js: true },
+	);
 
 	// An `Array<string>` (or `string[]`) built from a literal used to hold the
 	// elements' rodata pairs on aarch64 (no strdup), so `.set`'s documented
@@ -1286,11 +1294,12 @@ for ref p of arr {
 		"livelive",
 	);
 
-	test("for ref over an annotated array borrows natively too", async () => {
-		// The annotation makes the type carry an element + length, which used
-		// to take the desugar's copy + `arr.set` write-back path; `for ref`
-		// now skips the desugar so every array shape binds the same borrow.
-		const input = `
+	// The annotation makes the type carry an element + length, which used
+	// to take the desugar's copy + `arr.set` write-back path; `for ref`
+	// now skips the desugar so every array shape binds the same borrow.
+	batch.test(
+		"for ref over an annotated array borrows natively too",
+		`
 var string[] arr = ["a", "b"]
 for ref s of arr {
 	s = "z"
@@ -1298,9 +1307,10 @@ for ref s of arr {
 		Console.write("live")
 	}
 }
-`;
-		await build_and_check_output(input, "array_for_ref_annotated_borrow", "livelive");
-	});
+`,
+		"array_for_ref_annotated_borrow",
+		"livelive",
+	);
 
 	batch.test(
 		"for ref over a scalar array is a true borrow",

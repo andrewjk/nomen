@@ -4,7 +4,9 @@ import { describe, test, expect } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("view_slice");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -14,43 +16,40 @@ const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 // backends (C and aarch64).
 
 describe("view string slice (runtime, both backends)", () => {
-	test("slice length", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"slice length",
+		`
 var string s = "hello world"
 var view string v = s.slice(0, 5)
 Console.write("\\{v.length}")
 `,
-			"view_slice_length",
-			"5",
-		);
-	});
+		"view_slice_length",
+		"5",
+	);
 
-	test("slice to_string materializes an owned copy", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"slice to_string materializes an owned copy",
+		`
 var string s = "hello world"
 if s.length == 11 {
 	var view string v = s.slice(6, 11)
 	Console.write(v.to_string())
 }`,
-			"view_slice_to_string",
-			"world",
-		);
-	});
+		"view_slice_to_string",
+		"world",
+	);
 
-	test("slice at reads a char", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"slice at reads a char",
+		`
 var string s = "hello"
 if s.length == 5 {
 	var view string v = s.slice(0, 5)
 	Console.write(v.at(1).to_string())
 }`,
-			"view_slice_at",
-			"e",
-		);
-	});
+		"view_slice_at",
+		"e",
+	);
 });
 
 // Check-only tests for the borrow semantics (backend-independent): a view may

@@ -4,7 +4,9 @@ import { describe, test, expect } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("view_slice_array");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -14,34 +16,32 @@ const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 // pure Nomen. Runs on both backends (C and aarch64).
 
 describe("array/list slice (runtime, both backends)", () => {
-	test("int array slice length + at", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"int array slice length + at",
+		`
 			var int[] arr = [10, 20, 30, 40, 50]
 			var view int v = arr.slice(1, 4)
 			Console.write("\\{v.length}")
 			Console.write("\\{v.at(0)}")
 			Console.write("\\{v.at(2)}")`,
-			"array_slice_int",
-			"32040",
-		);
-	});
+		"array_slice_int",
+		"32040",
+	);
 
-	test("char array slice", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"char array slice",
+		`
 			var char[] arr = ['a', 'b', 'c', 'd']
 			var view char v = arr.slice(0, 3)
 			Console.write(v.at(0).to_string())
 			Console.write(v.at(2).to_string())`,
-			"array_slice_char",
-			"ac",
-		);
-	});
+		"array_slice_char",
+		"ac",
+	);
 
-	test("List slice delegates to items.slice", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"List slice delegates to items.slice",
+		`
 			var List<int> nums = List<int>()
 			nums.push(1)
 			nums.push(2)
@@ -51,14 +51,13 @@ describe("array/list slice (runtime, both backends)", () => {
 			Console.write("\\{v.length}")
 			Console.write("\\{v.at(0)}")
 			Console.write("\\{v.at(1)}")`,
-			"list_slice",
-			"223",
-		);
-	});
+		"list_slice",
+		"223",
+	);
 
-	test("user container slice via Buffer delegation", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"user container slice via Buffer delegation",
+		`
 			// A user-defined container owns a Buffer and delegates slice to it in
 			// pure Nomen (no #arch). Its slice returns a view over its elements,
 			// fully borrow-checked. (alloc_int records cap so the literal-index
@@ -84,10 +83,9 @@ describe("array/list slice (runtime, both backends)", () => {
 				Console.write("\\{v.at(0)}")
 				Console.write("\\{v.at(1)}")
 			}`,
-			"user_slice",
-			"267",
-		);
-	});
+		"user_slice",
+		"267",
+	);
 });
 
 // Check-only tests for borrow semantics on non-string views.

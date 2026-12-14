@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("with_locked");
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -20,8 +22,9 @@ function errors_of(source: string): string[] {
 // guard plus an in-place `ref` to the value's slot.
 
 describe("with blocks", () => {
-	test("tasks share a Locked list and a Locked counter", async () => {
-		const input = `
+	batch.test(
+		"tasks share a Locked list and a Locked counter",
+		`
 import System
 
 func worker = (Locked<List<int>> jobs, Locked<int> total, int id) {
@@ -52,15 +55,15 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "with_locked_tasks", "400 400\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"with_locked_tasks",
+		"400 400\n",
+		{ raw: true, js: true },
+	);
 
-	test("every way out of the block releases the lock", async () => {
-		const input = `
+	batch.test(
+		"every way out of the block releases the lock",
+		`
 import System
 
 error Stop {
@@ -116,15 +119,15 @@ pub func main = () {
 		Console.write_line("\\{n} \\{failed} \\{q.length}")
 	}
 }
-`;
-		await build_and_check_output(input, "with_locked_exits", "1 true 5\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"with_locked_exits",
+		"1 true 5\n",
+		{ raw: true, js: true },
+	);
 
-	test("assigning a scalar or string stores into the locked value", async () => {
-		const input = `
+	batch.test(
+		"assigning a scalar or string stores into the locked value",
+		`
 import System
 
 pub func main = () {
@@ -149,15 +152,15 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "with_locked_replace", "7 ab 2\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"with_locked_replace",
+		"7 ab 2\n",
+		{ raw: true, js: true },
+	);
 
-	test("a field target and a bare Mutex", async () => {
-		const input = `
+	batch.test(
+		"a field target and a bare Mutex",
+		`
 import System
 
 mv struct Bank {
@@ -194,18 +197,11 @@ pub func main = () {
 	bank.deposit(10)
 	Console.write_line("\\{bank.total()}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"with_locked_field",
-			"deposited 5\ndeposited 10\n115\n",
-			true,
-			{
-				audit: true,
-				js: true,
-			},
-		);
-	});
+`,
+		"with_locked_field",
+		"deposited 5\ndeposited 10\n115\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("with block errors", () => {

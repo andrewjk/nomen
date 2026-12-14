@@ -1,6 +1,5 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("trait_dispatch");
@@ -131,13 +130,14 @@ Console.write("\\{code(Dog())}\\{code(Cat())}")
 		"12",
 	);
 
-	test("self method returning string, dispatched through trait type, cleans up", async () => {
-		// A class conforming to a trait whose `self` method returns a string,
-		// routed through a trait-typed parameter, must not abort at cleanup.
-		// The dispatched method returns a borrow of a mv field (self.name),
-		// so the caller must NOT free the result — doing so frees the field's
-		// storage (or a static literal) and crashes on aarch64 / leaks on C.
-		const input = `
+	// A class conforming to a trait whose `self` method returns a string,
+	// routed through a trait-typed parameter, must not abort at cleanup.
+	// The dispatched method returns a borrow of a mv field (self.name),
+	// so the caller must NOT free the result — doing so frees the field's
+	// storage (or a static literal) and crashes on aarch64 / leaks on C.
+	batch.test(
+		"self method returning string, dispatched through trait type, cleans up",
+		`
 trait Speaker {
   func speak = (self, out string)
 }
@@ -161,15 +161,17 @@ if true {
   Console.write(describe(d))
 }
 Console.write("\\ndone")
-`;
-		await build_and_check_output(input, "trait_dispatch_string_return", "Rexdestroying Rex\ndone");
-	});
+`,
+		"trait_dispatch_string_return",
+		"Rexdestroying Rex\ndone",
+	);
 
-	test("self method returning string field, dispatched through concrete type, cleans up", async () => {
-		// Non-trait analogue: a free function wrapping a concrete class method
-		// that returns a string field. Same borrow-vs-own classification issue
-		// — the wrapper's caller must not free the borrowed field pointer.
-		const input = `
+	// Non-trait analogue: a free function wrapping a concrete class method
+	// that returns a string field. Same borrow-vs-own classification issue
+	// — the wrapper's caller must not free the borrowed field pointer.
+	batch.test(
+		"self method returning string field, dispatched through concrete type, cleans up",
+		`
 mv struct Dog {
   mv string name
   func speak = (self, out string) {
@@ -189,11 +191,8 @@ if true {
   Console.write(describe(d))
 }
 Console.write("\\ndone")
-`;
-		await build_and_check_output(
-			input,
-			"concrete_dispatch_string_return",
-			"Rexdestroying Rex\ndone",
-		);
-	});
+`,
+		"concrete_dispatch_string_return",
+		"Rexdestroying Rex\ndone",
+	);
 });

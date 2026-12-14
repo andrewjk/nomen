@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("awaitable");
 
 // ASYNC.md, "Awaitable trait": the consumption side of the async model
 // is trait-able. `Task<T>` conforms — `wait` may park the current context —
@@ -19,8 +21,9 @@ import { compile_module } from "./spec/_helpers.ts";
 // a value-struct conformer at all (borrows cannot be boxed).
 
 describe("Awaitable (Task<T> conforms)", () => {
-	test("a Task-typed value dispatches wait through the trait", async () => {
-		const input = `import System
+	batch.test(
+		"a Task-typed value dispatches wait through the trait",
+		`import System
 
 func work = (uint64 n, out uint64) {
 	return n * 2
@@ -35,12 +38,15 @@ pub func main = () {
 	join_it(t)
 	Console.write_line(t.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "awaitable_dispatch", "42\n", true);
-	});
+`,
+		"awaitable_dispatch",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("a Coroutine's task is Awaitable too", async () => {
-		const input = `import System
+	batch.test(
+		"a Coroutine's task is Awaitable too",
+		`import System
 
 func work = (uint64 n, out uint64) {
 	return n + 1
@@ -56,9 +62,11 @@ pub func main = () {
 	join_it(h)
 	Console.write_line(h.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "awaitable_fiber", "42\n", true);
-	});
+`,
+		"awaitable_fiber",
+		"42\n",
+		{ raw: true },
+	);
 
 	test("non-conforming types are rejected as Awaitable", () => {
 		const input = `import System

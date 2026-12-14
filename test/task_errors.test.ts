@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
+
+const batch = output_batch("task_errors");
 
 // A spawned fallible function (`out T ! E` / `out ! E`) hands its Result to
 // the Task: `.result()` yields it composed with Cancelled (the waiting task
@@ -23,8 +26,9 @@ func fetch = (int n, out int ! FetchError) {
 `;
 
 describe("fallible tasks", () => {
-	test("a Coroutine's Result propagates with ! and coalesces with !!", async () => {
-		const input = `
+	batch.test(
+		"a Coroutine's Result propagates with ! and coalesces with !!",
+		`
 import System
 ${fetch_decl}
 func run = (int n, out int ! FetchError, Cancelled) {
@@ -37,12 +41,15 @@ pub func main = () {
 	Console.write_line("\\{run(41) !! 0}")
 	Console.write_line("\\{run(0) !! 99}")
 }
-`;
-		await build_and_check_output(input, "task_error_coroutine_result", "42\n99\n", true);
-	});
+`,
+		"task_error_coroutine_result",
+		"42\n99\n",
+		{ raw: true },
+	);
 
-	test("a unit-result task fails into try/catch", async () => {
-		const input = `
+	batch.test(
+		"a unit-result task fails into try/catch",
+		`
 import System
 
 error SaveError {
@@ -71,12 +78,15 @@ pub func main = () {
 	}
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "task_error_unit_result", "full\ndone\n", true);
-	});
+`,
+		"task_error_unit_result",
+		"full\ndone\n",
+		{ raw: true },
+	);
 
-	test("closure-form and nursery spawns carry the Result too", async () => {
-		const input = `
+	batch.test(
+		"closure-form and nursery spawns carry the Result too",
+		`
 import System
 ${fetch_decl}
 pub func main = () {
@@ -88,12 +98,15 @@ pub func main = () {
 		Console.write_line("\\{u.result() !! 99}")
 	}
 }
-`;
-		await build_and_check_output(input, "task_error_closure_nursery", "42\n99\n", true);
-	});
+`,
+		"task_error_closure_nursery",
+		"42\n99\n",
+		{ raw: true },
+	);
 
-	test("a payload-less enum result crosses the task boundary", async () => {
-		const input = `
+	batch.test(
+		"a payload-less enum result crosses the task boundary",
+		`
 import System
 
 enum Color {
@@ -114,9 +127,11 @@ pub func main = () {
 		Console.write_line("green")
 	}
 }
-`;
-		await build_and_check_output(input, "task_enum_result", "green\n", true);
-	});
+`,
+		"task_enum_result",
+		"green\n",
+		{ raw: true },
+	);
 });
 
 describe("dropping a fallible task's error", () => {
@@ -232,8 +247,9 @@ pub func main = () {
 		});
 	}
 
-	test("reading, discarding, succeeding or cancelling never reports", async () => {
-		const input = `
+	batch.test(
+		"reading, discarding, succeeding or cancelling never reports",
+		`
 import System
 ${save_decl}
 pub func main = () {
@@ -251,9 +267,11 @@ pub func main = () {
 	e.wait()
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "task_error_unread_ok", "7\ndone\n", true);
-	});
+`,
+		"task_error_unread_ok",
+		"7\ndone\n",
+		{ raw: true },
+	);
 });
 
 describe("task_anon_error", () => {
@@ -263,8 +281,9 @@ describe("task_anon_error", () => {
 	// `int ! [.missing, .slow]`. On aarch64 a declaration from that `!` stored the
 	// inner Result's ADDRESS instead of copying it (garbage tag and payload).
 	describe("unwrapping a Result whose value is an enum with data", () => {
-		test("a task with an anonymous error set hands back its Result", async () => {
-			const input = `
+		batch.test(
+			"a task with an anonymous error set hands back its Result",
+			`
 import System
 
 func fetch = (int id, out int ! [.missing, .slow]) {
@@ -291,15 +310,15 @@ func reload = (int id, out int ! Cancelled) {
 pub func main = () {
 	Console.write_line("\\{load(4) !! 0} \\{load(0) !! 0} \\{reload(4) !! 0}")
 }
-`;
-			await build_and_check_output(input, "task_anon_error", "40 -1 50\n", true, {
-				audit: true,
-				js: true,
-			});
-		});
+`,
+			"task_anon_error",
+			"40 -1 50\n",
+			{ raw: true, js: true },
+		);
 
-		test("const x = f()! keeps an enum-with-data value", async () => {
-			const input = `
+		batch.test(
+			"const x = f()! keeps an enum-with-data value",
+			`
 import System
 
 enum Shape {
@@ -333,12 +352,11 @@ func area = (int r, out int ! ShapeError) {
 pub func main = () {
 	Console.write_line("\\{area(2) !! -1} \\{area(-1) !! -1}")
 }
-`;
-			await build_and_check_output(input, "result_unwrap_enum_value", "12 -1\n", true, {
-				audit: true,
-				js: true,
-			});
-		});
+`,
+			"result_unwrap_enum_value",
+			"12 -1\n",
+			{ raw: true, js: true },
+		);
 	});
 });
 
@@ -349,9 +367,9 @@ describe("task_struct_result", () => {
 	// (`Cell<int>`) instantiated `Task<Cell>` — dropping the type arguments —
 	// so both backends named a `struct Cell` that doesn't exist. The result is
 	// now named by its mono struct tag and `Task<T>` keeps `T`'s arguments.
-	test("a struct-typed Task result", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a struct-typed Task result",
+		`import System
 
 struct Pair {
 	var int a
@@ -380,18 +398,16 @@ pub func main = () {
 	Console.write_line("\\{p.a} \\{p.b} \\{q.a} \\{q.b} \\{c.v}")
 }
 `,
-			"task_struct_result",
-			"3 6 5 10 8\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"task_struct_result",
+		"3 6 5 10 8\n",
+		{ raw: true, js: true },
+	);
 
 	// A generic System container result: `Buffer<float>` emitted a bare
 	// `Buffer` (no such struct) on both backends.
-	test("a Buffer<float> Task result", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a Buffer<float> Task result",
+		`import System
 
 func make_buf = (int n, mv out Buffer<float>) {
 	var b = Buffer<float>()
@@ -410,21 +426,19 @@ pub func main = () {
 	}
 }
 `,
-			"task_buffer_result",
-			"true 4\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"task_buffer_result",
+		"true 4\n",
+		{ raw: true, js: true },
+	);
 
 	// The aarch64 companion's typedef must match the aarch64 layout, since its
 	// spawn trampoline copies the result struct by value. It wrote a fixed-array
 	// field as one element (no length header, no inline elements) and dropped a
 	// nullable field's `_has` flag, so the typedef was smaller than the struct
 	// and the copy into the result cell overran it (a bus error or segfault).
-	test("a Task result with fixed-array and nullable fields", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a Task result with fixed-array and nullable fields",
+		`import System
 
 struct Band {
 	var lo = 0
@@ -461,10 +475,8 @@ pub func main = () {
 	Console.write_line("\\{b.lo} \\{b.vals.at(3) == 2.5} \\{h.x ?? -1} \\{h.inner?.b ?? -1} \\{h.y}")
 }
 `,
-			"task_layout_result",
-			"7 true 4 5 12\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"task_layout_result",
+		"7 true 4 5 12\n",
+		{ raw: true, js: true },
+	);
 });

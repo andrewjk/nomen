@@ -192,8 +192,9 @@ pub func main = () {
 			audit: false,
 		});
 	});
-	test("set_header sends custom headers and a caller-chosen content type", async () => {
-		const input = `import System
+	batch.test(
+		"set_header sends custom headers and a caller-chosen content type",
+		`import System
 import System::Stream
 
 func serve_echo = (ref Tcp listener) {
@@ -248,17 +249,14 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(
-			input,
-			"http_custom_headers",
-			"content-type: application/json;x-api-key: k2;authorization: bearer t;\n200 true false\n",
-			true,
-			{ audit: true },
-		);
-	});
-	test("default_content_type = false sends a body without a Content-Type", async () => {
-		const input = `import System
+`,
+		"http_custom_headers",
+		"content-type: application/json;x-api-key: k2;authorization: bearer t;\n200 true false\n",
+		{ raw: true },
+	);
+	batch.test(
+		"default_content_type = false sends a body without a Content-Type",
+		`import System
 import System::Stream
 
 func serve_echo = (ref Tcp listener) {
@@ -303,11 +301,11 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(input, "http_no_content_type", "type=false\n", true, {
-			audit: true,
-		});
-	});
+`,
+		"http_no_content_type",
+		"type=false\n",
+		{ raw: true },
+	);
 
 	test("put, patch, delete and send; response headers; chunked bodies", async () => {
 		const input = `import System
@@ -409,8 +407,9 @@ pub func main = () {
 // reset). A real fetch from a public server runs only when
 // NOMEN_NETWORK_TESTS is set.
 describe("Https", () => {
-	test("https on a refused port, and a plain-text server, fail with connect and tls", async () => {
-		const input = `
+	batch.test(
+		"https on a refused port, and a plain-text server, fail with connect and tls",
+		`
 import System
 
 func serve_plain = (ref Tcp listener) {
@@ -461,14 +460,15 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(input, "https_loopback_failures", "connect 0\ntls 0\n", true, {
-			audit: true,
-		});
-	});
+`,
+		"https_loopback_failures",
+		"connect 0\ntls 0\n",
+		{ raw: true },
+	);
 
-	test("timeouts: a silent server fails Tcp recv, Http and Https with timeout", async () => {
-		const input = `import System
+	batch.test(
+		"timeouts: a silent server fails Tcp recv, Http and Https with timeout",
+		`import System
 import System::Stream
 
 // Accept \`count\` connections and hold each open, silent, until the client
@@ -524,15 +524,11 @@ pub func main = () {
 	}
 	listener.close()
 }
-`;
-		await build_and_check_output(
-			input,
-			"http_timeouts",
-			"tcp [] 8\nhttp timeout 0\nhttps timeout 0\n",
-			true,
-			{ audit: true },
-		);
-	});
+`,
+		"http_timeouts",
+		"tcp [] 8\nhttp timeout 0\nhttps timeout 0\n",
+		{ raw: true },
+	);
 
 	test.skipIf(!process.env.NOMEN_NETWORK_TESTS)(
 		"https fetches a public page, and refuses an expired certificate",

@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -253,8 +252,9 @@ Console.write("\\{g.at(0).at(1).name} \\{g.at(1).at(0).name} \\{g.at(0).length}"
 		"b c 2",
 	);
 
-	test("first / at_end return the row (row-keyed Array mono)", async () => {
-		const input = `import System
+	batch.test(
+		"first / at_end return the row (row-keyed Array mono)",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -268,15 +268,15 @@ pub func main = () {
 	const t = [[[1, 2], [3]], [[4, 5, 6]]]
 	Console.write("\\{t.first().length} \\{t.at_end().first().length} \\{t.first().at_end().at_or(0, 9)}")
 }
-`;
-		await build_and_check_output(input, "nested_first_at_end", "2 1 2 cdef bc 2 3 3", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"nested_first_at_end",
+		"2 1 2 cdef bc 2 3 3",
+		{ raw: true, js: true },
+	);
 
-	test("set replaces a row (copy in, displaced row freed)", async () => {
-		const input = `import System
+	batch.test(
+		"set replaces a row (copy in, displaced row freed)",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -300,12 +300,11 @@ pub func main = () {
 	t.at(0).set(1, [9, 9])
 	Console.write("\\{t.at(1).at(0).length} \\{t.at(0).at(1).length}")
 }
-`;
-		await build_and_check_output(input, "nested_set_rows", "2 2 2 xqp ba 3 2", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"nested_set_rows",
+		"2 2 2 xqp ba 3 2",
+		{ raw: true, js: true },
+	);
 
 	test("set with a non-row value is rejected", () => {
 		const parsed = parse(`var g = [[1, 2], [3]]
@@ -315,8 +314,9 @@ g.set(0, 5)`);
 		);
 	});
 
-	test("with fills independent row copies", async () => {
-		const input = `import System
+	batch.test(
+		"with fills independent row copies",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -335,12 +335,11 @@ pub func main = () {
 	const e = Array<Array<int>>.with([], 2)
 	Console.write("\\{t.length} \\{t.at(1).at(1).at(1)} \\{e.at(1).length}")
 }
-`;
-		await build_and_check_output(input, "nested_with_rows", "3 9 1 1 1 bzx 2 3 0", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"nested_with_rows",
+		"3 9 1 1 1 bzx 2 3 0",
+		{ raw: true, js: true },
+	);
 
 	test("with a non-row value is rejected", () => {
 		const parsed = parse_with_imports(`const s = Array<Array<int>>.with(5, 2)`);
@@ -349,8 +348,9 @@ pub func main = () {
 		);
 	});
 
-	test("literal rows from variables are copied in", async () => {
-		const input = `import System
+	batch.test(
+		"literal rows from variables are copied in",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -378,15 +378,15 @@ pub func main = () {
 	const u = [n.at(1), [4]]
 	Console.write("\\{t.at(2).at(1).at(1)} \\{u.at(0).length}")
 }
-`;
-		await build_and_check_output(input, "nested_literal_var_rows", "7 8 8 7 4 abx 3 2", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"nested_literal_var_rows",
+		"7 8 8 7 4 abx 3 2",
+		{ raw: true, js: true },
+	);
 
-	test("slice views the rows", async () => {
-		const input = `import System
+	batch.test(
+		"slice views the rows",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -407,15 +407,15 @@ pub func main = () {
 	view vs = s.slice(1, 3)
 	Console.write("\\{vt.at(0).length} \\{vt.at(0).at(1).at(0)} \\{vs.at(1).at(1)}")
 }
-`;
-		await build_and_check_output(input, "nested_slice_rows", "2 3 6 4 3 0 bz 2 3 6", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"nested_slice_rows",
+		"2 3 6 4 3 0 bz 2 3 6",
+		{ raw: true, js: true },
+	);
 
-	test("view of mv structs", async () => {
-		const input = `import System
+	batch.test(
+		"view of mv structs",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -424,7 +424,9 @@ pub func main = () {
 	view vr = r.slice(1, 2)
 	Console.write_line(vr.at(0).name)
 }
-`;
-		await build_and_check_output(input, "view_mv_structs", "z", true, { audit: true, js: true });
-	});
+`,
+		"view_mv_structs",
+		"z",
+		{ raw: true, js: true },
+	);
 });

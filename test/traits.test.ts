@@ -630,9 +630,9 @@ describe("trait_join_box", () => {
 	// the first dispatched call). Both backends now box the winner at the join
 	// point (same malloc + strdup contract as the direct-expression box branch).
 
-	test("switch, if, and match joins box the concrete conformer", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"switch, if, and match joins box the concrete conformer",
+		`
 trait Shape {
 	func area = (self, out int)
 }
@@ -692,10 +692,9 @@ var Shape g = make_label(0)
 Console.write("\\{g.area()}")
 Console.write("|")
 `,
-			"trait_join_box",
-			"49162536640|",
-		);
-	});
+		"trait_join_box",
+		"49162536640|",
+	);
 });
 
 describe("trait_list_annotation", () => {
@@ -776,11 +775,12 @@ Console.write("\\ndone")
 			await build_and_check_output(input, "trait_local_destroy", "Rexdestroying Rex\ndone");
 		});
 
-		test("trait-typed local without user #destroy still reclaims owned fields", async () => {
-			// Dog has no user #destroy, but its `string name` field is owned heap
-			// data. With audit on, this would leak without destroy propagation
-			// through the trait view.
-			const input = `
+		// Dog has no user #destroy, but its `string name` field is owned heap
+		// data. With audit on, this would leak without destroy propagation
+		// through the trait view.
+		batch.test(
+			"trait-typed local without user #destroy still reclaims owned fields",
+			`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -793,14 +793,16 @@ if true {
 	Console.write(s.speak())
 }
 Console.write("\\ndone")
-`;
-			await build_and_check_output(input, "trait_local_auto_destroy", "Rex\ndone");
-		});
+`,
+			"trait_local_auto_destroy",
+			"Rex\ndone",
+		);
 
-		test("trait-typed local of struct with multiple mv fields", async () => {
-			// Dog owns two string fields. Both must be reclaimed at scope exit
-			// (audit on) — the trait view must walk the concrete struct's fields.
-			const input = `
+		// Dog owns two string fields. Both must be reclaimed at scope exit
+		// (audit on) — the trait view must walk the concrete struct's fields.
+		batch.test(
+			"trait-typed local of struct with multiple mv fields",
+			`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -814,9 +816,10 @@ if true {
 	Console.write(s.speak())
 }
 Console.write("\\ndone")
-`;
-			await build_and_check_output(input, "trait_local_multi_field", "Good\ndone");
-		});
+`,
+			"trait_local_multi_field",
+			"Good\ndone",
+		);
 	});
 });
 

@@ -101,11 +101,12 @@ Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
 		{ js: true },
 	);
 
-	test("an interpolated arm after a string test", async () => {
-		// The lowered match yields through a nested if whose arms store the
-		// join slot themselves; the interpolation's temp free must not leave
-		// clobbered registers to be stored over it (aarch64).
-		const input = `
+	// The lowered match yields through a nested if whose arms store the
+	// join slot themselves; the interpolation's temp free must not leave
+	// clobbered registers to be stored over it (aarch64).
+	batch.test(
+		"an interpolated arm after a string test",
+		`
 func page = (string path, out string) {
 	return match path {
 		case "/", "/index.html" -> "home"
@@ -121,15 +122,11 @@ const s = match n {
 	case _ -> "n \\{q}"
 }
 Console.write("\\{page("/")}, \\{page("/hello/ann")}, \\{page("/x")}, \\{s}")
-`;
-		await build_and_check_output(
-			input,
-			"match_string_interpolated_arm",
-			"home, hi ann, not found, n zz",
-			false,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"match_string_interpolated_arm",
+		"home, hi ann, not found, n zz",
+		{ js: true },
+	);
 });
 
 describe("List.at_or_null", () => {
@@ -441,8 +438,9 @@ describe("builtin_int_stringable_gaps", () => {
 	 * `int8.nm`/`uint8.nm`/`uint32.nm` templates.
 	 */
 
-	test("int16/uint16/int32 interpolate via Stringable (both backends)", async () => {
-		const input = `
+	batch.test(
+		"int16/uint16/int32 interpolate via Stringable (both backends)",
+		`
 import System
 
 pub func main = () {
@@ -451,14 +449,11 @@ pub func main = () {
 	var int32 c = -2000000000
 	Console.write("\\{a} \\{b} \\{c}\\n")
 }
-`;
-		await build_and_check_output(
-			input,
-			"builtin_int16_uint16_int32_to_string",
-			"-12345 65535 -2000000000\n",
-			true,
-		);
-	});
+`,
+		"builtin_int16_uint16_int32_to_string",
+		"-12345 65535 -2000000000\n",
+		{ raw: true },
+	);
 });
 
 describe("const_local_collision_gaps", () => {
@@ -475,8 +470,9 @@ describe("const_local_collision_gaps", () => {
 	// and `nomen test --arch aarch64` failed to assemble the test binary.
 
 	describe("const local with literal initializer: remaining gaps", () => {
-		test("same-named const locals in two functions must not collide at assembly", async () => {
-			const input = `import System
+		batch.test(
+			"same-named const locals in two functions must not collide at assembly",
+			`import System
 
 func first_zero = (int n, out int) {
 	const z = 0
@@ -497,9 +493,11 @@ func second_zero = (int n, out int) {
 pub func main = () {
 	Console.write_line("\\{first_zero(1)} \\{second_zero(1)}")
 }
-`;
-			await build_and_check_output(input, "gap_const_local_collision", "100 200\n", true);
-		});
+`,
+			"gap_const_local_collision",
+			"100 200\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -518,16 +516,19 @@ describe("objc_keyword_identifier_gaps", () => {
 	// (the same treatment C compilers give, say, `bool` in C89 interop).
 
 	describe("ObjC keyword identifiers in .m output: remaining gaps", () => {
-		test("a local named 'id' must build and run on the C (ObjC) backend", async () => {
-			const input = `import System
+		batch.test(
+			"a local named 'id' must build and run on the C (ObjC) backend",
+			`import System
 
 pub func main = () {
 	var string id = "fixture-42"
 	Console.write_line(id)
 }
-`;
-			await build_and_check_output(input, "gap_objc_id_local", "fixture-42\n", true);
-		});
+`,
+			"gap_objc_id_local",
+			"fixture-42\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -554,8 +555,9 @@ describe("wide_struct_list_param_gaps", () => {
 	// build; see differator/nomen/FINDINGS 4.md.
 
 	describe("multi-field struct element list as a parameter: remaining gaps", () => {
-		test("callee looping at() over a param List<wide struct> keeps memory sound", async () => {
-			const input = `import System
+		batch.test(
+			"callee looping at() over a param List<wide struct> keeps memory sound",
+			`import System
 
 func part_of = (string text, int start, int end, out string) {
 	var sb = StringBuilder()
@@ -619,9 +621,11 @@ pub func main = () {
 	}
 	Console.write_line("units \\{units.length} norm \\{build_norm(units).length}")
 }
-`;
-			await build_and_check_output(input, "gap_wide_struct_list_param", "units 15 norm 15\n", true);
-		});
+`,
+			"gap_wide_struct_list_param",
+			"units 15 norm 15\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -656,8 +660,9 @@ describe("method_string_field_gaps", () => {
 
 		// #1 — a literal argument: the field holds a pointer into rodata, and
 		// Holder_destroy's free() aborts at scope exit.
-		test("method assigning a string parameter to a self field must not free the borrow on destroy", async () => {
-			const input = `import System
+		batch.test(
+			"method assigning a string parameter to a self field must not free the borrow on destroy",
+			`import System
 
 pub mv struct Holder {
 	mv string current = ""
@@ -672,14 +677,17 @@ pub func main = () {
 	h.set_it("hello")
 	Console.write_line(h.current)
 }
-`;
-			await build_and_check_output(input, "gap_method_string_field_literal", "hello\n", true);
-		});
+`,
+			"gap_method_string_field_literal",
+			"hello\n",
+			{ raw: true },
+		);
 
 		// #2 — a heap-string argument (a function-call result the caller also
 		// frees): destroy's free() collides with the call-site cleanup.
-		test("method assigning a heap string parameter to a self field must not double-free", async () => {
-			const input = `import System
+		batch.test(
+			"method assigning a heap string parameter to a self field must not double-free",
+			`import System
 
 pub mv struct Holder {
 	mv string current = ""
@@ -694,9 +702,11 @@ pub func main = () {
 	h.set_it(42.to_string())
 	Console.write_line(h.current)
 }
-`;
-			await build_and_check_output(input, "gap_method_string_field_heap", "42\n", true);
-		});
+`,
+			"gap_method_string_field_heap",
+			"42\n",
+			{ raw: true },
+		);
 
 		// #3 — the end-to-end Tester shape: exactly what the `nomen test`
 		// harness generates (begin_test with a literal name, expect, end_test,
@@ -1400,8 +1410,9 @@ if hit2 != null {
 		{ js: true },
 	);
 
-	test("a generic global read from a method is a file-scope global", async () => {
-		const input = `
+	batch.test(
+		"a generic global read from a method is a file-scope global",
+		`
 import System
 
 pub var events = List<string>()
@@ -1420,9 +1431,11 @@ pub func main = () {
 	t.add()
 	Console.write("\\{events.length}")
 }
-`;
-		await build_and_check_output(input, "generic_global_from_method", "2", true);
-	});
+`,
+		"generic_global_from_method",
+		"2",
+		{ raw: true },
+	);
 
 	batch.test(
 		"string ordering compares bytes, not pointers",
@@ -1536,9 +1549,10 @@ Console.write("\\{go(1)} \\{go(-1)}")
 		{ js: true },
 	);
 
-	test("a nine-register auto-init builds in every call shape", async () => {
-		// self + 3 fat strings + 2 bools: the arguments spill past x7.
-		const input = `
+	// self + 3 fat strings + 2 bools: the arguments spill past x7.
+	batch.test(
+		"a nine-register auto-init builds in every call shape",
+		`
 pub mv struct OptionDef {
 	pub mv string name
 	pub mv string default_value
@@ -1577,15 +1591,11 @@ s.options.push(make("m", "d", "e", false, true))
 for o of s.options {
 	Console.write(o.name + "=" + o.default_value + "/" + o.env + " ")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nine_register_auto_init",
-			"api=/E_api api0=d/E_api api1=d/E_api api=api-default/U m=d/e ",
-			false,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"nine_register_auto_init",
+		"api=/E_api api0=d/E_api api1=d/E_api api=api-default/U m=d/e ",
+		{ js: true },
+	);
 
 	batch.test(
 		"rebinding an mv local while walking a boxed tree",
@@ -1687,10 +1697,11 @@ Console.write(first_text(ref root, ref none))
 		{ js: true },
 	);
 
-	test("a recursive walk with early returns over a forwarded nullable lookup", async () => {
-		// Crashed (free 0x1) on aarch64 when `find` forwarded a null `lookup`
-		// as a value (fixed with the nullable-call-return forwarding).
-		const input = `
+	// Crashed (free 0x1) on aarch64 when `find` forwarded a null `lookup`
+	// as a value (fixed with the nullable-call-return forwarding).
+	batch.test(
+		"a recursive walk with early returns over a forwarded nullable lookup",
+		`
 mv struct Shape {
 	var list = false
 	mv names = List<string>()
@@ -1780,24 +1791,18 @@ sensitive_paths(ref m, "Root", "", 0, ref found)
 for f of found {
 	Console.write(f + " ")
 }
-`;
-		await build_and_check_output(
-			input,
-			"recursive_early_return_walk",
-			"user.keys.secret token ",
-			false,
-			{
-				audit: true,
-				js: true,
-			},
-		);
-	});
+`,
+		"recursive_early_return_walk",
+		"user.keys.secret token ",
+		{ js: true },
+	);
 
-	test("a function above a root var reads and writes it", async () => {
-		// "Unknown value: counter": root vars weren't hoisted like consts, so
-		// a function above the declaration (or in a child-namespace file,
-		// joined at its import line) couldn't see the global.
-		const input = `
+	// "Unknown value: counter": root vars weren't hoisted like consts, so
+	// a function above the declaration (or in a child-namespace file,
+	// joined at its import line) couldn't see the global.
+	batch.test(
+		"a function above a root var reads and writes it",
+		`
 import System
 
 func bump = (int by, out int) {
@@ -1815,14 +1820,17 @@ pub func main = () {
 
 pub var counter = 10
 var verbose = true
-`;
-		await build_and_check_output(input, "root_var_hoisted", "16 15\n", true, { js: true });
-	});
+`,
+		"root_var_hoisted",
+		"16 15\n",
+		{ raw: true, js: true },
+	);
 
-	test("a program type named T leaves System's generics alone", async () => {
-		// List's type parameter `T` resolved to the program's struct, so
-		// List, Array and Result failed to check.
-		const input = `
+	// List's type parameter `T` resolved to the program's struct, so
+	// List, Array and Result failed to check.
+	batch.test(
+		"a program type named T leaves System's generics alone",
+		`
 import System
 
 mv struct T {
@@ -1836,9 +1844,11 @@ pub func main = () {
 	names.push("b")
 	Console.write_line("\\{list.at_or_panic(0).s} \\{names.length}")
 }
-`;
-		await build_and_check_output(input, "type_named_t", "a 1\n", true, { audit: true, js: true });
-	});
+`,
+		"type_named_t",
+		"a 1\n",
+		{ raw: true, js: true },
+	);
 
 	batch.test(
 		"a nested type named T leaves System's generics alone",
@@ -1854,11 +1864,12 @@ Console.write_line(list.at_or_panic(0).s)
 		"a\n",
 	);
 
-	test("a root var string is read and reassigned from functions", async () => {
-		// aarch64 emitted the global as a read-only .asciz label (bus error on
-		// use), and C initialized it at file scope with a call (a clang
-		// error).
-		const input = `
+	// aarch64 emitted the global as a read-only .asciz label (bus error on
+	// use), and C initialized it at file scope with a call (a clang
+	// error).
+	batch.test(
+		"a root var string is read and reassigned from functions",
+		`
 import System
 
 var label = "ab"
@@ -1876,19 +1887,19 @@ pub func main = () {
 	label = "lit"
 	Console.write_line(label)
 }
-`;
-		await build_and_check_output(input, "root_var_string", "2 ab 5\n5 abcde\nlit\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"root_var_string",
+		"2 ab 5\n5 abcde\nlit\n",
+		{ raw: true, js: true },
+	);
 
-	test("returning a copy of a nested list element frees everything", async () => {
-		// A program method named \`first\` was taken for the container borrow
-		// accessor (the caller duplicated the returned name and leaked the
-		// original), and aarch64 returns skipped the borrowed element's
-		// deep-copied list.
-		const input = `
+	// A program method named \`first\` was taken for the container borrow
+	// accessor (the caller duplicated the returned name and leaked the
+	// original), and aarch64 returns skipped the borrowed element's
+	// deep-copied list.
+	batch.test(
+		"returning a copy of a nested list element frees everything",
+		`
 import System
 
 mv struct Value {
@@ -1920,17 +1931,17 @@ pub func main = () {
 	const c = first_of(root)
 	Console.write_line("\\{a.name} \\{b.name} \\{c.name} \\{a.first().name}")
 }
-`;
-		await build_and_check_output(input, "nested_copy_return", "data data data leaf\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"nested_copy_return",
+		"data data data leaf\n",
+		{ raw: true, js: true },
+	);
 
-	test("a view string concatenates on C", async () => {
-		// C passed the \`nomen_view\` operand straight to \`string_add\`
-		// (a clang error).
-		const input = `
+	// C passed the \`nomen_view\` operand straight to \`string_add\`
+	// (a clang error).
+	batch.test(
+		"a view string concatenates on C",
+		`
 import System
 
 mv struct Holder {
@@ -1951,23 +1962,17 @@ pub func main = () {
 	Console.write_line(h.msg)
 	Console.write_line(joined("x", "yz"))
 }
-`;
-		await build_and_check_output(
-			input,
-			"view_string_concat",
-			"unknown message abc\nx-yzx\n",
-			true,
-			{
-				audit: true,
-				js: true,
-			},
-		);
-	});
+`,
+		"view_string_concat",
+		"unknown message abc\nx-yzx\n",
+		{ raw: true, js: true },
+	);
 
-	test("exponent float literals build on every backend", async () => {
-		// aarch64 emitted \`mov x0, #1e300\` (an assembler error), and a
-		// signed exponent with no decimal point (\`1e-1\`) didn't tokenize.
-		const input = `
+	// aarch64 emitted \`mov x0, #1e300\` (an assembler error), and a
+	// signed exponent with no decimal point (\`1e-1\`) didn't tokenize.
+	batch.test(
+		"exponent float literals build on every backend",
+		`
 import System
 
 func half = (float x, out float) {
@@ -1979,17 +1984,11 @@ pub func main = () {
 	f = f * 2e2 + -1e-1
 	Console.write_line("\\{f:.1} \\{half(5e1):.1} \\{1e300 > 1e299} \\{2.5e-3:.4}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"exponent_float_literals",
-			"199999.9 25.0 true 0.0025\n",
-			true,
-			{
-				js: true,
-			},
-		);
-	});
+`,
+		"exponent_float_literals",
+		"199999.9 25.0 true 0.0025\n",
+		{ raw: true, js: true },
+	);
 
 	test("JSON escapes control characters and decodes \\u escapes", async () => {
 		// serialize left control bytes raw (invalid JSON), the parsers dropped
@@ -2028,10 +2027,11 @@ true
 		);
 	});
 
-	test("forwarding a null nullable struct keeps the null", async () => {
-		// aarch64 returned a non-null garbage value when \`glue\` forwarded
-		// \`classify\`'s null (fixed with the nullable-call-return forwarding).
-		const input = `
+	// aarch64 returned a non-null garbage value when \`glue\` forwarded
+	// \`classify\`'s null (fixed with the nullable-call-return forwarding).
+	batch.test(
+		"forwarding a null nullable struct keeps the null",
+		`
 import System
 
 mv struct ApiError {
@@ -2066,20 +2066,17 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"forward_null_nullable",
-			"true false true\nnf 404\ntrue false true\nnf 404\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"forward_null_nullable",
+		"true false true\nnf 404\ntrue false true\nnf 404\n",
+		{ raw: true, js: true },
+	);
 
-	test("a ref struct param reassigned from its own method", async () => {
-		// C destroyed \`*body\` before evaluating \`body.wrap(...)\`, which then
-		// read freed fields (segfault).
-		const input = `
+	// C destroyed \`*body\` before evaluating \`body.wrap(...)\`, which then
+	// read freed fields (segfault).
+	batch.test(
+		"a ref struct param reassigned from its own method",
+		`
 import System
 
 mv struct Value {
@@ -2103,20 +2100,17 @@ pub func main = () {
 	unwrap(ref root)
 	Console.write_line(root.name + " " + root.tags.at_or_panic(0))
 }
-`;
-		await build_and_check_output(
-			input,
-			"ref_param_self_reassign",
-			"data(response(root)) response(root)\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"ref_param_self_reassign",
+		"data(response(root)) response(root)\n",
+		{ raw: true, js: true },
+	);
 
-	test("an owned string temp compared with a view is freed", async () => {
-		// \`self.keys.at_or_panic(i) == key\` leaked the copied string on every
-		// iteration (the view-comparison path never freed an owned operand).
-		const input = `
+	// \`self.keys.at_or_panic(i) == key\` leaked the copied string on every
+	// iteration (the view-comparison path never freed an owned operand).
+	batch.test(
+		"an owned string temp compared with a view is freed",
+		`
 import System
 
 mv struct Obj {
@@ -2150,17 +2144,18 @@ pub func main = () {
 	o.keys.push("beta")
 	Console.write_line("\\{o.has("beta")} \\{o.has("zeta")} \\{o.misses("BETA")}")
 }
-`;
-		await build_and_check_output(input, "view_cmp_owned_temp", "true false 1\n", true, {
-			js: true,
-		});
-	});
+`,
+		"view_cmp_owned_temp",
+		"true false 1\n",
+		{ raw: true, js: true },
+	);
 
-	test("a program's own type named like a System::Stream type", async () => {
-		// \`import System::Stream\` linked System's HttpConnection, whose
-		// \`HttpRequest\` uses then resolved to the program's own HttpRequest
-		// ("Too many parameters for function: HttpRequest" inside System).
-		const input = `
+	// \`import System::Stream\` linked System's HttpConnection, whose
+	// \`HttpRequest\` uses then resolved to the program's own HttpRequest
+	// ("Too many parameters for function: HttpRequest" inside System).
+	batch.test(
+		"a program's own type named like a System::Stream type",
+		`
 import System
 import System::Stream
 
@@ -2173,16 +2168,17 @@ pub func main = () {
 	const r = HttpRequest("/v1/x", 2)
 	Console.write_line(r.path + " \\{r.tries}")
 }
-`;
-		await build_and_check_output(input, "user_type_shadows_stream", "/v1/x 2\n", true, {
-			js: true,
-		});
-	});
+`,
+		"user_type_shadows_stream",
+		"/v1/x 2\n",
+		{ raw: true, js: true },
+	);
 
-	test("a method result stored into an mv field reclaims the old value", async () => {
-		// \`s.input = v.deep_copy()\` skipped the displaced-value destroy (only
-		// free functions were classed as returning a fresh owned value).
-		const input = `
+	// \`s.input = v.deep_copy()\` skipped the displaced-value destroy (only
+	// free functions were classed as returning a fresh owned value).
+	batch.test(
+		"a method result stored into an mv field reclaims the old value",
+		`
 import System
 
 mv struct Holder {
@@ -2219,14 +2215,17 @@ mv struct Value {
 		return r
 	}
 }
-`;
-		await build_and_check_output(input, "method_result_into_field", "6\n", true, { js: true });
-	});
+`,
+		"method_result_into_field",
+		"6\n",
+		{ raw: true, js: true },
+	);
 
-	test("user names that collide with libc symbols", async () => {
-		// C: a global \`log\` / \`exp\` or a function \`dup\` was a
-		// "redefinition of 'log' as different kind of symbol".
-		const input = `
+	// C: a global \`log\` / \`exp\` or a function \`dup\` was a
+	// "redefinition of 'log' as different kind of symbol".
+	batch.test(
+		"user names that collide with libc symbols",
+		`
 import System
 
 pub var log = List<string>()
@@ -2254,12 +2253,15 @@ pub func main = () {
 	note("b")
 	Console.write_line("\\{log.length} \\{exp} \\{dup(4)} \\{scan(1, "abc")}")
 }
-`;
-		await build_and_check_output(input, "libc_named_globals", "2 5 8 8\n", true, { js: true });
-	});
+`,
+		"libc_named_globals",
+		"2 5 8 8\n",
+		{ raw: true, js: true },
+	);
 
-	test("an inlined float-returning call keeps its result", async () => {
-		const input = `import System
+	batch.test(
+		"an inlined float-returning call keeps its result",
+		`import System
 
 func two = (int e, out float) {
 	var f = 1.0
@@ -2282,12 +2284,15 @@ pub func main = () {
 	const h = two(3) * 2.0
 	Console.write_line("\\{f} \\{g} \\{h}")
 }
-`;
-		await build_and_check_output(input, "inline_float_result", "3.0 3.0 16.0\n", true);
-	});
+`,
+		"inline_float_result",
+		"3.0 3.0 16.0\n",
+		{ raw: true },
+	);
 
-	test("a ref binding followed by a same-named var", async () => {
-		const input = `import System
+	batch.test(
+		"a ref binding followed by a same-named var",
+		`import System
 
 mv struct Item {
 	pub mv name = ""
@@ -2316,9 +2321,11 @@ pub func main = () {
 	items.push(Box<Item>(mv a))
 	Console.write_line("\\{find(ref items, "a")} \\{find(ref items, "z")}")
 }
-`;
-		await build_and_check_output(input, "ref_then_same_named_var", "0 -1\n", true, { audit: true });
-	});
+`,
+		"ref_then_same_named_var",
+		"0 -1\n",
+		{ raw: true },
+	);
 
 	test("a match-arm field assign of another file's mv struct", async () => {
 		const dir = "/virtual/proj";
@@ -2390,8 +2397,9 @@ pub func main = () {
 
 	// A fresh nullable string compared with null (`find(x) != null`) used to
 	// leak: the call's string was tested and never freed.
-	test("fresh nullable string compared with null is freed", async () => {
-		const input = `import System
+	batch.test(
+		"fresh nullable string compared with null is freed",
+		`import System
 
 func find = (string name, out string?) {
 	if name == "x" {
@@ -2420,22 +2428,18 @@ pub func main = () {
 	Console.write_line("\\{n}")
 	Console.write_line("\\{ok}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_string_null_cmp",
-			"true\ntrue false true\nyes\nor\n2\ntrue\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"nullable_string_null_cmp",
+		"true\ntrue false true\nyes\nor\n2\ntrue\n",
+		{ raw: true, js: true },
+	);
 
 	// Machine's tabs: `push(f())` builds the call's result straight into the
 	// list slot; a callee returning a string literal handed the list rodata
 	// bytes it then freed (aarch64 double free at exit).
-	test("pushing a call that returns a string literal", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"pushing a call that returns a string literal",
+		`import System
 func main_name = (out string) => "main"
 func block_name = (out string) {
 	return "block"
@@ -2454,18 +2458,16 @@ pub func main = () {
 	}
 }
 `,
-			"push_literal_returning_call",
-			"main yo! hey! ",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"push_literal_returning_call",
+		"main yo! hey! ",
+		{ raw: true, js: true },
+	);
 
 	// `h?.p` with `p` a nullable inline struct field: aarch64 read the field
 	// as a pointer word and copied through it (segfault).
-	test("chained read of a nullable struct field", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"chained read of a nullable struct field",
+		`import System
 struct P {
 	var int x
 	var int y
@@ -2490,18 +2492,16 @@ pub func main = () {
 	Console.write("\\{q?.y ?? -1} \\{e?.y ?? -1} \\{n?.y ?? -1} \\{f?.y ?? -1}")
 }
 `,
-			"null_chain_nullable_struct_field",
-			"4 -1 -1 6",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"null_chain_nullable_struct_field",
+		"4 -1 -1 6",
+		{ raw: true, js: true },
+	);
 
 	// `.set` on a stack array of owning structs overwrote the slot without
 	// destroying the displaced element (C leak).
-	test("set on a stack array of owning structs", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"set on a stack array of owning structs",
+		`import System
 mv struct Named {
 	mv string name
 }
@@ -2511,12 +2511,10 @@ pub func main = () {
 	Console.write("\\{ns.at(0).name} \\{ns.at(1).name}")
 }
 `,
-			"stack_array_set_owning_struct",
-			"ef cd",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"stack_array_set_owning_struct",
+		"ef cd",
+		{ raw: true, js: true },
+	);
 
 	// `h?.p` on an owning field copied its bytes out (the plain `h.p` is
 	// rejected), so both the copy and `h` freed them. It must be spelled.
@@ -2549,9 +2547,9 @@ func get = (bool b, out H?) {
 			]);
 		});
 
-		test("?.copy() reads it out", async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			"?.copy() reads it out",
+			`import System
 ${decls}
 pub func main = () {
 	const h = get(true)
@@ -2563,11 +2561,9 @@ pub func main = () {
 	Console.write("\\{p?.name ?? "-"} \\{q?.name ?? "-"} \\{s ?? "-"} \\{n?.name ?? "-"}")
 }
 `,
-				"null_chain_owning_field_copy",
-				"ab cd ef -",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+			"null_chain_owning_field_copy",
+			"ab cd ef -",
+			{ raw: true, js: true },
+		);
 	});
 });

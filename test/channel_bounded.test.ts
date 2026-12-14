@@ -10,8 +10,9 @@ const batch = output_batch("channel_bounded");
 // coroutine parks, a thread blocks — and a receive (or close) makes room.
 
 describe("Bounded Channel", () => {
-	test("a full channel's send parks the coroutine until a receive", async () => {
-		const input = `import System
+	batch.test(
+		"a full channel's send parks the coroutine until a receive",
+		`import System
 
 func produce = (Channel<int> ch, Channel<string> log) {
 	for i of 0..5 {
@@ -39,17 +40,15 @@ pub func main = () {
 		Console.write_line("total \\{total}, \\{lines} sends logged")
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"channel_bounded_coroutine",
-			"total 10, 5 sends logged\n",
-			true,
-		);
-	});
+`,
+		"channel_bounded_coroutine",
+		"total 10, 5 sends logged\n",
+		{ raw: true },
+	);
 
-	test("a full channel's send blocks a thread until a receive", async () => {
-		const input = `import System
+	batch.test(
+		"a full channel's send blocks a thread until a receive",
+		`import System
 
 func produce = (Channel<string> ch) {
 	for i of 0..6 {
@@ -69,9 +68,11 @@ pub func main = () {
 		Console.write_line(all)
 	}
 }
-`;
-		await build_and_check_output(input, "channel_bounded_thread", "m0m1m2m3m4m5\n", true);
-	});
+`,
+		"channel_bounded_thread",
+		"m0m1m2m3m4m5\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"a bounded channel below capacity never waits",

@@ -8,7 +8,10 @@ import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 import build_and_check_output from "./build_and_check_output.ts";
 import check_output from "./check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
+
+const batch = output_batch("js_backend");
 
 /** The System library for programs that need a real `import` (the wrapped
  *  `parse_with_imports` helper injects `import System` itself). */
@@ -1671,9 +1674,9 @@ describe("js_container_copy", () => {
 	// binding of a value-struct element (`ref v = c.get_or_panic(k)`) also
 	// took a copy, so writes through it were lost.
 
-	test("Map and Set copies are deep, and ref element borrows alias", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"Map and Set copies are deep, and ref element borrows alias",
+		`import System
 
 struct P {
 	var int n
@@ -1692,10 +1695,8 @@ pub func main = () {
 	Console.write_line("\\{c.get_or_panic("k").n} \\{mm.get_or_panic("k").n} \\{s.length} \\{t.length}")
 }
 `,
-			"js_container_copy",
-			"5 1 1 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"js_container_copy",
+		"5 1 1 2\n",
+		{ raw: true, js: true },
+	);
 });

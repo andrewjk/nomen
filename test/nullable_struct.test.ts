@@ -18,9 +18,9 @@ const batch = output_batch("nullable_struct");
 // local/field cases (which worked before) are covered in test/nullable.test.ts.
 
 describe("nullable struct value — return type", () => {
-	test("function returning nullable struct — non-null path", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"function returning nullable struct — non-null path",
+		`
 struct Point {
 	var int x
 	var int y
@@ -38,14 +38,13 @@ func test = () {
 }
 test()
 `,
-			"ns_return_nonnull",
-			"7|14\n",
-		);
-	});
+		"ns_return_nonnull",
+		"7|14\n",
+	);
 
-	test("function returning nullable struct — null path", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"function returning nullable struct — null path",
+		`
 struct Point {
 	var int x
 	var int y
@@ -68,14 +67,13 @@ func test = () {
 }
 test()
 `,
-			"ns_return_null",
-			"null\n",
-		);
-	});
+		"ns_return_null",
+		"null\n",
+	);
 
-	test("function returning nullable struct — both paths in sequence", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"function returning nullable struct — both paths in sequence",
+		`
 struct Anchor {
 	var int index
 	var bool found
@@ -104,16 +102,15 @@ func test = () {
 }
 test()
 `,
-			"ns_return_anchor",
-			"a at 3\nb missing\n",
-		);
-	});
+		"ns_return_anchor",
+		"a at 3\nb missing\n",
+	);
 });
 
 describe("nullable struct value — parameter", () => {
-	test("nullable struct param — null, fresh value, and variable args", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"nullable struct param — null, fresh value, and variable args",
+		`
 struct Point {
 	var int x
 	var int y
@@ -135,14 +132,13 @@ func test = () {
 }
 test()
 `,
-			"ns_param",
-			"null\n3\n9\n",
-		);
-	});
+		"ns_param",
+		"null\n3\n9\n",
+	);
 
-	test("nullable struct param — forwarded to another nullable param", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"nullable struct param — forwarded to another nullable param",
+		`
 struct Point {
 	var int x
 	var int y
@@ -165,14 +161,13 @@ func test = () {
 }
 test()
 `,
-			"ns_param_forward",
-			"-1\n42\n",
-		);
-	});
+		"ns_param_forward",
+		"-1\n42\n",
+	);
 
-	test("nullable struct param — field access on the param", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"nullable struct param — field access on the param",
+		`
 struct Span {
 	var int start
 	var int len
@@ -200,16 +195,15 @@ func test = () {
 }
 test()
 `,
-			"ns_param_field",
-			"-1\n-1\n5\n3\n",
-		);
-	});
+		"ns_param_field",
+		"-1\n-1\n5\n3\n",
+	);
 });
 
 describe("nullable struct value — ?? coalescing", () => {
-	test("?? on nullable struct call result — non-null and null", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"?? on nullable struct call result — non-null and null",
+		`
 struct Point {
 	var int x
 	var int y
@@ -230,14 +224,13 @@ func test = () {
 }
 test()
 `,
-			"ns_coalesce",
-			"5|10\n99|99\n",
-		);
-	});
+		"ns_coalesce",
+		"5|10\n99|99\n",
+	);
 
-	test("?? on nullable struct local variable", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"?? on nullable struct local variable",
+		`
 struct Point {
 	var int x
 	var int y
@@ -250,14 +243,13 @@ func test = () {
 }
 test()
 `,
-			"ns_coalesce_local",
-			"7|8\n",
-		);
-	});
+		"ns_coalesce_local",
+		"7|8\n",
+	);
 
-	test("!= null check on nullable struct call result", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"!= null check on nullable struct call result",
+		`
 struct Point {
 	var int x
 	var int y
@@ -280,19 +272,18 @@ func test = () {
 }
 test()
 `,
-			"ns_call_null_check",
-			"got one\ngot none\n",
-		);
-	});
+		"ns_call_null_check",
+		"got one\ngot none\n",
+	);
 });
 
 describe("nullable struct value — as a struct field (regression)", () => {
-	test("nullable struct field read/write through outer struct", async () => {
-		// This case pre-dates the param/return fix (it's covered in
-		// nullable.test.ts too) — included here as a regression check that
-		// the new calling-convention changes didn't disturb field layout.
-		await build_and_check_output(
-			`
+	// This case pre-dates the param/return fix (it's covered in
+	// nullable.test.ts too) — included here as a regression check that
+	// the new calling-convention changes didn't disturb field layout.
+	batch.test(
+		"nullable struct field read/write through outer struct",
+		`
 struct Inner {
 	var int v
 }
@@ -314,10 +305,9 @@ func test = () {
 }
 test()
 `,
-			"ns_field_regression",
-			"null\n42\n",
-		);
-	});
+		"ns_field_regression",
+		"null\n42\n",
+	);
 });
 
 describe("nullable_class_field_method", () => {
@@ -509,9 +499,9 @@ describe("nullable_string_copy", () => {
 	// a zero pair for null; the checker stamps the result `string?`.
 
 	describe("nullable string copy preserves null", () => {
-		test("null local, non-null local, rvalue receiver, plain copy", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"null local, non-null local, rvalue receiver, plain copy",
+			`
 func get = (out string?) {
 	return null
 }
@@ -542,10 +532,9 @@ var string plain = "xy"
 var string copied4 = plain.copy()
 Console.write(" plain:\\{copied4}")
 `,
-				"nullable_string_copy",
-				"null len:3 len:3 plain:xy",
-			);
-		});
+			"nullable_string_copy",
+			"null len:3 len:3 plain:xy",
+		);
 	});
 });
 

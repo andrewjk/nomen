@@ -334,9 +334,9 @@ describe("generic_local_field_call", () => {
 	// the generic `List<T>` (which linked to an undefined `List_T_push`). The
 	// `Bag<T>(List<T>())` constructor, deferred in the generic body, passes its
 	// call-result argument by address on C (it used to pass it by value).
-	test("method calls on fields of generic locals and params", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"method calls on fields of generic locals and params",
+		`import System
 
 mv struct Bag<T> {
 	mv List<T> items
@@ -368,12 +368,10 @@ pub func main = () {
 	Console.write_line("\\{d.items.length} \\{d.items.at_or(0, 0)} \\{d.items.at_or(5, 0)}")
 }
 `,
-			"generic_local_field_call",
-			"6 3 4\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"generic_local_field_call",
+		"6 3 4\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("generic_local_struct", () => {
@@ -381,9 +379,9 @@ describe("generic_local_struct", () => {
 	// script's `main`) specializes over that body's local structs: on JS the
 	// clone is emitted beside its generic, inside the function, so it can reach
 	// the structs' methods.
-	test("a generic specialization calls a local struct's method", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a generic specialization calls a local struct's method",
+		`
 struct Version {
 	var int major
 	var int minor
@@ -408,12 +406,10 @@ const v = newest(Version(1, 9), Version(2, 0))
 Console.write_line("\\{v.major}.\\{v.minor}")
 Console.write_line(twice(4))
 `,
-			"generic_local_struct",
-			"2.0\n4 4\n",
-			false,
-			{ js: true },
-		);
-	});
+		"generic_local_struct",
+		"2.0\n4 4\n",
+		{ js: true },
+	);
 });
 
 describe("generic_string_field", () => {
@@ -576,9 +572,9 @@ describe("match_patterns_generic", () => {
 	// keeps each arm's pattern and guard (they used to be dropped, leaving a
 	// `case _ && …` arm as an unknown value `_`).
 
-	test("guards and range patterns in a generic function", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"guards and range patterns in a generic function",
+		`
 import System
 
 func pick<T> = (T fallback, int n, out string) {
@@ -594,10 +590,8 @@ pub func main = () {
 	Console.write_line("\\{pick(1, 0)} \\{pick(1, 5)} \\{pick(1, -3)} \\{pick(1, 50)}")
 }
 `,
-			"match_patterns_generic",
-			"zero small negative big\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"match_patterns_generic",
+		"zero small negative big\n",
+		{ raw: true, js: true },
+	);
 });

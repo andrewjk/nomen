@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import render_errors from "../cli/src/format_errors";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("fable_review");
 
 // Bugs from the black-box review in docs/FABLE_REVIEW.md (one test per
 // finding, named by its number there).
@@ -35,9 +38,9 @@ describe("fable review", () => {
 
 	// A float is parsed in place when a byte follows it in the text; one that
 	// ends the text is copied out first.
-	test("13: a JSON float that ends its text", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"13: a JSON float that ends its text",
+		`import System
 import System::Text
 
 mv struct R {
@@ -52,16 +55,14 @@ pub func main = () {
 	Console.write("\\{r.ratio} \\{w.ratio}")
 }
 `,
-			"fable_13_json_float_text_end",
-			"1.25 -125.99",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"fable_13_json_float_text_end",
+		"1.25 -125.99",
+		{ raw: true, js: true },
+	);
 
-	test("13: JSON numbers with fractions and exponents", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"13: JSON numbers with fractions and exponents",
+		`import System
 import System::Text
 
 mv struct A {
@@ -82,12 +83,10 @@ pub func main = () {
 	Console.write("\\{a.count} \\{a.user} \\{b.ratio} \\{b.user} \\{c.ratio} \\{c.count} \\{c.user} \\{d.ratio} \\{d.count} \\{d.user}")
 }
 `,
-			"fable_13_json_numbers",
-			"1 x 2000.0 y 0.3 9223372036854775807 z -0.015 -20 w",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"fable_13_json_numbers",
+		"1 x 2000.0 y 0.3 9223372036854775807 z -0.015 -20 w",
+		{ raw: true, js: true },
+	);
 
 	test("25: JSON encodes non-finite and huge floats", async () => {
 		await build_and_check_output(

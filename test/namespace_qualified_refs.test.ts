@@ -5,9 +5,11 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error.ts";
 import trim_test_build from "./trim_test_build.ts";
+
+const batch = output_batch("namespace_qualified_refs");
 
 const core = get_library(import.meta.dirname.replace(/\/?test$/, "/core"));
 
@@ -167,8 +169,9 @@ describe("bound_namespaces", () => {
 	// Constraint targets name the CALLEE params, but guard facts are recorded
 	// under the CALLER's names. A pushed argument defaults its alias to the
 	// argument's own path, so differently-named slice bounds verify.
-	test("differently named slice bounds verify and run", async () => {
-		const input = `
+	batch.test(
+		"differently named slice bounds verify and run",
+		`
 pub func snip = (string text, int lo, int hi, out string) {
 	if lo >= 0 && lo <= text.length && hi >= lo && hi <= text.length {
 		view v = text.slice(lo, hi)
@@ -182,14 +185,16 @@ var int lo = 0
 var int hi = 5
 Console.write(snip(doc, lo, hi))
 Console.write(snip(doc, 6, 11))
-`;
-		await build_and_check_output(input, "bound_namespace_slice", "helloworld");
-	});
+`,
+		"bound_namespace_slice",
+		"helloworld",
+	);
 
 	// An inclusive upper bound chains like the strict path: `start <= middle`
 	// plus `middle <= text.length` discharges `start <= self.length`.
-	test("inclusive upper bounds chain transitively", async () => {
-		const input = `
+	batch.test(
+		"inclusive upper bounds chain transitively",
+		`
 pub func f = (string text, int start, int middle, out string) {
 	if start >= 0 && start <= middle && middle <= text.length && text.length >= start {
 		view v = text.slice(start, text.length)
@@ -200,9 +205,10 @@ pub func f = (string text, int start, int middle, out string) {
 
 var string doc = "hello world"
 Console.write(f(doc, 0, 5))
-`;
-		await build_and_check_output(input, "bound_inclusive_transitive", "hello world");
-	});
+`,
+		"bound_inclusive_transitive",
+		"hello world",
+	);
 
 	describe("bound namespace soundness", () => {
 		test("a var literally named length does not prove non-negativity", () => {

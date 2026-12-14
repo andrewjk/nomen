@@ -389,12 +389,13 @@ Console.write(" first=\\{xs.at_or_panic(0)}")
 		"len=1 first=a len=2 tail=z first=q",
 	);
 
-	test("truncate and set cross the chunk boundary (tail slab retained)", async () => {
-		// 300 elements = chunk 0 (256 slots) + one tail slab. Truncating to
-		// 260 destroys the 40 tail slots but keeps the slab, the next push
-		// lands in the retained slab's slot 4 (fresh-slot store over the
-		// zeroed slot), and set(260, …) is the tail replace path.
-		const input = `
+	// 300 elements = chunk 0 (256 slots) + one tail slab. Truncating to
+	// 260 destroys the 40 tail slots but keeps the slab, the next push
+	// lands in the retained slab's slot 4 (fresh-slot store over the
+	// zeroed slot), and set(260, …) is the tail replace path.
+	batch.test(
+		"truncate and set cross the chunk boundary (tail slab retained)",
+		`
 var StableList<int> ys = StableList<int>()
 var int i = 0
 while i < 300; i += 1 {
@@ -409,13 +410,10 @@ if ys.length > 260 {
 	ys.set(260, 777)
 }
 Console.write(" at260=\\{ys.at_or_panic(260)} at259=\\{ys.at_or_panic(259)}")
-`;
-		await build_and_check_output(
-			input,
-			"stable_list_truncate_tail",
-			"len=260 at259=259 at260=777 at259=259",
-		);
-	});
+`,
+		"stable_list_truncate_tail",
+		"len=260 at259=259 at260=777 at259=259",
+	);
 });
 
 // `copy()` copies each element by value, so an element with no copy story

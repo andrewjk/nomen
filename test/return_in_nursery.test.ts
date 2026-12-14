@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("return_in_nursery");
 
 // A `return` lexically inside an `async { }` block must route through the
 // block's nursery join before leaving the function. Emitting the return
@@ -11,8 +13,9 @@ import build_and_check_output from "./build_and_check_output";
 // sequence on the return path (innermost nursery first).
 
 describe("return inside an async block joins the nursery", () => {
-	test("return of a value computed inside the block (the demo's leak shape)", async () => {
-		const input = `import System
+	batch.test(
+		"return of a value computed inside the block (the demo's leak shape)",
+		`import System
 
 func work = (string letter, out string) {
 	Time.sleep_ms(30)
@@ -30,12 +33,15 @@ func run_fetch = (out string) {
 pub func main = () {
 	Console.write_line(run_fetch())
 }
-`;
-		await build_and_check_output(input, "ret_async_string", "AB\n", true);
-	});
+`,
+		"ret_async_string",
+		"AB\n",
+		{ raw: true },
+	);
 
-	test("early return from an if inside the block", async () => {
-		const input = `import System
+	batch.test(
+		"early return from an if inside the block",
+		`import System
 
 func work = (uint64 n, out uint64) {
 	Time.sleep_ms(30)
@@ -58,12 +64,15 @@ func pick = (uint64 n, out uint64) {
 pub func main = () {
 	Console.write_line(pick(10).to_string())
 }
-`;
-		await build_and_check_output(input, "ret_async_if", "20\n", true);
-	});
+`,
+		"ret_async_if",
+		"20\n",
+		{ raw: true },
+	);
 
-	test("void return inside the block", async () => {
-		const input = `import System
+	batch.test(
+		"void return inside the block",
+		`import System
 
 func work = (uint64 n, out uint64) {
 	Time.sleep_ms(30)
@@ -85,12 +94,15 @@ pub func main = () {
 	coord(done)
 	Console.write_line((done.receive() !! 0).to_string())
 }
-`;
-		await build_and_check_output(input, "ret_async_void", "5\n", true);
-	});
+`,
+		"ret_async_void",
+		"5\n",
+		{ raw: true },
+	);
 
-	test("return inside a loop inside the block (nested nursery join)", async () => {
-		const input = `import System
+	batch.test(
+		"return inside a loop inside the block (nested nursery join)",
+		`import System
 
 func work = (uint64 n, out uint64) {
 	Time.sleep_ms(20)
@@ -115,7 +127,9 @@ func first_over = (uint64 limit, out uint64) {
 pub func main = () {
 	Console.write_line(first_over(2).to_string())
 }
-`;
-		await build_and_check_output(input, "ret_async_loop", "3\n", true);
-	});
+`,
+		"ret_async_loop",
+		"3\n",
+		{ raw: true },
+	);
 });

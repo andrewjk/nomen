@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import { compile_module } from "./spec/_helpers.ts";
 
@@ -366,8 +365,9 @@ describe("initializer_early_exit", () => {
 	// initializer, so a `return`, `break` or `continue` inside that initializer
 	// (an arm of the binding's own match/if/switch) reclaimed the still-empty slot:
 	// the audit reported stale frees. The exit now skips a binding in flight.
-	test("an exit from a binding's own initializer leaves the binding alone", async () => {
-		const input = `import System
+	batch.test(
+		"an exit from a binding's own initializer leaves the binding alone",
+		`import System
 
 error FetchError {
 	case notfound
@@ -444,9 +444,9 @@ pub func main = () {
 	Console.write("\\{s_enum("")} \\{s_enum("q")} ")
 	Console.write_line("\\{s_loop()} \\{s_cont()}")
 }
-`;
-		await build_and_check_output(input, "initializer_early_exit", "-1 3 q?-1 1 18 27\n", true, {
-			js: true,
-		});
-	});
+`,
+		"initializer_early_exit",
+		"-1 3 q?-1 1 18 27\n",
+		{ raw: true, js: true },
+	);
 });

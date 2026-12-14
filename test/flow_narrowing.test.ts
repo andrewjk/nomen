@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("flow_narrowing");
 
 // Residual flow-fact narrowing: the else arm, the code after an if whose
 // other arm always exits, `||` guards on nullables, `!` negations, grouped
@@ -193,8 +195,9 @@ describe("flow_condition", () => {
 	// An `if` / `switch` / `match` expression used directly as a condition. C
 	// emitted the `if` statement inside `while (...)` (invalid C); aarch64 freed an
 	// arm's string temp after computing the arm's value in x0, clobbering it.
-	test("an if, switch or match expression as a condition", async () => {
-		const input = `
+	batch.test(
+		"an if, switch or match expression as a condition",
+		`
 import System
 
 func is_word = (view string text, out bool) {
@@ -241,21 +244,18 @@ pub func main = () {
 	Console.write_line("\\{word_start(t, 9)} \\{word_start(t, 3)} \\{kind(t, 9)} \\{kind(t, 6)}")
 	Console.write_line("\\{big(500)} \\{big(5)} \\{named(1)} \\{named(2)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"flow_condition",
-			"6 0 word gap\ntrue false true false\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"flow_condition",
+		"6 0 word gap\ntrue false true false\n",
+		{ raw: true, js: true },
+	);
 
 	// The right operand of `&&` / `||` runs only when it decides the result,
 	// temps included: `piece(...)` (an argument the checker hoists into a temp)
 	// used to run ahead of the whole condition, and `n.val` was read off a null.
-	test("hoisted call arguments respect && and || short-circuiting", async () => {
-		const input = `
+	batch.test(
+		"hoisted call arguments respect && and || short-circuiting",
+		`
 import System
 
 var calls = 0
@@ -297,13 +297,9 @@ pub func main = () {
 	const both = t.length > 1 && is_word(piece(t, 0, 1))
 	Console.write_line("\\{calls} \\{both} \\{check(null)} \\{check(Node())}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"short_circuit_hoisted_args",
-			"6 0 7\nyes\n8 true false true\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"short_circuit_hoisted_args",
+		"6 0 7\nyes\n8 true false true\n",
+		{ raw: true, js: true },
+	);
 });

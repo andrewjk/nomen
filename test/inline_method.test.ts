@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("inline_method");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -78,12 +80,13 @@ if j >= 0 && j < xs.length {
 		expect(code).toContain("b .return_List_int_at_or\n");
 	});
 
-	test("multi-site inline with hoisted receiver temps", async () => {
-		// Each inline site must emit and clean up its OWN copy of the
-		// checker-hoisted `_recv_N` receiver temp (mv struct returned
-		// by a call, consumed by a method chain). The audit run catches a
-		// missing/leaked per-site copy.
-		const input = `
+	// Each inline site must emit and clean up its OWN copy of the
+	// checker-hoisted `_recv_N` receiver temp (mv struct returned
+	// by a call, consumed by a method chain). The audit run catches a
+	// missing/leaked per-site copy.
+	batch.test(
+		"multi-site inline with hoisted receiver temps",
+		`
 mv struct Box {
 	mv List<int> items = List<int>()
 }
@@ -109,9 +112,10 @@ var int a = r.first(10)
 var int b = r.second(20)
 var int c = r.first(30)
 Console.write("\\{a} \\{b} \\{c}\\n")
-`;
-		await build_and_check_output(input, "inline_recv_temps", "10 21 30\n");
-	});
+`,
+		"inline_recv_temps",
+		"10 21 30\n",
+	);
 
 	test("inlined borrow-returning method doesn't strdup inside at_or", () => {
 		// `at_or` is declared `ref out T`: it lends the element (or the
@@ -189,33 +193,36 @@ Console.write("\\{a.at_or(1, 0)}\\{a.at_or_panic(1)}\\n")
 		expect(duplicates).toEqual([]);
 	});
 
-	test("inline Array.at on class-element arrays runs the x19 prologue", async () => {
-		// A class-element `.at` is a real method call (the aarch64
-		// direct-index fast path refuses class elements), so the inlined
-		// raw body must not assume x19 holds self: `Array.at`'s body reads
-		// x19 in every width arm, and the call site passes the receiver in
-		// x0. The naked-inline path emulates the standalone prologue
-		// (save x19, mov x19, x0) around the splice — without it the loads
-		// read a garbage register ("837" instead of "123").
-		const input = `
+	// A class-element `.at` is a real method call (the aarch64
+	// direct-index fast path refuses class elements), so the inlined
+	// raw body must not assume x19 holds self: `Array.at`'s body reads
+	// x19 in every width arm, and the call site passes the receiver in
+	// x0. The naked-inline path emulates the standalone prologue
+	// (save x19, mov x19, x0) around the splice — without it the loads
+	// read a garbage register ("837" instead of "123").
+	batch.test(
+		"inline Array.at on class-element arrays runs the x19 prologue",
+		`
 mv struct Box {
 	var int value
 }
 var items = Array(Box(1), Box(2), Box(3))
 Console.write("\\{items.at(0).value}\\{items.at(1).value}\\{items.at(2).value}\\n")
-`;
-		await build_and_check_output(input, "inline_array_at_class", "123\n");
-	});
+`,
+		"inline_array_at_class",
+		"123\n",
+	);
 
-	test("inline method with an mv T param at a scalar T reads it by value", async () => {
-		// A monomorphized `mv T` param is a `var` param; at a scalar T its
-		// value arrives in the ABI register, not an address. The method
-		// splice used to park it in a callee-saved register AND mark it
-		// mutable, so the read/write emitters dereferenced the integer
-		// (`ldr x0, [x23]`, a segfault). It is now homed in a frame slot
-		// as the standalone prologue homes it: reads load the slot, writes
-		// (including narrow and float T) stay local to the splice.
-		const input = `
+	// A monomorphized `mv T` param is a `var` param; at a scalar T its
+	// value arrives in the ABI register, not an address. The method
+	// splice used to park it in a callee-saved register AND mark it
+	// mutable, so the read/write emitters dereferenced the integer
+	// (`ldr x0, [x23]`, a segfault). It is now homed in a frame slot
+	// as the standalone prologue homes it: reads load the slot, writes
+	// (including narrow and float T) stay local to the splice.
+	batch.test(
+		"inline method with an mv T param at a scalar T reads it by value",
+		`
 mv struct Acc<T: Hashable + Equatable> {
 	var total = 0
 	var keys = Buffer<T>()
@@ -274,7 +281,8 @@ while i < 6; i += 1 {
 }
 Console.write("\\{a.total} \\{b.total} \\{x}\\n")
 Console.write("\\{s8.total} \\{sf.total} \\{s16.total}\\n")
-`;
-		await build_and_check_output(input, "inline_mv_scalar_param", "218 2070 5\n48 20.5 -19\n");
-	});
+`,
+		"inline_mv_scalar_param",
+		"218 2070 5\n48 20.5 -19\n",
+	);
 });

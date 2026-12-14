@@ -4,7 +4,10 @@ import build from "../src/build.ts";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch.ts";
 import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("call_marshal");
 
 /**
  * Call-site operand-home marshalling (ASM_PLAN_2 tranche H — the
@@ -190,8 +193,9 @@ describe("companion_stack_args", () => {
 	// whole string on the stack; the companion declares that string as its two
 	// halves so the C body reads what the caller passed.
 	describe("companion-C stack arguments", () => {
-		test("a string straddling x7 and the stack, then a stack scalar", async () => {
-			const input = `
+		batch.test(
+			"a string straddling x7 and the stack, then a stack scalar",
+			`
 import System
 
 struct Probe {
@@ -225,24 +229,19 @@ pub func main = () {
 	Console.write_line(Probe.describe(7, "a", "bb", "ccc", "dddd", 42))
 	Console.write_line("\\{Probe.five("a", "bb", "ccc", "dddd", "eeeee")}")
 }
-`;
-			await build_and_check_output(
-				input,
-				"companion_stack_args",
-				"7:abbcccdddd:42\n54321\n",
-				true,
-				{
-					audit: true,
-				},
-			);
-		});
+`,
+			"companion_stack_args",
+			"7:abbcccdddd:42\n54321\n",
+			{ raw: true },
+		);
 
 		// Floats ride x registers in the Nomen ABI and d registers in C, so the
 		// shim shifts the integer params after a float down a register. It moved
 		// them last-first, overwriting an earlier param's register before reading
 		// it (`f` landed in `s.ptr`), and moved only the first half of a string.
-		test("floats before a string and the ints after it", async () => {
-			const input = `
+		batch.test(
+			"floats before a string and the ints after it",
+			`
 import System
 
 struct Probe {
@@ -261,16 +260,10 @@ struct Probe {
 pub func main = () {
 	Console.write_line(Probe.mix(11, 2.5, "text", 33, 4.5, 66))
 }
-`;
-			await build_and_check_output(
-				input,
-				"companion_float_string_args",
-				"11 2.5 text 33 4.5 66\n",
-				true,
-				{
-					audit: true,
-				},
-			);
-		});
+`,
+			"companion_float_string_args",
+			"11 2.5 text 33 4.5 66\n",
+			{ raw: true },
+		);
 	});
 });

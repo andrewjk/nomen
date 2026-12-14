@@ -33,8 +33,9 @@ Console.write("\\{e} \\{f} \\{g} \\{h}\\n")
 		"2 -1 0 3\n-1 0 5 -1\n",
 	);
 
-	test("last_index_of and last_index_of_from", async () => {
-		const input = `import System
+	batch.test(
+		"last_index_of and last_index_of_from",
+		`import System
 
 pub func main = () {
 	const s = "a/b/c/d"
@@ -43,18 +44,15 @@ pub func main = () {
 	Console.write_line("\\{s.last_index_of_from("/", 4)} \\{s.last_index_of_from("/", 3)} \\{s.last_index_of_from("/", 0)} \\{s.last_index_of_from("a", -5)} \\{s.last_index_of_from("d", 99)}")
 	Console.write_line("\\{"aaa".last_index_of("aa")} \\{path.substring(path.last_index_of("/") + 1, path.length)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"string_last_index_of",
-			"5 -1 7 0 -1\n3 3 -1 0 6\n1 file.txt\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"string_last_index_of",
+		"5 -1 7 0 -1\n3 3 -1 0 6\n1 file.txt\n",
+		{ raw: true, js: true },
+	);
 
-	test("split", async () => {
-		const input = `import System
+	batch.test(
+		"split",
+		`import System
 
 pub func show = (List<string> parts, out string) {
 	var sb = StringBuilder()
@@ -77,18 +75,15 @@ pub func main = () {
 		Console.write_line(word)
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"string_split",
-			"4:[a][b][][c]\n1:[]\n2:[a][]\n3:[one][two][three]\n1:[abc]\nk -> v\nthe\nquick\nfox\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"string_split",
+		"4:[a][b][][c]\n1:[]\n2:[a][]\n3:[one][two][three]\n1:[abc]\nk -> v\nthe\nquick\nfox\n",
+		{ raw: true, js: true },
+	);
 
-	test("repeat", async () => {
-		const input = `import System
+	batch.test(
+		"repeat",
+		`import System
 
 func bar = (int n, out string) {
 	return "=".repeat(n)
@@ -103,15 +98,11 @@ pub func main = () {
 	const word = "na"
 	Console.write_line(word.repeat(4) + " batman")
 }
-`;
-		await build_and_check_output(
-			input,
-			"string_repeat",
-			"[ababab]\n[]\n[]\n[]\n[=====]\nnananana batman\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"string_repeat",
+		"[ababab]\n[]\n[]\n[]\n[=====]\nnananana batman\n",
+		{ raw: true, js: true },
+	);
 
 	batch.test(
 		"contains, starts_with, ends_with",
@@ -133,18 +124,20 @@ Console.write("\\{f} \\{g} \\{h} \\{i} \\{j}\\n")
 		"true false true true true\nfalse true true false true\n",
 	);
 
-	test("char_code_at is bounds-constrained", async () => {
-		// `char_code_at` carries `at`'s constraint: out-of-bounds reads are
-		// unrepresentable (literal indexes are compile errors; dynamic ones
-		// must be proven by flow facts). In-bounds reads return the byte.
-		const input = `
+	// `char_code_at` carries `at`'s constraint: out-of-bounds reads are
+	// unrepresentable (literal indexes are compile errors; dynamic ones
+	// must be proven by flow facts). In-bounds reads return the byte.
+	batch.test(
+		"char_code_at is bounds-constrained",
+		`
 var int a = "Abc".char_code_at(0)
 var int b = "Abc".char_code_at(2)
 var int e = "Abc".char_code_at(1)
 Console.write("\\{a} \\{b} \\{e}\\n")
-`;
-		await build_and_check_output(input, "string_char_code_at", "65 99 98\n");
-	});
+`,
+		"string_char_code_at",
+		"65 99 98\n",
+	);
 
 	batch.test(
 		"char_code_at_or falls back, char_code_at_or_panic reads",
@@ -390,10 +383,11 @@ pub func main = () {
 });
 
 describe("string_join_return", () => {
-	test("an all-literal string join bound and returned is copied out once", async () => {
-		// Every branch yields a literal, so the join variable holds rodata: the
-		// return must hand the caller an owned copy (the caller frees it).
-		const input = `
+	// Every branch yields a literal, so the join variable holds rodata: the
+	// return must hand the caller an owned copy (the caller frees it).
+	batch.test(
+		"an all-literal string join bound and returned is copied out once",
+		`
 func label = (int n, out string) {
 	const label = if n == 0 -> "zero" else -> "x"
 	return label
@@ -416,17 +410,10 @@ func mixed = (int n, out string) {
 Console.write_line(label(0) + " " + label(1))
 Console.write_line(kind(0) + " " + kind(1) + " " + kind(5))
 Console.write_line(mixed(0) + " " + mixed(7))
-`;
-		await build_and_check_output(
-			input,
-			"join_literal_return",
-			"zero x\nnone one many\nzero n7\n",
-			false,
-			{
-				audit: true,
-			},
-		);
-	});
+`,
+		"join_literal_return",
+		"zero x\nnone one many\nzero n7\n",
+	);
 });
 
 describe("string_nul_bytes", () => {
@@ -659,8 +646,9 @@ pub func main = () {
 });
 
 describe("char_code_at", () => {
-	test("char_code_at constrained: constant in-bounds, proven dynamic", async () => {
-		const input = `
+	batch.test(
+		"char_code_at constrained: constant in-bounds, proven dynamic",
+		`
 import System
 
 pub func main = () {
@@ -672,9 +660,11 @@ pub func main = () {
         i += 1
     }
 }
-`;
-		await build_and_check_output(input, "char_code_at_constrained", "97 99 97 98 99", true);
-	});
+`,
+		"char_code_at_constrained",
+		"97 99 97 98 99",
+		{ raw: true },
+	);
 
 	test("char_code_at constraint rejects bad indexes at compile time", () => {
 		const base = `
@@ -843,8 +833,9 @@ describe("string_search", () => {
 	// through `find_bytes` (memchr on the needle's first byte, then memcmp). The
 	// edges: a match at the very end, a needle longer than the text, overlapping
 	// candidates, `from` clamped from either side, and empty or absent needles.
-	test("substring search edges", async () => {
-		const input = `import System
+	batch.test(
+		"substring search edges",
+		`import System
 
 pub func main = () {
 	const s = "abcabcabd"
@@ -854,13 +845,9 @@ pub func main = () {
 	const t = "x--y--z"
 	Console.write_line("\\{t.replace_all("--", "+")} \\{t.replace_first("-", "")} \\{t.replace_all("q", "!")} \\{t.replace_first("", "!")} \\{t.contains("y--z")} \\{t.contains("z--")}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"string_search_edges",
-			"6 0 3 -1 0 -1 -1\nXX Yaa 1 3\nx+y+z x-y--z x--y--z x--y--z true false\n",
-			true,
-			{ audit: true },
-		);
-	});
+`,
+		"string_search_edges",
+		"6 0 3 -1 0 -1 -1\nXX Yaa 1 3\nx+y+z x-y--z x--y--z x--y--z true false\n",
+		{ raw: true },
+	);
 });

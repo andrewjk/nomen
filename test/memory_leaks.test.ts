@@ -403,11 +403,12 @@ Console.write("done")
 	// Value-struct copy-assignment corners (FOLLOWUP.md): the synthesized
 	// deep copy borrows its receiver and returns a fresh value, so the
 	// assignment must treat it like a fresh constructor.
-	test("self-assignment copy reclaims the displaced value after the copy", async () => {
-		// Freeing the displaced value before the call would strdup freed
-		// fields (a use-after-free); never reclaiming it leaked the old
-		// value's heap fields.
-		const input = `
+	// Freeing the displaced value before the call would strdup freed
+	// fields (a use-after-free); never reclaiming it leaked the old
+	// value's heap fields.
+	batch.test(
+		"self-assignment copy reclaims the displaced value after the copy",
+		`
 mv struct Pair {
 	mv string name = ""
 	var int a = 0
@@ -417,15 +418,17 @@ var p = Pair()
 p.name = "self"
 p = p.copy()
 Console.write("\\{p.name} \\{p.a}")
-`;
-		await build_and_check_output(input, "leak_copy_self_assign", "self 0");
-	});
+`,
+		"leak_copy_self_assign",
+		"self 0",
+	);
 
-	test("copy into a displaced slot reclaims the old value and keeps the new one", async () => {
-		// `var p2 = Pair(); p2 = p1.copy()` — the displaced "world" must be
-		// freed and the fresh copy must stay owned by p2 (the variable was
-		// spliced from its scope frame, so the copy's heap field leaked).
-		const input = `
+	// `var p2 = Pair(); p2 = p1.copy()` — the displaced "world" must be
+	// freed and the fresh copy must stay owned by p2 (the variable was
+	// spliced from its scope frame, so the copy's heap field leaked).
+	batch.test(
+		"copy into a displaced slot reclaims the old value and keeps the new one",
+		`
 mv struct Pair {
 	mv string name = ""
 	var int a = 0
@@ -438,9 +441,10 @@ var p2 = Pair()
 p2.name = "world"
 p2 = p1.copy()
 Console.write("\\{p2.name} \\{p2.a} \\{p1.name}")
-`;
-		await build_and_check_output(input, "leak_copy_displaced_slot", "hello 7 hello");
-	});
+`,
+		"leak_copy_displaced_slot",
+		"hello 7 hello",
+	);
 
 	// The same corners through the List/Map/Set library copy (the container
 	// mono is an owning value struct; the copy borrows its receiver and

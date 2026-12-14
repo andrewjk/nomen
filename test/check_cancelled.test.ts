@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("check_cancelled");
 
 // `Task.check_cancelled()` fails with `Cancelled.cancelled` once the running
 // task has been asked to cancel, so a loop leaves through an ordinary `!`
@@ -8,8 +10,9 @@ import build_and_check_output from "./build_and_check_output";
 // which is what lets it sit inside an `out T ! Cancelled` function.
 
 describe("Task.check_cancelled()", () => {
-	test("a cancelled thread leaves its loop through !", async () => {
-		const input = `
+	batch.test(
+		"a cancelled thread leaves its loop through !",
+		`
 import System
 
 func endless = (out int ! Cancelled) {
@@ -36,12 +39,15 @@ pub func main = () {
 	}
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "check_cancelled_thread", "stopped\ndone\n", true);
-	});
+`,
+		"check_cancelled_thread",
+		"stopped\ndone\n",
+		{ raw: true },
+	);
 
-	test("outside any task it succeeds", async () => {
-		const input = `
+	batch.test(
+		"outside any task it succeeds",
+		`
 import System
 
 func crunch = (int n, out int ! Cancelled) {
@@ -57,16 +63,17 @@ pub func main = () {
 	Console.write_line("\\{Task.current_cancelled()}")
 	Console.write_line("\\{crunch(10) !! -1}")
 }
-`;
-		await build_and_check_output(input, "check_cancelled_outside", "false\n45\n", true, {
-			js: true,
-		});
-	});
+`,
+		"check_cancelled_outside",
+		"false\n45\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("Task.sleep_ms()", () => {
-	test("a cancelled sleeper leaves its loop through !", async () => {
-		const input = `
+	batch.test(
+		"a cancelled sleeper leaves its loop through !",
+		`
 import System
 
 func watch = (out int ! Cancelled) {
@@ -97,12 +104,15 @@ pub func main = () {
 	}
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "task_sleep_cancelled", "stopped\nstopped\ndone\n", true);
-	});
+`,
+		"task_sleep_cancelled",
+		"stopped\nstopped\ndone\n",
+		{ raw: true },
+	);
 
-	test("outside any task it sleeps and succeeds", async () => {
-		const input = `
+	batch.test(
+		"outside any task it sleeps and succeeds",
+		`
 import System
 
 func nap = (out int ! Cancelled) {
@@ -113,14 +123,17 @@ func nap = (out int ! Cancelled) {
 pub func main = () {
 	Console.write_line("\\{nap() !! -1}")
 }
-`;
-		await build_and_check_output(input, "task_sleep_outside", "7\n", true, { js: true });
-	});
+`,
+		"task_sleep_outside",
+		"7\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("a value-less result's ! in a value-returning function", () => {
-	test("the failure becomes the enclosing result's fail", async () => {
-		const input = `
+	batch.test(
+		"the failure becomes the enclosing result's fail",
+		`
 import System
 
 error AError {
@@ -165,20 +178,15 @@ pub func main = () {
 	}
 	Console.write_line(two(2) !! "none")
 }
-`;
-		await build_and_check_output(
-			input,
-			"unit_propagate_into_value",
-			"6\n-1\ns 3\na\nnone\n",
-			true,
-			{
-				js: true,
-			},
-		);
-	});
+`,
+		"unit_propagate_into_value",
+		"6\n-1\ns 3\na\nnone\n",
+		{ raw: true, js: true },
+	);
 
-	test("a unit function that falls off its end is ok on every backend", async () => {
-		const input = `
+	batch.test(
+		"a unit function that falls off its end is ok on every backend",
+		`
 import System
 
 error AError {
@@ -203,9 +211,9 @@ pub func main = () {
 		case .fail(e) -> Console.write_line("fail")
 	}
 }
-`;
-		await build_and_check_output(input, "unit_result_fallthrough", "passed 3\nok\n", true, {
-			js: true,
-		});
-	});
+`,
+		"unit_result_fallthrough",
+		"passed 3\nok\n",
+		{ raw: true, js: true },
+	);
 });

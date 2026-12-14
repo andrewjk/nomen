@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("multi_branch_string_return");
 
 // Regression: a string literal returned from a multi-branch function is
 // strdup'd on the aarch64 backend so the caller frees a valid heap copy.
@@ -9,9 +11,9 @@ import build_and_check_output from "./build_and_check_output";
 // (rodata), which the caller's free rejects (SIGABRT).
 
 describe("multi-branch string return — literal + heap", () => {
-	test("literal and interpolation branches", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"literal and interpolation branches",
+		`
 func describe = (int n, out string) {
 	if n == 0 {
 		return "zero"
@@ -25,14 +27,13 @@ func test = () {
 }
 test()
 `,
-			"multi_branch_string_return",
-			"zero\nnon-zero value is 42\n",
-		);
-	});
+		"multi_branch_string_return",
+		"zero\nnon-zero value is 42\n",
+	);
 
-	test("nullable struct param — string return with field access", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"nullable struct param — string return with field access",
+		`
 struct Span {
 	var int start
 	var int len
@@ -51,14 +52,13 @@ func test = () {
 }
 test()
 `,
-			"multi_branch_string_return_nullable",
-			"none\nspan at 5 length 3\n",
-		);
-	});
+		"multi_branch_string_return_nullable",
+		"none\nspan at 5 length 3\n",
+	);
 
-	test("multiple literal branches and one heap branch", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"multiple literal branches and one heap branch",
+		`
 func classify = (int code, out string) {
 	if code == 1 {
 		return "one"
@@ -76,8 +76,7 @@ func test = () {
 }
 test()
 `,
-			"multi_branch_string_return_many",
-			"one\ntwo\ncode is 99\n",
-		);
-	});
+		"multi_branch_string_return_many",
+		"one\ntwo\ncode is 99\n",
+	);
 });

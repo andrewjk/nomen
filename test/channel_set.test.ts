@@ -1,6 +1,5 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("channel_set");
@@ -10,8 +9,9 @@ const batch = output_batch("channel_set");
 // once every one is closed and drained, `.cancelled` on cancellation.
 
 describe("ChannelSet", () => {
-	test("waits on channels of different types fed by coroutines", async () => {
-		const input = `import System
+	batch.test(
+		"waits on channels of different types fed by coroutines",
+		`import System
 
 func count_up = (Channel<int> ch, int n) {
 	for i of 1..n + 1 {
@@ -50,12 +50,15 @@ pub func main = () {
 		Console.write_line("total \\{total}, chars \\{chars}")
 	}
 }
-`;
-		await build_and_check_output(input, "channel_set_coroutines", "total 10, chars 5\n", true);
-	});
+`,
+		"channel_set_coroutines",
+		"total 10, chars 5\n",
+		{ raw: true },
+	);
 
-	test("waits on channels fed by threads", async () => {
-		const input = `import System
+	batch.test(
+		"waits on channels fed by threads",
+		`import System
 
 func feed = (Channel<int> ch, int base) {
 	for i of 0..3 {
@@ -94,9 +97,11 @@ pub func main = () {
 		Console.write_line("\\{picks} picks, total \\{total}")
 	}
 }
-`;
-		await build_and_check_output(input, "channel_set_threads", "6 picks, total 336\n", true);
-	});
+`,
+		"channel_set_threads",
+		"6 picks, total 336\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"ready channels take turns, then wait reports closed",
@@ -133,8 +138,9 @@ Console.write_line("\\{order}| \\{empty}")
 		{ js: true },
 	);
 
-	test("a cancelled coroutine's wait reports cancelled", async () => {
-		const input = `import System
+	batch.test(
+		"a cancelled coroutine's wait reports cancelled",
+		`import System
 
 func watch = (Channel<int> a, out int) {
 	var ready = ChannelSet()
@@ -160,12 +166,15 @@ pub func main = () {
 		Console.write_line("\\{t.result() !! 0}")
 	}
 }
-`;
-		await build_and_check_output(input, "channel_set_cancel", "3\n", true);
-	});
+`,
+		"channel_set_cancel",
+		"3\n",
+		{ raw: true },
+	);
 
-	test("wait_for times out, sees a ready channel, and reports closed", async () => {
-		const input = `import System
+	batch.test(
+		"wait_for times out, sees a ready channel, and reports closed",
+		`import System
 
 func name_of = (ChannelTimeoutError e, out string) {
 	return match e {
@@ -196,20 +205,15 @@ pub func main = () {
 	b.close()
 	Console.write_line("\\{got} \\{describe(set, 20)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"channel_set_wait_for",
-			"timeout\nready 1\n7 closed\n",
-			true,
-			{
-				js: true,
-			},
-		);
-	});
+`,
+		"channel_set_wait_for",
+		"timeout\nready 1\n7 closed\n",
+		{ raw: true, js: true },
+	);
 
-	test("wait_for in a thread wakes on a send before its deadline", async () => {
-		const input = `import System
+	batch.test(
+		"wait_for in a thread wakes on a send before its deadline",
+		`import System
 
 func late = (Channel<int> ch) {
 	Time.sleep_ms(20)
@@ -226,12 +230,15 @@ pub func main = () {
 		Console.write_line("\\{i} \\{ch.receive() !! 0}")
 	}
 }
-`;
-		await build_and_check_output(input, "channel_set_wait_for_thread", "0 5\n", true);
-	});
+`,
+		"channel_set_wait_for_thread",
+		"0 5\n",
+		{ raw: true },
+	);
 
-	test("a coroutine's wait_for parks until its deadline or a send", async () => {
-		const input = `import System
+	batch.test(
+		"a coroutine's wait_for parks until its deadline or a send",
+		`import System
 
 func waiter = (Channel<int> ch, Channel<string> log) {
 	const set = ChannelSet()
@@ -263,12 +270,9 @@ pub func main = () {
 	Console.write_line(log.receive() !! "")
 	Console.write_line(log.receive() !! "")
 }
-`;
-		await build_and_check_output(
-			input,
-			"channel_set_wait_for_coroutine",
-			"timed out\nready 0 9\n",
-			true,
-		);
-	});
+`,
+		"channel_set_wait_for_coroutine",
+		"timed out\nready 0 9\n",
+		{ raw: true },
+	);
 });

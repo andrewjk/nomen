@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("in_place_store");
 
 // The in-place construction guarantee, container-store tranche: a
 // `set(i, f(x))` / `map.set(k, f(x))` whose value argument is a direct call
@@ -548,8 +551,9 @@ describe("slot_replace", () => {
 	// slot. (It used to re-point the binding, leaking the new value and leaving
 	// the slot's value destroyed.)
 	describe("replacing a value through a slot borrow", () => {
-		test("list elements, map values and for-ref items", async () => {
-			const input = `
+		batch.test(
+			"list elements, map values and for-ref items",
+			`
 import System
 
 mv struct Tag {
@@ -607,18 +611,15 @@ pub func main = () {
 		Console.write_line("y \\{x.length}")
 	}
 }
-`;
-			await build_and_check_output(
-				input,
-				"slot_replace_elements",
-				"v 2\nt bb 2\nx 0\nx 2\ntag bb\nm 2\ny 1\ny 1\n",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+`,
+			"slot_replace_elements",
+			"v 2\nt bb 2\nx 0\nx 2\ntag bb\nm 2\ny 1\ny 1\n",
+			{ raw: true, js: true },
+		);
 
-		test("a with binding, from a fresh value, a copy of itself, or a move", async () => {
-			const input = `
+		batch.test(
+			"a with binding, from a fresh value, a copy of itself, or a move",
+			`
 import System
 
 pub func main = () {
@@ -640,11 +641,10 @@ pub func main = () {
 		Console.write_line("b \\{q.length}")
 	}
 }
-`;
-			await build_and_check_output(input, "slot_replace_with", "a 3\nb 2\n", true, {
-				audit: true,
-				js: true,
-			});
-		});
+`,
+			"slot_replace_with",
+			"a 3\nb 2\n",
+			{ raw: true, js: true },
+		);
 	});
 });

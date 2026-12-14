@@ -9,8 +9,11 @@ import build from "../src/build";
 import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 import { postprocess_macos } from "./postprocess";
+
+const batch = output_batch("concurrency_regressions");
 
 describe("zero_arg_spawn", () => {
 	// `Thread(fn())` / `Coroutine(fn())` where the wrapped function takes no
@@ -21,8 +24,9 @@ describe("zero_arg_spawn", () => {
 	// `()` signature was already valid.
 
 	describe("zero-argument deferred-call constructions", () => {
-		test("zero-arg Thread and Coroutine inside a nursery (both backends)", async () => {
-			const input = `import System
+		batch.test(
+			"zero-arg Thread and Coroutine inside a nursery (both backends)",
+			`import System
 
 func tick = (out uint64) {
 	return 7
@@ -40,12 +44,15 @@ pub func main = () {
 		Console.write_line(u.result() !! "")
 	}
 }
-`;
-			await build_and_check_output(input, "zeroarg_nursery", "7\nhi\n", true);
-		});
+`,
+			"zeroarg_nursery",
+			"7\nhi\n",
+			{ raw: true },
+		);
 
-		test("zero-arg constructions outside a nursery (regression)", async () => {
-			const input = `import System
+		batch.test(
+			"zero-arg constructions outside a nursery (regression)",
+			`import System
 
 func tick = (out uint64) {
 	return 7
@@ -55,12 +62,15 @@ pub func main = () {
 	var t = Coroutine(tick()).start()
 	Console.write_line(t.result_uint64().to_string())
 }
-`;
-			await build_and_check_output(input, "zeroarg_plain", "7\n", true);
-		});
+`,
+			"zeroarg_plain",
+			"7\n",
+			{ raw: true },
+		);
 
-		test("zero-arg capture-free closure inside a nursery (both backends)", async () => {
-			const input = `import System
+		batch.test(
+			"zero-arg capture-free closure inside a nursery (both backends)",
+			`import System
 
 func greet = (out string) {
 	return "hi"
@@ -72,9 +82,11 @@ pub func main = () {
 		Console.write_line(u.result() !! "")
 	}
 }
-`;
-			await build_and_check_output(input, "zeroarg_closure", "hi\n", true);
-		});
+`,
+			"zeroarg_closure",
+			"hi\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -90,8 +102,9 @@ describe("race_string_result", () => {
 	// no matter which path gets to it first. Both backends, audit on.
 
 	describe("string-returning tasks free their unconsumed results", () => {
-		test("unbound spawns in race and default nurseries", async () => {
-			const input = `import System
+		batch.test(
+			"unbound spawns in race and default nurseries",
+			`import System
 
 func shout = (string key, out string) {
 	Time.sleep_ms(30)
@@ -108,12 +121,15 @@ pub func main = () {
 	}
 	Console.write_line("joined")
 }
-`;
-			await build_and_check_output(input, "race_string_unconsumed", "joined\n", true);
-		});
+`,
+			"race_string_unconsumed",
+			"joined\n",
+			{ raw: true },
+		);
 
-		test("consumed, bound-unconsumed, closure-form, and escaped-handle shapes stay balanced", async () => {
-			const input = `import System
+		batch.test(
+			"consumed, bound-unconsumed, closure-form, and escaped-handle shapes stay balanced",
+			`import System
 
 func shout = (string key, out string) {
 	Time.sleep_ms(30)
@@ -147,9 +163,11 @@ pub func main = () {
 	Console.write_line(esc.result_uint64().to_string())
 	Console.write_line("end")
 }
-`;
-			await build_and_check_output(input, "race_string_matrix", "d!\n40\ng!\n100\nend\n", true);
-		});
+`,
+			"race_string_matrix",
+			"d!\n40\ng!\n100\nend\n",
+			{ raw: true },
+		);
 	});
 });
 

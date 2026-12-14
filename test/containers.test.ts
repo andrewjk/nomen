@@ -191,8 +191,9 @@ Console.write("\\n")
 });
 
 describe("lru", () => {
-	test("lru -- build", async () => {
-		const input = `
+	batch.test(
+		"lru -- build",
+		`
 import System
 import Map
 import Buffer
@@ -312,7 +313,9 @@ pub func main = () {
 	Console.write("\\{hit}\\n")
 	Console.write("\\{missed}\\n")
 }
-`;
-		await build_and_check_output(input, "lru_small", "4\n96", true);
-	});
+`,
+		"lru_small",
+		"4\n96",
+		{ raw: true },
+	);
 });

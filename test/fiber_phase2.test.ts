@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("fiber_phase2");
 
 // Phase 2 of ASYNC.md — park-aware blocking and cancellation reaching
 // parked fibers:
@@ -11,8 +13,9 @@ import build_and_check_output from "./build_and_check_output";
 // with fibers. Each runtime test loops over the C and aarch64 backends.
 
 describe("park-aware Channel", () => {
-	test("a fiber parked in receive wakes on a thread producer's send", async () => {
-		const input = `
+	batch.test(
+		"a fiber parked in receive wakes on a thread producer's send",
+		`
 import System
 
 func producer = (Channel<uint64> ch) {
@@ -34,20 +37,23 @@ pub func main = () {
 		f.wait()
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_p2_channel_wake", "fiber received\n", true);
-	});
+`,
+		"fiber_p2_channel_wake",
+		"fiber received\n",
+		{ raw: true },
+	);
 
-	test("a fiber parked in receive_string wakes on a thread producer's send_string", async () => {
-		// Regression: the aarch64 send_string raw body was missing the
-		// __nomen_fiber_waitq_wake call, so a fiber parked in receive_string
-		// never woke (uint64 send/receive were fine). Runs with audit on —
-		// the string payload's strdup/free are wrap-consistent on both
-		// backends (the raw-asm `_strdup`/`_malloc`/`_free` calls in the
-		// Channel bodies are rewritten to the audit wrappers in audit
-		// builds, and the receiver's moved-out payload is freed through the
-		// wrapped free too).
-		const input = `
+	// Regression: the aarch64 send_string raw body was missing the
+	// __nomen_fiber_waitq_wake call, so a fiber parked in receive_string
+	// never woke (uint64 send/receive were fine). Runs with audit on —
+	// the string payload's strdup/free are wrap-consistent on both
+	// backends (the raw-asm `_strdup`/`_malloc`/`_free` calls in the
+	// Channel bodies are rewritten to the audit wrappers in audit
+	// builds, and the receiver's moved-out payload is freed through the
+	// wrapped free too).
+	batch.test(
+		"a fiber parked in receive_string wakes on a thread producer's send_string",
+		`
 import System
 
 func producer = (Channel<string> ch) {
@@ -67,12 +73,15 @@ pub func main = () {
 		f.wait()
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_p2_channel_string_wake", "fiber got ping\n", true);
-	});
+`,
+		"fiber_p2_channel_string_wake",
+		"fiber got ping\n",
+		{ raw: true },
+	);
 
-	test("a fiber parked in receive resumes when the main thread sends", async () => {
-		const input = `
+	batch.test(
+		"a fiber parked in receive resumes when the main thread sends",
+		`
 import System
 
 func relay = (Channel<uint64> ca, Channel<uint64> cb) {
@@ -97,12 +106,15 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_p2_channel_main", "parked receive ok\n", true);
-	});
+`,
+		"fiber_p2_channel_main",
+		"parked receive ok\n",
+		{ raw: true },
+	);
 
-	test("a cancelled fiber waiting on an empty channel returns instead of hanging", async () => {
-		const input = `
+	batch.test(
+		"a cancelled fiber waiting on an empty channel returns instead of hanging",
+		`
 import System
 
 func blocked = (Channel<uint64> ch) {
@@ -121,21 +133,19 @@ pub func main = () {
 	}
 	Console.write_line("nursery exited")
 }
-`;
-		await build_and_check_output(
-			input,
-			"fiber_p2_channel_timeout",
-			"observed cancel\nnursery exited\n",
-			true,
-		);
-	});
+`,
+		"fiber_p2_channel_timeout",
+		"observed cancel\nnursery exited\n",
+		{ raw: true },
+	);
 });
 
 describe("park-aware Mutex", () => {
-	test("two fibers contend for a mutex and interleave cooperatively", async () => {
-		// A holds the lock across a yield; B parks on the contended lock and
-		// resumes once A unlocks. Cooperative mode keeps the order deterministic.
-		const input = `
+	// A holds the lock across a yield; B parks on the contended lock and
+	// resumes once A unlocks. Cooperative mode keeps the order deterministic.
+	batch.test(
+		"two fibers contend for a mutex and interleave cooperatively",
+		`
 import System
 
 func worker = (Mutex m, Channel<uint64> ch, uint64 id) {
@@ -165,17 +175,20 @@ pub func main = () {
 		Console.write_line(order)
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_p2_mutex", "1,11,2,12,\n", true);
-	});
+`,
+		"fiber_p2_mutex",
+		"1,11,2,12,\n",
+		{ raw: true },
+	);
 
-	test("a threaded-model fiber parks on a lock held across a park", async () => {
-		// The holder locks, signals, and parks ON THE LOCK (its worker is
-		// freed while it still owns the mutex). The contender must park on
-		// the mutex's wait list rather than block its worker — unlock wakes
-		// it. This is the shape that pinned a pool worker before the
-		// threaded-model mutex park (see ASYNC.md Phase 2).
-		const input = `
+	// The holder locks, signals, and parks ON THE LOCK (its worker is
+	// freed while it still owns the mutex). The contender must park on
+	// the mutex's wait list rather than block its worker — unlock wakes
+	// it. This is the shape that pinned a pool worker before the
+	// threaded-model mutex park (see ASYNC.md Phase 2).
+	batch.test(
+		"a threaded-model fiber parks on a lock held across a park",
+		`
 import System
 
 func holder = (Mutex m, Channel<uint64> go, Channel<uint64> ack) {
@@ -207,14 +220,17 @@ pub func main = () {
 	}
 	Console.write_line("contended ok")
 }
-`;
-		await build_and_check_output(input, "fiber_p2_mutex_threaded", "contended ok\n", true);
-	});
+`,
+		"fiber_p2_mutex_threaded",
+		"contended ok\n",
+		{ raw: true },
+	);
 });
 
 describe("cancellation reaches fibers", () => {
-	test("Task.cancel wakes a fiber parked on that task's future", async () => {
-		const input = `
+	batch.test(
+		"Task.cancel wakes a fiber parked on that task's future",
+		`
 import System
 
 func long_task = (uint64 n, out uint64) {
@@ -244,12 +260,15 @@ pub func main = () {
 		Console.write_line("fiber woke")
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_p2_cancel_wake", "fiber woke\n", true);
-	});
+`,
+		"fiber_p2_cancel_wake",
+		"fiber woke\n",
+		{ raw: true },
+	);
 
-	test("async(mode = race) exits on the first fiber and cancels the loser", async () => {
-		const input = `
+	batch.test(
+		"async(mode = race) exits on the first fiber and cancels the loser",
+		`
 import System
 
 func quick = (Channel<uint64> ch) {
@@ -280,7 +299,9 @@ pub func main = () {
 		Console.write_line("slow fiber won")
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_p2_race", "quick fiber won\n", true);
-	});
+`,
+		"fiber_p2_race",
+		"quick fiber won\n",
+		{ raw: true },
+	);
 });

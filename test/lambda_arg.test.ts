@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("lambda_arg");
 
 // A lambda (`(x) => x * 3`) used as a func-typed VALUE. The checker gives
 // each anonymous lambda a program-unique emission name (both backends lower
@@ -552,8 +555,9 @@ describe("lambda_arg_borrow_result", () => {
 	// closure's string return is heap), and on aarch64 that leaked to the
 	// enclosing call, so its borrowed result was freed as if owned: the
 	// stored string was freed each loop iteration (an audit stale free).
-	test("borrowed result of a call with a string lambda argument", async () => {
-		const input = `import System
+	batch.test(
+		"borrowed result of a call with a string lambda argument",
+		`import System
 
 mv struct Holder {
 	mv string name = ""
@@ -577,10 +581,9 @@ pub func main = () {
 	}
 	Console.write_line(" \\{h.name}")
 }
-`;
-		await build_and_check_output(input, "lambda_arg_borrow_result", "v0v0v0 v0\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"lambda_arg_borrow_result",
+		"v0v0v0 v0\n",
+		{ raw: true, js: true },
+	);
 });

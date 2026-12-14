@@ -132,25 +132,29 @@ Console.write("\\{m}")
 			"9223372036854775807",
 		);
 
-		test("an overflowing product wraps like the machine's mul", async () => {
-			// 3037000500^2 = 9223372037000250000 > 2^63 — the 64-bit register
-			// wraps it to -9223372036709301616, and so must the fold.
-			const input = `
+		// 3037000500^2 = 9223372037000250000 > 2^63 — the 64-bit register
+		// wraps it to -9223372036709301616, and so must the fold.
+		batch.test(
+			"an overflowing product wraps like the machine's mul",
+			`
 var int64 m = 3037000500 * 3037000500
 Console.write("\\{m}")
-`;
-			await build_and_check_output(input, "int64_fold_mul_wrap", "-9223372036709301616");
-		});
+`,
+			"int64_fold_mul_wrap",
+			"-9223372036709301616",
+		);
 
-		test("a shift beyond int32 width folds at 64-bit like lsl", async () => {
-			// The old fold shifted in JS int32 (`1 << 62` → 1 << 30); the
-			// machine's `lsl` is 64-bit.
-			const input = `
+		// The old fold shifted in JS int32 (`1 << 62` → 1 << 30); the
+		// machine's `lsl` is 64-bit.
+		batch.test(
+			"a shift beyond int32 width folds at 64-bit like lsl",
+			`
 var int64 s = 1 << 62
 Console.write("\\{s}")
-`;
-			await build_and_check_output(input, "int64_fold_shift64", "4611686018427387904");
-		});
+`,
+			"int64_fold_shift64",
+			"4611686018427387904",
+		);
 
 		batch.test(
 			"signed division truncates toward zero",
@@ -313,8 +317,9 @@ Console.write("\\{b * o}")
 // loaded it with `ldr x1, =` only when it was decimal digits, and otherwise
 // took it for a constant's name (`adr x1, 0xd4d4d4`, an assembler error).
 describe("integer literal field defaults", () => {
-	test("hex, binary, octal and grouped defaults, with and without #init", async () => {
-		const input = `
+	batch.test(
+		"hex, binary, octal and grouped defaults, with and without #init",
+		`
 import System
 
 struct Colors {
@@ -338,15 +343,11 @@ pub func main = () {
 	const n = Named(1)
 	Console.write_line("\\{c.fg} \\{c.mask} \\{c.mode} \\{c.big} \\{n.bg}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"int_literal_field_defaults",
-			"13948116 10 493 1000000 1973791\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"int_literal_field_defaults",
+		"13948116 10 493 1000000 1973791\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("int_literal_left", () => {
@@ -354,9 +355,9 @@ describe("int_literal_left", () => {
 	// int type on the right, as a literal on the right already does (`3 * x`
 	// with `x` an `int64` is `int64`, like `x * 3`).
 
-	test("a left int literal adapts to a sized int", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a left int literal adapts to a sized int",
+		`import System
 
 pub func main = () {
 	const x = 7 as int64
@@ -369,12 +370,10 @@ pub func main = () {
 	Console.write_line("\\{z} \\{w} \\{u} \\{c} \\{d}")
 }
 `,
-			"int_literal_left",
-			"21 10 -4 true 55",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"int_literal_left",
+		"21 10 -4 true 55",
+		{ raw: true, js: true },
+	);
 
 	test("a left int literal is range-checked against the sized int", () => {
 		const parsed = parse_with_imports(`const b = 200 as uint8

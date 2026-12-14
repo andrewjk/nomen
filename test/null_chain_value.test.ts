@@ -677,9 +677,9 @@ func maybe = (int k, out int?) {
 		);
 	});
 
-	test("equality and a coalesced operand are fine, and compare on both paths", async () => {
-		await build_and_check_output(
-			`${prelude}
+	batch.test(
+		"equality and a coalesced operand are fine, and compare on both paths",
+		`${prelude}
 pub func main = () {
 	const a = find(1)?.n == 3
 	const b = find(0)?.n == 3
@@ -692,10 +692,8 @@ pub func main = () {
 	Console.write_line("\\{a} \\{b} \\{c} \\{d} \\{e} \\{f} \\{g} \\{h}")
 }
 `,
-			"null_chain_operators",
-			"true false true true true true 11 -3",
-			true,
-			{ js: true },
-		);
-	});
+		"null_chain_operators",
+		"true false true true true true 11 -3",
+		{ raw: true, js: true },
+	);
 });

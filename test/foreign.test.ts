@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("foreign");
 
 // `foreign func` declarations map a body-less Nomen function onto a C
 // library symbol. The core library uses them for atoi (Init.parse_int) and
@@ -42,10 +45,11 @@ Console.write("\\{l}")
 		await build_and_check_output(input, "foreign_sqrt_log", expected);
 	});
 
-	test("a program declares its own foreign funcs", async () => {
-		// A plain \`out string\` result is the C function's memory (getenv's
-		// environment), so the adapter copies it; NULL reads as "".
-		const input = `import System
+	// A plain \`out string\` result is the C function's memory (getenv's
+	// environment), so the adapter copies it; NULL reads as "".
+	batch.test(
+		"a program declares its own foreign funcs",
+		`import System
 
 foreign func getpid = (out int)
 foreign func strlen = (string s, out int)
@@ -57,9 +61,9 @@ pub func main = () {
 	const missing = getenv("NOMEN_SURELY_UNSET_VAR")
 	Console.write_line("\\{same} \\{Process.parent_id() > 0} \\{strlen("hello")} \\{home.length > 0} [\\{missing}]")
 }
-`;
-		await build_and_check_output(input, "foreign_user", "true true 5 true []\n", true, {
-			audit: true,
-		});
-	});
+`,
+		"foreign_user",
+		"true true 5 true []\n",
+		{ raw: true },
+	);
 });

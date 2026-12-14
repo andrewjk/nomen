@@ -8,6 +8,9 @@ import {
 } from "../src/build_aarch64/asm_loop_promote.ts";
 import { validate_asm } from "../src/build_aarch64/lift_asm.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("loop_promote");
 
 /**
  * Loop-carried slot promotion (ASM_PLAN_4 item 2, tranche 2): an
@@ -730,9 +733,9 @@ describe("loop_accumulator_writeback", () => {
 	// for the int-tree fast path: the unset hint read as "consumed", so the new
 	// total stayed in x0 and `f` returned the initial 0. The calls go through a
 	// function value so `f` runs as a real call instead of being inlined.
-	test("a promoted loop accumulator keeps its write-back", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a promoted loop accumulator keeps its write-back",
+		`import System
 
 func f = (int base, int off, out int) {
 	var int total = 0
@@ -760,12 +763,10 @@ pub func main = () {
 	Console.write_line("\\{ff(1, 0)} \\{gg()}")
 }
 `,
-			"loop_accumulator_writeback",
-			"24 35\n",
-			true,
-			{ js: true },
-		);
-	});
+		"loop_accumulator_writeback",
+		"24 35\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("loop_exit_in_value_branch", () => {
@@ -773,8 +774,9 @@ describe("loop_exit_in_value_branch", () => {
 	// in one of its arms couldn't reach the loop: as the arm's last statement it
 	// was skipped ("skipping unavailable feature: expression break"), elsewhere it
 	// was a syntax error. It now throws a sentinel the loop body catches.
-	test("break and continue leave a loop from inside a value branch", async () => {
-		const input = `import System
+	batch.test(
+		"break and continue leave a loop from inside a value branch",
+		`import System
 
 func first_neg = (int[] xs, out int) {
 	var found = -1
@@ -847,15 +849,9 @@ pub func main = () {
 	Console.write_line("| \\{first_neg([3, 4, -5, 6])}")
 	Console.write_line("\\{skip_odd()} \\{while_update()} \\{nested()}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"loop_exit_in_value_branch",
-			"6 8 | -5\n20 18 217\n",
-			true,
-			{
-				js: true,
-			},
-		);
-	});
+`,
+		"loop_exit_in_value_branch",
+		"6 8 | -5\n20 18 217\n",
+		{ raw: true, js: true },
+	);
 });

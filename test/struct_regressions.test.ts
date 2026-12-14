@@ -170,12 +170,13 @@ Console.write("still=\\{again.inner.data.get_or_panic("k")}\\n")
 			"n=1\nstill=7\n",
 		);
 
-		test("read back owns an independent Buffer-carrying inner struct", async () => {
-			// No indexed store here: a two-level field path (`o.inner.buf`) has no
-			// tracked cap fact, so `store_int`'s `i < self.cap` constraint cannot
-			// verify. The slab from `alloc` is ownership-relevant on its own — the
-			// audit runtime catches the shallow load's double-free at teardown.
-			const input = `
+		// No indexed store here: a two-level field path (`o.inner.buf`) has no
+		// tracked cap fact, so `store_int`'s `i < self.cap` constraint cannot
+		// verify. The slab from `alloc` is ownership-relevant on its own — the
+		// audit runtime catches the shallow load's double-free at teardown.
+		batch.test(
+			"read back owns an independent Buffer-carrying inner struct",
+			`
 mv struct Inner {
 	mv Buffer<int> buf = Buffer<int>()
 }
@@ -190,9 +191,10 @@ var _ = o.inner.buf.alloc(4)
 list.push(mv o)
 var loaded = list.at_or_panic(0)
 Console.write("cap=\\{loaded.inner.buf.cap}\\n")
-`;
-			await build_and_check_output(input, "nested_field_buffer", "cap=4\n");
-		});
+`,
+			"nested_field_buffer",
+			"cap=4\n",
+		);
 
 		batch.test(
 			"read back owns an independent string-carrying inner struct",
@@ -225,9 +227,9 @@ describe("rvalue_receiver", () => {
 	// A method call on a struct RVALUE receiver — a constructor or a call
 	// result, generic or not — needs an addressable self on C (a one-element
 	// compound literal); `mv` struct results are hoisted by the checker.
-	test("a method call on a struct rvalue", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a method call on a struct rvalue",
+		`
 mv struct Pair<T> {
 	var T first
 	var T second
@@ -263,12 +265,10 @@ Console.write_line("\\{Point(2, 5).sum()}")
 Console.write_line("\\{mk().sum()}")
 Console.write_line("\\{Duo<int>(8, 9).first_of()}")
 `,
-			"rvalue_receiver",
-			"7\n7\n3\n8\n",
-			false,
-			{ audit: true, js: true },
-		);
-	});
+		"rvalue_receiver",
+		"7\n7\n3\n8\n",
+		{ js: true },
+	);
 });
 
 describe("owned_receiver", () => {
@@ -282,8 +282,9 @@ describe("owned_receiver", () => {
 	// destroying one would double-free an instance someone else owns.
 
 	describe("owned class result as receiver", () => {
-		test("chained Coroutine(...).start().result() runs clean under audit", async () => {
-			const input = `import System
+		batch.test(
+			"chained Coroutine(...).start().result() runs clean under audit",
+			`import System
 
 func get_user = (uint64 id, out string) {
 	Time.sleep_ms(20)
@@ -296,12 +297,15 @@ pub func main = () {
 		Console.write_line(user)
 	}
 }
-`;
-			await build_and_check_output(input, "owned_recv_chained", "ada\n", true);
-		});
+`,
+			"owned_recv_chained",
+			"ada\n",
+			{ raw: true },
+		);
 
-		test("chained Thread(...).start().result_uint64() runs clean under audit", async () => {
-			const input = `import System
+		batch.test(
+			"chained Thread(...).start().result_uint64() runs clean under audit",
+			`import System
 
 func work = (uint64 n, out uint64) {
 	return n * 2
@@ -313,12 +317,15 @@ pub func main = () {
 		Console.write_line(r.to_string())
 	}
 }
-`;
-			await build_and_check_output(input, "owned_recv_chained_u64", "42\n", true);
-		});
+`,
+			"owned_recv_chained_u64",
+			"42\n",
+			{ raw: true },
+		);
 
-		test("a field receiver drives ref-self methods without hoisting", async () => {
-			const input = `import System
+		batch.test(
+			"a field receiver drives ref-self methods without hoisting",
+			`import System
 
 mv struct Engine {
 	pub var int hp = 0
@@ -341,8 +348,10 @@ pub func main = () {
 	car.engine.set_hp(200)
 	Console.write_line(car.engine.hp.to_string())
 }
-`;
-			await build_and_check_output(input, "owned_recv_shared", "200\n", true);
-		});
+`,
+			"owned_recv_shared",
+			"200\n",
+			{ raw: true },
+		);
 	});
 });

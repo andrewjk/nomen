@@ -1,7 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("fiber");
 
 // Coroutine runtime — Phase 1 of ASYNC.md. Each runtime test loops over the
 // C and aarch64 backends. A fiber is a stackful coroutine: it parks (frees
@@ -9,11 +12,12 @@ import { parse_raw } from "./parse_with_imports";
 // the next runnable fiber.
 
 describe("Coroutine runtime", () => {
-	test("fibers interleave round-robin via yield (cooperative, deterministic)", async () => {
-		// Cooperative mode is single-threaded with a FIFO run queue, so the
-		// interleaving is fully deterministic: A sends 1, yields; B sends 2,
-		// yields; A sends 1; B sends 2 → receive order 1,2,1,2.
-		const input = `
+	// Cooperative mode is single-threaded with a FIFO run queue, so the
+	// interleaving is fully deterministic: A sends 1, yields; B sends 2,
+	// yields; A sends 1; B sends 2 → receive order 1,2,1,2.
+	batch.test(
+		"fibers interleave round-robin via yield (cooperative, deterministic)",
+		`
 import System
 
 func step = (Channel<uint64> ch, uint64 id) {
@@ -45,20 +49,23 @@ pub func main = () {
 	}
 	Console.write_line(order)
 }
-`;
-		await build_and_check_output(input, "fiber_yield_interleave", "1212\n", true);
-	});
+`,
+		"fiber_yield_interleave",
+		"1212\n",
+		{ raw: true },
+	);
 
-	test("a fiber parks on a Thread task's result and wakes on completion", async () => {
-		// The fiber calls result_uint64() on a Thread task: instead of
-		// blocking its worker, the fiber parks on the future; when the thread
-		// task completes, the fiber is scheduled again and finishes.
-		// Phase R tranche 2: Task is a mv struct — the handle MOVES into
-		// the fiber (the fiber owns the handle and destroys it when done).
-		// Phase R tranche 3: Channel is a mv struct too, and this spawn
-		// shares it — the nursery is the region proof: the block borrows ch
-		// (the join bounds it) and does the receive inside.
-		const input = `
+	// The fiber calls result_uint64() on a Thread task: instead of
+	// blocking its worker, the fiber parks on the future; when the thread
+	// task completes, the fiber is scheduled again and finishes.
+	// Phase R tranche 2: Task is a mv struct — the handle MOVES into
+	// the fiber (the fiber owns the handle and destroys it when done).
+	// Phase R tranche 3: Channel is a mv struct too, and this spawn
+	// shares it — the nursery is the region proof: the block borrows ch
+	// (the join bounds it) and does the receive inside.
+	batch.test(
+		"a fiber parks on a Thread task's result and wakes on completion",
+		`
 import System
 
 func compute = (uint64 n) => n + 1
@@ -82,12 +89,15 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_park_on_task", "park ok\n", true);
-	});
+`,
+		"fiber_park_on_task",
+		"park ok\n",
+		{ raw: true },
+	);
 
-	test("Coroutine.is_coroutine is true inside a fiber and false outside", async () => {
-		const input = `
+	batch.test(
+		"Coroutine.is_coroutine is true inside a fiber and false outside",
+		`
 import System
 
 func probe = (Channel<uint64> ch) {
@@ -110,15 +120,18 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_is_fiber", "main not fiber\nfiber is fiber\n", true);
-	});
+`,
+		"fiber_is_fiber",
+		"main not fiber\nfiber is fiber\n",
+		{ raw: true },
+	);
 
-	test("a coroutine spawned from a large frame", async () => {
-		// The 16 KB local pushes the later frame offsets past the aarch64
-		// imm12 encodings — the large-frame access shims (asm_large_frame.ts)
-		// keep it assemblable.
-		const input = `
+	// The 16 KB local pushes the later frame offsets past the aarch64
+	// imm12 encodings — the large-frame access shims (asm_large_frame.ts)
+	// keep it assemblable.
+	batch.test(
+		"a coroutine spawned from a large frame",
+		`
 import System
 
 func work = (Channel<uint64> ch, uint64 n) {
@@ -139,9 +152,11 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_large_frame", "large frame ok\n", true);
-	});
+`,
+		"fiber_large_frame",
+		"large frame ok\n",
+		{ raw: true },
+	);
 
 	test("a coroutine that overflows its stack stops with an explanation", async () => {
 		const input = `
@@ -184,8 +199,9 @@ pub func main = () {
 		}
 	});
 
-	test("fibers spawned inside a nursery are joined at block exit", async () => {
-		const input = `
+	batch.test(
+		"fibers spawned inside a nursery are joined at block exit",
+		`
 import System
 
 func producer = (Channel<uint64> ch) {
@@ -203,12 +219,15 @@ pub func main = () {
 		Console.write_line("nursery joined fiber")
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_nursery_join", "nursery joined fiber\n", true);
-	});
+`,
+		"fiber_nursery_join",
+		"nursery joined fiber\n",
+		{ raw: true },
+	);
 
-	test("a string result moves out of a fiber task intact", async () => {
-		const input = `
+	batch.test(
+		"a string result moves out of a fiber task intact",
+		`
 import System
 
 func greet = (uint64 n) => "hello " + "from fiber"
@@ -221,14 +240,17 @@ pub func main = () {
 	}
 	Console.write_line(s)
 }
-`;
-		await build_and_check_output(input, "fiber_string_result", "len ok\nhello from fiber\n", true);
-	});
+`,
+		"fiber_string_result",
+		"len ok\nhello from fiber\n",
+		{ raw: true },
+	);
 
-	test("nested fibers do not deadlock: a fiber spawning fibers", async () => {
-		// A fiber spawns children and yields; the pool (or the cooperative
-		// drain) keeps running everyone. Deterministic under cooperative mode.
-		const input = `
+	// A fiber spawns children and yields; the pool (or the cooperative
+	// drain) keeps running everyone. Deterministic under cooperative mode.
+	batch.test(
+		"nested fibers do not deadlock: a fiber spawning fibers",
+		`
 import System
 
 func leaf = (Channel<uint64> ch, uint64 n, out uint64) {
@@ -267,9 +289,11 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "fiber_nested", "nested ok\n", true);
-	});
+`,
+		"fiber_nested",
+		"nested ok\n",
+		{ raw: true },
+	);
 
 	test("fire-and-forget fiber runs to completion before process exit", async () => {
 		const input = `

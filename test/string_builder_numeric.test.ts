@@ -28,9 +28,9 @@ function build_aarch64(input: string): string {
 }
 
 describe("StringBuilder numeric appends", () => {
-	test("append overloads: int, negative, char, float, string", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"append overloads: int, negative, char, float, string",
+		`
 var StringBuilder sb = StringBuilder()
 sb.append(0)
 sb.append("|")
@@ -44,14 +44,13 @@ sb.append(1.5)
 sb.append("|")
 sb.append("tail")
 Console.write(sb.to_string())`,
-			"sb_append_overloads",
-			"0|42|-9001|z|1.5|tail",
-		);
-	});
+		"sb_append_overloads",
+		"0|42|-9001|z|1.5|tail",
+	);
 
-	test("append matches to_string text for the int extremes", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"append matches to_string text for the int extremes",
+		`
 var StringBuilder sb = StringBuilder()
 sb.append(9223372036854775807)
 sb.append("|")
@@ -59,10 +58,9 @@ sb.append(-9223372036854775808)
 sb.append("|")
 sb.append(-1)
 Console.write(sb.to_string())`,
-			"sb_append_int_extremes",
-			"9223372036854775807|-9223372036854775808|-1",
-		);
-	});
+		"sb_append_int_extremes",
+		"9223372036854775807|-9223372036854775808|-1",
+	);
 
 	// The aarch64 kernel builds the digits in three registers (1-8, 9-16,
 	// 17-20) and lays them down with 8-byte stores: every digit count, both
@@ -88,9 +86,9 @@ Console.write(sb.to_string())`,
 		);
 	});
 
-	test("direct append_int / append_float primitives agree with append", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"direct append_int / append_float primitives agree with append",
+		`
 var StringBuilder a = StringBuilder()
 a.append_int(12345)
 a.append_float(-2.25)
@@ -98,53 +96,48 @@ var StringBuilder b = StringBuilder()
 b.append(12345)
 b.append(-2.25)
 Console.write("\\{a.to_string() == b.to_string()}")`,
-			"sb_append_primitives",
-			"true",
-		);
-	});
+		"sb_append_primitives",
+		"true",
+	);
 });
 
 describe("single-pass interpolation", () => {
-	test("mixed numeric and string arguments", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"mixed numeric and string arguments",
+		`
 var string s = "abc"
 var int n = -123
 Console.write("\\{s}:\\{n}:\\{s.length}:\\{1.25}")`,
-			"interp_mixed",
-			"abc:-123:3:1.25",
-		);
-	});
+		"interp_mixed",
+		"abc:-123:3:1.25",
+	);
 
-	test("high arity (stack-passed argument pairs)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"high arity (stack-passed argument pairs)",
+		`
 Console.write("\\{1}-\\{2}-\\{3}-\\{4}-\\{5}-\\{6}-\\{7}-\\{8}-\\{9}-\\{10}")`,
-			"interp_high_arity",
-			"1-2-3-4-5-6-7-8-9-10",
-		);
-	});
+		"interp_high_arity",
+		"1-2-3-4-5-6-7-8-9-10",
+	);
 
-	test("a literal '%' in the source text is copied verbatim", async () => {
-		// The old snprintf-based helper consumed '%' as a format directive
-		// (`"100%"` lost the sign, and `"%d"` read a garbage argument).
-		await build_and_check_output(
-			`
+	// The old snprintf-based helper consumed '%' as a format directive
+	// (`"100%"` lost the sign, and `"%d"` read a garbage argument).
+	batch.test(
+		"a literal '%' in the source text is copied verbatim",
+		`
 Console.write("100% of \\{21 + 21}")`,
-			"interp_literal_percent",
-			"100% of 42",
-		);
-	});
+		"interp_literal_percent",
+		"100% of 42",
+	);
 
-	test("empty rendered arguments", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"empty rendered arguments",
+		`
 var string empty = ""
 Console.write("[\\{empty}]\\{""}")`,
-			"interp_empty_args",
-			"[]",
-		);
-	});
+		"interp_empty_args",
+		"[]",
+	);
 });
 
 describe("single-pass lowering shape (aarch64)", () => {
@@ -245,11 +238,12 @@ Console.write_line("done")
 			"XYZ\nabc\n0\ndone\n",
 		);
 
-		test("to_string resets the builder for reuse", async () => {
-			// to_string transfers the buffer; before the fix len/cap stayed stale,
-			// so a later append skipped the grow (stale cap) and memcpy'd into the
-			// null buffer (SIGSEGV). Reuse must yield a valid empty builder.
-			const input = `
+		// to_string transfers the buffer; before the fix len/cap stayed stale,
+		// so a later append skipped the grow (stale cap) and memcpy'd into the
+		// null buffer (SIGSEGV). Reuse must yield a valid empty builder.
+		batch.test(
+			"to_string resets the builder for reuse",
+			`
 var sb = StringBuilder()
 sb.append_string_view("hello")
 var string first = sb.to_string()
@@ -260,13 +254,10 @@ Console.write_line("second: " + second)
 Console.write_line(sb.length().to_string())
 sb.append_char('!')
 Console.write_line("[" + sb.to_string() + "]")
-`;
-			await build_and_check_output(
-				input,
-				"string_builder_reuse_after_to_string",
-				"first: hello\nsecond: world\n0\n[!]\n",
-			);
-		});
+`,
+			"string_builder_reuse_after_to_string",
+			"first: hello\nsecond: world\n0\n[!]\n",
+		);
 	});
 });
 

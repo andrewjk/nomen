@@ -139,9 +139,9 @@ describe("temp_string_chain", () => {
 		// `text.to_string().split(...)` on aarch64: `split` returns its List through
 		// x8, and building the receiver (a `string_copy` call) clobbered x8 after it
 		// was set. The argument case (`split(sep.to_string())`) is the same hazard.
-		test("split, substring and replace_all on a temporary", async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			"split, substring and replace_all on a temporary",
+			`import System
 
 func count = (view string text, out int) {
 	const lines = text.to_string().split("\\n")
@@ -167,11 +167,9 @@ pub func main = () {
 	Console.write_line("\\{count("a\\nb\\nc")} \\{parts("Bearer x.y.z")} \\{clean("abcabc")} \\{by_arg("a-b", "-")}")
 }
 `,
-				"temp_string_chain",
-				"3 3 bbdbbd 2\n",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+			"temp_string_chain",
+			"3 3 bbdbbd 2\n",
+			{ raw: true, js: true },
+		);
 	});
 });

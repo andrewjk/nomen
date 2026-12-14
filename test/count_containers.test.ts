@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("count_containers");
 
 // LinkedList/Tree are length-tracked by their `count` FIELD: a fresh
 // constructor starts at 0, `add` appends exactly one, the link setters never
@@ -111,30 +113,28 @@ pub func main = (LinkedList<int> l: l.count == 0, Tree<int> t: t.count == 0) {
 		expect(e).toEqual([]);
 	});
 
-	test("runtime: Tree.at_or falls back and reads in range", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"runtime: Tree.at_or falls back and reads in range",
+		`
 var t = Tree<int>()
 t.add(11)
 var int a = t.at_or(0, 7)
 var int b = t.at_or(5, 7)
 Console.write("\\{a} \\{b}")
 `,
-			"tree_at_or",
-			"11 7",
-		);
-	});
+		"tree_at_or",
+		"11 7",
+	);
 
-	test("runtime: LinkedList.at_or_panic reads in range", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"runtime: LinkedList.at_or_panic reads in range",
+		`
 var l = LinkedList<int>()
 l.add(4)
 l.add(5)
 Console.write("\\{l.at_or_panic(1)}")
 `,
-			"ll_at_or_panic",
-			"5",
-		);
-	});
+		"ll_at_or_panic",
+		"5",
+	);
 });

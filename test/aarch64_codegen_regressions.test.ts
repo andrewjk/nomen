@@ -3,7 +3,10 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_fp_slot_promotion_enabled } from "../src/build_aarch64/asm_fp_dce";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("aarch64_codegen_regressions");
 
 describe("asm_validator_adrp", () => {
 	/**
@@ -78,10 +81,11 @@ Console.write("\\{r}")
 		expect(result.code).not.toContain("bl StableList_JsonNode_slot_ptr_tail");
 	});
 
-	test("behavioral: borrows past the first slab write through (both backends)", async () => {
-		// 600 elements: the first 256 live in the items buffer, the rest in
-		// directory chunks (slot_ptr_tail's sdiv/msub arithmetic).
-		const input = `
+	// 600 elements: the first 256 live in the items buffer, the rest in
+	// directory chunks (slot_ptr_tail's sdiv/msub arithmetic).
+	batch.test(
+		"behavioral: borrows past the first slab write through (both backends)",
+		`
 struct Cell {
 	var int value
 	var int hits
@@ -117,9 +121,10 @@ for m of 0 .. cells.length {
 	}
 }
 Console.write("\\{total} \\{hits} \\{last} \\{mid}")
-`;
-		await build_and_check_output(input, "slot_ptr_splice", "718800 1800 2396 3");
-	});
+`,
+		"slot_ptr_splice",
+		"718800 1800 2396 3",
+	);
 });
 
 describe("method_struct_param_spill", () => {
@@ -127,9 +132,9 @@ describe("method_struct_param_spill", () => {
 	// callee-saved registers. A further struct param used to get no home at all
 	// (it resolved as a global symbol and failed to link); it now spills its
 	// pointer to a stack slot, as a free function's does.
-	test("a method's fifth struct param spills to the stack", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a method's fifth struct param spills to the stack",
+		`import System
 
 struct P {
 	var int v
@@ -154,12 +159,10 @@ pub func main = () {
 	Console.write_line("\\{acc.sum(P(1), P(2), P(3), P(4), P(5))} \\{d.v}")
 }
 `,
-			"method_struct_param_spill",
-			"115 110\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"method_struct_param_spill",
+		"115 110\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("param_loop_promotion", () => {
@@ -375,8 +378,9 @@ describe("destination hint under a non-hinting root", () => {
 	// root doesn't emit into the target register, and its destination hint
 	// once leaked to the inner `+`, which wrote `t` directly while the `%`
 	// result was dropped.
-	test("a modulo of a sum assigns the modulo", async () => {
-		const input = `
+	batch.test(
+		"a modulo of a sum assigns the modulo",
+		`
 import System
 func k = (int c, out int) {
 	return c & 7
@@ -398,17 +402,20 @@ pub func main = () {
 	}
 	Console.write("\\{tot} \\{below}\\n")
 }
-`;
-		await build_and_check_output(input, "dest_hint_modulo_root", "155995402 5\n", true);
-	});
+`,
+		"dest_hint_modulo_root",
+		"155995402 5\n",
+		{ raw: true },
+	);
 });
 
 describe("logical expressions as values", () => {
 	// `return a && b`, `x = !(a || b)`: the value form branches through the
 	// expression like a condition and loads 1 or 0 at the ends. Short-circuit
 	// order and the `!` over a group must survive.
-	test("&&, || and ! as returned and assigned values", async () => {
-		const input = `
+	batch.test(
+		"&&, || and ! as returned and assigned values",
+		`
 import System
 func tick = (ref int n, bool v, out bool) {
 	n += 1
@@ -460,9 +467,11 @@ pub func main = () {
 	}
 	Console.write("\\{ends} \\{n} \\{bits} \\{m}\\n")
 }
-`;
-		await build_and_check_output(input, "logical_value_branches", "8 4 6 41\n", true);
-	});
+`,
+		"logical_value_branches",
+		"8 4 6 41\n",
+		{ raw: true },
+	);
 });
 
 describe("a break under an || condition", () => {

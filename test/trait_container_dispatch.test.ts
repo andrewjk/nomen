@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("trait_container_dispatch");
 
 // Trait dispatch through container elements. Two pre-existing holes:
 //  - C emitted `&` of a class-typed receiver EXPRESSION (`.at(i)` already
@@ -30,9 +32,9 @@ struct HeadingV : Rule {
 `;
 
 describe("trait dispatch through container elements", () => {
-	test("method call on a container element receiver (both backends)", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"method call on a container element receiver (both backends)",
+		PRELUDE +
 			`
 func test = () {
 	var Array<HeadingC> rules = [HeadingC()]
@@ -42,18 +44,19 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "trait_elem_dispatch", "heading\ndone");
-	});
+`,
+		"trait_elem_dispatch",
+		"heading\ndone",
+	);
 
-	test("trait slot alongside a container element, both dispatch (B4 handles)", async () => {
-		// The class-era shape borrowed a trait slot FROM a container element
-		// (`var Rule p = rules.at(0)`); post-B4 boxing takes ownership and a
-		// container element read cannot be boxed (its owner stays behind).
-		// The surviving shape: an independent boxed slot plus the container
-		// element dispatching through its stored vtable.
-		const input =
-			PRELUDE +
+	// The class-era shape borrowed a trait slot FROM a container element
+	// (`var Rule p = rules.at(0)`); post-B4 boxing takes ownership and a
+	// container element read cannot be boxed (its owner stays behind).
+	// The surviving shape: an independent boxed slot plus the container
+	// element dispatching through its stored vtable.
+	batch.test(
+		"trait slot alongside a container element, both dispatch (B4 handles)",
+		PRELUDE +
 			`
 func test = () {
 	var Array<HeadingC> rules = [HeadingC()]
@@ -67,13 +70,14 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "trait_borrow_use", "p-ok\nelem-ok\ndone");
-	});
+`,
+		"trait_borrow_use",
+		"p-ok\nelem-ok\ndone",
+	);
 
-	test("reassigning a trait slot keeps the container element alive", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"reassigning a trait slot keeps the container element alive",
+		PRELUDE +
 			`
 func test = () {
 	var Array<HeadingC> rules = [HeadingC()]
@@ -88,16 +92,17 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "trait_borrow_reassign", "elem-ok\np-ok\ndone");
-	});
+`,
+		"trait_borrow_reassign",
+		"elem-ok\np-ok\ndone",
+	);
 
 	// The re-boxing loop: each iteration reclaims the previous instance
 	// eagerly, and the final instance's anchor lives in the declaration
 	// frame so it is destroyed+freed exactly once at function exit.
-	test("repeated stores into a trait slot reclaim cleanly (audit)", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"repeated stores into a trait slot reclaim cleanly (audit)",
+		PRELUDE +
 			`
 func test = () {
 	var Array<HeadingC> rules = [HeadingC()]
@@ -116,13 +121,14 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "trait_borrow_loop", "p-ok\nelem-ok\ndone");
-	});
+`,
+		"trait_borrow_loop",
+		"p-ok\nelem-ok\ndone",
+	);
 
-	test("value-struct-backed trait local dispatch still takes its address", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"value-struct-backed trait local dispatch still takes its address",
+		PRELUDE +
 			`
 func test = () {
 	var Rule r = HeadingV()
@@ -132,7 +138,8 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "trait_vstruct_dispatch", "v-ok\ndone");
-	});
+`,
+		"trait_vstruct_dispatch",
+		"v-ok\ndone",
+	);
 });

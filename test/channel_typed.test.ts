@@ -385,8 +385,9 @@ Console.write_line("\\{chars} \\{ticks}")
 		{ js: true },
 	);
 
-	test("owning library structs, arrays and nullables move through a channel", async () => {
-		const input = `import System
+	batch.test(
+		"owning library structs, arrays and nullables move through a channel",
+		`import System
 
 struct Point {
 	pub var x = 0
@@ -438,18 +439,15 @@ pub func main = () {
 	var rb = bc.receive() !! StringBuilder()
 	Console.write_line("\\{rl.length} \\{rl.at_or(1, -1)} \\{rm.get("a")} \\{s1 ?? "none"} \\{s2 ?? "none"} \\{sum} \\{ys} \\{rb.to_string()}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"channel_typed_library_structs",
-			"2 2 7 maybe none 15 6 built\n",
-			true,
-			{ audit: true },
-		);
-	});
+`,
+		"channel_typed_library_structs",
+		"2 2 7 maybe none 15 6 built\n",
+		{ raw: true },
+	);
 
-	test("a Box channel moves the box, and frees undelivered ones", async () => {
-		const input = `import System
+	batch.test(
+		"a Box channel moves the box, and frees undelivered ones",
+		`import System
 
 pub mv struct Node {
 	pub var value = 0
@@ -474,14 +472,15 @@ pub func main = () {
 	const second = ch.receive() !! make(-1)
 	Console.write_line("\\{first.value} \\{first.label} \\{second.value} \\{second.label}")
 }
-`;
-		await build_and_check_output(input, "channel_typed_box", "0 n0 1 n1\n", true, {
-			audit: true,
-		});
-	});
+`,
+		"channel_typed_box",
+		"0 n0 1 n1\n",
+		{ raw: true },
+	);
 
-	test("a Box channel across a thread", async () => {
-		const input = `import System
+	batch.test(
+		"a Box channel across a thread",
+		`import System
 
 pub mv struct Job {
 	pub var id = 0
@@ -509,11 +508,11 @@ pub func main = () {
 	}
 	Console.write_line("total \\{total}")
 }
-`;
-		await build_and_check_output(input, "channel_typed_box_thread", "total 15\n", true, {
-			audit: true,
-		});
-	});
+`,
+		"channel_typed_box_thread",
+		"total 15\n",
+		{ raw: true },
+	);
 
 	test("an unsupported element type is an error at the use site", () => {
 		const errors = compile_module(`
@@ -536,8 +535,9 @@ describe("channel_receive_for", () => {
 	// `.cancelled` on cancellation.
 
 	describe("Channel.receive_for", () => {
-		test("times out, receives a queued message, and reports closed", async () => {
-			const input = `import System
+		batch.test(
+			"times out, receives a queued message, and reports closed",
+			`import System
 
 func describe = (Channel<string> ch, int ms, out string) {
 	return match ch.receive_for(ms) {
@@ -561,20 +561,15 @@ pub func main = () {
 	Console.write_line(describe(ch, 20))
 	Console.write_line(describe(ch, 20))
 }
-`;
-			await build_and_check_output(
-				input,
-				"channel_receive_for",
-				"timeout\ngot hi\ntimeout\ngot last\nclosed\n",
-				true,
-				{
-					js: true,
-				},
-			);
-		});
+`,
+			"channel_receive_for",
+			"timeout\ngot hi\ntimeout\ngot last\nclosed\n",
+			{ raw: true, js: true },
+		);
 
-		test("a thread's receive_for wakes on a send before its deadline", async () => {
-			const input = `import System
+		batch.test(
+			"a thread's receive_for wakes on a send before its deadline",
+			`import System
 
 func late = (Channel<int> ch) {
 	Time.sleep_ms(20)
@@ -588,12 +583,15 @@ pub func main = () {
 		Console.write_line("\\{ch.receive_for(5000) !! -1}")
 	}
 }
-`;
-			await build_and_check_output(input, "channel_receive_for_thread", "5\n", true);
-		});
+`,
+			"channel_receive_for_thread",
+			"5\n",
+			{ raw: true },
+		);
 
-		test("a coroutine's receive_for parks until its deadline or a send", async () => {
-			const input = `import System
+		batch.test(
+			"a coroutine's receive_for parks until its deadline or a send",
+			`import System
 
 func waiter = (Channel<int> ch, Channel<string> log) {
 	match ch.receive_for(30) {
@@ -622,14 +620,11 @@ pub func main = () {
 	Console.write_line(log.receive() !! "")
 	Console.write_line(log.receive() !! "")
 }
-`;
-			await build_and_check_output(
-				input,
-				"channel_receive_for_coroutine",
-				"timed out\ngot 9\n",
-				true,
-			);
-		});
+`,
+			"channel_receive_for_coroutine",
+			"timed out\ngot 9\n",
+			{ raw: true },
+		);
 	});
 });
 

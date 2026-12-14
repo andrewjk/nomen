@@ -470,11 +470,12 @@ Console.write(r)
 		"positive",
 	);
 
-	test("returning an owned local still does not leak or double-free", async () => {
-		// `s` is an owned heap string (from to_string); returning it transfers
-		// ownership to the caller. It must not be strdup'd (that would leak the
-		// original) and must not be freed at the callee's scope exit.
-		const input = `
+	// `s` is an owned heap string (from to_string); returning it transfers
+	// ownership to the caller. It must not be strdup'd (that would leak the
+	// original) and must not be freed at the callee's scope exit.
+	batch.test(
+		"returning an owned local still does not leak or double-free",
+		`
 func make_greeting = (int x, out string) {
   var string s = x.to_string()
   if x == 42 {
@@ -484,9 +485,10 @@ func make_greeting = (int x, out string) {
 }
 var string result = make_greeting(42)
 Console.write(result)
-`;
-		await build_and_check_output(input, "dfree_return_owned_no_leak", "42");
-	});
+`,
+		"dfree_return_owned_no_leak",
+		"42",
+	);
 });
 
 describe("returning a container borrow (backend parity)", () => {
@@ -549,11 +551,12 @@ Console.write(r)
 		"zebra",
 	);
 
-	test("a borrow fallback alongside a container borrow is also normalized", async () => {
-		// The heap classification is whole-function: once ANY return is owned
-		// (the `.at` here), the caller frees EVERY result — so the parameter
-		// fallback branch must be copied too, not passed through raw.
-		const input = `
+	// The heap classification is whole-function: once ANY return is owned
+	// (the `.at` here), the caller frees EVERY result — so the parameter
+	// fallback branch must be copied too, not passed through raw.
+	batch.test(
+		"a borrow fallback alongside a container borrow is also normalized",
+		`
 func first_or = (List<string> xs, string fallback, out string) {
 	var int i = 0
 	if i >= 0 && i < xs.length {
@@ -564,9 +567,10 @@ func first_or = (List<string> xs, string fallback, out string) {
 var List<string> names = List<string>()
 const string r = first_or(names, "none")
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_at_param_fallback", "none");
-	});
+`,
+		"dfree_return_at_param_fallback",
+		"none",
+	);
 
 	batch.test(
 		"returning a container borrow via match yields an independent copy",
@@ -594,18 +598,20 @@ Console.write(r)
 		"zebra",
 	);
 
-	test("Map<string> get copied with .copy() outlives a set", async () => {
-		// `get` is `ref out`: it lends the slot. A `.copy()` owns its bytes,
-		// so the displaced value's free doesn't reach it.
-		const input = `
+	// `get` is `ref out`: it lends the slot. A `.copy()` owns its bytes,
+	// so the displaced value's free doesn't reach it.
+	batch.test(
+		"Map<string> get copied with .copy() outlives a set",
+		`
 var Map<int, string> m = Map<int, string>()
 m.set(1, "zebra")
 const string r = m.get(1).copy()
 m.set(1, "viper")
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_map_get_copy", "zebra");
-	});
+`,
+		"dfree_map_get_copy",
+		"zebra",
+	);
 
 	test("a Map<string> get borrow held past a set is rejected", () => {
 		const parsed = parse_with_imports(`
@@ -620,12 +626,13 @@ Console.write(r)
 		]);
 	});
 
-	test("the accessor itself still returns a borrow (no copy leaked)", async () => {
-		// `.at`'s own body keeps the borrow: `List<string>.at` is named `at`,
-		// one of the call-site borrow accessors, so it does NOT strdup (its
-		// callers treat the result as a non-owned borrow and never free it —
-		// a copy would leak under the audit detector).
-		const input = `
+	// `.at`'s own body keeps the borrow: `List<string>.at` is named `at`,
+	// one of the call-site borrow accessors, so it does NOT strdup (its
+	// callers treat the result as a non-owned borrow and never free it —
+	// a copy would leak under the audit detector).
+	batch.test(
+		"the accessor itself still returns a borrow (no copy leaked)",
+		`
 var List<string> names = List<string>()
 names.push("zebra")
 var int i = 0
@@ -633,16 +640,18 @@ if i >= 0 && i < names.length {
 	const string s = names.at(i)
 	Console.write(s)
 }
-`;
-		await build_and_check_output(input, "dfree_at_still_borrow", "zebra");
-	});
+`,
+		"dfree_at_still_borrow",
+		"zebra",
+	);
 
-	test("a field borrow return alongside a heap branch is normalized", async () => {
-		// Same whole-function rule: `maybe_render` is heap-returning (the
-		// to_string branch), so the caller frees EVERY result — the field
-		// branch must copy its borrow instead of handing over storage that
-		// belongs to the struct (a rodata literal here, which free rejects).
-		const input = `
+	// Same whole-function rule: `maybe_render` is heap-returning (the
+	// to_string branch), so the caller frees EVERY result — the field
+	// branch must copy its borrow instead of handing over storage that
+	// belongs to the struct (a rodata literal here, which free rejects).
+	batch.test(
+		"a field borrow return alongside a heap branch is normalized",
+		`
 mv struct Named {
 	mv string name
 }
@@ -655,9 +664,10 @@ func maybe_render = (Named n, int c, out string) {
 var Named n = Named("ann")
 const string r = maybe_render(n, 1)
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_field_mixed", "ann");
-	});
+`,
+		"dfree_return_field_mixed",
+		"ann",
+	);
 });
 
 describe("container ownership across function boundaries", () => {

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("thread_struct");
 
 // CLOSURE.md Phase 3b: Thread/Coroutine are real library classes.
 // The construction packs its arguments eagerly into a task closure and
@@ -10,8 +13,9 @@ import build_and_check_output from "./build_and_check_output";
 // error that aborts with an explanation).
 
 describe("Thread/Coroutine as library values (Phase 3b)", () => {
-	test("chained start still works", async () => {
-		const input = `import System
+	batch.test(
+		"chained start still works",
+		`import System
 
 func work = (int n, out uint64) {
 	return (n * 2) as uint64
@@ -21,12 +25,15 @@ pub func main = () {
 	var t = Thread(work(21)).start()
 	Console.write_line(t.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "thread_struct_chained", "42\n", true);
-	});
+`,
+		"thread_struct_chained",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("a stored Thread can be started later", async () => {
-		const input = `import System
+	batch.test(
+		"a stored Thread can be started later",
+		`import System
 
 func work = (int n, out uint64) {
 	return (n + 1) as uint64
@@ -38,12 +45,15 @@ pub func main = () {
 	var h = t.start()
 	Console.write_line(h.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "thread_struct_store_later", "made\n42\n", true);
-	});
+`,
+		"thread_struct_store_later",
+		"made\n42\n",
+		{ raw: true },
+	);
 
-	test("a stored Coroutine can be started later", async () => {
-		const input = `import System
+	batch.test(
+		"a stored Coroutine can be started later",
+		`import System
 
 func step = (out uint64) {
 	Coroutine.yield()
@@ -55,9 +65,11 @@ pub func main = () {
 	var h = f.start()
 	Console.write_line((h.result() !! 0).to_string())
 }
-`;
-		await build_and_check_output(input, "thread_struct_fiber_store", "42\n", true);
-	});
+`,
+		"thread_struct_fiber_store",
+		"42\n",
+		{ raw: true },
+	);
 
 	test("a stored daemon detaches later", async () => {
 		const input = `import System
@@ -205,8 +217,9 @@ pub func main = () {
 		expect(failed).toBe(true);
 	});
 
-	test("a stored Thread starts inside a nursery and is joined", async () => {
-		const input = `import System
+	batch.test(
+		"a stored Thread starts inside a nursery and is joined",
+		`import System
 
 func work = (Channel<uint64> ch) {
 	ch.send(7)
@@ -221,7 +234,9 @@ pub func main = () {
 	var uint64 v = ch.receive() !! 0
 	Console.write_line(v.to_string())
 }
-`;
-		await build_and_check_output(input, "thread_struct_nursery_store", "7\n", true);
-	});
+`,
+		"thread_struct_nursery_store",
+		"7\n",
+		{ raw: true },
+	);
 });

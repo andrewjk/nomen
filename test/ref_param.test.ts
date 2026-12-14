@@ -654,9 +654,9 @@ describe("ref_scalar_inferred_copy", () => {
 	// The inferred type used to keep the `ref`, so the binding aliased the
 	// parameter — and on aarch64 held the pointer itself as its value.
 
-	test("an inferred copy of a ref int/float/bool is a value copy", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"an inferred copy of a ref int/float/bool is a value copy",
+		`import System
 
 func skip_spaces = (string s, ref int pos) {
 	var i = pos
@@ -700,18 +700,16 @@ pub func main = () {
 	Console.write_line("\\{p} \\{r} \\{n} \\{f} \\{b}")
 }
 `,
-			"ref_scalar_inferred_copy",
-			"3 54 4 1.5 true\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"ref_scalar_inferred_copy",
+		"3 54 4 1.5 true\n",
+		{ raw: true, js: true },
+	);
 
 	// The same holds for a value struct (`var c = p` over `ref P p`); an owning
 	// struct's copy from a `ref` source must be spelled, like any bare copy.
-	test("an inferred copy of a ref struct is a value copy", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"an inferred copy of a ref struct is a value copy",
+		`import System
 
 struct P {
 	var int x
@@ -728,12 +726,10 @@ pub func main = () {
 	Console.write_line(bump(ref p).to_string())
 }
 `,
-			"ref_struct_inferred_copy",
-			"605\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"ref_struct_inferred_copy",
+		"605\n",
+		{ raw: true, js: true },
+	);
 
 	test("copying an owning struct out of a ref param must be spelled", () => {
 		const parsed = parse_with_imports(`mv struct Named {

@@ -334,9 +334,9 @@ describe("box_call_result_receiver", () => {
 	// after the statement, like a bound `const b = make()` (on aarch64, C (audit
 	// leak-checked) and JS).
 
-	test("a Box call result used inline is freed", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"a Box call result used inline is freed",
+		`
 import System
 
 mv struct P {
@@ -368,12 +368,10 @@ pub func main = () {
 	Console.write_line("")
 }
 `,
-			"box_call_result_receiver",
-			"7 7 3 3 ab ab 9 ab0 ab1 ab2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"box_call_result_receiver",
+		"7 7 3 3 ab ab 9 ab0 ab1 ab2\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("box_infer_expected_mono", () => {
@@ -661,9 +659,9 @@ describe("map_box_copy", () => {
 	// It used to be rejected ("its store is a HandleBuffer with no copy"), and a
 	// struct holding such a map had no `copy()`.
 
-	test("copying a map of boxes clones each box", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"copying a map of boxes clones each box",
+		`import System
 
 mv struct Tag {
 	mv string name
@@ -688,12 +686,10 @@ pub func main = () {
 	Console.write_line(r2.tags.get_or_panic("x").name + " " + r.tags.get_or_panic("x").name)
 }
 `,
-			"map_box_copy",
-			"2 1 5\nfirst second\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"map_box_copy",
+		"2 1 5\nfirst second\n",
+		{ raw: true, js: true },
+	);
 
 	test("an array of structs holding a map of boxes can be copied", () => {
 		const system = get_library(path.resolve("core"));
@@ -866,10 +862,11 @@ pub func main = (Init init) {
 		});
 	});
 
-	test("!! on a fallible Box yields the box itself", async () => {
-		// aarch64 used to yield the ADDRESS of the Result's payload slot for a
-		// Box (a pointer), not the pointer stored there.
-		const input = `import System
+	// aarch64 used to yield the ADDRESS of the Result's payload slot for a
+	// Box (a pointer), not the pointer stored there.
+	batch.test(
+		"!! on a fallible Box yields the box itself",
+		`import System
 
 pub mv struct Node {
 	pub var value = 0
@@ -894,9 +891,11 @@ pub func main = () {
 	const b = get(-1) !! Box<Node>(Node(-2))
 	Console.write_line("\\{a.value} \\{b.value}")
 }
-`;
-		await build_and_check_output(input, "box_result_coalesce", "5 -2\n", true, { audit: true });
-	});
+`,
+		"box_result_coalesce",
+		"5 -2\n",
+		{ raw: true },
+	);
 });
 
 describe("box_call_in_place", () => {
@@ -963,9 +962,9 @@ pub func main = () {
 		await build_and_check_output(TREE, "box_call_in_place", "15 7", true);
 	});
 
-	test("behavioral: a boxed call result with owned strings frees once", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"behavioral: a boxed call result with owned strings frees once",
+		`
 import System
 
 mv struct Rec {
@@ -983,11 +982,10 @@ pub func main = () {
 	Console.write("\\{a.name} \\{b.name} \\{a.n + b.n}")
 }
 `,
-			"box_call_in_place_strings",
-			"a-1 a-1-2 3",
-			true,
-		);
-	});
+		"box_call_in_place_strings",
+		"a-1 a-1-2 3",
+		{ raw: true },
+	);
 });
 
 describe("frameless_box_destroy", () => {

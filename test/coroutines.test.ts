@@ -8,7 +8,9 @@ import { run_test_file } from "../cli/src/test.ts";
 import build from "../src/build.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("coroutines");
 
 describe("coroutine_mutex", () => {
 	// A coroutine that parks while holding a Mutex can resume on another worker
@@ -36,8 +38,9 @@ func worker = (Mutex m, int rounds) {
 `;
 
 	describe("coroutine Mutex", () => {
-		test("a lock held across a park unlocks on whichever worker resumes", async () => {
-			const input = `import System
+		batch.test(
+			"a lock held across a park unlocks on whichever worker resumes",
+			`import System
 
 ${WORKER}
 pub func main = () {
@@ -49,12 +52,15 @@ pub func main = () {
 	}
 	Console.write_line("done \\{done.load()}, overlaps \\{bad.load()}")
 }
-`;
-			await build_and_check_output(input, "coroutine_mutex_park", "done 200, overlaps 0\n", true);
-		});
+`,
+			"coroutine_mutex_park",
+			"done 200, overlaps 0\n",
+			{ raw: true },
+		);
 
-		test("coroutines and threads contend for the same lock", async () => {
-			const input = `import System
+		batch.test(
+			"coroutines and threads contend for the same lock",
+			`import System
 
 ${WORKER}
 pub func main = () {
@@ -69,9 +75,11 @@ pub func main = () {
 	}
 	Console.write_line("done \\{done.load()}, overlaps \\{bad.load()}")
 }
-`;
-			await build_and_check_output(input, "coroutine_mutex_mixed", "done 180, overlaps 0\n", true);
-		});
+`,
+			"coroutine_mutex_mixed",
+			"done 180, overlaps 0\n",
+			{ raw: true },
+		);
 
 		test("release builds hold the lock across parks too", async () => {
 			// The fixture is the same contention; release builds inline the
@@ -104,8 +112,9 @@ describe("coroutine_process", () => {
 	// here; blocking waits took ~2.9 s, parked ones take ~0.4 s.
 
 	describe("coroutine Process", () => {
-		test("children run side by side without holding workers", async () => {
-			const input = `import System
+		batch.test(
+			"children run side by side without holding workers",
+			`import System
 
 var done = Atomic<int>()
 var ticks = Atomic<int>()
@@ -159,19 +168,17 @@ pub func main = () {
 	const elapsed = Time.now_ms() - t0
 	Console.write_line("done \\{done.load()}, ticks \\{ticks.load()}, overlapped \\{elapsed < 1500}")
 }
-`;
-			await build_and_check_output(
-				input,
-				"coroutine_process_parallel",
-				"done 18, ticks 20, overlapped true\n",
-				true,
-			);
-		});
+`,
+			"coroutine_process_parallel",
+			"done 18, ticks 20, overlapped true\n",
+			{ raw: true },
+		);
 
-		test("a big output streams through the non-blocking pipes", async () => {
-			// More than a pipe holds on both streams at once, so the wait must
-			// drain stdout and stderr alternately.
-			const input = `import System
+		// More than a pipe holds on both streams at once, so the wait must
+		// drain stdout and stderr alternately.
+		batch.test(
+			"a big output streams through the non-blocking pipes",
+			`import System
 
 var total = Atomic<int>()
 
@@ -196,12 +203,15 @@ pub func main = () {
 	}
 	Console.write_line("total \\{total.load()}")
 }
-`;
-			await build_and_check_output(input, "coroutine_process_big", "total 520000\n", true);
-		});
+`,
+			"coroutine_process_big",
+			"total 520000\n",
+			{ raw: true },
+		);
 
-		test("cancelling the task kills the child it was waiting on", async () => {
-			const input = `import System
+		batch.test(
+			"cancelling the task kills the child it was waiting on",
+			`import System
 
 var cancelled = Atomic<int>()
 
@@ -232,14 +242,11 @@ pub func main = () {
 	const left = Process.shell("pgrep -fx 'sleep 7' | wc -l") !! ProcessOutput()
 	Console.write_line("cancelled \\{cancelled.load()}, quick \\{elapsed < 3000}, left \\{left.stdout.trim()}")
 }
-`;
-			await build_and_check_output(
-				input,
-				"coroutine_process_cancel",
-				"cancelled 1, quick true, left 0\n",
-				true,
-			);
-		});
+`,
+			"coroutine_process_cancel",
+			"cancelled 1, quick true, left 0\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -279,8 +286,9 @@ describe("sleep_park", () => {
 	// coroutines meanwhile) and stops early when the task is cancelled.
 
 	describe("Time.sleep_ms in tasks", () => {
-		test("sleeping coroutines share one worker", async () => {
-			const input = `import System
+		batch.test(
+			"sleeping coroutines share one worker",
+			`import System
 
 func nap = (out int) {
 	Time.sleep_ms(200)
@@ -306,12 +314,15 @@ pub func main = () {
 		Console.write_line("\\{total} naps ran one after another (\\{took} ms)")
 	}
 }
-`;
-			await build_and_check_output(input, "sleep_park_overlap", "4 naps overlapped\n", true);
-		});
+`,
+			"sleep_park_overlap",
+			"4 naps overlapped\n",
+			{ raw: true },
+		);
 
-		test("a nursery timeout cuts a long sleep short", async () => {
-			const input = `import System
+		batch.test(
+			"a nursery timeout cuts a long sleep short",
+			`import System
 
 func long_nap = () {
 	Time.sleep_ms(5000)
@@ -331,9 +342,11 @@ pub func main = () {
 		Console.write_line("slept \\{took} ms")
 	}
 }
-`;
-			await build_and_check_output(input, "sleep_park_cancel", "woke early\n", true);
-		});
+`,
+			"sleep_park_cancel",
+			"woke early\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -344,8 +357,9 @@ describe("timer_heap", () => {
 	// out of the middle of the heap; waits nothing ends fire from the top.
 
 	describe("timer heap", () => {
-		test("many sleepers and timed receives, woken early or timing out", async () => {
-			const input = `
+		batch.test(
+			"many sleepers and timed receives, woken early or timing out",
+			`
 import System
 
 func sleeper = (int k, Channel<int> results) {
@@ -388,8 +402,10 @@ pub func main = () {
 	}
 	Console.write_line("\\{woken} \\{timed_out} \\{slept}")
 }
-`;
-			await build_and_check_output(input, "timer_heap_mixed", "300 300 300\n", true);
-		});
+`,
+			"timer_heap_mixed",
+			"300 300 300\n",
+			{ raw: true },
+		);
 	});
 });

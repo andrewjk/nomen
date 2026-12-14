@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -95,12 +94,13 @@ Console.write("\\{key_of(M())}")
 		"42",
 	);
 
-	test("heterogeneous HandleBuffer<Greetable> dispatches generic-trait conformers", async () => {
-		// Two classes conform to the generic Greetable<T> with DIFFERENT type
-		// args (Bone vs Mouse); both slot into a List<Greetable> and dispatch
-		// destroy through the trait vtable. Mirrors cb_trait_multi but with a
-		// parameterised trait, proving type args don't affect vtable dispatch.
-		const input = `
+	// Two classes conform to the generic Greetable<T> with DIFFERENT type
+	// args (Bone vs Mouse); both slot into a List<Greetable> and dispatch
+	// destroy through the trait vtable. Mirrors cb_trait_multi but with a
+	// parameterised trait, proving type args don't affect vtable dispatch.
+	batch.test(
+		"heterogeneous HandleBuffer<Greetable> dispatches generic-trait conformers",
+		`
 trait Greetable<T> {
 	func code = (self, out int)
 }
@@ -128,9 +128,10 @@ if true {
 	list.push(mv Cat())
 }
 Console.write(" done")
-`;
-		await build_and_check_output(input, "generic_trait_collection", "dogcat done");
-	});
+`,
+		"generic_trait_collection",
+		"dogcat done",
+	);
 });
 
 describe("generic trait default-method bodies that reference T", () => {
@@ -142,11 +143,12 @@ describe("generic trait default-method bodies that reference T", () => {
 	// and the existing struct-method + vtable machinery emits it. This is the
 	// (b) follow-on from the trait-system gap list.
 
-	test("trait Box<T> default getter inherited unmodified by a conformer", async () => {
-		// The motivating example: the conformer redeclares the field with the
-		// concrete type but supplies NO override — the trait's `get` default
-		// body is synthesized onto the struct with T→int.
-		const input = `
+	// The motivating example: the conformer redeclares the field with the
+	// concrete type but supplies NO override — the trait's `get` default
+	// body is synthesized onto the struct with T→int.
+	batch.test(
+		"trait Box<T> default getter inherited unmodified by a conformer",
+		`
 trait Box<T> {
 	var T item
 	func get = (self, out T) {
@@ -165,9 +167,10 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "generic_trait_default_get", "99");
-	});
+`,
+		"generic_trait_default_get",
+		"99",
+	);
 
 	batch.test(
 		"default body with string T",
@@ -195,10 +198,11 @@ Console.write(go())
 		"hi",
 	);
 
-	test("default body with struct-typed T (exercises generic-struct field access)", async () => {
-		// The doc noted this case depends on the generic-struct-storage fix
-		// (now landed): `box.item.field` must return correct values.
-		const input = `
+	// The doc noted this case depends on the generic-struct-storage fix
+	// (now landed): `box.item.field` must return correct values.
+	batch.test(
+		"default body with struct-typed T (exercises generic-struct field access)",
+		`
 struct Point {
 	var int x
 	var int y
@@ -222,9 +226,10 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "generic_trait_default_struct", "31");
-	});
+`,
+		"generic_trait_default_struct",
+		"31",
+	);
 
 	batch.test(
 		"two conformers with different type args each synthesize their own override",
@@ -258,10 +263,11 @@ Console.write("\\{go()}")
 		"7",
 	);
 
-	test("default method dispatched through a trait-typed receiver (vtable)", async () => {
-		// Calling the default through a trait-typed class local must route
-		// through the vtable and land on the per-conformer synthesized body.
-		const input = `
+	// Calling the default through a trait-typed class local must route
+	// through the vtable and land on the per-conformer synthesized body.
+	batch.test(
+		"default method dispatched through a trait-typed receiver (vtable)",
+		`
 trait Box<T> {
 	var T item
 	func get = (self, out T) {
@@ -284,14 +290,16 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "generic_trait_default_dispatch", "55");
-	});
+`,
+		"generic_trait_default_dispatch",
+		"55",
+	);
 
-	test("default method taking a T-typed parameter (not just returning T)", async () => {
-		// `replace` consumes a T arg and stores it — exercises param-type
-		// substitution in the synthesized signature.
-		const input = `
+	// `replace` consumes a T arg and stores it — exercises param-type
+	// substitution in the synthesized signature.
+	batch.test(
+		"default method taking a T-typed parameter (not just returning T)",
+		`
 trait Box<T> {
 	var T item
 	func replace = (ref self, T value) {
@@ -314,14 +322,16 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "generic_trait_default_param", "123");
-	});
+`,
+		"generic_trait_default_param",
+		"123",
+	);
 
-	test("conformer's own override still takes precedence over the trait default", async () => {
-		// The synthesizer must skip a default when the struct already provides
-		// a same-named method (regression for the abstract+override path).
-		const input = `
+	// The synthesizer must skip a default when the struct already provides
+	// a same-named method (regression for the abstract+override path).
+	batch.test(
+		"conformer's own override still takes precedence over the trait default",
+		`
 trait Box<T> {
 	var T item
 	func get = (self, out T) {
@@ -343,9 +353,10 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "generic_trait_default_override", "41");
-	});
+`,
+		"generic_trait_default_override",
+		"41",
+	);
 });
 
 describe("nested type arguments (the `>>` tokenizer edge case)", () => {
@@ -379,28 +390,31 @@ Console.write("\\{code_of(W())}")
 		"9",
 	);
 
-	test("nested type args split `>>` in a value/type context (parse-level)", async () => {
-		// The tokenizer emits `>>` for the two abutting closes; the parser
-		// must split it on both the type annotation and the constructor
-		// literal. Nested generic instantiation (Box<Box<int>>) is now
-		// SUPPORTED (the inner mono is materialized and the substitution
-		// carries the flattened name) — the clean compile proves the split
-		// worked: an unsplit `>>` would surface as a parse error.
-		const input = `
+	// The tokenizer emits `>>` for the two abutting closes; the parser
+	// must split it on both the type annotation and the constructor
+	// literal. Nested generic instantiation (Box<Box<int>>) is now
+	// SUPPORTED (the inner mono is materialized and the substitution
+	// carries the flattened name) — the clean compile proves the split
+	// worked: an unsplit `>>` would surface as a parse error.
+	batch.test(
+		"nested type args split `>>` in a value/type context (parse-level)",
+		`
 struct Box<T> {
 	pub var T value
 }
 var Box<int> inner = Box<int>(7)
 var Box<Box<int>> outer = Box<Box<int>>(inner)
 Console.write("\\{outer.value.value}")
-`;
-		await build_and_check_output(input, "nested_box_box_int", "7");
-	});
+`,
+		"nested_box_box_int",
+		"7",
+	);
 
-	test("triple-nested type args: Tree<Node<Node<int>>>", async () => {
-		// `>>>` lexes as `>>` + `>`; three successive close-angle peels must
-		// drain both tokens.
-		const input = `
+	// `>>>` lexes as `>>` + `>`; three successive close-angle peels must
+	// drain both tokens.
+	batch.test(
+		"triple-nested type args: Tree<Node<Node<int>>>",
+		`
 trait Greetable<T> {
 	func code = (self, out int)
 }
@@ -420,19 +434,22 @@ func code_of = (Greetable v, out int) {
 }
 
 Console.write("\\{code_of(Triple())}")
-`;
-		await build_and_check_output(input, "generic_trait_triple_nested", "3");
-	});
+`,
+		"generic_trait_triple_nested",
+		"3",
+	);
 
-	test("genuine shift operator still works after a generic close", async () => {
-		// `Buffer<int>` closes with a single `>`, then `>> 1` is a real shift.
-		const input = `
+	// `Buffer<int>` closes with a single `>`, then `>> 1` is a real shift.
+	batch.test(
+		"genuine shift operator still works after a generic close",
+		`
 var int v = 8
 var int shifted = v >> 1
 Console.write("\\{shifted}")
-`;
-		await build_and_check_output(input, "shift_after_generic", "4");
-	});
+`,
+		"shift_after_generic",
+		"4",
+	);
 });
 
 describe("generic trait conformance errors", () => {

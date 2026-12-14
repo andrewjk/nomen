@@ -104,13 +104,14 @@ Console.write("\\{a.value} \\{b.value}")
 		"100 200",
 	);
 
-	test("custom #init with a ref param round-trips the caller's value", async () => {
-		// A `ref` init param must lower to a pointer in the synthesized
-		// constructor signature AND be dereferenced at body use sites —
-		// previously the signature was by-value while the call site passed
-		// `&arg` (garbage read). Locked by the shared param classification
-		// (classify_param) both signature sites use.
-		const input = `
+	// A `ref` init param must lower to a pointer in the synthesized
+	// constructor signature AND be dereferenced at body use sites —
+	// previously the signature was by-value while the call site passed
+	// `&arg` (garbage read). Locked by the shared param classification
+	// (classify_param) both signature sites use.
+	batch.test(
+		"custom #init with a ref param round-trips the caller's value",
+		`
 struct Scale {
   var int factor = 1
   pub func #init = (ref self, ref int n) {
@@ -120,9 +121,10 @@ struct Scale {
 var int a = 7
 var Scale s = Scale(ref a)
 Console.write("\\{s.factor}")
-`;
-		await build_and_check_output(input, "construct_ref_init_param", "7");
-	});
+`,
+		"construct_ref_init_param",
+		"7",
+	);
 });
 
 // ERRORS
@@ -487,8 +489,9 @@ describe("ctor_default_stale_flag", () => {
 	// `<Class>_destroy` free tripped the audit (invalid free of static storage).
 
 	describe("ctor field defaults establish a fresh ownership signal", () => {
-		test("heap-setting default followed by a grouped literal (audit clean)", async () => {
-			const input = `
+		batch.test(
+			"heap-setting default followed by a grouped literal (audit clean)",
+			`
 import System
 
 func generate = (mv out string) {
@@ -505,9 +508,11 @@ pub func main = () {
 	Console.write_line(c.a)
 	Console.write_line(c.b)
 }
-`;
-			await build_and_check_output(input, "ctor_default_stale_flag", "heap-one\nliteral\n", true);
-		});
+`,
+			"ctor_default_stale_flag",
+			"heap-one\nliteral\n",
+			{ raw: true },
+		);
 	});
 });
 

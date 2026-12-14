@@ -5,6 +5,9 @@ import crypto from "node:crypto";
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("crypto");
 
 describe("ecdsa", () => {
 	// EcdsaP256 signs and verifies ES256 through the platform's crypto
@@ -12,8 +15,9 @@ describe("ecdsa", () => {
 	// throwaway pair from `openssl ecparam -genkey -name prime256v1`; the
 	// reference signature is OpenSSL's, over "header.payload".
 	describe("EcdsaP256", () => {
-		test("sign and verify with -----BEGIN EC PRIVATE KEY-----\\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\\n-----END EC PRIVATE KEY-----\\n, PKCS#8 and SPKI PEM keys", async () => {
-			const input = `import System
+		batch.test(
+			"sign and verify with -----BEGIN EC PRIVATE KEY-----\\nMHcCAQEEIKKbTFnZmondyo+ZyHkyqv5V9DyCC38UGm7WSnRnVU8woAoGCCqGSM49\\nAwEHoUQDQgAE7uC8Vk9AhzVi/QVI0GueOwxtDzqBF2rN54lb+gHVKliGkqGNJGlp\\nh9eSjQ6vfkWvAOCM4HasOSar28bCvf7Zgw==\\n-----END EC PRIVATE KEY-----\\n, PKCS#8 and SPKI PEM keys",
+			`import System
 import System::Crypto
 import System::Text
 
@@ -38,15 +42,11 @@ pub func main = () {
 	}
 	Console.write_line("malformed \\{EcdsaP256.verify("nope", "x", reference)} \\{EcdsaP256.verify(public_pem, "x", "short")}")
 }
-`;
-			await build_and_check_output(
-				input,
-				"ecdsa_p256",
-				"supported true\nsec1 64 true false true\npkcs8 64 true true\nopenssl true false\npublic key true\nmalformed false false\n",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+`,
+			"ecdsa_p256",
+			"supported true\nsec1 64 true false true\npkcs8 64 true true\nopenssl true false\npublic key true\nmalformed false false\n",
+			{ raw: true, js: true },
+		);
 	});
 });
 
@@ -243,9 +243,9 @@ describe("secure_random", () => {
 	// every run, so the program prints only facts about them.
 
 	describe("SecureRandom.bytes", () => {
-		test("returns n bytes that differ between calls", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"returns n bytes that differ between calls",
+			`
 import System
 import System::Crypto
 pub func main = () {
@@ -270,12 +270,10 @@ pub func main = () {
 	Console.write_line("\\{SecureRandom.bytes(0).length} \\{SecureRandom.bytes(-1).length}")
 }
 `,
-				"secure_random_bytes",
-				"32 32 true 70000 256\n0 0\n",
-				true,
-				{ js: true },
-			);
-		});
+			"secure_random_bytes",
+			"32 32 true 70000 256\n0 0\n",
+			{ raw: true, js: true },
+		);
 	});
 });
 

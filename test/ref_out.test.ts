@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("ref_out");
 
 /**
  * `ref out T` (SPEC, "Returned Ownership"): the return slot says who owns the
@@ -257,9 +260,9 @@ pub func main = () {
 		]);
 	});
 
-	test("an element of a temporary receiver bound in its own scope runs cleanly", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"an element of a temporary receiver bound in its own scope runs cleanly",
+		`import System
 func make_list = (mv out List<string>) {
 	var l = List<string>()
 	l.push("m0".copy())
@@ -272,15 +275,14 @@ pub func main = () {
 	Console.write_line("\\{s} \\{filler.length}")
 }
 `,
-			"ref_out_temp_recv",
-			"m0 16",
-			true,
-		);
-	});
+		"ref_out_temp_recv",
+		"m0 16",
+		{ raw: true },
+	);
 
-	test("the borrowing variable's copy runs cleanly", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"the borrowing variable's copy runs cleanly",
+		`import System
 pub func main = () {
 	var xs = List<string>()
 	xs.push("x0".copy())
@@ -293,11 +295,10 @@ pub func main = () {
 	Console.write_line("\\{s} \\{filler.length}")
 }
 `,
-			"ref_out_temp_copy",
-			"fallback 16",
-			true,
-		);
-	});
+		"ref_out_temp_copy",
+		"fallback 16",
+		{ raw: true },
+	);
 
 	test("a ref out body passing a temporary argument through is an error", () => {
 		const parsed = parse_program(
@@ -312,9 +313,9 @@ pub func main = () {
 		]);
 	});
 
-	test("a user ref out function lending a temporary in an inner block, into an owning variable", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a user ref out function lending a temporary in an inner block, into an owning variable",
+		`import System
 func pick = (string a, string b, ref out string) {
 	if a.length > b.length {
 		return a
@@ -332,9 +333,8 @@ pub func main = () {
 	Console.write_line("\\{s} \\{filler.length}")
 }
 `,
-			"ref_out_temp_user",
-			"abcd 16",
-			true,
-		);
-	});
+		"ref_out_temp_user",
+		"abcd 16",
+		{ raw: true },
+	);
 });

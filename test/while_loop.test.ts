@@ -354,8 +354,9 @@ pub func main = (Init init) {
 		});
 	});
 
-	test("method call argument in a method body re-evaluates per iteration", async () => {
-		const input = `
+	batch.test(
+		"method call argument in a method body re-evaluates per iteration",
+		`
 import System
 
 mv struct Flags {
@@ -386,12 +387,11 @@ pub func main = () {
 	flags.items.push(false)
 	Console.write("\\{flags.run_from(0)} \\{flags.run_from(1)} \\{trailing_zeros("12000")}")
 }
-`;
-		await build_and_check_output(input, "while_method_arg_reeval", "3 2 3", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"while_method_arg_reeval",
+		"3 2 3",
+		{ raw: true, js: true },
+	);
 });
 
 // A string temp re-evaluated by the condition (the call's argument to

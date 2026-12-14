@@ -1,6 +1,5 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 
 const batch = output_batch("overload");
@@ -80,8 +79,9 @@ Console.write("\\{c.x} \\{c.y} \\{d.x} \\{d.y}")
 
 describe("overload_defaults", () => {
 	describe("overload resolution", () => {
-		test("a positional call to an overload can rely on its defaults", async () => {
-			const input = `import System
+		batch.test(
+			"a positional call to an overload can rely on its defaults",
+			`import System
 
 mv struct Label {
 	mv string text = ""
@@ -113,18 +113,15 @@ pub func main = () {
 	Console.write_line("\\{q.show(3)} \\{q.show("-")} \\{q.show("+", 5)}")
 	Console.write_line("\\{q.tag(1)} \\{q.tag("x")}")
 }
-`;
-			await build_and_check_output(
-				input,
-				"overload_positional_defaults",
-				"q1 n7\nqx3 q-2 q+5\n#1 @x\n",
-				true,
-				{ js: true },
-			);
-		});
+`,
+			"overload_positional_defaults",
+			"q1 n7\nqx3 q-2 q+5\n#1 @x\n",
+			{ raw: true, js: true },
+		);
 
-		test("an operator overloaded by type calls the right overload", async () => {
-			const input = `import System
+		batch.test(
+			"an operator overloaded by type calls the right overload",
+			`import System
 
 struct Vec {
 	var int x
@@ -141,10 +138,10 @@ pub func main = () {
 	const c = a * Vec(5, 6)
 	Console.write_line("\\{b.x},\\{b.y} \\{c.x},\\{c.y}")
 }
-`;
-			await build_and_check_output(input, "overload_operator_types", "8,12 10,18\n", true, {
-				js: true,
-			});
-		});
+`,
+			"overload_operator_types",
+			"8,12 10,18\n",
+			{ raw: true, js: true },
+		);
 	});
 });

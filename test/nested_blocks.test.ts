@@ -28,10 +28,11 @@ Console.write(outer_alive)
 		"block-local|still here",
 	);
 
-	test("a mv value is released at the block's end (audit-clean)", async () => {
-		// The heap string is created and consumed inside the block; its
-		// scope-exit free must fire at the closing brace, not the function's.
-		const input = `
+	// The heap string is created and consumed inside the block; its
+	// scope-exit free must fire at the closing brace, not the function's.
+	batch.test(
+		"a mv value is released at the block's end (audit-clean)",
+		`
 var string before = "before"
 {
 	var string temp = "heap value".to_string()
@@ -39,9 +40,10 @@ var string before = "before"
 	Console.write("|")
 }
 Console.write(before)
-`;
-		await build_and_check_output(input, "nested_block_destroy", "heap value|before");
-	});
+`,
+		"nested_block_destroy",
+		"heap value|before",
+	);
 
 	test("a block-local is invisible after the block (checker)", () => {
 		const parsed = parse_with_imports(
@@ -143,10 +145,11 @@ func pair = (out [int, int]) {
 		await build_and_check_output(input, "pragma_if_destructure", "7");
 	});
 
-	test("sibling blocks reuse a name with a different type (audit-clean)", async () => {
-		// Each block's `m` is destroyed by its own type: the second block's
-		// List must not be freed as the first block's string.
-		const input = `
+	// Each block's `m` is destroyed by its own type: the second block's
+	// List must not be freed as the first block's string.
+	batch.test(
+		"sibling blocks reuse a name with a different type (audit-clean)",
+		`
 {
 	const string m = "a".to_string()
 	Console.write(m)
@@ -157,9 +160,10 @@ func pair = (out [int, int]) {
 	Console.write("\\{m.length}")
 }
 Console.write("|done")
-`;
-		await build_and_check_output(input, "nested_block_sibling_retype", "a1|done");
-	});
+`,
+		"nested_block_sibling_retype",
+		"a1|done",
+	);
 
 	batch.test(
 		"an inner block shadows an outer name with a different type",

@@ -1,6 +1,5 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
@@ -43,11 +42,12 @@ t.wait()
 		"got it\n",
 	);
 
-	test("two tasks both run", async () => {
-		// Two-phase: t2 starts only after t1's join, so the print order is
-		// deterministic. (Starting both up front raced the two write_lines —
-		// the interleaving flapped the tracked output.txt artifact.)
-		const input = `
+	// Two-phase: t2 starts only after t1's join, so the print order is
+	// deterministic. (Starting both up front raced the two write_lines —
+	// the interleaving flapped the tracked output.txt artifact.)
+	batch.test(
+		"two tasks both run",
+		`
 func work_a = (uint64 arg) {
 	Console.write_line("a")
 }
@@ -60,18 +60,20 @@ var t1 = Thread(work_a(0)).start()
 t1.wait()
 var t2 = Thread(work_b(0)).start()
 t2.wait()
-`;
-		await build_and_check_output(input, "task_two_both_run", "a\nb\n");
-	});
+`,
+		"task_two_both_run",
+		"a\nb\n",
+	);
 
-	test("nursery.spawn inside a generic method (mono re-derivation)", async () => {
-		// The generic struct is declared AFTER the code that instantiates
-		// it, so its body is unchecked at monomorphization time (the
-		// clone-before-check ordering). The spawn annotations
-		// (is_nursery_spawn, Task<T> typing, Task<T> materialization) must
-		// be re-derived on the cloned body for the build to emit the spawn
-		// trampoline instead of resolving a nonexistent `spawn` method.
-		const input = `
+	// The generic struct is declared AFTER the code that instantiates
+	// it, so its body is unchecked at monomorphization time (the
+	// clone-before-check ordering). The spawn annotations
+	// (is_nursery_spawn, Task<T> typing, Task<T> materialization) must
+	// be re-derived on the cloned body for the build to emit the spawn
+	// trampoline instead of resolving a nonexistent `spawn` method.
+	batch.test(
+		"nursery.spawn inside a generic method (mono re-derivation)",
+		`
 import System
 
 func work = (uint64 n) {
@@ -95,9 +97,11 @@ pub struct Runner<T> {
 		pool.start(Thread(work(n)))
 	}
 }
-`;
-		await build_and_check_output(input, "nursery_spawn_mono", "spawned 42\ndone\n", true);
-	});
+`,
+		"nursery_spawn_mono",
+		"spawned 42\ndone\n",
+		{ raw: true },
+	);
 });
 
 describe("spawn keyword", () => {
@@ -217,8 +221,9 @@ async(timeout = 50) {
 		"cancelled\n",
 	);
 
-	test("worker pool handles more tasks than workers", async () => {
-		const input = `
+	batch.test(
+		"worker pool handles more tasks than workers",
+		`
 import System
 
 func work = (Channel<uint64> ch, uint64 n) {
@@ -254,12 +259,15 @@ pub func main = () {
 		Console.write_line("missing")
 	}
 }
-`;
-		await build_and_check_output(input, "pool_many_tasks", "all ran\n", true);
-	});
+`,
+		"pool_many_tasks",
+		"all ran\n",
+		{ raw: true },
+	);
 
-	test("producer/filter/consumer pipeline via channels", async () => {
-		const input = `
+	batch.test(
+		"producer/filter/consumer pipeline via channels",
+		`
 import System
 
 func producer = (Channel<uint64> out_ch) {
@@ -303,12 +311,15 @@ pub func main = () {
 		Console.write_line("wrong")
 	}
 }
-`;
-		await build_and_check_output(input, "pipeline", "pipeline ok\n", true);
-	});
+`,
+		"pipeline",
+		"pipeline ok\n",
+		{ raw: true },
+	);
 
-	test("Task.set_pool_size configures the pool before first spawn", async () => {
-		const input = `
+	batch.test(
+		"Task.set_pool_size configures the pool before first spawn",
+		`
 import System
 
 func work = (Channel<uint64> ch, uint64 n) {
@@ -348,12 +359,15 @@ pub func main = () {
 		Console.write_line("set failed")
 	}
 }
-`;
-		await build_and_check_output(input, "pool_size_configurable", "ok\n", true);
-	});
+`,
+		"pool_size_configurable",
+		"ok\n",
+		{ raw: true },
+	);
 
-	test("nested spawns do not deadlock the pool", async () => {
-		const input = `
+	batch.test(
+		"nested spawns do not deadlock the pool",
+		`
 import System
 
 func inner = (Channel<uint64> ch, uint64 n) {
@@ -392,9 +406,11 @@ pub func main = () {
 		Console.write_line("wrong")
 	}
 }
-`;
-		await build_and_check_output(input, "pool_nested_spawn", "no deadlock\n", true);
-	});
+`,
+		"pool_nested_spawn",
+		"no deadlock\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"fire-and-forget tasks are joined at process exit",
@@ -600,8 +616,9 @@ async pool = Nursery(timeout = 1000) {
 });
 
 describe("async race mode", () => {
-	test("async(mode = race) exits on first completion and cancels the rest", async () => {
-		const input = `
+	batch.test(
+		"async(mode = race) exits on first completion and cancels the rest",
+		`
 import System
 
 func quick = (Channel<uint64> ch) {
@@ -634,12 +651,15 @@ pub func main = () {
 		Console.write_line("slow won")
 	}
 }
-`;
-		await build_and_check_output(input, "async_race_first", "quick won\n", true);
-	});
+`,
+		"async_race_first",
+		"quick won\n",
+		{ raw: true },
+	);
 
-	test("async(mode = race, timeout = N) exits on first completion or timeout", async () => {
-		const input = `
+	batch.test(
+		"async(mode = race, timeout = N) exits on first completion or timeout",
+		`
 import System
 
 func slow = (Channel<uint64> ch) {
@@ -670,9 +690,11 @@ pub func main = () {
 		Console.write_line("wrong")
 	}
 }
-`;
-		await build_and_check_output(input, "async_race_timeout", "ok\n", true);
-	});
+`,
+		"async_race_timeout",
+		"ok\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"async(mode = race) with no tasks is a no-op",
@@ -768,10 +790,11 @@ Console.write_line(s)
 		"hello world\n",
 	);
 
-	test("spawn of a literal-returning function; result is an owned copy", async () => {
-		// aarch64: a literal-only return is rodata — the result() transfer
-		// must hand the caller an owned heap copy (the caller frees it).
-		const input = `
+	// aarch64: a literal-only return is rodata — the result() transfer
+	// must hand the caller an owned heap copy (the caller frees it).
+	batch.test(
+		"spawn of a literal-returning function; result is an owned copy",
+		`
 func greet = (uint64 n) => "hello"
 
 var t = Thread(greet(0)).start()
@@ -779,9 +802,10 @@ var string s = t.result() !! ""
 if s.length == 5 {
 	Console.write_line("literal ok")
 }
-`;
-		await build_and_check_output(input, "spawn_literal_result", "literal ok\n", false);
-	});
+`,
+		"spawn_literal_result",
+		"literal ok\n",
+	);
 
 	batch.test(
 		"unconsumed string result is freed by Task destroy (no leak)",
@@ -873,10 +897,11 @@ Console.write_line(b)
 		"len ok\nhello\nworld\n",
 	);
 
-	test("Channel string payload survives the sender's scope exit", async () => {
-		// The payload moves into the node, so the producer's scope exit
-		// doesn't free it: it is still fully alive on receipt.
-		const input = `
+	// The payload moves into the node, so the producer's scope exit
+	// doesn't free it: it is still fully alive on receipt.
+	batch.test(
+		"Channel string payload survives the sender's scope exit",
+		`
 func producer = (Channel<string> ch) {
 	var string temp = "temp " + "value"
 	ch.send(mv temp)
@@ -890,9 +915,10 @@ async {
 
 var string s = ch.receive() !! ""
 Console.write_line(s)
-`;
-		await build_and_check_output(input, "channel_outlive", "temp value\n", false);
-	});
+`,
+		"channel_outlive",
+		"temp value\n",
+	);
 
 	batch.test(
 		"unreceived string message is freed by Channel destroy (no leak)",
@@ -913,10 +939,11 @@ Console.write_line("done")
 		"done\n",
 	);
 
-	test("unreceived uint64 message is not freed as a pointer by Channel destroy", async () => {
-		// A queued send(uint64) stores the raw number in the node; #destroy's
-		// drain must only free owned-string payloads, not that value.
-		const input = `
+	// A queued send(uint64) stores the raw number in the node; #destroy's
+	// drain must only free owned-string payloads, not that value.
+	batch.test(
+		"unreceived uint64 message is not freed as a pointer by Channel destroy",
+		`
 func producer = (Channel<uint64> ch) {
 	ch.send(42)
 }
@@ -928,9 +955,10 @@ async {
 }
 
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "channel_uint64_unreceived", "done\n", false);
-	});
+`,
+		"channel_uint64_unreceived",
+		"done\n",
+	);
 
 	batch.test(
 		"Channels of different element types side by side",
@@ -1054,12 +1082,13 @@ pub func main = () {
 });
 
 describe("Task empty and consumed handles", () => {
-	test("an empty handle's result reads as the zero value", async () => {
-		// A never-launched Task (or one whose machinery #destroy already
-		// released) owns no result cell. result()/result_uint64() used to
-		// read through the null slot — they must return the zero value.
-		// is_done stays false for an empty handle (its documented contract).
-		const input = `
+	// A never-launched Task (or one whose machinery #destroy already
+	// released) owns no result cell. result()/result_uint64() used to
+	// read through the null slot — they must return the zero value.
+	// is_done stays false for an empty handle (its documented contract).
+	batch.test(
+		"an empty handle's result reads as the zero value",
+		`
 var Task<uint64> t = Task<uint64>()
 if !t.is_done() {
 	Console.write_line("empty handle not done")
@@ -1073,13 +1102,10 @@ if es.length == 0 {
 	Console.write_line("empty string result")
 }
 Console.write_line("done")
-`;
-		await build_and_check_output(
-			input,
-			"task_empty_result",
-			"empty handle not done\nempty uint64 result\nempty string result\ndone\n",
-		);
-	});
+`,
+		"task_empty_result",
+		"empty handle not done\nempty uint64 result\nempty string result\ndone\n",
+	);
 
 	batch.test(
 		"a consumed handle's second result() observes the zero",

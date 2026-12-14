@@ -40,8 +40,9 @@ Console.write_line("total: \\{total}")
 		{ js: true },
 	);
 
-	test("close wakes a coroutine parked on an empty channel", async () => {
-		const input = `import System
+	batch.test(
+		"close wakes a coroutine parked on an empty channel",
+		`import System
 
 func consume = (Channel<string> ch, out int) {
 	var count = 0
@@ -65,12 +66,15 @@ pub func main = () {
 		Console.write_line("chars: \\{t.result() !! 0}")
 	}
 }
-`;
-		await build_and_check_output(input, "channel_close_wakes_coroutine", "chars: 5\n", true);
-	});
+`,
+		"channel_close_wakes_coroutine",
+		"chars: 5\n",
+		{ raw: true },
+	);
 
-	test("close wakes a thread blocked on an empty channel", async () => {
-		const input = `import System
+	batch.test(
+		"close wakes a thread blocked on an empty channel",
+		`import System
 
 func consume = (Channel<int> ch, out int) {
 	var total = 0
@@ -94,9 +98,11 @@ pub func main = () {
 		Console.write_line("total: \\{t.result() !! 0}")
 	}
 }
-`;
-		await build_and_check_output(input, "channel_close_wakes_thread", "total: 42\n", true);
-	});
+`,
+		"channel_close_wakes_thread",
+		"total: 42\n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"a struct payload comes out of a Result receive whole",
@@ -142,8 +148,9 @@ pub func main = () {
 		expect(failed).toBe(true);
 	});
 
-	test("for-of drains a channel until it is closed", async () => {
-		const input = `import System
+	batch.test(
+		"for-of drains a channel until it is closed",
+		`import System
 
 func produce = (Channel<string> ch, int n) {
 	for i of 0..n {
@@ -163,9 +170,11 @@ pub func main = () {
 		Console.write_line(all)
 	}
 }
-`;
-		await build_and_check_output(input, "channel_for_of_drain", "m0 m1 m2 \n", true);
-	});
+`,
+		"channel_for_of_drain",
+		"m0 m1 m2 \n",
+		{ raw: true },
+	);
 
 	batch.test(
 		"for-of over a channel takes break, continue and an update clause",

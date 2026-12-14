@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_program, parse_raw } from "./parse_with_imports.ts";
+
+const batch = output_batch("func_value_calls");
 
 // Func-typed locals are callable for any signature, including `out` returns
 // (previously only no-return signatures initialized from library functions
@@ -178,9 +181,9 @@ describe("func_value_args", () => {
 	// thunk). Both are fixed; these lock the behavior down.
 
 	describe("func-value argument marshalling", () => {
-		test("a func value called through its descriptor gets positional args", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"a func value called through its descriptor gets positional args",
+			`
 import System
 
 struct Runner {
@@ -192,15 +195,14 @@ pub func main = () {
 	Console.write_line(r.run((a, b, out int) => a - b).to_string())
 }
 `,
-				"funcval_args_positional",
-				"7\n",
-				true,
-			);
-		});
+			"funcval_args_positional",
+			"7\n",
+			{ raw: true },
+		);
 
-		test("a named function value with more than 8 int args is callable", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"a named function value with more than 8 int args is callable",
+			`
 import System
 
 func sum9 = (int a, int b, int c, int d, int e, int f0, int g, int h, int i, out int) {
@@ -212,15 +214,14 @@ pub func main = () {
 	Console.write_line(f(1, 2, 3, 4, 5, 6, 7, 8, 9).to_string())
 }
 `,
-				"funcval_args_overflow_int",
-				"45\n",
-				true,
-			);
-		});
+			"funcval_args_overflow_int",
+			"45\n",
+			{ raw: true },
+		);
 
-		test("a named function value with a string arg past the registers is callable", async () => {
-			await build_and_check_output(
-				`
+		batch.test(
+			"a named function value with a string arg past the registers is callable",
+			`
 import System
 
 func pick = (int a, int b, int c, int d, int e, int f0, int g, int h, string s, out string) {
@@ -232,11 +233,10 @@ pub func main = () {
 	Console.write_line("\\{f(1, 2, 3, 4, 5, 6, 7, 8, "ok") + "!"}")
 }
 `,
-				"funcval_args_overflow_string",
-				"ok!\n",
-				true,
-			);
-		});
+			"funcval_args_overflow_string",
+			"ok!\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -286,8 +286,9 @@ describe("func_param_shadows_function", () => {
 	// missing for function: make"), and the C closure call took that
 	// function's parameter list. A program with its own `make` broke
 	// `Map.get_or_insert`, whose parameter has that name.
-	test("func param shadows a same-named function", async () => {
-		const input = `import System
+	batch.test(
+		"func param shadows a same-named function",
+		`import System
 
 func make = (int i, out int) {
 	return i
@@ -303,12 +304,11 @@ pub func main = () {
 	g.push(make(3))
 	Console.write_line("\\{run(() => 5)} \\{make(2)} \\{groups.get_or_panic(1).length}")
 }
-`;
-		await build_and_check_output(input, "func_param_shadows_function", "5 2 1\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"func_param_shadows_function",
+		"5 2 1\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("func_value_struct_return", () => {
@@ -317,8 +317,9 @@ describe("func_value_struct_return", () => {
 	// loaded the code pointer into x8 and never pointed x8 at a result buffer,
 	// so the lambda wrote through a code address (SIGBUS). Covers a fresh
 	// result temp, a declaration that presets x8, and a capturing lambda.
-	test("func value returning a struct", async () => {
-		const input = `import System
+	batch.test(
+		"func value returning a struct",
+		`import System
 
 struct Stat {
 	var count = 3
@@ -339,10 +340,9 @@ pub func main = () {
 	extra.count = 10
 	Console.write_line("\\{build(() => Stat())} \\{twice(() => Stat())} \\{build(() => extra)}")
 }
-`;
-		await build_and_check_output(input, "func_value_struct_return", "7 7 14\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"func_value_struct_return",
+		"7 7 14\n",
+		{ raw: true, js: true },
+	);
 });

@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
 
+const batch = output_batch("named_args");
+
 describe("named arguments", () => {
-	test("named arguments fill parameters by name and skip defaults", async () => {
-		const input = `import System
+	batch.test(
+		"named arguments fill parameters by name and skip defaults",
+		`import System
 
 func describe = (string name, int count = 1, string unit = "item", out string) {
 	return "\\{name}: \\{count} \\{unit}"
@@ -28,18 +31,15 @@ pub func main = () {
 	Console.write_line("\\{b.area(extra = 5)}")
 	Console.write_line("\\{b.area(2, extra = 1)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"named_args_basic",
-			"a: 1 item\nb: 1 box\nc: 3 crate\n6\n3\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"named_args_basic",
+		"a: 1 item\nb: 1 box\nc: 3 crate\n6\n3\n",
+		{ raw: true, js: true },
+	);
 
-	test("constructors, ref arguments, generics and overloads take names", async () => {
-		const input = `import System
+	batch.test(
+		"constructors, ref arguments, generics and overloads take names",
+		`import System
 
 struct Span {
 	var int lo
@@ -85,11 +85,11 @@ pub func main = () {
 	const r = Label(7)
 	Console.write_line("\\{p.text}\\{p.count} \\{q.text}\\{q.count} \\{r.text}\\{r.count}")
 }
-`;
-		await build_and_check_output(input, "named_args_calls", "1..5\n14\n1 2\np4 q1 n7\n", true, {
-			js: true,
-		});
-	});
+`,
+		"named_args_calls",
+		"1..5\n14\n1 2\np4 q1 n7\n",
+		{ raw: true, js: true },
+	);
 
 	const errors_of = (body: string): string[] =>
 		compile_module(`

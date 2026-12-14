@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("trait_two_tier");
 
 const PRELUDE = `
 trait Rule {
@@ -30,9 +32,9 @@ function expect_error(source: string, fragment: string) {
 }
 
 describe("boxed trait conformers — accepted (STRUCT_PLAN_3 B4)", () => {
-	test("trait local initialized from a value-struct conformer runs", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"trait local initialized from a value-struct conformer runs",
+		PRELUDE +
 			`
 func test = () {
 	var Rule r = HeadingV()
@@ -43,13 +45,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "two_tier_local_init", "heading");
-	});
+`,
+		"two_tier_local_init",
+		"heading",
+	);
 
-	test("same-conformer reassignment stays legal", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"same-conformer reassignment stays legal",
+		PRELUDE +
 			`
 func test = () {
 	var Rule r = HeadingV()
@@ -59,13 +62,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "two_tier_same_conformer", "heading");
-	});
+`,
+		"two_tier_same_conformer",
+		"heading",
+	);
 
-	test("cross-conformer reassignment re-boxes", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"cross-conformer reassignment re-boxes",
+		PRELUDE +
 			`
 func test = () {
 	var Rule r = HeadingV()
@@ -78,13 +82,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "b4_cross_conformer", "heading\nquote");
-	});
+`,
+		"b4_cross_conformer",
+		"heading\nquote",
+	);
 
-	test("reassignment from an unknown-conformer value stores the handle", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"reassignment from an unknown-conformer value stores the handle",
+		PRELUDE +
 			`
 func pick = (out Rule) {
 	return HeadingC()
@@ -97,13 +102,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "b4_unknown_conformer", "heading");
-	});
+`,
+		"b4_unknown_conformer",
+		"heading",
+	);
 
-	test("a class instance stores into a formerly value-struct slot", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"a class instance stores into a formerly value-struct slot",
+		PRELUDE +
 			`
 func test = () {
 	var Rule r = HeadingV()
@@ -113,13 +119,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "b4_class_into_box_slot", "heading");
-	});
+`,
+		"b4_class_into_box_slot",
+		"heading",
+	);
 
-	test("a value-struct conformer crosses a call boundary as a bare parameter", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"a value-struct conformer crosses a call boundary as a bare parameter",
+		PRELUDE +
 			`
 func try_rule = (Rule rule, string line, out bool) => rule.test(line)
 func test = () {
@@ -134,13 +141,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "b4_bare_param", "heading\ndirect");
-	});
+`,
+		"b4_bare_param",
+		"heading\ndirect",
+	);
 
-	test("a moved value-struct local boxes into a trait-typed List", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"a moved value-struct local boxes into a trait-typed List",
+		PRELUDE +
 			`
 func test = () {
 	var List<Rule> rules = List<Rule>()
@@ -159,13 +167,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "b4_list_push", "heading\nquote");
-	});
+`,
+		"b4_list_push",
+		"heading\nquote",
+	);
 
-	test("a moved value-struct local boxes into a `mv Trait` parameter", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"a moved value-struct local boxes into a `mv Trait` parameter",
+		PRELUDE +
 			`
 func take = (mv Rule rule) {
 	if rule.test("# h") {
@@ -177,13 +186,14 @@ func test = () {
 	take(mv h)
 }
 test()
-`;
-		await build_and_check_output(input, "b4_move_param", "heading");
-	});
+`,
+		"b4_move_param",
+		"heading",
+	);
 
-	test("a value-struct conformer returned from a trait-typed function boxes", async () => {
-		const input =
-			PRELUDE +
+	batch.test(
+		"a value-struct conformer returned from a trait-typed function boxes",
+		PRELUDE +
 			`
 func pick = (out Rule) {
 	return HeadingV()
@@ -195,9 +205,10 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "b4_trait_return", "heading");
-	});
+`,
+		"b4_trait_return",
+		"heading",
+	);
 });
 
 describe("boxed trait conformers — ownership rules (B4/T2)", () => {
@@ -298,9 +309,9 @@ mv struct Named : Speaker {
 }
 `;
 
-	test("trait local declaration (the box owns the transferred string)", async () => {
-		const input =
-			STR_PRELUDE +
+	batch.test(
+		"trait local declaration (the box owns the transferred string)",
+		STR_PRELUDE +
 			`
 func test = () {
 	var Named n = Named("hi")
@@ -310,13 +321,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "two_tier_box_str_local", "ok");
-	});
+`,
+		"two_tier_box_str_local",
+		"ok",
+	);
 
-	test("`mv Trait` parameter", async () => {
-		const input =
-			STR_PRELUDE +
+	batch.test(
+		"`mv Trait` parameter",
+		STR_PRELUDE +
 			`
 func take = (mv Speaker s) {
 	if s.speak() == "spoke" {
@@ -328,13 +340,14 @@ func test = () {
 	take(mv n)
 }
 test()
-`;
-		await build_and_check_output(input, "two_tier_box_str_param", "ok");
-	});
+`,
+		"two_tier_box_str_param",
+		"ok",
+	);
 
-	test("trait-typed List push", async () => {
-		const input =
-			STR_PRELUDE +
+	batch.test(
+		"trait-typed List push",
+		STR_PRELUDE +
 			`
 func test = () {
 	var List<Speaker> l = List<Speaker>()
@@ -343,13 +356,14 @@ func test = () {
 	Console.write_line("ok")
 }
 test()
-`;
-		await build_and_check_output(input, "two_tier_box_str_list", "ok");
-	});
+`,
+		"two_tier_box_str_list",
+		"ok",
+	);
 
-	test("trait-typed return", async () => {
-		const input =
-			STR_PRELUDE +
+	batch.test(
+		"trait-typed return",
+		STR_PRELUDE +
 			`
 func pick = (out Speaker) {
 	return Named("hi")
@@ -361,7 +375,8 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "two_tier_box_str_return", "ok");
-	});
+`,
+		"two_tier_box_str_return",
+		"ok",
+	);
 });

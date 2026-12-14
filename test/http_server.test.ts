@@ -3,6 +3,9 @@ import path from "node:path";
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("http_server");
 
 // HttpServer / HttpConnection / HttpRequest (core/System/Stream): each test
 // serves one request on a loopback port from a coroutine while `main` plays the
@@ -245,10 +248,11 @@ ${sends.map((x) => `\t\tvar _ = c.send("${x}")`).join("\n")}
 		);
 	});
 
-	test("Expect: 100-continue gets a 100 Continue before the body is read", async () => {
-		// The client sends the head, waits for the interim response, and only
-		// then the body.
-		const input = `
+	// The client sends the head, waits for the interim response, and only
+	// then the body.
+	batch.test(
+		"Expect: 100-continue gets a 100 Continue before the body is read",
+		`
 import System
 import System::Stream
 
@@ -275,15 +279,11 @@ pub func main = () {
 		handler.wait()
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"http_server_continue",
-			"HTTP/1.1 100 Continue||\nbody [hello]\n",
-			true,
-			{ audit: true },
-		);
-	});
+`,
+		"http_server_continue",
+		"HTTP/1.1 100 Continue||\nbody [hello]\n",
+		{ raw: true },
+	);
 
 	test("serve_file serves a file, refuses .. and 404s a missing one", async () => {
 		// The binary runs from its build folder, so the fixture root is absolute.
@@ -342,8 +342,9 @@ pub func main = () {
 		);
 	});
 
-	test("reason_phrase and mime_type", async () => {
-		const input = `
+	batch.test(
+		"reason_phrase and mime_type",
+		`
 import System
 import System::Stream
 
@@ -353,15 +354,11 @@ pub func main = () {
 	Console.write_line(HttpServer.mime_type("site.css"))
 	Console.write_line(HttpServer.mime_type("data.bin"))
 }
-`;
-		await build_and_check_output(
-			input,
-			"http_server_lookups",
-			"OK||Service Unavailable\nimage/png\ntext/css; charset=utf-8\napplication/octet-stream\n",
-			true,
-			{ audit: true },
-		);
-	});
+`,
+		"http_server_lookups",
+		"OK||Service Unavailable\nimage/png\ntext/css; charset=utf-8\napplication/octet-stream\n",
+		{ raw: true },
+	);
 
 	// HTTPS: the server runs on its own thread while `main` asks it three
 	// things with curl (through System.Process, which blocks its thread) —

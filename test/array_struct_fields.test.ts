@@ -5,7 +5,10 @@ import { describe, expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports.ts";
+
+const batch = output_batch("array_struct_fields");
 
 // Array-typed struct fields, on aarch64, C (audit leak-checked) and JS:
 // fixed-length fields seeded from an array literal or an `Array.with`
@@ -605,9 +608,9 @@ pub func main = () {
 	});
 
 	// `#destroy` output is native-only (JS has no destructors).
-	test("Array<Self> elements run the user #destroy and the field walk", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"Array<Self> elements run the user #destroy and the field walk",
+		`import System
 mv struct Node: Copyable {
 	var int v
 	mv string tag
@@ -640,16 +643,14 @@ pub func main = () {
 	Console.write_line("")
 }
 `,
-			"array_self_user_destroy",
-			"5 ~1~2~2~2\n",
-			true,
-			{ js: false, audit: true },
-		);
-	});
+		"array_self_user_destroy",
+		"5 ~1~2~2~2\n",
+		{ raw: true },
+	);
 
-	test("set() on a user-#destroy element destroys the displaced slot", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"set() on a user-#destroy element destroys the displaced slot",
+		`import System
 mv struct Leaf: Copyable {
 	var int v
 	mv string s
@@ -685,12 +686,10 @@ pub func main = () {
 	Console.write_line("")
 }
 `,
-			"array_set_user_destroy",
-			"~11ab 4xyz 2| ~1~4~1~4\n",
-			true,
-			{ js: false, audit: true },
-		);
-	});
+		"array_set_user_destroy",
+		"~11ab 4xyz 2| ~1~4~1~4\n",
+		{ raw: true },
+	);
 });
 
 describe("array_field_literal_default", () => {

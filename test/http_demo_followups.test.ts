@@ -1,15 +1,19 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_program from "./parse_with_imports";
+
+const batch = output_batch("http_demo_followups");
 
 // Follow-ups recorded while building demos/http_server, now fixed.
 
 describe("http_server demo follow-ups", () => {
-	test("for-of over a fixed-array struct field (twice) on every backend", async () => {
-		// aarch64 treated the inline field as a heap buffer: it read each
-		// element 8 bytes late and freed the struct's interior after the loop.
-		const input = `import System
+	// aarch64 treated the inline field as a heap buffer: it read each
+	// element 8 bytes late and freed the struct's interior after the loop.
+	batch.test(
+		"for-of over a fixed-array struct field (twice) on every backend",
+		`import System
 
 mv struct Holder {
 	var n = 0
@@ -27,9 +31,11 @@ pub func main = () {
 	}
 	Console.write_line("\\{total} \\{h.items.at(2)}")
 }
-`;
-		await build_and_check_output(input, "for_of_fixed_array_field", "12 ccc\n", true);
-	});
+`,
+		"for_of_fixed_array_field",
+		"12 ccc\n",
+		{ raw: true },
+	);
 
 	test("for-of over init.args sees the program name and empty unused slots", async () => {
 		// The slots past argc were uninitialized stack on both backends.
@@ -50,10 +56,11 @@ pub func main = (Init init) {
 		await build_and_check_output(input, "init_args_for_of", "1 16 15 true\n", true);
 	});
 
-	test("a mv param lent by ref is still destroyed when the function returns", async () => {
-		// The consumed scan counted \`ref h\` as an ownership escape, so the
-		// teardown was skipped and the value leaked.
-		const input = `import System
+	// The consumed scan counted \`ref h\` as an ownership escape, so the
+	// teardown was skipped and the value leaked.
+	batch.test(
+		"a mv param lent by ref is still destroyed when the function returns",
+		`import System
 
 mv struct Handle {
 	pub var id = 0
@@ -77,14 +84,11 @@ pub func main = () {
 	take(mv h)
 	Console.write_line("after")
 }
-`;
-		await build_and_check_output(
-			input,
-			"mv_param_ref_lent_destroyed",
-			"took 1\ndestroy 1\nafter\n",
-			true,
-		);
-	});
+`,
+		"mv_param_ref_lent_destroyed",
+		"took 1\ndestroy 1\nafter\n",
+		{ raw: true },
+	);
 
 	test("no '{}' advice for a spawned function's mv parameter", () => {
 		// The advice named a compile error: a field set is only allowed on a

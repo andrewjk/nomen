@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -347,10 +346,11 @@ for i of 0 .. xs.length {
 		"aXc",
 	);
 
-	test("two-level nested mv value struct", async () => {
-		// Outer { Mid mid } where Mid { Inner inner } where Inner { string }:
-		// exercises the destroy + deep-copy recursion two levels deep.
-		const input = `
+	// Outer { Mid mid } where Mid { Inner inner } where Inner { string }:
+	// exercises the destroy + deep-copy recursion two levels deep.
+	batch.test(
+		"two-level nested mv value struct",
+		`
 mv struct Inner {
   mv string text
 }
@@ -368,9 +368,10 @@ for i of 0 .. xs.length {
   var Outer o = xs.at(i)
   Console.write(o.mid.inner.text)
 }
-`;
-		await build_and_check_output(input, "list_owning_nested_deep", "ab");
-	});
+`,
+		"list_owning_nested_deep",
+		"ab",
+	);
 });
 
 describe("List<string>", () => {
@@ -418,11 +419,12 @@ for i of 0 .. xs.length {
 		"Xb",
 	);
 
-	test("at result used in a comparison (borrow not freed)", async () => {
-		// Two `.at` calls inside one `==` must each survive until the
-		// comparison runs — neither is an owned temporary to free. Uses
-		// loop-bounded indices so the access constraint discharges.
-		const input = `
+	// Two `.at` calls inside one `==` must each survive until the
+	// comparison runs — neither is an owned temporary to free. Uses
+	// loop-bounded indices so the access constraint discharges.
+	batch.test(
+		"at result used in a comparison (borrow not freed)",
+		`
 var List<string> xs = List<string>()
 xs.push("x")
 xs.push("x")
@@ -435,9 +437,10 @@ for i of 0 .. xs.length {
   }
 }
 Console.write("\\{same}")
-`;
-		await build_and_check_output(input, "list_string_at_compare", "true");
-	});
+`,
+		"list_string_at_compare",
+		"true",
+	);
 
 	// Regression: `List<string>.pop` of an element that was `push`'d as a
 	// bare literal previously crashed on the aarch64 backend (SIGABRT). `pop`
@@ -731,11 +734,12 @@ for r of e {
 		{ js: true },
 	);
 
-	test("copy of a List field (the mv-field escape hatch)", async () => {
-		// The ROADBLOCKS "Copying a `mv List` field out by value" scenario:
-		// extracting a mv List<T> field by value. `mv ... swap` takes
-		// ownership; `.copy()` takes a deep copy and leaves the field intact.
-		const input = `
+	// The ROADBLOCKS "Copying a `mv List` field out by value" scenario:
+	// extracting a mv List<T> field by value. `mv ... swap` takes
+	// ownership; `.copy()` takes a deep copy and leaves the field intact.
+	batch.test(
+		"copy of a List field (the mv-field escape hatch)",
+		`
 mv struct Group {
   mv List<int> items = List<int>()
 }
@@ -750,9 +754,10 @@ for i of 0 .. run.length {
   total = total + run.at(i)
 }
 Console.write("\\{run.length} \\{g.items.length} \\{total}")
-`;
-		await build_and_check_output(input, "list_copy_field", "3 4 6");
-	});
+`,
+		"list_copy_field",
+		"3 4 6",
+	);
 
 	batch.test(
 		"copy of an empty list",
@@ -871,13 +876,14 @@ Console.write("\\{run.length} \\{g.items.length}")
 		"3 0",
 	);
 
-	test("nested generic instantiation compiles and runs", async () => {
-		// `Wrapper<List<int>>` — a generic instantiated with a generic type
-		// argument. The inner instantiation is materialized (`List_int`) and
-		// the mono substitution carries the flattened name, so the mono's
-		// fields/params reference a real struct (previously a check-time
-		// rejection; before that, a checker hang).
-		const input = `
+	// `Wrapper<List<int>>` — a generic instantiated with a generic type
+	// argument. The inner instantiation is materialized (`List_int`) and
+	// the mono substitution carries the flattened name, so the mono's
+	// fields/params reference a real struct (previously a check-time
+	// rejection; before that, a checker hang).
+	batch.test(
+		"nested generic instantiation compiles and runs",
+		`
 mv struct Wrapper<T> {
 	var T item
 }
@@ -886,28 +892,32 @@ xs.push(9)
 xs.push(8)
 var Wrapper<List<int>> w = Wrapper<List<int>>(mv xs)
 Console.write("\\{w.item.length} \\{w.item.pop()}")
-`;
-		await build_and_check_output(input, "nested_generic_instantiation", "2 8");
-	});
+`,
+		"nested_generic_instantiation",
+		"2 8",
+	);
 
-	test("nested generic instantiation via a defaulted field", async () => {
-		// The defaulted-field construction takes no ctor param; the field's
-		// default `List<int>()` is substituted to the flattened mono name.
-		const input = `
+	// The defaulted-field construction takes no ctor param; the field's
+	// default `List<int>()` is substituted to the flattened mono name.
+	batch.test(
+		"nested generic instantiation via a defaulted field",
+		`
 mv struct Wrapper<T> {
 	var T item = List<int>()
 }
 var Wrapper<List<int>> w = Wrapper<List<int>>()
 w.item.push(4)
 Console.write("\\{w.item.pop()}")
-`;
-		await build_and_check_output(input, "nested_generic_defaulted", "4");
-	});
+`,
+		"nested_generic_defaulted",
+		"4",
+	);
 
-	test("doubly nested generic instantiation", async () => {
-		// Wrapper<Wrapper<List<int>>> flattens all the way down
-		// (Wrapper_Wrapper_List_int).
-		const input = `
+	// Wrapper<Wrapper<List<int>>> flattens all the way down
+	// (Wrapper_Wrapper_List_int).
+	batch.test(
+		"doubly nested generic instantiation",
+		`
 mv struct Wrapper<T> {
 	var T item
 }
@@ -916,14 +926,16 @@ xs.push(3)
 var Wrapper<List<int>> inner = Wrapper<List<int>>(mv xs)
 var Wrapper<Wrapper<List<int>>> outer = Wrapper<Wrapper<List<int>>>(mv inner)
 Console.write("\\{outer.item.item.pop()}")
-`;
-		await build_and_check_output(input, "nested_generic_doubly", "3");
-	});
+`,
+		"nested_generic_doubly",
+		"3",
+	);
 
-	test("nested generic as a parameter and return type", async () => {
-		// Wrapper<List<int>> crossing function boundaries — instantiate
-		// (check) + signature lowering (build) must flatten recursively.
-		const input = `
+	// Wrapper<List<int>> crossing function boundaries — instantiate
+	// (check) + signature lowering (build) must flatten recursively.
+	batch.test(
+		"nested generic as a parameter and return type",
+		`
 mv struct Wrapper<T> {
 	var T item
 }
@@ -937,9 +949,10 @@ func first_of = (Wrapper<List<int>> w, out int) {
 }
 var Wrapper<List<int>> w = fill()
 Console.write("\\{first_of(w)}")
-`;
-		await build_and_check_output(input, "nested_generic_param_return", "6");
-	});
+`,
+		"nested_generic_param_return",
+		"6",
+	);
 
 	test("plain by-value constructor arg is rejected (missing mv)", () => {
 		const input = `
@@ -992,9 +1005,9 @@ describe("list_contains", () => {
 	// without `==` is rejected at the call; its instantiation still compiles
 	// (the body's `T_HAS_EQ` guard folds the search away).
 
-	test("contains on strings, ints, enums, bitsets and Equatable structs", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"contains on strings, ints, enums, bitsets and Equatable structs",
+		`import System
 
 enum Color {
 	case red
@@ -1037,12 +1050,10 @@ pub func main = () {
 	Console.write_line("\\{pts.contains(Pt(1, 2))} \\{pts.contains(Pt(2, 1))} \\{plains.length}")
 }
 `,
-			"list_contains",
-			"true true false\ntrue false\ntrue false true\ntrue false 1\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+		"list_contains",
+		"true true false\ntrue false\ntrue false true\ntrue false 1\n",
+		{ raw: true, js: true },
+	);
 
 	test("contains needs == on the element", () => {
 		const parsed = parse_with_imports(`struct Plain {

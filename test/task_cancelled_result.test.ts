@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("task_cancelled_result");
 
 // `Task.result()` returns `T ! Cancelled`: a waiter cancelled before the task
 // it waits on finishes gets `.cancelled` instead of a zero value. A fallible
@@ -23,11 +25,12 @@ func fetch = (int n, out int ! FetchError) {
 `;
 
 describe("Task.result() reports a cancelled wait", () => {
-	test("a waiter cancelled by its nursery's timeout gets .cancelled", async () => {
-		// slow ignores cancellation for 300ms, so the waiter's wait is still
-		// open when the 50ms timeout cancels it — a parked coroutine and a
-		// blocked thread both stop waiting.
-		const input = `
+	// slow ignores cancellation for 300ms, so the waiter's wait is still
+	// open when the 50ms timeout cancels it — a parked coroutine and a
+	// blocked thread both stop waiting.
+	batch.test(
+		"a waiter cancelled by its nursery's timeout gets .cancelled",
+		`
 import System
 
 func slow = (out int) {
@@ -54,17 +57,15 @@ pub func main = () {
 	}
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(
-			input,
-			"task_result_cancelled_wait",
-			"cancelled\ncancelled\ndone\n",
-			true,
-		);
-	});
+`,
+		"task_result_cancelled_wait",
+		"cancelled\ncancelled\ndone\n",
+		{ raw: true },
+	);
 
-	test("an uncancelled wait is ok", async () => {
-		const input = `
+	batch.test(
+		"an uncancelled wait is ok",
+		`
 import System
 
 func slow = (out int) {
@@ -81,14 +82,15 @@ pub func main = () {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "task_result_ok_wait", "ok 7\n", true, {
-			js: true,
-		});
-	});
+`,
+		"task_result_ok_wait",
+		"ok 7\n",
+		{ raw: true, js: true },
+	);
 
-	test("a fallible task's errors flatten with Cancelled", async () => {
-		const input = `
+	batch.test(
+		"a fallible task's errors flatten with Cancelled",
+		`
 import System
 ${fetch_decl}
 func load = (int n, out int ! FetchError, Cancelled) {
@@ -115,20 +117,17 @@ pub func main = () {
 	show(2)
 	show(0)
 }
-`;
-		await build_and_check_output(
-			input,
-			"task_result_flattened",
-			"40\n-1\nok 20\nfetch failed\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"task_result_flattened",
+		"40\n-1\nok 20\nfetch failed\n",
+		{ raw: true, js: true },
+	);
 
-	test("a composed task error re-tags into the flattened set", async () => {
-		// `!` can't widen one set into a larger one, so the specialized
-		// result() unpacks the task's set by hand.
-		const input = `
+	// `!` can't widen one set into a larger one, so the specialized
+	// result() unpacks the task's set by hand.
+	batch.test(
+		"a composed task error re-tags into the flattened set",
+		`
 import System
 
 error AError {
@@ -208,18 +207,15 @@ pub func main = () {
 	Console.write_line("\\{run(5) !! -1}")
 	Console.write_line("\\{run(2) !! -1}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"task_result_composed_error",
-			"save b\nname 3\nnone\nok 0\na\nb\n5\n-1\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"task_result_composed_error",
+		"save b\nname 3\nnone\nok 0\na\nb\n5\n-1\n",
+		{ raw: true, js: true },
+	);
 
-	test("an anonymous error set stays whole inside the value", async () => {
-		const input = `
+	batch.test(
+		"an anonymous error set stays whole inside the value",
+		`
 import System
 
 func pick = (int n, out int ! [.low, .high]) {
@@ -237,11 +233,11 @@ pub func main = () {
 	const v = u.result() !! return
 	Console.write_line("\\{v !! 99}")
 }
-`;
-		await build_and_check_output(input, "task_result_anon_error", "99\n5\n", true, {
-			js: true,
-		});
-	});
+`,
+		"task_result_anon_error",
+		"99\n5\n",
+		{ raw: true, js: true },
+	);
 
 	test("a bare result() value is a Result, not T", () => {
 		const input = `

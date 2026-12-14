@@ -2,7 +2,9 @@ import { expect, describe, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("spawn_ctor_struct");
 
 const system = get_library("core");
 
@@ -57,8 +59,9 @@ mv pub struct Job {
 `;
 
 describe("spawn construction on a mv struct (Phase R)", () => {
-	test("deferred-call form constructs, starts, and joins", async () => {
-		const input = `
+	batch.test(
+		"deferred-call form constructs, starts, and joins",
+		`
 ${SPAWNABLE}
 func work = (uint64 n, out uint64) {
 	return n * 2
@@ -69,24 +72,30 @@ pub func main = () {
 	var h = j.start()
 	Console.write_line("\\{h.result() !! 0}")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_call_form", "42\n", true);
-	});
+`,
+		"spawn_struct_call_form",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("function-value form constructs, starts, and joins", async () => {
-		const input = `
+	batch.test(
+		"function-value form constructs, starts, and joins",
+		`
 ${SPAWNABLE}
 pub func main = () {
 	var j = Job(() => 7 * 6)
 	var h = j.start()
 	Console.write_line("\\{h.result() !! 0}")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_fnval_form", "42\n", true);
-	});
+`,
+		"spawn_struct_fnval_form",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("two constructions in one scope carry independent machinery", async () => {
-		const input = `
+	batch.test(
+		"two constructions in one scope carry independent machinery",
+		`
 ${SPAWNABLE}
 func work = (uint64 n, out uint64) {
 	return n
@@ -99,12 +108,15 @@ pub func main = () {
 	const y = b.start().result() !! return
 	Console.write_line("\\{x} \\{y}")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_two_sites", "11 22\n", true);
-	});
+`,
+		"spawn_struct_two_sites",
+		"11 22\n",
+		{ raw: true },
+	);
 
-	test("a string-returning task result survives the value-struct construction", async () => {
-		const input = `
+	batch.test(
+		"a string-returning task result survives the value-struct construction",
+		`
 import System
 
 mv pub struct Greeter {
@@ -147,12 +159,15 @@ pub func main = () {
 	var h = g.start()
 	Console.write_line(h.result() !! "")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_string_result", "hi ada\n", true);
-	});
+`,
+		"spawn_struct_string_result",
+		"hi ada\n",
+		{ raw: true },
+	);
 
-	test("a generic mv-struct spawnable monomorphizes", async () => {
-		const input = `
+	batch.test(
+		"a generic mv-struct spawnable monomorphizes",
+		`
 import System
 
 	mv pub struct Job<T> {
@@ -195,12 +210,15 @@ pub func main = () {
 	var h = j.start()
 	Console.write_line("\\{h.result() !! 0}")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_generic", "42\n", true);
-	});
+`,
+		"spawn_struct_generic",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("an unstarted construction is reclaimed at scope exit", async () => {
-		const input = `
+	batch.test(
+		"an unstarted construction is reclaimed at scope exit",
+		`
 ${SPAWNABLE}
 func work = (out uint64) {
 	return 5
@@ -216,12 +234,15 @@ pub func main = () {
 	}
 	Console.write_line("done")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_unstarted_destroy", "packed\ndone\n", true);
-	});
+`,
+		"spawn_struct_unstarted_destroy",
+		"packed\ndone\n",
+		{ raw: true },
+	);
 
-	test("a fresh construction is a real expression: receiver of .start()", async () => {
-		const input = `
+	batch.test(
+		"a fresh construction is a real expression: receiver of .start()",
+		`
 ${SPAWNABLE}
 func work = (out uint64) {
 	return 9
@@ -230,12 +251,15 @@ pub func main = () {
 	var h = Job(work()).start()
 	Console.write_line("\\{h.result() !! 0}")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_expr_receiver", "9\n", true);
-	});
+`,
+		"spawn_struct_expr_receiver",
+		"9\n",
+		{ raw: true },
+	);
 
-	test("a fresh construction passes to a mv param", async () => {
-		const input = `
+	batch.test(
+		"a fresh construction passes to a mv param",
+		`
 ${SPAWNABLE}
 func work = (out uint64) {
 	return 9
@@ -247,9 +271,11 @@ pub func main = () {
 	var h = launch(Job(work()))
 	Console.write_line("\\{h.result() !! 0}")
 }
-`;
-		await build_and_check_output(input, "spawn_struct_expr_arg", "9\n", true);
-	});
+`,
+		"spawn_struct_expr_arg",
+		"9\n",
+		{ raw: true },
+	);
 
 	test("a plain struct (no #spawn) still constructs ordinarily", () => {
 		const input = `

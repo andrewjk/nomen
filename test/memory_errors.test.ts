@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import check_output from "./check_output.ts";
 import { output_batch } from "./output_batch.ts";
 import parse_with_imports from "./parse_with_imports.ts";
@@ -305,11 +304,12 @@ var Filey b = a
 		);
 	});
 
-	test("a reset-only #destroy runs once on the moved owner", async () => {
-		// A destructor requires the single-owner form: `mv b = a` transfers
-		// the value, the donor is invalid, and the scope-exit destroy runs
-		// exactly once (audit clean).
-		const input = `
+	// A destructor requires the single-owner form: `mv b = a` transfers
+	// the value, the donor is invalid, and the scope-exit destroy runs
+	// exactly once (audit clean).
+	batch.test(
+		"a reset-only #destroy runs once on the moved owner",
+		`
 mv struct Token {
 	var int id
 
@@ -320,9 +320,10 @@ mv struct Token {
 var Token a = Token(7)
 var Token b = mv a
 Console.write("\\{b.id}")
-`;
-		await build_and_check_output(input, "copyable_destroy_runs", "7");
-	});
+`,
+		"copyable_destroy_runs",
+		"7",
+	);
 });
 
 // A mv struct may not be byte-copied from a variable (the source and the
@@ -339,19 +340,21 @@ Console.write("\\{b.id}")
 // declaring `#destroy` must be `mv struct`: the declaration is the ownership
 // contract, and a Copyable destructor is rejected.
 describe("mv-struct moves (mv keyword)", () => {
-	test("declaration `var X b = mv a` transfers ownership (no double-free)", async () => {
-		// b takes the list; a is moved (not freed). Only b is destroyed, so the
-		// backing Buffer is freed exactly once (audit clean).
-		const input = `
+	// b takes the list; a is moved (not freed). Only b is destroyed, so the
+	// backing Buffer is freed exactly once (audit clean).
+	batch.test(
+		"declaration `var X b = mv a` transfers ownership (no double-free)",
+		`
 var List<int> a = List<int>()
 a.push(1)
 a.push(2)
 var List<int> b = mv a
 const int v = b.pop()
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "owning_decl_mov", "2");
-	});
+`,
+		"owning_decl_mov",
+		"2",
+	);
 
 	test("assignment of a mv struct requires mv", () => {
 		// Plain `b = a` is rejected for mv structs -- use `b = mv a` (or
@@ -463,8 +466,9 @@ Console.write_line("\\{n} \\{other}")
 
 describe("memory_var_class_param", () => {
 	describe("memory ref class param", () => {
-		test("passing a boxed child to a ref param does not double-free", async () => {
-			const input = `
+		batch.test(
+			"passing a boxed child to a ref param does not double-free",
+			`
 import System
 mv struct Node {
 	var int value = 0
@@ -485,12 +489,15 @@ pub func main = () {
 	Console.write("\\{root.value}")
 	Console.write("\\{root.child.value}")
 }
-`;
-			await build_and_check_output(input, "var_class_param_borrowed_field", "4242", true);
-		});
+`,
+			"var_class_param_borrowed_field",
+			"4242",
+			{ raw: true },
+		);
 
-		test("recursive ref param over a boxed tree does not corrupt it", async () => {
-			const input = `
+		batch.test(
+			"recursive ref param over a boxed tree does not corrupt it",
+			`
 import System
 mv struct TreeNode {
 	var int data = 0
@@ -517,9 +524,11 @@ pub func main = () {
 	Console.write("\\{a.left.data}")
 	Console.write("\\{a.right.data}")
 }
-`;
-			await build_and_check_output(input, "var_class_param_recursive_tree", "111", true);
-		});
+`,
+			"var_class_param_recursive_tree",
+			"111",
+			{ raw: true },
+		);
 	});
 });
 

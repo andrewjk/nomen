@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse, { resolve_linked_types } from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("library_resolution");
 
 const core = path.resolve(import.meta.dirname, "../core");
 
@@ -163,9 +165,9 @@ func append_word = (int w, out int) {
 	return w + 1
 }`;
 
-		test("without importing the helper's namespace", async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			"without importing the helper's namespace",
+			`import System
 
 ${funcs}
 
@@ -173,16 +175,14 @@ pub func main = () {
 	Console.write_line("\\{rotr(3, 4)} \\{append_word(9)}")
 }
 `,
-				"library_helper_names",
-				"304 10\n",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+			"library_helper_names",
+			"304 10\n",
+			{ raw: true, js: true },
+		);
 
-		test("with the helper's namespace imported and in use", async () => {
-			await build_and_check_output(
-				`import System
+		batch.test(
+			"with the helper's namespace imported and in use",
+			`import System
 import System::Crypto
 import System::Text
 
@@ -192,11 +192,9 @@ pub func main = () {
 	Console.write_line("\\{rotr(3, 4)} \\{append_word(9)} \\{Hex.encode(Sha256.hash("abc")).substring(0, 8)}")
 }
 `,
-				"library_helper_names_imported",
-				"304 10 ba7816bf\n",
-				true,
-				{ audit: true, js: true },
-			);
-		});
+			"library_helper_names_imported",
+			"304 10 ba7816bf\n",
+			{ raw: true, js: true },
+		);
 	});
 });

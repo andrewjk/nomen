@@ -7,9 +7,12 @@ import check from "../src/check.ts";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
 import { compile_module } from "./spec/_helpers.ts";
 import test_error from "./test_error.ts";
+
+const batch = output_batch("generics");
 
 test("generics -- parse generic struct", () => {
 	const input = `
@@ -818,8 +821,9 @@ describe("generic_func_param_mono", () => {
 	// pointer), and aarch64 failed to link. Every System library generic is in
 	// that position. Covers a capture-free lambda, a capturing one, and an
 	// owning (string) return.
-	test("func param call in a generic declared after use", async () => {
-		const input = `import System
+	batch.test(
+		"func param call in a generic declared after use",
+		`import System
 
 pub func main = () {
 	var p = Pairs<string, int>()
@@ -846,12 +850,11 @@ mv struct Pairs<TK, TV> {
 		return value
 	}
 }
-`;
-		await build_and_check_output(input, "generic_func_param_mono", "7 7 1 hi! hi! new 2\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"generic_func_param_mono",
+		"7 7 1 hi! hi! new 2\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("generic_hashable_keys", () => {
@@ -1486,8 +1489,9 @@ describe("generic_overloads", () => {
 	// methods: the mono body isn't re-checked, so the call is stamped by the
 	// overload its arguments pick (it used to take the first overload's label
 	// and return type — a type error in C, a crash on aarch64).
-	test("an overloaded static in a generic struct picks by its arguments", async () => {
-		const input = `
+	batch.test(
+		"an overloaded static in a generic struct picks by its arguments",
+		`
 import System
 
 struct Holder<T> {
@@ -1512,15 +1516,15 @@ pub func main = () {
 	const h = Holder<int>(1)
 	Console.write_line(h.show())
 }
-`;
-		await build_and_check_output(input, "generic_static_overload", "42 hi!\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"generic_static_overload",
+		"42 hi!\n",
+		{ raw: true, js: true },
+	);
 
-	test("an overloaded instance method in a generic struct picks by its arguments", async () => {
-		const input = `
+	batch.test(
+		"an overloaded instance method in a generic struct picks by its arguments",
+		`
 import System
 
 struct Holder<T> {
@@ -1545,10 +1549,9 @@ pub func main = () {
 	const h = Holder<int>(1)
 	Console.write_line(h.show())
 }
-`;
-		await build_and_check_output(input, "generic_instance_overload", "42 hi!\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"generic_instance_overload",
+		"42 hi!\n",
+		{ raw: true, js: true },
+	);
 });

@@ -219,13 +219,14 @@ Console.write("\\{v} \\{m.length}")
 		"99 2",
 	);
 
-	test("remove shifts a displaced entry past an unmoved neighbor", async () => {
-		// cap 8: key 2 -> slot 2, key 3 -> slot 3, key 10 (home 2) collides and
-		// lands at slot 4. Removing key 2 opens a gap at slot 2; key 3 is at its
-		// home so it must stay, but the gap has to advance past it and pull key 10
-		// forward into slot 2. If remove stops at the first non-moveable entry,
-		// key 10 gets stranded behind the empty slot and becomes unfindable.
-		const input = `
+	// cap 8: key 2 -> slot 2, key 3 -> slot 3, key 10 (home 2) collides and
+	// lands at slot 4. Removing key 2 opens a gap at slot 2; key 3 is at its
+	// home so it must stay, but the gap has to advance past it and pull key 10
+	// forward into slot 2. If remove stops at the first non-moveable entry,
+	// key 10 gets stranded behind the empty slot and becomes unfindable.
+	batch.test(
+		"remove shifts a displaced entry past an unmoved neighbor",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(2, 100)
 m.set(3, 200)
@@ -235,9 +236,10 @@ const int v3 = m.get(3)
 const int v10 = m.get(10)
 const bool h2 = m.has(2)
 Console.write("\\{v3} \\{v10} \\{h2} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_remove_shift_past", "200 300 false 2");
-	});
+`,
+		"map_remove_shift_past",
+		"200 300 false 2",
+	);
 });
 
 describe("Map with string keys", () => {
@@ -430,11 +432,12 @@ Console.write("\\{m.length} \\{sum} \\{sum2} \\{m.has(0)} \\{m.has(300)}")
 		await build_and_check_output(input, "map_mask_stress", `100 ${total} ${kept} false true`);
 	});
 
-	test("string keys survive insert/lookup across rehash boundaries", async () => {
-		// (Removal with string keys leaks moved slots — a pre-existing
-		// backward-shift ownership gap, see FOLLOWUP.md — so this stress
-		// covers insert/lookup only.)
-		const input = `
+	// (Removal with string keys leaks moved slots — a pre-existing
+	// backward-shift ownership gap, see FOLLOWUP.md — so this stress
+	// covers insert/lookup only.)
+	batch.test(
+		"string keys survive insert/lookup across rehash boundaries",
+		`
 var Map<string, int> m = Map<string, int>()
 var int i = 0
 while i < 60 {
@@ -444,9 +447,10 @@ while i < 60 {
 const int hit = m.get_or("key-45", -1)
 const int miss = m.get_or("missing", -1)
 Console.write("\\{m.length} \\{hit} \\{miss}")
-`;
-		await build_and_check_output(input, "map_mask_stress_string", "60 45 -1");
-	});
+`,
+		"map_mask_stress_string",
+		"60 45 -1",
+	);
 });
 
 describe("Map<string, int> rehash beside trait-typed lists (class fields)", () => {
@@ -512,9 +516,9 @@ describe("map_copy_mv_values", () => {
 	// `Map.copy()` deep-copies every slot, empty ones included. A zeroed `mv`
 	// struct value whose copy allocated (an empty inner map's zero-size `used` /
 	// `hashes` slabs) leaked, since the destroy walk skips empty slots.
-	test("copying a map of mv struct values does not leak", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"copying a map of mv struct values does not leak",
+		`import System
 
 mv struct S {
 	mv Map<string, int> m
@@ -533,12 +537,10 @@ pub func main = () {
 	Console.write_line("\\{c.length} \\{c.get_or_panic("k").n} \\{c.get_or_panic("k").m.get_or_panic("a")} \\{c.get_or_panic("j").n}")
 }
 `,
-			"map_copy_mv_values",
-			"2 1 1 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"map_copy_mv_values",
+		"2 1 1 2\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("map_reference_values", () => {
@@ -753,8 +755,9 @@ describe("map_get_or_insert", () => {
 	// (the checker rewrites the call to the internal `insert_ptr`), so container
 	// values, scalars and value structs change in place. On a hit the key is
 	// dropped — the audit catches a leak there.
-	test("map get_or_insert", async () => {
-		const input = `import System
+	batch.test(
+		"map get_or_insert",
+		`import System
 
 struct Stat {
 	var count = 0
@@ -821,13 +824,9 @@ pub func main = () {
 	ref k = owned.get_or_panic("k")
 	Console.write_line(" \\{k.length} \\{k.at_or(0, -1)} \\{k.at_or(2, -1)}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"map_get_or_insert",
-			"+++ 3 025 2 1\n3 2 1\n4 18 15\none one two 2\nv0v0v0 3 0 20\n",
-			true,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"map_get_or_insert",
+		"+++ 3 025 2 1\n3 2 1\n4 18 15\none one two 2\nv0v0v0 3 0 20\n",
+		{ raw: true, js: true },
+	);
 });

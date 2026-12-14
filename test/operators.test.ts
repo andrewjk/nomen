@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -46,12 +45,13 @@ Console.write("\\{p2.x} \\{p2.y}")
 		"8 12",
 	);
 
-	test("operator with call operands", async () => {
-		// A call operand clobbers the ABI's indirect-result register (x8), so
-		// the aarch64 operator call must re-establish its own result sret
-		// buffer after operand evaluation — otherwise the operator writes its
-		// result into the operand call's temp (the `p + mk(...)` corruption).
-		const input = `
+	// A call operand clobbers the ABI's indirect-result register (x8), so
+	// the aarch64 operator call must re-establish its own result sret
+	// buffer after operand evaluation — otherwise the operator writes its
+	// result into the operand call's temp (the `p + mk(...)` corruption).
+	batch.test(
+		"operator with call operands",
+		`
 struct Point {
   var int x
   var int y
@@ -68,9 +68,10 @@ var p = mk(1, 2)
 var q = p + mk(10, 20)
 var r = mk(100, 200) + mk(1000, 2000)
 Console.write("\\{q.x} \\{q.y} \\{r.x} \\{r.y}")
-`;
-		await build_and_check_output(input, "op_call_operands", "11 22 1100 2200");
-	});
+`,
+		"op_call_operands",
+		"11 22 1100 2200",
+	);
 
 	batch.test(
 		"compound operator with a call operand",
@@ -156,27 +157,30 @@ Console.write(y.to_string())
 		"3 2",
 	);
 
-	test("scalar float /= after a literal initializer", async () => {
-		// The literal initializer's store must not be elided when the
-		// assignment reads the slot back (`var float f = 7.5` followed by
-		// `f = f / 2.5` / `f /= 2.5` used to divide the uninitialized slot).
-		const input = `
+	// The literal initializer's store must not be elided when the
+	// assignment reads the slot back (`var float f = 7.5` followed by
+	// `f = f / 2.5` / `f /= 2.5` used to divide the uninitialized slot).
+	batch.test(
+		"scalar float /= after a literal initializer",
+		`
 var float f = 7.5
 f = f / 2.5
 Console.write("\\{f} ")
 var float g = 7.5
 g /= 2.5
 Console.write("\\{g}")
-`;
-		await build_and_check_output(input, "op_scalar_float_div_compound", "3.0 3.0");
-	});
+`,
+		"op_scalar_float_div_compound",
+		"3.0 3.0",
+	);
 
-	test("scalar float % and %= lower to fmod", async () => {
-		// AArch64 has no scalar remainder instruction and C has no `%` on
-		// doubles, so both backs lower a float remainder to the libm `fmod`
-		// (truncated semantics — the sign follows the dividend, like the
-		// integer `%`).
-		const input = `
+	// AArch64 has no scalar remainder instruction and C has no `%` on
+	// doubles, so both backs lower a float remainder to the libm `fmod`
+	// (truncated semantics — the sign follows the dividend, like the
+	// integer `%`).
+	batch.test(
+		"scalar float % and %= lower to fmod",
+		`
 var float a = 17.5 % 5.0
 Console.write("\\{a} ")
 var float f = 17.5
@@ -185,24 +189,27 @@ Console.write("\\{f} ")
 var float b = -17.5
 var float c = 5.0
 Console.write("\\{b % c} \\{(-b) % c}")
-`;
-		await build_and_check_output(input, "op_scalar_float_mod", "2.5 2.5 -2.5 2.5");
-	});
+`,
+		"op_scalar_float_mod",
+		"2.5 2.5 -2.5 2.5",
+	);
 
-	test("float % with call operands and nesting", async () => {
-		// `fmod` is a call, so it is excluded from the call-free float
-		// expression tree; the operand evaluation must still spill safely
-		// around call-bearing operands and nested trees.
-		const input = `
+	// `fmod` is a call, so it is excluded from the call-free float
+	// expression tree; the operand evaluation must still spill safely
+	// around call-bearing operands and nested trees.
+	batch.test(
+		"float % with call operands and nesting",
+		`
 func half = (float v, out float) { return v / 2.0 }
 var float a = half(17.5) % 5.0
 var float b = 17.5 % half(5.0)
 var float c = (17.5 % 5.0) + 1.0
 var float d = 10.0 / (17.5 % 5.0)
 Console.write("\\{a} \\{b} \\{c} \\{d}")
-`;
-		await build_and_check_output(input, "op_scalar_float_mod_exprs", "3.75 0.0 3.5 4.0");
-	});
+`,
+		"op_scalar_float_mod_exprs",
+		"3.75 0.0 3.5 4.0",
+	);
 
 	test("no operator function: struct %= is a check error", () => {
 		const input = `

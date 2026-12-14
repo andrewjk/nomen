@@ -9,8 +9,10 @@ import { collect_rebound_names } from "../src/check/utils/devirtualize";
 import { get_library } from "../src/lib";
 import type FunctionNode from "../src/nodes/FunctionNode";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("trait_devirtualization");
 
 // These pin the rolled loop's shape; literal-bound loops would unroll.
 beforeAll(() => set_loop_unrolling_enabled(false));
@@ -304,9 +306,9 @@ func probe = () {
 });
 
 describe("devirtualization: runtime", () => {
-	test("devirtualized call computes the same result", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"devirtualized call computes the same result",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -319,14 +321,13 @@ mv struct Dog: Speaker {
 var Speaker s = Dog("Rex")
 var Speaker d = Dog("Fido")
 Console.write("\\{s.speak()} \\{d.speak()}")`,
-			"devirt_known_runtime",
-			"woof woof",
-		);
-	});
+		"devirt_known_runtime",
+		"woof woof",
+	);
 
-	test("devirtualized boxed value-struct conformer computes the same result", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"devirtualized boxed value-struct conformer computes the same result",
+		`
 trait Rule {
 	func test = (self, string line, out bool)
 }
@@ -341,14 +342,13 @@ if r.test("# h") {
 } else {
 	Console.write("other")
 }`,
-			"devirt_value_struct_runtime",
-			"heading",
-		);
-	});
+		"devirt_value_struct_runtime",
+		"heading",
+	);
 
-	test("polymorphic sites (reassigned, ref-rebound) still dispatch correctly", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"polymorphic sites (reassigned, ref-rebound) still dispatch correctly",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -368,14 +368,13 @@ s = Cat()
 Console.write(s.speak())
 var Speaker t = Dog("Fido")
 Console.write(t.speak())`,
-			"devirt_polymorphic_runtime",
-			"meowwoof",
-		);
-	});
+		"devirt_polymorphic_runtime",
+		"meowwoof",
+	);
 
-	test("loop-body rebinding retypes later iterations correctly", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"loop-body rebinding retypes later iterations correctly",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -397,14 +396,13 @@ while i < 3 {
 	s = Cat()
 	i += 1
 }`,
-			"devirt_loop_rebind_runtime",
-			"woofmeowmeow",
-		);
-	});
+		"devirt_loop_rebind_runtime",
+		"woofmeowmeow",
+	);
 
-	test("devirtualized trait-default call computes the same result", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"devirtualized trait-default call computes the same result",
+		`
 trait Greeter {
 	func greet = (self, out string) {
 		return "hello"
@@ -423,10 +421,9 @@ var Greeter p = Polite()
 Console.write(p.greet())
 p = Shy()
 Console.write(p.greet())`,
-			"devirt_trait_default_runtime",
-			"hellogood dayhello",
-		);
-	});
+		"devirt_trait_default_runtime",
+		"hellogood dayhello",
+	);
 });
 
 describe("devirtualization: rebind scan", () => {

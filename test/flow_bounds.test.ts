@@ -223,13 +223,14 @@ Console.write("\\{v}\\n")
 		"20\n",
 	);
 
-	test("return contract with == pins an exact value (both bounds)", async () => {
-		// `zero` declares `out int: out == 0`. Propagated as an inclusive
-		// two-sided bound, that satisfies `slot`'s `i >= 0 && i <= 0` (i.e. i
-		// must be exactly 0) — something a strict `<`/`>` contract couldn't.
-		// Before `==` return contracts were handled, the bound was dropped and
-		// this failed with "cannot be verified".
-		const input = `
+	// `zero` declares `out int: out == 0`. Propagated as an inclusive
+	// two-sided bound, that satisfies `slot`'s `i >= 0 && i <= 0` (i.e. i
+	// must be exactly 0) — something a strict `<`/`>` contract couldn't.
+	// Before `==` return contracts were handled, the bound was dropped and
+	// this failed with "cannot be verified".
+	batch.test(
+		"return contract with == pins an exact value (both bounds)",
+		`
 struct Const {
   func zero = (self, out int: out == 0) {
     return 0
@@ -241,9 +242,10 @@ struct Const {
 var Const c = Const()
 var int v = c.slot(c.zero())
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "rc_eq", "0");
-	});
+`,
+		"rc_eq",
+		"0",
+	);
 
 	test("return contract does not cross different receivers", () => {
 		// edge_target's bound is on g1, but .at is called on g2 — the bound
@@ -318,12 +320,13 @@ Console.write("\\{v.length}")
 		"5",
 	);
 
-	test("clamp guard establishes e <= text.length for slice", async () => {
-		// The headline ROADBLOCKS case. `if e > text.length { e = text.length }`
-		// is a clamp: both fall-through paths agree on `e <= text.length`, and
-		// the negated-bound application on the parent (plus the alias-based
-		// explicit bounds from the assignment) make the slice verify.
-		const input = `
+	// The headline ROADBLOCKS case. `if e > text.length { e = text.length }`
+	// is a clamp: both fall-through paths agree on `e <= text.length`, and
+	// the negated-bound application on the parent (plus the alias-based
+	// explicit bounds from the assignment) make the slice verify.
+	batch.test(
+		"clamp guard establishes e <= text.length for slice",
+		`
 var string text = "hello world"
 var int s = 0
 var int e = 100
@@ -332,9 +335,10 @@ if e > text.length {
 }
 var view string v = text.slice(s, e)
 Console.write("\\{v.length}")
-`;
-		await build_and_check_output(input, "nonneg_clamp_guard", "11");
-	});
+`,
+		"nonneg_clamp_guard",
+		"11",
+	);
 
 	batch.test(
 		"clamp guard with literal 0 start also verifies",

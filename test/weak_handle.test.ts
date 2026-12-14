@@ -5,9 +5,11 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("weak_handle");
 
 // STRUCT_PLAN_3 Phase N N3 — WeakHandle<T>: a checked, generation-validated
 // handle to a possibly-gone object. The registry is one process-wide
@@ -38,8 +40,9 @@ mv struct Cell {
 // N3 value-T lowering) is future work — see FOLLOWUP.md.
 
 describe("WeakHandle: runtime", () => {
-	test("a live handle reads the instance (both backends)", async () => {
-		const input = `
+	batch.test(
+		"a live handle reads the instance (both backends)",
+		`
 import System
 ${widget}
 pub func main = () {
@@ -52,16 +55,19 @@ pub func main = () {
 		Console.write_line("gone")
 	}
 }
-`;
-		await build_and_check_output(input, "weak_handle_alive", "alive\n", true);
-	});
+`,
+		"weak_handle_alive",
+		"alive\n",
+		{ raw: true },
+	);
 
 	// Reassigning the owner destroys the displaced instance at the
 	// reassignment on both backends (no live borrow of it), so the handle
 	// reads null from there on. The C backend used to defer that destroy to
 	// scope exit and kept reading the dead instance.
-	test("a handle invalidates when its owner is reassigned (both backends)", async () => {
-		const input = `
+	batch.test(
+		"a handle invalidates when its owner is reassigned (both backends)",
+		`
 import System
 ${widget}
 pub func main = () {
@@ -80,17 +86,15 @@ pub func main = () {
 	}
 	Console.write_line("\\{a.id}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"weak_handle_invalidate",
-			"alive\ndestroying\ngone\n9\ndestroying\n",
-			true,
-		);
-	});
+`,
+		"weak_handle_invalidate",
+		"alive\ndestroying\ngone\n9\ndestroying\n",
+		{ raw: true },
+	);
 
-	test("a handle in a child→parent field shape reads through the registry", async () => {
-		const input = `
+	batch.test(
+		"a handle in a child→parent field shape reads through the registry",
+		`
 import System
 ${widget}
 mv struct Parent {
@@ -105,9 +109,11 @@ pub func main = () {
 		Console.write_line("\\{p.marker}")
 	}
 }
-`;
-		await build_and_check_output(input, "weak_handle_field_shape", "7\n", true);
-	});
+`,
+		"weak_handle_field_shape",
+		"7\n",
+		{ raw: true },
+	);
 
 	test("aarch64 destroys skip the registry until a handle exists, then invalidate", async () => {
 		const input = `

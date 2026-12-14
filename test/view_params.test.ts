@@ -402,8 +402,9 @@ describe("view_for_of", () => {
 	// `.at` (check_for_loop_node), for named views, inline slices and `view`
 	// params.
 	describe("for ... of over a view", () => {
-		test("iterates the view's elements", async () => {
-			const input = `import System
+		batch.test(
+			"iterates the view's elements",
+			`import System
 mv struct Rec {
 	mv string name
 }
@@ -452,26 +453,25 @@ pub func main = () {
 	}
 	Console.write_line("\\{n} \\{total(g.slice(1, 4))} " + o + " \\{m}")
 }
-`;
-			await build_and_check_output(input, "view_for_of", "12 9 bcxyell 22", true, {
-				audit: true,
-				js: true,
-			});
-		});
+`,
+			"view_for_of",
+			"12 9 bcxyell 22",
+			{ raw: true, js: true },
+		);
 
-		test("a string array's view holds strings", async () => {
-			const input = `import System
+		batch.test(
+			"a string array's view holds strings",
+			`import System
 pub func main = () {
 	const w = ["ab", "cd", "ef"]
 	view vw = w.slice(1, 3)
 	Console.write_line(vw.at(1) + "\\{vw.length}")
 }
-`;
-			await build_and_check_output(input, "view_string_array", "ef2", true, {
-				audit: true,
-				js: true,
-			});
-		});
+`,
+			"view_string_array",
+			"ef2",
+			{ raw: true, js: true },
+		);
 
 		test("ref iteration over a view is rejected", () => {
 			const parsed = parse_with_imports(`const g = [1, 2, 3]

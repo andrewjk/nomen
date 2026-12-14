@@ -1,6 +1,5 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("trait_dispatch_gaps");
@@ -48,11 +47,12 @@ Console.write(s.speak())
 		"woof\nmeow",
 	);
 
-	test("reassign trait-typed local through a function that takes the trait", async () => {
-		// A trait-typed local handed to a free function, then reassigned to a
-		// second conformer and handed again. Exercises both dispatch and the
-		// pointer-stored local surviving across reassignment.
-		const input = `
+	// A trait-typed local handed to a free function, then reassigned to a
+	// second conformer and handed again. Exercises both dispatch and the
+	// pointer-stored local surviving across reassignment.
+	batch.test(
+		"reassign trait-typed local through a function that takes the trait",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -74,15 +74,17 @@ Console.write(describe(s))
 Console.write("\\n")
 s = Cat()
 Console.write(describe(s))
-`;
-		await build_and_check_output(input, "trait_local_reassign_fn", "woof\nmeow");
-	});
+`,
+		"trait_local_reassign_fn",
+		"woof\nmeow",
+	);
 
-	test("multi-word struct trait field read through trait-typed variable", async () => {
-		// `Point` is a two-word struct (x + y), used as a trait field. Reading
-		// `p.pos` through a trait-typed receiver must copy both words. Mirrors
-		// the single-word `Named.name` case but with a multi-word field type.
-		const input = `
+	// `Point` is a two-word struct (x + y), used as a trait field. Reading
+	// `p.pos` through a trait-typed receiver must copy both words. Mirrors
+	// the single-word `Named.name` case but with a multi-word field type.
+	batch.test(
+		"multi-word struct trait field read through trait-typed variable",
+		`
 struct Point {
 	var int x
 	var int y
@@ -99,15 +101,17 @@ struct Marker: Located {
 const Located p = Marker()
 var Point where = p.pos
 Console.write("\\{where.x},\\{where.y}")
-`;
-		await build_and_check_output(input, "trait_field_multiword_read", "7,9");
-	});
+`,
+		"trait_field_multiword_read",
+		"7,9",
+	);
 
-	test("multi-word struct trait field written through trait-typed variable", async () => {
-		// Writing a multi-word struct field through a trait-typed receiver
-		// must copy the full value via the generated set accessor (not just
-		// the first word).
-		const input = `
+	// Writing a multi-word struct field through a trait-typed receiver
+	// must copy the full value via the generated set accessor (not just
+	// the first word).
+	batch.test(
+		"multi-word struct trait field written through trait-typed variable",
+		`
 struct Point {
 	var int x
 	var int y
@@ -125,7 +129,8 @@ var Located p = Marker()
 p.pos = Point(9, 8)
 var Point where = p.pos
 Console.write("\\{where.x},\\{where.y}")
-`;
-		await build_and_check_output(input, "trait_field_multiword_write", "9,8");
-	});
+`,
+		"trait_field_multiword_write",
+		"9,8",
+	);
 });

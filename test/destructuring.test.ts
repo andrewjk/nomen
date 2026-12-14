@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -241,10 +240,11 @@ Console.write("\\{w} \\{d}")
 		"2 6",
 	);
 
-	test("destructure struct with string field", async () => {
-		// D3: `string` is mv, so destructuring a string field out is a
-		// mv (the synthesized `mv ... swap ""` revalidates the field).
-		const input = `
+	// D3: `string` is mv, so destructuring a string field out is a
+	// mv (the synthesized `mv ... swap ""` revalidates the field).
+	batch.test(
+		"destructure struct with string field",
+		`
 mv struct Person {
 	mv string name
 	var int age
@@ -252,9 +252,10 @@ mv struct Person {
 var p = Person("Ada", 30)
 var [mv name, age] = p
 Console.write("\\{name} \\{age}")
-`;
-		await build_and_check_output(input, "struct_destructure_str", "Ada 30");
-	});
+`,
+		"struct_destructure_str",
+		"Ada 30",
+	);
 });
 
 // BUILD & RUN — CLASS

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
 import test_error from "./test_error.ts";
+
+const batch = output_batch("init_field_assignment");
 
 describe("#init field completeness", () => {
 	test("class field with no default and no assignment errors", () => {
@@ -359,8 +361,9 @@ func main = () {
 // statement's nested call-argument temps first, as a block does
 // (`self.b = Pair.twice(self.a)` declared `_param_N` mid-assignment).
 describe("#init call arguments", () => {
-	test("a static call on a field read inside #init", async () => {
-		const input = `
+	batch.test(
+		"a static call on a field read inside #init",
+		`
 import System
 
 struct Pair {
@@ -381,18 +384,18 @@ pub func main = () {
 	const p = Pair(4)
 	Console.write_line("\\{p.b}")
 }
-`;
-		await build_and_check_output(input, "init_call_arg_temp", "8\n", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"init_call_arg_temp",
+		"8\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("init_string_field", () => {
 	describe("#init string fields", () => {
-		test("an interpolation of a string parameter assigns into a field", async () => {
-			const input = `import System
+		batch.test(
+			"an interpolation of a string parameter assigns into a field",
+			`import System
 
 mv struct Label {
 	mv string text = ""
@@ -407,10 +410,10 @@ pub func main = () {
 	const b = Label("q")
 	Console.write_line("\\{a.text} \\{b.text}")
 }
-`;
-			await build_and_check_output(input, "init_string_field_interp", "p4 q1\n", true, {
-				js: true,
-			});
-		});
+`,
+			"init_string_field_interp",
+			"p4 q1\n",
+			{ raw: true, js: true },
+		);
 	});
 });

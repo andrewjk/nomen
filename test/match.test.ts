@@ -643,11 +643,12 @@ Console.write("\\n")
 		"ok 7\nerr\n",
 	);
 
-	test("match on struct field that is an enum with data", async () => {
-		// Assigning a wide (multi-word) enum value to a struct field must
-		// struct-copy the full value, not just store the RHS temp's address;
-		// otherwise matching the field reads a garbage tag.
-		const input = `
+	// Assigning a wide (multi-word) enum value to a struct field must
+	// struct-copy the full value, not just store the RHS temp's address;
+	// otherwise matching the field reads a garbage tag.
+	batch.test(
+		"match on struct field that is an enum with data",
+		`
 enum Len {
   case auto
   case fixed(int pixels)
@@ -661,9 +662,10 @@ match p.width {
   case .auto -> Console.write("auto")
   case .fixed(n) -> Console.write("fixed \\{n}")
 }
-`;
-		await build_and_check_output(input, "match_field_enum_with_data", "fixed 50");
-	});
+`,
+		"match_field_enum_with_data",
+		"fixed 50",
+	);
 });
 
 // ERRORS
@@ -1184,9 +1186,9 @@ describe("match_array_literal_arms", () => {
 	// brace lists (a compile error) and aarch64 read an empty array. An arm's
 	// literal now yields an owned heap copy and the join is a heap `T[]`.
 
-	test("try/catch arms that are array literals", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"try/catch arms that are array literals",
+		`
 import System
 
 pub func main = () {
@@ -1209,15 +1211,14 @@ pub func main = () {
 	}
 }
 `,
-			"match_array_literal_arms_try",
-			"4 5 6 7 8 ",
-			true,
-		);
-	});
+		"match_array_literal_arms_try",
+		"4 5 6 7 8 ",
+		{ raw: true },
+	);
 
-	test("match arms of different lengths, literals and calls", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"match arms of different lengths, literals and calls",
+		`
 import System
 
 enum Pick {
@@ -1267,11 +1268,10 @@ pub func main = () {
 	show(p3)
 }
 `,
-			"match_array_literal_arms_match",
-			"1 2 3 9 3: 1 2 3; 1: 9; 2: 5 6; ",
-			true,
-		);
-	});
+		"match_array_literal_arms_match",
+		"1 2 3 9 3: 1 2 3; 1: 9; 2: 5 6; ",
+		{ raw: true },
+	);
 });
 
 describe("match_call_payload_return", () => {
@@ -1400,8 +1400,9 @@ describe("break_in_match_arm", () => {
 	// C lowers a match on an int, bool or plain enum to a C `switch`, so a
 	// `break` in an arm (directly, or nested in an `if` inside the arm) only
 	// left the switch and the loop carried on. It now jumps past the loop.
-	test("break in a match arm leaves the loop", async () => {
-		const input = `import System
+	batch.test(
+		"break in a match arm leaves the loop",
+		`import System
 
 enum Color {
 	case red
@@ -1536,13 +1537,9 @@ func owned_in_arm = (out string) {
 pub func main = () {
 	Console.write_line("\\{direct()} \\{stmt_match()} \\{nested()} \\{colors([Color.red, Color.blue, Color.green, Color.red])} \\{flag_loop()} \\{inner_loop_in_arm()} \\{owned_in_arm()}")
 }
-`;
-		await build_and_check_output(
-			input,
-			"break_in_match_arm",
-			"1 1 217 rb 4 22 0,1,2,stop at 3\n",
-			true,
-			{ js: true },
-		);
-	});
+`,
+		"break_in_match_arm",
+		"1 1 217 rb 4 22 0,1,2,stop at 3\n",
+		{ raw: true, js: true },
+	);
 });

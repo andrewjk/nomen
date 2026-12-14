@@ -526,9 +526,9 @@ describe("range_bound_read_once", () => {
 	// A range's end is read once, before the first pass, on every backend. The
 	// native backends used to re-read it each pass, so a body that pushed onto
 	// the list it measured ran on (C/aarch64) while JS ran the original count.
-	test("a range's end is read once, before the first pass", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"a range's end is read once, before the first pass",
+		`import System
 
 pub func main = () {
 	var xs = List<int>()
@@ -549,10 +549,8 @@ pub func main = () {
 	Console.write_line("\\{xs.length} \\{count} \\{n}")
 }
 `,
-			"range_bound_read_once",
-			"2 23 6\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"range_bound_read_once",
+		"2 23 6\n",
+		{ raw: true, js: true },
+	);
 });

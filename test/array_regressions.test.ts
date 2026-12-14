@@ -3,7 +3,10 @@ import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("array_regressions");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -23,9 +26,9 @@ struct Outer {
 	var Holder inner
 }`;
 
-	test("array methods on an inline array field", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"array methods on an inline array field",
+		`import System
 
 ${holder}
 
@@ -39,16 +42,14 @@ pub func main = () {
 	Console.write_line("\\{v.length} \\{v.at(0)}")
 }
 `,
-			"array_field_methods",
-			"1 9 3 3\n1 3 7 2\n2 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"array_field_methods",
+		"1 9 3 3\n1 3 7 2\n2 2\n",
+		{ raw: true, js: true },
+	);
 
-	test("array operators on an inline array field", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"array operators on an inline array field",
+		`import System
 
 ${holder}
 
@@ -63,16 +64,14 @@ pub func main = () {
 	Console.write_line("\\{f.length}")
 }
 `,
-			"array_field_operators",
-			"5 5 6\n3\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"array_field_operators",
+		"5 5 6\n3\n",
+		{ raw: true, js: true },
+	);
 
-	test("binding a long inline array field copies it", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"binding a long inline array field copies it",
+		`import System
 
 struct Grid {
 	var int[100] cells
@@ -85,12 +84,10 @@ pub func main = () {
 	Console.write_line("\\{g.cells.at(99)} \\{c.at(99)} \\{c.length}")
 }
 `,
-			"array_field_long_binding",
-			"0 5 100\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"array_field_long_binding",
+		"0 5 100\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("array_in_place_set", () => {
@@ -240,9 +237,9 @@ describe("array_with_infer_call", () => {
 	// call used to bind to whichever `Array_*` mono was listed first (here
 	// `Array_int`, from the earlier `Array.with(0, 3)`) and failed to link.
 
-	test("Array.with infers its element from a call argument", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"Array.with infers its element from a call argument",
+		`import System
 
 pub func main = () {
 	const xs = Array.with(0, 3)
@@ -251,12 +248,10 @@ pub func main = () {
 	Console.write_line("\\{xs.length} \\{f.at_or(1, "none")} \\{f.length}")
 }
 `,
-			"array_with_infer_call",
-			"3 42 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"array_with_infer_call",
+		"3 42 2\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("dynamic_range_array", () => {
@@ -265,9 +260,9 @@ describe("dynamic_range_array", () => {
 	// "asm: unparseable instruction — /* dynamic range */" (and built `{lo..hi}`
 	// on C). The checker now builds it with `System::range_array`.
 
-	test("arrays built from runtime-bound ranges", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"arrays built from runtime-bound ranges",
+		`import System
 
 func span = (int lo, int hi, out Array<int>) {
 	return lo .. hi
@@ -300,12 +295,10 @@ pub func main = () {
 	Console.write_line("\\{sum(lo .. 8)} \\{c.at_or(0, -1)} \\{c.length} \\{empty.length}")
 }
 `,
-			"dynamic_range_array",
-			"4 2 14 3 5\n18 9 4 0\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"dynamic_range_array",
+		"4 2 14 3 5\n18 9 4 0\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("range_array", () => {
@@ -313,9 +306,9 @@ describe("range_array", () => {
 	// used to lower to `__skip("expression range")`, so any read threw; on
 	// aarch64 a `var` range sat in read-only data, so a write crashed.
 
-	test("arrays built from ranges", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"arrays built from ranges",
+		`import System
 
 pub func main = () {
 	const a = 2 .. 5
@@ -328,12 +321,10 @@ pub func main = () {
 	Console.write_line("\\{a.length} \\{a.at(0)} \\{total} \\{b.at(3)} \\{b.at_or(2, 0)}")
 }
 `,
-			"range_array",
-			"3 2 9 9 2\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"range_array",
+		"3 2 9 9 2\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("float_array_literal", () => {
@@ -510,10 +501,11 @@ pub func main = () {
 		);
 	});
 
-	test("static literals in methods inlined at several calls", async () => {
-		// Each inline expansion lays the literal out again: its labels must
-		// differ (aarch64 failed to assemble: "symbol already defined").
-		const input = `
+	// Each inline expansion lays the literal out again: its labels must
+	// differ (aarch64 failed to assemble: "symbol already defined").
+	batch.test(
+		"static literals in methods inlined at several calls",
+		`
 import System
 
 struct Keys {
@@ -534,11 +526,11 @@ pub func main = () {
 	const k = Keys()
 	Console.write_line("\\{k.code(1)} \\{k.code(9)} \\{k.other(0)} \\{k.other(5)}")
 }
-`;
-		await build_and_check_output(input, "local_const_static_methods", "27 10 1 9\n", true, {
-			js: true,
-		});
-	});
+`,
+		"local_const_static_methods",
+		"27 10 1 9\n",
+		{ raw: true, js: true },
+	);
 
 	test("C static literals: read-only ones only", () => {
 		const parsed = parse_raw(STATIC_LITERALS);
@@ -552,10 +544,11 @@ pub func main = () {
 		expect(result.code).not.toContain("_static_gone");
 	});
 
-	test("global const Array<int> as a ?? fallback and in other arrays' places", async () => {
-		// The table is static storage, not a heap array: `??` copies it to a
-		// heap temp so the result is one shape whichever side is live.
-		const input = `
+	// The table is static storage, not a heap array: `??` copies it to a
+	// heap temp so the result is one shape whichever side is live.
+	batch.test(
+		"global const Array<int> as a ?? fallback and in other arrays' places",
+		`
 import System
 
 const Array<int> G = [9, 8, 7]
@@ -576,14 +569,15 @@ pub func main = () {
 	}
 	Console.write_line("\\{t1.length} \\{t2.length} \\{count(fb)} \\{count(G)} \\{alias.length} \\{pick.length} \\{t2.at_or(1, 0)}")
 }
-`;
-		await build_and_check_output(input, "global_const_array_coalesce", "2 3 2 3 2 3 8\n", true, {
-			js: true,
-		});
-	});
+`,
+		"global_const_array_coalesce",
+		"2 3 2 3 2 3 8\n",
+		{ raw: true, js: true },
+	);
 
-	test("global const Array<int> and Array<string> literals", async () => {
-		const input = `
+	batch.test(
+		"global const Array<int> and Array<string> literals",
+		`
 import System
 
 const Array<int> TABLE = [3, 1, 4, 1, 5, 9]
@@ -608,17 +602,18 @@ func widths = (out int) {
 pub func main = () {
 	Console.write_line("\\{total(TABLE)} \\{widths()} \\{NAMES.at_or(1, "")}")
 }
-`;
-		await build_and_check_output(input, "global_const_heap_array_literals", "23 4502 cde\n", true, {
-			js: true,
-		});
-	});
+`,
+		"global_const_heap_array_literals",
+		"23 4502 cde\n",
+		{ raw: true, js: true },
+	);
 
 	// A local `const Array<int> t = [...]` of primitives (or strings) is stack
 	// storage like `const t = [...]`, not a heap allocation per call; it still
 	// copies where it escapes (a return, an `mv` argument).
-	test("local const Array<T> literals of primitives", async () => {
-		const input = `
+	batch.test(
+		"local const Array<T> literals of primitives",
+		`
 import System
 
 func make = (out Array<int>) {
@@ -651,11 +646,11 @@ func names = (out int) {
 	}
 	return n
 }
-`;
-		await build_and_check_output(input, "local_const_heap_array_literals", "8 21 5\n", true, {
-			js: true,
-		});
-	});
+`,
+		"local_const_heap_array_literals",
+		"8 21 5\n",
+		{ raw: true, js: true },
+	);
 
 	// The C emission must be a PURE static initializer: no `nomen_str_dup` calls
 	// anywhere in the global's definition (they are what made the file invalid C).
@@ -686,9 +681,9 @@ describe("uncalled_array_param_loop", () => {
 	// function nobody calls has none, and its `for v of xs` loop used to crash
 	// the C build (it read the missing length).
 
-	test("an uncalled function can loop over a raw array param", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"an uncalled function can loop over a raw array param",
+		`import System
 
 func sum = (int[] xs, out int) {
 	var s = 0
@@ -710,10 +705,8 @@ pub func main = () {
 	Console.write_line("ok")
 }
 `,
-			"uncalled_array_param_loop",
-			"ok\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"uncalled_array_param_loop",
+		"ok\n",
+		{ raw: true, js: true },
+	);
 });

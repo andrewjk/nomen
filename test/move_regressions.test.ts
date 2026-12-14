@@ -249,8 +249,9 @@ ${body}
 	}
 
 	describe("moved-param teardown preserves a fat-string return", () => {
-		test("value-struct param mv an Arena (audit clean)", async () => {
-			const input = src(`
+		batch.test(
+			"value-struct param mv an Arena (audit clean)",
+			src(`
 mv struct Store {
 	mv Arena<string> slots
 }
@@ -267,17 +268,15 @@ pub func main = () {
 	var s = keep(mv store)
 	Console.write("s=\\{s} len=\\{s.length}\\n")
 }
-`);
-			await build_and_check_output(
-				input,
-				"moved_param_pair_value",
-				"slots=onetwo\ns=done len=4\n",
-				true,
-			);
-		});
+`),
+			"moved_param_pair_value",
+			"slots=onetwo\ns=done len=4\n",
+			{ raw: true },
+		);
 
-		test("class param mv an Arena (audit clean)", async () => {
-			const input = src(`
+		batch.test(
+			"class param mv an Arena (audit clean)",
+			src(`
 mv struct Holder {
 	mv Arena<string> slots
 }
@@ -294,14 +293,11 @@ pub func main = () {
 	var s = keep(mv holder)
 	Console.write("s=\\{s} len=\\{s.length}\\n")
 }
-`);
-			await build_and_check_output(
-				input,
-				"moved_param_pair_class",
-				"slots=onetwo\ns=done len=4\n",
-				true,
-			);
-		});
+`),
+			"moved_param_pair_class",
+			"slots=onetwo\ns=done len=4\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -381,9 +377,9 @@ describe("mv_struct_literal_moves", () => {
 	// aarch64 still destroyed the temp at scope exit, so the element's Map was
 	// freed twice (AUDIT-STALE-FREE); C already skipped it.
 
-	test("mv struct literal elements own their moved args", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"mv struct literal elements own their moved args",
+		`import System
 
 mv struct S {
 	mv Map<string, int> m
@@ -398,12 +394,10 @@ pub func main = () {
 	Console.write_line("\\{a.length} \\{b.length} \\{m.get_or("a", 0)}")
 }
 `,
-			"mv_struct_literal_moves",
-			"2 1 1\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"mv_struct_literal_moves",
+		"2 1 1\n",
+		{ raw: true, js: true },
+	);
 });
 
 describe("conditional_move_continue", () => {
@@ -513,10 +507,11 @@ pub func main = () {
 			);
 		});
 
-		test("an inlined method call inside an async block does not join the nursery", async () => {
-			// The spawned fiber parks until main sends; if `h.is_ok()` joined the
-			// nursery, main would wait on the fiber before ever sending.
-			const input = `import System
+		// The spawned fiber parks until main sends; if `h.is_ok()` joined the
+		// nursery, main would wait on the fiber before ever sending.
+		batch.test(
+			"an inlined method call inside an async block does not join the nursery",
+			`import System
 
 mv struct Handle {
 	pub var int id = 0
@@ -541,14 +536,11 @@ pub func main = () {
 	}
 	Console.write_line("joined")
 }
-`;
-			await build_and_check_output(
-				input,
-				"inline_return_in_async_no_join",
-				"checked\nreleased\njoined\n",
-				true,
-			);
-		});
+`,
+			"inline_return_in_async_no_join",
+			"checked\nreleased\njoined\n",
+			{ raw: true },
+		);
 	});
 });
 

@@ -130,27 +130,30 @@ Console.write("\\{c.count}")
 		"0",
 	);
 
-	test("auto-init local does not collide with field name", async () => {
-		// The auto-generated #init named its local after the struct's first
-		// letter (`Big` → `b`). Since params are derived from field names, a
-		// struct whose first letter matches a field name (e.g. `Big { var int b }`)
-		// had the local shadow the param and self-assign garbage (`b.b = b`).
-		const input = `
+	// The auto-generated #init named its local after the struct's first
+	// letter (`Big` → `b`). Since params are derived from field names, a
+	// struct whose first letter matches a field name (e.g. `Big { var int b }`)
+	// had the local shadow the param and self-assign garbage (`b.b = b`).
+	batch.test(
+		"auto-init local does not collide with field name",
+		`
 struct Big {
   var int b
   var int c
 }
 var Big s = Big(42, 99)
 Console.write("\\{s.b} \\{s.c}")
-`;
-		await build_and_check_output(input, "struct_auto_init_name_collision", "42 99");
-	});
+`,
+		"struct_auto_init_name_collision",
+		"42 99",
+	);
 
-	test("named-field struct literal overrides defaults", async () => {
-		// `[ .. T(), field = val, … ]` runs #init (no args — every field has a
-		// default), then applies the named fields as post-construction
-		// overrides. Mirrors the GUI geometry `DEFAULT_PARAMS` form.
-		const input = `
+	// `[ .. T(), field = val, … ]` runs #init (no args — every field has a
+	// default), then applies the named fields as post-construction
+	// overrides. Mirrors the GUI geometry `DEFAULT_PARAMS` form.
+	batch.test(
+		"named-field struct literal overrides defaults",
+		`
 struct LP {
   var int grow = 0
   var int shrink = 0
@@ -158,9 +161,10 @@ struct LP {
 const LP DEF = [ .. LP(), grow = 2, shrink = 3 ]
 const LP ONE = [ .. LP(), grow = 7 ]
 Console.write("\\{DEF.grow} \\{DEF.shrink} \\{ONE.grow} \\{ONE.shrink}")
-`;
-		await build_and_check_output(input, "struct_named_field_literal_defaults", "2 3 7 0");
-	});
+`,
+		"struct_named_field_literal_defaults",
+		"2 3 7 0",
+	);
 
 	batch.test(
 		"named-field struct literal with required and defaulted fields",
@@ -177,12 +181,13 @@ Console.write("\\{M.a} \\{M.b} \\{N.a} \\{N.b}")
 		"1 9 4 5",
 	);
 
-	test("named-field struct literal with enum shorthand values", async () => {
-		// The geometry types need `[ .. LayoutParams(), width = .auto, grow = 1 ]`-style
-		// overlays whose override values are enum shorthands. These must resolve to the
-		// mangled enum case (with is_enum_shorthand) at check time, else the
-		// aarch64 build emits an illegal text relocation (`adr x0, .auto`).
-		const input = `
+	// The geometry types need `[ .. LayoutParams(), width = .auto, grow = 1 ]`-style
+	// overlays whose override values are enum shorthands. These must resolve to the
+	// mangled enum case (with is_enum_shorthand) at check time, else the
+	// aarch64 build emits an illegal text relocation (`adr x0, .auto`).
+	batch.test(
+		"named-field struct literal with enum shorthand values",
+		`
 enum Len {
   case auto
   case fixed(int pixels)
@@ -196,16 +201,18 @@ match DEF.width {
   case .auto -> Console.write("auto \\{DEF.grow}")
   case .fixed(n) -> Console.write("fixed \\{n} \\{DEF.grow}")
 }
-`;
-		await build_and_check_output(input, "struct_named_field_literal_enum", "fixed 50 1");
-	});
+`,
+		"struct_named_field_literal_enum",
+		"fixed 50 1",
+	);
 
-	test("named-field overrides in assignment, return, and call-arg positions", async () => {
-		// `[ .. T(...), ... ]` must work as a general expression, not only as
-		// the value of a declaration: reassignment, a return value, and an
-		// inline call argument all need to apply the overrides after
-		// construction.
-		const input = `
+	// `[ .. T(...), ... ]` must work as a general expression, not only as
+	// the value of a declaration: reassignment, a return value, and an
+	// inline call argument all need to apply the overrides after
+	// construction.
+	batch.test(
+		"named-field overrides in assignment, return, and call-arg positions",
+		`
 struct Mixed {
   var int a
   var int b = 5
@@ -225,46 +232,49 @@ show(m)
 var Mixed n = make(3)
 show(n)
 show([ .. Mixed(5), b = 50 ])
-`;
-		await build_and_check_output(
-			input,
-			"struct_named_field_literal_positions",
-			"2 7\n3 103\n5 50\n",
-		);
-	});
+`,
+		"struct_named_field_literal_positions",
+		"2 7\n3 103\n5 50\n",
+	);
 
-	test("standalone anonymous struct: field access", async () => {
-		// A `[ field = value, ... ]` literal used as a value is materialized
-		// into an auto-generated struct (`_Anon_...`), so its fields can be
-		// read like any struct. Both backends.
-		const input = `
+	// A `[ field = value, ... ]` literal used as a value is materialized
+	// into an auto-generated struct (`_Anon_...`), so its fields can be
+	// read like any struct. Both backends.
+	batch.test(
+		"standalone anonymous struct: field access",
+		`
 const p = [ name = "bob", age = 5 ]
 Console.write("\\{p.name} \\{p.age}")
-`;
-		await build_and_check_output(input, "anon_struct_field_access", "bob 5");
-	});
+`,
+		"anon_struct_field_access",
+		"bob 5",
+	);
 
-	test("standalone anonymous struct: structural identity, reassignment, destructuring", async () => {
-		// Two literals with the same field names and types share one generated
-		// type (order-independent), so an inferred variable can be reassigned a
-		// differently-ordered literal and then destructured by field name.
-		const input = `
+	// Two literals with the same field names and types share one generated
+	// type (order-independent), so an inferred variable can be reassigned a
+	// differently-ordered literal and then destructured by field name.
+	batch.test(
+		"standalone anonymous struct: structural identity, reassignment, destructuring",
+		`
 var p = [ name = "a", age = 1 ]
 p = [ age = 2, name = "b" ]
 var [mv name, age] = p
 Console.write("\\{name} \\{age}")
-`;
-		await build_and_check_output(input, "anon_struct_reassign_destructure", "b 2");
-	});
+`,
+		"anon_struct_reassign_destructure",
+		"b 2",
+	);
 
-	test("nested anonymous struct: field access", async () => {
-		// An anon struct containing another anon struct. Both backends.
-		const input = `
+	// An anon struct containing another anon struct. Both backends.
+	batch.test(
+		"nested anonymous struct: field access",
+		`
 const p = [ name = "bob", info = [age = 5, active = true] ]
 Console.write("\\{p.name} \\{p.info.age} \\{p.info.active}")
-`;
-		await build_and_check_output(input, "nested_anon_struct_access", "bob 5 true");
-	});
+`,
+		"nested_anon_struct_access",
+		"bob 5 true",
+	);
 
 	batch.test(
 		"nested anonymous struct: reassign inner field",
@@ -309,13 +319,14 @@ Console.write("\\{age}")
 		"42",
 	);
 
-	test("generic struct method returns a struct field by value", async () => {
-		// Regression: a monomorphised generic method returning `T` (a value
-		// struct) lowered the field as a pointer on aarch64 because the cloned
-		// body kept the generic `self`/`T` types. retype_self_references +
-		// substitute_node_types + the resolve_field_type struct-def fallback
-		// fix it.
-		const input = `
+	// Regression: a monomorphised generic method returning `T` (a value
+	// struct) lowered the field as a pointer on aarch64 because the cloned
+	// body kept the generic `self`/`T` types. retype_self_references +
+	// substitute_node_types + the resolve_field_type struct-def fallback
+	// fix it.
+	batch.test(
+		"generic struct method returns a struct field by value",
+		`
 struct Pt {
   var int x
   var int y
@@ -330,17 +341,19 @@ var Pt seed = Pt(3, 4)
 var Box<Pt> b = Box<Pt>(seed)
 var Pt p = b.get()
 Console.write("\\{p.x}\\{p.y}")
-`;
-		await build_and_check_output(input, "generic_struct_field_return", "34");
-	});
+`,
+		"generic_struct_field_return",
+		"34",
+	);
 
-	test("nested struct field defaults propagate", async () => {
-		// `var Inner child = Inner()` must run the inner's constructor and
-		// copy the result into the field, so the inner's declared defaults
-		// (x=5, y=7) survive (regression test for the GUI geometry
-		// `LayoutParams`-style nested struct defaults, which previously
-		// zeroed the field on aarch64 instead of calling the constructor).
-		const input = `
+	// `var Inner child = Inner()` must run the inner's constructor and
+	// copy the result into the field, so the inner's declared defaults
+	// (x=5, y=7) survive (regression test for the GUI geometry
+	// `LayoutParams`-style nested struct defaults, which previously
+	// zeroed the field on aarch64 instead of calling the constructor).
+	batch.test(
+		"nested struct field defaults propagate",
+		`
 struct Inner {
   var int x = 5
   var int y = 7
@@ -350,9 +363,10 @@ struct Outer {
 }
 var Outer o = Outer()
 Console.write("\\{o.child.x} \\{o.child.y}")
-`;
-		await build_and_check_output(input, "struct_nested_field_defaults", "5 7");
-	});
+`,
+		"struct_nested_field_defaults",
+		"5 7",
+	);
 
 	batch.test(
 		"nested struct field defaults with constructor args",
@@ -412,11 +426,12 @@ pub func main = () {
 		await build_and_check_output(source, "struct_const_field_default", "2147483647", true);
 	});
 
-	test("value method copies self into a local", async () => {
-		// `var T c = self` in a by-value method must dereference the self
-		// pointer and copy the struct (regression test for the GUI geometry
-		// `tighten_*` helpers, which use exactly this pattern).
-		const input = `
+	// `var T c = self` in a by-value method must dereference the self
+	// pointer and copy the struct (regression test for the GUI geometry
+	// `tighten_*` helpers, which use exactly this pattern).
+	batch.test(
+		"value method copies self into a local",
+		`
 struct Box {
   var int x
   var int y
@@ -428,9 +443,10 @@ struct Box {
 var Box b = Box(1, 2)
 var Box c = b.copy()
 Console.write("\\{c.x} \\{c.y}")
-`;
-		await build_and_check_output(input, "struct_value_method_copy_self", "1 2");
-	});
+`,
+		"struct_value_method_copy_self",
+		"1 2",
+	);
 
 	batch.test(
 		"struct method with default param",

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("fn_value_spawn");
 
 // CLOSURE.md Phase 3c: the spawn construction accepts a
 // zero-argument FUNCTION VALUE — `Thread(() => work(n))`. The lambda's
@@ -12,8 +15,9 @@ import { parse_raw } from "./parse_with_imports";
 // task: using it afterwards is a use-after-mv error.
 
 describe("Thread from a function value (Phase 3c)", () => {
-	test("capture-free lambda literal, chained start", async () => {
-		const input = `import System
+	batch.test(
+		"capture-free lambda literal, chained start",
+		`import System
 
 func work = (int n, out uint64) {
 	return (n * 2) as uint64
@@ -23,12 +27,15 @@ pub func main = () {
 	var t = Thread(() => work(21)).start()
 	Console.write_line(t.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "fnval_chained", "42\n", true);
-	});
+`,
+		"fnval_chained",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("a capturing lambda crosses the thread boundary", async () => {
-		const input = `import System
+	batch.test(
+		"a capturing lambda crosses the thread boundary",
+		`import System
 
 func work = (int n, out uint64) {
 	return (n * 2) as uint64
@@ -39,28 +46,34 @@ pub func main = () {
 	var t = Thread(() => work(base + 1)).start()
 	Console.write_line(t.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "fnval_capturing", "42\n", true);
-	});
+`,
+		"fnval_capturing",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("a string-capturing lambda returning a string", async () => {
-		// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
-		// OWNS the captured string — but env disposal does not free the owned
-		// capture: every string-capturing lambda leaks 1 allocation (compiler
-		// gap, src/). Re-enable when env string disposal is fixed.
-		const input = `import System
+	// SKIPPED (D3 endgame): strings move at bindings, so the lambda env
+	// OWNS the captured string — but env disposal does not free the owned
+	// capture: every string-capturing lambda leaks 1 allocation (compiler
+	// gap, src/). Re-enable when env string disposal is fixed.
+	batch.test(
+		"a string-capturing lambda returning a string",
+		`import System
 
 pub func main = () {
 	var string who = "closure"
 	var t = Thread(() => "hello " + who).start()
 	Console.write_line(t.result() !! "")
 }
-`;
-		await build_and_check_output(input, "fnval_string_ret", "hello closure\n", true);
-	});
+`,
+		"fnval_string_ret",
+		"hello closure\n",
+		{ raw: true },
+	);
 
-	test("a stored function-value Thread starts later", async () => {
-		const input = `import System
+	batch.test(
+		"a stored function-value Thread starts later",
+		`import System
 
 func work = (int n, out uint64) {
 	return (n + 1) as uint64
@@ -73,12 +86,15 @@ pub func main = () {
 	var h = t.start()
 	Console.write_line(h.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "fnval_store_later", "made\n42\n", true);
-	});
+`,
+		"fnval_store_later",
+		"made\n42\n",
+		{ raw: true },
+	);
 
-	test("a func-typed local moves into the task", async () => {
-		const input = `import System
+	batch.test(
+		"a func-typed local moves into the task",
+		`import System
 
 func work = (int n, out uint64) {
 	return (n + 1) as uint64
@@ -90,9 +106,11 @@ pub func main = () {
 	var t = Thread(job).start()
 	Console.write_line(t.result_uint64().to_string())
 }
-`;
-		await build_and_check_output(input, "fnval_local_moved", "42\n", true);
-	});
+`,
+		"fnval_local_moved",
+		"42\n",
+		{ raw: true },
+	);
 
 	test("using a moved func local after the construction is an error", () => {
 		const input = `import System
@@ -170,8 +188,9 @@ pub func main = () {
 		await build_and_check_output(input, "fnval_detach", "detached\n", true, { audit: false });
 	});
 
-	test("a lambda spawned through the nursery escape hatch is joined", async () => {
-		const input = `import System
+	batch.test(
+		"a lambda spawned through the nursery escape hatch is joined",
+		`import System
 
 func produce = (out uint64) {
 	return 42
@@ -185,16 +204,19 @@ pub func main = () {
 	}
 	Console.write_line(got.to_string())
 }
-`;
-		await build_and_check_output(input, "fnval_nursery", "42\n", true);
-	});
+`,
+		"fnval_nursery",
+		"42\n",
+		{ raw: true },
+	);
 
-	test("a capture-free lambda wrapping a string function hands result() a heap copy", async () => {
-		// The lambda's return value flows to the task's result slot unchanged
-		// and the `result()` caller frees a string unconditionally — the
-		// wrapped callee must normalize its literal return to heap (the
-		// aarch64 return-site strdup), or the caller frees rodata (SIGABRT).
-		const input = `import System
+	// The lambda's return value flows to the task's result slot unchanged
+	// and the `result()` caller frees a string unconditionally — the
+	// wrapped callee must normalize its literal return to heap (the
+	// aarch64 return-site strdup), or the caller frees rodata (SIGABRT).
+	batch.test(
+		"a capture-free lambda wrapping a string function hands result() a heap copy",
+		`import System
 
 func get_user = (uint64 id, out string) {
 	Time.sleep_ms(20)
@@ -206,18 +228,23 @@ pub func main = () {
 	var string user = user_task.result() !! ""
 	Console.write_line(user)
 }
-`;
-		await build_and_check_output(input, "fnval_capture_free_string", "ada\n", true);
-	});
+`,
+		"fnval_capture_free_string",
+		"ada\n",
+		{ raw: true },
+	);
 
-	test("a literal-returning lambda hands result() a heap copy", async () => {
-		const input = `import System
+	batch.test(
+		"a literal-returning lambda hands result() a heap copy",
+		`import System
 
 pub func main = () {
 	var t = Coroutine(() => "ada").start()
 	Console.write_line(t.result() !! "")
 }
-`;
-		await build_and_check_output(input, "fnval_literal_string", "ada\n", true);
-	});
+`,
+		"fnval_literal_string",
+		"ada\n",
+		{ raw: true },
+	);
 });

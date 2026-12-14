@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports.ts";
+
+const batch = output_batch("enumerable_forof");
 
 // `for x of y` iterates the ELEMENTS of any `Enumerable<T>` conformer: the
 // loop counts up to the field that bounds the conformer's `at` contract and
@@ -107,9 +110,9 @@ describe("for_of_call_enum_arg", () => {
 	// C loop's list-temp initializer (`struct Array_int* _list_6 = Pick _param_0
 	// = Pick_one;`). The loop now binds an array-returning call to a hidden
 	// declaration first, which hoists the argument ahead of it.
-	test("for-of over a call with an enum case argument", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"for-of over a call with an enum case argument",
+		`
 import System
 
 enum Pick {
@@ -134,11 +137,10 @@ pub func main = () {
 	}
 }
 `,
-			"for_of_call_enum_arg",
-			"1 2 3 ",
-			true,
-		);
-	});
+		"for_of_call_enum_arg",
+		"1 2 3 ",
+		{ raw: true },
+	);
 });
 
 describe("for_of_call_result", () => {
@@ -147,9 +149,9 @@ describe("for_of_call_result", () => {
 	// owns the result (freed when it ends), and nothing else names it — the body
 	// may change the list it was copied from.
 
-	test("for-of over a List a call returns", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"for-of over a List a call returns",
+		`import System
 
 mv struct S {
 	mv Map<string, int> m
@@ -200,16 +202,14 @@ pub func main = () {
 	Console.write_line("\\{total} \\{l.length} \\{text} \\{ns}")
 }
 `,
-			"for_of_call_result",
-			"30 4 abc 9\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"for_of_call_result",
+		"30 4 abc 9\n",
+		{ raw: true, js: true },
+	);
 
-	test("for-of over a call that takes a moved List, nested", async () => {
-		await build_and_check_output(
-			`import System
+	batch.test(
+		"for-of over a call that takes a moved List, nested",
+		`import System
 
 func make = (int count, mv out List<int>) {
 	var l = List<int>()
@@ -234,12 +234,10 @@ pub func main = () {
 	Console.write_line("\\{t}")
 }
 `,
-			"for_of_call_result_nested",
-			"4\n",
-			true,
-			{ js: true, audit: true },
-		);
-	});
+		"for_of_call_result_nested",
+		"4\n",
+		{ raw: true, js: true },
+	);
 
 	test("an error in the iterated call is reported once", () => {
 		const parsed = parse_program(`import System

@@ -37,8 +37,13 @@ const execPromise = util.promisify(exec);
 // a link, and macOS's first-launch scan of a fresh binary (~250 ms; a later
 // launch of the same binary is cached by content).
 //
-// If the shared program fails to compile, every test falls back to the
-// ordinary per-test path, so a broken test reports its own error.
+// A test whose code doesn't compile inside the shared program (its errors
+// land in its own lines) is dropped from it and takes the ordinary per-test
+// path, which reports its own error; the rest of the file stays shared. If
+// errors can't be pinned to tests, every test falls back.
+//
+// A whole program (`raw`: its own imports, types and `main`) is nested in
+// its test function, with its `main` called at the end.
 
 type Arch = "aarch64" | "c" | "js";
 const NATIVE: Arch[] = ["aarch64", "c"];
@@ -47,6 +52,7 @@ interface Entry {
 	input: string;
 	name: string;
 	js: boolean;
+	raw: boolean;
 }
 
 interface Built {
@@ -61,16 +67,23 @@ interface Built {
 export interface BatchOptions {
 	/** Also run the test on the JS backend. */
 	js?: boolean;
+	/** `input` is a whole program (imports, declarations and `main`). */
+	raw?: boolean;
 }
+
+/** How many times a shared program is rebuilt without the tests that broke it. */
+const MAX_EXCLUDE_ROUNDS = 6;
 
 export function output_batch(key: string) {
 	const entries: Entry[] = [];
 	const built = new Map<Arch, Promise<Built | undefined>>();
+	// Tests dropped from the shared program (on any backend): they run alone.
+	const excluded = new Set<number>();
 
 	const get_built = (arch: Arch): Promise<Built | undefined> => {
 		let p = built.get(arch);
 		if (!p) {
-			p = build_batch(key, arch, entries).catch((e) => {
+			p = build_batch(key, arch, entries, excluded).catch((e) => {
 				console.warn(`[output_batch] ${key}/${arch} failed to build: ${e?.message ?? e}`);
 				return undefined;
 			});
@@ -89,14 +102,19 @@ export function output_batch(key: string) {
 		): void {
 			const index = entries.length;
 			const js = !!options.js;
-			entries.push({ input, name, js });
+			const raw = !!options.raw;
+			entries.push({ input, name, js, raw });
+			// A `foreign func` must be declared at file scope: nested in the
+			// test's function it compiles but calls the wrong thing (FOLLOWUP
+			// "Nested foreign func compiles but miscalls"), so it runs alone.
+			if (raw && /^foreign\s/m.test(input)) excluded.add(index);
 			test(title, async () => {
 				const arches = js ? [...NATIVE, "js" as Arch] : NATIVE;
 				const programs = await Promise.all(arches.map(get_built));
-				if (programs.some((p) => !p)) {
-					// The shared program didn't build: this test takes the
-					// ordinary per-test path, which reports its own error.
-					await build_and_check_output(input, name, expected, false, { js });
+				if (programs.some((p) => !p) || excluded.has(index)) {
+					// Not in the shared program: this test takes the ordinary
+					// per-test path, which reports its own error.
+					await build_and_check_output(input, name, expected, raw, { js });
 					return;
 				}
 				for (const program of programs) await run_one(program!, index, expected);
@@ -105,27 +123,71 @@ export function output_batch(key: string) {
 	};
 }
 
-/** The shared program's source: one function per test, picked by NOMEN_TEST. */
-function batch_source(entries: Entry[], slots: Map<number, number>): string {
-	const parts = ["import System"];
+const IMPORT_LINE = /^import\s+\S.*$/gm;
+
+/**
+ * The shared program's source: one function per test, picked by NOMEN_TEST.
+ * `lines` maps each test to its line range (1-based, inclusive), so compile
+ * errors can be pinned to the test that caused them.
+ */
+function batch_source(
+	entries: Entry[],
+	slots: Map<number, number>,
+): { source: string; lines: Map<number, [number, number]> } {
 	const indices = [...slots.keys()];
-	for (const i of indices) parts.push(`func __t_${i} = () {\n${entries[i].input}\n}`);
+	// A whole program's imports move to the top of the shared program.
+	const imports = new Set(["import System"]);
+	for (const i of indices) {
+		if (!entries[i].raw) continue;
+		for (const m of entries[i].input.match(IMPORT_LINE) ?? []) imports.add(m.trim());
+	}
+	const parts = [...imports];
+	let line = parts.length + 1;
+	const lines = new Map<number, [number, number]>();
+	for (const i of indices) {
+		const e = entries[i];
+		const body = e.raw ? `${e.input.replace(IMPORT_LINE, "")}\nmain()` : e.input;
+		const text = `func __t_${i} = () {\n${body}\n}`;
+		const count = text.split("\n").length;
+		lines.set(i, [line, line + count - 1]);
+		line += count;
+		parts.push(text);
+	}
 	parts.push(`pub func main = () {`);
 	parts.push(`\tconst which = Env.get("NOMEN_TEST") ?? ""`);
 	parts.push(`\tswitch {`);
 	for (const i of indices) parts.push(`\t\tcase which == "${i}" {\n\t\t\t__t_${i}()\n\t\t}`);
 	parts.push(`\t}`, `}`, ``);
-	return parts.join("\n");
+	return { source: parts.join("\n"), lines };
+}
+
+/** The tests whose lines hold every error, or undefined if any error is outside them. */
+function blame(
+	errors: { line?: number }[],
+	lines: Map<number, [number, number]>,
+): Set<number> | undefined {
+	const culprits = new Set<number>();
+	for (const e of errors) {
+		const hit = [...lines].find(([, [a, b]]) => e.line !== undefined && e.line >= a && e.line <= b);
+		if (!hit) return undefined;
+		culprits.add(hit[0]);
+	}
+	return culprits;
 }
 
 /** Build the shared program for one backend; undefined if it doesn't compile. */
-async function build_batch(key: string, arch: Arch, entries: Entry[]): Promise<Built | undefined> {
+async function build_batch(
+	key: string,
+	arch: Arch,
+	entries: Entry[],
+	excluded: Set<number>,
+): Promise<Built | undefined> {
 	const audit = true;
 	const slots = new Map<number, number>();
 	entries.forEach((e, i) => {
-		if (arch !== "js" || e.js) slots.set(i, i);
+		if ((arch !== "js" || e.js) && !excluded.has(i)) slots.set(i, i);
 	});
-	const source = batch_source(entries, slots);
+	const { source } = batch_source(entries, slots);
 	const folder = path.resolve("test", "out", arch, `_batch_${key}`);
 	fs.mkdirSync(folder, { recursive: true });
 
@@ -142,23 +204,39 @@ async function build_batch(key: string, arch: Arch, entries: Entry[]): Promise<B
 		.update(arch === "js" ? "" : (object_content_hash(arch, audit) ?? ""))
 		.update(fs.existsSync("src/audit_runtime.c") ? fs.readFileSync("src/audit_runtime.c") : "")
 		.digest("hex");
+	// The key file records the cache key and the tests the build dropped.
 	const key_file = path.join(folder, ".batch_key");
-	if (
-		fs.existsSync(run_file) &&
-		fs.existsSync(key_file) &&
-		fs.readFileSync(key_file, "utf8") === cache_key
-	) {
-		return { run, folder, slots };
+	if (fs.existsSync(run_file) && fs.existsSync(key_file)) {
+		const [saved_key, dropped = ""] = fs.readFileSync(key_file, "utf8").split("\n");
+		if (saved_key === cache_key) {
+			for (const i of dropped.split(",").filter(Boolean).map(Number)) {
+				excluded.add(i);
+				slots.delete(i);
+			}
+			return { run, folder, slots };
+		}
 	}
 	fs.rmSync(key_file, { force: true });
+	const dropped = new Set<number>();
 	const save = (built: Built): Built => {
-		fs.writeFileSync(key_file, cache_key);
+		fs.writeFileSync(key_file, `${cache_key}\n${[...dropped].join(",")}`);
 		return built;
 	};
 
-	const parsed = parse_program(source, { arch });
-	if (parsed.errors.length) {
-		throw new Error(`compile errors: ${parsed.errors.map((e) => e.message).join("; ")}`);
+	// Compile; drop the tests whose lines hold the errors and try again.
+	let parsed = parse_program(source, { arch });
+	for (let round = 0; parsed.errors.length; round++) {
+		const { lines } = batch_source(entries, slots);
+		const culprits = round < MAX_EXCLUDE_ROUNDS ? blame(parsed.errors, lines) : undefined;
+		if (!culprits || culprits.size === 0 || culprits.size === slots.size) {
+			throw new Error(`compile errors: ${parsed.errors.map((e) => e.message).join("; ")}`);
+		}
+		for (const i of culprits) {
+			dropped.add(i);
+			excluded.add(i);
+			slots.delete(i);
+		}
+		parsed = parse_program(batch_source(entries, slots).source, { arch });
 	}
 	if (arch === "js") {
 		const result = build(parsed.root, { arch: "js" });

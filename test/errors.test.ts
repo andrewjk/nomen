@@ -105,8 +105,9 @@ var _ = fetch()
 		expect(compile_module(input)).toEqual([]);
 	});
 
-	test("an if/switch/match expression's Result arms are its value, not discards", async () => {
-		const input = `import System
+	batch.test(
+		"an if/switch/match expression's Result arms are its value, not discards",
+		`import System
 
 error FetchError {
 	case notfound
@@ -141,12 +142,11 @@ pub func main = () {
 	show(b)
 	show(c)
 }
-`;
-		await build_and_check_output(input, "errors_result_expression_arms", "1 none 3 ", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"errors_result_expression_arms",
+		"1 none 3 ",
+		{ raw: true, js: true },
+	);
 
 	test("a statement-position if still discards its Result arms", () => {
 		const input = `import System
@@ -2149,12 +2149,13 @@ match failed {
 		"closed\nok\nmissing\npropagated\n",
 	);
 
-	test("a call-scrutinee match reclaims a bound mv-error string payload", async () => {
-		// The scrutinee temp (`_match_val_N`) owns the fail payload's blob;
-		// the arm's `msg` binding only aliases it. The match-end reclaim must
-		// count nested enum-with-data payloads (the mv error inside the
-		// result's fail slot) — the audit run rejects a leak.
-		const input = `
+	// The scrutinee temp (`_match_val_N`) owns the fail payload's blob;
+	// the arm's `msg` binding only aliases it. The match-end reclaim must
+	// count nested enum-with-data payloads (the mv error inside the
+	// result's fail slot) — the audit run rejects a leak.
+	batch.test(
+		"a call-scrutinee match reclaims a bound mv-error string payload",
+		`
 mv error CloseError {
 	case notfound
 	case io(string msg)
@@ -2185,13 +2186,10 @@ func report = (string path) {
 report("/tmp/a")
 report("/gone")
 report("/bad")
-`;
-		await build_and_check_output(
-			input,
-			"errors_call_scrutinee_payload_reclaim",
-			"closed\ngone\nclosed\ndisk on fire\nclosed\n",
-		);
-	});
+`,
+		"errors_call_scrutinee_payload_reclaim",
+		"closed\ngone\nclosed\ndisk on fire\nclosed\n",
+	);
 
 	batch.test(
 		"a statement try reclaims a bound mv-error string payload",
@@ -2226,13 +2224,14 @@ report("/bad")
 		"closed\ngone\nclosed\ndisk on fire\nclosed\n",
 	);
 
-	test("a catch arm yielding its payload keeps the value alive past the match", async () => {
-		// The arm's `msg` binding aliases the scrutinee temp's blob, whose
-		// payloads are freed at match end — the yield must strdup into the
-		// join INSIDE the arm, and the join result must reach the caller with
-		// BOTH halves intact (the aarch64 join reload restored the pointer
-		// but left the length holding a free call's return value).
-		const input = `
+	// The arm's `msg` binding aliases the scrutinee temp's blob, whose
+	// payloads are freed at match end — the yield must strdup into the
+	// join INSIDE the arm, and the join result must reach the caller with
+	// BOTH halves intact (the aarch64 join reload restored the pointer
+	// but left the length holding a free call's return value).
+	batch.test(
+		"a catch arm yielding its payload keeps the value alive past the match",
+		`
 mv error FetchError {
 	case notfound
 	case io(string msg)
@@ -2258,13 +2257,10 @@ func describe = (string path, out string) {
 Console.write("\\{describe("/a")}\\n")
 Console.write("\\{describe("")}\\n")
 Console.write("\\{describe("/bad")}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"errors_catch_yield_string",
-			"body\nmissing\ndisk on fire\n",
-		);
-	});
+`,
+		"errors_catch_yield_string",
+		"body\nmissing\ndisk on fire\n",
+	);
 
 	batch.test(
 		"a nested-match arm yielding a mv-struct field reaches the caller",
@@ -2649,8 +2645,9 @@ pub func main = () {
 });
 
 describe("errors: lifting returns into `T ! E`", () => {
-	test("a generic body lifts a bare error case", async () => {
-		const input = `import System
+	batch.test(
+		"a generic body lifts a bare error case",
+		`import System
 
 error E {
 	case bad
@@ -2666,12 +2663,15 @@ func pick<T> = (T value, bool ok, out T ! E) {
 pub func main = () {
 	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
 }
-`;
-		await build_and_check_output(input, "generic_lift_bare_case", "5 1\n", true);
-	});
+`,
+		"generic_lift_bare_case",
+		"5 1\n",
+		{ raw: true },
+	);
 
-	test("a generic body lifts a qualified error case", async () => {
-		const input = `import System
+	batch.test(
+		"a generic body lifts a qualified error case",
+		`import System
 
 error E {
 	case bad
@@ -2687,12 +2687,15 @@ func pick<T> = (T value, bool ok, out T ! E) {
 pub func main = () {
 	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
 }
-`;
-		await build_and_check_output(input, "generic_lift_qualified_case", "5 1\n", true);
-	});
+`,
+		"generic_lift_qualified_case",
+		"5 1\n",
+		{ raw: true },
+	);
 
-	test("a generic body takes an explicit .fail(.case)", async () => {
-		const input = `import System
+	batch.test(
+		"a generic body takes an explicit .fail(.case)",
+		`import System
 
 error E {
 	case bad
@@ -2708,12 +2711,15 @@ func pick<T> = (T value, bool ok, out T ! E) {
 pub func main = () {
 	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
 }
-`;
-		await build_and_check_output(input, "generic_lift_fail_call", "5 1\n", true);
-	});
+`,
+		"generic_lift_fail_call",
+		"5 1\n",
+		{ raw: true },
+	);
 
-	test("a generic body returns a typed error binding through .fail", async () => {
-		const input = `import System
+	batch.test(
+		"a generic body returns a typed error binding through .fail",
+		`import System
 
 error E {
 	case bad
@@ -2730,12 +2736,15 @@ func pick<T> = (T value, bool ok, out T ! E) {
 pub func main = () {
 	Console.write_line("\\{pick(5, true) !! 0} \\{pick(5, false) !! 1}")
 }
-`;
-		await build_and_check_output(input, "generic_lift_const_err", "5 1\n", true);
-	});
+`,
+		"generic_lift_const_err",
+		"5 1\n",
+		{ raw: true },
+	);
 
-	test("a numeric literal lifts into a wider success type", async () => {
-		const input = `import System
+	batch.test(
+		"a numeric literal lifts into a wider success type",
+		`import System
 
 error E {
 	case bad
@@ -2752,12 +2761,15 @@ func half = (out float ! E) {
 pub func main = () {
 	Console.write_line("\\{five() !! 0} \\{half() !! 1.0}")
 }
-`;
-		await build_and_check_output(input, "result_lift_literal", "5 0.5\n", true);
-	});
+`,
+		"result_lift_literal",
+		"5 0.5\n",
+		{ raw: true },
+	);
 
-	test("an array lifts into an array success type", async () => {
-		const input = `import System
+	batch.test(
+		"an array lifts into an array success type",
+		`import System
 
 error E {
 	case bad
@@ -2775,7 +2787,9 @@ pub func main = () {
 	const b = get(false) !! [0, 0, 0]
 	Console.write_line("\\{a.length} \\{b.length}")
 }
-`;
-		await build_and_check_output(input, "result_lift_array", "2 3\n", true);
-	});
+`,
+		"result_lift_array",
+		"2 3\n",
+		{ raw: true },
+	);
 });

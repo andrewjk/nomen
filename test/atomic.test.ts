@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("atomic");
 
 // STRUCT_PLAN_3 Phase N N4 — Atomic<T>: a lock-free protected slot for
 // 64-bit integer state shared across tasks. A type may be mutated through a
@@ -18,8 +20,9 @@ function check(source: string) {
 }
 
 describe("Atomic: runtime", () => {
-	test("fetch_add through a ref-param borrow across tasks (both backends)", async () => {
-		const input = `
+	batch.test(
+		"fetch_add through a ref-param borrow across tasks (both backends)",
+		`
 import System
 
 var Atomic<int> counter = Atomic<int>()
@@ -35,12 +38,15 @@ pub func main = () {
 	}
 	Console.write_line("\\{counter.load()}")
 }
-`;
-		await build_and_check_output(input, "atomic_ref_borrow_bump", "1\n", true);
-	});
+`,
+		"atomic_ref_borrow_bump",
+		"1\n",
+		{ raw: true },
+	);
 
-	test("load/store/swap round-trip (both backends)", async () => {
-		const input = `
+	batch.test(
+		"load/store/swap round-trip (both backends)",
+		`
 import System
 
 pub func main = () {
@@ -52,12 +58,15 @@ pub func main = () {
 	Console.write_line("\\{old}")
 	Console.write_line("\\{slot.load()}")
 }
-`;
-		await build_and_check_output(input, "atomic_roundtrip", "42\n42\n7\n", true);
-	});
+`,
+		"atomic_roundtrip",
+		"42\n42\n7\n",
+		{ raw: true },
+	);
 
-	test("fetch_add returns the previous value (both backends)", async () => {
-		const input = `
+	batch.test(
+		"fetch_add returns the previous value (both backends)",
+		`
 import System
 
 pub func main = () {
@@ -67,9 +76,11 @@ pub func main = () {
 	Console.write_line("\\{a} \\{b}")
 	Console.write_line("\\{n.load()}")
 }
-`;
-		await build_and_check_output(input, "atomic_fetch_add_prev", "0 5\n8\n", true);
-	});
+`,
+		"atomic_fetch_add_prev",
+		"0 5\n8\n",
+		{ raw: true },
+	);
 });
 
 describe("Atomic: the freeze exempts protected slots", () => {

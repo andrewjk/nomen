@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("array_operators");
+
 describe("array + and *", () => {
-	test("flat arrays build fresh owned copies", async () => {
-		const input = `import System
+	batch.test(
+		"flat arrays build fresh owned copies",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -28,15 +31,15 @@ pub func main = () {
 	const rm = q * 2
 	Console.write(rs.at_or(2, Rec("-")).name + "\\{rm.length}")
 }
-`;
-		await build_and_check_output(input, "array_operators_flat", "3 3 4 2 4 7 5 0 0 zyab q4", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"array_operators_flat",
+		"3 3 4 2 4 7 5 0 0 zyab q4",
+		{ raw: true, js: true },
+	);
 
-	test("nested arrays copy every row", async () => {
-		const input = `import System
+	batch.test(
+		"nested arrays copy every row",
+		`import System
 mv struct Rec {
 	mv string name
 }
@@ -53,15 +56,15 @@ pub func main = () {
 	const u = (t * 2) + t
 	Console.write("\\{u.length} \\{u.at(4).at(1).length} \\{(t * 0).length}")
 }
-`;
-		await build_and_check_output(input, "array_operators_nested", "3 4 4 1 1 dx 6 1 0", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"array_operators_nested",
+		"3 4 4 1 1 dx 6 1 0",
+		{ raw: true, js: true },
+	);
 
-	test("length of an array-returning call", async () => {
-		const input = `import System
+	batch.test(
+		"length of an array-returning call",
+		`import System
 func make = (out Array<int>) {
 	return Array<int>.with(4, 2)
 }
@@ -69,12 +72,11 @@ pub func main = () {
 	var xs = Array<int>.with(1, 5)
 	Console.write_line("\\{make().length} \\{Array<int>.with(1, 3).length} \\{xs.copy().length}")
 }
-`;
-		await build_and_check_output(input, "array_call_length", "2 3 5", true, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"array_call_length",
+		"2 3 5",
+		{ raw: true, js: true },
+	);
 
 	test("operand mismatches are rejected", () => {
 		const errors = (src: string) => parse_with_imports(src).errors.map((e) => e.message);

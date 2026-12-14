@@ -3,14 +3,18 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("cancellation");
 
 describe("cancel_tree", () => {
 	// Cancellation reaches the whole task tree: cancelling a task is seen by the
 	// tasks it started, and by the tasks those started.
 
 	describe("cancellation reaches descendant tasks", () => {
-		test("a nursery timeout reaches a grandchild coroutine", async () => {
-			const input = `import System
+		batch.test(
+			"a nursery timeout reaches a grandchild coroutine",
+			`import System
 
 func leaf = (out int) {
 	var n = 0
@@ -41,17 +45,15 @@ pub func main = () {
 		Console.write_line(line)
 	}
 }
-`;
-			await build_and_check_output(
-				input,
-				"cancel_tree_grandchild",
-				"leaf stopped early\nmiddle cancelled\n",
-				true,
-			);
-		});
+`,
+			"cancel_tree_grandchild",
+			"leaf stopped early\nmiddle cancelled\n",
+			{ raw: true },
+		);
 
-		test("Task.cancel wakes a descendant parked on a channel", async () => {
-			const input = `import System
+		batch.test(
+			"Task.cancel wakes a descendant parked on a channel",
+			`import System
 
 func waiter = (Channel<int> never, Channel<string> log) {
 	match never.receive() {
@@ -84,17 +86,15 @@ pub func main = () {
 		Console.write_line(line)
 	}
 }
-`;
-			await build_and_check_output(
-				input,
-				"cancel_tree_channel",
-				"waiter cancelled\nparent joined\n",
-				true,
-			);
-		});
+`,
+			"cancel_tree_channel",
+			"waiter cancelled\nparent joined\n",
+			{ raw: true },
+		);
 
-		test("a sibling tree is not cancelled", async () => {
-			const input = `import System
+		batch.test(
+			"a sibling tree is not cancelled",
+			`import System
 
 func leaf = (out int) {
 	var n = 0
@@ -117,9 +117,11 @@ pub func main = () {
 		Console.write_line("b \\{b.result() !! 0}")
 	}
 }
-`;
-			await build_and_check_output(input, "cancel_tree_sibling", "b 5\n", true);
-		});
+`,
+			"cancel_tree_sibling",
+			"b 5\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -187,8 +189,9 @@ pub func main = () {
 			});
 		}
 
-		test("a task that checks its cancellation is never reported", async () => {
-			const input = `
+		batch.test(
+			"a task that checks its cancellation is never reported",
+			`
 import System
 
 func polite = (int n, out int) {
@@ -209,9 +212,11 @@ pub func main = () {
 	Time.sleep_ms(400)
 	Console.write_line("stopped")
 }
-`;
-			await build_and_check_output(input, "cancel_watch_polite", "stopped\n", true);
-		});
+`,
+			"cancel_watch_polite",
+			"stopped\n",
+			{ raw: true },
+		);
 	});
 });
 
@@ -222,8 +227,9 @@ describe("io_cancelled", () => {
 	// in them is asked to cancel.
 
 	describe("I/O waits report cancellation", () => {
-		test("a parked accept and a parked read_request fail with cancelled", async () => {
-			const input = `
+		batch.test(
+			"a parked accept and a parked read_request fail with cancelled",
+			`
 import System
 import System::Stream
 
@@ -271,13 +277,10 @@ pub func main = () {
 		client.close()
 	}
 }
-`;
-			await build_and_check_output(
-				input,
-				"io_cancelled",
-				"tcp accept cancelled\nhttp accept cancelled\nread cancelled\n",
-				true,
-			);
-		});
+`,
+			"io_cancelled",
+			"tcp accept cancelled\nhttp accept cancelled\nread cancelled\n",
+			{ raw: true },
+		);
 	});
 });

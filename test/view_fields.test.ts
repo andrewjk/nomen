@@ -4,7 +4,9 @@ import { describe, test, expect } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("view_fields");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -28,9 +30,9 @@ struct Line {
 `;
 
 describe("view struct fields (runtime, both backends)", () => {
-	test("constructor stores a borrowed slice", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"constructor stores a borrowed slice",
+		`
 ${LINE}
 var string doc = "hello world"
 if doc.length == 11 {
@@ -40,14 +42,13 @@ if doc.length == 11 {
 	Console.write(line.text.at(1).to_string())
 }
 `,
-			"view_field_ctor",
-			"5helloe",
-		);
-	});
+		"view_field_ctor",
+		"5helloe",
+	);
 
-	test("defaulted view field (empty literal)", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"defaulted view field (empty literal)",
+		`
 struct Span {
 	var view string text = ""
 	var int start = 0
@@ -60,14 +61,13 @@ if doc.length == 5 {
 	Console.write(s.text.to_string())
 }
 `,
-			"view_field_default",
-			"ell",
-		);
-	});
+		"view_field_default",
+		"ell",
+	);
 
-	test("field reassignment re-points the borrow", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"field reassignment re-points the borrow",
+		`
 ${LINE}
 var string doc = "hello world"
 if doc.length == 11 {
@@ -77,14 +77,13 @@ if doc.length == 11 {
 	Console.write("\\{line.text.length}")
 }
 `,
-			"view_field_reassign",
-			"world5",
-		);
-	});
+		"view_field_reassign",
+		"world5",
+	);
 
-	test("length on a view field", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"length on a view field",
+		`
 ${LINE}
 var string doc = "abcdef"
 if doc.length == 6 {
@@ -92,14 +91,13 @@ if doc.length == 6 {
 	Console.write("\\{line.text.length}")
 }
 `,
-			"view_field_length",
-			"4",
-		);
-	});
+		"view_field_length",
+		"4",
+	);
 
-	test("struct copy copies the borrow", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"struct copy copies the borrow",
+		`
 ${LINE}
 var string doc = "hello"
 if doc.length == 5 {
@@ -110,10 +108,9 @@ if doc.length == 5 {
 	Console.write("\\{b.start}")
 }
 `,
-			"view_field_copy",
-			"ell0",
-		);
-	});
+		"view_field_copy",
+		"ell0",
+	);
 
 	test("pushing a view-carrying struct into a container is rejected", () => {
 		// The container outlives the borrow source; struct stores are call
@@ -131,9 +128,9 @@ pub func main = () {
 		).toBe(true);
 	});
 
-	test("view field alongside an owned string field", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view field alongside an owned string field",
+		`
 mv struct Mixed {
 	var view string borrowed
 	mv string owned
@@ -145,14 +142,13 @@ if doc.length == 6 {
 	Console.write(m.owned.to_string())
 }
 `,
-			"view_field_mixed",
-			"sousource",
-		);
-	});
+		"view_field_mixed",
+		"sousource",
+	);
 
-	test("method returning a self-rooted view field", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"method returning a self-rooted view field",
+		`
 struct Token {
 	var view string src
 
@@ -167,14 +163,13 @@ if doc.length == 3 {
 	Console.write(t.head().to_string())
 }
 `,
-			"view_field_method",
-			"yzyz",
-		);
-	});
+		"view_field_method",
+		"yzyz",
+	);
 
-	test("view int field over an int array", async () => {
-		await build_and_check_output(
-			`
+	batch.test(
+		"view int field over an int array",
+		`
 struct Window {
 	var view int values
 }
@@ -185,10 +180,9 @@ if nums.length == 4 {
 	Console.write("\\{w.values.at(0)}")
 }
 `,
-			"view_field_int",
-			"220",
-		);
-	});
+		"view_field_int",
+		"220",
+	);
 });
 
 // Check-only tests for the borrow semantics (backend-independent): a struct

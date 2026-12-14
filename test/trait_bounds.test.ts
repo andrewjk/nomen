@@ -1,7 +1,6 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import test_error from "./test_error";
 
@@ -15,12 +14,13 @@ const batch = output_batch("trait_bounds");
 // feature; these tests cover the syntax + conformance validation.
 
 describe("trait bounds on struct type params", () => {
-	test("bounded param accepts a conforming type arg and builds", async () => {
-		// A field-less bounded struct instantiates with a conforming type
-		// arg. The bound is validated at monomorphization (`Marker<Dog>()`
-		// triggers the conformance check). Kept field-less to isolate the
-		// bound feature from the separate generic-struct-field-storage path.
-		const input = `
+	// A field-less bounded struct instantiates with a conforming type
+	// arg. The bound is validated at monomorphization (`Marker<Dog>()`
+	// triggers the conformance check). Kept field-less to isolate the
+	// bound feature from the separate generic-struct-field-storage path.
+	batch.test(
+		"bounded param accepts a conforming type arg and builds",
+		`
 trait Named {
 	func id = (self, out int)
 }
@@ -36,9 +36,10 @@ struct Marker<T: Named> {
 
 var Marker<Dog> m = Marker<Dog>()
 Console.write("ok")
-`;
-		await build_and_check_output(input, "trait_bound_ok", "ok");
-	});
+`,
+		"trait_bound_ok",
+		"ok",
+	);
 
 	batch.test(
 		"multiple bounds (`T: A + B`) accept a type conforming to both",
