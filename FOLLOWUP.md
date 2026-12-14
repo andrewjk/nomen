@@ -1381,37 +1381,50 @@ their first character.
 ## aarch64 compile times are still above 0.17.4
 
 bench/compile_nomen.ts, median of 3, against nomen-lang@0.17.4 on the same
-machine (ms, total / check / build):
+machine (ms, total / check / build; the machine was busy, so ±50 ms):
 
 | program          | backend | 0.17.4            | now               |
 | ---------------- | ------- | ----------------- | ----------------- |
-| pidigits         | aarch64 | 1729 / 288 / 1103 | 2130 / 407 / 1518 |
-| pidigits         | C       | 1011 / 278 / 152  | 946 / 382 / 184   |
-| json-serde-typed | aarch64 | 2232 / 362 / 1482 | 2840 / 512 / 2024 |
-| json-serde-typed | C       | 1542 / 398 / 265  | 1395 / 445 / 293  |
-| regex-redux      | aarch64 | 2383 / 474 / 1475 | 2919 / 575 / 2011 |
-| regex-redux      | C       | 1497 / 428 / 199  | 1449 / 587 / 266  |
-| helloworld       | aarch64 | 564 / 143 / 169   | 541 / 223 / 218   |
-| helloworld       | C       | 507 / 145 / 72    | 423 / 222 / 103   |
+| pidigits         | aarch64 | 1776 / 297 / 1134 | 2147 / 361 / 1449 |
+| pidigits         | C       | 908 / 267 / 138   | 947 / 384 / 177   |
+| json-serde-typed | aarch64 | 2242 / 387 / 1452 | 2706 / 465 / 1954 |
+| json-serde-typed | C       | 1438 / 361 / 230  | 1509 / 528 / 309  |
+| regex-redux      | aarch64 | 2349 / 458 / 1472 | 2940 / 594 / 2015 |
+| regex-redux      | C       | 1559 / 457 / 211  | 1306 / 537 / 245  |
+| helloworld       | aarch64 | 552 / 147 / 167   | 440 / 180 / 163   |
+| helloworld       | C       | 494 / 140 / 68    | 353 / 178 / 86    |
 
-C is faster than 0.17.4: clang no longer sees library functions `main`
-can't reach (build_c/prune_c_functions.ts), the literal-realloc path is
-out of line, and the CLI keeps the System library's file scans between
-runs (src/lib.ts, about 0.1 s per compile). The aarch64 companion no
-longer carries the concurrency runtime unless the program uses it, and the
-asm prune drops unused trait tables and constant arrays (helloworld's
-companion 2,600 → 190 lines, its asm 1,100 → 190).
+Done since 0.17.4: clang no longer sees library functions `main` can't
+reach (build_c/prune_c_functions.ts); the literal-realloc path is out of
+line; the CLI keeps the System library's file scans between runs
+(src/lib.ts, about 0.1 s per compile); the aarch64 companion no longer
+carries the concurrency runtime unless the program uses it; the asm prune
+drops unused trait tables and constant arrays; and the CLI, `nomen test`
+and the bench runner skip checking and building the library functions
+nothing live names (check/utils/dead_library.ts, compile_program.ts:
+20–90 ms per compile, least on regex-redux, which uses most of the
+library).
 
 Left:
 
-- Checking is 70–160 ms slower on every program. The linked library grew
-  (helloworld links 30 types, was 25), and every linked method body is
-  checked. Skipping bodies that no live code names saved 35–75 ms in a
-  prototype, but anything the backends call by a name the source never
-  spells would then fail to link, so it needs a fallback first.
-- The aarch64 build is 250–450 ms slower: about 15 passes added since
+- Checking is still 40–170 ms slower. The dead-body skip is by name, so
+  shared method names keep a lot alive: any `append` keeps
+  `StringBuilder.append(float)`, which keeps `float` and its formatter. A
+  skip keyed on receiver types would need the checker's types, so it
+  would have to run during checking rather than before it.
+- The aarch64 build is 300–550 ms slower: about 15 passes added since
   0.17.4 (10–30 ms each), and live code is about 20% larger (regex-redux
   14.9k → 18.2k `.s` lines). The largest costs are still dead float
   values, dead cycle moves and copy coalescing at about 0.1 s each; each
   pass re-parses the lines, so one shared parsed form is the bigger lever.
 - The C prune itself costs about 30 ms per build.
+
+## `append_int renders every digit count` checks one value
+
+test/string_builder_numeric.test.ts registers the `sb_append_int_digit_counts`
+batch program while `values` still holds only `0n`; the `(checks)` test
+that fills in the other 76 values runs later. So the program prints
+`0 -9223372036854775808`, which is also what it expects, and the aarch64
+kernel's digit-count paths (1–20 digits, both signs, a mid-way grow) go
+untested. The committed output.txt files still hold the old full list. Fill
+`values` before `batch.test` is called.
