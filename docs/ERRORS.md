@@ -9,7 +9,7 @@ ergonomic spine around it.
 This is the design + implementation reference. The LANGUAGE CONTRACT — the
 syntax, the checker rules as user-facing errors, and a worked example per
 form — lives in [`SPEC.md`](../SPEC.md) ("Errors" and "Nullable chaining");
-the mirrored `test/spec/errors.test.ts` blocks pin it. This document covers
+the mirrored `test/spec/functions_and_errors.test.ts` blocks pin it. This document covers
 what the forms mean, how they lower, and what was deliberately left out.
 
 Formerly `docs/ERRORS_PLAN.md` (the staged plan; every stage shipped — see

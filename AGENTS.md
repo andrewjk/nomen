@@ -228,8 +228,10 @@ tests/
 
 ### SPEC Coverage Tests (`test/spec/`)
 
-`test/spec/` holds one test file per SPEC.md section, with a test for (almost)
-every fenced code block in `SPEC.md`. These encode the language contract: each
+`test/spec/` groups SPEC.md's sections into a few files by area (one
+`describe` block per section — find a section's block by its name), with a
+test for (almost) every fenced code block in `SPEC.md`. Files are grouped
+rather than one per section because every test file pays a fixed import cost. These encode the language contract: each
 valid example must compile with **no errors**, and each error example must
 produce its documented error.
 
@@ -246,8 +248,8 @@ gap)` comment. When the feature lands, the test turns green automatically —
 
 ### README Coverage Tests (`test/readme/`)
 
-`test/readme/` holds one test file per README.md section, with a test for (almost)
-every fenced code block in `README.md`. These encode the language contract: each
+`test/readme/readme.test.ts` holds one `describe` block per README.md section,
+with a test for (almost) every fenced code block in `README.md`. These encode the language contract: each
 valid example must compile with **no errors**.
 
 - **Keep these in sync with `README.md`.** Whenever a code block in `README.md` is

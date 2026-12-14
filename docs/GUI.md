@@ -1170,7 +1170,7 @@ cannot be verified headlessly, but the **layout math** can:
      types during dependency resolution (the `Control` trait's `Size`/`BoxConstraints`
      references now resolve correctly). Verified by `test/control_trait.test.ts` (runtime
      `Control` dispatch on both backends) and the existing `test/layout.test.ts` /
-     `test/readme/gui.test.ts`.
+     `test/readme/readme.test.ts`.
 7. **End-to-end sample.** ✅ `app/src/main.nm` (the todo app) builds and runs on
    **both** the C/macOS and aarch64 backends using a 2-column `Grid`. (The
    aarch64 path had been silently broken by a >8-param function overflowing the

@@ -2,7 +2,7 @@
 
 Written 2026-10-23. **Implemented 2026-11-07.** Tests:
 `test/field_effects.test.ts`, `test/field_effects_quickfix.test.ts`,
-`test/spec/types.test.ts` ("spec: declared field effects").
+`test/spec/types_and_data.test.ts` ("spec: declared field effects").
 
 **Final syntax (2026-11-07): the keyword was dropped — the set is a bare
 brace group after the parameter name.** Every `mutates { … }` spelling below
