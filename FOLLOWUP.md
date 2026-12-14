@@ -1418,13 +1418,3 @@ Left:
   values, dead cycle moves and copy coalescing at about 0.1 s each; each
   pass re-parses the lines, so one shared parsed form is the bigger lever.
 - The C prune itself costs about 30 ms per build.
-
-## `append_int renders every digit count` checks one value
-
-test/string_builder_numeric.test.ts registers the `sb_append_int_digit_counts`
-batch program while `values` still holds only `0n`; the `(checks)` test
-that fills in the other 76 values runs later. So the program prints
-`0 -9223372036854775808`, which is also what it expects, and the aarch64
-kernel's digit-count paths (1–20 digits, both signs, a mid-way grow) go
-untested. The committed output.txt files still hold the old full list. Fill
-`values` before `batch.test` is called.

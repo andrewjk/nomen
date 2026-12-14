@@ -66,6 +66,13 @@ Console.write(sb.to_string())`,
 	// signs, and a buffer that has to grow mid-way.
 	{
 		const values: bigint[] = [0n];
+		let p = 1n;
+		for (let d = 1; d <= 18; d++) {
+			values.push(p, p * 10n - 1n, -p, -(p * 10n - 1n));
+			p *= 10n;
+		}
+		// 19 digits: 10^18 up to the int64 extremes.
+		values.push(p, -p, 9223372036854775807n, -9223372036854775807n);
 		const lines = values.map((v) => `sb.append_int(${v})\nsb.append_char(' ')`).join("\n");
 		batch.test(
 			"append_int renders every digit count",
@@ -77,15 +84,6 @@ Console.write(sb.to_string())`,
 			"sb_append_int_digit_counts",
 			`${values.map((v) => v.toString()).join(" ")} -9223372036854775808`,
 		);
-		test("append_int renders every digit count (checks)", () => {
-			let p = 1n;
-			for (let d = 1; d <= 18; d++) {
-				values.push(p, p * 10n - 1n, -p, -(p * 10n - 1n));
-				p *= 10n;
-			}
-			// 19 digits: 10^18 up to the int64 extremes.
-			values.push(p, -p, 9223372036854775807n, -9223372036854775807n);
-		});
 	}
 
 	batch.test(
