@@ -1,3 +1,5 @@
+import os from "node:os";
+
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
@@ -15,15 +17,15 @@ export default defineConfig({
 		// Build the single precompiled system.o once before all tests; every
 		// C-backend test links it instead of recompiling System per test.
 		globalSetup: ["./test/system_lib_setup.ts"],
-		// On a fully cold run every test recompiles its (small) user TU and
-		// links the precompiled system object. That work is dominated by
-		// process-spawn/clang/ld latency (each cycle is ~0.6s wall but only
-		// ~0.1s CPU), so the suite is latency-bound, not CPU-bound — running
-		// one worker per logical core keeps the machine busy. A generous
-		// per-test timeout keeps worker-count contention (E-core scheduling,
-		// spawn latency under load) from flaking a fully cold run; the prebuilt
-		// System object keeps each test's actual work small.
-		maxWorkers: 8,
+		// At most 4 workers (NOMEN_TEST_WORKERS overrides). Most output tests
+		// now share one program per file (test/output_batch.ts), so a worker
+		// does real compile work rather than waiting on spawn latency. On an
+		// 8-core Apple Silicon machine (4 performance + 4 efficiency cores,
+		// 16 GB) a cold subset ran in 186 s at 4 workers, 193 s at 5 and 215 s
+		// at 7: the extra workers land on efficiency cores and push the
+		// machine into swap, so every test runs about twice as slowly.
+		maxWorkers:
+			Number(process.env.NOMEN_TEST_WORKERS) || Math.min(4, Math.max(1, os.cpus().length - 1)),
 		// 60s, not the 10s a few test files used to set inline (that was the
 		// whole cold-run flake: `layout_container.test.ts` alone timed out 9
 		// ways on a cold run, and `gui_typedef_collision` / `pidigits` too).
