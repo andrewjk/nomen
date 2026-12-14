@@ -97,8 +97,15 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		// A block-local struct (declared in a function body) gets the same
 		// upfront field typing, so a sibling function checked before it
 		// sees its inferred fields and a return type specialized over it
-		// is sized correctly.
-		resolve_struct_field_types(status, names.structs);
+		// is sized correctly. Selected by emission name, not by
+		// `names.structs`: those are source names, and a struct whose name a
+		// sibling scope shares was relabelled (`run_S`) at gather time. The
+		// declaring function goes on the stack so a field naming a relabelled
+		// sibling resolves to this scope's declaration.
+		const push = node.node_type === "func" && !status.stack.includes(node);
+		if (push) status.stack.push(node);
+		resolve_struct_field_types(status, names.struct_labels, true);
+		if (push) status.stack.pop();
 	}
 	for (const func of names.deferred_returns ?? []) {
 		instantiate_generic_type(func.return_type, status);
@@ -626,6 +633,9 @@ interface BlockNames {
 	deferred_returns?: FunctionNode[] | null;
 	// Non-library struct names gathered here (see type_names_user_struct).
 	user_structs: Set<string>;
+	// The struct nodes gathered here, under their (possibly relabelled)
+	// emission names.
+	struct_labels: Set<string>;
 }
 
 /**
@@ -649,6 +659,7 @@ function gather_structs(block: BlockNode, status: CheckStatus): BlockNames {
 		enums: new Set<string>(),
 		bitsets: new Set<string>(),
 		user_structs: new Set<string>(),
+		struct_labels: new Set<string>(),
 		deferred_returns: [],
 	};
 	gather_declarations(block.statements, block, status, names);
@@ -678,6 +689,7 @@ function gather_declarations(
 					assign_namespace_type_label(struct, block, status);
 					if (!struct.is_library) names.user_structs.add(struct.name);
 					assign_type_label(struct, block, status);
+					names.struct_labels.add(struct.name);
 					struct.scope = status.stack.at(-1) || block;
 					// Methods carry their owner from gather time (not first
 					// check): a call resolved before the struct's own check

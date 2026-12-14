@@ -140,4 +140,50 @@ pub func main = () {
 `;
 		await build_and_check_output(input, "sibling_nested_enums", "error -4\ndone\n", true);
 	});
+
+	// Both functions nest an `S` and an `Outer { mv S inner }`, so both `S`s
+	// are relabelled. The relabelled `Outer.inner` type wasn't resolved before
+	// copy synthesis, so `Outer.copy()` shared `inner` with the original and
+	// its strings were freed twice.
+	test("sibling nested structs copy their nested struct fields", async () => {
+		const input = `
+import System
+
+func first = () {
+	mv struct S {
+		mv string s
+	}
+
+	mv struct Outer {
+		mv S inner
+	}
+
+	const a = Outer(S("a" + "b"))
+	const b = a.copy()
+	Console.write("\\{b.inner.s} ")
+}
+
+func second = () {
+	mv struct S {
+		mv string s
+	}
+
+	mv struct Outer {
+		mv S inner
+		mv string name
+	}
+
+	var t = Outer(S("x" + "y"), "n" + "m")
+	const u = t.copy()
+	t.inner.s = "z"
+	Console.write("\\{u.inner.s}\\{u.name} \\{t.inner.s}")
+}
+
+pub func main = () {
+	first()
+	second()
+}
+`;
+		await build_and_check_output(input, "sibling_nested_struct_copy", "ab xynm z", true);
+	});
 });

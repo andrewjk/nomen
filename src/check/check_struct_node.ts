@@ -31,6 +31,7 @@ import {
 	is_owning_struct_type_requiring_move,
 	type_owns_heap,
 } from "./utils/ownership.ts";
+import { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -721,10 +722,20 @@ function infer_field_type_from_value(
  * its side effects; check_struct_node later skips already-resolved fields, so
  * each field is resolved exactly once.
  */
-export function resolve_struct_field_types(status: CheckStatus, only?: Set<string>) {
+export function resolve_struct_field_types(
+	status: CheckStatus,
+	only?: Set<string>,
+	resolve_names = false,
+) {
 	for (const struct of status.structs) {
 		if (only && !only.has(struct.name)) continue;
 		for (const field of struct.fields) {
+			// A block-local field type naming a relabelled sibling type (`mv S
+			// inner` where `S` became `run_S`) takes the emission name now: the
+			// copy-synthesis pre-pass that follows looks field types up by it.
+			if (resolve_names && field.type.name && !struct.type_params.includes(field.type.name)) {
+				resolve_type_arg_names(field.type, status);
+			}
 			if (field.type.name) continue;
 			if (!field.value) continue;
 			const t = infer_field_type_from_value(field.value, status);
