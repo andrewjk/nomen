@@ -15,6 +15,7 @@ import {
 	is_borrow_accessor_carrier,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
+import { trait_slot } from "../build_common/trait_slots.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import type EnumNode from "../nodes/EnumNode.ts";
@@ -360,7 +361,7 @@ export function free_scoped_declarations(
 					commented = true;
 				}
 				const cast = "(void *(*)(void *))";
-				const traitIndex = status.traits.indexOf(trait);
+				const traitIndex = trait_slot(status, trait);
 				const funcIndex = trait.functions.indexOf(func);
 				status.code += `(${cast}_get_trait_func((void *)&${cname}, ${traitIndex}, ${funcIndex}))(&${cname});\n`;
 			}

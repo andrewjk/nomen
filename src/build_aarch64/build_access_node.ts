@@ -12,6 +12,7 @@ import {
 } from "../build_common/scan_self_string_writes.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { is_float_type } from "../built_in_types.ts";
 import {
@@ -4218,7 +4219,7 @@ function build_access_method(
 		// no-self method is flagged `is_static` (so the instance path skipped
 		// self-loading and args start at x0), but it still must dispatch
 		// through the vtable when the receiver is trait-typed.
-		const trait_index = status.traits.indexOf(trait_target);
+		const trait_index = trait_slot(status, trait_target);
 		const func_index = trait_target.functions.indexOf(trait_func);
 		// Devirtualization (PERF_PLAN item 11): the checker proved this
 		// receiver's binding holds one known conformer that itself defines

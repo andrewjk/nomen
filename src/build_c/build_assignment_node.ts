@@ -28,6 +28,7 @@ import { has_null_chain } from "../build_common/null_chain.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { call_returns_borrow, is_string_borrow } from "../build_common/string_return_analysis.ts";
+import { trait_slot } from "../build_common/trait_slots.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -532,7 +533,7 @@ function build_assignment_inner(
 				}
 				status.code += `(${cast}_get_trait_func((void *)`;
 				build_vtable_target(accessNode.target, status);
-				const traitIndex = status.traits.indexOf(trait);
+				const traitIndex = trait_slot(status, trait);
 				const fieldIndex = trait.functions.length + trait.fields.indexOf(traitField) * 2 + 1;
 				status.code += `, ${traitIndex}, ${fieldIndex}))(`;
 				build_vtable_target(accessNode.target, status);

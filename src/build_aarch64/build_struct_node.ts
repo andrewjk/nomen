@@ -16,6 +16,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
@@ -3550,9 +3551,9 @@ function build_struct_traits(node: StructNode, status: BuildStatus) {
 	// funcs. The trait dispatch site in build_access_node.ts shifts
 	// trait_index by +1 to skip the destroy slot.
 	status.vtable_data += `.quad ${destroy_slot}\n`;
-	for (const t of status.traits) {
-		if (node.traits.includes(t.name)) {
-			status.vtable_data += `.quad _${node.name}_${t.name}_funcs\n`;
+	for (const t of trait_slot_names(status)) {
+		if (node.traits.includes(t)) {
+			status.vtable_data += `.quad _${node.name}_${t}_funcs\n`;
 		} else {
 			status.vtable_data += `.quad 0\n`;
 		}

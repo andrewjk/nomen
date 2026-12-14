@@ -24,6 +24,9 @@ export default class RootNode extends BaseNode implements BlockNode {
 	 * checked for a different target (parse once per target instead).
 	 */
 	checked_arch?: string;
+	/** The linked library's trait names (Library.trait_names): the fixed
+	 *  vtable slots, ahead of the program's own traits. */
+	trait_slot_names?: string[];
 
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);

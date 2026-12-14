@@ -55,6 +55,7 @@ export default function parse(
 	const table = build_file_table(tokens, library, file_path, packages);
 
 	const root = new RootNode();
+	root.trait_slot_names = library?.trait_names;
 
 	const status: ParseStatus = {
 		tokens,
@@ -806,9 +807,7 @@ function resolve_types_with_deps(
 		if (resolved.has(name)) return;
 		resolved.add(name);
 		const entry =
-			library.types.get(name) ??
-			library.functions.get(name) ??
-			library.private_functions.get(name);
+			library.types.get(name) ?? library.functions.get(name) ?? library.private_functions.get(name);
 		if (!entry) {
 			// `name` may be a module-path import rather than a type name. Expand
 			// it to the module's declared types so its source gets pulled in.

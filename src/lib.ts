@@ -35,6 +35,13 @@ export interface Library {
 	 */
 	private_functions: Map<string, LibraryType>;
 	namespaces: Map<string, Set<string>>;
+	/**
+	 * Every trait the library declares, sorted by name, whether or not a
+	 * given program links its file. Trait vtable slots are numbered from
+	 * this list (build_common/trait_slots.ts), so separately compiled
+	 * objects against the same library agree on each library trait's slot.
+	 */
+	trait_names?: string[];
 	// Absolute path of the directory passed to `build_library` (the package
 	// root that owns `source`). Used to tell whether a given file is itself
 	// part of this library, so library files can resolve sibling declarations
@@ -50,6 +57,8 @@ export interface LibraryType {
 	namespace?: string;
 	/** The declaration spells `mv struct`/`mv enum` (see build_library). */
 	is_owning?: boolean;
+	/** The declaration is a `trait`. */
+	is_trait?: boolean;
 }
 
 export function read_library_config(lib_dir: string): LibraryConfig {
@@ -316,6 +325,7 @@ function build_type_map(
 				// monomorphized yet (declares_mv_shallow), so an
 				// unregistered `List<string>` element still classifies as
 				// owning from the template's declaration.
+				is_trait: new RegExp(`(^|\\n)(pub|internal) trait ${name}([\\s<{])`).test(source),
 				is_owning: new RegExp(
 					`(^|\\n)\\s*(pub\\s+)?mv\\s+(struct|enum|error)\\s+${name}([\\s<{])`,
 				).test(source),
@@ -440,6 +450,11 @@ export function build_library(lib_dir: string): Library {
 		}
 	}
 
+	const trait_names = [...types.values()]
+		.filter((t) => t.is_trait)
+		.map((t) => t.name)
+		.sort();
+
 	return {
 		name: config.name,
 		source,
@@ -447,6 +462,7 @@ export function build_library(lib_dir: string): Library {
 		functions,
 		private_functions,
 		namespaces,
+		trait_names,
 		dir: path.resolve(lib_dir),
 	};
 }

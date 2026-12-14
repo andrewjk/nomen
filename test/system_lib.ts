@@ -272,16 +272,6 @@ function canonical_program(gui = false): string {
 		.filter(([, entry]) => gui || !String(entry.path).includes("Controls"))
 		.map(([name]) => name)
 		.filter((name) => !primitives.has(name));
-	// GUI: reference the Controls types first. A trait's vtable slot is its
-	// position in link order, so `Control` must sit where a GUI program puts
-	// it — right after the core traits every program links — not behind the
-	// concurrency/container traits (`Sendable`, `StableIndexable`…) the full
-	// library links first, which a GUI program usually doesn't link at all.
-	if (gui) {
-		const is_gui = (name: string): boolean =>
-			String(lib.types.get(name)?.path).includes("Controls");
-		types.sort((a, b) => Number(is_gui(b)) - Number(is_gui(a)));
-	}
 	const decls = types.map((t) => `\tvar int ${t} = 0`);
 
 	// List/Array handle string elements; the index-buffered containers

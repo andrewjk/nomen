@@ -1098,6 +1098,36 @@ pub func main = () {
 				expect(parsed.errors).toEqual([]);
 			});
 		}
+		// Trait vtable slots are keyed by trait name, not link order: linking
+		// StableList (StableIndexable, SlotStorable, …) shifted `Control`'s
+		// slot in this program but not in the prebuilt GUI System object that
+		// built the Container's vtable, so the dispatch called a null slot.
+		batch.test(
+			"Control dispatch agrees with the System object when more traits link",
+			`
+import System
+import System::Controls
+
+func measured = (Control c, out string) {
+	var BoxConstraints bc = BoxConstraints()
+	bc.max_width = 800
+	bc.max_height = 600
+	var Size s = c.measure(bc)
+	return "\\{s.width}x\\{s.height}"
+}
+
+pub func main = () {
+	var items = StableList<int>()
+	items.push(5)
+	var Container v = VStack(0)
+	v.add(0, 0, 30, 1)
+	Console.write(measured(v) + " \\{items.length}\\n")
+}
+`,
+			"control_slot_by_name",
+			"800x30 1",
+			{ raw: true, timeout: 60000 },
+		);
 	});
 });
 

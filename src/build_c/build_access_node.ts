@@ -20,6 +20,7 @@ import {
 } from "../build_common/scan_self_string_writes.ts";
 import { is_string_borrow } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { is_view_value } from "../build_common/view_value.ts";
 import { is_built_in_type } from "../built_in_types.ts";
@@ -637,7 +638,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				const cast = `(${type}(*)(void *))`;
 				status.code += `(${cast}_get_trait_func((void *)`;
 				build_vtable_target(node.target, status);
-				const trait_index = status.traits.indexOf(trait);
+				const trait_index = trait_slot(status, trait);
 				const field_index = trait.functions.length + trait.fields.indexOf(traitField) * 2;
 				status.code += `, ${trait_index}, ${field_index}))(`;
 				build_vtable_target(node.target, status);
@@ -1257,7 +1258,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				// Struct/trait parameters are passed by pointer, matching how
 				// concrete methods lower them.
 				const trait_func = trait.functions.find((f) => f.name == access_func.name)!;
-				const trait_index = status.traits.indexOf(trait);
+				const trait_index = trait_slot(status, trait);
 				const func_index = trait.functions.indexOf(trait_func);
 				const has_self = trait_func.params.some((p) => p.is_self_param);
 

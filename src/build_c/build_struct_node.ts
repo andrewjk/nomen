@@ -16,6 +16,7 @@ import { box_clone_refs } from "../build_common/raw_refs.ts";
 import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts";
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { array_row_type } from "../check/utils/array_row_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
@@ -814,9 +815,9 @@ function build_struct_traits(node: StructNode, status: BuildStatus) {
 	status.code += `void *_${node.name}_traits[] = {`;
 	status.code += [destroy_slot]
 		.concat(
-			status.traits.map((t) => {
-				if (node.traits.includes(t.name)) {
-					return `&_${node.name}_${t.name}_funcs`;
+			trait_slot_names(status).map((t) => {
+				if (node.traits.includes(t)) {
+					return `&_${node.name}_${t}_funcs`;
 				} else {
 					return "NULL";
 				}
