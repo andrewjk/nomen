@@ -1,22 +1,27 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("graph");
 
 describe("Graph<T> add_node and value", () => {
-	test("add single node and read back", async () => {
-		const input = `
+	batch.test(
+		"add single node and read back",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(42)
 if g.node_count > 0 {
   var int v = g.first()
   Console.write("\\{v}")
 }
-`;
-		await build_and_check_output(input, "graph_add_single", "42");
-	});
+`,
+		"graph_add_single",
+		"42",
+	);
 
-	test("add multiple nodes preserves order", async () => {
-		const input = `
+	batch.test(
+		"add multiple nodes preserves order",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(10)
 g.add_node(20)
@@ -28,12 +33,14 @@ for i of 0 .. g.node_count {
   }
   Console.write("\\{v}")
 }
-`;
-		await build_and_check_output(input, "graph_add_order", "10 20 30");
-	});
+`,
+		"graph_add_order",
+		"10 20 30",
+	);
 
-	test("node_length tracks additions", async () => {
-		const input = `
+	batch.test(
+		"node_length tracks additions",
+		`
 var Graph<int> g = Graph<int>()
 var int n0 = g.node_length()
 g.add_node(1)
@@ -42,20 +49,24 @@ g.add_node(2)
 g.add_node(3)
 var int n3 = g.node_length()
 Console.write("\\{n0} \\{n1} \\{n3}")
-`;
-		await build_and_check_output(input, "graph_node_length", "0 1 3");
-	});
+`,
+		"graph_node_length",
+		"0 1 3",
+	);
 
-	test("empty graph node_length is zero", async () => {
-		const input = `
+	batch.test(
+		"empty graph node_length is zero",
+		`
 var Graph<int> g = Graph<int>()
 Console.write("\\{g.node_length()}")
-`;
-		await build_and_check_output(input, "graph_empty", "0");
-	});
+`,
+		"graph_empty",
+		"0",
+	);
 
-	test("add negative values", async () => {
-		const input = `
+	batch.test(
+		"add negative values",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(-1)
 g.add_node(-100)
@@ -66,14 +77,16 @@ for i of 0 .. g.node_count {
   }
   Console.write("\\{v}")
 }
-`;
-		await build_and_check_output(input, "graph_negative", "-1 -100");
-	});
+`,
+		"graph_negative",
+		"-1 -100",
+	);
 });
 
 describe("Graph<T> edges", () => {
-	test("add single edge and traverse", async () => {
-		const input = `
+	batch.test(
+		"add single edge and traverse",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(1)
 g.add_node(2)
@@ -82,12 +95,14 @@ var int e = g.edges_of(0)
 var int target = g.edge_target(e)
 var int v = g.at(target)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "graph_single_edge", "2");
-	});
+`,
+		"graph_single_edge",
+		"2",
+	);
 
-	test("edge_length tracks edges", async () => {
-		const input = `
+	batch.test(
+		"edge_length tracks edges",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(1)
 g.add_node(2)
@@ -99,22 +114,26 @@ g.add_edge(0, 2)
 g.add_edge(1, 2)
 var int e3 = g.edge_length()
 Console.write("\\{e0} \\{e1} \\{e3}")
-`;
-		await build_and_check_output(input, "graph_edge_length", "0 1 3");
-	});
+`,
+		"graph_edge_length",
+		"0 1 3",
+	);
 
-	test("first_edge of node with no edges is -1", async () => {
-		const input = `
+	batch.test(
+		"first_edge of node with no edges is -1",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(1)
 var int e = g.edges_of(0)
 Console.write("\\{e}")
-`;
-		await build_and_check_output(input, "graph_no_edges", "-1");
-	});
+`,
+		"graph_no_edges",
+		"-1",
+	);
 
-	test("multiple outgoing edges traversed in reverse order", async () => {
-		const input = `
+	batch.test(
+		"multiple outgoing edges traversed in reverse order",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(0)
 g.add_node(10)
@@ -129,14 +148,16 @@ while e != -1 {
   e = g.next_edge(e)
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "graph_multi_edges", "30");
-	});
+`,
+		"graph_multi_edges",
+		"30",
+	);
 });
 
 describe("Graph<T> adjacency traversal", () => {
-	test("walk adjacency list summing values", async () => {
-		const input = `
+	batch.test(
+		"walk adjacency list summing values",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(1)
 g.add_node(2)
@@ -152,12 +173,14 @@ while e != -1 {
   e = g.next_edge(e)
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "graph_walk", "5");
-	});
+`,
+		"graph_walk",
+		"5",
+	);
 
-	test("node with multiple edges to different nodes", async () => {
-		const input = `
+	batch.test(
+		"node with multiple edges to different nodes",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(0)
 g.add_node(100)
@@ -174,12 +197,14 @@ while e != -1 {
   e = g.next_edge(e)
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "graph_three_edges", "600");
-	});
+`,
+		"graph_three_edges",
+		"600",
+	);
 
-	test("disconnected nodes have no edges", async () => {
-		const input = `
+	batch.test(
+		"disconnected nodes have no edges",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(1)
 g.add_node(2)
@@ -188,12 +213,14 @@ var int e0 = g.edges_of(0)
 var int e1 = g.edges_of(1)
 var int e2 = g.edges_of(2)
 Console.write("\\{e0} \\{e1} \\{e2}")
-`;
-		await build_and_check_output(input, "graph_disconnected", "-1 -1 -1");
-	});
+`,
+		"graph_disconnected",
+		"-1 -1 -1",
+	);
 
-	test("chain of edges via node-by-node traversal", async () => {
-		const input = `
+	batch.test(
+		"chain of edges via node-by-node traversal",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(1)
 g.add_node(2)
@@ -214,14 +241,16 @@ while e != -1 {
   e = g.next_edge(e)
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "graph_chain", "5");
-	});
+`,
+		"graph_chain",
+		"5",
+	);
 });
 
 describe("Graph<struct> (size-aware primitives)", () => {
-	test("store and retrieve multi-word struct node values", async () => {
-		const input = `
+	batch.test(
+		"store and retrieve multi-word struct node values",
+		`
 struct Point {
   var int x
   var int y
@@ -244,7 +273,8 @@ while e != -1 {
   e = g.next_edge(e)
 }
 Console.write("\\{sum_x} \\{sum_y}")
-`;
-		await build_and_check_output(input, "graph_struct", "8 10");
-	});
+`,
+		"graph_struct",
+		"8 10",
+	);
 });

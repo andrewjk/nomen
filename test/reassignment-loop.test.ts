@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("reassignment_loop");
 
 // Regression coverage for class/string reassignment inside a loop across the
 // different codegen paths. The constructor path was fixed (anchor in the
@@ -8,8 +10,9 @@ import build_and_check_output from "./build_and_check_output";
 // the live value across iterations with a balanced audit count.
 
 describe("reassignment paths inside a loop", () => {
-	test("heap-returning factory function", async () => {
-		const input = `
+	batch.test(
+		"heap-returning factory function",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 func mk = (int n, out Holder) {
@@ -22,12 +25,14 @@ while i <= 5 {
     i = i + 1
 }
 Console.write("\\{h.c.v}\\n")
-`;
-		await build_and_check_output(input, "loop_reassign_factory", "5\n");
-	});
+`,
+		"loop_reassign_factory",
+		"5\n",
+	);
 
-	test("ref param reassigned by a function called in a loop", async () => {
-		const input = `
+	batch.test(
+		"ref param reassigned by a function called in a loop",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 func replace = (ref Holder h, int n) {
@@ -40,12 +45,14 @@ while i <= 5 {
     i = i + 1
 }
 Console.write("\\{h.c.v}\\n")
-`;
-		await build_and_check_output(input, "loop_reassign_refparam", "5\n");
-	});
+`,
+		"loop_reassign_refparam",
+		"5\n",
+	);
 
-	test("ref param reassignment outside a loop reclaims the old instance", async () => {
-		const input = `
+	batch.test(
+		"ref param reassignment outside a loop reclaims the old instance",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 func replace = (ref Holder h, int n) {
@@ -54,12 +61,14 @@ func replace = (ref Holder h, int n) {
 var Holder h = Holder(mv Box(0))
 replace(ref h, 7)
 Console.write("\\{h.c.v}\\n")
-`;
-		await build_and_check_output(input, "refparam_reassign_nonloop", "7\n");
-	});
+`,
+		"refparam_reassign_nonloop",
+		"7\n",
+	);
 
-	test("string reassignment in a loop", async () => {
-		const input = `
+	batch.test(
+		"string reassignment in a loop",
+		`
 var string s = "start"
 var int i = 1
 while i <= 3 {
@@ -67,12 +76,14 @@ while i <= 3 {
     i = i + 1
 }
 Console.write("\\{s}\\n")
-`;
-		await build_and_check_output(input, "loop_reassign_string", "iter3\n");
-	});
+`,
+		"loop_reassign_string",
+		"iter3\n",
+	);
 
-	test("constructor reassignment in a nested if inside a loop", async () => {
-		const input = `
+	batch.test(
+		"constructor reassignment in a nested if inside a loop",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 var Holder h = Holder(mv Box(0))
@@ -84,7 +95,8 @@ while i <= 5 {
     i = i + 1
 }
 Console.write("\\{h.c.v}\\n")
-`;
-		await build_and_check_output(input, "loop_reassign_nested_if", "5\n");
-	});
+`,
+		"loop_reassign_nested_if",
+		"5\n",
+	);
 });

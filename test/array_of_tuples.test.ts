@@ -1,8 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_main } from "./spec/_helpers";
+
+const batch = output_batch("array_of_tuples");
 
 /**
  * Bracket-aggregate composition: arrays of tuples, the nested-raw-array
@@ -80,55 +82,67 @@ describe("array of tuples", () => {
 		).toBe(true);
 	});
 
-	test("run: owning-element construction and field reads", async () => {
-		const input = `
+	batch.test(
+		"run: owning-element construction and field reads",
+		`
 var [int, string][] pairs = [[1, "a"], [2, "b"]]
 Console.write("\\{pairs.at(0)._0} \\{pairs.at(1)._1}")
-`;
-		await build_and_check_output(input, "array_of_tuples_owning", "1 b");
-	});
+`,
+		"array_of_tuples_owning",
+		"1 b",
+	);
 
-	test("run: inferred owning-element array", async () => {
-		const input = `
+	batch.test(
+		"run: inferred owning-element array",
+		`
 var pairs = [[1, "a"], [2, "b"]]
 Console.write("\\{pairs.at(1)._0} \\{pairs.at(0)._1}")
-`;
-		await build_and_check_output(input, "array_of_tuples_owning_infer", "2 a");
-	});
+`,
+		"array_of_tuples_owning_infer",
+		"2 a",
+	);
 
-	test("run: copying an owning element out", async () => {
-		const input = `
+	batch.test(
+		"run: copying an owning element out",
+		`
 var [int, string][] pairs = [[1, "a"]]
 var e = pairs.at(0)
 Console.write("\\{e._0} \\{e._1} \\{pairs.at(0)._1}")
-`;
-		await build_and_check_output(input, "array_of_tuples_owning_copyout", "1 a a");
-	});
+`,
+		"array_of_tuples_owning_copyout",
+		"1 a a",
+	);
 
-	test("run: index and read tuple fields", async () => {
-		const input = `
+	batch.test(
+		"run: index and read tuple fields",
+		`
 var [int, bool][] flags = [[1, true], [2, false]]
 Console.write("\\{flags.at(1)._0} \\{flags.at(1)._1}")
-`;
-		await build_and_check_output(input, "array_of_tuples_read", "2 false");
-	});
+`,
+		"array_of_tuples_read",
+		"2 false",
+	);
 
-	test("run: inferred array of tuples", async () => {
-		const input = `
+	batch.test(
+		"run: inferred array of tuples",
+		`
 var flags = [[1, true], [2, false]]
 Console.write("\\{flags.at(0)._1}")
-`;
-		await build_and_check_output(input, "array_of_tuples_inferred", "true");
-	});
+`,
+		"array_of_tuples_inferred",
+		"true",
+	);
 
-	test("run: destructure an element", async () => {
-		const input = `
+	batch.test(
+		"run: destructure an element",
+		`
 var [int, bool][] flags = [[1, true], [2, false]]
 var [n, b] = flags.at(1)
 Console.write("\\{n} \\{b}")
-`;
-		await build_and_check_output(input, "array_of_tuples_destructure", "2 false");
-	});
+`,
+		"array_of_tuples_destructure",
+		"2 false",
+	);
 });
 
 describe("nested raw arrays", () => {

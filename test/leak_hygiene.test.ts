@@ -5,7 +5,9 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import { run_test_file } from "../cli/src/test.ts";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("leak_hygiene");
 
 // Ownership-hygiene regressions: every shape here used to leak under
 // --audit (build_and_check_output/run_test_file fail on any LEAK line).
@@ -19,19 +21,22 @@ describe("ownership: chained receiver temps", () => {
 	// the spilled receiver pair (frees_string_receiver). Before both fixes the
 	// temp leaked on every chained call (the allmark sanitizer's per-node
 	// tag/attribute checks made this ~44k allocations per suite run).
-	test("string method on a call-result receiver is freed", async () => {
-		const input = `
+	batch.test(
+		"string method on a call-result receiver is freed",
+		`
 func make_string = (out string) {
 	return "HELLO"
 }
 var string name = make_string().to_lowercase()
 Console.write_line(name)
-`;
-		await build_and_check_output(input, "chained_receiver_temp", "hello\n");
-	});
+`,
+		"chained_receiver_temp",
+		"hello\n",
+	);
 
-	test("string method on an accessor-temp receiver is freed", async () => {
-		const input = `
+	batch.test(
+		"string method on an accessor-temp receiver is freed",
+		`
 func make_list = (out List<string>) {
 	var list = List<string>()
 	list.push("HELLO")
@@ -40,9 +45,10 @@ func make_list = (out List<string>) {
 var list = make_list()
 var string name = list.at_or_panic(0).to_lowercase()
 Console.write_line(name)
-`;
-		await build_and_check_output(input, "chained_access_receiver_temp", "hello\n");
-	});
+`,
+		"chained_access_receiver_temp",
+		"hello\n",
+	);
 });
 
 describe("ownership: scope-exit cleanup with class anchors", () => {
@@ -52,8 +58,9 @@ describe("ownership: scope-exit cleanup with class anchors", () => {
 	// literal (and its owned string elements) in that scope. The no-anchor
 	// walk always had the arm, so the leak only fired when a class local
 	// shared the scope with an array literal.
-	test("array literal temp frees in a scope with a class anchor", async () => {
-		const input = `
+	batch.test(
+		"array literal temp frees in a scope with a class anchor",
+		`
 mv struct Holder {
 	mv items = List<string>()
 }
@@ -65,9 +72,10 @@ func count_of = (Array<string> names, out int) {
 var h = Holder()
 var count = count_of(["a", "b", "c"])
 Console.write_line(count.to_string())
-`;
-		await build_and_check_output(input, "anchor_scope_array_literal", "3\n");
-	});
+`,
+		"anchor_scope_array_literal",
+		"3\n",
+	);
 });
 
 describe("ownership: heap array temp on the return path", () => {

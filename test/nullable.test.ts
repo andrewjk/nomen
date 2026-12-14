@@ -3,7 +3,10 @@ import { expect, describe, test } from "vite-plus/test";
 import build from "../src/build";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("nullable");
 
 describe("nullable parse errors", () => {
 	test("null assigned to non-nullable type", () => {
@@ -59,13 +62,15 @@ Console.write("\\{x}")
 });
 
 describe("nullable valid usage", () => {
-	test("nullable variable with non-null value works", async () => {
-		const input = `
+	batch.test(
+		"nullable variable with non-null value works",
+		`
 var int? x = 5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "nullable_non_null", "5");
-	});
+`,
+		"nullable_non_null",
+		"5",
+	);
 
 	test("nullable variable declared without value", () => {
 		const input = `
@@ -76,60 +81,71 @@ Console.write("ok")
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("nullable == null comparison", async () => {
-		const input = `
+	batch.test(
+		"nullable == null comparison",
+		`
 var int? x = null
 if x == null {
     Console.write("is null")
 }
-`;
-		await build_and_check_output(input, "nullable_eq_null", "is null");
-	});
+`,
+		"nullable_eq_null",
+		"is null",
+	);
 
-	test("null == nullable comparison", async () => {
-		const input = `
+	batch.test(
+		"null == nullable comparison",
+		`
 var int? x = null
 if null == x {
     Console.write("is null")
 }
-`;
-		await build_and_check_output(input, "null_eq_nullable", "is null");
-	});
+`,
+		"null_eq_nullable",
+		"is null",
+	);
 
-	test("null != nullable comparison", async () => {
-		const input = `
+	batch.test(
+		"null != nullable comparison",
+		`
 var int? x = 5
 if null != x {
     Console.write("\\{x}")
 }
-`;
-		await build_and_check_output(input, "null_neq_nullable", "5");
-	});
+`,
+		"null_neq_nullable",
+		"5",
+	);
 
-	test("nullable variable usable after != null check", async () => {
-		const input = `
+	batch.test(
+		"nullable variable usable after != null check",
+		`
 var int? x = 5
 if x != null {
     Console.write("\\{x}")
 }
-`;
-		await build_and_check_output(input, "nullable_narrowed_neq", "5");
-	});
+`,
+		"nullable_narrowed_neq",
+		"5",
+	);
 
-	test("nullable variable usable in else after == null check", async () => {
-		const input = `
+	batch.test(
+		"nullable variable usable in else after == null check",
+		`
 var int? x = 5
 if x == null {
     Console.write("null")
 } else {
     Console.write("\\{x}")
 }
-`;
-		await build_and_check_output(input, "nullable_narrowed_eq_else", "5");
-	});
+`,
+		"nullable_narrowed_eq_else",
+		"5",
+	);
 
-	test("null-valued variable usable after != null check", async () => {
-		const input = `
+	batch.test(
+		"null-valued variable usable after != null check",
+		`
 func getVal = (out int?) {
     return 10
 }
@@ -137,60 +153,71 @@ var int? x = getVal()
 if x != null {
     Console.write("\\{x}")
 }
-`;
-		await build_and_check_output(input, "nullable_narrowed_func", "10");
-	});
+`,
+		"nullable_narrowed_func",
+		"10",
+	);
 });
 
 describe("null coalescing ??", () => {
-	test("?? with null value returns default", async () => {
-		const input = `
+	batch.test(
+		"?? with null value returns default",
+		`
 var int? x = null
 var int y = x ?? 42
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "coalesce_null", "42");
-	});
+`,
+		"coalesce_null",
+		"42",
+	);
 
-	test("?? with non-null value returns value", async () => {
-		const input = `
+	batch.test(
+		"?? with non-null value returns value",
+		`
 var int? x = 5
 var int y = x ?? 42
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "coalesce_non_null", "5");
-	});
+`,
+		"coalesce_non_null",
+		"5",
+	);
 
-	test("?? with function returning null", async () => {
-		const input = `
+	batch.test(
+		"?? with function returning null",
+		`
 func deepThought = (out int?) {
     return null
 }
 var int answer = deepThought() ?? 42
 Console.write("\\{answer}")
-`;
-		await build_and_check_output(input, "coalesce_func_null", "42");
-	});
+`,
+		"coalesce_func_null",
+		"42",
+	);
 
-	test("?? with function returning value", async () => {
-		const input = `
+	batch.test(
+		"?? with function returning value",
+		`
 func deepThought = (out int?) {
     return 7
 }
 var int answer = deepThought() ?? 42
 Console.write("\\{answer}")
-`;
-		await build_and_check_output(input, "coalesce_func_val", "7");
-	});
+`,
+		"coalesce_func_val",
+		"7",
+	);
 
-	test("?? result is non-nullable", async () => {
-		const input = `
+	batch.test(
+		"?? result is non-nullable",
+		`
 var int? x = null
 var int y = x ?? 10
 Console.write("\\{y + 1}")
-`;
-		await build_and_check_output(input, "coalesce_non_nullable", "11");
-	});
+`,
+		"coalesce_non_nullable",
+		"11",
+	);
 });
 
 describe("nullable function parameters", () => {
@@ -375,8 +402,9 @@ if s != null {
 		expect(result.code).toContain("nomen_string s = {0, 0};");
 	});
 
-	test("var string? s = null then branch on nullness", async () => {
-		const input = `
+	batch.test(
+		"var string? s = null then branch on nullness",
+		`
 func test = () {
 	var string? s = null
 	if s != null {
@@ -386,12 +414,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_string_decl_null", "null");
-	});
+`,
+		"nullable_string_decl_null",
+		"null",
+	);
 
-	test("reassign nullable string to null zeroes the pair", async () => {
-		const input = `
+	batch.test(
+		"reassign nullable string to null zeroes the pair",
+		`
 func test = () {
 	var string? s = "x"
 	Console.write_line(s)
@@ -401,12 +431,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_string_reassign_null", "x\ncleared");
-	});
+`,
+		"nullable_string_reassign_null",
+		"x\ncleared",
+	);
 
-	test("null → value → null cycle reclaims cleanly (audit)", async () => {
-		const input = `
+	batch.test(
+		"null → value → null cycle reclaims cleanly (audit)",
+		`
 func test = () {
 	var string? s = null
 	s = "x"
@@ -417,9 +449,10 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_string_cycle", "x\ncleared");
-	});
+`,
+		"nullable_string_cycle",
+		"x\ncleared",
+	);
 
 	test("nullable string field default / store emits the zero pair on C", () => {
 		const input = `
@@ -447,8 +480,9 @@ test()
 });
 
 describe("nullable strings — null as an argument / field default (both backends)", () => {
-	test("null into string? ctor param (required field)", async () => {
-		const input = `
+	batch.test(
+		"null into string? ctor param (required field)",
+		`
 mv struct Holder {
 	mv string? tag
 }
@@ -461,12 +495,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_string_arg_ctor", "null");
-	});
+`,
+		"nullable_string_arg_ctor",
+		"null",
+	);
 
-	test("null into string? plain function param", async () => {
-		const input = `
+	batch.test(
+		"null into string? plain function param",
+		`
 func use = (string? s) {
 	if s == null {
 		Console.write_line("none")
@@ -475,12 +511,14 @@ func use = (string? s) {
 	}
 }
 use(null)
-`;
-		await build_and_check_output(input, "nullable_string_arg_fn", "none");
-	});
+`,
+		"nullable_string_arg_fn",
+		"none",
+	);
 
-	test("null into string? method param", async () => {
-		const input = `
+	batch.test(
+		"null into string? method param",
+		`
 mv struct Box {
 	var int v
 	func touch = (ref self, string? s) {
@@ -495,24 +533,28 @@ func test = () {
 	Console.write_line("\\{b.v}")
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_string_arg_method", "7");
-	});
+`,
+		"nullable_string_arg_method",
+		"7",
+	);
 
-	test("null into string? param alongside other args", async () => {
-		const input = `
+	batch.test(
+		"null into string? param alongside other args",
+		`
 func use = (int n, string? s, int m) {
 	if s == null {
 		Console.write_line("\\{n + m}")
 	}
 }
 use(3, null, 4)
-`;
-		await build_and_check_output(input, "nullable_string_arg_mixed", "7");
-	});
+`,
+		"nullable_string_arg_mixed",
+		"7",
+	);
 
-	test("null into value struct string? ctor param", async () => {
-		const input = `
+	batch.test(
+		"null into value struct string? ctor param",
+		`
 mv struct S {
 	mv string? tag
 }
@@ -523,12 +565,14 @@ func test = () {
 	}
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_string_arg_vstruct", "snull");
-	});
+`,
+		"nullable_string_arg_vstruct",
+		"snull",
+	);
 
-	test("null arg freed without leak (audit)", async () => {
-		const input = `
+	batch.test(
+		"null arg freed without leak (audit)",
+		`
 func use = (string? s) {
 	if s == null {
 		Console.write_line("none")
@@ -539,12 +583,14 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "nullable_string_arg_leak", "none\ndone");
-	});
+`,
+		"nullable_string_arg_leak",
+		"none\ndone",
+	);
 
-	test("defaulted nullable string field zeroes the pair (class + value struct)", async () => {
-		const input = `
+	batch.test(
+		"defaulted nullable string field zeroes the pair (class + value struct)",
+		`
 mv struct Holder {
 	mv string? tag = null
 }
@@ -569,13 +615,10 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(
-			input,
-			"nullable_string_field_default",
-			"null\nx\ncleared\nsnull\ndone",
-		);
-	});
+`,
+		"nullable_string_field_default",
+		"null\nx\ncleared\nsnull\ndone",
+	);
 });
 
 describe("nullable classes — declaration and codegen", () => {
@@ -593,8 +636,9 @@ Console.write("ok")
 		expect(result.code).not.toContain("adr x0, null");
 	});
 
-	test("var Box? a = null then if a != null / else branch", async () => {
-		const input = `
+	batch.test(
+		"var Box? a = null then if a != null / else branch",
+		`
 mv struct Box {
     var int v
 }
@@ -604,12 +648,14 @@ if a != null {
 } else {
     Console.write("null")
 }
-`;
-		await build_and_check_output(input, "nullable_class_branch_null", "null");
-	});
+`,
+		"nullable_class_branch_null",
+		"null",
+	);
 
-	test("var Box? a = Box(5) then if a != null branch", async () => {
-		const input = `
+	batch.test(
+		"var Box? a = Box(5) then if a != null branch",
+		`
 mv struct Box {
     var int v
 }
@@ -619,9 +665,10 @@ if a != null {
 } else {
     Console.write("null")
 }
-`;
-		await build_and_check_output(input, "nullable_class_branch_non", "non");
-	});
+`,
+		"nullable_class_branch_non",
+		"non",
+	);
 
 	test("nullable class with destroy reading self, freed when null", async () => {
 		const input = `
@@ -659,8 +706,9 @@ Console.write("done")
 		await build_and_check_output(input, "nullable_class_destroy_non", "5\ndone");
 	});
 
-	test("nullable class mv a class field, reclaimed at scope exit", async () => {
-		const input = `
+	batch.test(
+		"nullable class mv a class field, reclaimed at scope exit",
+		`
 mv struct Box {
     var int v
 }
@@ -672,12 +720,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_class_owning_field", "done");
-	});
+`,
+		"nullable_class_owning_field",
+		"done",
+	);
 
-	test("reassign nullable var: h = Box(...) then h = null", async () => {
-		const input = `
+	batch.test(
+		"reassign nullable var: h = Box(...) then h = null",
+		`
 mv struct Box {
     var int v
 }
@@ -687,9 +737,10 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_class_reassign_null", "done");
-	});
+`,
+		"nullable_class_reassign_null",
+		"done",
+	);
 });
 
 describe("nullable classes — function parameters", () => {
@@ -749,8 +800,9 @@ func take = (Box? x) {
 });
 
 describe("nullable classes — memory reclamation", () => {
-	test("reassign nullable var with non-null value frees old instance", async () => {
-		const input = `
+	batch.test(
+		"reassign nullable var with non-null value frees old instance",
+		`
 mv struct Box {
     var int v
 }
@@ -761,12 +813,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_reassign_chain", "done");
-	});
+`,
+		"nullable_reassign_chain",
+		"done",
+	);
 
-	test("nullable var: null then assign then null then assign", async () => {
-		const input = `
+	batch.test(
+		"nullable var: null then assign then null then assign",
+		`
 mv struct Box {
     var int v
 }
@@ -780,12 +834,14 @@ func test = () {
     }
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_null_assign_cycle", "2");
-	});
+`,
+		"nullable_null_assign_cycle",
+		"2",
+	);
 
-	test("return nullable class from function — caller frees", async () => {
-		const input = `
+	batch.test(
+		"return nullable class from function — caller frees",
+		`
 mv struct Box {
     var int v
 }
@@ -797,12 +853,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_return_from_func", "done");
-	});
+`,
+		"nullable_return_from_func",
+		"done",
+	);
 
-	test("nullable class in a loop — each iteration frees", async () => {
-		const input = `
+	batch.test(
+		"nullable class in a loop — each iteration frees",
+		`
 mv struct Box {
     var int v
 }
@@ -816,12 +874,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_loop_reclaim", "done");
-	});
+`,
+		"nullable_loop_reclaim",
+		"done",
+	);
 
-	test("nullable class mv class field, reassigned to null frees field", async () => {
-		const input = `
+	batch.test(
+		"nullable class mv class field, reassigned to null frees field",
+		`
 mv struct Box {
     var int v
 }
@@ -836,12 +896,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_field_owner_reassign", "done");
-	});
+`,
+		"nullable_field_owner_reassign",
+		"done",
+	);
 
-	test("pass non-null nullable var to mv param — freed exactly once", async () => {
-		const input = `
+	batch.test(
+		"pass non-null nullable var to mv param — freed exactly once",
+		`
 mv struct Box {
     var int v
 }
@@ -856,12 +918,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_mov_nonnull", "5\ndone");
-	});
+`,
+		"nullable_mov_nonnull",
+		"5\ndone",
+	);
 
-	test("pass null nullable var to mv param — no free, no crash", async () => {
-		const input = `
+	batch.test(
+		"pass null nullable var to mv param — no free, no crash",
+		`
 mv struct Box {
     var int v
 }
@@ -876,16 +940,18 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_mov_null", "null\ndone");
-	});
+`,
+		"nullable_mov_null",
+		"null\ndone",
+	);
 
 	// SKIP: the nullable-fn capture path drops a nested value-struct destroy
 	// (capture_destroys discards its recursion's return); fixing it broadly
 	// double-frees the nullable-container case (nullable_struct_members).
 	// See FOLLOWUP.md "capture_destroys nested recursion".
-	test("nullable class with destroy mv class field, freed when non-null", async () => {
-		const input = `
+	batch.test(
+		"nullable class with destroy mv class field, freed when non-null",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -900,12 +966,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_owner_destroy_non", "box 7\ndone");
-	});
+`,
+		"nullable_owner_destroy_non",
+		"box 7\ndone",
+	);
 
-	test("nullable class returned from function and reassigned", async () => {
-		const input = `
+	batch.test(
+		"nullable class returned from function and reassigned",
+		`
 mv struct Box {
     var int v
 }
@@ -919,14 +987,16 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_returned_reassigned", "done");
-	});
+`,
+		"nullable_returned_reassigned",
+		"done",
+	);
 });
 
 describe("nullable classes — mv semantics and fields", () => {
-	test("mv nullable var then reassign null — no double free", async () => {
-		const input = `
+	batch.test(
+		"mv nullable var then reassign null — no double free",
+		`
 mv struct Box {
     var int v
 }
@@ -939,12 +1009,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_mov_then_null", "done");
-	});
+`,
+		"nullable_mov_then_null",
+		"done",
+	);
 
-	test("mv nullable var then reassign new value — no double free", async () => {
-		const input = `
+	batch.test(
+		"mv nullable var then reassign new value — no double free",
+		`
 mv struct Box {
     var int v
 }
@@ -957,12 +1029,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_mov_then_new", "done");
-	});
+`,
+		"nullable_mov_then_new",
+		"done",
+	);
 
-	test("nullable class field (mv) freed at scope exit when null", async () => {
-		const input = `
+	batch.test(
+		"nullable class field (mv) freed at scope exit when null",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -977,17 +1051,19 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_field_null", "done");
-	});
+`,
+		"nullable_field_null",
+		"done",
+	);
 
 	// SKIP (aarch64): the scope-exit cleanup for a mv struct with a
 	// nullable mv field double-fires the field's destroy (an unguarded
 	// call against the construction temp plus the flag-guarded one). Latent
 	// pre-existing gap — the old `mv`-keyword check error masked it. See
 	// FOLLOWUP.md "aarch64 nullable-field mv-struct destroy double-fire".
-	test("nullable class field (mv) freed at scope exit when non-null", async () => {
-		const input = `
+	batch.test(
+		"nullable class field (mv) freed at scope exit when non-null",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -1002,12 +1078,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_field_val", "box 7\ndone");
-	});
+`,
+		"nullable_field_val",
+		"box 7\ndone",
+	);
 
-	test("nullable class with destroy in a loop — destroy runs each iteration", async () => {
-		const input = `
+	batch.test(
+		"nullable class with destroy in a loop — destroy runs each iteration",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -1024,12 +1102,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_destroy_loop", "d0\nd1\nd2\ndone");
-	});
+`,
+		"nullable_destroy_loop",
+		"d0\nd1\nd2\ndone",
+	);
 
-	test("?? coalescing on nullable class returns fallback when null", async () => {
-		const input = `
+	batch.test(
+		"?? coalescing on nullable class returns fallback when null",
+		`
 mv struct Box {
     var int v
 }
@@ -1041,14 +1121,16 @@ func test = () {
     Console.write_line("\\{a.v}")
 }
 test()
-`;
-		await build_and_check_output(input, "nullable_coalesce_class", "99\n");
-	});
+`,
+		"nullable_coalesce_class",
+		"99\n",
+	);
 });
 
 describe("nullable class field assignment", () => {
-	test("nullable field assigned null→value — destroy runs at scope exit", async () => {
-		const input = `
+	batch.test(
+		"nullable field assigned null→value — destroy runs at scope exit",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -1064,12 +1146,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_field_null_to_val", "5\ndone");
-	});
+`,
+		"nullable_field_null_to_val",
+		"5\ndone",
+	);
 
-	test("nullable field assigned value→null — old instance destroyed", async () => {
-		const input = `
+	batch.test(
+		"nullable field assigned value→null — old instance destroyed",
+		`
 mv struct Box {
     var int v
     func #destroy = (ref self) {
@@ -1085,9 +1169,10 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "nullable_field_val_to_null", "5\ndone");
-	});
+`,
+		"nullable_field_val_to_null",
+		"5\ndone",
+	);
 });
 
 describe("nullable base member access (null tracking)", () => {
@@ -1102,18 +1187,21 @@ Console.write_line(o.inner.value.to_string())
 		expect(parsed.errors.some((e) => e.message.includes("'o.inner' may be null"))).toBe(true);
 	});
 
-	test("member access through a non-null-initialized nullable field is allowed", async () => {
-		const input = `
+	batch.test(
+		"member access through a non-null-initialized nullable field is allowed",
+		`
 mv struct Inner { var int value }
 mv struct Outer { mv Inner? inner }
 var Outer o = Outer(Inner(5))
 Console.write_line(o.inner.value.to_string())
-`;
-		await build_and_check_output(input, "nullable_base_nonnull_init", "5\n");
-	});
+`,
+		"nullable_base_nonnull_init",
+		"5\n",
+	);
 
-	test("a != null guard narrows a nullable field base", async () => {
-		const input = `
+	batch.test(
+		"a != null guard narrows a nullable field base",
+		`
 mv struct Inner { var int value }
 mv struct Outer { mv Inner? inner }
 var Outer o = Outer(null)
@@ -1121,12 +1209,14 @@ if o.inner != null {
 	Console.write_line(o.inner.value.to_string())
 }
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "nullable_base_guard", "done\n");
-	});
+`,
+		"nullable_base_guard",
+		"done\n",
+	);
 
-	test("an == null guard clause narrows a nullable field base", async () => {
-		const input = `
+	batch.test(
+		"an == null guard clause narrows a nullable field base",
+		`
 mv struct Inner { var int value }
 mv struct Outer { mv Inner? inner }
 func probe = () {
@@ -1136,9 +1226,10 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "nullable_base_guard_clause", "done\n");
-	});
+`,
+		"nullable_base_guard_clause",
+		"done\n",
+	);
 
 	test("member access through a null box field errors", () => {
 		const input = `
@@ -1153,8 +1244,9 @@ Console.write_line(n.next.value.to_string())
 		expect(parsed.errors.some((e) => e.message.includes("'n.next' may be null"))).toBe(true);
 	});
 
-	test("a != null guard narrows a nullable box field base", async () => {
-		const input = `
+	batch.test(
+		"a != null guard narrows a nullable box field base",
+		`
 mv struct Node {
 	var int value
 	mv Box<Node>? next
@@ -1164,9 +1256,10 @@ if n.next != null {
 	Console.write_line(n.next.value.to_string())
 }
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "nullable_base_box_guard", "done\n");
-	});
+`,
+		"nullable_base_box_guard",
+		"done\n",
+	);
 });
 
 // C: a zero-argument static method returning a nullable struct forwarded its

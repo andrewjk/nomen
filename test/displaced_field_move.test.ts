@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("displaced_field_move");
 
 // `box.items = mv list` on aarch64 used to orphan the displaced field
 // value (a List's Buffer slab + the slot strings — 2 leaked allocations per
@@ -15,8 +18,9 @@ import build_and_check_output from "./build_and_check_output";
 // field's owner (the displaced destroy, `replace_T`, arena teardown).
 
 describe("container-field mv-assign displaced reclaim", () => {
-	test("two displaced stores: the first list is reclaimed (audit clean)", async () => {
-		const input = `
+	batch.test(
+		"two displaced stores: the first list is reclaimed (audit clean)",
+		`
 mv struct Item {
 	mv string name
 }
@@ -35,12 +39,14 @@ var i2 = Item("b")
 l2.push(mv i2)
 box.items = mv l2
 Console.write("len=\\{box.items.length} name=\\{box.items.at_or_panic(0).name}\\n")
-`;
-		await build_and_check_output(input, "displaced_field_move", "len=1 name=b\n");
-	});
+`,
+		"displaced_field_move",
+		"len=1 name=b\n",
+	);
 
-	test("a plain List<Item> scope exit stays balanced", async () => {
-		const input = `
+	batch.test(
+		"a plain List<Item> scope exit stays balanced",
+		`
 mv struct Item {
 	mv string name
 }
@@ -51,14 +57,16 @@ l.push(mv i1)
 var i2 = Item("b")
 l.push(mv i2)
 Console.write("len=\\{l.length} a=\\{l.at_or_panic(0).name} b=\\{l.at_or_panic(1).name}\\n")
-`;
-		await build_and_check_output(input, "displaced_field_move_plain", "len=2 a=a b=b\n");
-	});
+`,
+		"displaced_field_move_plain",
+		"len=2 a=a b=b\n",
+	);
 });
 
 describe("field-read string bindings are borrows", () => {
-	test("the binding aliases the field, and the field stays valid", async () => {
-		const input = `
+	batch.test(
+		"the binding aliases the field, and the field stays valid",
+		`
 mv struct Attr {
 	mv string value = ""
 }
@@ -77,13 +85,10 @@ Console.write("copy=\\{copy}\\n")
 Console.write("field=\\{box.items.at_or_panic(0).value}\\n")
 var box2 = box.items.at_or_panic(0)
 Console.write("still=\\{box2.value}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"field_read_borrow_binding",
-			"copy=hello\nfield=hello\nstill=hello\n",
-		);
-	});
+`,
+		"field_read_borrow_binding",
+		"copy=hello\nfield=hello\nstill=hello\n",
+	);
 });
 
 describe("kept-copy field stores reclaim the displaced value", () => {

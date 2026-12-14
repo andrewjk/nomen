@@ -3,7 +3,10 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("memory_errors");
 
 function extract_main(asm: string): string {
 	const start = asm.indexOf("_main:\n");
@@ -13,8 +16,9 @@ function extract_main(asm: string): string {
 
 describe("memory errors", () => {
 	describe("runtime bugs (codegen issues)", () => {
-		test("reassigning struct variable frees old Buffer.data", async () => {
-			const input = `
+		batch.test(
+			"reassigning struct variable frees old Buffer.data",
+			`
 var List<int> a = List<int>()
 a.push(1)
 a.push(2)
@@ -22,9 +26,10 @@ a = List<int>()
 a.push(3)
 const int v = a.pop()
 Console.write("\\{v}")
-`;
-			await build_and_check_output(input, "leak_reassign", "3");
-		});
+`,
+			"leak_reassign",
+			"3",
+		);
 
 		test("early return runs Buffer.destroy and audit_check", async () => {
 			const input = `
@@ -58,8 +63,9 @@ a.push(3)
 			expect(last_destroy_idx).toBeGreaterThan(jumpIdx);
 		});
 
-		test("assigning struct frees old Buffer.data", async () => {
-			const input = `
+		batch.test(
+			"assigning struct frees old Buffer.data",
+			`
 var List<int> a = List<int>()
 a.push(1)
 var List<int> b = List<int>()
@@ -67,12 +73,14 @@ b.push(2)
 b = mv a
 const int v = b.pop()
 Console.write("\\{v}")
-`;
-			await build_and_check_output(input, "leak_field_assign", "1");
-		});
+`,
+			"leak_field_assign",
+			"1",
+		);
 
-		test("returning local struct with owned Buffer from function", async () => {
-			const input = `
+		batch.test(
+			"returning local struct with owned Buffer from function",
+			`
 func make_list = (out List<int>) {
 	var List<int> list = List<int>()
 	list.push(42)
@@ -81,9 +89,10 @@ func make_list = (out List<int>) {
 var List<int> a = make_list()
 const int v = a.pop()
 Console.write("\\{v}")
-`;
-			await build_and_check_output(input, "uaf_return_local_struct", "42");
-		});
+`,
+			"uaf_return_local_struct",
+			"42",
+		);
 	});
 
 	describe("class field ownership (compile errors)", () => {
@@ -154,8 +163,9 @@ var Holder h2 = Holder(mv h1.content)
 			expect(parsed.errors.map((e) => e.message)).toContainEqual(expect.stringContaining("cannot"));
 		});
 
-		test("reading class field from class is allowed", async () => {
-			const input = `
+		batch.test(
+			"reading class field from class is allowed",
+			`
 mv struct Box {
 	var int value
 }
@@ -164,9 +174,10 @@ mv struct Holder {
 }
 var Holder h = Holder(mv Box(42))
 Console.write("\\{h.content.value}")
-`;
-			await build_and_check_output(input, "ok_read_field", "42");
-		});
+`,
+			"ok_read_field",
+			"42",
+		);
 
 		test("cannot copy a struct that owns a mv field by value", () => {
 			const input = `

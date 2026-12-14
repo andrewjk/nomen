@@ -8,7 +8,10 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
+
+const batch = output_batch("move_regressions");
 
 describe("move_on_last_use", () => {
 	const system = get_library(path.resolve(import.meta.dirname, "../core"));
@@ -191,8 +194,9 @@ describe("moved_method_scope", () => {
 	 */
 
 	describe("status.moved is scoped per method body", () => {
-		test("same-named local in a later method still frees on return", async () => {
-			const input = `
+		batch.test(
+			"same-named local in a later method still frees on return",
+			`
 struct Pnt {
 	var int x = 0
 	var int y = 0
@@ -217,9 +221,10 @@ var Pnt p = h.make()
 Console.write(p.x.to_string())
 Console.write("\\n")
 h.drop_it()
-`;
-			await build_and_check_output(input, "moved_method_scope", "7\n42\n");
-		});
+`,
+			"moved_method_scope",
+			"7\n42\n",
+		);
 	});
 });
 

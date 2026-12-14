@@ -1,7 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("owning_field_borrow");
 
 // Owning (`mv`) class fields take ownership of their instance. Storing a
 // borrowed reference (a plain variable/param that is not itself a `mv`
@@ -11,8 +14,9 @@ import parse_with_imports from "./parse_with_imports";
 // mv-mutator idiom (`mv` param consumed into the field) stays legal.
 
 describe("mv class field stores", () => {
-	test("mv-param mutator consumed into the field runs (both backends)", async () => {
-		const input = `
+	batch.test(
+		"mv-param mutator consumed into the field runs (both backends)",
+		`
 mv struct Art {
 	var int v
 }
@@ -31,12 +35,14 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "owning_field_mutator_ok", "ok\ndone");
-	});
+`,
+		"owning_field_mutator_ok",
+		"ok\ndone",
+	);
 
-	test("fresh constructor store into the field runs (both backends)", async () => {
-		const input = `
+	batch.test(
+		"fresh constructor store into the field runs (both backends)",
+		`
 mv struct Art {
 	var int v
 }
@@ -55,9 +61,10 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "owning_field_fresh_ok", "reset\ndone");
-	});
+`,
+		"owning_field_fresh_ok",
+		"reset\ndone",
+	);
 
 	test("borrowed parameter stored into the field is rejected", () => {
 		const input = `
@@ -130,8 +137,9 @@ test()
 		expect(parsed.errors.some((e) => e.message.includes("mv field 'art'"))).toBe(true);
 	});
 
-	test("null into a nullable mv field stays legal (both backends)", async () => {
-		const input = `
+	batch.test(
+		"null into a nullable mv field stays legal (both backends)",
+		`
 mv struct Box {
 	var int v
 }
@@ -147,7 +155,8 @@ func test = () {
 }
 test()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "owning_field_null_ok", "done");
-	});
+`,
+		"owning_field_null_ok",
+		"done",
+	);
 });

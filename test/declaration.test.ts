@@ -1,88 +1,109 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("declaration");
 
 // BUILD
 describe("declaration build", () => {
-	test("const int declaration", async () => {
-		const input = `
+	batch.test(
+		"const int declaration",
+		`
 const x = 5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_const_int", "5");
-	});
+`,
+		"decl_const_int",
+		"5",
+	);
 
-	test("const with explicit type", async () => {
-		const input = `
+	batch.test(
+		"const with explicit type",
+		`
 const int x = 42
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_const_explicit_type", "42");
-	});
+`,
+		"decl_const_explicit_type",
+		"42",
+	);
 
-	test("var with value", async () => {
-		const input = `
+	batch.test(
+		"var with value",
+		`
 var x = 10
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_var_with_value", "10");
-	});
+`,
+		"decl_var_with_value",
+		"10",
+	);
 
-	test("var reassigned", async () => {
-		const input = `
+	batch.test(
+		"var reassigned",
+		`
 var x = 10
 x = 20
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_var_reassigned", "20");
-	});
+`,
+		"decl_var_reassigned",
+		"20",
+	);
 
-	test("var with type and assignment", async () => {
-		const input = `
+	batch.test(
+		"var with type and assignment",
+		`
 var int x
 x = 99
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_var_type_assign", "99");
-	});
+`,
+		"decl_var_type_assign",
+		"99",
+	);
 
-	test("const string declaration", async () => {
-		const input = `
+	batch.test(
+		"const string declaration",
+		`
 const name = "world"
 Console.write("\\{name}")
-`;
-		await build_and_check_output(input, "decl_const_string", "world");
-	});
+`,
+		"decl_const_string",
+		"world",
+	);
 
-	test("const bool declaration", async () => {
-		const input = `
+	batch.test(
+		"const bool declaration",
+		`
 const flag = true
 Console.write("\\{flag}")
-`;
-		await build_and_check_output(input, "decl_const_bool", "true");
-	});
+`,
+		"decl_const_bool",
+		"true",
+	);
 
-	test("multiple declarations", async () => {
-		const input = `
+	batch.test(
+		"multiple declarations",
+		`
 const a = 10
 const b = 20
 Console.write("\\{a + b}")
-`;
-		await build_and_check_output(input, "decl_multiple", "30");
-	});
+`,
+		"decl_multiple",
+		"30",
+	);
 
-	test("const with expression value", async () => {
-		const input = `
+	batch.test(
+		"const with expression value",
+		`
 const x = 3 + 4
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_const_expression", "7");
-	});
+`,
+		"decl_const_expression",
+		"7",
+	);
 
-	test("const set in both branches", async () => {
-		const input = `
+	batch.test(
+		"const set in both branches",
+		`
 const int x
 if true {
   x = 1
@@ -90,25 +111,30 @@ if true {
   x = 2
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_const_branches", "1");
-	});
+`,
+		"decl_const_branches",
+		"1",
+	);
 
-	test("declaration with negative value", async () => {
-		const input = `
+	batch.test(
+		"declaration with negative value",
+		`
 const x = -5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "decl_negative", "-5");
-	});
+`,
+		"decl_negative",
+		"-5",
+	);
 
-	test("const with array type and value", async () => {
-		const input = `
+	batch.test(
+		"const with array type and value",
+		`
 const x = Array(10, 20, 30)
 Console.write("\\{x.at(1)}")
-`;
-		await build_and_check_output(input, "decl_const_array", "20");
-	});
+`,
+		"decl_const_array",
+		"20",
+	);
 });
 
 // ERRORS

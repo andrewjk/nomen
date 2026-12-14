@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("preexisting_memory_gaps");
 
 // Regression tests for the old pre-existing memory gaps (NOT nullable-specific).
 // These used to leak and were documented as known gaps: class temporaries
@@ -9,8 +11,9 @@ import build_and_check_output from "./build_and_check_output";
 // the family (mv temporaries are transferred/reclaimed); these tests pin the
 // fixes — any regression here fails with `LEAK:` from the audit runtime.
 describe("pre-existing memory gaps", () => {
-	test("class temporary passed to non-mv param leaks", async () => {
-		const input = `
+	batch.test(
+		"class temporary passed to non-mv param leaks",
+		`
 mv struct Box {
 	var int v
 }
@@ -18,12 +21,14 @@ func take = (Box x) {
 	Console.write_line("\\{x.v}")
 }
 take(Box(5))
-`;
-		await build_and_check_output(input, "gap_temp_nonmov_param", "5\n");
-	});
+`,
+		"gap_temp_nonmov_param",
+		"5\n",
+	);
 
-	test("class temporary passed to nullable non-mv param leaks", async () => {
-		const input = `
+	batch.test(
+		"class temporary passed to nullable non-mv param leaks",
+		`
 mv struct Box {
 	var int v
 }
@@ -33,12 +38,14 @@ func take = (Box? x) {
 	}
 }
 take(Box(5))
-`;
-		await build_and_check_output(input, "gap_temp_nullable_param", "5\n");
-	});
+`,
+		"gap_temp_nullable_param",
+		"5\n",
+	);
 
-	test("forwarding a non-mv param to another non-mv param leaks the temporary", async () => {
-		const input = `
+	batch.test(
+		"forwarding a non-mv param to another non-mv param leaks the temporary",
+		`
 mv struct Box {
 	var int v
 }
@@ -49,12 +56,14 @@ func outer = (Box y) {
 	inner(y)
 }
 outer(Box(5))
-`;
-		await build_and_check_output(input, "gap_forwarded_param", "5\n");
-	});
+`,
+		"gap_forwarded_param",
+		"5\n",
+	);
 
-	test("class temporary in a loop compounds leak", async () => {
-		const input = `
+	batch.test(
+		"class temporary in a loop compounds leak",
+		`
 mv struct Box {
 	var int v
 }
@@ -69,12 +78,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "gap_temp_loop", "done");
-	});
+`,
+		"gap_temp_loop",
+		"done",
+	);
 
-	test("?? eagerly evaluates fallback, leaking it when unused", async () => {
-		const input = `
+	batch.test(
+		"?? eagerly evaluates fallback, leaking it when unused",
+		`
 mv struct Box {
 	var int v
 }
@@ -86,12 +97,14 @@ func test = () {
 	Console.write_line("\\{a.v}")
 }
 test()
-`;
-		await build_and_check_output(input, "gap_coalesce_eager", "5\n");
-	});
+`,
+		"gap_coalesce_eager",
+		"5\n",
+	);
 
-	test("class temporary field access leaks the instance", async () => {
-		const input = `
+	batch.test(
+		"class temporary field access leaks the instance",
+		`
 mv struct Box {
 	var int v
 }
@@ -99,12 +112,14 @@ func getV = (Box b, out int) {
 	return b.v
 }
 Console.write_line("\\{getV(Box(5))}")
-`;
-		await build_and_check_output(input, "gap_temp_field_access", "5\n");
-	});
+`,
+		"gap_temp_field_access",
+		"5\n",
+	);
 
-	test("multiple class temporaries in one call all leak", async () => {
-		const input = `
+	batch.test(
+		"multiple class temporaries in one call all leak",
+		`
 mv struct Box {
 	var int v
 }
@@ -116,12 +131,14 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "gap_multi_temp", "3\ndone");
-	});
+`,
+		"gap_multi_temp",
+		"3\ndone",
+	);
 
-	test("class temporary stored via field then owner leaks old", async () => {
-		const input = `
+	batch.test(
+		"class temporary stored via field then owner leaks old",
+		`
 mv struct Box {
 	var int v
 	func #destroy = (ref self) {
@@ -141,7 +158,8 @@ func test = () {
 }
 test()
 Console.write("done")
-`;
-		await build_and_check_output(input, "gap_field_factory_reassign", "d0\nd1\nd2\ndone");
-	});
+`,
+		"gap_field_factory_reassign",
+		"d0\nd1\nd2\ndone",
+	);
 });

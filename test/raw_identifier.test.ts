@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("raw_identifier");
 
 // `raw` was a reserved word, so it could not be an identifier. It is now a
 // CONTEXTUAL keyword: a `#raw { ... }` block (whose body token shares
@@ -8,8 +10,9 @@ import build_and_check_output from "./build_and_check_output";
 // rejected in user code; every other `raw` is an ordinary name.
 
 describe("`raw` as an identifier", () => {
-	test("variable, field and parameter named raw", async () => {
-		const input = `
+	batch.test(
+		"variable, field and parameter named raw",
+		`
 mv struct Box {
 	mv raw = ""
 }
@@ -30,11 +33,8 @@ Console.write("param=\\{use_raw(4)}\\n")
 
 var int raw_count = 2
 Console.write("count=\\{raw_count}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"raw_identifier",
-			"var=x\nre=y\nfield=field\nparam=5\ncount=2\n",
-		);
-	});
+`,
+		"raw_identifier",
+		"var=x\nre=y\nfield=field\nparam=5\ncount=2\n",
+	);
 });

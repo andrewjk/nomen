@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("string_bytes");
 
 describe("string literal byte hazards", () => {
 	test("concat with hex escape before hex digit keeps bytes", async () => {
@@ -20,22 +23,26 @@ Console.write("\\n")
 		await build_and_check_output(input, "fold_escape_boundary", "3 97 128 98 \n");
 	});
 
-	test("plain concat still folds", async () => {
-		const input = `
+	batch.test(
+		"plain concat still folds",
+		`
 const s = "ab" + "cd"
 const r = "ab" * 3
 Console.write("\\{s} \\{r}\\n")
-`;
-		await build_and_check_output(input, "fold_plain_concat", "abcd ababab\n");
-	});
+`,
+		"fold_plain_concat",
+		"abcd ababab\n",
+	);
 
-	test("repeat with escapes goes through runtime concat", async () => {
-		const input = `
+	batch.test(
+		"repeat with escapes goes through runtime concat",
+		`
 const r = "\\x41" * 2
 Console.write("\\{r} \\{r.length}\\n")
-`;
-		await build_and_check_output(input, "fold_escape_repeat", "AA 2\n");
-	});
+`,
+		"fold_escape_repeat",
+		"AA 2\n",
+	);
 
 	test("raw multibyte chars count UTF-8 bytes", async () => {
 		// Regression: string_literal_length counted every raw char as one

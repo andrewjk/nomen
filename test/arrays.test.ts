@@ -2,137 +2,169 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
 
+const batch = output_batch("arrays");
+
 // BUILD
 describe("array build", () => {
-	test("array with values in for loop", async () => {
-		const input = `
+	batch.test(
+		"array with values in for loop",
+		`
 const nums = Array(10, 20, 30)
 for n of nums {
   Console.write("\\{n} ")
 }
-`;
-		await build_and_check_output(input, "array_for_loop", "10 20 30 ");
-	});
+`,
+		"array_for_loop",
+		"10 20 30 ",
+	);
 
-	test("array access by index", async () => {
-		const input = `
+	batch.test(
+		"array access by index",
+		`
 const nums = Array(10, 20, 30)
 Console.write("\\{nums.at(0)}")
-`;
-		await build_and_check_output(input, "array_access_index_0", "10");
-	});
+`,
+		"array_access_index_0",
+		"10",
+	);
 
-	test("var string array with literals in function", async () => {
-		const input = `
+	batch.test(
+		"var string array with literals in function",
+		`
 var words = Array("hello", "world")
 Console.write("\\{words.at(0)}\\{words.at(1)}")
-`;
-		await build_and_check_output(input, "var_string_array_literals", "helloworld");
-	});
+`,
+		"var_string_array_literals",
+		"helloworld",
+	);
 
-	test("array access middle element", async () => {
-		const input = `
+	batch.test(
+		"array access middle element",
+		`
 const nums = Array(10, 20, 30)
 Console.write("\\{nums.at(1)}")
-`;
-		await build_and_check_output(input, "array_access_middle", "20");
-	});
+`,
+		"array_access_middle",
+		"20",
+	);
 
-	test("array access last element", async () => {
-		const input = `
+	batch.test(
+		"array access last element",
+		`
 const nums = Array(10, 20, 30)
 Console.write("\\{nums.at(2)}")
-`;
-		await build_and_check_output(input, "array_access_last", "30");
-	});
+`,
+		"array_access_last",
+		"30",
+	);
 
-	test("array with explicit type", async () => {
-		const input = `
+	batch.test(
+		"array with explicit type",
+		`
 const nums = Array(5, 10, 15)
 Console.write("\\{nums.at(0)} \\{nums.at(1)} \\{nums.at(2)}")
-`;
-		await build_and_check_output(input, "array_explicit_type", "5 10 15");
-	});
+`,
+		"array_explicit_type",
+		"5 10 15",
+	);
 
-	test("array sum with for loop", async () => {
-		const input = `
+	batch.test(
+		"array sum with for loop",
+		`
 const nums = Array(1, 2, 3, 4, 5)
 var total = 0
 for n of nums {
   total = total + n
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "array_sum_loop", "15");
-	});
+`,
+		"array_sum_loop",
+		"15",
+	);
 
-	test("array with index-based access in loop", async () => {
-		const input = `
+	batch.test(
+		"array with index-based access in loop",
+		`
 const nums = Array(100, 200, 300)
 var total = 0
 for i of 0..3 {
   total = total + nums.at(i)
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "array_index_loop", "600");
-	});
+`,
+		"array_index_loop",
+		"600",
+	);
 
-	test("array with single element", async () => {
-		const input = `
+	batch.test(
+		"array with single element",
+		`
 const nums = Array(42)
 Console.write("\\{nums.at(0)}")
-`;
-		await build_and_check_output(input, "array_single_element", "42");
-	});
+`,
+		"array_single_element",
+		"42",
+	);
 
-	test("array with negative values", async () => {
-		const input = `
+	batch.test(
+		"array with negative values",
+		`
 const nums = Array(-1, -5, -10)
 Console.write("\\{nums.at(0)} \\{nums.at(1)} \\{nums.at(2)}")
-`;
-		await build_and_check_output(input, "array_negative_values", "-1 -5 -10");
-	});
+`,
+		"array_negative_values",
+		"-1 -5 -10",
+	);
 
-	test("multiple arrays", async () => {
-		const input = `
+	batch.test(
+		"multiple arrays",
+		`
 const a = Array(1, 2, 3)
 const b = Array(4, 5, 6)
 Console.write("\\{a.at(1)} \\{b.at(1)}")
-`;
-		await build_and_check_output(input, "array_multiple", "2 5");
-	});
+`,
+		"array_multiple",
+		"2 5",
+	);
 
-	test("array access with expression index", async () => {
-		const input = `
+	batch.test(
+		"array access with expression index",
+		`
 const nums = Array(10, 20, 30)
 const i = 2
 Console.write("\\{nums.at(i)}")
-`;
-		await build_and_check_output(input, "array_expr_index", "30");
-	});
+`,
+		"array_expr_index",
+		"30",
+	);
 
-	test("empty array with type", async () => {
-		const input = `
+	batch.test(
+		"empty array with type",
+		`
 const Array<int> x
 Console.write("ok")
-`;
-		await build_and_check_output(input, "array_empty_typed", "ok");
-	});
+`,
+		"array_empty_typed",
+		"ok",
+	);
 
-	test("nested array access in expression", async () => {
-		const input = `
+	batch.test(
+		"nested array access in expression",
+		`
 const nums = Array(10, 20, 30)
 Console.write("\\{nums.at(0) + nums.at(2)}")
-`;
-		await build_and_check_output(input, "array_access_in_expr", "40");
-	});
+`,
+		"array_access_in_expr",
+		"40",
+	);
 
-	test("array from Array.with() with dynamic length filled with set() and read with at()", async () => {
-		const input = `
+	batch.test(
+		"array from Array.with() with dynamic length filled with set() and read with at()",
+		`
 var length = 3
 var result = Array.with(0, length)
 if result.length == 3 {
@@ -141,18 +173,21 @@ if result.length == 3 {
 	result.set(2, 30)
 	Console.write("\\{result.at(0)} \\{result.at(1)} \\{result.at(2)}")
 }
-`;
-		await build_and_check_output(input, "array_with_set_at", "10 20 30");
-	});
+`,
+		"array_with_set_at",
+		"10 20 30",
+	);
 
-	test("array from Array.with() reports its dynamic length", async () => {
-		const input = `
+	batch.test(
+		"array from Array.with() reports its dynamic length",
+		`
 var length = 7
 var result = Array.with(0, length)
 Console.write("\\{result.length}")
-`;
-		await build_and_check_output(input, "array_with_length", "7");
-	});
+`,
+		"array_with_length",
+		"7",
+	);
 
 	test("multiple Array.with element types in one function resolve per call site", async () => {
 		// Each call must monomorphize to its own element type — the builders
@@ -172,8 +207,9 @@ Console.write(" \\{ints.at(1)} \\{strs.at(0)}")
 		await build_and_check_output(input, "array_with_mixed_monos", "3 4 2 7 hi");
 	});
 
-	test("array from Array.with() filled in a loop and iterated", async () => {
-		const input = `
+	batch.test(
+		"array from Array.with() filled in a loop and iterated",
+		`
 var length = 5
 var result = Array.with(0, length)
 for i of 0 .. result.length {
@@ -182,32 +218,37 @@ for i of 0 .. result.length {
 for n of result {
   Console.write("\\{n} ")
 }
-`;
-		await build_and_check_output(input, "array_with_for_loop", "0 1 4 9 16 ");
-	});
+`,
+		"array_with_for_loop",
+		"0 1 4 9 16 ",
+	);
 
-	test("Array.with() with literal count is heap-allocated (string elements)", async () => {
-		const input = `
+	batch.test(
+		"Array.with() with literal count is heap-allocated (string elements)",
+		`
 var result = Array.with("x", 3)
 result.set(0, "ab")
 result.set(1, "cd")
 result.set(2, "ef")
 Console.write("\\{result.at(0)}\\{result.at(1)}\\{result.at(2)}")
-`;
-		await build_and_check_output(input, "array_with_literal_count_strings", "abcdef");
-	});
+`,
+		"array_with_literal_count_strings",
+		"abcdef",
+	);
 
-	test("Array.with() with literal count is heap-allocated (int elements)", async () => {
-		const input = `
+	batch.test(
+		"Array.with() with literal count is heap-allocated (int elements)",
+		`
 var result = Array.with(0, 4)
 result.set(0, 10)
 result.set(1, 20)
 result.set(2, 30)
 result.set(3, 40)
 Console.write("\\{result.at(0)} \\{result.at(1)} \\{result.at(2)} \\{result.at(3)}")
-`;
-		await build_and_check_output(input, "array_with_literal_count_ints", "10 20 30 40");
-	});
+`,
+		"array_with_literal_count_ints",
+		"10 20 30 40",
+	);
 
 	test("large string-literal array assembles (aarch64 cleanup labels are unique)", async () => {
 		// The scope-exit free walk runs more than once per declaration (scope
@@ -226,22 +267,25 @@ Console.write("\\{total}")
 		await build_and_check_output(input, "string_literal_array_large", "192");
 	});
 
-	test("Array.set on a local persists across a re-read", async () => {
-		const input = `
+	batch.test(
+		"Array.set on a local persists across a re-read",
+		`
 var Array<int> v = Array<int>.with(0, 5)
 v.set(2, 11)
 v.set(2, 42)
 Console.write("\\{v.at(2)}")
-`;
-		await build_and_check_output(input, "array_set_local_persists", "42");
-	});
+`,
+		"array_set_local_persists",
+		"42",
+	);
 
 	// A `ref Array<T>` parameter currently loses writes (the parse-time
 	// `Array<T>` → `T[]` rewrite lowers params to an element pointer while locals
 	// use the struct pointer — see ROADBLOCKS / FOLLOWUP). `List<T>` is the
 	// supported way to mutate a collection across a function boundary.
-	test("List<int> ref param persists set (Array<T> ref workaround)", async () => {
-		const input = `
+	batch.test(
+		"List<int> ref param persists set (Array<T> ref workaround)",
+		`
 func fill = (ref List<int> arr, int idx, int val) {
     if idx >= 0 && idx < arr.length {
         arr.set(idx, val)
@@ -257,9 +301,10 @@ fill(ref v, 2, 42)
 for i of 0 .. v.length {
     Console.write("\\{v.at(i)} ")
 }
-`;
-		await build_and_check_output(input, "list_ref_set_persists", "0 0 42 0 0 ");
-	});
+`,
+		"list_ref_set_persists",
+		"0 0 42 0 0 ",
+	);
 
 	// Regression for the `Array<T>.set` ROADBLOCK: a `ref Array<T>` parameter
 	// must persist `.set` writes back to the caller. The parse-time
@@ -268,8 +313,9 @@ for i of 0 .. v.length {
 	// pointer slot instead of the array's data region and `v.at(i)` read the
 	// original value. The param now lowers to `struct Array_<T>*` on both
 	// backends, matching how a heap-array local is treated.
-	test("ref Array<int> param persists set across the call", async () => {
-		const input = `
+	batch.test(
+		"ref Array<int> param persists set across the call",
+		`
 func fill = (ref Array<int> arr, int idx, int val) {
     if idx >= 0 && idx < arr.length {
         arr.set(idx, val)
@@ -280,15 +326,17 @@ fill(ref v, 2, 42)
 for i of 0 .. v.length {
     Console.write("\\{v.at(i)} ")
 }
-`;
-		await build_and_check_output(input, "array_ref_set_persists", "0 0 42 0 0 ");
-	});
+`,
+		"array_ref_set_persists",
+		"0 0 42 0 0 ",
+	);
 
 	// A non-`ref` `Array<T>` param borrows the caller's struct pointer and can
 	// read `.length` / `.at` through it (previously broken — only `for n of`
 	// iteration worked because it used the raw data pointer).
-	test("non-ref Array<int> param supports .length and .at", async () => {
-		const input = `
+	batch.test(
+		"non-ref Array<int> param supports .length and .at",
+		`
 func sum_all = (Array<int> arr, out int) {
     var total = 0
     for i of 0 .. arr.length {
@@ -301,12 +349,14 @@ v.set(0, 10)
 v.set(1, 20)
 v.set(2, 30)
 Console.write("\\{sum_all(v)}")
-`;
-		await build_and_check_output(input, "array_param_length_at", "60");
-	});
+`,
+		"array_param_length_at",
+		"60",
+	);
 
-	test("array in function param", async () => {
-		const input = `
+	batch.test(
+		"array in function param",
+		`
 func sum = (Array<int> nums, out int) {
   var total = 0
   for n of nums {
@@ -316,12 +366,14 @@ func sum = (Array<int> nums, out int) {
 }
 const n = sum(Array(2, 4, 6))
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_func_param", "12");
-	});
+`,
+		"array_func_param",
+		"12",
+	);
 
-	test("function returning out int[] with array literal, consumed via .at()", async () => {
-		const input = `
+	batch.test(
+		"function returning out int[] with array literal, consumed via .at()",
+		`
 func make_nums = (out int[]) {
   return [1, 2, 3]
 }
@@ -329,9 +381,10 @@ var nums = make_nums()
 if nums.length == 3 {
   Console.write("\\{nums.at(0)}\\{nums.at(1)}\\{nums.at(2)}")
 }
-`;
-		await build_and_check_output(input, "array_func_return_literal_at", "123");
-	});
+`,
+		"array_func_return_literal_at",
+		"123",
+	);
 
 	test("global (root-scope) array .at() inside main", async () => {
 		const input = `
@@ -344,8 +397,9 @@ pub func main = () {
 		await build_and_check_output(input, "array_global_at_in_func", "10 20 30", true);
 	});
 
-	test("function returning out string[] with array literal", async () => {
-		const input = `
+	batch.test(
+		"function returning out string[] with array literal",
+		`
 func make_words = (out string[]) {
   return ["a", "b", "c"]
 }
@@ -353,9 +407,10 @@ var words = make_words()
 if words.length == 3 {
   Console.write("\\{words.at(0)}\\{words.at(1)}\\{words.at(2)}")
 }
-`;
-		await build_and_check_output(input, "array_func_return_string_literal", "abc");
-	});
+`,
+		"array_func_return_string_literal",
+		"abc",
+	);
 
 	// Regression: a function returning `Array<T>` (heap-allocated via
 	// `Array.with(...)`, not a stack-array literal) must give its
@@ -365,8 +420,9 @@ if words.length == 3 {
 	// 32-bit). The aarch64 backend had a parallel bug: it returned the
 	// stack-slot address of the heap-array variable instead of loading the
 	// heap pointer. Both are exercised here.
-	test("function returning out Array<int> built via Array.with", async () => {
-		const input = `
+	batch.test(
+		"function returning out Array<int> built via Array.with",
+		`
 func make_arr = (out Array<int>) {
   var Array<int> dst = Array<int>.with(0, 3)
   dst.set(0, 10)
@@ -378,12 +434,14 @@ var Array<int> a = make_arr()
 for n of a {
   Console.write("\\{n} ")
 }
-`;
-		await build_and_check_output(input, "array_func_return_heap_with", "10 20 30 ");
-	});
+`,
+		"array_func_return_heap_with",
+		"10 20 30 ",
+	);
 
-	test("function returning out Array<int> by forwarding another call", async () => {
-		const input = `
+	batch.test(
+		"function returning out Array<int> by forwarding another call",
+		`
 func make_arr = (out Array<int>) {
   var Array<int> dst = Array<int>.with(0, 2)
   dst.set(0, 7)
@@ -397,9 +455,10 @@ var Array<int> a = passthrough()
 for n of a {
   Console.write("\\{n} ")
 }
-`;
-		await build_and_check_output(input, "array_func_return_forwarded_call", "7 9 ");
-	});
+`,
+		"array_func_return_forwarded_call",
+		"7 9 ",
+	);
 
 	// The `Array<T>` literal-wrap gap (FOLLOWUP / ROADBLOCKS): passing an array
 	// LITERAL directly to an `Array<T>` param whose monomorphized `Array_<T>`
@@ -410,8 +469,9 @@ for n of a {
 	// hoisted literal temp is now materialised as a heap `Array_<T>` buffer
 	// (marked at check time; built by both backends), so the literal round-trips
 	// through the struct-typed param.
-	test("array literal to Array<int> param when Array_int mono struct exists", async () => {
-		const input = `
+	batch.test(
+		"array literal to Array<int> param when Array_int mono struct exists",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (Array<int> nums, out int) {
   var total = 0
@@ -422,12 +482,14 @@ func sum = (Array<int> nums, out int) {
 }
 const n = sum(Array(2, 4, 6))
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_int", "12");
-	});
+`,
+		"array_literal_wrap_int",
+		"12",
+	);
 
-	test("string array literal to Array<string> param when Array_string mono struct exists", async () => {
-		const input = `
+	batch.test(
+		"string array literal to Array<string> param when Array_string mono struct exists",
+		`
 var Array<string> filler = Array<string>.with("", 1)
 func join = (Array<string> words, out string) {
   var result = ""
@@ -438,15 +500,17 @@ func join = (Array<string> words, out string) {
 }
 const s = join(Array("a", "b", "c"))
 Console.write("\\{s}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_string", "abc");
-	});
+`,
+		"array_literal_wrap_string",
+		"abc",
+	);
 
 	// A raw `int[]` param spelling is parse-rewritten identically to
 	// `Array<int>`, so with the mono struct present it takes the same heap
 	// struct pointer and a literal arg must be wrapped the same way.
-	test("array literal to int[] param when Array_int mono struct exists", async () => {
-		const input = `
+	batch.test(
+		"array literal to int[] param when Array_int mono struct exists",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (int[] nums, out int) {
   var total = 0
@@ -457,15 +521,17 @@ func sum = (int[] nums, out int) {
 }
 const n = sum([2, 4, 6])
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_raw_spelling", "12");
-	});
+`,
+		"array_literal_wrap_raw_spelling",
+		"12",
+	);
 
 	// When the mono struct is created AFTER the call, the param still goes
 	// through the raw-`T[]` path (no length stamping, matching the pre-fix
 	// behavior) — the literal must still produce the right answer.
-	test("array literal arg when mono struct is created after the call", async () => {
-		const input = `
+	batch.test(
+		"array literal arg when mono struct is created after the call",
+		`
 func sum = (Array<int> nums, out int) {
   var total = 0
   for n of nums {
@@ -476,15 +542,17 @@ func sum = (Array<int> nums, out int) {
 const n = sum(Array(2, 4, 6))
 var Array<int> filler = Array<int>.with(0, 1)
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_order_edge", "12");
-	});
+`,
+		"array_literal_wrap_order_edge",
+		"12",
+	);
 
 	// A range literal (`sum(1 .. 3)`) bound to a heap `Array<T>` param is
 	// materialised as a heap buffer (its elements expanded), not passed as a
 	// stack range temp the promoted param would read past.
-	test("range literal to Array<int> param when Array_int mono struct exists", async () => {
-		const input = `
+	batch.test(
+		"range literal to Array<int> param when Array_int mono struct exists",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (Array<int> nums, out int) {
   var total = 0
@@ -495,12 +563,14 @@ func sum = (Array<int> nums, out int) {
 }
 const n = sum(1 .. 3)
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_range", "3");
-	});
+`,
+		"array_literal_wrap_range",
+		"3",
+	);
 
-	test("non-zero-start range literal to Array<int> param with mono struct", async () => {
-		const input = `
+	batch.test(
+		"non-zero-start range literal to Array<int> param with mono struct",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (Array<int> nums, out int) {
   var total = 0
@@ -511,16 +581,18 @@ func sum = (Array<int> nums, out int) {
 }
 const n = sum(5 .. 8)
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_range_nonzero", "18");
-	});
+`,
+		"array_literal_wrap_range_nonzero",
+		"18",
+	);
 
 	// A stack-array VARIABLE (`var Array<int> v = [2, 4, 6]`) bound to a heap
 	// `Array<T>` param is copied into a heap `Array_<T>` temp at the call site
 	// (the param promotes to `struct Array_<T>*`; the copy is auto-freed and
 	// the caller's stack array is left intact for later use).
-	test("stack-array variable to Array<int> param when Array_int mono struct exists", async () => {
-		const input = `
+	batch.test(
+		"stack-array variable to Array<int> param when Array_int mono struct exists",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (Array<int> nums, out int) {
   var total = 0
@@ -532,12 +604,14 @@ func sum = (Array<int> nums, out int) {
 var Array<int> v = [2, 4, 6]
 const n = sum(v)
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_stack_var", "12");
-	});
+`,
+		"array_literal_wrap_stack_var",
+		"12",
+	);
 
-	test("stack-array string variable to Array<string> param with mono struct", async () => {
-		const input = `
+	batch.test(
+		"stack-array string variable to Array<string> param with mono struct",
+		`
 var Array<string> filler = Array<string>.with("", 1)
 func join = (Array<string> words, out string) {
   var result = ""
@@ -549,12 +623,14 @@ func join = (Array<string> words, out string) {
 var Array<string> v = ["a", "b", "c"]
 const s = join(v)
 Console.write("\\{s}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_stack_string_var", "abc");
-	});
+`,
+		"array_literal_wrap_stack_string_var",
+		"abc",
+	);
 
-	test("empty range literal to Array<int> param with mono struct", async () => {
-		const input = `
+	batch.test(
+		"empty range literal to Array<int> param with mono struct",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (Array<int> nums, out int) {
   var total = 0
@@ -565,12 +641,14 @@ func sum = (Array<int> nums, out int) {
 }
 const n = sum(1 .. 1)
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_range_empty", "0");
-	});
+`,
+		"array_literal_wrap_range_empty",
+		"0",
+	);
 
-	test("stack-array variable reusable after heap param call", async () => {
-		const input = `
+	batch.test(
+		"stack-array variable reusable after heap param call",
+		`
 var Array<int> filler = Array<int>.with(0, 1)
 func sum = (Array<int> nums, out int) {
   var total = 0
@@ -582,9 +660,10 @@ func sum = (Array<int> nums, out int) {
 var Array<int> v = [2, 4, 6]
 const n = sum(v)
 Console.write("\\{n} \\{v.at(1)}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_stack_var_reuse", "12 4");
-	});
+`,
+		"array_literal_wrap_stack_var_reuse",
+		"12 4",
+	);
 
 	test("const global stack array to Array<int> param with mono struct", async () => {
 		const input = `
@@ -606,8 +685,9 @@ Console.write("\\{n}")
 		await build_and_check_output(input, "array_literal_wrap_stack_global", "12", true);
 	});
 
-	test("stack-array variable arg before mono struct exists", async () => {
-		const input = `
+	batch.test(
+		"stack-array variable arg before mono struct exists",
+		`
 func sum = (Array<int> nums, out int) {
   var total = 0
   for n of nums {
@@ -619,9 +699,10 @@ var Array<int> v = [2, 4, 6]
 const n = sum(v)
 var Array<int> filler = Array<int>.with(0, 1)
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_stack_var_order", "12");
-	});
+`,
+		"array_literal_wrap_stack_var_order",
+		"12",
+	);
 
 	// Value-struct elements (FOLLOWUP / ROADBLOCKS "Array<T> materialization"):
 	// a plain multi-field struct element used to be excluded from the
@@ -630,8 +711,9 @@ Console.write("\\{n}")
 	// heap-literal materialisation stores struct values by address, and
 	// Array_<T>.at/set/first handle T_SIZE > 8 elements on aarch64 — so
 	// stack-var args and literal args both round-trip.
-	test("stack-array of value structs to Array<Pt> param materializes", async () => {
-		const input = `
+	batch.test(
+		"stack-array of value structs to Array<Pt> param materializes",
+		`
 struct Pt {
   var int x
   var int y
@@ -647,12 +729,14 @@ func sum_y = (Array<Pt> xs, out int) {
 var Pt[] v = [Pt(1, 2), Pt(3, 4)]
 const n = sum_y(v)
 Console.write("\\{n} \\{v.at(1).y}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_struct_stack_var", "6 4");
-	});
+`,
+		"array_literal_wrap_struct_stack_var",
+		"6 4",
+	);
 
-	test("value-struct array literal to Array<Pt> param materializes", async () => {
-		const input = `
+	batch.test(
+		"value-struct array literal to Array<Pt> param materializes",
+		`
 struct Pt {
   var int x
   var int y
@@ -667,12 +751,14 @@ func sum_y = (Array<Pt> xs, out int) {
 }
 const n = sum_y([Pt(1, 2), Pt(3, 4)])
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_struct_literal", "6");
-	});
+`,
+		"array_literal_wrap_struct_literal",
+		"6",
+	);
 
-	test("heap Array<Pt> declared with literal supports at/set/first", async () => {
-		const input = `
+	batch.test(
+		"heap Array<Pt> declared with literal supports at/set/first",
+		`
 struct Pt {
   var int x
   var int y
@@ -681,9 +767,10 @@ var Array<Pt> v = [Pt(1, 2), Pt(3, 4)]
 v.set(0, Pt(9, 9))
 var Pt f = v.first()
 Console.write("\\{v.at(0).x}\\{f.y} \\{v.at(1).y}")
-`;
-		await build_and_check_output(input, "array_heap_struct_decl", "99 4");
-	});
+`,
+		"array_heap_struct_decl",
+		"99 4",
+	);
 
 	// Bare value-struct VARIABLE elements (FOLLOWUP "value-struct elements in
 	// a heap Array<T>"): the aarch64 element stores used a width-matched
@@ -692,8 +779,9 @@ Console.write("\\{v.at(0).x}\\{f.y} \\{v.at(1).y}")
 	// and the heap-literal materialization (`[pt]` to an `Array<Pt>` param)
 	// memcpy'd through it (SIGSEGV). Both now evaluate the value's ADDRESS
 	// and copy the full slot bytes.
-	test("value-struct variable element in Array<T>(x) ctor literal reads back", async () => {
-		const input = `
+	batch.test(
+		"value-struct variable element in Array<T>(x) ctor literal reads back",
+		`
 struct Pt {
   var int x
   var int y
@@ -701,12 +789,14 @@ struct Pt {
 var pt = Pt(3, 4)
 var pairs = Array<Pt>(pt)
 Console.write("\\{pairs.length} \\{pairs.at_or_panic(0).x} \\{pairs.at_or_panic(0).y}")
-`;
-		await build_and_check_output(input, "array_struct_var_element_ctor", "1 3 4");
-	});
+`,
+		"array_struct_var_element_ctor",
+		"1 3 4",
+	);
 
-	test("value-struct variable element to Array<T> param materializes", async () => {
-		const input = `
+	batch.test(
+		"value-struct variable element to Array<T> param materializes",
+		`
 struct Pt {
   var int x
   var int y
@@ -721,12 +811,14 @@ func sum_x = (Array<Pt> xs, out int) {
 var a = Pt(3, 0)
 var b = Pt(4, 0)
 Console.write("\\{sum_x([a, b])}")
-`;
-		await build_and_check_output(input, "array_struct_var_element_param", "7");
-	});
+`,
+		"array_struct_var_element_param",
+		"7",
+	);
 
-	test("moved value-struct element to Array<T> param materializes", async () => {
-		const input = `
+	batch.test(
+		"moved value-struct element to Array<T> param materializes",
+		`
 struct Pt {
   var int x
   var int y
@@ -736,17 +828,19 @@ func first_xy = (Array<Pt> xs, out int) {
 }
 var pt = Pt(3, 4)
 Console.write("\\{first_xy([mv pt])}")
-`;
-		await build_and_check_output(input, "array_struct_moved_element_param", "7");
-	});
+`,
+		"array_struct_moved_element_param",
+		"7",
+	);
 
 	// Class-element arrays: a heap copy of a stack-array VARIABLE would share
 	// the instances with the caller's array (double free) — rejected at check
 	// time (see the errors block). Literals construct FRESH instances owned
 	// by the heap buffer, and the scope-exit cleanup frees each element and
 	// then the buffer itself (the buffer free used to leak on aarch64).
-	test("class array literal to Array<Box> param materializes without leak", async () => {
-		const input = `
+	batch.test(
+		"class array literal to Array<Box> param materializes without leak",
+		`
 mv struct Box {
 	var int value
 }
@@ -759,12 +853,14 @@ func sum_vals = (Array<Box> xs, out int) {
 }
 const n = sum_vals([Box(7), Box(8)])
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "array_literal_wrap_class_literal", "15");
-	});
+`,
+		"array_literal_wrap_class_literal",
+		"15",
+	);
 
-	test("heap Array<Box> declared with literal freed without leak", async () => {
-		const input = `
+	batch.test(
+		"heap Array<Box> declared with literal freed without leak",
+		`
 mv struct Box {
 	var int value
 }
@@ -774,9 +870,10 @@ for b of v {
   total = total + b.value
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "array_heap_class_decl", "15");
-	});
+`,
+		"array_heap_class_decl",
+		"15",
+	);
 });
 
 // ERRORS
@@ -983,8 +1080,9 @@ pub func main = () {
 	// borrowed donors strdup). The audit-on run below fails on any LEAK /
 	// stale-free report, so every displaced and produced row is released
 	// exactly once.
-	test("Array<string> from a literal: set replaces owned rows cleanly", async () => {
-		const input = `
+	batch.test(
+		"Array<string> from a literal: set replaces owned rows cleanly",
+		`
 var arr = ["a", "b", "c"]
 var donor = "x"
 arr.set(1, donor)
@@ -994,9 +1092,10 @@ func make = (int i, out string) {
 }
 arr.set(0, make(9))
 Console.write("\\{arr.at(0)}\\{arr.at(1)}\\{arr.at(2)} \\{arr.length}")
-`;
-		await build_and_check_output(input, "array_string_literal_set_owned_rows", "m9xyy 3");
-	});
+`,
+		"array_string_literal_set_owned_rows",
+		"m9xyy 3",
+	);
 
 	// The same ownership story for `for ref x of arr` writebacks: the item is
 	// a borrow of the slot, so the writeback strdups the item's bytes BEFORE
@@ -1005,8 +1104,9 @@ Console.write("\\{arr.at(0)}\\{arr.at(1)}\\{arr.at(2)} \\{arr.length}")
 	// 16-byte pair width for in-body reassignments (a dropped len half left
 	// at() reading stale slot lengths). Audit-on fails on any leak /
 	// stale-free report.
-	test("for ref over a string array writes back owned rows", async () => {
-		const input = `
+	batch.test(
+		"for ref over a string array writes back owned rows",
+		`
 var arr = ["a", "b", "c"]
 var n = 0
 for ref x of arr {
@@ -1023,9 +1123,10 @@ Console.write("|")
 Console.write(arr.at(2))
 Console.write("] ")
 Console.write("\\{arr.at(0).length}\\{arr.at(1).length}\\{arr.at(2).length}")
-`;
-		await build_and_check_output(input, "array_string_for_ref_owned_rows", "[a|cc|cc] 122");
-	});
+`,
+		"array_string_for_ref_owned_rows",
+		"[a|cc|cc] 122",
+	);
 
 	// The call-RHS companion of the test above: a reassignment whose RHS is a
 	// FRESH heap string (`x = x.replace_first(...)`, a concat) stores an owned
@@ -1039,8 +1140,9 @@ Console.write("\\{arr.at(0).length}\\{arr.at(1).length}\\{arr.at(2).length}")
 	// row). The displaced-row free in a reassignment is flag-guarded too —
 	// an unconditional one freed the aliased row (a stale free at the
 	// writeback). Audit-on fails on any leak / stale-free report.
-	test("for ref reassigning the item to a call result transfers the owned pair", async () => {
-		const input = `
+	batch.test(
+		"for ref reassigning the item to a call result transfers the owned pair",
+		`
 var arr = ["a", "b", "c"]
 var n = 0
 for ref x of arr {
@@ -1057,9 +1159,10 @@ Console.write("|")
 Console.write(arr.at(2))
 Console.write("] ")
 Console.write("\\{arr.at(0).length}\\{arr.at(1).length}\\{arr.at(2).length}")
-`;
-		await build_and_check_output(input, "array_string_for_ref_call_rhs_transfer", "[a|b!|c!] 122");
-	});
+`,
+		"array_string_for_ref_call_rhs_transfer",
+		"[a|b!|c!] 122",
+	);
 
 	// Every RHS class into the item must end up owned (a literal or a deep
 	// copy is strdup'd, a fresh-heap RHS stores directly), and the
@@ -1068,8 +1171,9 @@ Console.write("\\{arr.at(0).length}\\{arr.at(1).length}\\{arr.at(2).length}")
 	// bare `x = donor` is a checker error — value-copying an owned string
 	// through the ref item is rejected, so the donor shape enters as a
 	// `.copy()`.) Audit-on fails on any leak / stale-free report.
-	test("for ref mixed RHS classes keep slot ownership exact", async () => {
-		const input = `
+	batch.test(
+		"for ref mixed RHS classes keep slot ownership exact",
+		`
 var arr = ["a", "b", "c"]
 var donor = "dd"
 var n = 0
@@ -1093,16 +1197,18 @@ Console.write("|")
 Console.write(arr.at(2))
 Console.write("] ")
 Console.write("\\{arr.at(0).length}\\{arr.at(1).length}\\{arr.at(2).length}")
-`;
-		await build_and_check_output(input, "array_string_for_ref_mixed_rhs", "[aaa|dd|cc] 322");
-	});
+`,
+		"array_string_for_ref_mixed_rhs",
+		"[aaa|dd|cc] 322",
+	);
 
 	// break/continue emit the writeback before jumping: an owned pair stored
 	// before the jump must land in the slot (transfer), and iterations after
 	// a continue must re-alias the next row (the flag resets every iteration
 	// at the loop head).
-	test("for ref owned pair survives break and continue writebacks", async () => {
-		const input = `
+	batch.test(
+		"for ref owned pair survives break and continue writebacks",
+		`
 var arr = ["a", "b", "c", "d"]
 var n = 0
 for ref x of arr {
@@ -1125,16 +1231,18 @@ Console.write(arr.at(2))
 Console.write("|")
 Console.write(arr.at(3))
 Console.write("]")
-`;
-		await build_and_check_output(input, "array_string_for_ref_break_continue", "[a|bb|c|dd]");
-	});
+`,
+		"array_string_for_ref_break_continue",
+		"[a|bb|c|dd]",
+	);
 
 	// A return inside the body skips the writeback entirely: the item's owned
 	// pair (a call result stored earlier in the iteration) is reclaimed under
 	// the owns-flag on the return path, and the slot keeps what earlier
 	// writebacks transferred.
-	test("for ref return inside the body reclaims an owned pair", async () => {
-		const input = `
+	batch.test(
+		"for ref return inside the body reclaims an owned pair",
+		`
 func take = (out string) {
 	var arr = ["a", "b", "c"]
 	var n = 0
@@ -1150,16 +1258,18 @@ func take = (out string) {
 	return arr.at(2)
 }
 Console.write(take())
-`;
-		await build_and_check_output(input, "array_string_for_ref_return_owned", "ab");
-	});
+`,
+		"array_string_for_ref_return_owned",
+		"ab",
+	);
 
 	// TRUE ELEMENT BORROW: the loop item is a pointer to its slot, so a store
 	// through it lands in the array immediately — an in-body read of the
 	// array sees the write (a copy + end-of-iteration write-back would read
 	// the pre-write value).
-	test("for ref is a true element borrow for struct elements", async () => {
-		const input = `
+	batch.test(
+		"for ref is a true element borrow for struct elements",
+		`
 struct Point {
 	var int x = 0
 	var int y = 0
@@ -1171,9 +1281,10 @@ for ref p of arr {
 		Console.write("live")
 	}
 }
-`;
-		await build_and_check_output(input, "array_for_ref_true_borrow_struct", "livelive");
-	});
+`,
+		"array_for_ref_true_borrow_struct",
+		"livelive",
+	);
 
 	test("for ref over an annotated array borrows natively too", async () => {
 		// The annotation makes the type carry an element + length, which used
@@ -1191,8 +1302,9 @@ for ref s of arr {
 		await build_and_check_output(input, "array_for_ref_annotated_borrow", "livelive");
 	});
 
-	test("for ref over a scalar array is a true borrow", async () => {
-		const input = `
+	batch.test(
+		"for ref over a scalar array is a true borrow",
+		`
 var ints = [1, 2]
 for ref n of ints {
 	n = 7
@@ -1200,7 +1312,8 @@ for ref n of ints {
 		Console.write("live")
 	}
 }
-`;
-		await build_and_check_output(input, "array_for_ref_scalar_borrow", "livelive");
-	});
+`,
+		"array_for_ref_scalar_borrow",
+		"livelive",
+	);
 });

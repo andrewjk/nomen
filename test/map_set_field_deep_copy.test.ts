@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("map_set_field_deep_copy");
 
 // The `Map`/`Set` half of the container-element field deep copy (FOLLOWUP.md,
 // "Owning container fields in container elements"): a value struct with a
@@ -14,8 +16,9 @@ import { parse_raw } from "./parse_with_imports";
 // teardown (stale free).
 
 describe("Map member in a List element", () => {
-	test("read back owns an independent Map", async () => {
-		const input = `
+	batch.test(
+		"read back owns an independent Map",
+		`
 mv struct Holder {
 	mv data = Map<string, int>()
 }
@@ -29,14 +32,16 @@ Console.write("n=\\{loaded.data.length}\\n")
 loaded.data.remove("k")
 var again = list.at_or_panic(0)
 Console.write("still=\\{again.data.get_or_panic("k")}\\n")
-`;
-		await build_and_check_output(input, "container_field_map", "n=1\nstill=7\n");
-	});
+`,
+		"container_field_map",
+		"n=1\nstill=7\n",
+	);
 });
 
 describe("Set member in a List element", () => {
-	test("read back owns an independent Set", async () => {
-		const input = `
+	batch.test(
+		"read back owns an independent Set",
+		`
 mv struct Holder {
 	mv data = Set<int>()
 }
@@ -50,14 +55,16 @@ Console.write("n=\\{loaded.data.length}\\n")
 loaded.data.remove(7)
 var again = list.at_or_panic(0)
 Console.write("still=\\{again.data.length}\\n")
-`;
-		await build_and_check_output(input, "container_field_set", "n=1\nstill=1\n");
-	});
+`,
+		"container_field_set",
+		"n=1\nstill=1\n",
+	);
 });
 
 describe("Map.copy", () => {
-	test("is independent from its source", async () => {
-		const input = `
+	batch.test(
+		"is independent from its source",
+		`
 var m = Map<string, int>()
 m.set("a", 1)
 m.set("b", 2)
@@ -66,14 +73,16 @@ c.set("c", 3)
 c.remove("a")
 Console.write("c=\\{c.length} m=\\{m.length}\\n")
 Console.write("m_a=\\{m.get_or_panic("a")} c_c=\\{c.get_or_panic("c")}\\n")
-`;
-		await build_and_check_output(input, "map_copy_independent", "c=2 m=2\nm_a=1 c_c=3\n");
-	});
+`,
+		"map_copy_independent",
+		"c=2 m=2\nm_a=1 c_c=3\n",
+	);
 });
 
 describe("Set.copy", () => {
-	test("is independent from its source", async () => {
-		const input = `
+	batch.test(
+		"is independent from its source",
+		`
 var s = Set<int>()
 s.add(1)
 s.add(2)
@@ -81,9 +90,10 @@ var c = s.copy()
 c.add(3)
 c.remove(1)
 Console.write("c=\\{c.length} s=\\{s.length}\\n")
-`;
-		await build_and_check_output(input, "set_copy_independent", "c=2 s=2\n");
-	});
+`,
+		"set_copy_independent",
+		"c=2 s=2\n",
+	);
 });
 
 // A class/trait key or value routes the member to `HandleBuffer`, which has no
@@ -133,8 +143,9 @@ pub func main = (Init init) {
 // `Map<string, Animal>` + set/get program still compiles and runs (the variadic
 // init gating already covers that shape — this pins it alongside the copy skip).
 describe("Map with trait values without copy still works", () => {
-	test("set/get/destroy soundly next to the copy skip", async () => {
-		const input = `
+	batch.test(
+		"set/get/destroy soundly next to the copy skip",
+		`
 trait Animal {
 	pub func speak = (self, out string)
 }
@@ -149,7 +160,8 @@ var m = Map<string, Animal>()
 m.set("d", Dog())
 var Animal a = m.get_or_panic("d")
 Console.write("\\{a.speak()} \\{m.length}\\n")
-`;
-		await build_and_check_output(input, "map_trait_values_no_copy", "woof 1\n");
-	});
+`,
+		"map_trait_values_no_copy",
+		"woof 1\n",
+	);
 });

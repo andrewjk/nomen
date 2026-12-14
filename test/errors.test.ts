@@ -3,12 +3,16 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import parse from "../src/parse.ts";
 import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch";
 import { compile_module, core } from "./spec/_helpers.ts";
 import test_error from "./test_error.ts";
 
+const batch = output_batch("errors");
+
 describe("errors: the `error` declaration", () => {
-	test("an error enum declares and matches like an enum", async () => {
-		const input = `
+	batch.test(
+		"an error enum declares and matches like an enum",
+		`
 error FetchError {
 	case notfound
 }
@@ -25,12 +29,14 @@ match ok_result {
 	case .ok(body) -> Console.write("\\{body}\\n")
 	case .fail(_) -> Console.write("failed\\n")
 }
-`;
-		await build_and_check_output(input, "errors_declare", "body of example.com\n");
-	});
+`,
+		"errors_declare",
+		"body of example.com\n",
+	);
 
-	test("a payload-carrying error enum takes the mv spelling", async () => {
-		const input = `
+	batch.test(
+		"a payload-carrying error enum takes the mv spelling",
+		`
 mv error MyError {
 	case dns
 	case refused(int code)
@@ -53,9 +59,10 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_mv_declare", "refused 7\n");
-	});
+`,
+		"errors_mv_declare",
+		"refused 7\n",
+	);
 
 	test("error enums are always checked: a statement-position discard is an error", () => {
 		const input = `import System
@@ -179,8 +186,9 @@ pub func main = () {
 });
 
 describe("errors: the `T ! E` result form", () => {
-	test("a bare return of the success type lifts to .ok", async () => {
-		const input = `
+	batch.test(
+		"a bare return of the success type lifts to .ok",
+		`
 error FetchError {
 	case notfound
 }
@@ -194,12 +202,14 @@ match result {
 	case .ok(body) -> Console.write("\\{body}\\n")
 	case .fail(_) -> Console.write("failed\\n")
 }
-`;
-		await build_and_check_output(input, "errors_lift_ok", "body of example.com\n");
-	});
+`,
+		"errors_lift_ok",
+		"body of example.com\n",
+	);
 
-	test("a shorthand case of the error enum lifts to .fail", async () => {
-		const input = `
+	batch.test(
+		"a shorthand case of the error enum lifts to .fail",
+		`
 error FetchError {
 	case notfound
 }
@@ -220,12 +230,14 @@ match missing {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_lift_fail", "notfound\n");
-	});
+`,
+		"errors_lift_fail",
+		"notfound\n",
+	);
 
-	test("a value of the error enum type lifts to .fail", async () => {
-		const input = `
+	batch.test(
+		"a value of the error enum type lifts to .fail",
+		`
 error FetchError {
 	case notfound
 }
@@ -248,12 +260,14 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_lift_value", "fail: notfound\n");
-	});
+`,
+		"errors_lift_value",
+		"fail: notfound\n",
+	);
 
-	test("an explicit Result value passes through unlifted", async () => {
-		const input = `
+	batch.test(
+		"an explicit Result value passes through unlifted",
+		`
 error FetchError {
 	case notfound
 }
@@ -267,12 +281,14 @@ match result {
 	case .ok(_) -> Console.write("unexpected\\n")
 	case .fail(_) -> Console.write("explicit fail\\n")
 }
-`;
-		await build_and_check_output(input, "errors_explicit", "explicit fail\n");
-	});
+`,
+		"errors_explicit",
+		"explicit fail\n",
+	);
 
-	test("an arrow body lifts like any return", async () => {
-		const input = `
+	batch.test(
+		"an arrow body lifts like any return",
+		`
 error FetchError {
 	case notfound
 }
@@ -284,9 +300,10 @@ match result {
 	case .ok(body) -> Console.write("\\{body}\\n")
 	case .fail(_) -> Console.write("failed\\n")
 }
-`;
-		await build_and_check_output(input, "errors_lift_arrow", "hey!\n");
-	});
+`,
+		"errors_lift_arrow",
+		"hey!\n",
+	);
 
 	test("the `!` grammar rejects a non-error enum with a teaching error", () => {
 		const input = `import System
@@ -349,8 +366,9 @@ func fetch = (out Result<string, FetchError>) {
 });
 
 describe("errors: the `!!` result coalesce", () => {
-	test("the ok path yields the payload, the fail path the fallback", async () => {
-		const input = `
+	batch.test(
+		"the ok path yields the payload, the fail path the fallback",
+		`
 error FetchError {
 	case notfound
 }
@@ -366,12 +384,14 @@ var ok_body = fetch("example.com") !! "fallback"
 Console.write("\\{ok_body}\\n")
 var failed = fetch("") !! "fallback"
 Console.write("\\{failed}\\n")
-`;
-		await build_and_check_output(input, "errors_coalesce", "body of example.com\nfallback\n");
-	});
+`,
+		"errors_coalesce",
+		"body of example.com\nfallback\n",
+	);
 
-	test("the fallback may be any T expression, including a call", async () => {
-		const input = `
+	batch.test(
+		"the fallback may be any T expression, including a call",
+		`
 error FetchError {
 	case notfound
 }
@@ -389,12 +409,14 @@ func default_size = (out int) {
 
 Console.write("\\{fetch("u") !! 0}\\n")
 Console.write("\\{fetch("") !! default_size()}\\n")
-`;
-		await build_and_check_output(input, "errors_coalesce_call", "7\n42\n");
-	});
+`,
+		"errors_coalesce_call",
+		"7\n42\n",
+	);
 
-	test("every string ownership shape stays balanced under the audit", async () => {
-		const input = `
+	batch.test(
+		"every string ownership shape stays balanced under the audit",
+		`
 error FetchError {
 	case notfound
 }
@@ -417,16 +439,14 @@ Console.write("\\{stored !! other_string()}\\n")
 Console.write("\\{stored !! "lit"}\\n")
 Console.write("\\{fetch("v") !! "lit"}\\n")
 Console.write("\\{fetch("") !! "lit"}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"errors_coalesce_ownership",
-			"body of u\nbody of u\nbody of u\nbody of v\nlit\n",
-		);
-	});
+`,
+		"errors_coalesce_ownership",
+		"body of u\nbody of u\nbody of u\nbody of v\nlit\n",
+	);
 
-	test("the same coalesce runs on the JS backend", async () => {
-		const input = `
+	batch.test(
+		"the same coalesce runs on the JS backend",
+		`
 error FetchError {
 	case notfound
 }
@@ -440,11 +460,11 @@ func fetch = (string url, out string ! FetchError) {
 
 Console.write("\\{fetch("a") !! "fb"}\\n")
 Console.write("\\{fetch("") !! "fb"}\\n")
-`;
-		await build_and_check_output(input, "errors_coalesce_js", "body\nfb\n", false, {
-			js: true,
-		});
-	});
+`,
+		"errors_coalesce_js",
+		"body\nfb\n",
+		{ js: true },
+	);
 
 	test("`!!` rejects a non-result left operand", () => {
 		const input = `import System
@@ -595,8 +615,9 @@ pub func main = () {
 });
 
 describe("errors: postfix `!` propagation", () => {
-	test("the fail case returns from the enclosing function, the ok case yields", async () => {
-		const input = `
+	batch.test(
+		"the fail case returns from the enclosing function, the ok case yields",
+		`
 error FetchError {
 	case notfound
 	case denied
@@ -642,16 +663,14 @@ match denied {
 		}
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"errors_propagate",
-			"14\npropagated: notfound\npropagated: denied\n",
-		);
-	});
+`,
+		"errors_propagate",
+		"14\npropagated: notfound\npropagated: denied\n",
+	);
 
-	test("a return-position propagation composes call chains", async () => {
-		const input = `
+	batch.test(
+		"a return-position propagation composes call chains",
+		`
 error FetchError {
 	case notfound
 }
@@ -676,9 +695,10 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_propagate_return", "chain propagated\n");
-	});
+`,
+		"errors_propagate_return",
+		"chain propagated\n",
+	);
 
 	test("`!` outside a fallible function is an error", () => {
 		const input = `import System
@@ -723,8 +743,9 @@ pub func main = () {
 });
 
 describe("errors: composed error sets", () => {
-	test("out T ! E1, E2 declares and matches by origin", async () => {
-		const input = `
+	batch.test(
+		"out T ! E1, E2 declares and matches by origin",
+		`
 error LoadError {
 	case timeout
 	case offline
@@ -770,12 +791,14 @@ match slow {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_compose", "ok 42\nload: timeout\n");
-	});
+`,
+		"errors_compose",
+		"ok 42\nload: timeout\n",
+	);
 
-	test("a member enum value lifts through its origin tag", async () => {
-		const input = `
+	batch.test(
+		"a member enum value lifts through its origin tag",
+		`
 error LoadError {
 	case timeout
 	case offline
@@ -809,12 +832,14 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_compose_value", "offline\n");
-	});
+`,
+		"errors_compose_value",
+		"offline\n",
+	);
 
-	test("postfix ! widens a member error into the enclosing set", async () => {
-		const input = `
+	batch.test(
+		"postfix ! widens a member error into the enclosing set",
+		`
 error LoadError {
 	case timeout
 	case offline
@@ -855,12 +880,14 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_compose_widen", "widened: timeout\n");
-	});
+`,
+		"errors_compose_widen",
+		"widened: timeout\n",
+	);
 
-	test("the set is order-insensitive", async () => {
-		const input = `
+	batch.test(
+		"the set is order-insensitive",
+		`
 error LoadError {
 	case timeout
 }
@@ -895,9 +922,10 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_compose_order", "order-insensitive\n");
-	});
+`,
+		"errors_compose_order",
+		"order-insensitive\n",
+	);
 
 	test("an ambiguous shorthand return names the members", () => {
 		const input = `import System
@@ -983,8 +1011,9 @@ func f = (out int ! LoadError, Direction) {
 });
 
 describe("errors: try/catch (the error-side handler)", () => {
-	test("handles the error side; the success value flows through", async () => {
-		const input = `
+	batch.test(
+		"handles the error side; the success value flows through",
+		`
 error FetchError {
 	case notfound
 	case offline
@@ -1010,12 +1039,14 @@ func describe = (string url, out string) {
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("")}\\n")
 Console.write("\\{describe("/offline")}\\n")
-`;
-		await build_and_check_output(input, "errors_try_single", "content:a\nmissing\noffline\n");
-	});
+`,
+		"errors_try_single",
+		"content:a\nmissing\noffline\n",
+	);
 
-	test("catch arms that all return leave the function", async () => {
-		const input = `
+	batch.test(
+		"catch arms that all return leave the function",
+		`
 error FetchError {
 	case notfound
 	case offline(int code)
@@ -1082,18 +1113,15 @@ show("a")
 show("")
 show("/offline")
 Console.write("\\{size("abc")} \\{size("")} \\{size("/bad")}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"errors_try_catch_return",
-			"content:a\nmissing\noffline 503\n30 -1 -2\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"errors_try_catch_return",
+		"content:a\nmissing\noffline 503\n30 -1 -2\n",
+		{ js: true },
+	);
 
-	test("composed sets handle by origin, qualified and whole-member", async () => {
-		const input = `
+	batch.test(
+		"composed sets handle by origin, qualified and whole-member",
+		`
 error LoadError {
 	case timeout
 	case offline
@@ -1126,12 +1154,14 @@ func describe = (string path, out int) {
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("/slow")}\\n")
 Console.write("\\{describe("/bad")}\\n")
-`;
-		await build_and_check_output(input, "errors_try_composed", "42\n-1\n-3\n");
-	});
+`,
+		"errors_try_composed",
+		"42\n-1\n-3\n",
+	);
 
-	test("a whole-member bind handles one origin's cases", async () => {
-		const input = `
+	batch.test(
+		"a whole-member bind handles one origin's cases",
+		`
 error LoadError {
 	case timeout
 	case offline
@@ -1166,12 +1196,14 @@ func describe = (string path, out int) {
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("/late")}\\n")
 Console.write("\\{describe("/bad")}\\n")
-`;
-		await build_and_check_output(input, "errors_try_whole_member", "7\n-2\n-3\n");
-	});
+`,
+		"errors_try_whole_member",
+		"7\n-2\n-3\n",
+	);
 
-	test("an unqualified case resolves across the set when unique", async () => {
-		const input = `
+	batch.test(
+		"an unqualified case resolves across the set when unique",
+		`
 error LoadError {
 	case timeout
 }
@@ -1196,9 +1228,10 @@ func describe = (string path, out int) {
 
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("/bad")}\\n")
-`;
-		await build_and_check_output(input, "errors_try_unique", "1\n-2\n");
-	});
+`,
+		"errors_try_unique",
+		"1\n-2\n",
+	);
 
 	test("an ambiguous case names the origins", () => {
 		const input = `import System
@@ -1453,8 +1486,9 @@ Console.write("\\{via_empty}\\n")
 		await build_and_check_output(input, "errors_try_var_scrutinee", "content:/y\nmissing\n");
 	});
 
-	test("a nested `.fail` match stays the explicit spelling", async () => {
-		const input = `
+	batch.test(
+		"a nested `.fail` match stays the explicit spelling",
+		`
 error FetchError {
 	case notfound
 	case offline
@@ -1481,17 +1515,19 @@ func describe = (string url, out string) {
 
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("")}\\n")
-`;
-		await build_and_check_output(input, "errors_match_nested", "content:a\nmissing\n");
-	});
+`,
+		"errors_match_nested",
+		"content:a\nmissing\n",
+	);
 
 	// Regression (both backends): `x = try … catch { … }` is assignment-
 	// position branching (the catch desugars to a match). The C backend
 	// spliced the match's scrutinee declaration into expression position
 	// (clang: "expected expression"); aarch64 stored garbage. Both join the
 	// branches into a temp now.
-	test("try/catch assigned to a string local", async () => {
-		const input = `
+	batch.test(
+		"try/catch assigned to a string local",
+		`
 error FetchError {
 	case notfound
 }
@@ -1512,12 +1548,14 @@ func main_test = (out string) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "errors_try_reassign_string", "real\n");
-	});
+`,
+		"errors_try_reassign_string",
+		"real\n",
+	);
 
-	test("try/catch assigned to an int local", async () => {
-		const input = `
+	batch.test(
+		"try/catch assigned to an int local",
+		`
 error FetchError {
 	case notfound
 }
@@ -1538,12 +1576,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "errors_try_reassign_int", "7\n");
-	});
+`,
+		"errors_try_reassign_int",
+		"7\n",
+	);
 
-	test("try/catch assigned to a string field", async () => {
-		const input = `
+	batch.test(
+		"try/catch assigned to a string field",
+		`
 error FetchError {
 	case notfound
 }
@@ -1568,14 +1608,16 @@ func main_test = (out string) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "errors_try_reassign_field", "real\n");
-	});
+`,
+		"errors_try_reassign_field",
+		"real\n",
+	);
 });
 
 describe("errors: anonymous error sets", () => {
-	test("an inline error enum declares and matches like a named one", async () => {
-		const input = `
+	batch.test(
+		"an inline error enum declares and matches like a named one",
+		`
 func fetch = (string url, out int ! [.notfound, .offline]) {
 	if url == "" {
 		return .notfound
@@ -1601,12 +1643,14 @@ match ok {
 	case .ok(value) -> Console.write("ok \\{value}\\n")
 	case .fail(_) -> Console.write("unexpected\\n")
 }
-`;
-		await build_and_check_output(input, "errors_anon_set", "missing\nok 7\n");
-	});
+`,
+		"errors_anon_set",
+		"missing\nok 7\n",
+	);
 
-	test("catch arms resolve through an anonymous error set", async () => {
-		const input = `
+	batch.test(
+		"catch arms resolve through an anonymous error set",
+		`
 func fetch = (string url, out string ! [.notfound, .offline]) {
 	if url == "" {
 		return .notfound
@@ -1627,9 +1671,10 @@ func describe = (string url, out string) {
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("")}\\n")
 Console.write("\\{describe("/offline")}\\n")
-`;
-		await build_and_check_output(input, "errors_anon_try", "ok:a\nmissing\noffline\n");
-	});
+`,
+		"errors_anon_try",
+		"ok:a\nmissing\noffline\n",
+	);
 
 	test("payload-carrying anonymous error sets match with bindings", async () => {
 		const input = `
@@ -1710,8 +1755,9 @@ func load = (out int ! LoadError, [.notfound]) {
 });
 
 describe("errors: the unit result form (`out ! E`)", () => {
-	test("a unit result returns nothing and falls through as success", async () => {
-		const input = `
+	batch.test(
+		"a unit result returns nothing and falls through as success",
+		`
 error FetchError {
 	case notfound
 	case denied
@@ -1742,14 +1788,15 @@ func describe = (string path, out string) {
 Console.write("\\{describe("a")}\\n")
 Console.write("\\{describe("")}\\n")
 Console.write("\\{describe("/private")}\\n")
-`;
-		await build_and_check_output(input, "errors_unit", "closed\nmissing\ndenied\n", false, {
-			js: true,
-		});
-	});
+`,
+		"errors_unit",
+		"closed\nmissing\ndenied\n",
+		{ js: true },
+	);
 
-	test("bare return and explicit .ok are success", async () => {
-		const input = `
+	batch.test(
+		"bare return and explicit .ok are success",
+		`
 error FetchError {
 	case notfound
 }
@@ -1778,14 +1825,15 @@ func describe = (int n, out string) {
 Console.write("\\{describe(1)}\\n")
 Console.write("\\{describe(0)}\\n")
 Console.write("\\{describe(-1)}\\n")
-`;
-		await build_and_check_output(input, "errors_unit_returns", "ok\nok\nnotfound\n", false, {
-			js: true,
-		});
-	});
+`,
+		"errors_unit_returns",
+		"ok\nok\nnotfound\n",
+		{ js: true },
+	);
 
-	test("unit results succeed on fall-through, bare return and discard", async () => {
-		const input = `
+	batch.test(
+		"unit results succeed on fall-through, bare return and discard",
+		`
 error CloseError {
 	case notfound
 	case denied
@@ -1845,18 +1893,15 @@ try close("scratch/a") catch {
 	case .denied { Console.write("denied") }
 }
 Console.write_line("closed")
-`;
-		await build_and_check_output(
-			input,
-			"errors_unit_success_paths",
-			"ok ok missing denied d-ok d-fail closed\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"errors_unit_success_paths",
+		"ok ok missing denied d-ok d-fail closed\n",
+		{ js: true },
+	);
 
-	test("value-less propagation chains through unit functions", async () => {
-		const input = `
+	batch.test(
+		"value-less propagation chains through unit functions",
+		`
 error FetchError {
 	case notfound
 }
@@ -1886,12 +1931,14 @@ match done {
 	case .ok -> Console.write("ok\\n")
 	case .fail(_) -> Console.write("unexpected fail\\n")
 }
-`;
-		await build_and_check_output(input, "errors_unit_propagate", "propagated\nok\n");
-	});
+`,
+		"errors_unit_propagate",
+		"propagated\nok\n",
+	);
 
-	test("a value result propagates into a unit function, discarding the payload", async () => {
-		const input = `
+	batch.test(
+		"a value result propagates into a unit function, discarding the payload",
+		`
 error FetchError {
 	case notfound
 }
@@ -1921,12 +1968,14 @@ match good {
 	case .ok -> Console.write("ok\\n")
 	case .fail(_) -> Console.write("unexpected fail\\n")
 }
-`;
-		await build_and_check_output(input, "errors_unit_discard", "propagated value error\nok\n");
-	});
+`,
+		"errors_unit_discard",
+		"propagated value error\nok\n",
+	);
 
-	test("a payload-less case of an enum with data lifts", async () => {
-		const input = `
+	batch.test(
+		"a payload-less case of an enum with data lifts",
+		`
 error NetError {
 	case timeout(int ms)
 	case refused
@@ -1957,12 +2006,14 @@ func describe = (int ms, out string) {
 Console.write("\\{describe(50)}\\n")
 Console.write("\\{describe(200)}\\n")
 Console.write("\\{describe(-1)}\\n")
-`;
-		await build_and_check_output(input, "errors_unit_mixed_enum", "ok\ntimeout\nrefused\n");
-	});
+`,
+		"errors_unit_mixed_enum",
+		"ok\ntimeout\nrefused\n",
+	);
 
-	test("a composed unit set widens", async () => {
-		const input = `
+	batch.test(
+		"a composed unit set widens",
+		`
 error LoadError {
 	case timeout
 }
@@ -1999,12 +2050,14 @@ match result {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_unit_compose", "widened\n");
-	});
+`,
+		"errors_unit_compose",
+		"widened\n",
+	);
 
-	test("`var _ =` discards a unit result deliberately", async () => {
-		const input = `
+	batch.test(
+		"`var _ =` discards a unit result deliberately",
+		`
 error FetchError {
 	case notfound
 }
@@ -2015,12 +2068,14 @@ func close = (out ! FetchError) {
 
 var _ = close()
 Console.write("discarded\\n")
-`;
-		await build_and_check_output(input, "errors_unit_discard_ok", "discarded\n");
-	});
+`,
+		"errors_unit_discard_ok",
+		"discarded\n",
+	);
 
-	test("a statement try handles a unit result; the ok path falls through", async () => {
-		const input = `
+	batch.test(
+		"a statement try handles a unit result; the ok path falls through",
+		`
 error FetchError {
 	case notfound
 	case denied
@@ -2046,16 +2101,14 @@ func report = (string path) {
 report("a")
 report("")
 report("/private")
-`;
-		await build_and_check_output(
-			input,
-			"errors_unit_try_statement",
-			"closed\nmissing\nclosed\ndenied\nclosed\n",
-		);
-	});
+`,
+		"errors_unit_try_statement",
+		"closed\nmissing\nclosed\ndenied\nclosed\n",
+	);
 
-	test("a statement try arm can return the error to the caller", async () => {
-		const input = `
+	batch.test(
+		"a statement try arm can return the error to the caller",
+		`
 error FetchError {
 	case notfound
 }
@@ -2091,13 +2144,10 @@ match failed {
 		}
 	}
 }
-`;
-		await build_and_check_output(
-			input,
-			"errors_unit_try_return",
-			"closed\nok\nmissing\npropagated\n",
-		);
-	});
+`,
+		"errors_unit_try_return",
+		"closed\nok\nmissing\npropagated\n",
+	);
 
 	test("a call-scrutinee match reclaims a bound mv-error string payload", async () => {
 		// The scrutinee temp (`_match_val_N`) owns the fail payload's blob;
@@ -2143,8 +2193,9 @@ report("/bad")
 		);
 	});
 
-	test("a statement try reclaims a bound mv-error string payload", async () => {
-		const input = `
+	batch.test(
+		"a statement try reclaims a bound mv-error string payload",
+		`
 mv error CloseError {
 	case notfound
 	case io(string msg)
@@ -2170,13 +2221,10 @@ func report = (string path) {
 report("/tmp/a")
 report("/gone")
 report("/bad")
-`;
-		await build_and_check_output(
-			input,
-			"errors_unit_try_payload_reclaim",
-			"closed\ngone\nclosed\ndisk on fire\nclosed\n",
-		);
-	});
+`,
+		"errors_unit_try_payload_reclaim",
+		"closed\ngone\nclosed\ndisk on fire\nclosed\n",
+	);
 
 	test("a catch arm yielding its payload keeps the value alive past the match", async () => {
 		// The arm's `msg` binding aliases the scrutinee temp's blob, whose
@@ -2218,8 +2266,9 @@ Console.write("\\{describe("/bad")}\\n")
 		);
 	});
 
-	test("a nested-match arm yielding a mv-struct field reaches the caller", async () => {
-		const input = `
+	batch.test(
+		"a nested-match arm yielding a mv-struct field reaches the caller",
+		`
 mv struct Data {
 	mv string body
 }
@@ -2268,13 +2317,10 @@ Console.write("\\{describe("/a")}\\n")
 Console.write("\\{describe("")}\\n")
 Console.write("\\{describe("/bad")}\\n")
 report("/bad")
-`;
-		await build_and_check_output(
-			input,
-			"errors_nested_match_yield_field",
-			"ok\nmissing\npayload\npayload\npayload\n",
-		);
-	});
+`,
+		"errors_nested_match_yield_field",
+		"ok\nmissing\npayload\npayload\npayload\n",
+	);
 
 	test("`!!` on a unit result names the discard forms", () => {
 		const input = `import System
@@ -2303,8 +2349,9 @@ pub func main = () {
 });
 
 describe("errors: enum-payload ownership", () => {
-	test("a mv-enum variable donor transfers through the lifted fail wrap", async () => {
-		const input = `
+	batch.test(
+		"a mv-enum variable donor transfers through the lifted fail wrap",
+		`
 mv error ParseError {
 	case syntax(string message)
 }
@@ -2327,12 +2374,14 @@ match r {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_donor_lift", "syntax: boom\n");
-	});
+`,
+		"errors_donor_lift",
+		"syntax: boom\n",
+	);
 
-	test("a composed-set variable donor lifts through its origin tag", async () => {
-		const input = `
+	batch.test(
+		"a composed-set variable donor lifts through its origin tag",
+		`
 mv error LoadError {
 	case timeout(string where)
 }
@@ -2364,12 +2413,14 @@ match r {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_donor_composed", "timeout: db\n");
-	});
+`,
+		"errors_donor_composed",
+		"timeout: db\n",
+	);
 
-	test("an explicit .fail donor transfers", async () => {
-		const input = `
+	batch.test(
+		"an explicit .fail donor transfers",
+		`
 mv error ParseError {
 	case syntax(string message)
 }
@@ -2388,12 +2439,14 @@ match r {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_donor_explicit", "syntax: boom\n");
-	});
+`,
+		"errors_donor_explicit",
+		"syntax: boom\n",
+	);
 
-	test("a user mv enum carrying an mv-enum payload transfers it", async () => {
-		const input = `
+	batch.test(
+		"a user mv enum carrying an mv-enum payload transfers it",
+		`
 mv error ParseError {
 	case syntax(string message)
 }
@@ -2415,9 +2468,10 @@ match w {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "errors_donor_user", "wrapped: boom\n");
-	});
+`,
+		"errors_donor_user",
+		"wrapped: boom\n",
+	);
 
 	test("a field-read donor is rejected", () => {
 		const input = `
@@ -2442,8 +2496,9 @@ func make = (out Result<int, ParseError>) {
 });
 
 describe("nullable chaining (`?.`)", () => {
-	test("a missed chain falls back through `??`", async () => {
-		const input = `
+	batch.test(
+		"a missed chain falls back through `??`",
+		`
 mv struct Profile {
 	mv string nickname
 }
@@ -2462,9 +2517,10 @@ func label = (int id, out string) {
 
 Console.write("\\{label(1)}\\n")
 Console.write("\\{label(2)}\\n")
-`;
-		await build_and_check_output(input, "nullable_chain_coalesce", "ada\nanonymous\n");
-	});
+`,
+		"nullable_chain_coalesce",
+		"ada\nanonymous\n",
+	);
 
 	test("chains test through `!= null` and `== null`", async () => {
 		const input = `
@@ -2495,8 +2551,9 @@ Console.write("\\{has(2)}\\n")
 		await build_and_check_output(input, "nullable_chain_test", "true\ntrue\n");
 	});
 
-	test("multi-hop chains test every hop", async () => {
-		const input = `
+	batch.test(
+		"multi-hop chains test every hop",
+		`
 struct Inner {
 	var int value
 }
@@ -2530,9 +2587,10 @@ func read_value = (int id, out int) {
 
 Console.write("\\{read(1)} \\{read(2)}\\n")
 Console.write("\\{read_value(1)} \\{read_value(2)}\\n")
-`;
-		await build_and_check_output(input, "nullable_chain_hops", "1 0\n9 0\n");
-	});
+`,
+		"nullable_chain_hops",
+		"1 0\n9 0\n",
+	);
 
 	test("a chain lowers as a value in every consuming position", () => {
 		const input = `

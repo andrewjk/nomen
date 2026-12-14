@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("bigint_subquadratic");
 
 // ==================== subquadratic BigInt paths ====================
 // Sized to cross the measured gate in core/System/BigInt.nm:
@@ -29,8 +31,9 @@ while ${tag}.len < ${target}; i_${tag} += 1 {
 `;
 
 describe("BigInt Toom-3 multiplication", () => {
-	test("gate crossing: ~700-limb squaring identity (a+a)^2 == 4(a*a)", async () => {
-		const input = `
+	batch.test(
+		"gate crossing: ~700-limb squaring identity (a+a)^2 == 4(a*a)",
+		`
 ${grow_to(600, "x")}
 var BigInt scratch = BigInt()
 var BigInt x2 = BigInt()
@@ -54,12 +57,14 @@ Console.write(big.to_string())
 Console.write(" eq=")
 Console.write(eq.to_string())
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "bigint_toom_double", "big=1 eq=1\n");
-	});
+`,
+		"bigint_toom_double",
+		"big=1 eq=1\n",
+	);
 
-	test("identity: (a+b)*c == a*c + b*c at Toom-3 sizes", async () => {
-		const input = `
+	batch.test(
+		"identity: (a+b)*c == a*c + b*c at Toom-3 sizes",
+		`
 ${grow_to(600, "x")}
 ${grow_to(600, "y")}
 var BigInt scratch = BigInt()
@@ -80,12 +85,14 @@ if left.cmp(right) == 0 {
 Console.write("eq=")
 Console.write(eq.to_string())
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "bigint_toom_distrib", "eq=1\n");
-	});
+`,
+		"bigint_toom_distrib",
+		"eq=1\n",
+	);
 
-	test("identity: a*(b+b) == a*b + a*b (cross-size shapes)", async () => {
-		const input = `
+	batch.test(
+		"identity: a*(b+b) == a*b + a*b (cross-size shapes)",
+		`
 ${grow_to(900, "x")}
 ${grow_to(600, "y")}
 var BigInt scratch = BigInt()
@@ -104,12 +111,14 @@ if left.cmp(right) == 0 {
 Console.write("eq=")
 Console.write(eq.to_string())
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "bigint_toom_unbal", "eq=1\n");
-	});
+`,
+		"bigint_toom_unbal",
+		"eq=1\n",
+	);
 
-	test("below the Toom-3 gate: Karatsuba path still exact", async () => {
-		const input = `
+	batch.test(
+		"below the Toom-3 gate: Karatsuba path still exact",
+		`
 ${grow_to(300, "x")}
 var BigInt scratch = BigInt()
 var BigInt x2 = BigInt()
@@ -127,9 +136,10 @@ if sq1.cmp(sq2) == 0 {
 Console.write("eq=")
 Console.write(eq.to_string())
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "bigint_karatsuba_gate", "eq=1\n");
-	});
+`,
+		"bigint_karatsuba_gate",
+		"eq=1\n",
+	);
 });
 
 // Division identity: q*b + r == a, 0 <= |r| < |b|, r takes a's sign and q
@@ -167,8 +177,9 @@ Console.write(ok_${tag}.to_string())
 `;
 
 describe("BigInt Burnikel–Ziegler division", () => {
-	test("identity across even, odd and saturated divisor shapes", async () => {
-		const input = `
+	batch.test(
+		"identity across even, odd and saturated divisor shapes",
+		`
 ${grow_to(1200, "x")}
 ${grow_to(150, "y")}
 var BigInt scratch = BigInt()
@@ -194,9 +205,10 @@ ${div_check("big", "sqm", "d")}
 ${div_check("nx", "yo", "e")}
 ${div_check("x", "sqm", "f")}
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "bigint_bz_div", "111111\n");
-	});
+`,
+		"bigint_bz_div",
+		"111111\n",
+	);
 });
 
 describe("BigInt multiply carry chains", () => {
@@ -205,8 +217,9 @@ describe("BigInt multiply carry chains", () => {
 	// set limb. Every k up to 140 crosses the paired-row schoolbook (odd and
 	// even row counts) and the Karatsuba recombination (add_n / sub_n); the
 	// sizes past 600 cross Toom-3.
-	test("all-ones squares match for every limb count", async () => {
-		const input = `
+	batch.test(
+		"all-ones squares match for every limb count",
+		`
 var BigInt one = BigInt()
 one.set_u64(1)
 var BigInt base = BigInt()
@@ -239,9 +252,10 @@ while k <= 700; k += 1 {
 	x.sub_to(x, one)
 }
 Console.write("checked=\\{checked} bad=\\{bad}\\n")
-`;
-		await build_and_check_output(input, "bigint_all_ones_squares", "checked=143 bad=0\n");
-	});
+`,
+		"bigint_all_ones_squares",
+		"checked=143 bad=0\n",
+	);
 });
 
 describe("BigInt products in place, unbalanced splits and fused division", () => {
@@ -250,8 +264,9 @@ describe("BigInt products in place, unbalanced splits and fused division", () =>
 	// limb ranges (z2 absent when one operand has no high half); Knuth
 	// division subtracts q_hat * v in one fused pass. Each check is an
 	// identity against an independent product or quotient.
-	test("aliased products, a missing high half, and dividing back", async () => {
-		const input = `
+	batch.test(
+		"aliased products, a missing high half, and dividing back",
+		`
 func grow = (ref BigInt x { digits }, int limbs, uint64 seed) {
 	var m = BigInt()
 	m.set_u64(18446744073709551557)
@@ -331,7 +346,8 @@ if q.cmp(b) == 0 && r.cmp(one) == 0 {
 	ok += 1
 }
 Console.write("ok=\\{ok}\\n")
-`;
-		await build_and_check_output(input, "bigint_inplace_unbalanced", "ok=9\n");
-	});
+`,
+		"bigint_inplace_unbalanced",
+		"ok=9\n",
+	);
 });

@@ -1,39 +1,49 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("memory_leaks");
+
 describe("memory leaks", () => {
-	test("string interpolation frees malloc'd buffer", async () => {
-		const input = `
+	batch.test(
+		"string interpolation frees malloc'd buffer",
+		`
 var int x = 42
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "leak_interpolate", "42");
-	});
+`,
+		"leak_interpolate",
+		"42",
+	);
 
-	test("int.to_string frees malloc'd buffer", async () => {
-		const input = `
+	batch.test(
+		"int.to_string frees malloc'd buffer",
+		`
 var string s = 42.to_string()
 Console.write(s)
-`;
-		await build_and_check_output(input, "leak_to_string", "42");
-	});
+`,
+		"leak_to_string",
+		"42",
+	);
 
-	test("multiple interpolations free each buffer", async () => {
-		const input = `
+	batch.test(
+		"multiple interpolations free each buffer",
+		`
 var int a = 1
 var int b = 2
 var int c = 3
 Console.write("\\{a}")
 Console.write("\\{b}")
 Console.write("\\{c}")
-`;
-		await build_and_check_output(input, "leak_multiple_interpolate", "123");
-	});
+`,
+		"leak_multiple_interpolate",
+		"123",
+	);
 
-	test("struct destroy frees string fields", async () => {
-		const input = `
+	batch.test(
+		"struct destroy frees string fields",
+		`
 mv struct Named {
   var int id
   mv string name
@@ -42,43 +52,51 @@ mv struct Named {
 var int id = 1
 var Named n = Named(id, "Alice")
 Console.write("\\{n.id}")
-`;
-		await build_and_check_output(input, "leak_struct_string_field", "1");
-	});
+`,
+		"leak_struct_string_field",
+		"1",
+	);
 
-	test("inner scope string is freed", async () => {
-		const input = `
+	batch.test(
+		"inner scope string is freed",
+		`
 if 1 == 1 {
   var string s = 42.to_string()
   Console.write(s)
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_scope_string", "42done");
-	});
+`,
+		"leak_scope_string",
+		"42done",
+	);
 
-	test("bare string literal does not malloc", async () => {
-		const input = `
+	batch.test(
+		"bare string literal does not malloc",
+		`
 var int x = 42
 Console.write("ok")
-`;
-		await build_and_check_output(input, "leak_no_leak", "ok");
-	});
+`,
+		"leak_no_leak",
+		"ok",
+	);
 
-	test("class interpolation frees malloc'd buffer", async () => {
-		const input = `
+	batch.test(
+		"class interpolation frees malloc'd buffer",
+		`
 mv struct Box {
   var int value
 }
 
 var Box b = Box(42)
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "leak_class_interpolate", "42");
-	});
+`,
+		"leak_class_interpolate",
+		"42",
+	);
 
-	test("multiple class instances free each allocation", async () => {
-		const input = `
+	batch.test(
+		"multiple class instances free each allocation",
+		`
 mv struct Box {
   var int value
 }
@@ -89,30 +107,36 @@ var Box c = Box(3)
 Console.write("\\{a.value}")
 Console.write("\\{b.value}")
 Console.write("\\{c.value}")
-`;
-		await build_and_check_output(input, "leak_multiple_class", "123");
-	});
+`,
+		"leak_multiple_class",
+		"123",
+	);
 
-	test("bare string literal does not class malloc", async () => {
-		const input = `
+	batch.test(
+		"bare string literal does not class malloc",
+		`
 var int x = 42
 Console.write("ok")
-`;
-		await build_and_check_output(input, "leak_class_no_leak", "ok");
-	});
+`,
+		"leak_class_no_leak",
+		"ok",
+	);
 
-	test("array of strings from to_string frees each element", async () => {
-		const input = `
+	batch.test(
+		"array of strings from to_string frees each element",
+		`
 var parts = Array(1.to_string(), 2.to_string(), 3.to_string())
 Console.write("\\{parts.at(0)}")
 Console.write("\\{parts.at(1)}")
 Console.write("\\{parts.at(2)}")
-`;
-		await build_and_check_output(input, "leak_array_to_string", "123");
-	});
+`,
+		"leak_array_to_string",
+		"123",
+	);
 
-	test("array of classes frees each element", async () => {
-		const input = `
+	batch.test(
+		"array of classes frees each element",
+		`
 mv struct Box {
   var int value
 }
@@ -121,12 +145,14 @@ var items = Array(Box(1), Box(2), Box(3))
 Console.write("\\{items.at(0).value}")
 Console.write("\\{items.at(1).value}")
 Console.write("\\{items.at(2).value}")
-`;
-		await build_and_check_output(input, "leak_array_of_classes", "123");
-	});
+`,
+		"leak_array_of_classes",
+		"123",
+	);
 
-	test("array of classes with destroy frees each element", async () => {
-		const input = `
+	batch.test(
+		"array of classes with destroy frees each element",
+		`
 mv struct Resource {
   var int handle
 
@@ -138,23 +164,27 @@ mv struct Resource {
 var items = Array(Resource(1), Resource(2))
 Console.write("\\{items.at(0).handle}")
 Console.write("\\{items.at(1).handle}")
-`;
-		await build_and_check_output(input, "leak_array_class_destroy", "12");
-	});
+`,
+		"leak_array_class_destroy",
+		"12",
+	);
 
-	test("inner scope array of strings is freed", async () => {
-		const input = `
+	batch.test(
+		"inner scope array of strings is freed",
+		`
 if 1 == 1 {
   var parts = Array(42.to_string(), 99.to_string())
   Console.write("\\{parts.at(0)}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_scope_array_strings", "42done");
-	});
+`,
+		"leak_scope_array_strings",
+		"42done",
+	);
 
-	test("inner scope array of classes is freed", async () => {
-		const input = `
+	batch.test(
+		"inner scope array of classes is freed",
+		`
 mv struct Box {
   var int value
 }
@@ -164,22 +194,26 @@ if 1 == 1 {
   Console.write("\\{items.at(0).value}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_scope_array_classes", "10done");
-	});
+`,
+		"leak_scope_array_classes",
+		"10done",
+	);
 
-	test("for-each over string array frees elements", async () => {
-		const input = `
+	batch.test(
+		"for-each over string array frees elements",
+		`
 var parts = Array(1.to_string(), 2.to_string())
 for s of parts {
   Console.write(s)
 }
-`;
-		await build_and_check_output(input, "leak_foreach_string_array", "12");
-	});
+`,
+		"leak_foreach_string_array",
+		"12",
+	);
 
-	test("for-each over class array frees elements", async () => {
-		const input = `
+	batch.test(
+		"for-each over class array frees elements",
+		`
 mv struct Box {
   var int value
 }
@@ -188,12 +222,14 @@ var items = Array(Box(1), Box(2))
 for b of items {
   Console.write("\\{b.value}")
 }
-`;
-		await build_and_check_output(input, "leak_foreach_class_array", "12");
-	});
+`,
+		"leak_foreach_class_array",
+		"12",
+	);
 
-	test("break does not leak array string elements in loop", async () => {
-		const input = `
+	batch.test(
+		"break does not leak array string elements in loop",
+		`
 var int i = 0
 while i < 3 {
   var parts = Array(i.to_string())
@@ -205,12 +241,14 @@ while i < 3 {
   i += 1
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_break_array_strings", "0done");
-	});
+`,
+		"leak_break_array_strings",
+		"0done",
+	);
 
-	test("continue does not leak array string elements in loop", async () => {
-		const input = `
+	batch.test(
+		"continue does not leak array string elements in loop",
+		`
 var int i = 0
 while i < 3 {
   var parts = Array(i.to_string())
@@ -221,36 +259,42 @@ while i < 3 {
   Console.write("\\{parts.at(0)}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_continue_array_strings", "02done");
-	});
+`,
+		"leak_continue_array_strings",
+		"02done",
+	);
 
-	test("struct field array of strings frees elements", async () => {
-		const input = `
+	batch.test(
+		"struct field array of strings frees elements",
+		`
 mv struct Container {
   var Array<string> items
 }
 
 var c = Container(Array("hello", "world"))
 Console.write("\\{c.items.at(0)}\\{c.items.at(1)}")
-`;
-		await build_and_check_output(input, "leak_struct_field_string_array", "helloworld");
-	});
+`,
+		"leak_struct_field_string_array",
+		"helloworld",
+	);
 
-	test("array of primitives does not heap allocate", async () => {
-		const input = `
+	batch.test(
+		"array of primitives does not heap allocate",
+		`
 var nums = Array(1, 2, 3)
 Console.write("\\{nums.at(0)}")
 Console.write("\\{nums.at(1)}")
 Console.write("\\{nums.at(2)}")
-`;
-		await build_and_check_output(input, "leak_array_primitives", "123");
-	});
+`,
+		"leak_array_primitives",
+		"123",
+	);
 
 	// pop() relinquishes the element: the slot is zeroed so the container
 	// won't free it, and the popped instance is freed by its own scope.
-	test("popped class element is freed", async () => {
-		const input = `
+	batch.test(
+		"popped class element is freed",
+		`
 mv struct Animal { var char letter }
 if true {
 	var List<Animal> list = List<Animal>()
@@ -259,9 +303,10 @@ if true {
 	Console.write("\\{a.letter}")
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "leak_pop_element", "Adone\n");
-	});
+`,
+		"leak_pop_element",
+		"Adone\n",
+	);
 
 	// A struct that transitively owns heap resources (here List, via its Buffer
 	// field) cannot be byte-copied from another variable — both copies would
@@ -284,20 +329,23 @@ Console.write("done\\n")
 		);
 	});
 
-	test("bare class construction (not assigned) is freed", async () => {
-		const input = `
+	batch.test(
+		"bare class construction (not assigned) is freed",
+		`
 mv struct Box {
   var int value
 }
 
 Box(42)
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_bare_class", "done");
-	});
+`,
+		"leak_bare_class",
+		"done",
+	);
 
-	test("bare class construction with destroy (not assigned) is freed", async () => {
-		const input = `
+	batch.test(
+		"bare class construction with destroy (not assigned) is freed",
+		`
 mv struct Resource {
   var int handle
 
@@ -308,12 +356,14 @@ mv struct Resource {
 
 Resource(7)
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_bare_class_destroy", "done");
-	});
+`,
+		"leak_bare_class_destroy",
+		"done",
+	);
 
-	test("bare function call returning a class is freed", async () => {
-		const input = `
+	batch.test(
+		"bare function call returning a class is freed",
+		`
 mv struct Box {
   var int value
 }
@@ -324,12 +374,14 @@ func make_box = (out Box) {
 
 make_box()
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_bare_func_class", "done");
-	});
+`,
+		"leak_bare_func_class",
+		"done",
+	);
 
-	test("bare method call with owned return is freed", async () => {
-		const input = `
+	batch.test(
+		"bare method call with owned return is freed",
+		`
 mv struct Box {
   var int value
 }
@@ -338,9 +390,10 @@ var List<Box> list = List<Box>()
 list.push(mv Box(1))
 list.pop()
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_bare_method_owned", "done");
-	});
+`,
+		"leak_bare_method_owned",
+		"done",
+	);
 
 	// Value-struct copy-assignment corners (FOLLOWUP.md): the synthesized
 	// deep copy borrows its receiver and returns a fresh value, so the
@@ -387,8 +440,9 @@ Console.write("\\{p2.name} \\{p2.a} \\{p1.name}")
 	// The same corners through the List/Map/Set library copy (the container
 	// mono is an owning value struct; the copy borrows its receiver and
 	// returns a fresh container).
-	test("container copy into a displaced slot is audit-clean", async () => {
-		const input = `
+	batch.test(
+		"container copy into a displaced slot is audit-clean",
+		`
 var l1 = List<int>()
 l1.push(1)
 l1.push(2)
@@ -396,19 +450,22 @@ var l2 = List<int>()
 l2.push(9)
 l2 = l1.copy()
 Console.write("\\{l2.length} \\{l1.length}")
-`;
-		await build_and_check_output(input, "leak_container_copy_displaced", "2 2");
-	});
+`,
+		"leak_container_copy_displaced",
+		"2 2",
+	);
 
-	test("container self-assignment copy is audit-clean", async () => {
-		const input = `
+	batch.test(
+		"container self-assignment copy is audit-clean",
+		`
 var l = List<int>()
 l.push(7)
 l = l.copy()
 Console.write("\\{l.length}")
-`;
-		await build_and_check_output(input, "leak_container_copy_self", "1");
-	});
+`,
+		"leak_container_copy_self",
+		"1",
+	);
 });
 
 describe("recursive-destroy-leak", () => {
@@ -422,8 +479,9 @@ describe("recursive-destroy-leak", () => {
 	// that fix — a regression fails with `LEAK:` from the audit runtime.
 
 	describe("recursive destroy leak", () => {
-		test("boxed recursive tree stores, traverses, and frees completely", async () => {
-			const input = `
+		batch.test(
+			"boxed recursive tree stores, traverses, and frees completely",
+			`
 mv struct TreeNode {
   mv Box<TreeNode>? left = null
   mv Box<TreeNode>? right = null
@@ -451,9 +509,10 @@ func check_tree = (ref Box<TreeNode> node, out int) {
 
 var Box<TreeNode> t = Box<TreeNode>(create_tree(3))
 Console.write("\\{check_tree(ref t)}\\n")
-`;
-			await build_and_check_output(input, "recursive_destroy_leak", "15\n");
-		});
+`,
+			"recursive_destroy_leak",
+			"15\n",
+		);
 	});
 });
 

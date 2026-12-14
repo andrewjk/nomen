@@ -7,6 +7,9 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("branching_nullable_arm_join");
 
 // Assignment-position branching RHS with a NULLABLE-TYPED arm set
 // (`n = match c { case .a -> maybe1 case .b -> maybe2 }` where every arm is
@@ -15,8 +18,9 @@ import check_output from "./check_output";
 // non-null arm sets keep the flag-as-1 join.
 
 describe("nullable-typed arm sets joined into a nullable slot", () => {
-	test("nullable locals with a null arm", async () => {
-		const input = `
+	batch.test(
+		"nullable locals with a null arm",
+		`
 func main_test = (out int) {
 	var int? a = 5
 	var int? b = 7
@@ -30,12 +34,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_nullable_arms_null", "7\n");
-	});
+`,
+		"branch_nullable_arms_null",
+		"7\n",
+	);
 
-	test("the null arm lands null", async () => {
-		const input = `
+	batch.test(
+		"the null arm lands null",
+		`
 func main_test = (out int) {
 	var int? a = 5
 	var int? n = 9
@@ -48,12 +54,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_nullable_arms_pick_null", "-1\n");
-	});
+`,
+		"branch_nullable_arms_pick_null",
+		"-1\n",
+	);
 
-	test("a nullable struct slot joins per-arm flags", async () => {
-		const input = `
+	batch.test(
+		"a nullable struct slot joins per-arm flags",
+		`
 struct Point {
 	var int x
 	var int y
@@ -74,12 +82,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_nullable_arms_struct", "-1\n");
-	});
+`,
+		"branch_nullable_arms_struct",
+		"-1\n",
+	);
 
-	test("a nullable struct field joins per-arm flags", async () => {
-		const input = `
+	batch.test(
+		"a nullable struct field joins per-arm flags",
+		`
 struct Point {
 	var int x
 	var int y
@@ -104,12 +114,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_nullable_arms_field", "4\n");
-	});
+`,
+		"branch_nullable_arms_field",
+		"4\n",
+	);
 
-	test("a scalar nullable field joins per-arm flags", async () => {
-		const input = `
+	batch.test(
+		"a scalar nullable field joins per-arm flags",
+		`
 mv struct Cell {
 	var int? ink
 }
@@ -126,9 +138,10 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_nullable_arms_scalar_field", "-1\n");
-	});
+`,
+		"branch_nullable_arms_scalar_field",
+		"-1\n",
+	);
 });
 
 describe("branch_string_field_store", () => {

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("http");
 
 // Http (System/Stream/Http.nm) reports failures through
 // `Result<..., HttpError>` like File/Directory. The run tests use a
@@ -43,8 +46,9 @@ Console.write("\\{h.status}")
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("get/post on a refused port yield HttpError.connect and status 0", async () => {
-		const input = `
+	batch.test(
+		"get/post on a refused port yield HttpError.connect and status 0",
+		`
 var Http h = Http()
 match h.get("http://127.0.0.1:1/") {
 	case .ok(body) {
@@ -70,9 +74,10 @@ match h.post("http://127.0.0.1:1/", "hello=world") {
 }
 Console.write(" ")
 Console.write("\\{h.status}")
-`;
-		await build_and_check_output(input, "http_connect_refused", "connect connect 0");
-	});
+`,
+		"http_connect_refused",
+		"connect connect 0",
+	);
 
 	test("get over loopback Tcp returns the body and status", async () => {
 		const input = `

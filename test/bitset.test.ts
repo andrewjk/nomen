@@ -2,13 +2,16 @@ import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
 
+const batch = output_batch("bitset");
+
 describe("bitset build", () => {
-	test("single bitset value", async () => {
-		const input = `
+	batch.test(
+		"single bitset value",
+		`
 bitset Options {
   case low
   case medium
@@ -17,12 +20,14 @@ bitset Options {
 
 var options = Options.high
 Console.write("\\{options}")
-`;
-		await build_and_check_output(input, "bitset_single", "4");
-	});
+`,
+		"bitset_single",
+		"4",
+	);
 
-	test("combine bitset options with or", async () => {
-		const input = `
+	batch.test(
+		"combine bitset options with or",
+		`
 bitset Flags {
   case read
   case write
@@ -31,12 +36,14 @@ bitset Flags {
 
 var flags = Flags.read | Flags.write
 Console.write("\\{flags}")
-`;
-		await build_and_check_output(input, "bitset_combine_or", "3");
-	});
+`,
+		"bitset_combine_or",
+		"3",
+	);
 
-	test("combine all bitset options", async () => {
-		const input = `
+	batch.test(
+		"combine all bitset options",
+		`
 bitset Perm {
   case read
   case write
@@ -45,12 +52,14 @@ bitset Perm {
 
 var p = Perm.read | Perm.write | Perm.exec
 Console.write("\\{p}")
-`;
-		await build_and_check_output(input, "bitset_combine_all", "7");
-	});
+`,
+		"bitset_combine_all",
+		"7",
+	);
 
-	test("add option to existing bitset", async () => {
-		const input = `
+	batch.test(
+		"add option to existing bitset",
+		`
 bitset Flags {
   case read
   case write
@@ -59,12 +68,14 @@ bitset Flags {
 var flags = Flags.read
 flags = flags | Flags.write
 Console.write("\\{flags}")
-`;
-		await build_and_check_output(input, "bitset_add_option", "3");
-	});
+`,
+		"bitset_add_option",
+		"3",
+	);
 
-	test("check if bitset has option set", async () => {
-		const input = `
+	batch.test(
+		"check if bitset has option set",
+		`
 bitset Flags {
   case read
   case write
@@ -73,12 +84,14 @@ bitset Flags {
 var flags = Flags.read | Flags.write
 const has_write = (flags & Flags.write) == Flags.write
 Console.write("\\{has_write}")
-`;
-		await build_and_check_output(input, "bitset_check_option", "true");
-	});
+`,
+		"bitset_check_option",
+		"true",
+	);
 
-	test("check if bitset option not set", async () => {
-		const input = `
+	batch.test(
+		"check if bitset option not set",
+		`
 bitset Flags {
   case read
   case write
@@ -88,12 +101,14 @@ bitset Flags {
 var flags = Flags.read | Flags.write
 const has_exec = (flags & Flags.exec) == Flags.exec
 Console.write("\\{has_exec}")
-`;
-		await build_and_check_output(input, "bitset_option_not_set", "false");
-	});
+`,
+		"bitset_option_not_set",
+		"false",
+	);
 
-	test("bitset with if condition", async () => {
-		const input = `
+	batch.test(
+		"bitset with if condition",
+		`
 bitset Flags {
   case read
   case write
@@ -105,12 +120,14 @@ if (flags & Flags.write) == Flags.write {
 } else {
   Console.write("readonly")
 }
-`;
-		await build_and_check_output(input, "bitset_if_condition", "writable");
-	});
+`,
+		"bitset_if_condition",
+		"writable",
+	);
 
-	test("bitset toggle with xor", async () => {
-		const input = `
+	batch.test(
+		"bitset toggle with xor",
+		`
 bitset Flags {
   case read
   case write
@@ -119,12 +136,14 @@ bitset Flags {
 var flags = Flags.read | Flags.write
 flags = flags ^ Flags.write
 Console.write("\\{flags}")
-`;
-		await build_and_check_output(input, "bitset_toggle_xor", "1");
-	});
+`,
+		"bitset_toggle_xor",
+		"1",
+	);
 
-	test("reassign bitset variable", async () => {
-		const input = `
+	batch.test(
+		"reassign bitset variable",
+		`
 bitset Options {
   case low
   case medium
@@ -134,12 +153,14 @@ bitset Options {
 var opts = Options.low
 opts = Options.high
 Console.write("\\{opts}")
-`;
-		await build_and_check_output(input, "bitset_reassign", "4");
-	});
+`,
+		"bitset_reassign",
+		"4",
+	);
 
-	test("pub bitset", async () => {
-		const input = `
+	batch.test(
+		"pub bitset",
+		`
 pub bitset Mode {
   case fast
   case safe
@@ -147,12 +168,14 @@ pub bitset Mode {
 
 var m = Mode.fast | Mode.safe
 Console.write("\\{m}")
-`;
-		await build_and_check_output(input, "bitset_pub", "3");
-	});
+`,
+		"bitset_pub",
+		"3",
+	);
 
-	test("bitset and to narrow options", async () => {
-		const input = `
+	batch.test(
+		"bitset and to narrow options",
+		`
 bitset Flags {
   case read
   case write
@@ -162,12 +185,14 @@ bitset Flags {
 var flags = Flags.read | Flags.write | Flags.exec
 var masked = flags & Flags.read
 Console.write("\\{masked}")
-`;
-		await build_and_check_output(input, "bitset_and_mask", "1");
-	});
+`,
+		"bitset_and_mask",
+		"1",
+	);
 
-	test("bitset shorthand in var declaration", async () => {
-		const input = `
+	batch.test(
+		"bitset shorthand in var declaration",
+		`
 bitset Flags {
   case read
   case write
@@ -176,12 +201,14 @@ bitset Flags {
 
 var Flags f = .read
 Console.write("\\{f}")
-`;
-		await build_and_check_output(input, "bitset_shorthand_decl", "1");
-	});
+`,
+		"bitset_shorthand_decl",
+		"1",
+	);
 
-	test("bitset shorthand in assignment", async () => {
-		const input = `
+	batch.test(
+		"bitset shorthand in assignment",
+		`
 bitset Flags {
   case read
   case write
@@ -190,12 +217,14 @@ bitset Flags {
 var flags = Flags.read
 flags = .write
 Console.write("\\{flags}")
-`;
-		await build_and_check_output(input, "bitset_shorthand_assign", "2");
-	});
+`,
+		"bitset_shorthand_assign",
+		"2",
+	);
 
-	test("bitset shorthand in comparison", async () => {
-		const input = `
+	batch.test(
+		"bitset shorthand in comparison",
+		`
 bitset Flags {
   case read
   case write
@@ -207,9 +236,10 @@ if (flags & .write) == .write {
 } else {
   Console.write("readonly")
 }
-`;
-		await build_and_check_output(input, "bitset_shorthand_compare", "writable");
-	});
+`,
+		"bitset_shorthand_compare",
+		"writable",
+	);
 
 	test("bitset shorthand C output", () => {
 		const input = `

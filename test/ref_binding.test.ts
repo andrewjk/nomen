@@ -5,7 +5,10 @@ import { describe, expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("ref_binding");
 
 const system = get_library(path.resolve("core"));
 
@@ -21,29 +24,34 @@ function check(source: string) {
 // BUGS.md #3).
 
 describe("ref binding: runtime", () => {
-	test("read a field through a ref alias", async () => {
-		const input = `
+	batch.test(
+		"read a field through a ref alias",
+		`
 mv struct Cell { var int v }
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	ref Box<Cell> q = p
 	Console.write("\\{q.v}")
-`;
-		await build_and_check_output(input, "ref_binding_read", "1");
-	});
+`,
+		"ref_binding_read",
+		"1",
+	);
 
-	test("mutate through a ref alias is visible through the owner", async () => {
-		const input = `
+	batch.test(
+		"mutate through a ref alias is visible through the owner",
+		`
 mv struct Cell { var int v }
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	ref Box<Cell> q = p
 	q.v = 5
 	Console.write("\\{q.v} \\{p.v}")
-`;
-		await build_and_check_output(input, "ref_binding_mutate", "5 5");
-	});
+`,
+		"ref_binding_mutate",
+		"5 5",
+	);
 
-	test("mutate through a ref alias via a method call", async () => {
-		const input = `
+	batch.test(
+		"mutate through a ref alias via a method call",
+		`
 mv struct Cell {
 	var int v
 	func bump = (ref self) {
@@ -55,12 +63,14 @@ mv struct Cell {
 	q.bump()
 	q.bump()
 	Console.write("\\{p.v}")
-`;
-		await build_and_check_output(input, "ref_binding_method_mutate", "3");
-	});
+`,
+		"ref_binding_method_mutate",
+		"3",
+	);
 
-	test("a ref alias declared in a nested scope mutates the owner", async () => {
-		const input = `
+	batch.test(
+		"a ref alias declared in a nested scope mutates the owner",
+		`
 mv struct Cell { var int v }
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	if true {
@@ -68,12 +78,14 @@ mv struct Cell { var int v }
 		q.v = 7
 	}
 	Console.write("\\{p.v}")
-`;
-		await build_and_check_output(input, "ref_binding_nested_scope", "7");
-	});
+`,
+		"ref_binding_nested_scope",
+		"7",
+	);
 
-	test("a ref alias declared in a loop body mutates the owner each iteration", async () => {
-		const input = `
+	batch.test(
+		"a ref alias declared in a loop body mutates the owner each iteration",
+		`
 mv struct Cell { var int v }
 	var Box<Cell> p = Box<Cell>(Cell(0))
 	for i of 0..5 {
@@ -81,12 +93,14 @@ mv struct Cell { var int v }
 		q.v = q.v + 1
 	}
 	Console.write("\\{p.v}")
-`;
-		await build_and_check_output(input, "ref_binding_loop", "5");
-	});
+`,
+		"ref_binding_loop",
+		"5",
+	);
 
-	test("two aliases share one instance", async () => {
-		const input = `
+	batch.test(
+		"two aliases share one instance",
+		`
 mv struct Cell { var int v }
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	ref Box<Cell> q = p
@@ -94,23 +108,27 @@ mv struct Cell { var int v }
 	q.v = 4
 	r.v = r.v + 1
 	Console.write("\\{p.v}")
-`;
-		await build_and_check_output(input, "ref_binding_two_aliases", "5");
-	});
+`,
+		"ref_binding_two_aliases",
+		"5",
+	);
 
-	test("reassigning the OWNER leaves the alias on the old instance", async () => {
-		const input = `
+	batch.test(
+		"reassigning the OWNER leaves the alias on the old instance",
+		`
 mv struct Cell { var int v }
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	ref Box<Cell> q = p
 	p = Box<Cell>(Cell(2))
 	Console.write("\\{q.v} \\{p.v}")
-`;
-		await build_and_check_output(input, "ref_binding_owner_reassign", "1 2");
-	});
+`,
+		"ref_binding_owner_reassign",
+		"1 2",
+	);
 
-	test("a ref alias may alias a field borrow", async () => {
-		const input = `
+	batch.test(
+		"a ref alias may alias a field borrow",
+		`
 mv struct Cell { var int v }
 mv struct Holder {
 	mv Box<Cell> c
@@ -119,9 +137,10 @@ mv struct Holder {
 	ref Box<Cell> q = h.c
 	q.v = q.v + 1
 	Console.write("\\{h.c.v}")
-`;
-		await build_and_check_output(input, "ref_binding_field_borrow", "7");
-	});
+`,
+		"ref_binding_field_borrow",
+		"7",
+	);
 
 	test("a root-scope ref alias is readable in main and at the root", async () => {
 		const input = `
@@ -137,8 +156,9 @@ pub func main = () {
 		await build_and_check_output(input, "ref_binding_root_scope", "1 1\n1", true);
 	});
 
-	test("mv transfer (prefix form) invalidates the source and destroys once", async () => {
-		const input = `
+	batch.test(
+		"mv transfer (prefix form) invalidates the source and destroys once",
+		`
 mv struct Cell {
 	var int v
 	func #destroy = (ref self) {
@@ -148,12 +168,14 @@ mv struct Cell {
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	mv Box<Cell> r = p
 	Console.write("\\{r.v}\\n")
-`;
-		await build_and_check_output(input, "ref_binding_prefix_move_transfer", "1\nD");
-	});
+`,
+		"ref_binding_prefix_move_transfer",
+		"1\nD",
+	);
 
-	test("mv transfer of a mv value struct (prefix form)", async () => {
-		const input = `
+	batch.test(
+		"mv transfer of a mv value struct (prefix form)",
+		`
 mv struct H {
 	mv List<int> items
 }
@@ -162,12 +184,14 @@ mv struct H {
 	mv H q = p
 	const int v = q.items.pop()
 	Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "ref_binding_prefix_move_struct", "42");
-	});
+`,
+		"ref_binding_prefix_move_struct",
+		"42",
+	);
 
-	test("a ref binding is destroyed exactly once with its owner", async () => {
-		const input = `
+	batch.test(
+		"a ref binding is destroyed exactly once with its owner",
+		`
 mv struct Cell {
 	var int v
 	func #destroy = (ref self) {
@@ -177,9 +201,10 @@ mv struct Cell {
 	var Box<Cell> p = Box<Cell>(Cell(1))
 	ref Box<Cell> q = p
 	Console.write("x\\n")
-`;
-		await build_and_check_output(input, "ref_binding_single_destroy", "x\nD");
-	});
+`,
+		"ref_binding_single_destroy",
+		"x\nD",
+	);
 });
 
 // ERRORS
@@ -419,8 +444,9 @@ ref Box<Cell> q = mv p
 // displaced — and the adopted instance is anchored and freed exactly once
 // at scope exit. Runtime shapes on BOTH backends with the leak auditor on.
 describe("ref alias adoption (runtime)", () => {
-	test("adoption diverges the alias from the owner, no leak", async () => {
-		const input = `
+	batch.test(
+		"adoption diverges the alias from the owner, no leak",
+		`
 mv struct Cell { var int v }
 
 var Box<Cell> p = Box<Cell>(Cell(1))
@@ -428,12 +454,14 @@ ref Box<Cell> q = p
 q = Box<Cell>(Cell(3))
 q.v = 30
 Console.write("\\{p.v} \\{q.v}")
-`;
-		await build_and_check_output(input, "ref_alias_adopt_diverge", "1 30");
-	});
+`,
+		"ref_alias_adopt_diverge",
+		"1 30",
+	);
 
-	test("mutation after adoption needs no var source (own instance)", async () => {
-		const input = `
+	batch.test(
+		"mutation after adoption needs no var source (own instance)",
+		`
 mv struct Cell { var int v }
 
 const Box<Cell> p = Box<Cell>(Cell(1))
@@ -441,12 +469,14 @@ ref Box<Cell> q = p
 q = Box<Cell>(Cell(3))
 q.v = 30
 Console.write("\\{p.v} \\{q.v}")
-`;
-		await build_and_check_output(input, "ref_alias_adopt_after_const", "1 30");
-	});
+`,
+		"ref_alias_adopt_after_const",
+		"1 30",
+	);
 
-	test("adopted instances are reclaimed across loop re-points", async () => {
-		const input = `
+	batch.test(
+		"adopted instances are reclaimed across loop re-points",
+		`
 mv struct Cell { var int v }
 
 var Box<Cell> p = Box<Cell>(Cell(1))
@@ -457,7 +487,8 @@ while i < 3; i += 1 {
 	Console.write("\\{q.v}")
 }
 Console.write("\\{p.v}")
-`;
-		await build_and_check_output(input, "ref_alias_adopt_loop", "1011121");
-	});
+`,
+		"ref_alias_adopt_loop",
+		"1011121",
+	);
 });

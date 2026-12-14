@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("view_to_owned_string");
 
 const ERR =
 	"cannot pass a 'view string' to string parameter 's' — call .to_string() to materialize an owned copy";
@@ -84,8 +86,9 @@ test()
 		]);
 	});
 
-	test("materialized view runs on both backends", async () => {
-		const input = `
+	batch.test(
+		"materialized view runs on both backends",
+		`
 func use_owned = (string s, out string) {
 	return s
 }
@@ -96,12 +99,14 @@ func test = () {
 	Console.write_line(use_owned(text.slice(6, 11).to_string()))
 }
 test()
-`;
-		await build_and_check_output(input, "view_to_owned_materialized", "alpha\nbravo");
-	});
+`,
+		"view_to_owned_materialized",
+		"alpha\nbravo",
+	);
 
-	test("owned string -> view string parameter stays the implicit borrow", async () => {
-		const input = `
+	batch.test(
+		"owned string -> view string parameter stays the implicit borrow",
+		`
 func show_view = (view string v, out string) {
 	return v.to_string()
 }
@@ -111,7 +116,8 @@ func test = () {
 	Console.write_line(show_view(text.slice(6, 11)))
 }
 test()
-`;
-		await build_and_check_output(input, "view_to_owned_reverse_ok", "alpha bravo\nbravo");
-	});
+`,
+		"view_to_owned_reverse_ok",
+		"alpha bravo\nbravo",
+	);
 });

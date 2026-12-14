@@ -1,177 +1,219 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("operations");
 
 // BUILD
 describe("operations build", () => {
-	test("addition", async () => {
-		const input = `
+	batch.test(
+		"addition",
+		`
 const x = 5 + 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_addition", "8");
-	});
+`,
+		"operations_addition",
+		"8",
+	);
 
-	test("subtraction", async () => {
-		const input = `
+	batch.test(
+		"subtraction",
+		`
 const x = 10 - 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_subtraction", "7");
-	});
+`,
+		"operations_subtraction",
+		"7",
+	);
 
-	test("multiplication", async () => {
-		const input = `
+	batch.test(
+		"multiplication",
+		`
 const x = 4 * 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_multiplication", "12");
-	});
+`,
+		"operations_multiplication",
+		"12",
+	);
 
-	test("division", async () => {
-		const input = `
+	batch.test(
+		"division",
+		`
 const x = 10 / 2
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_division", "5");
-	});
+`,
+		"operations_division",
+		"5",
+	);
 
-	test("modulo", async () => {
-		const input = `
+	batch.test(
+		"modulo",
+		`
 const x = 10 % 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_modulo", "1");
-	});
+`,
+		"operations_modulo",
+		"1",
+	);
 
-	test("operator precedence", async () => {
-		const input = `
+	batch.test(
+		"operator precedence",
+		`
 const x = 1 + 2 * 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_precedence", "7");
-	});
+`,
+		"operations_precedence",
+		"7",
+	);
 
-	test("grouped precedence", async () => {
-		const input = `
+	batch.test(
+		"grouped precedence",
+		`
 const x = (1 + 2) * 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_grouped", "9");
-	});
+`,
+		"operations_grouped",
+		"9",
+	);
 
-	test("negative numbers in operations", async () => {
-		const input = `
+	batch.test(
+		"negative numbers in operations",
+		`
 const x = -5 + 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_negative", "-2");
-	});
+`,
+		"operations_negative",
+		"-2",
+	);
 
-	test("multiple operations in expression", async () => {
-		const input = `
+	batch.test(
+		"multiple operations in expression",
+		`
 const x = 2 + 3 * 4 - 5 / 5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_multiple", "13");
-	});
+`,
+		"operations_multiple",
+		"13",
+	);
 
-	test("operations with variables", async () => {
-		const input = `
+	batch.test(
+		"operations with variables",
+		`
 const a = 5
 const b = 3
 const c = a + b
 Console.write("\\{c}")
-`;
-		await build_and_check_output(input, "operations_variables", "8");
-	});
+`,
+		"operations_variables",
+		"8",
+	);
 
-	test("operations in assignment", async () => {
-		const input = `
+	batch.test(
+		"operations in assignment",
+		`
 var x = 0
 x = x + 1
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_assignment", "1");
-	});
+`,
+		"operations_assignment",
+		"1",
+	);
 
-	test("compound addition", async () => {
-		const input = `
+	batch.test(
+		"compound addition",
+		`
 var x = 5
 x += 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_compound_add", "8");
-	});
+`,
+		"operations_compound_add",
+		"8",
+	);
 
-	test("compound subtraction", async () => {
-		const input = `
+	batch.test(
+		"compound subtraction",
+		`
 var x = 10
 x -= 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_compound_sub", "7");
-	});
+`,
+		"operations_compound_sub",
+		"7",
+	);
 
-	test("compound multiplication", async () => {
-		const input = `
+	batch.test(
+		"compound multiplication",
+		`
 var x = 4
 x *= 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_compound_mul", "12");
-	});
+`,
+		"operations_compound_mul",
+		"12",
+	);
 
-	test("series of operations", async () => {
-		const input = `
+	batch.test(
+		"series of operations",
+		`
 const x = 1 + 2 - 3 + 4
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_series", "4");
-	});
+`,
+		"operations_series",
+		"4",
+	);
 
-	test("operations in function call", async () => {
-		const input = `
+	batch.test(
+		"operations in function call",
+		`
 func add = (int a, int b, out int) {
   return a + b
 }
 
 const result = add(5, 3)
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "operations_function", "8");
-	});
+`,
+		"operations_function",
+		"8",
+	);
 
-	test("operations with zero", async () => {
-		const input = `
+	batch.test(
+		"operations with zero",
+		`
 const x = 5 + 0
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_zero", "5");
-	});
+`,
+		"operations_zero",
+		"5",
+	);
 
-	test("large number operations", async () => {
-		const input = `
+	batch.test(
+		"large number operations",
+		`
 const x = 1000000 + 2000000
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "operations_large", "3000000");
-	});
+`,
+		"operations_large",
+		"3000000",
+	);
 });
 
 describe("unary minus on variables/expressions", () => {
-	test("negate a variable", async () => {
-		const input = `
+	batch.test(
+		"negate a variable",
+		`
 const int d = 7
 const int k = -d
 Console.write("\\{k}")
-`;
-		await build_and_check_output(input, "unary_minus_variable", "-7");
-	});
+`,
+		"unary_minus_variable",
+		"-7",
+	);
 
-	test("negate in a comparison (k != -d)", async () => {
-		const input = `
+	batch.test(
+		"negate in a comparison (k != -d)",
+		`
 const int d = 5
 const int k = 3
 var int result = 0
@@ -179,62 +221,73 @@ if k != -d {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "unary_minus_compare", "1");
-	});
+`,
+		"unary_minus_compare",
+		"1",
+	);
 
-	test("subtraction of a negation (a - -d does not reassociate)", async () => {
-		const input = `
+	batch.test(
+		"subtraction of a negation (a - -d does not reassociate)",
+		`
 const int a = 10
 const int d = 3
 const int r = a - -d
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "unary_minus_sub_neg", "13");
-	});
+`,
+		"unary_minus_sub_neg",
+		"13",
+	);
 
-	test("negation binds tighter than binary ops (a * -b)", async () => {
-		const input = `
+	batch.test(
+		"negation binds tighter than binary ops (a * -b)",
+		`
 const int a = 4
 const int b = 5
 const int r = a * -b
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "unary_minus_mul", "-20");
-	});
+`,
+		"unary_minus_mul",
+		"-20",
+	);
 
-	test("negation of a grouped expression (-(a + b))", async () => {
-		const input = `
+	batch.test(
+		"negation of a grouped expression (-(a + b))",
+		`
 const int a = 2
 const int b = 3
 const int r = -(a + b)
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "unary_minus_grouped", "-5");
-	});
+`,
+		"unary_minus_grouped",
+		"-5",
+	);
 
-	test("negate a function call result", async () => {
-		const input = `
+	batch.test(
+		"negate a function call result",
+		`
 func five = (out int) {
 	return 5
 }
 const int r = -five()
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "unary_minus_call", "-5");
-	});
+`,
+		"unary_minus_call",
+		"-5",
+	);
 
-	test("negate a field access", async () => {
-		const input = `
+	batch.test(
+		"negate a field access",
+		`
 mv struct Pt {
 	var int x
 }
 const Pt p = Pt(7)
 const int r = -p.x
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "unary_minus_field", "-7");
-	});
+`,
+		"unary_minus_field",
+		"-7",
+	);
 
 	test("negating a non-numeric type is an error", () => {
 		const input = `

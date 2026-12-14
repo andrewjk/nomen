@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("branching_trait_local_join");
 
 // Assignment-position branching RHS into a TRAIT-typed local
 // (`var Speaker s = match … { case .a -> Dog() }` and `s = match …`). The
@@ -11,8 +13,9 @@ import build_and_check_output from "./build_and_check_output";
 // trait-typed handle arms join the handle word instead.
 
 describe("trait-typed local declaration from a match", () => {
-	test("concrete conformer arms box the winner", async () => {
-		const input = `
+	batch.test(
+		"concrete conformer arms box the winner",
+		`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -31,12 +34,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_trait_decl_concrete", "B\n0\n");
-	});
+`,
+		"branch_trait_decl_concrete",
+		"B\n0\n",
+	);
 
-	test("trait-handle arms join the handle word", async () => {
-		const input = `
+	batch.test(
+		"trait-handle arms join the handle word",
+		`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -59,14 +64,16 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_trait_decl_handles", "B\n0\n");
-	});
+`,
+		"branch_trait_decl_handles",
+		"B\n0\n",
+	);
 });
 
 describe("trait-typed local reassignment from a match", () => {
-	test("concrete conformer arms box the winner and reclaim the displaced handle", async () => {
-		const input = `
+	batch.test(
+		"concrete conformer arms box the winner and reclaim the displaced handle",
+		`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -86,12 +93,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_trait_reassign_concrete", "B\n0\n");
-	});
+`,
+		"branch_trait_reassign_concrete",
+		"B\n0\n",
+	);
 
-	test("trait-handle arms join the handle word and reclaim the displaced handle", async () => {
-		const input = `
+	batch.test(
+		"trait-handle arms join the handle word and reclaim the displaced handle",
+		`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -115,12 +124,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_trait_reassign_handles", "B\n0\n");
-	});
+`,
+		"branch_trait_reassign_handles",
+		"B\n0\n",
+	);
 
-	test("a loop reassignment reclaims each displaced handle", async () => {
-		const input = `
+	batch.test(
+		"a loop reassignment reclaims each displaced handle",
+		`
 trait Speaker { func speak = (self, out string) }
 
 mv struct Dog : Speaker {
@@ -144,7 +155,8 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-		await build_and_check_output(input, "branch_trait_reassign_loop", "odd\n0\n");
-	});
+`,
+		"branch_trait_reassign_loop",
+		"odd\n0\n",
+	);
 });

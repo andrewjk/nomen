@@ -1,24 +1,29 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("if_else");
 
 // BUILD
 describe("if/else build", () => {
-	test("if statement", async () => {
-		const input = `
+	batch.test(
+		"if statement",
+		`
 var x = 10
 if x > 5 {
   x = 15
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_if_statement", "15");
-	});
+`,
+		"if_else_if_statement",
+		"15",
+	);
 
-	test("if else statement", async () => {
-		const input = `
+	batch.test(
+		"if else statement",
+		`
 var x = 10
 if x > 5 {
   x = 15
@@ -26,12 +31,14 @@ if x > 5 {
   x = 20
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_if_else_statement", "15");
-	});
+`,
+		"if_else_if_else_statement",
+		"15",
+	);
 
-	test("if else expression", async () => {
-		const input = `
+	batch.test(
+		"if else expression",
+		`
 const x = 10
 const y = if x > 5 {
   let 50
@@ -39,39 +46,47 @@ const y = if x > 5 {
   let 0
 }
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_if_else_expression", "50");
-	});
+`,
+		"if_else_if_else_expression",
+		"50",
+	);
 
-	test("medium if else expression", async () => {
-		const input = `
+	batch.test(
+		"medium if else expression",
+		`
 const x = 10
 const y = if x > 5 -> 50 else -> 0
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_medium_if_else_expression", "50");
-	});
+`,
+		"if_else_medium_if_else_expression",
+		"50",
+	);
 
-	test("medium if else expression with statements", async () => {
-		const input = `
+	batch.test(
+		"medium if else expression with statements",
+		`
 const x = 10
 const y = if x > 5 -> (x + 1) else -> x - 1
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_if_else_short_expression", "11");
-	});
+`,
+		"if_else_if_else_short_expression",
+		"11",
+	);
 
-	test("short if else expression with statements", async () => {
-		const input = `
+	batch.test(
+		"short if else expression with statements",
+		`
 const x = 10
 const y = if x > 5 -> x + 1 else -> (x - 1)
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_if_else_short_expression", "11");
-	});
+`,
+		"if_else_if_else_short_expression",
+		"11",
+	);
 
-	test("nested if/else", async () => {
-		const input = `
+	batch.test(
+		"nested if/else",
+		`
 var x = 10
 var y = 5
 if x > 5 {
@@ -84,80 +99,94 @@ if x > 5 {
   x = 25
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_nested", "15");
-	});
+`,
+		"if_else_nested",
+		"15",
+	);
 
-	test("less than", async () => {
-		const input = `
+	batch.test(
+		"less than",
+		`
 var x = 3
 if x < 5 {
   x = 10
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_less_than", "10");
-	});
+`,
+		"if_else_less_than",
+		"10",
+	);
 
-	test("less than or equal", async () => {
-		const input = `
+	batch.test(
+		"less than or equal",
+		`
 var x = 5
 if x <= 5 {
   x = 10
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_less_than_equal", "10");
-	});
+`,
+		"if_else_less_than_equal",
+		"10",
+	);
 
-	test("greater than or equal", async () => {
-		const input = `
+	batch.test(
+		"greater than or equal",
+		`
 var x = 10
 if x >= 10 {
   x = 20
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_greater_than_equal", "20");
-	});
+`,
+		"if_else_greater_than_equal",
+		"20",
+	);
 
-	test("equal", async () => {
-		const input = `
+	batch.test(
+		"equal",
+		`
 var x = 5
 if x == 5 {
   x = 10
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_equal", "10");
-	});
+`,
+		"if_else_equal",
+		"10",
+	);
 
-	test("not equal", async () => {
-		const input = `
+	batch.test(
+		"not equal",
+		`
 var x = 5
 if x != 3 {
   x = 10
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "if_else_not_equal", "10");
-	});
+`,
+		"if_else_not_equal",
+		"10",
+	);
 
-	test("block yields in if, in else", async () => {
-		const input = `
+	batch.test(
+		"block yields in if, in else",
+		`
 const x = 10
 const y = if x > 5 { let 50 } else { let 0 }
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_let_arrow_mixed", "50");
-	});
+`,
+		"if_else_let_arrow_mixed",
+		"50",
+	);
 
 	// Mixed literal + interpolation branches in an if-expression: the literal
 	// branch's static storage must be strdup'd so the join variable owns its
 	// result uniformly (the interpolation branch's heap result is freed once
 	// at scope exit; freeing the raw literal would crash).
-	test("if else expression with mixed literal and interpolated string branches", async () => {
-		const input = `
+	batch.test(
+		"if else expression with mixed literal and interpolated string branches",
+		`
 var int n = 5
 const y = if n > 0 -> "positive \\{n}" else -> "zero"
 Console.write(y)
@@ -166,27 +195,32 @@ n = 0
 const z = if n > 0 -> "positive \\{n}" else -> "zero"
 Console.write(z)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "if_else_mixed_interp_literal", "positive 5\nzero\n");
-	});
+`,
+		"if_else_mixed_interp_literal",
+		"positive 5\nzero\n",
+	);
 
-	test("if else expression with false", async () => {
-		const input = `
+	batch.test(
+		"if else expression with false",
+		`
 const x = 3
 const y = if x > 5 -> 50 else -> 0
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_expression_false", "0");
-	});
+`,
+		"if_else_expression_false",
+		"0",
+	);
 
-	test("if else expression with parentheses", async () => {
-		const input = `
+	batch.test(
+		"if else expression with parentheses",
+		`
 const x = 10
 const y = if (x > 5) -> 50 else -> 0
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "if_else_expression_parens", "50");
-	});
+`,
+		"if_else_expression_parens",
+		"50",
+	);
 });
 
 // ERRORS

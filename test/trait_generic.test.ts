@@ -2,7 +2,10 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("trait_generic");
 
 // Generic trait conformance: `trait Foo<T>` + `struct C: Foo<ConcreteType>`.
 // Exercises the parser (TraitNode.type_params, struct conformance with
@@ -12,8 +15,9 @@ import test_error from "./test_error";
 // non-generic counterpart.
 
 describe("generic trait conformance", () => {
-	test("marker generic trait conforms and round-trips through trait type", async () => {
-		const input = `
+	batch.test(
+		"marker generic trait conforms and round-trips through trait type",
+		`
 trait Greetable<T> {
 }
 
@@ -32,12 +36,14 @@ func label = (Greetable v, out string) {
 }
 
 Console.write("\\{label(Users())}")
-`;
-		await build_and_check_output(input, "generic_trait_marker", "view");
-	});
+`,
+		"generic_trait_marker",
+		"view",
+	);
 
-	test("generic trait abstract method dispatches through trait type", async () => {
-		const input = `
+	batch.test(
+		"generic trait abstract method dispatches through trait type",
+		`
 trait Greetable<T> {
 	func code = (self, out int)
 }
@@ -57,12 +63,14 @@ func describe = (Greetable v, out int) {
 }
 
 Console.write("\\{describe(Users())}")
-`;
-		await build_and_check_output(input, "generic_trait_dispatch", "7");
-	});
+`,
+		"generic_trait_dispatch",
+		"7",
+	);
 
-	test("generic trait with several type params", async () => {
-		const input = `
+	batch.test(
+		"generic trait with several type params",
+		`
 trait Mapper<K, V> {
 	func key = (self, out int)
 }
@@ -82,9 +90,10 @@ func key_of = (Mapper m, out int) {
 }
 
 Console.write("\\{key_of(M())}")
-`;
-		await build_and_check_output(input, "generic_trait_multi_param", "42");
-	});
+`,
+		"generic_trait_multi_param",
+		"42",
+	);
 
 	test("heterogeneous HandleBuffer<Greetable> dispatches generic-trait conformers", async () => {
 		// Two classes conform to the generic Greetable<T> with DIFFERENT type
@@ -160,8 +169,9 @@ Console.write("\\{go()}")
 		await build_and_check_output(input, "generic_trait_default_get", "99");
 	});
 
-	test("default body with string T", async () => {
-		const input = `
+	batch.test(
+		"default body with string T",
+		`
 trait Box<T> {
 	var T item
 	func get = (self, out T) {
@@ -180,9 +190,10 @@ func go = (out string) {
 }
 
 Console.write(go())
-`;
-		await build_and_check_output(input, "generic_trait_default_string", "hi");
-	});
+`,
+		"generic_trait_default_string",
+		"hi",
+	);
 
 	test("default body with struct-typed T (exercises generic-struct field access)", async () => {
 		// The doc noted this case depends on the generic-struct-storage fix
@@ -215,8 +226,9 @@ Console.write("\\{go()}")
 		await build_and_check_output(input, "generic_trait_default_struct", "31");
 	});
 
-	test("two conformers with different type args each synthesize their own override", async () => {
-		const input = `
+	batch.test(
+		"two conformers with different type args each synthesize their own override",
+		`
 trait Box<T> {
 	var T item
 	func get = (self, out T) {
@@ -241,9 +253,10 @@ func go = (out int) {
 }
 
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "generic_trait_default_two_conformers", "7");
-	});
+`,
+		"generic_trait_default_two_conformers",
+		"7",
+	);
 
 	test("default method dispatched through a trait-typed receiver (vtable)", async () => {
 		// Calling the default through a trait-typed class local must route
@@ -339,8 +352,9 @@ describe("nested type arguments (the `>>` tokenizer edge case)", () => {
 	// `Greetable<Wrap<int>>` lexes as `Greetable < Wrap < int >>` because the
 	// tokenizer greedily matches `>>` (the bitwise-shift operator). The parser
 	// must split it back into two closing angles at the generic-close sites.
-	test("nested type args in trait conformance: Greetable<Wrap<int>>", async () => {
-		const input = `
+	batch.test(
+		"nested type args in trait conformance: Greetable<Wrap<int>>",
+		`
 trait Greetable<T> {
 	func code = (self, out int)
 }
@@ -360,9 +374,10 @@ func code_of = (Greetable v, out int) {
 }
 
 Console.write("\\{code_of(W())}")
-`;
-		await build_and_check_output(input, "generic_trait_nested_args", "9");
-	});
+`,
+		"generic_trait_nested_args",
+		"9",
+	);
 
 	test("nested type args split `>>` in a value/type context (parse-level)", async () => {
 		// The tokenizer emits `>>` for the two abutting closes; the parser

@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("nullable_struct");
 
 // Nullable struct VALUE types (`T?` where T is a non-class struct) cross
 // function boundaries via:
@@ -445,8 +448,9 @@ describe("nullable_field_assignment_bug", () => {
 	// pattern used throughout the codebase (e.g. optional goals, cached values).
 
 	describe("nullable field assignment bug", () => {
-		test("== null after assigning a value reports not-null", async () => {
-			const input = `
+		batch.test(
+			"== null after assigning a value reports not-null",
+			`
 struct Money {
 	var int cents
 }
@@ -460,12 +464,14 @@ if s.g == null {
 } else {
 	Console.write("SET OK")
 }
-`;
-			await build_and_check_output(input, "nullable_field_null_check_bug", "SET OK");
-		});
+`,
+			"nullable_field_null_check_bug",
+			"SET OK",
+		);
 
-		test("nullable field set through ref parameter is visible after the call", async () => {
-			const input = `
+		batch.test(
+			"nullable field set through ref parameter is visible after the call",
+			`
 struct Money {
 	var int cents
 	func to_string = (self, out string) {
@@ -487,9 +493,10 @@ func has_goal = (Budget budget, out int) {
 var Budget budget = Budget()
 set_goal(ref budget, Money(200000))
 Console.write("\\{has_goal(budget)}")
-`;
-			await build_and_check_output(input, "nullable_field_ref_assign_bug", "1");
-		});
+`,
+			"nullable_field_ref_assign_bug",
+			"1",
+		);
 	});
 });
 
@@ -553,8 +560,9 @@ describe("nullable_struct_members", () => {
 	// Covered here on both backends with the audit allocator on.
 
 	describe("nullable / mv struct members", () => {
-		test("nullable container member round-trips null and non-null", async () => {
-			const input = `
+		batch.test(
+			"nullable container member round-trips null and non-null",
+			`
 mv struct MaybeList {
 	mv List<int>? items = null
 }
@@ -568,12 +576,14 @@ l.push(6)
 var m = MaybeList()
 m.items = mv l
 if m.items == null { Console.write("M NULL\\n") } else { Console.write("direct=\\{m.items.length}\\n") }
-`;
-			await build_and_check_output(input, "nullable_container_member", "empty null\ndirect=2\n");
-		});
+`,
+			"nullable_container_member",
+			"empty null\ndirect=2\n",
+		);
 
-		test("nullable container member through a List of structs", async () => {
-			const input = `
+		batch.test(
+			"nullable container member through a List of structs",
+			`
 mv struct Box {
 	mv List<int>? items = null
 }
@@ -593,9 +603,10 @@ var boxes2 = List<Box>()
 boxes2.push(mv empty_box)
 var back2 = boxes2.pop()
 if back2.items == null { Console.write("back2 null\\n") } else { Console.write("BACK2 FULL\\n") }
-`;
-			await build_and_check_output(input, "nullable_container_member_list", "back=1\nback2 null\n");
-		});
+`,
+			"nullable_container_member_list",
+			"back=1\nback2 null\n",
+		);
 	});
 });
 
@@ -606,8 +617,9 @@ describe("return_nullable_string_member", () => {
 	// a non-null empty string. Duplicating a null pair now yields null.
 
 	describe("returning a struct with a nullable string member", () => {
-		test("null and non-null nullable string members round-trip", async () => {
-			const input = `
+		batch.test(
+			"null and non-null nullable string members round-trip",
+			`
 mv struct Rule {
 	mv name = ""
 	mv string? pattern = null
@@ -627,12 +639,9 @@ if r.pattern == null { Console.write("pattern null\\n") } else { Console.write("
 var s = make_rule("href", "http")
 Console.write("name=\\{s.name}\\n")
 if s.pattern != null { Console.write("pattern=\\{s.pattern}\\n") }
-`;
-			await build_and_check_output(
-				input,
-				"return_nullable_string_member",
-				"name=cite\npattern null\nname=href\npattern=http\n",
-			);
-		});
+`,
+			"return_nullable_string_member",
+			"name=cite\npattern null\nname=href\npattern=http\n",
+		);
 	});
 });

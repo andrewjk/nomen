@@ -4,8 +4,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("spawn_region");
 
 // STRUCT_PLAN_3 Phase N tranche 1 — checked region borrows at the task
 // boundary (src/check/utils/spawn_region.ts):
@@ -477,8 +479,9 @@ func waiter = (ref Task<uint64> handle) {
 });
 
 describe("spawn region: borrowed mv args at runtime (R1, both backends)", () => {
-	test("a task reads the donor's List through the env borrow", async () => {
-		const input = `
+	batch.test(
+		"a task reads the donor's List through the env borrow",
+		`
 func sum = (List<int> items, out int) {
 	var int total = 0
 	for x of items {
@@ -495,7 +498,8 @@ async {
 	var t = Thread(sum(xs)).start()
 	Console.write_line("\\{t.result() !! 0}")
 }
-`;
-		await build_and_check_output(input, "spawn_region_borrow_list", "9\n");
-	});
+`,
+		"spawn_region_borrow_list",
+		"9\n",
+	);
 });

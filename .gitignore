@@ -24,6 +24,8 @@ test/out/**/*.ok
 test/out/neon_vector_cache/
 test/out/system_lib/**/*.state
 test/out/**/failure.log
+# Shared per-file test programs (test/output_batch.ts), rebuilt as needed
+test/out/*/_batch_*/
 
 # Claude Code: worktrees and personal settings stay local; shared config
 # (launch.json) is tracked.

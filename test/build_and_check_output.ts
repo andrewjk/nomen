@@ -17,7 +17,7 @@ const system_lib = get_library(path.resolve("core"));
  *  inside `main`, which parse_with_imports wraps). In that case the precompiled
  *  system.o would collide (both objects define `File_*`), so such programs
  *  must build as a single TU. */
-function shadows_system(root: { statements: BaseNode[] }): boolean {
+export function shadows_system(root: { statements: BaseNode[] }): boolean {
 	const visit = (node: BaseNode | undefined | null): boolean => {
 		if (!node || typeof node !== "object") return false;
 		if (

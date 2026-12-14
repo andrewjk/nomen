@@ -1,40 +1,50 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
+const batch = output_batch("map");
+
 describe("Map set and get", () => {
-	test("set and get single value", async () => {
-		const input = `
+	batch.test(
+		"set and get single value",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 100)
 const int v = m.get(1)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "map_set_single", "100");
-	});
+`,
+		"map_set_single",
+		"100",
+	);
 
-	test("get missing key returns 0", async () => {
-		const input = `
+	batch.test(
+		"get missing key returns 0",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 100)
 const int v = m.get(99)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "map_get_missing", "0");
-	});
+`,
+		"map_get_missing",
+		"0",
+	);
 
-	test("get on empty map returns 0", async () => {
-		const input = `
+	batch.test(
+		"get on empty map returns 0",
+		`
 var Map<int, int> m = Map<int, int>()
 const int v = m.get(1)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "map_get_empty", "0");
-	});
+`,
+		"map_get_empty",
+		"0",
+	);
 
-	test("set multiple key-value pairs", async () => {
-		const input = `
+	batch.test(
+		"set multiple key-value pairs",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 m.set(2, 20)
@@ -43,45 +53,53 @@ const int a = m.get(1)
 const int b = m.get(2)
 const int c = m.get(3)
 Console.write("\\{a} \\{b} \\{c} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_set_multi", "10 20 30 3");
-	});
+`,
+		"map_set_multi",
+		"10 20 30 3",
+	);
 
-	test("set same key updates value", async () => {
-		const input = `
+	batch.test(
+		"set same key updates value",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 m.set(1, 99)
 const int v = m.get(1)
 Console.write("\\{v} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_set_update", "99 1");
-	});
+`,
+		"map_set_update",
+		"99 1",
+	);
 });
 
 describe("Map has", () => {
-	test("has returns true for existing key", async () => {
-		const input = `
+	batch.test(
+		"has returns true for existing key",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 Console.write("\\{m.has(1)}")
-`;
-		await build_and_check_output(input, "map_has_existing", "true");
-	});
+`,
+		"map_has_existing",
+		"true",
+	);
 
-	test("has returns false for missing key", async () => {
-		const input = `
+	batch.test(
+		"has returns false for missing key",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 Console.write("\\{m.has(99)}")
-`;
-		await build_and_check_output(input, "map_has_missing", "false");
-	});
+`,
+		"map_has_missing",
+		"false",
+	);
 });
 
 describe("Map hash collisions and resize", () => {
-	test("keys with same hash (linear probing)", async () => {
-		const input = `
+	batch.test(
+		"keys with same hash (linear probing)",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(8, 100)
 m.set(16, 200)
@@ -90,12 +108,14 @@ const int a = m.get(8)
 const int b = m.get(16)
 const int c = m.get(24)
 Console.write("\\{a} \\{b} \\{c}")
-`;
-		await build_and_check_output(input, "map_collisions", "100 200 300");
-	});
+`,
+		"map_collisions",
+		"100 200 300",
+	);
 
-	test("many entries triggers rehash", async () => {
-		const input = `
+	batch.test(
+		"many entries triggers rehash",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 100)
 m.set(2, 200)
@@ -111,24 +131,28 @@ m.set(11, 1100)
 m.set(12, 1200)
 const int total = m.get(1) + m.get(2) + m.get(3) + m.get(4) + m.get(5) + m.get(6) + m.get(7) + m.get(8) + m.get(9) + m.get(10) + m.get(11) + m.get(12)
 Console.write("\\{total} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_rehash", "7800 12");
-	});
+`,
+		"map_rehash",
+		"7800 12",
+	);
 
-	test("negative keys", async () => {
-		const input = `
+	batch.test(
+		"negative keys",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(-1, 10)
 m.set(-100, 20)
 const int a = m.get(-1)
 const int b = m.get(-100)
 Console.write("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "map_negative_keys", "10 20");
-	});
+`,
+		"map_negative_keys",
+		"10 20",
+	);
 
-	test("no false matches after rehash", async () => {
-		const input = `
+	batch.test(
+		"no false matches after rehash",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(10, 1)
 m.set(20, 2)
@@ -144,14 +168,16 @@ const int v15 = m.get(15)
 const int v25 = m.get(25)
 const int v99 = m.get(99)
 Console.write("\\{v15} \\{v25} \\{v99}")
-`;
-		await build_and_check_output(input, "map_no_false", "0 0 0");
-	});
+`,
+		"map_no_false",
+		"0 0 0",
+	);
 });
 
 describe("Map remove", () => {
-	test("remove key from map", async () => {
-		const input = `
+	batch.test(
+		"remove key from map",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 m.set(2, 20)
@@ -161,22 +187,26 @@ const bool a = m.has(1)
 const bool b = m.has(2)
 const bool c = m.has(3)
 Console.write("\\{a} \\{b} \\{c} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_remove", "true false true 2");
-	});
+`,
+		"map_remove",
+		"true false true 2",
+	);
 
-	test("remove non-existent key is no-op", async () => {
-		const input = `
+	batch.test(
+		"remove non-existent key is no-op",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 m.remove(99)
 Console.write("\\{m.has(1)} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_remove_missing", "true 1");
-	});
+`,
+		"map_remove_missing",
+		"true 1",
+	);
 
-	test("remove then re-add works", async () => {
-		const input = `
+	batch.test(
+		"remove then re-add works",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(1, 10)
 m.set(2, 20)
@@ -184,9 +214,10 @@ m.remove(1)
 m.set(1, 99)
 const int v = m.get(1)
 Console.write("\\{v} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_remove_readd", "99 2");
-	});
+`,
+		"map_remove_readd",
+		"99 2",
+	);
 
 	test("remove shifts a displaced entry past an unmoved neighbor", async () => {
 		// cap 8: key 2 -> slot 2, key 3 -> slot 3, key 10 (home 2) collides and
@@ -210,8 +241,9 @@ Console.write("\\{v3} \\{v10} \\{h2} \\{m.length}")
 });
 
 describe("Map with string keys", () => {
-	test("set and get with string keys", async () => {
-		const input = `
+	batch.test(
+		"set and get with string keys",
+		`
 var Map<string, int> m = Map<string, int>()
 m.set("hello", 1)
 m.set("world", 2)
@@ -219,33 +251,39 @@ const int a = m.get("hello")
 const int b = m.get("world")
 const int c = m.get("missing")
 Console.write("\\{a} \\{b} \\{c} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_string_keys", "1 2 0 2");
-	});
+`,
+		"map_string_keys",
+		"1 2 0 2",
+	);
 
-	test("has with string keys", async () => {
-		const input = `
+	batch.test(
+		"has with string keys",
+		`
 var Map<string, int> m = Map<string, int>()
 m.set("alpha", 10)
 m.set("beta", 20)
 Console.write("\\{m.has("alpha")} \\{m.has("beta")} \\{m.has("gamma")}")
-`;
-		await build_and_check_output(input, "map_string_has", "true true false");
-	});
+`,
+		"map_string_has",
+		"true true false",
+	);
 
-	test("update existing string key", async () => {
-		const input = `
+	batch.test(
+		"update existing string key",
+		`
 var Map<string, int> m = Map<string, int>()
 m.set("key", 100)
 m.set("key", 200)
 const int v = m.get("key")
 Console.write("\\{v} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_string_update", "200 1");
-	});
+`,
+		"map_string_update",
+		"200 1",
+	);
 
-	test("many string keys triggers rehash", async () => {
-		const input = `
+	batch.test(
+		"many string keys triggers rehash",
+		`
 var Map<string, int> m = Map<string, int>()
 m.set("one", 1)
 m.set("two", 2)
@@ -261,87 +299,102 @@ m.set("eleven", 11)
 m.set("twelve", 12)
 const int total = m.get("one") + m.get("two") + m.get("three") + m.get("four") + m.get("five") + m.get("six") + m.get("seven") + m.get("eight") + m.get("nine") + m.get("ten") + m.get("eleven") + m.get("twelve")
 Console.write("\\{total} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_string_rehash", "78 12");
-	});
+`,
+		"map_string_rehash",
+		"78 12",
+	);
 
-	test("remove string key", async () => {
-		const input = `
+	batch.test(
+		"remove string key",
+		`
 var Map<string, int> m = Map<string, int>()
 m.set("a", 1)
 m.set("b", 2)
 m.set("c", 3)
 m.remove("b")
 Console.write("\\{m.has("a")} \\{m.has("b")} \\{m.has("c")} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_string_remove", "true false true 2");
-	});
+`,
+		"map_string_remove",
+		"true false true 2",
+	);
 
-	test("variadic-tuple constructor with string keys", async () => {
-		const input = `
+	batch.test(
+		"variadic-tuple constructor with string keys",
+		`
 var Map<string, int> m = Map<string, int>(["x", 10], ["y", 20])
 const int a = m.get("x")
 const int b = m.get("y")
 Console.write("\\{a} \\{b} \\{m.length}")
-`;
-		await build_and_check_output(input, "map_string_init", "10 20 2");
-	});
+`,
+		"map_string_init",
+		"10 20 2",
+	);
 });
 
 describe("Map with string values", () => {
-	test("set and get string values", async () => {
-		const input = `
+	batch.test(
+		"set and get string values",
+		`
 var Map<int, string> m = Map<int, string>()
 m.set(1, "one")
 m.set(2, "two")
 const string a = m.get(1)
 const string b = m.get(2)
 Console.write("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "map_string_values", "one two");
-	});
+`,
+		"map_string_values",
+		"one two",
+	);
 });
 
 describe("Map get_or", () => {
-	test("get_or returns the stored value for an existing key", async () => {
-		const input = `
+	batch.test(
+		"get_or returns the stored value for an existing key",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(3, 30)
 const int v = m.get_or(3, 7)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "map_get_or_hit", "30");
-	});
+`,
+		"map_get_or_hit",
+		"30",
+	);
 
-	test("get_or returns the fallback for a missing key", async () => {
-		const input = `
+	batch.test(
+		"get_or returns the fallback for a missing key",
+		`
 var Map<int, int> m = Map<int, int>()
 m.set(3, 30)
 const int v = m.get_or(4, 7)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "map_get_or_miss", "7");
-	});
+`,
+		"map_get_or_miss",
+		"7",
+	);
 
-	test("get_or on an empty map returns the fallback", async () => {
-		const input = `
+	batch.test(
+		"get_or on an empty map returns the fallback",
+		`
 var Map<int, int> m = Map<int, int>()
 const int v = m.get_or(1, -1)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "map_get_or_empty", "-1");
-	});
+`,
+		"map_get_or_empty",
+		"-1",
+	);
 
-	test("get_or with string keys", async () => {
-		const input = `
+	batch.test(
+		"get_or with string keys",
+		`
 var Map<string, int> m = Map<string, int>()
 m.set("count", 5)
 const int hit = m.get_or("count", 0)
 const int miss = m.get_or("missing", 42)
 Console.write("\\{hit} \\{miss}")
-`;
-		await build_and_check_output(input, "map_get_or_string", "5 42");
-	});
+`,
+		"map_get_or_string",
+		"5 42",
+	);
 });
 
 describe("Map mask-indexing stress (power-of-two capacity)", () => {
@@ -647,8 +700,9 @@ describe("map_set_remove", () => {
 	// deletion moved entries with store (which strdups mv elements and
 	// leaves the source slot intact), leaking every displaced allocation.
 
-	test("Map<string, int> remove does not leak shifted keys", async () => {
-		const input = `
+	batch.test(
+		"Map<string, int> remove does not leak shifted keys",
+		`
 var Map<string, int> m = Map<string, int>()
 var i = 0
 while i < 60 {
@@ -664,12 +718,14 @@ while i < 60 {
 }
 var string probe = 8.to_string()
 Console.write_line("\\{m.length} \\{m.get_or(probe, -1)}")
-`;
-		await build_and_check_output(input, "map_remove_no_leak", "30 -1");
-	});
+`,
+		"map_remove_no_leak",
+		"30 -1",
+	);
 
-	test("Set<string> remove does not leak shifted slots", async () => {
-		const input = `
+	batch.test(
+		"Set<string> remove does not leak shifted slots",
+		`
 var Set<string> s = Set<string>()
 var i = 0
 while i < 60 {
@@ -685,7 +741,8 @@ while i < 60 {
 }
 var string probe = 8.to_string()
 Console.write_line("\\{s.length} \\{s.has(probe)}")
-`;
-		await build_and_check_output(input, "set_remove_no_leak", "30 false");
-	});
+`,
+		"set_remove_no_leak",
+		"30 false",
+	);
 });

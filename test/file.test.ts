@@ -1,10 +1,13 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("file");
 
 describe("File write/read", () => {
-	test("writeLine then readLine", async () => {
-		const input = `
+	batch.test(
+		"writeLine then readLine",
+		`
 var File w = File()
 match w.open("filetest_wl.txt", "w") {
 	case .ok(did) {
@@ -40,12 +43,14 @@ match r.open("filetest_wl.txt", "r") {
 		Console.write("open failed")
 	}
 }
-`;
-		await build_and_check_output(input, "file_write_read_line", "hello|world");
-	});
+`,
+		"file_write_read_line",
+		"hello|world",
+	);
 
-	test("writeAll then readAll", async () => {
-		const input = `
+	batch.test(
+		"writeAll then readAll",
+		`
 var File w = File()
 match w.open("filetest_all.txt", "w") {
 	case .ok(did) {
@@ -73,12 +78,14 @@ match r.open("filetest_all.txt", "r") {
 		Console.write("open failed")
 	}
 }
-`;
-		await build_and_check_output(input, "file_write_read_all", "nomen file io");
-	});
+`,
+		"file_write_read_all",
+		"nomen file io",
+	);
 
-	test("eof is set after readAll", async () => {
-		const input = `
+	batch.test(
+		"eof is set after readAll",
+		`
 var File w = File()
 match w.open("filetest_eof.txt", "w") {
 	case .ok(did) {
@@ -108,12 +115,14 @@ match r.open("filetest_eof.txt", "r") {
 		Console.write("open failed")
 	}
 }
-`;
-		await build_and_check_output(input, "file_eof", "done");
-	});
+`,
+		"file_eof",
+		"done",
+	);
 
-	test("readChunk and writeChunk", async () => {
-		const input = `
+	batch.test(
+		"readChunk and writeChunk",
+		`
 var File w = File()
 match w.open("filetest_chunk.txt", "w") {
 	case .ok(did) {
@@ -141,14 +150,16 @@ match r.open("filetest_chunk.txt", "r") {
 		Console.write("open failed")
 	}
 }
-`;
-		await build_and_check_output(input, "file_chunk", "abc");
-	});
+`,
+		"file_chunk",
+		"abc",
+	);
 });
 
 describe("File static helpers", () => {
-	test("File.write_all and File.read_all round-trip", async () => {
-		const input = `
+	batch.test(
+		"File.write_all and File.read_all round-trip",
+		`
 match File.write_all("filetest_static.txt", "static io") {
 	case .ok(did) {
 		match File.read_all("filetest_static.txt") {
@@ -164,12 +175,14 @@ match File.write_all("filetest_static.txt", "static io") {
 		Console.write("write_all failed")
 	}
 }
-`;
-		await build_and_check_output(input, "file_static_read_write", "static io");
-	});
+`,
+		"file_static_read_write",
+		"static io",
+	);
 
-	test("File.exists is true for present and false for absent", async () => {
-		const input = `
+	batch.test(
+		"File.exists is true for present and false for absent",
+		`
 var _ = File.write_all("filetest_exists.txt", "x")
 if File.exists("filetest_exists.txt") {
 	if File.exists("filetest_no_such_xyz.txt") {
@@ -180,12 +193,14 @@ if File.exists("filetest_exists.txt") {
 } else {
 	Console.write("none")
 }
-`;
-		await build_and_check_output(input, "file_exists", "one");
-	});
+`,
+		"file_exists",
+		"one",
+	);
 
-	test("File.delete removes the file", async () => {
-		const input = `
+	batch.test(
+		"File.delete removes the file",
+		`
 var _ = File.write_all("filetest_delete.txt", "x")
 match File.delete("filetest_delete.txt") {
 	case .ok(did) {
@@ -199,12 +214,14 @@ match File.delete("filetest_delete.txt") {
 		Console.write("delete failed")
 	}
 }
-`;
-		await build_and_check_output(input, "file_delete", "gone");
-	});
+`,
+		"file_delete",
+		"gone",
+	);
 
-	test("File.rename moves a file over another and reports a missing source", async () => {
-		const input = `
+	batch.test(
+		"File.rename moves a file over another and reports a missing source",
+		`
 var _ = File.write_all("filetest_rename_a.txt", "new")
 var _ = File.write_all("filetest_rename_b.txt", "old")
 match File.rename("filetest_rename_a.txt", "filetest_rename_b.txt") {
@@ -228,12 +245,14 @@ match File.rename("filetest_rename_missing.txt", "filetest_rename_c.txt") {
 	}
 }
 var _ = File.delete("filetest_rename_b.txt")
-`;
-		await build_and_check_output(input, "file_rename", "new false not_found");
-	});
+`,
+		"file_rename",
+		"new false not_found",
+	);
 
-	test("File.open on a missing path reports not_found and later reads report not_open", async () => {
-		const input = `
+	batch.test(
+		"File.open on a missing path reports not_found and later reads report not_open",
+		`
 var File f = File()
 match f.open("filetest_no_such_xyz.txt", "r") {
 	case .ok(did) {
@@ -257,12 +276,14 @@ match f.readAll() {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "file_open_missing", "not_found not_open");
-	});
+`,
+		"file_open_missing",
+		"not_found not_open",
+	);
 
-	test("File.read_all on missing file yields an error result", async () => {
-		const input = `
+	batch.test(
+		"File.read_all on missing file yields an error result",
+		`
 match File.read_all("filetest_no_such_xyz.txt") {
 	case .ok(body) {
 		Console.write("content?!")
@@ -274,7 +295,8 @@ match File.read_all("filetest_no_such_xyz.txt") {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "file_read_all_missing", "empty");
-	});
+`,
+		"file_read_all_missing",
+		"empty",
+	);
 });

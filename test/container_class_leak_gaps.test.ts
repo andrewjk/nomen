@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("container_class_leak_gaps");
 
 // Regression tests for the gaps the `has_class_refs` auto-free mechanism
 // (added in the "Fix: leaks from collections" commit) originally left:
@@ -16,8 +18,9 @@ describe("container class-ref auto-free: remaining gaps", () => {
 	// #1 — pop() relinquishes a pointer but does not clear the slot. If that
 	// pointer is then moved into a second container, both containers free it on
 	// destroy → double free.
-	test("List.pop() leaves a stale slot that double-frees when re-inserted", async () => {
-		const input = `
+	batch.test(
+		"List.pop() leaves a stale slot that double-frees when re-inserted",
+		`
 mv struct Animal { var char letter }
 var List<Animal> l1 = List<Animal>()
 var List<Animal> l2 = List<Animal>()
@@ -25,14 +28,16 @@ l1.push(mv Animal('A'))
 var Animal x = l1.pop()
 l2.push(mv x)
 Console.write("ok\\n")
-`;
-		await build_and_check_output(input, "gap_pop_double_free", "ok\n");
-	});
+`,
+		"gap_pop_double_free",
+		"ok\n",
+	);
 
 	// #2 — set() overwrites the slot without freeing the previous element, so
 	// the replaced class instance leaks.
-	test("List.set() leaks the overwritten class element", async () => {
-		const input = `
+	batch.test(
+		"List.set() leaks the overwritten class element",
+		`
 mv struct Animal { var char letter }
 if true {
 	var List<Animal> list = List<Animal>()
@@ -43,9 +48,10 @@ if true {
 	}
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "gap_set_overwrite", "B\n");
-	});
+`,
+		"gap_set_overwrite",
+		"B\n",
+	);
 
 	// #3 — A value struct's user #destroy must run exactly once per element
 	// that was actually stored. The inline mv-buffer destroy walks the
@@ -53,8 +59,9 @@ Console.write("\\n")
 	// `_init` writes into word 0 (the traits table for conformers, constant 1
 	// otherwise) — the inline counterpart of HandleBuffer's NULL pointer-slot
 	// guard.
-	test("class #destroy is not invoked for container-stored elements", async () => {
-		const input = `
+	batch.test(
+		"class #destroy is not invoked for container-stored elements",
+		`
 mv struct Resource {
 	var int handle
 	func #destroy = (ref self) {
@@ -66,15 +73,17 @@ if true {
 	list.push(mv Resource(1))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_destroy_not_run", "destroyed\ndone\n");
-	});
+`,
+		"gap_destroy_not_run",
+		"destroyed\ndone\n",
+	);
 
 	// #4 — A class mv another class (mv Box) freed correctly when held as a
 	// local, but when stored in a container the raw free() does not recurse, so
 	// the owned inner class leaks.
-	test("container-stored class with owned class field leaks the inner class", async () => {
-		const input = `
+	batch.test(
+		"container-stored class with owned class field leaks the inner class",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box content }
 if true {
@@ -82,15 +91,17 @@ if true {
 	list.push(mv Holder(mv Box(7)))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_nested_owned_class", "done\n");
-	});
+`,
+		"gap_nested_owned_class",
+		"done\n",
+	);
 
 	// #5 — has_class_refs/destroy_fn are wired only on declaration-init paths
 	// (build_declaration_node). A container obtained via reassignment is a fresh
 	// instance whose buffer carries no destroy callback, so its elements leak.
-	test("reassigned List<Animal> does not reclaim its elements", async () => {
-		const input = `
+	batch.test(
+		"reassigned List<Animal> does not reclaim its elements",
+		`
 mv struct Animal { var char letter }
 if true {
 	var List<Animal> list = List<Animal>()
@@ -98,14 +109,16 @@ if true {
 	list.push(mv Animal('Z'))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_reassign_container", "done\n");
-	});
+`,
+		"gap_reassign_container",
+		"done\n",
+	);
 
 	// #6 — A container built inside and returned from a factory function. The
 	// returned struct should carry its destroy callback through to the caller.
-	test("List<Animal> returned from a factory is reclaimed (declaration)", async () => {
-		const input = `
+	batch.test(
+		"List<Animal> returned from a factory is reclaimed (declaration)",
+		`
 mv struct Animal { var char letter }
 func make_list = (out List<Animal>) {
 	var List<Animal> result = List<Animal>()
@@ -116,12 +129,14 @@ if true {
 	var List<Animal> list = make_list()
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_factory_decl", "done\n");
-	});
+`,
+		"gap_factory_decl",
+		"done\n",
+	);
 
-	test("List<Animal> returned from a factory is reclaimed (assignment)", async () => {
-		const input = `
+	batch.test(
+		"List<Animal> returned from a factory is reclaimed (assignment)",
+		`
 mv struct Animal { var char letter }
 func make_list = (out List<Animal>) {
 	var List<Animal> result = List<Animal>()
@@ -133,15 +148,17 @@ if true {
 	list = make_list()
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_factory_assign", "done\n");
-	});
+`,
+		"gap_factory_assign",
+		"done\n",
+	);
 
 	// #8 — A container constructed via a struct field default initializer never
 	// passes through declaration/assignment/factory construction, so its buffer
 	// may carry no destroy callback.
-	test("List<Animal> as a struct field default is reclaimed", async () => {
-		const input = `
+	batch.test(
+		"List<Animal> as a struct field default is reclaimed",
+		`
 mv struct Animal { var char letter }
 mv struct Zoo {
 	mv List<Animal> animals = List<Animal>()
@@ -151,15 +168,17 @@ if true {
 	z.animals.push(mv Animal('Z'))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_struct_field_container", "done\n");
-	});
+`,
+		"gap_struct_field_container",
+		"done\n",
+	);
 
 	// #9 — Same gap as #8 but via a custom #init: the container field is zeroed
 	// by the field-default handling and populated in the user init body, yet the
 	// destroy callback still must be wired up.
-	test("List<Animal> field populated in a custom #init is reclaimed", async () => {
-		const input = `
+	batch.test(
+		"List<Animal> field populated in a custom #init is reclaimed",
+		`
 mv struct Animal { var char letter }
 mv struct Zoo {
 	mv List<Animal> animals = List<Animal>()
@@ -172,7 +191,8 @@ if true {
 	var Zoo z = Zoo()
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "gap_struct_field_custom_init", "done\n");
-	});
+`,
+		"gap_struct_field_custom_init",
+		"done\n",
+	);
 });

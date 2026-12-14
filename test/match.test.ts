@@ -3,15 +3,19 @@ import { expect, describe, test } from "vite-plus/test";
 import build from "../src/build";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
+
+const batch = output_batch("match");
 
 // Match is exhaustive: enums must cover all cases, other types require else
 
 // BUILD
 describe("match build", () => {
-	test("match single case", async () => {
-		const input = `
+	batch.test(
+		"match single case",
+		`
 var x = 5
 match x {
 	case 5 {
@@ -21,12 +25,14 @@ match x {
 		Console.write("other")
 	}
 }
-`;
-		await build_and_check_output(input, "match_single", "five");
-	});
+`,
+		"match_single",
+		"five",
+	);
 
-	test("match single case not matched", async () => {
-		const input = `
+	batch.test(
+		"match single case not matched",
+		`
 var x = 3
 var int result = 0
 match x {
@@ -38,12 +44,14 @@ match x {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_not_matched", "0");
-	});
+`,
+		"match_not_matched",
+		"0",
+	);
 
-	test("match multiple cases first matches", async () => {
-		const input = `
+	batch.test(
+		"match multiple cases first matches",
+		`
 var x = 5
 match x {
 	case 5 {
@@ -59,12 +67,14 @@ match x {
 		Console.write("other")
 	}
 }
-`;
-		await build_and_check_output(input, "match_first", "five");
-	});
+`,
+		"match_first",
+		"five",
+	);
 
-	test("match multiple cases second matches", async () => {
-		const input = `
+	batch.test(
+		"match multiple cases second matches",
+		`
 var x = 10
 match x {
 	case 5 {
@@ -80,12 +90,14 @@ match x {
 		Console.write("other")
 	}
 }
-`;
-		await build_and_check_output(input, "match_second", "ten");
-	});
+`,
+		"match_second",
+		"ten",
+	);
 
-	test("match multiple cases third matches", async () => {
-		const input = `
+	batch.test(
+		"match multiple cases third matches",
+		`
 var x = 15
 match x {
 	case 5 {
@@ -101,12 +113,14 @@ match x {
 		Console.write("other")
 	}
 }
-`;
-		await build_and_check_output(input, "match_third", "fifteen");
-	});
+`,
+		"match_third",
+		"fifteen",
+	);
 
-	test("match with else branch", async () => {
-		const input = `
+	batch.test(
+		"match with else branch",
+		`
 var x = 99
 match x {
 	case 5 {
@@ -116,12 +130,14 @@ match x {
 		Console.write("other")
 	}
 }
-`;
-		await build_and_check_output(input, "match_else", "other");
-	});
+`,
+		"match_else",
+		"other",
+	);
 
-	test("match expression", async () => {
-		const input = `
+	batch.test(
+		"match expression",
+		`
 var x = 2
 const y = match x {
 	case 1 -> "one"
@@ -130,12 +146,14 @@ const y = match x {
 	case _ -> "other"
 }
 Console.write(y)
-`;
-		await build_and_check_output(input, "match_expression", "two");
-	});
+`,
+		"match_expression",
+		"two",
+	);
 
-	test("match expression else branch", async () => {
-		const input = `
+	batch.test(
+		"match expression else branch",
+		`
 var x = 99
 const y = match x {
 	case 1 -> "one"
@@ -143,12 +161,14 @@ const y = match x {
 	case _ -> "other"
 }
 Console.write(y)
-`;
-		await build_and_check_output(input, "match_expression_else", "other");
-	});
+`,
+		"match_expression_else",
+		"other",
+	);
 
-	test("match with variable assignment", async () => {
-		const input = `
+	batch.test(
+		"match with variable assignment",
+		`
 var int x = 10
 var int result = 0
 match x {
@@ -166,12 +186,14 @@ match x {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_var_assign", "2");
-	});
+`,
+		"match_var_assign",
+		"2",
+	);
 
-	test("match nested", async () => {
-		const input = `
+	batch.test(
+		"match nested",
+		`
 var int x = 3
 var int y = 7
 var int result = 0
@@ -191,12 +213,14 @@ match x {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_nested", "1");
-	});
+`,
+		"match_nested",
+		"1",
+	);
 
-	test("match inside for loop", async () => {
-		const input = `
+	batch.test(
+		"match inside for loop",
+		`
 var int result = 0
 for i of 0..5 {
 	match i {
@@ -212,12 +236,14 @@ for i of 0..5 {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_in_for", "33");
-	});
+`,
+		"match_in_for",
+		"33",
+	);
 
-	test("match expression with int result", async () => {
-		const input = `
+	batch.test(
+		"match expression with int result",
+		`
 const x = 3
 const y = match x {
 	case 1 -> 10
@@ -226,12 +252,14 @@ const y = match x {
 	case _ -> 0
 }
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "match_int_expression", "30");
-	});
+`,
+		"match_int_expression",
+		"30",
+	);
 
-	test("match with 0 and 1 values", async () => {
-		const input = `
+	batch.test(
+		"match with 0 and 1 values",
+		`
 var int x = 1
 var int result = 0
 match x {
@@ -246,12 +274,14 @@ match x {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_01", "1");
-	});
+`,
+		"match_01",
+		"1",
+	);
 
-	test("match with negative values", async () => {
-		const input = `
+	batch.test(
+		"match with negative values",
+		`
 var int x = -1
 var int result = 0
 match x {
@@ -266,12 +296,14 @@ match x {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_negative", "1");
-	});
+`,
+		"match_negative",
+		"1",
+	);
 
-	test("match with expression case values", async () => {
-		const input = `
+	batch.test(
+		"match with expression case values",
+		`
 var int x = 5
 var int result = 0
 match x {
@@ -283,12 +315,14 @@ match x {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "match_expr_case", "1");
-	});
+`,
+		"match_expr_case",
+		"1",
+	);
 
-	test("match on enum", async () => {
-		const input = `
+	batch.test(
+		"match on enum",
+		`
 enum Direction {
   case north
   case south
@@ -308,12 +342,14 @@ match direction {
 		Console.write("other")
 	}
 }
-`;
-		await build_and_check_output(input, "match_enum", "south");
-	});
+`,
+		"match_enum",
+		"south",
+	);
 
-	test("match on enum as expression", async () => {
-		const input = `
+	batch.test(
+		"match on enum as expression",
+		`
 enum Direction {
   case north
   case south
@@ -326,12 +362,14 @@ const label = match direction {
 	case _ -> "?"
 }
 Console.write(label)
-`;
-		await build_and_check_output(input, "match_enum_expr", "N");
-	});
+`,
+		"match_enum_expr",
+		"N",
+	);
 
-	test("match on bool", async () => {
-		const input = `
+	batch.test(
+		"match on bool",
+		`
 var bool flag = true
 match flag {
 	case true {
@@ -341,9 +379,10 @@ match flag {
 		Console.write("no")
 	}
 }
-`;
-		await build_and_check_output(input, "match_bool", "yes");
-	});
+`,
+		"match_bool",
+		"yes",
+	);
 
 	test("match on enum C output", () => {
 		const input = `
@@ -372,8 +411,9 @@ func main = () {
 		expect(result.code).toContain("Direction_south");
 	});
 
-	test("match associated-data extraction (enum with data)", async () => {
-		const input = `
+	batch.test(
+		"match associated-data extraction (enum with data)",
+		`
 enum Len {
   case auto
   case fixed(int pixels)
@@ -385,12 +425,14 @@ var int n = match w {
 	case _ -> 0
 }
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "match_associated_data_extract", "50");
-	});
+`,
+		"match_associated_data_extract",
+		"50",
+	);
 
-	test("match associated-data extraction, multiple cases", async () => {
-		const input = `
+	batch.test(
+		"match associated-data extraction, multiple cases",
+		`
 enum Shape {
   case circle(int radius)
   case rect(int width, int height)
@@ -402,17 +444,19 @@ var int area = match s {
   case .rect(w, h) -> w * h
 }
 Console.write("\\{area}")
-`;
-		await build_and_check_output(input, "match_associated_data_multi", "200");
-	});
+`,
+		"match_associated_data_multi",
+		"200",
+	);
 
 	// Regression: a match-as-expression whose branches return string
 	// interpolations used to emit the hoisted interpolation temp AFTER the
 	// assignment target (`m = char* _param_0 = ...`) — a declaration
 	// mid-expression, which clang rejects with `expected expression`. The
 	// temps must hoist before the branch's assignment (both backends).
-	test("match-as-expression with interpolated string branches", async () => {
-		const input = `
+	batch.test(
+		"match-as-expression with interpolated string branches",
+		`
 mv enum Result {
   case ok(int value)
   case fail(string message)
@@ -433,12 +477,14 @@ const m2 = match r2 {
 }
 Console.write(m2)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_expr_interp", "ok 5\nerr bad\n");
-	});
+`,
+		"match_expr_interp",
+		"ok 5\nerr bad\n",
+	);
 
-	test("match-as-expression with multiple interpolations per branch", async () => {
-		const input = `
+	batch.test(
+		"match-as-expression with multiple interpolations per branch",
+		`
 mv enum Result {
   case ok(int value)
   case fail(string message)
@@ -451,12 +497,14 @@ const m = match r {
 }
 Console.write(m)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_expr_multi_interp", "ok 5 6\n");
-	});
+`,
+		"match_expr_multi_interp",
+		"ok 5 6\n",
+	);
 
-	test("match-as-expression with interpolated string on a simple enum", async () => {
-		const input = `
+	batch.test(
+		"match-as-expression with interpolated string on a simple enum",
+		`
 enum Direction {
   case north
   case south
@@ -469,16 +517,18 @@ const m = match d {
 }
 Console.write(m)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_expr_simple_interp", "N 1\n");
-	});
+`,
+		"match_expr_simple_interp",
+		"N 1\n",
+	);
 
 	// `return match` with interpolation branches: the chosen branch's value
 	// must survive the branch's auto-free of the hoisted interpolation temp
 	// (which clobbers x0) and reach the caller without leaking the owned
 	// original (per-branch join normalization, no join-point strdup).
-	test("return match with interpolated string branches", async () => {
-		const input = `
+	batch.test(
+		"return match with interpolated string branches",
+		`
 mv enum Result {
   case ok(int value)
   case fail(string message)
@@ -495,9 +545,10 @@ Console.write(describe(.ok(7)))
 Console.write("\\n")
 Console.write(describe(.fail("nope")))
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_return_interp", "ok 7\nerr nope\n");
-	});
+`,
+		"match_return_interp",
+		"ok 7\nerr nope\n",
+	);
 
 	// Mixed literal + interpolation branches: the literal branch dominates the
 	// match type's is_static merge, so auto_free used to skip the variable and
@@ -505,8 +556,9 @@ Console.write("\\n")
 	// the literal branch's rodata pointer was freed at exit → SIGABRT). The
 	// join is now normalized per-branch: non-owned branch values are strdup'd
 	// and the variable owns its result uniformly.
-	test("match-as-expression with mixed literal and interpolated string branches", async () => {
-		const input = `
+	batch.test(
+		"match-as-expression with mixed literal and interpolated string branches",
+		`
 mv enum Result {
   case ok(int value)
   case fail(string message)
@@ -527,15 +579,17 @@ const m2 = match r2 {
 }
 Console.write(m2)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_expr_mixed_interp_literal", "ok 5\nerr\n");
-	});
+`,
+		"match_expr_mixed_interp_literal",
+		"ok 5\nerr\n",
+	);
 
 	// Same mixed join with the literal branch FIRST (the is_static merge is
 	// last-branch-wins, so this order infers a non-static type instead — both
 	// orders must produce an owned, freed-once result).
-	test("match-as-expression with mixed literal-first string branches", async () => {
-		const input = `
+	batch.test(
+		"match-as-expression with mixed literal-first string branches",
+		`
 mv enum Result {
   case ok(int value)
   case fail(string message)
@@ -556,16 +610,18 @@ const m2 = match r2 {
 }
 Console.write(m2)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_expr_mixed_literal_first", "ok 5\nerr\n");
-	});
+`,
+		"match_expr_mixed_literal_first",
+		"ok 5\nerr\n",
+	);
 
 	// A mixed join (literal + interpolation branches) returned from a
 	// function: the join is normalized per-branch (non-owned values strdup'd
 	// into the join slot) and the owned result returned directly on both
 	// backends.
-	test("return match with mixed literal + interpolated string branches", async () => {
-		const input = `
+	batch.test(
+		"return match with mixed literal + interpolated string branches",
+		`
 mv enum Result {
   case ok(int value)
   case fail(string message)
@@ -582,9 +638,10 @@ Console.write(describe(.ok(7)))
 Console.write("\\n")
 Console.write(describe(.fail("nope")))
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "match_return_mixed", "ok 7\nerr\n");
-	});
+`,
+		"match_return_mixed",
+		"ok 7\nerr\n",
+	);
 
 	test("match on struct field that is an enum with data", async () => {
 		// Assigning a wide (multi-word) enum value to a struct field must
@@ -917,8 +974,9 @@ Console.write("\\{main_test()}\\n")
 // emitted the branch statement into expression position (C: invalid) or
 // stored the clobbered x0 (aarch64).
 describe("match as a struct/enum destination value", () => {
-	test("a struct match in declaration position", async () => {
-		const input = `
+	batch.test(
+		"a struct match in declaration position",
+		`
 struct Point {
 	var int x
 	var int y
@@ -938,12 +996,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_decl_struct", "7\n");
-	});
+`,
+		"match_decl_struct",
+		"7\n",
+	);
 
-	test("a struct match reassigned to a local", async () => {
-		const input = `
+	batch.test(
+		"a struct match reassigned to a local",
+		`
 struct Point {
 	var int x
 	var int y
@@ -963,12 +1023,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_struct", "7\n");
-	});
+`,
+		"match_reassign_struct",
+		"7\n",
+	);
 
-	test("an mv-struct match reassigned to a local", async () => {
-		const input = `
+	batch.test(
+		"an mv-struct match reassigned to a local",
+		`
 mv struct Box {
 	var int value
 }
@@ -987,12 +1049,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_mvstruct", "5\n");
-	});
+`,
+		"match_reassign_mvstruct",
+		"5\n",
+	);
 
-	test("an enum-with-data match reassigned to a local", async () => {
-		const input = `
+	batch.test(
+		"an enum-with-data match reassigned to a local",
+		`
 error LoadError {
 	case timeout(int ms)
 	case refused
@@ -1019,12 +1083,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_enum_data", "timeout 50\n");
-	});
+`,
+		"match_reassign_enum_data",
+		"timeout 50\n",
+	);
 
-	test("a match assigned to a scalar field", async () => {
-		const input = `
+	batch.test(
+		"a match assigned to a scalar field",
+		`
 struct Holder {
 	var int count
 }
@@ -1040,12 +1106,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_scalar_field", "20\n");
-	});
+`,
+		"match_reassign_scalar_field",
+		"20\n",
+	);
 
-	test("a match assigned to a struct field", async () => {
-		const input = `
+	batch.test(
+		"a match assigned to a struct field",
+		`
 struct Point {
 	var int x
 	var int y
@@ -1066,12 +1134,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_struct_field", "7\n");
-	});
+`,
+		"match_reassign_struct_field",
+		"7\n",
+	);
 
-	test("a match assigned to a nullable scalar slot", async () => {
-		const input = `
+	batch.test(
+		"a match assigned to a nullable scalar slot",
+		`
 func main_test = (out int) {
 	var int? n = null
 	n = match 1 {
@@ -1083,12 +1153,14 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_nullable", "20\n");
-	});
+`,
+		"match_reassign_nullable",
+		"20\n",
+	);
 
-	test("a match assigned to a container-typed local", async () => {
-		const input = `
+	batch.test(
+		"a match assigned to a container-typed local",
+		`
 func main_test = (out int) {
 	var l = List<int>()
 	l = match 1 {
@@ -1100,7 +1172,8 @@ func main_test = (out int) {
 }
 
 Console.write("\\{main_test()}\\n")
-`;
-		await build_and_check_output(input, "match_reassign_generic_local", "0\n");
-	});
+`,
+		"match_reassign_generic_local",
+		"0\n",
+	);
 });

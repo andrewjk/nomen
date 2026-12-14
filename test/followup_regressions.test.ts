@@ -7,14 +7,18 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_program from "./parse_with_imports";
+
+const batch = output_batch("followup_regressions");
 
 // Compiler bugs found while adding System.Process and building the Machine
 // shell (FOLLOWUP.md), each reduced to a small program.
 
 describe("constructors", () => {
-	test("overloads with array parameters resolve", async () => {
-		const input = `
+	batch.test(
+		"overloads with array parameters resolve",
+		`
 mv struct Cmd {
 	mv name = ""
 	var n = 0
@@ -38,14 +42,15 @@ const a = Cmd("x", ["a", "b"])
 const b = Cmd("y")
 const c = Cmd("z", [1, 2, 3])
 Console.write("\\{a.name} \\{a.n} \\{b.name} \\{b.n} \\{c.name} \\{c.n}")
-`;
-		await build_and_check_output(input, "ctor_overload_arrays", "x 2 y 0 z 133", false, {
-			js: true,
-		});
-	});
+`,
+		"ctor_overload_arrays",
+		"x 2 y 0 z 133",
+		{ js: true },
+	);
 
-	test("reassigning from a constructor with an array argument", async () => {
-		const input = `
+	batch.test(
+		"reassigning from a constructor with an array argument",
+		`
 mv struct Cmd {
 	mv args = List<string>()
 	var k = 0
@@ -61,14 +66,17 @@ mv struct Cmd {
 var c = Cmd(["a"], 3)
 c = Cmd(["q", "r"], 7)
 Console.write("\\{c.args.length} \\{c.args.at_or(0, "?")} \\{c.k}")
-`;
-		await build_and_check_output(input, "ctor_reassign_array", "2 q 7", false, { js: true });
-	});
+`,
+		"ctor_reassign_array",
+		"2 q 7",
+		{ js: true },
+	);
 });
 
 describe("match on a string", () => {
-	test("string literal patterns", async () => {
-		const input = `
+	batch.test(
+		"string literal patterns",
+		`
 func kind = (string name, out string) {
 	return match name {
 		case "pwd", "cd" -> "builtin"
@@ -87,17 +95,11 @@ match "ls".copy() {
 	case "ls" -> Console.write("ls ")
 }
 Console.write("\\{r} \\{kind("cd")} \\{kind("ls")} \\{kind("x".copy())}")
-`;
-		await build_and_check_output(
-			input,
-			"match_string_literals",
-			"ls ok builtin list other",
-			false,
-			{
-				js: true,
-			},
-		);
-	});
+`,
+		"match_string_literals",
+		"ls ok builtin list other",
+		{ js: true },
+	);
 
 	test("an interpolated arm after a string test", async () => {
 		// The lowered match yields through a nested if whose arms store the
@@ -131,8 +133,9 @@ Console.write("\\{page("/")}, \\{page("/hello/ann")}, \\{page("/x")}, \\{s}")
 });
 
 describe("List.at_or_null", () => {
-	test("elements that own strings", async () => {
-		const input = `
+	batch.test(
+		"elements that own strings",
+		`
 mv struct Word {
 	mv text = ""
 	var is_op = false
@@ -162,11 +165,11 @@ const q = pts.at_or_null(7)
 if q == null {
 	Console.write(" none2")
 }
-`;
-		await build_and_check_output(input, "at_or_null_owning", "hello none none none2", false, {
-			js: true,
-		});
-	});
+`,
+		"at_or_null_owning",
+		"hello none none none2",
+		{ js: true },
+	);
 });
 
 test("a function returning string[]", async () => {
@@ -733,8 +736,9 @@ describe("op_overload_literal_operand_bug", () => {
 	// to spill the rvalue operand to a temporary before taking its address.
 
 	describe("operator overload struct-literal operand (C backend) bug", () => {
-		test("overload with struct literal right operand compiles and runs", async () => {
-			const input = `
+		batch.test(
+			"overload with struct literal right operand compiles and runs",
+			`
 struct M {
 	var int c
 	func #op_add = (self, M other, out M) {
@@ -747,9 +751,10 @@ struct M {
 var M a = M(1)
 a = a + M(5)
 Console.write("\\{a}")
-`;
-			await build_and_check_output(input, "op_overload_literal_operand_bug", "6");
-		});
+`,
+			"op_overload_literal_operand_bug",
+			"6",
+		);
 	});
 });
 
@@ -816,27 +821,31 @@ describe("tuple_computed_elements_bug", () => {
 	// backends); these tests pin the correct behavior.
 
 	describe("tuple computed elements", () => {
-		test("tuple of computed expressions keeps correct values", async () => {
-			const input = `
+		batch.test(
+			"tuple of computed expressions keeps correct values",
+			`
 func make = (int a, out [int, int]) {
 	return [a + 1, a + 2]
 }
 const t = make(10)
 Console.write("\\{t._0} \\{t._1}")
-`;
-			await build_and_check_output(input, "tuple_computed_elems_bug", "11 12");
-		});
+`,
+			"tuple_computed_elems_bug",
+			"11 12",
+		);
 
-		test("tuple of division/modulo expressions keeps correct values", async () => {
-			const input = `
+		batch.test(
+			"tuple of division/modulo expressions keeps correct values",
+			`
 func split = (int total, out [int, int]) {
 	return [total / 100, total % 100]
 }
 const t = split(500)
 Console.write("\\{t._0} \\{t._1}")
-`;
-			await build_and_check_output(input, "tuple_divmod_elems_bug", "5 0");
-		});
+`,
+			"tuple_divmod_elems_bug",
+			"5 0",
+		);
 	});
 });
 
@@ -851,8 +860,9 @@ describe("struct_return_call_corruption", () => {
 	// Covered on both backends with the audit allocator on.
 
 	describe("struct-returning functions and string params/locals", () => {
-		test("constructor return with a heap local string", async () => {
-			const input = `
+		batch.test(
+			"constructor return with a heap local string",
+			`
 mv struct R {
 	var int a
 	mv string b
@@ -872,16 +882,14 @@ var a = no_loop("xy")
 Console.write("no_loop a=\\{a.a} b=\\{a.b}\\n")
 var b = with_call("xy")
 Console.write("with_call a=\\{b.a} b=\\{b.b}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"struct_return_string_local",
-				"no_loop a=1 b=xy\nwith_call a=1 b=xy\n",
-			);
-		});
+`,
+			"struct_return_string_local",
+			"no_loop a=1 b=xy\nwith_call a=1 b=xy\n",
+		);
 
-		test("string local initialized from a parameter survives scope exit", async () => {
-			const input = `
+		batch.test(
+			"string local initialized from a parameter survives scope exit",
+			`
 func f = (string s, out int) {
 	var t = s.copy()
 	var u = t.copy()
@@ -890,15 +898,17 @@ func f = (string s, out int) {
 }
 
 Console.write("r=\\{f("hi")}\\n")
-`;
-			await build_and_check_output(input, "string_local_from_param", "t=hi u=hi\nr=2\n");
-		});
+`,
+			"string_local_from_param",
+			"t=hi u=hi\nr=2\n",
+		);
 	});
 });
 
 describe("string compound assignment", () => {
-	test("+= concatenates and frees the displaced string", async () => {
-		const input = `
+	batch.test(
+		"+= concatenates and frees the displaced string",
+		`
 mv struct Log {
 	mv text = ""
 
@@ -921,12 +931,11 @@ var l = Log()
 l.add("x")
 l.add("y")
 Console.write(s + l.text + r)
-`;
-		await build_and_check_output(input, "string_plus_assign", "ab1---x|y|abab", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"string_plus_assign",
+		"ab1---x|y|abab",
+		{ js: true },
+	);
 
 	test("operators a string doesn't have are errors", () => {
 		for (const body of ['s -= "a"', 's = s - "a"', "s = s % 2"]) {
@@ -943,8 +952,9 @@ Console.write_line(s)
 });
 
 describe("leaving a loop early", () => {
-	test("break and continue free an enum local's payload", async () => {
-		const input = `
+	batch.test(
+		"break and continue free an enum local's payload",
+		`
 mv error ReqError {
 	case closed
 	case bad(string why)
@@ -982,19 +992,19 @@ while k < 8; k += 1 {
 	seen += 100
 }
 Console.write("\\{seen}")
-`;
-		await build_and_check_output(input, "loop_exit_enum_payload", "18", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"loop_exit_enum_payload",
+		"18",
+		{ js: true },
+	);
 
 	// A user function named like an unexported System helper (`hex_digit`
 	// in Text/Hex.nm, `json_skip_value` in Text/Json.nm) was rejected as
 	// "Can't access private function" / "Function already declared". Each
 	// side now resolves its own, and the library one gets its own symbol.
-	test("user names can reuse System's private helper names", async () => {
-		const input = `
+	batch.test(
+		"user names can reuse System's private helper names",
+		`
 mv struct Cfg {
 	mv name = ""
 }
@@ -1010,12 +1020,11 @@ func json_skip_value = (string s, out int) {
 var cfg = Cfg()
 json_decode_into("{\\"extra\\": [1, 2], \\"name\\": \\"x\\"}", ref cfg)
 Console.write("\\{hex_digit('7')} \\{json_skip_value("abc")} \\{Hex.encode("\\xAB")} \\{cfg.name}")
-`;
-		await build_and_check_output(input, "user_shadows_library_private", "7 3 ab x", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"user_shadows_library_private",
+		"7 3 ab x",
+		{ js: true },
+	);
 
 	// An escaped quote right before an interpolation (`"a\"\{app}"`) left a
 	// head fragment ending in `"`, which the parser took for a whole string
@@ -1035,8 +1044,9 @@ Console.write("a\\"\\{app}|\\{app}\\"\\{app}\\"|\\\\\\"\\{app}\\\\")
 	// the branch's cloned scope (kept only in the root), and the method's
 	// return type now named it, so a later `!!` / `match` couldn't find it
 	// ("'Result_ProcessOutput_ProcessError' is not a result type").
-	test("a result mono first made inside a branch", async () => {
-		const input = `
+	batch.test(
+		"a result mono first made inside a branch",
+		`
 func first = (bool go) {
 	if go {
 		var _ = Process.run("true", [])
@@ -1058,18 +1068,18 @@ func code = (out int) {
 
 first(true)
 Console.write("\\{said()} \\{code()}")
-`;
-		await build_and_check_output(input, "result_mono_from_branch", "hi 0", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"result_mono_from_branch",
+		"hi 0",
+		{ js: true },
+	);
 
 	// A `ref def` bound inside a loop left `def` in the per-function ref
 	// sets, so a later plain `def` was treated as a pointer: `def->tag` on a
 	// struct value in C, a garbage deref on aarch64.
-	test("a ref binding's name reused by a later plain declaration", async () => {
-		const input = `
+	batch.test(
+		"a ref binding's name reused by a later plain declaration",
+		`
 mv struct ErrorDef {
 	mv tag = ""
 	var status = 0
@@ -1097,19 +1107,19 @@ while i < 3; i += 1 {
 	defs.push(mv e)
 }
 Console.write(pick(ref defs, 401) + " " + pick(ref defs, 500))
-`;
-		await build_and_check_output(input, "ref_name_reused_by_value", "Err1 Err-1", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"ref_name_reused_by_value",
+		"Err1 Err-1",
+		{ js: true },
+	);
 
 	// A function's `out List<ErrorDef>` return type was specialized while the
 	// structs were still being gathered, before ErrorDef's inferred
 	// `List<Matcher>` field had a type: Buffer<ErrorDef>'s raw strides used a
 	// 32-byte slot for a 64-byte struct.
-	test("copy an mv struct with a nested list out of a list", async () => {
-		const input = `
+	batch.test(
+		"copy an mv struct with a nested list out of a list",
+		`
 mv struct Matcher {
 	var status = 0
 	mv body_values = List<string>()
@@ -1138,14 +1148,16 @@ var ds = make_defs()
 const def = ds.at_or_panic(1)
 const m = def.matchers.at_or_panic(0)
 Console.write(def.tag.copy() + " " + m.body_values.at_or_panic(0))
-`;
-		await build_and_check_output(input, "nested_list_copy_out", "t1 v1", false, { audit: true });
-	});
+`,
+		"nested_list_copy_out",
+		"t1 v1",
+	);
 
 	// Overload resolution saw an unchecked `a.b` / `a.f()` argument as
 	// untyped and fell to the last overload, `append(char)`.
-	test("append picks the overload for a field or call-result argument", async () => {
-		const input = `
+	batch.test(
+		"append picks the overload for a field or call-result argument",
+		`
 mv struct V {
 	mv text = ""
 
@@ -1165,18 +1177,18 @@ sb.append(v.shout())
 sb.append(v.text.length)
 sb.append(n)
 Console.write(sb.to_string())
-`;
-		await build_and_check_output(input, "append_access_overload", "abchelloabc!311", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"append_access_overload",
+		"abchelloabc!311",
+		{ js: true },
+	);
 
 	// A var assigned in a loop body kept its pre-loop facts after the loop
 	// (the body is checked in a clone), so `best` stayed pinned at -1 and the
 	// guarded `defs.at(best)` was "not satisfied".
-	test("a loop-updated index proves through a guard after the loop", async () => {
-		const input = `
+	batch.test(
+		"a loop-updated index proves through a guard after the loop",
+		`
 func pick = (ref List<int> codes, int want, out int) {
 	var best = -1
 	var d = 0
@@ -1202,9 +1214,11 @@ Console.write("\\{pick(ref codes, 404)} \\{pick(ref codes, 500)}")
 if last >= 0 && last < codes.length {
 	Console.write(" \\{codes.at(last)}")
 }
-`;
-		await build_and_check_output(input, "loop_updated_guard", "404 -1 404", false, { js: true });
-	});
+`,
+		"loop_updated_guard",
+		"404 -1 404",
+		{ js: true },
+	);
 
 	test("a loop-updated index is not proven without a guard", () => {
 		const parsed = parse_program(`
@@ -1222,8 +1236,9 @@ Console.write("\\{codes.at(best)}")
 		]);
 	});
 
-	test("a recursive mv struct holding a List of itself compiles", async () => {
-		const input = `
+	batch.test(
+		"a recursive mv struct holding a List of itself compiles",
+		`
 mv struct Value {
 	var n = 0
 	mv items = List<Value>()
@@ -1236,12 +1251,15 @@ v.items.push(mv c)
 for x of v.items {
 	Console.write("\\{v.items.length} \\{x.n}")
 }
-`;
-		await build_and_check_output(input, "recursive_mv_list", "1 2", false, { js: true });
-	});
+`,
+		"recursive_mv_list",
+		"1 2",
+		{ js: true },
+	);
 
-	test("a field typed by a static factory call is known before the struct", async () => {
-		const input = `
+	batch.test(
+		"a field typed by a static factory call is known before the struct",
+		`
 func show = (ref Page pages, out int) {
 	return pages.input.n
 }
@@ -1262,12 +1280,15 @@ mv struct Value {
 		return v
 	}
 }
-`;
-		await build_and_check_output(input, "factory_field_type", "7", false, { js: true });
-	});
+`,
+		"factory_field_type",
+		"7",
+		{ js: true },
+	);
 
-	test("a custom #init with mv and ref params reads the ref param", async () => {
-		const input = `
+	batch.test(
+		"a custom #init with mv and ref params reads the ref param",
+		`
 mv struct Value {
 	mv text = ""
 	mv kids = List<string>()
@@ -1296,12 +1317,15 @@ v.text = "hello".copy()
 v.kids.push("k".copy())
 const s = Step(mv op, ref v)
 Console.write(s.op.name + " " + s.label + " \\{s.count}")
-`;
-		await build_and_check_output(input, "init_mv_ref_params", "get hello 1", false, { js: true });
-	});
+`,
+		"init_mv_ref_params",
+		"get hello 1",
+		{ js: true },
+	);
 
-	test("an enum field of an embedded struct is typedef'd before a hoisted header body", async () => {
-		const input = `
+	batch.test(
+		"an enum field of an embedded struct is typedef'd before a hoisted header body",
+		`
 struct Outer {
 	var inner = Inner()
 	var n = 1
@@ -1324,12 +1348,15 @@ const o = make()
 if o.inner.kind == Kind.b {
 	Console.write("b \\{o.n}")
 }
-`;
-		await build_and_check_output(input, "enum_field_header_order", "b 1", false, { js: true });
-	});
+`,
+		"enum_field_header_order",
+		"b 1",
+		{ js: true },
+	);
 
-	test("returning a nullable struct call forwards its null-ness", async () => {
-		const input = `
+	batch.test(
+		"returning a nullable struct call forwards its null-ness",
+		`
 mv struct V {
 	var n = 0
 	mv text = ""
@@ -1367,11 +1394,11 @@ const hit2 = c(2)
 if hit2 != null {
 	Console.write("hit \\{hit2.n}")
 }
-`;
-		await build_and_check_output(input, "nullable_call_return", "hit 3 miss hit 4", false, {
-			js: true,
-		});
-	});
+`,
+		"nullable_call_return",
+		"hit 3 miss hit 4",
+		{ js: true },
+	);
 
 	test("a generic global read from a method is a file-scope global", async () => {
 		const input = `
@@ -1397,8 +1424,9 @@ pub func main = () {
 		await build_and_check_output(input, "generic_global_from_method", "2", true);
 	});
 
-	test("string ordering compares bytes, not pointers", async () => {
-		const input = `
+	batch.test(
+		"string ordering compares bytes, not pointers",
+		`
 const b = "banana".copy()
 const a = "apple".copy()
 const c = "app".copy()
@@ -1419,9 +1447,11 @@ if "ab" < "b" {
 	seen = seen + "5"
 }
 Console.write(seen)
-`;
-		await build_and_check_output(input, "string_ordering", "12345", false, { js: true });
-	});
+`,
+		"string_ordering",
+		"12345",
+		{ js: true },
+	);
 
 	test("mv of a case binding over a named scrutinee is refused", () => {
 		const parsed = parse_program(`
@@ -1463,8 +1493,9 @@ func go = (int n, out int) {
 		]);
 	});
 
-	test("a copied case binding moves into a call without a double free", async () => {
-		const input = `
+	batch.test(
+		"a copied case binding moves into a call without a double free",
+		`
 mv struct Res {
 	mv text = ""
 }
@@ -1499,12 +1530,11 @@ func go = (int n, out int) {
 }
 
 Console.write("\\{go(1)} \\{go(-1)}")
-`;
-		await build_and_check_output(input, "case_binding_copy_arg", "2 -1", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"case_binding_copy_arg",
+		"2 -1",
+		{ js: true },
+	);
 
 	test("a nine-register auto-init builds in every call shape", async () => {
 		// self + 3 fat strings + 2 bools: the arguments spill past x7.
@@ -1557,8 +1587,9 @@ for o of s.options {
 		);
 	});
 
-	test("rebinding an mv local while walking a boxed tree", async () => {
-		const input = `
+	batch.test(
+		"rebinding an mv local while walking a boxed tree",
+		`
 mv struct Node {
 	mv text = ""
 	mv items = List<Box<Node>>()
@@ -1650,12 +1681,11 @@ Console.write(first_text(ref root, ref ptrs) + " ")
 var none = List<string>()
 none.push("/x/y".copy())
 Console.write(first_text(ref root, ref none))
-`;
-		await build_and_check_output(input, "rebind_mv_tree_walk", "deep none", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"rebind_mv_tree_walk",
+		"deep none",
+		{ js: true },
+	);
 
 	test("a recursive walk with early returns over a forwarded nullable lookup", async () => {
 		// Crashed (free 0x1) on aarch64 when `find` forwarded a null `lookup`
@@ -1810,17 +1840,19 @@ pub func main = () {
 		await build_and_check_output(input, "type_named_t", "a 1\n", true, { audit: true, js: true });
 	});
 
-	test("a nested type named T leaves System's generics alone", async () => {
-		const input = `
+	batch.test(
+		"a nested type named T leaves System's generics alone",
+		`
 mv struct T {
 	mv string s
 }
 var list = List<T>()
 list.push(T("a"))
 Console.write_line(list.at_or_panic(0).s)
-`;
-		await build_and_check_output(input, "type_named_t_nested", "a\n", false, { audit: true });
-	});
+`,
+		"type_named_t_nested",
+		"a\n",
+	);
 
 	test("a root var string is read and reassigned from functions", async () => {
 		// aarch64 emitted the global as a read-only .asciz label (bus error on

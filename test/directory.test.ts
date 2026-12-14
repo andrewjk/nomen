@@ -4,15 +4,18 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
-import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("directory");
 
 const ARCHITECTURES = ["c", "aarch64"] as const;
 
 describe("Directory helpers", () => {
-	test("Directory.exists true for created, false for missing", async () => {
-		const input = `
+	batch.test(
+		"Directory.exists true for created, false for missing",
+		`
 var _ = Directory.create("dir_exists_test")
 if Directory.exists("dir_exists_test") {
 	if Directory.exists("dir_no_such_xyz") {
@@ -23,27 +26,27 @@ if Directory.exists("dir_exists_test") {
 } else {
 	Console.write("none")
 }
-`;
-		await build_and_check_output(input, "directory_exists", "one");
-	});
+`,
+		"directory_exists",
+		"one",
+	);
 
-	test("Directory.exists is false for a file, File.exists for a directory", async () => {
-		const input = `
+	batch.test(
+		"Directory.exists is false for a file, File.exists for a directory",
+		`
 var _ = Directory.create("kind_test_dir")
 var _ = File.write_all("kind_test_file.txt", "x")
 Console.write("\\{Directory.exists("kind_test_dir")} \\{Directory.exists("kind_test_file.txt")} ")
 Console.write("\\{File.exists("kind_test_file.txt")} \\{File.exists("kind_test_dir")} ")
 Console.write("\\{Directory.exists(".")} \\{File.exists(".")}")
-`;
-		await build_and_check_output(
-			input,
-			"exists_file_or_directory",
-			"true false true false true false",
-		);
-	});
+`,
+		"exists_file_or_directory",
+		"true false true false true false",
+	);
 
-	test("Directory.list on missing path yields not_found", async () => {
-		const input = `
+	batch.test(
+		"Directory.list on missing path yields not_found",
+		`
 match Directory.list("dir_no_such_xyz_123") {
 	case .ok(names) { Console.write("content?!") }
 	case .fail(e) {
@@ -53,9 +56,10 @@ match Directory.list("dir_no_such_xyz_123") {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "directory_list_missing", "empty");
-	});
+`,
+		"directory_list_missing",
+		"empty",
+	);
 
 	test("Directory.list returns created entry", async () => {
 		const input = `
@@ -80,8 +84,9 @@ match Directory.list("dir_list_test") {
 		}
 	});
 
-	test("Directory.create then Directory.remove", async () => {
-		const input = `
+	batch.test(
+		"Directory.create then Directory.remove",
+		`
 var _ = Directory.create("dir_remove_test")
 var _ = Directory.remove("dir_remove_test")
 if Directory.exists("dir_remove_test") {
@@ -89,7 +94,8 @@ if Directory.exists("dir_remove_test") {
 } else {
 	Console.write("gone")
 }
-`;
-		await build_and_check_output(input, "directory_remove", "gone");
-	});
+`,
+		"directory_remove",
+		"gone",
+	);
 });

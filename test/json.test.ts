@@ -3,7 +3,10 @@ import { expect, describe, test } from "vite-plus/test";
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("json");
 
 describe("Json serialize/deserialize", () => {
 	test("serialize quotes a plain string", async () => {
@@ -22,50 +25,60 @@ Console.write(s)
 		await build_and_check_output(input, "json_serialize_escape", '"a\\"b\\nc"');
 	});
 
-	test("deserialize a JSON string literal", async () => {
-		const input = `
+	batch.test(
+		"deserialize a JSON string literal",
+		`
 const string s = Json.deserialize("\\"world\\"")
 Console.write(s)
-`;
-		await build_and_check_output(input, "json_deserialize_plain", "world");
-	});
+`,
+		"json_deserialize_plain",
+		"world",
+	);
 
-	test("deserialize unescapes sequences", async () => {
-		const input = `
+	batch.test(
+		"deserialize unescapes sequences",
+		`
 const string s = Json.deserialize("\\"tab\\there\\"")
 Console.write(s)
-`;
-		await build_and_check_output(input, "json_deserialize_unescape", "tab\there");
-	});
+`,
+		"json_deserialize_unescape",
+		"tab\there",
+	);
 
-	test("round-trip serialize then deserialize", async () => {
-		const input = `
+	batch.test(
+		"round-trip serialize then deserialize",
+		`
 const string j = Json.serialize("nomen")
 const string r = Json.deserialize(j)
 Console.write(r)
-`;
-		await build_and_check_output(input, "json_roundtrip", "nomen");
-	});
+`,
+		"json_roundtrip",
+		"nomen",
+	);
 
-	test("int.to_string and int.parse round-trip", async () => {
-		const input = `
+	batch.test(
+		"int.to_string and int.parse round-trip",
+		`
 var int n = 42
 const string j = n.to_string()
 const int v = int.parse(j)
 Console.write(j)
 Console.write("|")
 Console.write(v.to_string())
-`;
-		await build_and_check_output(input, "json_int_roundtrip", "42|42");
-	});
+`,
+		"json_int_roundtrip",
+		"42|42",
+	);
 
-	test("int.parse parses a number literal", async () => {
-		const input = `
+	batch.test(
+		"int.parse parses a number literal",
+		`
 const int v = int.parse("123")
 Console.write(v.to_string())
-`;
-		await build_and_check_output(input, "json_deserialize_int", "123");
-	});
+`,
+		"json_deserialize_int",
+		"123",
+	);
 });
 
 describe("Json parse/stringify", () => {

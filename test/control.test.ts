@@ -3,35 +3,44 @@ import { describe, expect, test } from "vite-plus/test";
 import build from "../src/build";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
 
+const batch = output_batch("control");
+
 // BUILD
 describe("control build", () => {
-	test("if true", async () => {
-		const input = `
+	batch.test(
+		"if true",
+		`
 var int x = 0
 if true {
   x = 1
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "control_if_true", "1", false, { js: true });
-	});
+`,
+		"control_if_true",
+		"1",
+		{ js: true },
+	);
 
-	test("if false", async () => {
-		const input = `
+	batch.test(
+		"if false",
+		`
 var int x = 0
 if false {
   x = 1
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "control_if_false", "0");
-	});
+`,
+		"control_if_false",
+		"0",
+	);
 
-	test("if else true", async () => {
-		const input = `
+	batch.test(
+		"if else true",
+		`
 var int x = 0
 if true {
   x = 1
@@ -39,12 +48,14 @@ if true {
   x = 2
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "control_if_else_true", "1");
-	});
+`,
+		"control_if_else_true",
+		"1",
+	);
 
-	test("if else false", async () => {
-		const input = `
+	batch.test(
+		"if else false",
+		`
 var int x = 0
 if false {
   x = 1
@@ -52,24 +63,29 @@ if false {
   x = 2
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "control_if_else_false", "2", false, { js: true });
-	});
+`,
+		"control_if_else_false",
+		"2",
+		{ js: true },
+	);
 
-	test("if with condition", async () => {
-		const input = `
+	batch.test(
+		"if with condition",
+		`
 const a = 5
 var int result = 0
 if a > 3 {
   result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "control_if_condition", "1");
-	});
+`,
+		"control_if_condition",
+		"1",
+	);
 
-	test("if else with condition", async () => {
-		const input = `
+	batch.test(
+		"if else with condition",
+		`
 const a = 2
 var int result = 0
 if a > 3 {
@@ -78,12 +94,14 @@ if a > 3 {
   result = 2
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "control_if_else_condition", "2");
-	});
+`,
+		"control_if_else_condition",
+		"2",
+	);
 
-	test("for loop with break", async () => {
-		const input = `
+	batch.test(
+		"for loop with break",
+		`
 var int sum = 0
 for i of 0..10 {
   if i == 5 {
@@ -92,12 +110,15 @@ for i of 0..10 {
   sum = sum + i
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "control_for_break", "10", false, { js: true });
-	});
+`,
+		"control_for_break",
+		"10",
+		{ js: true },
+	);
 
-	test("for loop with continue", async () => {
-		const input = `
+	batch.test(
+		"for loop with continue",
+		`
 var int sum = 0
 for i of 0..5 {
   if i == 2 {
@@ -106,12 +127,15 @@ for i of 0..5 {
   sum = sum + i
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "control_for_continue", "8", false, { js: true });
-	});
+`,
+		"control_for_continue",
+		"8",
+		{ js: true },
+	);
 
-	test("while loop", async () => {
-		const input = `
+	batch.test(
+		"while loop",
+		`
 var int x = 0
 var int count = 0
 while x < 5 {
@@ -119,12 +143,15 @@ while x < 5 {
   count = count + 1
 }
 Console.write("\\{count}")
-`;
-		await build_and_check_output(input, "control_while", "5", false, { js: true });
-	});
+`,
+		"control_while",
+		"5",
+		{ js: true },
+	);
 
-	test("while loop with break", async () => {
-		const input = `
+	batch.test(
+		"while loop with break",
+		`
 var int x = 0
 while true {
   if x == 3 {
@@ -133,48 +160,56 @@ while true {
   x = x + 1
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "control_while_break", "3");
-	});
+`,
+		"control_while_break",
+		"3",
+	);
 
-	test("while loop with update clause", async () => {
-		const input = `
+	batch.test(
+		"while loop with update clause",
+		`
 var int x = 0
 var int sum = 0
 while x < 5; x = x + 1 {
   sum = sum + x
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "control_while_update", "10");
-	});
+`,
+		"control_while_update",
+		"10",
+	);
 
-	test("for loop iterating array", async () => {
-		const input = `
+	batch.test(
+		"for loop iterating array",
+		`
 const arr = Array(10, 20, 30)
 var int sum = 0
 for item of arr {
   sum = sum + item
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "control_for_array", "60");
-	});
+`,
+		"control_for_array",
+		"60",
+	);
 
-	test("for loop with index array access", async () => {
-		const input = `
+	batch.test(
+		"for loop with index array access",
+		`
 const arr = Array(10, 20, 30)
 var int sum = 0
 for i of 0..3 {
   sum = sum + arr.at(i)
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "control_for_index_array", "60");
-	});
+`,
+		"control_for_index_array",
+		"60",
+	);
 
-	test("nested loops", async () => {
-		const input = `
+	batch.test(
+		"nested loops",
+		`
 var int count = 0
 for i of 0..3 {
   for j of 0..2 {
@@ -182,12 +217,14 @@ for i of 0..3 {
   }
 }
 Console.write("\\{count}")
-`;
-		await build_and_check_output(input, "control_nested_loops", "6");
-	});
+`,
+		"control_nested_loops",
+		"6",
+	);
 
-	test("if else with comparison operators", async () => {
-		const input = `
+	batch.test(
+		"if else with comparison operators",
+		`
 var int result = 0
 if 3 >= 3 {
   result = result + 1
@@ -202,12 +239,14 @@ if 3 == 3 {
   result = result + 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "control_comparisons", "4");
-	});
+`,
+		"control_comparisons",
+		"4",
+	);
 
-	test("logical operators in conditions", async () => {
-		const input = `
+	batch.test(
+		"logical operators in conditions",
+		`
 var int result = 0
 if true && true {
   result = result + 1
@@ -222,9 +261,10 @@ if false || false {
   result = result + 10
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "control_logical_ops", "2");
-	});
+`,
+		"control_logical_ops",
+		"2",
+	);
 
 	test("panic outputs message", () => {
 		const input = `

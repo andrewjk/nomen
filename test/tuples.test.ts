@@ -2,6 +2,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("tuples");
 
 // PARSE
 describe("tuple parse", () => {
@@ -118,49 +121,59 @@ var t = [1, "a"] + [2, 3]
 
 // BUILD & RUN
 describe("tuple build and run", () => {
-	test("declare tuple and access fields", async () => {
-		const input = `
+	batch.test(
+		"declare tuple and access fields",
+		`
 var [int, string] things = [42, "answer"]
 Console.write("\\{things._0} \\{things._1}")
-`;
-		await build_and_check_output(input, "tuple_decl_access", "42 answer");
-	});
+`,
+		"tuple_decl_access",
+		"42 answer",
+	);
 
-	test("infer tuple type from heterogeneous value", async () => {
-		const input = `
+	batch.test(
+		"infer tuple type from heterogeneous value",
+		`
 var things = [1, "first"]
 Console.write("\\{things._0} \\{things._1}")
-`;
-		await build_and_check_output(input, "tuple_infer_access", "1 first");
-	});
+`,
+		"tuple_infer_access",
+		"1 first",
+	);
 
-	test("tuple with three different types", async () => {
-		const input = `
+	batch.test(
+		"tuple with three different types",
+		`
 var triple = [42, "hello", true]
 Console.write("\\{triple._0} \\{triple._1} \\{triple._2}")
-`;
-		await build_and_check_output(input, "tuple_triple", "42 hello true");
-	});
+`,
+		"tuple_triple",
+		"42 hello true",
+	);
 
-	test("tuple returned from function", async () => {
-		const input = `
+	batch.test(
+		"tuple returned from function",
+		`
 func make_pair = (int a, int b, out [int, int]) {
 	return [a, b]
 }
 const p = make_pair(10, 20)
 Console.write("\\{p._0} \\{p._1}")
-`;
-		await build_and_check_output(input, "tuple_returned", "10 20");
-	});
+`,
+		"tuple_returned",
+		"10 20",
+	);
 
-	test("tuple reassignment", async () => {
-		const input = `
+	batch.test(
+		"tuple reassignment",
+		`
 var [int, string] things = [1, "old"]
 things = [2, "new"]
 Console.write("\\{things._0} \\{things._1}")
-`;
-		await build_and_check_output(input, "tuple_reassign", "2 new");
-	});
+`,
+		"tuple_reassign",
+		"2 new",
+	);
 
 	test("tuple concatenation with +", async () => {
 		const input = `
@@ -174,13 +187,15 @@ Console.write("\\{quad._0} \\{quad._1} \\{quad._2} \\{quad._3} \\{pair._1}")
 		await build_and_check_output(input, "tuple_concat", "1 a 2 true a");
 	});
 
-	test("tuple concatenation chained", async () => {
-		const input = `
+	batch.test(
+		"tuple concatenation chained",
+		`
 var t = [1, "a"] + [2, "b"] + [3, "c"]
 Console.write("\\{t._0} \\{t._2} \\{t._4}")
-`;
-		await build_and_check_output(input, "tuple_concat_chain", "1 2 3");
-	});
+`,
+		"tuple_concat_chain",
+		"1 2 3",
+	);
 
 	test("call-result string elements own heap storage", async () => {
 		const input = `
@@ -195,51 +210,61 @@ Console.write("\\{t._0} \\{t._1}")
 		await build_and_check_output(input, "tuple_call_result_string", "1 zz");
 	});
 
-	test("call-result string elements in several positions", async () => {
-		const input = `
+	batch.test(
+		"call-result string elements in several positions",
+		`
 func make_str = (out string) {
 	return "zz"
 }
 var a = [make_str(), 1]
 var b = [1, make_str(), true]
 Console.write("\\{a._0} \\{a._1} \\{b._0} \\{b._1} \\{b._2}")
-`;
-		await build_and_check_output(input, "tuple_call_result_string_mix", "zz 1 1 zz true");
-	});
+`,
+		"tuple_call_result_string_mix",
+		"zz 1 1 zz true",
+	);
 
-	test("tuple concatenation under tuple annotation", async () => {
-		const input = `
+	batch.test(
+		"tuple concatenation under tuple annotation",
+		`
 var [int, string, int] t = [1, "a"] + [2]
 Console.write("\\{t._0} \\{t._1} \\{t._2}")
-`;
-		await build_and_check_output(input, "tuple_concat_annotated", "1 a 2");
-	});
+`,
+		"tuple_concat_annotated",
+		"1 a 2",
+	);
 });
 
 // DESTRUCTURING
 describe("tuple destructuring", () => {
-	test("destructure tuple from function call", async () => {
-		const input = `
+	batch.test(
+		"destructure tuple from function call",
+		`
 func get_person = (int id, out [string, int]) {
 	return ["Andrew", id + 100]
 }
 var [name, id] = get_person(12)
 Console.write("\\{name} \\{id}")
-`;
-		await build_and_check_output(input, "tuple_destructure_call", "Andrew 112");
-	});
+`,
+		"tuple_destructure_call",
+		"Andrew 112",
+	);
 
-	test("destructure three-element tuple", async () => {
-		const input = `
+	batch.test(
+		"destructure three-element tuple",
+		`
 func get_record = (int id, out [int, string, bool]) {
 	return [id, "rec", true]
 }
 var [num, label, active] = get_record(7)
 Console.write("\\{num} \\{label} \\{active}")
-`;
-		await build_and_check_output(input, "tuple_destructure_three", "7 rec true");
-	});
+`,
+		"tuple_destructure_three",
+		"7 rec true",
+	);
 
+	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
+	// "Bugs the shared test programs found").
 	test("destructure tuple literal directly", async () => {
 		const input = `
 var [a, b] = [11, "hello"]
@@ -248,6 +273,8 @@ Console.write("\\{a} \\{b}")
 		await build_and_check_output(input, "tuple_destructure_literal", "11 hello");
 	});
 
+	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
+	// "Bugs the shared test programs found").
 	test("discard tuple element with underscore", async () => {
 		const input = `
 var [a, _, c] = [10, "mid", true]
@@ -259,8 +286,9 @@ Console.write("\\{a} \\{c}")
 
 // VARIADIC TUPLES
 describe("variadic tuples", () => {
-	test("variadic tuple parameter sum", async () => {
-		const input = `
+	batch.test(
+		"variadic tuple parameter sum",
+		`
 func sum_pairs = (...[int, int] pairs, out int) {
 	var total = 0
 	var i = 0
@@ -272,12 +300,14 @@ func sum_pairs = (...[int, int] pairs, out int) {
 }
 const result = sum_pairs([1, 2], [3, 4])
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "vtuple_sum", "10");
-	});
+`,
+		"vtuple_sum",
+		"10",
+	);
 
-	test("variadic tuple with mixed types", async () => {
-		const input = `
+	batch.test(
+		"variadic tuple with mixed types",
+		`
 func first_parts = (...[string, int] pairs, out string) {
 	var result = ">"
 	var i = 0
@@ -289,23 +319,27 @@ func first_parts = (...[string, int] pairs, out string) {
 }
 const out_str = first_parts(["count", 1], ["sum", 2])
 Console.write("\\{out_str}")
-`;
-		await build_and_check_output(input, "vtuple_mixed", ">countsum");
-	});
+`,
+		"vtuple_mixed",
+		">countsum",
+	);
 
-	test("variadic tuple with zero args", async () => {
-		const input = `
+	batch.test(
+		"variadic tuple with zero args",
+		`
 func count_pairs = (...[int, int] pairs, out int) {
 	return pairs.length
 }
 const n = count_pairs()
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "vtuple_zero", "0");
-	});
+`,
+		"vtuple_zero",
+		"0",
+	);
 
-	test("variadic tuple mixed with fixed param", async () => {
-		const input = `
+	batch.test(
+		"variadic tuple mixed with fixed param",
+		`
 func sum_with_base = (int base, ...[int, int] pairs, out int) {
 	var total = base
 	var i = 0
@@ -317,94 +351,111 @@ func sum_with_base = (int base, ...[int, int] pairs, out int) {
 }
 const result = sum_with_base(100, [1, 2], [3, 4])
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "vtuple_with_base", "110");
-	});
+`,
+		"vtuple_with_base",
+		"110",
+	);
 });
 
 // COMPOSITION
 describe("tuple composition", () => {
-	test("nested tuple access", async () => {
-		const input = `
+	batch.test(
+		"nested tuple access",
+		`
 func swap = ([int, int] pair, out [int, int]) {
 	return [pair._1, pair._0]
 }
 const p = swap([1, 2])
 Console.write("\\{p._0} \\{p._1}")
-`;
-		await build_and_check_output(input, "tuple_swap", "2 1");
-	});
+`,
+		"tuple_swap",
+		"2 1",
+	);
 
-	test("tuple as struct field", async () => {
-		const input = `
+	batch.test(
+		"tuple as struct field",
+		`
 struct Container {
 	mv [int, string] payload
 }
 const c = Container([99, "bottles"])
 Console.write("\\{c.payload._0} \\{c.payload._1}")
-`;
-		await build_and_check_output(input, "tuple_as_field", "99 bottles");
-	});
+`,
+		"tuple_as_field",
+		"99 bottles",
+	);
 });
 
 // NESTED TUPLES
 describe("nested tuples", () => {
-	test("nested tuple in var declaration", async () => {
-		const input = `
+	batch.test(
+		"nested tuple in var declaration",
+		`
 var [[int, string], bool] x = [[1, "a"], true]
 Console.write("\\{x._0._0} \\{x._0._1} \\{x._1}")
-`;
-		await build_and_check_output(input, "nested_tuple_var", "1 a true");
-	});
+`,
+		"nested_tuple_var",
+		"1 a true",
+	);
 
-	test("nested tuple as struct field", async () => {
-		const input = `
+	batch.test(
+		"nested tuple as struct field",
+		`
 mv struct Container {
 	mv [[int, string], bool] payload
 }
 const c = Container([[99, "bottles"], true])
 Console.write("\\{c.payload._0._0} \\{c.payload._0._1} \\{c.payload._1}")
-`;
-		await build_and_check_output(input, "nested_tuple_field", "99 bottles true");
-	});
+`,
+		"nested_tuple_field",
+		"99 bottles true",
+	);
 
-	test("triple nested tuple", async () => {
-		const input = `
+	batch.test(
+		"triple nested tuple",
+		`
 var [[[int, string], bool], float] deep = [[[1, "a"], true], 3.14]
 Console.write("\\{deep._0._0._0} \\{deep._0._0._1} \\{deep._0._1} \\{deep._1}")
-`;
-		await build_and_check_output(input, "triple_nested_tuple", "1 a true 3.14");
-	});
+`,
+		"triple_nested_tuple",
+		"1 a true 3.14",
+	);
 
-	test("nested tuple as function return type", async () => {
-		const input = `
+	batch.test(
+		"nested tuple as function return type",
+		`
 func make_nested = (out [[int, string], bool]) {
 	return [[42, "nested"], false]
 }
 const r = make_nested()
 Console.write("\\{r._0._0} \\{r._0._1} \\{r._1}")
-`;
-		await build_and_check_output(input, "nested_tuple_return", "42 nested false");
-	});
+`,
+		"nested_tuple_return",
+		"42 nested false",
+	);
 
-	test("nested tuple two-step access", async () => {
-		const input = `
+	batch.test(
+		"nested tuple two-step access",
+		`
 var [[int, string], bool] x = [[1, "a"], true]
 // B1 cutover: the inner tuple is mv (string element) — the field read
 // transfers with a revalidating swap replacement.
 var inner = mv x._0 swap [0, ""]
 Console.write("\\{inner._0} \\{inner._1} \\{x._1}")
-`;
-		await build_and_check_output(input, "nested_tuple_two_step", "1 a true");
-	});
+`,
+		"nested_tuple_two_step",
+		"1 a true",
+	);
 
-	test("anon struct inside tuple", async () => {
-		const input = `
+	batch.test(
+		"anon struct inside tuple",
+		`
 var t = [[ name = "x", n = 1 ], true]
 Console.write("\\{t._0.name} \\{t._0.n} \\{t._1}")
-`;
-		await build_and_check_output(input, "anon_in_tuple", "x 1 true");
-	});
+`,
+		"anon_in_tuple",
+		"x 1 true",
+	);
 
 	test("tuple literal transfers ownership by last-use inference", async () => {
 		// No `mv` written anywhere: the return literal's elements are at

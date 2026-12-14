@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("trait_dispatch");
 
 // These tests exercise *polymorphic dispatch* — calling a method or accessing a
 // field through a trait-typed receiver (a variable or parameter declared as the
@@ -11,8 +14,9 @@ import build_and_check_output from "./build_and_check_output";
 // runtime coverage of that path on either backend.
 
 describe("trait dispatch (polymorphic)", () => {
-	test("method call through trait-typed variable", async () => {
-		const input = `
+	batch.test(
+		"method call through trait-typed variable",
+		`
 trait Speaker {
   func speak = (self, out string)
 }
@@ -34,12 +38,14 @@ const Speaker b = Cat()
 Console.write(a.speak())
 Console.write("\\n")
 Console.write(b.speak())
-`;
-		await build_and_check_output(input, "trait_dispatch_var", "woof\nmeow");
-	});
+`,
+		"trait_dispatch_var",
+		"woof\nmeow",
+	);
 
-	test("method with parameters dispatched through trait type", async () => {
-		const input = `
+	batch.test(
+		"method with parameters dispatched through trait type",
+		`
 trait Adder {
   func add = (self, int n, out int)
 }
@@ -56,12 +62,14 @@ func combine = (Adder a, int n, out int) {
 }
 
 Console.write("\\{combine(Count(), 5)}")
-`;
-		await build_and_check_output(input, "trait_dispatch_params", "15");
-	});
+`,
+		"trait_dispatch_params",
+		"15",
+	);
 
-	test("default method dispatched through trait type", async () => {
-		const input = `
+	batch.test(
+		"default method dispatched through trait type",
+		`
 trait Counter {
   var int count
   func value = (self, out int) {
@@ -75,12 +83,14 @@ struct MyCounter: Counter {
 
 const Counter c = MyCounter()
 Console.write("\\{c.value()}")
-`;
-		await build_and_check_output(input, "trait_dispatch_default", "42");
-	});
+`,
+		"trait_dispatch_default",
+		"42",
+	);
 
-	test("trait field access through trait-typed variable", async () => {
-		const input = `
+	batch.test(
+		"trait field access through trait-typed variable",
+		`
 trait Named {
   mv string name
 }
@@ -91,12 +101,14 @@ mv struct Alice: Named {
 
 const Named n = Alice()
 Console.write(n.name)
-`;
-		await build_and_check_output(input, "trait_dispatch_field", "Alice");
-	});
+`,
+		"trait_dispatch_field",
+		"Alice",
+	);
 
-	test("two structs dispatch correctly through one trait parameter", async () => {
-		const input = `
+	batch.test(
+		"two structs dispatch correctly through one trait parameter",
+		`
 trait Speaker {
   func speak = (self, out int)
 }
@@ -114,9 +126,10 @@ func code = (Speaker s, out int) {
 }
 
 Console.write("\\{code(Dog())}\\{code(Cat())}")
-`;
-		await build_and_check_output(input, "trait_dispatch_two", "12");
-	});
+`,
+		"trait_dispatch_two",
+		"12",
+	);
 
 	test("self method returning string, dispatched through trait type, cleans up", async () => {
 		// A class conforming to a trait whose `self` method returns a string,

@@ -3,7 +3,10 @@ import { describe, test, expect } from "vite-plus/test";
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("ref_class_param");
 
 // A `ref` CLASS param is passed the ADDRESS of the caller's pointer slot (so the
 // callee can reassign it — see reassignment-loop.test.ts). The callee loads the
@@ -12,8 +15,9 @@ import parse_with_imports from "./parse_with_imports";
 // read/write regression where field access treated the &slot address as the
 // instance pointer.
 describe("ref class param field access", () => {
-	test("read a field through a ref class param", async () => {
-		const input = `
+	batch.test(
+		"read a field through a ref class param",
+		`
 mv struct Box { var int v }
 func readv = (ref Box b, out int) {
     return b.v
@@ -21,12 +25,14 @@ func readv = (ref Box b, out int) {
 var Box a = Box(5)
 var int r = readv(ref a)
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "ref_class_field_read", "5");
-	});
+`,
+		"ref_class_field_read",
+		"5",
+	);
 
-	test("write a field through a ref class param", async () => {
-		const input = `
+	batch.test(
+		"write a field through a ref class param",
+		`
 mv struct Box { var int v }
 func setv = (ref Box b, int n) {
     b.v = n
@@ -34,12 +40,14 @@ func setv = (ref Box b, int n) {
 var Box a = Box(5)
 setv(ref a, 9)
 Console.write("\\{a.v}")
-`;
-		await build_and_check_output(input, "ref_class_field_write", "9");
-	});
+`,
+		"ref_class_field_write",
+		"9",
+	);
 
-	test("reassign a ref class param then read a field of the new instance", async () => {
-		const input = `
+	batch.test(
+		"reassign a ref class param then read a field of the new instance",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 func replace = (ref Holder h, int n) {
@@ -49,12 +57,14 @@ var Holder h = Holder(mv Box(0))
 replace(ref h, 7)
 replace(ref h, 8)
 Console.write("\\{h.c.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_reassign_read", "8\n");
-	});
+`,
+		"ref_class_reassign_read",
+		"8\n",
+	);
 
-	test("ref class param with owned field reassigned in a loop", async () => {
-		const input = `
+	batch.test(
+		"ref class param with owned field reassigned in a loop",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 func replace = (ref Holder h, int n) {
@@ -67,9 +77,10 @@ while i <= 4 {
     i = i + 1
 }
 Console.write("\\{h.c.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_field_loop", "4\n");
-	});
+`,
+		"ref_class_field_loop",
+		"4\n",
+	);
 });
 
 // A method call on a `ref` class param passes the instance as the callee's
@@ -81,8 +92,9 @@ Console.write("\\{h.c.v}\\n")
 // 0|0 assertion counts for every test — the Tester methods mutated the wrong
 // slot).
 describe("ref class param method calls", () => {
-	test("method call on a ref class param persists mutation", async () => {
-		const input = `
+	batch.test(
+		"method call on a ref class param persists mutation",
+		`
 mv struct Counter {
     var int count = 0
     pub func bump = (ref self) {
@@ -97,9 +109,10 @@ func run = (ref Counter c) {
 var Counter counter = Counter()
 run(ref counter)
 Console.write("\\{counter.count}\\n")
-`;
-		await build_and_check_output(input, "ref_class_method_call", "3\n");
-	});
+`,
+		"ref_class_method_call",
+		"3\n",
+	);
 });
 
 // Forwarding a `ref` class param to ANOTHER `ref` param. The aarch64 backend
@@ -111,8 +124,9 @@ Console.write("\\{counter.count}\\n")
 // also exercise the post-call register reload: after the callee writes a new
 // instance through the slot, the param's register is stale until reloaded.
 describe("ref class param forwarded to another ref param", () => {
-	test("field mutation through a forwarded ref class param", async () => {
-		const input = `
+	batch.test(
+		"field mutation through a forwarded ref class param",
+		`
 mv struct Box { var int v }
 func inner = (ref Box b) {
     b.v = 9
@@ -123,12 +137,14 @@ func outer = (ref Box b) {
 var Box a = Box(5)
 outer(ref a)
 Console.write("\\{a.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_forwarded_mutation", "9\n");
-	});
+`,
+		"ref_class_forwarded_mutation",
+		"9\n",
+	);
 
-	test("reassignment through a forwarded ref class param propagates", async () => {
-		const input = `
+	batch.test(
+		"reassignment through a forwarded ref class param propagates",
+		`
 mv struct Box { var int v }
 func inner = (ref Box b) {
     b = Box(9)
@@ -139,12 +155,14 @@ func outer = (ref Box b) {
 var Box a = Box(5)
 outer(ref a)
 Console.write("\\{a.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_forwarded_reassign", "9\n");
-	});
+`,
+		"ref_class_forwarded_reassign",
+		"9\n",
+	);
 
-	test("read forwarded ref param after the callee reassigned it", async () => {
-		const input = `
+	batch.test(
+		"read forwarded ref param after the callee reassigned it",
+		`
 mv struct Box { var int v }
 func inner = (ref Box b) {
     b = Box(42)
@@ -156,9 +174,10 @@ func outer = (ref Box b) {
 var Box a = Box(5)
 outer(ref a)
 Console.write("\\{a.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_forwarded_read_after", "42\n42\n");
-	});
+`,
+		"ref_class_forwarded_read_after",
+		"42\n42\n",
+	);
 });
 
 // Forwarding a `ref` class param to a METHOD's `ref` param. Methods did not
@@ -170,8 +189,9 @@ Console.write("\\{a.v}\\n")
 // top-level function convention (double pointer / ref_class_slots), and the
 // call sites forward the slot address instead of the instance.
 describe("ref class param forwarded to a method ref param", () => {
-	test("field mutation through a forwarded ref class param to a method", async () => {
-		const input = `
+	batch.test(
+		"field mutation through a forwarded ref class param to a method",
+		`
 mv struct Box { var int v }
 mv struct Mutator {
     func bump = (self, ref Box b) {
@@ -185,12 +205,14 @@ func outer = (ref Box b) {
 var Box a = Box(5)
 outer(ref a)
 Console.write("\\{a.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_method_forward_mutation", "6\n");
-	});
+`,
+		"ref_class_method_forward_mutation",
+		"6\n",
+	);
 
-	test("reassignment through a forwarded ref class param to a method propagates", async () => {
-		const input = `
+	batch.test(
+		"reassignment through a forwarded ref class param to a method propagates",
+		`
 mv struct Box { var int v }
 mv struct Mutator {
     func replace = (self, ref Box b) {
@@ -204,12 +226,14 @@ func outer = (ref Box b) {
 var Box a = Box(5)
 outer(ref a)
 Console.write("\\{a.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_method_forward_reassign", "9\n");
-	});
+`,
+		"ref_class_method_forward_reassign",
+		"9\n",
+	);
 
-	test("read forwarded ref param after the method reassigned it", async () => {
-		const input = `
+	batch.test(
+		"read forwarded ref param after the method reassigned it",
+		`
 mv struct Box { var int v }
 mv struct Mutator {
     func replace = (self, ref Box b) {
@@ -224,9 +248,10 @@ func outer = (ref Box b) {
 var Box a = Box(5)
 outer(ref a)
 Console.write("\\{a.v}\\n")
-`;
-		await build_and_check_output(input, "ref_class_method_forward_read_after", "42\n42\n");
-	});
+`,
+		"ref_class_method_forward_read_after",
+		"42\n42\n",
+	);
 });
 
 describe("trait dispatch with a ref arg rooted at a class local (C backend)", () => {
@@ -287,8 +312,9 @@ Console.write("\\{s.v}")
 		await build_and_check_output(trait_input, "trait_ref_class_local_arg_a64", "1");
 	});
 
-	test("reassignment through the dispatched ref param propagates", async () => {
-		const input = `
+	batch.test(
+		"reassignment through the dispatched ref param propagates",
+		`
 mv struct State {
 	var int v
 }
@@ -304,7 +330,8 @@ var Visitor v = New()
 var State s = State(1)
 v.visit(ref s)
 Console.write("\\{s.v}")
-`;
-		await build_and_check_output(input, "trait_ref_class_local_reassign", "9");
-	});
+`,
+		"trait_ref_class_local_reassign",
+		"9",
+	);
 });

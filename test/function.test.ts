@@ -1,40 +1,48 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("function");
 
 // BUILD
 describe("function build", () => {
-	test("function with no params", async () => {
-		const input = `
+	batch.test(
+		"function with no params",
+		`
 func greet = () {
   Console.write("hello")
 }
 greet()
-`;
-		await build_and_check_output(input, "function_no_params", "hello");
-	});
+`,
+		"function_no_params",
+		"hello",
+	);
 
-	test("function with return value", async () => {
-		const input = `
+	batch.test(
+		"function with return value",
+		`
 func get_num = (out int) {
   return 5
 }
 Console.write("\\{get_num()}")
-`;
-		await build_and_check_output(input, "function_return_value", "5");
-	});
+`,
+		"function_return_value",
+		"5",
+	);
 
-	test("function with params", async () => {
-		const input = `
+	batch.test(
+		"function with params",
+		`
 func add = (int a, int b, out int) {
   return a + b
 }
 Console.write("\\{add(3, 4)}")
-`;
-		await build_and_check_output(input, "function_with_params", "7");
-	});
+`,
+		"function_with_params",
+		"7",
+	);
 
 	// A struct-returning call inside another struct-returning function must
 	// still receive a valid sret destination in x8 at the call site — x8 is
@@ -42,8 +50,9 @@ Console.write("\\{add(3, 4)}")
 	// callee's result copy faults (SIGSEGV on aarch64). The func-value call
 	// (`blr x8`) first is the deterministic trigger: it leaves x8 holding a
 	// read-only code address, so the callee's `str` through it always faults.
-	test("struct return forwarded through struct-returning caller", async () => {
-		const input = `
+	batch.test(
+		"struct return forwarded through struct-returning caller",
+		`
 struct Point {
   var x = 0
   var y = 0
@@ -67,77 +76,93 @@ func outer = (func (int, out int) cb, int v, out Point) {
 
 var Point q = outer(inc, 3)
 Console.write_line("\\{q.x} \\{q.y}")
-`;
-		await build_and_check_output(input, "function_sret_forward", "3 10\n");
-	});
+`,
+		"function_sret_forward",
+		"3 10\n",
+	);
 
-	test("arrow function", async () => {
-		const input = `
+	batch.test(
+		"arrow function",
+		`
 func double = (int x, out int) => x * 2
 Console.write("\\{double(6)}")
-`;
-		await build_and_check_output(input, "function_arrow", "12");
-	});
+`,
+		"function_arrow",
+		"12",
+	);
 
-	test("arrow function infers return type without out", async () => {
-		const input = `
+	batch.test(
+		"arrow function infers return type without out",
+		`
 func double = (int x) => x * 2
 Console.write("\\{double(6)}")
-`;
-		await build_and_check_output(input, "function_arrow_inferred", "12");
-	});
+`,
+		"function_arrow_inferred",
+		"12",
+	);
 
-	test("function called multiple times", async () => {
-		const input = `
+	batch.test(
+		"function called multiple times",
+		`
 func square = (int x, out int) => x * x
 Console.write("\\{square(3)} \\{square(5)}")
-`;
-		await build_and_check_output(input, "function_called_multi", "9 25");
-	});
+`,
+		"function_called_multi",
+		"9 25",
+	);
 
-	test("function with local var copied from param", async () => {
-		const input = `
+	batch.test(
+		"function with local var copied from param",
+		`
 func increment = (int x, out int) {
   var int y = x
   y = y + 1
   return y
 }
 Console.write("\\{increment(10)}")
-`;
-		await build_and_check_output(input, "function_var_param", "11");
-	});
+`,
+		"function_var_param",
+		"11",
+	);
 
-	test("function with default param", async () => {
-		const input = `
+	batch.test(
+		"function with default param",
+		`
 func greet = (string name = "world") {
   Console.write("Hello \\{name}!")
 }
 greet()
-`;
-		await build_and_check_output(input, "function_default_param", "Hello world!");
-	});
+`,
+		"function_default_param",
+		"Hello world!",
+	);
 
-	test("function with string return", async () => {
-		const input = `
+	batch.test(
+		"function with string return",
+		`
 func make_greeting = (string name, out string) {
   return "Hi \\{name}!"
 }
 Console.write(make_greeting("Alice"))
-`;
-		await build_and_check_output(input, "function_string_return", "Hi Alice!");
-	});
+`,
+		"function_string_return",
+		"Hi Alice!",
+	);
 
-	test("nested function calls", async () => {
-		const input = `
+	batch.test(
+		"nested function calls",
+		`
 func double = (int x, out int) => x * 2
 func add = (int a, int b, out int) => a + b
 Console.write("\\{add(double(3), 4)}")
-`;
-		await build_and_check_output(input, "function_nested_calls", "10");
-	});
+`,
+		"function_nested_calls",
+		"10",
+	);
 
-	test("function with local variables", async () => {
-		const input = `
+	batch.test(
+		"function with local variables",
+		`
 func sum_to = (int n, out int) {
   var total = 0
   var i = 1
@@ -148,22 +173,26 @@ func sum_to = (int n, out int) {
   return total
 }
 Console.write("\\{sum_to(5)}")
-`;
-		await build_and_check_output(input, "function_local_vars", "15");
-	});
+`,
+		"function_local_vars",
+		"15",
+	);
 
-	test("function returning boolean", async () => {
-		const input = `
+	batch.test(
+		"function returning boolean",
+		`
 func is_positive = (int x, out bool) {
   return x > 0
 }
 Console.write("\\{is_positive(5)}")
-`;
-		await build_and_check_output(input, "function_return_bool", "true");
-	});
+`,
+		"function_return_bool",
+		"true",
+	);
 
-	test("multiple returns with if else", async () => {
-		const input = `
+	batch.test(
+		"multiple returns with if else",
+		`
 func abs = (int x, out int) {
   if x < 0 {
     return 0 - x
@@ -172,57 +201,69 @@ func abs = (int x, out int) {
   }
 }
 Console.write("\\{abs(-7)} \\{abs(3)}")
-`;
-		await build_and_check_output(input, "function_multiple_returns", "7 3");
-	});
+`,
+		"function_multiple_returns",
+		"7 3",
+	);
 
-	test("function with three params", async () => {
-		const input = `
+	batch.test(
+		"function with three params",
+		`
 func sum3 = (int a, int b, int c, out int) => a + b + c
 Console.write("\\{sum3(1, 2, 3)}")
-`;
-		await build_and_check_output(input, "function_three_params", "6");
-	});
+`,
+		"function_three_params",
+		"6",
+	);
 
-	test("function with negative return", async () => {
-		const input = `
+	batch.test(
+		"function with negative return",
+		`
 func negate = (int x, out int) => 0 - x
 Console.write("\\{negate(7)}")
-`;
-		await build_and_check_output(input, "function_negate", "-7");
-	});
+`,
+		"function_negate",
+		"-7",
+	);
 
-	test("function with expression return", async () => {
-		const input = `
+	batch.test(
+		"function with expression return",
+		`
 func calc = (int a, int b, out int) => (a + b) * 2
 Console.write("\\{calc(3, 4)}")
-`;
-		await build_and_check_output(input, "function_expr_return", "14");
-	});
+`,
+		"function_expr_return",
+		"14",
+	);
 
-	test("function with return", async () => {
-		const input = `
+	batch.test(
+		"function with return",
+		`
 func calc = (int a, int b, out int) {
 	return a + b
 }
 Console.write("\\{calc(3, 4)}")
-`;
-		await build_and_check_output(input, "function_expr_return", "7");
-	});
+`,
+		"function_expr_return",
+		"7",
+	);
 
-	test("function using console write inside", async () => {
-		const input = `
+	batch.test(
+		"function using console write inside",
+		`
 func say_hi = () {
   Console.write("hi ")
   Console.write("there")
 }
 say_hi()
-`;
-		await build_and_check_output(input, "function_console_write", "hi there");
-	});
+`,
+		"function_console_write",
+		"hi there",
+	);
 
-	test("recursive function", async () => {
-		const input = `
+	batch.test(
+		"recursive function",
+		`
 func factorial = (int n, out int) {
   if n <= 1 {
     return 1
@@ -230,22 +271,26 @@ func factorial = (int n, out int) {
   return n * factorial(n - 1)
 }
 Console.write("\\{factorial(5)}")
-`;
-		await build_and_check_output(input, "function_recursive", "120");
-	});
+`,
+		"function_recursive",
+		"120",
+	);
 
-	test("function with default param", async () => {
-		const input = `
+	batch.test(
+		"function with default param",
+		`
 func greet = (string name, string greeting = "Hello") {
   Console.write("\\{greeting} \\{name}!")
 }
 greet("Alice")
-`;
-		await build_and_check_output(input, "function_default_param_set", "Hello Alice!");
-	});
+`,
+		"function_default_param_set",
+		"Hello Alice!",
+	);
 
-	test("multi-line param list with trailing comma", async () => {
-		const input = `
+	batch.test(
+		"multi-line param list with trailing comma",
+		`
 func add3 = (
   int a,
   int b,
@@ -255,12 +300,14 @@ func add3 = (
   return a + b + c
 }
 Console.write("\\{add3(1, 2, 3)}")
-`;
-		await build_and_check_output(input, "function_multiline_trailing_comma", "6");
-	});
+`,
+		"function_multiline_trailing_comma",
+		"6",
+	);
 
-	test("multi-line ref param with trailing comma", async () => {
-		const input = `
+	batch.test(
+		"multi-line ref param with trailing comma",
+		`
 func bump = (
   ref int n,
   int by,
@@ -270,22 +317,26 @@ func bump = (
 }
 var int x = 10
 Console.write("\\{bump(ref x, 5)}")
-`;
-		await build_and_check_output(input, "function_multiline_ref_trailing_comma", "15");
-	});
+`,
+		"function_multiline_ref_trailing_comma",
+		"15",
+	);
 
-	test("trailing comma after out return type", async () => {
-		const input = `
+	batch.test(
+		"trailing comma after out return type",
+		`
 func two = (int a, int b, out int,) {
   return a + b
 }
 Console.write("\\{two(3, 4)}")
-`;
-		await build_and_check_output(input, "function_trailing_comma_after_out", "7");
-	});
+`,
+		"function_trailing_comma_after_out",
+		"7",
+	);
 
-	test("multi-line param list without trailing comma", async () => {
-		const input = `
+	batch.test(
+		"multi-line param list without trailing comma",
+		`
 func sub = (
   int a,
   int b,
@@ -294,9 +345,10 @@ func sub = (
   return a - b
 }
 Console.write("\\{sub(9, 4)}")
-`;
-		await build_and_check_output(input, "function_multiline_no_trailing_comma", "5");
-	});
+`,
+		"function_multiline_no_trailing_comma",
+		"5",
+	);
 });
 
 // ERRORS

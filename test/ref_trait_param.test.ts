@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("ref_trait_param");
 
 // A `ref` TRAIT param is passed the ADDRESS of the caller's boxed-handle slot
 // (`void **` on C; a saved &slot on aarch64 — a trait local stores a heap
@@ -11,8 +13,9 @@ import build_and_check_output from "./build_and_check_output";
 // write-back, the reads on both sides of it, and the displaced-instance
 // reclaim (audit on catches a double-free or a leak).
 describe("ref trait param reassignment", () => {
-	test("reassign across conformers, caller sees the new conformer", async () => {
-		const input = `
+	batch.test(
+		"reassign across conformers, caller sees the new conformer",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -37,12 +40,14 @@ func retype = (ref Speaker sp) {
 var Speaker s = Dog("Rex")
 Console.write(s.speak())
 retype(ref s)
-Console.write(s.speak())`;
-		await build_and_check_output(input, "ref_trait_retype", "woofmeow");
-	});
+Console.write(s.speak())`,
+		"ref_trait_retype",
+		"woofmeow",
+	);
 
-	test("reads through the ref param on both sides of the reassignment", async () => {
-		const input = `
+	batch.test(
+		"reads through the ref param on both sides of the reassignment",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -70,12 +75,14 @@ func probe = (ref Speaker sp, out string) {
 var Speaker s = Dog("Rex")
 Console.write(probe(ref s))
 Console.write("|")
-Console.write(s.speak())`;
-		await build_and_check_output(input, "ref_trait_probe", "woof/meow|meow");
-	});
+Console.write(s.speak())`,
+		"ref_trait_probe",
+		"woof/meow|meow",
+	);
 
-	test("boxed value-struct conformers retype through the ref param", async () => {
-		const input = `
+	batch.test(
+		"boxed value-struct conformers retype through the ref param",
+		`
 trait Rule {
 	func test = (self, string line, out bool)
 }
@@ -107,12 +114,14 @@ if r.test("# h") {
 	Console.write("heading")
 } else {
 	Console.write("other")
-}`;
-		await build_and_check_output(input, "ref_trait_value_struct", "headingother");
-	});
+}`,
+		"ref_trait_value_struct",
+		"headingother",
+	);
 
-	test("reassign twice — the displaced handle is reclaimed each time", async () => {
-		const input = `
+	batch.test(
+		"reassign twice — the displaced handle is reclaimed each time",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -143,12 +152,14 @@ Console.write(s.speak())
 retype(ref s, false)
 Console.write(s.speak())
 retype(ref s, true)
-Console.write(s.speak())`;
-		await build_and_check_output(input, "ref_trait_retype_twice", "meowwoofmeow");
-	});
+Console.write(s.speak())`,
+		"ref_trait_retype_twice",
+		"meowwoofmeow",
+	);
 
-	test("ref mv-struct param reassignment reclaims the displaced instance", async () => {
-		const input = `
+	batch.test(
+		"ref mv-struct param reassignment reclaims the displaced instance",
+		`
 mv struct Dog {
 	mv string name = "rex"
 	func speak = (self, out string) {
@@ -163,7 +174,8 @@ func replace = (ref Dog d) {
 var Dog s = Dog()
 Console.write(s.speak())
 replace(ref s)
-Console.write(s.speak())`;
-		await build_and_check_output(input, "ref_mv_struct_retype", "woofwoof");
-	});
+Console.write(s.speak())`,
+		"ref_mv_struct_retype",
+		"woofwoof",
+	);
 });

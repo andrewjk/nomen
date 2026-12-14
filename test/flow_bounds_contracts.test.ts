@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("flow_bounds_contracts");
 
 // Bounds-check elimination extensions from the PERF.md findings: bounds from
 // earlier `&&` operands apply while checking later operands of the same
@@ -67,8 +69,9 @@ func bad = (List<int> xs, int i, out int) {
 `);
 	});
 
-	test("common prefix loop computes correctly", async () => {
-		const input = `
+	batch.test(
+		"common prefix loop computes correctly",
+		`
 func common = (List<int> xs, List<int> ys, out int) {
 	var int i = 0
 	while i < xs.length && i < ys.length && xs.at(i) == ys.at(i) {
@@ -85,9 +88,10 @@ b.push(1)
 b.push(2)
 b.push(9)
 Console.write("\\{common(a, b)}\\n")
-`;
-		await build_and_check_output(input, "bounds_cond_common", "2\n");
-	});
+`,
+		"bounds_cond_common",
+		"2\n",
+	);
 });
 
 describe("parallel-length contracts (gap 2)", () => {
@@ -131,8 +135,9 @@ func sum_par = (List<int> xs, List<int> hash, out int) {
 `);
 	});
 
-	test("parallel-length sum computes correctly", async () => {
-		const input = `
+	batch.test(
+		"parallel-length sum computes correctly",
+		`
 func sum_par = (List<int> xs, List<int> hash: hash.length == xs.length, out int) {
 	var int i = 0
 	var int n = 0
@@ -149,9 +154,10 @@ var List<int> h = List<int>()
 h.push(10)
 h.push(20)
 Console.write("\\{sum_par(a, h)}\\n")
-`;
-		await build_and_check_output(input, "bounds_parallel_length", "30\n");
-	});
+`,
+		"bounds_parallel_length",
+		"30\n",
+	);
 });
 
 describe("field-referencing out-contracts (gap 3)", () => {
@@ -242,8 +248,9 @@ func use = (List<int> xs, out int) {
 `);
 	});
 
-	test("mid helper computes correctly through a binding", async () => {
-		const input = `
+	batch.test(
+		"mid helper computes correctly through a binding",
+		`
 func mid = (List<int> xs, out int: out >= 0 && out <= xs.length) {
 	return xs.length / 2
 }
@@ -257,7 +264,8 @@ a.push(5)
 a.push(6)
 a.push(7)
 Console.write("\\{use(a)}\\n")
-`;
-		await build_and_check_output(input, "bounds_bound_var", "6\n");
-	});
+`,
+		"bounds_bound_var",
+		"6\n",
+	);
 });

@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("b6_nullable_owning");
 
 // STRUCT_PLAN_3 Phase B — B6: nullable mv types, one mechanism, two
 // lowerings. The checker's optional machinery (nil checks, unwrap, switch)
@@ -11,8 +13,9 @@ import build_and_check_output from "./build_and_check_output";
 // presence byte is wasted on types with a natural null slot.
 
 describe("B6: nullable mv struct keeps the companion flag", () => {
-	test("nullable mv-struct local: null, then a moved value", async () => {
-		const input = `
+	batch.test(
+		"nullable mv-struct local: null, then a moved value",
+		`
 mv struct Config {
 	mv string name
 }
@@ -24,12 +27,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b6_nullable_owning_local", "null ok\nx\ndone\n");
-	});
+`,
+		"b6_nullable_owning_local",
+		"null ok\nx\ndone\n",
+	);
 
-	test("nullable mv-struct field: stored, read, replaced", async () => {
-		const input = `
+	batch.test(
+		"nullable mv-struct field: stored, read, replaced",
+		`
 mv struct Config {
 	mv string name
 }
@@ -44,12 +49,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b6_nullable_owning_field", "a\nb\ndone\n");
-	});
+`,
+		"b6_nullable_owning_field",
+		"a\nb\ndone\n",
+	);
 
-	test("function returning a nullable mv struct — both paths", async () => {
-		const input = `
+	batch.test(
+		"function returning a nullable mv struct — both paths",
+		`
 mv struct Config {
 	mv string name
 }
@@ -71,14 +78,16 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b6_nullable_owning_return", "hit\nmiss\ndone\n");
-	});
+`,
+		"b6_nullable_owning_return",
+		"hit\nmiss\ndone\n",
+	);
 });
 
 describe("B6: Box<T>? is the null pointer", () => {
-	test("null box local round-trips and takes a value", async () => {
-		const input = `
+	batch.test(
+		"null box local round-trips and takes a value",
+		`
 mv struct Item {
 	var int value
 }
@@ -91,12 +100,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b6_nullable_box_local", "null ok\n7\ndone\n");
-	});
+`,
+		"b6_nullable_box_local",
+		"null ok\n7\ndone\n",
+	);
 
-	test("Box<T>? field on a mv struct (the cycle shape)", async () => {
-		const input = `
+	batch.test(
+		"Box<T>? field on a mv struct (the cycle shape)",
+		`
 mv struct Item {
 	var int value
 	mv Box<Item>? next
@@ -113,7 +124,8 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b6_nullable_box_field", "2\ndone\n");
-	});
+`,
+		"b6_nullable_box_field",
+		"2\ndone\n",
+	);
 });

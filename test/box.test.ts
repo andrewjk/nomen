@@ -7,8 +7,11 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 import test_error from "./test_error";
+
+const batch = output_batch("box");
 
 const system = get_library(path.resolve("core"));
 
@@ -502,8 +505,9 @@ describe("branching_box_field_join", () => {
 	// position, and on aarch64 the match epilogue clobbers the store's registers.
 
 	describe("Box wrapper field reassignment from a match", () => {
-		test("stores the joined handle and reclaims the displaced instance", async () => {
-			const input = `
+		batch.test(
+			"stores the joined handle and reclaims the displaced instance",
+			`
 mv struct Node {
 	var int value
 }
@@ -523,12 +527,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-			await build_and_check_output(input, "branch_box_field", "20\n");
-		});
+`,
+			"branch_box_field",
+			"20\n",
+		);
 
-		test("a loop store reclaims each displaced instance", async () => {
-			const input = `
+		batch.test(
+			"a loop store reclaims each displaced instance",
+			`
 mv struct Node {
 	var int value
 }
@@ -552,12 +558,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-			await build_and_check_output(input, "branch_box_field_loop", "50\n");
-		});
+`,
+			"branch_box_field_loop",
+			"50\n",
+		);
 
-		test("a call-shaped scrutinee survives the match epilogue", async () => {
-			const input = `
+		batch.test(
+			"a call-shaped scrutinee survives the match epilogue",
+			`
 mv struct Node {
 	var int value
 }
@@ -581,9 +589,10 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-			await build_and_check_output(input, "branch_box_field_call_scrutinee", "20\n");
-		});
+`,
+			"branch_box_field_call_scrutinee",
+			"20\n",
+		);
 	});
 });
 
@@ -594,8 +603,9 @@ describe("branching_box_local_join", () => {
 	// reclaim the displaced instance (a plain word store leaked it on aarch64).
 
 	describe("Box wrapper local reassignment from a match", () => {
-		test("the displaced instance is reclaimed (audit-clean)", async () => {
-			const input = `
+		batch.test(
+			"the displaced instance is reclaimed (audit-clean)",
+			`
 mv struct Node {
 	var int value
 }
@@ -611,12 +621,14 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-			await build_and_check_output(input, "branch_box_local", "20\n");
-		});
+`,
+			"branch_box_local",
+			"20\n",
+		);
 
-		test("a loop reassignment reclaims each displaced instance", async () => {
-			const input = `
+		batch.test(
+			"a loop reassignment reclaims each displaced instance",
+			`
 mv struct Node {
 	var int value
 }
@@ -636,9 +648,10 @@ func main_test = (out int) {
 }
 
 Console.write_line("\\{main_test()}")
-`;
-			await build_and_check_output(input, "branch_box_local_loop", "50\n");
-		});
+`,
+			"branch_box_local_loop",
+			"50\n",
+		);
 	});
 });
 

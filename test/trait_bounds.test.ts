@@ -2,7 +2,10 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("trait_bounds");
 
 // Trait bounds on struct type params: `struct Container<T: Control>` constrains
 // `T` to conform to a trait. Exercises parsing (`: Bound` after a type param,
@@ -37,8 +40,9 @@ Console.write("ok")
 		await build_and_check_output(input, "trait_bound_ok", "ok");
 	});
 
-	test("multiple bounds (`T: A + B`) accept a type conforming to both", async () => {
-		const input = `
+	batch.test(
+		"multiple bounds (`T: A + B`) accept a type conforming to both",
+		`
 trait Named {
 	func id = (self, out int)
 }
@@ -60,9 +64,10 @@ struct Box<T: Named + Counted> {
 
 var Box<Widget> b = Box<Widget>()
 Console.write("ok")
-`;
-		await build_and_check_output(input, "trait_bound_multi", "ok");
-	});
+`,
+		"trait_bound_multi",
+		"ok",
+	);
 
 	test("bound is optional per param (mixed bounded/unbounded)", () => {
 		// `Pair<K, V: Named>` — K is free, V must conform. Parsing only here.

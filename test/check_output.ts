@@ -24,7 +24,7 @@ const OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/;
 // suite. Parallel-safe (atomic temp-then-rename).
 let cached_audit_hash: string | null = null;
 
-async function ensure_audit_obj(): Promise<string | null> {
+export async function ensure_audit_obj(): Promise<string | null> {
 	const audit_runtime = path.join(".", "src", "audit_runtime.c");
 	if (!fs.existsSync(audit_runtime)) return null;
 	const source = fs.readFileSync(audit_runtime, "utf8");

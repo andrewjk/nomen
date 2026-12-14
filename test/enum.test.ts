@@ -2,13 +2,16 @@ import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
 
+const batch = output_batch("enum");
+
 describe("enum build", () => {
-	test("simple enum usage", async () => {
-		const input = `
+	batch.test(
+		"simple enum usage",
+		`
 enum Direction {
   case north
   case south
@@ -18,12 +21,14 @@ enum Direction {
 
 var direction = Direction.north
 Console.write("\\{direction}")
-`;
-		await build_and_check_output(input, "enum_simple", "0");
-	});
+`,
+		"enum_simple",
+		"0",
+	);
 
-	test("enum access different cases", async () => {
-		const input = `
+	batch.test(
+		"enum access different cases",
+		`
 enum Direction {
   case north
   case south
@@ -33,12 +38,14 @@ enum Direction {
 
 const d = Direction.south
 Console.write("\\{d}")
-`;
-		await build_and_check_output(input, "enum_different_case", "1");
-	});
+`,
+		"enum_different_case",
+		"1",
+	);
 
-	test("enum with associated data", async () => {
-		const input = `
+	batch.test(
+		"enum with associated data",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -46,12 +53,14 @@ enum Result {
 
 var result = Result.fail(42)
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "enum_associated", "1");
-	});
+`,
+		"enum_associated",
+		"1",
+	);
 
-	test("reassign enum variable", async () => {
-		const input = `
+	batch.test(
+		"reassign enum variable",
+		`
 enum Direction {
   case north
   case south
@@ -62,12 +71,14 @@ enum Direction {
 var direction = Direction.north
 direction = Direction.south
 Console.write("\\{direction}")
-`;
-		await build_and_check_output(input, "enum_reassign", "1");
-	});
+`,
+		"enum_reassign",
+		"1",
+	);
 
-	test("compare enum with equals", async () => {
-		const input = `
+	batch.test(
+		"compare enum with equals",
+		`
 enum Direction {
   case north
   case south
@@ -81,12 +92,14 @@ if direction == Direction.north {
 } else {
   Console.write("other")
 }
-`;
-		await build_and_check_output(input, "enum_compare_equals", "north");
-	});
+`,
+		"enum_compare_equals",
+		"north",
+	);
 
-	test("compare enum with not equals", async () => {
-		const input = `
+	batch.test(
+		"compare enum with not equals",
+		`
 enum Direction {
   case north
   case south
@@ -100,12 +113,14 @@ if direction != Direction.north {
 } else {
   Console.write("north")
 }
-`;
-		await build_and_check_output(input, "enum_compare_not_equals", "not north");
-	});
+`,
+		"enum_compare_not_equals",
+		"not north",
+	);
 
-	test("enum in if else expression", async () => {
-		const input = `
+	batch.test(
+		"enum in if else expression",
+		`
 enum Direction {
   case north
   case south
@@ -115,12 +130,14 @@ var direction = Direction.north
 const label = if direction == Direction.north -> "N"
               else -> "S"
 Console.write(label)
-`;
-		await build_and_check_output(input, "enum_if_expression", "N");
-	});
+`,
+		"enum_if_expression",
+		"N",
+	);
 
-	test("multiple enums in same scope", async () => {
-		const input = `
+	batch.test(
+		"multiple enums in same scope",
+		`
 enum Color {
   case red
   case green
@@ -140,12 +157,14 @@ if color == Color.green {
 if size == Size.large {
   Console.write("large")
 }
-`;
-		await build_and_check_output(input, "enum_multiple", "greenlarge");
-	});
+`,
+		"enum_multiple",
+		"greenlarge",
+	);
 
-	test("pub enum", async () => {
-		const input = `
+	batch.test(
+		"pub enum",
+		`
 pub enum Status {
   case active
   case inactive
@@ -153,12 +172,14 @@ pub enum Status {
 
 var s = Status.active
 Console.write("\\{s}")
-`;
-		await build_and_check_output(input, "enum_pub", "0");
-	});
+`,
+		"enum_pub",
+		"0",
+	);
 
-	test("enum with multiple associated data fields", async () => {
-		const input = `
+	batch.test(
+		"enum with multiple associated data fields",
+		`
 enum Shape {
   case circle(int radius)
   case rect(int width, int height)
@@ -166,12 +187,14 @@ enum Shape {
 
 var shape = Shape.rect(10, 20)
 Console.write("\\{shape}")
-`;
-		await build_and_check_output(input, "enum_multi_associated", "1");
-	});
+`,
+		"enum_multi_associated",
+		"1",
+	);
 
-	test("enum with all cases having data", async () => {
-		const input = `
+	batch.test(
+		"enum with all cases having data",
+		`
 mv enum Message {
   case quit
   case walk(int x, int y)
@@ -180,12 +203,14 @@ mv enum Message {
 
 var msg = Message.quit
 Console.write("\\{msg}")
-`;
-		await build_and_check_output(input, "enum_all_data_cases", "0");
-	});
+`,
+		"enum_all_data_cases",
+		"0",
+	);
 
-	test("enum change and check", async () => {
-		const input = `
+	batch.test(
+		"enum change and check",
+		`
 enum TrafficLight {
   case red
   case yellow
@@ -201,12 +226,14 @@ if light == TrafficLight.green {
 } else {
   Console.write("stop")
 }
-`;
-		await build_and_check_output(input, "enum_change_and_check", "go");
-	});
+`,
+		"enum_change_and_check",
+		"go",
+	);
 
-	test("enum shorthand in var declaration", async () => {
-		const input = `
+	batch.test(
+		"enum shorthand in var declaration",
+		`
 enum Direction {
   case north
   case south
@@ -216,12 +243,14 @@ enum Direction {
 
 var Direction dir = .east
 Console.write("\\{dir}")
-`;
-		await build_and_check_output(input, "enum_shorthand_decl", "2");
-	});
+`,
+		"enum_shorthand_decl",
+		"2",
+	);
 
-	test("enum shorthand in assignment", async () => {
-		const input = `
+	batch.test(
+		"enum shorthand in assignment",
+		`
 enum Direction {
   case north
   case south
@@ -232,12 +261,14 @@ enum Direction {
 var direction = Direction.north
 direction = .south
 Console.write("\\{direction}")
-`;
-		await build_and_check_output(input, "enum_shorthand_assign", "1");
-	});
+`,
+		"enum_shorthand_assign",
+		"1",
+	);
 
-	test("enum shorthand in comparison", async () => {
-		const input = `
+	batch.test(
+		"enum shorthand in comparison",
+		`
 enum Direction {
   case north
   case south
@@ -251,12 +282,14 @@ if direction == .north {
 } else {
   Console.write("other")
 }
-`;
-		await build_and_check_output(input, "enum_shorthand_compare", "north");
-	});
+`,
+		"enum_shorthand_compare",
+		"north",
+	);
 
-	test("enum shorthand in if expression", async () => {
-		const input = `
+	batch.test(
+		"enum shorthand in if expression",
+		`
 enum Direction {
   case north
   case south
@@ -266,9 +299,10 @@ var direction = Direction.north
 const label = if direction == .north -> "N"
               else -> "S"
 Console.write(label)
-`;
-		await build_and_check_output(input, "enum_shorthand_if_expr", "N");
-	});
+`,
+		"enum_shorthand_if_expr",
+		"N",
+	);
 
 	test("enum shorthand C output", () => {
 		const input = `
@@ -293,8 +327,9 @@ func main = () {
 		expect(result.code).toContain("Direction_south");
 	});
 
-	test("shorthand enum-with-args assignment (.fixed(50))", async () => {
-		const input = `
+	batch.test(
+		"shorthand enum-with-args assignment (.fixed(50))",
+		`
 enum Len {
   case auto
   case fixed(int pixels)
@@ -303,12 +338,14 @@ enum Len {
 var Len w = .auto
 w = .fixed(50)
 Console.write("\\{w}")
-`;
-		await build_and_check_output(input, "enum_shorthand_with_args_assign", "1");
-	});
+`,
+		"enum_shorthand_with_args_assign",
+		"1",
+	);
 
-	test("reassign enum local to a different associated-data case", async () => {
-		const input = `
+	batch.test(
+		"reassign enum local to a different associated-data case",
+		`
 enum Len {
   case auto
   case fixed(int pixels)
@@ -317,12 +354,14 @@ enum Len {
 var Len w = .auto
 w = Len.fixed(50)
 Console.write("\\{w}")
-`;
-		await build_and_check_output(input, "enum_reassign_associated_case", "1");
-	});
+`,
+		"enum_reassign_associated_case",
+		"1",
+	);
 
-	test("reassign enum and read payload via match", async () => {
-		const input = `
+	batch.test(
+		"reassign enum and read payload via match",
+		`
 enum Len {
   case auto
   case fixed(int pixels)
@@ -336,12 +375,14 @@ var int n = match w {
 	case _ -> 0
 }
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "enum_reassign_match_payload", "150");
-	});
+`,
+		"enum_reassign_match_payload",
+		"150",
+	);
 
-	test("enum with associated data as struct field default", async () => {
-		const input = `
+	batch.test(
+		"enum with associated data as struct field default",
+		`
 enum Align {
   case start
   case center
@@ -355,12 +396,14 @@ struct Box {
 
 var Box b = Box()
 Console.write("\\{b.a}")
-`;
-		await build_and_check_output(input, "enum_field_default", "3");
-	});
+`,
+		"enum_field_default",
+		"3",
+	);
 
-	test("compare enum with associated data against case constructor", async () => {
-		const input = `
+	batch.test(
+		"compare enum with associated data against case constructor",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -372,12 +415,14 @@ if r == Result.fail(5) {
 } else {
   Console.write("other")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_equals", "error");
-	});
+`,
+		"enum_data_compare_equals",
+		"error",
+	);
 
-	test("compare enum with associated data against no-payload case", async () => {
-		const input = `
+	batch.test(
+		"compare enum with associated data against no-payload case",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -389,12 +434,14 @@ if r == Result.ok {
 } else {
   Console.write("error")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_no_payload", "error");
-	});
+`,
+		"enum_data_compare_no_payload",
+		"error",
+	);
 
-	test("compare enum with associated data with not equals", async () => {
-		const input = `
+	batch.test(
+		"compare enum with associated data with not equals",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -406,12 +453,14 @@ if r != Result.fail(1) {
 } else {
   Console.write("error")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_not_equals", "not error");
-	});
+`,
+		"enum_data_compare_not_equals",
+		"not error",
+	);
 
-	test("enum with associated data equality compares tags only", async () => {
-		const input = `
+	batch.test(
+		"enum with associated data equality compares tags only",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -422,12 +471,14 @@ if Result.fail(1) == Result.fail(2) {
 } else {
   Console.write("different")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_tag_only", "same case");
-	});
+`,
+		"enum_data_compare_tag_only",
+		"same case",
+	);
 
-	test("compare enum with associated data via shorthand", async () => {
-		const input = `
+	batch.test(
+		"compare enum with associated data via shorthand",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -439,12 +490,14 @@ if r == .fail(0) {
 } else {
   Console.write("other")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_shorthand", "error");
-	});
+`,
+		"enum_data_compare_shorthand",
+		"error",
+	);
 
-	test("compare two enum with associated data variables", async () => {
-		const input = `
+	batch.test(
+		"compare two enum with associated data variables",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -459,12 +512,14 @@ if a == b {
 if a != c {
   Console.write("ac differ")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_variables", "ab sameac differ");
-	});
+`,
+		"enum_data_compare_variables",
+		"ab sameac differ",
+	);
 
-	test("compare enum with associated data with case on left side", async () => {
-		const input = `
+	batch.test(
+		"compare enum with associated data with case on left side",
+		`
 enum Result {
   case ok
   case fail(int code)
@@ -476,12 +531,14 @@ if Result.ok == r {
 } else {
   Console.write("error")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_case_left", "error");
-	});
+`,
+		"enum_data_compare_case_left",
+		"error",
+	);
 
-	test("compare generic enum with associated data", async () => {
-		const input = `
+	batch.test(
+		"compare generic enum with associated data",
+		`
 var Option<int> found = Option.some(4)
 if found == Option.none {
   Console.write("none")
@@ -491,9 +548,10 @@ if found == Option.none {
 if found == .some(0) {
   Console.write("same case")
 }
-`;
-		await build_and_check_output(input, "enum_data_compare_generic", "somesame case");
-	});
+`,
+		"enum_data_compare_generic",
+		"somesame case",
+	);
 });
 
 describe("enum declaration order", () => {
@@ -501,8 +559,9 @@ describe("enum declaration order", () => {
 	// wrapping): a monomorphized generic enum hoisted to root scope must not
 	// have its typedef emitted before the nested types it embeds by value.
 
-	test("mono enum with nested enum payload", async () => {
-		const input = `
+	batch.test(
+		"mono enum with nested enum payload",
+		`
 enum Color {
   case red
   case green
@@ -519,12 +578,14 @@ const label = match o {
   case .none -> "none"
 }
 Console.write(label)
-`;
-		await build_and_check_output(input, "enum_mono_nested_enum_payload", "some");
-	});
+`,
+		"enum_mono_nested_enum_payload",
+		"some",
+	);
 
-	test("mono enum with nested struct payload", async () => {
-		const input = `
+	batch.test(
+		"mono enum with nested struct payload",
+		`
 struct Point {
   var int x
   var int y
@@ -541,12 +602,14 @@ const label = match o {
   case .none -> "none"
 }
 Console.write(label)
-`;
-		await build_and_check_output(input, "enum_mono_nested_struct_payload", "some");
-	});
+`,
+		"enum_mono_nested_struct_payload",
+		"some",
+	);
 
-	test("mono enum with nested bitset payload", async () => {
-		const input = `
+	batch.test(
+		"mono enum with nested bitset payload",
+		`
 bitset Flags {
   case a
   case b
@@ -563,9 +626,10 @@ const label = match o {
   case .none -> "none"
 }
 Console.write(label)
-`;
-		await build_and_check_output(input, "enum_mono_nested_bitset_payload", "some");
-	});
+`,
+		"enum_mono_nested_bitset_payload",
+		"some",
+	);
 });
 
 describe("enum errors", () => {

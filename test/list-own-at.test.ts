@@ -5,6 +5,9 @@ import { describe, expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("list_own_at");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -46,8 +49,9 @@ Console.write("!")
 		await build_and_check_output(input, "list_own_at_handle", "7 !D");
 	});
 
-	test("at_or_panic reads destroy exactly once", async () => {
-		const input = `
+	batch.test(
+		"at_or_panic reads destroy exactly once",
+		`
 mv struct Res {
 	var uint64 handle
 
@@ -60,12 +64,14 @@ var List<Res> items = List<Res>()
 items.push(Res(7))
 var Res r = items.at_or_panic(0)
 Console.write("\\{r.handle}!")
-`;
-		await build_and_check_output(input, "list_own_at_or_panic_handle", "7!D");
-	});
+`,
+		"list_own_at_or_panic_handle",
+		"7!D",
+	);
 
-	test("a nested #destroy struct without a copy destroys exactly once", async () => {
-		const input = `
+	batch.test(
+		"a nested #destroy struct without a copy destroys exactly once",
+		`
 mv struct Inner {
 	var uint64 handle
 
@@ -85,9 +91,10 @@ for i of 0 .. items.length {
 	Console.write("\\{o.inner.handle} ")
 }
 Console.write("!")
-`;
-		await build_and_check_output(input, "list_own_at_nested", "7 !I");
-	});
+`,
+		"list_own_at_nested",
+		"7 !I",
+	);
 
 	test("holding the read across a container mutation is rejected", () => {
 		// The read is a borrow rooted at the container: the ordinary

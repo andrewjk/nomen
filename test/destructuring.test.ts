@@ -2,7 +2,10 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("destructuring");
 
 // PARSE
 describe("destructuring parse", () => {
@@ -123,65 +126,78 @@ func take = (int[] nums) {
 
 // BUILD & RUN — ARRAY
 describe("array destructuring", () => {
-	test("destructure int array", async () => {
-		const input = `
+	batch.test(
+		"destructure int array",
+		`
 const int[] arr = [1, 2, 3]
 var [a, b, c] = arr
 Console.write("\\{a} \\{b} \\{c}")
-`;
-		await build_and_check_output(input, "arr_destructure", "1 2 3");
-	});
+`,
+		"arr_destructure",
+		"1 2 3",
+	);
 
-	test("destructure two-element array", async () => {
-		const input = `
+	batch.test(
+		"destructure two-element array",
+		`
 const int[] nums = [10, 20]
 var [first, second] = nums
 Console.write("\\{first} \\{second}")
-`;
-		await build_and_check_output(input, "arr_destructure_two", "10 20");
-	});
+`,
+		"arr_destructure_two",
+		"10 20",
+	);
 
-	test("destructure string array", async () => {
-		const input = `
+	batch.test(
+		"destructure string array",
+		`
 const string[] names = ["alpha", "beta", "gamma"]
 var [a, b, c] = names
 Console.write("\\{a}\\{b}\\{c}")
-`;
-		await build_and_check_output(input, "arr_destructure_str", "alphabetagamma");
-	});
+`,
+		"arr_destructure_str",
+		"alphabetagamma",
+	);
 
-	test("destructure from range", async () => {
-		const input = `
+	batch.test(
+		"destructure from range",
+		`
 const range = 5..8
 var [a, b, c] = range
 Console.write("\\{a} \\{b} \\{c}")
-`;
-		await build_and_check_output(input, "arr_destructure_range", "5 6 7");
-	});
+`,
+		"arr_destructure_range",
+		"5 6 7",
+	);
 
-	test("discard array element with underscore", async () => {
-		const input = `
+	batch.test(
+		"discard array element with underscore",
+		`
 const int[] nums = [1, 2, 3]
 var [first, _, last] = nums
 Console.write("\\{first} \\{last}")
-`;
-		await build_and_check_output(input, "arr_destructure_discard", "1 3");
-	});
+`,
+		"arr_destructure_discard",
+		"1 3",
+	);
 
-	test("discard trailing array element with underscore", async () => {
-		const input = `
+	batch.test(
+		"discard trailing array element with underscore",
+		`
 const int[] nums = [10, 20, 30]
 var [a, b, _] = nums
 Console.write("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "arr_destructure_discard_end", "10 20");
-	});
+`,
+		"arr_destructure_discard_end",
+		"10 20",
+	);
 });
 
 // BUILD & RUN — STRUCT
 describe("struct destructuring", () => {
-	test("destructure struct by field name", async () => {
-		const input = `
+	batch.test(
+		"destructure struct by field name",
+		`
 struct Point {
 	var int x
 	var int y
@@ -189,12 +205,14 @@ struct Point {
 const p = Point(3, 4)
 var [x, y] = p
 Console.write("\\{x} \\{y}")
-`;
-		await build_and_check_output(input, "struct_destructure", "3 4");
-	});
+`,
+		"struct_destructure",
+		"3 4",
+	);
 
-	test("destructure struct with rename", async () => {
-		const input = `
+	batch.test(
+		"destructure struct with rename",
+		`
 struct Point {
 	var int x
 	var int y
@@ -202,12 +220,14 @@ struct Point {
 const p = Point(3, 4)
 var [x = px, y = py] = p
 Console.write("\\{px} \\{py}")
-`;
-		await build_and_check_output(input, "struct_destructure_rename", "3 4");
-	});
+`,
+		"struct_destructure_rename",
+		"3 4",
+	);
 
-	test("destructure struct partially", async () => {
-		const input = `
+	batch.test(
+		"destructure struct partially",
+		`
 struct Box {
 	var int width
 	var int height
@@ -216,9 +236,10 @@ struct Box {
 const b = Box(2, 4, 6)
 var [width = w, depth = d] = b
 Console.write("\\{w} \\{d}")
-`;
-		await build_and_check_output(input, "struct_destructure_partial", "2 6");
-	});
+`,
+		"struct_destructure_partial",
+		"2 6",
+	);
 
 	test("destructure struct with string field", async () => {
 		// D3: `string` is mv, so destructuring a string field out is a
@@ -238,8 +259,9 @@ Console.write("\\{name} \\{age}")
 
 // BUILD & RUN — CLASS
 describe("class destructuring", () => {
-	test("destructure class by field name", async () => {
-		const input = `
+	batch.test(
+		"destructure class by field name",
+		`
 mv struct Point {
 	var int x
 	var int y
@@ -247,12 +269,14 @@ mv struct Point {
 var p = Point(7, 8)
 var [x, y] = p
 Console.write("\\{x} \\{y}")
-`;
-		await build_and_check_output(input, "class_destructure", "7 8");
-	});
+`,
+		"class_destructure",
+		"7 8",
+	);
 
-	test("destructure class with rename", async () => {
-		const input = `
+	batch.test(
+		"destructure class with rename",
+		`
 mv struct Counter {
 	var int count
 	var int total
@@ -260,7 +284,8 @@ mv struct Counter {
 var c = Counter(5, 50)
 var [count = n, total = t] = c
 Console.write("\\{n} \\{t}")
-`;
-		await build_and_check_output(input, "class_destructure_rename", "5 50");
-	});
+`,
+		"class_destructure_rename",
+		"5 50",
+	);
 });

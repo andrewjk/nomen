@@ -6,7 +6,10 @@ import build from "../src/build";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("string_builder_numeric");
 
 // PERF_PLAN item 10 — numeric appends + single-pass interpolation.
 //
@@ -199,8 +202,9 @@ describe("string_builder_readback", () => {
 	// instead of paying quadratic `string +` accumulation.
 
 	describe("StringBuilder read-back and trim", () => {
-		test("length, ends_with, chomp, truncate", async () => {
-			const input = `
+		batch.test(
+			"length, ends_with, chomp, truncate",
+			`
 var StringBuilder sb = StringBuilder()
 sb.seed("<p>hello</p>\\n")
 Console.write_line(sb.length().to_string())
@@ -221,16 +225,14 @@ Console.write_line(sb.to_string())
 sb.truncate(99)
 Console.write_line(sb.length().to_string())
 Console.write_line("done")
-`;
-			await build_and_check_output(
-				input,
-				"string_builder_readback_trim",
-				"13\new:yes\new2:no\n12\n<p>\n0\ndone\n",
-			);
-		});
+`,
+			"string_builder_readback_trim",
+			"13\new:yes\new2:no\n12\n<p>\n0\ndone\n",
+		);
 
-		test("take_since extracts a section and rewinds the mark", async () => {
-			const input = `
+		batch.test(
+			"take_since extracts a section and rewinds the mark",
+			`
 var StringBuilder sb = StringBuilder()
 sb.seed("abcXYZ")
 var string mid = sb.take_since(3)
@@ -238,9 +240,10 @@ Console.write_line(mid)
 Console.write_line(sb.to_string())
 Console.write_line(sb.length().to_string())
 Console.write_line("done")
-`;
-			await build_and_check_output(input, "string_builder_take_since", "XYZ\nabc\n0\ndone\n");
-		});
+`,
+			"string_builder_take_since",
+			"XYZ\nabc\n0\ndone\n",
+		);
 
 		test("to_string resets the builder for reuse", async () => {
 			// to_string transfers the buffer; before the fix len/cap stayed stale,
@@ -269,8 +272,9 @@ Console.write_line("[" + sb.to_string() + "]")
 
 describe("string_builder_view", () => {
 	describe("StringBuilder view appending and seeding", () => {
-		test("append_string_view takes slices without copies", async () => {
-			const input = `
+		batch.test(
+			"append_string_view takes slices without copies",
+			`
 var string src = "hello world"
 var sb = StringBuilder()
 sb.append_string_view(src.slice(2, 7))
@@ -282,16 +286,14 @@ Console.write("[" + sb2.to_string() + "]\\n")
 var sb3 = StringBuilder()
 sb3.append_string_view(src.slice(3, 3))
 Console.write("[" + sb3.to_string() + "]\\n")
-`;
-			await build_and_check_output(
-				input,
-				"string_builder_append_view",
-				"[llo w]\n[hello world]\n[]\n",
-			);
-		});
+`,
+			"string_builder_append_view",
+			"[llo w]\n[hello world]\n[]\n",
+		);
 
-		test("seed replaces the buffer with a slice copy", async () => {
-			const input = `
+		batch.test(
+			"seed replaces the buffer with a slice copy",
+			`
 var string src = "hello world"
 var sb = StringBuilder()
 sb.seed(src.slice(0, 5))
@@ -307,24 +309,23 @@ Console.write("[" + sb3.to_string() + "]\\n")
 var sb4 = StringBuilder()
 sb4.seed(src.slice(4, 4))
 Console.write("[" + sb4.to_string() + "]\\n")
-`;
-			await build_and_check_output(
-				input,
-				"string_builder_seed",
-				"[hello]\n[ worl]\n[hello world]\n[]\n",
-			);
-		});
+`,
+			"string_builder_seed",
+			"[hello]\n[ worl]\n[hello world]\n[]\n",
+		);
 
-		test("seeded builder is independent of its source", async () => {
-			const input = `
+		batch.test(
+			"seeded builder is independent of its source",
+			`
 var string src = "abc"
 var sb = StringBuilder()
 sb.seed(src.slice(0, 3))
 src.set(0, 'X')
 Console.write("[" + sb.to_string() + "]\\n")
-`;
-			await build_and_check_output(input, "string_builder_seed_owned", "[abc]\n");
-		});
+`,
+			"string_builder_seed_owned",
+			"[abc]\n",
+		);
 	});
 });
 

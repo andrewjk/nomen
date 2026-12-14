@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("trait_field_defaults");
 
 // Trait-declared default fields must be laid out and initialized on the
 // conforming struct: the C backend emits them into the typedef (the C
@@ -9,8 +12,9 @@ import build_and_check_output from "./build_and_check_output";
 // returned garbage (SIGSEGV) and the default was never applied.
 
 describe("trait field defaults", () => {
-	test("class and value struct inherit trait default fields", async () => {
-		const input = `
+	batch.test(
+		"class and value struct inherit trait default fields",
+		`
 trait Tagged {
 	mv string tag = "trait-default"
 	var int count = 7
@@ -28,21 +32,19 @@ var g = G()
 Console.write("\\{g.tag} \\{g.count} \\{g.own}\\n")
 var v = V()
 Console.write("\\{v.tag} \\{v.count} \\{v.x}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"trait_field_defaults",
-			"trait-default 7 own-default\ntrait-default 7 1\n",
-		);
-	});
+`,
+		"trait_field_defaults",
+		"trait-default 7 own-default\ntrait-default 7 1\n",
+	);
 
 	// A write to a trait-declared string field through a TRAIT-typed receiver
 	// must be uniform-heap for a mv/class conformer: the trait-target
 	// write path must dup the incoming value and reclaim the displaced one, or
 	// the field holds rodata that the conformer's destroy later frees
 	// (AUDIT-STALE-FREE).
-	test("trait-typed receiver string-field write is uniform-heap", async () => {
-		const input = `
+	batch.test(
+		"trait-typed receiver string-field write is uniform-heap",
+		`
 trait Tagged {
 	mv string tag = "init"
 }
@@ -56,9 +58,10 @@ mv struct G : Tagged {
 var Tagged t = mv g
 t.tag = "reset"
 Console.write("\\{t.tag}\\n")
-`;
-		await build_and_check_output(input, "trait_field_write", "reset\n");
-	});
+`,
+		"trait_field_write",
+		"reset\n",
+	);
 
 	// A trait-DEFAULT body (shared across conformers — not a struct override)
 	// that reads or writes `self.<trait-field>` — or reads ANY parameter —
@@ -67,8 +70,9 @@ Console.write("\\{t.tag}\\n")
 	// `self`/`n`). The default body's params now bind to their ABI homes:
 	// by-value self parks in x19, a `ref`/`var` self and every other param
 	// spill to stack homes (fat string pairs as 16-byte slots).
-	test("trait-default body reads a field and takes a string param", async () => {
-		const input = `
+	batch.test(
+		"trait-default body reads a field and takes a string param",
+		`
 trait Named {
 	mv string name = "anon"
 	func greet = (self, out string) {
@@ -81,12 +85,14 @@ struct Alice : Named {
 
 var Alice a = Alice()
 Console.write(a.greet())
-`;
-		await build_and_check_output(input, "trait_default_read", "hi anon");
-	});
+`,
+		"trait_default_read",
+		"hi anon",
+	);
 
-	test("trait-default body writes a field through ref self with a param", async () => {
-		const input = `
+	batch.test(
+		"trait-default body writes a field through ref self with a param",
+		`
 trait Named {
 	mv string name = "anon"
 	func rename = (ref self, string n) {
@@ -103,12 +109,14 @@ mv struct Alice : Named {
 var Alice a = Alice()
 a.rename("rex")
 Console.write(a.greet())
-`;
-		await build_and_check_output(input, "trait_default_write", "hi rex");
-	});
+`,
+		"trait_default_write",
+		"hi rex",
+	);
 
-	test("trait-default body takes scalar and struct params", async () => {
-		const input = `
+	batch.test(
+		"trait-default body takes scalar and struct params",
+		`
 trait Scored {
 	var int score = 0
 	func bump = (ref self, int by) {
@@ -126,9 +134,10 @@ var S s = S()
 s.bump(4)
 s.bump(3)
 Console.write(s.report("score:"))
-`;
-		await build_and_check_output(input, "trait_default_params", "score:7");
-	});
+`,
+		"trait_default_params",
+		"score:7",
+	);
 
 	// A MIXED conformer set (an mv/class conformer next to a plain value
 	// struct) used to free the displaced value on EVERY trait-field reassign
@@ -169,8 +178,9 @@ Console.write(t.tag)
 	// written value leaked. The custom-init path now seeds trait defaults
 	// (both backends) and the destroy predicate treats a nested conformer's
 	// trait-declared fields as destroy-worthy.
-	test("trait string field on a nested conformer", async () => {
-		const input = `
+	batch.test(
+		"trait string field on a nested conformer",
+		`
 trait Holds {
 	mv string label = "inner-seed"
 }
@@ -187,9 +197,10 @@ mv struct Outer {
 var Outer o = Outer()
 o.a.label = "set".to_string()
 Console.write(o.a.label)
-`;
-		await build_and_check_output(input, "trait_field_nested", "set");
-	});
+`,
+		"trait_field_nested",
+		"set",
+	);
 
 	// A fixed-size array LOCAL of conformer elements: the scope-exit walk
 	// resolved the ELEMENT struct by name (array-ness is a Type flag) and
@@ -197,8 +208,9 @@ Console.write(o.a.label)
 	// label leaked. The walk now iterates elements in place (element field
 	// writes need `unsafe` indexing, so the ctor-seeded labels are the owned
 	// state the audit exercises).
-	test("fixed array local of trait conformers destroys every element", async () => {
-		const input = `
+	batch.test(
+		"fixed array local of trait conformers destroys every element",
+		`
 trait Holds {
 	mv string label = "seed"
 }
@@ -206,9 +218,10 @@ mv struct Elem : Holds {
 }
 var Elem[2] elems = [Elem(), Elem()]
 Console.write_line("ok")
-`;
-		await build_and_check_output(input, "trait_array_local", "ok\n");
-	});
+`,
+		"trait_array_local",
+		"ok\n",
+	);
 
 	// A fixed-size array FIELD of conformer elements (an array-literal ctor
 	// arg): the aarch64 ctor copied the field at a pointer-width stride
@@ -219,8 +232,9 @@ Console.write_line("ok")
 	// element stride and detaches owning elements' string fields; the destroy
 	// walks iterate elements. The donor row (a moved-stamped hoisted temp)
 	// still reclaims its own originals.
-	test("fixed array field of trait conformers destroys every element", async () => {
-		const input = `
+	batch.test(
+		"fixed array field of trait conformers destroys every element",
+		`
 trait Holds {
 	mv string label = "seed"
 }
@@ -231,7 +245,8 @@ mv struct Outer {
 }
 var Outer o = Outer([Elem(), Elem()])
 Console.write_line("ok")
-`;
-		await build_and_check_output(input, "trait_array_field", "ok\n");
-	});
+`,
+		"trait_array_field",
+		"ok\n",
+	);
 });

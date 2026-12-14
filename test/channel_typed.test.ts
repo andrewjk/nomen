@@ -1,16 +1,20 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("channel_typed");
 
 // Typed Channel<T>: the element type is checked at every send/receive, and
 // the payload rides one queue whatever T is (an owned string moves in with
 // `mv`, like `List.push`, and moves out). Runs on both native backends and the JS backend.
 
 describe("Channel<T>", () => {
-	test("int channel across a thread", async () => {
-		const input = `
+	batch.test(
+		"int channel across a thread",
+		`
 func producer = (Channel<int> ch) {
 	ch.send(1)
 	ch.send(-2)
@@ -27,12 +31,15 @@ for i of 0..3 {
 	total += ch.receive() !! 0
 }
 Console.write_line("total: \\{total}")
-`;
-		await build_and_check_output(input, "channel_typed_int", "total: 2\n", false, { js: true });
-	});
+`,
+		"channel_typed_int",
+		"total: 2\n",
+		{ js: true },
+	);
 
-	test("string channel: a copy keeps the sender's, mv moves it in", async () => {
-		const input = `
+	batch.test(
+		"string channel: a copy keeps the sender's, mv moves it in",
+		`
 var ch = Channel<string>()
 var greeting = "hel" + "lo"
 var name = "wor" + "ld"
@@ -43,11 +50,11 @@ Console.write_line(greeting)
 const a = ch.receive() !! ""
 const b = ch.receive() !! ""
 Console.write_line("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "channel_typed_string", "hello\nhello world\n", false, {
-			js: true,
-		});
-	});
+`,
+		"channel_typed_string",
+		"hello\nhello world\n",
+		{ js: true },
+	);
 
 	test("sending an owned string variable needs mv, like List.push", () => {
 		const parsed = parse_with_imports(`
@@ -60,8 +67,9 @@ ch.send(greeting)
 		]);
 	});
 
-	test("channels of two element types in one program", async () => {
-		const input = `
+	batch.test(
+		"channels of two element types in one program",
+		`
 var counts = Channel<uint64>()
 var names = Channel<string>()
 var flags = Channel<bool>()
@@ -73,12 +81,15 @@ const s = names.receive() !! ""
 if flags.receive() !! false {
 	Console.write_line("\\{s} \\{n}")
 }
-`;
-		await build_and_check_output(input, "channel_typed_mixed", "ada 42\n", false, { js: true });
-	});
+`,
+		"channel_typed_mixed",
+		"ada 42\n",
+		{ js: true },
+	);
 
-	test("float and value-struct channels copy the payload", async () => {
-		const input = `
+	batch.test(
+		"float and value-struct channels copy the payload",
+		`
 struct Pt {
 	var int x
 	var int y
@@ -118,18 +129,15 @@ unread.send(Big(1, 1, 1, 1.0))
 Console.write_line("\\{f1} \\{f2} \\{h}")
 Console.write_line("\\{p1.x} \\{p1.y} \\{p2.x} \\{p2.y}")
 Console.write_line("\\{g.a} \\{g.b} \\{g.c} \\{g.d} \\{t.on}")
-`;
-		await build_and_check_output(
-			input,
-			"channel_typed_float_struct",
-			"1.5 -2.25 2.5\n1 2 3 4\n5 6 7 8.5 true\n",
-			false,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"channel_typed_float_struct",
+		"1.5 -2.25 2.5\n1 2 3 4\n5 6 7 8.5 true\n",
+		{ js: true },
+	);
 
-	test("a struct channel across a thread", async () => {
-		const input = `
+	batch.test(
+		"a struct channel across a thread",
+		`
 struct Reading {
 	var int sensor
 	var float value
@@ -155,15 +163,15 @@ for i of 0..3 {
 	sum += r.value
 }
 Console.write_line("\\{stamps} \\{sum}")
-`;
-		await build_and_check_output(input, "channel_typed_struct_thread", "306 1.5\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"channel_typed_struct_thread",
+		"306 1.5\n",
+		{ js: true },
+	);
 
-	test("a mv struct channel moves the value in and out", async () => {
-		const input = `
+	batch.test(
+		"a mv struct channel moves the value in and out",
+		`
 mv struct Named {
 	mv string name
 	var int id
@@ -177,15 +185,15 @@ ch.send(Named("never received", 3))
 const a = ch.receive() !! Named("", 0)
 const b = ch.receive() !! Named("", 0)
 Console.write_line("\\{a.name} \\{a.id} \\{b.name} \\{b.id}")
-`;
-		await build_and_check_output(input, "channel_typed_mv_struct", "ada 1 bob 2\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"channel_typed_mv_struct",
+		"ada 1 bob 2\n",
+		{ js: true },
+	);
 
-	test("a mv struct owning a list moves through a channel", async () => {
-		const input = `
+	batch.test(
+		"a mv struct owning a list moves through a channel",
+		`
 mv struct Batch {
 	mv List<int> items
 	var int id
@@ -209,15 +217,15 @@ for v of b.items {
 	sum += v
 }
 Console.write_line("\\{b.id} \\{b.items.length} \\{sum}")
-`;
-		await build_and_check_output(input, "channel_typed_mv_struct_list", "10 3 33\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"channel_typed_mv_struct_list",
+		"10 3 33\n",
+		{ js: true },
+	);
 
-	test("a mv struct channel across a thread", async () => {
-		const input = `
+	batch.test(
+		"a mv struct channel across a thread",
+		`
 mv struct Job {
 	mv string label
 	var int cost
@@ -242,12 +250,11 @@ for i of 0..4 {
 	chars += j.label.length
 }
 Console.write_line("\\{chars} \\{total}")
-`;
-		await build_and_check_output(input, "channel_typed_mv_struct_thread", "20 60\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"channel_typed_mv_struct_thread",
+		"20 60\n",
+		{ js: true },
+	);
 
 	test("a mv struct send needs mv and gives the value up", () => {
 		const prelude = `
@@ -269,8 +276,9 @@ pub func main = () {
 		expect(compile_module(`${prelude}	jobs.send(mv job)\n}\n`)).toEqual([]);
 	});
 
-	test("a payload enum channel copies the value", async () => {
-		const input = `
+	batch.test(
+		"a payload enum channel copies the value",
+		`
 enum Shape {
 	case circle(int radius)
 	case rect(int w, int h)
@@ -295,15 +303,15 @@ const a = ch.receive() !! Shape.dot
 const b = ch.receive() !! Shape.dot
 const c = ch.receive() !! Shape.dot
 Console.write_line("\\{area(a)} \\{area(b)} \\{area(c)} \\{area(big)}")
-`;
-		await build_and_check_output(input, "channel_typed_enum", "12 12 0 12\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"channel_typed_enum",
+		"12 12 0 12\n",
+		{ js: true },
+	);
 
-	test("a mv enum channel deep-copies the payloads", async () => {
-		const input = `
+	batch.test(
+		"a mv enum channel deep-copies the payloads",
+		`
 mv struct Tag {
 	mv string name
 	var int weight
@@ -335,18 +343,15 @@ const a = ch.receive() !! Msg.count(0)
 const b = ch.receive() !! Msg.count(0)
 const c = ch.receive() !! Msg.count(0)
 Console.write_line("\\{show(a)}, \\{show(b)}, \\{show(c)}")
-`;
-		await build_and_check_output(
-			input,
-			"channel_typed_mv_enum",
-			"text hello\ntext hello, tag urgent 9, count 3\n",
-			false,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"channel_typed_mv_enum",
+		"text hello\ntext hello, tag urgent 9, count 3\n",
+		{ js: true },
+	);
 
-	test("a mv enum channel across a thread", async () => {
-		const input = `
+	batch.test(
+		"a mv enum channel across a thread",
+		`
 mv enum Event {
 	case log(string line)
 	case tick(int n)
@@ -374,12 +379,11 @@ for i of 0..6 {
 	}
 }
 Console.write_line("\\{chars} \\{ticks}")
-`;
-		await build_and_check_output(input, "channel_typed_mv_enum_thread", "18 3\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"channel_typed_mv_enum_thread",
+		"18 3\n",
+		{ js: true },
+	);
 
 	test("owning library structs, arrays and nullables move through a channel", async () => {
 		const input = `import System

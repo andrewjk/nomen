@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("containers");
 
 // The arena adders are void (they mutate via `ref self`); a node's index is the
 // container's count read BEFORE the add. This sidesteps a compiler limitation
@@ -8,8 +11,9 @@ import build_and_check_output from "./build_and_check_output";
 // receiver unusable. Read-only method results are captured freely.
 
 describe("arena containers", () => {
-	test("LinkedList<int> add, link, traverse", async () => {
-		const input = `
+	batch.test(
+		"LinkedList<int> add, link, traverse",
+		`
 var LinkedList<int> list = LinkedList<int>()
 var int a = list.count
 list.add(10)
@@ -26,12 +30,14 @@ while cur >= 0 && cur < list.count {
   cur = list.next_at(cur)
 }
 Console.write("len=\\{list.length()} sum=\\{sum}\\n")
-`;
-		await build_and_check_output(input, "arena_linkedlist", "len=3 sum=60\n");
-	});
+`,
+		"arena_linkedlist",
+		"len=3 sum=60\n",
+	);
 
-	test("Tree<int> build and count nodes", async () => {
-		const input = `
+	batch.test(
+		"Tree<int> build and count nodes",
+		`
 var Tree<int> t = Tree<int>()
 var int l = t.count
 t.add(0)
@@ -45,12 +51,14 @@ var int root = t.count
 t.add(0)
 t.set_left(root, l)
 Console.write("nodes=\\{t.length()} count=\\{t.count_nodes(root)}\\n")
-`;
-		await build_and_check_output(input, "arena_tree", "nodes=4 count=4\n");
-	});
+`,
+		"arena_tree",
+		"nodes=4 count=4\n",
+	);
 
-	test("Graph<int> add nodes and edges", async () => {
-		const input = `
+	batch.test(
+		"Graph<int> add nodes and edges",
+		`
 var Graph<int> g = Graph<int>()
 var int a = g.node_count
 g.add_node(1)
@@ -69,9 +77,10 @@ while e != -1 {
   e = g.next_edge(e)
 }
 Console.write("nodes=\\{g.node_length()} edges_from_a=\\{total}\\n")
-`;
-		await build_and_check_output(input, "arena_graph", "nodes=3 edges_from_a=5\n");
-	});
+`,
+		"arena_graph",
+		"nodes=3 edges_from_a=5\n",
+	);
 
 	test("LinkedList<Elephant> store and retrieve class pointers", async () => {
 		const input = `
@@ -112,8 +121,9 @@ Console.write("\\n")
 		await build_and_check_output(input, "linkedlist_class", "A B C\n");
 	});
 
-	test("Tree<Box<Elephant>> store and traverse boxed elements", async () => {
-		const input = `
+	batch.test(
+		"Tree<Box<Elephant>> store and traverse boxed elements",
+		`
 mv struct Elephant {
   var char letter
   var bool visited = false
@@ -140,12 +150,14 @@ for i of 0 .. t.count {
   Console.write("\\{e.letter}")
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "tree_class", "R L R\n");
-	});
+`,
+		"tree_class",
+		"R L R\n",
+	);
 
-	test("Graph<Elephant> store and traverse class pointers", async () => {
-		const input = `
+	batch.test(
+		"Graph<Elephant> store and traverse class pointers",
+		`
 mv struct Elephant {
   var char letter
   var bool visited = false
@@ -172,7 +184,8 @@ for i of 0 .. g.node_count {
   Console.write("\\{e.letter}")
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "graph_class", "A B C\n");
-	});
+`,
+		"graph_class",
+		"A B C\n",
+	);
 });

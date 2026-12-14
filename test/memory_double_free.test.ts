@@ -2,11 +2,15 @@ import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("memory_double_free");
+
 describe("memory double free", () => {
-	test("assigning heap string to another does not double-free", async () => {
-		const input = `
+	batch.test(
+		"assigning heap string to another does not double-free",
+		`
 var int x = 1
 var int y = 2
 var string s = x.to_string()
@@ -14,45 +18,53 @@ var string t = y.to_string()
 t = s.copy()
 Console.write(s)
 Console.write(t)
-`;
-		await build_and_check_output(input, "dfree_assign_heap_string", "11");
-	});
+`,
+		"dfree_assign_heap_string",
+		"11",
+	);
 
-	test("returning heap string is not use-after-free", async () => {
-		const input = `
+	batch.test(
+		"returning heap string is not use-after-free",
+		`
 func make_greeting = (int x, out string) {
   var string s = x.to_string()
   return s
 }
 var string result = make_greeting(42)
 Console.write(result)
-`;
-		await build_and_check_output(input, "dfree_return_heap_string", "42");
-	});
+`,
+		"dfree_return_heap_string",
+		"42",
+	);
 
-	test("reassigning heap string to literal does not free non-heap pointer", async () => {
-		const input = `
+	batch.test(
+		"reassigning heap string to literal does not free non-heap pointer",
+		`
 var int x = 42
 var string s = x.to_string()
 s = "literal"
 Console.write(s)
-`;
-		await build_and_check_output(input, "dfree_reassign_to_literal", "literal");
-	});
+`,
+		"dfree_reassign_to_literal",
+		"literal",
+	);
 
-	test("reassigning heap string frees old value", async () => {
-		const input = `
+	batch.test(
+		"reassigning heap string frees old value",
+		`
 var int a = 1
 var int b = 2
 var string s = a.to_string()
 s = b.to_string()
 Console.write(s)
-`;
-		await build_and_check_output(input, "dfree_reassign_leaks_old", "2");
-	});
+`,
+		"dfree_reassign_leaks_old",
+		"2",
+	);
 
-	test("struct with string field does not leak on destroy", async () => {
-		const input = `
+	batch.test(
+		"struct with string field does not leak on destroy",
+		`
 mv struct Named {
   var int id
   mv string name
@@ -62,12 +74,14 @@ var int id = 1
 var string name = 42.to_string()
 var Named n = Named(id, mv name)
 Console.write("\\{n.id}")
-`;
-		await build_and_check_output(input, "dfree_struct_string_field", "1");
-	});
+`,
+		"dfree_struct_string_field",
+		"1",
+	);
 
-	test("break does not leak heap string in loop body", async () => {
-		const input = `
+	batch.test(
+		"break does not leak heap string in loop body",
+		`
 var int i = 0
 while i < 3 {
   var string s = i.to_string()
@@ -79,12 +93,14 @@ while i < 3 {
   i += 1
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_break_heap_string", "0done");
-	});
+`,
+		"leak_break_heap_string",
+		"0done",
+	);
 
-	test("continue does not leak heap string in loop body", async () => {
-		const input = `
+	batch.test(
+		"continue does not leak heap string in loop body",
+		`
 var int i = 0
 while i < 3 {
   var string s = i.to_string()
@@ -95,28 +111,33 @@ while i < 3 {
   Console.write(s)
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_continue_heap_string", "02done");
-	});
+`,
+		"leak_continue_heap_string",
+		"02done",
+	);
 
-	test("aliasing heap string via declaration then reassigning original is not UAF", async () => {
-		const input = `
+	batch.test(
+		"aliasing heap string via declaration then reassigning original is not UAF",
+		`
 var string a = 42.to_string()
 var string b = a.copy()
 a = "literal"
 Console.write(b)
-`;
-		await build_and_check_output(input, "uaf_alias_then_reassign", "42");
-	});
+`,
+		"uaf_alias_then_reassign",
+		"42",
+	);
 
-	test("assigning heap string to another variable does not leak old value", async () => {
-		const input = `
+	batch.test(
+		"assigning heap string to another variable does not leak old value",
+		`
 var string s = 42.to_string()
 mv string t = s
 Console.write(t)
-`;
-		await build_and_check_output(input, "leak_alias_declaration", "42");
-	});
+`,
+		"leak_alias_declaration",
+		"42",
+	);
 
 	test("break runs struct destroy in loop", async () => {
 		const input = `
@@ -176,8 +197,9 @@ Console.write("done")
 		await build_and_check_output(input, "leak_continue_struct_destroy", "done");
 	});
 
-	test("assigning class to another does not double-free", async () => {
-		const input = `
+	batch.test(
+		"assigning class to another does not double-free",
+		`
 mv struct Box {
   var int value
 }
@@ -187,12 +209,14 @@ var Box t = Box(2)
 t = mv s swap Box(0)
 Console.write("\\{s.value}")
 Console.write("\\{t.value}")
-`;
-		await build_and_check_output(input, "dfree_assign_class", "01");
-	});
+`,
+		"dfree_assign_class",
+		"01",
+	);
 
-	test("returning class is not use-after-free", async () => {
-		const input = `
+	batch.test(
+		"returning class is not use-after-free",
+		`
 mv struct Box {
   var int value
 }
@@ -203,9 +227,10 @@ func make_box = (int x, out Box) {
 }
 var Box result = make_box(42)
 Console.write("\\{result.value}")
-`;
-		await build_and_check_output(input, "dfree_return_class", "42");
-	});
+`,
+		"dfree_return_class",
+		"42",
+	);
 
 	test("returning class from nested scope frees old instance", async () => {
 		const input = `
@@ -234,8 +259,9 @@ Console.write("\\{result.value}")
 		await build_and_check_output(input, "dfree_class_nested_scope_leaks", "42");
 	});
 
-	test("break does not leak class in loop body", async () => {
-		const input = `
+	batch.test(
+		"break does not leak class in loop body",
+		`
 mv struct Box {
   var int value
 }
@@ -251,12 +277,14 @@ while i < 3 {
   i += 1
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_break_class", "0done");
-	});
+`,
+		"leak_break_class",
+		"0done",
+	);
 
-	test("continue does not leak class in loop body", async () => {
-		const input = `
+	batch.test(
+		"continue does not leak class in loop body",
+		`
 mv struct Box {
   var int value
 }
@@ -271,12 +299,14 @@ while i < 3 {
   Console.write("\\{b.value}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "leak_continue_class", "02done");
-	});
+`,
+		"leak_continue_class",
+		"02done",
+	);
 
-	test("aliasing class via declaration then reassigning original is not UAF", async () => {
-		const input = `
+	batch.test(
+		"aliasing class via declaration then reassigning original is not UAF",
+		`
 mv struct Cell {
   var int value
 }
@@ -285,12 +315,14 @@ var Box<Cell> a = Box<Cell>(Cell(42))
 ref Box<Cell> b = a
 a = Box<Cell>(Cell(99))
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "uaf_class_alias_then_reassign", "42");
-	});
+`,
+		"uaf_class_alias_then_reassign",
+		"42",
+	);
 
-	test("assigning class to another variable does not leak old value", async () => {
-		const input = `
+	batch.test(
+		"assigning class to another variable does not leak old value",
+		`
 mv struct Cell {
   var int value
 }
@@ -298,12 +330,14 @@ mv struct Cell {
 var Box<Cell> s = Box<Cell>(Cell(42))
 ref Box<Cell> t = s
 Console.write("\\{t.value}")
-`;
-		await build_and_check_output(input, "leak_class_alias_declaration", "42");
-	});
+`,
+		"leak_class_alias_declaration",
+		"42",
+	);
 
-	test("reassigning struct from self method call does not double-free buffer", async () => {
-		const input = `
+	batch.test(
+		"reassigning struct from self method call does not double-free buffer",
+		`
 var BigInt k = BigInt()
 k = BigInt(1)
 var BigInt k2 = BigInt()
@@ -311,12 +345,14 @@ k2 = BigInt(2)
 k = BigInt(3)
 var int d = k.to_digit()
 Console.write(d.to_string())
-`;
-		await build_and_check_output(input, "dfree_struct_self_method_reassign", "3");
-	});
+`,
+		"dfree_struct_self_method_reassign",
+		"3",
+	);
 
-	test("struct reassignment in loop does not double-free buffer", async () => {
-		const input = `
+	batch.test(
+		"struct reassignment in loop does not double-free buffer",
+		`
 var BigInt k = BigInt()
 var int i = 0
 while i < 3 {
@@ -325,12 +361,14 @@ while i < 3 {
 	Console.write(d.to_string())
 	i += 1
 }
-`;
-		await build_and_check_output(input, "dfree_struct_loop_reassign", "012");
-	});
+`,
+		"dfree_struct_loop_reassign",
+		"012",
+	);
 
-	test("class field access borrow is not destroyed", async () => {
-		const input = `
+	batch.test(
+		"class field access borrow is not destroyed",
+		`
 mv struct Box {
   var int value
 }
@@ -348,9 +386,10 @@ var Box box = Box(42)
 var Holder h = Holder(mv box)
 var int v = get_value(h)
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "dfree_class_field_borrowed_ref", "42");
-	});
+`,
+		"dfree_class_field_borrowed_ref",
+		"42",
+	);
 });
 
 describe("returning a borrowed string", () => {
@@ -363,19 +402,22 @@ describe("returning a borrowed string", () => {
 	// but `value_is_owned_string` treated every non-literal variable as owned.
 	// Both crashed (the caller freed a borrowed/static pointer).
 
-	test("returning a string parameter", async () => {
-		const input = `
+	batch.test(
+		"returning a string parameter",
+		`
 func echo = (string s, out string) {
   return s
 }
 const string r = echo("hello")
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_param", "hello");
-	});
+`,
+		"dfree_return_param",
+		"hello",
+	);
 
-	test("returning a borrow-initialized local", async () => {
-		const input = `
+	batch.test(
+		"returning a borrow-initialized local",
+		`
 func first_or = (List<string> xs, string fallback, out string) {
   if xs.length > 0 {
     const string t = xs.at(0)
@@ -387,12 +429,14 @@ var List<string> names = List<string>()
 names.push("zebra")
 const string r = first_or(names, "none")
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_borrow_local", "zebra");
-	});
+`,
+		"dfree_return_borrow_local",
+		"zebra",
+	);
 
-	test("returning a container .at directly", async () => {
-		const input = `
+	batch.test(
+		"returning a container .at directly",
+		`
 func first_or = (List<string> xs, string fallback, out string) {
   if xs.length > 0 {
     return xs.at(0)
@@ -403,12 +447,14 @@ var List<string> names = List<string>()
 names.push("ok")
 const string r = first_or(names, "none")
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_at_direct", "ok");
-	});
+`,
+		"dfree_return_at_direct",
+		"ok",
+	);
 
-	test("returning a literal local", async () => {
-		const input = `
+	batch.test(
+		"returning a literal local",
+		`
 func label = (int n, out string) {
   if n > 0 {
     const string pos = "positive"
@@ -419,9 +465,10 @@ func label = (int n, out string) {
 }
 const string r = label(5)
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_literal_local", "positive");
-	});
+`,
+		"dfree_return_literal_local",
+		"positive",
+	);
 
 	test("returning an owned local still does not leak or double-free", async () => {
 		// `s` is an owned heap string (from to_string); returning it transfers
@@ -455,8 +502,9 @@ describe("returning a container borrow (backend parity)", () => {
 	// (pre-fix aarch64 printed the replacement — the borrow aliased the slot,
 	// which `set` frees and refills).
 
-	test("returning a container .at directly yields an independent copy", async () => {
-		const input = `
+	batch.test(
+		"returning a container .at directly yields an independent copy",
+		`
 func pick = (List<string> xs, out string) {
 	var int i = 0
 	if i >= 0 && i < xs.length {
@@ -472,12 +520,14 @@ if j >= 0 && j < names.length {
 	names.set(j, "viper")
 }
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_at_copy", "zebra");
-	});
+`,
+		"dfree_return_at_copy",
+		"zebra",
+	);
 
-	test("returning a borrow-initialized local yields an independent copy", async () => {
-		const input = `
+	batch.test(
+		"returning a borrow-initialized local yields an independent copy",
+		`
 func pick_via_local = (List<string> xs, out string) {
 	var int i = 0
 	if i >= 0 && i < xs.length {
@@ -494,9 +544,10 @@ if j >= 0 && j < names.length {
 	names.set(j, "viper")
 }
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_borrow_local_copy", "zebra");
-	});
+`,
+		"dfree_return_borrow_local_copy",
+		"zebra",
+	);
 
 	test("a borrow fallback alongside a container borrow is also normalized", async () => {
 		// The heap classification is whole-function: once ANY return is owned
@@ -517,8 +568,9 @@ Console.write(r)
 		await build_and_check_output(input, "dfree_return_at_param_fallback", "none");
 	});
 
-	test("returning a container borrow via match yields an independent copy", async () => {
-		const input = `
+	batch.test(
+		"returning a container borrow via match yields an independent copy",
+		`
 func pick_match = (List<string> xs, int c, out string) {
 	var int i = 0
 	if i >= 0 && i < xs.length {
@@ -537,9 +589,10 @@ if j >= 0 && j < names.length {
 	names.set(j, "viper")
 }
 Console.write(r)
-`;
-		await build_and_check_output(input, "dfree_return_at_match_copy", "zebra");
-	});
+`,
+		"dfree_return_at_match_copy",
+		"zebra",
+	);
 
 	test("Map<string> get copied with .copy() outlives a set", async () => {
 		// `get` is `ref out`: it lends the slot. A `.copy()` owns its bytes,

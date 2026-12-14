@@ -1,11 +1,15 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("mov_swap");
+
 describe("mv-swap in function call args", () => {
-	test("mv field with swap into struct constructor", async () => {
-		const input = `
+	batch.test(
+		"mv field with swap into struct constructor",
+		`
 mv struct Box {
 	var int value
 }
@@ -15,12 +19,14 @@ mv struct Holder {
 var Holder h1 = Holder(mv Box(42))
 var Holder h2 = Holder(mv h1.content swap Box(0))
 Console.write("\\{h1.content.value} \\{h2.content.value}")
-`;
-		await build_and_check_output(input, "mov_swap_constructor", "0 42");
-	});
+`,
+		"mov_swap_constructor",
+		"0 42",
+	);
 
-	test("mv field with swap into function call", async () => {
-		const input = `
+	batch.test(
+		"mv field with swap into function call",
+		`
 mv struct Box {
 	var int value
 }
@@ -33,9 +39,10 @@ func take = (mv Box b) {
 var Holder h = Holder(mv Box(99))
 take(mv h.content swap Box(0))
 Console.write("\\{h.content.value}")
-`;
-		await build_and_check_output(input, "mov_swap_funcall", "990");
-	});
+`,
+		"mov_swap_funcall",
+		"990",
+	);
 
 	test("swap restores a struct field fully inside a generic method", async () => {
 		// Regression: the swap-back used to copy only one 8-byte word of the
@@ -96,8 +103,9 @@ take(mv h.content swap 99)
 		expect(parsed.errors.length).toBeGreaterThan(0);
 	});
 
-	test("mv field with swap no leak", async () => {
-		const input = `
+	batch.test(
+		"mv field with swap no leak",
+		`
 mv struct Box {
 	var int value
 }
@@ -108,9 +116,10 @@ var Holder h1 = Holder(mv Box(1))
 var Holder h2 = Holder(mv Box(2))
 h2 = Holder(mv h1.content swap Box(3))
 Console.write("done")
-`;
-		await build_and_check_output(input, "mov_swap_no_leak", "done");
-	});
+`,
+		"mov_swap_no_leak",
+		"done",
+	);
 });
 
 // D3: `mv ... swap ""` on a `string` — the source's owned pair transfers to
@@ -118,17 +127,20 @@ Console.write("done")
 // backends audited clean (previously the C declaration leaked the moved pair
 // and the mv struct's destroy freed the rodata replacement).
 describe("mv-swap on strings", () => {
-	test("plain variable mv+swap transfers and revalidates", async () => {
-		const input = `
+	batch.test(
+		"plain variable mv+swap transfers and revalidates",
+		`
 var string a = 42.to_string()
 var string b = mv a swap ""
 Console.write("\\{b}|\\{a}|end")
-`;
-		await build_and_check_output(input, "mov_swap_string_plain", "42||end");
-	});
+`,
+		"mov_swap_string_plain",
+		"42||end",
+	);
 
-	test("mv struct string field mv+swap revalidates the field", async () => {
-		const input = `
+	batch.test(
+		"mv struct string field mv+swap revalidates the field",
+		`
 mv struct Person {
 	mv string name
 	var int age
@@ -136,12 +148,14 @@ mv struct Person {
 var p = Person("Ada", 30)
 var s = mv p.name swap ""
 Console.write("\\{s}|\\{p.name}|\\{p.age}")
-`;
-		await build_and_check_output(input, "mov_swap_string_field", "Ada||30");
-	});
+`,
+		"mov_swap_string_field",
+		"Ada||30",
+	);
 
-	test("mv-destructuring a string field revalidates the source", async () => {
-		const input = `
+	batch.test(
+		"mv-destructuring a string field revalidates the source",
+		`
 mv struct Person {
 	mv string name
 	var int age
@@ -149,17 +163,19 @@ mv struct Person {
 var p = Person("Ada", 30)
 var [mv name, age] = p
 Console.write("\\{name}|\\{p.name}|\\{age}")
-`;
-		await build_and_check_output(input, "mov_swap_string_destructure", "Ada||30");
-	});
+`,
+		"mov_swap_string_destructure",
+		"Ada||30",
+	);
 
 	// A `mv`-destructured STRING field off a DESTRUCTURE TEMP (a shallow copy
 	// of unknown provenance — a literal-seeded variadic slot) lowers as the
 	// borrow copy: an owning binding would free rodata (AUDIT-STALE-FREE).
 	// The callee materializes its own copy; the slot's owner reclaims heap
 	// bytes. This is the shape Map's variadic pairs init rides.
-	test("mv-destructuring a string field off a temp borrows, audit-clean", async () => {
-		const input = `
+	batch.test(
+		"mv-destructuring a string field off a temp borrows, audit-clean",
+		`
 func take = (mv string s) {
 	Console.write("\\{s}\\n")
 }
@@ -172,7 +188,8 @@ func f = (...[string, string] pairs) {
 	}
 }
 f(["a", "b"], ["c", "d"])
-`;
-		await build_and_check_output(input, "mov_swap_string_destructure_temp", "a\nb\nc\nd\n");
-	});
+`,
+		"mov_swap_string_destructure_temp",
+		"a\nb\nc\nd\n",
+	);
 });

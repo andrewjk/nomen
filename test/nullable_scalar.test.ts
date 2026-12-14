@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("nullable_scalar");
 
 // Nullable SCALAR values (`bool?`, `int?`, …) carry a companion `_has` flag
 // (mirroring nullable structs) so `false`/`0` are distinguishable from
@@ -10,8 +13,9 @@ import test_error from "./test_error";
 // storing `false` in a `bool?` field read back as null.
 
 describe("nullable scalar values", () => {
-	test("bool?/int? fields distinguish false/0 from null", async () => {
-		const input = `
+	batch.test(
+		"bool?/int? fields distinguish false/0 from null",
+		`
 mv struct Config {
 	pub var bool? flag = null
 	pub var int? count = null
@@ -38,16 +42,14 @@ var bool? local = false
 if local == null { Console.write("LOCAL BUG\\n") } else { Console.write("local false\\n") }
 local = null
 if local == null { Console.write("local cleared\\n") }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_scalar_fields",
-			"flag false\ncount zero\ncount cleared\np=true 7\nlocal false\nlocal cleared\n",
-		);
-	});
+`,
+		"nullable_scalar_fields",
+		"flag false\ncount zero\ncount cleared\np=true 7\nlocal false\nlocal cleared\n",
+	);
 
-	test("nullable scalar params and returns round-trip null", async () => {
-		const input = `
+	batch.test(
+		"nullable scalar params and returns round-trip null",
+		`
 func pass = (int? x, out int?) {
 	return x
 }
@@ -72,16 +74,14 @@ Console.write("is_set(5)=\\{is_set(5)} is_set(null)=\\{is_set(null)}\\n")
 var n = find()
 if n == null { Console.write("find null\\n") } else { Console.write("N BUG\\n") }
 Console.write("or_default(null)=\\{or_default(null)}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"nullable_scalar_params",
-			"a=5\nb null\nis_set(5)=true is_set(null)=false\nfind null\nor_default(null)=42\n",
-		);
-	});
+`,
+		"nullable_scalar_params",
+		"a=5\nb null\nis_set(5)=true is_set(null)=false\nfind null\nor_default(null)=42\n",
+	);
 
-	test("nullable scalar method params and returns", async () => {
-		const input = `
+	batch.test(
+		"nullable scalar method params and returns",
+		`
 mv struct Store {
 	pub var int? cached = null
 
@@ -101,9 +101,10 @@ if got == null { Console.write("GET BUG\\n") } else { Console.write("got=9\\n") 
 s.set(null)
 var cleared = s.get()
 if cleared == null { Console.write("cleared\\n") } else { Console.write("CLEAR BUG\\n") }
-`;
-		await build_and_check_output(input, "nullable_scalar_methods", "got=9\ncleared\n");
-	});
+`,
+		"nullable_scalar_methods",
+		"got=9\ncleared\n",
+	);
 });
 
 // A file-scope (top-level) nullable scalar applies its literal initializer:
@@ -111,8 +112,9 @@ if cleared == null { Console.write("cleared\\n") } else { Console.write("CLEAR B
 // declaration; aarch64: in the data section) and the companion `_has` flag is
 // statically 1 — `= null` / no initializer stays null (zero-filled).
 describe("nullable scalar file-scope globals", () => {
-	test("non-null literal initializers read back non-null", async () => {
-		const input = `
+	batch.test(
+		"non-null literal initializers read back non-null",
+		`
 var int? g = 5
 var bool? b = true
 var int8? s8 = -3
@@ -131,16 +133,14 @@ g = null
 if g == null { Console.write("g cleared\\n") } else { Console.write("GC BUG\\n") }
 b = false
 if b == null { Console.write("BF NULL BUG\\n") } else { Console.write("b false\\n") }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_scalar_globals",
-			"g set\ng=5\nb set\nb true\ns8=-3\nn null\ng=7\ng cleared\nb false\n",
-		);
-	});
+`,
+		"nullable_scalar_globals",
+		"g set\ng=5\nb set\nb true\ns8=-3\nn null\ng=7\ng cleared\nb false\n",
+	);
 
-	test("no-initializer and null globals stay null", async () => {
-		const input = `
+	batch.test(
+		"no-initializer and null globals stay null",
+		`
 var int? a
 var int? z = null
 
@@ -148,9 +148,10 @@ if a == null { Console.write("a null\\n") } else { Console.write("A BUG\\n") }
 if z == null { Console.write("z null\\n") } else { Console.write("Z BUG\\n") }
 a = 1
 if a == 1 { Console.write("a=1\\n") } else { Console.write("A1 BUG\\n") }
-`;
-		await build_and_check_output(input, "nullable_scalar_globals_null", "a null\nz null\na=1\n");
-	});
+`,
+		"nullable_scalar_globals_null",
+		"a null\nz null\na=1\n",
+	);
 });
 
 // A nullable SIMPLE enum / bitset carries the same `<slot>_has` flag as a
@@ -158,8 +159,9 @@ if a == 1 { Console.write("a=1\\n") } else { Console.write("A1 BUG\\n") }
 // real value, so `null` must not conflate with it. `?` on an enum WITH
 // associated data is a checker error (see the rejections below).
 describe("nullable enums and bitsets", () => {
-	test("simple enum null/non-null round-trip", async () => {
-		const input = `
+	batch.test(
+		"simple enum null/non-null round-trip",
+		`
 enum Color {
 	case red
 	case green
@@ -202,16 +204,14 @@ Console.write("paint(.blue)=\\{paint(.blue)} paint(null)=\\{paint(null)}\\n")
 
 var fallback = p ?? .blue
 if fallback == .blue { Console.write("fallback blue\\n") } else { Console.write("FB BUG\\n") }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_enum",
-			"c red\nc is red\nc cleared\np null\nink null\nink green\nborrowed green\npaint(.blue)=true paint(null)=false\nfallback blue\n",
-		);
-	});
+`,
+		"nullable_enum",
+		"c red\nc is red\nc cleared\np null\nink null\nink green\nborrowed green\npaint(.blue)=true paint(null)=false\nfallback blue\n",
+	);
 
-	test("bitset null/non-null round-trip", async () => {
-		const input = `
+	batch.test(
+		"bitset null/non-null round-trip",
+		`
 bitset Perms {
 	case read
 	case write
@@ -231,21 +231,19 @@ var Perms? checked = null
 if checked == null { Console.write("checked null\\n") } else { Console.write("CK BUG\\n") }
 checked = Perms.read
 if checked == null { Console.write("CK2 BUG\\n") } else { Console.write("checked read\\n") }
-`;
-		await build_and_check_output(
-			input,
-			"nullable_bitset",
-			"g write\ng is write\ng cleared\nchecked null\nchecked read\n",
-		);
-	});
+`,
+		"nullable_bitset",
+		"g write\ng is write\ng cleared\nchecked null\nchecked read\n",
+	);
 });
 
 // Container and array element slots carry the null flag too: a `List<int?>`
 // is instantiated on a wrapper struct, and an `int?[]` stores the same
 // wrapper per slot, so `0` reads back as `0`, not `null`.
 describe("nullable scalar elements", () => {
-	test("container and array elements distinguish 0 from null", async () => {
-		const input = `
+	batch.test(
+		"container and array elements distinguish 0 from null",
+		`
 var List<int?> l = List<int?>()
 l.push(0)
 l.push(null)
@@ -253,15 +251,11 @@ var Array<int?> a = [0, null]
 var int?[4] slots
 slots.set(0, 0)
 Console.write("\\{l.at_or(0, null) == 0} \\{l.at_or(1, 5) == null} \\{a.at(0) == 0} \\{a.at(1) == null} \\{slots.at(0) == 0} \\{slots.at(1) == null}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"nullable_scalar_elements",
-			"true true true true true true\n",
-			false,
-			{ audit: true, js: true },
-		);
-	});
+`,
+		"nullable_scalar_elements",
+		"true true true true true true\n",
+		{ js: true },
+	);
 });
 
 // Enums with associated data have no flag slot: the tag word conflates null

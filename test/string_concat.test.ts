@@ -1,22 +1,28 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("string_concat");
 
 // Runtime string concatenation. Literal + literal is constant-folded, but
 // concatenation involving variables or function results must run at runtime.
 
 describe("string concat runtime", () => {
-	test("concat variable with literal", async () => {
-		const input = `
+	batch.test(
+		"concat variable with literal",
+		`
 var string s = "hello"
 var string r = s + " world"
 Console.write(r)
-`;
-		await build_and_check_output(input, "concat_var_literal", "hello world");
-	});
+`,
+		"concat_var_literal",
+		"hello world",
+	);
 
-	test("concat two function results", async () => {
-		const input = `
+	batch.test(
+		"concat two function results",
+		`
 func nt = (int code, out string) {
 	if code == 0 { return "A" }
 	if code == 1 { return "C" }
@@ -26,12 +32,14 @@ func nt = (int code, out string) {
 
 var string r = nt(0) + nt(1)
 Console.write(r)
-`;
-		await build_and_check_output(input, "concat_two_calls", "AC");
-	});
+`,
+		"concat_two_calls",
+		"AC",
+	);
 
-	test("concat reassigned in a loop", async () => {
-		const input = `
+	batch.test(
+		"concat reassigned in a loop",
+		`
 var string s = ""
 var int j = 0
 while j < 5 {
@@ -39,12 +47,14 @@ while j < 5 {
 	j = j + 1
 }
 Console.write(s)
-`;
-		await build_and_check_output(input, "concat_loop", "ababababab");
-	});
+`,
+		"concat_loop",
+		"ababababab",
+	);
 
-	test("concat chained and interleaved", async () => {
-		const input = `
+	batch.test(
+		"concat chained and interleaved",
+		`
 func nt = (int code, out string) {
 	if code == 0 { return "A" }
 	return "B"
@@ -53,9 +63,10 @@ func nt = (int code, out string) {
 var string base = "x"
 var string r = base + nt(0) + "y" + nt(1)
 Console.write(r)
-`;
-		await build_and_check_output(input, "concat_chained", "xAyB");
-	});
+`,
+		"concat_chained",
+		"xAyB",
+	);
 
 	// Owned-string expression temporaries (concat, interpolation, or a call
 	// returning a fresh heap string) consumed inline — as a call argument or
@@ -101,8 +112,9 @@ Console.write("\\{n}")
 	// `!=` with a heap-temp operand dispatches to the string's `eq` and must
 	// invert the result — the spill-and-free path on the C backend used to
 	// drop the inversion (aarch64 was correct).
-	test("ne with owned call operand inverts (audit)", async () => {
-		const input = `
+	batch.test(
+		"ne with owned call operand inverts (audit)",
+		`
 func render = (string a, out string) {
 	return "v:" + a
 }
@@ -116,7 +128,8 @@ while i < 2 {
 	i = i + 1
 }
 Console.write("\\{hits}")
-`;
-		await build_and_check_output(input, "concat_ne_owned_operand", "2");
-	});
+`,
+		"concat_ne_owned_operand",
+		"2",
+	);
 });

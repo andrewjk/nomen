@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("nullable_func");
 
 // Nullable func types (`func?`): a func binding that may hold
 // `null`. A null func is represented by a zero word (C: a NULL closure
@@ -15,8 +17,9 @@ function errors_of(input: string): string[] {
 }
 
 describe("nullable func locals", () => {
-	test("null default, guard, then assign and call", async () => {
-		const input = `
+	batch.test(
+		"null default, guard, then assign and call",
+		`
 func five = (out int) {
 	return 5
 }
@@ -29,12 +32,14 @@ f = five
 if f != null {
 	Console.write(f().to_string())
 }
-`;
-		await build_and_check_output(input, "nfunc_local_guard", "5");
-	});
+`,
+		"nfunc_local_guard",
+		"5",
+	);
 
-	test("a nullable func return spelling with a nullable func return", async () => {
-		const input = `
+	batch.test(
+		"a nullable func return spelling with a nullable func return",
+		`
 func make = (out func? (out int)) {
 	return null
 }
@@ -44,12 +49,14 @@ if f == null {
 } else {
 	Console.write("value")
 }
-`;
-		await build_and_check_output(input, "nfunc_alias_return_null", "null");
-	});
+`,
+		"nfunc_alias_return_null",
+		"null",
+	);
 
-	test("assignment of null clears a previously set func", async () => {
-		const input = `
+	batch.test(
+		"assignment of null clears a previously set func",
+		`
 func five = (out int) {
 	return 5
 }
@@ -62,14 +69,16 @@ f = null
 if f == null {
 	Console.write("cleared")
 }
-`;
-		await build_and_check_output(input, "nfunc_local_reset", "cleared");
-	});
+`,
+		"nfunc_local_reset",
+		"cleared",
+	);
 });
 
 describe("nullable func parameters", () => {
-	test("a real func and null both pass, guarded call inside", async () => {
-		const input = `
+	batch.test(
+		"a real func and null both pass, guarded call inside",
+		`
 func five = (out int) {
 	return 5
 }
@@ -84,12 +93,14 @@ func run = (func? (out int) f) {
 
 run(five)
 run(null)
-`;
-		await build_and_check_output(input, "nfunc_param_both", "5none");
-	});
+`,
+		"nfunc_param_both",
+		"5none",
+	);
 
-	test("a nullable void-result func parameter with a lambda argument", async () => {
-		const input = `
+	batch.test(
+		"a nullable void-result func parameter with a lambda argument",
+		`
 func run = (func? (int) f) {
 	if f != null {
 		f(7)
@@ -100,12 +111,14 @@ func run = (func? (int) f) {
 
 run(func (int x) { Console.write(x.to_string()) })
 run(null)
-`;
-		await build_and_check_output(input, "nfunc_alias_param", "7none");
-	});
+`,
+		"nfunc_alias_param",
+		"7none",
+	);
 
-	test("nested inside another signature", async () => {
-		const input = `
+	batch.test(
+		"nested inside another signature",
+		`
 func five = (out int) {
 	return 5
 }
@@ -122,14 +135,16 @@ func callit = (func? (out int) f) {
 }
 
 run(callit)
-`;
-		await build_and_check_output(input, "nfunc_nested_sig", "5");
-	});
+`,
+		"nfunc_nested_sig",
+		"5",
+	);
 });
 
 describe("nullable func fields", () => {
-	test("class field with a null default, guarded call", async () => {
-		const input = `
+	batch.test(
+		"class field with a null default, guarded call",
+		`
 mv struct Box {
 	var func? (out int) cb = null
 }
@@ -146,12 +161,14 @@ b.cb = five
 if b.cb != null {
 	Console.write(b.cb().to_string())
 }
-`;
-		await build_and_check_output(input, "nfunc_field_class", "5");
-	});
+`,
+		"nfunc_field_class",
+		"5",
+	);
 
-	test("value struct field with a null default", async () => {
-		const input = `
+	batch.test(
+		"value struct field with a null default",
+		`
 struct S {
 	var func? (out int) cb = null
 }
@@ -166,12 +183,14 @@ if s.cb != null {
 }
 s.cb = five
 Console.write(s.cb().to_string())
-`;
-		await build_and_check_output(input, "nfunc_field_struct", "5");
-	});
+`,
+		"nfunc_field_struct",
+		"5",
+	);
 
-	test("method-side optional callback (the TS closeNode? shape)", async () => {
-		const input = `
+	batch.test(
+		"method-side optional callback (the TS closeNode? shape)",
+		`
 mv struct Renderer {
 	var func? (int) close_node = null
 	var int closed = 0
@@ -187,9 +206,10 @@ mv struct Renderer {
 var Renderer r = Renderer()
 r.close(3)
 Console.write(r.closed.to_string())
-`;
-		await build_and_check_output(input, "nfunc_field_method", "1");
-	});
+`,
+		"nfunc_field_method",
+		"1",
+	);
 });
 
 describe("nullable func errors", () => {

@@ -1,11 +1,15 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("list");
+
 describe("List push", () => {
-	test("push and read back via pop", async () => {
-		const input = `
+	batch.test(
+		"push and read back via pop",
+		`
 var List<int> list = List<int>()
 list.push(10)
 list.push(20)
@@ -13,12 +17,14 @@ list.push(30)
 const int a = list.pop()
 const int b = list.pop()
 Console.write("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "list_push_pop", "30 20");
-	});
+`,
+		"list_push_pop",
+		"30 20",
+	);
 
-	test("push multiple and pop all", async () => {
-		const input = `
+	batch.test(
+		"push multiple and pop all",
+		`
 var List<int> list = List<int>()
 list.push(1)
 list.push(2)
@@ -31,12 +37,14 @@ const int c = list.pop()
 const int d = list.pop()
 const int e = list.pop()
 Console.write("\\{a}\\{b}\\{c}\\{d}\\{e}")
-`;
-		await build_and_check_output(input, "list_push_pop_all", "54321");
-	});
+`,
+		"list_push_pop_all",
+		"54321",
+	);
 
-	test("push triggers resize", async () => {
-		const input = `
+	batch.test(
+		"push triggers resize",
+		`
 var List<int> list = List<int>()
 list.push(1)
 list.push(2)
@@ -48,12 +56,14 @@ list.push(7)
 list.push(8)
 list.push(9)
 Console.write("\\{list.length}")
-`;
-		await build_and_check_output(input, "list_resize", "9");
-	});
+`,
+		"list_resize",
+		"9",
+	);
 
-	test("push and pop interleaved", async () => {
-		const input = `
+	batch.test(
+		"push and pop interleaved",
+		`
 var List<int> list = List<int>()
 list.push(10)
 const int a = list.pop()
@@ -61,14 +71,16 @@ list.push(20)
 list.push(30)
 const int b = list.pop()
 Console.write("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "list_interleaved", "10 30");
-	});
+`,
+		"list_interleaved",
+		"10 30",
+	);
 });
 
 describe("List length", () => {
-	test("length tracks pushes and pops", async () => {
-		const input = `
+	batch.test(
+		"length tracks pushes and pops",
+		`
 var List<int> list = List<int>()
 list.push(1)
 list.push(2)
@@ -76,9 +88,10 @@ list.push(3)
 Console.write("\\{list.length}")
 const int x = list.pop()
 Console.write("\\{list.length}")
-`;
-		await build_and_check_output(input, "list_length", "32");
-	});
+`,
+		"list_length",
+		"32",
+	);
 });
 
 describe("List of value structs", () => {
@@ -92,8 +105,9 @@ describe("List of value structs", () => {
   var int y
 }`;
 
-	test("push and read back via at", async () => {
-		const input = `
+	batch.test(
+		"push and read back via at",
+		`
 ${PT}
 var List<Pt> pts = List<Pt>()
 var Pt a = Pt(1, 2)
@@ -104,12 +118,14 @@ for i of 0 .. pts.length {
   var Pt p = pts.at(i)
   Console.write("\\{p.x},\\{p.y} ")
 }
-`;
-		await build_and_check_output(input, "list_struct_push_at", "1,2 3,4 ");
-	});
+`,
+		"list_struct_push_at",
+		"1,2 3,4 ",
+	);
 
-	test("set replaces an element", async () => {
-		const input = `
+	batch.test(
+		"set replaces an element",
+		`
 ${PT}
 var List<Pt> pts = List<Pt>()
 var Pt a = Pt(1, 1)
@@ -127,12 +143,14 @@ for i of 0 .. pts.length {
   var Pt p = pts.at(i)
   Console.write("\\{p.x},\\{p.y} ")
 }
-`;
-		await build_and_check_output(input, "list_struct_set", "1,1 9,9 3,3 ");
-	});
+`,
+		"list_struct_set",
+		"1,1 9,9 3,3 ",
+	);
 
-	test("pop returns and removes the last element", async () => {
-		const input = `
+	batch.test(
+		"pop returns and removes the last element",
+		`
 ${PT}
 var List<Pt> pts = List<Pt>()
 var Pt a = Pt(1, 1)
@@ -141,17 +159,19 @@ var Pt b = Pt(2, 2)
 pts.push(b)
 var Pt p = pts.pop()
 Console.write("\\{p.x},\\{p.y} \\{pts.length}")
-`;
-		await build_and_check_output(input, "list_struct_pop", "2,2 1");
-	});
+`,
+		"list_struct_pop",
+		"2,2 1",
+	);
 
 	// The PERF.md Part 5 idiom: an emit-style loop that builds an element,
 	// mutates its fields, and pushes it. With a value-struct element this is
 	// flat storage — no per-element malloc/free (codegen shape asserted in
 	// test/perf_codegen.test.ts); this locks the behavior + leak-freedom on
 	// both backends.
-	test("construct/mutate/push in a hot loop (the PERF 2.5 idiom)", async () => {
-		const input = `
+	batch.test(
+		"construct/mutate/push in a hot loop (the PERF 2.5 idiom)",
+		`
 struct Op {
 	var int kind = 0
 	var int line = 0
@@ -171,9 +191,10 @@ for i of 0 .. ops.length {
 	sum += op.kind + op.line
 }
 Console.write("\\{ops.length} \\{sum}")
-`;
-		await build_and_check_output(input, "list_struct_perf_idiom", "50 1298");
-	});
+`,
+		"list_struct_perf_idiom",
+		"50 1298",
+	);
 });
 
 describe("List of mv value structs", () => {
@@ -195,8 +216,9 @@ describe("List of mv value structs", () => {
   var int age
 }`;
 
-	test("push/at with string fields", async () => {
-		const input = `
+	batch.test(
+		"push/at with string fields",
+		`
 ${OWNING}
 var List<Person> people = List<Person>()
 people.push(Person("Alice", 30))
@@ -205,12 +227,14 @@ for i of 0 .. people.length {
   var Person p = people.at(i)
   Console.write("\\{p.name} \\{p.age} ")
 }
-`;
-		await build_and_check_output(input, "list_owning_push_at", "Alice 30 Bob 25 ");
-	});
+`,
+		"list_owning_push_at",
+		"Alice 30 Bob 25 ",
+	);
 
-	test("returned from function (no use-after-free)", async () => {
-		const input = `
+	batch.test(
+		"returned from function (no use-after-free)",
+		`
 ${OWNING}
 func make_people = (out List<Person>) {
   var List<Person> people = List<Person>()
@@ -223,12 +247,14 @@ for i of 0 .. everyone.length {
   var Person p = everyone.at(i)
   Console.write("\\{p.name} \\{p.age} ")
 }
-`;
-		await build_and_check_output(input, "list_owning_return", "Alice 30 Bob 25 ");
-	});
+`,
+		"list_owning_return",
+		"Alice 30 Bob 25 ",
+	);
 
-	test("set replaces element (old value freed)", async () => {
-		const input = `
+	batch.test(
+		"set replaces element (old value freed)",
+		`
 ${OWNING}
 var List<Person> people = List<Person>()
 people.push(Person("Alice", 30))
@@ -242,12 +268,14 @@ for i of 0 .. people.length {
   var Person p = people.at(i)
   Console.write("\\{p.name} \\{p.age} ")
 }
-`;
-		await build_and_check_output(input, "list_owning_set", "Alice 30 Dave 50 Carol 40 ");
-	});
+`,
+		"list_owning_set",
+		"Alice 30 Dave 50 Carol 40 ",
+	);
 
-	test("heap-allocated strings from concatenation", async () => {
-		const input = `
+	batch.test(
+		"heap-allocated strings from concatenation",
+		`
 ${OWNING}
 func make_name = (string first, string last, out string) {
   return first + " " + last
@@ -259,9 +287,10 @@ for i of 0 .. people.length {
   var Person p = people.at(i)
   Console.write("\\{p.name} ")
 }
-`;
-		await build_and_check_output(input, "list_owning_heap_strings", "Alice Smith Bob Jones ");
-	});
+`,
+		"list_owning_heap_strings",
+		"Alice Smith Bob Jones ",
+	);
 
 	// Nested mv value struct: a value struct whose field is ANOTHER value
 	// struct that owns a string. Previously this LEAKED on aarch64 (the outer
@@ -269,8 +298,9 @@ for i of 0 .. people.length {
 	// failed to compile on C (the inner struct's full typedef wasn't pulled
 	// into the header, so `mv struct Outer { struct Inner inner; }` was an
 	// incomplete type). Both fixed.
-	test("nested mv value struct (push/at)", async () => {
-		const input = `
+	batch.test(
+		"nested mv value struct (push/at)",
+		`
 mv struct Inner {
   mv string text
 }
@@ -285,12 +315,14 @@ for i of 0 .. xs.length {
   var Outer o = xs.at(i)
   Console.write(o.inner.text)
 }
-`;
-		await build_and_check_output(input, "list_owning_nested", "ab");
-	});
+`,
+		"list_owning_nested",
+		"ab",
+	);
 
-	test("nested mv value struct (set replaces — old freed)", async () => {
-		const input = `
+	batch.test(
+		"nested mv value struct (set replaces — old freed)",
+		`
 mv struct Inner {
   mv string text
 }
@@ -310,9 +342,10 @@ for i of 0 .. xs.length {
   var Outer o = xs.at(i)
   Console.write(o.inner.text)
 }
-`;
-		await build_and_check_output(input, "list_owning_nested_set", "aXc");
-	});
+`,
+		"list_owning_nested_set",
+		"aXc",
+	);
 
 	test("two-level nested mv value struct", async () => {
 		// Outer { Mid mid } where Mid { Inner inner } where Inner { string }:
@@ -353,20 +386,23 @@ describe("List<string>", () => {
 	// (without `owned_return`) as borrows in `value_is_owned_string`, mirroring
 	// the C backend's `is_string_borrow`. `pop` (mv out T) stays owned.
 
-	test("push and read back via at", async () => {
-		const input = `
+	batch.test(
+		"push and read back via at",
+		`
 var List<string> xs = List<string>()
 xs.push("hello")
 xs.push("world")
 for i of 0 .. xs.length {
   Console.write(xs.at(i))
 }
-`;
-		await build_and_check_output(input, "list_string_push_at", "helloworld");
-	});
+`,
+		"list_string_push_at",
+		"helloworld",
+	);
 
-	test("set replaces an element", async () => {
-		const input = `
+	batch.test(
+		"set replaces an element",
+		`
 var List<string> xs = List<string>()
 xs.push("a")
 xs.push("b")
@@ -377,9 +413,10 @@ if i >= 0 && i < xs.length {
 for i of 0 .. xs.length {
   Console.write(xs.at(i))
 }
-`;
-		await build_and_check_output(input, "list_string_set", "Xb");
-	});
+`,
+		"list_string_set",
+		"Xb",
+	);
 
 	test("at result used in a comparison (borrow not freed)", async () => {
 		// Two `.at` calls inside one `==` must each survive until the
@@ -411,8 +448,9 @@ Console.write("\\{same}")
 	// backend), so the caller frees a fresh heap copy. Push/at/set/iterate
 	// (the borrow paths) were always unaffected.
 
-	test("pop a literal element", async () => {
-		const input = `
+	batch.test(
+		"pop a literal element",
+		`
 var List<string> xs = List<string>()
 xs.push("hello")
 xs.push("world")
@@ -420,23 +458,27 @@ const string a = xs.pop()
 const string b = xs.pop()
 Console.write(a)
 Console.write(b)
-`;
-		await build_and_check_output(input, "list_string_pop_literal", "worldhello");
-	});
+`,
+		"list_string_pop_literal",
+		"worldhello",
+	);
 
-	test("pop a heap-string variable pushed by value", async () => {
-		const input = `
+	batch.test(
+		"pop a heap-string variable pushed by value",
+		`
 var string h = "ab" + "cd"
 var List<string> xs = List<string>()
 xs.push(mv h)
 const string a = xs.pop()
 Console.write(a)
-`;
-		await build_and_check_output(input, "list_string_pop_heap", "abcd");
-	});
+`,
+		"list_string_pop_heap",
+		"abcd",
+	);
 
-	test("pop returned across a function boundary", async () => {
-		const input = `
+	batch.test(
+		"pop returned across a function boundary",
+		`
 func drain_last = (ref List<string> xs, out string) {
   return xs.pop()
 }
@@ -446,12 +488,14 @@ xs.push("two")
 const string r = drain_last(ref xs)
 Console.write(r)
 Console.write("\\{xs.length}")
-`;
-		await build_and_check_output(input, "list_string_pop_across", "two1");
-	});
+`,
+		"list_string_pop_across",
+		"two1",
+	);
 
-	test("set then pop", async () => {
-		const input = `
+	batch.test(
+		"set then pop",
+		`
 var List<string> xs = List<string>()
 xs.push("a")
 xs.push("b")
@@ -461,16 +505,18 @@ if i >= 0 && i < xs.length {
 }
 const string x = xs.pop()
 Console.write(x)
-`;
-		await build_and_check_output(input, "list_string_set_pop", "B");
-	});
+`,
+		"list_string_set_pop",
+		"B",
+	);
 
 	// Regression: a heap-string element (from concatenation) that stays in the
 	// list until it is destroyed must not leak. The slot owns an independent
 	// heap copy (store strdup's), freed by #destroy (per-slot free + slab).
 	// Previously #destroy freed only the slab, so the heap copy leaked.
-	test("heap concat elements destroyed with the list (no leak)", async () => {
-		const input = `
+	batch.test(
+		"heap concat elements destroyed with the list (no leak)",
+		`
 var List<string> xs = List<string>()
 xs.push("ab" + "cd")
 xs.push("ef" + "gh")
@@ -478,16 +524,18 @@ xs.push("ij" + "kl")
 for i of 0 .. xs.length {
   Console.write(xs.at(i))
 }
-`;
-		await build_and_check_output(input, "list_string_heap_destroy", "abcdefghijkl");
-	});
+`,
+		"list_string_heap_destroy",
+		"abcdefghijkl",
+	);
 
 	// Regression: a heap-string expression passed to `push` (a `mv T value`
 	// param) must not leak the original. The buffer strdup's its own copy and
 	// the caller retains + frees the original — ownership transfer of a string
 	// arg would orphan it. Covered by the leak detector on both backends.
-	test("heap concat pushed via expression (no leak)", async () => {
-		const input = `
+	batch.test(
+		"heap concat pushed via expression (no leak)",
+		`
 func fill = (ref List<string> xs) {
   xs.push("xx" + "yy")
   xs.push("zz" + "ww")
@@ -496,9 +544,10 @@ var List<string> xs = List<string>()
 fill(ref xs)
 const string a = xs.pop()
 Console.write(a)
-`;
-		await build_and_check_output(input, "list_string_heap_push_expr", "zzww");
-	});
+`,
+		"list_string_heap_push_expr",
+		"zzww",
+	);
 });
 
 describe("List<T> as a parameter / return type only", () => {
@@ -508,8 +557,9 @@ describe("List<T> as a parameter / return type only", () => {
 	// signature instead of `struct List_T`. Parameter/return/local-declaration
 	// types now materialize their monomorphized form at check time.
 
-	test("List<int> parameter type monomorphizes", async () => {
-		const input = `
+	batch.test(
+		"List<int> parameter type monomorphizes",
+		`
 func sum_list = (List<int> xs, out int) {
   var int total = 0
   var int i = 0
@@ -526,12 +576,14 @@ nums.push(20)
 nums.push(30)
 const int s = sum_list(nums)
 Console.write("\\{s}")
-`;
-		await build_and_check_output(input, "list_int_param_only", "60");
-	});
+`,
+		"list_int_param_only",
+		"60",
+	);
 
-	test("List<string> parameter type monomorphizes", async () => {
-		const input = `
+	batch.test(
+		"List<string> parameter type monomorphizes",
+		`
 func first_or = (List<string> xs, string fallback, out string) {
   if xs.length > 0 {
     const string t = xs.at(0)
@@ -545,12 +597,14 @@ names.push("alice")
 names.push("bob")
 const string r = first_or(names, "none")
 Console.write(r)
-`;
-		await build_and_check_output(input, "list_string_param_only", "alice");
-	});
+`,
+		"list_string_param_only",
+		"alice",
+	);
 
-	test("out List<int> return type monomorphizes", async () => {
-		const input = `
+	batch.test(
+		"out List<int> return type monomorphizes",
+		`
 func make_nums = (out List<int>) {
   var List<int> xs = List<int>()
   xs.push(7)
@@ -560,9 +614,10 @@ func make_nums = (out List<int>) {
 
 var List<int> r = make_nums()
 Console.write("\\{r.length}")
-`;
-		await build_and_check_output(input, "list_int_return_only", "2");
-	});
+`,
+		"list_int_return_only",
+		"2",
+	);
 });
 
 describe("List copy", () => {
@@ -575,8 +630,9 @@ describe("List copy", () => {
 	// (each list frees them on destroy — a double free); Nomen has no
 	// auto-clone.
 
-	test("int list copy is independent", async () => {
-		const input = `
+	batch.test(
+		"int list copy is independent",
+		`
 var List<int> a = List<int>()
 a.push(1)
 a.push(2)
@@ -591,12 +647,14 @@ for i of 0 .. a.length {
 for i of 0 .. b.length {
   Console.write("\\{b.at(i)}")
 }
-`;
-		await build_and_check_output(input, "list_copy_int", "33123124");
-	});
+`,
+		"list_copy_int",
+		"33123124",
+	);
 
-	test("string list copy deep-copies elements", async () => {
-		const input = `
+	batch.test(
+		"string list copy deep-copies elements",
+		`
 var List<string> a = List<string>()
 a.push("hello")
 a.push("world")
@@ -611,15 +669,15 @@ for i of 0 .. b.length {
 for i of 0 .. a.length {
   Console.write("\\{a.at(i)} ")
 }
-`;
-		await build_and_check_output(input, "list_copy_string", "hello world changed world ", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"list_copy_string",
+		"hello world changed world ",
+		{ js: true },
+	);
 
-	test("mv value struct list copy deep-copies elements", async () => {
-		const input = `
+	batch.test(
+		"mv value struct list copy deep-copies elements",
+		`
 mv struct Person {
   mv string name
   var int age
@@ -641,21 +699,15 @@ for i of 0 .. a.length {
   var Person p = a.at(i)
   Console.write("\\{p.name} ")
 }
-`;
-		await build_and_check_output(
-			input,
-			"list_copy_owning_struct",
-			"Alice Bob Alice Carol ",
-			false,
-			{
-				audit: true,
-				js: true,
-			},
-		);
-	});
+`,
+		"list_copy_owning_struct",
+		"Alice Bob Alice Carol ",
+		{ js: true },
+	);
 
-	test("copy of nullable and array elements copies each value", async () => {
-		const input = `
+	batch.test(
+		"copy of nullable and array elements copies each value",
+		`
 var a = List<string?>()
 a.push("x")
 a.push(null)
@@ -673,12 +725,11 @@ d.set(0, [9, 9, 9])
 for r of e {
   Console.write("\\{r.length}.")
 }
-`;
-		await build_and_check_output(input, "list_copy_wrapped", "x - y 2.1.", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"list_copy_wrapped",
+		"x - y 2.1.",
+		{ js: true },
+	);
 
 	test("copy of a List field (the mv-field escape hatch)", async () => {
 		// The ROADBLOCKS "Copying a `mv List` field out by value" scenario:
@@ -703,15 +754,17 @@ Console.write("\\{run.length} \\{g.items.length} \\{total}")
 		await build_and_check_output(input, "list_copy_field", "3 4 6");
 	});
 
-	test("copy of an empty list", async () => {
-		const input = `
+	batch.test(
+		"copy of an empty list",
+		`
 var List<int> a = List<int>()
 var List<int> b = a.copy()
 a.push(1)
 Console.write("\\{a.length} \\{b.length}")
-`;
-		await build_and_check_output(input, "list_copy_empty", "1 0");
-	});
+`,
+		"list_copy_empty",
+		"1 0",
+	);
 
 	test("List<class>.copy is rejected (would share instances)", () => {
 		const input = `
@@ -751,8 +804,9 @@ describe("List<T> as an explicit struct-field type", () => {
 	// transfer — a plain by-value pass would leave the caller's variable and
 	// the field co-mv the backing slab).
 
-	test("construct with mv — field reads back on both backends", async () => {
-		const input = `
+	batch.test(
+		"construct with mv — field reads back on both backends",
+		`
 mv struct Group {
   mv List<int> items
 }
@@ -765,12 +819,14 @@ for i of 0 .. g.items.length {
   total = total + g.items.at(i)
 }
 Console.write("\\{g.items.length} \\{total}")
-`;
-		await build_and_check_output(input, "list_field_mov_ctor", "2 3");
-	});
+`,
+		"list_field_mov_ctor",
+		"2 3",
+	);
 
-	test("construct with a fresh list argument (implicit mv)", async () => {
-		const input = `
+	batch.test(
+		"construct with a fresh list argument (implicit mv)",
+		`
 mv struct Group {
   mv List<int> items
 }
@@ -778,12 +834,14 @@ var Group g = Group(List<int>())
 g.items.push(7)
 g.items.push(8)
 Console.write("\\{g.items.length} \\{g.items.pop()}")
-`;
-		await build_and_check_output(input, "list_field_fresh_ctor", "2 8");
-	});
+`,
+		"list_field_fresh_ctor",
+		"2 8",
+	);
 
-	test("mv-declared field still works with mv", async () => {
-		const input = `
+	batch.test(
+		"mv-declared field still works with mv",
+		`
 mv struct Group {
   mv List<int> items
 }
@@ -791,12 +849,14 @@ var List<int> xs = List<int>()
 xs.push(5)
 var Group g = Group(mv xs)
 Console.write("\\{g.items.pop()}")
-`;
-		await build_and_check_output(input, "list_field_mov_field", "5");
-	});
+`,
+		"list_field_mov_field",
+		"5",
+	);
 
-	test("mv out of the field with swap revalidates it", async () => {
-		const input = `
+	batch.test(
+		"mv out of the field with swap revalidates it",
+		`
 mv struct Group {
   mv List<int> items = List<int>()
 }
@@ -806,9 +866,10 @@ g.items.push(2)
 var List<int> run = mv g.items swap List<int>()
 run.push(3)
 Console.write("\\{run.length} \\{g.items.length}")
-`;
-		await build_and_check_output(input, "list_field_mov_swap", "3 0");
-	});
+`,
+		"list_field_mov_swap",
+		"3 0",
+	);
 
 	test("nested generic instantiation compiles and runs", async () => {
 		// `Wrapper<List<int>>` — a generic instantiated with a generic type

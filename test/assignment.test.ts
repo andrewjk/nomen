@@ -2,30 +2,38 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("assignment");
 
 // BUILD
 describe("assignment build", () => {
-	test("assignment to var", async () => {
-		const input = `
+	batch.test(
+		"assignment to var",
+		`
 var int x
 x = 5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_to_var", "5");
-	});
+`,
+		"assign_to_var",
+		"5",
+	);
 
-	test("single assignment to const", async () => {
-		const input = `
+	batch.test(
+		"single assignment to const",
+		`
 const int x
 x = 5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_to_const", "5");
-	});
+`,
+		"assign_to_const",
+		"5",
+	);
 
-	test("conditional assignment to const", async () => {
-		const input = `
+	batch.test(
+		"conditional assignment to const",
+		`
 const int x
 if true {
   x = 5
@@ -33,12 +41,14 @@ if true {
   x = 10
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_conditional_const", "5");
-	});
+`,
+		"assign_conditional_const",
+		"5",
+	);
 
-	test("conditional assignment to const false branch", async () => {
-		const input = `
+	batch.test(
+		"conditional assignment to const false branch",
+		`
 const int x
 if false {
   x = 5
@@ -46,12 +56,14 @@ if false {
   x = 10
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_conditional_const_false", "10");
-	});
+`,
+		"assign_conditional_const_false",
+		"10",
+	);
 
-	test("assignment to local var copied from param", async () => {
-		const input = `
+	batch.test(
+		"assignment to local var copied from param",
+		`
 func add_five = (int x, out int) {
   var int y = x
   y = y + 5
@@ -59,70 +71,84 @@ func add_five = (int x, out int) {
 }
 const result = add_five(10)
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "assign_var_param", "15");
-	});
+`,
+		"assign_var_param",
+		"15",
+	);
 
-	test("assignment with addition", async () => {
-		const input = `
+	batch.test(
+		"assignment with addition",
+		`
 var x = 10
 x = x + 5
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_addition", "15");
-	});
+`,
+		"assign_addition",
+		"15",
+	);
 
-	test("assignment with subtraction", async () => {
-		const input = `
+	batch.test(
+		"assignment with subtraction",
+		`
 var x = 20
 x = x - 8
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_subtraction", "12");
-	});
+`,
+		"assign_subtraction",
+		"12",
+	);
 
-	test("assignment with multiplication", async () => {
-		const input = `
+	batch.test(
+		"assignment with multiplication",
+		`
 var x = 6
 x = x * 7
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_multiplication", "42");
-	});
+`,
+		"assign_multiplication",
+		"42",
+	);
 
-	test("reassign var multiple times", async () => {
-		const input = `
+	batch.test(
+		"reassign var multiple times",
+		`
 var x = 1
 x = 2
 x = 3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_multiple", "3");
-	});
+`,
+		"assign_multiple",
+		"3",
+	);
 
-	test("reassign var with expression from other var", async () => {
-		const input = `
+	batch.test(
+		"reassign var with expression from other var",
+		`
 var a = 10
 var b = 20
 a = b + a
 Console.write("\\{a}")
-`;
-		await build_and_check_output(input, "assign_expr_other_var", "30");
-	});
+`,
+		"assign_expr_other_var",
+		"30",
+	);
 
-	test("assignment in if block", async () => {
-		const input = `
+	batch.test(
+		"assignment in if block",
+		`
 var x = 5
 if true {
   x = 15
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_in_if", "15");
-	});
+`,
+		"assign_in_if",
+		"15",
+	);
 
-	test("assignment in else block", async () => {
-		const input = `
+	batch.test(
+		"assignment in else block",
+		`
 var x = 5
 if false {
   x = 15
@@ -130,30 +156,36 @@ if false {
   x = 25
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_in_else", "25");
-	});
+`,
+		"assign_in_else",
+		"25",
+	);
 
-	test("var string assignment", async () => {
-		const input = `
+	batch.test(
+		"var string assignment",
+		`
 var name = "hello"
 name = "world"
 Console.write("\\{name}")
-`;
-		await build_and_check_output(input, "assign_string", "world");
-	});
+`,
+		"assign_string",
+		"world",
+	);
 
-	test("assignment with negative value", async () => {
-		const input = `
+	batch.test(
+		"assignment with negative value",
+		`
 var x = 10
 x = -3
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_negative", "-3");
-	});
+`,
+		"assign_negative",
+		"-3",
+	);
 
-	test("const set in both branches then used", async () => {
-		const input = `
+	batch.test(
+		"const set in both branches then used",
+		`
 const int x
 if false {
   x = 100
@@ -161,9 +193,10 @@ if false {
   x = 200
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "assign_const_both_branches", "200");
-	});
+`,
+		"assign_const_both_branches",
+		"200",
+	);
 });
 
 // ERRORS

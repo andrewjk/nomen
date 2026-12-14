@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("many_params");
 
 // Regression tests for AAPCS64 stack-argument passing on the aarch64 backend.
 // The first 8 argument slots arrive in x0..x7; further slots arrive on the
@@ -11,18 +14,21 @@ import build_and_check_output from "./build_and_check_output";
 // failed to assemble. Both backends (`c` and `aarch64`) are exercised.
 
 describe("many params build", () => {
-	test("function with 9 params (one overflow)", async () => {
-		const input = `
+	batch.test(
+		"function with 9 params (one overflow)",
+		`
 func nine = (int a, int b, int c, int d, int e, int f, int g, int h, int i, out int) {
   return a + b + c + d + e + f + g + h + i
 }
 Console.write("\\{nine(1, 2, 3, 4, 5, 6, 7, 8, 9)}")
-`;
-		await build_and_check_output(input, "many_params_nine", "45");
-	});
+`,
+		"many_params_nine",
+		"45",
+	);
 
-	test("function with 12 params (four overflow)", async () => {
-		const input = `
+	batch.test(
+		"function with 12 params (four overflow)",
+		`
 func twelve = (
   int a, int b, int c, int d, int e, int f, int g, int h,
   int i, int j, int k, int l, out int
@@ -30,12 +36,14 @@ func twelve = (
   return a + b + c + d + e + f + g + h + i + j + k + l
 }
 Console.write("\\{twelve(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)}")
-`;
-		await build_and_check_output(input, "many_params_twelve", "12");
-	});
+`,
+		"many_params_twelve",
+		"12",
+	);
 
-	test("overflow arg is the discriminant (different per slot)", async () => {
-		const input = `
+	batch.test(
+		"overflow arg is the discriminant (different per slot)",
+		`
 func ten = (
   int a, int b, int c, int d, int e, int f, int g, int h,
   int ninth, int tenth, out int
@@ -43,12 +51,14 @@ func ten = (
   return ninth * 100 + tenth
 }
 Console.write("\\{ten(0, 0, 0, 0, 0, 0, 0, 0, 4, 2)}")
-`;
-		await build_and_check_output(input, "many_params_discriminant", "402");
-	});
+`,
+		"many_params_discriminant",
+		"402",
+	);
 
-	test("overflow args interleave with reads in the body", async () => {
-		const input = `
+	batch.test(
+		"overflow args interleave with reads in the body",
+		`
 func eleven = (
   int a, int b, int c, int d, int e, int f, int g, int h,
   int i, int j, int k, out int
@@ -58,12 +68,14 @@ func eleven = (
   return sum
 }
 Console.write("\\{eleven(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)}")
-`;
-		await build_and_check_output(input, "many_params_eleven_interleave", "66");
-	});
+`,
+		"many_params_eleven_interleave",
+		"66",
+	);
 
-	test("struct #init with more than 7 fields (params overflow past x0)", async () => {
-		const input = `
+	batch.test(
+		"struct #init with more than 7 fields (params overflow past x0)",
+		`
 struct Wide {
   var int a
   var int b
@@ -83,12 +95,14 @@ func sum_wide = (Wide w, out int) {
 
 var Wide x = Wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 Console.write("\\{sum_wide(x)}")
-`;
-		await build_and_check_output(input, "many_params_struct_init", "55");
-	});
+`,
+		"many_params_struct_init",
+		"55",
+	);
 
-	test("struct method with overflow params", async () => {
-		const input = `
+	batch.test(
+		"struct method with overflow params",
+		`
 struct S {
   var int base
 
@@ -99,12 +113,14 @@ struct S {
 
 var S s = S(100)
 Console.write("\\{s.nine(1, 2, 3, 4, 5, 6, 7, 8, 9)}")
-`;
-		await build_and_check_output(input, "many_params_struct_method", "145");
-	});
+`,
+		"many_params_struct_method",
+		"145",
+	);
 
-	test("nested call where inner call overflows", async () => {
-		const input = `
+	batch.test(
+		"nested call where inner call overflows",
+		`
 func ten = (
   int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, out int
 ) {
@@ -114,17 +130,19 @@ func caller = (out int) {
   return ten(10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
 }
 Console.write("\\{caller()}")
-`;
-		await build_and_check_output(input, "many_params_nested", "550");
-	});
+`,
+		"many_params_nested",
+		"550",
+	);
 
 	// Variadic-tuple calls pack the trailing `...T` args into a hidden
 	// (count, pointer) slot pair. With enough fixed params that pair (and the
 	// fixed params themselves) spill past the 8 register slots into the
 	// caller's outgoing stack area — the combination that was the last
 	// remaining AAPCS64 gap.
-	test("variadic call where the pointer slot overflows", async () => {
-		const input = `
+	batch.test(
+		"variadic call where the pointer slot overflows",
+		`
 func varsum7 = (int a, int b, int c, int d, int e, int f, int g, ...int nums, out int) {
   var int total = a + b + c + d + e + f + g
   var int i = 0
@@ -135,12 +153,14 @@ func varsum7 = (int a, int b, int c, int d, int e, int f, int g, ...int nums, ou
   return total
 }
 Console.write("\\{varsum7(1, 2, 3, 4, 5, 6, 7, 100, 200)}")
-`;
-		await build_and_check_output(input, "many_params_variadic_ptr_overflow", "328");
-	});
+`,
+		"many_params_variadic_ptr_overflow",
+		"328",
+	);
 
-	test("variadic call where both count and pointer overflow", async () => {
-		const input = `
+	batch.test(
+		"variadic call where both count and pointer overflow",
+		`
 func varsum8 = (
   int a, int b, int c, int d, int e, int f, int g, int h, ...int nums, out int
 ) {
@@ -153,12 +173,14 @@ func varsum8 = (
   return total
 }
 Console.write("\\{varsum8(1, 2, 3, 4, 5, 6, 7, 8, 1000, 2000, 3000)}")
-`;
-		await build_and_check_output(input, "many_params_variadic_count_ptr_overflow", "6036");
-	});
+`,
+		"many_params_variadic_count_ptr_overflow",
+		"6036",
+	);
 
-	test("variadic constructor #init with overflow (count/ptr past x7)", async () => {
-		const input = `
+	batch.test(
+		"variadic constructor #init with overflow (count/ptr past x7)",
+		`
 struct VSum {
   var int fixed_total
   var int var_count
@@ -175,9 +197,10 @@ struct VSum {
 
 var VSum v = VSum(1, 2, 3, 4, 5, 6, 7, 100, 200, 300)
 Console.write("\\{v.fixed_total}|\\{v.var_count}|\\{v.var_first}")
-`;
-		await build_and_check_output(input, "many_params_variadic_ctor_overflow", "28|3|100");
-	});
+`,
+		"many_params_variadic_ctor_overflow",
+		"28|3|100",
+	);
 
 	// The FOLLOWUP.md repro: 11 `ref int` params — 3 overflow slots. The
 	// callee prologue must spill each overflow ref slot (the &caller-storage

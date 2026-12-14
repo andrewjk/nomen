@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("constraints");
 
 const core = path.resolve(import.meta.dirname, "../core");
 
@@ -847,8 +849,9 @@ func collect = (string input, out string) {
 	// bypasses the inside-core trust carve-out — instead of provable-true
 	// (the shape surfaced by the compiled regex engine's table walks).
 	describe("guard-clause range refinement", () => {
-		test("clamp between guards re-establishes numeric bounds (was: provably false)", async () => {
-			const input = `
+		batch.test(
+			"clamp between guards re-establishes numeric bounds (was: provably false)",
+			`
 func probe = (out int) {
     var t = Buffer<int>()
     t.grow_int(8)
@@ -867,9 +870,10 @@ func probe = (out int) {
     return t.load_int(e)
 }
 Console.write("\\{probe()}\\n")
-`;
-			await build_and_check_output(input, "constraints_guard_refine_clamp", "55\n");
-		});
+`,
+			"constraints_guard_refine_clamp",
+			"55\n",
+		);
 
 		test("clamp + two-clause || guard verifies a load", () => {
 			const input = `

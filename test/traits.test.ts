@@ -8,8 +8,11 @@ import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_func
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_raw__c_trait_forward_declaration, { parse_raw } from "./parse_with_imports";
 import test_error from "./test_error";
+
+const batch = output_batch("traits");
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -17,8 +20,9 @@ afterAll(() => set_prune_functions_enabled(true));
 
 // BUILD
 describe("trait build", () => {
-	test("trait with struct field access", async () => {
-		const input = `
+	batch.test(
+		"trait with struct field access",
+		`
 trait Person {
   mv string name
 }
@@ -29,12 +33,14 @@ mv struct Frank: Person {
 
 const f = Frank()
 Console.write(f.name)
-`;
-		await build_and_check_output(input, "trait_field_access", "Frank");
-	});
+`,
+		"trait_field_access",
+		"Frank",
+	);
 
-	test("trait with struct method override", async () => {
-		const input = `
+	batch.test(
+		"trait with struct method override",
+		`
 trait Person {
   func greet = (self, out string) {
     return "hi"
@@ -49,12 +55,14 @@ mv struct Frank: Person {
 
 const f = Frank()
 Console.write(f.greet())
-`;
-		await build_and_check_output(input, "trait_method_override", "hello from Frank");
-	});
+`,
+		"trait_method_override",
+		"hello from Frank",
+	);
 
-	test("trait with default method implementation", async () => {
-		const input = `
+	batch.test(
+		"trait with default method implementation",
+		`
 trait Person {
   mv string name
   func greet = (self, out string) {
@@ -68,12 +76,14 @@ mv struct Frank: Person {
 
 const f = Frank()
 Console.write(f.greet())
-`;
-		await build_and_check_output(input, "trait_default_method", "hi");
-	});
+`,
+		"trait_default_method",
+		"hi",
+	);
 
-	test("trait with int field and default", async () => {
-		const input = `
+	batch.test(
+		"trait with int field and default",
+		`
 trait Counter {
   var int count = 0
 }
@@ -84,12 +94,14 @@ struct MyCounter: Counter {
 
 const c = MyCounter()
 Console.write("\\{c.count}")
-`;
-		await build_and_check_output(input, "trait_int_field", "5");
-	});
+`,
+		"trait_int_field",
+		"5",
+	);
 
-	test("struct with multiple traits", async () => {
-		const input = `
+	batch.test(
+		"struct with multiple traits",
+		`
 trait Greeter {
   func greet = (self, out string) {
     return "hi"
@@ -110,12 +122,14 @@ mv struct Frank: Greeter, Dancer {
 
 const f = Frank()
 Console.write("\\{f.greet()} \\{f.dance()}")
-`;
-		await build_and_check_output(input, "trait_multiple", "hello dance");
-	});
+`,
+		"trait_multiple",
+		"hello dance",
+	);
 
-	test("trait method using struct fields", async () => {
-		const input = `
+	batch.test(
+		"trait method using struct fields",
+		`
 trait Person {
   mv string name
   func greet = (self, out string) {
@@ -129,12 +143,14 @@ mv struct Frank: Person {
 
 const f = Frank()
 Console.write(f.greet())
-`;
-		await build_and_check_output(input, "trait_method_using_fields", "Frank");
-	});
+`,
+		"trait_method_using_fields",
+		"Frank",
+	);
 
-	test("trait with int field and method", async () => {
-		const input = `
+	batch.test(
+		"trait with int field and method",
+		`
 trait Counter {
   var int count
   func value = (self, out int) {
@@ -148,12 +164,14 @@ struct MyCounter: Counter {
 
 const c = MyCounter()
 Console.write("\\{c.value()}")
-`;
-		await build_and_check_output(input, "trait_int_field_method", "42");
-	});
+`,
+		"trait_int_field_method",
+		"42",
+	);
 
-	test("multiple struct instances from same trait", async () => {
-		const input = `
+	batch.test(
+		"multiple struct instances from same trait",
+		`
 trait Person {
   mv string name
 }
@@ -169,12 +187,14 @@ mv struct Bob: Person {
 const a = Alice()
 const b = Bob()
 Console.write("\\{a.name} \\{b.name}")
-`;
-		await build_and_check_output(input, "trait_multi_instances", "Alice Bob");
-	});
+`,
+		"trait_multi_instances",
+		"Alice Bob",
+	);
 
-	test("trait with multiple fields", async () => {
-		const input = `
+	batch.test(
+		"trait with multiple fields",
+		`
 trait Person {
   mv string name
   var int age
@@ -187,18 +207,21 @@ mv struct Frank: Person {
 
 const f = Frank()
 Console.write("\\{f.name} \\{f.age}")
-`;
-		await build_and_check_output(input, "trait_multi_fields", "Frank 30");
-	});
+`,
+		"trait_multi_fields",
+		"Frank 30",
+	);
 
-	test("empty trait", async () => {
-		const input = `
+	batch.test(
+		"empty trait",
+		`
 trait Empty {}
 
 struct Foo: Empty {}
-`;
-		await build_and_check_output(input, "trait_empty", "");
-	});
+`,
+		"trait_empty",
+		"",
+	);
 });
 
 test("trait struct in function", async () => {

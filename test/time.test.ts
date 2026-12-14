@@ -1,34 +1,41 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("time");
 
 describe("Time", () => {
-	test("Time.now_ms returns a positive value", async () => {
-		const input = `
+	batch.test(
+		"Time.now_ms returns a positive value",
+		`
 const uint64 t = Time.now_ms()
 if t > 0 {
 	Console.write("ok")
 } else {
 	Console.write("bad")
 }
-`;
-		await build_and_check_output(input, "time_now_ms", "ok");
-	});
+`,
+		"time_now_ms",
+		"ok",
+	);
 
-	test("Time.now_unix returns a positive value", async () => {
-		const input = `
+	batch.test(
+		"Time.now_unix returns a positive value",
+		`
 const uint64 t = Time.now_unix()
 if t > 0 {
 	Console.write("ok")
 } else {
 	Console.write("bad")
 }
-`;
-		await build_and_check_output(input, "time_now_unix", "ok");
-	});
+`,
+		"time_now_unix",
+		"ok",
+	);
 
-	test("Time.sleep_ms advances the clock", async () => {
-		const input = `
+	batch.test(
+		"Time.sleep_ms advances the clock",
+		`
 const uint64 before = Time.now_ms()
 Time.sleep_ms(60)
 const uint64 after = Time.now_ms()
@@ -37,7 +44,8 @@ if after > before {
 } else {
 	Console.write("nosleep")
 }
-`;
-		await build_and_check_output(input, "time_sleep", "slept");
-	});
+`,
+		"time_sleep",
+		"slept",
+	);
 });

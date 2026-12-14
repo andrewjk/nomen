@@ -1,7 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("flow_bounds");
 
 // Flow-sensitive bounds checking: when an enclosing if/while/for establishes
 // `j < list.length`, the compiler knows `list.at(j)` satisfies its
@@ -10,8 +13,9 @@ import parse_with_imports from "./parse_with_imports";
 // Reassignment of `j` invalidates the bound.
 
 describe("flow-sensitive bounds checking", () => {
-	test("list.at(j) inside while j < list.length compiles clean", async () => {
-		const input = `
+	batch.test(
+		"list.at(j) inside while j < list.length compiles clean",
+		`
 var List<int> list = List<int>()
 list.push(10)
 list.push(20)
@@ -23,12 +27,14 @@ while j < list.length {
 	j = j + 1
 }
 Console.write("\\{sum}\\n")
-`;
-		await build_and_check_output(input, "flow_while", "60\n");
-	});
+`,
+		"flow_while",
+		"60\n",
+	);
 
-	test("list.at(i) inside for i of 0..list.length compiles clean", async () => {
-		const input = `
+	batch.test(
+		"list.at(i) inside for i of 0..list.length compiles clean",
+		`
 var List<int> list = List<int>()
 list.push(1)
 list.push(2)
@@ -38,12 +44,14 @@ for i of 0 .. list.length {
 	product = product * list.at(i)
 }
 Console.write("\\{product}\\n")
-`;
-		await build_and_check_output(input, "flow_for", "6\n");
-	});
+`,
+		"flow_for",
+		"6\n",
+	);
 
-	test("if j < list.length guard allows list.at(j)", async () => {
-		const input = `
+	batch.test(
+		"if j < list.length guard allows list.at(j)",
+		`
 var List<int> list = List<int>()
 list.push(10)
 list.push(20)
@@ -52,12 +60,14 @@ if j < list.length {
 	var int x = list.at(j)
 	Console.write("\\{x}\\n")
 }
-`;
-		await build_and_check_output(input, "flow_if", "20\n");
-	});
+`,
+		"flow_if",
+		"20\n",
+	);
 
-	test("compound condition j >= 0 && j < list.length", async () => {
-		const input = `
+	batch.test(
+		"compound condition j >= 0 && j < list.length",
+		`
 var List<int> list = List<int>()
 list.push(10)
 list.push(20)
@@ -65,12 +75,14 @@ var int j = 1
 if j >= 0 && j < list.length {
 	Console.write("\\{list.at(j)}\\n")
 }
-`;
-		await build_and_check_output(input, "flow_compound", "20\n");
-	});
+`,
+		"flow_compound",
+		"20\n",
+	);
 
-	test("nested while loops with different containers", async () => {
-		const input = `
+	batch.test(
+		"nested while loops with different containers",
+		`
 var List<int> outer = List<int>()
 outer.push(0)
 outer.push(1)
@@ -87,9 +99,10 @@ while oi < outer.length {
 	oi = oi + 1
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "flow_nested", "010 020 110 120 \n");
-	});
+`,
+		"flow_nested",
+		"010 020 110 120 \n",
+	);
 });
 
 // Literal-on-left bounds: `if list.count > 0` establishes a lower bound on
@@ -153,8 +166,9 @@ if y > 0 {
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("bounds propagate through reassignment in a loop", async () => {
-		const input = `
+	batch.test(
+		"bounds propagate through reassignment in a loop",
+		`
 var List<int> list = List<int>()
 list.push(10)
 list.push(20)
@@ -165,9 +179,10 @@ while j < list.length {
 	Console.write("\\{list.at(k)}\\n")
 	j = j + 1
 }
-`;
-		await build_and_check_output(input, "flow_var_to_var", "10\n20\n30\n");
-	});
+`,
+		"flow_var_to_var",
+		"10\n20\n30\n",
+	);
 });
 
 // Return-contract propagation: a method whose return type carries a contract
@@ -177,8 +192,9 @@ while j < list.length {
 // verifies without a runtime guard.
 
 describe("return-contract propagation", () => {
-	test("return contract binds the LHS variable", async () => {
-		const input = `
+	batch.test(
+		"return contract binds the LHS variable",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(10)
 g.add_node(20)
@@ -187,12 +203,14 @@ var int e = g.edges_of(0)
 var int target = g.edge_target(e)
 var int v = g.at(target)
 Console.write("\\{v}\\n")
-`;
-		await build_and_check_output(input, "rc_lhs", "20\n");
-	});
+`,
+		"rc_lhs",
+		"20\n",
+	);
 
-	test("return contract propagates through a nested call argument", async () => {
-		const input = `
+	batch.test(
+		"return contract propagates through a nested call argument",
+		`
 var Graph<int> g = Graph<int>()
 g.add_node(10)
 g.add_node(20)
@@ -200,9 +218,10 @@ g.add_edge(0, 1)
 var int e = g.edges_of(0)
 var int v = g.at(g.edge_target(e))
 Console.write("\\{v}\\n")
-`;
-		await build_and_check_output(input, "rc_nested", "20\n");
-	});
+`,
+		"rc_nested",
+		"20\n",
+	);
 
 	test("return contract with == pins an exact value (both bounds)", async () => {
 		// `zero` declares `out int: out == 0`. Propagated as an inclusive
@@ -261,16 +280,18 @@ Console.write("\\{v}\\n")
 // bounds to the parent for a no-else fall-through `if`.
 
 describe("non-negative container size", () => {
-	test("Array.with(0, list.length) verifies count >= 0", async () => {
-		const input = `
+	batch.test(
+		"Array.with(0, list.length) verifies count >= 0",
+		`
 var List<int> xs = List<int>()
 xs.push(1)
 xs.push(2)
 var Array<int> a = Array<int>.with(0, xs.length)
 Console.write("\\{a.length}")
-`;
-		await build_and_check_output(input, "nonneg_with_list_length", "2");
-	});
+`,
+		"nonneg_with_list_length",
+		"2",
+	);
 
 	test("Array.with(0, runtime string.length) verifies count >= 0", () => {
 		const input = `
@@ -284,16 +305,18 @@ Console.write("\\{z.length}")
 		expect(parsed.errors).toEqual([]);
 	});
 
-	test("var int e = text.length; slice(0, e) verifies end bounds", async () => {
-		const input = `
+	batch.test(
+		"var int e = text.length; slice(0, e) verifies end bounds",
+		`
 var string text = "hello"
 var int e = 100
 e = text.length
 var view string v = text.slice(0, e)
 Console.write("\\{v.length}")
-`;
-		await build_and_check_output(input, "nonneg_assign_then_slice", "5");
-	});
+`,
+		"nonneg_assign_then_slice",
+		"5",
+	);
 
 	test("clamp guard establishes e <= text.length for slice", async () => {
 		// The headline ROADBLOCKS case. `if e > text.length { e = text.length }`
@@ -313,8 +336,9 @@ Console.write("\\{v.length}")
 		await build_and_check_output(input, "nonneg_clamp_guard", "11");
 	});
 
-	test("clamp guard with literal 0 start also verifies", async () => {
-		const input = `
+	batch.test(
+		"clamp guard with literal 0 start also verifies",
+		`
 var string text = "hello world"
 var int e = 100
 if e > text.length {
@@ -322,9 +346,10 @@ if e > text.length {
 }
 var view string v = text.slice(0, e)
 Console.write(v.to_string())
-`;
-		await build_and_check_output(input, "nonneg_clamp_guard_lit0", "hello world");
-	});
+`,
+		"nonneg_clamp_guard_lit0",
+		"hello world",
+	);
 
 	test("Array.with(0, n) where n aliases list.length", () => {
 		// Variable-to-alias propagation: `var int n = list.length` records

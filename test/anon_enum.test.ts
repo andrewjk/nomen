@@ -1,12 +1,15 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("anon_enum");
+
 describe("anonymous enums", () => {
-	test("declaration, shorthand and match", async () => {
-		const input = `
+	batch.test(
+		"declaration, shorthand and match",
+		`
 func parse_age = (string s, out [.ok(int), .error(string)]) {
     return .ok(42)
 }
@@ -23,12 +26,14 @@ match r2 {
     case .ok(code) -> Console.write("\\{code}\\n")
     case .error -> Console.write("err\\n")
 }
-`;
-		await build_and_check_output(input, "anon_enum_basic", "ok 7\n42\n");
-	});
+`,
+		"anon_enum_basic",
+		"ok 7\n42\n",
+	);
 
-	test("case order is irrelevant to identity", async () => {
-		const input = `
+	batch.test(
+		"case order is irrelevant to identity",
+		`
 func make = (out [.error, .ok(int)]) {
     return .ok(9)
 }
@@ -44,12 +49,14 @@ match b {
     case .ok(n) -> Console.write("ok\\{n}\\n")
     case .error -> Console.write("e\\n")
 }
-`;
-		await build_and_check_output(input, "anon_enum_order", "a=1\nok3\n");
-	});
+`,
+		"anon_enum_order",
+		"a=1\nok3\n",
+	);
 
-	test("as parameter type with payload match", async () => {
-		const input = `
+	batch.test(
+		"as parameter type with payload match",
+		`
 func describe = ([.some(int), .none] opt, out string) {
     return match opt {
         case .some(v) -> "some"
@@ -61,9 +68,10 @@ Console.write(describe(.some(5)))
 Console.write("\\n")
 Console.write(describe(.none))
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "anon_enum_param", "some\nnone\n");
-	});
+`,
+		"anon_enum_param",
+		"some\nnone\n",
+	);
 
 	test("errors: shorthand without type hint", () => {
 		const input = `
@@ -124,8 +132,9 @@ var [.ok(int), .error(NoSuchType)] r = .error
 });
 
 describe("generic enums", () => {
-	test("core Result shorthand", async () => {
-		const input = `
+	batch.test(
+		"core Result shorthand",
+		`
 func parse_age = (string s, out Result<int, string>) {
     return .fail("not a number")
 }
@@ -135,12 +144,14 @@ match result {
     case .ok(age) -> Console.write("\\{age}\\n")
     case .fail(msg) -> Console.write("error: \\{msg}\\n")
 }
-`;
-		await build_and_check_output(input, "generic_enum_result", "error: not a number\n");
-	});
+`,
+		"generic_enum_result",
+		"error: not a number\n",
+	);
 
-	test("core Option with full form construction", async () => {
-		const input = `
+	batch.test(
+		"core Option with full form construction",
+		`
 func find = (int[] xs, out Option<int>) {
     for x of xs {
         if x % 2 == 0 {
@@ -160,12 +171,14 @@ match found {
     case .some(v) -> Console.write("\\{v}\\n")
     case .none -> Console.write("none\\n")
 }
-`;
-		await build_and_check_output(input, "generic_enum_option", "some 4\n10\n");
-	});
+`,
+		"generic_enum_option",
+		"some 4\n10\n",
+	);
 
-	test("two monomorphizations of the same generic enum", async () => {
-		const input = `
+	batch.test(
+		"two monomorphizations of the same generic enum",
+		`
 var Result<int, string> ri = .ok(1)
 var Result<bool, int> rb = .fail(3)
 match ri {
@@ -176,9 +189,10 @@ match rb {
     case .ok(b) -> Console.write("ok\\n")
     case .fail(c) -> Console.write("e\\{c}\\n")
 }
-`;
-		await build_and_check_output(input, "generic_enum_two_monos", "i1\ne3\n");
-	});
+`,
+		"generic_enum_two_monos",
+		"i1\ne3\n",
+	);
 
 	test("errors: generic enum without type arguments", () => {
 		const input = `

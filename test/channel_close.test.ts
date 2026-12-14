@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("channel_close");
 
 // Channel.close() and the `T ! ChannelError` receive: queued messages still
 // arrive after a close, then receive reports `.closed`; a close wakes every
@@ -9,8 +12,9 @@ import { compile_module } from "./spec/_helpers.ts";
 // channel aborts.
 
 describe("Channel close", () => {
-	test("receive drains the queue, then reports closed", async () => {
-		const input = `
+	batch.test(
+		"receive drains the queue, then reports closed",
+		`
 var ch = Channel<int>()
 ch.send(1)
 ch.send(2)
@@ -30,9 +34,11 @@ while !done {
 	}
 }
 Console.write_line("total: \\{total}")
-`;
-		await build_and_check_output(input, "channel_close_drain", "total: 3\n", false, { js: true });
-	});
+`,
+		"channel_close_drain",
+		"total: 3\n",
+		{ js: true },
+	);
 
 	test("close wakes a coroutine parked on an empty channel", async () => {
 		const input = `import System
@@ -92,8 +98,9 @@ pub func main = () {
 		await build_and_check_output(input, "channel_close_wakes_thread", "total: 42\n", true);
 	});
 
-	test("a struct payload comes out of a Result receive whole", async () => {
-		const input = `
+	batch.test(
+		"a struct payload comes out of a Result receive whole",
+		`
 struct Point {
 	var int x
 	var int y
@@ -105,9 +112,11 @@ ch.close()
 const p = ch.receive() !! Point(0, 0)
 const q = ch.receive() !! Point(9, 9)
 Console.write_line("\\{p.x} \\{p.y} \\{q.x} \\{q.y}")
-`;
-		await build_and_check_output(input, "channel_close_struct", "3 4 9 9\n", false, { js: true });
-	});
+`,
+		"channel_close_struct",
+		"3 4 9 9\n",
+		{ js: true },
+	);
 
 	test("sending on a closed channel aborts with an explanation", async () => {
 		const input = `import System
@@ -158,8 +167,9 @@ pub func main = () {
 		await build_and_check_output(input, "channel_for_of_drain", "m0 m1 m2 \n", true);
 	});
 
-	test("for-of over a channel takes break, continue and an update clause", async () => {
-		const input = `
+	batch.test(
+		"for-of over a channel takes break, continue and an update clause",
+		`
 var ch = Channel<int>()
 for i of 1..8 {
 	ch.send(i)
@@ -178,12 +188,15 @@ for v of ch; seen += 1 {
 }
 const rest = ch.receive() !! -1
 Console.write_line("\\{total} \\{seen} \\{rest}")
-`;
-		await build_and_check_output(input, "channel_for_of_break", "8 4 6\n", false, { js: true });
-	});
+`,
+		"channel_for_of_break",
+		"8 4 6\n",
+		{ js: true },
+	);
 
-	test("for-of over a nullable channel binds the nullable", async () => {
-		const input = `
+	batch.test(
+		"for-of over a nullable channel binds the nullable",
+		`
 var ch = Channel<int?>()
 ch.send(4)
 ch.send(null)
@@ -198,9 +211,10 @@ for v of ch {
 	}
 }
 Console.write_line("\\{total} \\{nulls}")
-`;
-		await build_and_check_output(input, "channel_for_of_nullable", "10 1\n", false);
-	});
+`,
+		"channel_for_of_nullable",
+		"10 1\n",
+	);
 
 	test("for-of over a channel refuses ref and a call", () => {
 		const prelude = `func make = (out Channel<int>) {

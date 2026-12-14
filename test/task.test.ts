@@ -1,14 +1,18 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("task");
 
 // Task + spawn tests — run on both C and aarch64 backends. Each runtime test
 // loops over both architectures to ensure parity. See ASYNC.md for the design.
 
 describe("Task runtime", () => {
-	test("spawn and wait", async () => {
-		const input = `
+	batch.test(
+		"spawn and wait",
+		`
 func work = (uint64 arg) {
 	Console.write_line("hello from task")
 }
@@ -16,12 +20,14 @@ func work = (uint64 arg) {
 var t = Thread(work(0)).start()
 t.wait()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "spawn_and_wait", "hello from task\ndone\n");
-	});
+`,
+		"spawn_and_wait",
+		"hello from task\ndone\n",
+	);
 
-	test("spawn passes arg", async () => {
-		const input = `
+	batch.test(
+		"spawn passes arg",
+		`
 func work = (uint64 arg) {
 	if arg == 42 {
 		Console.write_line("got it")
@@ -32,9 +38,10 @@ func work = (uint64 arg) {
 
 var t = Thread(work(42)).start()
 t.wait()
-`;
-		await build_and_check_output(input, "spawn_passes_arg", "got it\n");
-	});
+`,
+		"spawn_passes_arg",
+		"got it\n",
+	);
 
 	test("two tasks both run", async () => {
 		// Two-phase: t2 starts only after t1's join, so the print order is
@@ -94,8 +101,9 @@ pub struct Runner<T> {
 });
 
 describe("spawn keyword", () => {
-	test("spawn fires and forgets", async () => {
-		const input = `
+	batch.test(
+		"spawn fires and forgets",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
@@ -107,12 +115,14 @@ var int i = 0
 while i < 1000000 {
 	i = i + 1
 }
-`;
-		await build_and_check_output(input, "spawn_fire_forget", "from background\n");
-	});
+`,
+		"spawn_fire_forget",
+		"from background\n",
+	);
 
-	test("spawn with string arg", async () => {
-		const input = `
+	batch.test(
+		"spawn with string arg",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("ok")
 }
@@ -122,12 +132,14 @@ var int i = 0
 while i < 1000000 {
 	i = i + 1
 }
-`;
-		await build_and_check_output(input, "spawn_with_arg", "ok\n");
-	});
+`,
+		"spawn_with_arg",
+		"ok\n",
+	);
 
-	test("spawn returns Task that can be waited on", async () => {
-		const input = `
+	batch.test(
+		"spawn returns Task that can be waited on",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("from task")
 }
@@ -135,12 +147,14 @@ func bg = (uint64 arg) {
 var t = Thread(bg(0)).start()
 t.wait()
 Console.write_line("after wait")
-`;
-		await build_and_check_output(input, "spawn_returns_task", "from task\nafter wait\n");
-	});
+`,
+		"spawn_returns_task",
+		"from task\nafter wait\n",
+	);
 
-	test("spawn result_uint64 returns function's return value", async () => {
-		const input = `
+	batch.test(
+		"spawn result_uint64 returns function's return value",
+		`
 func compute = (uint64 n) => n + 1
 
 var t = Thread(compute(41)).start()
@@ -150,12 +164,14 @@ if r == 42 {
 } else {
 	Console.write_line("wrong")
 }
-`;
-		await build_and_check_output(input, "spawn_result_value", "correct\n");
-	});
+`,
+		"spawn_result_value",
+		"correct\n",
+	);
 
-	test("Task.cancel() sets the flag; current_cancelled observes it", async () => {
-		const input = `
+	batch.test(
+		"Task.cancel() sets the flag; current_cancelled observes it",
+		`
 func long_running = (uint64 arg) {
 	var int i = 0
 	while i < 1000000000 {
@@ -171,12 +187,14 @@ func long_running = (uint64 arg) {
 var t = Thread(long_running(0)).start()
 t.cancel()
 t.wait()
-`;
-		await build_and_check_output(input, "spawn_cancel", "cancelled\n");
-	});
+`,
+		"spawn_cancel",
+		"cancelled\n",
+	);
 
-	test("async timeout cancels long-running task", async () => {
-		const input = `
+	batch.test(
+		"async timeout cancels long-running task",
+		`
 func busy = (uint64 arg) {
 	var int i = 0
 	// Long enough that the 50ms deadline always fires first (the timeout
@@ -194,9 +212,10 @@ func busy = (uint64 arg) {
 async(timeout = 50) {
 	Thread(busy(0)).start()
 }
-`;
-		await build_and_check_output(input, "async_timeout", "cancelled\n");
-	});
+`,
+		"async_timeout",
+		"cancelled\n",
+	);
 
 	test("worker pool handles more tasks than workers", async () => {
 		const input = `
@@ -377,19 +396,22 @@ pub func main = () {
 		await build_and_check_output(input, "pool_nested_spawn", "no deadlock\n", true);
 	});
 
-	test("fire-and-forget tasks are joined at process exit", async () => {
-		const input = `
+	batch.test(
+		"fire-and-forget tasks are joined at process exit",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
 
 Thread(bg(0)).start()
-`;
-		await build_and_check_output(input, "pool_joined_at_exit", "from background\n");
-	});
+`,
+		"pool_joined_at_exit",
+		"from background\n",
+	);
 
-	test("Task.shutdown_pool joins outstanding tasks explicitly", async () => {
-		const input = `
+	batch.test(
+		"Task.shutdown_pool joins outstanding tasks explicitly",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
@@ -397,19 +419,16 @@ func bg = (uint64 arg) {
 Thread(bg(0)).start()
 Task.shutdown_pool()
 Console.write_line("after shutdown")
-`;
-		await build_and_check_output(
-			input,
-			"pool_explicit_shutdown",
-			"from background\nafter shutdown\n",
-			false,
-		);
-	});
+`,
+		"pool_explicit_shutdown",
+		"from background\nafter shutdown\n",
+	);
 });
 
 describe("async nursery", () => {
-	test("async block waits for spawned tasks", async () => {
-		const input = `
+	batch.test(
+		"async block waits for spawned tasks",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
@@ -419,17 +438,14 @@ async {
 }
 
 Console.write_line("after block")
-`;
-		await build_and_check_output(
-			input,
-			"async_nursery_waits",
-			"from background\nafter block\n",
-			false,
-		);
-	});
+`,
+		"async_nursery_waits",
+		"from background\nafter block\n",
+	);
 
-	test("async block joins multiple spawns", async () => {
-		const input = `
+	batch.test(
+		"async block joins multiple spawns",
+		`
 func bg = (uint64 n) {
 	if n == 0 {
 		Console.write_line("zero")
@@ -444,12 +460,14 @@ async {
 }
 
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "async_nursery_multiple", "");
-	});
+`,
+		"async_nursery_multiple",
+		"",
+	);
 
-	test("spawn inside a nursery returns a usable Task", async () => {
-		const input = `
+	batch.test(
+		"spawn inside a nursery returns a usable Task",
+		`
 func compute = (uint64 n) => n + 1
 
 async {
@@ -461,12 +479,14 @@ async {
 		Console.write_line("wrong")
 	}
 }
-`;
-		await build_and_check_output(input, "async_spawn_usable_task", "usable\n");
-	});
+`,
+		"async_spawn_usable_task",
+		"usable\n",
+	);
 
-	test("nursery join after an explicit wait is a no-op", async () => {
-		const input = `
+	batch.test(
+		"nursery join after an explicit wait is a no-op",
+		`
 func bg = (uint64 arg) {
 	Console.write_line("ran")
 }
@@ -478,14 +498,16 @@ async {
 }
 
 Console.write_line("after")
-`;
-		await build_and_check_output(input, "async_join_after_wait", "ran\nwaited\nafter\n", false);
-	});
+`,
+		"async_join_after_wait",
+		"ran\nwaited\nafter\n",
+	);
 });
 
 describe("nursery escape hatch", () => {
-	test("passed nursery spawns tasks joined by the enclosing async block", async () => {
-		const input = `
+	batch.test(
+		"passed nursery spawns tasks joined by the enclosing async block",
+		`
 func worker = (uint64 id) {
 	Console.write_line("from task")
 }
@@ -500,17 +522,14 @@ async pool {
 }
 
 Console.write_line("after block")
-`;
-		await build_and_check_output(
-			input,
-			"nursery_escape",
-			"from task\nfrom task\nafter block\n",
-			false,
-		);
-	});
+`,
+		"nursery_escape",
+		"from task\nfrom task\nafter block\n",
+	);
 
-	test("nursery.spawn yields a usable Task", async () => {
-		const input = `
+	batch.test(
+		"nursery.spawn yields a usable Task",
+		`
 func compute = (uint64 n) => n + 1
 
 func spawn_one = (uint64 n, ref Nursery pool) {
@@ -524,12 +543,14 @@ func spawn_one = (uint64 n, ref Nursery pool) {
 async pool {
 	spawn_one(41, ref pool)
 }
-`;
-		await build_and_check_output(input, "nursery_spawn_task", "got\n", false);
-	});
+`,
+		"nursery_spawn_task",
+		"got\n",
+	);
 
-	test("nursery.spawn used directly in async block", async () => {
-		const input = `
+	batch.test(
+		"nursery.spawn used directly in async block",
+		`
 func worker = (uint64 id) {
 	Console.write_line("direct")
 }
@@ -537,12 +558,14 @@ func worker = (uint64 id) {
 async pool {
 	pool.start(Thread(worker(0)))
 }
-`;
-		await build_and_check_output(input, "nursery_direct", "direct\n", false);
-	});
+`,
+		"nursery_direct",
+		"direct\n",
+	);
 
-	test("passed nursery interops with bare spawn in the same block", async () => {
-		const input = `
+	batch.test(
+		"passed nursery interops with bare spawn in the same block",
+		`
 func worker = (uint64 id) {
 	Console.write_line("ran")
 }
@@ -555,12 +578,14 @@ async pool {
 	Thread(worker(1)).start()
 	spawn_via_ref(ref pool)
 }
-`;
-		await build_and_check_output(input, "nursery_mixed", "", false);
-	});
+`,
+		"nursery_mixed",
+		"",
+	);
 
-	test("named nursery with config compiles and runs", async () => {
-		const input = `
+	batch.test(
+		"named nursery with config compiles and runs",
+		`
 func work = (uint64 arg) {
 	Console.write_line("ran")
 }
@@ -568,9 +593,10 @@ func work = (uint64 arg) {
 async pool = Nursery(timeout = 1000) {
 	Thread(work(0)).start()
 }
-`;
-		await build_and_check_output(input, "nursery_config", "ran\n", false);
-	});
+`,
+		"nursery_config",
+		"ran\n",
+	);
 });
 
 describe("async race mode", () => {
@@ -648,20 +674,23 @@ pub func main = () {
 		await build_and_check_output(input, "async_race_timeout", "ok\n", true);
 	});
 
-	test("async(mode = race) with no tasks is a no-op", async () => {
-		const input = `
+	batch.test(
+		"async(mode = race) with no tasks is a no-op",
+		`
 async(mode = race) {
 }
 
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "async_race_empty", "done\n", false);
-	});
+`,
+		"async_race_empty",
+		"done\n",
+	);
 });
 
 describe("Mutex", () => {
-	test("Mutex can be shared between spawned tasks", async () => {
-		const input = `
+	batch.test(
+		"Mutex can be shared between spawned tasks",
+		`
 func worker = (Mutex mu) {
 	mu.lock()
 	Console.write_line("in critical section")
@@ -674,24 +703,28 @@ async {
 	Thread(worker(mu)).start()
 	Thread(worker(mu)).start()
 }
-`;
-		await build_and_check_output(input, "mutex_shared_spawn", "", false);
-	});
+`,
+		"mutex_shared_spawn",
+		"",
+	);
 
-	test("Mutex lock/unlock smoke test", async () => {
-		const input = `
+	batch.test(
+		"Mutex lock/unlock smoke test",
+		`
 var Mutex mu = Mutex()
 mu.lock()
 mu.unlock()
 Console.write_line("ok")
-`;
-		await build_and_check_output(input, "mutex_smoke", "ok\n", false);
-	});
+`,
+		"mutex_smoke",
+		"ok\n",
+	);
 });
 
 describe("Channel", () => {
-	test("Channel passes values between tasks", async () => {
-		const input = `
+	batch.test(
+		"Channel passes values between tasks",
+		`
 func producer = (Channel<uint64> ch) {
 	ch.send(101)
 	ch.send(202)
@@ -715,22 +748,25 @@ if v2 == 202 {
 } else {
 	Console.write_line("wrong")
 }
-`;
-		await build_and_check_output(input, "channel_passes_values", "first\nsecond\n", false);
-	});
+`,
+		"channel_passes_values",
+		"first\nsecond\n",
+	);
 });
 
 describe("fat string payloads", () => {
-	test("spawn of a string-returning function; result moves the string out", async () => {
-		const input = `
+	batch.test(
+		"spawn of a string-returning function; result moves the string out",
+		`
 func greet = (uint64 n) => "hello " + "world"
 
 var t = Thread(greet(0)).start()
 var string s = t.result() !! ""
 Console.write_line(s)
-`;
-		await build_and_check_output(input, "spawn_string_result", "hello world\n", false);
-	});
+`,
+		"spawn_string_result",
+		"hello world\n",
+	);
 
 	test("spawn of a literal-returning function; result is an owned copy", async () => {
 		// aarch64: a literal-only return is rodata — the result() transfer
@@ -747,19 +783,22 @@ if s.length == 5 {
 		await build_and_check_output(input, "spawn_literal_result", "literal ok\n", false);
 	});
 
-	test("unconsumed string result is freed by Task destroy (no leak)", async () => {
-		const input = `
+	batch.test(
+		"unconsumed string result is freed by Task destroy (no leak)",
+		`
 func greet = (uint64 n) => "hello " + "world"
 
 var t = Thread(greet(0)).start()
 t.wait()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "spawn_string_unconsumed", "done\n", false);
-	});
+`,
+		"spawn_string_unconsumed",
+		"done\n",
+	);
 
-	test("spawn with a fat string argument", async () => {
-		const input = `
+	batch.test(
+		"spawn with a fat string argument",
+		`
 func shout = (string s) {
 	if s.length == 8 {
 		Console.write_line("len ok")
@@ -769,12 +808,14 @@ func shout = (string s) {
 
 var t = Thread(shout("heap " + "arg")).start()
 t.wait()
-`;
-		await build_and_check_output(input, "spawn_string_arg", "len ok\nheap arg\n", false);
-	});
+`,
+		"spawn_string_arg",
+		"len ok\nheap arg\n",
+	);
 
-	test("nursery pool.spawn of a string-returning function", async () => {
-		const input = `
+	batch.test(
+		"nursery pool.spawn of a string-returning function",
+		`
 func greet = (uint64 n) => "from pool"
 
 func spawn_one = (ref Nursery pool) {
@@ -786,12 +827,14 @@ func spawn_one = (ref Nursery pool) {
 async pool {
 	spawn_one(ref pool)
 }
-`;
-		await build_and_check_output(input, "nursery_string_result", "from pool\n", false);
-	});
+`,
+		"nursery_string_result",
+		"from pool\n",
+	);
 
-	test("scalar result still moves out intact", async () => {
-		const input = `
+	batch.test(
+		"scalar result still moves out intact",
+		`
 func compute = (uint64 n) => n + 1
 
 var t = Thread(compute(41)).start()
@@ -799,12 +842,14 @@ var uint64 r = t.result() !! 0
 if r == 42 {
 	Console.write_line("scalar ok")
 }
-`;
-		await build_and_check_output(input, "spawn_scalar_result", "scalar ok\n", false);
-	});
+`,
+		"spawn_scalar_result",
+		"scalar ok\n",
+	);
 
-	test("Channel.send_string / receive_string carries the fat pair intact", async () => {
-		const input = `
+	batch.test(
+		"Channel.send_string / receive_string carries the fat pair intact",
+		`
 func producer = (Channel<string> ch) {
 	ch.send("hello")
 	ch.send("wor" + "ld")
@@ -823,9 +868,10 @@ if a.length == 5 {
 }
 Console.write_line(a)
 Console.write_line(b)
-`;
-		await build_and_check_output(input, "channel_string_payload", "len ok\nhello\nworld\n", false);
-	});
+`,
+		"channel_string_payload",
+		"len ok\nhello\nworld\n",
+	);
 
 	test("Channel string payload survives the sender's scope exit", async () => {
 		// The payload moves into the node, so the producer's scope exit
@@ -848,8 +894,9 @@ Console.write_line(s)
 		await build_and_check_output(input, "channel_outlive", "temp value\n", false);
 	});
 
-	test("unreceived string message is freed by Channel destroy (no leak)", async () => {
-		const input = `
+	batch.test(
+		"unreceived string message is freed by Channel destroy (no leak)",
+		`
 func producer = (Channel<string> ch) {
 	ch.send("never received")
 }
@@ -861,9 +908,10 @@ async {
 }
 
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "channel_string_unreceived", "done\n", false);
-	});
+`,
+		"channel_string_unreceived",
+		"done\n",
+	);
 
 	test("unreceived uint64 message is not freed as a pointer by Channel destroy", async () => {
 		// A queued send(uint64) stores the raw number in the node; #destroy's
@@ -884,8 +932,9 @@ Console.write_line("done")
 		await build_and_check_output(input, "channel_uint64_unreceived", "done\n", false);
 	});
 
-	test("Channels of different element types side by side", async () => {
-		const input = `
+	batch.test(
+		"Channels of different element types side by side",
+		`
 func producer = (Channel<uint64> nums, Channel<string> names) {
 	nums.send(7)
 	names.send("seven")
@@ -904,9 +953,10 @@ if n == 7 {
 	Console.write_line("num ok")
 }
 Console.write_line(s)
-`;
-		await build_and_check_output(input, "channel_mixed", "num ok\nseven\n", false);
-	});
+`,
+		"channel_mixed",
+		"num ok\nseven\n",
+	);
 });
 
 describe("Sendable enforcement", () => {
@@ -1031,8 +1081,9 @@ Console.write_line("done")
 		);
 	});
 
-	test("a consumed handle's second result() observes the zero", async () => {
-		const input = `
+	batch.test(
+		"a consumed handle's second result() observes the zero",
+		`
 func compute = (uint64 n, out uint64) {
 	return n + 1
 }
@@ -1043,14 +1094,16 @@ var uint64 second = h.result() !! 0
 if first == 42 && second == 0 {
 	Console.write_line("consumed once")
 }
-`;
-		await build_and_check_output(input, "task_result_consumed_twice", "consumed once\n");
-	});
+`,
+		"task_result_consumed_twice",
+		"consumed once\n",
+	);
 });
 
 describe("Task.is_done", () => {
-	test("is_done flips to true once a running task completes", async () => {
-		const input = `
+	batch.test(
+		"is_done flips to true once a running task completes",
+		`
 func slow = (uint64 ms, out uint64) {
 	Time.sleep_ms(ms)
 	return 42
@@ -1071,7 +1124,8 @@ if t.is_done() {
 } else {
 	Console.write_line("still running")
 }
-`;
-		await build_and_check_output(input, "task_is_done", "done: 42\n", false);
-	});
+`,
+		"task_is_done",
+		"done: 42\n",
+	);
 });

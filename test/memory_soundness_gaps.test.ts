@@ -1,7 +1,10 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("memory_soundness_gaps");
 
 // Borrowed class references (from a field access, an intermediate variable, or
 // a function return) are now lifetime-checked: a borrow defaults to staying in
@@ -132,17 +135,19 @@ Console.write("\\{b.v}\\n")
 // does not free the live instance each iteration.
 
 describe("deferred reclamation across owner reassignment", () => {
-	test("extracted instance stays valid across owner reassignment", async () => {
-		const input = `
+	batch.test(
+		"extracted instance stays valid across owner reassignment",
+		`
 mv struct Box { var int v }
 mv struct Holder { mv Box c }
 var Holder h = Holder(mv Box(1))
 var Box b = mv h.c swap Box(0)
 h = Holder(mv Box(2))
 Console.write("\\{b.v}\\n")
-`;
-		await build_and_check_output(input, "defer_reassign_borrow", "1\n");
-	});
+`,
+		"defer_reassign_borrow",
+		"1\n",
+	);
 
 	test("class reassignment inside a loop keeps the live instance", async () => {
 		const input = `
@@ -268,15 +273,17 @@ a.push(2)
 // un-marked moved, so it is destroyed normally). This mirrors the field-swap
 // path used by Map/Set rehash.
 describe("mv-struct variable swap", () => {
-	test("swapping a mv-struct variable revalidates the source", async () => {
-		const input = `
+	batch.test(
+		"swapping a mv-struct variable revalidates the source",
+		`
 var List<int> a = List<int>()
 a.push(1)
 var List<int> b = List<int>()
 b = mv a swap List<int>()
 const int v = b.pop()
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "var_swap", "1");
-	});
+`,
+		"var_swap",
+		"1",
+	);
 });

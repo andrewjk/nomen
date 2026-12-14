@@ -1,14 +1,17 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("early_exit");
 
 // Early-exit narrowing: `const v = x ?? return` / `const v = r !! return`
 // (plus `break` / `continue`) bind the value or leave the scope.
 
 describe("early-exit coalesce", () => {
-	test("exits in assignments, arguments and operands hoist", async () => {
-		const input = `
+	batch.test(
+		"exits in assignments, arguments and operands hoist",
+		`
 error E {
     case bad
 }
@@ -74,21 +77,15 @@ for i of 0..4 {
     total = total + (find(i) ?? continue) * 2
 }
 Console.write_line("\\{assign(1)} | \\{assign(2)} | \\{args(1)} | \\{args(2)} | \\{total}")
-`;
-		await build_and_check_output(
-			input,
-			"early_exit_nested",
-			"10 ann c | - | [ann] 11 11 | - | 20\n",
-			false,
-			{
-				audit: true,
-				js: true,
-			},
-		);
-	});
+`,
+		"early_exit_nested",
+		"10 ann c | - | [ann] 11 11 | - | 20\n",
+		{ js: true },
+	);
 
-	test("?? and !! exits run on every backend", async () => {
-		const input = `
+	batch.test(
+		"?? and !! exits run on every backend",
+		`
 error FetchError {
     case notfound
 }
@@ -164,14 +161,15 @@ func say = (int id) {
 Console.write_line("\\{run("a")} \\{run("")} \\{run2(1)} \\{run2(2)} \\{total()}")
 say(1)
 say(2)
-`;
-		await build_and_check_output(input, "early_exit_coalesce", "12 -1 19 -1 14\none\n", false, {
-			js: true,
-		});
-	});
+`,
+		"early_exit_coalesce",
+		"12 -1 19 -1 14\none\n",
+		{ js: true },
+	);
 
-	test("panic and todo exits narrow like return", async () => {
-		const input = `
+	batch.test(
+		"panic and todo exits narrow like return",
+		`
 error FetchError {
     case notfound
 }
@@ -201,15 +199,15 @@ func later = (string url, out int) {
 }
 
 Console.write_line("\\{need(1)} \\{later("a")}")
-`;
-		await build_and_check_output(input, "early_exit_panic", "11 5\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"early_exit_panic",
+		"11 5\n",
+		{ js: true },
+	);
 
-	test("an owning ok payload moves out of the result once", async () => {
-		const input = `
+	batch.test(
+		"an owning ok payload moves out of the result once",
+		`
 mv struct Req {
     mv string path
 }
@@ -261,12 +259,11 @@ while i < 8; i += 1 {
     chars += req.path.length
 }
 Console.write_line("\\{chars} \\{skipped} \\{first(1)} \\{first(7)} \\{first(9)} \\{count(2)} \\{count(0)}")
-`;
-		await build_and_check_output(input, "early_exit_owned_payload", "12 3 3 -1 -1 1 0\n", false, {
-			audit: true,
-			js: true,
-		});
-	});
+`,
+		"early_exit_owned_payload",
+		"12 3 3 -1 -1 1 0\n",
+		{ js: true },
+	);
 });
 
 function messages(body: string): string[] {

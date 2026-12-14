@@ -2,87 +2,103 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("structs");
 
 // BUILD
 describe("struct build", () => {
-	test("struct with int field", async () => {
-		const input = `
+	batch.test(
+		"struct with int field",
+		`
 mv struct Person {
   var int age = 0
 }
 var Person p
 p.age = 25
 Console.write("\\{p.age}")
-`;
-		await build_and_check_output(input, "struct_int_field", "25");
-	});
+`,
+		"struct_int_field",
+		"25",
+	);
 
-	test("struct with string field", async () => {
-		const input = `
+	batch.test(
+		"struct with string field",
+		`
 mv struct Person {
   mv string name
   var int age = 0
 }
 var Person p = Person("Alice")
 Console.write("\\{p.name}")
-`;
-		await build_and_check_output(input, "struct_string_field", "Alice");
-	});
+`,
+		"struct_string_field",
+		"Alice",
+	);
 
-	test("struct with string array field", async () => {
-		const input = `
+	batch.test(
+		"struct with string array field",
+		`
 mv struct Container {
   var string[] items
 }
 var c = Container(["hello", "world"])
 Console.write("\\{c.items.at(0)}\\{c.items.at(1)}")
-`;
-		await build_and_check_output(input, "struct_string_array_field", "helloworld");
-	});
+`,
+		"struct_string_array_field",
+		"helloworld",
+	);
 
-	test("struct with string array field and explicit type", async () => {
-		const input = `
+	batch.test(
+		"struct with string array field and explicit type",
+		`
 mv struct Container {
   var string[] items
 }
 var Container c = Container(["hello", "world"])
 Console.write("\\{c.items.at(0)}\\{c.items.at(1)}")
-`;
-		await build_and_check_output(input, "struct_string_array_field_explicit", "helloworld");
-	});
+`,
+		"struct_string_array_field_explicit",
+		"helloworld",
+	);
 
 	// BROKEN: constructor stores a pointer instead of copying elements inline
-	test("struct with fixed-size string array field", async () => {
-		const input = `
+	batch.test(
+		"struct with fixed-size string array field",
+		`
 mv struct Holder {
   var int argc
   var string[2] args
 }
 var Holder h = Holder(0, ["first", "second"])
 Console.write("\\{h.args.at(0)}\\{h.args.at(1)}")
-`;
-		await build_and_check_output(input, "struct_fixed_size_string_array_field", "firstsecond");
-	});
+`,
+		"struct_fixed_size_string_array_field",
+		"firstsecond",
+	);
 
 	// BROKEN: same issue with int arrays
-	test("struct with fixed-size int array field", async () => {
-		const input = `
+	batch.test(
+		"struct with fixed-size int array field",
+		`
 struct Nums {
   var int[3] values
 }
 var Nums n = Nums([10, 20, 30])
 Console.write("\\{n.values.at(0)} \\{n.values.at(1)} \\{n.values.at(2)}")
-`;
-		await build_and_check_output(input, "struct_fixed_size_int_array_field", "10 20 30");
-	});
+`,
+		"struct_fixed_size_int_array_field",
+		"10 20 30",
+	);
 
 	// Regression: inlined .at() on a fixed-size array field of a struct *parameter*
 	// must not corrupt the struct's home register (x19). Reading the array field
 	// shifts x19 by the field offset; without preserving x19, the subsequent scalar
 	// field read returns the wrong value (e.g. reads values[1] instead of `total`).
-	test("struct param array field access preserves struct register", async () => {
-		const input = `
+	batch.test(
+		"struct param array field access preserves struct register",
+		`
 struct Nums {
   var int total
   var int[3] values
@@ -96,20 +112,23 @@ func first_then_total = (Nums n, out int) {
 var Nums n = Nums(7, [10, 20, 30])
 var int result = first_then_total(n)
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "struct_param_array_field_register", "7");
-	});
+`,
+		"struct_param_array_field_register",
+		"7",
+	);
 
-	test("struct with default field value", async () => {
-		const input = `
+	batch.test(
+		"struct with default field value",
+		`
 struct Counter {
   var int count = 0
 }
 var Counter c = Counter()
 Console.write("\\{c.count}")
-`;
-		await build_and_check_output(input, "struct_default_field", "0");
-	});
+`,
+		"struct_default_field",
+		"0",
+	);
 
 	test("auto-init local does not collide with field name", async () => {
 		// The auto-generated #init named its local after the struct's first
@@ -143,8 +162,9 @@ Console.write("\\{DEF.grow} \\{DEF.shrink} \\{ONE.grow} \\{ONE.shrink}")
 		await build_and_check_output(input, "struct_named_field_literal_defaults", "2 3 7 0");
 	});
 
-	test("named-field struct literal with required and defaulted fields", async () => {
-		const input = `
+	batch.test(
+		"named-field struct literal with required and defaulted fields",
+		`
 struct Mixed {
   var int a
   var int b = 5
@@ -152,9 +172,10 @@ struct Mixed {
 const Mixed M = [ .. Mixed(1), b = 9 ]
 const Mixed N = Mixed(4)
 Console.write("\\{M.a} \\{M.b} \\{N.a} \\{N.b}")
-`;
-		await build_and_check_output(input, "struct_named_field_literal_mixed", "1 9 4 5");
-	});
+`,
+		"struct_named_field_literal_mixed",
+		"1 9 4 5",
+	);
 
 	test("named-field struct literal with enum shorthand values", async () => {
 		// The geometry types need `[ .. LayoutParams(), width = .auto, grow = 1 ]`-style
@@ -245,29 +266,34 @@ Console.write("\\{p.name} \\{p.info.age} \\{p.info.active}")
 		await build_and_check_output(input, "nested_anon_struct_access", "bob 5 true");
 	});
 
-	test("nested anonymous struct: reassign inner field", async () => {
-		const input = `
+	batch.test(
+		"nested anonymous struct: reassign inner field",
+		`
 var p = [ name = "bob", info = [age = 5, active = true] ]
 p.info.age = 99
 Console.write("\\{p.name} \\{p.info.age}")
-`;
-		await build_and_check_output(input, "nested_anon_struct_reassign", "bob 99");
-	});
+`,
+		"nested_anon_struct_reassign",
+		"bob 99",
+	);
 
-	test("struct field get and set", async () => {
-		const input = `
+	batch.test(
+		"struct field get and set",
+		`
 struct Point {
   var int x
   var int y
 }
 var Point p = Point(10, 20)
 Console.write("\\{p.x} \\{p.y}")
-`;
-		await build_and_check_output(input, "struct_field_get_set", "10 20");
-	});
+`,
+		"struct_field_get_set",
+		"10 20",
+	);
 
-	test("struct method returning value", async () => {
-		const input = `
+	batch.test(
+		"struct method returning value",
+		`
 mv struct Person {
   var int age = 0
   func get_age = (self, out int) {
@@ -278,9 +304,10 @@ var Person p = Person()
 p.age = 42
 const age = p.get_age()
 Console.write("\\{age}")
-`;
-		await build_and_check_output(input, "struct_method_return", "42");
-	});
+`,
+		"struct_method_return",
+		"42",
+	);
 
 	test("generic struct method returns a struct field by value", async () => {
 		// Regression: a monomorphised generic method returning `T` (a value
@@ -327,8 +354,9 @@ Console.write("\\{o.child.x} \\{o.child.y}")
 		await build_and_check_output(input, "struct_nested_field_defaults", "5 7");
 	});
 
-	test("nested struct field defaults with constructor args", async () => {
-		const input = `
+	batch.test(
+		"nested struct field defaults with constructor args",
+		`
 struct Point {
   var int x
   var int y
@@ -339,12 +367,14 @@ struct Box {
 }
 var Box b = Box()
 Console.write("\\{b.p.x} \\{b.p.y} \\{b.z}")
-`;
-		await build_and_check_output(input, "struct_nested_field_defaults_args", "3 4 9");
-	});
+`,
+		"struct_nested_field_defaults_args",
+		"3 4 9",
+	);
 
-	test("deeply nested struct field defaults", async () => {
-		const input = `
+	batch.test(
+		"deeply nested struct field defaults",
+		`
 struct Leaf {
   var int v = 1
 }
@@ -357,9 +387,10 @@ struct Top {
 }
 var Top t = Top()
 Console.write("\\{t.m.a.v} \\{t.m.b.v}")
-`;
-		await build_and_check_output(input, "struct_nested_field_defaults_deep", "1 1");
-	});
+`,
+		"struct_nested_field_defaults_deep",
+		"1 1",
+	);
 
 	test("module-level const int as struct field default", async () => {
 		// `var int hi = INF` (with `const int INF = …` at module scope) must
@@ -401,8 +432,9 @@ Console.write("\\{c.x} \\{c.y}")
 		await build_and_check_output(input, "struct_value_method_copy_self", "1 2");
 	});
 
-	test("struct method with default param", async () => {
-		const input = `
+	batch.test(
+		"struct method with default param",
+		`
 struct Adder {
   var int base = 0
   pub func add = (self, int n = 3, out int) {
@@ -411,12 +443,14 @@ struct Adder {
 }
 var Adder a = Adder()
 Console.write("\\{a.add()} \\{a.add(10)}")
-`;
-		await build_and_check_output(input, "struct_method_default_param", "3 10");
-	});
+`,
+		"struct_method_default_param",
+		"3 10",
+	);
 
-	test("struct static function", async () => {
-		const input = `
+	batch.test(
+		"struct static function",
+		`
 struct Calc {
   func add = (int a, int b, out int) {
     return a + b
@@ -424,12 +458,14 @@ struct Calc {
 }
 const result = Calc.add(3, 7)
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "struct_static_func", "10");
-	});
+`,
+		"struct_static_func",
+		"10",
+	);
 
-	test("struct field update and read", async () => {
-		const input = `
+	batch.test(
+		"struct field update and read",
+		`
 struct Point {
   var int x
   var int y
@@ -437,12 +473,14 @@ struct Point {
 var Point p = Point(3, 4)
 p.x = 10
 Console.write("\\{p.x} \\{p.y}")
-`;
-		await build_and_check_output(input, "struct_field_update", "10 4");
-	});
+`,
+		"struct_field_update",
+		"10 4",
+	);
 
-	test("struct with method using field arithmetic", async () => {
-		const input = `
+	batch.test(
+		"struct with method using field arithmetic",
+		`
 struct Rect {
   var int width = 0
   var int height = 0
@@ -454,12 +492,14 @@ var Rect r = Rect()
 r.width = 6
 r.height = 7
 Console.write("\\{r.area()}")
-`;
-		await build_and_check_output(input, "struct_method_arithmetic", "42");
-	});
+`,
+		"struct_method_arithmetic",
+		"42",
+	);
 
-	test("multiple struct instances", async () => {
-		const input = `
+	batch.test(
+		"multiple struct instances",
+		`
 struct Point {
   var int x
   var int y
@@ -467,21 +507,24 @@ struct Point {
 var Point a = Point(10, 30)
 var Point b = Point(20, 40)
 Console.write("\\{a.x} \\{b.x}")
-`;
-		await build_and_check_output(input, "struct_multiple_instances", "10 20");
-	});
+`,
+		"struct_multiple_instances",
+		"10 20",
+	);
 
-	test("struct constructed with required fields", async () => {
-		const input = `
+	batch.test(
+		"struct constructed with required fields",
+		`
 struct Point {
   var int x
   var int y
 }
 var Point p = Point(3, 4)
 Console.write("\\{p.x} \\{p.y}")
-`;
-		await build_and_check_output(input, "struct_constructed_params", "3 4");
-	});
+`,
+		"struct_constructed_params",
+		"3 4",
+	);
 });
 
 // ERRORS

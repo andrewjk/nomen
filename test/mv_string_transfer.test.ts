@@ -2,7 +2,10 @@ import { expect, describe, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_program } from "./parse_with_imports";
+
+const batch = output_batch("mv_string_transfer");
 
 describe("mv string transfer (the D3 argument convention)", () => {
 	// `f(mv s)` into a `mv string` parameter hands the buffer to the callee:
@@ -26,8 +29,9 @@ Console.write("\\n")
 		await build_and_check_output(input, "mv_string_set_text", 'transferred|"transferred"\n');
 	});
 
-	test("a literal argument is materialized — the callee frees its copy, not rodata", async () => {
-		const input = `
+	batch.test(
+		"a literal argument is materialized — the callee frees its copy, not rodata",
+		`
 var JsonTree tree = JsonTree()
 var int n = tree.alloc_node()
 tree.set_kind(n, 3)
@@ -37,9 +41,10 @@ Console.write("|")
 tree.set_text(n, "second")
 Console.write(tree.get_text(n))
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "mv_string_literal_arg", "fresh literal|second\n");
-	});
+`,
+		"mv_string_literal_arg",
+		"fresh literal|second\n",
+	);
 
 	test("an unconsumed mv string param is freed at the callee's exit", async () => {
 		const input = `
@@ -132,8 +137,9 @@ pub func main = (Init init) {
 		await build_and_check_output(input, "mv_string_plain_reads", "twice|twice|1\n", true);
 	});
 
-	test("the keep-the-original spelling still works: set_text(n, s.copy())", async () => {
-		const input = `
+	batch.test(
+		"the keep-the-original spelling still works: set_text(n, s.copy())",
+		`
 var JsonTree tree = JsonTree()
 var int n = tree.alloc_node()
 tree.set_kind(n, 3)
@@ -143,9 +149,10 @@ Console.write(tree.get_text(n))
 Console.write("|")
 Console.write(s)
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "mv_string_keep_copy", "kept|kept\n");
-	});
+`,
+		"mv_string_keep_copy",
+		"kept|kept\n",
+	);
 
 	test("the donor is invalidated: reading after mv is a check error", async () => {
 		const parsed = parse_with_imports(`
@@ -240,8 +247,9 @@ pub func main = (Init init) {
 		}
 	});
 
-	test("the transferred and taken stores compose", async () => {
-		const input = `
+	batch.test(
+		"the transferred and taken stores compose",
+		`
 var JsonTree tree = JsonTree()
 var int n = tree.alloc_node()
 tree.set_kind(n, 3)
@@ -254,9 +262,10 @@ Console.write("|")
 tree.take_text(n, ref sb)
 Console.write(tree.get_text(n))
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "mv_string_take_both", "variable|builder\n");
-	});
+`,
+		"mv_string_take_both",
+		"variable|builder\n",
+	);
 
 	test("a bare string parameter cannot move into an array literal", async () => {
 		const parsed = parse_with_imports(`

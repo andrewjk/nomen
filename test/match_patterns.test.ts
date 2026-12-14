@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers";
+
+const batch = output_batch("match_patterns");
 
 // Rich match patterns (guards, or-patterns, nested/struct and range
 // patterns) lower into plain matches and ifs in the checker
@@ -20,8 +23,9 @@ enum Shape {
 `;
 
 describe("match guards", () => {
-	test("guards run on every backend", async () => {
-		const input = `${SHAPE}
+	batch.test(
+		"guards run on every backend",
+		`${SHAPE}
 func describe = (Shape s, out string) {
     return match s {
         case .rect(w, h) && w == h -> "square \\{w}"
@@ -62,15 +66,11 @@ Console.write_line("\\{classify(0)} \\{classify(-4)} \\{classify(4)}")
 shout(Shape.circle(0))
 shout(Shape.circle(3))
 shout(Shape.dot)
-`;
-		await build_and_check_output(
-			input,
-			"match_guards",
-			"square 2\nrect 2x3\nbig circle\nother\nother\n0 -1 1\nempty circle\ncircle 3\nnot a circle\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"match_guards",
+		"square 2\nrect 2x3\nbig circle\nother\nother\n0 -1 1\nempty circle\ncircle 3\nnot a circle\n",
+		{ js: true },
+	);
 
 	test("a guard narrows like an if condition", () => {
 		expect(
@@ -119,8 +119,9 @@ func f = (int n, out int) {
 });
 
 describe("or-patterns", () => {
-	test("alternatives share one arm on every backend", async () => {
-		const input = `${SHAPE}
+	batch.test(
+		"alternatives share one arm on every backend",
+		`${SHAPE}
 func size = (Shape s, out int) {
     return match s {
         case .circle(n), .rect(n, _) -> n
@@ -156,15 +157,11 @@ Console.write_line(flat(Shape.circle(1)))
 Console.write_line(small(2))
 Console.write_line(small(7))
 Console.write_line("\\{even_side(Shape.circle(4))} \\{even_side(Shape.rect(3, 4))} \\{even_side(Shape.dot)}")
-`;
-		await build_and_check_output(
-			input,
-			"match_or_patterns",
-			"4 5 0\nflat\nflat\nround\nsmall\nother\ntrue false false\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"match_or_patterns",
+		"4 5 0\nflat\nflat\nround\nsmall\nother\ntrue false false\n",
+		{ js: true },
+	);
 
 	test("alternatives must bind the same names", () => {
 		expect(
@@ -193,8 +190,9 @@ func f = (Shape s, out int) {
 });
 
 describe("nested and struct patterns", () => {
-	test("patterns nest through payloads and struct fields", async () => {
-		const input = `${SHAPE}
+	batch.test(
+		"patterns nest through payloads and struct fields",
+		`${SHAPE}
 enum Slot {
     case empty
     case full(Shape shape)
@@ -234,15 +232,11 @@ Console.write_line(where(Point(0, 5)))
 Console.write_line(where(Point(6, 0)))
 Console.write_line(where(Point(2, 2)))
 Console.write_line(where(Point(2, 3)))
-`;
-		await build_and_check_output(
-			input,
-			"match_nested_patterns",
-			"circle 3\nflat 4\nother shape\nother shape\nempty\norigin\ny axis 5\nx axis 6\ndiagonal 2\nelsewhere\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"match_nested_patterns",
+		"circle 3\nflat 4\nother shape\nother shape\nempty\norigin\ny axis 5\nx axis 6\ndiagonal 2\nelsewhere\n",
+		{ js: true },
+	);
 
 	test("a nested refinement needs a fallback arm", () => {
 		expect(
@@ -282,8 +276,9 @@ func f = (Point p, out int) {
 });
 
 describe("range patterns", () => {
-	test("ranges test a half-open or closed interval on every backend", async () => {
-		const input = `${SHAPE}
+	batch.test(
+		"ranges test a half-open or closed interval on every backend",
+		`${SHAPE}
 func grade = (int score, out string) {
     return match score {
         case 90..=100 -> "A"
@@ -315,15 +310,11 @@ Console.write_line(size(Shape.circle(10)))
 Console.write_line(size(Shape.rect(10, 10)))
 Console.write_line(size(Shape.rect(2, 3)))
 Console.write_line("\\{letter('q')} \\{letter('z')} \\{letter('Z')} \\{letter('1')}")
-`;
-		await build_and_check_output(
-			input,
-			"match_range_patterns",
-			"A A A B C invalid invalid\nsmall circle\ncircle 10\nbig rect\nrect\ntrue true true false\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"match_range_patterns",
+		"A A A B C invalid invalid\nsmall circle\ncircle 10\nbig rect\nrect\ntrue true true false\n",
+		{ js: true },
+	);
 
 	test("a range over a non-numeric value is an error", () => {
 		expect(

@@ -2,8 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import type CompileError from "../src/types/CompileError";
-import build_and_check_output from "./build_and_check_output";
 import parse_with_imports from "./parse_with_imports";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("readonly_field");
 
 /** Build the expected error by locating `needle` in `source`. */
 function at(source: string, needle: string, message: string): CompileError {
@@ -409,8 +411,9 @@ Console.write("\\{s.items.length}")
 		expect(parse_with_imports(input).errors).toEqual([]);
 	});
 
-	test("readonly field mutated by its own methods runs on both backends", async () => {
-		const input = `
+	batch.test(
+		"readonly field mutated by its own methods runs on both backends",
+		`
 struct Counter {
 	readonly count = 0
 	func bump = (ref self, out: self.count += 1) {
@@ -425,7 +428,8 @@ c.bump()
 c.bump()
 c.bump()
 Console.write("\\{c.get()}")
-`;
-		await build_and_check_output(input, "readonly_field_mutate", "3");
-	});
+`,
+		"readonly_field_mutate",
+		"3",
+	);
 });

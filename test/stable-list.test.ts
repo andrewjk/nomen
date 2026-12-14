@@ -5,6 +5,9 @@ import { describe, expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("stable_list");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -24,8 +27,9 @@ function errors(src: string) {
  */
 
 describe("StableList basics", () => {
-	test("push, at under a loop range, length", async () => {
-		const input = `
+	batch.test(
+		"push, at under a loop range, length",
+		`
 var StableList<int> xs = StableList<int>()
 xs.push(10)
 xs.push(20)
@@ -35,12 +39,14 @@ for i of 0 .. xs.length {
 	sum = sum + xs.at(i)
 }
 Console.write("\\{sum} \\{xs.length}")
-`;
-		await build_and_check_output(input, "stable_list_ints", "60 3");
-	});
+`,
+		"stable_list_ints",
+		"60 3",
+	);
 
-	test("string elements survive growth and iterate", async () => {
-		const input = `
+	batch.test(
+		"string elements survive growth and iterate",
+		`
 var StableList<string> names = StableList<string>()
 var int i = 0
 while i < 40; i += 1 {
@@ -52,21 +58,24 @@ for s of names {
 	total = total + s.length
 }
 Console.write("\\{first} \\{total} \\{names.length}")
-`;
-		await build_and_check_output(input, "stable_list_strings", "xy 80 40");
-	});
+`,
+		"stable_list_strings",
+		"xy 80 40",
+	);
 
-	test("copy is independent of the source", async () => {
-		const input = `
+	batch.test(
+		"copy is independent of the source",
+		`
 var StableList<int> a = StableList<int>()
 a.push(1)
 a.push(2)
 var StableList<int> b = a.copy()
 b.push(3)
 Console.write("\\{a.length} \\{b.length}")
-`;
-		await build_and_check_output(input, "stable_list_copy", "2 3");
-	});
+`,
+		"stable_list_copy",
+		"2 3",
+	);
 });
 
 describe("StableList borrows survive push", () => {
@@ -194,8 +203,9 @@ Console.write("\\{r.handle}!")
 		await build_and_check_output(input, "stable_list_multichunk_destroy", "7!" + "D".repeat(300));
 	});
 
-	test("strings across a chunk boundary iterate and read", async () => {
-		const input = `
+	batch.test(
+		"strings across a chunk boundary iterate and read",
+		`
 var StableList<string> names = StableList<string>()
 var int i = 0
 while i < 300; i += 1 {
@@ -207,15 +217,17 @@ for s of names {
 	total = total + s.length
 }
 Console.write("\\{first} \\{total} \\{names.length}")
-`;
-		await build_and_check_output(input, "stable_list_strings_300", "xy 600 300");
-	});
+`,
+		"stable_list_strings_300",
+		"xy 600 300",
+	);
 
 	// Past chunk 0 (index >= 256) the element load is a raw tail path: a
 	// float element must come back in d0 (it used to land in x0 only, so
 	// aarch64 read garbage), and a 3-word struct through the sret buffer.
-	test("floats and structs past chunk 0 read back", async () => {
-		const input = `
+	batch.test(
+		"floats and structs past chunk 0 read back",
+		`
 struct Q {
 	pub var int a
 	pub var int b
@@ -238,13 +250,10 @@ for q of qs {
 	qt += q.a + q.b + q.c
 }
 Console.write("\\{fs} \\{fl.at_or(290, 0.0)} \\{qt} \\{qs.at_or(299, Q(0, 0, 0)).c}")
-`;
-		await build_and_check_output(
-			input,
-			"stable_list_floats_structs_300",
-			"22425.0 145.0 269100 897",
-		);
-	});
+`,
+		"stable_list_floats_structs_300",
+		"22425.0 145.0 269100 897",
+	);
 });
 
 describe("StableList borrow rules that still apply", () => {
@@ -358,8 +367,9 @@ pub func main = () {
 });
 
 describe("StableList refill: set + truncate (retained slabs)", () => {
-	test("truncate destroys the tail and push reuses the zeroed slot", async () => {
-		const input = `
+	batch.test(
+		"truncate destroys the tail and push reuses the zeroed slot",
+		`
 var StableList<string> xs = StableList<string>()
 xs.push("a")
 xs.push("b")
@@ -374,13 +384,10 @@ if xs.length > 0 {
 	xs.set(0, "q")
 }
 Console.write(" first=\\{xs.at_or_panic(0)}")
-`;
-		await build_and_check_output(
-			input,
-			"stable_list_truncate_set",
-			"len=1 first=a len=2 tail=z first=q",
-		);
-	});
+`,
+		"stable_list_truncate_set",
+		"len=1 first=a len=2 tail=z first=q",
+	);
 
 	test("truncate and set cross the chunk boundary (tail slab retained)", async () => {
 		// 300 elements = chunk 0 (256 slots) + one tail slab. Truncating to

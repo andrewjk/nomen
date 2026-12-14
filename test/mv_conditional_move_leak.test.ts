@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("mv_conditional_move_leak");
 
 /*
  * A conditionally-moved owning `mv` value struct used to leak its
@@ -21,8 +23,9 @@ func take = (mv D d, out bool) {
 `;
 
 describe("conditional move of an mv struct with a string-field default", () => {
-	test("returning branch: not-moved path frees the default", async () => {
-		const input = `${STRUCT}
+	batch.test(
+		"returning branch: not-moved path frees the default",
+		`${STRUCT}
 func probe = (bool b, out bool) {
 	var d = D()
 	if b {
@@ -34,12 +37,14 @@ func probe = (bool b, out bool) {
 const bool b = (Time.now_ms() % 2) == 3
 var r = probe(b)
 Console.write_line("r=\\{r}")
-`;
-		await build_and_check_output(input, "mv_cond_move_return", "r=false\n");
-	});
+`,
+		"mv_cond_move_return",
+		"r=false\n",
+	);
 
-	test("fall-through branch: not-moved path frees the default", async () => {
-		const input = `${STRUCT}
+	batch.test(
+		"fall-through branch: not-moved path frees the default",
+		`${STRUCT}
 func probe = (bool b, out bool) {
 	var d = D()
 	if b {
@@ -51,12 +56,14 @@ func probe = (bool b, out bool) {
 const bool b = (Time.now_ms() % 2) == 3
 var r = probe(b)
 Console.write_line("r=\\{r}")
-`;
-		await build_and_check_output(input, "mv_cond_move_fallthrough", "r=true\n");
-	});
+`,
+		"mv_cond_move_fallthrough",
+		"r=true\n",
+	);
 
-	test("taken branch: no double-free when the move happens", async () => {
-		const input = `${STRUCT}
+	batch.test(
+		"taken branch: no double-free when the move happens",
+		`${STRUCT}
 func probe = (bool b, out bool) {
 	var d = D()
 	if b {
@@ -68,12 +75,14 @@ func probe = (bool b, out bool) {
 const bool b = (Time.now_ms() % 2) != 3
 var r = probe(b)
 Console.write_line("r=\\{r}")
-`;
-		await build_and_check_output(input, "mv_cond_move_taken", "r=true\n");
-	});
+`,
+		"mv_cond_move_taken",
+		"r=true\n",
+	);
 
-	test("unconditional move still frees exactly once", async () => {
-		const input = `${STRUCT}
+	batch.test(
+		"unconditional move still frees exactly once",
+		`${STRUCT}
 func probe = (out bool) {
 	var d = D()
 	return take(mv d)
@@ -81,12 +90,14 @@ func probe = (out bool) {
 
 var r = probe()
 Console.write_line("r=\\{r}")
-`;
-		await build_and_check_output(input, "mv_uncond_move", "r=true\n");
-	});
+`,
+		"mv_uncond_move",
+		"r=true\n",
+	);
 
-	test("no move: default freed at scope exit", async () => {
-		const input = `${STRUCT}
+	batch.test(
+		"no move: default freed at scope exit",
+		`${STRUCT}
 func probe = (out bool) {
 	var d = D()
 	return d.markup.length == 0
@@ -94,7 +105,8 @@ func probe = (out bool) {
 
 var r = probe()
 Console.write_line("r=\\{r}")
-`;
-		await build_and_check_output(input, "mv_no_move", "r=true\n");
-	});
+`,
+		"mv_no_move",
+		"r=true\n",
+	);
 });

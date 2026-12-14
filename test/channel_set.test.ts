@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("channel_set");
 
 // ChannelSet: waiting on several channels at once. `wait` returns the index of
 // a watched channel holding a message (channels take turns), `.closed`
@@ -95,8 +98,9 @@ pub func main = () {
 		await build_and_check_output(input, "channel_set_threads", "6 picks, total 336\n", true);
 	});
 
-	test("ready channels take turns, then wait reports closed", async () => {
-		const input = `
+	batch.test(
+		"ready channels take turns, then wait reports closed",
+		`
 var a = Channel<int>()
 var b = Channel<int>()
 a.send(1)
@@ -123,11 +127,11 @@ while true {
 var none = ChannelSet()
 const empty = none.wait() !! -1
 Console.write_line("\\{order}| \\{empty}")
-`;
-		await build_and_check_output(input, "channel_set_turns", "a1 b4 a2 a3 | -1\n", false, {
-			js: true,
-		});
-	});
+`,
+		"channel_set_turns",
+		"a1 b4 a2 a3 | -1\n",
+		{ js: true },
+	);
 
 	test("a cancelled coroutine's wait reports cancelled", async () => {
 		const input = `import System

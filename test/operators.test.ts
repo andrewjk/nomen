@@ -2,12 +2,16 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("operators");
 
 // BUILD
 describe("custom operator build", () => {
-	test("add operator on struct", async () => {
-		const input = `
+	batch.test(
+		"add operator on struct",
+		`
 struct Point {
   var int x
   var int y
@@ -19,12 +23,14 @@ const p1 = Point(1, 2)
 const p2 = Point(3, 4)
 const p3 = p1 + p2
 Console.write("\\{p3.x} \\{p3.y}")
-`;
-		await build_and_check_output(input, "op_add_struct", "4 6");
-	});
+`,
+		"op_add_struct",
+		"4 6",
+	);
 
-	test("multiply operator on struct", async () => {
-		const input = `
+	batch.test(
+		"multiply operator on struct",
+		`
 struct Point {
   var int x
   var int y
@@ -35,9 +41,10 @@ struct Point {
 const p1 = Point(2, 3)
 const p2 = p1 * 4
 Console.write("\\{p2.x} \\{p2.y}")
-`;
-		await build_and_check_output(input, "op_mul_struct", "8 12");
-	});
+`,
+		"op_mul_struct",
+		"8 12",
+	);
 
 	test("operator with call operands", async () => {
 		// A call operand clobbers the ABI's indirect-result register (x8), so
@@ -65,8 +72,9 @@ Console.write("\\{q.x} \\{q.y} \\{r.x} \\{r.y}")
 		await build_and_check_output(input, "op_call_operands", "11 22 1100 2200");
 	});
 
-	test("compound operator with a call operand", async () => {
-		const input = `
+	batch.test(
+		"compound operator with a call operand",
+		`
 struct Point {
   var int x
   var int y
@@ -82,9 +90,10 @@ func mk = (int x, int y, out Point) {
 var p = mk(1, 2)
 p += mk(10, 20)
 Console.write("\\{p.x} \\{p.y}")
-`;
-		await build_and_check_output(input, "op_call_operand_compound", "11 22");
-	});
+`,
+		"op_call_operand_compound",
+		"11 22",
+	);
 });
 
 // COMPOUND ASSIGNMENT — routes to the same operator functions as the binary
@@ -95,8 +104,9 @@ Console.write("\\{p.x} \\{p.y}")
 // hand-written form parses into — and the tested binary lowerings do the
 // work. Scalars keep the raw store for `+=`/`-=`/`*=`.
 describe("compound assignment operator dispatch", () => {
-	test("struct %= routes to #op_mod", async () => {
-		const input = `
+	batch.test(
+		"struct %= routes to #op_mod",
+		`
 struct Point {
   var int x
   var int y
@@ -108,12 +118,14 @@ var p1 = Point(10, 17)
 var p2 = Point(3, 5)
 p1 %= p2
 Console.write("\\{p1.x} \\{p1.y}")
-`;
-		await build_and_check_output(input, "op_mod_compound_struct", "1 2");
-	});
+`,
+		"op_mod_compound_struct",
+		"1 2",
+	);
 
-	test("struct += routes to #op_add", async () => {
-		const input = `
+	batch.test(
+		"struct += routes to #op_add",
+		`
 struct Point {
   var int x
   var int y
@@ -125,21 +137,24 @@ var p1 = Point(1, 2)
 var p2 = Point(10, 20)
 p1 += p2
 Console.write("\\{p1.x} \\{p1.y}")
-`;
-		await build_and_check_output(input, "op_add_compound_struct", "11 22");
-	});
+`,
+		"op_add_compound_struct",
+		"11 22",
+	);
 
-	test("scalar /= and %=", async () => {
-		const input = `
+	batch.test(
+		"scalar /= and %=",
+		`
 var int x = 10
 x /= 3
 Console.write("\\{x} ")
 var int y = 17
 y %= 5
 Console.write(y.to_string())
-`;
-		await build_and_check_output(input, "op_scalar_divmod_compound", "3 2");
-	});
+`,
+		"op_scalar_divmod_compound",
+		"3 2",
+	);
 
 	test("scalar float /= after a literal initializer", async () => {
 		// The literal initializer's store must not be elided when the

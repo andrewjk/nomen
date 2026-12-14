@@ -2,24 +2,30 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("switch");
 
 // BUILD
 describe("switch build", () => {
-	test("switch single case", async () => {
-		const input = `
+	batch.test(
+		"switch single case",
+		`
 var x = 10
 switch {
 	case x > 5 {
 		Console.write("big")
 	}
 }
-`;
-		await build_and_check_output(input, "switch_single", "big");
-	});
+`,
+		"switch_single",
+		"big",
+	);
 
-	test("switch single case not matched", async () => {
-		const input = `
+	batch.test(
+		"switch single case not matched",
+		`
 var x = 10
 var int result = 0
 switch {
@@ -28,12 +34,14 @@ switch {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_not_matched", "0");
-	});
+`,
+		"switch_not_matched",
+		"0",
+	);
 
-	test("switch multiple cases first matches", async () => {
-		const input = `
+	batch.test(
+		"switch multiple cases first matches",
+		`
 var x = 10
 switch {
 	case x > 9 {
@@ -46,12 +54,14 @@ switch {
 		Console.write("small")
 	}
 }
-`;
-		await build_and_check_output(input, "switch_first_matches", "big");
-	});
+`,
+		"switch_first_matches",
+		"big",
+	);
 
-	test("switch multiple cases second matches", async () => {
-		const input = `
+	batch.test(
+		"switch multiple cases second matches",
+		`
 var x = 7
 switch {
 	case x > 9 {
@@ -64,12 +74,14 @@ switch {
 		Console.write("small")
 	}
 }
-`;
-		await build_and_check_output(input, "switch_second_matches", "medium");
-	});
+`,
+		"switch_second_matches",
+		"medium",
+	);
 
-	test("switch multiple cases third matches", async () => {
-		const input = `
+	batch.test(
+		"switch multiple cases third matches",
+		`
 var x = 3
 switch {
 	case x > 9 {
@@ -82,12 +94,14 @@ switch {
 		Console.write("small")
 	}
 }
-`;
-		await build_and_check_output(input, "switch_third_matches", "small");
-	});
+`,
+		"switch_third_matches",
+		"small",
+	);
 
-	test("switch with else branch", async () => {
-		const input = `
+	batch.test(
+		"switch with else branch",
+		`
 const x = 10
 switch {
 	case x > 20 {
@@ -97,12 +111,14 @@ switch {
 		Console.write("small")
 	}
 }
-`;
-		await build_and_check_output(input, "switch_else", "small");
-	});
+`,
+		"switch_else",
+		"small",
+	);
 
-	test("switch expression", async () => {
-		const input = `
+	batch.test(
+		"switch expression",
+		`
 var x = 10
 const y = switch {
 	case x > 9 -> "big"
@@ -111,12 +127,14 @@ const y = switch {
 	case _ -> "nothing"
 }
 Console.write(y)
-`;
-		await build_and_check_output(input, "switch_expression", "big");
-	});
+`,
+		"switch_expression",
+		"big",
+	);
 
-	test("switch expression else branch", async () => {
-		const input = `
+	batch.test(
+		"switch expression else branch",
+		`
 var x = -1
 const y = switch {
 	case x > 9 -> "big"
@@ -125,16 +143,18 @@ const y = switch {
 	case _ -> "nothing"
 }
 Console.write(y)
-`;
-		await build_and_check_output(input, "switch_expression_else", "nothing");
-	});
+`,
+		"switch_expression_else",
+		"nothing",
+	);
 
 	// Mixed literal + interpolation branches in a switch-expression: the
 	// literal branch's static storage must be strdup'd so the join variable
 	// owns its result uniformly (the interpolation branch's heap result is
 	// freed once at scope exit; freeing the raw literal would crash).
-	test("switch expression with mixed literal and interpolated string branches", async () => {
-		const input = `
+	batch.test(
+		"switch expression with mixed literal and interpolated string branches",
+		`
 var int x = 42
 const y = switch {
 	case x > 100 -> "huge"
@@ -151,16 +171,14 @@ const z = switch {
 }
 Console.write(z)
 Console.write("\\n")
-`;
-		await build_and_check_output(
-			input,
-			"switch_expression_mixed_interp_literal",
-			"big 42\nsmall\n",
-		);
-	});
+`,
+		"switch_expression_mixed_interp_literal",
+		"big 42\nsmall\n",
+	);
 
-	test("switch with variable assignment", async () => {
-		const input = `
+	batch.test(
+		"switch with variable assignment",
+		`
 var int x = 10
 var int result = 0
 switch {
@@ -175,12 +193,14 @@ switch {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_var_assign", "2");
-	});
+`,
+		"switch_var_assign",
+		"2",
+	);
 
-	test("switch with comparison operators", async () => {
-		const input = `
+	batch.test(
+		"switch with comparison operators",
+		`
 var int result = 0
 const x = 3
 switch {
@@ -200,12 +220,14 @@ switch {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_comparisons", "2");
-	});
+`,
+		"switch_comparisons",
+		"2",
+	);
 
-	test("switch with logical operators", async () => {
-		const input = `
+	batch.test(
+		"switch with logical operators",
+		`
 var int result = 0
 const x = 5
 switch {
@@ -217,12 +239,14 @@ switch {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_logical", "1");
-	});
+`,
+		"switch_logical",
+		"1",
+	);
 
-	test("nested switch", async () => {
-		const input = `
+	batch.test(
+		"nested switch",
+		`
 var int x = 5
 var int y = 3
 var int result = 0
@@ -242,12 +266,14 @@ switch {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_nested", "2");
-	});
+`,
+		"switch_nested",
+		"2",
+	);
 
-	test("switch expression with int result", async () => {
-		const input = `
+	batch.test(
+		"switch expression with int result",
+		`
 const x = 7
 const y = switch {
 	case x > 9 -> 1
@@ -255,12 +281,14 @@ const y = switch {
 	case _ -> 3
 }
 Console.write("\\{y}")
-`;
-		await build_and_check_output(input, "switch_int_expression", "2");
-	});
+`,
+		"switch_int_expression",
+		"2",
+	);
 
-	test("switch inside for loop", async () => {
-		const input = `
+	batch.test(
+		"switch inside for loop",
+		`
 var int result = 0
 for i of 0..5 {
 	switch {
@@ -276,12 +304,14 @@ for i of 0..5 {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_in_for", "33");
-	});
+`,
+		"switch_in_for",
+		"33",
+	);
 
-	test("switch with negation", async () => {
-		const input = `
+	batch.test(
+		"switch with negation",
+		`
 const x = 5
 var int result = 0
 switch {
@@ -293,9 +323,10 @@ switch {
 	}
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "switch_negation", "2");
-	});
+`,
+		"switch_negation",
+		"2",
+	);
 
 	test("case condition with string→view adapter arg (C backend)", async () => {
 		// The condition hoister used to split at EVERY semicolon, shredding

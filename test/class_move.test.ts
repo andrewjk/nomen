@@ -1,13 +1,16 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
 
+const batch = output_batch("class_move");
+
 describe("class ownership transfer (mv keyword)", () => {
-	test("returning mv class param transfers ownership", async () => {
-		const input = `
+	batch.test(
+		"returning mv class param transfers ownership",
+		`
 mv struct Box {
   var int value
 }
@@ -19,12 +22,14 @@ func identity = (mv Box b, out Box) {
 var Box a = Box(42)
 var Box b = identity(mv a)
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "own_return_param", "42");
-	});
+`,
+		"own_return_param",
+		"42",
+	);
 
-	test("returning one of two class params only moves the returned one", async () => {
-		const input = `
+	batch.test(
+		"returning one of two class params only moves the returned one",
+		`
 mv struct Box {
   var int value
 }
@@ -38,12 +43,14 @@ var Box y = Box(2)
 var Box z = pick(x, mv y)
 Console.write("\\{x.value}")
 Console.write("\\{z.value}")
-`;
-		await build_and_check_output(input, "own_return_one_of_two", "12");
-	});
+`,
+		"own_return_one_of_two",
+		"12",
+	);
 
-	test("class param returned through nested function with mv", async () => {
-		const input = `
+	batch.test(
+		"class param returned through nested function with mv",
+		`
 mv struct Box {
   var int value
 }
@@ -59,12 +66,14 @@ func outer = (mv Box b, out Box) {
 var Box a = Box(42)
 var Box result = outer(mv a)
 Console.write("\\{result.value}")
-`;
-		await build_and_check_output(input, "own_nested_return", "42");
-	});
+`,
+		"own_nested_return",
+		"42",
+	);
 
-	test("class param stored in returned array with mv", async () => {
-		const input = `
+	batch.test(
+		"class param stored in returned array with mv",
+		`
 mv struct Cell {
   var int value
 }
@@ -79,12 +88,14 @@ var Box<Cell>[] result = store(mv a)
 if result.length > 0 {
   Console.write("\\{result.first().value}")
 }
-`;
-		await build_and_check_output(input, "own_param_in_array", "42");
-	});
+`,
+		"own_param_in_array",
+		"42",
+	);
 
-	test("class in struct field returned from function with mv", async () => {
-		const input = `
+	batch.test(
+		"class in struct field returned from function with mv",
+		`
 mv struct Box {
   var int value
 }
@@ -100,12 +111,14 @@ func wrap = (mv Box b, out Holder) {
 var Box a = Box(42)
 var Holder h = wrap(mv a)
 Console.write("\\{h.content.value}")
-`;
-		await build_and_check_output(input, "own_class_in_struct_field", "42");
-	});
+`,
+		"own_class_in_struct_field",
+		"42",
+	);
 
-	test("class elements in heap-allocated returned arrays (make_arr)", async () => {
-		const input = `
+	batch.test(
+		"class elements in heap-allocated returned arrays (make_arr)",
+		`
 mv struct Cell {
   var int value
 }
@@ -117,9 +130,10 @@ func make_arr = (out Box<Cell>[]) {
 
 var Box<Cell>[] result = make_arr()
 Console.write("\\{result.first().value}")
-`;
-		await build_and_check_output(input, "own_stack_array_return", "42");
-	});
+`,
+		"own_stack_array_return",
+		"42",
+	);
 
 	test("mv at call site requires mv in definition", async () => {
 		const input = `
@@ -141,8 +155,9 @@ var Box b = identity(mv a)
 		);
 	});
 
-	test("class reassigned to new instance frees old instance", async () => {
-		const input = `
+	batch.test(
+		"class reassigned to new instance frees old instance",
+		`
 mv struct Box {
   var int value
 }
@@ -150,12 +165,14 @@ mv struct Box {
 var Box a = Box(1)
 a = Box(2)
 Console.write("\\{a.value}")
-`;
-		await build_and_check_output(input, "class_reassign", "2");
-	});
+`,
+		"class_reassign",
+		"2",
+	);
 
-	test("class field mutation through shared reference", async () => {
-		const input = `
+	batch.test(
+		"class field mutation through shared reference",
+		`
 mv struct Cell {
   var int value
 }
@@ -164,12 +181,14 @@ var Box<Cell> a = Box<Cell>(Cell(1))
 ref Box<Cell> b = a
 b.value = 42
 Console.write("\\{a.value}")
-`;
-		await build_and_check_output(input, "class_shared_mutate", "42");
-	});
+`,
+		"class_shared_mutate",
+		"42",
+	);
 
-	test("class in if-scope freed on scope exit", async () => {
-		const input = `
+	batch.test(
+		"class in if-scope freed on scope exit",
+		`
 mv struct Box {
   var int value
 }
@@ -179,12 +198,14 @@ if 1 == 1 {
   Console.write("\\{a.value}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "class_if_scope", "42done");
-	});
+`,
+		"class_if_scope",
+		"42done",
+	);
 
-	test("destroy block runs on class going out of scope", async () => {
-		const input = `
+	batch.test(
+		"destroy block runs on class going out of scope",
+		`
 mv struct Resource {
   var int handle
 
@@ -199,12 +220,14 @@ func use = () {
 }
 use()
 Console.write("done")
-`;
-		await build_and_check_output(input, "class_destroy_scope", "42done");
-	});
+`,
+		"class_destroy_scope",
+		"42done",
+	);
 
-	test("class returned from function and reassigned", async () => {
-		const input = `
+	batch.test(
+		"class returned from function and reassigned",
+		`
 mv struct Box {
   var int value
 }
@@ -217,12 +240,14 @@ var Box a = make()
 Console.write("\\{a.value}")
 a = make()
 Console.write("\\{a.value}")
-`;
-		await build_and_check_output(input, "class_return_reassign", "4242");
-	});
+`,
+		"class_return_reassign",
+		"4242",
+	);
 
-	test("class element in array freed when array goes out of scope", async () => {
-		const input = `
+	batch.test(
+		"class element in array freed when array goes out of scope",
+		`
 mv struct Box {
   var int value
 }
@@ -232,12 +257,14 @@ if 1 == 1 {
   Console.write("\\{items.at(0).value}\\{items.at(1).value}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "class_array_scope_free", "12done");
-	});
+`,
+		"class_array_scope_free",
+		"12done",
+	);
 
-	test("class assigned in inner scope freed after scope", async () => {
-		const input = `
+	batch.test(
+		"class assigned in inner scope freed after scope",
+		`
 mv struct Box {
   var int value
 }
@@ -248,12 +275,14 @@ if 1 == 1 {
   a = mv inner
 }
 Console.write("\\{a.value}")
-`;
-		await build_and_check_output(input, "class_inner_assign", "2");
-	});
+`,
+		"class_inner_assign",
+		"2",
+	);
 
-	test("heap-returned array of classes freed at scope exit", async () => {
-		const input = `
+	batch.test(
+		"heap-returned array of classes freed at scope exit",
+		`
 mv struct Cell {
   var int value
 }
@@ -270,12 +299,14 @@ if 1 == 1 {
   }
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "heap_arr_class_scope", "123done");
-	});
+`,
+		"heap_arr_class_scope",
+		"123done",
+	);
 
-	test("class used after assignment to another variable shares reference", async () => {
-		const input = `
+	batch.test(
+		"class used after assignment to another variable shares reference",
+		`
 mv struct Cell {
   var int value
 }
@@ -283,12 +314,14 @@ mv struct Cell {
 var Box<Cell> a = Box<Cell>(Cell(10))
 ref Box<Cell> b = a
 Console.write("\\{a.value}\\{b.value}")
-`;
-		await build_and_check_output(input, "class_shared_ref", "1010");
-	});
+`,
+		"class_shared_ref",
+		"1010",
+	);
 
-	test("for-each over class array frees elements after loop", async () => {
-		const input = `
+	batch.test(
+		"for-each over class array frees elements after loop",
+		`
 mv struct Box {
   var int value
 }
@@ -297,12 +330,14 @@ var items = Array(Box(1), Box(2), Box(3))
 for b of items {
   Console.write("\\{b.value}")
 }
-`;
-		await build_and_check_output(input, "foreach_class_free", "123");
-	});
+`,
+		"foreach_class_free",
+		"123",
+	);
 
-	test("break in while loop frees class elements in array", async () => {
-		const input = `
+	batch.test(
+		"break in while loop frees class elements in array",
+		`
 mv struct Box {
   var int value
 }
@@ -318,12 +353,14 @@ while i < 3 {
   i += 1
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "break_class_array", "0done");
-	});
+`,
+		"break_class_array",
+		"0done",
+	);
 
-	test("continue in while loop frees class elements in array", async () => {
-		const input = `
+	batch.test(
+		"continue in while loop frees class elements in array",
+		`
 mv struct Box {
   var int value
 }
@@ -338,9 +375,10 @@ while i < 3 {
   Console.write("\\{items.at(0).value}")
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "continue_class_array", "02done");
-	});
+`,
+		"continue_class_array",
+		"02done",
+	);
 
 	test("mv with struct (non-class) parameter", () => {
 		const input = `
@@ -367,8 +405,9 @@ var Point b = identity(mv a)
 		]);
 	});
 
-	test("multiple mv parameters", async () => {
-		const input = `
+	batch.test(
+		"multiple mv parameters",
+		`
 mv struct Box {
   var int value
 }
@@ -381,12 +420,14 @@ var Box x = Box(1)
 var Box y = Box(2)
 var Box z = pick(mv x, mv y)
 Console.write("\\{z.value}")
-`;
-		await build_and_check_output(input, "mov_multiple", "2");
-	});
+`,
+		"mov_multiple",
+		"2",
+	);
 
-	test("returning a mv-struct param by value is sound (pass-by-value boundary)", async () => {
-		const input = `
+	batch.test(
+		"returning a mv-struct param by value is sound (pass-by-value boundary)",
+		`
 mv struct Box {
   var int value
 }
@@ -398,12 +439,14 @@ func share = (Box b, out Box) {
 var Box a = Box(42)
 var Box b = share(a)
 Console.write("\\{a.value},\\{b.value}")
-`;
-		await build_and_check_output(input, "return_owning_param_by_value", "42,42");
-	});
+`,
+		"return_owning_param_by_value",
+		"42,42",
+	);
 
-	test("returning class local var is allowed", async () => {
-		const input = `
+	batch.test(
+		"returning class local var is allowed",
+		`
 mv struct Box {
   var int value
 }
@@ -415,12 +458,14 @@ func make = (out Box) {
 
 var Box b = make()
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "return_class_local", "42");
-	});
+`,
+		"return_class_local",
+		"42",
+	);
 
-	test("returning a mv-struct param through a grouped expression", async () => {
-		const input = `
+	batch.test(
+		"returning a mv-struct param through a grouped expression",
+		`
 mv struct Box {
   var int value
 }
@@ -432,12 +477,14 @@ func share = (Box b, out Box) {
 var Box a = Box(42)
 var Box b = share(a)
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "return_owning_param_grouped", "42");
-	});
+`,
+		"return_owning_param_grouped",
+		"42",
+	);
 
-	test("returning non-class struct param without mv is allowed", async () => {
-		const input = `
+	batch.test(
+		"returning non-class struct param without mv is allowed",
+		`
 struct Point {
   var int x
   var int y
@@ -450,12 +497,14 @@ func identity = (Point p, out Point) {
 var Point a = Point(1, 2)
 var Point b = identity(a)
 Console.write("\\{b.x}")
-`;
-		await build_and_check_output(input, "return_struct_param", "1");
-	});
+`,
+		"return_struct_param",
+		"1",
+	);
 
-	test("returning class param via function call is allowed", async () => {
-		const input = `
+	batch.test(
+		"returning class param via function call is allowed",
+		`
 mv struct Box {
   var int value
 }
@@ -471,12 +520,14 @@ func wrap = (mv Box b, out Box) {
 var Box a = Box(42)
 var Box b = wrap(mv a)
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "return_class_via_call", "42");
-	});
+`,
+		"return_class_via_call",
+		"42",
+	);
 
-	test("returning a mv class param that owns a class field", async () => {
-		const input = `
+	batch.test(
+		"returning a mv class param that owns a class field",
+		`
 mv struct Box {
   var int v
 }
@@ -491,12 +542,14 @@ func id = (mv Holder h, out Holder) {
 var Holder a = Holder(mv Box(5))
 var Holder b = id(mv a)
 Console.write("\\{b.c.v}")
-`;
-		await build_and_check_output(input, "return_mov_param_with_field", "5");
-	});
+`,
+		"return_mov_param_with_field",
+		"5",
+	);
 
-	test("moved param is reclaimed when a called method only reads the receiver", async () => {
-		const input = `
+	batch.test(
+		"moved param is reclaimed when a called method only reads the receiver",
+		`
 mv struct Box {
   var int v
   pub func #init = (ref self, int v) {
@@ -515,7 +568,8 @@ pub func take = (mv Box b) {
 var Box box = Box(5)
 take(mv box)
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "move_param_method_read", "5\ndone");
-	});
+`,
+		"move_param_method_read",
+		"5\ndone",
+	);
 });

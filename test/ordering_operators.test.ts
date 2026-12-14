@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("ordering_operators");
 
 // Ordering overloading: `#op_cmp` (a three-way compare) gives a struct `<`,
 // `<=`, `>` and `>=` — `a < b` is rewritten to `a.cmp(b) < 0`
@@ -26,8 +29,9 @@ struct Version {
 `;
 
 describe("ordering operators", () => {
-	test("#op_cmp orders structs on every backend", async () => {
-		const input = `${VERSION}
+	batch.test(
+		"#op_cmp orders structs on every backend",
+		`${VERSION}
 const a = Version(1, 2)
 const b = Version(1, 10)
 const c = Version(2, 0)
@@ -42,20 +46,17 @@ for v of list {
     }
 }
 Console.write_line("\\{best.major}.\\{best.minor}")
-`;
-		await build_and_check_output(
-			input,
-			"ordering_operators",
-			"true true false false\ntrue false true false\n1.2\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"ordering_operators",
+		"true true false false\ntrue false true false\n1.2\n",
+		{ js: true },
+	);
 
 	// Native only: the JS backend nests a program's structs inside main, so a
 	// generic specialization can't reach their methods (FOLLOWUP.md).
-	test("a generic function orders through #op_cmp", async () => {
-		const input = `${VERSION}
+	batch.test(
+		"a generic function orders through #op_cmp",
+		`${VERSION}
 func larger<T> = (T a, T b, out T) {
     if a > b {
         return a
@@ -67,11 +68,11 @@ const top = larger(Version(1, 2), Version(2, 0))
 Console.write_line("\\{top.major}.\\{top.minor}")
 const n = larger(3, 9)
 Console.write_line("\\{n}")
-`;
-		await build_and_check_output(input, "ordering_operators_generic", "2.0\n9\n", false, {
-			js: true,
-		});
-	});
+`,
+		"ordering_operators_generic",
+		"2.0\n9\n",
+		{ js: true },
+	);
 
 	test("#op_cmp must return int", () => {
 		expect(

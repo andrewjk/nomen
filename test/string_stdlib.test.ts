@@ -9,11 +9,15 @@ import type RootNode from "../src/nodes/RootNode";
 import type StructNode from "../src/nodes/StructNode";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_program, { parse_raw } from "./parse_with_imports";
 
+const batch = output_batch("string_stdlib");
+
 describe("string stdlib query methods", () => {
-	test("index_of and index_of_from", async () => {
-		const input = `
+	batch.test(
+		"index_of and index_of_from",
+		`
 var int a = "hello".index_of("l")
 var int b = "hello".index_of("z")
 var int c = "hello".index_of("")
@@ -24,9 +28,10 @@ var int g = "hello".index_of_from("", 9)
 var int h = "hello".index_of_from("hello", 1)
 Console.write("\\{a} \\{b} \\{c} \\{d}\\n")
 Console.write("\\{e} \\{f} \\{g} \\{h}\\n")
-`;
-		await build_and_check_output(input, "string_index_of", "2 -1 0 3\n-1 0 5 -1\n");
-	});
+`,
+		"string_index_of",
+		"2 -1 0 3\n-1 0 5 -1\n",
+	);
 
 	test("last_index_of and last_index_of_from", async () => {
 		const input = `import System
@@ -108,8 +113,9 @@ pub func main = () {
 		);
 	});
 
-	test("contains, starts_with, ends_with", async () => {
-		const input = `
+	batch.test(
+		"contains, starts_with, ends_with",
+		`
 var bool a = "hello".contains("ell")
 var bool b = "hello".contains("z")
 var bool c = "".contains("")
@@ -122,13 +128,10 @@ var bool i = "hello".ends_with("xhello")
 var bool j = "".starts_with("")
 Console.write("\\{a} \\{b} \\{c} \\{d} \\{e}\\n")
 Console.write("\\{f} \\{g} \\{h} \\{i} \\{j}\\n")
-`;
-		await build_and_check_output(
-			input,
-			"string_prefix_suffix",
-			"true false true true true\nfalse true true false true\n",
-		);
-	});
+`,
+		"string_prefix_suffix",
+		"true false true true true\nfalse true true false true\n",
+	);
 
 	test("char_code_at is bounds-constrained", async () => {
 		// `char_code_at` carries `at`'s constraint: out-of-bounds reads are
@@ -143,31 +146,36 @@ Console.write("\\{a} \\{b} \\{e}\\n")
 		await build_and_check_output(input, "string_char_code_at", "65 99 98\n");
 	});
 
-	test("char_code_at_or falls back, char_code_at_or_panic reads", async () => {
-		const input = `
+	batch.test(
+		"char_code_at_or falls back, char_code_at_or_panic reads",
+		`
 var int a = "Abc".char_code_at_or(0, -1)
 var int b = "Abc".char_code_at_or(3, -1)
 var int c = "Abc".char_code_at_or(-2, -1)
 var int d = "Abc".char_code_at_or_panic(1)
 Console.write("\\{a} \\{b} \\{c} \\{d}\\n")
-`;
-		await build_and_check_output(input, "string_char_code_at_or", "65 -1 -1 98\n");
-	});
+`,
+		"string_char_code_at_or",
+		"65 -1 -1 98\n",
+	);
 
-	test("substring clamps its bounds", async () => {
-		const input = `
+	batch.test(
+		"substring clamps its bounds",
+		`
 Console.write("[" + "hello".substring(1, 3) + "]\\n")
 Console.write("[" + "hello".substring(0, 99) + "]\\n")
 Console.write("[" + "hello".substring(99, 100) + "]\\n")
 Console.write("[" + "hello".substring(-5, 2) + "]\\n")
 Console.write("[" + "hello".substring(3, 1) + "]\\n")
 Console.write("[" + "hello".substring(2, 2) + "]\\n")
-`;
-		await build_and_check_output(input, "string_substring", "[el]\n[hello]\n[]\n[he]\n[]\n[]\n");
-	});
+`,
+		"string_substring",
+		"[el]\n[hello]\n[]\n[he]\n[]\n[]\n",
+	);
 
-	test("trim, trim_start, trim_end", async () => {
-		const input = `
+	batch.test(
+		"trim, trim_start, trim_end",
+		`
 Console.write("[" + "  hi  ".trim() + "]\\n")
 Console.write("[" + "\\t\\n hi \\n\\t".trim() + "]\\n")
 Console.write("[" + "   ".trim() + "]\\n")
@@ -176,23 +184,22 @@ Console.write("[" + "  hi".trim_start() + "]\\n")
 Console.write("[" + "hi  ".trim_end() + "]\\n")
 Console.write("[" + "  hi  ".trim_start() + "]\\n")
 Console.write("[" + "  hi  ".trim_end() + "]\\n")
-`;
-		await build_and_check_output(
-			input,
-			"string_trim",
-			"[hi]\n[hi]\n[]\n[hi]\n[hi]\n[hi]\n[hi  ]\n[  hi]\n",
-		);
-	});
+`,
+		"string_trim",
+		"[hi]\n[hi]\n[]\n[hi]\n[hi]\n[hi]\n[hi  ]\n[  hi]\n",
+	);
 
-	test("to_lowercase and to_uppercase are ASCII-only", async () => {
-		const input = `
+	batch.test(
+		"to_lowercase and to_uppercase are ASCII-only",
+		`
 Console.write("MiXeD 123!".to_lowercase() + "\\n")
 Console.write("MiXeD 123!".to_uppercase() + "\\n")
 Console.write("caf\\xC3\\xA9".to_uppercase() + "\\n")
 Console.write("caf\\xC3\\xA9".to_lowercase() + "\\n")
-`;
-		await build_and_check_output(input, "string_case_map", "mixed 123!\nMIXED 123!\nCAFé\ncafé\n");
-	});
+`,
+		"string_case_map",
+		"mixed 123!\nMIXED 123!\nCAFé\ncafé\n",
+	);
 });
 
 describe("string_array_for_of", () => {
@@ -722,17 +729,20 @@ describe("char_unsigned", () => {
 	// and as immediates on aarch64, so they work on both backends.
 
 	describe("char is unsigned", () => {
-		test("high-byte char casts round-trip zero-extended", async () => {
-			const input = `
+		batch.test(
+			"high-byte char casts round-trip zero-extended",
+			`
 var char c = 233 as char
 var int code = c as int
 Console.write("\\{code}\\n")
-`;
-			await build_and_check_output(input, "char_cast_unsigned", "233\n");
-		});
+`,
+			"char_cast_unsigned",
+			"233\n",
+		);
 
-		test("high-byte chars compare as positive", async () => {
-			const input = `
+		batch.test(
+			"high-byte chars compare as positive",
+			`
 var char lo = 97 as char
 var char hi = 233 as char
 if hi > lo {
@@ -740,18 +750,21 @@ if hi > lo {
 } else {
 	Console.write("negative\\n")
 }
-`;
-			await build_and_check_output(input, "char_compare_unsigned", "positive\n");
-		});
+`,
+			"char_compare_unsigned",
+			"positive\n",
+		);
 
-		test("high-byte char literals work on both backends", async () => {
-			const input = `
+		batch.test(
+			"high-byte char literals work on both backends",
+			`
 var char c = 'é'
 var int code = c as int
 Console.write("\\{code}\\n")
-`;
-			await build_and_check_output(input, "char_literal_high_byte", "233\n");
-		});
+`,
+			"char_literal_high_byte",
+			"233\n",
+		);
 	});
 });
 

@@ -5,7 +5,10 @@ import { describe, expect, test } from "vite-plus/test";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("view_params");
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -490,8 +493,9 @@ describe("view_owned_transfers", () => {
 	// source buffer, on either backend. Covers bare-variable, call-result,
 	// declaration, and `mv` return shapes; assertions use length-aware `==`
 	// (Console.write is NUL-terminated and would over-read a mid-buffer view).
-	test("view to owned transfers materialize", async () => {
-		const input = `
+	batch.test(
+		"view to owned transfers materialize",
+		`
 pub func moveme = (out string) {
 	var string h = "ab" + "cd"
 	if h.length >= 1 {
@@ -540,15 +544,17 @@ if w == "hello" {
 } else {
 	Console.write("f")
 }
-`;
-		await build_and_check_output(input, "view_owned_transfers", "ABCDEF");
-	});
+`,
+		"view_owned_transfers",
+		"ABCDEF",
+	);
 
 	// A plain call with `view` parameters whose declared result is an owned
 	// `string` does not propagate the arguments' borrows: the result owns its
 	// storage (a `to_string` materialization), so returning it is sound.
-	test("owned result of view-param call is not tainted", async () => {
-		const input = `
+	batch.test(
+		"owned result of view-param call is not tainted",
+		`
 pub func snip = (view string text, int start, int end, out string) {
 	if start < 0 || start > text.length || end < start || end > text.length {
 		return ""
@@ -562,9 +568,10 @@ pub func wrap = (string text, int start, int end, out string) {
 
 var string doc = "hello world"
 Console.write(wrap(doc, 0, 5))
-`;
-		await build_and_check_output(input, "view_call_owned_result", "hello");
-	});
+`,
+		"view_call_owned_result",
+		"hello",
+	);
 
 	describe("view taint soundness", () => {
 		test("struct result with view fields is still tainted", () => {
@@ -703,8 +710,9 @@ var d = Doc()
 	// over a long-lived buffer and re-slice on use. Under the boundary rules the
 	// records provably cannot outlive the source, so this needs no runtime
 	// identity check — the scope is the guarantee.
-	test("many records over one buffer via (start, length) pairs", async () => {
-		const input = `
+	batch.test(
+		"many records over one buffer via (start, length) pairs",
+		`
 pub struct Span {
 	var int start
 	var int length
@@ -753,14 +761,16 @@ while i < spans.length {
 	Console.write(d.slice_of(spans.at(i)).to_string())
 	i += 1
 }
-`;
-		await build_and_check_output(input, "view_span_records", "3 aabbcc");
-	});
+`,
+		"view_span_records",
+		"3 aabbcc",
+	);
 
 	// A guarded slice straight off a `self` field — no length local: bounds
 	// must propagate through the `self.` field path.
-	test("guarded slice of self field verifies", async () => {
-		const input = `
+	batch.test(
+		"guarded slice of self field verifies",
+		`
 pub mv struct Doc {
 	mv text = ""
 	pub func first_two = (ref self, out string) {
@@ -775,9 +785,10 @@ pub mv struct Doc {
 var d = Doc()
 d.text = "hi\\n"
 Console.write(d.first_two())
-`;
-		await build_and_check_output(input, "view_guarded_self_field_slice", "hi");
-	});
+`,
+		"view_guarded_self_field_slice",
+		"hi",
+	);
 });
 
 describe("view_struct_param", () => {

@@ -2,47 +2,57 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("access");
 
 // BUILD
 describe("access build", () => {
-	test("getting int field", async () => {
-		const input = `
+	batch.test(
+		"getting int field",
+		`
 mv struct Person {
   var int age = 0
 }
 var Person p = Person()
 p.age = 25
 Console.write("\\{p.age}")
-`;
-		await build_and_check_output(input, "access_get_field", "25");
-	});
+`,
+		"access_get_field",
+		"25",
+	);
 
-	test("getting string field", async () => {
-		const input = `
+	batch.test(
+		"getting string field",
+		`
 mv struct Person {
   mv string name
 }
 var Person p = Person("Alice")
 Console.write("\\{p.name}")
-`;
-		await build_and_check_output(input, "access_get_string_field", "Alice");
-	});
+`,
+		"access_get_string_field",
+		"Alice",
+	);
 
-	test("setting int field", async () => {
-		const input = `
+	batch.test(
+		"setting int field",
+		`
 mv struct Person {
   var int age = 0
 }
 var Person p = Person()
 p.age = 20
 Console.write("\\{p.age}")
-`;
-		await build_and_check_output(input, "access_set_field", "20");
-	});
+`,
+		"access_set_field",
+		"20",
+	);
 
-	test("getting and setting field", async () => {
-		const input = `
+	batch.test(
+		"getting and setting field",
+		`
 mv struct Person {
   var int age = 0
 }
@@ -50,12 +60,14 @@ var Person p = Person()
 p.age = 10
 p.age = 30
 Console.write("\\{p.age}")
-`;
-		await build_and_check_output(input, "access_get_set_field", "30");
-	});
+`,
+		"access_get_set_field",
+		"30",
+	);
 
-	test("field used in expression", async () => {
-		const input = `
+	batch.test(
+		"field used in expression",
+		`
 struct MyPoint {
   var int x
   var int y
@@ -63,12 +75,14 @@ struct MyPoint {
 var MyPoint p = MyPoint(3, 4)
 const sum = p.x + p.y
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "access_field_expr", "7");
-	});
+`,
+		"access_field_expr",
+		"7",
+	);
 
-	test("multiple instances independent", async () => {
-		const input = `
+	batch.test(
+		"multiple instances independent",
+		`
 struct MyPoint {
   var int x
   var int y
@@ -77,12 +91,14 @@ var MyPoint a = MyPoint(10, 20)
 var MyPoint b = MyPoint(30, 40)
 a.x = 50
 Console.write("\\{a.x} \\{a.y} \\{b.x}")
-`;
-		await build_and_check_output(input, "access_multi_fields", "50 20 30");
-	});
+`,
+		"access_multi_fields",
+		"50 20 30",
+	);
 
-	test("method returning value", async () => {
-		const input = `
+	batch.test(
+		"method returning value",
+		`
 mv struct Person {
   var int age = 0
   func get_age = (self, out int) {
@@ -92,12 +108,14 @@ mv struct Person {
 var Person p = Person()
 p.age = 42
 Console.write("\\{p.get_age()}")
-`;
-		await build_and_check_output(input, "access_method_return", "42");
-	});
+`,
+		"access_method_return",
+		"42",
+	);
 
-	test("method using field arithmetic", async () => {
-		const input = `
+	batch.test(
+		"method using field arithmetic",
+		`
 struct MyRect {
   var int width = 0
   var int height = 0
@@ -109,9 +127,10 @@ var MyRect r = MyRect()
 r.width = 5
 r.height = 6
 Console.write("\\{r.area()}")
-`;
-		await build_and_check_output(input, "access_method_arithmetic", "30");
-	});
+`,
+		"access_method_arithmetic",
+		"30",
+	);
 
 	test("static function on struct", async () => {
 		const input = `
@@ -127,31 +146,36 @@ Console.write("\\{result}")
 		await build_and_check_output(input, "access_static_func", "42");
 	});
 
-	test("array index access", async () => {
-		const input = `
+	batch.test(
+		"array index access",
+		`
 var nums = Array.with(0, 3)
 nums.set(0, 10)
 nums.set(1, 20)
 nums.set(2, 30)
 Console.write("\\{nums.at(0)} \\{nums.at(1)} \\{nums.at(2)}")
-`;
-		await build_and_check_output(input, "access_array_index", "10 20 30");
-	});
+`,
+		"access_array_index",
+		"10 20 30",
+	);
 
-	test("array index with variable", async () => {
-		const input = `
+	batch.test(
+		"array index with variable",
+		`
 var nums = Array.with(0, 3)
 nums.set(0, 100)
 nums.set(1, 200)
 nums.set(2, 300)
 var i = 1
 Console.write("\\{nums.at(i)}")
-`;
-		await build_and_check_output(input, "access_array_var_index", "200");
-	});
+`,
+		"access_array_var_index",
+		"200",
+	);
 
-	test("field update then method call", async () => {
-		const input = `
+	batch.test(
+		"field update then method call",
+		`
 struct Counter {
   var int count = 0
   func increment = (ref self) {
@@ -163,9 +187,10 @@ c.increment()
 c.increment()
 c.increment()
 Console.write("\\{c.count}")
-`;
-		await build_and_check_output(input, "access_field_update_method", "3");
-	});
+`,
+		"access_field_update_method",
+		"3",
+	);
 });
 
 // ERRORS

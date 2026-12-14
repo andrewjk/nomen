@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("use_after_move");
 
 describe("use-after-mv", () => {
 	test("passing class to two mv functions", () => {
@@ -411,8 +413,9 @@ Console.write("\\{a.value}")
 		);
 	});
 
-	test("mv then use different variable still works", async () => {
-		const input = `
+	batch.test(
+		"mv then use different variable still works",
+		`
 mv struct Box {
 	var int value
 }
@@ -422,12 +425,14 @@ func take = (mv Box x) {
 }
 take(mv a)
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "mov_use_other", "2");
-	});
+`,
+		"mov_use_other",
+		"2",
+	);
 
-	test("mv into struct then use other fields still works", async () => {
-		const input = `
+	batch.test(
+		"mv into struct then use other fields still works",
+		`
 mv struct Box {
 	var int value
 }
@@ -438,12 +443,14 @@ mv struct Holder {
 var Box b = Box(99)
 var Holder h = Holder(1, mv b)
 Console.write("\\{h.id}")
-`;
-		await build_and_check_output(input, "mov_struct_other_field", "1");
-	});
+`,
+		"mov_struct_other_field",
+		"1",
+	);
 
-	test("unused mv class param with owned field is reclaimed", async () => {
-		const input = `
+	batch.test(
+		"unused mv class param with owned field is reclaimed",
+		`
 mv struct Box {
 	var int value
 }
@@ -457,7 +464,8 @@ func take = (mv Holder x) {
 }
 take(mv h)
 Console.write("\\{a.value}")
-`;
-		await build_and_check_output(input, "mov_param_owned_field", "1");
-	});
+`,
+		"mov_param_owned_field",
+		"1",
+	);
 });

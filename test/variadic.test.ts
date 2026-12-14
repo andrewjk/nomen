@@ -1,13 +1,16 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("variadic");
 
 // BUILD
 describe("variadic build", () => {
-	test("variadic int params - sum", async () => {
-		const input = `
+	batch.test(
+		"variadic int params - sum",
+		`
 func sum = (...int nums, out int) {
   var total = 0
   var i = 0
@@ -18,20 +21,24 @@ func sum = (...int nums, out int) {
   return total
 }
 Console.write("\\{sum(1, 2, 3)}")
-`;
-		await build_and_check_output(input, "variadic_sum", "6");
-	});
+`,
+		"variadic_sum",
+		"6",
+	);
 
-	test("variadic with zero args", async () => {
-		const input = `
+	batch.test(
+		"variadic with zero args",
+		`
 func count = (...int nums, out int) => nums.length
 Console.write("\\{count()}")
-`;
-		await build_and_check_output(input, "variadic_zero_args", "0");
-	});
+`,
+		"variadic_zero_args",
+		"0",
+	);
 
-	test("variadic with single arg", async () => {
-		const input = `
+	batch.test(
+		"variadic with single arg",
+		`
 func first = (...int nums, out int) {
   if nums.length > 0 {
     return nums.first()
@@ -39,12 +46,14 @@ func first = (...int nums, out int) {
   return 0
 }
 Console.write("\\{first(42)}")
-`;
-		await build_and_check_output(input, "variadic_single_arg", "42");
-	});
+`,
+		"variadic_single_arg",
+		"42",
+	);
 
-	test("variadic mixed with fixed params", async () => {
-		const input = `
+	batch.test(
+		"variadic mixed with fixed params",
+		`
 func add_to = (int base, ...int nums, out int) {
   var total = base
   var i = 0
@@ -55,18 +64,21 @@ func add_to = (int base, ...int nums, out int) {
   return total
 }
 Console.write("\\{add_to(10, 1, 2, 3)}")
-`;
-		await build_and_check_output(input, "variadic_mixed", "16");
-	});
+`,
+		"variadic_mixed",
+		"16",
+	);
 
-	test("variadic string params", async () => {
-		const input = `
+	batch.test(
+		"variadic string params",
+		`
 func count_strings = (...string items, out int) => items.length
 var n = count_strings("a", "b", "c")
 Console.write("\\{n}")
-`;
-		await build_and_check_output(input, "variadic_strings", "3");
-	});
+`,
+		"variadic_strings",
+		"3",
+	);
 });
 
 // ERRORS

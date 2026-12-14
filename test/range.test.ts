@@ -1,60 +1,73 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("range");
 
 // BUILD
 describe("range build", () => {
-	test("exclusive range in for loop", async () => {
-		const input = `
+	batch.test(
+		"exclusive range in for loop",
+		`
 for i of 1..4 {
   Console.write("\\{i}")
 }
-`;
-		await build_and_check_output(input, "range_exclusive_for", "123");
-	});
+`,
+		"range_exclusive_for",
+		"123",
+	);
 
-	test("inclusive range with expression", async () => {
-		const input = `
+	batch.test(
+		"inclusive range with expression",
+		`
 for i of 1..(4 + 1) {
   Console.write("\\{i}")
 }
-`;
-		await build_and_check_output(input, "range_inclusive_expr", "1234");
-	});
+`,
+		"range_inclusive_expr",
+		"1234",
+	);
 
-	test("range with negative start", async () => {
-		const input = `
+	batch.test(
+		"range with negative start",
+		`
 for i of -2..2 {
   Console.write("\\{i} ")
 }
-`;
-		await build_and_check_output(input, "range_negative_start", "-2 -1 0 1 ");
-	});
+`,
+		"range_negative_start",
+		"-2 -1 0 1 ",
+	);
 
-	test("range starting from zero", async () => {
-		const input = `
+	batch.test(
+		"range starting from zero",
+		`
 for i of 0..3 {
   Console.write("\\{i}")
 }
-`;
-		await build_and_check_output(input, "range_from_zero", "012");
-	});
+`,
+		"range_from_zero",
+		"012",
+	);
 
-	test("range with sum in for loop", async () => {
-		const input = `
+	batch.test(
+		"range with sum in for loop",
+		`
 var total = 0
 for i of 1..5 {
   total = total + i
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "range_sum", "10");
-	});
+`,
+		"range_sum",
+		"10",
+	);
 
-	test("nested range loops", async () => {
-		const input = `
+	batch.test(
+		"nested range loops",
+		`
 var total = 0
 for i of 0..3 {
   for j of 0..2 {
@@ -62,49 +75,58 @@ for i of 0..3 {
   }
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "range_nested", "6");
-	});
+`,
+		"range_nested",
+		"6",
+	);
 
-	test("range with single element", async () => {
-		const input = `
+	batch.test(
+		"range with single element",
+		`
 for i of 0..1 {
   Console.write("\\{i}")
 }
-`;
-		await build_and_check_output(input, "range_single_element", "0");
-	});
+`,
+		"range_single_element",
+		"0",
+	);
 
-	test("range with large bounds", async () => {
-		const input = `
+	batch.test(
+		"range with large bounds",
+		`
 var total = 0
 for i of 0..5 {
   total = total + i
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "range_large_bounds", "10");
-	});
+`,
+		"range_large_bounds",
+		"10",
+	);
 
-	test("range as array literal", async () => {
-		const input = `
+	batch.test(
+		"range as array literal",
+		`
 const x = 1..4
 Console.write("\\{x.at(0)}\\{x.at(1)}\\{x.at(2)}")
-`;
-		await build_and_check_output(input, "range_as_array", "123");
-	});
+`,
+		"range_as_array",
+		"123",
+	);
 
-	test("constant range bounds divide toward zero", async () => {
-		// -7 / 2 is -3 (truncation, like C), not -4 (floor)
-		const input = `
+batch.test(
+	"constant range bounds divide toward zero",
+	// -7 / 2 is -3 (truncation, like C), not -4 (floor)
+	`
 const x = (-7 / 2)..(7 / -2 + 5)
 Console.write("\\{x.length} ")
 for v of x {
   Console.write("\\{v} ")
 }
-`;
-		await build_and_check_output(input, "range_const_div_trunc", "5 -3 -2 -1 0 1 ");
-	});
+`,
+	"range_const_div_trunc",
+	"5 -3 -2 -1 0 1 ",
+);
 });
 
 // ERRORS

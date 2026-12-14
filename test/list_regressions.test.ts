@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("list_regressions");
 
 describe("list_param_integrity", () => {
 	// `List<T>` params were reported corrupted (empty) on the C backend. Every
@@ -11,8 +14,9 @@ describe("list_param_integrity", () => {
 	// on both backends with the audit allocator on.
 
 	describe("List<T> parameter integrity", () => {
-		test("List params in every position with surrounding scalars", async () => {
-			const input = `
+		batch.test(
+			"List params in every position with surrounding scalars",
+			`
 func after_str = (string tag, List<int> xs, out int) {
 	return xs.length + tag.length
 }
@@ -41,16 +45,14 @@ l.push(3)
 Console.write("after_str=\\{after_str("hi", l)}\\n")
 Console.write("between=\\{between(5, l, "xyz")}\\n")
 Console.write("temp=\\{temp_arg(caller_len())}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"list_param_positions",
-				"after_str=5\nbetween=11\ntemp=4\n",
-			);
-		});
+`,
+			"list_param_positions",
+			"after_str=5\nbetween=11\ntemp=4\n",
+		);
 
-		test("value-struct, class and string element lists", async () => {
-			const input = `
+		batch.test(
+			"value-struct, class and string element lists",
+			`
 struct Pt {
 	var int x
 	var int y
@@ -112,13 +114,10 @@ var xs = List<int>()
 xs.push(1)
 xs.push(2)
 Console.write("uac=\\{use_after_call(xs)}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"list_param_elements",
-				"sum=10\nrules=2\nnames=alice\nuac=3\n",
-			);
-		});
+`,
+			"list_param_elements",
+			"sum=10\nrules=2\nnames=alice\nuac=3\n",
+		);
 	});
 });
 
@@ -248,8 +247,9 @@ describe("list_struct_heap_members", () => {
 	// sanitizer (its attribute-rule types stayed classes because of this).
 
 	describe("struct with heap-mv members in a List", () => {
-		test("push, read back, scope exit", async () => {
-			const input = `
+		batch.test(
+			"push, read back, scope exit",
+			`
 mv struct Rule {
 	mv name = ""
 	mv string? pattern = null
@@ -277,16 +277,14 @@ rules.push(mv pattern_rule)
 var loaded3 = rules.at_or_panic(1)
 var pn = loaded3.pattern == null
 Console.write("loaded3 name=\\{loaded3.name} pattern-null=\\{pn}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"list_struct_heap_members",
-				"pushed len=1\nloaded name=href hp=true plen=2\nloaded2 name=href p0=http\nloaded3 name=class pattern-null=false\n",
-			);
-		});
+`,
+			"list_struct_heap_members",
+			"pushed len=1\nloaded name=href hp=true plen=2\nloaded2 name=href p0=http\nloaded3 name=class pattern-null=false\n",
+		);
 
-		test("copy() is deep — the copy's List member is independent", async () => {
-			const input = `
+		batch.test(
+			"copy() is deep — the copy's List member is independent",
+			`
 mv struct Rule {
 	mv name = ""
 	mv string? pattern = null
@@ -302,9 +300,10 @@ var b = a.copy()
 b.name = "class"
 b.protocols.push("ftp")
 Console.write("a=\\{a.name}/\\{a.protocols.length} b=\\{b.name}/\\{b.protocols.length}\\n")
-`;
-			await build_and_check_output(input, "list_struct_heap_members_copy", "a=href/1 b=class/2\n");
-		});
+`,
+			"list_struct_heap_members_copy",
+			"a=href/1 b=class/2\n",
+		);
 	});
 });
 

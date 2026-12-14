@@ -1,7 +1,9 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("oob_buffer_access");
 
 // Buffer bounds checking: load_int/store_int have an `i >= 0 && i < self.cap`
 // constraint. The compiler verifies this at compile time via flow analysis
@@ -50,8 +52,9 @@ Console.write("\\{buf.load_int(0)}\\n")
 		expect(parsed.errors[0].message).toContain("constraint");
 	});
 
-	test("verifiable in-bounds access compiles clean", async () => {
-		const input = `
+	batch.test(
+		"verifiable in-bounds access compiles clean",
+		`
 var Buffer<int> buf = Buffer<int>()
 buf.grow_int(4)
 buf.store_int(0, 111)
@@ -61,12 +64,14 @@ buf.store_int(3, 444)
 var int a = buf.load_int(0)
 var int b = buf.load_int(3)
 Console.write("\\{a} \\{b}\\n")
-`;
-		await build_and_check_output(input, "oob_in_bounds", "111 444\n");
-	});
+`,
+		"oob_in_bounds",
+		"111 444\n",
+	);
 
-	test("runtime index inside `if i < cap` verifies", async () => {
-		const input = `
+	batch.test(
+		"runtime index inside `if i < cap` verifies",
+		`
 var Buffer<int> buf = Buffer<int>()
 buf.grow_int(4)
 buf.store_int(0, 10)
@@ -80,9 +85,10 @@ while i < buf.cap {
 	i = i + 1
 }
 Console.write("\\{sum}\\n")
-`;
-		await build_and_check_output(input, "oob_runtime_bounded", "100\n");
-	});
+`,
+		"oob_runtime_bounded",
+		"100\n",
+	);
 });
 
 // Buffer OOB gap: previously the verifier silently allowed unverifiable

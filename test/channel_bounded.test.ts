@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { compile_module } from "./spec/_helpers.ts";
+
+const batch = output_batch("channel_bounded");
 
 // Bounded Channel<T>(capacity): send waits while the queue is full — a
 // coroutine parks, a thread blocks — and a receive (or close) makes room.
@@ -70,8 +73,9 @@ pub func main = () {
 		await build_and_check_output(input, "channel_bounded_thread", "m0m1m2m3m4m5\n", true);
 	});
 
-	test("a bounded channel below capacity never waits", async () => {
-		const input = `
+	batch.test(
+		"a bounded channel below capacity never waits",
+		`
 var ch = Channel<int>(3)
 ch.send(1)
 ch.send(2)
@@ -84,9 +88,11 @@ for v of ch {
 	total += v
 }
 Console.write_line("\\{total}")
-`;
-		await build_and_check_output(input, "channel_bounded_below", "10\n", false, { js: true });
-	});
+`,
+		"channel_bounded_below",
+		"10\n",
+		{ js: true },
+	);
 
 	test("a capacity below 1 panics", async () => {
 		const input = `

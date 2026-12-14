@@ -1,22 +1,28 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("tree");
 
 describe("Tree<T> add and value", () => {
-	test("add single node and read back", async () => {
-		const input = `
+	batch.test(
+		"add single node and read back",
+		`
 var Tree<int> t = Tree<int>()
 t.add(42)
 if t.count > 0 {
   var int v = t.first()
   Console.write("\\{v}")
 }
-`;
-		await build_and_check_output(input, "tree_add_single", "42");
-	});
+`,
+		"tree_add_single",
+		"42",
+	);
 
-	test("add multiple nodes preserves order", async () => {
-		const input = `
+	batch.test(
+		"add multiple nodes preserves order",
+		`
 var Tree<int> t = Tree<int>()
 t.add(10)
 t.add(20)
@@ -28,12 +34,14 @@ for i of 0 .. t.count {
   }
   Console.write("\\{v}")
 }
-`;
-		await build_and_check_output(input, "tree_add_order", "10 20 30");
-	});
+`,
+		"tree_add_order",
+		"10 20 30",
+	);
 
-	test("length tracks additions", async () => {
-		const input = `
+	batch.test(
+		"length tracks additions",
+		`
 var Tree<int> t = Tree<int>()
 var int l0 = t.length()
 t.add(1)
@@ -42,20 +50,24 @@ t.add(2)
 t.add(3)
 var int l3 = t.length()
 Console.write("\\{l0} \\{l1} \\{l3}")
-`;
-		await build_and_check_output(input, "tree_length", "0 1 3");
-	});
+`,
+		"tree_length",
+		"0 1 3",
+	);
 
-	test("empty tree length is zero", async () => {
-		const input = `
+	batch.test(
+		"empty tree length is zero",
+		`
 var Tree<int> t = Tree<int>()
 Console.write("\\{t.length()}")
-`;
-		await build_and_check_output(input, "tree_empty_length", "0");
-	});
+`,
+		"tree_empty_length",
+		"0",
+	);
 
-	test("add negative values", async () => {
-		const input = `
+	batch.test(
+		"add negative values",
+		`
 var Tree<int> t = Tree<int>()
 t.add(-5)
 t.add(-10)
@@ -66,14 +78,16 @@ for i of 0 .. t.count {
   }
   Console.write("\\{v}")
 }
-`;
-		await build_and_check_output(input, "tree_negative", "-5 -10");
-	});
+`,
+		"tree_negative",
+		"-5 -10",
+	);
 });
 
 describe("Tree<T> child pointers", () => {
-	test("set_left and read back", async () => {
-		const input = `
+	batch.test(
+		"set_left and read back",
+		`
 var Tree<int> t = Tree<int>()
 var int root = t.count
 t.add(0)
@@ -85,12 +99,14 @@ if left_idx >= 0 {
   var int lv = t.at(left_idx)
   Console.write("\\{lv}")
 }
-`;
-		await build_and_check_output(input, "tree_left", "10");
-	});
+`,
+		"tree_left",
+		"10",
+	);
 
-	test("set_right and read back", async () => {
-		const input = `
+	batch.test(
+		"set_right and read back",
+		`
 var Tree<int> t = Tree<int>()
 var int root = t.count
 t.add(0)
@@ -102,32 +118,38 @@ if right_idx >= 0 {
   var int rv = t.at(right_idx)
   Console.write("\\{rv}")
 }
-`;
-		await build_and_check_output(input, "tree_right", "20");
-	});
+`,
+		"tree_right",
+		"20",
+	);
 
-	test("left of childless node is -1", async () => {
-		const input = `
+	batch.test(
+		"left of childless node is -1",
+		`
 var Tree<int> t = Tree<int>()
 t.add(0)
 var int l = t.left(0)
 Console.write("\\{l}")
-`;
-		await build_and_check_output(input, "tree_no_left", "-1");
-	});
+`,
+		"tree_no_left",
+		"-1",
+	);
 
-	test("right of childless node is -1", async () => {
-		const input = `
+	batch.test(
+		"right of childless node is -1",
+		`
 var Tree<int> t = Tree<int>()
 t.add(0)
 var int r = t.right(0)
 Console.write("\\{r}")
-`;
-		await build_and_check_output(input, "tree_no_right", "-1");
-	});
+`,
+		"tree_no_right",
+		"-1",
+	);
 
-	test("build binary tree with two children", async () => {
-		const input = `
+	batch.test(
+		"build binary tree with two children",
+		`
 var Tree<int> t = Tree<int>()
 var int root = t.count
 t.add(1)
@@ -144,31 +166,37 @@ if li >= 0 && ri >= 0 {
   var int rv = t.at(ri)
   Console.write("\\{lv} \\{rv}")
 }
-`;
-		await build_and_check_output(input, "tree_binary", "2 3");
-	});
+`,
+		"tree_binary",
+		"2 3",
+	);
 });
 
 describe("Tree<T> count_nodes", () => {
-	test("single node count is 1", async () => {
-		const input = `
+	batch.test(
+		"single node count is 1",
+		`
 var Tree<int> t = Tree<int>()
 t.add(0)
 Console.write("\\{t.count_nodes(0)}")
-`;
-		await build_and_check_output(input, "tree_count_single", "1");
-	});
+`,
+		"tree_count_single",
+		"1",
+	);
 
-	test("count empty subtree is 0", async () => {
-		const input = `
+	batch.test(
+		"count empty subtree is 0",
+		`
 var Tree<int> t = Tree<int>()
 Console.write("\\{t.count_nodes(-1)}")
-`;
-		await build_and_check_output(input, "tree_count_empty", "0");
-	});
+`,
+		"tree_count_empty",
+		"0",
+	);
 
-	test("count balanced tree", async () => {
-		const input = `
+	batch.test(
+		"count balanced tree",
+		`
 var Tree<int> t = Tree<int>()
 var int root = t.count
 t.add(0)
@@ -179,12 +207,14 @@ t.add(0)
 t.set_left(root, lc)
 t.set_right(root, rc)
 Console.write("\\{t.count_nodes(root)}")
-`;
-		await build_and_check_output(input, "tree_count_balanced", "3");
-	});
+`,
+		"tree_count_balanced",
+		"3",
+	);
 
-	test("count left-heavy tree", async () => {
-		const input = `
+	batch.test(
+		"count left-heavy tree",
+		`
 var Tree<int> t = Tree<int>()
 var int root = t.count
 t.add(0)
@@ -195,14 +225,16 @@ var int llc = t.count
 t.add(0)
 t.set_left(lc, llc)
 Console.write("\\{t.count_nodes(root)}")
-`;
-		await build_and_check_output(input, "tree_count_left_heavy", "3");
-	});
+`,
+		"tree_count_left_heavy",
+		"3",
+	);
 });
 
 describe("Tree<T> recursive traversal", () => {
-	test("sum all node values via recursion", async () => {
-		const input = `
+	batch.test(
+		"sum all node values via recursion",
+		`
 var Tree<int> t = Tree<int>()
 func sum_tree = (Tree<int> tree, int idx, out int) {
   if idx >= 0 && idx < tree.count {
@@ -221,9 +253,10 @@ t.set_left(root, lc)
 t.set_right(root, rc)
 var int total = sum_tree(t, root)
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "tree_sum_recursive", "60");
-	});
+`,
+		"tree_sum_recursive",
+		"60",
+	);
 });
 
 // Tree stored its values with the int-only buffer primitives, so any other

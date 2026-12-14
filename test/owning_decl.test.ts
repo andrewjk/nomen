@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("owning_decl");
 
 // STRUCT_PLAN_3 Phase B B1/B1a — declared ownership. `mv struct X` /
 // `mv enum X` declare the type move-only: bindings mv instead of copy,
@@ -13,8 +16,9 @@ import test_error from "./test_error";
 // the fix exactly as the plan words it.
 
 describe("mv struct (B1)", () => {
-	test("a declared-mv struct binding moves (runtime)", async () => {
-		const input = `
+	batch.test(
+		"a declared-mv struct binding moves (runtime)",
+		`
 mv struct Config {
 	mv string name
 }
@@ -24,9 +28,10 @@ func probe = () {
 	Console.write_line(c2.name)
 }
 probe()
-`;
-		await build_and_check_output(input, "owning_struct_move", "x\n");
-	});
+`,
+		"owning_struct_move",
+		"x\n",
+	);
 
 	test("copying a declared-mv struct binding is an error", () => {
 		const input = `

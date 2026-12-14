@@ -5,60 +5,72 @@ import { expect, describe, test } from "vite-plus/test";
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import test_error from "./test_error";
+
+const batch = output_batch("for_loop");
 
 const core = path.resolve(import.meta.dirname, "../core");
 
 // BUILD
 describe("for loop build", () => {
-	test("for loop with array", async () => {
-		const input = `
+	batch.test(
+		"for loop with array",
+		`
 const nums = Array(1, 2, 3)
 for n of nums {
   Console.write("\\{n}")
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "for_loop_array", "123\n");
-	});
+`,
+		"for_loop_array",
+		"123\n",
+	);
 
-	test("for loop with range", async () => {
-		const input = `
+	batch.test(
+		"for loop with range",
+		`
 for i of 0..3 {
   Console.write("\\{i}")
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "for_loop_range", "012\n");
-	});
+`,
+		"for_loop_range",
+		"012\n",
+	);
 
-	test("for loop with sum calculation", async () => {
-		const input = `
+	batch.test(
+		"for loop with sum calculation",
+		`
 const nums = Array(1, 2, 3, 4, 5)
 var sum = 0
 for n of nums {
   sum = sum + n
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "for_loop_sum_calculation", "15");
-	});
+`,
+		"for_loop_sum_calculation",
+		"15",
+	);
 
-	test("for loop with multiplication", async () => {
-		const input = `
+	batch.test(
+		"for loop with multiplication",
+		`
 const nums = Array(2, 3, 4)
 var product = 1
 for n of nums {
   product = product * n
 }
 Console.write("\\{product}")
-`;
-		await build_and_check_output(input, "for_loop_multiplication", "24");
-	});
+`,
+		"for_loop_multiplication",
+		"24",
+	);
 
-	test("for loop with condition in body", async () => {
-		const input = `
+	batch.test(
+		"for loop with condition in body",
+		`
 const nums = Array(1, 2, 3, 4, 5)
 var count = 0
 for n of nums {
@@ -67,22 +79,26 @@ for n of nums {
   }
 }
 Console.write("\\{count}")
-`;
-		await build_and_check_output(input, "for_loop_condition_body", "3");
-	});
+`,
+		"for_loop_condition_body",
+		"3",
+	);
 
-	test("for loop with single element", async () => {
-		const input = `
+	batch.test(
+		"for loop with single element",
+		`
 const nums = Array(42)
 for n of nums {
   Console.write("\\{n}")
 }
-`;
-		await build_and_check_output(input, "for_loop_single_element", "42");
-	});
+`,
+		"for_loop_single_element",
+		"42",
+	);
 
-	test("for loop with nested loops", async () => {
-		const input = `
+	batch.test(
+		"for loop with nested loops",
+		`
 const rows = Array(1, 2)
 const cols = Array(3, 4)
 var total = 0
@@ -92,47 +108,55 @@ for r of rows {
   }
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "for_loop_nested", "21");
-	});
+`,
+		"for_loop_nested",
+		"21",
+	);
 
-	test("for loop with index calculation", async () => {
-		const input = `
+	batch.test(
+		"for loop with index calculation",
+		`
 const nums = Array(10, 20, 30)
 var total = 0
 for i of 0..3 {
   total = total + nums.at(i)
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "for_loop_index_calculation", "60");
-	});
+`,
+		"for_loop_index_calculation",
+		"60",
+	);
 
-	test("for loop with decrement", async () => {
-		const input = `
+	batch.test(
+		"for loop with decrement",
+		`
 var count = 5
 for i of 0..5 {
   count = count - 1
 }
 Console.write("\\{count}")
-`;
-		await build_and_check_output(input, "for_loop_decrement", "0");
-	});
+`,
+		"for_loop_decrement",
+		"0",
+	);
 
-	test("for loop with array access", async () => {
-		const input = `
+	batch.test(
+		"for loop with array access",
+		`
 const nums = Array(100, 200, 300)
 var sum = 0
 for i of 0..3 {
   sum = sum + nums.at(i)
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "for_loop_array_access", "600");
-	});
+`,
+		"for_loop_array_access",
+		"600",
+	);
 
-	test("for loop with comparison", async () => {
-		const input = `
+	batch.test(
+		"for loop with comparison",
+		`
 const nums = Array(1, 5, 3, 7, 2)
 var max = 0
 for n of nums {
@@ -141,12 +165,14 @@ for n of nums {
   }
 }
 Console.write("\\{max}")
-`;
-		await build_and_check_output(input, "for_loop_comparison", "7");
-	});
+`,
+		"for_loop_comparison",
+		"7",
+	);
 
-	test("for loop with modulo", async () => {
-		const input = `
+	batch.test(
+		"for loop with modulo",
+		`
 const nums = Array(1, 2, 3, 4, 5)
 var sum = 0
 for n of nums {
@@ -155,12 +181,14 @@ for n of nums {
   }
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "for_loop_modulo", "6");
-	});
+`,
+		"for_loop_modulo",
+		"6",
+	);
 
-	test("for loop with simple assignment in update", async () => {
-		const input = `
+	batch.test(
+		"for loop with simple assignment in update",
+		`
 const nums = Array(1, 2, 3)
 var sum = 0
 var i = 0
@@ -168,9 +196,10 @@ for n of nums; i += 1 {
   sum = sum + n + i
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "for_loop_post_assignment", "9");
-	});
+`,
+		"for_loop_post_assignment",
+		"9",
+	);
 
 	test("for loop with range and update", async () => {
 		const input = `
@@ -216,17 +245,19 @@ Console.write("\\{sum}")
 		await build_and_check_output(input, "for_loop_update_outer_var", "12");
 	});
 
-	test("for loop with side effect in update", async () => {
-		const input = `
+	batch.test(
+		"for loop with side effect in update",
+		`
 const nums = Array(1, 2, 3)
 var counter = 0
 for n of nums; counter += 1 {
   Console.write("\\{n} ")
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "for_loop_update_side_effect", "1 2 3 \n");
-	});
+`,
+		"for_loop_update_side_effect",
+		"1 2 3 \n",
+	);
 
 	test("update with compound operator on range", async () => {
 		const input = `
@@ -244,8 +275,9 @@ Console.write("\\{sum}")
 
 // BUILD (List element iteration)
 describe("for loop over List", () => {
-	test("for loop iterates List elements", async () => {
-		const input = `
+	batch.test(
+		"for loop iterates List elements",
+		`
 var List<int> xs = List<int>()
 xs.push(1)
 xs.push(2)
@@ -255,12 +287,14 @@ for x of xs {
   sum = sum + x
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "for_loop_list_elements", "6");
-	});
+`,
+		"for_loop_list_elements",
+		"6",
+	);
 
-	test("for loop over List of strings", async () => {
-		const input = `
+	batch.test(
+		"for loop over List of strings",
+		`
 var List<string> words = List<string>()
 words.push("foo")
 words.push("bar")
@@ -269,12 +303,14 @@ for w of words {
   acc = acc + w
 }
 Console.write(acc)
-`;
-		await build_and_check_output(input, "for_loop_list_strings", "foobar");
-	});
+`,
+		"for_loop_list_strings",
+		"foobar",
+	);
 
-	test("for loop element type supports member access", async () => {
-		const input = `
+	batch.test(
+		"for loop element type supports member access",
+		`
 pub mv struct Item {
   mv text = ""
 }
@@ -294,21 +330,24 @@ for it of items {
   acc = acc + it.text
 }
 Console.write(acc)
-`;
-		await build_and_check_output(input, "for_loop_list_member_access", "onetwo");
-	});
+`,
+		"for_loop_list_member_access",
+		"onetwo",
+	);
 
-	test("for loop over empty List runs zero times", async () => {
-		const input = `
+	batch.test(
+		"for loop over empty List runs zero times",
+		`
 var List<int> xs = List<int>()
 var count = 0
 for x of xs {
   count = count + 1
 }
 Console.write("\\{count}")
-`;
-		await build_and_check_output(input, "for_loop_list_empty", "0");
-	});
+`,
+		"for_loop_list_empty",
+		"0",
+	);
 
 	test("nested for loops over Lists", async () => {
 		const input = `
@@ -330,8 +369,9 @@ Console.write("\\{total}")
 		await build_and_check_output(input, "for_loop_list_nested", "90");
 	});
 
-	test("for loop over List param", async () => {
-		const input = `
+	batch.test(
+		"for loop over List param",
+		`
 func total = (List<int> xs, out int) {
   var sum = 0
   for x of xs {
@@ -343,9 +383,10 @@ var List<int> xs = List<int>()
 xs.push(4)
 xs.push(5)
 Console.write("\\{total(xs)}")
-`;
-		await build_and_check_output(input, "for_loop_list_param", "9");
-	});
+`,
+		"for_loop_list_param",
+		"9",
+	);
 });
 
 // ERRORS

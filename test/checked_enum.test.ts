@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("checked_enum");
 
 describe("checked enums", () => {
 	test("declaration forms: `pub checked enum`, `checked enum`, `checked pub enum`", () => {
@@ -30,6 +33,8 @@ var _ = use()
 		expect(parsed.errors).toEqual([]);
 	});
 
+	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
+	// "Bugs the shared test programs found").
 	test("binding, matching, and explicit discard all compile and run", async () => {
 		const input = `
 pub checked enum Attempt {
@@ -96,8 +101,9 @@ let try_it()
 		).toBe(true);
 	});
 
-	test("core Result is checked: a discarded File op errors, `var _` and match are uses", async () => {
-		const input = `
+	batch.test(
+		"core Result is checked: a discarded File op errors, `var _` and match are uses",
+		`
 var File w = File()
 match w.open("strict_enum_file.txt", "w") {
 	case .ok(did) {
@@ -120,9 +126,10 @@ match r.readAll() {
 	}
 }
 var _ = r.close()
-`;
-		await build_and_check_output(input, "strict_enum_file", "strict");
-	});
+`,
+		"strict_enum_file",
+		"strict",
+	);
 
 	test("core Result mono discard error names the generic spelling", () => {
 		const input = `
@@ -140,8 +147,9 @@ try_it()
 		).toBe(true);
 	});
 
-	test("repeated `var _` discards in one scope compile and run", async () => {
-		const input = `
+	batch.test(
+		"repeated `var _` discards in one scope compile and run",
+		`
 pub checked enum Attempt {
 	case ok
 	case fail(int code)
@@ -155,9 +163,10 @@ var _ = try_it()
 var _ = try_it()
 var _ = try_it()
 Console.write("done")
-`;
-		await build_and_check_output(input, "strict_enum_repeated_discard", "done");
-	});
+`,
+		"strict_enum_repeated_discard",
+		"done",
+	);
 
 	test("`checked` remains usable as an identifier", () => {
 		const input = `

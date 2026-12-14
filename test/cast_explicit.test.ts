@@ -1,13 +1,16 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("cast_explicit");
 
 // BUILD
 describe("explicit cast build", () => {
-	test("struct to struct cast", async () => {
-		const input = `
+	batch.test(
+		"struct to struct cast",
+		`
 struct Dog {
 	var int value
 
@@ -27,12 +30,14 @@ struct Cat {
 const d = Dog(5)
 const c = d as Cat
 Console.write(c.to_string())
-`;
-		await build_and_check_output(input, "cast_struct_struct", "6");
-	});
+`,
+		"cast_struct_struct",
+		"6",
+	);
 
-	test("struct cast with field access", async () => {
-		const input = `
+	batch.test(
+		"struct cast with field access",
+		`
 struct Id {
 	var int value
 
@@ -52,12 +57,14 @@ struct Name {
 const id = Id(5)
 const name = id as Name
 Console.write(name.to_string())
-`;
-		await build_and_check_output(input, "cast_field_access", "105");
-	});
+`,
+		"cast_field_access",
+		"105",
+	);
 
-	test("cast inside function", async () => {
-		const input = `
+	batch.test(
+		"cast inside function",
+		`
 struct Dog {
 	var int value
 
@@ -82,12 +89,14 @@ func convert = (Dog d, out string) {
 const dog = Dog(9)
 const result = convert(dog)
 Console.write(result)
-`;
-		await build_and_check_output(input, "cast_inside_func", "10");
-	});
+`,
+		"cast_inside_func",
+		"10",
+	);
 
-	test("cast with same value", async () => {
-		const input = `
+	batch.test(
+		"cast with same value",
+		`
 struct A {
 	var int value
 
@@ -107,12 +116,14 @@ struct B {
 const a = A(42)
 const b = a as B
 Console.write(b.to_string())
-`;
-		await build_and_check_output(input, "cast_same_value", "42");
-	});
+`,
+		"cast_same_value",
+		"42",
+	);
 
-	test("cast with int field directly", async () => {
-		const input = `
+	batch.test(
+		"cast with int field directly",
+		`
 struct Wrapped {
 	var int value
 
@@ -124,9 +135,10 @@ struct Wrapped {
 const w = Wrapped(99)
 const v = w as int
 Console.write("\\{v}")
-`;
-		await build_and_check_output(input, "cast_to_int", "99");
-	});
+`,
+		"cast_to_int",
+		"99",
+	);
 });
 
 // ERRORS

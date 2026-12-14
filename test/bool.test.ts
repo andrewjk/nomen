@@ -1,34 +1,41 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("bool");
 
 describe("bool build", () => {
-	test("const bool true in if", async () => {
-		const input = `
+	batch.test(
+		"const bool true in if",
+		`
 const bool flag = true
 var int result = 0
 if flag {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_const_true", "1");
-	});
+`,
+		"bool_const_true",
+		"1",
+	);
 
-	test("const bool false in if", async () => {
-		const input = `
+	batch.test(
+		"const bool false in if",
+		`
 const bool flag = false
 var int result = 0
 if flag {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_const_false", "0");
-	});
+`,
+		"bool_const_false",
+		"0",
+	);
 
-	test("comparison result stored in const bool", async () => {
-		const input = `
+	batch.test(
+		"comparison result stored in const bool",
+		`
 const int x = 5
 const bool flag = x > 3
 var int result = 0
@@ -36,12 +43,14 @@ if flag {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_cmp_stored", "1");
-	});
+`,
+		"bool_cmp_stored",
+		"1",
+	);
 
-	test("comparison false stored in const bool", async () => {
-		const input = `
+	batch.test(
+		"comparison false stored in const bool",
+		`
 const int x = 2
 const bool flag = x > 3
 var int result = 0
@@ -49,12 +58,14 @@ if flag {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_cmp_false_stored", "0");
-	});
+`,
+		"bool_cmp_false_stored",
+		"0",
+	);
 
-	test("bool passed to function", async () => {
-		const input = `
+	batch.test(
+		"bool passed to function",
+		`
 func check = (bool flag, out int) {
 	if flag {
 		return 1
@@ -65,12 +76,14 @@ func check = (bool flag, out int) {
 const bool flag = true
 const result = check(flag)
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_func_param", "1");
-	});
+`,
+		"bool_func_param",
+		"1",
+	);
 
-	test("bool from comparison in function return", async () => {
-		const input = `
+	batch.test(
+		"bool from comparison in function return",
+		`
 func is_positive = (int x, out bool) {
 	return x > 0
 }
@@ -81,24 +94,28 @@ if result {
 	output = 1
 }
 Console.write("\\{output}")
-`;
-		await build_and_check_output(input, "bool_func_return", "1");
-	});
+`,
+		"bool_func_return",
+		"1",
+	);
 
-	test("negated bool", async () => {
-		const input = `
+	batch.test(
+		"negated bool",
+		`
 const bool flag = true
 var int result = 0
 if !flag {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_negated", "0");
-	});
+`,
+		"bool_negated",
+		"0",
+	);
 
-	test("negated function call result (if !f(...))", async () => {
-		const input = `
+	batch.test(
+		"negated function call result (if !f(...))",
+		`
 func is_even = (int n, out bool) {
 	return n % 2 == 0
 }
@@ -107,12 +124,14 @@ if !is_even(3) {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_negated_call", "1");
-	});
+`,
+		"bool_negated_call",
+		"1",
+	);
 
-	test("negated method call result", async () => {
-		const input = `
+	batch.test(
+		"negated method call result",
+		`
 mv struct Box {
 	var bool on
 
@@ -126,12 +145,14 @@ if !b.get() {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_negated_method", "0");
-	});
+`,
+		"bool_negated_method",
+		"0",
+	);
 
-	test("negated field access", async () => {
-		const input = `
+	batch.test(
+		"negated field access",
+		`
 mv struct Box {
 	var bool on
 }
@@ -141,12 +162,14 @@ if !b.on {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_negated_field", "1");
-	});
+`,
+		"bool_negated_field",
+		"1",
+	);
 
-	test("bool equality comparison", async () => {
-		const input = `
+	batch.test(
+		"bool equality comparison",
+		`
 const bool a = true
 const bool b = true
 var int result = 0
@@ -154,7 +177,8 @@ if a == b {
 	result = 1
 }
 Console.write("\\{result}")
-`;
-		await build_and_check_output(input, "bool_equality", "1");
-	});
+`,
+		"bool_equality",
+		"1",
+	);
 });

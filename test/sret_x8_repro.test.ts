@@ -1,10 +1,13 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("sret_x8_repro");
 
 describe("sret x8 clobber repro", () => {
-	test("inline struct-returning method calls struct-returning function", async () => {
-		const input = `
+	batch.test(
+		"inline struct-returning method calls struct-returning function",
+		`
 struct Big {
   var int a
   var int b
@@ -24,12 +27,14 @@ var Factory f = Factory()
 f.base = 10
 var Big r = f.build()
 Console.write("\\{r.a} \\{r.b} \\{r.c}")
-`;
-		await build_and_check_output(input, "sret_x8_inline_method", "10 11 12");
-	});
+`,
+		"sret_x8_inline_method",
+		"10 11 12",
+	);
 
-	test("standalone struct-returning method calls struct-returning function", async () => {
-		const input = `
+	batch.test(
+		"standalone struct-returning method calls struct-returning function",
+		`
 struct Big {
   var int a
   var int b
@@ -49,12 +54,14 @@ var Factory f = Factory()
 f.base = 10
 var Big r = f.build()
 Console.write("\\{r.a} \\{r.b} \\{r.c}")
-`;
-		await build_and_check_output(input, "sret_x8_standalone_method", "10 11 12");
-	});
+`,
+		"sret_x8_standalone_method",
+		"10 11 12",
+	);
 
-	test("inline method returns constructor after struct-returning call", async () => {
-		const input = `
+	batch.test(
+		"inline method returns constructor after struct-returning call",
+		`
 struct Big {
   var int a
   var int b
@@ -74,12 +81,14 @@ var Factory f = Factory()
 f.base = 20
 var Big r = f.build()
 Console.write("\\{r.a} \\{r.b} \\{r.c}")
-`;
-		await build_and_check_output(input, "sret_x8_inline_ctor_return", "21 22 23");
-	});
+`,
+		"sret_x8_inline_ctor_return",
+		"21 22 23",
+	);
 
-	test("struct-returning function calls struct-returning function", async () => {
-		const input = `
+	batch.test(
+		"struct-returning function calls struct-returning function",
+		`
 struct Big {
   var int a
   var int b
@@ -94,12 +103,14 @@ func wrap_big = (int n, out Big) {
 }
 var Big r = wrap_big(5)
 Console.write("\\{r.a} \\{r.b} \\{r.c}")
-`;
-		await build_and_check_output(input, "sret_x8_func_chain", "10 12 14");
-	});
+`,
+		"sret_x8_func_chain",
+		"10 12 14",
+	);
 
-	test("struct return after libc call that clobbers x8", async () => {
-		const input = `
+	batch.test(
+		"struct return after libc call that clobbers x8",
+		`
 struct Big {
   var int a
   var int b
@@ -121,7 +132,8 @@ var Factory f = Factory()
 f.base = 30
 var Big r = f.build()
 Console.write("\\{r.a} \\{r.b} \\{r.c}")
-`;
-		await build_and_check_output(input, "sret_x8_libc_clobber", "making built 31 32 33");
-	});
+`,
+		"sret_x8_libc_clobber",
+		"making built 31 32 33",
+	);
 });

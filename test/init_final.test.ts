@@ -1,12 +1,15 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
+const batch = output_batch("init_final");
+
 describe("custom init build", () => {
-	test("struct with custom init", async () => {
-		const input = `
+	batch.test(
+		"struct with custom init",
+		`
 struct Counter {
     var int count
 
@@ -17,12 +20,14 @@ struct Counter {
 
 const c = Counter(5)
 Console.write("\\{c.count}")
-`;
-		await build_and_check_output(input, "custom_init", "5");
-	});
+`,
+		"custom_init",
+		"5",
+	);
 
-	test("struct with custom init and computed field", async () => {
-		const input = `
+	batch.test(
+		"struct with custom init and computed field",
+		`
 struct Point {
     var int x
     var int y
@@ -37,12 +42,14 @@ struct Point {
 
 const p = Point(3, 4)
 Console.write("\\{p.sum}")
-`;
-		await build_and_check_output(input, "custom_init_computed", "7");
-	});
+`,
+		"custom_init_computed",
+		"7",
+	);
 
-	test("struct with custom init using default field", async () => {
-		const input = `
+	batch.test(
+		"struct with custom init using default field",
+		`
 struct Config {
     var int timeout = 30
     var int retries
@@ -54,12 +61,14 @@ struct Config {
 
 const cfg = Config(3)
 Console.write("\\{cfg.timeout}")
-`;
-		await build_and_check_output(input, "custom_init_default", "30");
-	});
+`,
+		"custom_init_default",
+		"30",
+	);
 
-	test("pub struct with pub init", async () => {
-		const input = `
+	batch.test(
+		"pub struct with pub init",
+		`
 pub mv struct Widget {
     mv string name
 
@@ -70,9 +79,10 @@ pub mv struct Widget {
 
 const w = Widget("test")
 Console.write(w.name)
-`;
-		await build_and_check_output(input, "pub_init", "test");
-	});
+`,
+		"pub_init",
+		"test",
+	);
 });
 
 describe("#init and #destroy parse errors", () => {
@@ -88,8 +98,9 @@ func #init = (int x) {
 });
 
 describe("auto-destroy enforcement", () => {
-	test("auto-destroy runs at scope exit", async () => {
-		const input = `
+	batch.test(
+		"auto-destroy runs at scope exit",
+		`
 mv struct Resource {
     var int handle
 
@@ -100,12 +111,14 @@ mv struct Resource {
 
 const r = Resource(42)
 Console.write("\\{r.handle}")
-`;
-		await build_and_check_output(input, "auto_destroy_basic", "42");
-	});
+`,
+		"auto_destroy_basic",
+		"42",
+	);
 
-	test("auto-destroy on second instance", async () => {
-		const input = `
+	batch.test(
+		"auto-destroy on second instance",
+		`
 mv struct Resource {
     var int handle
 
@@ -117,9 +130,10 @@ mv struct Resource {
 const r1 = Resource(1)
 const r2 = Resource(2)
 Console.write("\\{r2.handle}")
-`;
-		await build_and_check_output(input, "auto_destroy_second", "2");
-	});
+`,
+		"auto_destroy_second",
+		"2",
+	);
 
 	test("struct without destroy block produces no error", () => {
 		const input = `
@@ -140,8 +154,9 @@ Console.write("\\{c.count}")
 });
 
 describe("mv on return", () => {
-	test("returning struct field does not mv the struct", async () => {
-		const input = `
+	batch.test(
+		"returning struct field does not mv the struct",
+		`
 mv struct Resource {
     var int handle
 
@@ -156,14 +171,16 @@ func get_handle = (out int) {
 }
 
 Console.write("\\{get_handle()}")
-`;
-		await build_and_check_output(input, "return_field_no_move", "42");
-	});
+`,
+		"return_field_no_move",
+		"42",
+	);
 });
 
 describe("ownership transfer", () => {
-	test("struct assigned to struct field via init", async () => {
-		const input = `
+	batch.test(
+		"struct assigned to struct field via init",
+		`
 mv struct Inner {
     var int value
 
@@ -180,12 +197,14 @@ var inner = Inner(42)
 var Outer outer
 outer.child = mv inner
 Console.write("\\{outer.child.value}")
-`;
-		await build_and_check_output(input, "assign_to_field", "42");
-	});
+`,
+		"assign_to_field",
+		"42",
+	);
 
-	test("recursive destroy of struct fields", async () => {
-		const input = `
+	batch.test(
+		"recursive destroy of struct fields",
+		`
 mv struct File {
     var int handle
 
@@ -202,7 +221,8 @@ mv struct FileManager {
 var f = File(10)
 const mgr = FileManager(1, mv f)
 Console.write("\\{mgr.id}")
-`;
-		await build_and_check_output(input, "recursive_destroy", "1");
-	});
+`,
+		"recursive_destroy",
+		"1",
+	);
 });

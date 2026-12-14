@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("bigint");
 
 // ==================== new ====================
 
@@ -776,8 +779,9 @@ Console.write("\\n")
 // maintained sign and cmp ignored it.
 
 describe("BigInt signed arithmetic", () => {
-	test("cmp: the doc's negative-comparison failure", async () => {
-		const input = `
+	batch.test(
+		"cmp: the doc's negative-comparison failure",
+		`
 var BigInt neg = BigInt(-99)
 var BigInt pos = BigInt(1)
 Console.write_line(neg.cmp(pos).to_string())
@@ -787,12 +791,14 @@ Console.write_line(BigInt(-5).cmp(neg).to_string())
 Console.write_line(BigInt(-5).cmp(BigInt(-5)).to_string())
 Console.write_line(BigInt(0).cmp(BigInt(-5)).to_string())
 Console.write_line(BigInt(-5).cmp(BigInt(0)).to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_cmp", "-1\n1\n-1\n1\n0\n1\n-1\n");
-	});
+`,
+		"bigint_signed_cmp",
+		"-1\n1\n-1\n1\n0\n1\n-1\n",
+	);
 
-	test("add_to: same and opposite signs", async () => {
-		const input = `
+	batch.test(
+		"add_to: same and opposite signs",
+		`
 var BigInt s = BigInt(0)
 s.add_to(BigInt(-7), BigInt(3))
 Console.write_line(s.cmp(BigInt(-4)).to_string())
@@ -805,12 +811,14 @@ var BigInt s3 = BigInt(0)
 s3.add_to(BigInt(7), BigInt(-3))
 Console.write_line(s3.cmp(BigInt(4)).to_string())
 Console.write_line(s3.sign.to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_add", "0\n-1\n0\n-1\n0\n1\n");
-	});
+`,
+		"bigint_signed_add",
+		"0\n-1\n0\n-1\n0\n1\n",
+	);
 
-	test("sub_to: the flip path and mixed signs", async () => {
-		const input = `
+	batch.test(
+		"sub_to: the flip path and mixed signs",
+		`
 var BigInt d = BigInt(0)
 d.sub_to(BigInt(3), BigInt(5))
 Console.write_line(d.cmp(BigInt(-2)).to_string())
@@ -827,12 +835,14 @@ var BigInt d4 = BigInt(0)
 d4.sub_to(BigInt(0), BigInt(5))
 Console.write_line(d4.cmp(BigInt(-5)).to_string())
 Console.write_line(d4.sign.to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_sub", "0\n-1\n0\n-1\n0\n1\n0\n-1\n");
-	});
+`,
+		"bigint_signed_sub",
+		"0\n-1\n0\n-1\n0\n1\n0\n-1\n",
+	);
 
-	test("equal-magnitude opposite signs produce the canonical zero", async () => {
-		const input = `
+	batch.test(
+		"equal-magnitude opposite signs produce the canonical zero",
+		`
 var BigInt z = BigInt(0)
 z.add_to(BigInt(5), BigInt(-5))
 Console.write_line(z.cmp(BigInt(0)).to_string())
@@ -841,12 +851,14 @@ var BigInt z2 = BigInt(0)
 z2.sub_to(BigInt(5), BigInt(5))
 Console.write_line(z2.cmp(BigInt(0)).to_string())
 Console.write_line(z2.sign.to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_zero", "0\n0\n0\n0\n");
-	});
+`,
+		"bigint_signed_zero",
+		"0\n0\n0\n0\n",
+	);
 
-	test("mul_to: signs multiply, zero stays canonical", async () => {
-		const input = `
+	batch.test(
+		"mul_to: signs multiply, zero stays canonical",
+		`
 var BigInt scratch = BigInt(0)
 var BigInt p = BigInt(0)
 p.mul_to(BigInt(-6), BigInt(7), ref scratch)
@@ -860,12 +872,14 @@ var BigInt p3 = BigInt(0)
 p3.mul_to(BigInt(0), BigInt(-7), ref scratch)
 Console.write_line(p3.cmp(BigInt(0)).to_string())
 Console.write_line(p3.sign.to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_mul", "0\n-1\n0\n1\n0\n0\n");
-	});
+`,
+		"bigint_signed_mul",
+		"0\n-1\n0\n1\n0\n0\n",
+	);
 
-	test("div_to: truncating signs for quotient and remainder", async () => {
-		const input = `
+	batch.test(
+		"div_to: truncating signs for quotient and remainder",
+		`
 var BigInt rem = BigInt(0)
 var BigInt q = BigInt(0)
 q.div_to(BigInt(-7), BigInt(2), ref rem)
@@ -883,12 +897,14 @@ var BigInt rem3 = BigInt(0)
 q3.div_to(BigInt(-7), BigInt(-2), ref rem3)
 Console.write_line(q3.cmp(BigInt(3)).to_string())
 Console.write_line(rem3.cmp(BigInt(-1)).to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_div", "0\n-1\n0\n-1\n0\n0\n0\n0\n");
-	});
+`,
+		"bigint_signed_div",
+		"0\n-1\n0\n-1\n0\n0\n0\n0\n",
+	);
 
-	test("multi-limb round trip: q*b + rem == a with negatives", async () => {
-		const input = `
+	batch.test(
+		"multi-limb round trip: q*b + rem == a with negatives",
+		`
 var BigInt big = BigInt(0)
 big.set_u64(18446744073709551615)
 var BigInt neg = BigInt(0)
@@ -906,9 +922,10 @@ var BigInt prod = BigInt(0)
 prod.mul_to(q, BigInt(3), ref scratch)
 prod.add_to(prod, rem)
 Console.write_line(prod.cmp(neg).to_string())
-`;
-		await build_and_check_output(input, "bigint_signed_roundtrip", "-1\n0\n0\n0\n");
-	});
+`,
+		"bigint_signed_roundtrip",
+		"-1\n0\n0\n0\n",
+	);
 });
 
 // ==================== division self-check ====================

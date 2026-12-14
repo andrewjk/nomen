@@ -2,46 +2,56 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import test_error from "./test_error";
+
+const batch = output_batch("while_loop");
 
 // BUILD
 describe("while loop build", () => {
-	test("while with output", async () => {
-		const input = `
+	batch.test(
+		"while with output",
+		`
 var x = 0
 while x < 3 {
   Console.write("\\{x} ")
   x = x + 1
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "while_loop_with_output", "0 1 2 \n");
-	});
+`,
+		"while_loop_with_output",
+		"0 1 2 \n",
+	);
 
-	test("while with greater than", async () => {
-		const input = `
+	batch.test(
+		"while with greater than",
+		`
 var x = 5
 while x > 0 {
   x = x - 1
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "while_loop_greater_than", "0");
-	});
+`,
+		"while_loop_greater_than",
+		"0",
+	);
 
-	test("while with equality", async () => {
-		const input = `
+	batch.test(
+		"while with equality",
+		`
 var x = 0
 while x != 3 {
   x = x + 1
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "while_loop_equality", "3");
-	});
+`,
+		"while_loop_equality",
+		"3",
+	);
 
-	test("while with nested loops", async () => {
-		const input = `
+	batch.test(
+		"while with nested loops",
+		`
 var i = 0
 var total = 0
 while i < 3 {
@@ -53,35 +63,41 @@ while i < 3 {
   i = i + 1
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "while_loop_nested", "6");
-	});
+`,
+		"while_loop_nested",
+		"6",
+	);
 
-	test("while with update clause", async () => {
-		const input = `
+	batch.test(
+		"while with update clause",
+		`
 var x = 0
 var counter = 0
 while x < 3; counter += 1 {
   x = x + 1
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "while_loop_update_clause", "3");
-	});
+`,
+		"while_loop_update_clause",
+		"3",
+	);
 
-	test("while with increment in update", async () => {
-		const input = `
+	batch.test(
+		"while with increment in update",
+		`
 var x = 0
 while x < 3; x += 1 {
   Console.write("\\{x} ")
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "while_loop_increment_update", "0 1 2 \n");
-	});
+`,
+		"while_loop_increment_update",
+		"0 1 2 \n",
+	);
 
-	test("while with modulo", async () => {
-		const input = `
+	batch.test(
+		"while with modulo",
+		`
 var x = 0
 var sum = 0
 while x < 10 {
@@ -91,12 +107,14 @@ while x < 10 {
   x = x + 1
 }
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "while_loop_modulo", "20");
-	});
+`,
+		"while_loop_modulo",
+		"20",
+	);
 
-	test("while with break", async () => {
-		const input = `
+	batch.test(
+		"while with break",
+		`
 var x = 0
 while true {
   x = x + 1
@@ -105,12 +123,14 @@ while true {
   }
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "while_loop_break", "5");
-	});
+`,
+		"while_loop_break",
+		"5",
+	);
 
-	test("while with continue", async () => {
-		const input = `
+	batch.test(
+		"while with continue",
+		`
 var x = 0
 while x < 10 {
   x = x + 1
@@ -120,9 +140,10 @@ while x < 10 {
   x = x * 2
 }
 Console.write("\\{x}")
-`;
-		await build_and_check_output(input, "while_loop_continue", "14");
-	});
+`,
+		"while_loop_continue",
+		"14",
+	);
 });
 
 // ERRORS

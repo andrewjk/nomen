@@ -2,8 +2,11 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
 import test_error from "./test_error";
+
+const batch = output_batch("b5_struct_fields");
 
 // STRUCT_PLAN_3 Phase B tranche 4 — B5 field-restriction collapse. A bare
 // `struct` claiming Copyable is verified: a class-typed field (like a
@@ -13,8 +16,9 @@ import test_error from "./test_error";
 // `var` is the spelling, not `mv`).
 
 describe("B5: mv struct class fields", () => {
-	test("construct, read, and scope-exit destroy (runtime, both backends)", async () => {
-		const input = `
+	batch.test(
+		"construct, read, and scope-exit destroy (runtime, both backends)",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -27,14 +31,16 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_basic", "Rex\ndone\n");
-	});
+`,
+		"b5_class_field_basic",
+		"Rex\ndone\n",
+	);
 
 	// Landed with the B1 backend cutover: the ctor strdups string params on
 	// both backends and the displaced-store reclaim frees the instance.
-	test("field store reclaims the displaced instance", async () => {
-		const input = `
+	batch.test(
+		"field store reclaims the displaced instance",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -48,12 +54,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_store", "Fido\ndone\n");
-	});
+`,
+		"b5_class_field_store",
+		"Fido\ndone\n",
+	);
 
-	test("mv binding transfers the field (donor not destroyed)", async () => {
-		const input = `
+	batch.test(
+		"mv binding transfers the field (donor not destroyed)",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -67,12 +75,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_move", "Rex\ndone\n");
-	});
+`,
+		"b5_class_field_move",
+		"Rex\ndone\n",
+	);
 
-	test("nullable class field", async () => {
-		const input = `
+	batch.test(
+		"nullable class field",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -87,12 +97,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_nullable", "Rex\nFido\ndone\n");
-	});
+`,
+		"b5_class_field_nullable",
+		"Rex\nFido\ndone\n",
+	);
 
-	test("class field with a user #destroy runs it", async () => {
-		const input = `
+	batch.test(
+		"class field with a user #destroy runs it",
+		`
 mv struct Dog {
 	mv string name
 	func #destroy = (ref self) {
@@ -108,16 +120,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(
-			input,
-			"b5_class_field_user_destroy",
-			"alive\ndestroyed a dog\ndone\n",
-		);
-	});
+`,
+		"b5_class_field_user_destroy",
+		"alive\ndestroyed a dog\ndone\n",
+	);
 
-	test("a method on the mv struct mutates the class field", async () => {
-		const input = `
+	batch.test(
+		"a method on the mv struct mutates the class field",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -134,12 +144,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_method", "Fido\ndone\n");
-	});
+`,
+		"b5_class_field_method",
+		"Fido\ndone\n",
+	);
 
-	test("nested mv structs with class fields", async () => {
-		const input = `
+	batch.test(
+		"nested mv structs with class fields",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -155,12 +167,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_nested", "Rex\ndone\n");
-	});
+`,
+		"b5_class_field_nested",
+		"Rex\ndone\n",
+	);
 
-	test("List push(mv)/pop of mv structs with class fields", async () => {
-		const input = `
+	batch.test(
+		"List push(mv)/pop of mv structs with class fields",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -176,12 +190,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_list", "Rex\ndone\n");
-	});
+`,
+		"b5_class_field_list",
+		"Rex\ndone\n",
+	);
 
-	test("return a mv struct with a class field", async () => {
-		const input = `
+	batch.test(
+		"return a mv struct with a class field",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -197,12 +213,14 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_return", "Rex\ndone\n");
-	});
+`,
+		"b5_class_field_return",
+		"Rex\ndone\n",
+	);
 
-	test("mv param of a mv struct with a class field", async () => {
-		const input = `
+	batch.test(
+		"mv param of a mv struct with a class field",
+		`
 mv struct Dog {
 	mv string name
 }
@@ -219,9 +237,10 @@ func probe = () {
 }
 probe()
 Console.write_line("done")
-`;
-		await build_and_check_output(input, "b5_class_field_move_param", "Rex\nmoved\ndone\n");
-	});
+`,
+		"b5_class_field_move_param",
+		"Rex\nmoved\ndone\n",
+	);
 
 	test("a METHOD taking a mv struct param reclaims it (runtime, both backends)", async () => {
 		// The method path registered the mv param's save slot but never

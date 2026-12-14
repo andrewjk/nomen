@@ -2,7 +2,10 @@ import { expect, describe, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("nested_arrays");
 
 /**
  * Nested arrays (`int[][]`, `Array<Array<int>>`, `[[1, 2], [3, 4]]`, and
@@ -16,48 +19,59 @@ import parse_with_imports from "./parse_with_imports";
  * allowed; the destroy walks reclaim the rows recursively.
  */
 describe("nested arrays", () => {
-	test("inferred nested read", async () => {
-		const input = `
+	batch.test(
+		"inferred nested read",
+		`
 var g = [[1, 2], [3, 4]]
 Console.write("\\{g.at(1).at(0)} \\{g.at(0).at(1)}")
-`;
-		await build_and_check_output(input, "nested_infer", "3 2");
-	});
+`,
+		"nested_infer",
+		"3 2",
+	);
 
-	test("annotated int[][] read + lengths", async () => {
-		const input = `
+	batch.test(
+		"annotated int[][] read + lengths",
+		`
 var int[][] g = [[1, 2], [3, 4]]
 Console.write("\\{g.length} \\{g.at(0).length} \\{g.at(1).length}")
-`;
-		await build_and_check_output(input, "nested_annot", "2 2 2");
-	});
+`,
+		"nested_annot",
+		"2 2 2",
+	);
 
-	test("Array<Array<int>> spelling", async () => {
-		const input = `
+	batch.test(
+		"Array<Array<int>> spelling",
+		`
 var Array<Array<int>> g = [[5, 6]]
 Console.write("\\{g.at(0).at(1)}")
-`;
-		await build_and_check_output(input, "nested_alias", "6");
-	});
+`,
+		"nested_alias",
+		"6",
+	);
 
-	test("mixed inner lengths", async () => {
-		const input = `
+	batch.test(
+		"mixed inner lengths",
+		`
 var g = [[1, 2, 3], [4]]
 Console.write("\\{g.at(0).length} \\{g.at(1).length} \\{g.at(1).at(0)}")
-`;
-		await build_and_check_output(input, "nested_mixed", "3 1 4");
-	});
+`,
+		"nested_mixed",
+		"3 1 4",
+	);
 
-	test("fixed-length outer", async () => {
-		const input = `
+	batch.test(
+		"fixed-length outer",
+		`
 var int[2][] g = [[1], [2, 3]]
 Console.write("\\{g.at(1).at(1)}")
-`;
-		await build_and_check_output(input, "nested_fixed", "3");
-	});
+`,
+		"nested_fixed",
+		"3",
+	);
 
-	test("row loop idiom (row local + bounds)", async () => {
-		const input = `
+	batch.test(
+		"row loop idiom (row local + bounds)",
+		`
 var g = [[1, 2], [3, 4]]
 var int total = 0
 var int i = 0
@@ -71,21 +85,25 @@ while i < g.length {
 	i = i + 1
 }
 Console.write("\\{total}")
-`;
-		await build_and_check_output(input, "nested_rows", "10");
-	});
+`,
+		"nested_rows",
+		"10",
+	);
 
-	test("set through an inner row", async () => {
-		const input = `
+	batch.test(
+		"set through an inner row",
+		`
 var g = [[1, 2], [3, 4]]
 g.at(0).set(1, 9)
 Console.write("\\{g.at(0).at(0)} \\{g.at(0).at(1)}")
-`;
-		await build_and_check_output(input, "nested_set", "1 9");
-	});
+`,
+		"nested_set",
+		"1 9",
+	);
 
-	test("for-of over rows", async () => {
-		const input = `
+	batch.test(
+		"for-of over rows",
+		`
 var g = [[1, 2], [3, 4]]
 for row of g {
 	var int j = 0
@@ -94,9 +112,10 @@ for row of g {
 		j = j + 1
 	}
 }
-`;
-		await build_and_check_output(input, "nested_forof", "1234");
-	});
+`,
+		"nested_forof",
+		"1234",
+	);
 
 	test("wrong inner element type is rejected", () => {
 		const input = `
@@ -108,67 +127,80 @@ pub func main = () {
 		expect(parsed.errors.length).toBeGreaterThan(0);
 	});
 
-	test("string inner elements own their rows (audit clean)", async () => {
-		const input = `
+	batch.test(
+		"string inner elements own their rows (audit clean)",
+		`
 var g = [["ab", "cd"], ["ef"]]
 Console.write("\\{g.at(0).at(1)} \\{g.at(1).at(0)} \\{g.at(0).length}")
-`;
-		await build_and_check_output(input, "nested_strings", "cd ef 2");
-	});
+`,
+		"nested_strings",
+		"cd ef 2",
+	);
 
-	test("string[][] set + lengths", async () => {
-		const input = `
+	batch.test(
+		"string[][] set + lengths",
+		`
 var string[][] g = [["a"], ["b", "c"]]
 g.at(1).set(0, "z")
 Console.write("\\{g.at(1).at(0)} \\{g.at(1).length}")
-`;
-		await build_and_check_output(input, "nested_strings_set", "z 2");
-	});
+`,
+		"nested_strings_set",
+		"z 2",
+	);
 
-	test("three levels read + write", async () => {
-		const input = `
+	batch.test(
+		"three levels read + write",
+		`
 var int[][][] g = [[[1, 2], [3]], [[4]]]
 g.at(0).at(1).set(0, 9)
 Console.write("\\{g.at(0).at(1).at(0)} \\{g.at(1).at(0).at(0)} \\{g.length} \\{g.at(0).length}")
-`;
-		await build_and_check_output(input, "nested_three", "9 4 2 2");
-	});
+`,
+		"nested_three",
+		"9 4 2 2",
+	);
 
-	test("nested array returned from a function", async () => {
-		const input = `
+	batch.test(
+		"nested array returned from a function",
+		`
 func make_grid = (out int[][]) {
 	return [[1, 2], [3, 4, 5]]
 }
 var g = make_grid()
 Console.write("\\{g.length} \\{g.at(1).at(2)} \\{g.at(0).length}")
-`;
-		await build_and_check_output(input, "nested_return", "2 5 2");
-	});
+`,
+		"nested_return",
+		"2 5 2",
+	);
 
-	test("nested array literal returned from a function", async () => {
-		const input = `
+	batch.test(
+		"nested array literal returned from a function",
+		`
 func make_grid = (out int[][]) {
 	return [[7, 8]]
 }
 var g = make_grid()
 Console.write("\\{g.at(0).at(1)} \\{g.length}")
-`;
-		await build_and_check_output(input, "nested_return_lit", "8 1");
-	});
+`,
+		"nested_return_lit",
+		"8 1",
+	);
 
-	test("nested array in a struct field (literal-seeded)", async () => {
-		const input = `
+	batch.test(
+		"nested array in a struct field (literal-seeded)",
+		`
 mv struct Board {
 	var int[][] grid
 }
 var b = Board([[1, 2], [3]])
 Console.write("\\{b.grid.at(1).at(0)} \\{b.grid.at(0).at(1)}")
-`;
-		await build_and_check_output(input, "nested_field", "3 2");
-	});
+`,
+		"nested_field",
+		"3 2",
+	);
 
-	test("nested array passed to a function (param borrow)", async () => {
-		const input = `
+	batch.test(
+		"nested array passed to a function (param borrow)",
+		`
 func total = (int[][] g, out int) {
 	var int t = 0
 	var int i = 0
@@ -184,12 +216,14 @@ func total = (int[][] g, out int) {
 }
 var g = [[1, 2], [3, 4]]
 Console.write("\\{total(g)} \\{g.at(0).at(0)}")
-`;
-		await build_and_check_output(input, "nested_param", "10 1");
-	});
+`,
+		"nested_param",
+		"10 1",
+	);
 
-	test("library accessors on a row (at_or / at_or_panic)", async () => {
-		const input = `
+	batch.test(
+		"library accessors on a row (at_or / at_or_panic)",
+		`
 mv struct Rec {
 	mv string name
 }
@@ -201,20 +235,23 @@ var r = [[Rec("a"), Rec("b")], [Rec("c")]]
 Console.write(r.at(0).at_or_panic(1).name + r.at(1).at_or_panic(0).name + " ")
 var t = [[[1, 2], [3]], [[4]]]
 Console.write("\\{t.at(0).at(1).at_or(0, 9)}")
-`;
-		await build_and_check_output(input, "nested_row_accessors", "efcd? 7 6 bc 3");
-	});
+`,
+		"nested_row_accessors",
+		"efcd? 7 6 bc 3",
+	);
 
-	test("owning struct rows (mv element teardown)", async () => {
-		const input = `
+	batch.test(
+		"owning struct rows (mv element teardown)",
+		`
 mv struct Rec {
 	mv string name
 }
 var g = [[Rec("a"), Rec("b")], [Rec("c")]]
 Console.write("\\{g.at(0).at(1).name} \\{g.at(1).at(0).name} \\{g.at(0).length}")
-`;
-		await build_and_check_output(input, "nested_mv_rows", "b c 2");
-	});
+`,
+		"nested_mv_rows",
+		"b c 2",
+	);
 
 	test("first / at_end return the row (row-keyed Array mono)", async () => {
 		const input = `import System

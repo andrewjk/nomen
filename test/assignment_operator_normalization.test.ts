@@ -2,7 +2,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import AssignmentNode from "../src/nodes/AssignmentNode";
 import ValueNode from "../src/nodes/ValueNode";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("assignment_operator_normalization");
 
 // A plain `=` assignment is represented as `operator === undefined` (the
 // parser strips it). Programmatically-built ASTs (auto-derived method bodies)
@@ -27,8 +29,9 @@ describe("plain assignment operator normalization", () => {
 		expect(node.operator).toBeUndefined();
 	});
 
-	test("a derived copy still round-trips a List field", async () => {
-		const input = `
+	batch.test(
+		"a derived copy still round-trips a List field",
+		`
 mv struct Rule {
 	mv name = ""
 	mv protocols = List<string>()
@@ -39,7 +42,8 @@ a.protocols.push("http")
 var b = a.copy()
 b.protocols.push("ftp")
 Console.write("a=\\{a.name}/\\{a.protocols.length} b=\\{b.name}/\\{b.protocols.length}\\n")
-`;
-		await build_and_check_output(input, "derived_copy_operator", "a=href/1 b=href/2\n");
-	});
+`,
+		"derived_copy_operator",
+		"a=href/1 b=href/2\n",
+	);
 });

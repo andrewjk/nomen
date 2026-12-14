@@ -7,9 +7,12 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
 import test_error from "./test_error";
+
+const batch = output_batch("construction");
 
 // TODO: I think we should automatically create two constructors:
 // - only necessary fields (i.e. with no default)
@@ -17,40 +20,47 @@ import test_error from "./test_error";
 
 // BUILD
 describe("construction build", () => {
-	test("construct empty struct", async () => {
-		const input = `
+	batch.test(
+		"construct empty struct",
+		`
 struct Empty {}
 var Empty e = Empty()
 Console.write("ok")
-`;
-		await build_and_check_output(input, "construct_empty", "ok");
-	});
+`,
+		"construct_empty",
+		"ok",
+	);
 
-	test("construct struct with string param", async () => {
-		const input = `
+	batch.test(
+		"construct struct with string param",
+		`
 mv struct Person {
   mv string name
 }
 var Person p = Person("Andrew")
 Console.write("\\{p.name}")
-`;
-		await build_and_check_output(input, "construct_string_param", "Andrew");
-	});
+`,
+		"construct_string_param",
+		"Andrew",
+	);
 
-	test("construct struct with default field", async () => {
-		const input = `
+	batch.test(
+		"construct struct with default field",
+		`
 mv struct Person {
   mv string name
   var int age = 0
 }
 var Person p = Person("Bob")
 Console.write("\\{p.name} \\{p.age}")
-`;
-		await build_and_check_output(input, "construct_default_field", "Bob 0");
-	});
+`,
+		"construct_default_field",
+		"Bob 0",
+	);
 
-	test("construct struct and use field in expression", async () => {
-		const input = `
+	batch.test(
+		"construct struct and use field in expression",
+		`
 struct Point {
   var int x
   var int y
@@ -58,12 +68,14 @@ struct Point {
 var Point p = Point(10, 20)
 const sum = p.x + p.y
 Console.write("\\{sum}")
-`;
-		await build_and_check_output(input, "construct_field_expr", "30");
-	});
+`,
+		"construct_field_expr",
+		"30",
+	);
 
-	test("construct struct and modify field", async () => {
-		const input = `
+	batch.test(
+		"construct struct and modify field",
+		`
 struct Counter {
   var int count = 0
 }
@@ -71,12 +83,14 @@ var Counter c = Counter()
 c.count = 5
 c.count = c.count + 10
 Console.write("\\{c.count}")
-`;
-		await build_and_check_output(input, "construct_modify_field", "15");
-	});
+`,
+		"construct_modify_field",
+		"15",
+	);
 
-	test("construct two instances independently", async () => {
-		const input = `
+	batch.test(
+		"construct two instances independently",
+		`
 struct Box {
   var int value = 0
 }
@@ -85,9 +99,10 @@ var Box b = Box()
 a.value = 100
 b.value = 200
 Console.write("\\{a.value} \\{b.value}")
-`;
-		await build_and_check_output(input, "construct_two_instances", "100 200");
-	});
+`,
+		"construct_two_instances",
+		"100 200",
+	);
 
 	test("custom #init with a ref param round-trips the caller's value", async () => {
 		// A `ref` init param must lower to a pointer in the synthesized
@@ -240,8 +255,9 @@ pub func main = (Init init) {
 
 describe("init_overload", () => {
 	describe("constructor overloading", () => {
-		test("overloaded #init by param count and type", async () => {
-			const input = `
+		batch.test(
+			"overloaded #init by param count and type",
+			`
 struct Point {
   var int x
   var int y
@@ -262,12 +278,14 @@ var Point a = Point(3, 4)
 var Point b = Point(5)
 var Point c = Point("hello")
 Console.write("\\{a.x} \\{a.y} \\{b.x} \\{b.y} \\{c.x} \\{c.y}")
-`;
-			await build_and_check_output(input, "init_overload", "3 4 5 100 5 -1");
-		});
+`,
+			"init_overload",
+			"3 4 5 100 5 -1",
+		);
 
-		test("overloaded #init on a class", async () => {
-			const input = `
+		batch.test(
+			"overloaded #init on a class",
+			`
 mv struct Box {
   pub var int v
   pub mv string tag
@@ -283,12 +301,14 @@ mv struct Box {
 var Box a = Box(7)
 var Box b = Box("str")
 Console.write("\\{a.v} \\{a.tag} \\{b.v} \\{b.tag}")
-`;
-			await build_and_check_output(input, "init_overload_class", "7 int -1 str");
-		});
+`,
+			"init_overload_class",
+			"7 int -1 str",
+		);
 
-		test("overloaded #init on a generic struct", async () => {
-			const input = `
+		batch.test(
+			"overloaded #init on a generic struct",
+			`
 struct Holder<T> {
   var T item
   var int stamp
@@ -304,9 +324,10 @@ struct Holder<T> {
 var Holder<int> a = Holder<int>(5)
 var Holder<int> b = Holder<int>(5, 9)
 Console.write("\\{a.item} \\{a.stamp} \\{b.item} \\{b.stamp}")
-`;
-			await build_and_check_output(input, "init_overload_generic", "5 1 5 9");
-		});
+`,
+			"init_overload_generic",
+			"5 1 5 9",
+		);
 	});
 });
 

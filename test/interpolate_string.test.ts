@@ -1,113 +1,139 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("interpolate_string");
 
 // BUILD
 describe("interpolate string build", () => {
-	test("basic interpolation", async () => {
-		const input = `
+	batch.test(
+		"basic interpolation",
+		`
 const x = 5
 Console.write("\\{x} is the value")
-`;
-		await build_and_check_output(input, "interpolate_basic", "5 is the value");
-	});
+`,
+		"interpolate_basic",
+		"5 is the value",
+	);
 
-	test("multiple interpolations", async () => {
-		const input = `
+	batch.test(
+		"multiple interpolations",
+		`
 const x = 5
 const y = 10
 Console.write("\\{x} + \\{y} = \\{x + y}")
-`;
-		await build_and_check_output(input, "interpolate_multiple", "5 + 10 = 15");
-	});
+`,
+		"interpolate_multiple",
+		"5 + 10 = 15",
+	);
 
-	test("interpolation with expression", async () => {
-		const input = `
+	batch.test(
+		"interpolation with expression",
+		`
 const x = 5
 Console.write("\\{x * 2} is double")
-`;
-		await build_and_check_output(input, "interpolate_expression", "10 is double");
-	});
+`,
+		"interpolate_expression",
+		"10 is double",
+	);
 
-	test("interpolation with float literal expression", async () => {
-		const input = `
+	batch.test(
+		"interpolation with float literal expression",
+		`
 var f = 1.5
 Console.write("\\{f * 2.0}\\n")
-`;
-		await build_and_check_output(input, "interpolate_float_literal", "3.0\n");
-	});
+`,
+		"interpolate_float_literal",
+		"3.0\n",
+	);
 
-	test("interpolation with string variable", async () => {
-		const input = `
+	batch.test(
+		"interpolation with string variable",
+		`
 const name = "world"
 Console.write("Hello \\{name}!")
-`;
-		await build_and_check_output(input, "interpolate_string", "Hello world!");
-	});
+`,
+		"interpolate_string",
+		"Hello world!",
+	);
 
-	test("interpolation with negative number", async () => {
-		const input = `
+	batch.test(
+		"interpolation with negative number",
+		`
 const x = -5
 Console.write("Value: \\{x}")
-`;
-		await build_and_check_output(input, "interpolate_negative", "Value: -5");
-	});
+`,
+		"interpolate_negative",
+		"Value: -5",
+	);
 
-	test("interpolation with zero", async () => {
-		const input = `
+	batch.test(
+		"interpolation with zero",
+		`
 const x = 0
 Console.write("Zero: \\{x}")
-`;
-		await build_and_check_output(input, "interpolate_zero", "Zero: 0");
-	});
+`,
+		"interpolate_zero",
+		"Zero: 0",
+	);
 
-	test("interpolation in loop", async () => {
-		const input = `
+	batch.test(
+		"interpolation in loop",
+		`
 var i = 0
 while i < 3 {
   Console.write("\\{i} ")
   i = i + 1
 }
 Console.write("\\n")
-`;
-		await build_and_check_output(input, "interpolate_loop", "0 1 2 \n");
-	});
+`,
+		"interpolate_loop",
+		"0 1 2 \n",
+	);
 
-	test("interpolation with function call", async () => {
-		const input = `
+	batch.test(
+		"interpolation with function call",
+		`
 func get_value = (out int) {
   return 42
 }
 
 Console.write("Value: \\{get_value()}")
-`;
-		await build_and_check_output(input, "interpolate_function", "Value: 42");
-	});
+`,
+		"interpolate_function",
+		"Value: 42",
+	);
 
-	test("interpolation with boolean", async () => {
-		const input = `
+	batch.test(
+		"interpolation with boolean",
+		`
 const flag = true
 Console.write("Flag: \\{flag}")
-`;
-		await build_and_check_output(input, "interpolate_bool", "Flag: true");
-	});
+`,
+		"interpolate_bool",
+		"Flag: true",
+	);
 
-	test("interpolation with large number", async () => {
-		const input = `
+	batch.test(
+		"interpolation with large number",
+		`
 const big = 123456789
 Console.write("Big: \\{big}")
-`;
-		await build_and_check_output(input, "interpolate_large", "Big: 123456789");
-	});
+`,
+		"interpolate_large",
+		"Big: 123456789",
+	);
 
-	test("interpolation with array", async () => {
-		const input = `
+	batch.test(
+		"interpolation with array",
+		`
 const arr = Array(1, 2, 3)
 Console.write("\\{arr}")
-`;
-		await build_and_check_output(input, "interpolate_with_array", "123");
-	});
+`,
+		"interpolate_with_array",
+		"123",
+	);
 });
 
 // ERRORS

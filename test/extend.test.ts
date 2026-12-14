@@ -1,13 +1,16 @@
 import { expect, describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("extend");
 
 // BUILD — each compiles on both backends (aarch64 + C) and the program is run,
 // asserting the extended method behaves exactly like an in-body method.
 describe("extend build", () => {
-	test("extend struct with instance method", async () => {
-		const input = `
+	batch.test(
+		"extend struct with instance method",
+		`
 struct Point {
 	var int x
 	var int y
@@ -19,12 +22,14 @@ extend struct Point {
 }
 var p = Point(3, 4)
 Console.write("\\{p.doubled()}")
-`;
-		await build_and_check_output(input, "extend_struct_method", "7");
-	});
+`,
+		"extend_struct_method",
+		"7",
+	);
 
-	test("extend class with method", async () => {
-		const input = `
+	batch.test(
+		"extend class with method",
+		`
 mv struct Counter {
 	var int count
 }
@@ -35,12 +40,14 @@ extend struct Counter {
 }
 var c = Counter(9)
 Console.write("\\{c.read()}")
-`;
-		await build_and_check_output(input, "extend_class_method", "9");
-	});
+`,
+		"extend_class_method",
+		"9",
+	);
 
-	test("extend with ref self mutates the receiver", async () => {
-		const input = `
+	batch.test(
+		"extend with ref self mutates the receiver",
+		`
 struct Box {
 	var int value
 }
@@ -52,12 +59,14 @@ extend struct Box {
 var b = Box(5)
 b.bump()
 Console.write("\\{b.value}")
-`;
-		await build_and_check_output(input, "extend_ref_self", "15");
-	});
+`,
+		"extend_ref_self",
+		"15",
+	);
 
-	test("extend with static method", async () => {
-		const input = `
+	batch.test(
+		"extend with static method",
+		`
 struct Temperature {
 	var int celsius = 0
 }
@@ -67,12 +76,14 @@ extend struct Temperature {
 	}
 }
 Console.write("\\{Temperature.boiling()}")
-`;
-		await build_and_check_output(input, "extend_static", "100");
-	});
+`,
+		"extend_static",
+		"100",
+	);
 
-	test("extend declared before the struct (forward reference)", async () => {
-		const input = `
+	batch.test(
+		"extend declared before the struct (forward reference)",
+		`
 extend struct Widget {
 	func label = (self, out int) {
 		return self.id
@@ -83,12 +94,14 @@ struct Widget {
 }
 var w = Widget(42)
 Console.write("\\{w.label()}")
-`;
-		await build_and_check_output(input, "extend_forward", "42");
-	});
+`,
+		"extend_forward",
+		"42",
+	);
 
-	test("multiple extends on the same struct", async () => {
-		const input = `
+	batch.test(
+		"multiple extends on the same struct",
+		`
 struct Vec2 {
 	var int x
 	var int y
@@ -105,12 +118,14 @@ extend struct Vec2 {
 }
 var v = Vec2(3, 5)
 Console.write("\\{v.sum()}\\{v.product()}")
-`;
-		await build_and_check_output(input, "extend_multiple", "815");
-	});
+`,
+		"extend_multiple",
+		"815",
+	);
 
-	test("extend method can call an in-body method and vice versa", async () => {
-		const input = `
+	batch.test(
+		"extend method can call an in-body method and vice versa",
+		`
 struct Account {
 	var int balance
 	func credit = (ref self, int amount) {
@@ -125,12 +140,14 @@ extend struct Account {
 var a = Account(10)
 a.credit(5)
 Console.write("\\{a.double_balance()}")
-`;
-		await build_and_check_output(input, "extend_calls_body_method", "30");
-	});
+`,
+		"extend_calls_body_method",
+		"30",
+	);
 
-	test("extend adds out-of-line trait conformance", async () => {
-		const input = `
+	batch.test(
+		"extend adds out-of-line trait conformance",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -143,12 +160,14 @@ extend struct Dog : Speaker {
 }
 const Speaker a = Dog()
 Console.write(a.speak())
-`;
-		await build_and_check_output(input, "extend_trait_conformance", "woof");
-	});
+`,
+		"extend_trait_conformance",
+		"woof",
+	);
 
-	test("extend conformance supplies required self method", async () => {
-		const input = `
+	batch.test(
+		"extend conformance supplies required self method",
+		`
 trait Adder {
 	func add = (self, int n, out int)
 }
@@ -164,12 +183,14 @@ func combine = (Adder a, int n, out int) {
 	return a.add(n)
 }
 Console.write("\\{combine(Count(), 5)}")
-`;
-		await build_and_check_output(input, "extend_trait_required", "15");
-	});
+`,
+		"extend_trait_required",
+		"15",
+	);
 
-	test("extend conformance with multiple traits", async () => {
-		const input = `
+	batch.test(
+		"extend conformance with multiple traits",
+		`
 trait Named {
 	func name = (self, out string)
 }
@@ -190,12 +211,14 @@ extend struct Product : Named, Priced {
 const Named n = Product()
 const Priced p = Product()
 Console.write("\\{n.name()}\\{p.price()}")
-`;
-		await build_and_check_output(input, "extend_multi_trait", "w9");
-	});
+`,
+		"extend_multi_trait",
+		"w9",
+	);
 
-	test("extend conformance with generic trait args", async () => {
-		const input = `
+	batch.test(
+		"extend conformance with generic trait args",
+		`
 trait Box<T> {
 	var T item
 	func get = (self, out T) {
@@ -213,9 +236,10 @@ func go = (out int) {
 	return b.get()
 }
 Console.write("\\{go()}")
-`;
-		await build_and_check_output(input, "extend_generic_trait", "99");
-	});
+`,
+		"extend_generic_trait",
+		"99",
+	);
 });
 
 // ERROR HANDLING

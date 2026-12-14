@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("container_class_leak");
 
 /*
  * Container-stored class leak
@@ -16,51 +18,59 @@ import build_and_check_output from "./build_and_check_output";
  */
 
 describe("container-stored class leak", () => {
-	test("List<Animal> — stored class not freed on container destroy", async () => {
-		const input = `
+	batch.test(
+		"List<Animal> — stored class not freed on container destroy",
+		`
 mv struct Animal { var char letter }
 if true {
 	var List<Animal> list = List<Animal>()
 	list.push(mv Animal('Z'))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "leak_list", "done");
-	});
+`,
+		"leak_list",
+		"done",
+	);
 
-	test("LinkedList<Animal> — stored class not freed on container destroy", async () => {
-		const input = `
+	batch.test(
+		"LinkedList<Animal> — stored class not freed on container destroy",
+		`
 mv struct Animal { var char letter }
 if true {
 	var LinkedList<Animal> list = LinkedList<Animal>()
 	list.add(mv Animal('Z'))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "leak_ll", "done");
-	});
+`,
+		"leak_ll",
+		"done",
+	);
 
-	test("Tree<Box<Animal>> — stored element freed on container destroy", async () => {
-		const input = `
+	batch.test(
+		"Tree<Box<Animal>> — stored element freed on container destroy",
+		`
 mv struct Animal { var char letter }
 if true {
 	var Tree<Box<Animal>> t = Tree<Box<Animal>>()
 	t.add(Box<Animal>(Animal('Z')))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "leak_tree", "done");
-	});
+`,
+		"leak_tree",
+		"done",
+	);
 
-	test("Graph<Box<Animal>> — stored element freed on container destroy", async () => {
-		const input = `
+	batch.test(
+		"Graph<Box<Animal>> — stored element freed on container destroy",
+		`
 mv struct Animal { var char letter }
 if true {
 	var Graph<Box<Animal>> g = Graph<Box<Animal>>()
 	g.add_node(Box<Animal>(Animal('Z')))
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "leak_graph", "done");
-	});
+`,
+		"leak_graph",
+		"done",
+	);
 });

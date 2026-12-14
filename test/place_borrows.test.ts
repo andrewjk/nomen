@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_program, parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("place_borrows");
 
 // Place-scoped element borrows: the slot-borrow rewrite stamps the place an
 // element borrow points into (`ref Ship s = ships.at(0)` → `[0]`,
@@ -183,8 +186,9 @@ describe("borrow_accessor_carrier", () => {
 	// carrier now reclaims the deep-copied containers while leaving the aliased
 	// strings/structs alone. Both backends, audit on.
 	describe("borrow-accessor expression-temp carriers", () => {
-		test("reclaims a deep-copied container field of the loaded element", async () => {
-			const input = `
+		batch.test(
+			"reclaims a deep-copied container field of the loaded element",
+			`
 mv struct Group {
   mv List<int> items = List<int>()
 }
@@ -196,12 +200,14 @@ groups.push(mv g)
 for i of 0 .. groups.length {
   Console.write("\\{groups.at(i).items.length}")
 }
-`;
-			await build_and_check_output(input, "borrow_accessor_carrier_container", "2");
-		});
+`,
+			"borrow_accessor_carrier_container",
+			"2",
+		);
 
-		test("reclaims the container while leaving the aliased string field alone", async () => {
-			const input = `
+		batch.test(
+			"reclaims the container while leaving the aliased string field alone",
+			`
 mv struct Person {
   mv string name
   mv List<int> items = List<int>()
@@ -214,9 +220,10 @@ people.push(mv p)
 for i of 0 .. people.length {
   Console.write("\\{people.at(i).name}:\\{people.at(i).items.length} ")
 }
-`;
-			await build_and_check_output(input, "borrow_accessor_carrier_mixed", "Ada:2 ");
-		});
+`,
+			"borrow_accessor_carrier_mixed",
+			"Ada:2 ",
+		);
 
 		test("a bound borrow-accessor result still owns (and frees) its containers", async () => {
 			// Counterpoint: a real BINDING (`var g = groups.at(i)`) keeps the
@@ -370,8 +377,9 @@ describe("borrowed_param_struct_field", () => {
 	// free. Covered with the audit allocator on so an invalid free/leak fails.
 
 	describe("borrowed string param stored into a field", () => {
-		test("value struct and class fields from borrowed params", async () => {
-			const input = `
+		batch.test(
+			"value struct and class fields from borrowed params",
+			`
 mv struct Attr {
 	mv string name = ""
 	mv string value = ""
@@ -400,16 +408,14 @@ var a = make_attr("n", "borrowed")
 Console.write("s=\\{a.name}:\\{a.value}\\n")
 var c = make_cattr("cn", "cborrowed")
 Console.write("c=\\{c.name}:\\{c.value}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"borrowed_param_fields",
-				"s=n:borrowed\nc=cn:cborrowed\n",
-			);
-		});
+`,
+			"borrowed_param_fields",
+			"s=n:borrowed\nc=cn:cborrowed\n",
+		);
 
-		test("ref class and ref value struct fields from borrowed params", async () => {
-			const input = `
+		batch.test(
+			"ref class and ref value struct fields from borrowed params",
+			`
 mv struct C {
 	pub mv string v = ""
 }
@@ -433,13 +439,10 @@ Console.write("c=\\{c.v}\\n")
 var s = S()
 set_s(ref s, "literal-s")
 Console.write("s=\\{s.v}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"borrowed_param_ref_fields",
-				"c=literal-c\ns=literal-s\n",
-			);
-		});
+`,
+			"borrowed_param_ref_fields",
+			"c=literal-c\ns=literal-s\n",
+		);
 	});
 });
 
@@ -451,8 +454,9 @@ describe("field_borrow_local", () => {
 	// tuple-destructure binding (`a = _tuple_dst._0`, a transfer) is excluded.
 
 	describe("borrowed field-read string locals", () => {
-		test("kept across continue and returned", async () => {
-			const input = `
+		batch.test(
+			"kept across continue and returned",
+			`
 mv struct Attr {
 	mv string value = ""
 }
@@ -481,13 +485,10 @@ Console.write("kept=\\{read_kept(ref a)}\\n")
 Console.write("after=\\{a.value}\\n")
 Console.write("len=\\{read_only(ref a)}\\n")
 Console.write("still=\\{a.value}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"field_borrow_local",
-				"kept=hello\nafter=hello\nlen=5\nstill=hello\n",
-			);
-		});
+`,
+			"field_borrow_local",
+			"kept=hello\nafter=hello\nlen=5\nstill=hello\n",
+		);
 	});
 });
 
@@ -555,8 +556,9 @@ Console.write("count=\\{box.items.length} kept=\\{box.items.at_or_panic(0).value
 			);
 		});
 
-		test("the assignment-path twin: an unrecorded source never marks the target", async () => {
-			const input = `
+		batch.test(
+			"the assignment-path twin: an unrecorded source never marks the target",
+			`
 mv struct Attr {
 	mv string value = ""
 }
@@ -573,12 +575,9 @@ var it = box.items.at_or_panic(0)
 var string borrow = it.value.copy()
 mv target = borrow
 Console.write("target=\\{target} field=\\{box.items.at_or_panic(0).value}\\n")
-`;
-			await build_and_check_output(
-				input,
-				"force_heap_decl_borrow_assign",
-				"target=hello field=hello\n",
-			);
-		});
+`,
+			"force_heap_decl_borrow_assign",
+			"target=hello field=hello\n",
+		);
 	});
 });

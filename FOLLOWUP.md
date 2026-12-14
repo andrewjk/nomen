@@ -1363,3 +1363,25 @@ its calls, so at the assembly level nothing bounds that object and `i`,
 needs the emitter (it knows the locals are separate); treating the update
 clause as a write in `promote_loop_locals` promoted `i` for another -1%
 on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
+
+## Bugs the shared test programs found
+
+Batching a test file's output tests into one program (`test/output_batch.ts`)
+puts each test body in its own function in one compilation. Four tests fail
+that way while passing as programs of their own, so two functions in one
+program interfere. They stay on the per-test path (each carries a comment
+pointing here); move them back to `batch.test` once fixed.
+
+- `test/string_repeat.test.ts` "repeat result used in concat" — aarch64 only.
+  Minimal repro: two functions in one program, `first` doing
+  `var string s = "ab"; var int n = 4; var string r = s * n` and `second`
+  doing `var string s = "a"; var int n = 3; var string r = s * n + "!"`;
+  `second` prints `ababa…` instead of `aaa!` (C is right). Looks like state
+  keyed by local names (`s`, `n`, `r`) carried from one function to the next.
+- `test/tuples.test.ts` "destructure tuple literal directly" — C and aarch64:
+  the run reports `AUDIT-STALE-FREE: 2 pointer(s)` (a free of something
+  never allocated, or freed twice) once other tuple tests share the program.
+- `test/tuples.test.ts` "discard tuple element with underscore" — aarch64
+  segfault in the shared program.
+- `test/checked_enum.test.ts` "binding, matching, and explicit discard all
+  compile and run" — aarch64 segfault in the shared program.

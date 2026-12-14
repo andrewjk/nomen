@@ -1,10 +1,13 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("enum_byval_param");
 
 describe("16-byte enum-with-data by-value param (aarch64 ABI gap)", () => {
-	test("enum-with-data passed by value to a function", async () => {
-		const input = `
+	batch.test(
+		"enum-with-data passed by value to a function",
+		`
 enum Length {
   case auto
   case fixed(int pixels)
@@ -22,12 +25,14 @@ var Length a = Length.fixed(100)
 var Length b = Length.percent(50)
 var Length c = Length.auto
 Console.write("\\{resolve(a, 300)} \\{resolve(b, 300)} \\{resolve(c, 300)}")
-`;
-		await build_and_check_output(input, "enum_data_byval_param", "100 150 300");
-	});
+`,
+		"enum_data_byval_param",
+		"100 150 300",
+	);
 
-	test("inline enum-with-data literal arg", async () => {
-		const input = `
+	batch.test(
+		"inline enum-with-data literal arg",
+		`
 enum Length {
   case auto
   case fixed(int pixels)
@@ -42,12 +47,14 @@ func resolve = (Length len, int avail, out int) {
   return r
 }
 Console.write("\\{resolve(Length.fixed(100), 300)} \\{resolve(Length.percent(50), 300)}")
-`;
-		await build_and_check_output(input, "enum_data_byval_inline_arg", "100 150");
-	});
+`,
+		"enum_data_byval_inline_arg",
+		"100 150",
+	);
 
-	test("two enum-with-data params", async () => {
-		const input = `
+	batch.test(
+		"two enum-with-data params",
+		`
 enum Length {
   case auto
   case fixed(int pixels)
@@ -69,12 +76,14 @@ func resolve = (Length w, Length h, int avail, out int) {
 var Length w = Length.fixed(120)
 var Length h = Length.percent(25)
 Console.write("\\{resolve(w, h, 200)}")
-`;
-		await build_and_check_output(input, "enum_data_byval_two_params", "120050");
-	});
+`,
+		"enum_data_byval_two_params",
+		"120050",
+	);
 
-	test("enum-with-data passed by value to a struct method", async () => {
-		const input = `
+	batch.test(
+		"enum-with-data passed by value to a struct method",
+		`
 enum Length {
   case auto
   case fixed(int pixels)
@@ -95,12 +104,14 @@ var Layout l = Layout()
 l.avail = 300
 var Length a = Length.fixed(100)
 Console.write("\\{l.resolve(a)} \\{l.resolve(Length.percent(50))} \\{l.resolve(Length.auto)}")
-`;
-		await build_and_check_output(input, "enum_data_byval_method", "100 150 300");
-	});
+`,
+		"enum_data_byval_method",
+		"100 150 300",
+	);
 
-	test("two enum-with-data args to a struct method (add_len shape)", async () => {
-		const input = `
+	batch.test(
+		"two enum-with-data args to a struct method (add_len shape)",
+		`
 enum Length {
   case auto
   case fixed(int pixels)
@@ -125,12 +136,14 @@ struct Container {
 var Container c = Container()
 c.avail = 200
 Console.write("\\{c.add_len(Length.fixed(100), Length.percent(30), 2)}")
-`;
-		await build_and_check_output(input, "enum_data_byval_method_two", "1000602");
-	});
+`,
+		"enum_data_byval_method_two",
+		"1000602",
+	);
 
-	test("enum-with-data passed by value to an inline method", async () => {
-		const input = `
+	batch.test(
+		"enum-with-data passed by value to an inline method",
+		`
 enum Length {
   case auto
   case fixed(int pixels)
@@ -151,12 +164,14 @@ var Layout l = Layout()
 l.avail = 300
 var Length a = Length.fixed(100)
 Console.write("\\{l.resolve(a)} \\{l.resolve(Length.percent(50))} \\{l.resolve(Length.auto)}")
-`;
-		await build_and_check_output(input, "enum_data_byval_inline_method", "100 150 300");
-	});
+`,
+		"enum_data_byval_inline_method",
+		"100 150 300",
+	);
 
-	test("match on enum param inside method arm reads self fields", async () => {
-		const input = `
+	batch.test(
+		"match on enum param inside method arm reads self fields",
+		`
 enum State {
   case idle
   case running(int speed)
@@ -173,12 +188,14 @@ struct Machine {
 }
 var Machine m = Machine()
 Console.write("\\{m.describe(State.running(5))} \\{m.describe(State.idle)}")
-`;
-		await build_and_check_output(input, "enum_data_match_self_field", "12 7");
-	});
+`,
+		"enum_data_match_self_field",
+		"12 7",
+	);
 
-	test("struct payload binds at the match (BUGS #9)", async () => {
-		const input = `
+	batch.test(
+		"struct payload binds at the match (BUGS #9)",
+		`
 mv struct Config {
   mv string name
 }
@@ -191,12 +208,14 @@ match h {
   case .some(c) -> Console.write("got \\{c.name}")
   case .none -> Console.write("none")
 }
-`;
-		await build_and_check_output(input, "enum_struct_payload_match", "got owned");
-	});
+`,
+		"enum_struct_payload_match",
+		"got owned",
+	);
 
-	test("struct payload from a local variable", async () => {
-		const input = `
+	batch.test(
+		"struct payload from a local variable",
+		`
 mv struct Config {
   mv string name
   var int n
@@ -211,12 +230,14 @@ match w {
   case .pair(c) -> Console.write("\\{c.name} \\{c.n}")
   case .none -> Console.write("none")
 }
-`;
-		await build_and_check_output(input, "enum_struct_payload_local", "local 9");
-	});
+`,
+		"enum_struct_payload_local",
+		"local 9",
+	);
 
-	test("scalar payload after a struct payload keeps its offset", async () => {
-		const input = `
+	batch.test(
+		"scalar payload after a struct payload keeps its offset",
+		`
 mv struct Config {
   mv string name
 }
@@ -230,7 +251,8 @@ match w {
   case .pair(c, n) -> Console.write("\\{c.name} \\{n}")
   case .none -> Console.write("none")
 }
-`;
-		await build_and_check_output(input, "enum_struct_then_scalar", "x 42");
-	});
+`,
+		"enum_struct_then_scalar",
+		"x 42",
+	);
 });

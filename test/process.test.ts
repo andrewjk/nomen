@@ -1,48 +1,46 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("process");
 
 // System.Process / ChildProcess: run on the C and aarch64 backends, and on the
 // JS backend (Node's child_process) wherever its run-on-first-read model gives
 // the same answer.
 
 describe("Process.run / output", () => {
-	test("exit code, stdout and stderr", async () => {
-		const input = `
+	batch.test(
+		"exit code, stdout and stderr",
+		`
 match Process.shell("echo out; echo err 1>&2; exit 3") {
 	case .ok(res) {
 		Console.write("code=\\{res.exit_code} ok=\\{res.success()} out=\\{res.stdout.trim()} err=\\{res.stderr.trim()}")
 	}
 	case .fail(e) -> Console.write("failed")
 }
-`;
-		await build_and_check_output(
-			input,
-			"process_exit_code",
-			"code=3 ok=false out=out err=err",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"process_exit_code",
+		"code=3 ok=false out=out err=err",
+		{ js: true },
+	);
 
-	test("arguments are passed as-is, without a shell", async () => {
-		const input = `
+	batch.test(
+		"arguments are passed as-is, without a shell",
+		`
 match Process.run("printf", ["[%s]", "a b", "$HOME; echo injected", "'q'"]) {
 	case .ok(res) -> Console.write("\\{res.exit_code} \\{res.stdout}")
 	case .fail(e) -> Console.write("failed")
 }
-`;
-		await build_and_check_output(
-			input,
-			"process_argv",
-			"0 [a b][$HOME; echo injected]['q']",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"process_argv",
+		"0 [a b][$HOME; echo injected]['q']",
+		{ js: true },
+	);
 
-	test("a missing command is not_found", async () => {
-		const input = `
+	batch.test(
+		"a missing command is not_found",
+		`
 match Process.run("nomen-no-such-command-xyz", []) {
 	case .ok(res) -> Console.write("ran")
 	case .fail(e) {
@@ -52,24 +50,28 @@ match Process.run("nomen-no-such-command-xyz", []) {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "process_not_found", "not_found", false, { js: true });
-	});
+`,
+		"process_not_found",
+		"not_found",
+		{ js: true },
+	);
 
-	test("stdin piping with output(input)", async () => {
-		const input = `
+	batch.test(
+		"stdin piping with output(input)",
+		`
 match Process("sort", []).output("pear\\napple\\nfig\\n") {
 	case .ok(res) -> Console.write(res.stdout.replace_all("\\n", ","))
 	case .fail(e) -> Console.write("failed")
 }
-`;
-		await build_and_check_output(input, "process_stdin_output", "apple,fig,pear,", false, {
-			js: true,
-		});
-	});
+`,
+		"process_stdin_output",
+		"apple,fig,pear,",
+		{ js: true },
+	);
 
-	test("working directory", async () => {
-		const input = `
+	batch.test(
+		"working directory",
+		`
 var p = Process("/bin/sh", ["-c", "basename \\"$(pwd -P)\\""])
 p.cwd = "/"
 const a = p.output() !! ProcessOutput()
@@ -84,14 +86,15 @@ match q.output() {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "process_cwd", "[/] invalid_directory", false, {
-			js: true,
-		});
-	});
+`,
+		"process_cwd",
+		"[/] invalid_directory",
+		{ js: true },
+	);
 
-	test("environment: set, remove and clear", async () => {
-		const input = `
+	batch.test(
+		"environment: set, remove and clear",
+		`
 var p = Process("/bin/sh", ["-c", "echo \${NOMEN_A:-unset} \${NOMEN_B:-unset} \${PATH:+haspath}"])
 p.set_env("NOMEN_A", "one")
 p.set_env("NOMEN_B", "two")
@@ -102,40 +105,43 @@ q.clear_env()
 q.set_env("NOMEN_C", "three")
 const b = q.output() !! ProcessOutput()
 Console.write("\\{a.stdout.trim()}|\\{b.stdout.trim()}")
-`;
-		await build_and_check_output(input, "process_env", "one unset haspath|nohome three", false, {
-			js: true,
-		});
-	});
+`,
+		"process_env",
+		"one unset haspath|nohome three",
+		{ js: true },
+	);
 
-	test("large output on both streams does not deadlock", async () => {
-		const input = `
+	batch.test(
+		"large output on both streams does not deadlock",
+		`
 const script = "i=0; while [ $i -lt 3000 ]; do echo 0123456789012345678901234567890123456789; echo e0123456789012345678901234567890123456789 1>&2; i=$((i+1)); done"
 match Process.shell(script) {
 	case .ok(res) -> Console.write("\\{res.stdout.length} \\{res.stderr.length}")
 	case .fail(e) -> Console.write("failed")
 }
-`;
-		await build_and_check_output(input, "process_large_output", "123000 126000", false, {
-			js: true,
-		});
-	});
+`,
+		"process_large_output",
+		"123000 126000",
+		{ js: true },
+	);
 
-	test("status shares the terminal and returns the exit code", async () => {
-		const input = `
+	batch.test(
+		"status shares the terminal and returns the exit code",
+		`
 Console.write_line("before")
 const code = Process("/bin/sh", ["-c", "echo child; exit 4"]).status() !! -1
 Console.write("after \\{code}")
-`;
-		await build_and_check_output(input, "process_status", "before\nchild\nafter 4", false, {
-			js: true,
-		});
-	});
+`,
+		"process_status",
+		"before\nchild\nafter 4",
+		{ js: true },
+	);
 });
 
 describe("ChildProcess", () => {
-	test("spawn, write, read, wait", async () => {
-		const input = `
+	batch.test(
+		"spawn, write, read, wait",
+		`
 match Process("cat", []).spawn() {
 	case .ok(started) {
 		var child = mv started
@@ -152,12 +158,14 @@ match Process("cat", []).spawn() {
 	}
 	case .fail(e) -> Console.write("spawn failed")
 }
-`;
-		await build_and_check_output(input, "process_spawn_pipe", "read=line one rest=line two code=0");
-	});
+`,
+		"process_spawn_pipe",
+		"read=line one rest=line two code=0",
+	);
 
-	test("write then wait_output (stdin piping)", async () => {
-		const input = `
+	batch.test(
+		"write then wait_output (stdin piping)",
+		`
 match Process("wc", ["-l"]).spawn() {
 	case .ok(started) {
 		var child = mv started
@@ -179,14 +187,15 @@ match Process("wc", ["-l"]).spawn() {
 	}
 	case .fail(e) -> Console.write("spawn failed")
 }
-`;
-		await build_and_check_output(input, "process_spawn_write", "lines=3 code=0 closed", false, {
-			js: true,
-		});
-	});
+`,
+		"process_spawn_write",
+		"lines=3 code=0 closed",
+		{ js: true },
+	);
 
-	test("kill", async () => {
-		const input = `
+	batch.test(
+		"kill",
+		`
 match Process("sleep", ["30"]).spawn() {
 	case .ok(started) {
 		var child = mv started
@@ -205,11 +214,11 @@ match Process("sleep", ["30"]).spawn() {
 	}
 	case .fail(e) -> Console.write("spawn failed")
 }
-`;
-		await build_and_check_output(input, "process_kill", "true 137 false not_running", false, {
-			js: true,
-		});
-	});
+`,
+		"process_kill",
+		"true 137 false not_running",
+		{ js: true },
+	);
 });
 
 // aarch64: an `#init` taking an `Array<T>` parameter read `.length` (and the
@@ -249,8 +258,9 @@ describe("Process.spawn_pty", () => {
 	// The child sees a terminal: a controlling tty of the requested size, TERM
 	// from set_env, and default signal handlers (not this program's ignored
 	// SIGPIPE). Its input is what we write; its output is read back raw.
-	test("a shell on a pty", async () => {
-		const input = `
+	batch.test(
+		"a shell on a pty",
+		`
 var p = Process("/bin/sh", ["-c", "tty >/dev/null && echo tty; stty size; echo $TERM; (exec 3</dev/tty) && echo ctty; read line; echo got:$line; exit 7"])
 p.set_env("TERM", "xterm-256color")
 match p.spawn_pty(100, 30) {
@@ -271,18 +281,16 @@ match p.spawn_pty(100, 30) {
 	}
 	case .fail(e) -> Console.write("spawn failed")
 }
-`;
-		await build_and_check_output(
-			input,
-			"process_pty_shell",
-			"hello,tty,30 100,xterm-256color,ctty,got:hello, exit=7 running=false",
-		);
-	});
+`,
+		"process_pty_shell",
+		"hello,tty,30 100,xterm-256color,ctty,got:hello, exit=7 running=false",
+	);
 
 	// resize sends SIGWINCH and the child sees the new size; read polls
 	// without waiting.
-	test("resize and non-blocking read", async () => {
-		const input = `
+	batch.test(
+		"resize and non-blocking read",
+		`
 var p = Process("/bin/sh", ["-c", "trap 'stty size' WINCH; echo ready; read line; read line"])
 var c = p.spawn_pty(80, 24) !! return
 var sb = StringBuilder()
@@ -303,14 +311,16 @@ while !sizes.to_string().contains("50 132") {
 var _ = c.kill()
 const code = c.wait() !! -1
 Console.write("polled=\\{polls > 0} resized=true exit=\\{code}")
-`;
-		await build_and_check_output(input, "process_pty_resize", "polled=true resized=true exit=137");
-	});
+`,
+		"process_pty_resize",
+		"polled=true resized=true exit=137",
+	);
 
 	// Node has no ptys: the JS backend reports unsupported (and the native
 	// ones spawn), so both print the same line.
-	test("unsupported under JS", async () => {
-		const input = `
+	batch.test(
+		"unsupported under JS",
+		`
 const js = Console.platform() == "js"
 match Process("/bin/sh", ["-c", "true"]).spawn_pty(80, 24) {
 	case .ok(c) {
@@ -329,12 +339,15 @@ match Process("/bin/sh", ["-c", "true"]).spawn_pty(80, 24) {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "process_pty_js", "ok", false, { js: true });
-	});
+`,
+		"process_pty_js",
+		"ok",
+		{ js: true },
+	);
 
-	test("a missing program fails to spawn", async () => {
-		const input = `
+	batch.test(
+		"a missing program fails to spawn",
+		`
 match Process("nomen-no-such-command-xyz").spawn_pty(80, 24) {
 	case .ok(c) -> Console.write("spawned")
 	case .fail(e) {
@@ -344,7 +357,8 @@ match Process("nomen-no-such-command-xyz").spawn_pty(80, 24) {
 		}
 	}
 }
-`;
-		await build_and_check_output(input, "process_pty_not_found", "not_found");
-	});
+`,
+		"process_pty_not_found",
+		"not_found",
+	);
 });

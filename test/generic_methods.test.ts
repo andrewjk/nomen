@@ -7,8 +7,11 @@ import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 import { compile_module } from "./spec/_helpers";
+
+const batch = output_batch("generic_methods");
 
 // Generic methods (`func map<U> = (self, ...)`): each call binds the
 // method's own type parameters and specializes a clone onto the struct
@@ -19,8 +22,9 @@ function messages(source: string): string[] {
 }
 
 describe("generic methods", () => {
-	test("methods bind their own type parameters on every backend", async () => {
-		const input = `
+	batch.test(
+		"methods bind their own type parameters on every backend",
+		`
 mv struct Pair<T> {
     var T first
     var T second
@@ -64,15 +68,11 @@ Console.write_line(l.label(42, (int n, out string) => "\\{n}"))
 Console.write_line(l.label(true, (bool b, out string) => "\\{b}"))
 Console.write_line("\\{l.pick(true, 1, 2)} \\{l.pick(false, 5, 6)}")
 Console.write_line(l.pick<string>(false, "a", "b"))
-`;
-		await build_and_check_output(
-			input,
-			"generic_methods",
-			"9 16\n6 8\n17\nn3n4\n#742\n#7true\n1 6\nb\n",
-			false,
-			{ js: true },
-		);
-	});
+`,
+		"generic_methods",
+		"9 16\n6 8\n17\nn3n4\n#742\n#7true\n1 6\nb\n",
+		{ js: true },
+	);
 
 	test("a written type argument count must match", () => {
 		expect(
@@ -93,8 +93,9 @@ const x = b.same<int, int>(1)
 });
 
 describe("generic methods in generic bodies", () => {
-	test("a generic method may call another", async () => {
-		const input = `
+	batch.test(
+		"a generic method may call another",
+		`
 mv struct Pair<T> {
     var T first
     var T second
@@ -112,9 +113,11 @@ mv struct Pair<T> {
 const p = Pair<int>(5, 6)
 const q = p.map_twice((int x, out int) => x + 1)
 Console.write_line("\\{q.first} \\{q.second}")
-`;
-		await build_and_check_output(input, "generic_methods_nested", "6 7\n", false, { js: true });
-	});
+`,
+		"generic_methods_nested",
+		"6 7\n",
+		{ js: true },
+	);
 });
 
 describe("generic_destructure_clone", () => {
@@ -195,8 +198,9 @@ f(1, 2)
 
 describe("generic_enum_return", () => {
 	describe("generic enum return from a generic-struct method", () => {
-		test("Option<T> return monomorphizes and runs", async () => {
-			const input = `
+		batch.test(
+			"Option<T> return monomorphizes and runs",
+			`
 mv struct Holder<T> {
     var T item
     var bool has
@@ -221,9 +225,10 @@ Console.write_line(match absent {
     case .some(v) -> v.to_string()
     case .none -> "missing"
 })
-`;
-			await build_and_check_output(input, "generic_enum_return", "hello\nmissing");
-		});
+`,
+			"generic_enum_return",
+			"hello\nmissing",
+		);
 	});
 });
 

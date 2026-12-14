@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("list_box_field");
 
 describe("List element Box fields", () => {
 	// FOLLOWUP repro (2026-10-12): a List<Ship> whose element holds a
@@ -8,8 +10,9 @@ describe("List element Box fields", () => {
 	// so the element's Box came back shallow; the copy's scope-exit destroy
 	// freed the slot's shared wrapper and the next use crashed (SIGTRAP, both
 	// backends).
-	test("at_or_panic loads an independent Box field", async () => {
-		const input = `
+	batch.test(
+		"at_or_panic loads an independent Box field",
+		`
 mv struct Engine {
   var int rpm
 }
@@ -25,12 +28,14 @@ var Ship s = ships.at_or_panic(0)
 Console.write("\\{s.engine.rpm} \\{s.name}")
 var Ship again = ships.at_or_panic(0)
 Console.write("\\{again.engine.rpm} \\{again.name}")
-`;
-		await build_and_check_output(input, "list_box_field_load", "42 Ada42 Ada");
-	});
+`,
+		"list_box_field_load",
+		"42 Ada42 Ada",
+	);
 
-	test("storing a loaded element keeps both wrappers alive", async () => {
-		const input = `
+	batch.test(
+		"storing a loaded element keeps both wrappers alive",
+		`
 mv struct Engine {
   var int rpm
 }
@@ -50,14 +55,16 @@ if i >= 0 && i < ships.length {
 }
 var Ship check = ships.at_or_panic(0)
 Console.write("\\{check.engine.rpm} \\{check.name}")
-`;
-		await build_and_check_output(input, "list_box_field_roundtrip", "99 Bee");
-	});
+`,
+		"list_box_field_roundtrip",
+		"99 Bee",
+	);
 
 	// A `Box<string>` pointee: the wrapper owns its string bytes (the ctor
 	// strdup'd them; the destroy frees them), so the clone must strdup too.
-	test("Box<string> element field", async () => {
-		const input = `
+	batch.test(
+		"Box<string> element field",
+		`
 mv struct Config {
   mv Box<string> label
   var int weight
@@ -69,14 +76,16 @@ var Config c = configs.at_or_panic(0)
 Console.write("\\{c.label} \\{c.weight}")
 var Config again = configs.at_or_panic(0)
 Console.write("\\{again.label} \\{again.weight}")
-`;
-		await build_and_check_output(input, "list_box_string_pointee", "alpha 1alpha 1");
-	});
+`,
+		"list_box_string_pointee",
+		"alpha 1alpha 1",
+	);
 
 	// A nested box (the pointee itself holds a `Box<T>` field): the clone
 	// recurses through its own helper.
-	test("nested Box pointee field", async () => {
-		const input = `
+	batch.test(
+		"nested Box pointee field",
+		`
 mv struct Inner {
   var int depth
 }
@@ -96,7 +105,8 @@ var Outer o = outers.at_or_panic(0)
 Console.write("\\{o.middle.inner.depth} \\{o.tag}")
 var Outer again = outers.at_or_panic(0)
 Console.write("\\{again.middle.inner.depth} \\{again.tag}")
-`;
-		await build_and_check_output(input, "list_box_nested_pointee", "3 root3 root");
-	});
+`,
+		"list_box_nested_pointee",
+		"3 root3 root",
+	);
 });

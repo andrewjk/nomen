@@ -1,6 +1,8 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("binarytrees");
 
 // Mirrors the binarytrees benchmark using the arena Tree (single flat Buffer +
 // int child indices) instead of `mv`-owned node pointers. Same shape of work
@@ -8,8 +10,9 @@ import build_and_check_output from "./build_and_check_output";
 // but with one owner so there is nothing to leak.
 
 describe("arena binary tree", () => {
-	test("build, count, and bulk-recreate an arena tree", async () => {
-		const input = `
+	batch.test(
+		"build, count, and bulk-recreate an arena tree",
+		`
 var Tree<int> t = Tree<int>()
 func build = (ref Tree<int> tree, int depth, int parent, bool left) {
   var int idx = tree.count
@@ -37,7 +40,8 @@ while i < 20 {
   i = i + 1
 }
 Console.write("root=\\{root_count} loop=\\{total}\\n")
-`;
-		await build_and_check_output(input, "arena_binarytrees", "root=15 loop=140\n");
-	});
+`,
+		"arena_binarytrees",
+		"root=15 loop=140\n",
+	);
 });

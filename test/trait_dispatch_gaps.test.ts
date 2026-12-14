@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("trait_dispatch_gaps");
 
 // These tests cover the two former "remaining dispatch limitations":
 //
@@ -16,8 +19,9 @@ import build_and_check_output from "./build_and_check_output";
 //    generated get/set accessors, not just the first 8 bytes.
 
 describe("trait dispatch limitations (now fixed)", () => {
-	test("reassign trait-typed local to a different concrete class", async () => {
-		const input = `
+	batch.test(
+		"reassign trait-typed local to a different concrete class",
+		`
 trait Speaker {
 	func speak = (self, out string)
 }
@@ -39,9 +43,10 @@ Console.write(s.speak())
 Console.write("\\n")
 s = Cat()
 Console.write(s.speak())
-`;
-		await build_and_check_output(input, "trait_local_reassign", "woof\nmeow");
-	});
+`,
+		"trait_local_reassign",
+		"woof\nmeow",
+	);
 
 	test("reassign trait-typed local through a function that takes the trait", async () => {
 		// A trait-typed local handed to a free function, then reassigned to a

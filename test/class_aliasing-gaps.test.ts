@@ -1,6 +1,9 @@
 import { describe, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("class_aliasing_gaps");
 
 // Classes are reference types: an object-level alias (`ref Box q = p`,
 // STRUCT_PLAN_3 Phase A) must NOT be destroyed/freed at scope exit — the
@@ -22,8 +25,9 @@ describe("class aliasing: double destroy / double free", () => {
 	// effects run twice (here "DD" instead of "D"). The underlying `free()`
 	// runs only once, so the audit count stays balanced — the bug is purely the
 	// duplicated destructor, which the prefix-mismatch catches.
-	test("aliased local runs #destroy twice", async () => {
-		const input = `
+	batch.test(
+		"aliased local runs #destroy twice",
+		`
 mv struct R {
 	var int v
 	func #destroy = (ref self) {
@@ -35,16 +39,18 @@ if true {
 	ref Box<R> q = p
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "alias_double_destroy", "Ddone\n");
-	});
+`,
+		"alias_double_destroy",
+		"Ddone\n",
+	);
 
 	// #2 — A class that owns another class (`mv Inner c`) is aliased. Both
 	// aliases' destroy paths `free()` the inner instance, so the inner is freed
 	// twice → double free → the process aborts. Correct behaviour is to print
 	// the value with no crash and a balanced audit.
-	test("aliased class with a class field double-frees the inner", async () => {
-		const input = `
+	batch.test(
+		"aliased class with a class field double-frees the inner",
+		`
 mv struct Inner {
 	var int v
 }
@@ -54,16 +60,18 @@ mv struct Outer {
 var Box<Outer> p = Box<Outer>(Outer(mv Inner(7)))
 ref Box<Outer> q = p
 Console.write("\\{p.c.v}\\n")
-`;
-		await build_and_check_output(input, "alias_double_free_inner", "7\n");
-	});
+`,
+		"alias_double_free_inner",
+		"7\n",
+	);
 
 	// #3 — The double-destroy compounds across loop iterations: each iteration
 	// allocates one instance but the alias causes #destroy to fire twice per
 	// iteration, so two iterations print "DDDD" instead of "DD". On a workload
 	// that allocates in a loop this silently doubles every destructor side effect.
-	test("aliased class in a loop double-destroys each iteration", async () => {
-		const input = `
+	batch.test(
+		"aliased class in a loop double-destroys each iteration",
+		`
 mv struct R {
 	var int v
 	func #destroy = (ref self) {
@@ -77,9 +85,10 @@ while i < 2 {
 	i = i + 1
 }
 Console.write("done\\n")
-`;
-		await build_and_check_output(input, "alias_loop_double_destroy", "DDdone\n");
-	});
+`,
+		"alias_loop_double_destroy",
+		"DDdone\n",
+	);
 });
 
 // Reassigning an object-level alias ADOPTS the assignment into the alias's
@@ -91,8 +100,9 @@ Console.write("done\\n")
 // leaves the alias on the old instance — makes adoption sound without that
 // machinery.)
 describe("class aliasing: alias reassignment adopts (§A3.2, amended)", () => {
-	test("reassigning a ref alias adopts the fresh instance", async () => {
-		const input = `
+	batch.test(
+		"reassigning a ref alias adopts the fresh instance",
+		`
 mv struct R {
 	var int v
 }
@@ -100,12 +110,14 @@ var Box<R> p = Box<R>(R(1))
 ref Box<R> q = p
 q = Box<R>(R(3))
 Console.write("\\{p.v} \\{q.v}")
-`;
-		await build_and_check_output(input, "alias_adopt_single", "1 3");
-	});
+`,
+		"alias_adopt_single",
+		"1 3",
+	);
 
-	test("every alias reassignment re-points; the owner keeps its instance", async () => {
-		const input = `
+	batch.test(
+		"every alias reassignment re-points; the owner keeps its instance",
+		`
 mv struct R {
 	var int v
 }
@@ -114,15 +126,17 @@ ref Box<R> q = p
 q = Box<R>(R(3))
 q = Box<R>(R(4))
 Console.write("\\{p.v} \\{q.v}")
-`;
-		await build_and_check_output(input, "alias_adopt_double", "1 4");
-	});
+`,
+		"alias_adopt_double",
+		"1 4",
+	);
 
 	// Post-adoption, `q` is an ordinary owning var — a `mv` transfer out of it
 	// is expressible and must move the adopted instance (leaving `q` moved-out,
 	// the owner untouched, and the audit balanced).
-	test("a transferred adopted instance moves with mv (both backends)", async () => {
-		const input = `
+	batch.test(
+		"a transferred adopted instance moves with mv (both backends)",
+		`
 mv struct R {
 	var int v
 }
@@ -131,9 +145,10 @@ ref Box<R> q = p
 q = Box<R>(R(3))
 mv Box<R> x = mv q
 Console.write("\\{p.v} \\{x.v}")
-`;
-		await build_and_check_output(input, "alias_adopt_mv_transfer", "1 3");
-	});
+`,
+		"alias_adopt_mv_transfer",
+		"1 3",
+	);
 });
 
 // Loop reclamation. Constructor reassignment with no live reference reclaims
@@ -141,8 +156,9 @@ Console.write("\\{p.v} \\{x.v}")
 // An *alias* reassigned in a loop adopts each fresh instance; displaced
 // adoptions are reclaimed (with their `#destroy`) at scope exit.
 describe("class reassignment in a loop", () => {
-	test("owner reassigned in a loop reclaims every former instance", async () => {
-		const input = `
+	batch.test(
+		"owner reassigned in a loop reclaims every former instance",
+		`
 mv struct R {
 	var int v
 	func #destroy = (ref self) {
@@ -156,12 +172,14 @@ while i < 3 {
 	i = i + 1
 }
 Console.write("\\{p.v}\\n")
-`;
-		await build_and_check_output(input, "loop_reassign_owner", "2\n");
-	});
+`,
+		"loop_reassign_owner",
+		"2\n",
+	);
 
-	test("alias reassignment in a loop adopts and reclaims (§A3.2, amended)", async () => {
-		const input = `
+	batch.test(
+		"alias reassignment in a loop adopts and reclaims (§A3.2, amended)",
+		`
 mv struct R {
 	var int v
 	func #destroy = (ref self) {
@@ -176,9 +194,10 @@ while i < 3 {
 	i = i + 1
 }
 Console.write("\\{q.v}\\n")
-`;
-		await build_and_check_output(input, "alias_adopt_loop_destroy", "2\n");
-	});
+`,
+		"alias_adopt_loop_destroy",
+		"2\n",
+	);
 });
 
 describe("borrowed alias reassigned from another borrow stays a borrow", () => {

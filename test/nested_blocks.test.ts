@@ -2,7 +2,10 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("nested_blocks");
 
 // Bare nested blocks: `{ ... }` as a statement is a plain lexical scope.
 // Deterministic destruction runs at the closing brace — the one-zero-cost
@@ -10,8 +13,9 @@ import parse_with_imports from "./parse_with_imports";
 // form of the `if true { … }` workaround).
 
 describe("bare nested blocks", () => {
-	test("declarations die at the closing brace", async () => {
-		const input = `
+	batch.test(
+		"declarations die at the closing brace",
+		`
 var string outer_alive = "still here"
 {
 	var string inner = "block-local"
@@ -19,9 +23,10 @@ var string outer_alive = "still here"
 	Console.write("|")
 }
 Console.write(outer_alive)
-`;
-		await build_and_check_output(input, "nested_block_scope", "block-local|still here");
-	});
+`,
+		"nested_block_scope",
+		"block-local|still here",
+	);
 
 	test("a mv value is released at the block's end (audit-clean)", async () => {
 		// The heap string is created and consumed inside the block; its
@@ -53,8 +58,9 @@ var int z = hidden
 		expect(errors.some((e: any) => e.message.includes("Unknown value: hidden"))).toBe(true);
 	});
 
-	test("a block shadows an outer binding", async () => {
-		const input = `
+	batch.test(
+		"a block shadows an outer binding",
+		`
 var string x = "outer"
 {
 	var string x = "inner"
@@ -62,12 +68,14 @@ var string x = "outer"
 	Console.write("|")
 }
 Console.write(x)
-`;
-		await build_and_check_output(input, "nested_block_shadow", "inner|outer");
-	});
+`,
+		"nested_block_shadow",
+		"inner|outer",
+	);
 
-	test("return inside a block returns from the function", async () => {
-		const input = `
+	batch.test(
+		"return inside a block returns from the function",
+		`
 func pick = (int k, out string) {
 	{
 		if k == 0 {
@@ -79,12 +87,14 @@ func pick = (int k, out string) {
 Console.write(pick(0))
 Console.write("|")
 Console.write(pick(1))
-`;
-		await build_and_check_output(input, "nested_block_return", "seven|nine");
-	});
+`,
+		"nested_block_return",
+		"seven|nine",
+	);
 
-	test("nested blocks nest", async () => {
-		const input = `
+	batch.test(
+		"nested blocks nest",
+		`
 {
 	var string a = "a"
 	{
@@ -95,12 +105,14 @@ Console.write(pick(1))
 	Console.write(a)
 }
 Console.write("done")
-`;
-		await build_and_check_output(input, "nested_block_deep", "b|adone");
-	});
+`,
+		"nested_block_deep",
+		"b|adone",
+	);
 
-	test("a destructuring declaration inside a block", async () => {
-		const input = `
+	batch.test(
+		"a destructuring declaration inside a block",
+		`
 func pair = (out [int, int]) {
 	return [7, 8]
 }
@@ -109,9 +121,10 @@ func pair = (out [int, int]) {
 	Console.write("\\{a} \\{b}")
 }
 Console.write("|done")
-`;
-		await build_and_check_output(input, "nested_block_destructure", "7 8|done");
-	});
+`,
+		"nested_block_destructure",
+		"7 8|done",
+	);
 
 	test("a destructuring declaration inside a #if arm", async () => {
 		const input = `
@@ -148,8 +161,9 @@ Console.write("|done")
 		await build_and_check_output(input, "nested_block_sibling_retype", "a1|done");
 	});
 
-	test("an inner block shadows an outer name with a different type", async () => {
-		const input = `
+	batch.test(
+		"an inner block shadows an outer name with a different type",
+		`
 var string x = "outer".to_string()
 {
 	var List<int> x = List<int>()
@@ -157,7 +171,8 @@ var string x = "outer".to_string()
 	Console.write("\\{x.length}|")
 }
 Console.write(x)
-`;
-		await build_and_check_output(input, "nested_block_shadow_retype", "1|outer");
-	});
+`,
+		"nested_block_shadow_retype",
+		"1|outer",
+	);
 });

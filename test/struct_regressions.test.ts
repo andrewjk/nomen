@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("struct_regressions");
 
 describe("struct_copy_snapshot", () => {
 	// STRUCT COPY WORD-COUNT: a struct whose body carries a 2-word field (a
@@ -142,8 +145,9 @@ describe("nested_field_deep_copy", () => {
 	// at teardown (stale free).
 
 	describe("nested mv struct field in a List element", () => {
-		test("read back owns an independent Map-carrying inner struct", async () => {
-			const input = `
+		batch.test(
+			"read back owns an independent Map-carrying inner struct",
+			`
 mv struct Inner {
 	mv Map<string, int> data = Map<string, int>()
 }
@@ -161,9 +165,10 @@ Console.write("n=\\{loaded.inner.data.length}\\n")
 loaded.inner.data.remove("k")
 var again = list.at_or_panic(0)
 Console.write("still=\\{again.inner.data.get_or_panic("k")}\\n")
-`;
-			await build_and_check_output(input, "nested_field_map", "n=1\nstill=7\n");
-		});
+`,
+			"nested_field_map",
+			"n=1\nstill=7\n",
+		);
 
 		test("read back owns an independent Buffer-carrying inner struct", async () => {
 			// No indexed store here: a two-level field path (`o.inner.buf`) has no
@@ -189,8 +194,9 @@ Console.write("cap=\\{loaded.inner.buf.cap}\\n")
 			await build_and_check_output(input, "nested_field_buffer", "cap=4\n");
 		});
 
-		test("read back owns an independent string-carrying inner struct", async () => {
-			const input = `
+		batch.test(
+			"read back owns an independent string-carrying inner struct",
+			`
 mv struct Inner {
 	mv string name = ""
 }
@@ -208,9 +214,10 @@ Console.write("n=\\{loaded.inner.name}\\n")
 loaded.inner.name = "changed"
 var again = list.at_or_panic(0)
 Console.write("still=\\{again.inner.name}\\n")
-`;
-			await build_and_check_output(input, "nested_field_string", "n=alpha\nstill=alpha\n");
-		});
+`,
+			"nested_field_string",
+			"n=alpha\nstill=alpha\n",
+		);
 	});
 });
 
