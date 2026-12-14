@@ -527,6 +527,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// non-Copyable), and monomorphize calls are unaffected.
 			c.is_owning = n.is_owning;
 			c.is_class = n.is_class;
+			c.is_synthetic = n.is_synthetic;
 			c.trait_args = n.trait_args.map((args) => args?.map(clone_type));
 			c.is_library = n.is_library;
 			c.scope = n.scope;

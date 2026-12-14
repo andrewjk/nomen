@@ -52,6 +52,7 @@ export function get_or_create_anon_struct(
 	);
 
 	const struct = new StructNode(0, "private", name, [], struct_fields, []);
+	struct.is_synthetic = true;
 	// STRUCT_PLAN_3 B1 full cutover — an anonymous struct is Copyable iff
 	// every field is: any mv field makes the generated struct mv
 	// (same derive as tuples; a generated struct cannot be spelled `mv`).

@@ -2292,6 +2292,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			status.ref_class_slots = new Map();
 			status.function_view_params = new Set();
 			status.function_param_types = new Map();
+			const old_struct_return_buffer = status.struct_return_buffer;
 			status.struct_return_buffer = undefined;
 
 			// An ARRAY-typed return (`out Array<T>`) is a heap buffer POINTER in
@@ -3081,8 +3082,13 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			status.function_return_label = old_return_label;
 			status.force_heap_strings = old_force_heap;
 			status.reassigned_vars = old_reassigned_vars;
-			status.struct_return_buffer = undefined;
-			status.function_return_type = undefined;
+			// Restore the ENCLOSING function's return state (a nested struct's
+			// methods are built inside that function's body): clearing it made
+			// the rest of the body treat a string return as one register (the
+			// length in x1 clobbered by the exit cleanup) and lose its sret
+			// buffer.
+			status.struct_return_buffer = old_struct_return_buffer;
+			status.function_return_type = old_function_return_type;
 			status.current_function_name = old_function_name;
 			status.return_buffer_stack_offset = undefined;
 			status.stack_size = old_stack_size;

@@ -50,6 +50,9 @@ export default class StructNode extends BaseNode {
 	 * resolution matches against `source_name ?? name`.
 	 */
 	source_name?: string;
+	/** A compiler-generated type (tuple, anonymous struct, generic-argument
+	 *  wrapper) — never a user declaration, whatever its name. */
+	is_synthetic?: boolean;
 	/** On a monomorphized struct (`List_int`): the generic it was stamped
 	 *  from (`List`) — the name diagnostics show the user. */
 	generic_name?: string;

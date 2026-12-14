@@ -2639,3 +2639,68 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+describe("nested structs", () => {
+	// Building a nested struct's methods cleared the enclosing function's
+	// return state on aarch64: its string return then parked only x0 across
+	// the exit cleanup, and the length in x1 came back clobbered.
+	batch.test(
+		"a function nesting a struct returns its string whole",
+		`
+import System
+
+func setup = (out string) {
+	mv struct Node {
+		mv name = ""
+		var n = 0
+	}
+	const a = [ .. Node(), name = "hello" ]
+	return a.name.copy()
+}
+
+pub func main = () {
+	Console.write(setup() + "\\n")
+}
+`,
+		"nested_struct_string_return",
+		"hello",
+		{ raw: true },
+	);
+	// The C backend read any `_`-prefixed type name as compiler-internal, so
+	// `_setup`'s relabelled `_setup_Node` skipped the return-boundary string
+	// copy and the caller freed a borrowed string.
+	batch.test(
+		"an underscore function's nested struct returns owned strings",
+		`
+import System
+
+func _setup = (out string) {
+	mv struct Node {
+		mv name = ""
+		var n = 0
+	}
+	func make = (string t, out Node) {
+		return [ .. Node(), name = t ]
+	}
+	const a = make("hel" + "lo")
+	return a.name.copy()
+}
+
+func other = (out int) {
+	struct Node {
+		var n = 0
+	}
+	var b = Node()
+	b.n = 3
+	return b.n
+}
+
+pub func main = () {
+	Console.write(_setup() + " \\{other()}\\n")
+}
+`,
+		"underscore_nested_struct_return",
+		"hello 3",
+		{ raw: true },
+	);
+});

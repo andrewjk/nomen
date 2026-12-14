@@ -1009,7 +1009,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			!returns_struct_zero &&
 			node.value?.node_type === "func_call" &&
 			(node.value as FunctionCallNode).name === return_struct.name &&
-			!return_struct.name.startsWith("_")
+			!return_struct.is_synthetic
 		) {
 			const call = node.value as FunctionCallNode;
 			// STRUCT_PLAN_3 B1 cutover: an OWNING struct's ctor strdup'd every

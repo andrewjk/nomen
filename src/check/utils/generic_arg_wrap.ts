@@ -94,6 +94,7 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	const owns = is_heap_array || mv_field;
 	const field = new DeclarationNode(0, "pub", mv_field ? "mv" : "var", "value", clone_type(inner));
 	const struct = new StructNode(0, "private", name, [], [field], []);
+	struct.is_synthetic = true;
 	struct.is_owning = is_heap_array || type_owns_heap(inner, status);
 	if (owns) OWNING.add(name);
 	// The same constructor a plain struct's auto `#init` is (check_struct_node

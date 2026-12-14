@@ -1325,21 +1325,6 @@ its calls, so at the assembly level nothing bounds that object and `i`,
 needs the emitter (it knows the locals are separate); treating the update
 clause as a write in `promote_loop_locals` promoted `i` for another -1%
 on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
-
-## C backend treats `_`-prefixed nested struct names as internal
-
-A struct nested in a function gets the function's name as a prefix
-(`func _setup` nesting `Node` emits `_setup_Node`). The C backend reads any
-type name starting with `_` as compiler-internal (`_Tuple_…`): no `nm_`
-typedef mangling, and no return-boundary string copy
-(`src/build_c/build_return_node.ts`, `!return_struct.name.startsWith("_")`).
-So a function whose name starts with `_` that nests a struct and returns it
-from an override constructor (`[ .. Node(), name = t ]`) hands the caller a
-borrowed string the caller later frees (AUDIT-STALE-FREE). Found when the
-shared test programs named their wrappers `__t_N`; they now use
-`batch_test_N`. The fix is to mark synthetic types explicitly rather than by
-their first character.
-
 ## aarch64 compile times are still above 0.17.4
 
 bench/compile_nomen.ts, median of 3, against nomen-lang@0.17.4 on the same

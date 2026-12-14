@@ -111,6 +111,7 @@ export function get_or_create_tuple_struct(tuple_types: Type[], status: CheckSta
 	});
 
 	const struct = new StructNode(0, "private", name, [], fields, []);
+	struct.is_synthetic = true;
 	// STRUCT_PLAN_3 B1 full cutover — a tuple is Copyable iff every element
 	// is: any mv element (`string`, a `List`, a nested tuple holding one, …)
 	// makes the generated struct mv, mirroring the enum-mono derive. The
