@@ -213,7 +213,19 @@ export function peephole_function_body(code: string, label: string): string {
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {
 	if (node.is_generic) return;
 	if (node.is_foreign) {
-		build_foreign(node, status);
+		if (status.function_return_label) {
+			// Declared inside a function body: the adapter is a function of
+			// its own, so it joins the hoisted nested definitions (after the
+			// enclosing function's `ret`) — built inline, it landed mid-body
+			// and its `ret` ended the enclosing function there.
+			const outer_code = status.code;
+			status.code = "";
+			build_foreign(node, status);
+			status.nested_functions = (status.nested_functions ?? "") + status.code;
+			status.code = outer_code;
+		} else {
+			build_foreign(node, status);
+		}
 		return;
 	}
 	if (check_c_fallback(node, undefined, status)) return;

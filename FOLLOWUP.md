@@ -1363,13 +1363,3 @@ its calls, so at the assembly level nothing bounds that object and `i`,
 needs the emitter (it knows the locals are separate); treating the update
 clause as a write in `promote_loop_locals` promoted `i` for another -1%
 on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
-
-## Nested foreign func compiles but miscalls
-
-A `foreign func` declared inside a function body (rather than at file scope)
-compiles without error, but calling it misbehaves: in the shared test program
-for `test/foreign.test.ts` ("a program declares its own foreign funcs", with
-`getpid`/`strlen`/`getenv` nested in the test's function) the aarch64 run
-reports an audit free of a non-audit pointer and dies with a bus error. Either
-reject `foreign func` outside file scope or support it. `test/output_batch.ts`
-keeps programs that declare foreign funcs out of the shared program for now.

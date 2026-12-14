@@ -104,10 +104,6 @@ export function output_batch(key: string) {
 			const js = !!options.js;
 			const raw = !!options.raw;
 			entries.push({ input, name, js, raw });
-			// A `foreign func` must be declared at file scope: nested in the
-			// test's function it compiles but calls the wrong thing (FOLLOWUP
-			// "Nested foreign func compiles but miscalls"), so it runs alone.
-			if (raw && /^foreign\s/m.test(input)) excluded.add(index);
 			test(title, async () => {
 				const arches = js ? [...NATIVE, "js" as Arch] : NATIVE;
 				const programs = await Promise.all(arches.map(get_built));

@@ -66,4 +66,21 @@ pub func main = () {
 		"true true 5 true []\n",
 		{ raw: true },
 	);
+
+	// A foreign func declared inside a function body: its adapter is hoisted
+	// out like any nested function (aarch64 once built it mid-body, where its
+	// `ret` ended the enclosing function).
+	batch.test(
+		"foreign funcs declared inside a function",
+		`
+foreign func getpid = (out int)
+foreign func strlen = (string s, out int)
+foreign func getenv = (string name, out string)
+const same = getpid() == Process.id()
+const home = getenv("HOME")
+Console.write("\\{same} \\{strlen("hello")} \\{home.length > 0} after")
+`,
+		"foreign_nested",
+		"true 5 true after",
+	);
 });
