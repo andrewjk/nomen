@@ -703,7 +703,7 @@ pub struct Format {
 		// the per-function ownership sets must isolate it from the
 		// same-named `const string digits` locals in int_base/uint_base
 		// (name-keyed marks bleeding across library methods suppressed this
-		// free — FOLLOWUP receipt; displaced_free.test.ts pins the class).
+		// free — FOLLOWUP receipt; displaced_field_move.test.ts pins the class).
 		var string digits = Format.pat_digits10(mag)
 		var string rendered = Format.pat_render_all(pattern, neg, digits, "")
 		return rendered

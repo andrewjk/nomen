@@ -1,6 +1,7 @@
-import { test } from "vite-plus/test";
+import { describe, test } from "vite-plus/test";
 
-import { run_snippet_cases, type SnippetCase } from "./run_cases";
+import { run_cached } from "./compile_cached.ts";
+import { run_snippet_cases, type SnippetCase } from "./run_cases.ts";
 
 // Companion-C allocations aren't tracked by the audit wrappers (which only
 // wrap assembly-side malloc/free), so audit would report a counter imbalance.
@@ -1109,4 +1110,296 @@ Console.write(Regex.replace_all("a|abc", "abc", "!") + "\\n")
 
 test("regex cases (one program)", async () => {
 	await run_snippet_cases("regex_cases", CASES, opts);
+});
+
+describe("regex_captures", () => {
+	// Companion-C allocations aren't tracked by the audit wrappers (which only
+	// wrap assembly-side malloc/free), so audit would report a counter imbalance.
+	const opts = { arch: "aarch64", audit: false } as const;
+
+	function run(source: string, name: string, expected: string) {
+		return async () => {
+			await run_cached(name, source, expected, opts);
+		};
+	}
+
+	describe("Regex captures", () => {
+		test(
+			"group count ignores classes and escapes",
+			run(
+				// Pattern regex: \( [ab] (y) — the escaped '(' and the class are
+				// not capture groups. ("\134" is a backslash byte; raw "\("
+				// escapes aren't recognized by the aarch64 assembler's .asciz.)
+				`
+var List<string> groups = List<string>()
+if Regex.captures("\\134([ab](y)", "(by", ref groups) {
+	if groups.length == 2 {
+		Console.write("[\\{groups.at(0)}] [\\{groups.at(1)}]\\n")
+	}
+}
+`,
+				"regex_captures_count_ignores_class_escape",
+				"[(by] [y]\n",
+			),
+		);
+	});
+});
+
+describe("regex_ci", () => {
+	// Companion-C allocations aren't tracked by the audit wrappers (which only
+	// wrap assembly-side malloc/free), so audit would report a counter imbalance.
+	const opts = { arch: "aarch64", audit: false } as const;
+
+	function run(source: string, name: string, expected: string) {
+		return async () => {
+			await run_cached(name, source, expected, opts);
+		};
+	}
+
+	describe("Regex case-insensitive", () => {
+		test(
+			"escaped punctuation is structure, escaped letters fold",
+			run(
+				// "\134" is a backslash byte: pattern is \(x\) — literal parens —
+				// and a\qz — an escaped letter folds to [qQ]. ("\134" dodges the
+				// aarch64 assembler's .asciz, which lacks \( and \q escapes.)
+				`
+Console.write("\\{Regex.test_ci("\\134(x\\134)", "(X)")}\\n")
+Console.write("\\{Regex.test_ci("\\134(x\\134)", "(x)")}\\n")
+Console.write("\\{Regex.test_ci("a\\134qz", "AQZ")}\\n")
+`,
+				"regex_ci_escape",
+				"true\ntrue\ntrue\n",
+			),
+		);
+	});
+});
+
+describe("regex_compiled", () => {
+	// Regex.compile / compile_ci and the CompiledRegex methods, plus the
+	// anchored and nullable search paths they share with the static functions.
+	// Every case table runs as one program per backend (see run_snippet_cases).
+	const ARCHES = ["c", "aarch64", "js"] as const;
+
+	const CASES: SnippetCase[] = [
+		// one compiled value, every method
+		{
+			name: "rc_methods",
+			source: `
+const re = Regex.compile("([a-z]+)=([0-9]+)")
+Console.write("\\{re.test("x a=1")} \\{re.test("nothing")} ")
+Console.write(re.match("x ab=12 c=3") + " ")
+Console.write("\\{re.count("a=1 b=2 c")} ")
+Console.write(re.replace_all("a=1, b=2", "#") + " ")
+var m = RegexMatch()
+re.find("-- k=7", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.end} \\{m.length} \\{m.text} ")
+var caps = List<string>()
+if re.captures("set width=80", ref caps) {
+	for c of caps {
+		Console.write("<" + c + ">")
+	}
+}
+`,
+			expected: "true false ab=12 2 #, # true 3 6 3 k=7 <width=80><width><80>",
+		},
+		// a compiled value is reused across inputs
+		{
+			name: "rc_reuse",
+			source: `
+const re = Regex.compile("[0-9]+")
+const inputs = ["a1", "b", "c22", "", "333"]
+for s of inputs {
+	Console.write(re.match(s) + ",")
+}
+`,
+			expected: "1,,22,,333,",
+		},
+		// compile_ci and the static _ci twins
+		{
+			name: "rc_ci",
+			source: `
+const re = Regex.compile_ci("^hel+o|world")
+Console.write("\\{re.test("HELLO there")} \\{re.test("a WoRlD")} \\{re.test("say hello")} ")
+Console.write(re.match("HeLLo") + " ")
+Console.write("\\{Regex.count_ci("ab", "AB ab aB x")} ")
+Console.write(Regex.replace_all_ci("cat", "Cat cAT dog", "-") + " ")
+var m = RegexMatch()
+Regex.find_ci("B+", "aaBbB", ref m)
+Console.write("\\{m.start} \\{m.text}")
+`,
+			expected: "true true false HeLLo 3 - - dog 2 BbB",
+		},
+		// anchored patterns try position 0 only: misses, hits, every method
+		{
+			name: "rc_anchored",
+			source: `
+const tag = Regex.compile("^<(a|b|span)>")
+Console.write("\\{tag.test("<span>x")} \\{tag.test("x<span>")} \\{tag.test("")} ")
+var m = RegexMatch()
+tag.find("text <a> more", ref m)
+Console.write("\\{m.found} ")
+tag.find("<b> more", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.end} ")
+var caps = List<string>()
+Console.write("\\{tag.captures("x <a>", ref caps)} \\{caps.length} ")
+Console.write("\\{Regex.count("^a", "aaa")} ")
+Console.write(Regex.replace_all("^a", "aaa", "-") + " ")
+Console.write("\\{Regex.test("^a|^b", "ba")} \\{Regex.test("^a|^b", "ca")} ")
+Console.write(Regex.match("^$", "") + "|" + Regex.match("^x*", "xxy") + " ")
+Console.write("\\{Regex.test("^$", "a")}")
+`,
+			expected: "true false false false true 0 3 false 0 1 -aa true false |xx false",
+		},
+		// an alternative without ^ keeps the pattern unanchored
+		{
+			name: "rc_partly_anchored",
+			source: `
+var m = RegexMatch()
+Regex.find("^a|b", "xxb", ref m)
+Console.write("\\{m.found} \\{m.start} ")
+Regex.find("(^a)|b", "xab", ref m)
+Console.write("\\{m.found} \\{m.start} ")
+Console.write("\\{Regex.count("^a|b", "abab")}")
+`,
+			expected: "true 2 true 2 3",
+		},
+		// nullable patterns: find reports the first (possibly empty) match position
+		{
+			name: "rc_nullable",
+			source: `
+var m = RegexMatch()
+Regex.find("x*", "abc", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.length} ")
+Regex.find("b*", "abc", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.length} ")
+Regex.find("a|", "zza", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.length} ")
+Regex.find("c?d?", "", ref m)
+Console.write("\\{m.found} \\{m.start} ")
+const opt = Regex.compile("(ab)?")
+opt.find("xab", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.length} ")
+Console.write("\\{opt.count("xab")} ")
+Console.write(opt.replace_all("xab", "-"))
+`,
+			expected: "true 0 0 true 0 0 true 0 0 true 0 true 0 0 2 -x-",
+		},
+		// non-nullable find skips ahead with the first-byte prefilter
+		{
+			name: "rc_prefilter_find",
+			source: `
+var m = RegexMatch()
+const re = Regex.compile("[0-9]+|z")
+re.find("abc 42", ref m)
+Console.write("\\{m.start} \\{m.text} ")
+re.find("abz", ref m)
+Console.write("\\{m.start} \\{m.text} ")
+re.find("abc", ref m)
+Console.write("\\{m.found} \\{m.start} \\{m.text}|")
+Regex.find("(?=b)b", "aab", ref m)
+Console.write("\\{m.start} ")
+const sh = Regex.compile("[\\\\d_]+")
+sh.find("a 12_4 b", ref m)
+Console.write("\\{m.start} \\{m.text} \\{sh.count("a 12_4 b 5")} ")
+Console.write(sh.replace_all("a 12_4 b", "#"))
+`,
+			expected: "4 42 2 z false 0 |2 2 12_4 2 a # b",
+		},
+	];
+
+	// A compiled pattern kept in a long-lived struct and matched against the
+	// rest of the input from a cursor.
+	const STRUCT_SOURCE = `
+mv struct Scanner {
+	mv tag = Regex.compile("^<[a-z]+>")
+	var hits = 0
+}
+
+func scan = (ref Scanner s {}, string text) {
+	var i = 0
+	while i < text.length; i += 1 {
+		if text.at(i) == '<' {
+			const tail = text.substring(i, text.length)
+			if s.tag.test(tail) {
+				s.hits += 1
+			}
+		}
+	}
+}
+
+var s = Scanner()
+scan(ref s, "a <b> < c <em>x</em> <")
+Console.write("\\{s.hits}\\n")
+`;
+
+	describe("Regex.compile", () => {
+		for (const arch of ARCHES) {
+			test(`compiled regex cases (${arch})`, async () => {
+				await run_snippet_cases(`regex_compiled_${arch}`, CASES, { arch, audit: false });
+			});
+
+			test(`compiled regex in a struct field (${arch})`, async () => {
+				await run_cached(`regex_compiled_struct_${arch}`, STRUCT_SOURCE, "2\n", {
+					arch,
+					audit: false,
+				});
+			});
+		}
+	});
+});
+
+describe("regex_literal_skip", () => {
+	// The compiled engine's search skips (Regex.nm rx_candidate / rx_after_fail):
+	// the required-literal skip with a bounded prefix (`a{2,3}b`), an unbounded
+	// one (`[a-z]+ing`, the run walked back from the literal) and a literal that
+	// recurs inside the run (`[a-z]*foo` on "bfoofoo"); and the leading-`.*`
+	// bump-along across lines, greedy, lazy and `.+` (the last two cases have no
+	// literal after the loop, so only the bump-along skips there). Each case prints match,
+	// count, replace_all, and find's start and end; the expected strings are
+	// JavaScript RegExp's answers for the same patterns.
+	const ARCHES = ["c", "aarch64", "js"] as const;
+
+	const SOURCE = `
+func show = (string pattern, string input) {
+	const re = Regex.compile(pattern)
+	var m = RegexMatch()
+	re.find(input, ref m)
+	var start = -1
+	var end = -1
+	if m.found {
+		start = m.start
+		end = m.end
+	}
+	Console.write(re.match(input) + "|\\{re.count(input)}|" + re.replace_all(input, "#"))
+	Console.write("|\\{start}|\\{end};")
+}
+
+show(".*stephen", "a stephen\\nno\\nxx stephen yy stephen\\nstephen")
+show(".+x", "x\\nax\\nbbx ccx\\n")
+show(".*?b", "aab\\nb\\ncab")
+show(".*end", "x\\nend\\nthe end")
+show("[a-z]+ing", "Singing; ring ing kinging")
+show("[a-z]+ing ", "go singing now, bring it, ring")
+show("[0-9]+px", "abc px 12px 3 px 45px")
+show("a{2,3}b", "aaaab ab aab")
+show("\\\\s[a-z]{0,4}ing\\\\s", "a running sing ing  ring x")
+show("[a-q][^u-z]{3}x", "abcdx qrstx ebbbx ax")
+show("x[a-z]?y", "xy xay xaay")
+show("[a-z]*foo", "foo afoo bfoofoo")
+show("ab.cd", "abxcd ab\\ncd abcd abccd")
+show(".*[0-9]", "ab\\n5c\\nxy9\\nq")
+show(".+[xy]", "x\\nay\\nbbx ccy\\nx")
+`;
+
+	const EXPECTED =
+		"a stephen|3|#\nno\n#\n#|0|9;ax|2|x\n#\n#\n|2|4;aab|3|#\n#\n#|0|3;end|2|x\n#\n#|2|5;inging|3|S#; # ing #|1|7;singing |2|go #now, #it, ring|3|11;12px|2|abc px # 3 px #|7|11;aaab|2|a# ab #|1|5; running |3|a#sing##x|1|10;abcdx|3|# # # ax|0|5;xy|2|# # xaay|0|2;foo|3|# # #|0|3;abxcd|2|# ab\ncd abcd #|0|5;5|2|ab\n#c\n#\nq|3|4;ay|2|x\n#\n#\nx|2|4;";
+
+	describe("regex literal skip and bump-along", () => {
+		for (const arch of ARCHES) {
+			test(`every backend agrees with RegExp (${arch})`, async () => {
+				await run_cached(`regex_literal_skip_${arch}`, SOURCE, EXPECTED, { arch, audit: false });
+			});
+		}
+	});
 });

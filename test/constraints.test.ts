@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import { output_batch } from "./output_batch";
+import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch.ts";
+import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports.ts";
 
 const batch = output_batch("constraints");
 
@@ -967,5 +969,169 @@ func half = (Buffer<int> t, out int) {
 				),
 			).toBe(true);
 		});
+	});
+});
+
+describe("constraint_proofs", () => {
+	// Constraint-verification gaps: (1) a string literal's compile-time byte
+	// length now feeds `self.length` constraints, so `slice` on a literal
+	// verifies; (2) same-base offset arithmetic (`list.at(list.length - 1)`
+	// under a `list.length > 0` guard) is decided algebraically; and (3) an
+	// offset argument over a dotted path (`l.length - 1`) carries shifted bounds
+	// and an alias to the full path.
+
+	describe("constraint verification: literals and length arithmetic", () => {
+		test("slice on a string literal verifies against the literal length", async () => {
+			const input = `
+import System
+
+pub func main = (Init init) {
+	var view mid = "abc".slice(1, 3)
+	Console.write("\\{mid}\\n")
+	Console.write("done\\n")
+}
+`;
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			await build_and_check_output(input, "constraint_literal_slice", "bc\ndone\n", true);
+		});
+
+		test("at(length - 1) under a length guard verifies", async () => {
+			const input = `
+import System
+
+pub func main = (Init init) {
+	var l = List<int>()
+	l.push(10)
+	l.push(20)
+	if l.length > 0 {
+		var int last = l.at(l.length - 1)
+		Console.write("last=\\{last}\\n")
+	}
+	var int first = l.at(0)
+	Console.write("first=\\{first}\\n")
+	Console.write("done\\n")
+}
+`;
+			const parsed = parse_raw(input);
+			expect(parsed.errors).toEqual([]);
+			await build_and_check_output(
+				input,
+				"constraint_last_element",
+				"last=20\nfirst=10\ndone\n",
+				true,
+			);
+		});
+	});
+});
+
+describe("handlebuffer_proof", () => {
+	// Proof that the HandleBuffer<T> compile-time mechanism works: the element
+	// destroy is monomorphized directly into #destroy (T_destroy -> Animal_destroy),
+	// store_int forbids 0, and elements are freed on destroy. This de-risks the
+	// full HandleBuffer/ValueBuffer split before migrating the containers.
+
+	describe("HandleBuffer<T> compile-time class freeing", () => {
+		test("monomorphized #destroy calls the element destroy directly (no leak)", async () => {
+			// HandleBuffer<T> stores 8-byte POINTER elements — the surviving shape
+			// is a class-stamped T, i.e. `Box<Animal>` (a mv struct element
+			// is inline and retires with the class tier). The monomorphized
+			// HandleBuffer_Box_Cell.#destroy must call Box_Cell_destroy directly
+			// — the T_destroy substitution — and elements are freed on destroy.
+			const input = `
+mv struct Animal {
+	var char letter
+	func #destroy = (ref self) {
+		self.letter = ' '
+	}
+}
+if true {
+	var HandleBuffer<Box<Animal>> buf = HandleBuffer<Box<Animal>>()
+	buf.alloc_int(4)
+}
+Console.write("done\\n")
+`;
+			const built = await build_and_check_output(input, "classbuffer_proof", "done\n");
+			// The generated aarch64 code is returned directly — asserting on it
+			// (rather than reading main.s from test/out) keeps the test valid on a
+			// warm run, where compiled artifacts are not written.
+			expect(built.aarch64.code).toContain("bl Box_Animal_destroy");
+		});
+
+		test("store_int rejects 0 (val != 0 prevents the leak footgun)", () => {
+			const input = `
+mv struct Animal {
+	var char letter
+	func #destroy = (ref self) {
+		self.letter = ' '
+	}
+}
+var HandleBuffer<Box<Animal>> buf = HandleBuffer<Box<Animal>>()
+buf.alloc_int(4)
+buf.store_int(0, 0)
+`;
+			const parsed = parse_with_imports(input);
+			expect(parsed.errors.length).toBeGreaterThan(0);
+		});
+	});
+});
+
+describe("param_contracts", () => {
+	const SHIP = `
+import System
+
+mv struct Ship {
+	var int fuel
+}
+`;
+
+	function errs(src: string) {
+		return parse_program(src).errors.map((e) => e.message);
+	}
+
+	const REJECT = (e: string[]) =>
+		e.some((m) => m.includes("cannot be verified") || m.includes("not satisfied"));
+
+	test("param contract carries a length fact", () => {
+		// The callee relies on the signature contract; no guard in the body.
+		const e = errs(`${SHIP}
+func first_of = (List<Ship> ships: ships.length > 0, out int) {
+	var Ship s = ships.at(0)
+	return s.fuel
+}
+pub func main = () {
+	var ships = List<Ship>()
+	ships.push(mv Ship(10))
+	Console.write("\\{first_of(ships)}")
+}`);
+		expect(e).toEqual([]);
+	});
+
+	test("param contract must be proven at the call site", () => {
+		const e = errs(`${SHIP}
+func first_of = (List<Ship> ships: ships.length > 0, out int) {
+	var Ship s = ships.at(0)
+	return s.fuel
+}
+pub func main = () {
+	var ships = List<Ship>()
+	Console.write("\\{first_of(ships)}")
+}`);
+		expect(REJECT(e)).toBe(true);
+	});
+
+	test("return contract carries a length fact", () => {
+		const e = errs(`${SHIP}
+func make = (out List<Ship>: out.length > 0) {
+	var ships = List<Ship>()
+	ships.push(mv Ship(10))
+	return ships
+}
+pub func main = () {
+	var List<Ship> ships = make()
+	var Ship s = ships.at(0)
+	Console.write("\\{s.fuel}")
+}`);
+		expect(e).toEqual([]);
 	});
 });

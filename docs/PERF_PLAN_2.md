@@ -55,7 +55,7 @@ formatted in Nomen's layout, not Java's. The JS backend now takes
 Validation: identical to JavaScript's shortest round-trip digits on 200,000
 splitmix64 bit patterns plus ~4,400 edge cases (every power of two, small
 subnormals, decimals of 1–9 digits), on both backends.
-test/float_to_string.test.ts pins the edges.
+test/floats.test.ts pins the edges.
 
 Output change: an exact power of two whose interval is lopsided could print 17
 digits where 16 read back (`7.1202363472230444e-307` is now
@@ -80,7 +80,7 @@ Landed: `find_bytes` (core/System/String.nm) jumps to candidates with libc
 Validation: 20,000 random a/b/c texts and needles (dense, overlapping
 matches) give the same `index_of_from`, `contains`, `replace_all`,
 `replace_first` and `split` results as JavaScript, on both backends.
-test/string_search.test.ts pins the edges.
+test/string_stdlib.test.ts pins the edges.
 
 Receipt (a 64 KB text, 2,000 × four searches; best-of-3 user time,
 interleaved): aarch64 2.26 s → 0.30 s (−87%), C 0.45 s → 0.26 s (−42%; clang
@@ -188,7 +188,7 @@ from facts about its operands, plus two prover rules):
   bound carries across equal lengths.
 
 Each has a negative test that drops one needed fact (test/
-compound_index_bounds.test.ts). SPEC.md lists them under the provable fact
+flow_bounds_contracts.test.ts). SPEC.md lists them under the provable fact
 set.
 
 Not done:
@@ -269,7 +269,7 @@ elements. String elements are still freed one by one.
 | `sum(local)` (stack copy), aarch64 | 21.5 ns | 5.5 ns      |
 | both, C (clang -O3)                | 18.5 ns | folded away |
 
-test/stack_array_args.test.ts covers the literal, copy, string-element,
+test/stack_array_binding.test.ts covers the literal, copy, string-element,
 in-loop, `mv` and over-size cases on both backends under the audit.
 
 Inline capturing lambdas: a capturing lambda written as a call argument
@@ -285,7 +285,7 @@ runs the env destructor for string and struct captures (CLOSURE.md,
 | `pick(() => i * 2)`                          | 37 ns    | folded away | 41 ns          | 3.7 ns        |
 | `m.get_or_insert(k, () => k * 3)`, then `+=` | 39 ns    | 2 ns        | 43 ns          | 5.7 ns        |
 
-test/frame_closures.test.ts covers plain, method and `get_or_insert` calls
+test/closures.test.ts covers plain, method and `get_or_insert` calls
 with scalar, string and struct captures under the audit.
 
 Not done:
@@ -338,7 +338,7 @@ start with a group (`(the|of|and) [a-z]+ house`) or have several top-level
 alternatives get neither skip. regex-redux spends most of its time in the
 shift-and loop (about 2.4 ns a byte), so it doesn't move.
 
-test/regex_literal_skip.test.ts checks each skip against RegExp's answers on
+test/regex.test.ts checks each skip against RegExp's answers on
 all three backends.
 
 Not done:

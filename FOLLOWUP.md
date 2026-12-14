@@ -1165,7 +1165,7 @@ Recorded 2026-12-08; fixed 2026-12-09 without a Linux machine to run it on.
 glibc's `__errno_location` is `const`, so clang could reuse errno's address
 across a park. The C netpoller runtime (`build_spawn_node.ts`) now redefines
 `errno` on Linux to go through a noinline helper whose result an empty
-volatile asm hides, and `test/errno_park.test.ts` checks the redirect lands
+volatile asm hides, and `test/coroutines.test.ts` checks the redirect lands
 ahead of the library code. Still to do: build a release binary on Linux, read
 its disassembly for a Tcp send loop, and confirm `__nomen_errno_location` is
 called after each park.

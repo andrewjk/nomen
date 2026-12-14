@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
-import { parse_program, parse_raw } from "./parse_with_imports";
+import build_and_check_output from "./build_and_check_output.ts";
+import { parse_program, parse_raw } from "./parse_with_imports.ts";
 
 // Func-typed locals are callable for any signature, including `out` returns
 // (previously only no-return signatures initialized from library functions
@@ -276,5 +276,73 @@ pub func main = () {
 
 	test("for x of call(): call-returned arrays iterate once, freed at exit", async () => {
 		await build_and_check_output(SRC, "for_of_call", "10\n", true);
+	});
+});
+
+describe("func_param_shadows_function", () => {
+	// A zero-argument func parameter (`func (out int) make`) shadows a free
+	// function of the same name. The shadowing check only matched signatures
+	// with parameters, so `make()` resolved to the free `make(int)` ("Parameters
+	// missing for function: make"), and the C closure call took that
+	// function's parameter list. A program with its own `make` broke
+	// `Map.get_or_insert`, whose parameter has that name.
+	test("func param shadows a same-named function", async () => {
+		const input = `import System
+
+func make = (int i, out int) {
+	return i
+}
+
+func run = (func (out int) make, out int) {
+	return make()
+}
+
+pub func main = () {
+	var groups = Map<int, List<int>>()
+	ref g = groups.get_or_insert(1, () => List<int>())
+	g.push(make(3))
+	Console.write_line("\\{run(() => 5)} \\{make(2)} \\{groups.get_or_panic(1).length}")
+}
+`;
+		await build_and_check_output(input, "func_param_shadows_function", "5 2 1\n", true, {
+			audit: true,
+			js: true,
+		});
+	});
+});
+
+describe("func_value_struct_return", () => {
+	// Calling a func value that returns a value struct. The callee writes its
+	// result through x8 (AAPCS64 indirect result), but on aarch64 the call
+	// loaded the code pointer into x8 and never pointed x8 at a result buffer,
+	// so the lambda wrote through a code address (SIGBUS). Covers a fresh
+	// result temp, a declaration that presets x8, and a capturing lambda.
+	test("func value returning a struct", async () => {
+		const input = `import System
+
+struct Stat {
+	var count = 3
+	var total = 4
+}
+
+func build = (func (out Stat) make, out int) {
+	const s = make()
+	return s.count + s.total
+}
+
+func twice = (func (out Stat) make, out int) {
+	return make().count + make().total
+}
+
+pub func main = () {
+	var extra = Stat()
+	extra.count = 10
+	Console.write_line("\\{build(() => Stat())} \\{twice(() => Stat())} \\{build(() => extra)}")
+}
+`;
+		await build_and_check_output(input, "func_value_struct_return", "7 7 14\n", true, {
+			audit: true,
+			js: true,
+		});
 	});
 });

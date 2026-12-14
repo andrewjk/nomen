@@ -1,11 +1,11 @@
-import { expect, describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
-import build from "../src/build";
-import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
-import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
-import test_error from "./test_error";
+import build from "../src/build.ts";
+import parse from "../src/parse.ts";
+import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch.ts";
+import parse_with_imports from "./parse_with_imports.ts";
+import test_error from "./test_error.ts";
 
 const batch = output_batch("match");
 
@@ -1176,4 +1176,373 @@ Console.write("\\{main_test()}\\n")
 		"match_reassign_generic_local",
 		"0\n",
 	);
+});
+
+describe("match_array_literal_arms", () => {
+	// A match used as a value whose arms yield arrays. The join used to take the
+	// first arm's type — a literal's fixed-size stack array — so C assigned
+	// brace lists (a compile error) and aarch64 read an empty array. An arm's
+	// literal now yields an owned heap copy and the join is a heap `T[]`.
+
+	test("try/catch arms that are array literals", async () => {
+		await build_and_check_output(
+			`
+import System
+
+pub func main = () {
+	const ch = Channel<int[]>(2)
+	ch.send([4, 5, 6])
+	ch.close()
+	const a = try ch.receive() catch {
+		case .closed -> [0]
+		case .cancelled -> [1]
+	}
+	const b = try ch.receive() catch {
+		case .closed -> [7, 8]
+		case .cancelled -> [1]
+	}
+	for x of a {
+		Console.write("\\{x} ")
+	}
+	for x of b {
+		Console.write("\\{x} ")
+	}
+}
+`,
+			"match_array_literal_arms_try",
+			"4 5 6 7 8 ",
+			true,
+		);
+	});
+
+	test("match arms of different lengths, literals and calls", async () => {
+		await build_and_check_output(
+			`
+import System
+
+enum Pick {
+	case one
+	case two
+	case three
+}
+
+func nine = (out int[]) {
+	return [9]
+}
+
+func pick = (Pick p, out int[]) {
+	const a = match p {
+		case .one -> [1, 2, 3]
+		case .two -> nine()
+		case .three -> [5, 6]
+	}
+	return a
+}
+
+func show = (Pick p) {
+	const a = match p {
+		case .one -> [1, 2, 3]
+		case .two -> nine()
+		case .three -> [5, 6]
+	}
+	Console.write("\\{a.length}:")
+	for x of a {
+		Console.write(" \\{x}")
+	}
+	Console.write("; ")
+}
+
+pub func main = () {
+	const p1 = Pick.one
+	const p2 = Pick.two
+	const p3 = Pick.three
+	for x of pick(p1) {
+		Console.write("\\{x} ")
+	}
+	for x of pick(p2) {
+		Console.write("\\{x} ")
+	}
+	show(p1)
+	show(p2)
+	show(p3)
+}
+`,
+			"match_array_literal_arms_match",
+			"1 2 3 9 3: 1 2 3; 1: 9; 2: 5 6; ",
+			true,
+		);
+	});
+});
+
+describe("match_call_payload_return", () => {
+	// `match call() { case .ok(v) { return v } }` returns the payload of a match
+	// temp. Through a `T ! E` return the Result's `.ok` takes its own copy, so the
+	// temp must still free the original; through a plain `out` it moves out as-is.
+	// The audit runtime flags a leak or a double free.
+	const prelude = `import System
+
+error LoadError {
+	case timeout
+	case offline
+}
+
+error ParseError {
+	case syntax
+	case corrupt
+}
+
+func single = (int n, out string ! LoadError) {
+	if n == 0 {
+		return .timeout
+	}
+	return "s".copy() + "x"
+}
+
+func composed = (int n, out string ! LoadError, ParseError) {
+	if n == 0 {
+		return .timeout
+	}
+	if n < 0 {
+		return .syntax
+	}
+	return "c".copy() + "x"
+}
+`;
+
+	const cases: Record<string, [string, string]> = {
+		into_a_result: [
+			`func get = (int n, out string ! LoadError) {
+	match single(n) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			return e
+		}
+	}
+}
+
+pub func main = () {
+	for n of [1, 0] {
+		match get(n) {
+			case .ok(v) -> Console.write_line(v)
+			case .fail(e) -> Console.write_line("failed")
+		}
+	}
+}`,
+			"sx\nfailed\n",
+		],
+		into_a_composed_result: [
+			`func get = (int n, out string ! LoadError, ParseError) {
+	match composed(n) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			match e {
+				case .LoadError(x) {
+					return x
+				}
+				case .ParseError(x) {
+					return x
+				}
+			}
+		}
+	}
+}
+
+pub func main = () {
+	for n of [1, 0, -1] {
+		match get(n) {
+			case .ok(v) -> Console.write_line(v)
+			case .fail(e) -> Console.write_line("failed")
+		}
+	}
+}`,
+			"cx\nfailed\nfailed\n",
+		],
+		into_a_plain_out: [
+			`func get = (int n, out string) {
+	match single(n) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			return "none"
+		}
+	}
+}
+
+pub func main = () {
+	Console.write_line(get(1))
+	Console.write_line(get(0))
+}`,
+			"sx\nnone\n",
+		],
+	};
+
+	for (const [name, [body, out]] of Object.entries(cases)) {
+		for (const arch of ["c", "aarch64"] as const) {
+			test(`${name.replaceAll("_", " ")} (${arch})`, async () => {
+				await build_and_check_output(
+					`${prelude}\n${body}\n`,
+					`match_call_payload_return_${name}_${arch}`,
+					out,
+					true,
+					{ arches: [arch] },
+				);
+			});
+		}
+	}
+});
+
+describe("break_in_match_arm", () => {
+	// C lowers a match on an int, bool or plain enum to a C `switch`, so a
+	// `break` in an arm (directly, or nested in an `if` inside the arm) only
+	// left the switch and the loop carried on. It now jumps past the loop.
+	test("break in a match arm leaves the loop", async () => {
+		const input = `import System
+
+enum Color {
+	case red
+	case green
+	case blue
+}
+
+func direct = (out int) {
+	var count = 0
+	for b of 0 .. 5 {
+		const v = match b {
+			case 2 {
+				break
+			}
+			case _ -> b
+		}
+		count += v
+	}
+	return count
+}
+
+func stmt_match = (out int) {
+	var count = 0
+	for b of 0 .. 5 {
+		match b {
+			case 2 {
+				if count > 0 {
+					break
+				}
+			}
+			case _ {
+				count += b
+			}
+		}
+	}
+	return count
+}
+
+func nested = (out int) {
+	var count = 0
+	for a of 0 .. 3 {
+		for b of 0 .. 5 {
+			const v = match b {
+				case 2 {
+					const w = if a == 1 {
+						break
+					} else {
+						let 100
+					}
+					let w
+				}
+				case _ -> b
+			}
+			count += v
+		}
+	}
+	return count
+}
+
+func colors = (Color[] cs, out string) {
+	var seen = ""
+	var i = 0
+	while i < cs.length {
+		match cs.at(i) {
+			case .red {
+				seen = seen + "r"
+			}
+			case .green {
+				break
+			}
+			case .blue {
+				seen = seen + "b"
+			}
+		}
+		i += 1
+	}
+	return seen
+}
+
+func flag_loop = (out int) {
+	var n = 0
+	while true {
+		match n > 3 {
+			case true {
+				break
+			}
+			case false {
+				n += 1
+			}
+		}
+	}
+	return n
+}
+
+func inner_loop_in_arm = (out int) {
+	var total = 0
+	for a of 0 .. 3 {
+		match a {
+			case 1 {
+				for b of 0 .. 10 {
+					if b == 2 {
+						break
+					}
+					total += 10
+				}
+			}
+			case _ {
+				total += 1
+			}
+		}
+	}
+	return total
+}
+
+func owned_in_arm = (out string) {
+	var acc = ""
+	for b of 0 .. 5 {
+		match b {
+			case 3 {
+				const note = "stop at \\{b}"
+				acc = acc + note
+				break
+			}
+			case _ {
+				acc = acc + "\\{b},"
+			}
+		}
+	}
+	return acc
+}
+
+pub func main = () {
+	Console.write_line("\\{direct()} \\{stmt_match()} \\{nested()} \\{colors([Color.red, Color.blue, Color.green, Color.red])} \\{flag_loop()} \\{inner_loop_in_arm()} \\{owned_in_arm()}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"break_in_match_arm",
+			"1 1 217 rb 4 22 0,1,2,stop at 3\n",
+			true,
+			{ js: true },
+		);
+	});
 });

@@ -3,13 +3,13 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 
-import build from "../src/build";
-import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions";
-import { validate_stack_balance } from "../src/build_aarch64/lift_asm";
-import build_and_check_output from "./build_and_check_output";
-import parse_with_imports, { parse_program } from "./parse_with_imports";
+import build from "../src/build.ts";
+import { set_prune_functions_enabled } from "../src/build_aarch64/asm_prune_functions.ts";
+import { validate_stack_balance } from "../src/build_aarch64/lift_asm.ts";
+import build_and_check_output from "./build_and_check_output.ts";
+import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports.ts";
 
 // These inspect functions the test programs never call.
 beforeAll(() => set_prune_functions_enabled(false));
@@ -105,4 +105,39 @@ pub func main = () {
 }
 `;
 	await build_and_check_output(input, "nested_main_emission", "");
+});
+
+describe("nested_function_splice", () => {
+	// A function declared inside another function's body emits under its
+	// uniquified label (`main_add3`), but the inline candidates are keyed by
+	// source name, so the call-site lookup by label never found it and every
+	// nested callee kept its `bl`. The lookup now goes by the resolved
+	// function's own name and only takes that same function.
+	const NESTED = `import System
+
+pub func main = () {
+	func add3 = (int a, out int) {
+		return a + 3
+	}
+	var t = 0
+	var i = 0
+	while i < 5; i += 1 {
+		t += add3(i)
+	}
+	Console.write_line("\\{t}")
+}
+`;
+
+	test("a nested free function splices on aarch64", () => {
+		const parsed = parse_raw(NESTED, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "aarch64", optimize: true });
+		expect(result.errors ?? []).toEqual([]);
+		// A real call, not the `.globl main_add3` symbol line.
+		expect(result.code).not.toMatch(/^bl main_add3$/m);
+	});
+
+	test("a spliced nested free function computes the same result", async () => {
+		await build_and_check_output(NESTED, "nested_function_splice", "25\n", true, { js: true });
+	});
 });

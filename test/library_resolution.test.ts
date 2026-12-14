@@ -4,6 +4,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse, { resolve_linked_types } from "../src/parse.ts";
+import build_and_check_output from "./build_and_check_output.ts";
 
 const core = path.resolve(import.meta.dirname, "../core");
 
@@ -96,5 +97,106 @@ pub func main = () {
 		expect(resolved.substring(input.length)).toBe(
 			resolve_linked_types(bare, library).substring(bare.length),
 		);
+	});
+});
+
+describe("library_func_resolution", () => {
+	// Free library functions (`pub func` at library file scope) must resolve
+	// from any user program, independent of which types the program happens to
+	// reference. The library resolver indexes free functions by name; before
+	// that, `parse_int("41")` resolved only when something else pulled in
+	// Init.nm — e.g. a `main = (Init init)` signature — so a parameterless
+	// `main` failed with "Function not found: parse_int".
+
+	const core = get_library(path.resolve(import.meta.dirname, "../core"));
+
+	describe("free library function resolution", () => {
+		test("callable from a parameterless main", () => {
+			const input = `import System
+pub func main = () {
+	const int n = parse_int("41")
+	Console.write("\\{n}")
+}
+`;
+			expect(parse(input, core).errors).toEqual([]);
+		});
+
+		test("callable with no other library reference in the program", () => {
+			// No struct, trait, or type token from the declaring file appears —
+			// only the function name itself.
+			const input = `import System
+pub func main = () {
+	Console.write("\\{parse_int(init_dummy())}")
+}
+`;
+			const errors = parse(input, core).errors;
+			// init_dummy is unknown, but parse_int itself must resolve.
+			expect(errors.some((e) => e.message.includes("parse_int"))).toBe(false);
+		});
+
+		test("user declaration shadows the library function without duplicates", () => {
+			const input = `import System
+func parse_int = (string s, out int) {
+	return 7
+}
+pub func main = () {
+	Console.write("\\{parse_int("x")}")
+}
+`;
+			expect(parse(input, core).errors).toEqual([]);
+		});
+	});
+});
+
+describe("library_helper_names", () => {
+	// A program may declare a function under the name of an unexported System
+	// helper (Sha256.nm's `rotr` and `append_word`): the helper isn't visible to
+	// it, so the names don't clash. The test harness links a prebuilt System
+	// object that exports every helper, so it renames the program's own copy;
+	// this covers that path, with and without the helper's namespace imported.
+	describe("functions named like System helpers", () => {
+		const funcs = `func rotr = (int x, int n, out int) {
+	return x * 100 + n
+}
+
+func append_word = (int w, out int) {
+	return w + 1
+}`;
+
+		test("without importing the helper's namespace", async () => {
+			await build_and_check_output(
+				`import System
+
+${funcs}
+
+pub func main = () {
+	Console.write_line("\\{rotr(3, 4)} \\{append_word(9)}")
+}
+`,
+				"library_helper_names",
+				"304 10\n",
+				true,
+				{ audit: true, js: true },
+			);
+		});
+
+		test("with the helper's namespace imported and in use", async () => {
+			await build_and_check_output(
+				`import System
+import System::Crypto
+import System::Text
+
+${funcs}
+
+pub func main = () {
+	Console.write_line("\\{rotr(3, 4)} \\{append_word(9)} \\{Hex.encode(Sha256.hash("abc")).substring(0, 8)}")
+}
+`,
+				"library_helper_names_imported",
+				"304 10 ba7816bf\n",
+				true,
+				{ audit: true, js: true },
+			);
+		});
 	});
 });

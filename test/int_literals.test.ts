@@ -1,7 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
-import { output_batch } from "./output_batch";
+import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch.ts";
+import parse_with_imports from "./parse_with_imports.ts";
 
 const batch = output_batch("int_literals");
 
@@ -345,5 +346,81 @@ pub func main = () {
 			true,
 			{ js: true },
 		);
+	});
+});
+
+describe("int_literal_left", () => {
+	// An int literal on the LEFT of arithmetic or a comparison takes the sized
+	// int type on the right, as a literal on the right already does (`3 * x`
+	// with `x` an `int64` is `int64`, like `x * 3`).
+
+	test("a left int literal adapts to a sized int", async () => {
+		await build_and_check_output(
+			`import System
+
+pub func main = () {
+	const x = 7 as int64
+	const b = 200 as uint8
+	const z = 3 * x
+	const w = 3 + x
+	const u = 3 - x
+	const c = 3 < x
+	const d = 255 - b
+	Console.write_line("\\{z} \\{w} \\{u} \\{c} \\{d}")
+}
+`,
+			"int_literal_left",
+			"21 10 -4 true 55",
+			true,
+			{ audit: true, js: true },
+		);
+	});
+
+	test("a left int literal is range-checked against the sized int", () => {
+		const parsed = parse_with_imports(`const b = 200 as uint8
+const d = 300 - b`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"Type mismatch in operation: int (expected uint8)",
+		]);
+	});
+});
+
+describe("int_to_string", () => {
+	// int.to_string, StringBuilder.append(int) and interpolation all render two
+	// digits per step now. The edges: every digit-count boundary (9/10, 99/100,
+	// …), single digits, zero, negatives and both int extremes.
+	test("int to_string digit boundaries", async () => {
+		const input = `import System
+
+pub func main = () {
+	var p = 1
+	var k = 0
+	while k < 19 {
+		const lo = p - 1
+		const hi = 0 - p
+		var sb = StringBuilder()
+		sb.append(lo)
+		Console.write_line("\\{lo.to_string()} \\{p} \\{p + 1} \\{hi} \\{sb.to_string()}")
+		p = p * 10
+		k += 1
+	}
+	const big = 9223372036854775807
+	const small = 0 - big - 1
+	var sb = StringBuilder()
+	sb.append(small)
+	Console.write_line("\\{big} \\{small} \\{small.to_string()} \\{sb.to_string()} \\{0 - 7} \\{0 - 42}")
+}
+`;
+		let expected = "";
+		let p = 1n;
+		for (let k = 0; k < 19; k++) {
+			expected += `${p - 1n} ${p} ${p + 1n} ${-p} ${p - 1n}\n`;
+			p *= 10n;
+		}
+		expected +=
+			"9223372036854775807 -9223372036854775808 -9223372036854775808 -9223372036854775808 -7 -42\n";
+		await build_and_check_output(input, "int_to_string_boundaries", expected, true, {
+			audit: true,
+		});
 	});
 });

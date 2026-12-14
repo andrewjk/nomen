@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
+import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch.ts";
+import parse_with_imports, { parse_raw } from "./parse_with_imports.ts";
 
 const batch = output_batch("flow_bounds_contracts");
 
@@ -268,4 +269,290 @@ Console.write("\\{use(a)}\\n")
 		"bounds_bound_var",
 		"6\n",
 	);
+});
+
+describe("named_length_bounds", () => {
+	// Index proofs through a named length (`const len = m + 1`) and an
+	// equality between a length and a variable (`Array.with(0, len)`'s
+	// `out.length == count`, or an `if a.length == n` guard). The checker
+	// records each side of the equality, the reverse relation on the base
+	// (`m < len`), a numeric floor carried onto the length (`len >= 1`), and
+	// the definition behind a const range end (`0..len` bounds the item by
+	// `m + 1` too). The negative cases each break one of those facts.
+
+	describe("named length bounds", () => {
+		test("a two-row edit distance proves every index", async () => {
+			const input = `func distance = (string s1, string s2, out int) {
+	const m = s1.length
+	const len = m + 1
+	var prev = Array<int>.with(0, len)
+	var curr = Array<int>.with(0, len)
+	for i of 0..len {
+		prev.set(i, i)
+	}
+	for j of 1..s2.length + 1 {
+		curr.set(0, j)
+		const c2 = s2.at(j - 1)
+		for i of 1..len {
+			var cost = 1
+			if s1.at(i - 1) == c2 {
+				cost = 0
+			}
+			var best = prev.at(i) + 1
+			const insertion = curr.at(i - 1) + 1
+			if insertion < best {
+				best = insertion
+			}
+			const substitution = prev.at(i - 1) + cost
+			if substitution < best {
+				best = substitution
+			}
+			curr.set(i, best)
+		}
+		const t = mv prev
+		prev = mv curr
+		curr = mv t
+	}
+	return prev.at_or(m, -1)
+}
+
+func guarded = (int[] a, int n, out int) {
+	var total = 0
+	if a.length == n {
+		for i of 0..n {
+			total += a.at(i)
+		}
+	}
+	return total
+}
+
+func last = (string s, out int) {
+	const m = s.length
+	const len = m + 1
+	const row = Array<int>.with(7, len)
+	return row.at(m)
+}
+
+Console.write_line("\\{distance("kitten", "sitting")} \\{distance("flaw", "lawn")} \\{guarded([1, 2, 3], 3)} \\{last("ab")}")
+`;
+			expect(parse_raw(`import System\n\n${input}`).errors).toEqual([]);
+			await build_and_check_output(input, "named_length_bounds", "3 2 6 7\n");
+		});
+
+		const rejected: [string, string][] = [
+			// `x + 1 <= a.length` is `x <= a.length - 1`, not `x < a.length - 1`.
+			[
+				"an inclusive shifted guard proves one less",
+				`if x >= 0 && x + 1 <= a.length {
+		return a.at(x + 1)
+	}`,
+			],
+			// The reverse fact is `m < len`, so `len` itself is out of range.
+			[
+				"the named length itself",
+				`const m = a.length
+	const len = m + 1
+	const row = Array<int>.with(0, len)
+	return row.at(len)`,
+			],
+			// A range end of `m + 1` over an array of length `m`.
+			[
+				"a const range end one past the array",
+				`const m = a.length
+	const len = m + 1
+	for i of 0..len {
+		x += a.at(i)
+	}`,
+			],
+			// `len >= 1` needs the base to be non-negative.
+			[
+				"a floor from an unknown base",
+				`const len = y + 1
+	if b.length == len {
+		return b.at(0)
+	}`,
+			],
+		];
+		for (const [name, body] of rejected) {
+			test(`rejects: ${name}`, () => {
+				const input = `import System
+
+func f = (int[] a, int[] b, int x, int y, out int) {
+	${body}
+	return 0
+}
+
+pub func main = () {
+}
+`;
+				// Rejected either way: unprovable, or proven out of range.
+				const messages = parse_raw(input).errors.map((e) => e.message);
+				expect(messages.some((m) => m.startsWith("Parameter constraint"))).toBe(true);
+			});
+		}
+	});
+});
+
+describe("compound_index_bounds", () => {
+	// Index shapes the checker proves from facts about their operands
+	// (check/utils/compound_index_bounds.ts): a remainder, a constant mask, a
+	// halved length, a midpoint, a reverse index, and a bound carried across an
+	// equality of two lengths. Each negative case drops one fact the proof
+	// needs and must still be rejected.
+
+	describe("compound index bounds", () => {
+		test("each shape verifies and reads the right element", async () => {
+			const input = `import System
+
+func ring = (int[] a, int x, out int) {
+	if a.length > 0 && x >= 0 {
+		return a.at(x % a.length)
+	}
+	return -1
+}
+
+func masked = (int[] a, int h, out int) {
+	if a.length >= 8 {
+		return a.at(h & 7)
+	}
+	return -1
+}
+
+func middle = (int[] a, out int) {
+	if a.length > 0 {
+		return a.at(a.length / 2)
+	}
+	return -1
+}
+
+func midpoint = (int[] a, int lo, int hi, out int) {
+	if lo >= 0 && hi < a.length && lo <= hi {
+		return a.at(lo + (hi - lo) / 2)
+	}
+	return -1
+}
+
+func reversed_sum = (int[] a, out int) {
+	var t = 0
+	for i of 0..a.length {
+		t = t * 10 + a.at(a.length - 1 - i)
+	}
+	return t
+}
+
+func dot = (int[] a, int[] b, out int) {
+	var t = 0
+	if a.length == b.length {
+		for i of 0..a.length {
+			t += a.at(i) * b.at(i)
+		}
+	}
+	return t
+}
+
+pub func main = () {
+	const a = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+	Console.write_line("\\{ring(a, 20)} \\{masked(a, 13)} \\{middle(a)} \\{midpoint(a, 2, 7)}")
+	Console.write_line("\\{reversed_sum([1, 2, 3])} \\{dot([1, 2], [3, 4])}")
+}
+`;
+			expect(parse_raw(input).errors).toEqual([]);
+			await build_and_check_output(input, "compound_index_bounds", "3 6 5 5\n321 11\n", true, {
+				js: true,
+			});
+		});
+
+		const rejected: [string, string][] = [
+			[
+				"remainder of a possibly negative value",
+				`if a.length > 0 {
+		return a.at(x % a.length)
+	}`,
+			],
+			[
+				"mask wider than the guaranteed length",
+				`if a.length >= 7 {
+		return a.at(x & 7)
+	}`,
+			],
+			["half of a possibly empty array", `return a.at(a.length / 2)`],
+			[
+				"reverse index with no upper bound on i",
+				`if x >= 0 {
+		return a.at(a.length - 1 - x)
+	}`,
+			],
+			[
+				"reverse index with a possibly negative i",
+				`if x < a.length {
+		return a.at(a.length - 1 - x)
+	}`,
+			],
+			[
+				"midpoint without lo <= hi",
+				`if x >= 0 && y < a.length {
+		return a.at(x + (y - x) / 2)
+	}`,
+			],
+			[
+				"bound on a different array without a length guard",
+				`for i of 0..a.length {
+		return b.at(i)
+	}`,
+			],
+		];
+		for (const [name, body] of rejected) {
+			test(`rejects: ${name}`, () => {
+				const input = `import System
+
+func f = (int[] a, int[] b, int x, int y, out int) {
+	${body}
+	return 0
+}
+
+pub func main = () {
+}
+`;
+				const messages = parse_raw(input).errors.map((e) => e.message);
+				expect(messages.some((m) => m.startsWith("Parameter constraint cannot be verified"))).toBe(
+					true,
+				);
+			});
+		}
+	});
+});
+
+describe("range_bound_read_once", () => {
+	// A range's end is read once, before the first pass, on every backend. The
+	// native backends used to re-read it each pass, so a body that pushed onto
+	// the list it measured ran on (C/aarch64) while JS ran the original count.
+	test("a range's end is read once, before the first pass", async () => {
+		await build_and_check_output(
+			`import System
+
+pub func main = () {
+	var xs = List<int>()
+	xs.push(1)
+	for i of 0..xs.length {
+		xs.push(i)
+	}
+	var n = 3
+	var count = 0
+	for i of 0..n {
+		n = n + 1
+		count = count + 1
+	}
+	const k = 2
+	for i of 0..k {
+		count = count + 10
+	}
+	Console.write_line("\\{xs.length} \\{count} \\{n}")
+}
+`,
+			"range_bound_read_once",
+			"2 23 6\n",
+			true,
+			{ js: true, audit: true },
+		);
+	});
 });

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
-import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
+import build_and_check_output from "./build_and_check_output.ts";
+import { output_batch } from "./output_batch.ts";
+import parse_with_imports from "./parse_with_imports.ts";
 import { compile_module } from "./spec/_helpers.ts";
 
 const batch = output_batch("channel_typed");
@@ -528,4 +528,141 @@ pub func main = () {
 		const error = errors.find((e) => e.message.startsWith("Channel<Speaker> is not supported"));
 		expect(error?.line).toBe(8);
 	});
+});
+
+describe("channel_receive_for", () => {
+	// Channel.receive_for(ms): receive with a deadline. `.timeout` when no message
+	// arrives in time, `.closed` once the channel is closed and drained,
+	// `.cancelled` on cancellation.
+
+	describe("Channel.receive_for", () => {
+		test("times out, receives a queued message, and reports closed", async () => {
+			const input = `import System
+
+func describe = (Channel<string> ch, int ms, out string) {
+	return match ch.receive_for(ms) {
+		case .ok(s) -> "got \\{s}"
+		case .fail(e) -> match e {
+			case .timeout -> "timeout"
+			case .closed -> "closed"
+			case .cancelled -> "cancelled"
+		}
+	}
+}
+
+pub func main = () {
+	const ch = Channel<string>()
+	Console.write_line(describe(ch, 20))
+	ch.send("hi")
+	Console.write_line(describe(ch, 0))
+	Console.write_line(describe(ch, -5))
+	ch.send("last")
+	ch.close()
+	Console.write_line(describe(ch, 20))
+	Console.write_line(describe(ch, 20))
+}
+`;
+			await build_and_check_output(
+				input,
+				"channel_receive_for",
+				"timeout\ngot hi\ntimeout\ngot last\nclosed\n",
+				true,
+				{
+					js: true,
+				},
+			);
+		});
+
+		test("a thread's receive_for wakes on a send before its deadline", async () => {
+			const input = `import System
+
+func late = (Channel<int> ch) {
+	Time.sleep_ms(20)
+	ch.send(5)
+}
+
+pub func main = () {
+	const ch = Channel<int>()
+	async {
+		Thread(late(ch)).start()
+		Console.write_line("\\{ch.receive_for(5000) !! -1}")
+	}
+}
+`;
+			await build_and_check_output(input, "channel_receive_for_thread", "5\n", true);
+		});
+
+		test("a coroutine's receive_for parks until its deadline or a send", async () => {
+			const input = `import System
+
+func waiter = (Channel<int> ch, Channel<string> log) {
+	match ch.receive_for(30) {
+		case .ok(_) -> log.send("early")
+		case .fail(e) {
+			if e == .timeout {
+				log.send("timed out")
+			}
+		}
+	}
+	log.send("got \\{ch.receive_for(5000) !! -1}")
+}
+
+func late = (Channel<int> ch) {
+	Time.sleep_ms(80)
+	ch.send(9)
+}
+
+pub func main = () {
+	const ch = Channel<int>()
+	const log = Channel<string>()
+	async {
+		Coroutine(waiter(ch, log)).start()
+		Coroutine(late(ch)).start()
+	}
+	Console.write_line(log.receive() !! "")
+	Console.write_line(log.receive() !! "")
+}
+`;
+			await build_and_check_output(
+				input,
+				"channel_receive_for_coroutine",
+				"timed out\ngot 9\n",
+				true,
+			);
+		});
+	});
+});
+
+describe("channel_send_mv", () => {
+	// `Channel<string>.send` takes an owned string variable with `mv`, like
+	// `List.push`: the sender gives it up, and nothing is freed twice or leaked
+	// whether the message is received or left in the queue.
+
+	for (const arch of ["c", "aarch64"] as const) {
+		test(`send(mv s) moves the string in without a leak or double free (${arch})`, async () => {
+			await build_and_check_output(
+				`
+import System
+pub func main = () {
+	var ch = Channel<string>()
+	var first = "hel" + "lo"
+	var second = "wor" + "ld"
+	var kept = "ke" + "pt"
+	ch.send(mv first)
+	ch.send(mv second)
+	ch.send(kept.copy())
+	ch.send(mv kept)
+	const a = ch.receive() !! ""
+	Console.write("\\{a} ")
+	const b = ch.receive() !! ""
+	Console.write("\\{b}")
+}
+`,
+				`channel_send_mv_${arch}`,
+				"hello world",
+				true,
+				{ arches: [arch], audit: true },
+			);
+		});
+	}
 });

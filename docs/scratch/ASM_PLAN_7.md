@@ -518,7 +518,7 @@ both fixes landed in this diff:
    planned register — clobbering the enclosing loop's induction AND
    skipping the call's own x0→target writeback (the hint looked
    consumed). Receipt: `Container_mark_dirty`'s child-walk loop
-   (`test/layout_container.test.ts`) hung at 100% CPU — the spliced
+   (`test/layout.test.ts`) hung at 100% CPU — the spliced
    body's `add x23, x24, x2` destroyed the loop's induction register.
    Leaf splices never hit this because their root op IS the call's
    result (the hint flowing to them was accidentally correct).

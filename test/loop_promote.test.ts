@@ -1,12 +1,13 @@
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import {
 	loop_slot_promotion_enabled,
 	promote_loop_slots,
 	promote_loop_slots_late_lines,
 	set_loop_slot_promotion_enabled,
-} from "../src/build_aarch64/asm_loop_promote";
-import { validate_asm } from "../src/build_aarch64/lift_asm";
+} from "../src/build_aarch64/asm_loop_promote.ts";
+import { validate_asm } from "../src/build_aarch64/lift_asm.ts";
+import build_and_check_output from "./build_and_check_output.ts";
 
 /**
  * Loop-carried slot promotion (ASM_PLAN_4 item 2, tranche 2): an
@@ -721,4 +722,140 @@ test("late round: an in-loop frame store over a read slot refuses it", () => {
 
 test("late round: write carries stay with the early round", () => {
 	expect(promote_late(CARRY_LOOP)).toEqual(CARRY_LOOP);
+});
+
+describe("loop_accumulator_writeback", () => {
+	// A loop accumulator promoted into a register outside the destination-hint
+	// pools (`x8` here) lost its write-back on aarch64 when its RHS was too big
+	// for the int-tree fast path: the unset hint read as "consumed", so the new
+	// total stayed in x0 and `f` returned the initial 0. The calls go through a
+	// function value so `f` runs as a real call instead of being inlined.
+	test("a promoted loop accumulator keeps its write-back", async () => {
+		await build_and_check_output(
+			`import System
+
+func f = (int base, int off, out int) {
+	var int total = 0
+	var int i = 0
+	while i < 4 {
+		total = total + (base + off + i) + (base + off + i + 1)
+		i += 1
+	}
+	return total
+}
+
+func g = (out int) {
+	var int total = 0
+	var int i = 0
+	while i < 5 {
+		total = total + (i + 1) + (i + 2)
+		i += 1
+	}
+	return total
+}
+
+pub func main = () {
+	const ff = f
+	const gg = g
+	Console.write_line("\\{ff(1, 0)} \\{gg()}")
+}
+`,
+			"loop_accumulator_writeback",
+			"24 35\n",
+			true,
+			{ js: true },
+		);
+	});
+});
+
+describe("loop_exit_in_value_branch", () => {
+	// JS compiles a value if/match/switch to an IIFE, so a `break` or `continue`
+	// in one of its arms couldn't reach the loop: as the arm's last statement it
+	// was skipped ("skipping unavailable feature: expression break"), elsewhere it
+	// was a syntax error. It now throws a sentinel the loop body catches.
+	test("break and continue leave a loop from inside a value branch", async () => {
+		const input = `import System
+
+func first_neg = (int[] xs, out int) {
+	var found = -1
+	for x of xs {
+		const v = if x < 0 {
+			found = x
+			break
+		} else {
+			let x * 2
+		}
+		Console.write("\\{v} ")
+	}
+	return found
+}
+
+func skip_odd = (out int) {
+	var total = 0
+	for i of 0 .. 10 {
+		const v = match i % 2 {
+			case 1 {
+				continue
+			}
+			case _ -> i
+		}
+		total += v
+	}
+	return total
+}
+
+func while_update = (out int) {
+	var i = 0
+	var hits = 0
+	while i < 10; i += 1 {
+		const v = switch {
+			case i == 3 {
+				continue
+			}
+			case i == 7 {
+				break
+			}
+			case _ -> i
+		}
+		hits += v
+	}
+	return hits
+}
+
+func nested = (out int) {
+	var count = 0
+	for a of 0 .. 3 {
+		for b of 0 .. 5 {
+			const v = switch {
+				case b == 2 {
+					const w = if a == 1 {
+						break
+					} else {
+						let 100
+					}
+					let w
+				}
+				case _ -> b
+			}
+			count += v
+		}
+	}
+	return count
+}
+
+pub func main = () {
+	Console.write_line("| \\{first_neg([3, 4, -5, 6])}")
+	Console.write_line("\\{skip_odd()} \\{while_update()} \\{nested()}")
+}
+`;
+		await build_and_check_output(
+			input,
+			"loop_exit_in_value_branch",
+			"6 8 | -5\n20 18 217\n",
+			true,
+			{
+				js: true,
+			},
+		);
+	});
 });

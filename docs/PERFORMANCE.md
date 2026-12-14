@@ -664,7 +664,7 @@ Compile time rose 2–3% (json-serde and pidigits on aarch64). Landing it also
 fixed a miscompile that the pass already caused in free functions. Its
 inverse-condition table had no `mi`, so a float `<` used as a `switch` case
 (`cset x0, mi; cmp x0, #0; beq`) became `b.ne` and took the wrong arm
-(`test/float_switch_case.test.ts`).
+(`test/floats.test.ts`).
 
 ### 4.2 Loop passes only fire on single-block loops
 

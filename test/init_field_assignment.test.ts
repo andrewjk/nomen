@@ -1,9 +1,9 @@
-import { expect, describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
-import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
-import { parse_raw } from "./parse_with_imports";
-import test_error from "./test_error";
+import parse from "../src/parse.ts";
+import build_and_check_output from "./build_and_check_output.ts";
+import { parse_raw } from "./parse_with_imports.ts";
+import test_error from "./test_error.ts";
 
 describe("#init field completeness", () => {
 	test("class field with no default and no assignment errors", () => {
@@ -385,6 +385,32 @@ pub func main = () {
 		await build_and_check_output(input, "init_call_arg_temp", "8\n", true, {
 			audit: true,
 			js: true,
+		});
+	});
+});
+
+describe("init_string_field", () => {
+	describe("#init string fields", () => {
+		test("an interpolation of a string parameter assigns into a field", async () => {
+			const input = `import System
+
+mv struct Label {
+	mv string text = ""
+
+	#init = (ref self, string prefix, int n = 1) {
+		self.text = "\\{prefix}\\{n}"
+	}
+}
+
+pub func main = () {
+	const a = Label("p", 4)
+	const b = Label("q")
+	Console.write_line("\\{a.text} \\{b.text}")
+}
+`;
+			await build_and_check_output(input, "init_string_field_interp", "p4 q1\n", true, {
+				js: true,
+			});
 		});
 	});
 });

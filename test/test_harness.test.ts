@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { expect, test, vi } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 
 import {
 	collect_test_files,
@@ -14,6 +14,12 @@ import {
 	run_test_file,
 	runTests,
 } from "../cli/src/test.ts";
+import {
+	current_lib_source_hash,
+	ensure_system_lib,
+	system_lib_fresh,
+	system_paths,
+} from "./system_lib.ts";
 
 // ---------------------------------------------------------------------------
 // collect_test_files
@@ -204,7 +210,7 @@ test("parse_records treats an empty stdout as nothing", () => {
 // slowest legitimate test (an ObjC/GUI build, which cannot use the precompiled
 // system object and so recompiles all of System per test, on both backends)
 // costs ~1.4s warm and ~2.7s solo-cold, and 4-8x that under worker contention.
-// `layout_container.test.ts` shipped a 10-second override on all 35 of its
+// `layout.test.ts` shipped a 10-second override on all 35 of its
 // tests and failed 9 ways on a fully cold run while being green warm — so the
 // budget is policed here rather than left to each file.
 test("no test sets a per-test timeout below the global 60s", () => {
@@ -499,4 +505,55 @@ test("run_test_file builds a test beside a src/ module", async () => {
 	expect(result.other.join("\n")).not.toMatch(/is not imported/);
 	expect(result.ok).toBe(true);
 	expect(result.tests.length).toBe(1);
+});
+
+describe("system_lib_fresh", () => {
+	// The split-build stale system-object hazard (formerly FOLLOWUP.md): a
+	// prebuilt system.o must only ever be LINKED into fresh user TUs when it was
+	// built from the CURRENT System library source. A stale object (a library
+	// edit the prebuild worker never rebuilt — failed worker, watch session) must
+	// be treated exactly like a missing one: single-TU fallback.
+
+	test("prebuilt system objects are fresh after the globalSetup prebuild", () => {
+		expect(current_lib_source_hash()).toMatch(/^[0-9a-f]{16}$/);
+		for (const arch of ["c", "aarch64"] as const) {
+			for (const audit of [true, false]) {
+				expect(system_lib_fresh(arch, audit)).toBe(true);
+			}
+		}
+	});
+
+	test("a stale/missing library-source marker disables the split, and a warm rebuild self-heals it", async () => {
+		// Perturb the PLAIN C variant only: audited-variant objects are read by
+		// every other test's split decision, and those runs must stay on the fast
+		// split path.
+		const plain = system_paths("c", false);
+		const recorded = fs.readFileSync(plain.libhash, "utf8");
+		try {
+			// A marker from a DIFFERENT library state → not fresh.
+			fs.writeFileSync(plain.libhash, "0123456789abcdef");
+			expect(system_lib_fresh("c", false)).toBe(false);
+
+			// A missing marker (crash between the object rename and the marker
+			// write) → not fresh too, never "trust the old object".
+			fs.rmSync(plain.libhash, { force: true });
+			expect(system_lib_fresh("c", false)).toBe(false);
+
+			// A WARM rebuild rewrites the marker (the .hash already proved the
+			// object was built from the current source) — no rebuild, split back.
+			const rebuilt = await ensure_system_lib(false);
+			expect(rebuilt).toBe(false);
+			expect(fs.readFileSync(plain.libhash, "utf8")).toBe(current_lib_source_hash());
+			expect(system_lib_fresh("c", false)).toBe(true);
+
+			// A missing object is the classic single-TU fallback.
+			const held = `${plain.obj}.held`;
+			fs.renameSync(plain.obj, held);
+			expect(system_lib_fresh("c", false)).toBe(false);
+			fs.renameSync(held, plain.obj);
+			expect(system_lib_fresh("c", false)).toBe(true);
+		} finally {
+			fs.writeFileSync(plain.libhash, recorded);
+		}
+	});
 });

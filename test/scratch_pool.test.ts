@@ -249,7 +249,7 @@ test("behavioral: a loop whose break path hosts a live inner loop keeps its indu
 	// Region brackets around a loop with a BREAK path: the inner loop sits
 	// outside the natural body yet executes inside the bracket, so the
 	// region set must include it for the pin/borrow decisions. The
-	// exhaust-shape regression this closure feeds rides test/lru.test.ts
+	// exhaust-shape regression this closure feeds rides test/containers.test.ts
 	// (the find/sh-loop receipt); this holds the break-path shape exact on
 	// both backends.
 	const { default: build_and_check_output } = await import("./build_and_check_output");

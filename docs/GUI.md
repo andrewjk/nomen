@@ -90,7 +90,7 @@ What `Container` provides:
   values weren't passed by value across the call ABI) is fixed — enums with
   associated data now use the same pass-by-address convention as structs on
   every call path (plain functions, struct methods, inline methods). Verified
-  on both backends in `test/layout_container.test.ts` and
+  on both backends in `test/layout.test.ts` and
   `test/enum_byval_param.test.ts`.
 - **`add_to(parent, handle, w, h, span)`** — append a leaf under an explicit
   parent node (returned by one of the `add_*` container helpers below); accepts
@@ -135,7 +135,7 @@ What `Container` provides:
 Children flow left→right, top→bottom; a child whose `span` won't fit in the
 remaining columns wraps to the next row. `ZStack` overlaps its children (each
 gets the stack's full frame; the stack sizes to its largest child). Geometry is
-validated by `test/layout_container.test.ts` (vstack, hstack, zstack, grid
+validated by `test/layout.test.ts` (vstack, hstack, zstack, grid
 span/row/mixed, nested stacks/grids, **grow/align distribution, shrink deficit
 distribution, and `LEN_PERCENT`/explicit `LEN_*` sizing**).
 
@@ -1128,7 +1128,7 @@ cannot be verified headlessly, but the **layout math** can:
    `measure` subtracts the padding from the constraints and returns the child
    size plus the insets; `arrange` forwards the content rect to the child
    (width/height-affects-padding tested on both backends in
-   `test/layout_container.test.ts`). Both recurse through the SoA tree like the
+   `test/layout.test.ts`). Both recurse through the SoA tree like the
    other containers, so the trait model isn't required for the layout math.
 4. **VStack then HStack.** ✅ Implemented handle-based, with padding/spacing,
    fill semantics, **`grow` (flex) surplus distribution on the main axis, and
@@ -1139,7 +1139,7 @@ cannot be verified headlessly, but the **layout math** can:
    (`LEN_AUTO`/`LEN_FIXED`/`LEN_PERCENT`/`LEN_FILL`); the legacy `add`/`add_to`
    helpers translate their int `w`/`h` (`0` → auto, non-zero → fixed), so
    existing `add`/`compute` results are unchanged (verified on both backends by
-   `test/layout_container.test.ts`). Passing `LayoutLength` enum values
+   `test/layout.test.ts`). Passing `LayoutLength` enum values
    directly (`add_len(handle, LayoutLength.percent(50), …)` /
    `add_to_len(parent, …)`) also ships now — the aarch64 enum-with-data
    call-ABI gap that blocked it is fixed; see
@@ -1169,7 +1169,7 @@ cannot be verified headlessly, but the **layout math** can:
      `Size`/`BoxConstraints`. Fixed by expanding module-path imports to the module's declared
      types during dependency resolution (the `Control` trait's `Size`/`BoxConstraints`
      references now resolve correctly). Verified by `test/control_trait.test.ts` (runtime
-     `Control` dispatch on both backends) and the existing `test/layout_container.test.ts` /
+     `Control` dispatch on both backends) and the existing `test/layout.test.ts` /
      `test/readme/gui.test.ts`.
 7. **End-to-end sample.** ✅ `app/src/main.nm` (the todo app) builds and runs on
    **both** the C/macOS and aarch64 backends using a 2-column `Grid`. (The
@@ -1190,15 +1190,15 @@ cannot be verified headlessly, but the **layout math** can:
    buffer-cache register-reuse bug that collapsed ZStack children to height 0
    (width survived); now fixed (see [Smaller compiler bugs](#smaller-compiler-bugs-hit-while-building-v1)).
    Verified on both backends by the incremental tests in
-   `test/layout_container.test.ts`.
+   `test/layout.test.ts`.
 9. **Compositor features.** ⚠️ Partial: **hit testing** shipped as `Container.hit_test` /
    `hit_test_index` — a pure-rect-math, front-to-back walk of the frame tree that
    returns the frontmost leaf containing a point (verified on both backends in
-   `test/layout_container.test.ts`). **Dirty-rect tracking** shipped as
+   `test/layout.test.ts`). **Dirty-rect tracking** shipped as
    `Container.dirty_count` / `dirty_rect`: a leaf enters the dirty list only when
    its resolved frame differs from its previously-applied baseline, and `apply`
    repaints only those leaves (a repeat layout at the same size is a no-op).
-   Verified on both backends in `test/layout_container.test.ts`. Deferred:
+   Verified on both backends in `test/layout.test.ts`. Deferred:
    animation.
 
 ## Next steps & compiler prerequisites
@@ -1420,7 +1420,7 @@ Both backends now implement this end-to-end and are exercised by
   fn, method, inline method, two-enum-param `add_len` shape, and
   `self`-field-in-match-arm). The ergonomic `add_len`/`add_to_len`
   (`LayoutLength`-taking) helpers now ship in `Container.nm` alongside
-  `add_kind`/`add_to_kind`, tested in `test/layout_container.test.ts`.
+  `add_kind`/`add_to_kind`, tested in `test/layout.test.ts`.
   (16-byte **struct** values keep their existing pass-by-address convention —
   both sides of every call path already agreed on it. True AAPCS64
   two-register passing is only needed for C interop, which goes through the
@@ -1562,7 +1562,7 @@ self_offset` and indexes with `+ self_offset`. Runtime-tested in
   function-wide set used to pick prologue saves and to protect loop-promoted
   variables. Once a register has been claimed anywhere in the function it stays
   claimed for the function's duration, so no sub-scope can clobber an outer
-  cache entry. Runtime-tested on both backends by `test/layout_container.test.ts`
+  cache entry. Runtime-tested on both backends by `test/layout.test.ts`
   (the `aarch64 measure-skip regression (fixed)` block — formerly a known-failure
   regression for the misdiagnosed "label collision" form of this bug).
 - **aarch64 leaked a `class` returned by a forward-referenced library factory.**
@@ -1592,7 +1592,7 @@ compiler gaps. Each was isolated to a minimal repro compiled on **both** `c`
 and `aarch64` via `build_and_check_output`; none are worked around in core yet,
 so the spec'd forms stay unusable until fixed. The handle-based v1 sidesteps all
 of them by using flat `Buffer<int>` arrays + `int` tag constants.
-`test/layout_container.test.ts` runs on both backends.
+`test/layout.test.ts` runs on both backends.
 
 Struct / initialisation:
 
@@ -1727,7 +1727,7 @@ INFINITY = 2147483647` lowered to `foreign long INFINITY;` and
   `check_function_parameter_node` ignores `const` entries, so a parameter may
   legitimately shadow a module-level const (correct scoping) while duplicate
   params / `var` collisions still error. Verified across the full suite and by
-  `test/layout_container.test.ts`, which references `ALIGN_*` from `main` on
+  `test/layout.test.ts`, which references `ALIGN_*` from `main` on
   both backends.
 
 ### Layout features still owed (now unblocked)
@@ -1755,7 +1755,7 @@ below ship on the existing handle-based v1 (no object-tree needed).
   fills its main axis to the available size so `grow` has surplus to absorb;
   children weighted by `grow` share it; `align` positions each child on the
   cross axis; defaults preserve the old layout). Verified on both backends in
-  `test/layout_container.test.ts` (grow-one, grow-split, fixed+flex+grow mix,
+  `test/layout.test.ts` (grow-one, grow-split, fixed+flex+grow mix,
   start/center/end/stretch, and grow composed through nesting). ~~Remaining
   from this set: `shrink` (deficit distribution), `percent`, and explicit
   `LayoutLength`-driven sizing.~~ ✅ Also wired in: `shrink` distributes a
@@ -1768,7 +1768,7 @@ below ship on the existing handle-based v1 (no object-tree needed).
   [Remaining dispatch limitations](#remaining-dispatch-limitations-pre-spec-follow-up)),
   with `length_kind`/`length_val` translating each enum case to the internal
   `(kind, value)` pair. Verified on both backends in
-  `test/layout_container.test.ts`.
+  `test/layout.test.ts`.
 - ~~Intrinsic-size measurement (query each native control's
   `intrinsicContentSize`/`fittingSize`) so `add` needs no size hints.~~ ✅
   **Done.** A new opt-in `LEN_INTRINSIC` sizing kind (and `add_intrinsic` /
@@ -1794,7 +1794,7 @@ below ship on the existing handle-based v1 (no object-tree needed).
   view) and for views without intrinsic content size (AppKit's `NSNotFound`
   sentinel), so the pure-math `compute`/`fmt_frame` tests exercise the wiring on
   both backends without native calls; the native path is verified by build/link
-  success (verified on both `c` and `aarch64` in `test/layout_container.test.ts`).
+  success (verified on both `c` and `aarch64` in `test/layout.test.ts`).
 
   (The raw C/companion-C body references the auto-generated tuple
   struct by its unmangled TAG (`struct _Tuple_int_int`): the `c` backend emits
