@@ -1385,21 +1385,22 @@ machine (ms, total / check / build):
 
 | program          | backend | 0.17.4            | now               |
 | ---------------- | ------- | ----------------- | ----------------- |
-| pidigits         | aarch64 | 1843 / 382 / 1123 | 2045 / 372 / 1396 |
-| pidigits         | C       | 965 / 285 / 147   | 1006 / 368 / 178  |
-| json-serde-typed | aarch64 | 2331 / 396 / 1549 | 2762 / 463 / 1935 |
-| json-serde-typed | C       | 1503 / 367 / 233  | 1519 / 467 / 304  |
-| regex-redux      | aarch64 | 2531 / 481 / 1539 | 3064 / 643 / 1998 |
-| regex-redux      | C       | 1605 / 477 / 204  | 1491 / 580 / 254  |
-| helloworld       | aarch64 | 550 / 149 / 159   | 604 / 221 / 205   |
-| helloworld       | C       | 501 / 142 / 71    | 498 / 213 / 103   |
+| pidigits         | aarch64 | 1729 / 288 / 1103 | 2130 / 407 / 1518 |
+| pidigits         | C       | 1011 / 278 / 152  | 946 / 382 / 184   |
+| json-serde-typed | aarch64 | 2232 / 362 / 1482 | 2840 / 512 / 2024 |
+| json-serde-typed | C       | 1542 / 398 / 265  | 1395 / 445 / 293  |
+| regex-redux      | aarch64 | 2383 / 474 / 1475 | 2919 / 575 / 2011 |
+| regex-redux      | C       | 1497 / 428 / 199  | 1449 / 587 / 266  |
+| helloworld       | aarch64 | 564 / 143 / 169   | 541 / 223 / 218   |
+| helloworld       | C       | 507 / 145 / 72    | 423 / 222 / 103   |
 
-C is back at 0.17.4: clang no longer sees library functions `main` can't
-reach (build_c/prune_c_functions.ts), and the literal-realloc path is out of
-line. The aarch64 companion no longer carries the concurrency runtime
-unless the program uses it, and the asm prune drops unused trait tables
-and constant arrays (helloworld's companion 2,600 → 190 lines, its asm
-1,100 → 190).
+C is faster than 0.17.4: clang no longer sees library functions `main`
+can't reach (build_c/prune_c_functions.ts), the literal-realloc path is
+out of line, and the CLI keeps the System library's file scans between
+runs (src/lib.ts, about 0.1 s per compile). The aarch64 companion no
+longer carries the concurrency runtime unless the program uses it, and the
+asm prune drops unused trait tables and constant arrays (helloworld's
+companion 2,600 → 190 lines, its asm 1,100 → 190).
 
 Left:
 
