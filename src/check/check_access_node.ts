@@ -690,6 +690,7 @@ function check_access_field_node(
 		}
 		if (enum_node) {
 			const enum_case = enum_node.cases.find((c) => c.name === node.name);
+			if (enum_case) relabel_enum_receiver(target, enum_node);
 			if (enum_case) {
 				// Variable-mode (case) construction: an expected case-mono type
 				// (`var Res.ok r = Res.ok`) stamps the mono and rewrites the
@@ -1225,6 +1226,7 @@ export function check_access_function_node(
 		}
 		if (enum_node) {
 			const enum_case = enum_node.cases.find((c) => c.name === node.name);
+			if (enum_case) relabel_enum_receiver(target, enum_node);
 			if (enum_case) {
 				// Variable-mode (case) construction: an expected case-mono type
 				// (`var Res.ok r = Res.ok(5)`) stamps the mono type and rewrites
@@ -2374,4 +2376,21 @@ function is_value_field_path(target: BaseNode, root: string, status: CheckStatus
 		if (access.access.node_type !== "access_field") return false;
 		node = access.target;
 	}
+}
+
+/**
+ * A nested enum renamed to a scope-unique label (assign_type_label in
+ * check_block_node) is still spelled by its source name at a case's receiver
+ * (`Attempt` in `Attempt.ok` / `Attempt.fail(n)`). Point the receiver at the
+ * label, so build paths that look the enum up by name find THIS enum — not a
+ * same-named enum in another function, and not nothing (which sized the value
+ * as a bare 8-byte tag and overran the frame).
+ */
+function relabel_enum_receiver(
+	target: BaseNode,
+	enum_node: import("../nodes/EnumNode.ts").default,
+): void {
+	if (target.node_type !== "value" || enum_node.source_name === undefined) return;
+	const value = target as ValueNode;
+	if (value.value === enum_node.source_name) value.value = enum_node.name;
 }

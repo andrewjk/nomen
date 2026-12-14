@@ -314,6 +314,9 @@ function declare_trait_handle_storage(status: BuildStatus, node: DeclarationNode
 let string_array_counter = 0;
 let decl_const_counter = 0;
 let decl_join_counter = 0;
+/** Function-local folded-string declaration → its data label: an unrolled
+ *  loop builds the same declaration once per copy, and they share one label. */
+let folded_string_labels = new WeakMap<object, string>();
 
 /** Reset module-level label counters so repeated builds of the same AST emit
  *  identical labels (the AST is shared across backends / repeated builds). */
@@ -321,6 +324,7 @@ export function reset_decl_const_counters() {
 	string_array_counter = 0;
 	decl_const_counter = 0;
 	decl_join_counter = 0;
+	folded_string_labels = new WeakMap();
 }
 
 function emit_string_array_labels(values: BaseNode[], status: BuildStatus): Map<string, string> {
@@ -4116,11 +4120,22 @@ function build_declaration(
 			} else if (str_result !== null) {
 				if (!status.string_literal_lengths) status.string_literal_lengths = new Map();
 				status.string_literal_lengths.set(node.name, string_literal_length(str_result));
-				if (status.string_literal_names?.has(node.name)) {
+				if (status.function_return_label) {
+					// A label of its own per declaration: the variable's name
+					// would collide with another function's (or scope's) fold of
+					// the same name, and the later one would read the earlier
+					// one's bytes.
+					let label = folded_string_labels.get(node);
+					if (!label) {
+						label = `_str_fold_${decl_const_counter++}`;
+						folded_string_labels.set(node, label);
+						emit_data(status, `${label}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
+					}
+					if (!status.string_literal_labels) status.string_literal_labels = new Map();
+					status.string_literal_labels.set(node.name, label);
+				} else if (status.string_literal_names?.has(node.name)) {
 					// Already emitted: an unrolled loop builds the same
 					// declaration once per copy, and the label is the same.
-				} else if (status.function_return_label) {
-					emit_data(status, `${node.name}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
 				} else {
 					emit_asm(status, `${node.name}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
 				}

@@ -490,6 +490,8 @@ function build_declaration(
 					if (!status.heap_strings) status.heap_strings = new Set();
 					status.heap_strings.add(safe_name);
 					tuple_binding_value.is_moved = true;
+				} else if (param && !tuple_return_owned_element(param, status.heap_strings, true)) {
+					node.c_string_view_binding = true;
 				}
 			}
 		}

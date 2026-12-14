@@ -263,25 +263,25 @@ Console.write("\\{num} \\{label} \\{active}")
 		"7 rec true",
 	);
 
-	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
-	// "Bugs the shared test programs found").
-	test("destructure tuple literal directly", async () => {
-		const input = `
+	batch.test(
+		"destructure tuple literal directly",
+		`
 var [a, b] = [11, "hello"]
 Console.write("\\{a} \\{b}")
-`;
-		await build_and_check_output(input, "tuple_destructure_literal", "11 hello");
-	});
+`,
+		"tuple_destructure_literal",
+		"11 hello",
+	);
 
-	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
-	// "Bugs the shared test programs found").
-	test("discard tuple element with underscore", async () => {
-		const input = `
+	batch.test(
+		"discard tuple element with underscore",
+		`
 var [a, _, c] = [10, "mid", true]
 Console.write("\\{a} \\{c}")
-`;
-		await build_and_check_output(input, "tuple_destructure_discard", "10 true");
-	});
+`,
+		"tuple_destructure_discard",
+		"10 true",
+	);
 });
 
 // VARIADIC TUPLES

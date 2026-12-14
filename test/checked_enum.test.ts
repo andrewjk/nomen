@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
 
@@ -33,10 +32,9 @@ var _ = use()
 		expect(parsed.errors).toEqual([]);
 	});
 
-	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
-	// "Bugs the shared test programs found").
-	test("binding, matching, and explicit discard all compile and run", async () => {
-		const input = `
+	batch.test(
+		"binding, matching, and explicit discard all compile and run",
+		`
 pub checked enum Attempt {
 	case ok
 	case fail(int code)
@@ -59,9 +57,10 @@ match try_it(3) {
 		Console.write("error \\{code}")
 	}
 }
-`;
-		await build_and_check_output(input, "strict_enum_use", "ok");
-	});
+`,
+		"strict_enum_use",
+		"ok",
+	);
 
 	test("bare statement call discarding a checked enum is an error (free function call)", () => {
 		const input = `

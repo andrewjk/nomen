@@ -246,6 +246,12 @@ export default class DeclarationNode extends BaseNode {
 	 *  paths strdup the initializer and free the temp's copy at scope exit.
 	 *  Set at build time by hoist_field_overrides. */
 	force_owned_string?: boolean;
+	/** C backend: a destructured `string` binding off a tuple-LITERAL temp
+	 *  whose element owns no heap (a literal, a borrowed local) — the
+	 *  binding is a view and is not freed at scope exit. Without it the
+	 *  free hinged on the shared tuple struct's field `is_static`, which
+	 *  depends on which function's tuple first created the struct. */
+	c_string_view_binding?: boolean;
 	/** True for an OWNED value-struct PARAMETER whose string fields the
 	 *  callee frees at scope exit: the field accesses (and the record-free
 	 *  emitted by free_scoped_declarations) go through the param POINTER

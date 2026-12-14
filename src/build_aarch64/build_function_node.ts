@@ -304,6 +304,20 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	(status.moved as Set<string> | undefined) = undefined;
 	const old_mv_owns_flag = status.mv_owns_flag;
 	status.mv_owns_flag = undefined;
+	// The remaining name-keyed ownership trackers, for the same reason as
+	// heap_strings above: a tuple local `a` whose string fields one function
+	// recorded as heap-owned made a LATER function's unrelated `a` free its
+	// fields at scope exit (a free of rodata, or of a scalar slot).
+	const old_heap_string_tuple_fields = status.heap_string_tuple_fields;
+	status.heap_string_tuple_fields = undefined;
+	const old_tuple_pending_field_strdups = status.tuple_pending_field_strdups;
+	status.tuple_pending_field_strdups = undefined;
+	const old_heap_struct_arrays = status.heap_struct_arrays;
+	status.heap_struct_arrays = undefined;
+	const old_heap_nested_array_types = status.heap_nested_array_types;
+	status.heap_nested_array_types = undefined;
+	const old_stack_buffer_arrays = status.stack_buffer_arrays;
+	status.stack_buffer_arrays = undefined;
 
 	// Access-staging pins are per-function (prologue patching shifts code
 	// positions at function exit — ASM_PLAN_3 tranche L).
@@ -399,6 +413,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.function_return_type = node.return_type;
 	const old_stack_size = status.stack_size;
 	const old_stack_offsets = status.stack_offsets;
+	// This body's folded-string labels shadow the caller's only while it builds.
+	const old_string_literal_labels = status.string_literal_labels;
+	status.string_literal_labels = new Map(old_string_literal_labels ?? []);
 	status.stack_size = 0;
 	status.stack_offsets = new Map();
 
@@ -1680,6 +1697,11 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.outer_scope_declarations = old_outer_scope_declarations;
 	status.moved = old_moved;
 	status.mv_owns_flag = old_mv_owns_flag;
+	status.heap_string_tuple_fields = old_heap_string_tuple_fields;
+	status.tuple_pending_field_strdups = old_tuple_pending_field_strdups;
+	status.heap_struct_arrays = old_heap_struct_arrays;
+	status.heap_nested_array_types = old_heap_nested_array_types;
+	status.stack_buffer_arrays = old_stack_buffer_arrays;
 	status.heap_string_fields = old_heap_string_fields;
 	status.heap_strings = old_heap_strings;
 	status.string_owns_flags = old_string_owns_flags;
@@ -1695,6 +1717,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.current_function_is_closure = old_is_closure;
 	status.stack_size = old_stack_size;
 	status.stack_offsets = old_stack_offsets;
+	status.string_literal_labels = old_string_literal_labels;
 	status.closure_env_slot = old_closure_env_slot;
 	status.closure_env_offsets = old_closure_env_offsets;
 	status.function_param_regs = old_function_param_regs;

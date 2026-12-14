@@ -466,7 +466,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			// A named folded-const string literal: the label's byte length was
 			// recorded when the data was emitted (string_literal_lengths).
 			const len = status.string_literal_lengths?.get(value) ?? 0;
-			emit_asm(status, `adr x0, ${value}\n`);
+			emit_asm(status, `adr x0, ${status.string_literal_labels?.get(value) ?? value}\n`);
 			emit_asm(status, `mov x1, #${len}\n`);
 		} else if (type_name === "string" && !node.type?.is_view) {
 			// A module-scope string global: the fat pair lives at the symbol.

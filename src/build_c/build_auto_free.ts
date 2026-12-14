@@ -407,6 +407,7 @@ export function free_scoped_declarations(
 		// an owned copy (c_owned_borrow_inits: a force-heap variable must own
 		// heap on every path), in which case the copy is freed like any other.
 		const is_borrowed_string =
+			dec.c_string_view_binding === true ||
 			(is_string_borrow(dec.value) && !status.c_owned_borrow_inits?.has(dec)) ||
 			!!status.string_borrow_vars?.has(dec.name);
 		// A string temp whose value is a fresh heap allocation (e.g. an array

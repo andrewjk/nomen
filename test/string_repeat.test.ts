@@ -1,6 +1,5 @@
 import { describe, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("string_repeat");
@@ -52,15 +51,15 @@ Console.write(s)
 		"xxxxxx",
 	);
 
-	// Stays a program of its own: in a shared program it fails (FOLLOWUP.md,
-	// "Bugs the shared test programs found").
-	test("repeat result used in concat", async () => {
-		const input = `
+	batch.test(
+		"repeat result used in concat",
+		`
 var string s = "a"
 var int n = 3
 var string r = s * n + "!"
 Console.write(r)
-`;
-		await build_and_check_output(input, "repeat_concat", "aaa!");
-	});
+`,
+		"repeat_concat",
+		"aaa!",
+	);
 });

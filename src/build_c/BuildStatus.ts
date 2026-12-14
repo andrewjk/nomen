@@ -726,6 +726,11 @@ export default interface BuildStatus {
 	stack_size?: number;
 	stack_offsets?: Map<string, number>;
 	string_literal_names?: Set<string>;
+	/** Variable name → data label of a function-local folded string. Each
+	 *  declaration gets its own label, so two functions (or two scopes) that
+	 *  both fold a `var string r` don't share one `r:` symbol. Names absent
+	 *  here (module-scope folds) use the variable name as the label. */
+	string_literal_labels?: Map<string, string>;
 	/** Label → runtime byte length for folded/named string literal data
 	 * (the fat string's len half is a compile-time constant — no strlen). */
 	string_literal_lengths?: Map<string, number>;
