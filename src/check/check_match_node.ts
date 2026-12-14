@@ -433,6 +433,20 @@ function mount_try_catch(
 	// only expression position rejects it.
 	const unit_result = result_like && !ok_case?.params[0];
 	if (!result_like || !fail_case?.params[0] || (unit_result && !match_node.is_statement)) {
+		if (match_node.from_coalesce) {
+			// A lowered `r !! fallback()`: the operator's own diagnostics.
+			add_error(
+				status,
+				unit_result
+					? `a '!' unit result has no success value — discard it with 'var _ =' or propagate with '!'`
+					: match_type.is_nullable
+						? `'!!' coalesces results — use '??' for a nullable ('${type_name(match_type)}')`
+						: `'!!' needs a 'T ! E' result on the left — '${match_type.name || "value"}' is not a result type`,
+				match_node.start,
+			);
+			match_node.coalesce_failed = true;
+			return false;
+		}
 		// Propagate with `!`, discard with `var _ =`, or match the result
 		// explicitly.
 		add_error(

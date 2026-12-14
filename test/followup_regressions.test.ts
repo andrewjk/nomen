@@ -2704,3 +2704,83 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+// `r !! fallback()` built the fallback (and the wrapper ctor an array
+// success rides) ahead of the statement, so it ran even when `r` was ok —
+// and on C the unused array leaked. A call fallback now lowers to
+// `try r catch { case _ -> fallback() }`.
+describe("!! fallbacks", () => {
+	batch.test(
+		"a call fallback runs only on the fail path",
+		`
+import System
+
+error E {
+	case bad
+}
+
+func get = (bool ok, out int[] ! E) {
+	if ok {
+		return [1, 2]
+	}
+	return .bad
+}
+
+func noisy = (int n, out int[]) {
+	Console.write("[fallback ran]")
+	return [n, n]
+}
+
+func plain = (int n, out int) {
+	Console.write("[plain ran]")
+	return n
+}
+
+func one = (bool ok, out int ! E) {
+	if ok {
+		return 1
+	}
+	return .bad
+}
+
+pub func main = () {
+	const a = get(true) !! noisy(9)
+	const b = get(false) !! noisy(9)
+	const c = one(true) !! plain(5)
+	Console.write(" \\{a.length} \\{b.at_or(0, -1)} \\{c}\\n")
+}
+`,
+		"coalesce_lazy_fallback",
+		"[fallback ran] 2 9 1",
+		{ raw: true },
+	);
+	test("a lowered fallback keeps the operator's diagnostics", () => {
+		const parsed = parse_program(`
+error E {
+	case bad
+}
+func one = (out int ! E) {
+	return 1
+}
+func five = (out int) {
+	return 5
+}
+func word = (out string) {
+	return "w"
+}
+func maybe = (out int?) {
+	return null
+}
+pub func main = () {
+	const a = maybe() !! five()
+	const b = five() !! five()
+	const d = one() !! word()
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([
+			"'!!' coalesces results — use '??' for a nullable ('int?')",
+			"'!!' needs a 'T ! E' result on the left — 'int' is not a result type",
+			"the '!!' fallback must be the result's success type ('int') — got 'string'",
+		]);
+	});
+});

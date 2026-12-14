@@ -17,6 +17,7 @@ import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
 import CastNode from "../nodes/CastNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -24,6 +25,7 @@ import FunctionNode from "../nodes/FunctionNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
 import IfElseNode from "../nodes/IfElseNode.ts";
 import LetNode from "../nodes/LetNode.ts";
+import MatchNode from "../nodes/MatchNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import OperationNode, { type Operator } from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
@@ -258,6 +260,31 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		replace_node(op, iff);
 		check_if_else_node(op as unknown as IfElseNode, status);
 		return true;
+	}
+
+	// `r !! fallback()`: the fallback's call (and any argument the checker
+	// hoists out of it, or the wrapper ctor around an array/nullable
+	// success) would be built ahead of the statement and run even when `r`
+	// is ok. Lowered to `try r catch { case _ -> fallback() }`, the
+	// fallback lives in its arm and runs only on the fail path.
+	if (op.op === "!!" && !op.unchecked_ok && contains_call(op.right_value)) {
+		const arm = new BranchNode(op.right_value.start);
+		arm.statements.push(new LetNode(op.right_value.start, op.right_value));
+		const lowered = new MatchNode(op.start, op.left_value);
+		lowered.from_try = true;
+		lowered.from_coalesce = true;
+		lowered.else_branch = arm;
+		replace_node(op, lowered);
+		const errors_before = status.errors.length;
+		check_node(op, status);
+		// The fallback arm's type mismatch, in the operator's words.
+		for (const error of status.errors.slice(errors_before)) {
+			const m = error.message.match(/^Type mismatch in return: (.+) \(expected (.+)\)$/);
+			if (m) {
+				error.message = `the '!!' fallback must be the result's success type ('${m[2]}') — got '${m[1]}'`;
+			}
+		}
+		return !(op as unknown as MatchNode).coalesce_failed;
 	}
 
 	if (op.op === ("&&" as const)) {
@@ -1686,6 +1713,14 @@ function short_circuit_if(op: OperationNode): IfElseNode {
 	);
 	iff.short_circuit = is_and ? "&&" : "||";
 	return iff;
+}
+
+/** Whether `node` makes a call (outside any lambda it holds). */
+function contains_call(node: BaseNode | undefined): boolean {
+	if (!node || typeof node !== "object") return false;
+	if (node.node_type === "func") return false;
+	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
+	return child_nodes(node).some(contains_call);
 }
 
 /**

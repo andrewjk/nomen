@@ -115,6 +115,21 @@ export function parse_try(status: ParseStatus): MatchNode {
 	status.stack.push(match_node);
 
 	while (accept("case", status)) {
+		// `case _` catches every remaining error (as in `match`).
+		if (peek_current(status) === "_") {
+			const catchall_start = get_index(status);
+			accept("_", status);
+			const branch = parse_match_branch(status);
+			if (match_node.else_branch) {
+				add_error(status, "Only one 'case _' arm is allowed", catchall_start);
+			} else if (branch) {
+				match_node.else_branch = branch;
+			}
+			if (peek_current(status) === "case") {
+				add_error(status, "'case _' must be the last arm", get_index(status));
+			}
+			continue;
+		}
 		const pattern = parse_match_case_pattern(status);
 		const branch = parse_match_branch(status);
 		if (branch) {

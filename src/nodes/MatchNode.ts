@@ -42,6 +42,11 @@ export default class MatchNode extends BaseNode implements ReturningNode {
 	 *  the same generated-match machinery `match` used to expose. Plain
 	 *  matches never set this: their arms must be the scrutinee's own cases. */
 	from_try?: boolean;
+	/** A `r !! fallback()` lowered to `try r catch { case _ -> fallback() }`
+	 *  (check_operation_node) — diagnostics speak of the `!!`. */
+	from_coalesce?: boolean;
+	/** Set when a lowered `!!` found no result on its left (reported). */
+	coalesce_failed?: boolean;
 	/** Parsed as a statement (parser-stamped, the SpawnNode convention): the
 	 *  try sits on its own line, not captured into a value. Statement position
 	 *  lets a UNIT result (`out ! E`) mount — nothing flows, so the synthesized

@@ -2466,7 +2466,7 @@ func describe = (string url, out string) {
 }
 ```
 
-The scrutinee is evaluated once, and the chosen arm produces the expression's value (the catch set must be exhaustive). In statement position a unit result (`out ! E`) is handled the same way, minus the value: the ok path falls through, and the arms are block branches or `return`s — `->` value arms are rejected, since there is no success value to produce:
+The scrutinee is evaluated once, and the chosen arm produces the expression's value (the catch set must be exhaustive; a last `case _` arm catches every remaining error). In statement position a unit result (`out ! E`) is handled the same way, minus the value: the ok path falls through, and the arms are block branches or `return`s — `->` value arms are rejected, since there is no success value to produce:
 
 ```
 error CloseError {
