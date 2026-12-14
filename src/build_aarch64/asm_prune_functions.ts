@@ -16,6 +16,13 @@
  *   (a constructor stores `_T_traits`), so as roots they kept every
  *   method of every monomorph the build emitted — helloworld carried all
  *   of `List<string>` that way.
+ * - So is a constant array in the text section: a label after a `ret`
+ *   or `b` (or after another array) whose lines are data directives, up
+ *   to the next `.p2align`. String.nm's float-parsing tables (~2,600
+ *   `.quad` lines) followed `parse_int` and lived as long as it did. The
+ *   `.quad N` length word before such a label may be the array's header
+ *   or the last word of the array above, so it stays unless the units on
+ *   both sides of it go.
  * - Everything else outside function units (data, file-scope code) is a root,
  *   as are the units defining `main`, any label the caller marks (the
  *   program's own functions: only library code is pruned), and any name
@@ -39,6 +46,17 @@ const NAME_RE = /[A-Za-z_.$][\w.$]*/g;
 const SECTION_RE = /^\.(data|text|section|cstring|const|bss)\b/;
 const TRANSFER_RE = /^(ret|b|br)\b(?!\.)/;
 const TABLE_LABEL_RE = /^_?[\w.$]+_(?:traits|funcs):$/;
+const DATA_RE = /^\.(quad|word|hword|short|byte|long|space|zero|ascii|asciz|string|double|float)\b/;
+const HEADER_RE = /^\.quad -?\d+$/;
+
+/** Whether `t` is a label line opening data: `X:` before a data
+ *  directive, or `X: .quad …` on one line. */
+function data_label(t: string, next: string): boolean {
+	const m = LABEL_RE.exec(t);
+	if (!m) return false;
+	const rest = t.slice(m[0].length).trim();
+	return rest === "" ? DATA_RE.test(next) : DATA_RE.test(rest);
+}
 
 /** The next non-blank line after `i`, trimmed ("" past the end). */
 function next_code(input: string[], i: number): string {
@@ -72,6 +90,10 @@ export function prune_unreachable_functions_lines(
 	const unit = new Int32Array(n).fill(-1);
 	const unit_start: number[] = [];
 	const unit_end: number[] = [];
+	// Units that are constant arrays, and the shared length words:
+	// line → the unit above it.
+	const is_data: boolean[] = [];
+	const shared = new Map<number, number>();
 	let in_text = true;
 	let cur = -1;
 	for (let i = 0; i < n; i++) {
@@ -87,18 +109,53 @@ export function prune_unreachable_functions_lines(
 				cur = unit_start.length;
 				unit_start.push(i);
 				unit_end.push(i);
+				is_data.push(true);
 			} else if (t.startsWith(".p2align") || (LABEL_RE.test(t) && !TABLE_LABEL_RE.test(t))) {
 				cur = -1;
 			}
-		} else if (t.startsWith(".p2align") && in_text) {
+		} else if (t.startsWith(".p2align")) {
 			// Fall-through from the previous unit: keep extending it.
 			let p = i - 1;
-			while (p >= 0 && input[p].trim() === "") p--;
-			const falls = cur >= 0 && p >= 0 && !ends_flow(input[p]);
+			while (p >= 0 && (input[p].trim() === "" || input[p].trim().startsWith(".p2align"))) p--;
+			// An array's words don't run into what follows; code after an
+			// array (a function's tail past its table) still can.
+			const prev = p >= 0 ? input[p].trim() : "";
+			const after_words =
+				is_data[cur] && (DATA_RE.test(prev) || (LABEL_RE.test(prev) && data_label(prev, "")));
+			const falls = cur >= 0 && p >= 0 && !after_words && !ends_flow(input[p]);
 			if (!falls) {
+				// A constant after its function (`_float_op_1: .double 0.0`)
+				// is data too, so the function after it doesn't join it.
+				let k = i + 1;
+				while (k < n && (input[k].trim() === "" || input[k].trim().startsWith(".p2align"))) k++;
+				const first = k < n ? input[k].trim() : "";
 				cur = unit_start.length;
 				unit_start.push(i);
 				unit_end.push(i);
+				is_data.push(data_label(first, next_code(input, k)));
+			}
+		} else if (cur >= 0 && (HEADER_RE.test(t) || LABEL_RE.test(t))) {
+			// A constant array after code that can't fall into it (or after
+			// another array).
+			let p = i - 1;
+			while (p >= 0 && input[p].trim() === "") p--;
+			const after = is_data[cur] || (p >= 0 && ends_flow(input[p]));
+			const next = next_code(input, i);
+			let opens: boolean;
+			if (HEADER_RE.test(t)) {
+				let k = i + 1;
+				while (k < n && input[k].trim() === "") k++;
+				opens = data_label(next, next_code(input, k));
+			} else {
+				// The label after a length word already opened with it.
+				opens = data_label(t, next) && !shared.has(p);
+			}
+			if (after && opens) {
+				if (HEADER_RE.test(t)) shared.set(i, cur);
+				cur = unit_start.length;
+				unit_start.push(i);
+				unit_end.push(i);
+				is_data.push(true);
 			}
 		}
 		if (cur >= 0 && !sec) {
@@ -143,7 +200,10 @@ export function prune_unreachable_functions_lines(
 	if (all) return input;
 	const out: string[] = [];
 	for (let i = 0; i < n; i++) {
-		if (unit[i] >= 0 && !reached[unit[i]]) continue;
+		if (unit[i] >= 0 && !reached[unit[i]]) {
+			const above = shared.get(i);
+			if (above === undefined || !reached[above]) continue;
+		}
 		out.push(input[i]);
 	}
 	return out;
