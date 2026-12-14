@@ -100,17 +100,21 @@ export default function parse(
 	// downstream tools (doc generation, editor hovers) can reach them.
 	attach_doc_comments(root, source);
 
-	// Mark nodes defined in the appended System library source so the checker
-	// can trust library internals (which maintain their own bounds invariants)
-	// while still requiring user code to satisfy (or guard) index constraints.
-	if (library) {
-		mark_library_nodes(root, user_source_length);
-	}
-
 	// Attribute every declaration to its file and namespace, and compute what
 	// each import grants — BEFORE validating qualified paths, whose coverage
-	// checks consult the stamped imports (docs/SCOPING.md).
-	const imports_by_file = stamp_file_namespaces(root, table, library, file_path, packages);
+	// checks consult the stamped imports (docs/SCOPING.md). The same walk
+	// marks nodes defined in the appended System library source, so the
+	// checker can trust library internals (which maintain their own bounds
+	// invariants) while still requiring user code to satisfy (or guard)
+	// index constraints.
+	const imports_by_file = stamp_file_namespaces(
+		root,
+		table,
+		library,
+		file_path,
+		packages,
+		library ? user_source_length : undefined,
+	);
 	root.file_paths = table.paths;
 	root.file_namespaces = table.namespaces;
 	root.package_namespaces = [...packages.installed.keys()];
@@ -347,6 +351,7 @@ function stamp_file_namespaces(
 	library: Library | undefined,
 	file_path?: string,
 	packages?: ProjectPackages,
+	library_boundary?: number,
 ): Map<number, Set<string>> {
 	const entry_dir = file_path ? path.dirname(path.resolve(file_path)) : undefined;
 	function is_node(value: unknown): boolean {
@@ -366,6 +371,18 @@ function stamp_file_namespaces(
 			const id = file_id_at(table, node.start);
 			node.file_id = id;
 			node.namespace = table.namespaces[id] ?? "";
+			// The System library source is appended after the user source,
+			// so a declaration starting at or past the boundary is library
+			// code. (`extend` and `import` are stamped above but never
+			// marked.)
+			if (
+				library_boundary !== undefined &&
+				node.node_type !== "extend" &&
+				node.node_type !== "import" &&
+				(node.start as number) >= library_boundary
+			) {
+				node.is_library = true;
+			}
 		}
 		for (const key of Object.keys(node)) {
 			if (key === "parent" || key === "scope") continue;
@@ -473,50 +490,6 @@ function qualified_prefix_namespace(
 	}
 	// The program's own namespace tree, spelled as-is.
 	return segments.join("::");
-}
-
-function mark_library_nodes(root: RootNode, boundary: number): void {
-	// The System library source is appended after the user source, so any
-	// declaration starting at or past `boundary` belongs to the library.
-	// Walk EVERY node reflectively (skipping parent/scope back-refs), not
-	// just statement-list trees: a closure held by an expression — a lambda
-	// in a declaration's value or a call argument — has no statements/alloc
-	// path to it, and its inner declarations must be stamped too.
-	function is_node(value: unknown): boolean {
-		return (
-			!!value &&
-			typeof value === "object" &&
-			typeof (value as { node_type?: unknown }).node_type === "string"
-		);
-	}
-	function walk(node: any): void {
-		if (!node || typeof node !== "object") return;
-		if (Array.isArray(node)) {
-			for (const child of node) walk(child);
-			return;
-		}
-		const type = node.node_type as string | undefined;
-		if (
-			type === "func" ||
-			type === "struct" ||
-			type === "trait" ||
-			type === "enum" ||
-			type === "bitset" ||
-			type === "declare"
-		) {
-			if ((node.start as number) >= boundary) node.is_library = true;
-		}
-		for (const key of Object.keys(node)) {
-			if (key === "parent" || key === "scope") continue;
-			const value = node[key];
-			if (Array.isArray(value)) {
-				for (const item of value) if (is_node(item)) walk(item);
-			} else if (is_node(value)) {
-				walk(value);
-			}
-		}
-	}
-	walk(root);
 }
 
 /**

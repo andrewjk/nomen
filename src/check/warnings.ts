@@ -417,7 +417,7 @@ function warn_var_not_changed(decl: DeclarationNode, locals: Locals, status: Che
 function warn_redundant_annotation(decl: DeclarationNode, status: CheckStatus): void {
 	if (decl.is_library || decl.is_loop_iterator || decl.is_readonly) return;
 	// The `is_library` stamp misses declarations nested inside closures that
-	// hang off an expression (mark_library_nodes only descends through
+	// hang off an expression (the parse-time stamp only descends through
 	// statements/allocations), so also compare the source offset against the
 	// library boundary.
 	if (status.library_boundary !== undefined && decl.start >= status.library_boundary) return;

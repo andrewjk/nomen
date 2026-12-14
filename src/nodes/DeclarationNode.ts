@@ -97,7 +97,7 @@ export default class DeclarationNode extends BaseNode {
 	comptime_type_template?: string;
 	type_start?: number;
 	/** True when this top-level declaration is in the appended System library
-	 * source. Set by mark_library_nodes; used to route root-scope globals
+	 * source. Set by stamp_file_namespaces (parse.ts); used to route root-scope globals
 	 * (e.g. `const MAX_DIM`) to the correct TU in the System-lib split. */
 	is_library?: boolean;
 	/**

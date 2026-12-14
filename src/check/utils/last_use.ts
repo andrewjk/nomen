@@ -1113,7 +1113,9 @@ export function stamp_literal_element_moves(root: BaseNode): number {
 	return count;
 }
 
-function scan_function_literal_element_moves(func: FunctionNode): number {
+/** stamp_literal_element_moves for one function (not its nested ones), for
+ *  a caller that walks the tree itself (check.ts shares its walk). */
+export function scan_function_literal_element_moves(func: FunctionNode): number {
 	if (!func.statements?.length) return 0;
 	const walk = new Walk();
 	const param_names = new Set(func.params.map((p) => p.name));

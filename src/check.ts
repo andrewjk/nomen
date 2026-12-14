@@ -4,12 +4,16 @@ import check_node from "./check/check_node.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
 import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
 import { finalize_handler_hosts } from "./check/utils/handlers.ts";
-import { stamp_literal_element_moves } from "./check/utils/last_use.ts";
+import {
+	move_on_last_use_enabled,
+	scan_function_literal_element_moves,
+} from "./check/utils/last_use.ts";
 import { fold_pragma_ifs } from "./check/utils/pragma.ts";
 import emit_warnings from "./check/warnings.ts";
 import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
+import type FunctionNode from "./nodes/FunctionNode.ts";
 import Type from "./nodes/Type.ts";
 import type CheckResult from "./types/CheckResult.ts";
 export default function check(
@@ -106,7 +110,12 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		},
 		status,
 	);
-	status.type_name_counts = count_declared_type_names(root);
+	// One walk counts the declared type names and stamps move-on-last-use
+	// for bracket-literal elements (`[t, c]`): pure syntax/position analysis
+	// (no types yet) — the checker's tuple-element ownership rule consumes
+	// the stamp as an inferred `mv` when the element's type turns out to be
+	// a mv struct. The stamps don't change the tree's shape.
+	status.type_name_counts = count_declared_type_names(root, move_on_last_use_enabled());
 	status.root_type_namespaces = root_type_namespaces(root);
 	// A type named like a generic's type parameter (`struct T`) is labelled
 	// apart too, so raw-name lookups inside a generic body (where `T` is the
@@ -115,12 +124,6 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		status.type_name_counts.set(name, (status.type_name_counts.get(name) ?? 0) + 1);
 		status.root_type_namespaces.get(name)?.add("<type parameter>");
 	}
-
-	// Move-on-last-use stamping for bracket-literal elements (`[t, c]`):
-	// pure syntax/position analysis (no types yet) — the checker's
-	// tuple-element ownership rule consumes the stamp as an inferred `mv`
-	// when the element's type turns out to be a mv struct.
-	stamp_literal_element_moves(root);
 
 	check_node(root, status);
 
@@ -250,17 +253,23 @@ function root_type_param_names(root: BaseNode): Set<string> {
 
 /**
  * Count how many times each declared type name occurs across the whole program
- * (root and nested, all declaration kinds). A name occurring more than once gets
+ * (root and nested, all declaration kinds), stamping literal-element moves in
+ * each function on the way when `stamp_literal_moves` is set. A name occurring more than once gets
  * its NESTED declarations renamed to scope-unique emission labels (see
  * `assign_type_label`), so the build's flat type table stays unambiguous.
  */
-function count_declared_type_names(root: BaseNode): Map<string, number> {
+function count_declared_type_names(
+	root: BaseNode,
+	stamp_literal_moves: boolean,
+): Map<string, number> {
 	const counts = new Map<string, number>();
 	const visit = (node: BaseNode) => {
 		const nt = node.node_type;
 		if (nt === "struct" || nt === "enum" || nt === "bitset" || nt === "trait") {
 			const name = (node as unknown as { name: string }).name;
 			if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+		} else if (nt === "func" && stamp_literal_moves) {
+			scan_function_literal_element_moves(node as unknown as FunctionNode);
 		}
 		for (const child of child_nodes(node)) visit(child);
 	};
