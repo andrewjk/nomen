@@ -106,8 +106,7 @@ function retag_tail(unit: boolean, cases: string[]): string {
 	const arms = cases
 		.map((c) => `\t\t\t\tcase .${c}(x) {\n\t\t\t\t\treturn x\n\t\t\t\t}`)
 		.join("\n");
-	return `var taken = self.take()
-		match taken {
+	return `match self.take() {
 			${ok}
 			case .fail(e) {
 				match e {

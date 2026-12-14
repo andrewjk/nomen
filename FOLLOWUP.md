@@ -1161,14 +1161,6 @@ on aarch64. Sharing those means not copying a literal until it is written,
 which needs an owns-buffer bit per string (a flag or a tagged pointer) and is
 a change to the string ABI on both backends.
 
-## Returning a string payload from a match on a call leaks
-
-`match name(n) { case .ok(v) { return v } ... }`, where `name` returns
-`string ! A, B`, leaks one allocation under `--audit` on both C and aarch64.
-Binding the call first (`var r = name(n)` then `match r`) does not leak. The
-Task.result() specialization (`src/check/utils/task_result.ts`) binds first
-to avoid it.
-
 ## Cancellation-loop warning: misses
 
 The warning (src/check/utils/cancel_loops.ts) finds task code by function

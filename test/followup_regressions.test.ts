@@ -2585,3 +2585,57 @@ pub func main = () {
 		);
 	});
 });
+
+// A string payload returned straight out of a match on a call (no binding
+// first) used to leak one allocation under --audit on both backends.
+describe("match on a call", () => {
+	batch.test(
+		"returning its string payload doesn't leak",
+		`
+import System
+
+error A {
+	case bad
+}
+
+error B {
+	case worse
+}
+
+func name = (int n, out string ! A, B) {
+	if n < 0 {
+		return A.bad
+	}
+	if n > 100 {
+		return B.worse
+	}
+	return "n\\{n}"
+}
+
+func pass = (int n, out string ! A, B) {
+	match name(n) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			match e {
+				case .A(x) {
+					return x
+				}
+				case .B(x) {
+					return x
+				}
+			}
+		}
+	}
+}
+
+pub func main = () {
+	Console.write((pass(3) !! "f") + " " + (pass(-1) !! "f") + " " + (pass(200) !! "f") + "\\n")
+}
+`,
+		"match_call_string_payload",
+		"n3 f f",
+		{ raw: true },
+	);
+});
