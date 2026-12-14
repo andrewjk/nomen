@@ -94,8 +94,12 @@ export default async function setup(): Promise<void> {
 	// fallbacks — the aarch64 codegen divergence that can make the system asm
 	// unassembleable — are handled inside ensure_system_lib, which removes the
 	// object and exits 0; only unexpected errors get here.)
+	// The GUI variant (Controls + the ObjC frameworks, macOS only) builds in a
+	// second worker alongside the first: it is the slowest of the three.
+	const run = (args: string) =>
+		execPromise(`${resolve_tsx()} "${script}"${args}`, { maxBuffer: 10 * 1024 * 1024 });
 	try {
-		await execPromise(`${resolve_tsx()} "${script}"`, { maxBuffer: 10 * 1024 * 1024 });
+		await Promise.all([run(""), ...(process.platform === "darwin" ? [run(" gui")] : [])]);
 	} catch (e) {
 		throw new Error(
 			`[system_lib] prebuild worker failed — fix the state in test/out/system_lib (or delete it; the next run rebuilds) and re-run:\n${(e as Error).message?.split("\n").slice(0, 8).join("\n")}`,
@@ -111,6 +115,9 @@ export default async function setup(): Promise<void> {
 		`[system_lib] C object: ${fs.existsSync(c.obj) ? "built" : "missing"}` +
 			`${fs.existsSync(c_plain.obj) ? "" : " (plain missing)"}; ` +
 			`aarch64 object: ${fs.existsSync(a64.obj) ? "built" : "missing (single-TU fallback)"}` +
-			`${fs.existsSync(a64_plain.obj) ? "" : " (plain missing)"}`,
+			`${fs.existsSync(a64_plain.obj) ? "" : " (plain missing)"}` +
+			(process.platform === "darwin"
+				? `; GUI objects: ${fs.existsSync(system_paths("c", true, true).obj) && fs.existsSync(system_paths("aarch64", true, true).obj) ? "built" : "missing (single-TU fallback)"}`
+				: ""),
 	);
 }

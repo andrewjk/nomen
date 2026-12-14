@@ -23,6 +23,7 @@ test/out/**/*.build.json
 test/out/**/*.ok
 test/out/neon_vector_cache/
 test/out/system_lib/**/*.state
+test/out/system_lib/*_gui/
 test/out/**/failure.log
 # Shared per-file test programs (test/output_batch.ts), rebuilt as needed
 test/out/*/_batch_*/

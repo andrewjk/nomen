@@ -1,5 +1,6 @@
 import RawNode from "../nodes/RawNode.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { c_typedef_mangling } from "./utils/c_type.ts";
 
 export default function build_raw_node(node: RawNode, status: BuildStatus) {
 	// Target selection happened at the fold (stage 5, docs/COMPTIME.md)
@@ -17,7 +18,17 @@ export default function build_raw_node(node: RawNode, status: BuildStatus) {
 			// block (pool infrastructure, type defs, etc.) multiple times.
 			if (status.emitted_file_scope_blocks.has(code)) return;
 			status.emitted_file_scope_blocks.add(code);
-			status.headers += `${code}\n`;
+			if (status.emit_mode === "system" && c_typedef_mangling()) {
+				// A GUI system TU: the Controls library's file-scope blocks
+				// DEFINE shared globals and helpers (nomen_last_click_kind,
+				// nomen_pane_register…). Its header is included by every user
+				// TU linked against it, so in the header each definition would
+				// land in both objects — they go in the system TU's own code
+				// instead (spliced after its `#include "main.h"` in build.ts).
+				status.system_file_scope_code = (status.system_file_scope_code ?? "") + `${code}\n`;
+			} else {
+				status.headers += `${code}\n`;
+			}
 		} else {
 			// Raw bodies see fat nomen_string params directly (there is no
 			// thin ABI — see docs/MEMORY.md): a C `char*` is the explicit

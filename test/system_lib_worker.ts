@@ -13,6 +13,12 @@ import { ensure_system_lib } from "./system_lib";
  * libc (see `system_paths`), so both variants are prebuilt.
  */
 async function main(): Promise<void> {
+	// `gui`: build only the GUI variant (the setup runs it as a second worker,
+	// concurrent with this one's two variants).
+	if (process.argv.includes("gui")) {
+		await ensure_system_lib(true, true);
+		return;
+	}
 	await ensure_system_lib(true);
 	await ensure_system_lib(false);
 }

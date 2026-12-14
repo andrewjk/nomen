@@ -321,6 +321,11 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			const label = `${trait.name}_destroy`;
 			const end_label = `.L${label}_end`;
 			status.code += `\n.p2align 2\n`;
+			// A system TU exports its shims (user TUs holding a library trait
+			// collection — HandleBuffer<Control> — call them).
+			if (status.emit_mode === "system" && status.platform !== "windows") {
+				status.code += `.globl _${label}\n_${label} = ${label}\n`;
+			}
 			status.code += `${label}:\n`;
 			status.code += `stp x29, x30, [sp, #-16]!\n`;
 			status.code += `ldr x9, [x0]\n`; // x9 = *obj = vtable
@@ -1260,6 +1265,19 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			`#define NOMEN_RET_LIT(s, n) nomen_str_dup(nomen_str_lit(s, n))\n` +
 			`#endif\n` +
 			status.code;
+		// A GUI system TU's file-scope raw blocks (build_raw_node) join its
+		// code after `#include "main.h"` — before the allocator routing
+		// below, which must reach them like any other code.
+		if (status.system_file_scope_code) {
+			const at = status.code.indexOf(`#include "main.h"\n`);
+			if (at >= 0) {
+				const end = at + `#include "main.h"\n`.length;
+				status.code =
+					status.code.slice(0, end) + status.system_file_scope_code + status.code.slice(end);
+			} else {
+				status.code = status.system_file_scope_code + status.code;
+			}
+		}
 		if (options.audit) {
 			// Route the C backend through audit_runtime.c (the same runtime
 			// aarch64 uses): wrap every malloc/calloc/realloc/free/strdup so

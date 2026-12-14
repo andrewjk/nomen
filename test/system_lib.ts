@@ -40,10 +40,16 @@ export const SYSTEM_LIB_DIR = path.resolve("test/out/system_lib");
  * from an invalid one. So `system.o` is the audited variant and
  * `system_plain.o` the plain one; tests pick by their own audit flag.
  */
-export function system_paths(arch: "c" | "aarch64", audit: boolean) {
-	const dir = path.join(SYSTEM_LIB_DIR, arch === "c" ? "c" : "aarch64");
+export function system_paths(arch: "c" | "aarch64", audit: boolean, gui = false) {
+	// The GUI variant (see canonical_program) lives in its own directory: the
+	// C system TU stages `main.h` beside itself, and the GUI build runs in a
+	// worker concurrent with the others.
+	const dir = path.join(SYSTEM_LIB_DIR, `${arch === "c" ? "c" : "aarch64"}${gui ? "_gui" : ""}`);
 	const suffix = audit ? "" : "_plain";
 	return {
+		// Struct names (C) / exported function names (aarch64) of the object
+		// (one file per variant directory; both audit modes emit the same).
+		names: path.join(dir, "names.json"),
 		obj: path.join(dir, `system${suffix}.o`),
 		hash: path.join(dir, `.hash${suffix}`),
 		// The System library SOURCE hash the object was built from (the
@@ -63,6 +69,7 @@ export function system_paths(arch: "c" | "aarch64", audit: boolean) {
 		h: path.join(dir, `system${suffix}.h`),
 		// aarch64-only (the C system TU has no companion); unused for "c".
 		companion: path.join(dir, `system${suffix}_companion.o`),
+		companion_src: path.join(dir, `system${suffix}_companion.m`),
 	};
 }
 
@@ -77,8 +84,12 @@ export function system_paths(arch: "c" | "aarch64", audit: boolean) {
  * (new mtimes) and must re-validate.
  */
 const object_hash_memo = new Map<string, string>();
-export function object_content_hash(arch: "c" | "aarch64", audit: boolean): string | null {
-	const paths = system_paths(arch, audit);
+export function object_content_hash(
+	arch: "c" | "aarch64",
+	audit: boolean,
+	gui = false,
+): string | null {
+	const paths = system_paths(arch, audit, gui);
 	const files = [paths.obj];
 	// The companion joins only when present: a variant whose build emitted no
 	// use_c bodies has none, and its absence must not read as a missing
@@ -94,7 +105,7 @@ export function object_content_hash(arch: "c" | "aarch64", audit: boolean): stri
 			return null;
 		}
 	}
-	const key = `${arch}:${audit}:${stats.map((s) => `${s.mtimeMs}:${s.size}`).join("|")}`;
+	const key = `${arch}:${audit}:${gui}:${stats.map((s) => `${s.mtimeMs}:${s.size}`).join("|")}`;
 	const memoed = object_hash_memo.get(key);
 	if (memoed !== undefined) return memoed;
 	try {
@@ -113,15 +124,15 @@ export function object_content_hash(arch: "c" | "aarch64", audit: boolean): stri
  *  git restore that brought back markers without objects) reads as NOT
  *  matching: the artifact is then rebuilt (or the split falls back to
  *  single-TU) instead of silently linked. */
-function object_hash_matches(arch: "c" | "aarch64", audit: boolean): boolean {
-	const paths = system_paths(arch, audit);
+function object_hash_matches(arch: "c" | "aarch64", audit: boolean, gui = false): boolean {
+	const paths = system_paths(arch, audit, gui);
 	let recorded: string;
 	try {
 		recorded = fs.readFileSync(paths.objhash, "utf8");
 	} catch {
 		return false;
 	}
-	const actual = object_content_hash(arch, audit);
+	const actual = object_content_hash(arch, audit, gui);
 	return actual !== null && actual === recorded;
 }
 
@@ -129,10 +140,10 @@ function object_hash_matches(arch: "c" | "aarch64", audit: boolean): boolean {
  *  after a successful (re)build, so the recording always describes the bytes
  *  just written. Atomic rename: concurrent workers read this for the
  *  freshness gate at any moment. */
-function write_objhash(arch: "c" | "aarch64", audit: boolean): void {
-	const digest = object_content_hash(arch, audit);
+function write_objhash(arch: "c" | "aarch64", audit: boolean, gui = false): void {
+	const digest = object_content_hash(arch, audit, gui);
 	if (digest === null) return;
-	const file = system_paths(arch, audit).objhash;
+	const file = system_paths(arch, audit, gui).objhash;
 	const tmp = `${file}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
 	fs.writeFileSync(tmp, digest);
 	fs.renameSync(tmp, file);
@@ -159,18 +170,21 @@ export const SYSTEM_HASH_A64 = path.join(SYSTEM_LIB_DIR, "aarch64", ".hash");
 export const SYSTEM_NAMES_A64 = path.join(SYSTEM_LIB_DIR, "aarch64", "names.json");
 
 /** Load the struct names in the prebuilt C system.o (empty if not built). */
-export function load_system_struct_names(): Set<string> {
+export function load_system_struct_names(gui = false): Set<string> {
 	try {
-		return new Set(JSON.parse(fs.readFileSync(SYSTEM_NAMES, "utf8")) as string[]);
+		const file = system_paths("c", true, gui).names;
+		return new Set(JSON.parse(fs.readFileSync(file, "utf8")) as string[]);
 	} catch {
 		return new Set();
 	}
 }
 
 /** Load the function names exported by the prebuilt aarch64 system.o. */
-export function load_system_fn_names(): string[] {
+export function load_system_fn_names(gui = false): string[] {
 	try {
-		return JSON.parse(fs.readFileSync(SYSTEM_NAMES_A64, "utf8")) as string[];
+		return JSON.parse(
+			fs.readFileSync(system_paths("aarch64", true, gui).names, "utf8"),
+		) as string[];
 	} catch {
 		return [];
 	}
@@ -211,12 +225,12 @@ export function current_lib_source_hash(): string {
  * untracked objects). A not-fresh object is treated exactly like a missing
  * one: single-TU fallback (slower, but both halves always agree).
  */
-export function system_lib_fresh(arch: "c" | "aarch64", audit: boolean): boolean {
-	const paths = system_paths(arch, audit);
+export function system_lib_fresh(arch: "c" | "aarch64", audit: boolean, gui = false): boolean {
+	const paths = system_paths(arch, audit, gui);
 	if (!fs.existsSync(paths.obj)) return false;
 	if (!fs.existsSync(paths.hash)) return false;
 	if (!fs.existsSync(paths.libhash)) return false;
-	if (!object_hash_matches(arch, audit)) return false;
+	if (!object_hash_matches(arch, audit, gui)) return false;
 	try {
 		return fs.readFileSync(paths.libhash, "utf8") === current_lib_source_hash();
 	} catch {
@@ -236,10 +250,14 @@ export function system_lib_fresh(arch: "c" | "aarch64", audit: boolean): boolean
  *     types — pulls those monomorphizations (`List<int>`, `Map<string,int>`,
  *     …) into the system TU so any test using them links the prebuilt object.
  *
- * GUI types (core/System/Controls, ObjC/Cocoa) are excluded — GUI builds keep
- * a single TU.
+ * GUI types (core/System/Controls, ObjC/Cocoa) are excluded unless `gui`:
+ * they need the ObjC frameworks, so linking them into every program would
+ * pull AppKit into every test. The GUI variant (`gui`) is a superset —
+ * everything plus Controls — linked only into GUI programs, with the
+ * frameworks; it spares each GUI test the aarch64 optimizer's pass over the
+ * whole Controls library (~25 s a test).
  */
-function canonical_program(): string {
+function canonical_program(gui = false): string {
 	const lib = get_library(path.resolve("core"));
 
 	// Primitive type names can't be declared as identifiers (they'd collide
@@ -251,9 +269,19 @@ function canonical_program(): string {
 		// object. They compile in the user TU instead. Stream/Tcp's
 		// `aarch64_use_c` bodies ride in the system companion object (linked
 		// next to system.o by check_output), so Tcp IS canonical.
-		.filter(([, entry]) => !String(entry.path).includes("Controls"))
+		.filter(([, entry]) => gui || !String(entry.path).includes("Controls"))
 		.map(([name]) => name)
 		.filter((name) => !primitives.has(name));
+	// GUI: reference the Controls types first. A trait's vtable slot is its
+	// position in link order, so `Control` must sit where a GUI program puts
+	// it — right after the core traits every program links — not behind the
+	// concurrency/container traits (`Sendable`, `StableIndexable`…) the full
+	// library links first, which a GUI program usually doesn't link at all.
+	if (gui) {
+		const is_gui = (name: string): boolean =>
+			String(lib.types.get(name)?.path).includes("Controls");
+		types.sort((a, b) => Number(is_gui(b)) - Number(is_gui(a)));
+	}
 	const decls = types.map((t) => `\tvar int ${t} = 0`);
 
 	// List/Array handle string elements; the index-buffered containers
@@ -283,7 +311,7 @@ function canonical_program(): string {
 	const namespaces = new Set<string>();
 	const system_root = path.resolve(lib.dir, "System");
 	for (const [, entry] of lib.types) {
-		if (entry.path.includes("Controls")) continue;
+		if (!gui && entry.path.includes("Controls")) continue;
 		const rel = path.dirname(path.relative(system_root, entry.path));
 		if (rel && rel !== "." && !rel.startsWith("..") && !path.isAbsolute(rel)) {
 			namespaces.add(rel.split(path.sep).join("::"));
@@ -388,10 +416,10 @@ function parse_canonical(source: string, arch: string): RootNode {
  * Build system.o for both backends if stale (or missing). Returns true if
  * anything (re)built. Idempotent and parallel-safe (atomic temp-then-rename).
  */
-export async function ensure_system_lib(audit = true): Promise<boolean> {
+export async function ensure_system_lib(audit = true, gui = false): Promise<boolean> {
 	const lib_source_hash = current_lib_source_hash();
-	const c_paths = system_paths("c", audit);
-	const a64_paths = system_paths("aarch64", audit);
+	const c_paths = system_paths("c", audit, gui);
+	const a64_paths = system_paths("aarch64", audit, gui);
 
 	// FAST PATH: the build's inputs are unchanged and both objects (plus the
 	// derived name indexes) are current — skip parsing/checking/codegen of the
@@ -403,6 +431,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 		prebuild_harness_hash(),
 		process.platform,
 		String(audit),
+		gui ? "gui" : "",
 	);
 	// Write the object's library-source marker (atomic temp-then-rename — a
 	// test worker may read it for the freshness gate at any moment).
@@ -427,21 +456,21 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 		c_state?.input_hash === input_hash &&
 		fs.existsSync(c_paths.obj) &&
 		fs.existsSync(c_paths.h) &&
-		fs.existsSync(SYSTEM_NAMES) &&
-		object_hash_matches("c", audit);
+		fs.existsSync(c_paths.names) &&
+		object_hash_matches("c", audit, gui);
 	const a64_current =
 		a64_state?.input_hash === input_hash &&
 		fs.existsSync(a64_paths.obj) &&
 		// A build that produced a companion must still have it (the user link
 		// silently skips a missing companion).
 		(!a64_state.companion || fs.existsSync(a64_paths.companion!)) &&
-		fs.existsSync(SYSTEM_NAMES_A64) &&
-		object_hash_matches("aarch64", audit);
+		fs.existsSync(a64_paths.names) &&
+		object_hash_matches("aarch64", audit, gui);
 	if (c_current) ensure_libhash(c_paths);
 	if (a64_current) ensure_libhash(a64_paths);
 	if (c_current && a64_current) return false;
 
-	const source = canonical_program();
+	const source = canonical_program(gui);
 	let rebuilt = false;
 
 	// ---------- C backend ----------
@@ -468,7 +497,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 		fs.writeFileSync(tmp, data);
 		fs.renameSync(tmp, file);
 	};
-	write_names(SYSTEM_NAMES, JSON.stringify([...c_struct_names], null, "\t") + "\n");
+	write_names(c_paths.names, JSON.stringify([...c_struct_names], null, "\t") + "\n");
 
 	// The compile flags shape the object as much as the source does (a
 	// pre-`-fwrapv` object must not be reused as warm), so they key the hash.
@@ -488,7 +517,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 		// abandoned experiment or a `git checkout test/out` can leave
 		// marker/object pairs that disagree — the untracked objects are never
 		// restored alongside the tracked markers).
-		object_hash_matches("c", audit);
+		object_hash_matches("c", audit, gui);
 	if (c_warm) {
 		// Record the input hash so the next invocation can take the fast path
 		// without building the canonical program at all.
@@ -507,7 +536,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 			fs.renameSync(tmp, c_paths.obj);
 			fs.writeFileSync(c_paths.hash, c_hash);
 			write_state(c_paths, { input_hash });
-			write_objhash("c", audit);
+			write_objhash("c", audit, gui);
 			ensure_libhash(c_paths);
 			rebuilt = true;
 		} catch (e) {
@@ -545,7 +574,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 	);
 	const a64_asm = postprocess_macos(built_a64.code, audit, "aarch64");
 	fs.mkdirSync(path.dirname(a64_paths.obj), { recursive: true });
-	write_names(SYSTEM_NAMES_A64, JSON.stringify(a64_fn_names, null, "\t") + "\n");
+	write_names(a64_paths.names, JSON.stringify(a64_fn_names, null, "\t") + "\n");
 
 	const a64_companion = built_a64.companion ?? "";
 	const a64_hash = hash_of(
@@ -564,7 +593,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 		(a64_companion.trim().length === 0 || fs.existsSync(a64_paths.companion)) &&
 		// Same artifact-content gate as the C arm: the markers validate the
 		// build inputs, not the compiled bytes on disk.
-		object_hash_matches("aarch64", audit);
+		object_hash_matches("aarch64", audit, gui);
 	if (a64_warm) {
 		write_state(a64_paths, {
 			input_hash,
@@ -579,7 +608,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 				maxBuffer: 10 * 1024 * 1024,
 			});
 			if (a64_companion.trim().length > 0) {
-				const comp_src = path.join(path.dirname(a64_paths.src), "system_companion.m");
+				const comp_src = a64_paths.companion_src;
 				const comp_tmp = `${a64_paths.companion}.tmp.${process.pid}`;
 				fs.writeFileSync(comp_src, a64_companion);
 				await execPromise(`clang${C_SEMANTICS_FLAGS_STR} -c ${comp_src} -o ${comp_tmp}`, {
@@ -593,7 +622,7 @@ export async function ensure_system_lib(audit = true): Promise<boolean> {
 				input_hash,
 				companion: a64_companion.trim().length > 0,
 			});
-			write_objhash("aarch64", audit);
+			write_objhash("aarch64", audit, gui);
 			ensure_libhash(a64_paths);
 			rebuilt = true;
 		} catch (e) {

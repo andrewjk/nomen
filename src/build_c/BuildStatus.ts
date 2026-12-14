@@ -1529,6 +1529,9 @@ export default interface BuildStatus {
 	 * emitted once per instantiation. This set deduplicates by content hash.
 	 */
 	emitted_file_scope_blocks?: Set<string>;
+	/** A GUI system TU's file-scope raw blocks (see build_raw_node), emitted
+	 *  into its code rather than its shared header. */
+	system_file_scope_code?: string;
 	/**
 	 * aarch64-only: read-only vtable data (per-struct trait function-pointer
 	 * tables + the per-struct traits array), accumulated during struct build

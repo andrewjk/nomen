@@ -61,6 +61,9 @@ export default async function check_output(
 		 *  builds a user-only TU (emit_mode "user"); System code comes from the
 		 *  one object built once in the globalSetup. */
 		system_lib?: boolean;
+		/** The linked system object is the GUI variant (Controls): link the
+		 *  ObjC frameworks even when the user TU itself names no ObjC. */
+		system_gui?: boolean;
 		/** Function names exported by the aarch64 system object — the user TU's
 		 *  references to them are rewritten to the Mach-O `_name` aliases. */
 		system_fn_names?: string[];
@@ -146,7 +149,7 @@ export default async function check_output(
 	// corrupted the audit counter — a wrapped allocation freed through libc
 	// read as a leak, a libc allocation freed through the wrapper as a
 	// reclaimed block — and made an invalid free look like ordinary teardown.
-	const system = system_paths(arch, audit);
+	const system = system_paths(arch, audit, system_lib && !!options.system_gui);
 	const folder = path.resolve(".", "test", "out", arch, name);
 	if (!fs.existsSync(folder)) {
 		fs.mkdirSync(folder, { recursive: true });
@@ -224,6 +227,7 @@ export default async function check_output(
 	// only decides whether the generated code routes allocations THROUGH it.
 	const audit_obj = system_lib || audit ? await ensure_audit_obj() : null;
 	const uses_objc =
+		(system_lib && !!options.system_gui) ||
 		OBJC_RE.test(code) ||
 		OBJC_RE.test(built.headers || "") ||
 		(!!built.companion && OBJC_RE.test(built.companion));

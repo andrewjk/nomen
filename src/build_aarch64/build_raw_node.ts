@@ -209,6 +209,13 @@ function emit_c_abi_thunk(
 	const return_is_float = is_float_type_name(func.return_type?.name || "");
 
 	emit_asm(status, `.p2align 2\n`);
+	// The thunk IS the method's entry point: a precompiled System object
+	// exports it like any other method (see emit_method_export), or a user TU
+	// calling it (Canvas.fill_rect) can't link.
+	if (status.emit_mode === "system" && status.platform !== "windows") {
+		emit_asm(status, `.globl _${func_label}\n`);
+		emit_asm(status, `_${func_label} = ${func_label}\n`);
+	}
 	emit_asm(status, `${func_label}:\n`);
 	emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
 	emit_asm(status, `mov x29, sp\n`);

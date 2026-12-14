@@ -90,7 +90,14 @@ export default async function build_and_check_output(
 			fast_math: options.fast_math,
 			platform: options.platform,
 			fresh: system_lib_fresh(arch, options.audit),
-			extra: options.optimize ? "optimize" : undefined,
+			// GUI programs split against their own variant (see below).
+			extra:
+				[
+					options.optimize ? "optimize" : "",
+					system_lib_fresh(arch, options.audit, true) ? "gui" : "",
+				]
+					.filter(Boolean)
+					.join(" ") || undefined,
 		});
 		const cached = load_build(folder, key);
 		if (cached) {
@@ -109,7 +116,13 @@ export default async function build_and_check_output(
 					companion: cached.companion,
 				},
 				expected,
-				{ ...options, system_lib: cached.split, system_fn_names, ...check_options },
+				{
+					...options,
+					system_lib: cached.split,
+					system_gui: cached.gui,
+					system_fn_names: cached.gui ? load_system_fn_names(true) : system_fn_names,
+					...check_options,
+				},
 			);
 			continue;
 		}
@@ -121,11 +134,11 @@ export default async function build_and_check_output(
 			: parse_with_imports(input, { arch });
 		expect(parsed.errors).toEqual([]);
 
-		// Non-GUI tests link the precompiled system.o (built once in the
-		// globalSetup) instead of recompiling the System library per test —
-		// the per-test System recompile was the cold-run timeout. The user TU
-		// is built with emit_mode "user". GUI (ObjC) builds and programs that
-		// shadow a System type keep a single TU.
+		// Tests link the precompiled system.o (built once in the globalSetup)
+		// instead of recompiling the System library per test — the per-test
+		// System recompile was the cold-run timeout. The user TU is built
+		// with emit_mode "user". Programs that shadow a System type keep a
+		// single TU.
 		// The object is the variant built with THIS TU's audit mode: the mode
 		// decides whether the generated code calls the audit runtime's wrappers
 		// or libc directly, and the two halves allocate and free each other's
@@ -135,12 +148,16 @@ export default async function build_and_check_output(
 		// system.o with a fresh user TU is the struct-layout-crash hazard.
 		// Missing variant ⇒ single TU (System compiled inline, so both halves
 		// always agree).
-		const split =
-			!build_needs_objc(parsed.root, default_platform()) &&
-			!shadows_system(parsed.root) &&
-			system_lib_fresh(arch, options.audit);
+		// GUI (ObjC) programs link the GUI variant instead: the same object
+		// plus the Controls library, linked with the ObjC frameworks.
+		const gui = build_needs_objc(parsed.root, default_platform());
+		const split = !shadows_system(parsed.root) && system_lib_fresh(arch, options.audit, gui);
 		const result = split
-			? build(parsed.root, { ...options, emit_mode: "user", system_struct_names: system_names })
+			? build(parsed.root, {
+					...options,
+					emit_mode: "user",
+					system_struct_names: gui ? load_system_struct_names(true) : system_names,
+				})
 			: build(parsed.root, options);
 		// A backend build error must fail the test: a build that "succeeded"
 		// with an unconstructed field once produced garbage storage that
@@ -151,6 +168,7 @@ export default async function build_and_check_output(
 			parse_errors: parsed.errors,
 			build_errors: result.errors ?? [],
 			split,
+			gui: split && gui,
 			code: result.code,
 			headers: result.headers,
 			companion: result.companion,
@@ -163,7 +181,8 @@ export default async function build_and_check_output(
 		await check_output(name, result, expected, {
 			...options,
 			system_lib: split,
-			system_fn_names,
+			system_gui: split && gui,
+			system_fn_names: gui ? load_system_fn_names(true) : system_fn_names,
 			...check_options,
 		});
 	}

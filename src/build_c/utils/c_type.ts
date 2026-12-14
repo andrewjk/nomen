@@ -18,6 +18,11 @@ export function set_c_typedef_mangling(on: boolean): void {
 	mangle_typedefs = on;
 }
 
+/** Whether this build is a GUI (ObjC) build — see set_c_typedef_mangling. */
+export function c_typedef_mangling(): boolean {
+	return mangle_typedefs;
+}
+
 /**
  * The mangled-or-plain TYPEDEF identifier for a user-defined struct/enum name.
  * Used at both the typedef definition site (`typedef struct Foo {...} <here>;`)

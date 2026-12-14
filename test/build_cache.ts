@@ -33,7 +33,7 @@ import { current_lib_source_hash } from "./system_lib";
  * different rules. Compiler/library hashes cover the compiler; this covers
  * the HARNESS.
  */
-const CACHE_VERSION = "3";
+const CACHE_VERSION = "4";
 
 let compiler_hash: string | null = null;
 
@@ -68,6 +68,8 @@ export interface CachedBuild {
 	build_errors: unknown[];
 	/** Whether the build used the precompiled system object (emit_mode "user"). */
 	split: boolean;
+	/** The split linked the GUI variant (Controls + ObjC frameworks). */
+	gui?: boolean;
 	code: string;
 	headers: string;
 	companion?: string;

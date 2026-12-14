@@ -222,7 +222,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				// i >= 256 (past chunk 0): shift and mask, not a signed divide.
 				long long dir_index = (long long)((unsigned long long)i >> 8) - 1L;
 				long long slot = i & 255L;
-				T_buffer _tmp;
+				struct T_buffer _tmp;
 				_tmp._vt = 0;
 				_tmp.data = ((unsigned long long*)self->chunks.data)[dir_index];
 				_tmp.cap = 256;
@@ -578,7 +578,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 					if (filled > 256L) {
 						filled = 256L;
 					}
-					T_buffer _tmp;
+					struct T_buffer _tmp;
 					_tmp._vt = 0;
 					_tmp.data = slab;
 					_tmp.cap = filled;
