@@ -812,7 +812,8 @@ function build_default_binary(node: OperationNode, status: BuildStatus) {
 }
 
 /**
- * Integer `<<` / `>>` by a count C doesn't define (SPEC "Integer Overflow"):
+ * Integer `<<` / `>>` by a count C doesn't define (SPEC "Integer Overflow";
+ * the checker has already masked a narrower operand's count to its width):
  * C leaves a shift by the operand's width or more undefined, and -fwrapv
  * doesn't cover it. The aarch64 backend shifts the 64-bit register by the
  * count modulo 64 (`lsl`/`asr`/`lsr` read its low 6 bits) and narrows the

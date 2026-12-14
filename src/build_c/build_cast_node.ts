@@ -139,23 +139,32 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		return;
 	}
 
-	// Float to int truncates toward zero and saturates at the 64-bit signed
-	// range (NaN is 0), then narrows like an int cast — C's own conversion is
-	// undefined out of range. A statement expression, so function scope only.
+	// Float to int truncates toward zero and saturates at the target's range
+	// (NaN is 0) — C's own conversion is undefined out of range. A statement
+	// expression, so function scope only.
+	const int_info = get_built_in_type(node.target_type.name);
 	if (
 		status.current_function &&
 		is_float_type(value_type.name) &&
 		!value_type.is_array &&
-		get_built_in_type(node.target_type.name)?.kind === "int"
+		int_info?.kind === "int"
 	) {
+		const bits = BigInt(int_info.bits ?? 64);
+		const max = int_info.signed ? (1n << (bits - 1n)) - 1n : (1n << bits) - 1n;
+		const min = int_info.signed ? -(1n << (bits - 1n)) : 0n;
+		const target = c_type(node.target_type.name);
+		// A 64-bit bound isn't a double: `max.0` rounds up to 2^63 (2^64),
+		// the first value past the range, so `>=` still catches exactly the
+		// values that don't fit.
+		const max_c = bits === 64n && !int_info.signed ? `${max}ULL` : `${max}LL`;
+		const min_c = bits === 64n && int_info.signed ? `(${min + 1n}LL - 1)` : `${min}LL`;
 		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 		const f = `_f2i_${id}`;
 		status.code += `({ double ${f} = `;
 		build_node(node.value, status);
 		status.code +=
-			`; (${c_type(node.target_type.name)})(${f} != ${f} ? 0L : ` +
-			`${f} >= 9223372036854775807.0 ? 9223372036854775807L : ` +
-			`${f} <= -9223372036854775808.0 ? (-9223372036854775807L - 1) : (long long)${f}); })`;
+			`; (${target})(${f} != ${f} ? 0 : ${f} >= ${max}.0 ? ${max_c} : ` +
+			`${f} <= ${min}.0 ? ${min_c} : (${target})${f}); })`;
 		return;
 	}
 

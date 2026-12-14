@@ -4143,11 +4143,10 @@ Only a literal that does not fit its target type is a compile error (see
 what you want, widen the type (`int64`, `uint64`) or constrain the operands
 before the operation.
 
-A shift (`<<`, `>>`) takes its count modulo 64 and shifts the value as a
-64-bit integer, then wraps the result to the operand's type like any other
-arithmetic. The count may be any integer type, signed or unsigned (see
-[Shift Counts](#shift-counts)). A 64-bit value's count is therefore taken modulo its width, and a
-narrower value shifted by its width or more loses its bits:
+A shift (`<<`, `>>`) takes its count modulo the shifted value's width — 64
+for `int`, 32 for `int32`, 8 for `uint8` — and a left shift wraps the result
+to the type like any other arithmetic. The count may be any integer type,
+signed or unsigned (see [Shift Counts](#shift-counts)):
 
 ```
 var x = 1
@@ -4155,8 +4154,8 @@ x = x << 70
 Console.write("\{x}")   // 64 — 70 modulo 64 is 6
 
 var int32 y = 1
-y = y << 32
-Console.write("\{y}")   // 0 — the bit moved past 32 bits
+y = y << 33
+Console.write("\{y}")   // 2 — 33 modulo 32 is 1
 ```
 
 ### Evaluation Order
@@ -4187,9 +4186,9 @@ Allowed casts:
 - `char` ↔ `int`
 
 `as` converts the value (`2.7 as int` is 2). A float to int cast truncates
-toward zero and saturates at the 64-bit signed range (`1e30 as int` is the
-largest `int`, and NaN is 0); the result then narrows to the target like an
-int cast (`300.7 as uint8` is 44). To reinterpret a float's IEEE 754
+toward zero and saturates at the target's range: `1e30 as int` is the largest
+`int`, `300.7 as uint8` is 255, `-1.0 as uint` is 0, and NaN is 0. (An int to
+int cast wraps instead: `300 as uint8` is 44.) To reinterpret a float's IEEE 754
 bits instead, use `x.to_bits()` and `float.from_bits(bits)`: `uint64` for
 `float`/`float64`, `uint32` for `float32`.
 
@@ -4703,11 +4702,16 @@ const uint8 big = 200 + 100   // Error: 300 does not fit in uint8
 const uint64 all = -1         // Error: negative
 ```
 
-The fold follows the run-time arithmetic: every operand and intermediate value
-must fit in `int` (only the final value may be a large `uint64`), a shift count
-must be 0 to 63, and dividing by zero is not a constant. An expression that
-names a variable, calls a function or casts is not a constant, even when its
-operands are.
+The fold follows the run-time arithmetic, which is 64-bit: every value,
+intermediate or final, must fit in `int` or `uint64`, so `(1 << 63) | 1` is a
+`uint64` constant. `/`, `%` and `>>` treat their operands as signed, so those
+must fit in `int`. A shift count must be 0 to 63, and dividing by zero is not
+a constant. An expression that names a variable, calls a function or casts is
+not a constant, even when its operands are.
+
+A `const` holds its value as its own type, so a reference to it converts as
+that value: after `const int c = 1 << 63`, `c` is negative and does not fit a
+`uint64`.
 
 ### Type-to-Type Coercion
 
@@ -4794,7 +4798,7 @@ func past_end = (uint64 size, int i, out bool) {
 #### Shift Counts
 
 The right operand of `<<` and `>>`, the count, may be any integer type, signed
-or unsigned. It is taken modulo 64 (see
+or unsigned. It is taken modulo the left operand's width (see
 [Integer Overflow](#integer-overflow)), and the result has the left operand's
 type:
 

@@ -150,13 +150,12 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 		// not the raw d0: any call between the value's production and this
 		// cast leaves d0 holding something else (a stored float's `as int`
 		// printed 0 for 100.0).
-		// `fcvtzs` truncates toward zero and saturates at the 64-bit signed
-		// range (NaN is 0) — SPEC "Cast Operator" — and the result then
-		// narrows to a sub-word target like an int cast (`300.7 as uint8`
-		// is 44).
+		// The conversion truncates toward zero and saturates at the target's
+		// range (NaN is 0) — SPEC "Cast Operator": `fcvtzs`/`fcvtzu` saturate
+		// at 32 or 64 bits, and an 8- or 16-bit target goes through their
+		// fixed-point form (`300.7 as uint8` is 255).
 		emit_asm(status, `fmov d0, x0\n`);
-		emit_asm(status, `fcvtzs x0, d0\n`);
-		emit_narrow_to(to, status);
+		emit_float_to_int(to, status);
 		emit_asm(status, `fmov d0, x0\n`);
 		return;
 	}
@@ -282,5 +281,37 @@ function build_struct_cast(node: CastNode, status: BuildStatus) {
 	if (target_struct && temp_label) {
 		const offset = status.stack_offsets!.get(temp_label)!;
 		emit_asm(status, `add x0, x29, #${offset}\n`);
+	}
+}
+
+/** Saturating float (d0) → int (x0) conversion for the integer type `to`. */
+function emit_float_to_int(to: string, status: BuildStatus): void {
+	const info = get_built_in_type(to);
+	const bits = info?.bits ?? 64;
+	const signed = info?.signed !== false;
+	const cvt = signed ? "fcvtzs" : "fcvtzu";
+	if (bits === 64) {
+		emit_asm(status, `${cvt} x0, d0\n`);
+		return;
+	}
+	if (bits === 32 || signed) emit_asm(status, `${cvt} w0, d0\n`);
+	if (bits === 32) {
+		if (signed) emit_asm(status, `sxtw x0, w0\n`);
+		return;
+	}
+	// An 8/16-bit target: the fixed-point form converts `x * 2^k` (k = 32 -
+	// bits) saturating at 32 bits, and the shift back leaves the value
+	// clamped to the target's range. Signed truncates first (and converts
+	// back, exactly): the arithmetic shift floors, which only agrees with
+	// truncation on an integer.
+	const k = 32 - bits;
+	if (signed) {
+		emit_asm(status, `scvtf d0, w0\n`);
+		emit_asm(status, `fcvtzs w0, d0, #${k}\n`);
+		emit_asm(status, `asr w0, w0, #${k}\n`);
+		emit_asm(status, `sxtw x0, w0\n`);
+	} else {
+		emit_asm(status, `fcvtzu w0, d0, #${k}\n`);
+		emit_asm(status, `lsr w0, w0, #${k}\n`);
 	}
 }

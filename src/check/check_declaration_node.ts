@@ -2,7 +2,7 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
-import { is_int_type, is_scalar_type } from "../built_in_types.ts";
+import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -1614,7 +1614,14 @@ function const_int_of(
 	if (!type || type.is_array || type.is_nullable || type.is_ref || !is_int_type(type.name)) {
 		return undefined;
 	}
-	return fold_int_constant(decl.value, status);
+	const value = fold_int_constant(decl.value, status);
+	if (value === undefined) return undefined;
+	// The binding holds the constant's bits read as its own type
+	// (`const int c = 1 << 63` is negative), so a later reference converts
+	// like that value, not the exact one.
+	const info = get_built_in_type(type.name);
+	const bits = info?.bits ?? 64;
+	return info?.signed === false ? BigInt.asUintN(bits, value) : BigInt.asIntN(bits, value);
 }
 
 function extract_const_value(

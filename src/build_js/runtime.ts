@@ -206,10 +206,10 @@ function __string_hash(text) {
 	return h;
 }
 
-function __float_to_int(value) {
+function __float_to_int(value, min, max) {
 	if (Number.isNaN(value)) return 0n;
-	if (value >= 9223372036854775807) return 9223372036854775807n;
-	if (value <= -9223372036854775808) return -9223372036854775808n;
+	if (value >= Number(max)) return max;
+	if (value <= Number(min)) return min;
 	return BigInt(Math.trunc(value));
 }
 

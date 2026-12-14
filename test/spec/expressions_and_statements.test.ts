@@ -682,14 +682,14 @@ Console.write("\\{b}")
 	});
 
 	describe("spec: integer overflow (shifts)", () => {
-		test("shift counts are taken modulo 64", () => {
+		test("shift counts are taken modulo the operand width", () => {
 			const input = `
 var x = 1
 x = x << 70
 Console.write("\\{x}")
 
 var int32 y = 1
-y = y << 32
+y = y << 33
 Console.write("\\{y}")
 `;
 			expect(compile_main(input)).toEqual([]);
@@ -738,6 +738,23 @@ var uint64 flags = 0
 flags = flags | (1 << 63)
 `;
 			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("a constant may reach into uint64's upper half", () => {
+			expect(
+				compile_main(`
+const uint64 high = (1 << 63) | 1
+const uint64 sum = (1 << 63) + (1 << 62)
+`),
+			).toEqual([]);
+		});
+
+		test("a const holds its value as its own type", () => {
+			const errors = compile_main(`
+const int c = 1 << 63
+const uint64 d = c
+`);
+			expect(errors.length).toBeGreaterThan(0);
 		});
 
 		test("a constant that does not fit is an error", () => {

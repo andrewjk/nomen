@@ -164,7 +164,21 @@ pub func main = () {
 			`func fl = (float x, out float) => x\n`,
 		),
 		"fable_27_float_to_int",
-		"9223372036854775807 0 44 18446744073709551615 -9223372036854775808 -2 2 9223372036854775807",
+		"9223372036854775807 0 255 0 -9223372036854775808 -2 2 9223372036854775807",
+		{ raw: true, audit: true, js: true },
+	);
+
+	batch.test(
+		"27: float to int casts saturate at every target width",
+		program(
+			`	Console.write_line("\\{fl(1e10) as int32} \\{fl(-1e10) as int32} \\{fl(5e9) as uint32} \\{fl(-3.5) as uint32}")
+	Console.write_line("\\{fl(70000.0) as int16} \\{fl(-70000.0) as int16} \\{fl(70000.0) as uint16} \\{fl(-1.0) as uint16}")
+	Console.write_line("\\{fl(300.7) as int8} \\{fl(-200.0) as int8} \\{fl(-5.0) as uint8} \\{fl(254.9) as uint8}")
+	Console.write_line("\\{fl(1e30) as uint64} \\{fl(-1e30) as uint} \\{fl(-127.9) as int8} \\{(fl(0.0) / fl(0.0)) as uint8}")`,
+			`func fl = (float x, out float) => x\n`,
+		),
+		"fable_27_float_to_int_widths",
+		"2147483647 -2147483648 4294967295 0\n32767 -32768 65535 0\n127 -128 0 254\n18446744073709551615 0 -127 0\n",
 		{ raw: true, audit: true, js: true },
 	);
 

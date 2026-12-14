@@ -24,11 +24,13 @@ const INT64_MAX = 2n ** 63n - 1n;
  *
  * Constants convert implicitly to any integer type their value fits in (SPEC,
  * Type Coercion), which is why the fold must agree with what the program
- * computes at run time: the expression runs in 64-bit two's complement, so
- * every operand and intermediate result must stay within `int`'s range (only
- * the final value may reach into uint64's upper half, whose bits the wrapped
- * arithmetic still produces). A shift count must be 0–63 (the run-time count
- * is taken modulo 64), and a division by zero is not a constant.
+ * computes at run time. The expression runs in 64-bit two's complement, and
+ * the fold is exact: every value, intermediate or final, must lie in
+ * `int`'s range or uint64's upper half, where the exact value and the run-time
+ * bits agree for `+`, `-`, `*`, `<<`, the bitwise operators and negation.
+ * `/`, `%` and `>>` read their operands as signed `int`s, so theirs must lie
+ * in `int`'s range. A shift count must be 0–63, and a division by zero is not
+ * a constant.
  */
 export default function fold_int_constant(
 	node: BaseNode | undefined,
@@ -91,6 +93,11 @@ function in_int_range(value: bigint | undefined): bigint | undefined {
 	return value !== undefined && value >= INT64_MIN && value <= INT64_MAX ? value : undefined;
 }
 
+/** A value whose run-time bits the exact value names (`int` or uint64). */
+function in_64_bits(value: bigint | undefined): bigint | undefined {
+	return value !== undefined && value >= INT64_MIN && value < 2n ** 64n ? value : undefined;
+}
+
 function fold(node: BaseNode | undefined, status: CheckStatus | undefined): bigint | undefined {
 	if (!node) return undefined;
 	switch (node.node_type) {
@@ -100,7 +107,7 @@ function fold(node: BaseNode | undefined, status: CheckStatus | undefined): bigi
 			const vn = node as ValueNode;
 			if (vn.type?.is_array || vn.type?.is_nullable) return undefined;
 			const literal = parse_int_literal_bigint(vn.value);
-			if (literal !== null) return literal;
+			if (literal !== null) return in_64_bits(literal);
 			if (!status) return undefined;
 			const decl = status.values.findLast((v) => v.name === vn.value);
 			return decl?.declaration === "const" ? decl.const_int : undefined;
@@ -108,36 +115,41 @@ function fold(node: BaseNode | undefined, status: CheckStatus | undefined): bigi
 		case "op": {
 			const op = node as OperationNode;
 			if (op.op === "u-") {
-				const inner = in_int_range(fold(op.left_value, status));
-				return inner === undefined ? undefined : -inner;
+				const inner = fold(op.left_value, status);
+				return inner === undefined ? undefined : in_64_bits(-inner);
 			}
-			const left = in_int_range(fold(op.left_value, status));
+			const left = fold(op.left_value, status);
 			if (left === undefined) return undefined;
-			const right = in_int_range(fold(op.right_value, status));
+			const right = fold(op.right_value, status);
 			if (right === undefined) return undefined;
 			switch (op.op) {
 				case "+":
-					return left + right;
+					return in_64_bits(left + right);
 				case "-":
-					return left - right;
+					return in_64_bits(left - right);
 				case "*":
-					return left * right;
+					return in_64_bits(left * right);
 				case "/":
-					// BigInt division truncates toward zero, as the backends do.
-					return right === 0n ? undefined : left / right;
-				case "%":
-					return right === 0n ? undefined : left % right;
+				case "%": {
+					// Signed division, truncating toward zero as the backends do.
+					const a = in_int_range(left);
+					const b = in_int_range(right);
+					if (a === undefined || b === undefined || b === 0n) return undefined;
+					return in_64_bits(op.op === "/" ? a / b : a % b);
+				}
 				case "<<":
-					return right < 0n || right > 63n ? undefined : left << right;
-				case ">>":
+					return right < 0n || right > 63n ? undefined : in_64_bits(left << right);
+				case ">>": {
 					// An arithmetic shift: the operands are signed `int`s.
-					return right < 0n || right > 63n ? undefined : left >> right;
+					const a = in_int_range(left);
+					return a === undefined || right < 0n || right > 63n ? undefined : a >> right;
+				}
 				case "&":
-					return left & right;
+					return in_64_bits(left & right);
 				case "|":
-					return left | right;
+					return in_64_bits(left | right);
 				case "^":
-					return left ^ right;
+					return in_64_bits(left ^ right);
 			}
 			return undefined;
 		}

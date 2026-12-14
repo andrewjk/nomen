@@ -9,7 +9,7 @@ import {
 	is_int_type,
 	is_negatable_type,
 } from "../built_in_types.ts";
-import { is_int_literal, parse_int_literal } from "../int_literal.ts";
+import { is_int_literal, parse_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -727,6 +727,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			);
 			return false;
 		}
+		mask_shift_count(op, left_type, right_type);
 	} else {
 		check_type_and_value_match(
 			left_type,
@@ -1711,4 +1712,44 @@ function hoists_call_args(node: BaseNode | undefined): boolean {
 		}
 	}
 	return false;
+}
+
+/**
+ * A shift count is taken modulo the shifted value's width (SPEC, Integer
+ * Overflow): `int32 << 33` shifts by 1, `uint8 << 9` by 1. Every backend
+ * already masks a count to 6 bits, which is that rule for the 64-bit types;
+ * for a narrower left operand, mask the count here, once for all backends —
+ * a literal count in place, any other count as `count & (width - 1)`.
+ */
+function mask_shift_count(op: OperationNode, left_type: Type, right_type: Type): void {
+	const bits = get_built_in_type(left_type.name)?.bits ?? 64;
+	if (bits >= 64 || left_type.is_nullable || left_type.is_ref) return;
+	const mask = BigInt(bits - 1);
+	let count = op.right_value;
+	while (count.node_type === "grouped") count = (count as GroupedNode).value;
+	if (count.node_type === "value") {
+		const literal = parse_int_literal_bigint((count as ValueNode).value);
+		if (literal !== null) {
+			if (literal < 0n || literal > mask) (count as ValueNode).value = String(literal & mask);
+			return;
+		}
+	}
+	// Already masked (a re-check of the same tree, or a clone of one).
+	if (
+		count.node_type === "op" &&
+		(count as OperationNode).op === "&" &&
+		(count as OperationNode).right_value.node_type === "value" &&
+		parse_int_literal_bigint(((count as OperationNode).right_value as ValueNode).value) === mask
+	) {
+		return;
+	}
+	const count_type = clone_type(right_type);
+	count_type.is_ref = false;
+	op.right_value = new OperationNode(
+		op.right_value.start,
+		"&",
+		op.right_value,
+		new ValueNode(op.right_value.start, String(mask)),
+		count_type,
+	);
 }

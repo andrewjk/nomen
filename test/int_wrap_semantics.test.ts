@@ -218,10 +218,9 @@ shr_i32_u8 -16
 div_u32_lit 400000000
 `;
 
-// Shift counts are taken modulo 64 and the shift is done at 64 bits, then
-// wrapped to the type (SPEC "Integer Overflow"): what aarch64's lsl/asr/lsr
-// do on a 64-bit register. C leaves a shift by the width or more undefined,
-// so the C backend masks the count and widens the narrower types.
+// Shift counts are taken modulo the shifted value's width (SPEC "Integer
+// Overflow"): `int32 << 33` shifts by 1, `uint8 << 9` by 1. C leaves a shift
+// by the width or more undefined, so the C backend masks the count too.
 const SHIFT_PROGRAM = `
 func shl = (int x, int n, out int) {
 	return x << n
@@ -267,11 +266,11 @@ Console.write_line("lit \\{shl_lit(1)} \\{shr32_lit(-256)}")
 const SHIFT_EXPECTED = `shl 64 1 -9223372036854775808 12
 shr -16 -256 1
 shr_u 64 1
-shl32 0 -2147483648 3 0
-shr32 -1 0 -64
-shr_u32 0 2000000000
-shl_u8 0 12 0
-shr_i8 -1 -64
+shl32 256 -2147483648 3 -2
+shr32 -1 1 -64
+shr_u32 2000000000 2000000000
+shl_u8 144 12 1
+shr_i8 -8 -64
 lit 64 -1
 `;
 
@@ -288,10 +287,31 @@ describe("integer wrap semantics agree across backends", () => {
 		await build_and_check_output(MIXED_PROGRAM, "int_wrap_mixed", MIXED_EXPECTED);
 	});
 
-	test("shift counts are taken modulo 64", async () => {
+	test("shift counts are taken modulo the operand width", async () => {
 		await build_and_check_output(SHIFT_PROGRAM, "int_wrap_shift", SHIFT_EXPECTED, false, {
 			js: true,
 		});
+	});
+
+	test("constants fold exactly into uint64's upper half", async () => {
+		await build_and_check_output(
+			`const uint64 a = 1 << 63
+const uint64 b = (1 << 63) | 1
+const int c = 1 << 63
+const uint64 e = (1 << 63) + (1 << 62)
+const uint64 f = ((1 << 63) | 0xFF) ^ 0x0F
+const int g = -(1 << 62) * 2
+var uint32 h = 1
+h = h << 33
+var uint8 k = 3
+k = k << 9
+Console.write_line("\\{a} \\{b} \\{c} \\{e} \\{f} \\{g} \\{h} \\{k}")
+`,
+			"int_wrap_const_fold",
+			"9223372036854775808 9223372036854775809 -9223372036854775808 13835058055282163712 9223372036854776048 -9223372036854775808 2 6\n",
+			false,
+			{ js: true },
+		);
 	});
 
 	test("C masks a shift count it can't prove in range", () => {
