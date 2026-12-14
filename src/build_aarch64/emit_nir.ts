@@ -11,6 +11,7 @@ import AssignmentNode from "../nodes/AssignmentNode.ts";
 import AsyncBlockNode from "../nodes/AsyncBlockNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -496,6 +497,10 @@ function try_emit_cset_pair(
 	if (!rhs || rhs.node_type !== "value" || (rhs as ValueNode).value !== "1") return 1;
 	// ... and the condition must be a plain scalar comparison.
 	if (!cond_is_cset_eligible(ifn.condition)) return 1;
+	// ... that doesn't read the flag itself (`var n = 0; if n < 1 { n = 1 }`,
+	// a clamp): the register-home path below skips the literal-0 store, so
+	// the comparison would read an uninitialized register.
+	if (mentions_name(ifn.condition, decl.name)) return 1;
 
 	// Stage-4 elision: the flag is never read anywhere — the whole
 	// cmp/cset/store tail is dead.
@@ -526,6 +531,13 @@ function try_emit_cset_pair(
 	emit_var_store(status, "x0", decl.name, aarch64_size(decl.type?.name ?? "int"));
 	ensure_newline(status);
 	return 2;
+}
+
+/** True when any value node under `node` names `name`. */
+function mentions_name(node: BaseNode | undefined, name: string): boolean {
+	if (!node) return false;
+	if (node.node_type === "value" && (node as ValueNode).value === name) return true;
+	return child_nodes(node).some((child) => mentions_name(child, name));
 }
 
 /** True when the literal string is exactly the integer 0 (decimal or hex). */

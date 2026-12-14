@@ -115,9 +115,6 @@ describe("divisor contract: discharge", () => {
 		expect(parsed.errors).toEqual([]);
 	});
 
-	// Alone: in the shared program every test's `main_body` shares a name,
-	// which stops inlining, and the out-of-line aarch64 body miscompiles
-	// (FOLLOWUP "aarch64 miscompiles non-inlined small functions").
 	batch.test(
 		"a clamp (`if n < 1 { n = 1 }`) discharges — runtime correct",
 		PROG(`var int n = 0
@@ -125,7 +122,7 @@ describe("divisor contract: discharge", () => {
 	return 10 / n`),
 		"divmod_clamp_div",
 		"10",
-		{ raw: true, alone: true },
+		{ raw: true },
 	);
 
 	batch.test(

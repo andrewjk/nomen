@@ -1377,23 +1377,3 @@ borrowed string the caller later frees (AUDIT-STALE-FREE). Found when the
 shared test programs named their wrappers `__t_N`; they now use
 `batch_test_N`. The fix is to mark synthetic types explicitly rather than by
 their first character.
-
-## aarch64 miscompiles non-inlined small functions
-
-Two small functions compute wrong results on aarch64 (C is correct) when they
-are NOT inlined — reachable through a function value (`var f = g`), or when
-two nested functions share a name (the inline registry then skips both). The
-shared test programs exposed both; the two tests carry `alone: true` until
-this is fixed.
-
-1. Constant-initialized local plus a clamp: `var int n = 0; if n < 1 { n = 1 }`
-   then `return 10 / n` returns 0. The body keeps `n` in x12 but drops its
-   `mov x12, #0`, and the clamp is lowered to `cset x12, lt` (only equal to the
-   clamp when n is known to be 0) — `cmp x12, x2` then reads garbage.
-   (`test/div_mod_contract.test.ts`, "a clamp … discharges").
-2. A 64-bit multiply chain (`estimate` in `test/forward.test.ts`, "forwarding
-   survives loop re-execution"): called through `var f = estimate`, the sum of
-   five calls is 300647712190 instead of 300647710825.
-
-Repro: wrap either function in `var f = <name>` and call `f(...)`; compare
-`--arch aarch64` with `--arch c`.

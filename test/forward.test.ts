@@ -213,10 +213,7 @@ pub func main = () {
 	{ raw: true },
 );
 
-// The div_to inner-loop shape: the forwards re-emit every iteration. Alone:
-// a sibling test's `estimate` shares the name, which stops inlining, and the
-// out-of-line aarch64 body miscompiles (FOLLOWUP "aarch64 miscompiles
-// non-inlined small functions").
+// The div_to inner-loop shape: the forwards re-emit every iteration.
 batch.test(
 	"behavioral: forwarding survives loop re-execution",
 	`
@@ -248,7 +245,45 @@ pub func main = () {
 `,
 	"forward_loop_pipeline",
 	"300647710825",
-	{ raw: true, alone: true },
+	{ raw: true },
+);
+
+// Forwarding moves a leaf's last read past the window's declares; one of them
+// may hold a function-wide register the allocator reused from that leaf
+// (`p_hl` took `q_lo`'s x13), clobbering it before the moved read. Called
+// through a function value so the body is emitted out of line.
+batch.test(
+	"behavioral: forwarding skips a window declare that reuses a leaf's register",
+	`
+import System
+
+func estimate = (uint64 q, uint64 d, out uint64) {
+	const uint64 d_lo = d & 4294967295
+	const uint64 d_hi = d >> 32
+	const uint64 q_lo = q & 4294967295
+	const uint64 q_hi = q >> 32
+	const uint64 p_ll = q_lo * d_lo
+	const uint64 p_lh = q_lo * d_hi
+	const uint64 p_hl = q_hi * d_lo
+	const uint64 p_mid = p_lh + p_hl
+	const uint64 p_lo = p_ll + (p_mid << 32)
+	return p_lo
+}
+
+pub func main = () {
+	var f = estimate
+	var uint64 acc = 0
+	var uint64 i = 0
+	while i < 5 {
+		acc = acc + f(i * 4294967296 + 3, 7)
+		i += 1
+	}
+	Console.write(acc.to_string())
+}
+`,
+	"forward_window_reg_reuse",
+	"300647710825",
+	{ raw: true },
 );
 
 // `t1 = t + r1` has one read (the `acc` line), but `r1`'s last

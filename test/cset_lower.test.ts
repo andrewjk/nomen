@@ -154,3 +154,28 @@ pub func main = () {
 	"10\n0\n1",
 	{ raw: true },
 );
+
+// A condition that reads the flag itself is a clamp, not a flag write: the
+// register-home fuse skipped the literal-0 store, so `n < 1` read an
+// uninitialized register. Called through a function value so inlining (which
+// folds the constant) can't hide the out-of-line body.
+batch.test(
+	"a clamp on the flag itself keeps its initializer",
+	`
+import System
+
+func clamp_div = (out int) {
+	var int n = 0
+	if n < 1 { n = 1 }
+	return 10 / n
+}
+
+pub func main = () {
+	var f = clamp_div
+	Console.write("\\{f()}")
+}
+`,
+	"cset_self_clamp",
+	"10",
+	{ raw: true },
+);
