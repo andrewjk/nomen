@@ -1,14 +1,13 @@
 import { test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("ownership_gaps");
 
 // Regression tests for the FOLLOWUP.md "Latent ownership-tracking holes":
 // value-struct methods overwriting caller-tracked string fields, and mv
 // sites only splicing the current scope frame.
-
-async function build_and_run(input: string, name: string, expected: string, audit = false) {
-	await build_and_check_output(input, name, expected, false, { audit });
-}
 
 // A value-struct method writing `self.name = <literal>` overwrites the
 // caller's heap-tracked field value with a non-heap one. The caller's
@@ -16,8 +15,9 @@ async function build_and_run(input: string, name: string, expected: string, audi
 // record freed the literal at scope exit (invalid free / abort). The
 // displaced heap value conservatively leaks, so this runs without the leak
 // audit.
-test("value-struct method overwriting tracked string field", async () => {
-	const input = `
+batch.test(
+	"value-struct method overwriting tracked string field",
+	`
 mv struct Person {
   mv string name
 
@@ -30,14 +30,17 @@ var Person p = Person("Alice")
 p.name = 42.to_string()
 p.rename("Zed")
 Console.write("\\{p.name}")
-`;
-	await build_and_run(input, "self_write_drops_field_record", "Zed");
-});
+`,
+	"self_write_drops_field_record",
+	"Zed",
+	{ audit: false },
+);
 
 // Same shape, plus the caller reassigning the field afterwards: the stale
 // record would eagerly free the method's literal at that assignment.
-test("caller reassignment after self-write uses fresh ownership state", async () => {
-	const input = `
+batch.test(
+	"caller reassignment after self-write uses fresh ownership state",
+	`
 mv struct Person {
   mv string name
 
@@ -51,9 +54,11 @@ p.name = 42.to_string()
 p.rename("Zed")
 p.name = "Cat"
 Console.write("\\{p.name}")
-`;
-	await build_and_run(input, "self_write_then_reassign", "Cat");
-});
+`,
+	"self_write_then_reassign",
+	"Cat",
+	{ audit: false },
+);
 
 // The write happens in a method the called method invokes on `self` — the
 // scanner must follow same-struct self-calls.
@@ -77,15 +82,16 @@ p.reset()
 p.name = "Cat"
 Console.write("\\{p.name}")
 `;
-	await build_and_run(input, "self_write_delegated", "Cat");
+	await build_and_check_output(input, "self_write_delegated", "Cat", false, { audit: false });
 });
 
 // A `mv` call inside an if branch with the variable declared in the outer
 // scope: the C backend's mv-site splice only searched the current frame, so
 // the outer scope-exit cleanup freed the instance the callee already owned
 // (double-free).
-test("mv of outer-scope variable inside if branch", async () => {
-	const input = `
+batch.test(
+	"mv of outer-scope variable inside if branch",
+	`
 mv struct Box {
   var int v = 0
 }
@@ -101,13 +107,16 @@ if b.v > 0 {
   Console.write("\\{got}")
 }
 Console.write("done")
-`;
-	await build_and_run(input, "mov_outer_scope_if_branch", "7done", true);
-});
+`,
+	"mov_outer_scope_if_branch",
+	"7done",
+	{ audit: true },
+);
 
 // Same hole on the method-call mv path (build_access_node).
-test("method-call mv of outer-scope variable inside if branch", async () => {
-	const input = `
+batch.test(
+	"method-call mv of outer-scope variable inside if branch",
+	`
 mv struct Box {
   var int v = 0
 }
@@ -127,6 +136,8 @@ if b.v > 0 {
   c.take(mv b)
 }
 Console.write("\\{c.total}")
-`;
-	await build_and_run(input, "method_mov_outer_scope_if_branch", "7", true);
-});
+`,
+	"method_mov_outer_scope_if_branch",
+	"7",
+	{ audit: true },
+);

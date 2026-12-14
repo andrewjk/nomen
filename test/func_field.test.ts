@@ -1,7 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
-import { parse_raw } from "./parse_with_imports";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("func_field");
 
 // Func-typed struct/class fields (`var func (int, out bool) test`) store an
 // 8-byte code pointer. They are non-mv (nothing to destroy), so struct
@@ -10,21 +11,17 @@ import { parse_raw } from "./parse_with_imports";
 // This enables the allmark port's TS `BlockRule = { test: (line) => bool }`
 // shape directly.
 
-function run(name: string, expected: string, body: string) {
+function run(title: string, name: string, expected: string, body: string): void {
 	const input = `import System\n${body}`;
-	const parsed = parse_raw(input);
-	if (parsed.errors.length) {
-		throw new Error(`${name} REJECTED: ${parsed.errors.map((e) => e.message).join(" | ")}`);
-	}
-	return build_and_check_output(input, name, expected, true);
+	batch.test(title, input, name, expected, { raw: true });
 }
 
 describe("func-typed struct fields", () => {
-	test("ctor value + call, int param", async () => {
-		await run(
-			"ff_int",
-			"42\ndone\n",
-			`
+	run(
+		"ctor value + call, int param",
+		"ff_int",
+		"42\ndone\n",
+		`
 func dbl = (int x, out int) { return x * 2 }
 mv struct Rule {
 	var func (int, out int) f
@@ -35,14 +32,13 @@ pub func main = (Init init) {
 	Console.write_line("done")
 }
 `,
-		);
-	});
+	);
 
-	test("string param — the BlockRule shape", async () => {
-		await run(
-			"ff_string",
-			"true false\n",
-			`
+	run(
+		"string param — the BlockRule shape",
+		"ff_string",
+		"true false\n",
+		`
 func is_hash = (string s, out bool) { return s.at_or(0, ' ') == '#' }
 func is_quote = (string s, out bool) { return s.at_or(0, ' ') == '>' }
 mv struct Rule {
@@ -55,14 +51,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.test("# h")}")
 }
 `,
-		);
-	});
+	);
 
-	test("struct transfer shares the code pointer", async () => {
-		await run(
-			"ff_copy",
-			"6\n",
-			`
+	run(
+		"struct transfer shares the code pointer",
+		"ff_copy",
+		"6\n",
+		`
 func dbl = (int x, out int) { return x * 2 }
 mv struct Rule {
 	var func (int, out int) f
@@ -75,14 +70,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{b.f(3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("field default value", async () => {
-		await run(
-			"ff_default",
-			"10\n",
-			`
+	run(
+		"field default value",
+		"ff_default",
+		"10\n",
+		`
 func plus_ten = (int x, out int) { return x + 10 }
 mv struct Rule {
 	var func (int, out int) f = plus_ten
@@ -92,14 +86,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.f(0)}")
 }
 `,
-		);
-	});
+	);
 
-	test("self.f(...) inside a method", async () => {
-		await run(
-			"ff_self",
-			"7\n",
-			`
+	run(
+		"self.f(...) inside a method",
+		"ff_self",
+		"7\n",
+		`
 func id = (int x, out int) { return x }
 mv struct Rule {
 	var func (int, out int) f
@@ -110,14 +103,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.run(7)}")
 }
 `,
-		);
-	});
+	);
 
-	test("class func field", async () => {
-		await run(
-			"ff_class",
-			"42\n",
-			`
+	run(
+		"class func field",
+		"ff_class",
+		"42\n",
+		`
 func dbl = (int x, out int) { return x * 2 }
 mv struct Rule {
 	var func (int, out int) f
@@ -127,18 +119,17 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.f(21)}")
 }
 `,
-		);
-	});
+	);
 
-	test("value-struct func field round-trips through a List<T>", async () => {
-		// The ruleset shape the allmark port needs: rules pushed into a
-		// List, read back with at_or_panic, then called through the field.
-		// Historically SIGSEGV'd on aarch64 (the direct-construction twin
-		// worked), so the port kept trait classes for its rulesets.
-		await run(
-			"ff_list_roundtrip",
-			"r:hash\nr2:quote\nfor:hash\nfor:other\ndone\n",
-			`
+	// The ruleset shape the allmark port needs: rules pushed into a
+	// List, read back with at_or_panic, then called through the field.
+	// Historically SIGSEGV'd on aarch64 (the direct-construction twin
+	// worked), so the port kept trait classes for its rulesets.
+	run(
+		"value-struct func field round-trips through a List<T>",
+		"ff_list_roundtrip",
+		"r:hash\nr2:quote\nfor:hash\nfor:other\ndone\n",
+		`
 func is_hash = (string s, out bool) { return s.at_or(0, ' ') == '#' }
 func is_quote = (string s, out bool) { return s.at_or(0, ' ') == '>' }
 struct BlockRule {
@@ -166,14 +157,13 @@ pub func main = (Init init) {
 	Console.write_line("done")
 }
 `,
-		);
-	});
+	);
 
-	test("List round-trip survives growth and a lifted field call", async () => {
-		await run(
-			"ff_list_growth",
-			"256\n10\ndone\n",
-			`
+	run(
+		"List round-trip survives growth and a lifted field call",
+		"ff_list_growth",
+		"256\n10\ndone\n",
+		`
 func dbl = (int n, out int) { return n * 2 }
 mv struct Rule {
 	mv string name
@@ -195,18 +185,17 @@ pub func main = (Init init) {
 	Console.write_line("done")
 }
 `,
-		);
-	});
+	);
 
-	test("void lambda in a func field (C emitted a value return for it)", async () => {
-		// `() => Console.write_line(...)` is an arrow body whose single
-		// expression is a VOID call. The lambda's return type used to stay
-		// unnamed and the C backend lowered the implicit return as
-		// `long _return_val = <void call>` — a compile error.
-		await run(
-			"ff_void_lambda",
-			"lambda b\ndone\n",
-			`
+	// `() => Console.write_line(...)` is an arrow body whose single
+	// expression is a VOID call. The lambda's return type used to stay
+	// unnamed and the C backend lowered the implicit return as
+	// `long _return_val = <void call>` — a compile error.
+	run(
+		"void lambda in a func field (C emitted a value return for it)",
+		"ff_void_lambda",
+		"lambda b\ndone\n",
+		`
 mv struct Rule {
 	var func () f
 }
@@ -216,19 +205,18 @@ pub func main = (Init init) {
 	Console.write_line("done")
 }
 `,
-		);
-	});
+	);
 
-	test("heap string returned through an indirect call", async () => {
-		// `call_it(shout, 42)` — a fresh heap string (to_string + concat)
-		// crossing a func-typed value. Cross-function leakage of the build
-		// status's variable_types map once mis-typed `v.to_string()` here (a
-		// library function's `view string v` param answered the lookup), and
-		// the same shape segfaulted both backends.
-		await run(
-			"ff_heap_indirect_return",
-			"42!\ndone\n",
-			`
+	// `call_it(shout, 42)` — a fresh heap string (to_string + concat)
+	// crossing a func-typed value. Cross-function leakage of the build
+	// status's variable_types map once mis-typed `v.to_string()` here (a
+	// library function's `view string v` param answered the lookup), and
+	// the same shape segfaulted both backends.
+	run(
+		"heap string returned through an indirect call",
+		"ff_heap_indirect_return",
+		"42!\ndone\n",
+		`
 func shout = (int v, out string) {
 	return v.to_string() + "!"
 }
@@ -241,6 +229,5 @@ pub func main = (Init init) {
 	Console.write_line("done")
 }
 `,
-		);
-	});
+	);
 });

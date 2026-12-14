@@ -114,19 +114,19 @@ Console.write("\\{x.at(0)}\\{x.at(1)}\\{x.at(2)}")
 		"123",
 	);
 
-batch.test(
-	"constant range bounds divide toward zero",
-	// -7 / 2 is -3 (truncation, like C), not -4 (floor)
-	`
+	batch.test(
+		"constant range bounds divide toward zero",
+		// -7 / 2 is -3 (truncation, like C), not -4 (floor)
+		`
 const x = (-7 / 2)..(7 / -2 + 5)
 Console.write("\\{x.length} ")
 for v of x {
   Console.write("\\{v} ")
 }
 `,
-	"range_const_div_trunc",
-	"5 -3 -2 -1 0 1 ",
-);
+		"range_const_div_trunc",
+		"5 -3 -2 -1 0 1 ",
+	);
 });
 
 // ERRORS

@@ -1,6 +1,6 @@
-import { test } from "vite-plus/test";
+import { output_batch } from "./output_batch";
 
-import build_and_check_output from "./build_and_check_output";
+const batch = output_batch("array_enum_elements");
 
 // `Array<E>` of a data `mv enum`, on aarch64, C (audit leak-checked) and JS:
 // the buffer owns each element's active-case payloads. `Array.with`, `set`,
@@ -32,8 +32,9 @@ func eat = (mv Array<Tag> xs) {
 }
 `;
 
-async function run(name: string, body: string, expected: string): Promise<void> {
-	await build_and_check_output(
+function run(title: string, name: string, body: string, expected: string): void {
+	batch.test(
+		title,
 		`${prelude}
 func run = () {
 ${body}
@@ -46,24 +47,22 @@ pub func main = () {
 `,
 		name,
 		expected,
-		true,
-		{ js: true, audit: true },
+		{ raw: true, js: true, audit: true },
 	);
 }
 
-test("Array.with copies the seed into every slot", async () => {
-	await run(
-		"array_enum_with",
-		`	var a = Array.with(Tag.name("a" + "b"), 2)
+run(
+	"Array.with copies the seed into every slot",
+	"array_enum_with",
+	`	var a = Array.with(Tag.name("a" + "b"), 2)
 	show(a)`,
-		"ab ab \n",
-	);
-});
+	"ab ab \n",
+);
 
-test("element reads borrow the slot", async () => {
-	await run(
-		"array_enum_reads",
-		`	var a = Array.with(Tag.name("a" + "b"), 2)
+run(
+	"element reads borrow the slot",
+	"array_enum_reads",
+	`	var a = Array.with(Tag.name("a" + "b"), 2)
 	const t = a.at(1)
 	match t {
 		case .name(s) -> Console.write("\\{s} ")
@@ -74,63 +73,57 @@ test("element reads borrow the slot", async () => {
 		case .none -> Console.write("- ")
 	}
 	Console.write("\\{a.length} ")`,
-		"ab ab 2 \n",
-	);
-});
+	"ab ab 2 \n",
+);
 
-test("set frees the displaced element and copies the new one", async () => {
-	await run(
-		"array_enum_set",
-		`	var a = Array.with(Tag.none, 2)
+run(
+	"set frees the displaced element and copies the new one",
+	"array_enum_set",
+	`	var a = Array.with(Tag.none, 2)
 	a.set(0, Tag.name("a" + "b"))
 	a.set(0, Tag.name("x" + "y"))
 	show(a)`,
-		"xy - \n",
-	);
-});
+	"xy - \n",
+);
 
-test("copy is deep", async () => {
-	await run(
-		"array_enum_copy",
-		`	var a = Array.with(Tag.none, 2)
+run(
+	"copy is deep",
+	"array_enum_copy",
+	`	var a = Array.with(Tag.none, 2)
 	a.set(0, Tag.name("a" + "b"))
 	const b = a.copy()
 	a.set(0, Tag.name("c" + "d"))
 	show(b)
 	show(a)`,
-		"ab - cd - \n",
-	);
-});
+	"ab - cd - \n",
+);
 
-test("+ and * copy the elements", async () => {
-	await run(
-		"array_enum_ops",
-		`	var a = Array.with(Tag.name("a" + "b"), 1)
+run(
+	"+ and * copy the elements",
+	"array_enum_ops",
+	`	var a = Array.with(Tag.name("a" + "b"), 1)
 	const b = a + a
 	const c = a * 2
 	show(b)
 	show(c)`,
-		"ab ab ab ab \n",
-	);
-});
+	"ab ab ab ab \n",
+);
 
-test("an Array<E> struct field owns its elements", async () => {
-	await run(
-		"array_enum_field",
-		`	var h = Holder(Array.with(Tag.name("a" + "b"), 2))
+run(
+	"an Array<E> struct field owns its elements",
+	"array_enum_field",
+	`	var h = Holder(Array.with(Tag.name("a" + "b"), 2))
 	h.tags.set(1, Tag.none)
 	show(h.tags)
 	h.tags = Array.with(Tag.name("q" + "r"), 1)
 	show(h.tags)`,
-		"ab - qr \n",
-	);
-});
+	"ab - qr \n",
+);
 
-test("an mv Array<E> param takes the buffer", async () => {
-	await run(
-		"array_enum_mv_param",
-		`	const a = Array.with(Tag.name("a" + "b"), 2)
+run(
+	"an mv Array<E> param takes the buffer",
+	"array_enum_mv_param",
+	`	const a = Array.with(Tag.name("a" + "b"), 2)
 	eat(mv a)`,
-		"ab ab \n",
-	);
-});
+	"ab ab \n",
+);

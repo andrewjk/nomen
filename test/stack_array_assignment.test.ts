@@ -4,7 +4,6 @@ import { expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("stack_array_assignment");
@@ -26,8 +25,9 @@ struct H {
 }
 `;
 
-async function run(name: string, body: string, expected: string): Promise<void> {
-	await build_and_check_output(
+function run(title: string, name: string, body: string, expected: string): void {
+	batch.test(
+		title,
 		`${prelude}
 pub func main = () {
 	${body}
@@ -36,28 +36,26 @@ pub func main = () {
 `,
 		name,
 		expected,
-		true,
-		{ js: true, audit: true },
+		{ raw: true, js: true, audit: true },
 	);
 }
 
-test("assigning an array copies it", async () => {
-	await run(
-		"stack_array_assign_var",
-		`var a = [1, 2, 3]
+run(
+	"assigning an array copies it",
+	"stack_array_assign_var",
+	`var a = [1, 2, 3]
 	var b = [7, 8, 9]
 	b = a
 	b.set(1, 50)
 	a.set(2, 60)
 	Console.write("\\{a.at(1)} \\{a.at(2)} \\{b.at(1)} \\{b.at(2)}")`,
-		"2 60 50 3\n",
-	);
-});
+	"2 60 50 3\n",
+);
 
-test("fields, struct elements and literals", async () => {
-	await run(
-		"stack_array_assign_sources",
-		`var h = H()
+run(
+	"fields, struct elements and literals",
+	"stack_array_assign_sources",
+	`var h = H()
 	var b = [7, 8]
 	b = h.xs
 	h.xs.set(0, 50)
@@ -72,23 +70,21 @@ test("fields, struct elements and literals", async () => {
 	var c = [7, 8, 9]
 	c = [1, 2, 3]
 	Console.write("\\{b.at(0)} \\{g.xs.at(0)} \\{ps.at(0).k} \\{qs.at(0).k} \\{qs.at(1).k} \\{c.at(1)}")`,
-		"1 5 1 9 2 2\n",
-	);
-});
+	"1 5 1 9 2 2\n",
+);
 
-test("an assignment in a loop copies each time", async () => {
-	await run(
-		"stack_array_assign_loop",
-		`var a = [1, 2]
+run(
+	"an assignment in a loop copies each time",
+	"stack_array_assign_loop",
+	`var a = [1, 2]
 	var b = [0, 0]
 	for i of 0 .. 3 {
 		b = a
 		a.set(0, i + 10)
 		Console.write("\\{b.at(0)} ")
 	}`,
-		"1 10 11 \n",
-	);
-});
+	"1 10 11 \n",
+);
 
 test("the lengths must match, and a const array can't be assigned", () => {
 	const system = get_library(path.resolve("core"));
@@ -164,10 +160,10 @@ pub func main = () {
 });
 
 // More than 256 elements copies in a loop instead of one store per element.
-test("a long array assignment copies too", async () => {
-	await run(
-		"stack_array_assign_long",
-		`var int[300] a
+run(
+	"a long array assignment copies too",
+	"stack_array_assign_long",
+	`var int[300] a
 	var int[300] b
 	var i = 0
 	while i < 300; i += 1 {
@@ -177,6 +173,5 @@ test("a long array assignment copies too", async () => {
 	a.set(0, 99)
 	a.set(299, 98)
 	Console.write("\\{a.at(0)} \\{b.at(0)} \\{b.at(150)} \\{b.at(299)}")`,
-		"99 0 150 299\n",
-	);
-});
+	"99 0 150 299\n",
+);

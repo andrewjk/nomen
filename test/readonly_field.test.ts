@@ -2,8 +2,8 @@ import { describe, expect, test } from "vite-plus/test";
 
 import parse from "../src/parse";
 import type CompileError from "../src/types/CompileError";
-import parse_with_imports from "./parse_with_imports";
 import { output_batch } from "./output_batch";
+import parse_with_imports from "./parse_with_imports";
 
 const batch = output_batch("readonly_field");
 

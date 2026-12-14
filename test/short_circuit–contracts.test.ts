@@ -1,15 +1,14 @@
 import { expect, test } from "vite-plus/test";
 
 import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports";
+
+const batch = output_batch("short_circuit_contracts");
 
 // Regression tests for the FOLLOWUP.md BUGS entries fixed alongside the
 // view-string work: `&&` short-circuiting on aarch64, and declaration-order
 // independence of parallel-length contract stripping.
-
-async function build_and_run(input: string, name: string, expected: string, raw = false) {
-	await build_and_check_output(input, name, expected, raw);
-}
 
 // `y < n && xs.at(y).text == "one"` used to evaluate BOTH operands on
 // aarch64 (bitwise AND of two eagerly-computed bools), so the guarded
@@ -19,8 +18,9 @@ async function build_and_run(input: string, name: string, expected: string, raw 
 // SKIP: `.at()` in a short-circuit `&&` condition mis-lowers the borrowed
 // element receiver (stale frees, wrong count) for post-R element
 // representations. See FOLLOWUP.md.
-test("&& short-circuits: guarded .at in a while condition", async () => {
-	const input = `
+batch.test(
+	"&& short-circuits: guarded .at in a while condition",
+	`
 import System
 
 mv struct Item {
@@ -49,13 +49,16 @@ pub func main = (Init init) {
 	}
 	Console.write_line("count \\{count}")
 }
-`;
-	await build_and_run(input, "sc_guarded_at_condition", "count 2", true);
-});
+`,
+	"sc_guarded_at_condition",
+	"count 2",
+	{ raw: true },
+);
 
 // `||` must also skip the right operand when the left decides.
-test("|| short-circuits", async () => {
-	const input = `
+batch.test(
+	"|| short-circuits",
+	`
 var List<int> xs = List<int>()
 xs.push(7)
 var i = 0
@@ -67,9 +70,10 @@ while i < 3 {
 	i += 1
 }
 Console.write_line("\\{hits}")
-`;
-	await build_and_run(input, "sc_or_guarded_at", "3");
-});
+`,
+	"sc_or_guarded_at",
+	"3",
+);
 
 // A parallel-length clause (`hash.length == xs.length`) stripped from the
 // callee's signature used to only be removed when the callee's params were
@@ -109,8 +113,9 @@ pub func main = (Init init) {
 // layout: `histogram` forward-references helpers declared below it) and
 // computing a real result — the contract must be stripped before the caller
 // is checked AND the body must still trust it, on both backends.
-test("top-level parallel-length callee compiles caller-first end to end", async () => {
-	const input = `
+batch.test(
+	"top-level parallel-length callee compiles caller-first end to end",
+	`
 import System
 
 func dot = (List<int> xs, List<int> hash, out int) {
@@ -143,16 +148,19 @@ pub func main = (Init init) {
 	hash.push(30)
 	Console.write_line("\\{dot(xs, hash)}")
 }
-`;
-	await build_and_run(input, "pl_order_free_forward", "140", true);
-});
+`,
+	"pl_order_free_forward",
+	"140",
+	{ raw: true },
+);
 
 // Struct methods used to hit the same order dependence through a different
 // gap: their clauses were only stripped in check_struct_node's statement walk
 // (file order), so a caller declared before the struct got "Parameter
 // constraint cannot be verified: hash". Gather-time stripping covers them.
-test("parallel-length method contract compiles caller-before-struct end to end", async () => {
-	const input = `
+batch.test(
+	"parallel-length method contract compiles caller-before-struct end to end",
+	`
 import System
 
 func call_probe = (Prober p, List<int> xs, List<int> hash, out int) {
@@ -189,6 +197,8 @@ pub func main = (Init init) {
 	hash.push(30)
 	Console.write_line("\\{call_probe(p, xs, hash)}")
 }
-`;
-	await build_and_run(input, "pl_order_method_forward", "60", true);
-});
+`,
+	"pl_order_method_forward",
+	"60",
+	{ raw: true },
+);

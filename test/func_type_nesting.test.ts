@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
+
+const batch = output_batch("func_type_nesting");
 
 // Nested func types (CLOSURE.md / SPEC "Function-Typed Parameters"): a func
 // type may appear anywhere inside a signature — as a parameter type
@@ -10,21 +12,17 @@ import { parse_raw } from "./parse_with_imports";
 // RETIRED (a parse error points at `func (...)`). The descriptor ABI needs
 // no changes: a func value stays one word at any depth.
 
-function run(name: string, expected: string, body: string) {
+function run(title: string, name: string, expected: string, body: string): void {
 	const input = `import System\n${body}`;
-	const parsed = parse_raw(input);
-	if (parsed.errors.length) {
-		throw new Error(`${name} REJECTED: ${parsed.errors.map((e) => e.message).join(" | ")}`);
-	}
-	return build_and_check_output(input, name, expected, true);
+	batch.test(title, input, name, expected, { raw: true });
 }
 
 describe("nested func type signatures", () => {
-	test("a func-typed local holding a higher-order function", async () => {
-		await run(
-			"func_nest_local",
-			"42\n",
-			`
+	run(
+		"a func-typed local holding a higher-order function",
+		"func_nest_local",
+		"42\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 func twice = (func (out int) f, out int) { return f() + f() }
 
@@ -34,14 +32,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{g(v)}")
 }
 `,
-		);
-	});
+	);
 
-	test("higher-order parameter: passing a function to a function", async () => {
-		await run(
-			"func_nest_param",
-			"7\n",
-			`
+	run(
+		"higher-order parameter: passing a function to a function",
+		"func_nest_param",
+		"7\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 func run_with = (func (func (out int), out int) g, func (out int) v, out int) { return g(v) + 1 }
 
@@ -50,14 +47,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{run_with(apply, () => base * 2)}")
 }
 `,
-		);
-	});
+	);
 
-	test("a named function as a nested argument through a local binding", async () => {
-		await run(
-			"func_nest_named_arg",
-			"2\n",
-			`
+	run(
+		"a named function as a nested argument through a local binding",
+		"func_nest_named_arg",
+		"2\n",
+		`
 func twice = (func (out int) f, out int) { return f() + f() }
 func inc = (out int) { return 1 }
 
@@ -66,14 +62,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{g(inc)}")
 }
 `,
-		);
-	});
+	);
 
-	test("closure factory: a function returning a lambda", async () => {
-		await run(
-			"func_nest_factory",
-			"7 7\n",
-			`
+	run(
+		"closure factory: a function returning a lambda",
+		"func_nest_factory",
+		"7 7\n",
+		`
 func make_adder = (int n, out func (out int)) {
 	return () => n
 }
@@ -83,14 +78,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{a()} \\{a()}")
 }
 `,
-		);
-	});
+	);
 
-	test("method taking a higher-order parameter", async () => {
-		await run(
-			"func_nest_method",
-			"15\n",
-			`
+	run(
+		"method taking a higher-order parameter",
+		"func_nest_method",
+		"15\n",
+		`
 struct Engine {
 	var int n
 
@@ -104,14 +98,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{e.run(apply, () => 10)}")
 }
 `,
-		);
-	});
+	);
 
-	test("a capturing inline lambda argument to a higher-order parameter", async () => {
-		await run(
-			"func_nest_capture",
-			"30\n",
-			`
+	run(
+		"a capturing inline lambda argument to a higher-order parameter",
+		"func_nest_capture",
+		"30\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 func run_with = (func (func (out int), out int) g, func (out int) v, out int) { return g(v) }
 
@@ -120,14 +113,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{run_with(apply, func (out int) { return base * 3 })}")
 }
 `,
-		);
-	});
+	);
 
-	test("a capturing lambda argument to a func-typed FIELD call", async () => {
-		await run(
-			"func_nest_field_call",
-			"30\n",
-			`
+	run(
+		"a capturing lambda argument to a func-typed FIELD call",
+		"func_nest_field_call",
+		"30\n",
+		`
 struct Plug {
 	var func (func (out int), out int) f
 }
@@ -140,14 +132,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{p.f(func (out int) { return base * 3 })}")
 }
 `,
-		);
-	});
+	);
 
-	test("a factory returning a named function", async () => {
-		await run(
-			"func_nest_factory_named",
-			"5\n",
-			`
+	run(
+		"a factory returning a named function",
+		"func_nest_factory_named",
+		"5\n",
+		`
 func five = (out int) { return 5 }
 func make = (out func (out int)) { return five }
 
@@ -156,14 +147,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{f()}")
 }
 `,
-		);
-	});
+	);
 
-	test("a trait method returning a closure (vtable dispatch)", async () => {
-		await run(
-			"func_nest_trait_factory",
-			"9\n",
-			`
+	run(
+		"a trait method returning a closure (vtable dispatch)",
+		"func_nest_trait_factory",
+		"9\n",
+		`
 trait Maker {
 	func make = (self, int n, out func (out int))
 }
@@ -178,8 +168,7 @@ pub func main = (Init init) {
 	Console.write_line("\\{f()}")
 }
 `,
-		);
-	});
+	);
 });
 
 describe("nested func type ownership", () => {
@@ -207,55 +196,52 @@ describe("func type signatures in every position", () => {
 	// `func (T1, ..., out Tn)` spells a signature in every type position, at
 	// any nesting depth (`void` results omit the `out` slot entirely).
 
-	test("a local declared with a func type", async () => {
-		await run(
-			"func_alias_local",
-			"6\n",
-			`
+	run(
+		"a local declared with a func type",
+		"func_alias_local",
+		"6\n",
+		`
 pub func main = (Init init) {
 	var func (int, out int) f = (x) => x * 2
 	Console.write_line("\\{f(3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("a zero-argument func type", async () => {
-		await run(
-			"func_alias_zero",
-			"7\n",
-			`
+	run(
+		"a zero-argument func type",
+		"func_alias_zero",
+		"7\n",
+		`
 pub func main = (Init init) {
 	var func (out int) f = () => 7
 	Console.write_line("\\{f()}")
 }
 `,
-		);
-	});
+	);
 
-	test("a void-result func type parameter and call", async () => {
-		await run(
-			"func_alias_void",
-			"5\n",
-			`
+	run(
+		"a void-result func type parameter and call",
+		"func_alias_void",
+		"5\n",
+		`
 func apply_void = (func (int) f, int x) { f(x) }
 
 pub func main = (Init init) {
 	apply_void(func (int x) { Console.write_line("\\{x}") }, 5)
 }
 `,
-		);
-	});
+	);
 
-	test("a func type parameter and return (closure factory)", async () => {
-		// The lambda argument sits in the SECOND interpolation slot — the
-		// shape that used to miscompile on aarch64 (see
-		// test/aarch64_regressions.test.ts, "lambda argument in a non-first
-		// interpolation slot").
-		await run(
-			"func_alias_factory",
-			"9 9\n",
-			`
+	// The lambda argument sits in the SECOND interpolation slot — the
+	// shape that used to miscompile on aarch64 (see
+	// test/aarch64_regressions.test.ts, "lambda argument in a non-first
+	// interpolation slot").
+	run(
+		"a func type parameter and return (closure factory)",
+		"func_alias_factory",
+		"9 9\n",
+		`
 func run = (func (int, out int) f, int x, out int) { return f(x) }
 
 func make = (int n, out func (out int)) {
@@ -267,14 +253,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{make9()} \\{run((y) => y + 9, 0)}")
 }
 `,
-		);
-	});
+	);
 
-	test("higher-order func type nesting", async () => {
-		await run(
-			"func_alias_higher",
-			"6\n",
-			`
+	run(
+		"higher-order func type nesting",
+		"func_alias_higher",
+		"6\n",
+		`
 func apply_to = (func (int, out int) f, out int) { return f(2) }
 
 pub func main = (Init init) {
@@ -282,14 +267,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{apply_to((x) => x * base)}")
 }
 `,
-		);
-	});
+	);
 
-	test("a deep nesting: func inside Func and Func inside func", async () => {
-		await run(
-			"func_alias_mixed",
-			"3\n",
-			`
+	run(
+		"a deep nesting: func inside Func and Func inside func",
+		"func_alias_mixed",
+		"3\n",
+		`
 func apply_to = (func (int, out int) f, out int) { return f(1) }
 func run = (func (func (int, out int), out int) h, func (int, out int) f, out int) { return h(f) }
 
@@ -298,8 +282,7 @@ pub func main = (Init init) {
 	Console.write_line("\\{run(apply_to, (x) => x * base)}")
 }
 `,
-		);
-	});
+	);
 });
 
 describe("func type rejections", () => {

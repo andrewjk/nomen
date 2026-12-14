@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -31,8 +30,9 @@ func poke = (int[] xs) {
 }
 `;
 
-async function run(name: string, body: string, expected: string, js = true): Promise<void> {
-	await build_and_check_output(
+function run(title: string, name: string, body: string, expected: string, js = true): void {
+	batch.test(
+		title,
 		`${prelude}
 pub func main = () {
 	${body}
@@ -41,42 +41,39 @@ pub func main = () {
 `,
 		name,
 		expected,
-		true,
-		{ js, audit: true },
+		{ raw: true, js, audit: true },
 	);
 }
 
-test("a var binding copies the array", async () => {
-	await run(
-		"stack_array_binding_var",
-		`var a = [1, 2, 3]
+run(
+	"a var binding copies the array",
+	"stack_array_binding_var",
+	`var a = [1, 2, 3]
 	var b = a
 	b.set(1, 50)
 	var int[3] f = a
 	f.set(2, 60)
 	Console.write("\\{a.at(1)} \\{a.at(2)} \\{b.at(1)} \\{f.at(2)}")`,
-		"2 3 50 60\n",
-	);
-});
+	"2 3 50 60\n",
+);
 
-test("a const binding keeps the old values", async () => {
-	await run(
-		"stack_array_binding_const",
-		`const a = [1, 2, 3]
+run(
+	"a const binding keeps the old values",
+	"stack_array_binding_const",
+	`const a = [1, 2, 3]
 	var b = a
 	b.set(1, 50)
 	var c = [4, 5, 6]
 	const d = c
 	c.set(1, 70)
 	Console.write("\\{a.at(1)} \\{b.at(1)} \\{c.at(1)} \\{d.at(1)}")`,
-		"2 50 70 5\n",
-	);
-});
+	"2 50 70 5\n",
+);
 
-test("struct elements, a field, and a parameter", async () => {
-	await run(
-		"stack_array_binding_sources",
-		`var a = [P(1), P(2)]
+run(
+	"struct elements, a field, and a parameter",
+	"stack_array_binding_sources",
+	`var a = [P(1), P(2)]
 	var b = a
 	b.set(0, P(9))
 	var h = H()
@@ -85,20 +82,18 @@ test("struct elements, a field, and a parameter", async () => {
 	const n = [1, 2, 3]
 	poke(n)
 	Console.write("\\{a.at(0).k} \\{b.at(0).k} \\{h.xs.at(0)} \\{x.at(0)} \\{n.at(1)}")`,
-		"1 9 1 50 2\n",
-	);
-});
+	"1 9 1 50 2\n",
+);
 
-test("an array built from a range", async () => {
-	await run(
-		"stack_array_binding_range",
-		`var a = 0 .. 3
+run(
+	"an array built from a range",
+	"stack_array_binding_range",
+	`var a = 0 .. 3
 	var b = a
 	b.set(0, 7)
 	Console.write("\\{a.at_or(1, 0)} \\{b.at_or(2, 0)} \\{a.at(0)} \\{b.at(0)} \\{a.length}")`,
-		"1 2 0 7 3\n",
-	);
-});
+	"1 2 0 7 3\n",
+);
 
 describe("stack_array_args", () => {
 	// A borrowed `Array<T>` argument built from a literal or copied from a stack

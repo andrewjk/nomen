@@ -1377,3 +1377,17 @@ borrowed string the caller later frees (AUDIT-STALE-FREE). Found when the
 shared test programs named their wrappers `__t_N`; they now use
 `batch_test_N`. The fix is to mark synthetic types explicitly rather than by
 their first character.
+
+## Prebuilt System objects and trait vtable slots
+
+A trait's vtable slot is its position in the program's trait list, which
+follows library link order (`status.traits.indexOf` in
+`build_aarch64/build_access_node.ts`). The prebuilt test System objects
+(`test/system_lib.ts`) are separate compilations, so a struct's `_traits`
+table in `system.o` only matches a user program that links the same traits in
+the same order up to the slot it dispatches on. The GUI object references the
+Controls types first so `Control`/`App` land right after the core traits, as
+in a GUI program; a GUI test that also links e.g. `Thread` or `Task` before
+dispatching through `Control` would read the wrong slot (a null-call
+segfault). Keying slots by trait name (or a stable per-trait id) instead of
+list position would remove the dependence.

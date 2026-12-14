@@ -4,7 +4,6 @@ import { expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("copy_init_params");
@@ -40,8 +39,9 @@ func show = (Array<S> a) {
 }
 `;
 
-async function run(name: string, body: string, expected: string): Promise<void> {
-	await build_and_check_output(
+function run(title: string, name: string, body: string, expected: string): void {
+	batch.test(
+		title,
 		`${prelude}
 func run = () {
 ${body}
@@ -54,55 +54,50 @@ pub func main = () {
 `,
 		name,
 		expected,
-		true,
-		{ js: true, audit: true },
+		{ raw: true, js: true, audit: true },
 	);
 }
 
-test("copy() skips the user's #init", async () => {
-	await run(
-		"copy_init_params_copy",
-		`	var a = S(3)
+run(
+	"copy() skips the user's #init",
+	"copy_init_params_copy",
+	`	var a = S(3)
 	var b = a.copy()
 	b.k = 4
 	b.s = "q" + "r"
 	Console.write("\\{a.s}\\{a.k} \\{b.s}\\{b.k} ")`,
-		"xy3 qr4 \n",
-	);
-});
+	"xy3 qr4 \n",
+);
 
-test("a nested struct field copies through it", async () => {
-	await run(
-		"copy_init_params_nested",
-		`	var t = Outer(S(4), "n" + "m")
+run(
+	"a nested struct field copies through it",
+	"copy_init_params_nested",
+	`	var t = Outer(S(4), "n" + "m")
 	const u = t.copy()
 	t.inner.k = 6
 	Console.write("\\{u.inner.k}\\{u.inner.s}\\{u.name} \\{t.inner.k} ")`,
-		"4xynm 6 \n",
-	);
-});
+	"4xynm 6 \n",
+);
 
-test("Array.copy, with and set copy the elements", async () => {
-	await run(
-		"copy_init_params_array",
-		`	var a = Array.with(S(1), 2)
+run(
+	"Array.copy, with and set copy the elements",
+	"copy_init_params_array",
+	`	var a = Array.with(S(1), 2)
 	const b = a.copy()
 	a.set(0, S(5))
 	show(a)
 	show(b)`,
-		"xy52 xy12 xy12 xy12 \n",
-	);
-});
+	"xy52 xy12 xy12 xy12 \n",
+);
 
-test("+ and * copy the elements", async () => {
-	await run(
-		"copy_init_params_ops",
-		`	var a = Array.with(S(1), 1)
+run(
+	"+ and * copy the elements",
+	"copy_init_params_ops",
+	`	var a = Array.with(S(1), 1)
 	show(a + a)
 	show(a * 2)`,
-		"xy12 xy12 xy12 xy12 \n",
-	);
-});
+	"xy12 xy12 xy12 xy12 \n",
+);
 
 batch.test(
 	"an #init with the fields' own parameter types",

@@ -4,7 +4,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports.ts";
 
@@ -16,8 +15,9 @@ const batch = output_batch("array_struct_fields");
 // written through their methods. A dynamic field owns its buffer, so it
 // needs an `mv struct`; the struct frees it (and any displaced buffer).
 
-async function run(name: string, program: string, expected: string): Promise<void> {
-	await build_and_check_output(`import System\n${program}`, name, expected, true, {
+function run(title: string, name: string, program: string, expected: string): void {
+	batch.test(title, `import System\n${program}`, name, expected, {
+		raw: true,
 		js: true,
 		audit: true,
 	});
@@ -32,10 +32,10 @@ function errors(source: string): string[] {
 }
 
 describe("fixed-length array fields", () => {
-	test("literal and Array.with defaults seed the inline storage", async () => {
-		await run(
-			"array_field_fixed_defaults",
-			`
+	run(
+		"literal and Array.with defaults seed the inline storage",
+		"array_field_fixed_defaults",
+		`
 mv struct Acc {
 	var int[4] lit = [1, 2, 3, 4]
 	var int[3] filled = Array.with(7, 3)
@@ -66,14 +66,13 @@ pub func main = () {
 	Console.write_line("\\{a.sum()}")
 }
 `,
-			"36\n76\n",
-		);
-	});
+		"36\n76\n",
+	);
 
-	test("defaults are seeded before a custom #init runs", async () => {
-		await run(
-			"array_field_fixed_custom_init",
-			`
+	run(
+		"defaults are seeded before a custom #init runs",
+		"array_field_fixed_custom_init",
+		`
 mv struct Hasher {
 	var int[8] h = Array.with(0, 8)
 	var int[2] pair = [3, 4]
@@ -98,14 +97,13 @@ pub func main = () {
 	Console.write_line("\\{h.total()}")
 }
 `,
-			"152\n",
-		);
-	});
+		"152\n",
+	);
 
-	test("string elements seed from a literal", async () => {
-		await run(
-			"array_field_fixed_strings",
-			`
+	run(
+		"string elements seed from a literal",
+		"array_field_fixed_strings",
+		`
 mv struct Names {
 	var string[2] names = ["ada", "grace"]
 
@@ -119,16 +117,15 @@ pub func main = () {
 	Console.write_line(n.joined())
 }
 `,
-			"ada+grace\n",
-		);
-	});
+		"ada+grace\n",
+	);
 });
 
 describe("dynamic Array<T> fields", () => {
-	test("set, at and at_or through the field", async () => {
-		await run(
-			"array_field_dynamic",
-			`
+	run(
+		"set, at and at_or through the field",
+		"array_field_dynamic",
+		`
 mv struct Blocks {
 	var Array<int> block = Array.with(0, 4)
 
@@ -156,14 +153,13 @@ pub func main = () {
 	Console.write_line("\\{b.total()}")
 }
 `,
-			"200\n218\n",
-		);
-	});
+		"200\n218\n",
+	);
 
-	test("string elements are set, read and freed", async () => {
-		await run(
-			"array_field_dynamic_strings",
-			`
+	run(
+		"string elements are set, read and freed",
+		"array_field_dynamic_strings",
+		`
 mv struct Names {
 	var Array<string> items = Array.with("x", 2)
 
@@ -180,14 +176,13 @@ pub func main = () {
 	Console.write_line(n.items.at_or(0, "?") + n.items.at_or(1, "?"))
 }
 `,
-			"hellox\n",
-		);
-	});
+		"hellox\n",
+	);
 
-	test("construction takes a fresh or moved buffer", async () => {
-		await run(
-			"array_field_dynamic_ctor",
-			`
+	run(
+		"construction takes a fresh or moved buffer",
+		"array_field_dynamic_ctor",
+		`
 mv struct Holder {
 	var Array<int> xs
 }
@@ -208,14 +203,13 @@ pub func main = () {
 	Console.write_line("\\{total(b)}")
 }
 `,
-			"10\n6\n",
-		);
-	});
+		"10\n6\n",
+	);
 
-	test("reassignment frees the displaced buffer", async () => {
-		await run(
-			"array_field_dynamic_reassign",
-			`
+	run(
+		"reassignment frees the displaced buffer",
+		"array_field_dynamic_reassign",
+		`
 mv struct Holder {
 	var Array<string> names = Array.with("a", 1)
 	var Array<int> nums
@@ -241,9 +235,8 @@ pub func main = () {
 	Console.write_line("\\{h.nums.length} \\{h.nums.at_or(0, 0)} \\{h.names.at_or(1, "?")}")
 }
 `,
-			"3 2\n4 3\n1 7 c\n",
-		);
-	});
+		"3 2\n4 3\n1 7 c\n",
+	);
 });
 
 describe("dynamic Array<T> field rules", () => {
@@ -300,10 +293,10 @@ pub func main = () {
 		);
 	});
 
-	test("a mv Array<T> parameter is owned by the callee", async () => {
-		await run(
-			"array_mv_param_owned",
-			`
+	run(
+		"a mv Array<T> parameter is owned by the callee",
+		"array_mv_param_owned",
+		`
 
 mv struct Leaf {
 	var int v
@@ -371,9 +364,8 @@ pub func main = () {
 	Console.write_line("")
 }
 `,
-			"4 3 5 2 6 2 7 \n",
-		);
-	});
+		"4 3 5 2 6 2 7 \n",
+	);
 
 	test("a borrowed Array<T> parameter cannot be moved", () => {
 		const errs = errors(`
@@ -403,10 +395,10 @@ mv struct Names {
 });
 
 describe("struct-element Array<T> fields", () => {
-	test("are constructed, iterated and reassigned", async () => {
-		await run(
-			"array_field_struct_elems",
-			`
+	run(
+		"are constructed, iterated and reassigned",
+		"array_field_struct_elems",
+		`
 struct Leaf {
 	var int v
 }
@@ -433,14 +425,13 @@ pub func main = () {
 	Console.write_line("\\{n.kids.length} \\{n.total()}")
 }
 `,
-			"2 8\n",
-		);
-	});
+		"2 8\n",
+	);
 
-	test("an Array<Self> field builds a tree", async () => {
-		await run(
-			"array_field_self",
-			`
+	run(
+		"an Array<Self> field builds a tree",
+		"array_field_self",
+		`
 mv struct Node: Copyable {
 	var int v
 	var Array<Node> kids
@@ -464,16 +455,15 @@ pub func main = () {
 	Console.write_line("\\{n.kids.length} \\{n.total()}")
 }
 `,
-			"2 17\n",
-		);
-	});
+		"2 17\n",
+	);
 });
 
 describe("Array.with of owning elements", () => {
-	test("every slot gets its own copy", async () => {
-		await run(
-			"array_with_owning_elems",
-			`
+	run(
+		"every slot gets its own copy",
+		"array_with_owning_elems",
+		`
 mv struct Leaf {
 	var int v
 	mv string s
@@ -492,9 +482,8 @@ pub func main = () {
 	Console.write_line("\\{kids.length} \\{total(kids)}")
 }
 `,
-			"3 12\n",
-		);
-	});
+		"3 12\n",
+	);
 
 	test("an element with no copy() is rejected", () => {
 		expect(
@@ -516,10 +505,10 @@ pub func main = () {
 });
 
 describe("moving an Array<T> into an owner", () => {
-	test("a move on one branch still frees the array on the other", async () => {
-		await run(
-			"array_field_conditional_move",
-			`
+	run(
+		"a move on one branch still frees the array on the other",
+		"array_field_conditional_move",
+		`
 mv struct Holder {
 	var Array<int> xs
 }
@@ -542,13 +531,12 @@ pub func main = () {
 	run(5)
 }
 `,
-			"done\nheld 3\ndone\n",
-		);
-	});
-	test("set() on owning elements frees the old slot and copies the value", async () => {
-		await run(
-			"array_set_owning_elems",
-			`
+		"done\nheld 3\ndone\n",
+	);
+	run(
+		"set() on owning elements frees the old slot and copies the value",
+		"array_set_owning_elems",
+		`
 mv struct Node: Copyable {
 	var int v
 	var Array<int> xs
@@ -603,9 +591,8 @@ pub func main = () {
 	Console.write_line("\\{t.kids.length} \\{t.leaves.length} \\{total} \\{n.xs.length}")
 }
 `,
-			"2 2 19 3\n",
-		);
-	});
+		"2 2 19 3\n",
+	);
 
 	// `#destroy` output is native-only (JS has no destructors).
 	batch.test(

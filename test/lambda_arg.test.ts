@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import build_and_check_output from "./build_and_check_output.ts";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
 
@@ -14,34 +13,29 @@ const batch = output_batch("lambda_arg");
 // including a func-typed struct FIELD's ctor parameter — func-typed locals,
 // and func-typed field assignment.
 
-function run(name: string, expected: string, body: string) {
+function run(title: string, name: string, expected: string, body: string): void {
 	const input = `import System\n${body}`;
-	const parsed = parse_raw(input);
-	if (parsed.errors.length) {
-		throw new Error(`${name} REJECTED: ${parsed.errors.map((e) => e.message).join(" | ")}`);
-	}
-	return build_and_check_output(input, name, expected, true);
+	batch.test(title, input, name, expected, { raw: true });
 }
 
 describe("lambda as a func-typed value", () => {
-	test("direct call argument", async () => {
-		await run(
-			"lambda_arg_call",
-			"12\n",
-			`
+	run(
+		"direct call argument",
+		"lambda_arg_call",
+		"12\n",
+		`
 func apply = (func (int, out int) f, int x, out int) { return f(x) }
 pub func main = (Init init) {
 	Console.write_line("\\{apply((y) => y * 4, 3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("ctor argument to a func-typed field (Rule shape)", async () => {
-		await run(
-			"lambda_arg_ctor",
-			"12\n",
-			`
+	run(
+		"ctor argument to a func-typed field (Rule shape)",
+		"lambda_arg_ctor",
+		"12\n",
+		`
 struct Rule {
 	var func (int, out int) f
 }
@@ -50,73 +44,68 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.f(4)}")
 }
 `,
-		);
-	});
+	);
 
-	test("func-typed local declared with a lambda", async () => {
-		await run(
-			"lambda_decl_local",
-			"12\n",
-			`
+	run(
+		"func-typed local declared with a lambda",
+		"lambda_decl_local",
+		"12\n",
+		`
 func apply = (func (int, out int) f, int x, out int) { return f(x) }
 pub func main = (Init init) {
 	var func (int, out int) quad = (y) => y * 4
 	Console.write_line("\\{apply(quad, 3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("a capture-free declaration-lambda called directly", async () => {
-		// A capture-free declaration-lambda is dual-natured: it resolves as a
-		// direct function call under its own name. The aarch64 inline path
-		// must not splice it (a closure callee's hidden env shifts the
-		// argument registers — inlining read the shifted registers and
-		// produced garbage).
-		await run(
-			"lambda_decl_direct_call",
-			"6\n",
-			`
+	// A capture-free declaration-lambda is dual-natured: it resolves as a
+	// direct function call under its own name. The aarch64 inline path
+	// must not splice it (a closure callee's hidden env shifts the
+	// argument registers — inlining read the shifted registers and
+	// produced garbage).
+	run(
+		"a capture-free declaration-lambda called directly",
+		"lambda_decl_direct_call",
+		"6\n",
+		`
 pub func main = (Init init) {
 	var func (int, out int) f = (x, out int) => x * 2
 	Console.write_line("\\{f(3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("two lambdas in one program get distinct functions", async () => {
-		await run(
-			"lambda_arg_two",
-			"12\n4\n",
-			`
+	run(
+		"two lambdas in one program get distinct functions",
+		"lambda_arg_two",
+		"12\n4\n",
+		`
 func apply = (func (int, out int) f, int x, out int) { return f(x) }
 pub func main = (Init init) {
 	Console.write_line("\\{apply((y) => y * 4, 3)}")
 	Console.write_line("\\{apply((y) => y + 1, 3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("lambda with a string param and return", async () => {
-		await run(
-			"lambda_arg_string",
-			"hi!\n",
-			`
+	run(
+		"lambda with a string param and return",
+		"lambda_arg_string",
+		"hi!\n",
+		`
 func apply_str = (func (string, out string) f, string s, out string) { return f(s) }
 pub func main = (Init init) {
 	Console.write_line(apply_str((t) => t + "!", "hi"))
 }
 `,
-		);
-	});
+	);
 
-	test("field assignment (r.f = lambda), twice", async () => {
-		await run(
-			"lambda_assign_field",
-			"12\n5\n",
-			`
+	run(
+		"field assignment (r.f = lambda), twice",
+		"lambda_assign_field",
+		"12\n5\n",
+		`
 func dbl = (int x, out int) { return x * 2 }
 struct Rule {
 	var func (int, out int) f
@@ -129,14 +118,13 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.f(4)}")
 }
 `,
-		);
-	});
+	);
 
-	test("field default value lambda", async () => {
-		await run(
-			"lambda_field_default",
-			"10\n",
-			`
+	run(
+		"field default value lambda",
+		"lambda_field_default",
+		"10\n",
+		`
 struct Rule {
 	var func (int, out int) f = (x) => x + 10
 }
@@ -145,28 +133,26 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.f(0)}")
 }
 `,
-		);
-	});
+	);
 
-	test("file-scope func-typed declaration with a lambda", async () => {
-		await run(
-			"lambda_global_decl",
-			"12\n",
-			`
+	run(
+		"file-scope func-typed declaration with a lambda",
+		"lambda_global_decl",
+		"12\n",
+		`
 func apply = (func (int, out int) f, int x, out int) { return f(x) }
 var func (int, out int) quad = (y) => y * 4
 pub func main = (Init init) {
 	Console.write_line("\\{apply(quad, 3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("lambda inside a generic function (cloned per instantiation)", async () => {
-		await run(
-			"lambda_generic",
-			"20\n200\n",
-			`
+	run(
+		"lambda inside a generic function (cloned per instantiation)",
+		"lambda_generic",
+		"20\n200\n",
+		`
 struct Box<T> {
 	var T value
 }
@@ -181,8 +167,7 @@ pub func main = (Init init) {
 	Console.write_line("\\{twice(b)}")
 }
 `,
-		);
-	});
+	);
 
 	test("lambda with a mismatched parameter count is rejected", () => {
 		const input = `import System
@@ -203,31 +188,29 @@ describe("the keyword anonymous function form", () => {
 	// expression only — a block body requires the `func` keyword — and a
 	// self-typed BLOCK body must declare its return (`out T`); rejecting an
 	// undeclared one is correct, and the last tests pin that.
-	test("keyword form with a block body", async () => {
-		await run(
-			"lambda_func_keyword_block",
-			"12\n",
-			`
+	run(
+		"keyword form with a block body",
+		"lambda_func_keyword_block",
+		"12\n",
+		`
 func apply = (func (int, out int) f, int x, out int) { return f(x) }
 pub func main = (Init init) {
 	Console.write_line("\\{apply(func (int y, out int) { return y * 4 }, 3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("keyword form with an arrow expression body", async () => {
-		await run(
-			"lambda_func_keyword_arrow",
-			"12\n",
-			`
+	run(
+		"keyword form with an arrow expression body",
+		"lambda_func_keyword_arrow",
+		"12\n",
+		`
 func apply = (func (int, out int) f, int x, out int) { return f(x) }
 pub func main = (Init init) {
 	Console.write_line("\\{apply(func (int y) => y * 4, 3)}")
 }
 `,
-		);
-	});
+	);
 
 	test("an inline block without the arrow is rejected", () => {
 		// `(params) { body }` is not a lambda: block bodies require the
@@ -243,11 +226,11 @@ pub func main = (Init init) {
 		expect(parsed.errors.length).toBeGreaterThan(0);
 	});
 
-	test("keyword form captures an enclosing local", async () => {
-		await run(
-			"lambda_func_keyword_capture",
-			"30\n",
-			`
+	run(
+		"keyword form captures an enclosing local",
+		"lambda_func_keyword_capture",
+		"30\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 pub func main = (Init init) {
 	var int base = 10
@@ -258,8 +241,7 @@ pub func main = (Init init) {
 	Console.write_line("\\{apply(f)}")
 }
 `,
-		);
-	});
+	);
 
 	test("a keyword block body without a declared return is rejected", () => {
 		const input = `import System
@@ -404,62 +386,59 @@ describe("inline capturing lambda as a direct call argument", () => {
 	// inline CAPTURING lambda materializes and must reclaim them once the
 	// call returns. Audit on: a leak fails the test.
 
-	test("keyword block form, non-void return", async () => {
-		await run(
-			"lambda_arg_capture_block",
-			"30\n",
-			`
+	run(
+		"keyword block form, non-void return",
+		"lambda_arg_capture_block",
+		"30\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 pub func main = (Init init) {
 	var int base = 10
 	Console.write_line("\\{apply(func (out int) { return base * 3 })}")
 }
 `,
-		);
-	});
+	);
 
-	test("arrow form", async () => {
-		await run(
-			"lambda_arg_capture_arrow",
-			"30\n",
-			`
+	run(
+		"arrow form",
+		"lambda_arg_capture_arrow",
+		"30\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 pub func main = (Init init) {
 	var int base = 10
 	Console.write_line("\\{apply((out int) => base * 3)}")
 }
 `,
-		);
-	});
+	);
 
-	test("void-returning callee, string-capture env", async () => {
-		// SKIPPED (D3 endgame): the env now OWNS the captured string (strings
-		// move at bindings), but env disposal does not free the owned capture
-		// — every string-capturing lambda leaks 1 allocation (compiler gap,
-		// src/). Sources already migrated to the mv shapes; re-enable when
-		// env string disposal is fixed.
-		// The lambda returns a copy of its captured string (the env now OWNS
-		// the capture — strings move at bindings), so the only heap objects in
-		// play are the one-shot descriptor + env, the fresh return copy the
-		// call site must reclaim.
-		await run(
-			"lambda_arg_capture_void",
-			"a\n",
-			`
+	// SKIPPED (D3 endgame): the env now OWNS the captured string (strings
+	// move at bindings), but env disposal does not free the owned capture
+	// — every string-capturing lambda leaks 1 allocation (compiler gap,
+	// src/). Sources already migrated to the mv shapes; re-enable when
+	// env string disposal is fixed.
+	// The lambda returns a copy of its captured string (the env now OWNS
+	// the capture — strings move at bindings), so the only heap objects in
+	// play are the one-shot descriptor + env, the fresh return copy the
+	// call site must reclaim.
+	run(
+		"void-returning callee, string-capture env",
+		"lambda_arg_capture_void",
+		"a\n",
+		`
 func run_it = (func (out string) f) { Console.write_line(f()) }
 	pub func main = (Init init) {
 		var string tag = "a"
 		run_it(func (out string) { return tag.copy() })
 	}
 `,
-		);
-	});
+	);
 
-	test("capturing and capture-free args in one call, nested in an expression", async () => {
-		await run(
-			"lambda_arg_capture_mixed",
-			"46\n",
-			`
+	run(
+		"capturing and capture-free args in one call, nested in an expression",
+		"lambda_arg_capture_mixed",
+		"46\n",
+		`
 func apply = (func (out int) f, out int) { return f() }
 func use = (func (out int) f, int x, out int) { return f() + x }
 pub func main = (Init init) {
@@ -468,8 +447,7 @@ pub func main = (Init init) {
 	Console.write_line("\\{r}")
 }
 `,
-		);
-	});
+	);
 });
 
 describe("inline capturing lambda in method and trait-dispatch calls", () => {
@@ -478,11 +456,11 @@ describe("inline capturing lambda in method and trait-dispatch calls", () => {
 	// a METHOD call, a trait-dispatched call, or a func-typed FIELD call —
 	// the callee only borrows the parameter in every case.
 
-	test("method call, non-void return", async () => {
-		await run(
-			"lambda_arg_capture_method",
-			"31\n",
-			`
+	run(
+		"method call, non-void return",
+		"lambda_arg_capture_method",
+		"31\n",
+		`
 struct Runner {
 	var int n
 
@@ -495,23 +473,22 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.run(func (out int) { return base * 3 })}")
 }
 `,
-		);
-	});
+	);
 
-	test("method call returning a fresh heap string", async () => {
-		// SKIPPED (D3 endgame): the env now OWNS the captured string (strings
-		// move at bindings), but env disposal does not free the owned capture
-		// — every string-capturing lambda leaks 1 allocation (compiler gap,
-		// src/). Sources already migrated to the mv shapes; re-enable when
-		// env string disposal is fixed.
-		// The method returns a fat string pair in (x0, x1) on aarch64 — the
-		// descriptor disposal must preserve both halves. The lambda returns a
-		// copy of its captured string (the env now OWNS the capture — strings
-		// move at bindings), keeping the lambda's return a fresh heap string.
-		await run(
-			"lambda_arg_capture_method_string",
-			"a!\n",
-			`
+	// SKIPPED (D3 endgame): the env now OWNS the captured string (strings
+	// move at bindings), but env disposal does not free the owned capture
+	// — every string-capturing lambda leaks 1 allocation (compiler gap,
+	// src/). Sources already migrated to the mv shapes; re-enable when
+	// env string disposal is fixed.
+	// The method returns a fat string pair in (x0, x1) on aarch64 — the
+	// descriptor disposal must preserve both halves. The lambda returns a
+	// copy of its captured string (the env now OWNS the capture — strings
+	// move at bindings), keeping the lambda's return a fresh heap string.
+	run(
+		"method call returning a fresh heap string",
+		"lambda_arg_capture_method_string",
+		"a!\n",
+		`
 struct Shout {
 	func exclaim = (self, func (out string) f, out string) { return f() + "!" }
 }
@@ -523,14 +500,13 @@ pub func main = (Init init) {
 	Console.write_line(r)
 }
 `,
-		);
-	});
+	);
 
-	test("trait-dispatched call", async () => {
-		await run(
-			"lambda_arg_capture_trait",
-			"31\n",
-			`
+	run(
+		"trait-dispatched call",
+		"lambda_arg_capture_trait",
+		"31\n",
+		`
 trait Runner {
 	func run = (self, func (out int) f, out int)
 }
@@ -545,8 +521,7 @@ pub func main = (Init init) {
 	Console.write_line("\\{r.run(func (out int) { return base * 3 })}")
 }
 `,
-		);
-	});
+	);
 });
 
 describe("lambda_arg_borrow_result", () => {

@@ -4,23 +4,26 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
-import build_and_check_output from "./build_and_check_output";
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("array_copy");
 
 // `Array.copy()` on aarch64, C (audit leak-checked) and JS: a new heap array
 // with its own storage; string elements get their own bytes.
 
-async function run(name: string, program: string, expected: string): Promise<void> {
-	await build_and_check_output(`import System\n${program}`, name, expected, true, {
+function run(title: string, name: string, program: string, expected: string): void {
+	batch.test(title, `import System\n${program}`, name, expected, {
+		raw: true,
 		js: true,
 		audit: true,
 	});
 }
 
 describe("Array.copy", () => {
-	test("int and string copies are independent of the source", async () => {
-		await run(
-			"array_copy_values",
-			`
+	run(
+		"int and string copies are independent of the source",
+		"array_copy_values",
+		`
 pub func main = () {
 	const Array<int> a = Array.with(3, 4)
 	var b = a.copy()
@@ -39,14 +42,13 @@ pub func main = () {
 	Console.write_line("\\{empty.length}")
 }
 `,
-			"3 9 4\n3 zz 0\n0\n",
-		);
-	});
+		"3 9 4\n3 zz 0\n0\n",
+	);
 
-	test("a copy can seed or replace an owned field", async () => {
-		await run(
-			"array_copy_fields",
-			`
+	run(
+		"a copy can seed or replace an owned field",
+		"array_copy_fields",
+		`
 mv struct Holder {
 	var Array<string> names
 }
@@ -59,14 +61,13 @@ pub func main = () {
 	Console.write_line("\\{b.names.length} \\{loose.length} " + b.names.at_or(1, "?"))
 }
 `,
-			"2 2 x\n",
-		);
-	});
+		"2 2 x\n",
+	);
 
-	test("a struct's synthesized copy copies its Array<T> fields", async () => {
-		await run(
-			"array_copy_struct_copy",
-			`
+	run(
+		"a struct's synthesized copy copies its Array<T> fields",
+		"array_copy_struct_copy",
+		`
 mv struct Roster {
 	var Array<string> names
 	var Array<int> scores = Array.with(1, 2)
@@ -85,14 +86,13 @@ pub func main = () {
 	Console.write_line(a.names.at_or(0, "?") + b.names.at_or(0, "?") + " \\{a.scores.at_or(0, 0)} \\{b.scores.at_or(0, 0)} \\{b.scores.length} " + b.label)
 }
 `,
-			"xy 1 7 2 r\n",
-		);
-	});
+		"xy 1 7 2 r\n",
+	);
 
-	test("struct elements copy through their own copy()", async () => {
-		await run(
-			"array_copy_structs",
-			`
+	run(
+		"struct elements copy through their own copy()",
+		"array_copy_structs",
+		`
 mv struct Tag {
 	mv string s
 	var int n
@@ -107,14 +107,13 @@ pub func main = () {
 	}
 }
 `,
-			"azb 2 2\n",
-		);
-	});
+		"azb 2 2\n",
+	);
 
-	test("nested arrays copy every row", async () => {
-		await run(
-			"array_copy_nested",
-			`
+	run(
+		"nested arrays copy every row",
+		"array_copy_nested",
+		`
 mv struct Rec {
 	mv string name
 }
@@ -146,9 +145,8 @@ pub func main = () {
 	}
 }
 `,
-			"3 5 2 2\nefcd 2\n2 1\nbc\n",
-		);
-	});
+		"3 5 2 2\nefcd 2\n2 1\nbc\n",
+	);
 
 	test("elements with no copy story are rejected", () => {
 		const system = get_library(path.resolve("core"));
@@ -216,10 +214,10 @@ pub func main = () {
 		});
 	}
 
-	test("a struct's copy deep-copies nested array fields", async () => {
-		await run(
-			"array_copy_struct_deep_fields",
-			`
+	run(
+		"a struct's copy deep-copies nested array fields",
+		"array_copy_struct_deep_fields",
+		`
 mv struct Board {
 	var Array<Array<int>> rows
 	var Array<Array<string>> names
@@ -235,7 +233,6 @@ pub func main = () {
 	}
 }
 `,
-			"2 1 n\n",
-		);
-	});
+		"2 1 n\n",
+	);
 });
