@@ -11,7 +11,7 @@ import { C_SEMANTICS_FLAGS_STR } from "../../src/c_flags.ts";
 import { format_source, type FormatOptions } from "../../src/format.ts";
 import { apply_ownership_spellings } from "../../src/format_ownership.ts";
 import join from "../../src/join.ts";
-import { get_library } from "../../src/lib.ts";
+import { enable_library_scan_cache_for, get_library } from "../../src/lib.ts";
 import { find_project_root, strip_jsonc_comments } from "../../src/packages.ts";
 import parse from "../../src/parse.ts";
 import { parse_args, print_help, type Args } from "./args.ts";
@@ -24,6 +24,10 @@ import { runTests } from "./test.ts";
 import type Config from "./types/Config.ts";
 
 const SUPPORTED_EXTENSION = ".nm";
+
+// Keep the System library's file scans between runs (src/lib.ts): most of
+// a small program's library load is otherwise re-tokenizing it.
+enable_library_scan_cache_for(import.meta.url);
 
 type Mode = "check" | "build" | "run";
 

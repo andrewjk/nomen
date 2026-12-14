@@ -5,8 +5,12 @@ import path from "node:path";
 import build from "../src/build.ts";
 import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags.ts";
 import join from "../src/join.ts";
-import { get_library } from "../src/lib.ts";
+import { enable_library_scan_cache_for, get_library } from "../src/lib.ts";
 import parse from "../src/parse.ts";
+
+// As the CLI does: reuse the System library's file scans between runs, so
+// compile times here match `nomen build`'s.
+enable_library_scan_cache_for(import.meta.url);
 
 const input_file = process.argv[2];
 const output_file = process.argv[3];

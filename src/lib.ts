@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { strip_jsonc_comments } from "./packages.ts";
 import { embed_root_for } from "./parse.ts";
@@ -233,6 +236,8 @@ function build_type_map(
 	// so body-scanning a file that *calls* the function pulls in the file that
 	// *declares* it (free functions aren't tracked by name in the type map).
 	const func_to_type = new Map<string, string>();
+	const scans = new Map<string, FileScan>();
+	const cache = open_scan_cache(lib_dir);
 	for (const f of files) {
 		// The recorded per-file source must be the INLINED text (embeds
 		// resolved against the library's own package root) — resolve_linked_
@@ -240,13 +245,15 @@ function build_type_map(
 		// `#embed_file` here would resolve against the caller's CWD.
 		const source = file_texts?.get(f) ?? fs.readFileSync(f, "utf8");
 		file_sources.set(f, source);
-		const type_names = extract_type_names(source);
+		const scan = cache ? cache.get(source) : scan_file(source);
+		scans.set(f, scan);
+		const type_names = scan.type_names;
 		file_type_names.set(f, type_names);
 		for (const name of type_names) all_type_names.add(name);
 		const first_type = type_names[0];
-		const free_funcs = extract_free_func_names(source);
+		const free_funcs = scan.free_funcs;
 		file_free_funcs.set(f, free_funcs);
-		file_private_funcs.set(f, extract_private_func_names(source));
+		file_private_funcs.set(f, scan.private_funcs);
 		if (first_type) {
 			for (const fname of free_funcs) {
 				if (!func_to_type.has(fname)) func_to_type.set(fname, first_type);
@@ -268,42 +275,33 @@ function build_type_map(
 	const private_functions = new Map<string, LibraryType>();
 	for (const f of files) {
 		const source = file_sources.get(f)!;
-		const deps = extract_deps(source);
+		const scan = scans.get(f)!;
+		const deps = scan.explicit_deps.slice();
 		// Membership set mirroring `deps` (O(1) `includes` over a list that
 		// grows to dozens of entries across thousands of scanned tokens).
 		const dep_set = new Set(deps);
 		const type_names = file_type_names.get(f)!;
 		const free_funcs = file_free_funcs.get(f)!;
-		const tokens = tokenize(source);
-		for (let i = 0; i < tokens.length; i++) {
-			const token = tokens[i];
-			// The `T ! E` / `out ! E` result forms desugar to `Result` /
-			// `UnitResult` at parse time, so the source never names them —
-			// the same rule parse.ts applies to user programs.
-			if (
-				token.value === "!" &&
-				i > 0 &&
-				i < tokens.length - 1 &&
-				(/^\w+$/.test(tokens[i - 1].value) || tokens[i - 1].value === "]") &&
-				(/^\w+$/.test(tokens[i + 1].value) || tokens[i + 1].value === "[")
-			) {
-				const result = tokens[i - 1].value === "out" ? "UnitResult" : "Result";
+		for (const value of scan.tokens) {
+			// A `T ! E` / `out ! E` result form (see scan_file).
+			if (value === RESULT_MARK || value === UNIT_RESULT_MARK) {
+				const result = value === UNIT_RESULT_MARK ? "UnitResult" : "Result";
 				if (!dep_set.has(result) && all_type_names.has(result)) {
 					deps.push(result);
 					dep_set.add(result);
 				}
 				continue;
 			}
-			if (dep_set.has(token.value)) continue;
-			if (all_type_names.has(token.value)) {
-				deps.push(token.value);
-				dep_set.add(token.value);
+			if (dep_set.has(value)) continue;
+			if (all_type_names.has(value)) {
+				deps.push(value);
+				dep_set.add(value);
 				continue;
 			}
 			// A reference to a free function declared in another file: pull in
 			// a type from that file so its source (including the function) is
 			// inlined.
-			const dep_type = func_to_type.get(token.value);
+			const dep_type = func_to_type.get(value);
 			if (dep_type && !dep_set.has(dep_type)) {
 				deps.push(dep_type);
 				dep_set.add(dep_type);
@@ -312,6 +310,8 @@ function build_type_map(
 		const rel = path.relative(path.resolve(lib_dir, "System"), f);
 		const parts = rel.split(path.sep);
 		const namespace = parts.length > 1 ? parts[0] : undefined;
+		const owning = new Set(scan.owning);
+		const traits = new Set(scan.traits);
 		for (const name of type_names) {
 			types.set(name, {
 				name,
@@ -325,10 +325,8 @@ function build_type_map(
 				// monomorphized yet (declares_mv_shallow), so an
 				// unregistered `List<string>` element still classifies as
 				// owning from the template's declaration.
-				is_trait: new RegExp(`(^|\\n)(pub|internal) trait ${name}([\\s<{])`).test(source),
-				is_owning: new RegExp(
-					`(^|\\n)\\s*(pub\\s+)?mv\\s+(struct|enum|error)\\s+${name}([\\s<{])`,
-				).test(source),
+				is_trait: traits.has(name),
+				is_owning: owning.has(name),
 			});
 		}
 		// Index the file's free `pub func`s so user programs can pull the
@@ -377,7 +375,187 @@ function build_type_map(
 		}
 	}
 
+	cache?.save();
 	return { types, functions, private_functions };
+}
+
+/**
+ * What build_type_map reads from one library file's text: its declared
+ * names and the token values its dependency scan walks. A pure function of
+ * the text, so it can be cached across compiles (open_scan_cache).
+ */
+interface FileScan {
+	type_names: string[];
+	free_funcs: string[];
+	private_funcs: string[];
+	/** The type names declared `mv struct` / `mv enum` / `mv error`. */
+	owning: string[];
+	/** The type names declared `pub trait` / `internal trait`. */
+	traits: string[];
+	/** extract_deps(source). */
+	explicit_deps: string[];
+	/** The token values, each once, in first-seen order; a `T ! E` /
+	 *  `out ! E` result form is RESULT_MARK / UNIT_RESULT_MARK at its
+	 *  place. Walking these in order adds the same deps, in the same order,
+	 *  as walking every token (a repeat never adds anything). */
+	tokens: string[];
+}
+
+const RESULT_MARK = "\u0000Result";
+const UNIT_RESULT_MARK = "\u0000UnitResult";
+
+function scan_file(source: string): FileScan {
+	const tokens = tokenize(source);
+	const seen = new Set<string>();
+	const values: string[] = [];
+	const add = (v: string): void => {
+		if (seen.has(v)) return;
+		seen.add(v);
+		values.push(v);
+	};
+	for (let i = 0; i < tokens.length; i++) {
+		const value = tokens[i].value;
+		// The `T ! E` / `out ! E` result forms desugar to `Result` /
+		// `UnitResult` at parse time, so the source never names them —
+		// the same rule parse.ts applies to user programs.
+		if (
+			value === "!" &&
+			i > 0 &&
+			i < tokens.length - 1 &&
+			(/^\w+$/.test(tokens[i - 1].value) || tokens[i - 1].value === "]") &&
+			(/^\w+$/.test(tokens[i + 1].value) || tokens[i + 1].value === "[")
+		) {
+			add(tokens[i - 1].value === "out" ? UNIT_RESULT_MARK : RESULT_MARK);
+			continue;
+		}
+		add(value);
+	}
+	return {
+		type_names: extract_type_names(source),
+		free_funcs: extract_free_func_names(source),
+		private_funcs: extract_private_func_names(source),
+		owning: [...owning_type_names(source)],
+		traits: [...trait_names(source)],
+		explicit_deps: extract_deps(source),
+		tokens: values,
+	};
+}
+
+/** The identity of the running compiler for the on-disk scan cache, or
+ *  undefined when the cache is off (the default). */
+let scan_cache_identity: string | undefined;
+
+/**
+ * Keep library file scans on disk between compiles (in the OS temp dir).
+ * A compile that loads the library once (the CLI, the bench runner) spends
+ * most of its library load tokenizing ~170 files whose scan is the same
+ * every time. `identity` must change whenever the compiler does (the CLI
+ * passes its own file's size and mtime): a scan is reused only when both
+ * the identity and the file's text hash match. Off unless enabled, so
+ * tests and long-running hosts (the LSP keeps the library in memory) never
+ * read a scan an older compiler wrote. `undefined` turns it off again.
+ */
+export function enable_library_scan_cache(identity: string | undefined): void {
+	scan_cache_identity = identity;
+}
+
+/**
+ * enable_library_scan_cache for a compiler running from the bundle at
+ * `module_url` (its `import.meta.url`): the bundle's path, size and mtime
+ * are the identity, so a rebuilt or reinstalled compiler starts afresh.
+ * Running from source (`tsx src/index.ts`) leaves the cache off: a source
+ * file's mtime doesn't change when the tokenizer it imports does.
+ */
+export function enable_library_scan_cache_for(module_url: string): void {
+	try {
+		const file = fileURLToPath(module_url);
+		if (!file.endsWith(".mjs") && !file.endsWith(".js") && !file.endsWith(".cjs")) return;
+		const st = fs.statSync(file);
+		enable_library_scan_cache(`${file}:${st.size}:${st.mtimeMs}`);
+	} catch {
+		// Not a file URL: leave the cache off.
+	}
+}
+
+const SCAN_CACHE_VERSION = 1;
+
+interface ScanCache {
+	/** The scan of `source`, from the cache or fresh. */
+	get(source: string): FileScan;
+	/** Write the cache back if any scan was fresh. */
+	save(): void;
+}
+
+function open_scan_cache(lib_dir: string): ScanCache | undefined {
+	const identity = scan_cache_identity;
+	if (identity === undefined) return undefined;
+	const sha1 = (text: string): string => createHash("sha1").update(text).digest("hex");
+	const file = path.join(os.tmpdir(), "nomen-cache", `lib-${sha1(path.resolve(lib_dir))}.json`);
+	let stored: Record<string, FileScan> = {};
+	try {
+		const data = JSON.parse(fs.readFileSync(file, "utf8")) as {
+			version?: number;
+			identity?: string;
+			scans?: Record<string, FileScan>;
+		};
+		if (data.version === SCAN_CACHE_VERSION && data.identity === identity && data.scans) {
+			stored = data.scans;
+		}
+	} catch {
+		// No cache yet, or unreadable: scan everything.
+	}
+	// Only this load's files are written back, so the file never grows.
+	const used: Record<string, FileScan> = {};
+	let fresh = false;
+	return {
+		get(source: string): FileScan {
+			const key = sha1(source);
+			let scan = stored[key];
+			if (!scan) {
+				scan = scan_file(source);
+				fresh = true;
+			}
+			used[key] = scan;
+			return scan;
+		},
+		save(): void {
+			if (!fresh && Object.keys(used).length === Object.keys(stored).length) return;
+			try {
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				// Write then rename: a concurrent compile reads the old file
+				// or the new one, never half of one.
+				const tmp = `${file}.${process.pid}.tmp`;
+				fs.writeFileSync(
+					tmp,
+					JSON.stringify({ version: SCAN_CACHE_VERSION, identity, scans: used }),
+				);
+				fs.renameSync(tmp, file);
+			} catch {
+				// A read-only temp dir only costs the next compile its scan.
+			}
+		},
+	};
+}
+
+/** The names a file declares as `mv struct` / `mv enum` / `mv error`
+ *  (optionally `pub`, at the start of a line), in one scan: a regex per
+ *  type over its whole file was most of the library load's own time. */
+function owning_type_names(source: string): Set<string> {
+	const out = new Set<string>();
+	for (const m of source.matchAll(
+		/(?:^|\n)\s*(?:pub\s+)?mv\s+(?:struct|enum|error)\s+(\w+)(?=[\s<{])/g,
+	)) {
+		out.add(m[1]);
+	}
+	return out;
+}
+
+/** The names a file declares as `pub trait` / `internal trait` at the start
+ *  of a line, in one scan (as owning_type_names). */
+function trait_names(source: string): Set<string> {
+	const out = new Set<string>();
+	for (const m of source.matchAll(/(?:^|\n)(?:pub|internal) trait (\w+)(?=[\s<{])/g)) out.add(m[1]);
+	return out;
 }
 
 export function resolve_types(needed: Set<string>, types: Map<string, LibraryType>): string {
