@@ -79,6 +79,11 @@ import {
 	type_owns_heap,
 } from "./utils/ownership.ts";
 import {
+	ensure_unit_result_fallthrough,
+	relift_mono_result_returns,
+	stamp_mono_enum_case_access,
+} from "./utils/relift_mono_returns.ts";
+import {
 	matches_qualifier,
 	declared_type_candidates,
 	nearest,
@@ -1114,8 +1119,15 @@ export function monomorphize(
 	// from the fully-substituted signatures. Idempotent: every annotation is
 	// either guarded or a pure overwrite with the same value.
 	for (const cloned of cloned_methods) {
+		stamp_mono_enum_case_access(cloned.statements, status);
 		rederive_access_func_annotations(cloned.statements, status);
 		infer_mono_local_types([...cloned.statements, ...((cloned.allocations ?? []) as BaseNode[])]);
+		// `T ! E` returns lift into the concrete Result (the clone kept the
+		// template's generic or unlifted spelling — relift_mono_returns.ts).
+		if (cloned.returns_result) {
+			ensure_unit_result_fallthrough(cloned);
+			relift_mono_result_returns(cloned.statements, cloned.return_type, status);
+		}
 	}
 
 	const init_return_type = new Type(generic_struct.name);
@@ -1610,20 +1622,6 @@ function retype_field_chain_in_node(
 	seen.add(node);
 	const any_node = node as any;
 
-	// Re-stamp a field access whose base chain resolves to a concrete struct
-	// (self, or an inner chain already re-typed by this pass).
-	if (node.node_type === "access" && any_node.access?.node_type === "access_field") {
-		const base = chain_base_type(any_node.target, mono_struct, structs);
-		if (base?.name) {
-			const base_struct = structs.find((s) => s.name === base.name && !s.is_generic);
-			const field = base_struct?.fields.find((f) => f.name === any_node.access.name);
-			const current: Type | undefined = any_node.access.type;
-			if (field?.type?.name && (!current?.name || current.name !== field.type.name)) {
-				any_node.access.type = clone_field_type(field.type);
-			}
-		}
-	}
-
 	if (any_node.statements && Array.isArray(any_node.statements)) {
 		for (const child of any_node.statements) {
 			if (child && typeof child === "object" && "node_type" in child) {
@@ -1671,6 +1669,20 @@ function retype_field_chain_in_node(
 	if (any_node.list?.node_type) {
 		retype_field_chain_in_node(any_node.list, mono_struct, structs, seen);
 	}
+
+	// Re-stamp a field access whose base chain resolves to a concrete struct
+	// (self, or an inner chain). After the children, so a nested chain
+	// (`self.items.length`) reads its inner segment's re-stamped type.
+	if (node.node_type === "access" && any_node.access?.node_type === "access_field") {
+		const base = chain_base_type(any_node.target, mono_struct, structs);
+		if (base?.name) {
+			const field_type = chain_field_type(base, any_node.access.name, structs);
+			const current: Type | undefined = any_node.access.type;
+			if (field_type?.name && (!current?.name || current.name !== field_type.name)) {
+				any_node.access.type = clone_field_type(field_type);
+			}
+		}
+	}
 }
 
 /**
@@ -1696,14 +1708,50 @@ function chain_base_type(
 		const base = chain_base_type(any_node.target, mono_struct, structs);
 		if (!base?.name) return undefined;
 		if (any_node.access?.node_type === "access_field") {
-			const struct = structs.find((s) => s.name === base.name && !s.is_generic);
-			const field = struct?.fields.find((f) => f.name === any_node.access.name);
-			return field?.type?.name ? field.type : undefined;
+			const field_type = chain_field_type(base, any_node.access.name, structs);
+			return field_type?.name ? field_type : undefined;
 		}
 		if (any_node.access?.type?.name) return any_node.access.type;
 		return undefined;
 	}
 	return undefined;
+}
+
+/** A field's type, or — for a field whose type is inferred from a literal
+ *  default (`var length = 0`) on a struct not yet checked — the literal's. */
+function declared_field_type(field: DeclarationNode): Type | undefined {
+	if (field.type?.name) return field.type;
+	const value = field.value as ValueNode | undefined;
+	if (value?.node_type !== "value") return undefined;
+	const literal = literal_type(value.value);
+	return literal?.name ? new Type(literal.name) : undefined;
+}
+
+/**
+ * The type of field `name` on a chain segment of type `t`: from the emitted
+ * struct, or its mono for an instantiated generic (`List<int>` →
+ * `List_int`). A mono not materialized yet (this clone is built before it)
+ * reads the generic template's field, its type params substituted from
+ * `t`'s type args.
+ */
+function chain_field_type(t: Type, name: string, structs: StructNode[]): Type | undefined {
+	const mono = t.type_args?.length ? mono_type_name(t) : t.name;
+	const concrete = structs.find((s) => (s.name === mono || s.name === t.name) && !s.is_generic);
+	if (concrete) {
+		const field = concrete.fields.find((f) => f.name === name);
+		return field && declared_field_type(field);
+	}
+	if (!t.type_args?.length) return undefined;
+	const generic = structs.find((s) => s.name === t.name && s.is_generic);
+	const field = generic?.fields.find((f) => f.name === name);
+	const field_type = field && declared_field_type(field);
+	if (!generic || !field_type?.name) return undefined;
+	const i = generic.type_params.indexOf(field_type.name);
+	if (i >= 0) return t.type_args[i];
+	// A field typed by the type params in a nested position stays unknown.
+	const mentions_param = (x: Type): boolean =>
+		generic.type_params.includes(x.name) || !!x.type_args?.some(mentions_param);
+	return mentions_param(field_type) ? undefined : field_type;
 }
 
 function clone_field_type(t: Type): Type {

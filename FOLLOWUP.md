@@ -1111,26 +1111,6 @@ would let `Map.add`'s hit path inline into hot loops: C inlines it into
 `count_all` and runs knucleotide at ~25 instructions per window against
 aarch64's ~50 with the call.
 
-## Generic struct methods: `T ! E` returns
-
-A generic STRUCT's method (`Channel<T>.receive`) is specialized from its
-unchecked body (`monomorphize` in `check_function_call_node.ts` clones the
-template before the struct's own file is checked) and the clone is never
-re-checked — only the re-derive passes run over it. So in such a body:
-
-- a bare `return .closed` / `return value` doesn't lift (the generic check
-  lifts the template, but the clone was taken first): `.closed` reaches the
-  backends raw (aarch64 emits `adr x0, .closed`);
-- an inferred local from a call (`const node = self.take()`) loses its
-  type on the C specialization.
-
-`Channel.receive` spells its returns out (`Result<T, ChannelError>.fail(…)`,
-a non-generic `channel_error` helper, `const uint64 node`). Generic FREE
-functions are checked per specialization and lift normally, as do
-non-generic bodies. Fix direction: a `T ! E` return re-derive pass over
-mono method clones (wrap a shorthand error case in the fail ctor, a
-success-typed value in the ok ctor), or check the clone.
-
 ## A '!!' fallback's hoisted temps are evaluated eagerly
 
 Arguments hoisted out of a `!!` fallback (`r !! make([1, 2])`, or the

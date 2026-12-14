@@ -588,3 +588,126 @@ pub func main = () {
 		{ raw: true, js: true },
 	);
 });
+
+// A generic STRUCT's method is specialized from a clone that is never
+// re-checked. Its `T ! E` returns kept the template's spelling — the
+// generic `Result_ok(v)` / an unresolved `.fail(.empty)` when the template
+// was checked first, or a bare `return .empty` when the struct is declared
+// below its first use — which C rejected and aarch64 assembled as
+// `adr x0, .empty`. The clone's returns now lift into the concrete Result,
+// along with an inferred local over a field chain (`self.items.length`), an
+// `Enum.case(args)` local, and a unit result's implicit success.
+describe("generic struct methods with T ! E returns", () => {
+	batch.test(
+		"returns lift when the struct is declared first",
+		`
+import System
+
+error BoxError {
+	case empty
+	case full
+}
+
+mv struct Holder<T> {
+	var List<T> items = List<T>()
+	pub func take = (self, out int) {
+		return self.items.length
+	}
+	pub func first = (self, out T ! BoxError) {
+		if self.items.length == 0 {
+			return .empty
+		}
+		const n = self.take()
+		if n > 5 {
+			return .full
+		}
+		return self.items.at_or_panic(0)
+	}
+}
+
+pub func main = () {
+	var h = Holder<int>()
+	const a = h.first() !! -1
+	h.items.push(42)
+	const b = h.first() !! -1
+	var s = Holder<string>()
+	s.items.push("hi")
+	const c = s.first() !! "none"
+	Console.write("\\{a} \\{b} \\{c}\\n")
+}
+`,
+		"generic_method_result_checked",
+		"-1 42 hi",
+		{ raw: true },
+	);
+	batch.test(
+		"returns lift when the struct is declared after its use",
+		`
+import System
+
+pub func main = () {
+	var h = Holder<string>()
+	const a = h.first() !! "none"
+	h.items.push("x")
+	const b = h.first() !! "none"
+	const c = h.check(0) !! "bad"
+	const d = h.check(3) !! "bad"
+	var u = "ok"
+	match h.must(1) {
+		case .ok { u = "ok" }
+		case .fail(err) { u = "fail" }
+	}
+	var e = "?"
+	match h.code(2) {
+		case .ok(v) { e = v.copy() }
+		case .fail(err) {
+			match err {
+				case .empty { e = "empty" }
+				case .full { e = "full" }
+				case .code(n) { e = "code \\{n}" }
+			}
+		}
+	}
+	Console.write("\\{a} \\{b} \\{c} \\{d} \\{u} \\{e}\\n")
+}
+
+error BoxError {
+	case empty
+	case full
+	case code(int n)
+}
+
+mv struct Holder<T> {
+	var List<T> items = List<T>()
+	pub func first = (self, out T ! BoxError) {
+		if self.items.length == 0 {
+			return .empty
+		}
+		const n = self.items.length
+		if n > 5 {
+			return .full
+		}
+		return self.items.at_or_panic(0)
+	}
+	pub func check = (self, int i, out string ! BoxError) {
+		if i > 2 {
+			return .code(i)
+		}
+		return "fine"
+	}
+	pub func must = (self, int i, out ! BoxError) {
+		if i > 0 {
+			return .full
+		}
+	}
+	pub func code = (self, int i, out string ! BoxError) {
+		const err = BoxError.code(i)
+		return err
+	}
+}
+`,
+		"generic_method_result_unchecked",
+		"none x fine bad fail code 2",
+		{ raw: true },
+	);
+});
