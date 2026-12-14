@@ -140,6 +140,10 @@ export function function_end(
 	let prev = "";
 	let computed = false;
 	while (end < hard_end && first_of(lines[end]).startsWith(".p2align")) {
+		// A frame-record push opens the next function: no need to read the
+		// code so far (the common case, so checked first).
+		const next_end = next_boundary(lines, end + 1, hard_end);
+		if (opens_framed_entry(lines, end, next_end)) break;
 		// The names the function's code so far mentions, tail jumps aside.
 		for (let i = scanned; i < end; i++) {
 			for (const part of lines[i].split("\n")) {
@@ -154,8 +158,6 @@ export function function_end(
 			}
 		}
 		scanned = end;
-		const next_end = next_boundary(lines, end + 1, hard_end);
-		if (opens_framed_entry(lines, end, next_end)) break;
 		let entered = computed || falls_into(lines, start, end);
 		for (let i = end + 1; i < next_end && !entered; i++) {
 			for (const part of lines[i].split("\n")) {
