@@ -865,28 +865,30 @@ const uint64 total = count
 			]);
 		});
 
-		test("mixed-sign comparison with an explicit as", () => {
+		test("mixed-sign comparisons compare values in either order", () => {
 			const input = `
 func in_range = (int i, uint64 size, out bool) {
-    return i >= 0 && (i as uint64) < size
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("mixed-sign comparisons are errors in either order", () => {
-			const input = `
-func in_range = (int i, uint64 size, out bool) {
-    return i < size
+    return i >= 0 && i < size
 }
 
 func past_end = (uint64 size, int i, out bool) {
     return size <= i
 }
 `;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("a mixed-sign comparison of two calls is an error", () => {
+			const input = `
+func id = (int x, out int) => x
+func size = (out uint64) => 10
+
+func check = (out bool) {
+    return id(-1) < size()
+}
+`;
 			expect(compile_module(input).map((e) => e.message)).toEqual([
-				"Type mismatch in operation: cannot implicitly convert unsigned uint64 to signed int (it may not fit); use 'as int'",
-				"Type mismatch in operation: cannot implicitly convert signed int to unsigned uint64; use 'as uint64'",
+				"Comparing a signed int with an unsigned uint64: bind one side to a variable first, or use 'as'",
 			]);
 		});
 

@@ -55,9 +55,10 @@ no initializer, or on a `pub` API where the type is the contract.
 ### Signed never converts to unsigned implicitly
 
 A signed value (`int`, `int32`, …) needs `as` to become unsigned, in
-assignments, arguments, returns and operator operands alike — including
-comparisons (`i < size` with `int i` and `uint64 size` is an error; write
-`(i as uint64) < size` after checking `i >= 0`). Literals and all-literal
+assignments, arguments, returns and arithmetic/bitwise operands alike.
+Comparisons are the exception: `i < size` with `int i` and `uint64 size`
+compares the values (a negative `i` is below every size), no `as` needed —
+unless both sides are calls, which needs a variable or an `as`. Literals and all-literal
 constant expressions (`1 << 40`, `4294967295 - 1000`) convert wherever their
 value fits. `var n = 0` is an `int`: declare `var uint64 n = 0` for an
 unsigned counter. A shift count may be any integer type.

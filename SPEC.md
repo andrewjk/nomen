@@ -4244,8 +4244,10 @@ const cat = dog as Cat
 Automatic widening is allowed without `as` — the rules are exactly
 [Type-to-Type Coercion](#type-to-type-coercion) (larger or same-size type of
 the same signedness, unsigned to signed if the target is larger, signed never
-to unsigned, and constants wherever their value fits). That includes operator
-operands: `uint < int` and `int < uint` both need an `as`.
+to unsigned, and constants wherever their value fits). That includes the
+operands of arithmetic and bitwise operators: `uint + int` needs an `as`.
+Comparisons are the exception: a signed and an unsigned operand compare by
+value (see [Mixed-Sign Comparisons](#mixed-sign-comparisons)).
 
 ### String Operations
 
@@ -4743,7 +4745,8 @@ Rules:
 The rules apply wherever a value meets a type: declarations, assignments,
 arguments and returns, and the operands of the arithmetic, bitwise and
 comparison operators (the right operand converts to the left operand's type;
-an integer constant on the left adapts to the right operand's type).
+an integer constant on the left adapts to the right operand's type). A
+comparison of a signed with an unsigned value is the one exception, below.
 
 ```
 func add_count = (uint64 total, int count, out uint64) {
@@ -4774,26 +4777,38 @@ unsigned: `var uint64 n = 0`.
 
 #### Mixed-Sign Comparisons
 
-A comparison between a signed and an unsigned operand is an error in either
-order. In C, `-1 < 0u` is false, because the `-1` silently converts to the
-largest unsigned value. Nomen makes the conversion explicit, so the code says
-what it means:
+A comparison between a signed and an unsigned operand compares their values,
+in either order: a negative value is below every unsigned value. In C, `-1 <
+0u` is false, because the `-1` silently converts to the largest unsigned
+value; in Nomen it is true, with no cast:
 
 ```
 func in_range = (int i, uint64 size, out bool) {
-    return i >= 0 && (i as uint64) < size
-}
-```
-
-```
-func in_range = (int i, uint64 size, out bool) {
-    return i < size        // Error: unsigned uint64 into signed int
+    return i >= 0 && i < size
 }
 
 func past_end = (uint64 size, int i, out bool) {
-    return size <= i       // Error: signed int into unsigned uint64
+    return size <= i
 }
 ```
+
+The compiler reads one of the operands twice to get this right when the
+unsigned operand is a 64-bit `uint` or `uint64`, so one side must be free of
+calls (a variable, a field, or arithmetic on them). Comparing two call results
+is an error that asks for a variable or an `as`:
+
+```
+func id = (int x, out int) => x
+func size = (out uint64) => 10
+
+func check = (out bool) {
+    return id(-1) < size()   // Error: bind one side to a variable first, or use 'as'
+}
+```
+
+A constant on either side still converts by the coercion rules above, so
+`size < -1` is an error (a negative constant never fits an unsigned type),
+not a comparison that is always false.
 
 #### Shift Counts
 

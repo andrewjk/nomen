@@ -16,6 +16,8 @@ import AccessNode from "../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
+import CastNode from "../nodes/CastNode.ts";
+import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -23,7 +25,7 @@ import type GroupedNode from "../nodes/GroupedNode.ts";
 import IfElseNode from "../nodes/IfElseNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
-import OperationNode from "../nodes/OperationNode.ts";
+import OperationNode, { type Operator } from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { is_early_exit_op } from "../parse/utils/lower_early_exits.ts";
@@ -709,6 +711,9 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		);
 		return false;
 	}
+
+	const mixed = rewrite_mixed_sign_comparison(op, left_type, right_type, status);
+	if (mixed !== undefined) return mixed;
 
 	if (is_shift && is_int_type(left_type.name) && !left_type.is_array) {
 		// A shift count may be any integer type, signed or unsigned: it is
@@ -1752,4 +1757,139 @@ function mask_shift_count(op: OperationNode, left_type: Type, right_type: Type):
 		new ValueNode(op.right_value.start, String(mask)),
 		count_type,
 	);
+}
+
+/**
+ * A comparison between a signed and an unsigned integer compares the VALUES
+ * (SPEC, Mixed-Sign Comparisons): `-1 < size` is true, where C's conversion
+ * makes it false. Rewritten here, once for every backend, into comparisons
+ * that each backend already lowers exactly:
+ *
+ * - An 8-, 16- or 32-bit unsigned operand fits in `int`: both sides compare
+ *   as `int`.
+ * - Against `uint`/`uint64`, a side-effect-free signed operand S compares as
+ *   the unsigned type, and a sign test settles the negative case:
+ *   `S < u` is `(S as uint64) < u || S < 0`.
+ * - Otherwise a side-effect-free unsigned operand U is clamped to `int`
+ *   (`e = min(U, int max)`, computed branch-free) and the comparison is
+ *   signed, with a range test for the U above `int`'s range:
+ *   `s < U` is `s < e || U > int max`.
+ *
+ * Each operand is evaluated in its written order, and the one that is read
+ * twice has no side effects. Returns undefined when the operands aren't a
+ * mixed-sign integer pair (or a constant decides it the ordinary way).
+ */
+function rewrite_mixed_sign_comparison(
+	op: OperationNode,
+	left_type: Type,
+	right_type: Type,
+	status: CheckStatus,
+): boolean | undefined {
+	if (!["<", "<=", ">", ">=", "==", "!="].includes(op.op)) return undefined;
+	const plain = (t: Type) => !t.is_array && !t.is_nullable && is_int_type(t.name);
+	if (!plain(left_type) || !plain(right_type)) return undefined;
+	const left_info = get_built_in_type(left_type.name)!;
+	const right_info = get_built_in_type(right_type.name)!;
+	if ((left_info.signed === false) === (right_info.signed === false)) return undefined;
+	// A literal or constant converts (or fails to) by the coercion rules.
+	const constant = (n: BaseNode) => {
+		let inner = n;
+		while (inner.node_type === "grouped") inner = (inner as GroupedNode).value;
+		return (
+			(inner.node_type === "value" && is_int_literal((inner as ValueNode).value)) ||
+			is_folded_constant_expression(n, status)
+		);
+	};
+	if (constant(op.left_value) || constant(op.right_value)) return undefined;
+
+	const signed_left = left_info.signed !== false;
+	const unsigned_info = signed_left ? right_info : left_info;
+	const unsigned_type = signed_left ? right_type : left_type;
+	const at = op.start;
+	const cast = (n: BaseNode, name: string) => new CastNode(at, n, new Type(name));
+	const lit = (v: string) => new ValueNode(at, v);
+	const bin = (o: Operator, a: BaseNode, b: BaseNode) => new OperationNode(at, o, a, b);
+
+	let rewritten: BaseNode;
+	if ((unsigned_info.bits ?? 64) < 64) {
+		rewritten = bin(op.op, cast(op.left_value, "int"), cast(op.right_value, "int"));
+	} else {
+		const s = signed_left ? op.left_value : op.right_value;
+		const u = signed_left ? op.right_value : op.left_value;
+		// Whether the comparison holds when the signed operand is negative
+		// (it is then below every unsigned value).
+		const holds_when_negative =
+			op.op === "!=" ||
+			(signed_left ? op.op === "<" || op.op === "<=" : op.op === ">" || op.op === ">=");
+		if (is_pure_operand(s)) {
+			const as_unsigned = cast(s, unsigned_type.name);
+			const cmp = signed_left ? bin(op.op, as_unsigned, u) : bin(op.op, u, as_unsigned);
+			rewritten = holds_when_negative
+				? bin("||", cmp, bin("<", clone_node(s), lit("0")))
+				: bin("&&", cmp, bin(">=", clone_node(s), lit("0")));
+		} else if (is_pure_operand(u)) {
+			const MAX = "9223372036854775807";
+			const y = () => cast(clone_node(u), "int");
+			// e = U clamped to int max: y if y >= 0, else MAX (y ^ ((y ^ MAX) & (y >> 63))).
+			const e = bin(
+				"^",
+				cast(u, "int"),
+				bin("&", bin("^", y(), lit(MAX)), bin(">>", y(), lit("63"))),
+			);
+			const cmp = signed_left ? bin(op.op, s, e) : bin(op.op, e, s);
+			// Above int's range, U is greater than every signed value: the clamped
+			// comparison is right except where e == s, which only `==` and the
+			// strict "U greater" tests can see.
+			const u_greater = signed_left
+				? op.op === "<" || op.op === "!="
+				: op.op === ">" || op.op === "!=";
+			const u_not_greater = signed_left
+				? op.op === ">=" || op.op === "=="
+				: op.op === "<=" || op.op === "==";
+			const above = () => cast(clone_node(u), unsigned_type.name);
+			rewritten = u_greater
+				? bin("||", cmp, bin(">", above(), lit(MAX)))
+				: u_not_greater
+					? bin("&&", cmp, bin("<=", above(), lit(MAX)))
+					: cmp;
+		} else {
+			add_error(
+				status,
+				`Comparing a signed ${type_name(signed_left ? left_type : right_type)} with an unsigned ${type_name(unsigned_type)}: bind one side to a variable first, or use 'as'`,
+				op.start,
+			);
+			return false;
+		}
+	}
+	replace_node(op, rewritten);
+	return check_node(op, status);
+}
+
+/** An operand that can be read twice: no calls, no side effects. */
+function is_pure_operand(node: BaseNode): boolean {
+	switch (node.node_type) {
+		case "grouped":
+			return is_pure_operand((node as GroupedNode).value);
+		case "value":
+			return true;
+		case "access": {
+			const access = node as AccessNode;
+			return access.access.node_type === "access_field" && is_pure_operand(access.target);
+		}
+		case "cast": {
+			const cast = node as CastNode;
+			return !cast.operator_func && is_pure_operand(cast.value);
+		}
+		case "op": {
+			const o = node as OperationNode;
+			if (o.operator_func) return false;
+			if (o.op === "u-" || o.op === "!") return is_pure_operand(o.left_value);
+			return (
+				["+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"].includes(o.op) &&
+				is_pure_operand(o.left_value) &&
+				is_pure_operand(o.right_value)
+			);
+		}
+	}
+	return false;
 }
