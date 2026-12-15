@@ -65,6 +65,7 @@ import { shrink_wrap_lines } from "./build_aarch64/asm_shrink_wrap.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
 import { keep_slots_in_scratch_lines } from "./build_aarch64/asm_slot_scratch.ts";
+import { forward_fp_reloads_lines } from "./build_aarch64/asm_spill_forward.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
@@ -1107,6 +1108,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(element_promote_lines);
 		step(narrow_dead_upper_lines);
 		step(forward_zero_stores_lines);
+		step(forward_fp_reloads_lines);
 		step(drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no
 		// x29- or sp-relative access left) drops its `sub`/`add sp` (see
