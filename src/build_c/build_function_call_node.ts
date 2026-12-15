@@ -424,21 +424,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			continue;
 		}
 		if (i === variadic_idx && node.params[i].node_type === "array") {
-			const arr = node.params[i] as ArrayValuesNode;
-			status.code += `${arr.values.length}, (${c_type(mono_type_name(arr.type))}[]){`;
-			for (let j = 0; j < arr.values.length; j++) {
-				if (j > 0) status.code += ", ";
-				// A `mv` element hands its ownership to the callee (as in an
-				// array literal): the donor's scope-exit reclaim must skip it.
-				const value = arr.values[j];
-				const donor_flag =
-					value.node_type === "value" && (value as ValueNode).is_moved
-						? status.c_mv_owns_flags?.get((value as ValueNode).value)
-						: undefined;
-				if (donor_flag) (status.pending_mv_owns_sets ??= []).push(`${donor_flag} = 1;`);
-				build_node(value, status);
-			}
-			status.code += "}";
+			emit_value_pack_c(node.params[i] as ArrayValuesNode, status);
 			continue;
 		}
 
@@ -1356,6 +1342,48 @@ export function emit_nullable_arg_flag(arg: BaseNode, status: BuildStatus) {
  * a call-scoped compound-literal temp); a `mv` pack heap-boxes every value
  * struct, and the callee destroys and frees each element at exit.
  */
+/**
+ * A variadic pack of plain values or structs: `(len, (T[]){ ... })`. A `mv`
+ * element hands its ownership to the callee (as in an array literal): the
+ * donor's scope-exit reclaim must skip it.
+ */
+function emit_value_pack_c(arr: ArrayValuesNode, status: BuildStatus): void {
+	status.code += `${arr.values.length}, (${c_type(mono_type_name(arr.type))}[]){`;
+	for (let j = 0; j < arr.values.length; j++) {
+		if (j > 0) status.code += ", ";
+		const value = arr.values[j];
+		const donor_flag =
+			value.node_type === "value" && (value as ValueNode).is_moved
+				? status.c_mv_owns_flags?.get((value as ValueNode).value)
+				: undefined;
+		if (donor_flag) (status.pending_mv_owns_sets ??= []).push(`${donor_flag} = 1;`);
+		build_node(value, status);
+	}
+	status.code += "}";
+}
+
+/**
+ * The variadic pack argument of a call, when `index` is it: emits the
+ * `(len, elements)` pair and returns true. Shared by free and method calls.
+ */
+export function emit_variadic_pack_c(
+	node: FunctionCallNode,
+	index: number,
+	status: BuildStatus,
+): boolean {
+	if (!node.variadic_param_name) return false;
+	const arg = node.params[index];
+	if (arg?.node_type !== "array") return false;
+	if (node.params.findIndex((p) => p.node_type === "array") !== index) return false;
+	const arr = arg as ArrayValuesNode;
+	if (status.traits.some((t) => t.name === arr.type?.name)) {
+		emit_trait_pack_c(node, arr, index, status);
+	} else {
+		emit_value_pack_c(arr, status);
+	}
+	return true;
+}
+
 function emit_trait_pack_c(
 	node: FunctionCallNode,
 	arr: ArrayValuesNode,

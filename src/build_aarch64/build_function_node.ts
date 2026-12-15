@@ -1633,43 +1633,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				emit_asm(status, `beq ${keep_prefix}_${name}\n`);
 			}
 			if (info.variadic_elem || info.variadic_trait) {
-				const elem = info.variadic_elem;
-				const size = elem ? get_struct_size(elem.name, status) : 8;
-				const idx_slot = allocate_stack_space(status, 8);
-				const cur_slot = allocate_stack_space(status, 8);
-				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
-				emit_asm(status, `str xzr, [x29, #${idx_slot}]\n`);
-				emit_asm(status, `.Lvdestroy_top_${id}:\n`);
-				emit_asm(status, `ldr x9, [x29, #${idx_slot}]\n`);
-				emit_asm(status, `ldr x10, [x29, #${info.len_offset}]\n`);
-				emit_asm(status, `cmp x9, x10\n`);
-				emit_asm(status, `b.ge .Lvdestroy_end_${id}\n`);
-				emit_asm(status, `ldr x10, [x29, #${info.offset}]\n`);
-				emit_asm(status, `mov x11, #${size}\n`);
-				emit_asm(status, `madd x10, x9, x11, x10\n`);
-				emit_asm(status, `str x10, [x29, #${cur_slot}]\n`);
-				if (elem) {
-					emit_destroy_for_array_elem(
-						status,
-						elem,
-						() => emit_asm(status, `ldr x0, [x29, #${cur_slot}]\n`),
-						0,
-					);
-				} else {
-					// The slot holds the element's box pointer: destroy through
-					// the trait, then free it (the single `mv Trait` reclaim).
-					emit_asm(status, `ldr x10, [x29, #${cur_slot}]\n`);
-					emit_asm(status, `ldr x10, [x10]\n`);
-					emit_asm(status, `str x10, [x29, #${cur_slot}]\n`);
-					emit_destroy_for_anchor_slot(status, cur_slot, info.variadic_trait!);
-					emit_asm(status, `ldr x0, [x29, #${cur_slot}]\n`);
-					emit_free(status);
-				}
-				emit_asm(status, `ldr x9, [x29, #${idx_slot}]\n`);
-				emit_asm(status, `add x9, x9, #1\n`);
-				emit_asm(status, `str x9, [x29, #${idx_slot}]\n`);
-				emit_asm(status, `b .Lvdestroy_top_${id}\n`);
-				emit_asm(status, `.Lvdestroy_end_${id}:\n`);
+				emit_moved_variadic_teardown(status, info as MovedVariadicSlot);
 				continue;
 			}
 			if (info.value_struct_destroy_name) {
@@ -1914,4 +1878,57 @@ export function rename_local_data_labels(status: BuildStatus, label_name: string
 		status.code = rename(status.code);
 		if (status.function_data) status.function_data = rename(status.function_data);
 	}
+}
+
+/** Where a `mv ...T` pack sits for the return path's per-element reclaim. */
+export interface MovedVariadicSlot {
+	offset: number;
+	len_offset: number;
+	variadic_elem?: StructNode;
+	variadic_trait?: string;
+}
+
+/**
+ * Reclaim every element of an owned variadic pack at a function's return:
+ * a value struct's destroys in place, or a trait box's destroy and free.
+ * Shared by free functions and methods.
+ */
+export function emit_moved_variadic_teardown(status: BuildStatus, info: MovedVariadicSlot): void {
+	const elem = info.variadic_elem;
+	const size = elem ? get_struct_size(elem.name, status) : 8;
+	const idx_slot = allocate_stack_space(status, 8);
+	const cur_slot = allocate_stack_space(status, 8);
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	emit_asm(status, `str xzr, [x29, #${idx_slot}]\n`);
+	emit_asm(status, `.Lvdestroy_top_${id}:\n`);
+	emit_asm(status, `ldr x9, [x29, #${idx_slot}]\n`);
+	emit_asm(status, `ldr x10, [x29, #${info.len_offset}]\n`);
+	emit_asm(status, `cmp x9, x10\n`);
+	emit_asm(status, `b.ge .Lvdestroy_end_${id}\n`);
+	emit_asm(status, `ldr x10, [x29, #${info.offset}]\n`);
+	emit_asm(status, `mov x11, #${size}\n`);
+	emit_asm(status, `madd x10, x9, x11, x10\n`);
+	emit_asm(status, `str x10, [x29, #${cur_slot}]\n`);
+	if (elem) {
+		emit_destroy_for_array_elem(
+			status,
+			elem,
+			() => emit_asm(status, `ldr x0, [x29, #${cur_slot}]\n`),
+			0,
+		);
+	} else {
+		// The slot holds the element's box pointer: destroy through
+		// the trait, then free it (the single `mv Trait` reclaim).
+		emit_asm(status, `ldr x10, [x29, #${cur_slot}]\n`);
+		emit_asm(status, `ldr x10, [x10]\n`);
+		emit_asm(status, `str x10, [x29, #${cur_slot}]\n`);
+		emit_destroy_for_anchor_slot(status, cur_slot, info.variadic_trait!);
+		emit_asm(status, `ldr x0, [x29, #${cur_slot}]\n`);
+		emit_free(status);
+	}
+	emit_asm(status, `ldr x9, [x29, #${idx_slot}]\n`);
+	emit_asm(status, `add x9, x9, #1\n`);
+	emit_asm(status, `str x9, [x29, #${idx_slot}]\n`);
+	emit_asm(status, `b .Lvdestroy_top_${id}\n`);
+	emit_asm(status, `.Lvdestroy_end_${id}:\n`);
 }

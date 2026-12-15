@@ -448,7 +448,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	}
 	c += result_cell_c(slot_c_type, returns_value);
 	c += `\ta->cancel_flag = __nomen_cancel_cell_new();\n`;
-	c += `\tstruct nomen_future *f = (struct nomen_future *)malloc(sizeof(struct nomen_future));\n`;
+	c += `\tstruct nomen_future *f = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n`;
 	c += `\tpthread_mutex_init(&f->mu, NULL);\n`;
 	c += `\tpthread_cond_init(&f->cv, NULL);\n`;
 	c += `\tf->done = 0;\n`;
@@ -759,7 +759,7 @@ function build_fn_value_ctor_a64(
 	c += `\ta->fn = fn;\n`;
 	c += result_cell_c(slot_c_type, returns_value);
 	c += `\ta->cancel_flag = __nomen_cancel_cell_new();\n`;
-	c += `\tstruct nomen_future *f = (struct nomen_future *)malloc(sizeof(struct nomen_future));\n`;
+	c += `\tstruct nomen_future *f = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n`;
 	c += `\tpthread_mutex_init(&f->mu, NULL);\n`;
 	c += `\tpthread_cond_init(&f->cv, NULL);\n`;
 	c += `\tf->done = 0;\n`;

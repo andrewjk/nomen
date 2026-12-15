@@ -9,6 +9,10 @@ import {
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { resolve_struct_type } from "../build_common/mono_name.ts";
+import {
+	moved_variadic_elem_struct,
+	moved_variadic_elem_trait,
+} from "../build_common/moved_variadic.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { box_clone_refs } from "../build_common/raw_refs.ts";
@@ -28,6 +32,8 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_foreign from "./build_foreign.ts";
 import build_function_node, {
+	emit_moved_variadic_teardown,
+	type MovedVariadicSlot,
 	peephole_function_body,
 	rename_local_data_labels,
 } from "./build_function_node.ts";
@@ -2277,6 +2283,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			const old_ref_slot_vars = status.ref_slot_vars;
 			const old_ref_class_slots = status.ref_class_slots;
 			const old_view_params = status.function_view_params;
+			const old_method_variadic_params = status.function_variadic_params;
 			const old_function_param_types = status.function_param_types;
 			const old_function_array_params = status.function_array_params;
 			// By-address struct params that miss the callee-saved pool spill
@@ -2291,6 +2298,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			status.ref_slot_vars = new Set();
 			status.ref_class_slots = new Map();
 			status.function_view_params = new Set();
+			status.function_variadic_params = new Set();
 			status.function_param_types = new Map();
 			const old_struct_return_buffer = status.struct_return_buffer;
 			status.struct_return_buffer = undefined;
@@ -2531,6 +2539,28 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 					continue;
 				}
 				if (param.is_variadic) {
+					// The pack arrives as (len, element pointer): spill both so
+					// the body reads `_name_len` and `name[i]` (mirrors
+					// build_function_node's prologue).
+					status.function_variadic_params!.add(param.name);
+					status.function_array_params?.add(param.name);
+					const len_offset = allocate_stack_space(status, 8, 8);
+					status.stack_offsets!.set(`_${param.name}_len`, len_offset);
+					const ptr_offset = allocate_stack_space(status, 8, 8);
+					status.stack_offsets!.set(param.name, ptr_offset);
+					for (const [half, offset] of [
+						[0, len_offset],
+						[1, ptr_offset],
+					] as const) {
+						const p_slot = second_slot_idx + half;
+						if (p_slot < NUM_REG_ARGS) {
+							emit_asm(status, `str ${param_regs[p_slot]}, [x29, #${offset}]\n`);
+						} else {
+							const k = p_slot - NUM_REG_ARGS;
+							emit_asm(status, `ldr x9, [x29, #${overflow_placeholder(func_label, k)}]\n`);
+							emit_asm(status, `str x9, [x29, #${offset}]\n`);
+						}
+					}
 					second_slot_idx += 2;
 					continue;
 				}
@@ -2795,10 +2825,35 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 					 *  path runs `<T>_destroy` on it (the fields' owned resources)
 					 *  and never frees the storage itself. */
 					value_struct_destroy_name?: string;
+					/** A `mv ...T` pack: reclaimed per element. */
+					variadic?: MovedVariadicSlot;
 				}
 			>();
 			for (const param of func.params) {
 				if (!param.is_moved || param.is_self_param) continue;
+				// A `mv ...T` pack of owning values: the method owns each
+				// element (mirrors build_function_node).
+				if (param.is_variadic) {
+					const elem_struct = moved_variadic_elem_struct(func, param, status);
+					const elem_trait = elem_struct
+						? undefined
+						: moved_variadic_elem_trait(func, param, status);
+					const ptr_offset = status.stack_offsets!.get(param.name);
+					const len_offset = status.stack_offsets!.get(`_${param.name}_len`);
+					if ((elem_struct || elem_trait) && ptr_offset !== undefined && len_offset !== undefined) {
+						moved_param_save_slots.set(param.name, {
+							offset: ptr_offset,
+							type_name: (elem_struct ?? elem_trait)!.name,
+							variadic: {
+								offset: ptr_offset,
+								len_offset,
+								variadic_elem: elem_struct,
+								variadic_trait: elem_trait?.name,
+							},
+						});
+					}
+					continue;
+				}
 				const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
 				// A mv VALUE-struct param rides by address (the caller's
 				// storage): the callee owns the CONTENTS, so the return path runs
@@ -2978,6 +3033,10 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 						emit_asm(status, `cmp x0, x1\n`);
 						emit_asm(status, `beq ${keep_prefix}_${name}\n`);
 					}
+					if (info.variadic) {
+						emit_moved_variadic_teardown(status, info.variadic);
+						continue;
+					}
 					if (info.value_struct_destroy_name) {
 						// Owning value-struct param: the storage is the caller's
 						// (never freed). Mirror emit_destroy_for_decl's LOCAL
@@ -3076,6 +3135,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			status.ref_slot_vars = old_ref_slot_vars;
 			status.ref_class_slots = old_ref_class_slots;
 			status.function_view_params = old_view_params;
+			status.function_variadic_params = old_method_variadic_params;
 			status.function_param_types = old_function_param_types;
 			status.function_array_params = old_function_array_params;
 			status.function_struct_param_slots = old_struct_param_slots;

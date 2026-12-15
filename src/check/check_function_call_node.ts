@@ -3695,6 +3695,30 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 			}
 			return direct || new Type("");
 		}
+		// An unchecked method call (`Coroutine(f()).start()` passed straight
+		// to a generic): the method's declared return type, with the
+		// receiver's type arguments for the struct's own parameters.
+		if (inner.node_type === "access_func") {
+			const call = inner as import("../nodes/AccessFunctionCallNode.ts").default;
+			if (call.type?.name) return call.type;
+			const target_type = infer_arg_type(access.target, status);
+			if (!target_type?.name) return new Type("");
+			const struct = status.structs.findLast(
+				(s) => s.name === target_type.name || s.source_name === target_type.name,
+			);
+			const method = struct?.functions.find((f) => f.name === call.name);
+			const ret = method?.return_type;
+			if (!struct || !ret?.name || method!.type_params.length > 0) return new Type("");
+			const substitution = new Map<string, string>();
+			if (struct.is_generic && target_type.type_args?.length) {
+				struct.type_params.forEach((tp, i) => {
+					const arg = target_type.type_args![i];
+					if (arg?.name) substitution.set(tp, flatten_nested_generic_arg(arg, status).name);
+				});
+			}
+			const resolved = substitution.size ? substitute_type(ret, substitution) : ret;
+			return type_contains_unresolved_param(resolved, status) ? new Type("") : resolved;
+		}
 	}
 	return new Type("");
 }
@@ -4247,8 +4271,21 @@ export function specialize_method(
 	}
 
 	const specialized_name = `${generic_method.name}_${type_params.map((tp) => substitution.get(tp)).join("_")}`;
-	const existing = owner.functions.find((f) => f.name === specialized_name && !f.is_generic);
-	if (existing) return existing;
+	// A mono first materialized inside a block's cloned scope can be
+	// materialized again by a sibling block (a second object of the same
+	// name); only the copy in the root's statements is emitted, so the clone
+	// joins that one too.
+	const root_for_owner = status.stack[0] as RootNode;
+	const canonical = root_for_owner.statements.find(
+		(s) => s.node_type === "struct" && (s as StructNode).name === owner.name,
+	) as StructNode | undefined;
+	const existing =
+		owner.functions.find((f) => f.name === specialized_name && !f.is_generic) ??
+		canonical?.functions.find((f) => f.name === specialized_name && !f.is_generic);
+	if (existing) {
+		if (!owner.functions.includes(existing)) owner.functions.push(existing);
+		return existing;
+	}
 
 	// Specialize the pristine template (a mono struct's copy was retyped
 	// with the method's own parameters still unbound), over the struct's
@@ -4285,6 +4322,7 @@ export function specialize_method(
 	rewrite_meta_name_chains(cloned.statements, status, full_substitution);
 	cloned.scope = owner;
 	owner.functions.push(cloned);
+	if (canonical && canonical !== owner) canonical.functions.push(cloned);
 
 	const root = status.stack[0] as RootNode;
 	const method_type_bindings = new Map(status.comptime_type_bindings ?? []);

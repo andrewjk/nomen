@@ -7,6 +7,14 @@ import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
 import { fiber_mutex } from "../build_common/fiber_mutex.ts";
 import { fiber_runqueue_decls, fiber_runqueue_runtime } from "../build_common/fiber_runqueue.ts";
 import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
+import {
+	RACE_CANCEL_INPUTS,
+	RACE_COMPLETE_NOTIFY,
+	RACE_FUTURE_FIELDS,
+	RACE_RELEASE_INPUTS,
+	race_runtime,
+	race_runtime_decls,
+} from "../build_common/race_runtime.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
@@ -112,8 +120,8 @@ struct nomen_future {
 	// (monotonic ms, 0 = not yet).
 	const char *name;
 	long long cancel_seen;
-};
-// A fallible task failed and nothing read its error (see watch_fail).
+${RACE_FUTURE_FIELDS}};
+${race_runtime_decls()}// A fallible task failed and nothing read its error (see watch_fail).
 void __nomen_task_error_dropped_abort(void) {
 	fprintf(stderr, "error: a task failed and its error was never read - call .result() on its Task and handle the error, or .discard() it (var _ = ...) to ignore it\\n");
 	abort();
@@ -230,10 +238,12 @@ static void __nomen_future_complete(struct nomen_future *f) {
 	f->done = 1;
 	struct nomen_fiber *w = f->fiber_waiters;
 	f->fiber_waiters = NULL;
+	struct nomen_race_link *listeners = f->race_listeners;
+	f->race_listeners = NULL;
 	pthread_cond_broadcast(&f->cv);
 	pthread_mutex_unlock(&f->mu);
 	if (w) __nomen_fiber_wake_waiters(w);
-}
+${RACE_COMPLETE_NOTIFY}}
 int __nomen_future_timedwait(struct nomen_future *f, long long deadline_ms) {
 	if (deadline_ms < 0) {
 		struct nomen_cancel_wait _cw;
@@ -322,7 +332,7 @@ void __nomen_future_release(struct nomen_future *f) {
 		// The task closure is owned by the future — disposed at the last
 		// release (see __nomen_closure_dispose above for the lifetime note).
 		__nomen_closure_dispose((struct nomen_closure *)f->owner_args);
-		free(f);
+${RACE_RELEASE_INPUTS}		free(f);
 	}
 }
 struct nomen_pool_task {
@@ -489,7 +499,8 @@ void __nomen_future_cancel(struct nomen_future *f) {
 	// The fiber that owns this task may be parked on a primitive waitq;
 	// schedule it so it resumes and observes the flag (idempotent).
 	if (f->cancel_flag) __nomen_cancel_wake_tree(f->cancel_flag);
-}
+${RACE_CANCEL_INPUTS}}
+${race_runtime("")}
 // Race-mode helpers — see build_c POOL_HEADER for semantics. (The
 // non-blocking peek itself, __nomen_future_is_done, lives with the future
 // machinery above — non-static: Task.is_done's raw asm branches into it.)

@@ -1,0 +1,8 @@
+destroy 0
+destroy 0
+got 7
+destroy 1
+destroy 3
+pair 4
+destroy 7
+destroy 4

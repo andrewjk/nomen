@@ -1602,3 +1602,15 @@ the combinators pass `Task<T>`s through instead of reading results.
 Still open alongside: `var t = c.start()` warns
 "never changed" although `cancel()`/`result()` take `ref self`; `List` has no
 `[]` (use `ref x = list.at(i)`).
+
+## A dropped fallible task leaks a string result
+
+Seen 2026-12-16 on both backends: `var _ = Coroutine(f()).start()` (or a
+`Task.race` of such tasks) where `f` is `out string ! Cancelled` reports
+`LEAK: 1 allocation(s)` once the task succeeds. `__nomen_future_release`
+frees an unconsumed result only when the slot is a bare fat string
+(`slot_fat`); a `Result<string, E>` slot keeps the string at the payload
+offset after the tag, and nothing frees it. The slot needs a second shape
+flag (a fallible fat result: free the payload's ptr when the tag is ok), set
+where `slot_fat` is set in both `build_magic_ctor.ts` files and passed to
+`__nomen_race_new`.

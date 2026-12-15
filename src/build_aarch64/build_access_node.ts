@@ -3442,6 +3442,27 @@ function build_access_method(
 		status.traits
 			.find((t) => t.name === target_type.name)
 			?.functions.find((f) => f.name === access_func.name);
+	// A static call with a variadic pack (`Task.race(a, b)`) is a plain call
+	// of the method's label: the free-call path packs the arguments.
+	if (
+		access_func.is_static &&
+		access_func.variadic_param_index !== undefined &&
+		access_callee_method?.node_type === "func"
+	) {
+		const call = Object.assign(
+			Object.create(Object.getPrototypeOf(access_func)),
+			access_func,
+		) as FunctionCallNode;
+		call.node_type = "func_call";
+		call.name = method_name;
+		call.resolved_function = Object.assign(
+			Object.create(Object.getPrototypeOf(access_callee_method)),
+			access_callee_method,
+			{ label_name: method_name },
+		) as FunctionNode;
+		build_function_call_node(call, status);
+		return;
+	}
 	const access_callee_params = access_callee_method?.params?.filter((p) => !p.is_self_param);
 	// The fixed-array argument convention also needs the signature of an
 	// inherited trait DEFAULT body (the struct has no own method).

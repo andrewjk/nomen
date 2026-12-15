@@ -6,6 +6,14 @@ import { fiber_mutex } from "../build_common/fiber_mutex.ts";
 import { fiber_runqueue_decls, fiber_runqueue_runtime } from "../build_common/fiber_runqueue.ts";
 import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import {
+	RACE_CANCEL_INPUTS,
+	RACE_COMPLETE_NOTIFY,
+	RACE_FUTURE_FIELDS,
+	RACE_RELEASE_INPUTS,
+	race_runtime,
+	race_runtime_decls,
+} from "../build_common/race_runtime.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -274,8 +282,8 @@ struct nomen_future {
 	// (monotonic ms, 0 = not yet).
 	const char *name;
 	long long cancel_seen;
-};
-// A fallible task failed and nothing read its error (see watch_fail).
+${RACE_FUTURE_FIELDS}};
+${race_runtime_decls()}// A fallible task failed and nothing read its error (see watch_fail).
 static void __nomen_task_error_dropped_abort(void) {
 	fprintf(stderr, "error: a task failed and its error was never read - call .result() on its Task and handle the error, or .discard() it (var _ = ...) to ignore it\\n");
 	abort();
@@ -396,10 +404,12 @@ static void __nomen_future_complete(struct nomen_future *f) {
 	f->done = 1;
 	struct nomen_fiber *w = f->fiber_waiters;
 	f->fiber_waiters = NULL;
+	struct nomen_race_link *listeners = f->race_listeners;
+	f->race_listeners = NULL;
 	pthread_cond_broadcast(&f->cv);
 	pthread_mutex_unlock(&f->mu);
 	if (w) __nomen_fiber_wake_waiters(w);
-}
+${RACE_COMPLETE_NOTIFY}}
 // Timed wait: returns 1 if the future completed, 0 if the deadline expired.
 // deadline_ms == -1 means wait forever (same as __nomen_future_wait).
 static int __nomen_future_timedwait(struct nomen_future *f, long long deadline_ms) {
@@ -487,7 +497,7 @@ static void __nomen_future_release(struct nomen_future *f) {
 		// corrupted the freshly-allocated Task on macOS's nano allocator
 		// (intermittent SIGSEGV in Task.result).
 		__nomen_closure_dispose((struct nomen_closure *)f->owner_args);
-		free(f);
+${RACE_RELEASE_INPUTS}		free(f);
 	}
 }
 struct nomen_pool_task {
@@ -660,7 +670,8 @@ static void __nomen_future_cancel(struct nomen_future *f) {
 	// (Channel.receive); schedule it so it resumes and observes the flag.
 	// schedule() only queues PARKED fibers, so a double wake is harmless.
 	if (f->cancel_flag) __nomen_cancel_wake_tree(f->cancel_flag);
-}
+${RACE_CANCEL_INPUTS}}
+${race_runtime("static ")}
 // Non-blocking completion peek (Task.is_done): 1 once the future's task has
 // finished, 0 while it may still be running (and for a NULL — a consumed or
 // never-launched handle).

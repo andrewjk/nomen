@@ -548,6 +548,92 @@ pub func main = () {
 	);
 });
 
+describe("generic and variadic static methods", () => {
+	batch.test(
+		"a generic static on a generic struct, with and without a variadic pack",
+		`import System
+
+pub mv struct Holder<T> {
+	internal var uint64 h = 0
+	internal #init = (self) {
+	}
+	pub func pair<U> = (mv Holder<U> x1, mv Holder<U> x2, out Holder<U>) {
+		var won = Holder<U>()
+		won.h = x1.h + x2.h
+		return won
+	}
+	pub func pick<U> = (mv ...Holder<U> xs, out Holder<U>) {
+		var won = Holder<U>()
+		for ref x of xs {
+			won.h += x.h
+			x.h = 0
+		}
+		return won
+	}
+	pub func #destroy = (self) {
+		Console.write_line("destroy \\{self.h}")
+	}
+}
+
+pub func main = () {
+	var a = Holder<int>()
+	a.h = 2
+	var b = Holder<int>()
+	b.h = 5
+	const w = Holder.pick(mv a, mv b)
+	Console.write_line("got \\{w.h}")
+	var c = Holder<string>()
+	c.h = 1
+	var d = Holder<string>()
+	d.h = 3
+	const p = Holder.pair(mv c, mv d)
+	Console.write_line("pair \\{p.h}")
+}
+`,
+		"generic_static_variadic",
+		"destroy 0\ndestroy 0\ngot 7\ndestroy 1\ndestroy 3\npair 4\ndestroy 7\ndestroy 4\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"variadic statics on a plain struct",
+		`import System
+
+pub struct P {
+	pub var a = 0
+	pub var b = 0
+}
+
+pub struct Util {
+	pub func sum = (...int xs, out int) {
+		var t = 0
+		for x of xs {
+			t += x
+		}
+		return t
+	}
+	pub func pair = (...int xs, out P) {
+		var p = P()
+		p.a = xs.length
+		for x of xs {
+			p.b += x
+		}
+		return p
+	}
+}
+
+pub func main = () {
+	Console.write_line("\\{Util.sum(3, 4, 5)}")
+	const p = Util.pair(1, 2, 3)
+	Console.write_line("\\{p.a} \\{p.b}")
+}
+`,
+		"variadic_static_plain",
+		"12\n3 6\n",
+		{ raw: true },
+	);
+});
+
 describe("generic function argument errors", () => {
 	const errors_of = (source: string): string[] =>
 		parse_with_imports(source).errors.map((e) => e.message);

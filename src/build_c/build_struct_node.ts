@@ -5,6 +5,10 @@ import {
 } from "../build_common/destroy_analysis.ts";
 import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_struct_name, mono_type_name } from "../build_common/mono_name.ts";
+import {
+	moved_variadic_elem_struct,
+	moved_variadic_elem_trait,
+} from "../build_common/moved_variadic.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import {
 	is_nullable_enum_with_data,
@@ -943,6 +947,8 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		status.current_function = func;
 		const old_view_params = status.function_view_params;
 		status.function_view_params = new Set<string>();
+		const old_method_variadic_params = status.function_variadic_params;
+		status.function_variadic_params = new Set<string>();
 		status.current_function_name = func.name;
 		status.function_ref_params = new Set<string>();
 		status.class_vars = new Set<string>();
@@ -1027,6 +1033,12 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 			if (param.type.is_view && !param.is_self_param) {
 				status.function_view_params.add(c_function_name(param.name));
 			}
+			// A variadic pack is an element pointer plus `_name_len`, read as
+			// an array (see build_function_node).
+			if (param.is_variadic) {
+				status.function_variadic_params!.add(c_function_name(param.name));
+				continue;
+			}
 			// A heap-array param (a nested array's row `T`) is its buffer
 			// pointer passed by value, whatever its element type is.
 			const param_struct =
@@ -1090,6 +1102,19 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		for (const param of func.params) {
 			if (param.is_self_param) continue;
 			if (!param.is_moved) continue;
+			// A `mv ...T` pack of owning values: reclaim each element at exit
+			// unless the body lets the pack escape (see build_function_node).
+			if (param.is_variadic) {
+				if (
+					moved_variadic_elem_struct(func, param, status) ??
+					moved_variadic_elem_trait(func, param, status)
+				) {
+					const decl = new DeclarationNode(param.start, "private", "mv", param.name, param.type);
+					decl.moved_variadic_param = true;
+					status.scoped_declarations.push(decl);
+				}
+				continue;
+			}
 			// A `mv Array<T>` param: the callee owns the buffer like a local
 			// (see build_function_node) — freed at exit unless moved out.
 			if (param.type.is_array) {
@@ -1248,6 +1273,11 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 			if (i > 0) {
 				status.code += ", ";
 			}
+			// A variadic pack is `long long _name_len, T *name` (mirroring
+			// build_function_node).
+			if (func.params[i].is_variadic) {
+				status.code += `long long _${func.params[i].name}_len, `;
+			}
 			build_parameter_node(func.params[i], status);
 			// A nullable struct/scalar parameter (`T? p`) takes a companion
 			// `unsigned char <name>_has` flag as the very next C parameter
@@ -1373,6 +1403,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 		status.current_function_name = old_function_name;
 		status.current_function = old_current_function;
 		status.function_view_params = old_view_params;
+		status.function_variadic_params = old_method_variadic_params;
 		status.function_ref_params = old_ref_params;
 		status.ref_local_vars = old_ref_locals;
 		status.ref_slot_vars = old_slot_locals;

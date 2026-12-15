@@ -34,7 +34,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { string_transfer_donor_owns_heap } from "./build_assignment_node.ts";
 import { emit_row_free, emit_struct_destroys } from "./build_auto_free.ts";
 import { ensure_enum_case_take_c } from "./build_enum_node.ts";
-import { emit_nullable_arg_flag } from "./build_function_call_node.ts";
+import { emit_nullable_arg_flag, emit_variadic_pack_c } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import build_nursery_spawn from "./build_nursery_spawn.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
@@ -2185,6 +2185,8 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						status.code += wrapped_arg;
 						continue;
 					}
+					// A variadic pack (`Task.race(a, b)`): the (len, elements) pair.
+					if (emit_variadic_pack_c(access_func, i, status)) continue;
 					// A `view string` parameter receives a (ptr, len)
 					// nomen_view: a view-typed argument passes through; an
 					// owned string expression is borrowed into the pair.

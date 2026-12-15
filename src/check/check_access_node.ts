@@ -684,20 +684,27 @@ export function begin_static_mono_requests(): () => void {
 function ensure_static_mono(name: string, status: CheckStatus): void {
 	const generic = status.structs.findLast((s) => s.name === name);
 	if (!generic?.is_generic) return;
+	static_owner_mono(generic, status);
+}
+
+/**
+ * A concrete instantiation of `generic` to run one of its statics: an
+ * existing mono, or an `int` one. The backends resolve a static called on
+ * a bare generic to any `Name_…` mono (build_access_node), so the same test
+ * decides whether one is needed.
+ */
+function static_owner_mono(generic: StructNode, status: CheckStatus): StructNode | undefined {
 	const source = generic.source_name ?? generic.name;
-	// The backends resolve the call to any `Name_…` mono (build_access_node),
-	// so the same test decides whether one is needed.
-	if (
-		status.structs.some(
-			(s) => !s.is_generic && (s.generic_name === source || s.name.startsWith(`${name}_`)),
-		)
-	) {
-		return;
-	}
-	monomorphize(
-		generic,
-		generic.type_params.map(() => new Type("int")),
-		status,
+	const existing = status.structs.find(
+		(s) => !s.is_generic && (s.generic_name === source || s.name.startsWith(`${generic.name}_`)),
+	);
+	if (existing) return existing;
+	return (
+		monomorphize(
+			generic,
+			generic.type_params.map(() => new Type("int")),
+			status,
+		) ?? undefined
 	);
 }
 
@@ -1840,7 +1847,24 @@ export function check_access_function_node(
 	// arguments are inferred from them.
 	if (func && !bind_named_args(node, func, status)) return false;
 	if (func && func.type_params.length > 0 && struct) {
-		const specialized = specialize_method(func, struct, node, status);
+		// A generic STATIC on a bare generic struct (`Task.race(a, b)`):
+		// the template is never emitted, so the specialization goes onto a
+		// concrete mono, whose own copy of the method carries the template
+		// substitution. The backends emit the call under the struct that
+		// owns the resolved clone.
+		let owner = struct;
+		let method = func;
+		if (struct.is_generic && !func.params[0]?.is_self_param && status.type_params.length === 0) {
+			const mono = static_owner_mono(struct, status);
+			const mono_method = mono?.functions.find(
+				(f) => f.name === func!.name && f.type_params.length > 0,
+			);
+			if (mono && mono_method) {
+				owner = mono;
+				method = mono_method;
+			}
+		}
+		const specialized = specialize_method(method, owner, node, status);
 		if (!specialized) return false;
 		if (specialized === "defer") {
 			// Inside a generic body: check against the template, with the

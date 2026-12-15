@@ -12,8 +12,16 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 		node.is_self_param && status.current_struct ? status.current_struct.name : node.type.name;
 	// HACK: For non-self params of specialized generic structs (e.g. Array_int),
 	// replace generic type name (e.g. Array) with the specialized name
+	// A param that spells its own instantiation (`Task<U>` in a generic
+	// static) names that mono, not the enclosing struct: resolved below.
+	const spells_own_mono =
+		!!node.type.type_args?.length &&
+		!!status.structs.find(
+			(s) => s.name === mono_type_name(node.type.name, node.type.type_args!) && !s.is_generic,
+		);
 	if (
 		!node.is_self_param &&
+		!spells_own_mono &&
 		status.current_struct &&
 		type_name !== status.current_struct.name &&
 		status.current_struct.name.startsWith(type_name + "_")

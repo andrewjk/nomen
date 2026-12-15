@@ -243,6 +243,75 @@ pub mv struct Task<T> : Awaitable {
 	}
 
 	/**
+	 * A task that finishes with whichever of `tasks` finishes first, and takes its result;
+	 * the others are cancelled. Its result is the winner's, errors included: the first task
+	 * to finish wins even if it failed. The tasks stay in their own `async` block, which
+	 * still waits for the cancelled ones to stop.
+	 *
+	 * ```
+	 * async {
+	 *     var page = Task.race(
+	 *         Thread(fetch_from_cache(key)).start(),
+	 *         Thread(fetch_from_db(key)).start(),
+	 *     )
+	 *     Console.write_line(page.result() !! "")
+	 * }
+	 * ```
+	 **/
+	pub func race<U> = (mv ...Task<U> tasks, out Task<U>) {
+		var won = Task<U>()
+		won.race_start(tasks.length)
+		for ref t of tasks {
+			won.race_add(ref t)
+		}
+		return won
+	}
+
+	// Make this handle a new race over `count` inputs.
+	internal func race_start = (ref self {}, int count) {
+		#if META.arch == "c" {
+			#raw {
+				__nomen_race_start(&self->result_slot, &self->cancel_flag, &self->future, count, sizeof(T), T_FAT);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x3, x1
+				add x0, x19, #8
+				add x1, x19, #16
+				add x2, x19, #24
+				mov x4, #T_SIZE
+				mov x5, #T_FAT
+				bl ___nomen_race_start
+			}
+		}
+	}
+
+	// Hand `other`'s task to this race; `other` is left empty.
+	internal func race_add = (ref self {}, ref Task<T> other) {
+		#if META.arch == "c" {
+			#raw {
+				__nomen_race_add((struct nomen_future *)self->future, (struct nomen_future *)other->future);
+				other->future = 0;
+				other->result_slot = 0;
+				other->cancel_flag = 0;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				stp x1, xzr, [sp, #-16]!
+				ldr x0, [x19, #24]
+				ldr x1, [x1, #24]
+				bl ___nomen_race_add
+				ldp x1, xzr, [sp], #16
+				str xzr, [x1, #8]
+				str xzr, [x1, #16]
+				str xzr, [x1, #24]
+			}
+		}
+	}
+
+	/**
 	 * Whether the task has finished, without waiting.
 	 **/
 	// Has the task finished? A poll — never blocks. True once the task's
