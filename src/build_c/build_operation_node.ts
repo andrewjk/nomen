@@ -746,6 +746,10 @@ export function is_owned_heap_temp(
 	// owned temp, so the operator must not free it after consuming it.
 	if ((check_node as unknown as { borrow_to_string?: boolean }).borrow_to_string) return false;
 	if (type_name !== "string") return false;
+	// A call returning `view string` lends bytes it doesn't own (the aarch64
+	// classifier's rule): compare it in place, never free it.
+	if ((node as { type?: { is_view?: boolean } }).type?.is_view) return false;
+	if ((check_node as { type?: { is_view?: boolean } }).type?.is_view) return false;
 	if (check_node.node_type === "op") return true;
 	if (check_node.node_type === "func_call" || check_node.node_type === "access_func") {
 		const raw_name = (check_node as unknown as { name: string }).name;

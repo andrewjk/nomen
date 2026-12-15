@@ -2897,3 +2897,40 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+// C backend bugs found while changing System.Text.Json (FOLLOWUP.md).
+describe("C short-circuit and view operands", () => {
+	batch.test(
+		"a guarded || inside && builds as C",
+		`
+func is_dot = (int code, out bool) => code == 46
+
+func check = (string s, int i, out bool) {
+	const ok = i > 0 && (i >= s.length || is_dot(s.at(i) as int) == false)
+	return ok
+}
+
+Console.write("\\{check("12.5", 2)} \\{check("12.5", 4)} \\{check("12.5", 0)}\\n")
+`,
+		"c_guarded_or_in_and",
+		"false true false\n",
+	);
+
+	batch.test(
+		"comparing a view-returning call is not freed",
+		`
+func same = (view string s, out view string) => s
+
+func check = (string text, string key, out bool) {
+	if same(text) == key {
+		return true
+	}
+	return false
+}
+
+Console.write("\\{check("alpha", "alpha")} \\{check("alpha", "beta")}\\n")
+`,
+		"c_view_call_compare",
+		"true false\n",
+	);
+});

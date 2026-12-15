@@ -394,11 +394,8 @@ pub mv struct JsonTree {
 		var k = self.nodes.at(obj).child
 		while k >= 0 && k < self.nodes.length {
 			ref JsonNode n = self.nodes.at(k)
-			if n.tl == key.length {
-				view name = self.arena.view_range(n.ts, n.ts + n.tl)
-				if name == key {
-					return n.val
-				}
+			if n.tl == key.length && self.arena.view_range(n.ts, n.ts + n.tl) == key {
+				return n.val
 			}
 			k = n.next
 		}

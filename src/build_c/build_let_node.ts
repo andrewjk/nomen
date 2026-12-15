@@ -1,6 +1,7 @@
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { nullable_value_flag_expr } from "./build_assignment_node.ts";
@@ -8,6 +9,15 @@ import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 
 export default function build_let_node(node: LetNode, status: BuildStatus) {
+	// Parentheses around a branching expression (`a && (b || f(x[i]))`, where
+	// the checker lowers both operators to `if` expressions) don't make it a C
+	// expression: build the inner node so it joins through its own branches.
+	let inner = node.value;
+	while (inner.node_type === "grouped") inner = (inner as GroupedNode).value;
+	if (inner !== node.value && ["if", "match", "switch"].includes(inner.node_type)) {
+		build_let_node(new LetNode(node.start, inner, node.type), status);
+		return;
+	}
 	// A branch value that is itself a branching expression (a nested
 	// `if cond -> a else -> b` inside a match or if arm) assigns the join
 	// target through its OWN branch lets — emitting the `target = ` prefix
