@@ -2326,6 +2326,33 @@ describe("asm_loop_folds", () => {
 		expect(out).toContain("str x23, [sp, #-16]!");
 	});
 
+	test("an FP register with no use loses its save; one used in any width keeps it", () => {
+		const out = lines(
+			elide_unused_saves(
+				[
+					"f:",
+					"stp x29, x30, [sp, #-16]!",
+					"str d8, [sp, #-16]!",
+					"str d9, [sp, #-16]!",
+					"str x24, [sp, #-16]!",
+					"mov x29, sp",
+					"fadd v8.2d, v0.2d, v1.2d",
+					"str q8, [x0]",
+					"ldr x24, [sp], #16",
+					"ldr d9, [sp], #16",
+					"ldr d8, [sp], #16",
+					"ldp x29, x30, [sp], #16",
+					"ret",
+				].join("\n"),
+			),
+		);
+		expect(out).toContain("str d8, [sp, #-16]!");
+		expect(out).toContain("ldr d8, [sp], #16");
+		expect(out).not.toContain("str d9, [sp, #-16]!");
+		expect(out).not.toContain("ldr d9, [sp], #16");
+		expect(out).not.toContain("str x24, [sp, #-16]!");
+	});
+
 	test("a function reading its stack arguments keeps every save", () => {
 		const asm = [
 			"f:",

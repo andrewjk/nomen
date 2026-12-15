@@ -9,8 +9,9 @@ import { join_lines, split_lines } from "../build_common/asm_lines.ts";
  * still costs a `str xN, [sp, #-16]!` on entry and an `ldr xN, [sp], #16`
  * on every return (Map.find_slot carried two: x27 and x28).
  *
- * This pass deletes the save and every restore of a register in x23–x28
- * whose only appearances in its function are those lines. x19–x22 are left
+ * This pass deletes the save and every restore of a register in x23–x28,
+ * or of any FP register (`str dN`), whose only appearances in its function
+ * are those lines. x19–x22 are left
  * alone: the method ABI parks `self` and parameters in them, and the
  * prologue pairs their saves with moves.
  *
@@ -26,14 +27,14 @@ import { join_lines, split_lines } from "../build_common/asm_lines.ts";
  *   saves and keep their x29 offsets.
  */
 
-const SAVE_RE = /^str (x2[3-8]), \[sp, #-16\]!$/;
-const RESTORE_RE = /^ldr (x2[3-8]), \[sp\], #16$/;
+const SAVE_RE = /^str (x2[3-8]|d\d+), \[sp, #-16\]!$/;
+const RESTORE_RE = /^ldr (x2[3-8]|d\d+), \[sp\], #16$/;
 const X29_OFF_RE = /\[x29, #(-?\d+)\]|add x\d+, x29, #(\d+)/g;
 
 const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 // Lines a prologue may hold between the frame-record push and `mov x29, sp`.
 const PROLOGUE_OK_RE =
-	/^(str x(19|2[0-8]), \[sp, #-16\]!|mov x(19|2[0-2]), x\d+|sub sp, sp, #\d+|\/\/.*)?$/;
+	/^(str (x(19|2[0-8])|d\d+), \[sp, #-16\]!|mov x(19|2[0-2]), x\d+|sub sp, sp, #\d+|\/\/.*)?$/;
 
 /** The function spanning [p, end): `p` is its frame-record push. */
 function prune_function(lines: string[], p: number, end: number): boolean {
@@ -90,7 +91,8 @@ function prune_function(lines: string[], p: number, end: number): boolean {
 	let changed = false;
 	for (const [reg, save_line] of saves) {
 		const n = reg.slice(1);
-		const name_re = new RegExp(`\\b[xw]${n}\\b`);
+		// An FP register is named in any width (b/h/s/d/q/v, and lanes).
+		const name_re = new RegExp(reg[0] === "d" ? `\\b[bhsdqv]${n}\\b` : `\\b[xw]${n}\\b`);
 		const restores: number[] = [];
 		let other = false;
 		for (let i = p; i < end && !other; i++) {

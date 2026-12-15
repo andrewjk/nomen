@@ -77,6 +77,7 @@ import {
 	merge_value_tests_lines,
 } from "./build_aarch64/asm_value_tests.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
+import { forward_zero_stores_lines } from "./build_aarch64/asm_zero_forward.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
 import { reset_decl_const_counters } from "./build_aarch64/build_declaration_node.ts";
@@ -1105,6 +1106,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// loaded before it and stored after it (see asm_element_promote.ts).
 		step(element_promote_lines);
 		step(narrow_dead_upper_lines);
+		step(forward_zero_stores_lines);
 		step(drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no
 		// x29- or sp-relative access left) drops its `sub`/`add sp` (see
