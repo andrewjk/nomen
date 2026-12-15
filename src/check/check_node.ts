@@ -64,6 +64,7 @@ import check_value_node from "./check_value_node.ts";
 import check_while_loop_node from "./check_while_loop_node.ts";
 import check_with_block from "./check_with_block.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { mark_holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { evaluate_comptime, rewrite_meta_name_chains } from "./utils/comptime.ts";
 
 export default function check_node(node: BaseNode, status: CheckStatus): boolean {
@@ -131,6 +132,11 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 		}
 		case "declare": {
 			check_declaration_node(node as DeclarationNode, status);
+			mark_holds_async_scoped(
+				(node as DeclarationNode).name,
+				(node as DeclarationNode).value,
+				status,
+			);
 			break;
 		}
 		case "assign": {

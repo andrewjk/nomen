@@ -179,6 +179,12 @@ export default interface StackValue {
 	 */
 	decl_depth?: number;
 	/**
+	 * Bound to a closure that captures a started task (or to another such
+	 * binding): moving it on is checked like moving the task itself
+	 * (async_scoped_escape.ts).
+	 */
+	holds_async_scoped?: boolean;
+	/**
 	 * True for module-scope (file-global) `const`/`var` declarations. Such
 	 * values are accessible from any function — including nested ones — because
 	 * the backends emit them at file scope, so referencing one is NOT a closure

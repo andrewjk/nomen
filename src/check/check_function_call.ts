@@ -33,6 +33,12 @@ import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import {
+	can_hold_async_scoped,
+	declared_outside_block,
+	holds_async_scoped,
+	root_name,
+} from "./utils/async_scoped_escape.ts";
+import {
 	borrow_depth_of,
 	downgrade_place_stamps,
 	invalidate_borrows_of,
@@ -83,7 +89,6 @@ import {
 	is_interp_name,
 	parse_interp_name,
 } from "./utils/interp_arg_kinds.ts";
-import is_async_scoped_type from "./utils/is_async_scoped_type.ts";
 import is_visible from "./utils/is_visible.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import bind_named_args from "./utils/named_args.ts";
@@ -3297,12 +3302,14 @@ export function stack_array_arg(func_param: ParameterNode | undefined, param_typ
 }
 
 /**
- * An `AsyncScoped` value (a started `Task`) can't be moved into a container
- * that outlives the `async` block it belongs to: `outer.push(t)` inside the
- * block keeps the task past the join that waits for it, the same escape as
- * `outer = t`. The receiver's root variable decides: declared outside the
- * innermost `async` block (a parameter counts) means the task escapes.
- * Library code is trusted (the combinators keep their inputs).
+ * An `AsyncScoped` value (a started `Task`, or a closure capturing one) can't
+ * be moved into a container that outlives the `async` block it belongs to:
+ * `outer.push(t)` or `stash(ref outer, mv t)` inside the block keeps the task
+ * past the join that waits for it, the same escape as `outer = t`. The
+ * container is the receiver, or a `ref` argument, whose root variable is
+ * declared outside the innermost `async` block (a parameter counts) and whose
+ * type can hold the value — `wait_on(ref count, mv t)` with an `int` count
+ * is fine. Library code is trusted (the combinators keep their inputs).
  */
 function enforce_async_scoped_receiver(
 	node: FunctionCallNode | AccessFunctionCallNode,
@@ -3311,21 +3318,30 @@ function enforce_async_scoped_receiver(
 	self_target: BaseNode | undefined,
 	status: CheckStatus,
 ) {
-	const scope_depth = status.nursery_scope_depths?.at(-1);
-	if (scope_depth === undefined || !self_target || status.current_function?.is_library) return;
-	let root: BaseNode = self_target;
-	while (root.node_type === "access") root = (root as AccessNode).target;
-	if (root.node_type !== "value") return;
-	const name = String((root as ValueNode).value);
-	const decl = status.values.findLast((v) => v.name === name);
-	if (!decl || (decl.decl_depth ?? 0) >= scope_depth) return;
+	if (!status.nursery_scope_depths?.length || status.current_function?.is_library) return;
+	// The containers this call can store into.
+	const containers: { name: string; type: Type | undefined }[] = [];
+	const receiver = root_name(self_target);
+	if (self_target && declared_outside_block(receiver, status)) {
+		containers.push({ name: receiver!, type: type_from_value_node(self_target, status) });
+	}
 	for (const [i, arg] of node.params.entries()) {
 		const func_param = func.params[i + self_offset];
-		if (!func_param?.is_moved) continue;
-		if (!is_async_scoped_type(type_from_value_node(arg, status).name, status)) continue;
+		if (!func_param?.type.is_ref || func_param.is_self_param) continue;
+		const name = root_name(arg);
+		if (declared_outside_block(name, status)) {
+			containers.push({ name: name!, type: func_param.type });
+		}
+	}
+	if (containers.length === 0) return;
+	for (const [i, arg] of node.params.entries()) {
+		const func_param = func.params[i + self_offset];
+		if (!func_param?.is_moved || !holds_async_scoped(arg, status)) continue;
+		const into = containers.find((c) => can_hold_async_scoped(c.type, status));
+		if (!into) continue;
 		add_error(
 			status,
-			`'${name}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block`,
+			`'${into.name}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block`,
 			arg.start,
 		);
 	}

@@ -1524,10 +1524,11 @@ expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
 Agreed 2026-12-15; implemented 2026-12-16 (SPEC: "async value",
 "AsyncScoped", "The Task Handle"). Left open: `any` (below), and the
-escape check covers assignment, `return`, `detach` and a method moving a
-task into an outer receiver (`outer.push(t)`). Not caught: a free function
-doing the same (`stash(ref outer, mv t)`), and a closure capturing a task
-that outlives the block. Replaces per-mode nursery options and
+escape check covers assignment, `return`, `detach`, and a method or
+function moving a task (or a closure capturing one) into an outer receiver
+or `ref` argument that can hold it. Conservative: a function taking a
+`ref` container that can hold a task plus an `mv` task is assumed to store
+it (its body isn't read). Replaces per-mode nursery options and
 library combinators that take unstarted jobs. One construct scopes, times out
 and yields; combinators only combine started tasks.
 

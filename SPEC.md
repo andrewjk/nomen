@@ -6744,9 +6744,13 @@ the marker trait for such values. `Task<T>` declares it, a struct with an
   launch outside one, and it returns nothing.
 - It can't be assigned to a variable declared outside the block, moved into
   one by a method (`outer.push(t)`, a field's `outer.tasks.push(t)`, a `ref`
-  parameter's `list.push(t)`), or returned out of it. A function may return one that started in its caller's block,
+  parameter's `list.push(t)`) or by a function through a `ref` argument that
+  can hold it (`stash(ref outer, mv t)`), or returned out of it.
+- A closure that captures a task is held to the same rules, and so is a
+  variable bound to one. A function may return one that started in its caller's block,
   as `pool.start(...)` and `Task.race` do.
-- It is never `Sendable`, and a detached task can't take one, even with `mv`.
+- It is never `Sendable`, and a detached task can't take or capture one, even
+  with `mv`.
 - `let` of a task in an `async` value waits for it and yields its result.
 
 ```

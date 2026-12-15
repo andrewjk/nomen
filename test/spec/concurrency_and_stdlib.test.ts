@@ -356,6 +356,59 @@ pub func main = () {
 			expect(found.length).toBe(2);
 		});
 
+		test("a function can't store a task through a ref argument", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func stash = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+	outer.push(mv t)
+}
+
+func wait_on = (ref uint64 total, mv Task<uint64> t) {
+	total += t.result() !! 0
+}
+
+pub func main = () {
+	var outer = List<Task<uint64>>()
+	var total = 0
+	async {
+		var t = Thread(compute(1)).start()
+		stash(ref outer, mv t)
+		var u = Thread(compute(2)).start()
+		wait_on(ref total, mv u)
+	}
+}
+`;
+			const found = messages(input).filter((m) => m.includes("outlives the 'async' block"));
+			expect(found).toEqual([
+				"'outer' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
+			]);
+		});
+
+		test("a closure capturing a task can't leave its block", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+pub func main = () {
+	var func (out uint64) later = () => 0
+	async {
+		var t = Thread(compute(1)).start()
+		const g = () => t.result() !! 0
+		later = g
+		var u = Thread(compute(2)).start()
+		Thread(() => u.result() !! 0).detach()
+	}
+}
+`;
+			const found = messages(input).join("\n");
+			expect(found).toContain("'later' outlives the 'async' block this task belongs to");
+			expect(found).toContain("a detached task can't capture a started task");
+		});
+
 		test("a task can't be returned out of its block", () => {
 			const input = `
 func compute = (uint64 n, out uint64) {

@@ -14,6 +14,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { borrow_depth_of, borrow_owner_of } from "./utils/borrow.ts";
 import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
@@ -30,7 +31,6 @@ import { member_case_name } from "./utils/error_member.ts";
 import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
-import is_async_scoped_type from "./utils/is_async_scoped_type.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import {
 	borrowed_param_transfer_error,
@@ -242,7 +242,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	// A function may return an `AsyncScoped` value (a started `Task`) to the
 	// caller's block, but not out of an `async` block of its own: that block
 	// joins or cancels the task as the return leaves it.
-	if (status.nursery_scope_depths?.length && is_async_scoped_type(ret.type.name, status)) {
+	if (status.nursery_scope_depths?.length && holds_async_scoped(ret.value, status)) {
 		add_error(
 			status,
 			"This task can't be returned out of the 'async' block it belongs to — the block waits for its tasks; return its result instead",

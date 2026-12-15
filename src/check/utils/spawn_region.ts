@@ -6,6 +6,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { holds_async_scoped } from "./async_scoped_escape.ts";
 import is_async_scoped_type from "./is_async_scoped_type.ts";
 import is_sendable_type from "./is_sendable_type.ts";
 import { is_owning_struct_type } from "./ownership.ts";
@@ -235,6 +236,16 @@ export function enforce_detach_owns_captures(ctor: FunctionCallNode, status: Che
 	// bound it — reject.
 	if (first.node_type === "func") {
 		const lambda = first as FunctionNode;
+		// A task (or a closure holding one) belongs to its `async` block,
+		// which a daemon outlives.
+		if (holds_async_scoped(lambda, status)) {
+			add_error(
+				status,
+				"a detached task can't capture a started task — it belongs to the 'async' block it was started in, which a detached task outlives",
+				first.start,
+			);
+			return;
+		}
 		for (const cap of lambda.captures ?? []) {
 			if (is_shared_reference_type(cap.type?.name, status)) {
 				add_error(
