@@ -63,6 +63,15 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
   collect the worktree copies under `.claude/worktrees/`. A run rewrites
   tracked test artifacts (`test/out/system_lib/*/.hash*`, some
   `output.txt`); restore any you didn't mean to change before committing.
+- A run after a compiler edit is cold: every cached build is keyed on the
+  hash of `src/`. To time a cold run without editing, set
+  `NOMEN_CACHE_SALT=<anything new>`. Budget: a cold full run must stay
+  under 15 minutes (it was 14.75 min after the change below; 34 before).
+- Test files share one module graph per worker (`isolate: false` in
+  `vitest.config.ts`), so the compiler loads once per worker, not per file.
+  `test/reset_global_state.ts` puts every `set_*_enabled` switch in `src/`
+  and `process.env` back before each file. A new kind of global state that
+  a test changes (anything other than those) must be reset there too.
 
 ### Alternative Test Framework
 

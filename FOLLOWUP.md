@@ -1359,3 +1359,13 @@ Two things were left:
   `mv`, `return fallback` from a `ref out T`, `self.at(i)` read as a copy)
   and `Map.get`'s `return 0` for a string `TV`. Fix the spellings (or the
   checker rules for `ref out` returns) and then report library errors too.
+
+## Flaky: https loopback failure test leaks under load
+
+`test/http.test.ts > Https > https on a refused port, and a plain-text server,
+fail with connect and tls` reported `LEAK: 1 allocation(s)` once in a cold
+full run at a load average near 100 (2026-12-15), and passes alone. The
+program races a TLS handshake against a coroutine serving plain text on a
+fixed port (18094); some interleaving of the failed handshake leaks one
+allocation. Likely a real leak on a timing-dependent TLS error path in
+System/Stream/Http.nm, not a test-harness problem.

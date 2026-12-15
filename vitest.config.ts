@@ -15,6 +15,12 @@ export default defineConfig({
 		// Build the single precompiled system.o once before all tests; every
 		// C-backend test links it instead of recompiling System per test.
 		globalSetup: ["./test/system_lib_setup.ts"],
+		// One module graph per worker, not per test file: the compiler is
+		// imported, JIT-compiled and its System library built once per worker
+		// instead of 361 times. reset_global_state puts the compiler's kill
+		// switches and process.env back before each file.
+		isolate: false,
+		setupFiles: ["./test/reset_global_state.ts"],
 		// 8 workers by default (NOMEN_TEST_WORKERS overrides). The suite is
 		// partly latency-bound (clang/ld/process spawns), so workers beyond the
 		// performance cores still pay off: a cold full run took 20.7 min at 8

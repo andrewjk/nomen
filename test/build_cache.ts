@@ -57,6 +57,9 @@ export function compiler_source_hash(): string {
 		}
 	};
 	walk(root);
+	// NOMEN_CACHE_SALT makes every cached build stale, as a compiler edit
+	// does: set it to time a cold run without touching the caches.
+	h.update(process.env.NOMEN_CACHE_SALT ?? "");
 	compiler_hash = h.digest("hex").slice(0, 16);
 	return compiler_hash;
 }
