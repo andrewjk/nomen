@@ -219,6 +219,15 @@ pub func main = (Init init) {
 	zi.alloc_float(8)
 	d.alloc_float(8)
 	cr.alloc_float(8)
+	// Each column's cr, computed once like the references' `xloc`.
+	var xloc = Buffer<float>()
+	xloc.alloc_float(size)
+	var xi = 0
+	while xi < size; xi += 1 {
+		if xi >= 0 && xi < xloc.cap {
+			xloc.store_float(xi, (xi as float) * inv - 1.5)
+		}
+	}
 
 	// The allocs sizing facts above don't propagate (alloc returns a numeric
 	// cap, not a symbolic one), so hoist them once and let the loops inside
@@ -231,8 +240,10 @@ pub func main = (Init init) {
 			while x < chunk_size; x += 1 {
 				var l = 0
 				while l < cr.cap; l += 1 {
-					const int xi = x * 8 + l
-					cr.store_float(l, (xi as float) * inv - 1.5)
+					const int xl = x * 8 + l
+					if xl >= 0 && xl < xloc.cap {
+						cr.store_float(l, xloc.load_float(xl))
+					}
 				}
 				const int r = mbrot8(ref zr, ref zi, ref d, ref cr, ci)
 				const int off = y * chunk_size + x

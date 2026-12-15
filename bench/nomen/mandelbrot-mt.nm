@@ -216,6 +216,15 @@ func band = (int size, int y0, int y1, out int) {
 	zi.alloc_float(8)
 	d.alloc_float(8)
 	cr.alloc_float(8)
+	// Each column's cr, computed once like the references' `xloc`.
+	var xloc = Buffer<float>()
+	xloc.alloc_float(size)
+	var xi = 0
+	while xi < size; xi += 1 {
+		if xi >= 0 && xi < xloc.cap {
+			xloc.store_float(xi, (xi as float) * inv - 1.5)
+		}
+	}
 
 	var checksum = 0
 	if pixel_count <= pixels.cap && 8 <= zr.cap && 8 <= zi.cap && 8 <= d.cap && 8 <= cr.cap {
@@ -226,8 +235,10 @@ func band = (int size, int y0, int y1, out int) {
 			while x < chunk_size; x += 1 {
 				var l = 0
 				while l < cr.cap; l += 1 {
-					const int xi = x * 8 + l
-					cr.store_float(l, (xi as float) * inv - 1.5)
+					const int xl = x * 8 + l
+					if xl >= 0 && xl < xloc.cap {
+						cr.store_float(l, xloc.load_float(xl))
+					}
 				}
 				const int r = mbrot8(ref zr, ref zi, ref d, ref cr, ci)
 				const int off = (y - y0) * chunk_size + x
