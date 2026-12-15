@@ -57,7 +57,20 @@ func fib = (int n, out int) {
 test("accumulator tre -- fib keeps one call and loops", () => {
 	const on = asm(FIB, "fib");
 	expect(calls(on, "fib")).toBe(1);
-	expect(on).toMatch(/^b (L)?\.while_\d+$/m);
+	// The call sits in a loop: a branch after it jumps back to a label
+	// defined before it (the back-edge, or the duplicated header's test).
+	const lines = on.split("\n").map((l) => l.trim());
+	const call = lines.indexOf("bl fib");
+	const before = new Set(
+		lines
+			.slice(0, call)
+			.filter((l) => l.endsWith(":"))
+			.map((l) => l.slice(0, -1)),
+	);
+	const back = lines
+		.slice(call + 1)
+		.some((l) => /^(b|b\.\w+|cbz|cbnz) /.test(l) && before.has(l.split(/[ ,]+/).pop()!));
+	expect(back).toBe(true);
 	set_accumulator_tre_enabled(false);
 	expect(calls(asm(FIB, "fib"), "fib")).toBe(2);
 });

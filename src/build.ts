@@ -48,6 +48,7 @@ import {
 	rename_macho_local_functions_lines,
 } from "./build_aarch64/asm_macho_labels.ts";
 import { minmax_reassoc_lines } from "./build_aarch64/asm_minmax_reassoc.ts";
+import { narrow_dead_upper_lines } from "./build_aarch64/asm_narrow.ts";
 import {
 	eliminate_dead_copy_moves_lines,
 	eliminate_redundant_widen_masks_lines,
@@ -71,6 +72,10 @@ import { forward_stores_to_loads_lines } from "./build_aarch64/asm_store_forward
 import { set_tail_targets, tail_calls_lines } from "./build_aarch64/asm_tail_calls.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
+import {
+	duplicate_loop_headers_lines,
+	merge_value_tests_lines,
+} from "./build_aarch64/asm_value_tests.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
@@ -998,7 +1003,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// bottom so each iteration runs one inverted test instead of the
 		// test plus the back-edge `b` (see asm_loop_rotate.ts). After the
 		// inversion, which simplifies the exit tests it keys on.
+		step(merge_value_tests_lines);
 		step(rotate_loops_lines);
+		step(duplicate_loop_headers_lines);
 		// Push/pop forwarding — a value pushed and popped on a straight line
 		// becomes a register move (see asm_push_pop.ts). After rotation,
 		// which copies the range loop's stack-staged test into the body.
@@ -1097,6 +1104,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// writes at one fixed address lives in a register for the loop,
 		// loaded before it and stored after it (see asm_element_promote.ts).
 		step(element_promote_lines);
+		step(narrow_dead_upper_lines);
 		step(drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no
 		// x29- or sp-relative access left) drops its `sub`/`add sp` (see
