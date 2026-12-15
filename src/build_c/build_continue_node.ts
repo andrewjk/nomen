@@ -1,4 +1,5 @@
 import ContinueNode from "../nodes/ContinueNode.ts";
+import { emit_nursery_joins_on_loop_exit_c } from "./build_async_block_node.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { reclaim_to_loop_body } from "./utils/c_scope.ts";
@@ -13,6 +14,9 @@ export default function build_continue_node(node: ContinueNode, status: BuildSta
 		build_node(update, status);
 		status.code += ";\n";
 	}
+	// An `async` block between here and the loop is left early: cancel and
+	// join its tasks before its locals are reclaimed.
+	emit_nursery_joins_on_loop_exit_c(status);
 	reclaim_to_loop_body(status);
 	// Persist any mutated `for ref x` loop variable before continuing.
 	status.loop_writebacks?.[status.loop_writebacks.length - 1]?.();

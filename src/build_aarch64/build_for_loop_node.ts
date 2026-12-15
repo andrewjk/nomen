@@ -68,6 +68,7 @@ export default function build_for_loop_node(
 		start: continue_label,
 		end: end_label,
 		cleanup_depth,
+		nursery_depth: status.nursery_stack?.length ?? 0,
 	});
 	if (!status.loop_writebacks) status.loop_writebacks = [];
 	status.loop_writebacks.push(undefined);

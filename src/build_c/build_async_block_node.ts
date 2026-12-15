@@ -117,7 +117,7 @@ export default function build_async_block_node(
  * re-emit the same sequence textually (the block's tracking locals are
  * still in C scope there).
  */
-export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_path = false): void {
+export function emit_nursery_join_c(status: BuildStatus, id: number, early_exit = false): void {
 	const meta = status.nursery_meta?.get(id) ?? { mode: "all", has_deadline: false };
 	const futures_name = `__nomen_nursery_${id}_futures`;
 	const count_name = `__nomen_nursery_${id}_count`;
@@ -126,8 +126,8 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_p
 	// the SPEC's deadline contract), so its local is in scope at a return
 	// site inside the block; at block exit the same local is reused.
 	const deadline_var = meta.has_deadline ? `_deadline_ms_${id}` : "";
-	if (is_return_path) {
-		status.code += `\t// return inside async block: join nursery ${id} before leaving\n`;
+	if (early_exit) {
+		status.code += `\t// early exit from async block: cancel and join nursery ${id}\n`;
 	}
 	const is_race = meta.mode === "race";
 	if (is_race) {
@@ -139,9 +139,11 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_p
 	}
 	status.code += `\tfor (int ${idx_name} = 0; ${idx_name} < ${count_name}; ${idx_name}++) {\n`;
 	status.code += `\t\tstruct nomen_future *_f = (struct nomen_future *)${futures_name}[${idx_name}];\n`;
-	if (is_race) {
-		// Cancel anything still running, then wait+release with a generous
-		// extended deadline so cancelled tasks actually exit before release.
+	if (is_race || early_exit) {
+		// Cancel anything still running, then wait for it to stop. An early
+		// exit (`return`, `!`, `break`, `continue`) leaves nothing to
+		// consume the remaining tasks, so they are cancelled like race
+		// losers; a finished task ignores the cancel.
 		status.code += `\t\t__nomen_future_cancel(_f);\n`;
 		status.code += `\t\t__nomen_future_join(_f);\n`;
 	} else if (deadline_var) {
@@ -169,6 +171,20 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, is_return_p
 	// late registration through a passed Nursery happens before this point.
 	// NULL (nothing was ever registered) frees nothing.
 	status.code += `\tfree(${futures_name});\n`;
+}
+
+/**
+ * Cancel and join every nursery a `break`/`continue` leaves: those opened
+ * inside the innermost loop (innermost first).
+ */
+export function emit_nursery_joins_on_loop_exit_c(status: BuildStatus): void {
+	const frame = status.c_loop_breaks?.[status.c_loop_breaks.length - 1];
+	const stack = status.nursery_stack;
+	if (!frame || !stack?.length) return;
+	const base = Math.max(frame.nursery_depth ?? 0, status.function_nursery_depth ?? 0);
+	for (let i = stack.length - 1; i >= base; i--) {
+		emit_nursery_join_c(status, stack[i], true);
+	}
 }
 
 /**

@@ -148,7 +148,12 @@ export default function build_async_block_node(
  * Clobbers x0-x3, x20, x22, x23 (backend scratch — nothing live across a
  * join).
  */
-export function emit_nursery_join_a64(status: BuildStatus, id: number, label_prefix: string): void {
+export function emit_nursery_join_a64(
+	status: BuildStatus,
+	id: number,
+	label_prefix: string,
+	early_exit = false,
+): void {
 	const offsets = status.nursery_offsets?.get(id);
 	if (!offsets) return;
 	const { futures_off, count_off, deadline_off } = offsets;
@@ -192,8 +197,10 @@ export function emit_nursery_join_a64(status: BuildStatus, id: number, label_pre
 	emit_asm(status, `b.ge ${loop_end}\n`);
 	// Load futures[i] into x0.
 	emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`);
-	if (is_race) {
-		// Cancel the task (no-op if already done), then wait for done
+	if (is_race || early_exit) {
+		// An early exit (`return`, `!`, `break`, `continue`) leaves nothing
+		// to consume the remaining tasks, so they are cancelled like race
+		// losers. Cancel the task (no-op if already done), then wait for done
 		// UNCONDITIONALLY — a bounded grace would release a future whose
 		// task is still running and let the block exit free its resources
 		// under it (memory corruption). A task that never observes
@@ -250,11 +257,27 @@ export function emit_nursery_joins_on_return_a64(status: BuildStatus): void {
 		const base = status.function_nursery_depth ?? 0;
 		for (let i = status.nursery_stack.length - 1; i >= base; i--) {
 			const id = status.nursery_stack[i];
-			emit_asm(status, `// return inside async block: join nursery ${id} before leaving\n`);
-			emit_nursery_join_a64(status, id, `__nursery_${id}_retjoin${retjoin_counter++}`);
+			emit_asm(status, `// early exit from async block: cancel and join nursery ${id}\n`);
+			emit_nursery_join_a64(status, id, `__nursery_${id}_retjoin${retjoin_counter++}`, true);
 		}
 	}
 	if (status.entry_main_body) emit_daemon_exit_a64(status);
+}
+
+/**
+ * Cancel and join every nursery a `break`/`continue` leaves: those opened
+ * inside the innermost loop (innermost first).
+ */
+export function emit_nursery_joins_on_loop_exit_a64(status: BuildStatus): void {
+	const loop = status.loop_labels?.[status.loop_labels.length - 1];
+	const stack = status.nursery_stack;
+	if (!loop || !stack?.length) return;
+	const base = Math.max(loop.nursery_depth ?? 0, status.function_nursery_depth ?? 0);
+	for (let i = stack.length - 1; i >= base; i--) {
+		const id = stack[i];
+		emit_asm(status, `// early exit from async block: cancel and join nursery ${id}\n`);
+		emit_nursery_join_a64(status, id, `__nursery_${id}_loopjoin${retjoin_counter++}`, true);
+	}
 }
 
 /**

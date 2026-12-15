@@ -86,7 +86,10 @@ export function splice_decl_from_c_scopes(
  * the scope stack to reclaim. Call AFTER entering the loop body scope.
  */
 export function push_c_loop_frame(status: BuildStatus) {
-	(status.c_loop_breaks ??= []).push({ switch_base: status.c_switch_depth ?? 0 });
+	(status.c_loop_breaks ??= []).push({
+		switch_base: status.c_switch_depth ?? 0,
+		nursery_depth: status.nursery_stack?.length ?? 0,
+	});
 	if (!status.c_scope_stack?.length) return;
 	if (!status.c_loop_frame_depth) status.c_loop_frame_depth = [];
 	status.c_loop_frame_depth.push(status.c_scope_stack.length - 1);

@@ -6577,6 +6577,23 @@ async {
 }
 ```
 
+Leaving the block early — `return`, a propagating `!`, or a `break` or
+`continue` to a loop outside the block — cancels the tasks still running in
+it, along with every task they started, then waits for them to finish. Only
+falling off the end waits for every task to complete; a fail-fast group is a
+`!` inside the block.
+
+```
+func load = (out int ! FetchError, Cancelled) {
+    async {
+        Coroutine(warm_cache()).start()
+        var page = Coroutine(fetch_page()).start()
+        // a failing fetch_page returns here; warm_cache is cancelled
+        return page.result()!
+    }
+}
+```
+
 Because the join is unconditional, one rule applies: code after the closing
 brace of an `async` block cannot help a task inside it finish. A task that
 waits on a channel message, a lock release, or a task result that only code

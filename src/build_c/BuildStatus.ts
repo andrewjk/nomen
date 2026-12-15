@@ -208,7 +208,9 @@ export default interface BuildStatus {
 	 * the label after its closing brace (pop_c_loop_frame).
 	 */
 	c_switch_depth?: number;
-	c_loop_breaks?: { switch_base: number; label?: string }[];
+	/** `nursery_depth` is `nursery_stack.length` at the loop's entry: a
+	 *  `break`/`continue` cancels and joins every nursery opened since. */
+	c_loop_breaks?: { switch_base: number; label?: string; nursery_depth?: number }[];
 	/**
 	 * Stack of write-back callbacks for enclosing `for ref x of arr` loops.
 	 * Each callback emits the code that persists the (possibly mutated) loop
@@ -553,7 +555,10 @@ export default interface BuildStatus {
 	 *  emitted into the returned-literal section (build_common/static_lit.ts). */
 	static_literals?: Map<string, string>;
 	float_literals?: Map<string, string>;
-	loop_labels?: { start: string; end: string; cleanup_depth?: number }[];
+	/** `nursery_depth` (aarch64) is `nursery_stack.length` at the loop's
+	 *  entry: a `break`/`continue` cancels and joins every nursery opened
+	 *  since. */
+	loop_labels?: { start: string; end: string; cleanup_depth?: number; nursery_depth?: number }[];
 	heap_cleanup_stack?: {
 		heap_strings: Set<string>;
 		heap_slots: {

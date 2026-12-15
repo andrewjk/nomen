@@ -133,3 +133,132 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+// Leaving an `async` block early — `return`, `!`, `break`, `continue` —
+// leaves nothing to consume the tasks still running in it, so they are
+// cancelled, then joined (the block still can't exit under a running task).
+// Falling off the end still waits for every task. `break`/`continue` used
+// to skip the join altogether.
+
+const watcher = `
+func watch = (Channel<string> log, string name, out int) {
+	var n = 0
+	while !Task.current_cancelled() && n < 300 {
+		Time.sleep_ms(10)
+		n += 1
+	}
+	if n < 300 {
+		log.send("\\{name} cancelled")
+	}
+	return n
+}
+`;
+
+describe("an early exit from an async block cancels its tasks", () => {
+	batch.test(
+		"return",
+		`import System
+${watcher}
+func first = (Channel<string> log, out int) {
+	async {
+		var w = Coroutine(watch(log, "sibling")).start()
+		return 1
+	}
+}
+
+pub func main = () {
+	const log = Channel<string>()
+	Console.write_line(first(log).to_string())
+	log.close()
+	for line of log {
+		Console.write_line(line)
+	}
+}
+`,
+		"early_exit_return",
+		"1\nsibling cancelled\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"a failing ! propagates out of the block",
+		`import System
+${watcher}
+error FetchError {
+	case notfound
+}
+
+func fetch = (out int ! FetchError) {
+	return .notfound
+}
+
+func load = (Channel<string> log, out int ! FetchError, Cancelled) {
+	async {
+		var w = Coroutine(watch(log, "sibling")).start()
+		var f = Coroutine(fetch()).start()
+		return f.result()!
+	}
+}
+
+pub func main = () {
+	const log = Channel<string>()
+	Console.write_line((load(log) !! -1).to_string())
+	log.close()
+	for line of log {
+		Console.write_line(line)
+	}
+}
+`,
+		"early_exit_propagate",
+		"-1\nsibling cancelled\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"break and continue out of the block; a break inside it doesn't cancel",
+		`import System
+${watcher}
+func quick = (out int) {
+	Time.sleep_ms(20)
+	return 7
+}
+
+pub func main = () {
+	const log = Channel<string>()
+	for k of 0..3 {
+		async {
+			var w = Coroutine(watch(log, "continue \\{k}")).start()
+			if k < 2 {
+				continue
+			}
+			w.cancel()
+		}
+	}
+	for k of 0..3 {
+		async {
+			var w = Coroutine(watch(log, "break")).start()
+			break
+		}
+	}
+	var r = 0
+	async {
+		var q = Coroutine(quick()).start()
+		for k of 0..10 {
+			if k == 2 {
+				break
+			}
+		}
+		r = q.result() !! -1
+	}
+	Console.write_line(r.to_string())
+	log.close()
+	for line of log {
+		Console.write_line(line)
+	}
+}
+`,
+		"early_exit_loops",
+		"7\ncontinue 0 cancelled\ncontinue 1 cancelled\ncontinue 2 cancelled\nbreak cancelled\n",
+		{ raw: true },
+	);
+});

@@ -173,10 +173,20 @@ const other = Point(1, 2)`,
 	"SPEC.md|Nomen Language Specification > Concurrency > Thread|3": `func fetch = (uint64 id) {
     Console.write_line("fetching \\{id}")
 }`,
-	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|1": `func long_running = (uint64 n) {
+	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|1": `error FetchError {
+    case notfound
+}
+
+func warm_cache = () {
+}
+
+func fetch_page = (out int ! FetchError) {
+    return .notfound
+}`,
+	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|2": `func long_running = (uint64 n) {
     Console.write_line("long")
 }`,
-	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|2": `const key = 1
+	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|3": `const key = 1
 
 func fetch_from_cache = (int k, out int) {
     return k

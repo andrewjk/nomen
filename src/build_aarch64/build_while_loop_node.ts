@@ -274,6 +274,7 @@ export default function build_while_loop_node(
 			start: continue_label,
 			end: end_label,
 			cleanup_depth,
+			nursery_depth: status.nursery_stack?.length ?? 0,
 		});
 		pushed_labels = true;
 

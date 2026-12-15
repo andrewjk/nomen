@@ -183,6 +183,35 @@ pub func main = () {
 `;
 			expect(compile_module(input)).toEqual([]);
 		});
+
+		test("an early exit cancels the block's remaining tasks", () => {
+			const input = `
+error FetchError {
+	case notfound
+}
+
+func warm_cache = () {
+	Console.write_line("warm")
+}
+
+func fetch_page = (out int ! FetchError) {
+	return .notfound
+}
+
+func load = (out int ! FetchError, Cancelled) {
+	async {
+		Coroutine(warm_cache()).start()
+		var page = Coroutine(fetch_page()).start()
+		return page.result()!
+	}
+}
+
+pub func main = () {
+	Console.write_line((load() !! -1).to_string())
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
 	});
 
 	describe("spec: concurrency - Nursery escape hatch", () => {
