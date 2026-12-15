@@ -47,6 +47,7 @@ import { emit_free, emit_strdup } from "./utils/audit.ts";
 import {
 	all_scope_frames,
 	emit_destroy_for_decl,
+	emit_enum_payload_frees_at,
 	emit_heap_slots_cleanup_for_return,
 	emit_moved_local_cleanup,
 	emit_borrow_carrier_exit_free,
@@ -1770,6 +1771,15 @@ function build_operation_node_root(
 			status.moved.add((node.left_value as ValueNode).value);
 		}
 		if (!node.unchecked_ok) {
+			// A call's Result is a temp nobody else owns: taking the fallback
+			// drops it, so an owning error payload (an `mv error` case carrying
+			// a string, say) is freed here. A variable's Result is reclaimed by
+			// its owner's scope exit instead. (The tag is already known not to
+			// be ok, and the walk is tag-guarded besides.)
+			if (left_is_producer) {
+				emit_asm(status, `ldr x0, [x29, #${spill}]\n`);
+				emit_enum_payload_frees_at(status, mono, "x0", 0, new Set(["ok"]));
+			}
 			build_operand(node.right_value, "x0", status);
 			ensure_newline(status);
 			if (is_string && !right_is_producer) {

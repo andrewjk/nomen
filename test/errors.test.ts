@@ -2492,6 +2492,103 @@ func make = (out Result<int, ParseError>) {
 			"cannot pass a field read to case '.fail' — the case payload takes ownership; construct a fresh instance or mv the field out with a swap",
 		);
 	});
+
+	// A copyable success value with an owning (`mv`) error: every handling
+	// form must reclaim the error's payload. The audit run rejects a leak.
+	batch.test(
+		"a scalar result with an mv error: match, try, ! and !!",
+		`
+mv error ParseError {
+	case eof
+	case syntax(string message)
+}
+
+func parse = (string s, out int ! ParseError) {
+	if s == "" { return .eof }
+	if s == "x" { return .syntax("bad \\{s}") }
+	return 42
+}
+
+func twice = (string s, out int ! ParseError) {
+	const v = parse(s)!
+	return v * 2
+}
+
+for s of ["7", "", "x"] {
+	match parse(s) {
+		case .ok(v) -> Console.write("ok \\{v} ")
+		case .fail(e) {
+			match e {
+				case .eof -> Console.write("eof ")
+				case .syntax(m) -> Console.write("\\{m} ")
+			}
+		}
+	}
+	const t = try twice(s) catch {
+		case .eof -> -1
+		case .syntax(_) -> -2
+	}
+	Console.write("\\{t} \\{parse(s) !! 0}\\n")
+}
+`,
+		"errors_scalar_mv_error",
+		"ok 42 84 42\neof -1 0\nbad x -2 0\n",
+	);
+
+	batch.test(
+		"`!!` reclaims an mv error's payload when the fallback is taken",
+		`
+mv error ParseError {
+	case syntax(string message)
+}
+
+func count = (string s, out int ! ParseError) {
+	if s == "x" { return .syntax("bad \\{s}") }
+	return 1
+}
+
+func name = (string s, out string ! ParseError) {
+	if s == "x" { return .syntax("bad \\{s}") }
+	return "ok"
+}
+
+Console.write("\\{count("a") !! 0} \\{count("x") !! 0} \\{name("a") !! "-"} \\{name("x") !! "-"}\\n")
+`,
+		"errors_coalesce_mv_error",
+		"1 0 ok -\n",
+	);
+
+	batch.test(
+		"a copyable struct result with an mv error",
+		`
+mv error ParseError {
+	case syntax(string message)
+}
+
+struct Point {
+	var int x
+	var int y
+}
+
+func make = (int n, out Point ! ParseError) {
+	if n < 0 { return .syntax("negative \\{n}") }
+	return Point(n, n + 1)
+}
+
+for n of [3, -1] {
+	match make(n) {
+		case .ok(p) -> Console.write("\\{p.x},\\{p.y}\\n")
+		case .fail(e) {
+			match e {
+				case .syntax(m) -> Console.write("\\{m}\\n")
+			}
+		}
+	}
+}
+`,
+		"errors_struct_mv_error",
+		"3,4\nnegative -1\n",
+	);
 });
 
 describe("nullable chaining (`?.`)", () => {

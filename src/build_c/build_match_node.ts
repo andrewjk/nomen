@@ -32,7 +32,7 @@ function payload_is_reference(type: Type, status: BuildStatus): boolean {
 }
 
 /** Cases of this enum whose payloads the value OWNS and must reclaim. */
-function owning_payload_cases(enum_node: EnumNode, status: BuildStatus) {
+export function owning_payload_cases(enum_node: EnumNode, status: BuildStatus) {
 	return enum_node.cases.filter((c) =>
 		c.params.some(
 			(p) =>

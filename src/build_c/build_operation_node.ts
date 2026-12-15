@@ -15,6 +15,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { emit_nursery_joins_on_return_c } from "./build_async_block_node.ts";
+import { owning_payload_cases } from "./build_match_node.ts";
 import build_node from "./build_node.ts";
 import { emit_chain_tests } from "./build_null_chain_value.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -218,6 +219,16 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		const tag_const = `${mono}_ok`;
 		const left_is_producer = is_producer_call(node.left_value);
 		const right_is_producer = is_producer_call(node.right_value);
+		// A call's Result is a temp nobody else owns: when the fallback is
+		// taken, an owning error payload (an `mv error` case carrying a
+		// string, say) dies here. A variable's Result is reclaimed by its
+		// owner's scope exit instead.
+		const result_enum = status.enums.find((e) => e.name === mono);
+		const reclaim_fail =
+			left_is_producer &&
+			!!result_enum &&
+			owning_payload_cases(result_enum, status).some((c) => c.name !== "ok");
+		const on_fail = reclaim_fail ? `${mono}_free_payloads(&_rco_${id}), ` : "";
 		if (node.unchecked_ok) {
 			// The lowered `!! return` unwrap: the ok case is proven, so the
 			// payload is read directly (a string alias is still dup'd).
@@ -235,13 +246,14 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);
 			status.code += `; _rco_${id}.tag == ${tag_const} ? ${left_is_producer ? "" : "nomen_str_dup("}_rco_${id}._data._ok.${field}${left_is_producer ? "" : ")"}`;
-			status.code += ` : ${right_is_producer ? "" : "nomen_str_dup("}(`;
+			status.code += ` : (${on_fail}${right_is_producer ? "" : "nomen_str_dup("}(`;
 			build_node(node.right_value, status);
-			status.code += `)${right_is_producer ? "" : ")"}; })`;
+			status.code += `)${right_is_producer ? "" : ")"}); })`;
 		} else {
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);
 			status.code += `; _rco_${id}.tag == ${tag_const} ? _rco_${id}._data._ok.${field} : `;
+			if (on_fail) status.code += `(${on_fail}`;
 			// A heap array the fallback hands to its owner (`!! [0]` wrapped
 			// in a generic's payload ctor) is cleared where the fallback runs,
 			// not at the statement boundary: on the ok path the temp still
@@ -257,6 +269,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 				status.code = status.code.slice(0, fallback_start);
 				status.code += `({ __typeof__(_rco_${id}._data._ok.${field}) _rcf_${id} = ${fallback}; ${cleared.join(" ")} _rcf_${id}; })`;
 			}
+			if (on_fail) status.code += `)`;
 			status.code += `; })`;
 		}
 	} else if (node.op === "??" && node.null_array_coalesce) {
