@@ -1520,28 +1520,85 @@ int (expected char)": overload resolution of `StringBuilder.append`
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
 
-## `Task.race` as library Nomen
+## Async values, `Task.race`/`Task.all` and scoped tasks (design agreed)
 
-Recorded 2026-12-15. A value-returning `Task.race` (start every job, poll
-`is_done` with `Task.sleep_ms(1)` like `__nomen_nursery_race_wait`, cancel and
-`wait` the losers, return the winner's `result()`) works as plain Nomen on
-both backends, generically:
+Agreed 2026-12-15; not implemented. Replaces per-mode nursery options and
+library combinators that take unstarted jobs. One construct scopes, times out
+and yields; combinators only combine started tasks.
 
-- `func race<T> = (mv List<Coroutine<T>> jobs, out T ! Cancelled)` (N jobs).
-- `func race<T> = (mv ...Spawnable<T> jobs, out T ! Cancelled)`, called as
-  `race(Thread(…), Coroutine(…), …)`: a trait pack mixes `Thread` and
-  `Coroutine`, infers `T` through the conformance and frees each boxed job.
+```
+const page = async(timeout = 500) {
+	let Thread(fetch_from_cache(key)).start()
+} !! ""
 
-The generics, ownership and variadic gaps that blocked it are fixed and
-covered by `test/generic_function_args.test.ts`, which runs the leak audit on
-every race shape. What remains before it moves into `core/` is the API design
-below.
+const page = async(timeout = 500) {
+	let Task.race(
+		Thread(fetch_from_cache(key)).start(),
+		Thread(fetch_from_db(key)).start(),
+	)
+} !! ""
 
-Smaller things seen on the way: `var t = c.start()` warns "never changed"
-although `t.cancel()`/`t.result()` take `ref self` (and `const` then errors
-"Update to const"); `List` has no `[]` (use `ref x = list.at(i)`).
+async(timeout = 500) {
+	Thread(fetch_from_cache(key)).start()
+}
+```
 
-Open design points for the API itself: an `any` (first success) and a
-fail-fast `all` need the nursery/runtime to know whether a `T ! E` result
-failed, and `all` over mixed types needs per-arity overloads returning
-tuples.
+- **`async` as an expression** yields with `let`, under the branch-value rules
+  (SPEC, "Branch Values"): every path ends in `let`, `return` or `panic`;
+  `return` leaves the enclosing function; all `let`s share one type. The
+  expression's type is `T ! Cancelled` (timeout or outer cancellation fails
+  it). Without `let` it is the existing statement.
+- **`let` of a `Task<T>` waits and yields `T`**; the task's cancellation
+  becomes the block's. A plain value (`let compute()`) runs inline and can't
+  be interrupted by the timeout.
+- **`Task.race(...Task<T>)` returns a `Task<T>`** that finishes with the first
+  input and cancels the rest. It never reads a result itself, so a fallible
+  `T` (a `Result`) passes through and the waiting `let` gets the flattened
+  `U ! E, Cancelled` from the existing `Task` specializer (`task_result.ts`).
+  Needs a derived/runtime-completed task (or a coroutine per combinator) and
+  the runtime wait, not polling.
+- **`Task.all(a, b)` is settled only**: it waits for every input and returns
+  `Task<[A, B]>` holding each result, errors included (per-arity overloads; a
+  `List` form for one type). No error sets are joined, so it is plain generic
+  Nomen. There is no fail-fast combinator: fail-fast is `!` inside the block
+  (next rule).
+- **Leaving an `async` block early cancels its remaining tasks, then joins
+  them.** `return`, `!` and `break` out of the block cancel what is still
+  running; falling off the end still waits for every task. Today an early
+  exit only joins (a failing `!` waited ~3 s for a 2 s sibling on both
+  backends), and the SPEC doesn't say which. Behaviour change.
+- **`any` (first success) is deferred** until needed. It needs a
+  non-consuming `failed()` on `Task` (finished, not cancelled, result tag 1 —
+  the runtime already reads that tag in `__nomen_future_release`), after which
+  it's a short loop.
+- **Other tasks in the block** are joined when it ends normally; `race`
+  cancels only its own losers; the timeout and an early exit cancel everything.
+- **`async(mode = race)` is removed** (`Task.race` covers it); `timeout` stays.
+- **`AsyncScoped` marker trait** (in `core/`, like `Sendable`; the compiler checks
+  the trait, never the name `Task`): `Task<T> : Awaitable, AsyncScoped`; a struct
+  with an `AsyncScoped` field is `AsyncScoped`; user types may opt in.
+  - An `AsyncScoped` value can't outlive the `async` block it was created in: not
+    yielded by `let` (it waits instead), not stored outside the block, not
+    moved into a `detach()`ed task, never `Sendable`.
+  - `.start()` needs a lexically enclosing `async` block or a named nursery
+    (`pool.start(...)`). **`main` is not implicitly async**: top-level code
+    writes `async { }` too.
+  - Functions may take and return `AsyncScoped` values (`Task.race`); the result is
+    tied to the caller's block.
+  - `detach()` stays the only unscoped launch (it returns nothing).
+  - Breaking: code that starts tasks outside an `async` block (helpers without
+    a `Nursery`, top-level `main` spawns) stops compiling. Needs `!Feat:` and a
+    `BREAKING:` line. The escape check is the real work; the region checks for
+    async-borrowed values are the likely base.
+
+Groundwork already done: generic spawnables, trait and owning variadics and
+the related leaks are fixed (`test/generic_function_args.test.ts`); a blocking
+`race` works as plain Nomen over `mv ...Spawnable<T>` and `mv List<Coroutine<T>>`.
+
+Generic code can't join a type parameter's error set with another
+(`out T ! Cancelled` with `T = int ! FetchError` doesn't compile), which is why
+the combinators pass `Task<T>`s through instead of reading results.
+
+Still open alongside: `var t = c.start()` warns
+"never changed" although `cancel()`/`result()` take `ref self`; `List` has no
+`[]` (use `ref x = list.at(i)`).
