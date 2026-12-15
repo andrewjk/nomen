@@ -28,7 +28,12 @@ These benchmarks have been converted to Nomen and are included in `benchmark.sh`
 > versions: every language parses and serializes once, then parses and
 > serializes n more times, dropping each document, and prints the summed
 > lengths. The lengths differ slightly between languages (float formatting,
-> key order), so compare each language against itself.
+> key order), so compare each language against itself. In the DOM row every
+> language reads each number's value and writes the document back from those
+> values, and builds a new document on every pass: Nomen parses into a new
+> `JsonTree` each time, as the references build a new map or `Value`. (Objects
+> differ in shape: Nomen keeps an object's keys as a list, where Go, Rust and
+> Zig build a hash map or B-tree.)
 
 ## Same work in every language
 

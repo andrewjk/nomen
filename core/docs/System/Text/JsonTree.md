@@ -16,6 +16,11 @@ A flat, pool-backed set of JSON tree nodes — the parsed representation `Json.p
 - `get_kind(int idx) -> int`
 - `get_text(int idx) -> string`
 - `get_text_view(int idx) -> view string`
+- `is_integer(int idx) -> bool`
+- `get_int(int idx) -> int`
+- `get_number(int idx) -> float`
+- `set_int(int idx, int value)`
+- `set_number(int idx, float value)`
 - `take_text(int idx, ref StringBuilder sb)`
 - `get_child(int idx) -> int`
 - `get_next(int idx) -> int`

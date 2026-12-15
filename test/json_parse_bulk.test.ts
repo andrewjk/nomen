@@ -55,7 +55,8 @@ describe("JSON string/number parse bulk appends", () => {
 		"plain runs, every escape case, and number runs round-trip",
 		PROGRAM,
 		"json_parse_bulk",
-		"len=52 first=0 last=9\n97 92 116 98 92 34 99 92 92 100 113 \n[-12.5e+3,7]\n",
+		// The number is written back from its parsed value, not its text.
+		"len=52 first=0 last=9\n97 92 116 98 92 34 99 92 92 100 113 \n[-12500.0,7]\n",
 	);
 
 	test("the aarch64 scanner bulk-appends runs instead of per-byte chars", () => {
@@ -90,8 +91,9 @@ describe("JSON string/number parse bulk appends", () => {
 		const num_start = code.indexOf("long json_parse_number", start);
 		const num_end = code.indexOf("// Func json_parse_literal", num_start);
 		const num_body = code.slice(num_start, num_end > num_start ? num_end : undefined);
-		// A number's bytes are one exact-size copy into the node: no builder.
-		expect(num_body).toContain("JsonTree_alloc_text");
+		// A number's bytes are one exact-size copy into the node (with its parsed
+		// value): no builder.
+		expect(num_body).toContain("JsonTree_alloc_number");
 		expect(num_body).not.toContain("StringBuilder");
 	});
 

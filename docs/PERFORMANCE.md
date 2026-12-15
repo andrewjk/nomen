@@ -457,6 +457,14 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   per iteration, drops the document and sums the lengths. (The references
   used to keep all n documents alive and hash one big array, at 155–281 MB
   peak RSS.)
+- **Changed 2026-12-16: the figures above understate Nomen's work.** Until
+  then `JsonTree` kept each number's source text and wrote it back unchanged,
+  and the benchmark reused one tree for every pass, while the references
+  parse every number to a double, format it again, and build a new document
+  each pass. Nomen now does both, and its output matches Go's byte for byte
+  (654 per document). Measured on the C build at 25000 passes this about
+  doubled Nomen's time, which puts it level with Rust and still well ahead of
+  Go. Re-measure before quoting the row.
 - **Why A is slower than C on identical work (2.7×).** The profiles: A
   1,091 samples, C 392.
   - `json_skip_ws` is the top function on A (14.7%) and isn't visible on C,

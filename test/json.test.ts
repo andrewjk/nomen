@@ -228,3 +228,31 @@ Console.write("["+tree.get_text(s)+"]")
 		await check_output("json_null_text_seed", result, "[][0][]", opts);
 	});
 });
+
+// A parsed number carries its value, and stringify writes that value back
+// (as Go, serde and Zig do): whole numbers as ints, the rest in shortest
+// round-trip form, and whole numbers too long for an int as their text.
+describe("JsonTree numbers", () => {
+	batch.test(
+		"stringify writes parsed number values",
+		`
+var tree = JsonTree()
+const r = Json.parse("[1, -2, 3.50, -12.5e+3, 1e3, 12345678901234567890, -0]", ref tree)
+Console.write(Json.stringify(ref tree, r))
+Console.write("\\n")
+const first = tree.get_child(r)
+const second = tree.get_next(first)
+const third = tree.get_next(second)
+Console.write("\\{tree.is_integer(first)} \\{tree.get_int(second)} \\{tree.get_number(third)} \\{tree.get_text(third)}\\n")
+var built = JsonTree()
+const n = built.alloc_node()
+built.set_kind(n, 2)
+built.set_text(n, "42")
+Console.write(Json.stringify(ref built, n))
+built.set_number(n, 0.25)
+Console.write(" \\{Json.stringify(ref built, n)}\\n")
+`,
+		"json_tree_numbers",
+		"[1,-2,3.5,-12500.0,1000.0,12345678901234567890,0]\ntrue -2 3.5 3.50\n42 0.25\n",
+	);
+});

@@ -167,22 +167,50 @@ func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { no
 	return n
 }
 
+// A byte that continues a number after its digits: `.`, `e`, `E`, `+`, `-`.
+func json_number_char = (int code, out bool) {
+	return code == 46 || code == 101 || code == 69 || code == 43 || code == 45
+}
+
 func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
-	var int i = pos
-	var int start = i
+	const start = pos
+	var i = pos
+	var negative = false
+	if i < len && s.at(i) == '-' {
+		negative = true
+		i += 1
+	}
+	// A whole number accumulates as it scans: the common case (counts, ids,
+	// indices) needs no float parse. At most 18 digits always fit an int.
+	var acc = 0
+	var digits = 0
 	while i < len {
-		var int code = s.at(i) as int
-		// Digits first: they are nearly every byte of a number.
-		if (code >= 48 && code <= 57) || code == 46 || code == 45 || code == 101 || code == 69 || code == 43 {
-			i += 1
-		} else {
+		const code = s.at(i) as int
+		if code < 48 || code > 57 {
 			break
 		}
+		acc = acc * 10 + (code - 48)
+		digits += 1
+		i += 1
 	}
-	pos = i
-	// One exact-size copy of the number's bytes (the scan above already found
-	// its end): no StringBuilder to build, grow, finalize and destroy.
-	return tree.alloc_text(2, s.slice(start, i))
+	// A fraction, an exponent or a stray sign after the digits makes it a float.
+	var more = false
+	if i < len {
+		more = json_number_char(s.at(i) as int)
+	}
+	const whole = digits > 0 && digits <= 18 && more == false
+	if whole {
+		pos = i
+		const value = if negative -> 0 - acc else -> acc
+		return tree.alloc_number(s.slice(start, i), true, value, 0.0, false)
+	}
+	// Anything else is read as the nearest double, as the typed decoder does.
+	// A whole number too long for an int keeps its text for writing back.
+	const long_whole = digits > 18 && more == false
+	var end = start
+	const value = json_float_at(s, start, len, ref end)
+	pos = end
+	return tree.alloc_number(s.slice(start, end), false, 0, value, long_whole)
 }
 
 func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
@@ -351,7 +379,20 @@ func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuil
 		return
 	}
 	if k == 2 {
-		sb.append_string_view(tree.get_text_view(n))
+		// The number's value, not its source text: an integer as written, a
+		// float in its shortest round-trip form (as Go, serde and Zig write
+		// a parsed document back).
+		switch {
+			case tree.is_integer(n) {
+				sb.append_int(tree.get_int(n))
+			}
+			case tree.is_verbatim(n) {
+				sb.append_string_view(tree.get_text_view(n))
+			}
+			case _ {
+				json_append_float(ref sb, tree.get_number(n))
+			}
+		}
 		return
 	}
 	if k == 3 {

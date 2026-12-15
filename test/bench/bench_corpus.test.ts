@@ -127,7 +127,9 @@ describe("bench/nomen/json-serde.nm", () => {
 	});
 
 	test("produces correct output on both backends", async () => {
-		await build_and_check_bench_with_files("json-serde", "691\n6910\n", {
+		// 654 bytes per document, as Go writes it: numbers are written back from
+		// their parsed values.
+		await build_and_check_bench_with_files("json-serde", "654\n6540\n", {
 			"sample.json": "bench/sample.json",
 		});
 	});

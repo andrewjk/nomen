@@ -20,6 +20,13 @@
 // with no text keeps tl = 0, so every read answers the empty string. Setting
 // a node's text again appends the new bytes; the old ones stay in the arena
 // until the next reset.
+//
+// A number also carries its parsed value, which is what `Json.stringify`
+// writes: `inum` when `integral` (a literal with no fraction or exponent
+// that fits an int), otherwise `fnum`. A whole number too long for an int is
+// `verbatim`: its text is written back unchanged, so no digit is lost (Zig's
+// std.json keeps such numbers as text the same way); `fnum` holds its nearest
+// double for readers.
 mv struct JsonNode {
 	var kind = 0
 	var int ts = 0
@@ -27,6 +34,10 @@ mv struct JsonNode {
 	var int child = -1
 	var int next = -1
 	var int val = -1
+	var integral = false
+	var int inum = 0
+	var float fnum = 0.0
+	var verbatim = false
 }
 
 /**
@@ -35,7 +46,8 @@ mv struct JsonNode {
  * it.
  *
  * Each node has a kind (`get_kind`): 0 null, 1 true, 2 number, 3 string, 4 array, 5 object,
- * 6 false. Numbers and strings carry their text (`get_text`). An array's `get_child` is its
+ * 6 false. Numbers and strings carry their text (`get_text`); a number also carries its
+ * parsed value (`get_number`, `is_integer`, `get_int`), which `Json.stringify` writes. An array's `get_child` is its
  * first element and each element's `get_next` is the one after it. An object's `get_child`
  * is its first key (a string node); a key's `get_val` is its value and its `get_next` is the
  * next key.
@@ -81,6 +93,25 @@ pub mv struct JsonTree {
 		return idx
 	}
 
+	// A fresh number node: its source text, plus the value the parser read from it.
+	internal func alloc_number = (
+		ref self { nodes, arena },
+		view string text,
+		bool integral,
+		int inum,
+		float fnum,
+		bool verbatim,
+		out int,
+	) {
+		const idx = self.alloc_text(2, text)
+		ref JsonNode n = self.nodes.at(idx)
+		n.integral = integral
+		n.inum = inum
+		n.fnum = fnum
+		n.verbatim = verbatim
+		return idx
+	}
+
 	/**
 	 * Discard every node, leaving an empty tree. `Json.parse` calls this itself.
 	 **/
@@ -101,10 +132,69 @@ pub mv struct JsonTree {
 		if idx < 0 || idx >= self.nodes.length {
 			panic("index out of range")
 		}
+		if self.nodes.at(idx).kind == 2 {
+			self.set_number_text(idx, text)
+		}
 		ref JsonNode n = self.nodes.at(idx)
 		n.ts = self.arena.length()
 		n.tl = text.length
 		self.arena.append_string_view(text.slice(0, text.length))
+	}
+
+	// A number node's value, read from its text (the `set_text` path; the parser
+	// reads the value as it scans). A literal with no fraction or exponent and at
+	// most 18 digits always fits an int; anything else parses as a float.
+	internal func set_number_text = (ref self { nodes, arena }, int idx, view string text) {
+		var first = 0
+		if text.length > 0 && text.at(0) == '-' {
+			first = 1
+		}
+		var whole = text.length > first
+		var i = first
+		while whole && i < text.length {
+			const c = text.at(i)
+			if c < '0' || c > '9' {
+				whole = false
+			}
+			i += 1
+		}
+		if whole && text.length - first <= 18 {
+			self.set_int(idx, int.parse(text.to_string()))
+		} else {
+			self.set_number(idx, float.parse(text.to_string()))
+			ref JsonNode n = self.nodes.at(idx)
+			n.verbatim = whole
+		}
+	}
+
+	/**
+	 * Make node `idx` the number `value` (an integer).
+	 **/
+	func set_int = (ref self {}, int idx, int value) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		n.kind = 2
+		n.integral = true
+		n.inum = value
+		n.fnum = 0.0
+		n.verbatim = false
+	}
+
+	/**
+	 * Make node `idx` the number `value`.
+	 **/
+	func set_number = (ref self {}, int idx, float value) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		n.kind = 2
+		n.integral = false
+		n.inum = 0
+		n.fnum = value
+		n.verbatim = false
 	}
 
 	/**
@@ -208,6 +298,56 @@ pub mv struct JsonTree {
 		}
 		ref JsonNode n = self.nodes.at(idx)
 		return self.arena.view_range(n.ts, n.ts + n.tl)
+	}
+
+	/**
+	 * True when number node `idx` holds an integer (`get_int`); false for any other number
+	 * and any other kind.
+	 **/
+	func is_integer = (self, int idx, out bool) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		return n.kind == 2 && n.integral
+	}
+
+	// True when number node `idx` is written back as its text (a whole number too long for
+	// an int).
+	internal func is_verbatim = (self, int idx, out bool) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		return n.verbatim
+	}
+
+	/**
+	 * Number node `idx`'s value as an int (a float value is truncated); 0 for other kinds.
+	 **/
+	func get_int = (self, int idx, out int) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		if n.integral {
+			return n.inum
+		}
+		return n.fnum as int
+	}
+
+	/**
+	 * Number node `idx`'s value as a float; 0.0 for other kinds.
+	 **/
+	func get_number = (self, int idx, out float) {
+		if idx < 0 || idx >= self.nodes.length {
+			panic("index out of range")
+		}
+		ref JsonNode n = self.nodes.at(idx)
+		if n.integral {
+			return n.inum as float
+		}
+		return n.fnum
 	}
 
 	/**

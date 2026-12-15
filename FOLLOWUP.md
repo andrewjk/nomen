@@ -1404,3 +1404,23 @@ mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
 - Tried without gain: hoisting loops' 100000 bound out of the loop, pairing
   nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
   single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
+
+## C backend emits `if` inside an expression for a guarded `||` under `&&`
+
+Seen 2026-12-16 while changing `json_parse_number` (core/System/Text/Json.nm).
+This compiles on aarch64 and JS but the C backend writes invalid C
+(`ok = (if (i >= len) { ...`, clang: "expected expression"):
+
+```
+func is_dot = (int code, out bool) => code == 46
+
+func check = (string s, int i, out bool) {
+	const ok = i > 0 && (i >= s.length || is_dot(s.at(i) as int) == false)
+	return ok
+}
+```
+
+The `||` arm whose right side indexes `s` (the bounds guard comes from the
+left side) seems to lower to a statement-form `if`, which is then spliced into
+the `&&` expression. `json_parse_number` works around it by computing the
+guarded read in its own `if` first.

@@ -1,8 +1,8 @@
 import System
 
-// json-serde benchmark — mirrors the Go/Zig versions: read a GeoJSON document,
-// parse it into a tree of JsonNode, and serialize it back. Repeats the
-// parse+serialize n times.
+// json-serde benchmark — mirrors the Go/Rust/Zig versions: read a GeoJSON
+// document, parse it into a new JsonTree (numbers read as values), and
+// serialize it back. Repeats the parse+serialize n times.
 //
 // Usage: json-serde [sample.json] [n]
 // The input defaults to bench/sample.json. Unlike Go/Zig this does NOT
@@ -33,12 +33,15 @@ pub func main = (Init init) {
 					Console.write("\n")
 
 					// Re-parse and re-serialize n times, accumulating the serialized length.
-					// The tree pool is reset per iteration (no per-node malloc/free).
+					// Each pass builds a new tree and drops it, as the Go, Rust and Zig
+					// versions build a new document per pass: parsing reads every number's
+					// value, and stringify writes it back from that value.
 					var total = 0
 					var i = 0
 					while i < n; i += 1 {
-						const int r = Json.parse(text, ref tree)
-						total = total + Json.stringify(ref tree, r).length
+						var doc = JsonTree()
+						const int r = Json.parse(text, ref doc)
+						total = total + Json.stringify(ref doc, r).length
 					}
 					Console.write(total.to_string())
 					Console.write("\n")
