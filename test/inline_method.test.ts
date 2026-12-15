@@ -84,7 +84,9 @@ if j >= 0 && j < xs.length {
 		expect(parsed.errors).toEqual([]);
 		const code = build(parsed.root, { arch: "aarch64", audit: false }).code;
 		expect(code).not.toMatch(/\.inline_ret_\d+_or\b/);
-		expect(code).toContain("b .return_List_int_at_or\n");
+		// The return label keeps its own name (jumps to it may be replaced
+		// by copies of the epilogue, asm_epilogue_dup.ts).
+		expect(code).toMatch(/^\.return_List_int_at_or:$/m);
 	});
 
 	// Each inline site must emit and clean up its OWN copy of the

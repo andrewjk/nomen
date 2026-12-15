@@ -195,7 +195,9 @@ describe("large frames keep scalar slots addressable (aarch64)", () => {
 		const code = build(parsed.root, { arch: "aarch64" }).code;
 		const start = code.indexOf(`\n${name}:\n`);
 		expect(start).toBeGreaterThanOrEqual(0);
-		const body = code.slice(start, code.indexOf("\nret\n", start));
+		// To the next function: copied epilogues put a `ret` mid-body.
+		const next = code.indexOf("\n.p2align", start + 1);
+		const body = code.slice(start, next < 0 ? code.length : next);
 		let max = 0;
 		for (const m of body.matchAll(/\[x29, #(\d+)\]/g)) max = Math.max(max, Number(m[1]));
 		return max;

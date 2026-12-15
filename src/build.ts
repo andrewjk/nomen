@@ -11,6 +11,7 @@ import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead
 import { drop_dead_frames_lines } from "./build_aarch64/asm_dead_frame.ts";
 import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
 import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
+import { duplicate_epilogues_lines } from "./build_aarch64/asm_epilogue_dup.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
@@ -1125,6 +1126,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// asm_shrink_wrap.ts). After the save pairing, once the prologue is
 		// final.
 		step(shrink_wrap_lines);
+		step(duplicate_epilogues_lines);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).
