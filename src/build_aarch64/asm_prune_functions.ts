@@ -169,6 +169,11 @@ export function prune_unreachable_functions_lines(
 	const owner = new Map<string, number>();
 	for (let i = 0; i < n; i++) {
 		const m = LABEL_RE.exec(input[i].trim());
+		// A label defined twice is a codegen bug the assembler reports
+		// ("symbol already defined"). Pruning would keep only one definition
+		// reachable and drop the other, turning that error into a program
+		// that silently reads the wrong data: leave the input to fail.
+		if (m && owner.has(m[1]) && owner.get(m[1]) !== unit[i]) return input;
 		if (m) owner.set(m[1], unit[i]);
 		// `_main = main` style aliases define their left side too.
 		const a = /^([\w.$]+) = [\w.$]+$/.exec(input[i].trim());

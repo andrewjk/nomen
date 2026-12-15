@@ -115,6 +115,27 @@ Console.write("\\{x.at(0)}\\{x.at(1)}\\{x.at(2)}")
 	);
 
 	batch.test(
+		"same-named local ranges in two functions keep their own values",
+		// Each function's static range array gets its own data label; one
+		// shared `x:` label assembled as a duplicate symbol, or (pruned)
+		// had one function read the other's values.
+		`
+func first = () {
+	const x = 1..4
+	Console.write("\\{x.at(0)}\\{x.at(1)}\\{x.at(2)} ")
+}
+func second = () {
+	const x = 7..10
+	Console.write("\\{x.at(0)}\\{x.at(1)}\\{x.at(2)}")
+}
+first()
+second()
+`,
+		"range_same_name_locals",
+		"123 789",
+	);
+
+	batch.test(
 		"constant range bounds divide toward zero",
 		// -7 / 2 is -3 (truncation, like C), not -4 (floor)
 		`

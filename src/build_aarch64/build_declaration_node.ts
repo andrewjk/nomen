@@ -3290,6 +3290,8 @@ function build_declaration(
 					}
 				});
 			} else if (status.function_return_label) {
+				// Function-local: renamed per function (rename_local_data_labels).
+				(status.local_data_labels ??= new Set()).add(node.name);
 				const range_str = evaluate_range_static(node.value as RangeNode);
 				if (range_str !== null) {
 					emit_data(status, `.quad ${range_len}\n`);
@@ -3325,6 +3327,7 @@ function build_declaration(
 							}
 						});
 					} else if (status.function_return_label) {
+						(status.local_data_labels ??= new Set()).add(node.name);
 						emit_data(status, `${node.name}: ${directive} ${values.join(", ")}\n.p2align 2\n`);
 					} else {
 						emit_asm(status, `${node.name}: ${directive} ${values.join(", ")}\n.p2align 2\n`);
@@ -4471,6 +4474,10 @@ function build_declaration(
 		} else if (node.value.node_type === "range") {
 			const range_len = compute_range_length(node.value as RangeNode);
 			if (status.function_return_label) {
+				// A function-local static array: its data label is renamed to
+				// `<function>__<name>` (rename_local_data_labels), or two
+				// functions with a local `const x = 1..4` would both define `x`.
+				(status.local_data_labels ??= new Set()).add(node.name);
 				const range_str = evaluate_range_static(node.value as RangeNode);
 				if (range_str !== null) {
 					emit_data(status, `.quad ${range_len}\n`);
