@@ -3,6 +3,7 @@ import type { NirStmt } from "../nir/nir.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import build_auto_free from "./build_auto_free.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -69,8 +70,15 @@ export default function build_for_loop_node(
 			// index is named after the item: a bare `i` shadowed a user `i`.
 			const length = type_from_value_node(node.list).length;
 			const idx_var = `_idx_${node.item.value}`;
+			const pack_name =
+				node.list.node_type === "value" ? (node.list as ValueNode).value : undefined;
 			status.code += `for (long long ${idx_var} = 0; ${idx_var} < `;
-			build_node(length!, status);
+			if (pack_name && status.function_variadic_params?.has(pack_name)) {
+				// A variadic pack's count rides its hidden `_<name>_len`.
+				status.code += `_${pack_name}_len`;
+			} else {
+				build_node(length!, status);
+			}
 			status.code += `; ${idx_var}++)\n{\n`;
 			status.code += `void *${node.item.value} = *(`;
 			// A trait-array parameter is already the `void **` element pointer.

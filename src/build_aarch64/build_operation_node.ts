@@ -1886,11 +1886,7 @@ function build_operation_node_root(
 		const fail_off = has_fail_payload
 			? get_enum_payload_offset(mono, "fail", fail_field, status)
 			: 0;
-		const left_is_producer =
-			node.left_value.node_type === "func_call" ||
-			(node.left_value.node_type === "access" &&
-				(node as unknown as { access?: { node_type: string } }).access?.node_type ===
-					"access_func");
+		const left_is_producer = is_producer_call(node.left_value);
 		const is_string = node.type?.name === "string";
 		const fail_string_payload = fail_case?.params[0]?.type.name === "string";
 

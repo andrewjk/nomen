@@ -74,10 +74,7 @@ pub func main = () {
 `,
 		"generic_args_nested_race",
 		"winner: 4",
-		// TODO: drop `audit: false` once a `mv List<Coroutine<T>>` parameter
-		// started through `ref` elements stops leaking (FOLLOWUP.md, "Spawn
-		// leaks") — the non-generic form leaks the same way.
-		{ raw: true, audit: false },
+		{ raw: true },
 	);
 
 	// T inferred from a spawn construction written straight into the call.
@@ -264,6 +261,291 @@ pub func main = () {
 		"14",
 		{ raw: true },
 	);
+
+	// A `mv ...T` pack owns its elements: the callee tears down every one
+	// it doesn't move out (they used to leak on C and crash aarch64).
+	batch.test(
+		"mv variadic of an owning struct",
+		`import System
+
+func total = (mv ...List<string> lists, out int) {
+	var n = 0
+	for l of lists {
+		n += l.length
+	}
+	return n
+}
+
+pub func main = () {
+	var a = List<string>()
+	a.push("x\\{1}")
+	var b = List<string>()
+	b.push("y\\{2}")
+	b.push("z\\{3}")
+	Console.write("\\{total(mv a, mv b)}")
+}
+`,
+		"variadic_owning_struct",
+		"3",
+		{ raw: true },
+	);
+
+	// A variadic race over Coroutines; `for ref` keeps the element's type
+	// arguments (and survives the generic clone).
+	batch.test(
+		"variadic race over mv Coroutine<T>",
+		`import System
+${slow}
+func race<T> = (mv ...Coroutine<T> jobs, out T ! Cancelled) {
+	var tasks = List<Task<T>>()
+	for ref j of jobs {
+		tasks.push(j.start())
+	}
+	var winner = -1
+	while winner < 0 {
+		for i of 0..tasks.length {
+			ref t = tasks.at(i)
+			if winner < 0 && t.is_done() {
+				winner = i
+			}
+		}
+		if winner < 0 {
+			Task.sleep_ms(1)!
+		}
+	}
+	for i of 0..tasks.length {
+		if i != winner {
+			ref t = tasks.at(i)
+			t.cancel()
+			t.wait()
+		}
+	}
+	for i of 0..tasks.length {
+		if i == winner {
+			ref w = tasks.at(i)
+			return w.result()!
+		}
+	}
+	return Cancelled.cancelled
+}
+
+pub func main = () {
+	const v = race(Coroutine(slow(200, 1)), Coroutine(slow(20, 2)), Coroutine(slow(300, 3))) !! 0
+	Console.write("\\{v}")
+}
+`,
+		"variadic_coroutine_race",
+		"2",
+		{ raw: true },
+	);
+
+	// A trait pack: each element is a trait-object pointer — heap-boxed
+	// when moved (the callee frees each), the caller's value when borrowed.
+	batch.test(
+		"variadic race over mv Spawnable<T>",
+		`import System
+${slow}
+func race<T> = (mv ...Spawnable<T> jobs, out T ! Cancelled) {
+	var tasks = List<Task<T>>()
+	for ref j of jobs {
+		tasks.push(j.start())
+	}
+	var winner = -1
+	while winner < 0 {
+		for i of 0..tasks.length {
+			ref t = tasks.at(i)
+			if winner < 0 && t.is_done() {
+				winner = i
+			}
+		}
+		if winner < 0 {
+			Task.sleep_ms(1)!
+		}
+	}
+	for i of 0..tasks.length {
+		if i != winner {
+			ref t = tasks.at(i)
+			t.cancel()
+			t.wait()
+		}
+	}
+	for i of 0..tasks.length {
+		if i == winner {
+			ref w = tasks.at(i)
+			return w.result()!
+		}
+	}
+	return Cancelled.cancelled
+}
+
+pub func main = () {
+	const v = race(Thread(slow(200, 1)), Coroutine(slow(20, 2)), Thread(slow(300, 3))) !! 0
+	Console.write("\\{v}")
+}
+`,
+		"variadic_spawnable_race",
+		"2",
+		{ raw: true },
+	);
+
+	batch.test(
+		"borrowed trait pack mutates the caller's values",
+		`import System
+
+trait Counter {
+	func bump = (ref self, out int)
+}
+
+struct C1 : Counter {
+	var int n
+	func bump = (ref self, out int) {
+		self.n += 1
+		return self.n
+	}
+}
+
+struct C2 : Counter {
+	var int n
+	var int pad
+	func bump = (ref self, out int) {
+		self.n += 10
+		return self.n
+	}
+}
+
+func total = (...Counter cs, out int) {
+	var n = 0
+	for ref c of cs {
+		n += c.bump()
+	}
+	return n
+}
+
+pub func main = () {
+	var a = C1(0)
+	var b = C2(0, 0)
+	const t = total(a, b)
+	Console.write("\\{t} \\{a.n} \\{b.n}")
+}
+`,
+		"variadic_borrowed_trait_pack",
+		"11 1 10",
+		{ raw: true },
+	);
+});
+
+describe("ownership at call boundaries", () => {
+	// The callee owns a moved generic container (`mv List<T>`): C never
+	// tore it down (it looked up the template, not the instantiation).
+	batch.test(
+		"mv List<T> parameter is reclaimed",
+		`import System
+
+func run = (mv List<string> xs, out int) {
+	return xs.length
+}
+
+func run2 = (mv List<int> xs, out int) {
+	return xs.length
+}
+
+pub func main = () {
+	var xs = List<string>()
+	xs.push("a\\{1}")
+	var ys = List<int>()
+	ys.push(1)
+	Console.write("\\{run(mv xs)} \\{run2(mv ys)}")
+}
+`,
+		"mv_generic_container_param",
+		"1 1",
+		{ raw: true },
+	);
+
+	// `t.result()!` on a method call is a fresh string: the try used to
+	// copy it and leak the original.
+	batch.test(
+		"try on a method call's string result",
+		`import System
+
+func work = (int v, out string) {
+	return "v\\{v}"
+}
+
+func get = (out string ! Cancelled) {
+	var th = Thread(work(3))
+	var t = th.start()
+	const r = t.result()!
+	return r
+}
+
+pub func main = () {
+	Console.write(get() !! "")
+}
+`,
+		"try_method_string_result",
+		"v3",
+		{ raw: true },
+	);
+
+	// A value-struct conformer to a `ref Trait` parameter: calls through the
+	// parameter mutate the caller's value (it used to segfault).
+	batch.test(
+		"value struct to a ref Trait parameter",
+		`import System
+
+trait Maker {
+	func make = (ref self, out int)
+}
+
+struct Seven : Maker {
+	var int n
+	func make = (ref self, out int) {
+		self.n += 1
+		return 7 + self.n
+	}
+}
+
+func use = (ref Maker m, out int) {
+	return m.make()
+}
+
+func fwd = (ref Seven s, out int) {
+	return use(ref s)
+}
+
+pub func main = () {
+	var s = Seven(0)
+	const a = use(ref s)
+	const b = fwd(ref s)
+	Console.write("\\{a} \\{b} \\{s.n}")
+}
+`,
+		"ref_trait_value_conformer",
+		"8 9 2",
+		{ raw: true },
+	);
+
+	batch.test(
+		"detach on a moved spawnable parameter",
+		`import System
+
+func work = (int v, out int) => v * 2
+
+func run1 = (mv Coroutine<int> a, out int) {
+	a.detach()
+	return 1
+}
+
+pub func main = () {
+	const v = run1(Coroutine(work(1)))
+	Console.write("ok\\{v}")
+}
+`,
+		"detach_moved_spawnable",
+		"ok1",
+		{ raw: true },
+	);
 });
 
 describe("generic function argument errors", () => {
@@ -291,24 +573,5 @@ pub func main = () {
 			"Type mismatch in param: Coroutine<int> (expected Coroutine<string>)",
 			"'ident' takes 1 type argument — got 2",
 		]);
-	});
-
-	test("a variadic parameter can't take owning struct elements", () => {
-		expect(
-			errors_of(`
-func work = (int v, out int) => v * 2
-
-func start_all = (mv ...Coroutine<int> jobs, out int) {
-	return jobs.length
-}
-
-pub func main = () {
-	const a = Coroutine(work(1))
-	const n = start_all(mv a)
-}
-`),
-		).toContain(
-			"variadic parameter 'jobs' can't take owning 'Coroutine<int>' elements — take a List<Coroutine<int>> instead",
-		);
 	});
 });

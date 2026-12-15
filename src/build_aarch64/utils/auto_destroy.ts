@@ -2472,7 +2472,7 @@ function emit_nested_field_destroys(
 	}
 }
 
-function emit_destroy_for_array_elem(
+export function emit_destroy_for_array_elem(
 	status: BuildStatus,
 	struct_type: StructNode,
 	emit_base: () => void,

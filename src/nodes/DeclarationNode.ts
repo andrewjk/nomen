@@ -269,6 +269,11 @@ export default class DeclarationNode extends BaseNode {
 	 *  time by the C function/method builders; consumed by
 	 *  free_scoped_declarations. */
 	moved_value_struct_param?: boolean;
+	/** True for a `mv ...T` param of owning VALUE-struct elements: the
+	 *  caller packed the moved values into a temporary array, so the callee
+	 *  owns every element's contents. free_scoped_declarations destroys each
+	 *  `name[i]` (i < `_name_len`) at scope exit — never a free. */
+	moved_variadic_param?: boolean;
 	constructor(
 		start: number,
 		visibility: "pub" | "private" | "internal",

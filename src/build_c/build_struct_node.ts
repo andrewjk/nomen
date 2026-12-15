@@ -1104,7 +1104,13 @@ function build_struct_functions(node: StructNode, status: BuildStatus, skip_init
 				}
 				continue;
 			}
-			const param_struct = status.structs.find((s) => s.name === param.type.name);
+			const named_struct = status.structs.find((s) => s.name === param.type.name);
+			// A generic container param (`mv List<string>`) names the template;
+			// its teardown is the instantiation's.
+			const param_struct =
+				named_struct?.is_generic && param.type.type_args?.length
+					? status.structs.find((s) => s.name === mono_type_name(param.type))
+					: named_struct;
 			// D3 transfer: a `mv string` param owns its buffer — register it
 			// like a heap `var string` local so the scope-exit auto-free
 			// reclaims it (guarded on the `_mv_owns_` flag declared after the

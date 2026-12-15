@@ -17,6 +17,7 @@ import {
 } from "../build_common/string_return_analysis.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import AccessNode from "../nodes/AccessNode.ts";
+import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import type EnumNode from "../nodes/EnumNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
@@ -300,6 +301,37 @@ export function free_scoped_declarations(
 		// (string_fields_via_pointer emits `->`); this walk skips string
 		// fields (they may be rodata literals) unless a user `#destroy`
 		// exists — then `<T>_destroy` reclaims everything, records included.
+		// A `mv ...T` pack (see build_function_node): destroy every
+		// element's owned resources in place — the pack array is the
+		// caller's temporary, never freed here.
+		if (dec.moved_variadic_param && status.traits.some((t) => t.name === dec.type.name)) {
+			if (!commented) {
+				status.code += "\n// Auto-free\n";
+				commented = true;
+			}
+			const cname = c_function_name(dec.name);
+			const it = `_vi_${cname}`;
+			status.code += `for (long long ${it} = 0; ${it} < _${cname}_len; ${it}++) { if (${cname}[${it}]) { ${dec.type.name}_destroy(${cname}[${it}]); free(${cname}[${it}]); } }\n`;
+			continue;
+		}
+		if (dec.moved_variadic_param) {
+			const elem = clone_type(dec.type);
+			elem.is_array = false;
+			const elem_struct = status.structs.find(
+				(s) => s.name === mono_type_name(elem) && !s.is_simple_type && !s.is_generic,
+			);
+			if (elem_struct) {
+				if (!commented) {
+					status.code += "\n// Auto-free\n";
+					commented = true;
+				}
+				const cname = c_function_name(dec.name);
+				status.code += `for (long long _vi_${cname} = 0; _vi_${cname} < _${cname}_len; _vi_${cname}++) {\n`;
+				emit_struct_destroys(status, elem_struct, `${cname}[_vi_${cname}]`);
+				status.code += `}\n`;
+			}
+			continue;
+		}
 		if (dec.moved_value_struct_param) {
 			const mono_name = mono_type_name(dec.type);
 			const param_struct = status.structs.find(

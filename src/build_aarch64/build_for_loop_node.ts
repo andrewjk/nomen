@@ -53,7 +53,10 @@ export default function build_for_loop_node(
 		!!status.structs.find(
 			(s) => (s.name === item_ty.name || s.name === mono_type_name(item_ty)) && s.is_class,
 		);
-	const ref_slot = !!node.item_is_ref && !item_is_class;
+	// A trait element is a handle too (a box, an instance or a borrowed
+	// value's address): a `ref` item dispatches through it in place.
+	const item_is_trait = !!item_ty?.name && status.traits.some((t) => t.name === item_ty.name);
+	const ref_slot = !!node.item_is_ref && !item_is_class && !item_is_trait;
 	const start_label = `.for_${label}`;
 	const end_label = `.end_${label}`;
 	const increment_label = `.for_inc_${label}`;

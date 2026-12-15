@@ -749,11 +749,36 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			emit_asm(status, `mov x0, #${arr.values.length}\n`);
 			emit_asm(status, `str x0, [x29, #${arr_offset}]\n`);
 
+			// A `mv ...Trait` pack owns its elements: every value-struct
+			// conformer is heap-boxed into its slot (the callee destroys and
+			// frees each at exit), like a single `mv Trait` argument.
+			const pack_param = node.resolved_function?.params?.filter((p) => !p.is_self_param)[
+				variadic_idx
+			];
+			const owned_trait_pack =
+				!!pack_param?.is_moved && !!status.traits.find((t) => t.name === elem_type_name);
+
 			// Evaluate all variadic args and store on stack
 			for (let j = arr.values.length - 1; j >= 0; j--) {
 				const arg = arr.values[j];
 				const slot_offset = data_base + j * elem_size;
-				if (elem_struct && arg.node_type === "func_call") {
+				const trait_elem_struct = status.traits.some((t) => t.name === elem_type_name)
+					? boxable_value_struct_arg(status, arg)
+					: undefined;
+				if (trait_elem_struct && owned_trait_pack) {
+					emit_box_value_struct_arg(status, arg, trait_elem_struct, slot_offset);
+					if (arg.node_type === "value") mark_moved_if_struct(arg, status);
+					continue;
+				}
+				if (trait_elem_struct && arg.node_type === "value") {
+					// A borrowed value-struct conformer: its storage is the
+					// trait object (vtable first), so the slot takes its address.
+					emit_struct_address(arg, status);
+					ensure_newline(status);
+					emit_asm(status, `str x0, [x29, #${slot_offset}]\n`);
+					continue;
+				}
+				if (elem_struct && arg.node_type === "func_call" && !is_magic_spawn_ctor(arg)) {
 					// Tuple constructor: evaluate params into x1..x7 (right-to-left)
 					// then set x0 to slot address and call _init. A by-value
 					// string param consumes TWO consecutive registers (ptr, len) —
@@ -1220,6 +1245,30 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						ensure_newline(status);
 						emit_asm(status, `str x0, [x29, #${args_base + arg_slot[i] * 8}]\n`);
 						continue;
+					}
+					// A VALUE-struct conformer has no boxed-handle slot: its
+					// storage is itself a trait object (vtable at offset 0), so
+					// hand the callee a frame cell holding its address. Calls
+					// through the param mutate the caller's struct in place.
+					if (callee_param_is_trait && !arg_is_trait_typed) {
+						const vt_name =
+							(param as any).type?.name !== undefined
+								? mono_type_name((param as any).type)
+								: ref_arg_name !== undefined
+									? status.variable_types?.get(ref_arg_name)?.name
+									: undefined;
+						const vs = vt_name
+							? status.structs.find((st) => st.name === vt_name && !st.is_class)
+							: undefined;
+						if (vs) {
+							const cell = allocate_stack_space(status, 8);
+							emit_address_of(param, status);
+							emit_asm(status, `str x0, [x29, #${cell}]\n`);
+							emit_asm(status, `add x0, x29, #${cell}\n`);
+							ensure_newline(status);
+							emit_asm(status, `str x0, [x29, #${args_base + arg_slot[i] * 8}]\n`);
+							continue;
+						}
 					}
 					// A `ref` arg must pass the ADDRESS of the caller's slot so the
 					// callee can reassign it. A CLASS local's slot holds the heap

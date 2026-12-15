@@ -61,6 +61,18 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 		return;
 	}
 
+	// A variadic pack of a trait (`...Shape shapes`): each element is a
+	// trait-object pointer (a boxed handle, a class instance, or a borrowed
+	// value struct's address), so the pack is `void **`.
+	if (
+		!node.is_self_param &&
+		node.is_variadic &&
+		status.traits.some((t) => t.name === node.type.name)
+	) {
+		status.code += `void **${c_function_name(node.name)}`;
+		return;
+	}
+
 	// A fixed-size array of a trait (`Shape[2] shapes`, or `ref`): its
 	// elements are boxed handles (the local is `void *shapes[2]`), so the
 	// parameter is the element pointer `void **`.

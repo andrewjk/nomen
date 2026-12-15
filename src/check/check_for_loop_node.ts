@@ -460,6 +460,11 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				);
 			}
 			for_loop.item.type = new Type(list_type.name);
+			// A generic element (`...Coroutine<int>`) keeps its type
+			// arguments, or the binding reads as the bare template.
+			if (list_type.type_args?.length) {
+				for_loop.item.type.type_args = list_type.type_args.map(clone_type);
+			}
 			// A raw nullable-element array (`int?[]` param) iterates its
 			// wrapper slots: bind the slot to a hidden name and open the
 			// body with `const x = <slot>.value` (generic_arg_wrap.ts).

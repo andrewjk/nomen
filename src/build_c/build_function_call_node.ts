@@ -46,7 +46,7 @@ import {
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
-import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
+import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg } from "./utils/view_value.ts";
 
@@ -415,6 +415,14 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			}
 		}
 
+		if (
+			i === variadic_idx &&
+			node.params[i].node_type === "array" &&
+			status.traits.some((t) => t.name === (node.params[i] as ArrayValuesNode).type?.name)
+		) {
+			emit_trait_pack_c(node, node.params[i] as ArrayValuesNode, i, status);
+			continue;
+		}
 		if (i === variadic_idx && node.params[i].node_type === "array") {
 			const arr = node.params[i] as ArrayValuesNode;
 			status.code += `${arr.values.length}, (${c_type(mono_type_name(arr.type))}[]){`;
@@ -751,6 +759,26 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				status.suppress_dereference = true;
 				build_node(node.params[i], status);
 				status.suppress_dereference = false;
+				continue;
+			}
+			// A VALUE-struct conformer has no boxed-handle slot: its storage
+			// is itself a trait object (`_vt` at offset 0), so hand the
+			// callee's `void **` a one-call slot holding its address. Calls
+			// through the param mutate the caller's struct in place.
+			const arg_value_struct =
+				callee_param_is_trait && arg_type && !arg_type.is_nullable
+					? status.structs.find((s) => s.name === mono_type_name(arg_type) && !s.is_class)
+					: undefined;
+			if (arg_value_struct) {
+				const arg = node.params[i];
+				const already_ptr =
+					arg.node_type === "value" &&
+					!!status.function_ref_params?.has(c_function_name((arg as ValueNode).value));
+				status.code += `&(void *){ (void *)${already_ptr ? "" : "&"}`;
+				status.suppress_dereference = true;
+				build_node(node.params[i], status);
+				status.suppress_dereference = false;
+				status.code += ` }`;
 				continue;
 			}
 		}
@@ -1320,4 +1348,67 @@ export function emit_nullable_arg_flag(arg: BaseNode, status: BuildStatus) {
 	}
 	// Anything else (function call result, operation, etc.) — assume non-null.
 	status.code += `1`;
+}
+
+/**
+ * A `...Trait` pack: `(len, (void *[]){ ... })`, each element a trait-object
+ * pointer. A borrowed pack points at the caller's values (a call result gets
+ * a call-scoped compound-literal temp); a `mv` pack heap-boxes every value
+ * struct, and the callee destroys and frees each element at exit.
+ */
+function emit_trait_pack_c(
+	node: FunctionCallNode,
+	arr: ArrayValuesNode,
+	index: number,
+	status: BuildStatus,
+): void {
+	const callee_param = node.resolved_function?.params?.filter((p) => !p.is_self_param)[index];
+	const owned = !!callee_param?.is_moved;
+	status.code += `${arr.values.length}, (void *[]){`;
+	arr.values.forEach((value, j) => {
+		if (j > 0) status.code += ", ";
+		const vtype = type_from_value_node(value);
+		const vstruct = vtype
+			? status.structs.find(
+					(st) => st.name === mono_type_name(vtype) && !st.is_simple_type && !st.is_generic,
+				)
+			: undefined;
+		if (!vstruct || vstruct.is_class) {
+			// A class instance or a trait handle is already the object pointer.
+			const donor_flag =
+				owned && value.node_type === "value" && (value as ValueNode).is_moved
+					? status.c_mv_owns_flags?.get((value as ValueNode).value)
+					: undefined;
+			if (donor_flag) (status.pending_mv_owns_sets ??= []).push(`${donor_flag} = 1;`);
+			status.code += `(void *)`;
+			build_node(value, status);
+			return;
+		}
+		if (value.node_type === "value") {
+			if (owned) {
+				emit_boxed_value_struct_c(status, value, vstruct);
+				const flag = status.c_mv_owns_flags?.get((value as ValueNode).value);
+				if (flag) (status.pending_mv_owns_sets ??= []).push(`${flag} = 1;`);
+				return;
+			}
+			const already_ptr = !!status.function_ref_params?.has(
+				c_function_name((value as ValueNode).value),
+			);
+			status.code += `(void *)${already_ptr ? "" : "&"}`;
+			status.suppress_dereference = true;
+			build_node(value, status);
+			status.suppress_dereference = false;
+			return;
+		}
+		if (owned) {
+			status.code += `({ struct ${vstruct.name} *_box = (struct ${vstruct.name} *)malloc(sizeof(struct ${vstruct.name})); *_box = `;
+			build_node(value, status);
+			status.code += `; (void *)_box; })`;
+			return;
+		}
+		status.code += `(void *)(struct ${vstruct.name}[1]){ `;
+		build_node(value, status);
+		status.code += ` }`;
+	});
+	status.code += "}";
 }

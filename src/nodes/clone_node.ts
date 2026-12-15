@@ -409,6 +409,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			);
 			c.index = n.index ? clone_node(n.index) : undefined;
 			c.allocations = n.allocations?.map(clone_node);
+			c.item_is_ref = n.item_is_ref;
 			return c;
 		}
 		case "while": {

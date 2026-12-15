@@ -4,6 +4,10 @@ import { has_destroy, struct_needs_destroy } from "../build_common/destroy_analy
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields } from "../build_common/has_string_fields.ts";
 import { resolve_mono_type, resolve_struct_type } from "../build_common/mono_name.ts";
+import {
+	moved_variadic_elem_struct,
+	moved_variadic_elem_trait,
+} from "../build_common/moved_variadic.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name } from "../build_common/nullable_struct.ts";
 import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts";
@@ -15,6 +19,7 @@ import { lower_function } from "../nir/from_ast.ts";
 import type { NirFunction, NirStmt } from "../nir/nir.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { accumulator_tre } from "./accumulator_tre.ts";
 import build_block_node from "./build_block_node.ts";
@@ -29,6 +34,7 @@ import { emit_free } from "./utils/audit.ts";
 import { emit_strdup } from "./utils/audit.ts";
 import {
 	emit_destroy_for_anchor_slot,
+	emit_destroy_for_array_elem,
 	emit_field_destroys,
 	release_heap_string_fields,
 	set_trait_class_local,
@@ -701,6 +707,14 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			 *  runs `<T>_destroy` on it (the fields' owned resources) and never
 			 *  frees the storage itself. */
 			value_struct_destroy_name?: string;
+			/** Set for a `mv ...T` pack of owning value structs: the slot
+			 *  holds the pack's element pointer and `len_offset` its length;
+			 *  the return path destroys every element in place. */
+			variadic_elem?: StructNode;
+			/** Set for a `mv ...Trait` pack: each element is a heap box or
+			 *  instance, destroyed through the trait and freed at exit. */
+			variadic_trait?: string;
+			len_offset?: number;
 		}
 	> = new Map();
 
@@ -1334,6 +1348,32 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		else if (param.type.is_array) pidx += 1;
 		// Fat strings and views consume two AAPCS slots (pair ABI).
 		else if (param.type.name === "string" || param.type.is_view) pidx += 2;
+		if (param.is_variadic) {
+			// A `mv ...T` pack: the callee owns every element (the caller
+			// marked each donor moved). Save the element pointer for the
+			// return path's per-element destroy loop.
+			const elem_struct = moved_variadic_elem_struct(node, param, status);
+			const elem_trait = elem_struct ? undefined : moved_variadic_elem_trait(node, param, status);
+			const len_offset = status.stack_offsets!.get(`_${param.name}_len`);
+			const reg = callee_map.get(param.name);
+			const slot = status.stack_offsets!.get(param.name);
+			if ((elem_struct || elem_trait) && len_offset !== undefined && (reg || slot !== undefined)) {
+				let save_offset = slot;
+				if (reg) {
+					save_offset = allocate_stack_space(status, 8);
+					emit_asm(status, `str ${reg}, [x29, #${save_offset}]\n`);
+				}
+				moved_param_save_slots.set(param.name, {
+					offset: save_offset!,
+					type_name: (elem_struct ?? elem_trait)!.name,
+					variadic_elem: elem_struct,
+					variadic_trait: elem_trait?.name,
+					len_offset,
+				});
+			}
+			pidx++;
+			continue;
+		}
 		if (param.is_moved) {
 			const is_class = !!status.structs.find((s) => s.name === param.type.name && s.is_class);
 			// A trait-typed value is a reference to a heap instance (a pointer
@@ -1591,6 +1631,46 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				emit_asm(status, `ldr x1, [x29, #${return_save!}]\n`);
 				emit_asm(status, `cmp x0, x1\n`);
 				emit_asm(status, `beq ${keep_prefix}_${name}\n`);
+			}
+			if (info.variadic_elem || info.variadic_trait) {
+				const elem = info.variadic_elem;
+				const size = elem ? get_struct_size(elem.name, status) : 8;
+				const idx_slot = allocate_stack_space(status, 8);
+				const cur_slot = allocate_stack_space(status, 8);
+				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+				emit_asm(status, `str xzr, [x29, #${idx_slot}]\n`);
+				emit_asm(status, `.Lvdestroy_top_${id}:\n`);
+				emit_asm(status, `ldr x9, [x29, #${idx_slot}]\n`);
+				emit_asm(status, `ldr x10, [x29, #${info.len_offset}]\n`);
+				emit_asm(status, `cmp x9, x10\n`);
+				emit_asm(status, `b.ge .Lvdestroy_end_${id}\n`);
+				emit_asm(status, `ldr x10, [x29, #${info.offset}]\n`);
+				emit_asm(status, `mov x11, #${size}\n`);
+				emit_asm(status, `madd x10, x9, x11, x10\n`);
+				emit_asm(status, `str x10, [x29, #${cur_slot}]\n`);
+				if (elem) {
+					emit_destroy_for_array_elem(
+						status,
+						elem,
+						() => emit_asm(status, `ldr x0, [x29, #${cur_slot}]\n`),
+						0,
+					);
+				} else {
+					// The slot holds the element's box pointer: destroy through
+					// the trait, then free it (the single `mv Trait` reclaim).
+					emit_asm(status, `ldr x10, [x29, #${cur_slot}]\n`);
+					emit_asm(status, `ldr x10, [x10]\n`);
+					emit_asm(status, `str x10, [x29, #${cur_slot}]\n`);
+					emit_destroy_for_anchor_slot(status, cur_slot, info.variadic_trait!);
+					emit_asm(status, `ldr x0, [x29, #${cur_slot}]\n`);
+					emit_free(status);
+				}
+				emit_asm(status, `ldr x9, [x29, #${idx_slot}]\n`);
+				emit_asm(status, `add x9, x9, #1\n`);
+				emit_asm(status, `str x9, [x29, #${idx_slot}]\n`);
+				emit_asm(status, `b .Lvdestroy_top_${id}\n`);
+				emit_asm(status, `.Lvdestroy_end_${id}:\n`);
+				continue;
 			}
 			if (info.value_struct_destroy_name) {
 				// Owning value-struct param: the storage is the caller's (never

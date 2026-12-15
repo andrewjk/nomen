@@ -136,11 +136,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		ns_tmp_counter += 1;
 		const ok_field = node.coalesce_ok_field || "value";
 		const fail_field = node.propagate_fail_field || "err";
-		const left_is_producer =
-			node.left_value.node_type === "func_call" ||
-			(node.left_value.node_type === "access" &&
-				(node as unknown as { access?: { node_type: string } }).access?.node_type ===
-					"access_func");
+		const left_is_producer = is_producer_call(node.left_value);
 		const is_string = node.type?.name === "string";
 		status.code += `({ struct ${mono} _pb_${id} = `;
 		build_node(node.left_value, status);

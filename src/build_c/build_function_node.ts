@@ -4,6 +4,10 @@ import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields } from "../build_common/has_string_fields.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import {
+	moved_variadic_elem_struct,
+	moved_variadic_elem_trait,
+} from "../build_common/moved_variadic.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import {
 	is_nullable_enum_with_data,
@@ -462,6 +466,17 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	for (let param of node.params) {
 		if (param.is_variadic) {
 			status.function_variadic_params.add(c_function_name(param.name));
+			// A `mv ...T` pack of owning value structs: the callee owns each
+			// element (the caller marked every donor moved), so reclaim them
+			// at exit unless the body lets the pack or an element escape.
+			const elem_struct =
+				moved_variadic_elem_struct(node, param, status) ??
+				moved_variadic_elem_trait(node, param, status);
+			if (elem_struct) {
+				const decl = new DeclarationNode(param.start, "private", "mv", param.name, param.type);
+				decl.moved_variadic_param = true;
+				status.scoped_declarations.push(decl);
+			}
 		}
 		// A `view T` param lowers to a by-value nomen_view — record its name
 		// so call sites / declarations inside this body recognize bare uses
@@ -622,13 +637,19 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			// are reclaimed at `(*param)` — the storage itself is never freed
 			// here. Skipped when the body forwards the param (the shared
 			// consumed-scan) — mirrors the aarch64 moved-param teardown.
+			// A generic container param (`mv List<string>`) names the template;
+			// its teardown is the instantiation's (`List_string_destroy`).
+			const torn_struct =
+				param_struct?.is_generic && param.type.type_args?.length
+					? status.structs.find((s) => s.name === mono_type_name(param.type))
+					: param_struct;
 			if (
 				param.is_moved &&
 				!moved_owning_param &&
 				!param.type.is_array &&
-				param_struct &&
-				!param_struct.is_class &&
-				!param_struct.is_generic &&
+				torn_struct &&
+				!torn_struct.is_class &&
+				!torn_struct.is_generic &&
 				!param.type.is_nullable &&
 				!is_entry_main &&
 				// B1 full cutover: a string-only DECLARED-mv struct has no
@@ -636,9 +657,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// — but the transfer row makes the callee the field owner, so
 				// the teardown must fire for it too (seeded records free the
 				// string fields through the param pointer at exit).
-				(struct_needs_destroy(param_struct, status) ||
-					(param_struct.is_owning && direct_string_fields(param_struct).length > 0)) &&
-				!moved_param_is_consumed(node, param.name, param_struct.name, status.structs, status.traits)
+				(struct_needs_destroy(torn_struct, status) ||
+					(torn_struct.is_owning && direct_string_fields(torn_struct).length > 0)) &&
+				!moved_param_is_consumed(node, param.name, torn_struct.name, status.structs, status.traits)
 			) {
 				const decl = new DeclarationNode(param.start, "private", "mv", pname, param.type);
 				decl.moved_value_struct_param = true;
@@ -652,9 +673,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// Mirrors the pbv block's gate: a struct whose destroy walk
 				// fires (user `#destroy`, mv fields) reclaims everything
 				// itself — seeding here would double-free the strings.
-				if (!struct_needs_destroy(param_struct, status)) {
+				if (!struct_needs_destroy(torn_struct, status)) {
 					if (!status.heap_string_fields) status.heap_string_fields = new Set();
-					for (const field of direct_string_fields(param_struct)) {
+					for (const field of direct_string_fields(torn_struct)) {
 						status.heap_string_fields.add(`${pname}.${field.name}`);
 					}
 				}

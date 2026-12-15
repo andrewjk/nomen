@@ -1,7 +1,6 @@
 import add_error from "../add_error.ts";
 import { is_arm_record, value_use_count } from "../build_common/in_place_push.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
-import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
@@ -22,7 +21,6 @@ import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
-import { is_owning_struct_type } from "./utils/ownership.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
 import { struct_has_view_fields } from "./utils/view_fields.ts";
 
@@ -246,7 +244,6 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	for (let param of func.params) {
 		check_function_parameter_node(param, function_status, !!func.is_library);
 	}
-	reject_owning_variadic_params(func, function_status);
 
 	if (func.return_type.name) {
 		// Composed / anonymous error sets: materialize every anonymous
@@ -535,36 +532,4 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 			}
 		}
 	}
-}
-
-/**
- * A variadic parameter's arguments are packed into call-site scratch that no
- * one tears down element by element, so it can't take owning struct
- * elements (a `mv struct`, or one holding a class or container): moved
- * arguments would leak, and a `mv ...T` parameter's teardown treated the
- * pack as a single struct. A constructor's pack is the object's own storage
- * (`Array(a, b)`), and tuples/strings have their own pack rules, so those
- * stay. The check reruns on each generic specialization, so a `...T`
- * instantiated over an owning struct is caught there.
- */
-function reject_owning_variadic_params(func: FunctionNode, status: CheckStatus) {
-	if (func.name === "#init") return;
-	for (const param of func.params) {
-		if (!param.is_variadic || !param.type.name) continue;
-		if (param.type.name === "string") continue;
-		if (param.type.name.startsWith("_Tuple_") || param.type.name.startsWith("_Anon_")) continue;
-		const elem = clone_type(param.type);
-		elem.is_array = false;
-		if (!is_owning_struct_type(elem, status)) continue;
-		const spelled = spell_type(elem);
-		add_error(
-			status,
-			`variadic parameter '${param.name}' can't take owning '${spelled}' elements — take a List<${spelled}> instead`,
-			param.start,
-		);
-	}
-}
-
-function spell_type(t: Type): string {
-	return t.type_args?.length ? `${t.name}<${t.type_args.map(spell_type).join(", ")}>` : t.name;
 }
