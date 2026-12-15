@@ -75,21 +75,21 @@ func band = (Array<float> u, int n, int lo, bool transpose, out Band) {
 }
 
 func eval_a_times_u = (ref Array<float> au, Array<float> u, int n, bool transpose) {
-	var tasks = List<Task<Band>>()
 	async {
+		var tasks = List<Task<Band>>()
 		var lo = 0
 		while lo < n; lo += BAND {
 			tasks.push(Thread(band(u, n, lo, transpose)).start())
 		}
-	}
-	var r = 0
-	while r < tasks.length; r += 1 {
-		const b = tasks.at(r).result() !! return
-		var k = 0
-		while k < BAND; k += 1 {
-			const int i = b.lo + k
-			if i >= 0 && i < n && i < au.length {
-				au.set(i, b.vals.at(k))
+		var r = 0
+		while r < tasks.length; r += 1 {
+			const b = tasks.at(r).result() !! return
+			var k = 0
+			while k < BAND; k += 1 {
+				const int i = b.lo + k
+				if i >= 0 && i < n && i < au.length {
+					au.set(i, b.vals.at(k))
+				}
 			}
 		}
 	}

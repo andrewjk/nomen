@@ -83,6 +83,7 @@ import {
 	is_interp_name,
 	parse_interp_name,
 } from "./utils/interp_arg_kinds.ts";
+import is_async_scoped_type from "./utils/is_async_scoped_type.ts";
 import is_visible from "./utils/is_visible.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import bind_named_args from "./utils/named_args.ts";
@@ -2655,6 +2656,7 @@ export default function check_function_call(
 			}
 		}
 	}
+	enforce_async_scoped_receiver(node, func, self_offset, self_target, status);
 	// Check for parameter aliasing: struct params are passed by pointer.
 	// Track all struct params; when a mutable param (var/mv/ref) shares the
 	// same variable as any previously-seen struct param (const or mutable),
@@ -3292,4 +3294,39 @@ export function stack_array_arg(func_param: ParameterNode | undefined, param_typ
 	if (!/^[0-9]+$/.test(text)) return false;
 	const count = parseInt(text, 10);
 	return count > 0 && count * size <= STACK_ARRAY_MAX_BYTES;
+}
+
+/**
+ * An `AsyncScoped` value (a started `Task`) can't be moved into a container
+ * that outlives the `async` block it belongs to: `outer.push(t)` inside the
+ * block keeps the task past the join that waits for it, the same escape as
+ * `outer = t`. The receiver's root variable decides: declared outside the
+ * innermost `async` block (a parameter counts) means the task escapes.
+ * Library code is trusted (the combinators keep their inputs).
+ */
+function enforce_async_scoped_receiver(
+	node: FunctionCallNode | AccessFunctionCallNode,
+	func: FunctionNode,
+	self_offset: number,
+	self_target: BaseNode | undefined,
+	status: CheckStatus,
+) {
+	const scope_depth = status.nursery_scope_depths?.at(-1);
+	if (scope_depth === undefined || !self_target || status.current_function?.is_library) return;
+	let root: BaseNode = self_target;
+	while (root.node_type === "access") root = (root as AccessNode).target;
+	if (root.node_type !== "value") return;
+	const name = String((root as ValueNode).value);
+	const decl = status.values.findLast((v) => v.name === name);
+	if (!decl || (decl.decl_depth ?? 0) >= scope_depth) return;
+	for (const [i, arg] of node.params.entries()) {
+		const func_param = func.params[i + self_offset];
+		if (!func_param?.is_moved) continue;
+		if (!is_async_scoped_type(type_from_value_node(arg, status).name, status)) continue;
+		add_error(
+			status,
+			`'${name}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block`,
+			arg.start,
+		);
+	}
 }

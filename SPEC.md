@@ -6742,8 +6742,9 @@ the marker trait for such values. `Task<T>` declares it, a struct with an
 - `.start()` needs an enclosing `async` block, or a passed nursery
   (`pool.start(...)`). `main` is not implicitly async. `.detach()` is the only
   launch outside one, and it returns nothing.
-- It can't be assigned to a variable declared outside the block, or returned
-  out of it. A function may return one that started in its caller's block,
+- It can't be assigned to a variable declared outside the block, moved into
+  one by a method (`outer.push(t)`, a field's `outer.tasks.push(t)`, a `ref`
+  parameter's `list.push(t)`), or returned out of it. A function may return one that started in its caller's block,
   as `pool.start(...)` and `Task.race` do.
 - It is never `Sendable`, and a detached task can't take one, even with `mv`.
 - `let` of a task in an `async` value waits for it and yields its result.

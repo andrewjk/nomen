@@ -327,6 +327,35 @@ pub func main = () {
 			);
 		});
 
+		test("a task can't be pushed into a list outside its block", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func fill = (ref List<Task<uint64>> outer) {
+	async {
+		outer.push(Thread(compute(1)).start())
+	}
+}
+
+pub func main = () {
+	var outer = List<Task<uint64>>()
+	async {
+		var t = Thread(compute(1)).start()
+		outer.push(mv t)
+		var inner = List<Task<uint64>>()
+		inner.push(Thread(compute(2)).start())
+	}
+	fill(ref outer)
+}
+`;
+			const found = messages(input).filter((m) =>
+				m.includes("'outer' outlives the 'async' block this task belongs to"),
+			);
+			expect(found.length).toBe(2);
+		});
+
 		test("a task can't be returned out of its block", () => {
 			const input = `
 func compute = (uint64 n, out uint64) {
