@@ -15,16 +15,6 @@ import test_error from "./test_error";
 
 const batch = output_batch("traits");
 
-// These inspect functions the test programs never call.
-beforeAll(() => {
-	set_prune_functions_enabled(false);
-	set_prune_c_functions_enabled(false);
-});
-afterAll(() => {
-	set_prune_functions_enabled(true);
-	set_prune_c_functions_enabled(true);
-});
-
 // BUILD
 describe("trait build", () => {
 	batch.test(
@@ -950,6 +940,17 @@ pub func main = (Init init) {
 });
 
 describe("tsize_trait_fields", () => {
+	// These inspect functions the test programs never call. (Scoped here,
+	// not file-wide: the file's batch program is built pruned.)
+	beforeAll(() => {
+		set_prune_functions_enabled(false);
+		set_prune_c_functions_enabled(false);
+	});
+	afterAll(() => {
+		set_prune_functions_enabled(true);
+		set_prune_c_functions_enabled(true);
+	});
+
 	// Regression (FOLLOWUP, "raw_type_size doesn't ride the shared layout
 	// model"): the check-side T_SIZE mirror for raw/unsafe T-generic bodies
 	// walked only a struct's OWN fields, so an element carrying a
@@ -1139,6 +1140,17 @@ pub func main = () {
 });
 
 describe("c_trait_forward_declaration", () => {
+	// These inspect functions the test programs never call. (Scoped here,
+	// not file-wide: the file's batch program is built pruned.)
+	beforeAll(() => {
+		set_prune_functions_enabled(false);
+		set_prune_c_functions_enabled(false);
+	});
+	afterAll(() => {
+		set_prune_functions_enabled(true);
+		set_prune_c_functions_enabled(true);
+	});
+
 	const parse_raw = parse_raw__c_trait_forward_declaration;
 	// A trait declared inside a switch/match case body lives under the case list
 	// (plain `{ condition, branch }` wrapper objects). It must still be gathered

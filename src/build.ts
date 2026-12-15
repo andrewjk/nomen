@@ -790,7 +790,17 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// them (asm_prune_functions.ts). Whole programs only: a split build's
 		// halves call each other, and a GUI build's ObjC companion may call
 		// any of its functions.
-		if (status.emit_mode === "all" && !build_needs_objc(root, status.platform)) {
+		// The user half of a split build too: it calls into the system object,
+		// never the other way (the system object's only undefined symbols are
+		// libc's and its own companion's), so what the user half's roots don't
+		// reach is dead. Without this it carried every method of every generic
+		// instance it used (a 7-test program: 46,000 lines, mostly unused Map
+		// methods) through the whole pipeline below. The system half stays
+		// whole: it is a library, and every symbol in it is a root.
+		if (
+			(status.emit_mode === "all" || status.emit_mode === "user") &&
+			!build_needs_objc(root, status.platform)
+		) {
 			const roots =
 				(status.file_scope_c ?? "") +
 				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");

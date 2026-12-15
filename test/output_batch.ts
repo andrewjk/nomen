@@ -10,7 +10,7 @@ import build, { build_needs_objc, default_platform } from "../src/build";
 import build_and_check_output, { shadows_system } from "./build_and_check_output";
 import { compiler_source_hash } from "./build_cache";
 import { ensure_audit_obj } from "./check_output";
-import { parse_program } from "./parse_with_imports";
+import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports";
 import { postprocess_macos, postprocess_macos_for_user } from "./postprocess";
 import {
 	load_system_fn_names,
@@ -260,6 +260,32 @@ async function build_batch(
 			slots.delete(i);
 		}
 		parsed = parse_program(batch_source(entries, slots).source, { arch });
+	}
+	// One test that needs a whole-program build (a GUI/ObjC test, or one
+	// declaring a type that shadows a System type) would make the whole
+	// shared program one: System compiled in, nothing pruned (a 46-test
+	// program: 50,000 lines of asm). Find those tests and run them alone.
+	if (arch !== "js" && slots.size > 1) {
+		const whole = (root: typeof parsed.root): boolean =>
+			build_needs_objc(root, default_platform()) || shadows_system(root);
+		if (whole(parsed.root)) {
+			const culprits = [...slots.keys()].filter((i) => {
+				const e = entries[i];
+				const alone = e.raw ? parse_raw(e.input, { arch }) : parse_with_imports(e.input, { arch });
+				return alone.errors.length === 0 && whole(alone.root);
+			});
+			if (culprits.length > 0 && culprits.length < slots.size) {
+				for (const i of culprits) {
+					dropped.add(i);
+					excluded.add(i);
+					slots.delete(i);
+				}
+				parsed = parse_program(batch_source(entries, slots).source, { arch });
+				if (parsed.errors.length) {
+					throw new Error(`compile errors: ${parsed.errors.map((e) => e.message).join("; ")}`);
+				}
+			}
+		}
 	}
 	if (arch === "js") {
 		const result = build(parsed.root, { arch: "js" });
