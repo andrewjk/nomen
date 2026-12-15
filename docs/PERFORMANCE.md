@@ -390,6 +390,12 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 
 - **What it measures:** a fixed-size LRU cache (a hash map plus an
   index-linked list) driven by a pseudo-random get/put stream.
+- **Changed 2026-12-16.** The Nomen program used to preallocate four
+  `Buffer<int>` arrays and call `internal` Buffer methods, where Go, Rust and
+  Zig add a node per entry. It now uses the System library's `LinkedList`
+  through public calls, adding a node per new key until the cache is full,
+  as the references do. Measured side by side, this changed Nomen's time by
+  under 10%, so the profile below still describes where the time goes.
 - **Result (large):** A 1,708, C 881, Go 1,773, Zig 460, Rust 1,084.
   - C passes (beats Go and Rust).
   - A beats only Go, by 4%. To beat Rust, A must cut its time by 38%.

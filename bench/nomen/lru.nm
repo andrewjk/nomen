@@ -1,112 +1,91 @@
 import System
 
-// O(1) LRU cache: a doubly-linked list (arena-backed flat arrays indexed by
-// stable node ids) paired with a Map<int,int> (key -> node id). Mirrors the
-// reference implementations (Go container/list + map, Zig LinkedList +
-// HashMap): move_to_end and eviction are O(1) instead of the O(n) shift the
-// order-array version paid on every access.
+// O(1) LRU cache: the System library's LinkedList (one node per entry, added
+// as entries arrive) paired with a Map<int, int> from key to node. This is
+// the same structure as the reference implementations (Go container/list +
+// map, Rust Rc nodes + HashMap, Zig LinkedList + HashMap): a node is created
+// for each new key until the cache is full, then the least recently used
+// node is reused for the incoming key. It uses only public library calls.
+
+struct Entry {
+	var int key
+	var int value
+}
 
 mv struct LRU {
 	var size = 0
 	mv keys = Map<int, int>()
-	mv nkeys = Buffer<int>()
-	mv nvals = Buffer<int>()
-	mv prevs = Buffer<int>()
-	mv nexts = Buffer<int>()
-	var int head = -1
-	var int tail = -1
-	var count = 0
+	mv entries = LinkedList<Entry>()
+	var tail = -1
 
-	func setup = (ref self, int sz) {
-		self.size = sz
-		self.nkeys.alloc_int(sz)
-		self.nvals.alloc_int(sz)
-		self.prevs.alloc_int(sz)
-		self.nexts.alloc_int(sz)
-	}
-
+	// Take node `id` out of the recency order, joining its neighbours.
 	func unlink = (ref self, int id) {
-		if id >= 0 && id < self.prevs.cap && id < self.nexts.cap {
-			const int p = self.prevs.load_int(id)
-			const int n = self.nexts.load_int(id)
-			if p >= 0 && p < self.nexts.cap {
-				self.nexts.store_int(p, n)
-			} else {
-				self.head = n
+		const p = self.entries.previous_at(id)
+		const n = self.entries.next_at(id)
+		if p >= 0 {
+			self.entries.set_next(p, n)
+		}
+		if p < 0 {
+			self.entries.head = n
+			if n >= 0 {
+				self.entries.set_previous(n, -1)
 			}
-			if n >= 0 && n < self.prevs.cap {
-				self.prevs.store_int(n, p)
-			} else {
-				self.tail = p
-			}
+		}
+		if n < 0 {
+			self.tail = p
 		}
 	}
 
-	func link_tail = (ref self, int id) {
-		if id >= 0 && id < self.prevs.cap && id < self.nexts.cap {
-			self.prevs.store_int(id, self.tail)
-			self.nexts.store_int(id, -1)
-			const int t = self.tail
-			if t >= 0 && t < self.nexts.cap {
-				self.nexts.store_int(t, id)
-			} else {
-				self.head = id
-			}
-			self.tail = id
+	// Put node `id` at the most recently used end.
+	func push_back = (ref self, int id) {
+		self.entries.set_next(id, -1)
+		self.entries.set_previous(id, self.tail)
+		if self.tail < 0 {
+			self.entries.head = id
 		}
+		self.tail = id
+	}
+
+	func move_to_back = (ref self, int id) {
+		self.unlink(id)
+		self.push_back(id)
 	}
 
 	func put = (ref self, int key, int value) {
-		// One probe: `get_or` fuses the `has` + `get` pair the hot loop used
-		// to pay (PERF_PLAN item 4). Node ids are >= 0, so -1 means missing.
-		const int id = self.keys.get_or(key, -1)
-		if id >= 0 {
-			if id < self.nvals.cap {
-				self.nvals.store_int(id, value)
-			}
-			self.unlink(id)
-			self.link_tail(id)
+		const id = self.keys.get_or(key, -1)
+		if id >= 0 && id < self.entries.length() {
+			ref e = self.entries.at(id)
+			e.value = value
+			self.move_to_back(id)
 			return
 		}
-		switch {
-			case self.count >= self.size {
-				const int head_id = self.head
-				if head_id >= 0 && head_id < self.nkeys.cap {
-					const int old_key = self.nkeys.load_int(head_id)
-					self.keys.remove(old_key)
-					self.unlink(head_id)
-					if head_id < self.nvals.cap && head_id < self.nkeys.cap {
-						self.nkeys.store_int(head_id, key)
-						self.nvals.store_int(head_id, value)
-					}
-					self.link_tail(head_id)
-					self.keys.set(key, head_id)
-				}
+		if self.entries.length() >= self.size {
+			// Full: reuse the least recently used node for the new key.
+			const oldest = self.entries.head
+			if oldest >= 0 && oldest < self.entries.length() {
+				ref e = self.entries.at(oldest)
+				self.keys.remove(e.key)
+				e.key = key
+				e.value = value
+				self.move_to_back(oldest)
+				self.keys.set(key, oldest)
 			}
-			case _ {
-			const int id = self.count
-			self.count += 1
-			if id >= 0 && id < self.nkeys.cap && id < self.nvals.cap {
-				self.nkeys.store_int(id, key)
-				self.nvals.store_int(id, value)
-			}
-			self.link_tail(id)
-			self.keys.set(key, id)
+			return
 		}
-		}
+		const fresh = self.entries.length()
+		self.entries.add(Entry(key, value))
+		self.push_back(fresh)
+		self.keys.set(key, fresh)
 	}
 
 	func get = (ref self, int key, out int) {
-		// One probe (was `has` + `get` — two full probes per lookup).
-		const int id = self.keys.get_or(key, -1)
-		if id >= 0 {
-			self.unlink(id)
-			self.link_tail(id)
-			if id < self.nvals.cap {
-				return self.nvals.load_int(id)
-			}
+		const id = self.keys.get_or(key, -1)
+		if id < 0 || id >= self.entries.length() {
+			return -1
 		}
-		return -1
+		const value = self.entries.at(id).value
+		self.move_to_back(id)
+		return value
 	}
 }
 
@@ -120,11 +99,10 @@ pub func main = (Init init) {
 		n = parse_int(init.args.at(2))
 	}
 
-	const int M = size * 10
 	// The divisor contract on `%` needs a provably non-zero modulus; M is
 	// runtime (size from argv), so clamp once — for every real size the
 	// clamp is a no-op and the hot loop is unchanged.
-	var m = M
+	var m = size * 10
 	if m < 1 {
 		m = 1
 	}
@@ -132,7 +110,7 @@ pub func main = (Init init) {
 	var rng1_state = 1
 
 	var lru = LRU()
-	lru.setup(size)
+	lru.size = size
 
 	var hit = 0
 	var missed = 0

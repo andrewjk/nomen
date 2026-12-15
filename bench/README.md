@@ -12,7 +12,7 @@ These benchmarks have been converted to Nomen and are included in `benchmark.sh`
 | binarytrees      | ✅    | ✅  | -   | Recursive tree allocation using classes                                  |
 | merkletrees      | ✅    | ✅  | -   | Merkle tree hash computation using classes                               |
 | nsieve           | ✅    | ✅  | -   | Sieve of Eratosthenes, one flag byte per number (same in every language) |
-| lru              | ✅    | ✅  | -   | LRU cache using Map and Buffer for access order tracking                 |
+| lru              | ✅    | ✅  | -   | LRU cache: a Map from key to node plus the library LinkedList            |
 | knucleotide      | ✅    | ✅  | -   | DNA k-mer frequency counting: a hash map per k over 2-bit packed keys    |
 | json-serde       | ✅    | ✅  | ✅  | GeoJSON parse + serialize via generic JSON values (untyped/DOM row)      |
 | json-serde-typed | ✅    | ✅  | ✅  | GeoJSON decode into structs + encode (typed row)                         |
