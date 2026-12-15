@@ -72,7 +72,8 @@ export function spawn_instance_info(
 		mono_name: generic ? mono_type_name(class_name, node.type?.type_args) : class_name,
 		has_started: !!struct?.fields.some((f) => f.name === "started"),
 		// A value-struct spawnable (`Thread`, `Coroutine`) conforms to
-		// traits too (`Spawnable<T>`): install its table, or a dispatch
+		// traits too (`Spawnable<T>`): install its table (declared at the
+		// install: a mono built late emits its table after this ctor), or a dispatch
 		// through the trait reads the constructed-stamp `1` as a vtable.
 		traits: (is_class ? !!node.is_awaitable_ctor : true) && !!struct?.traits.length,
 		is_class,
@@ -526,7 +527,8 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	if (info.is_class) {
 		status.code += `\tstruct ${mono_name} *_self = (struct ${mono_name} *)malloc(sizeof(struct ${mono_name}));\n`;
 		status.code += `\tmemset(_self, 0, sizeof(struct ${mono_name}));\n`;
-		if (info.traits) status.code += `\t_self->_vt = &_${mono_name}_traits;\n`;
+		if (info.traits)
+			status.code += `\textern void *_${mono_name}_traits[];\n\t_self->_vt = &_${mono_name}_traits;\n`;
 		emit_instance_fields("_self->");
 		status.code += `\t_self;\n`;
 	} else {
@@ -535,7 +537,8 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		// Constructed stamp (see build_struct_node's init paths): `_vt`
 		// non-zero marks a constructed instance so a mv Buffer's
 		// per-slot destroy can skip zeroed empty cap slots.
-		if (info.traits) status.code += `\t_inst._vt = &_${mono_name}_traits;\n`;
+		if (info.traits)
+			status.code += `\textern void *_${mono_name}_traits[];\n\t_inst._vt = &_${mono_name}_traits;\n`;
 		else status.code += `\t_inst._vt = (void *)1;\n`;
 		emit_instance_fields("_inst.");
 		status.code += `\t_inst;\n`;
@@ -729,7 +732,8 @@ function build_fn_value_ctor(
 	if (info.is_class) {
 		status.code += `\tstruct ${mono_name} *_self = (struct ${mono_name} *)malloc(sizeof(struct ${mono_name}));\n`;
 		status.code += `\tmemset(_self, 0, sizeof(struct ${mono_name}));\n`;
-		if (info.traits) status.code += `\t_self->_vt = &_${mono_name}_traits;\n`;
+		if (info.traits)
+			status.code += `\textern void *_${mono_name}_traits[];\n\t_self->_vt = &_${mono_name}_traits;\n`;
 		emit_instance_fields("_self->");
 		status.code += `\t_self;\n`;
 	} else {
@@ -738,7 +742,8 @@ function build_fn_value_ctor(
 		// Constructed stamp (see build_struct_node's init paths): `_vt`
 		// non-zero marks a constructed instance so a mv Buffer's
 		// per-slot destroy can skip zeroed empty cap slots.
-		if (info.traits) status.code += `\t_inst._vt = &_${mono_name}_traits;\n`;
+		if (info.traits)
+			status.code += `\textern void *_${mono_name}_traits[];\n\t_inst._vt = &_${mono_name}_traits;\n`;
 		else status.code += `\t_inst._vt = (void *)1;\n`;
 		emit_instance_fields("_inst.");
 		status.code += `\t_inst;\n`;
