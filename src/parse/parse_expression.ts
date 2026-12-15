@@ -40,6 +40,7 @@ import consume_name from "./utils/consume_name.ts";
 import continue_access from "./utils/continue_access.ts";
 import expect from "./utils/expect.ts";
 import expect_close_angle from "./utils/expect_close_angle.ts";
+import { foreign_ternary } from "./utils/foreign_idioms.ts";
 import get_index from "./utils/get_index.ts";
 import parse_embed_file from "./utils/parse_embed_file.ts";
 import { parse_type_argument } from "./utils/parse_func_type.ts";
@@ -638,6 +639,13 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				} else {
 					node = new OperationNode(start, current_value, node, expression);
 				}
+				break;
+			}
+			case "?": {
+				// A lone `?` after a value is the C conditional (`T?` is
+				// only ever parsed as a type): report it and step over both
+				// arms, keeping the condition as the expression.
+				foreign_ternary(status, () => parse_expression(status, false));
 				break;
 			}
 			case "as": {

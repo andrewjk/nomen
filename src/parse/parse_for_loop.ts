@@ -9,12 +9,15 @@ import add_to_parent from "./utils/add_to_parent.ts";
 import consume from "./utils/consume.ts";
 import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
+import { foreign_c_for } from "./utils/foreign_idioms.ts";
 import get_index from "./utils/get_index.ts";
 import peek_current from "./utils/peek_current.ts";
 
 export default function parse_for_loop(status: ParseStatus) {
 	const for_start = get_index(status);
 	accept("for", status);
+	// `for (init; cond; step)` from C/JS: reported and skipped.
+	if (foreign_c_for(status)) return;
 	const start = get_index(status);
 	// `for ref x of arr` — mutable element access (copy-out/copy-back for
 	// arrays). `for x of arr` is const by default.

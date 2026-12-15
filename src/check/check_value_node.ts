@@ -7,6 +7,18 @@ import type CheckStatus from "./CheckStatus.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
 import type_from_value from "./utils/type_from_value.ts";
 
+// Names other languages use for values Nomen spells differently.
+const FOREIGN_VALUES: Record<string, string> = {
+	nil: "Nomen spells it 'null'",
+	None: "Nomen spells it 'null'",
+	NULL: "Nomen spells it 'null'",
+	nullptr: "Nomen spells it 'null'",
+	undefined: "Nomen spells it 'null'",
+	True: "Nomen spells it 'true'",
+	False: "Nomen spells it 'false'",
+	this: "a method names its receiver 'self'",
+};
+
 export default function check_value_node(node: ValueNode, status: CheckStatus): boolean {
 	// The checker-synthesized zeroed-struct swap value: `type` already names
 	// the struct — never re-resolve the "0" payload as an int literal.
@@ -36,7 +48,12 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 			);
 			return false;
 		}
-		add_error(status, `Unknown value: ${node.value}`, node.start);
+		const hint = FOREIGN_VALUES[node.value];
+		add_error(
+			status,
+			hint ? `Unknown value: ${node.value} — ${hint}` : `Unknown value: ${node.value}`,
+			node.start,
+		);
 		return false;
 	}
 	// else: the CHECKER itself stamped this node's type — a hoisted compiler

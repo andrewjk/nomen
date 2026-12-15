@@ -47,6 +47,13 @@ import consume from "./utils/consume.ts";
 import continue_access from "./utils/continue_access.ts";
 import default_visibility from "./utils/default_visibility.ts";
 import expect from "./utils/expect.ts";
+import {
+	foreign_function_keyword,
+	foreign_increment,
+	foreign_let,
+	foreign_short_declaration,
+	foreign_ternary,
+} from "./utils/foreign_idioms.ts";
 import get_index from "./utils/get_index.ts";
 import parse_attributes, { attributes_target_allowed } from "./utils/parse_attributes.ts";
 import parse_enum_case_decl from "./utils/parse_enum_case_decl.ts";
@@ -457,6 +464,13 @@ export default function parse_statement(status: ParseStatus) {
 			}
 			case "->":
 			case "let": {
+				// `let x = …` is a binding from another language: report it
+				// and parse it as the const/var declaration it meant.
+				const binding = value === "let" ? foreign_let(status) : undefined;
+				if (binding) {
+					parse_declaration(default_visibility(status), binding, status);
+					break;
+				}
 				// Full `let`/`->` symmetry: `let` yields a block branch's
 				// value (the twin of `return` in a lambda body); `->`
 				// introduces a ONE-LINE branch value, so a statement-level
@@ -548,6 +562,7 @@ export default function parse_statement(status: ParseStatus) {
 				return;
 			}
 			default: {
+				if (foreign_function_keyword(status)) break;
 				parse_statement_start(status);
 				break;
 			}
@@ -556,6 +571,12 @@ export default function parse_statement(status: ParseStatus) {
 }
 
 function parse_statement_start(status: ParseStatus) {
+	if (peek_current(status) === "?") {
+		// The tail of a C conditional used as a statement (`ok ? f() : g()`):
+		// the condition already parsed as its own statement.
+		foreign_ternary(status, () => parse_expression(status));
+		return;
+	}
 	const start = get_index(status);
 	const value = consume(status);
 	let node: BaseNode;
@@ -657,6 +678,26 @@ function parse_statement_start(status: ParseStatus) {
 				const rhs = parse_expression(status);
 				node = new AssignmentNode(node.start, node, rhs, op);
 				break;
+			}
+			case "+":
+			case "-": {
+				// `x++` / `x--`: reported, then parsed as `x += 1`.
+				const op = foreign_increment(status);
+				if (op) {
+					node = new AssignmentNode(node.start, node, new ValueNode(node.start, "1"), op);
+					break;
+				}
+				add_to_parent(node, node_name(node), status);
+				return;
+			}
+			case ":": {
+				// Go's `x := …`: reported, then parsed as an assignment.
+				if (foreign_short_declaration(status)) {
+					node = new AssignmentNode(node.start, node, parse_expression(status));
+					break;
+				}
+				add_to_parent(node, node_name(node), status);
+				return;
 			}
 			default: {
 				add_to_parent(node, node_name(node), status);
