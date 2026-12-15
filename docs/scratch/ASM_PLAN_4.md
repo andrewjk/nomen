@@ -393,7 +393,7 @@ tranche):
 backends on every bench):** pidigits n=4000 0.63 → **0.55 s (−12.7%)** —
 now ~1.57× vs C `-O2` (was 1.89×). Bench matrix neutral: nbody 5M,
 mandelbrot, spectral-norm, binarytrees, nsieve ±0; fannkuch +0.7% (noise).
-Full suite green (288 files / 2805 tests) with `test/copy_coalesce.test.ts`
+Full suite green (288 files / 2805 tests) with `test/copy.test.ts`
 (9 tests: substitution, alias-kill, derivation deletion + memo-kill fences,
 round-trip guard, kill-switch byte restoration, behavioral on both
 backends); the cset/promoted-dest/field-marshal/call-marshal/access-staging

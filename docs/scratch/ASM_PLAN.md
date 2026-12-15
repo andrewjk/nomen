@@ -47,7 +47,7 @@ Files:
     previous `ret`).
   - Round-trip fidelity: every line keeps its original text; re-emission is
     byte-identical (tested).
-- `test/asm_lift.test.ts` — 11 unit tests + real-build integration test.
+- `test/asm_2.test.ts` — 11 unit tests + real-build integration test.
 - Wired into `build()` (aarch64 branch, always-on): errors go to
   `status.build_errors` → surface as normal build errors.
 - Overhead ~1 ms per build (20 KB program). Entire suite green with it on
@@ -223,7 +223,7 @@ serve); pidigits/nsieve −1%; rest neutral. No regressions. (Params tranche
 not separately measured — foundation; measure alongside the next perf
 change.)
 
-Tests: `test/aarch64_regressions.test.ts` — 11 total for phase 4 (promoted
+Tests: `test/aarch64.test.ts` — 11 total for phase 4 (promoted
 int across calls, ref-arg exclusion, shadow exclusion, promoted float init,
 promoted int param across real calls, float param via fmov, bool param
 sub-word load, ref-passed local beside promoted param, param shadowed by
@@ -1046,7 +1046,7 @@ a.cap`, literal guards, `lim = n - 1`, range form). Extending the
   numeric raw-block locals (`1:` / `b.hs 1f`) resolve forward/backward.
   Wired into build() after `validate_asm` — every aarch64 build (and
   therefore every test binary) checks balance. Tests:
-  `test/asm_balance.test.ts` (10 cases incl. a real-build integration).
+  `test/asm_1.test.ts` (10 cases incl. a real-build integration).
 
 ## Session context that may matter
 

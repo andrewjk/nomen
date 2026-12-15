@@ -317,7 +317,7 @@ the only def, and four behavioral tests ran with undefined d-registers
 the guard-rail tests pin them.
 
 Result: full suite green default-ON (341 files / 3161 tests) with
-`test/const_remat.test.ts` (collapse + hoist shape, consume-and-
+`test/const.test.ts` (collapse + hoist shape, consume-and-
 redefine rename exactness, kill-switch byte-identity, non-encodable /
 variable-label / escaping-address / label-split-scope refusals,
 movz-range int remat, behavioral both backends). The spectral-norm

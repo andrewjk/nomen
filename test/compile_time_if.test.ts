@@ -149,7 +149,7 @@ test("unknown META field is an error", () => {
 test("non-constant operands are rejected with the supported grammar", () => {
 	// User identifiers were never comptime values; int arithmetic IS (the
 	// comptime-ints item folded `+ - * / %` and the comparisons into the
-	// grammar — see test/comptime_ints.test.ts).
+	// grammar — see test/comptime_2.test.ts).
 	const parsed = parse_src(`#if some_const == 2 { }`, { arch: "c", platform: "macos" });
 	expect(parsed.errors.length).toBe(1);
 	expect(parsed.errors[0].message).toContain("Unsupported #if condition");

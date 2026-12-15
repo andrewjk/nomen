@@ -91,7 +91,7 @@ What `Container` provides:
   associated data now use the same pass-by-address convention as structs on
   every call path (plain functions, struct methods, inline methods). Verified
   on both backends in `test/layout.test.ts` and
-  `test/enum_byval_param.test.ts`.
+  `test/enum.test.ts`.
 - **`add_to(parent, handle, w, h, span)`** — append a leaf under an explicit
   parent node (returned by one of the `add_*` container helpers below); accepts
   the same optional `grow`/`align`/`shrink` trailing params as `add`.
@@ -205,7 +205,7 @@ without disturbing the app or the layout tests. `Button`, `CheckBox`, and
 `TextBox` were brought into conformance too (`Window`/`Text` already were), so
 every control in the layer is a `Control`; their `intrinsic_size`/`measure`
 reuse a shared `native_intrinsic(handle)` FFI (in `Container.nm`). Verified on
-both backends by `test/control_trait.test.ts` ("Container dispatches measure
+both backends by `test/traits.test.ts` ("Container dispatches measure
 through a Control receiver", under audit) — the call routes through the
 `Control` vtable into `Container.measure` and returns the correct `Size`.
 
@@ -1108,7 +1108,7 @@ cannot be verified headlessly, but the **layout math** can:
 1. **Smoke test.** ✅ Skipped the trait route — `Container.nm` ships a
    handle-based v1 instead (see above). Trait smoke test is deferred to phase 9.
    **Trait polymorphic dispatch now works on both backends** (C + aarch64) and
-   is runtime-tested in `test/trait_dispatch.test.ts` — see
+   is runtime-tested in `test/trait_2.test.ts` — see
    [Trait dispatch](#trait-dispatch-polymorphic-calls).
 2. **Geometry types.** ✅ Shipped as `core/System/Controls/Geometry.nm` — the
    flat `Size`/`Frame`/`Insets`/`BoxConstraints` structs, the `LayoutLength`/
@@ -1168,7 +1168,7 @@ cannot be verified headlessly, but the **layout math** can:
      declares `Size`/`Frame`/`…`) were silently dropped, so `Window`/`Text` couldn't see
      `Size`/`BoxConstraints`. Fixed by expanding module-path imports to the module's declared
      types during dependency resolution (the `Control` trait's `Size`/`BoxConstraints`
-     references now resolve correctly). Verified by `test/control_trait.test.ts` (runtime
+     references now resolve correctly). Verified by `test/traits.test.ts` (runtime
      `Control` dispatch on both backends) and the existing `test/layout.test.ts` /
      `test/readme/readme.test.ts`.
 7. **End-to-end sample.** ✅ `app/src/main.nm` (the todo app) builds and runs on
@@ -1218,14 +1218,14 @@ UI infrastructure):
   whose `Elem` is a trait (not just a class) and rewrites both the field type
   and its default constructor to the monomorphized `HandleBuffer_<Trait>` so
   every build path resolves against the concrete buffer. Runtime-tested on
-  both backends in `test/trait_collection_destroy.test.ts` (homogeneous and
+  both backends in `test/trait_1.test.ts` (homogeneous and
   heterogeneous `List<Speaker>`).
 - ~~**Trait-typed destroy propagation in containers.**~~ ✅ **Done.**
   `HandleBuffer<Trait>#destroy` walks each slot and dispatches `<Trait>_destroy`
   through the vtable (`core/System/HandleBuffer.nm:179-225`), with the
   vtable-shim symbols synthesized in `src/build.ts:75-103` (aarch64) and
   `src/build_c/build_root_node.ts:97-121` (C). Verified end-to-end on both
-  backends by `test/trait_collection_destroy.test.ts`.
+  backends by `test/trait_1.test.ts`.
 - **Value structs box into trait-typed slots (STRUCT_PLAN_3 B4).** Every
   trait-typed position — local, parameter, container element, return — holds a
   boxed handle: a heap instance whose first word is the conformer's vtable. A
@@ -1256,7 +1256,7 @@ UI infrastructure):
     type args don't change `_Struct_traits` / `_get_trait_func` / the aarch64
     per-struct `_<Struct>_traits` array — a generic trait dispatches exactly
     like its non-generic counterpart. Verified end-to-end on **both** backends
-    in `test/trait_generic.test.ts` (marker trait, abstract-method override,
+    in `test/trait_3.test.ts` (marker trait, abstract-method override,
     multi-param trait, parametric `struct Wrap<T>: Greetable<T>`, and
     heterogeneous `HandleBuffer<Greetable>` destroy dispatch with two conformers
     carrying different type args).
@@ -1280,7 +1280,7 @@ Bound>` (and multiple bounds `T: A + B`) now parse, are stored, and are
     concrete type arg must be a struct/class whose `traits` include the bound
     (primitives and non-conforming types error with `Type argument 'X' does
 not conform to bound 'B' for type parameter 'T' of C`). Verified on both
-    backends in `test/trait_bounds.test.ts` (conforming build, `+`-multi-bound
+    backends in `test/trait_1.test.ts` (conforming build, `+`-multi-bound
     build, mixed bounded/unbounded parse, non-conforming-arg and
     unknown-bound errors). Calling bound methods on `T` _inside the struct
     body_ (treating `T` as its bound trait for dispatch) remains a deeper
@@ -1300,7 +1300,7 @@ not conform to bound 'B' for type parameter 'T' of C`). Verified on both
     two angle closes so the expression-context generic-args lookahead finds
     the match. Genuine `a >> b` shift operators are unaffected — the helper
     only runs at generic-close positions. Verified on both backends in
-    `test/trait_generic.test.ts` (`Greetable<Wrap<int>>` and triple-nested
+    `test/trait_3.test.ts` (`Greetable<Wrap<int>>` and triple-nested
     `Greetable<List<List<int>>>` build; value/type-context `>>` split asserts
     at parse level; `>> 1` shift after a generic close still works).
 
@@ -1326,7 +1326,7 @@ T) { return self.item } }`) inherited unmodified by a conformer. It is now
     `var Box v; v.get()` call type-checks (`build_access_node.ts`). The
     synthesized override is `pub` (matching struct-method defaults) so it
     stays callable once scoped to the struct. Verified on both backends in
-    `test/trait_generic.test.ts` (`Box<T>` getter inherited unmodified; string
+    `test/trait_3.test.ts` (`Box<T>` getter inherited unmodified; string
     T; struct-typed T; two conformers with different args; default dispatched
     through a trait-typed receiver; default taking a `T`-typed param; and a
     struct's own override still taking precedence). Abstract methods with no
@@ -1342,7 +1342,7 @@ T) { return self.item } }`) inherited unmodified by a conformer. It is now
   `build_c/build_auto_free.ts` for the C backend, and
   `build_aarch64/utils/auto_destroy.ts` (`resolve_decl_struct` helper in
   `emit_destroy_for_scope`) for aarch64. Runtime-tested on both backends in
-  `test/trait_local_destroy.test.ts` (user `#destroy` side effects, auto
+  `test/traits.test.ts` (user `#destroy` side effects, auto
   destroy of mv fields, multiple mv fields).
 
 ## Trait dispatch (polymorphic calls)
@@ -1350,7 +1350,7 @@ T) { return self.item } }`) inherited unmodified by a conformer. It is now
 Calling a method or reading a field through a _trait-typed_ receiver (a
 variable or parameter declared as the trait) routes through a runtime vtable.
 Both backends now implement this end-to-end and are exercised by
-`test/trait_dispatch.test.ts`, which compiles + runs on **both** `c` and
+`test/trait_2.test.ts`, which compiles + runs on **both** `c` and
 `aarch64` (previously the path had _no_ runtime coverage on either backend).
 
 - **C backend** (`build_c/build_struct_node.ts:228`,
@@ -1390,7 +1390,7 @@ Both backends now implement this end-to-end and are exercised by
   reclaim the instance via the trait's `<Trait>_destroy` shim (the concrete
   type at runtime may differ from the initializer's after a reassignment, so
   destroy dispatches polymorphically). Runtime-tested on both backends in
-  `test/trait_dispatch_gaps.test.ts` (the B4 boxing makes this uniform for
+  `test/trait_2.test.ts` (the B4 boxing makes this uniform for
   value-struct conformers too).
 - ~~**Trait field accessors handle scalar/string (single-word) fields only;
   multi-word struct trait fields are not yet supported through dispatch.~~ ✅
@@ -1398,7 +1398,7 @@ Both backends now implement this end-to-end and are exercised by
   (`struct Point`, not `Point`) and copy the complete value, so a trait field
   whose type is a struct wider than one word reads and writes correctly
   through a trait-typed receiver. Runtime-tested on both backends in
-  `test/trait_dispatch_gaps.test.ts`.
+  `test/trait_2.test.ts`.
 - ~~**16-byte enum-with-data (and struct) values aren't passed by value on
   aarch64.**~~ ✅ **Fixed.** Enum-with-data values (16-byte tag + payload) now
   use the same pass-by-address convention as structs on **every** aarch64 call
@@ -1416,7 +1416,7 @@ Both backends now implement this end-to-end and are exercised by
   `self.field` read in an arm dereferenced the enum tag. The scrutinee now
   lives in stack slots (scratch regs x9/x10 for compares/payload loads), and
   the old push/pop + `match_save_size` early-return machinery is gone.
-  Runtime-tested on both backends in `test/enum_byval_param.test.ts` (plain
+  Runtime-tested on both backends in `test/enum.test.ts` (plain
   fn, method, inline method, two-enum-param `add_len` shape, and
   `self`-field-in-match-arm). The ergonomic `add_len`/`add_to_len`
   (`LayoutLength`-taking) helpers now ship in `Container.nm` alongside
@@ -1510,7 +1510,7 @@ var int b }`). Workaround: rename either the struct or the field. A real fix
   variable name (matching the convention already used by the method-build
   path for dereferenced `self`), so it can no longer collide with a
   field-derived parameter. Runtime-tested on both backends in
-  `test/structs.test.ts` ("auto-init local does not collide with field name").
+  `test/structs_2.test.ts` ("auto-init local does not collide with field name").
 - ~~**Default parameter on a struct method crashes the checker**
   (`check_function_call.ts:307`, `func_param.type` undefined). Default params on
   free functions work; on methods they don't. Worked around with overloads.~~ ✅
@@ -1519,7 +1519,7 @@ var int b }`). Workaround: rename either the struct or the field. A real fix
   defaulted param pushed one default too many and the per-arg pass read past the
   end of `func.params`. The loop now bounds against `func.params.length -
 self_offset` and indexes with `+ self_offset`. Runtime-tested in
-  `test/structs.test.ts` ("struct method with default param").
+  `test/structs_2.test.ts` ("struct method with default param").
 - ~~**Tuple return from a struct method doesn't propagate its type** to the
   caller (`returns_value` doesn't flag tuple returns for forward inference, so
   `var f = m.frame(); f._0` → "Field not found: _0"). Worked around with a
@@ -1581,7 +1581,7 @@ self_offset` and indexes with `+ self_offset`. Runtime-tested in
   User-space factories (same source, built before `main`) already set the flag,
   so this only changes the forward-reference case — no double-anchor.
   Regression-tested on both backends under audit by
-  `test/trait_dispatch_leaks.test.ts` (each factory's result is freed; a
+  `test/trait_2.test.ts` (each factory's result is freed; a
   `Container` driven through the `Control` trait is freed too).
 
 ### Geometry types (Phase 2) blockers
@@ -1802,7 +1802,7 @@ below ship on the existing handle-based v1 (no object-tree needed).
   `nm__Tuple_int_int`, so the shared tag is the only spelling that compiles on
   both backends. `intrinsic_size` returns the `[width, height]` tuple directly,
   so a `LEN_INTRINSIC` leaf makes at most one native call per dirty measure
-  pass. Regression-tested on both backends in `test/tuple_raw_block.test.ts`.)
+  pass. Regression-tested on both backends in `test/tuples.test.ts`.)
 
 - ~~Incremental/dirty relayout (v1 does a full re-measure on every
   `layout(win)`/`compute` call; cheap for small UIs).~~ ✅ Shipped on both
@@ -1836,7 +1836,7 @@ out T` method (`owned_return`, e.g. `list.pop()`) transfers ownership
   now dereferences `&local` into `x0` for `trait_class_locals` so the
   callee receives the instance (STRUCT_PLAN_3 B4: every trait local is a
   boxed handle, so the deref is universal). Runtime-tested on both
-  backends in `test/trait_collection_retrieve.test.ts` (`.at` borrow,
+  backends in `test/traits.test.ts` (`.at` borrow,
   `pop` owned, and heterogeneous `Dog`/`Cat` round-trip through
   `HandleBuffer<Speaker>`).
 

@@ -1326,7 +1326,7 @@ pub func main = (Init init) {
 
 		// The payload struct carries a string field: the in-place lowering
 		// changes WHERE the payload is constructed, and the enum teardown
-		// destroys the payload's owned fields (test/enum_struct_payload.test.ts
+		// destroys the payload's owned fields (test/enum.test.ts
 		// encodes that ownership contract) — the audit stays balanced.
 		batch.test(
 			"value-struct payload from a ctor and from a function",

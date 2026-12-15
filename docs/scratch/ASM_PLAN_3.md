@@ -164,7 +164,7 @@ Receipts (census, `advance`/`energy` in nbody):
 byte-identical at 1M and 5M):** nbody 5M 0.83 → 0.58 s (**−30%**), now
 ~2.75× vs C `-O2` (was 3.9×). Bench matrix neutral: pidigits n=2000,
 spectral-norm n=1000, fannkuch n=10, mandelbrot n=500 all ±0. Full suite
-green (273 files / 2704 tests) with `test/array_licm.test.ts` (5 tests:
+green (273 files / 2704 tests) with `test/array_2.test.ts` (5 tests:
 fill-once/reuse shape, kill-switch byte restoration, post-loop re-derive
 after the index update dropped the pin, store-through-pinned-reg shape
 with no base push, behavioral run on both backends) — the shape tests
@@ -268,7 +268,7 @@ copy k+1 with copy k's address. Receipt: the composed build printed
 copy's `bodies@i` stays valid for the whole copy) and releases exactly the
 register claims the copy added (the pins die with the copy, so the next
 copy re-fills into the SAME registers instead of exhausting the pool into
-generic fallbacks). Regression test in `test/array_licm.test.ts`
+generic fallbacks). Regression test in `test/array_2.test.ts`
 ("unrolled index-constant copies re-derive the pinned address per copy")
 — verified to fail on the pre-fix compiler with corrupted output.
 

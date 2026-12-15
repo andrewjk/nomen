@@ -1,7 +1,7 @@
 # Field-Scoped Borrow Invalidation by Declared Effect Sets
 
 Written 2026-10-23. **Implemented 2026-11-07.** Tests:
-`test/field_effects.test.ts`, `test/field_effects_quickfix.test.ts`,
+`test/field.test.ts`, `test/field.test.ts`,
 `test/spec/types_and_data.test.ts` ("spec: declared field effects").
 
 **Final syntax (2026-11-07): the keyword was dropped — the set is a bare

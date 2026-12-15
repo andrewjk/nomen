@@ -151,7 +151,7 @@ the x0/x1 pair store for fat strings) is the fresh slot
 `items.items.data[length]`, spilled to the frame so the argument call cannot
 invalidate it, then `length += 1`. Versus the hoisted lowering this replaces,
 the `_param_N` temp home, the callee-side slot memcpy, and the temp's
-scope-exit free are all gone (test/list_in_place_push.test.ts pins the
+scope-exit free are all gone (test/list.test.ts pins the
 runtime semantics and the emitted shapes). The gates are deliberately narrow:
 bare local receiver, statement position, argument a direct call of the
 element type (string or value struct) whose own arguments are approved trees
@@ -188,7 +188,7 @@ as direct as push_tail's. The raw bodies are stack-less-function-safe (they
 read self from x0 and self-save callee registers — stack-less raw functions
 get no `mov x19, x0` prologue) and hardcode the mono offsets push_tail's
 body already hardcodes. Chunk-boundary crossings (300 pushes), directory
-slabs, and donor forms are pinned in test/list_in_place_push.test.ts with
+slabs, and donor forms are pinned in test/list.test.ts with
 audit mode policing every slot.
 
 **Shipped (Oct 2026, tranche 4 — argument trees):** the "every argument a
@@ -219,7 +219,7 @@ security boundary — in-place push means the container author manipulates
 raw slots). A `Pushable` marker trait would be the declarative form of the
 same contract (conformance-checked, per the marker-trait endgame in
 FOLLOWUP.md); vtable-dispatched push was rejected — the guarantee needs the
-static slot address. test/list_in_place_push.test.ts pins the unified
+static slot address. test/list.test.ts pins the unified
 lowering for List and StableList alike.
 
 Still open: nothing for #4. The marker-trait form of the contract can fold
@@ -250,7 +250,7 @@ existing `call_x8_preset` window; C: the function's `_return_val` slot —
 and the returns copy nothing. The binding never materializes; nested
 function captures disqualify (a capture would outlive the frame the buffer
 lives in). This is the classic `var c = make(); return c` transfer —
-`__Tuple_string_string_copy`-shaped System monos included. test/list_in_place_push.test.ts
+`__Tuple_string_string_copy`-shaped System monos included. test/list.test.ts
 pins the runtime, the C elision shape, and the fallback for bindings with
 other reads. No open items remain for #4's store/return halves; the
 re-preset threading now covers strdup sites and per-argument builds, and

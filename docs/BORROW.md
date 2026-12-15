@@ -274,7 +274,7 @@ immutable borrow — assigning to its fields is a compile error ("Cannot mutate
 - Element loads of destroy-aliasing structs (the `List<Own>.at()` shape) are
   classified as pure borrows at compile time: no scope-exit destroy on the
   binding, container-mutation invalidation, `mv`-transfer rejection
-  (`element_load_aliases_destroy_state`; `test/list-own-at.test.ts`).
+  (`element_load_aliases_destroy_state`; `test/list.test.ts`).
 - View borrows are scope-checked (a borrow may not escape the scope it was
   taken in) and invalidated on source reassignment.
 - `swap` and its `mv` requirement are enforced at compile time.

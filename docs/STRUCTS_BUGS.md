@@ -232,7 +232,7 @@ Fix, sharing the layout authority:
   offset walk now sizes non-struct fields with `get_type_size` too (an
   enum-with-data field had been counted as 8).
 
-Regression coverage: `test/enum_byval_param.test.ts` —
+Regression coverage: `test/enum.test.ts` —
 `enum_struct_payload_match` (the repro), `enum_struct_payload_local`,
 `enum_struct_then_scalar`, all on both backends. C was already correct and is
 unchanged.

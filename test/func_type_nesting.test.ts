@@ -235,7 +235,7 @@ pub func main = (Init init) {
 
 	// The lambda argument sits in the SECOND interpolation slot — the
 	// shape that used to miscompile on aarch64 (see
-	// test/aarch64_regressions.test.ts, "lambda argument in a non-first
+	// test/aarch64.test.ts, "lambda argument in a non-first
 	// interpolation slot").
 	run(
 		"a func type parameter and return (closure factory)",

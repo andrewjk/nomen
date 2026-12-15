@@ -178,8 +178,8 @@ check_access_node stamping), `is_nested_row_read`.
 ## Tests
 
 Regression nets that must stay green: `test/nested_arrays.test.ts`,
-`test/array_copy.test.ts`, `test/accessor_or.test.ts` (nested block),
-`test/array_struct_fields.test.ts`, `test/memory_leaks.test.ts`, the
+`test/array_1.test.ts`, `test/accessor_or.test.ts` (nested block),
+`test/array_4.test.ts`, `test/memory.test.ts`, the
 SPEC/README suites.
 
 New coverage, on aarch64 + C (audit) + JS, for 2- and 3-level arrays

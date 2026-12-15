@@ -313,7 +313,7 @@ Changes applied:
     `fadd`/`fsub`/`fmul` via `fmov`. Also fixed the mutable-param path,
     whose `mov x1, x0` clobbered the old value making `p += r` compute
     `r + r`. (Found by spectral-norm work — no benchmark exercised float
-    `+=` before.) Regression tests in `test/float_compound.test.ts`.
+    `+=` before.) Regression tests in `test/floats.test.ts`.
 
 24. **Compound-assignment fast path** (`build_assignment_node.ts`): a simple
     RHS (numeric/bool literal or plain non-string variable) builds to x0
@@ -345,7 +345,7 @@ Changes applied:
     ordered comparisons could succeed) and ordered `-0.0 < +0.0`. Also
     fixed unary minus on floats (`fneg`, not integer `neg` over the bit
     pattern). Perf-neutral on the suite (escape checks aren't hot enough to
-    matter); correctness-motivated. Tests in `test/float_compare.test.ts`.
+    matter); correctness-motivated. Tests in `test/floats.test.ts`.
 
 27. **d0 float returns** (`build_return_node.ts` + call sites): a
     float-returning function now hands its result back in `d0` (the AArch64
@@ -363,7 +363,7 @@ Changes applied:
     non-inlined float-param call site exists in the suite (sqrt is
     naked-inline at 3 instrs → 1, worth ~2% of nbody only), while the
     change would touch every `function_param_regs` consumer. Tests in
-    `test/float_compare.test.ts` (expression results feeding comparisons)
+    `test/floats.test.ts` (expression results feeding comparisons)
     and the bench-derived tests (nbody energy, spectral-norm sqrt).
 
 28. **Inline `string.at(i)`** (`build_access_node.ts`): `.at` on a plain
@@ -838,7 +838,7 @@ lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     single-limb divisor path is untouched.
 
 51. **aarch64 — duplicate-FPR-load CSE + float conditional-select**
-    (`src/build_aarch64/asm_load_cse.ts`, `test/asm_load_cse.test.ts`): two
+    (`src/build_aarch64/asm_load_cse.ts`, `test/asm_2.test.ts`): two
     straight-line peephole passes over the lifted assembly, motivated by the
     mandelbrot escape check — the scalar min-reduction
     (`s = zr² + zi²; if s < min_s { min_s = s }`) emitted FOUR loads for two

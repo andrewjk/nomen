@@ -69,7 +69,7 @@ this note.
 The aarch64 layout/size model includes trait-declared fields
 (`layout_fields` in `src/build_aarch64/utils/struct_layout.ts`), and
 destroy reclamation frees trait-declared `string` fields on both backends
-— see `test/trait_field_defaults.test.ts`. One ownership corner remains,
+— see `test/trait_2.test.ts`. One ownership corner remains,
 deliberately left:
 
 - **Runtime-conformer-aware frees** (a vtable compare per owning
@@ -272,7 +272,7 @@ the next "add a hook" request lands here instead of growing `#`-members.
   trait with a member contract, a deliberate act.
 - **Fields** → layout participation. Already shipped for conformers
   (`layout_fields` in src/build_aarch64/utils/struct_layout.ts,
-  test/trait_field_defaults.test.ts): a trait-declared field is inherited
+  test/trait_2.test.ts): a trait-declared field is inherited
   into the conformer's layout, ctor-seeded, destroy-reclaimed. This is
   also the shape-validation story: a marker that declares `mv T __value`
   makes the trait BE the representation contract — conformance checks the
@@ -930,7 +930,7 @@ induction over the loop condition).
 Also lost with the post-loop forgetting: the exact exit value of a unit
 counter. `while j < 3; j += 1 { … }` leaves `j == 3`, but the prover now
 only knows `j >= 3`, so `ps.at(j)` on a `P[4]` after the loop needs an
-explicit `if j < 4` guard (see test/array_licm.test.ts). Deriving
+explicit `if j < 4` guard (see test/array_2.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 

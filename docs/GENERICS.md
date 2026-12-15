@@ -425,6 +425,6 @@ clone:
 | `src/build_aarch64/build_access_node.ts`      | Method-call name resolution on generic receivers; Buffer inline-access fast path                                   |
 | `src/build_aarch64/utils/c_companion.ts`      | Lowers generic struct names to `void *` in the C companion file                                                    |
 | `test/generics.test.ts`                       | Generic structs and free functions (parsing, checking, build, errors)                                              |
-| `test/comptime_type.test.ts`                  | `type` parameters (both spellings, erasure, reflection composition, forwarding, errors)                            |
-| `test/trait_bounds.test.ts`                   | Trait bounds on struct type params                                                                                 |
-| `test/trait_generic.test.ts`                  | Generic trait conformance, default-method synthesis, nested type args (the `>>` case)                              |
+| `test/comptime_3.test.ts`                  | `type` parameters (both spellings, erasure, reflection composition, forwarding, errors)                            |
+| `test/trait_1.test.ts`                   | Trait bounds on struct type params                                                                                 |
+| `test/trait_3.test.ts`                  | Generic trait conformance, default-method synthesis, nested type args (the `>>` case)                              |

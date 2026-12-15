@@ -80,7 +80,7 @@ Landed: `find_bytes` (core/System/String.nm) jumps to candidates with libc
 Validation: 20,000 random a/b/c texts and needles (dense, overlapping
 matches) give the same `index_of_from`, `contains`, `replace_all`,
 `replace_first` and `split` results as JavaScript, on both backends.
-test/string_stdlib.test.ts pins the edges.
+test/string_2.test.ts pins the edges.
 
 Receipt (a 64 KB text, 2,000 × four searches; best-of-3 user time,
 interleaved): aarch64 2.26 s → 0.30 s (−87%), C 0.45 s → 0.26 s (−42%; clang

@@ -840,7 +840,7 @@ win is instruction count, not wall clock on these kernels (their hot loops
 were already direct-sourced): census `div_to` 106 → 103 and `sub_to`
 50 → 47 with the LAST self-pushes gone (H left one each); pidigits .s
 91267 → 89405 bytes (−2%). Full suite green (2684 tests + the new
-`test/field_marshal.test.ts`: push/pop-free write shape, store-after-call
+`test/field.test.ts`: push/pop-free write shape, store-after-call
 ordering, one-load chain shape, and two behavioral runs — the shape tests
 verified to fail on the pre-slice code).
 

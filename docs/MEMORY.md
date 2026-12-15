@@ -371,7 +371,7 @@ and rejects any borrow that would escape to a shallower (outer) scope:
 self.c` / `return self.items.at_or_panic(i)` re-root the result at the
   receiver argument at the call site (the same convention as `view T`
   returns), which is what makes `state.node(idx)` accessors sound
-  (test/borrowed_accessor_return.test.ts).
+  (test/place_borrows.test.ts).
 
 Constructors and static factories (`Box<Token>(...)`, `Array.with(...)`, free
 functions returning fresh allocations) produce owned values and may escape
@@ -489,7 +489,7 @@ These were previously open gaps and are now enforced at compile time:
   sole ownership; the binding is borrow-checked against the container
   (invalidated by mutation, not transferable through `mv`) — see
   `element_load_aliases_destroy_state` and
-  `test/list-own-at.test.ts`.
+  `test/list.test.ts`.
 - **Borrowed references outliving their owner** are rejected at compile time
   (scope-depth lifetime check; every nested-structure store is closed by the
   mv-parameter and move-field rules). See "Borrow Lifetimes" above.
@@ -716,7 +716,7 @@ At program exit, `nomen_audit_check()` reports any remaining allocations as `LEA
 | `test/memory-double-free.test.ts`                | Double-free prevention tests (29 tests)                                                                                                                                                                     |
 | `test/memory-use-after-free.test.ts`             | Use-after-free prevention tests                                                                                                                                                                             |
 | `test/memory-errors.test.ts`                     | Memory error detection tests                                                                                                                                                                                |
-| `test/class.test.ts` / `test/class_move.test.ts` | Instance allocation, move semantics, destroy, cross-scope assignment                                                                                                                                        |
+| `test/class.test.ts` / `test/class.test.ts` | Instance allocation, move semantics, destroy, cross-scope assignment                                                                                                                                        |
 | `test/containers.test.ts`                        | Generic containers with instance pointers (LinkedList, Tree, Graph)                                                                                                                                         |
 | `test/uaf-via-container.test.ts`                 | `mv`-into-container ownership transfer (container-stored elements are reclaimed on destroy)                                                                                                                 |
 | `test/reassignment-loop.test.ts`                 | Instance/string reassignment inside loops across each codegen path (constructor, factory, ref-param, nested-if)                                                                                             |

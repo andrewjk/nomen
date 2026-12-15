@@ -5,7 +5,7 @@ import type CompileError from "../src/types/CompileError.ts";
 import test_error from "./test_error";
 
 // The ownership-spelling diagnostics carry structured `quick_fix` edits
-// (test/mv_quickfix.test.ts pins those shapes); the assertions here are
+// (test/mv.test.ts pins those shapes); the assertions here are
 // about the diagnostics themselves, so the payload is stripped.
 const without_fix = (errors: CompileError[]) =>
 	errors.map(({ message, line, column, start }) => ({ message, line, column, start }));

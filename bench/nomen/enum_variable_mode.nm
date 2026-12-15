@@ -20,7 +20,7 @@ import System
 // bench pins load/push strides, and adding a phase would change what the
 // historical numbers measure. (A base-enum `match l.pop()` used to SIGBUS
 // on aarch64 — the call site's sret temp undersized the enum blob, fixed
-// 2026-11, see test/aarch64_regressions.test.ts "enum-with-data method
+// 2026-11, see test/aarch64.test.ts "enum-with-data method
 // return sret temp holds the blob" — so that shape is now usable.)
 
 mv enum Item {

@@ -31,7 +31,7 @@ must declare its receiver, capital-S `Self` is rejected in favour of the
 instance call forms are enforced at call sites (a receiver-less method is
 static, called on the type; there is no `static` keyword) — §1.1 and the
 §0 finding it fed are removed below, with error tests in
-`test/structs.test.ts` / `test/traits.test.ts`. Four of the §1.7 lint
+`test/structs_2.test.ts` / `test/traits.test.ts`. Four of the §1.7 lint
 false positives landed the same way (the `for ref` const recommendation,
 mutations through `ref` aliases, and calls counting as callee reads), and
 the §1.7 `{}` suggestion landed with them, scoped: concrete value-struct

@@ -142,7 +142,7 @@ tranche-4 x8 threading as predicted:
 `push(Res(7))`, `push(Person(...))`, `push(TextRule())`, the zero-arg
 `push(JsonNode())` pool shape, custom-`#init` ctors, and the donor spelling
 (`var p = Res(...); push(mv p)`) all lower in place now; nine tests in
-`test/list_in_place_push.test.ts` pin the shapes and the emitted code, and
+`test/list.test.ts` pin the shapes and the emitted code, and
 the full suite (521 files, both backends) passes.
 
 **Measured.** Shape micro-bench — 3×2M `recs.push(Rec("item", i, i*2, i*3))`
@@ -196,7 +196,7 @@ plain value-struct field hops, so `JsonTree.alloc_node`'s
 - **C**: the splice spells the receiver `self->nodes` (methods take
   `struct T* self`; a custom `#init`'s by-value self spells dots).
 
-Seven tests in `test/list_in_place_push.test.ts` pin the runtime shapes
+Seven tests in `test/list.test.ts` pin the runtime shapes
 (the `JsonNode()` pool push through `self.nodes` with audit on, a
 producer push across the growth boundary, the donor fallback, the `set`
 sibling through a field path) and the emitted code (the C `&self->nodes`
@@ -263,7 +263,7 @@ receiver_field_path`), and both backends' declaration and length bump
   segment's re-derivation would re-run the call — soundness would need a
   can't-mutate proof about arbitrary callees, a different analysis.
 
-Six new tests in `test/list_in_place_push.test.ts` (thirteen in the
+Six new tests in `test/list.test.ts` (thirteen in the
 field-path block) pin the runtime shapes — local root, Box hop,
 generic owner, donor convergence (audit on, so every slot and the shared
 engine's slots are freed exactly once) — and the emitted code (the C
@@ -315,7 +315,7 @@ guard set turned out to matter: the D3 ownership rules already force every
 cross-variable struct transfer through `mv`/`.copy()`, so the implicit deep
 copy the item imagined doesn't exist — the explicit `.copy()` call IS the
 deep copy being elided. Thirteen tests in
-`test/struct_last_use_move.test.ts` pin the transfer, the guards (later
+`test/structs_1.test.ts` pin the transfer, the guards (later
 read, back-edge re-read, self-assignment, const/param donors, raw bodies)
 and the emitted shape; the full suite (521 files, both backends) passes.
 
@@ -388,7 +388,7 @@ skip-window narrowed for call sites: only the hoisted allocation's own
 interval is exempt, so a SIBLING argument reading the donor
 (`f(src.copy(), g(src))`) refuses the rewrite.
 
-Nine new tests in `test/struct_last_use_move.test.ts` (twenty-two total)
+Nine new tests in `test/structs_1.test.ts` (twenty-two total)
 pin each position's transfer with the auditor on (both backends: return,
 push, field store, List donor, `mv`-param call argument) and each position's
 guard (a later read of the donor keeps the copy; emission-pinned, so the
@@ -421,7 +421,7 @@ classify is unchanged (temp-name matched, so a shared chain frame cannot
 misattribute), and the kill-switch restore already reached the nested
 nodes via `child_nodes`.
 
-Five new tests in `test/struct_last_use_move.test.ts` (twenty-seven total)
+Five new tests in `test/structs_1.test.ts` (twenty-seven total)
 pin the free-call and method-call nested shapes and the `Map.set`
 two-argument store with the auditor on (both backends), the nested-site
 guard (a read of the donor after the call, inside the same statement,
@@ -520,7 +520,7 @@ v = map.get_or_panic(k)` recorded no owner and `map.set(...)` after the
   roots the borrow for every element type
   (`src/check/utils/borrow.ts`).
 
-Six runtime/emission tests in `test/map_get_ptr.test.ts` (both backends,
+Six runtime/emission tests in `test/map.test.ts` (both backends,
 audit on: alias write-through visible via `get`, compound assignment,
 struct-value zero-copy aliasing, trap shape, string-value slot stores,
 borrow invalidation, and the emitted one-probe body); the full suite (522
@@ -815,7 +815,7 @@ s.copy())` is the keep-the-original spelling. `take_text` (the builder
   argument is a CALL (`set_text(0, make(i))`) panicked at runtime; the
   reworked hoisted-argument transfer path builds it correctly.
 
-Thirteen tests in `test/mv_string_transfer.test.ts` (both backends, audit
+Thirteen tests in `test/mv.test.ts` (both backends, audit
 on) pin the transfer shapes (field store, literal materialization,
 unconsumed-param free, conditional owns-flag, param forwarding, plain-read
 copies, keep-with-copy, take composition) and the check-side rules
@@ -1052,7 +1052,7 @@ admissible for the preset window), and the string hoist
   store their width straight from the producing call's register — nothing
   to elide, no stamp.
 
-Ten tests in `test/enum_in_place_payload.test.ts` (both backends, audit on)
+Ten tests in `test/enum.test.ts` (both backends, audit on)
 pin the runtime shapes (both spellings, the borrow fallback, struct
 payloads, mixed lists, the whole-site rule, return/argument positions) and
 the emitted code (the C `_take` body's missing strdup and the aarch64 raw
@@ -1157,7 +1157,7 @@ both pinned by the new tests):
   the last byte COPIED (`.length` of `Array('a','b','c').to_string()` was
   99 = 'c'). One `mov x1, #len` before the epilogue.
 
-Four runtime tests in `test/string_accumulators.test.ts` (both backends,
+Four runtime tests in `test/string_1.test.ts` (both backends,
 audit on) pin the match span, the replace_all run shapes (prefilter on,
 off, and the empty-match `x*` case), and the array/char `to_string`
 contents AND tracked lengths; the full suite (524 files, both backends)
@@ -1255,7 +1255,7 @@ driven by the same u32 word family as `used` (`alloc_u32`/`store_u32`/
   halves are never read through `load_u32`, and the over-read rarely
   faults).
 
-Seven tests in `test/map_set_stored_hash.test.ts` (both backends, audit on)
+Seven tests in `test/map.test.ts` (both backends, audit on)
 pin the rehash growth path, the hash-move-on-shift (a colliding cluster
 whose middle entry is removed), negative-key u32 truncation across rehash,
 the replace path, Set growth/remove, and Map/Set copy independence; the full
@@ -1371,7 +1371,7 @@ int-keyed hit paths ever matter more than they do today.
   mangle when a method set is overloaded, and no test or raw library body
   pins the old spellings.
 
-Nine tests in `test/string_builder_numeric.test.ts` (both backends, audit
+Nine tests in `test/string_1.test.ts` (both backends, audit
 on) pin the overload surface (int including both extremes, negative, char,
 float, string), `append_int`/`append_float` agreeing with `append`,
 mixed-type and high-arity (stack-passed pairs) interpolation, the literal-`%`
@@ -1481,7 +1481,7 @@ long long` / `double`), and the call site casts each numeric argument.
   The aarch64 call site needs no cast (the ABI's register convention is
   already width-independent).
 
-Six tests in `test/interp_writer_form.test.ts` pin the runtime values on both
+Six tests in `test/interpolate_string.test.ts` pin the runtime values on both
 backends with the auditor on (int/uint extremes incl. uint64 max and a
 runtime-wrapped INT64_MIN, negative int8/int16/int32, uint32's 32-bit range
 value, floats both signs, zero, empty string, mixed string+int+float
@@ -1577,7 +1577,7 @@ blocks inlining). The proof is checker-side, whole-function:
   becomes `bl Table_mix`; the receiver setup (x0 = instance, args in
   x1..x7) is shared and unchanged.
 
-Sixteen tests in `test/trait_devirtualization.test.ts` pin the lowering on
+Sixteen tests in `test/trait_2.test.ts` pin the lowering on
 both backends (known class conformer, boxed value-struct conformer, `mv`
 propagation, inherited trait default — direct; reassignment, loop-body
 reassignment, branch reassignment, `ref`-argument pass, a bodyless trait
@@ -1688,7 +1688,7 @@ its conformers' inline methods reference nothing and stay splice-only —
 emitting those would grow every container mono for no linkage need).
 Plain-string returns stay on the `bl` (the dispatch tail normalizes them
 against the call ABI, which a spliced body does not take); four tests in
-`test/trait_inline_method.test.ts` pin the link, the vtable dispatch, the
+`test/trait_3.test.ts` pin the link, the vtable dispatch, the
 splice's emitted shape, and the runtime results.
 
 **Remainder.** Item 11's planned scope is complete (overrides, boxed
@@ -1763,7 +1763,7 @@ in compiler time):
 - **Nullable `_has` flags follow their field** (offset + size) in both
   backends, unchanged.
 
-Eleven tests in `test/struct_field_packing.test.ts` (unit: sort order,
+Eleven tests in `test/structs_1.test.ts` (unit: sort order,
 stability, the alignment mirror, the skip predicate; emission: the C typedef
 member order, the aarch64 T_SIZE 32-not-40 stride fold, the ctor `strb`
 offsets; runtime: field round-trips, string/List ownership through packed
@@ -1803,7 +1803,7 @@ packed-ownership paths. The same shape was suspected to leak 4 allocations
 on the C backend, but never reproduced — the C specializations address
 fields BY NAME (the typedef order is layout-only), so alignment cannot
 misdirect them; the shape is pinned ownership-clean on both backends by
-`packed_donor_set_ownership` in `test/struct_field_packing.test.ts`.
+`packed_donor_set_ownership` in `test/structs_1.test.ts`.
 
 **Remainder.** Trait-declared fields pack among themselves but stay AFTER
 the own fields (the own-fields-first contract the per-name offset lookups
@@ -1870,10 +1870,10 @@ same route generic monos take.
   HEAD — pre-existing and unrelated (FOLLOWUP.md), so the bench and tests
   avoid that shape. (Fixed 2026-11: the call site's sret temp was sized with
   `get_struct_size`, which answers 8 for an enum name — see
-  test/aarch64_regressions.test.ts "enum-with-data method return sret temp
+  test/aarch64.test.ts "enum-with-data method return sret temp
   holds the blob".)
 
-Sixteen tests in `test/enum_variable_mode.test.ts` (both backends, audit on)
+Sixteen tests in `test/enum.test.ts` (both backends, audit on)
 pin the runtime shapes (int/string payloads, shorthand, same-case
 reassignment, `List` push/read/`pop`, zero-payload cases, `==`, struct
 fields, params/returns) and the emitted code (`Item__small_small = 1` tag,
@@ -1919,7 +1919,7 @@ the explicit value when it differs from position). The parse records
 annotation. Construction (shorthand `.some(4)` and the explicit
 `Option.some(4)` access spelling), `match` exhaustiveness, `==`, and
 containers work through the existing mono machinery. Tests:
-`test/enum_variable_mode.test.ts` "case types over generic enums".
+`test/enum.test.ts` "case types over generic enums".
 (3) Base↔case conversions — LANDED (Nov 2026). case→base (the widening
 half) at declaration + assignment sites on both backends: a temp of the
 value's own type + a CASE-SIZE prefix copy (memcpy/struct copy) + move-zero
@@ -1940,7 +1940,7 @@ rejects the cast at check with "use match". Remaining surface:
 argument/return/container conversion sites are still type errors, and
 statically discharging the check in provable flow contexts (right after a
 `.ok` construction, a match arm binding) mirrors how `at`'s bounds
-contract is discharged today. Tests: `test/enum_variable_mode.test.ts`
+contract is discharged today. Tests: `test/enum.test.ts`
 "base↔case conversions" (narrow matching-variant, mismatch panic, widen,
 copy independence, non-copyable rejection). (4) A whole-enum
 variable-mode type (`Shape..` in GOOSE's spelling) whose size comes from
@@ -2002,7 +2002,7 @@ emitted splice receipts it: the 16-byte `replace` is
   ±0.7% same-binary race spread — its only textual delta is the added dead
   pair labels shifting code addresses, so this is layout displacement, the
   documented aarch64 text-sensitivity, not a causal win), lru C flat. Two
-  tests in `test/buffer_word_pairs.test.ts` pin the runtime round-trip
+  tests in `test/buffer_modify.test.ts` pin the runtime round-trip
   (set/at/pop/copy on both backends, audit on) and the emitted pair splices
   (pair arms present, no memcpy on the taken replace path); the full suite
   (531 files, both backends) passes.
@@ -2079,7 +2079,7 @@ each semantics-preserving by construction:
   Values dedupe per pool; ≥ 2^63 patterns emit as signed decimal (an unsigned
   `.quad` literal overflows the assembler's range check).
 
-Twenty-two tests in `test/asm_fold64.test.ts` pin each fold's firing and
+Twenty-two tests in `test/asm_2.test.ts` pin each fold's firing and
 refusal shapes at the unit level (validated against `validate_asm` — the
 literal ldr form is a contracted shape), the kill switch's byte-identical off
 arm, the splitmix emitted-code pin (immediate shifts, pooled constants, no

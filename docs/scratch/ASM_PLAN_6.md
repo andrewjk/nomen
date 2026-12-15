@@ -223,7 +223,7 @@ index chain — now the base load + 2 adds — and the essential compute + carry
 remain). Bench matrix byte-identical across backends (pidigits, edigits,
 fannkuch, lru, spectral-norm, binarytrees, mandelbrot, nsieve, nbody,
 merkletrees, knucleotide); full suite green default-ON (291 files / 2836
-tests) with `test/asm_cycle_dead_moves.test.ts` (mi shape, exit-escape keep,
+tests) with `test/asm_1.test.ts` (mi shape, exit-escape keep,
 chained fixpoint, w-sibling keep, call refusal, numeric labels, kill-switch,
 behavioral both backends). pidigits n=4000 interleaved best-of-7:
 0.52 → **0.50 s** (cumulative 0.64 → 0.50 across the arc; ~1.43× vs C
