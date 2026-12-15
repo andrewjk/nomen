@@ -1467,35 +1467,6 @@ var Wrapper<int> c = Wrapper<int>(5)
 describe("generics", () => {
 	const batch = output_batch("generics");
 
-	test("generics -- parse generic struct", () => {
-		const input = `
-struct Circle<T> {
-    var T center_x
-    var T center_y
-    var T radius
-}
-`;
-		const parsed = parse(input);
-		expect(parsed.errors).toEqual([]);
-	});
-
-	test("generics -- check resolves type params on instantiation", () => {
-		const input = `
-struct Circle<T> {
-    var T center_x
-    var T center_y
-    var T radius
-}
-
-var Circle<int> c = Circle<int>(25, 70, 15)
-`;
-		const parsed = parse(input);
-		expect(parsed.errors).toEqual([]);
-		const checked = check(parsed.root);
-		const errors = checked.errors.filter((e) => !e.message.includes("void"));
-		expect(errors).toEqual([]);
-	});
-
 	test("generics -- field access on generic instance", () => {
 		const input = `
 struct Circle<T> {

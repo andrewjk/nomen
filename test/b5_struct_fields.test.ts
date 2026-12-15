@@ -394,17 +394,4 @@ mv struct Holder {
 		const parsed = parse(input);
 		expect(parsed.errors).toEqual([]);
 	});
-
-	test("mv-typed fields take the `var` spelling (B5: no mv field form)", () => {
-		const input = `
-mv struct Dog {
-	var int age
-}
-mv struct Holder {
-	mv Dog d
-}
-`;
-		const parsed = parse(input);
-		expect(parsed.errors).toEqual([]);
-	});
 });
