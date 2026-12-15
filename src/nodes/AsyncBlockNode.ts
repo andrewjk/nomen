@@ -31,6 +31,11 @@ export default class AsyncBlockNode extends BaseNode implements BlockNode {
 	 * only lexical `spawn` is usable. See ASYNC.md.
 	 */
 	nursery_name?: string;
+	/**
+	 * `async(...) { ...; let v }` in expression position: the block's `let`
+	 * is the expression's value (parse_async_expression).
+	 */
+	is_expression?: boolean;
 
 	constructor(start: number, statements: BaseNode[] = [], timeout?: BaseNode) {
 		super("async_block", start);

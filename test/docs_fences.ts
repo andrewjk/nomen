@@ -195,6 +195,29 @@ func fetch_from_cache = (int k, out int) {
 func fetch_from_db = (int k, out int) {
     return k
 }`,
+	"SPEC.md|Nomen Language Specification > Concurrency > async value|0": `const key = 1
+
+func fetch_from_cache = (int k, out string) {
+    return "cached"
+}`,
+	"SPEC.md|Nomen Language Specification > Concurrency > async value|1": `const key = 1
+
+func fetch_from_cache = (int k, out string) {
+    return "cached"
+}
+
+func fetch_from_db = (int k, out string) {
+    return "db"
+}`,
+	"SPEC.md|Nomen Language Specification > Concurrency > The Task Handle|1": `const id = 1
+
+func load_user = (int id, out string) {
+    return "ann"
+}
+
+func load_orders = (int id, out int) {
+    return 3
+}`,
 	"SPEC.md|Nomen Language Specification > Concurrency > Nursery (escape hatch)|0": `const conn = 1
 
 func parse = (uint64 conn) {

@@ -8,6 +8,10 @@
         "named": true
       },
       {
+        "type": "async_block",
+        "named": true
+      },
+      {
         "type": "binary_expression",
         "named": true
       },

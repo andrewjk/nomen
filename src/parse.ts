@@ -762,6 +762,14 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	if (tokens.some((t) => t.value === "async")) {
 		needed.add("Nursery");
 	}
+	// An `async` value (`const x = async { let v }`) lifts a plain `let`
+	// through Task's `async_value` (check_let_node).
+	const value_openers = new Set(["=", "return", "(", ",", "->"]);
+	if (
+		tokens.some((t, i) => t.value === "async" && i > 0 && value_openers.has(tokens[i - 1].value))
+	) {
+		needed.add("Task");
+	}
 
 	const resolved = resolve_types_with_deps(
 		needed,

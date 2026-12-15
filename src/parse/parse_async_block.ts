@@ -2,6 +2,13 @@ import add_error from "../add_error.ts";
 import type { AsyncMode } from "../nodes/AsyncBlockNode.ts";
 import AsyncBlockNode from "../nodes/AsyncBlockNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import BranchNode from "../nodes/BranchNode.ts";
+import { is_block_node } from "../nodes/check_node_type.ts";
+import DeclarationNode from "../nodes/DeclarationNode.ts";
+import IfElseNode from "../nodes/IfElseNode.ts";
+import LetNode from "../nodes/LetNode.ts";
+import PanicNode from "../nodes/PanicNode.ts";
+import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import parse_expression from "./parse_expression.ts";
 import parse_statement from "./parse_statement.ts";
@@ -54,7 +61,10 @@ function parse_nursery_opts(
 	}
 }
 
-export default function parse_async_block(status: ParseStatus) {
+export default function parse_async_block(
+	status: ParseStatus,
+	as_expression = false,
+): AsyncBlockNode | undefined {
 	const start = get_index(status);
 	accept("async", status);
 
@@ -97,6 +107,111 @@ export default function parse_async_block(status: ParseStatus) {
 		expect("}", status);
 		status.stack.pop();
 
+		if (as_expression) return block;
 		add_to_parent(block, "Async block", status);
+	}
+	return undefined;
+}
+
+/**
+ * `async(timeout = N) { ...; let v }` in expression position: the block's
+ * value is its `let`. It lowers to a branch value the backends already join,
+ * `if true { async(...) { ... } } else { panic(...) }`, whose `let` is the
+ * block's. The yielded value is bound first (`var _await_N = v; let
+ * _await_N`) so the checker can wait on it once its type is known: a task
+ * yields its result (`_await_N.result()`), which fails with Cancelled at the
+ * deadline (check_let_node).
+ */
+export function parse_async_expression(status: ParseStatus): BaseNode {
+	const wrapper = parse_async_wrapper(status);
+	// A branch value only joins as a declaration's initializer: bind it to a
+	// temp declared ahead of the statement being parsed (not yet added to
+	// its block), and read the temp where the expression stood.
+	const block = status.stack.findLast((n) => is_block_node(n));
+	if (!block || !is_block_node(block)) return wrapper;
+	const name = `_async_${wrapper.start}`;
+	block.statements.push(
+		new DeclarationNode(wrapper.start, "private", "const", name, undefined, wrapper),
+	);
+	return new ValueNode(wrapper.start, name);
+}
+
+function parse_async_wrapper(status: ParseStatus): IfElseNode {
+	const start = get_index(status);
+	const wrapper = new IfElseNode(start, new ValueNode(start, "true", new Type("bool")));
+	const if_branch = new BranchNode(start);
+	wrapper.if_branch = if_branch;
+	status.stack.push(wrapper);
+	status.stack.push(if_branch);
+	const block = parse_async_block(status, true);
+	status.stack.pop();
+	status.stack.pop();
+	if (!block) return wrapper;
+	block.is_expression = true;
+	if_branch.statements.push(block);
+	// A final `if`/`match`/`switch` yields its branches' value: it is the
+	// block's `let`.
+	const last = block.statements.at(-1) as
+		| (BaseNode & { in_statement_position?: boolean; is_statement?: boolean })
+		| undefined;
+	if (
+		last &&
+		(last.node_type === "if" || last.node_type === "match" || last.node_type === "switch")
+	) {
+		last.in_statement_position = false;
+		last.is_statement = false;
+		block.statements[block.statements.length - 1] = new LetNode(last.start, last);
+	}
+	const ends =
+		last?.node_type === "let" ||
+		block.statements.at(-1)?.node_type === "let" ||
+		last?.node_type === "return" ||
+		last?.node_type === "panic" ||
+		last?.node_type === "todo";
+	if (!ends) {
+		add_error(
+			status,
+			`An 'async' block used as a value yields it with 'let' — end it with 'let', 'return' or 'panic'`,
+			block.start,
+		);
+	}
+	bind_yields(block.statements);
+	const else_branch = new BranchNode(start, [new PanicNode(start, "unreachable")]);
+	wrapper.else_branch = else_branch;
+	return wrapper;
+}
+
+/**
+ * Bind each `let` the block yields through (`var _await_N = v; let
+ * _await_N`), so the checker can wait on a task or lift a plain value once
+ * the type is known. A `let` of a branch value binds inside its arms
+ * instead: each arm then yields the expression's `T ! Cancelled` itself.
+ */
+function bind_yields(statements: BaseNode[]) {
+	for (let i = 0; i < statements.length; i++) {
+		const stmt = statements[i];
+		if (stmt.node_type !== "let") continue;
+		const yielded = stmt as LetNode;
+		const value = yielded.value as BaseNode & {
+			if_branch?: BranchNode;
+			else_branch?: BranchNode;
+			cases?: { branch: BranchNode }[];
+		};
+		if (value.node_type === "if" || value.node_type === "match" || value.node_type === "switch") {
+			for (const arm of [
+				value.if_branch,
+				...(value.cases ?? []).map((c) => c.branch),
+				value.else_branch,
+			]) {
+				if (arm) bind_yields(arm.statements);
+			}
+			continue;
+		}
+		const name = `_await_${yielded.start}`;
+		const bind = new DeclarationNode(yielded.start, "private", "var", name, undefined, value);
+		yielded.value = new ValueNode(yielded.start, name);
+		yielded.async_yield = true;
+		statements.splice(i, 0, bind);
+		i++;
 	}
 }

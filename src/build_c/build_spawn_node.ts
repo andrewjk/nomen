@@ -919,6 +919,10 @@ struct nomen_fiber {
 	// O(1) (a scan from the head made many finishing fibers quadratic, all
 	// under __nomen_fq_mu).
 	struct nomen_fiber *all_prev;
+	// The innermost deadline cell of an \`async(timeout = N)\` block this
+	// coroutine is in (__nomen_deadline_enter), restored on resume in place
+	// of the task's own cell; NULL outside one.
+	unsigned long long *scope_flag;
 };
 ${fiber_stack_guard("static ")}static pthread_mutex_t __nomen_fq_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct nomen_fiber *__nomen_fq_head = NULL;
@@ -931,7 +935,7 @@ static struct nomen_fiber *__nomen_fiber_all = NULL;
 static int __nomen_fiber_coop = 0;
 static __thread int __nomen_coop_running = 0;
 static __thread nomen_fiber_ctx *__nomen_fiber_ret = NULL;
-${fiber_runqueue_runtime("static ")}${cancel_wake_runtime()}${cancel_watch_dog()}// Suspend the current fiber: its continuation lands in f->ctx and the
+${fiber_runqueue_runtime("static ")}${cancel_wake_runtime("static ")}${cancel_watch_dog()}// Suspend the current fiber: its continuation lands in f->ctx and the
 // runner's frame resumes. The state is set by the caller BEFORE suspending
 // (PARKED under the future's mutex for park-before-signal; DONE in the
 // entry trampoline; the runner frees DONE fibers when it observes them).
@@ -1006,7 +1010,8 @@ static void __nomen_fiber_run_here(struct nomen_fiber *f) {
 	// Restore the fiber's task-local state: the worker may have run other
 	// tasks since this fiber last ran, so the trampoline's entry-time values
 	// are long gone (and a stale NULL would hide cancellation).
-	__nomen_current_cancel_flag = f->owning_future ? f->owning_future->cancel_flag : NULL;
+	__nomen_current_cancel_flag = f->scope_flag ? f->scope_flag
+		: f->owning_future ? f->owning_future->cancel_flag : NULL;
 	NOMEN_FIBER_SWAP(&ret, &f->ctx);
 	__nomen_current_fiber = NULL;
 	// Read DONE before releasing the fiber: once on_worker clears, another
@@ -1186,6 +1191,7 @@ static void __nomen_fiber_spawn_common(struct nomen_closure *task, struct nomen_
 	f->park_obj = NULL;
 	f->on_worker = 0;
 	f->owning_future = future;
+	f->scope_flag = NULL;
 	if (future) future->owning_fiber = f;
 	f->stack = __nomen_stack_alloc(&f->stack_unguarded);
 #ifdef NOMEN_FIBER_ASM_SWITCH

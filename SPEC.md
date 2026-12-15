@@ -6604,7 +6604,9 @@ A nursery can have a timeout: `async(timeout = N) { ... }` where `N` is the
 timeout in milliseconds. The deadline is computed before the nursery body
 runs. When the deadline expires, remaining tasks are cancelled cooperatively,
 along with every task they started, and the nursery waits for them to observe
-the cancellation and finish.
+the cancellation and finish. The block's own code is past the deadline too: a
+`result()` or `wait()` it is blocked in stops waiting (`result()` fails with
+`Cancelled.cancelled`), as does `Task.sleep_ms`.
 
 ```
 async(timeout = 500) {
@@ -6626,6 +6628,38 @@ async(mode = race) {
     // exits as soon as either task completes; the loser is cancelled
 }
 ```
+
+### async value
+
+`async` used as a value yields with `let`, like a branch (see [Branch
+Values](#branch-values)): the block ends in `let`, `return` or `panic`, and
+`return` leaves the enclosing function. `let` of a task waits for it inside
+the block and yields its result; any other value is yielded as it is. The
+value's type is `T ! Cancelled` (a fallible task's errors come along), so a
+timeout, or the block's own cancellation, fails it:
+
+```
+const page = async(timeout = 500) {
+    let Thread(fetch_from_cache(key)).start()
+} !! ""
+```
+
+The block is still a nursery: falling off the `let` waits for its other
+tasks, and the timeout cancels everything. `Task.race` and `Task.all` combine
+started tasks into one task to `let`:
+
+```
+const page = async(timeout = 500) {
+    let Task.race(
+        Thread(fetch_from_cache(key)).start(),
+        Thread(fetch_from_db(key)).start(),
+    )
+} !! ""
+```
+
+A plain value runs inline, so the timeout can't interrupt it. A final `if`,
+`match` or `switch` yields its branch's value. Without `let`, `async` is the
+statement above.
 
 ### Nursery (escape hatch)
 
@@ -6732,6 +6766,20 @@ pub mv struct Task<T> : Awaitable {
   (always, outside any task).
 - `sleep_ms(ms)` (static) pauses like `Time.sleep_ms`, then fails with
   `Cancelled.cancelled` if the running task has been asked to cancel.
+- `Task.race(tasks...)` (static) takes started tasks of one type and returns a
+  task that finishes with whichever finishes first — its result or its error —
+  and cancels the rest. Cancelling the race cancels them all.
+- `Task.all(a, b)` and `Task.all(a, b, c)` (static) return a task that
+  finishes once every input has, with a tuple of their results, errors
+  included: a failed input doesn't stop the others. Cancelling it cancels them
+  all.
+
+```
+async {
+    var both = Task.all(Thread(load_user(id)).start(), Thread(load_orders(id)).start())
+    const [user, orders] = both.result() !! ["", 0]
+}
+```
 
 Cancelling a task also cancels every task it started, and every task those
 started: `current_cancelled()` is true inside all of them. A cancelled task

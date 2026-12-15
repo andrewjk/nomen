@@ -102,6 +102,8 @@ export default function build_async_block_node(
 		emit_asm(status, `ldr x1, [sp], #16\n`); // restore timeout_ms
 		emit_asm(status, `add x0, x1, x0\n`); // deadline = timeout + now
 		emit_asm(status, `str x0, [x29, #${deadline_off}]\n`);
+		// The body runs under the deadline: its own waits stop at it too.
+		emit_asm(status, `bl ___nomen_deadline_enter\n`);
 	}
 
 	if (!status.nursery_offsets) status.nursery_offsets = new Map();
@@ -237,6 +239,7 @@ export function emit_nursery_join_a64(
 	emit_asm(status, `cbz x0, ${no_list}\n`);
 	emit_asm(status, `bl _free\n`);
 	emit_asm(status, `${no_list}:\n`);
+	if (deadline_off !== undefined) emit_asm(status, `bl ___nomen_deadline_exit\n`);
 	emit_asm(status, `ldr x23, [sp], #16\n`);
 	emit_asm(status, `ldp x20, x22, [sp], #16\n`);
 }

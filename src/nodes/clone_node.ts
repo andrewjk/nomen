@@ -332,6 +332,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			const n = node as LetNode;
 			const c = new LetNode(n.start, clone_node(n.value), n.type ? clone_type(n.type) : undefined);
 			c.allocations = n.allocations?.map(clone_node);
+			c.async_yield = n.async_yield;
 			return c;
 		}
 		case "if": {

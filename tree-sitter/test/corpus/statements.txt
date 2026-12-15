@@ -655,3 +655,43 @@ const s = match p {
           (arrow_branch
             (string
               (string_content))))))))
+
+================================================================================
+Async value
+================================================================================
+
+func f = () {
+	const page = async(timeout = 500) {
+		let t
+	} !! ""
+	async {
+		g()
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (variable_declaration
+        (declaration_kind)
+        (identifier)
+        (binary_expression
+          (async_block
+            (argument_list
+              (named_argument
+                (identifier)
+                (number)))
+            (block
+              (let_statement
+                (identifier))))
+          (string)))
+      (async_block
+        (block
+          (expression_statement
+            (call_expression
+              (identifier)
+              (argument_list))))))))

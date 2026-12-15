@@ -74,8 +74,12 @@
           "name": "for_statement"
         },
         {
-          "type": "SYMBOL",
-          "name": "async_block"
+          "type": "PREC",
+          "value": 1,
+          "content": {
+            "type": "SYMBOL",
+            "name": "async_block"
+          }
         },
         {
           "type": "SYMBOL",
@@ -3922,6 +3926,10 @@
         {
           "type": "SYMBOL",
           "name": "panic_expression"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "async_block"
         }
       ]
     },

@@ -81,6 +81,8 @@ export default function build_async_block_node(
 		build_node(node.timeout, status);
 		status.code += `;\n`;
 		status.code += `\t}\n`;
+		// The body runs under the deadline: its own waits stop at it too.
+		status.code += `\t__nomen_deadline_enter(${deadline_var});\n`;
 	}
 
 	const old_scoped_declarations = status.scoped_declarations;
@@ -171,6 +173,7 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, early_exit 
 	// late registration through a passed Nursery happens before this point.
 	// NULL (nothing was ever registered) frees nothing.
 	status.code += `\tfree(${futures_name});\n`;
+	if (deadline_var) status.code += `\t__nomen_deadline_exit();\n`;
 }
 
 /**

@@ -214,6 +214,89 @@ pub func main = () {
 		});
 	});
 
+	describe("spec: concurrency - async value", () => {
+		test("an async value yields a task's result", () => {
+			const input = `
+const key = 1
+
+func fetch_from_cache = (int k, out string) {
+	return "cached"
+}
+
+pub func main = () {
+	const page = async(timeout = 500) {
+		let Thread(fetch_from_cache(key)).start()
+	} !! ""
+	Console.write_line(page)
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("an async value yields a race", () => {
+			const input = `
+const key = 1
+
+func fetch_from_cache = (int k, out string) {
+	return "cached"
+}
+
+func fetch_from_db = (int k, out string) {
+	return "db"
+}
+
+pub func main = () {
+	const page = async(timeout = 500) {
+		let Task.race(
+			Thread(fetch_from_cache(key)).start(),
+			Thread(fetch_from_db(key)).start(),
+		)
+	} !! ""
+	Console.write_line(page)
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("an async value must end in let", () => {
+			const input = `
+pub func main = () {
+	const n = async {
+		const z = 3
+	} !! 0
+}
+`;
+			expect(compile_module(input).map((e) => e.message)).toContain(
+				"An 'async' block used as a value yields it with 'let' — end it with 'let', 'return' or 'panic'",
+			);
+		});
+	});
+
+	describe("spec: concurrency - Task.all", () => {
+		test("Task.all settles both tasks", () => {
+			const input = `
+const id = 1
+
+func load_user = (int id, out string) {
+	return "ann"
+}
+
+func load_orders = (int id, out int) {
+	return 3
+}
+
+pub func main = () {
+	async {
+		var both = Task.all(Thread(load_user(id)).start(), Thread(load_orders(id)).start())
+		const [user, orders] = both.result() !! ["", 0]
+		Console.write_line("\\{user} \\{orders}")
+	}
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: concurrency - Nursery escape hatch", () => {
 		test("passed nursery spawns into the caller's nursery", () => {
 			const input = `

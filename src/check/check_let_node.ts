@@ -1,17 +1,31 @@
+import add_error from "../add_error.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
+import type AsyncBlockNode from "../nodes/AsyncBlockNode.ts";
 import { is_returning_node } from "../nodes/check_node_type.ts";
+import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
+import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { find_mono_enum } from "./utils/enum_mono.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
 export default function check_let_node(node: LetNode, status: CheckStatus) {
+	const parent = status.stack.at(-1);
+	if (parent?.node_type === "async_block" && !(parent as AsyncBlockNode).is_expression) {
+		add_error(
+			status,
+			`'let' yields the value of an 'async' expression — this 'async' block is a statement; write 'const x = async { ... let v }'`,
+			node.start,
+		);
+		return;
+	}
 	let func: ReturningNode | null = null;
 	for (let i = status.stack.length - 1; i >= 0; i--) {
 		if (is_returning_node(status.stack[i])) {
@@ -43,6 +57,8 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 			new AccessFunctionCallNode(literal.start, "copy"),
 		);
 	}
+
+	await_async_yield(node, status);
 
 	const old_expected_type = status.expected_type;
 	if (func?.return_type?.name && func.return_type.name !== "?") {
@@ -94,4 +110,38 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 			func.return_type = node.type;
 		}
 	}
+}
+
+/**
+ * An `async` expression's `let` (parse_async_expression binds the value to
+ * `_await_N` first): a task yields its result, waiting for it inside the
+ * block, so the block's deadline fails it with Cancelled.
+ */
+function await_async_yield(node: LetNode, status: CheckStatus) {
+	if (!node.async_yield || node.value.node_type !== "value") return;
+	const name = String((node.value as ValueNode).value);
+	if (!check_node(node.value, status)) return;
+	const type = type_from_value_node(node.value, status);
+	const struct = status.structs.find((s) => s.name === type?.name);
+	if (!struct?.is_library || (struct.generic_name ?? struct.name) !== "Task") {
+		// A plain value runs inline (the deadline can't interrupt it) and
+		// lifts into the expression's `T ! Cancelled`; a result keeps its
+		// own errors (generic code can't join Cancelled onto them).
+		const result_enum = find_mono_enum(type.name, status);
+		const is_result =
+			result_enum?.template_name === "Result" || result_enum?.template_name === "UnitResult";
+		if (is_result) return;
+		const call = new FunctionCallNode(node.start, "async_value");
+		call.params = [new ValueNode(node.start, name)];
+		call.move_param_indices = [0];
+		// Compiler glue: the helper is library-private.
+		(call as { synthesized_access?: boolean }).synthesized_access = true;
+		node.value = call;
+		return;
+	}
+	node.value = new AccessNode(
+		node.start,
+		new ValueNode(node.start, name),
+		new AccessFunctionCallNode(node.start, "result"),
+	);
 }

@@ -205,11 +205,13 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	const parent = status.stack[status.stack.length - 1] as
 		| { node_type: string; is_statement?: boolean; in_statement_position?: boolean }
 		| undefined;
+	// An `async` expression's block yields its final `let` (async_value.ts).
 	const yields_last =
-		node.node_type === "branch" &&
-		((parent?.node_type === "switch" && !parent.is_statement) ||
-			((parent?.node_type === "if" || parent?.node_type === "match") &&
-				!parent.in_statement_position));
+		node.node_type === "async_block" ||
+		(node.node_type === "branch" &&
+			((parent?.node_type === "switch" && !parent.is_statement) ||
+				((parent?.node_type === "if" || parent?.node_type === "match") &&
+					!parent.in_statement_position)));
 	const last = node.statements[node.statements.length - 1];
 	status.scope_depth++;
 	status.stack.push(node);

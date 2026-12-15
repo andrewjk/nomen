@@ -139,7 +139,9 @@ module.exports = grammar({
 				$.let_statement,
 				$.while_statement,
 				$.for_statement,
-				$.async_block,
+				// At a statement's start an \`async\` block is the statement, not an
+				// expression statement.
+				prec(1, $.async_block),
 				$.unsafe_block,
 				$.with_block,
 				$.block,
@@ -678,6 +680,8 @@ module.exports = grammar({
 				$.switch_expression,
 				$.try_expression,
 				$.panic_expression,
+				// `const page = async(timeout = 500) { let t } !! ""`
+				$.async_block,
 			),
 
 		// `panic("…")` / `todo("…")`

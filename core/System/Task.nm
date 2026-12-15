@@ -643,3 +643,9 @@ func settle_three<A, B, C> = (mv Task<A> a, mv Task<B> b, mv Task<C> c, out [A, 
 	c.join()
 	return [a.take(), b.take(), c.take()]
 }
+
+// An \`async\` expression's plain \`let\` value, lifted into the expression's
+// \`T ! Cancelled\` (check_let_node).
+func async_value<T> = (mv T v, out T ! Cancelled) {
+	return v
+}

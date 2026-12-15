@@ -1637,3 +1637,16 @@ E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
   code: the element stays the bare generic `Result`. `Task.all` gets there
   only through substitution. A function can't return `out [A, B] ! E`
   either.
+
+## A renamed error type and a task's flattened error set
+
+Seen 2026-12-16 in `test/async_value.test.ts`: in a batched test (each
+test's declarations get a `batch_test_N_` label), `Coroutine(fetch(3))`
+with `fetch` declared `out int ! FetchError` fails with "Unknown type:
+FetchError" and "'!' propagates 'batch_test_0_FetchError' but the enclosing
+function expects one of the set's error enums (FetchError, Cancelled)". The
+`Task.result()` specializer (`task_result.ts`) builds the flattened
+`FetchError, Cancelled` set from the source name rather than the type's
+label, so any relabelled error type (`assign_type_label`, e.g. one declared
+inside a function) likely hits it too. The test declares `fetch` with both
+errors to sidestep it.

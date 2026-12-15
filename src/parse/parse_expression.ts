@@ -24,6 +24,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import parse_access from "./parse_access.ts";
 import parse_array_value from "./parse_array_value.ts";
+import { parse_async_expression } from "./parse_async_block.ts";
 import { parse_anonymous_function } from "./parse_declaration.ts";
 import parse_function_call_parameter from "./parse_function_call_parameter.ts";
 import parse_if_else from "./parse_if_else.ts";
@@ -377,6 +378,9 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 		}
 		case "if": {
 			return parse_if_else(status);
+		}
+		case "async": {
+			return parse_async_expression(status);
 		}
 		case "match": {
 			return parse_match(status);
