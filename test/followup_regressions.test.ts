@@ -2862,3 +2862,38 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+// C: `(a || b(y - 9)) || c(…)` lowers to an `if` expression whose condition
+// is another one; the condition inherited the outer join target and built
+// as a statement — `if (if (…`.
+describe("chained short-circuit with call arguments", () => {
+	batch.test(
+		"a chained || or && whose operands compute call arguments",
+		`
+import System
+
+func near = (int a, int b, out bool) {
+	Console.write("[\\{b}]")
+	return a == b
+}
+
+pub func main = () {
+	var n = 0
+	var y = 10
+	while n < 3 {
+		if near(n, y) || near(n, y - 9) || near(n, y - 8) {
+			Console.write(" hit \\{n}\\n")
+		}
+		if near(n, 0) && near(n, y - 10) {
+			Console.write(" both \\{n}\\n")
+		}
+		n += 1
+	}
+	Console.write("\\n")
+}
+`,
+		"chained_short_circuit_calls",
+		"[10][1][2][0][0] both 0\n[10][1] hit 1\n[0][10][1][2] hit 2\n[0]\n",
+		{ raw: true },
+	);
+});

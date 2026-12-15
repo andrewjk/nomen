@@ -19,8 +19,15 @@ import { begin_code_scratch, end_code_scratch } from "./code_scratch.ts";
 export default function build_condition(node: BaseNode, status: BuildStatus) {
 	const saved = begin_code_scratch(status);
 	const old_in_condition = status.in_condition;
+	// A condition is never the enclosing join's target: inside a value-flow
+	// `if` (`a || f(x - 1)` lowered to one) the join temp is still set, and a
+	// nested value `if` in the condition (`(a || b(…)) || c(…)`) would then
+	// build as a statement — `if (if (…`.
+	const old_return_assign = status.return_assign;
 	status.in_condition = true;
+	status.return_assign = undefined;
 	build_node(node, status);
+	status.return_assign = old_return_assign;
 	status.in_condition = old_in_condition;
 	// NOTE: `end_code_scratch` must run BEFORE `status.code +=` — a compound
 	// `status.code += end_code_scratch(...)` would read the EMPTY scratch on
