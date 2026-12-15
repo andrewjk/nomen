@@ -18,10 +18,10 @@ This document re-measures the whole suite on both native backends, explains
 each remaining gap from the generated assembly/C and from profiles, and ranks
 the improvements that would close the gaps. It doesn't repeat the history in
 [bench/IMPROVEMENTS.md](../bench/IMPROVEMENTS.md) (53 landed items), the
-landed record in [PERF.md](PERF.md), the runtime/library plan in
-[PERF_PLAN.md](PERF_PLAN.md) or the open aarch64 list in
-[ASM_TODO.md](ASM_TODO.md). Before reviving an idea, check PERF_PLAN's
-"Already rejected" list and PERF.md's Rejected table.
+landed record in [PERF.md](PERF.md), the open runtime/library list in
+[PERF_TODO.md](PERF_TODO.md) or the open aarch64 list in
+[ASM_TODO.md](ASM_TODO.md). Before reviving an idea, check PERF_TODO's
+"Rejected" list and PERF.md's Rejected table.
 
 ## 1. Scoreboard
 
@@ -176,7 +176,7 @@ Notes on the table:
     five implementations (the quieter machine), so the scoreboard's best-of
     values are mostly run 3's.
 - **Caveat.** Absolute numbers taken in agent shells are context-dependent
-  (PERF_PLAN's "Measurement context" note): allocation-heavy code can read
+  (PERF_TODO's "Measuring" note): allocation-heavy code can read
   slower here than in an interactive terminal. Compare ratios, not absolute
   times, against your own runs.
 
@@ -351,8 +351,8 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   - **Stack spills in the destructor.** `TreeNode_destroy` pushes each child
     pointer to the stack around its calls instead of keeping it in a
     callee-saved register.
-  - The allocator itself was already tried and is not the problem (PERF_PLAN
-    item 1: reverted, neutral on P-cores).
+  - The allocator itself was already tried and is not the problem (PERF_TODO's
+    Rejected list: reverted, neutral on P-cores).
 - **Fixes:** §7 item 10: inline leaf constructors, build boxes in place,
   elide known-null drop paths. Known-null elision removes per-node branches
   on both backends, so it is the item that can cover C's 3–6%.
@@ -685,7 +685,7 @@ restriction lives in cycle _validation_, not in the analysis.
 
 The function-wide dead-move pass is off by default for a measured reason: a
 1.3–1.5% regression on nbody from layout perturbation (the header of
-`asm_cycle_dead_moves.ts`; PERF_PLAN "Already rejected"). The extension
+`asm_cycle_dead_moves.ts`; PERF_TODO "Rejected"). The extension
 proposed here is narrower: multi-block natural loops (one header,
 back-edges from inside), priced per loop, keeping the existing kill-switch
 discipline.

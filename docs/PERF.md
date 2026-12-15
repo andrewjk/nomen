@@ -5,11 +5,11 @@ in the config file) does, which optimizations exist, and where the aarch64
 backend's performance actually comes from. Measured numbers are best-of-3+
 interleaved medians on Apple Silicon (AArch64) at `bench/benchmark.sh` sizes
 (Oct 2026) — treat them as indicative, not exact, and note the
-measurement-context caveat in docs/PERF_PLAN.md (agent-shell sessions read
+measurement caveat in [`docs/PERF_TODO.md`](PERF_TODO.md) (agent-shell sessions read
 clock-bound code slower than interactive terminals; ratios are the record,
-absolutes are context-relative). The living performance
-record is [`docs/scratch/ASM_PLAN_7.md`](scratch/ASM_PLAN_7.md) (+ addenda) and
-[`docs/ASM_TODO.md`](ASM_TODO.md); the per-item history is
+absolutes are context-relative). The open
+aarch64 work is in [`docs/ASM_TODO.md`](ASM_TODO.md) (the finished ASM_PLAN
+documents are in git history, see there); the per-item history is
 [`bench/IMPROVEMENTS.md`](bench/IMPROVEMENTS.md).
 
 The two backends need opposite treatment:

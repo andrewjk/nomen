@@ -6,8 +6,8 @@ import parse_with_imports from "./parse_with_imports";
 
 const batch = output_batch("fable_review");
 
-// Bugs from the black-box review in docs/FABLE_REVIEW.md (one test per
-// finding, named by its number there).
+// Bugs from the 2026-12-06 black-box review (docs/FABLE_REVIEW.md, since
+// removed once every finding was fixed; one test per finding, by number).
 
 const helpers = `func id = (int x, out int) => x
 func ids = (string x, out string) => x.copy()

@@ -1,7 +1,9 @@
 # ASM TODO — outstanding aarch64 performance work
 
-The ASM_PLAN arc is **closed**: `ASM_PLAN.md` through `ASM_PLAN_7.md` are all
-discharged and live in `docs/scratch/`. PLAN_4's remaining items (shifted
+The ASM_PLAN arc is **closed**: `ASM_PLAN.md` through `ASM_PLAN_7.md` (and
+`ASM_STRING_PLAN.md`) are all discharged and were removed from the tree.
+Code comments still cite them ("ASM_PLAN_5 tranche 3"); read them from git
+history with `git show 6e17a461:docs/scratch/ASM_PLAN_5.md`. PLAN_4's remaining items (shifted
 reads, byte kinds, the checker discharges) and PLAN_7's tranches 1–8 (incl.
 the tranche-7 auto-inline unlock and the frame-slot store-store kill) all
 landed; PLAN_7's pidigits target is met-or-structurally-accounted
