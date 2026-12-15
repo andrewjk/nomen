@@ -1614,3 +1614,26 @@ offset after the tag, and nothing frees it. The slot needs a second shape
 flag (a fallible fat result: free the payload's ptr when the tag is ok), set
 where `slot_fat` is set in both `build_magic_ctor.ts` files and passed to
 `__nomen_race_new`.
+
+## Tuples holding owned values: remaining leaks and gaps
+
+Found 2026-12-16 while adding `Task.all` (which yields `Task<[A, B]>`).
+Destructuring the result (`const [a, s] = t.result() !! [0, ""]`) is clean
+on both backends, which is the form the docs use. The other forms are not:
+
+- A tuple bound in a `match` arm (`case .ok(v) -> ...` over a
+  `Result<[int, string], E>`) never frees `v`'s strings: tuple structs are
+  excluded from `owns_strings_via_destroy` (`destroy_analysis.ts`), and the
+  match's scrutinee reclaim (`build_match_node.ts`) only reclaims payloads
+  whose struct needs a destroy.
+- `const v = t.result() !! [0, ""]` with a tuple leaks the same way: the
+  tuple-variable record in `build_declaration_node.ts` (C) only covers a
+  call or a literal initialiser, not a `!!` join.
+- A finished task whose tuple result is never read leaks the result's
+  strings (`__nomen_future_release` frees only a bare fat-string slot; see
+  "A dropped fallible task leaks a string result").
+- A tuple type written with a generic enum element (`[int, Result<string,
+E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
+  code: the element stays the bare generic `Result`. `Task.all` gets there
+  only through substitution. A function can't return `out [A, B] ! E`
+  either.

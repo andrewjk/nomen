@@ -1497,15 +1497,24 @@ function build_declaration(
 			const temp_decl = status.scoped_declarations.findLast((d) => d.name === temp_name);
 			const temp_init = temp_decl?.value as FunctionCallNode | undefined;
 			const m = /^_(\d+)$/.exec(String((binding_value.access as AccessFieldNode).name ?? ""));
+			// A `!!` join (`t.result() !! [0, ""]`) owns its tuple like a
+			// call result: the success side moved out of the result, and the
+			// fallback's literals are skipped by the free (as on C).
+			const temp_is_join =
+				(temp_init?.node_type === "op" || temp_init?.node_type === "match") &&
+				!!temp_decl?.type?.name?.startsWith("_Tuple_");
 			const temp_is_tuple_call =
-				temp_init?.node_type === "func_call" &&
-				!String((temp_init as FunctionCallNode).name ?? "").startsWith("_Tuple_") &&
-				!!(temp_init as FunctionCallNode).type?.name?.startsWith("_Tuple_");
+				temp_is_join ||
+				(temp_init?.node_type === "func_call" &&
+					!String((temp_init as FunctionCallNode).name ?? "").startsWith("_Tuple_") &&
+					!!(temp_init as FunctionCallNode).type?.name?.startsWith("_Tuple_"));
 			if (temp_is_tuple_call) {
 				mark_heap_string(status, node.name);
 				binding_value.is_moved = true;
 			} else if (temp_init?.type?.name?.startsWith("_Tuple_") && m) {
-				const param = temp_init.params[parseInt(m[1], 10)] as ValueNode | undefined;
+				// A joined temp (`!!` / match yielding a tuple) has no
+				// literal elements to read.
+				const param = temp_init.params?.[parseInt(m[1], 10)] as ValueNode | undefined;
 				const src_name = param?.node_type === "value" ? String(param.value) : "";
 				if (
 					param?.node_type === "value" &&

@@ -154,6 +154,10 @@ export function get_or_create_tuple_struct(tuple_types: Type[], status: CheckSta
  */
 export function materialize_tuple_type(type: Type, status: CheckStatus): Type {
 	if (type.name !== "tuple" || !type.tuple_types?.length) return type;
+	// A tuple over a generic body's own type parameters (`[A, B]` in
+	// `func f<A, B>`) has no layout until specialization substitutes them;
+	// emitting `_Tuple_A_B` would declare fields of type `A`.
+	if (type.tuple_types.some((t) => names_type_param(t, status))) return type;
 	const struct = get_or_create_tuple_struct(type.tuple_types, status);
 	const new_type = new Type(struct.name);
 	new_type.is_nullable = type.is_nullable;
@@ -165,4 +169,12 @@ export function materialize_tuple_type(type: Type, status: CheckStatus): Type {
 	// instead of raw "tuple" types.
 	new_type.tuple_types = type.tuple_types.map((t) => materialize_tuple_type(t, status));
 	return new_type;
+}
+
+function names_type_param(t: Type, status: CheckStatus): boolean {
+	if (status.type_params.includes(t.name)) return true;
+	return (
+		!!t.type_args?.some((a) => names_type_param(a, status)) ||
+		!!t.tuple_types?.some((a) => names_type_param(a, status))
+	);
 }

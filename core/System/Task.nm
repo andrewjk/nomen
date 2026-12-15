@@ -267,6 +267,45 @@ pub mv struct Task<T> : Awaitable {
 		return won
 	}
 
+	/**
+	 * A task that finishes once both `a` and `b` have, with both results, errors included:
+	 * a failed task doesn't stop the other. Cancelling it cancels both.
+	 *
+	 * ```
+	 * async {
+	 *     var both = Task.all(Thread(load_user(id)).start(), Thread(load_orders(id)).start())
+	 *     const [user, orders] = both.result() !! [no_user, no_orders]
+	 * }
+	 * ```
+	 **/
+	pub func all<A, B> = (mv Task<A> a, mv Task<B> b, out Task<[A, B]>) {
+		return Coroutine(settle_two(mv a, mv b)).start()
+	}
+
+	/// `Task.all` over three tasks.
+	pub func all<A, B, C> = (mv Task<A> a, mv Task<B> b, mv Task<C> c, out Task<[A, B, C]>) {
+		return Coroutine(settle_three(mv a, mv b, mv c)).start()
+	}
+
+	// Wait for the task to finish even if the waiting task is cancelled.
+	internal func join = (ref self {}) {
+		#if META.arch == "c" {
+			#raw {
+				if (self->future) {
+					__nomen_future_join((struct nomen_future *)self->future);
+				}
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr x0, [x19, #24]
+				cbz x0, .Ljoin_done
+				bl ___nomen_future_join
+				.Ljoin_done:
+			}
+		}
+	}
+
 	// Make this handle a new race over `count` inputs.
 	internal func race_start = (ref self {}, int count) {
 		#if META.arch == "c" {
@@ -574,4 +613,33 @@ internal struct TaskOs {
 	foreign func __nomen_future_is_done = (uint64 future, out int32)
 	foreign func __nomen_future_ignore_fail = (uint64 future)
 	foreign func __nomen_pool_shutdown = ()
+}
+
+// Task.all's task: wait for both, cancelling both if it is cancelled itself,
+// then hand back both results.
+func settle_two<A, B> = (mv Task<A> a, mv Task<B> b, out [A, B]) {
+	a.wait()
+	b.wait()
+	if Task.current_cancelled() {
+		a.cancel()
+		b.cancel()
+	}
+	a.join()
+	b.join()
+	return [a.take(), b.take()]
+}
+
+func settle_three<A, B, C> = (mv Task<A> a, mv Task<B> b, mv Task<C> c, out [A, B, C]) {
+	a.wait()
+	b.wait()
+	c.wait()
+	if Task.current_cancelled() {
+		a.cancel()
+		b.cancel()
+		c.cancel()
+	}
+	a.join()
+	b.join()
+	c.join()
+	return [a.take(), b.take(), c.take()]
 }

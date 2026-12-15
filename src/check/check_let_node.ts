@@ -30,7 +30,11 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 		(func?.node_type === "match" || func?.node_type === "switch") &&
 		node.value.node_type === "array" &&
 		!(node.value as ArrayValuesNode).values.some((v) => v.node_type === "array") &&
-		!(func.return_type?.storage_kind === "stack_array" && func.return_type.length)
+		!(func.return_type?.storage_kind === "stack_array" && func.return_type.length) &&
+		// A tuple literal (`!! [0, .fail(e)]` joining a tuple) is a value
+		// struct built in place, not an array: it has nothing to copy.
+		!func.return_type?.name?.startsWith("_Tuple_") &&
+		!func.return_type?.tuple_types?.length
 	) {
 		const literal = node.value;
 		node.value = new AccessNode(

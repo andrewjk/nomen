@@ -1221,7 +1221,20 @@ export function check_access_function_node(
 	}
 
 	if (!func) {
-		func = struct?.functions.findLast((f) => f.name === node.name);
+		// No exact overload (a generic one's parameters don't compare by
+		// type yet): prefer one taking this many arguments.
+		const named = struct?.functions.filter((f) => f.name === node.name) ?? [];
+		const argc = node.params.length;
+		func =
+			(named.length > 1
+				? named.findLast((f) => {
+						const params = f.params.filter((p) => !p.is_self_param);
+						return (
+							params.length === argc ||
+							(params.some((p) => p.is_variadic) && params.length - 1 <= argc)
+						);
+					})
+				: undefined) ?? named.at(-1);
 	}
 	if (!func && (node.name === "destroy" || node.name === "init")) {
 		func = struct?.functions.findLast((f) => f.name === `#${node.name}`);
@@ -1856,9 +1869,15 @@ export function check_access_function_node(
 		let method = func;
 		if (struct.is_generic && !func.params[0]?.is_self_param && status.type_params.length === 0) {
 			const mono = static_owner_mono(struct, status);
-			const mono_method = mono?.functions.find(
-				(f) => f.name === func!.name && f.type_params.length > 0,
-			);
+			// The mono's copy of THIS template (overloads share a name).
+			const mono_method =
+				mono?.functions.find((f) => f.method_template?.func === func) ??
+				mono?.functions.find(
+					(f) =>
+						f.name === func!.name &&
+						f.type_params.length > 0 &&
+						f.params.length === func!.params.length,
+				);
 			if (mono && mono_method) {
 				owner = mono;
 				method = mono_method;
@@ -1885,6 +1904,9 @@ export function check_access_function_node(
 		}
 		func = specialized;
 		node.name = specialized.name;
+		// The clone has a name of its own: it isn't one of the overloads
+		// sharing the source name.
+		node.mangled_name = undefined;
 	}
 
 	const result = check_function_call(

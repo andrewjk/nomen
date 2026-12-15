@@ -235,7 +235,9 @@ module.exports = grammar({
 				optional(seq("=", field("default", $._expression))),
 			),
 
-		variadic_parameter: ($) => seq("...", field("type", $._type), field("name", $._decl_name)),
+		// `...T xs`, or `mv ...T xs` for a pack the function takes ownership of.
+		variadic_parameter: ($) =>
+			seq(optional("mv"), "...", field("type", $._type), field("name", $._decl_name)),
 
 		// `type T` (or `T: type`) — a comptime type parameter.
 		type_parameter_declaration: ($) =>

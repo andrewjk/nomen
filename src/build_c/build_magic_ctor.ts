@@ -279,6 +279,14 @@ export function emit_spawn_task_body(
 		(o) => o.kind !== "plain" && o.kind !== "borrowed" && o.kind !== "string-transfer",
 	);
 	if (env_owns) {
+		// The arg structs' destructors may not be declared yet (a spawn
+		// inside one generic's method over another generic's mono):
+		// declare each before use; a repeated prototype is harmless.
+		for (const o of owned_args) {
+			if (o.kind === "struct" && o.owns) {
+				header += `void ${o.struct_name}_destroy(struct ${o.struct_name} *self);\n`;
+			}
+		}
 		header += `static void ${destroy_name}(void *_p) {\n`;
 		header += `\tstruct ${struct_name} *a = (struct ${struct_name} *)_p;\n`;
 		for (const o of owned_args) {

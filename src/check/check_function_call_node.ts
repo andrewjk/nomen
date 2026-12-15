@@ -1508,7 +1508,10 @@ export function check_mono_method(
 export function type_mentions_names(type: Type | undefined, names: string[] | undefined): boolean {
 	if (!type || !names?.length) return false;
 	if (names.includes(type.name)) return true;
-	return type.type_args?.some((t) => type_mentions_names(t, names)) ?? false;
+	return (
+		!!type.type_args?.some((t) => type_mentions_names(t, names)) ||
+		!!type.tuple_types?.some((t) => type_mentions_names(t, names))
+	);
 }
 
 export function type_contains_unresolved_param(type: Type, status: CheckStatus): boolean {
@@ -2232,6 +2235,17 @@ export function substitute_type(type: Type, substitution: Map<string, string>): 
 	// tuple_types on the (still-unmaterialized) tuple type so the re-check
 	// in monomorphize can materialize the now-concrete tuple struct.
 	new_type.tuple_types = type.tuple_types?.map((t) => substitute_type(t, substitution));
+	// A tuple over type parameters may already be materialized for the
+	// template (`[A, B]` as `_Tuple_A_B`): once an element changes, it is a
+	// different tuple, so it goes back to the unmaterialized spelling for the
+	// specialization to materialize.
+	if (
+		type.tuple_types?.length &&
+		type.name?.startsWith("_Tuple_") &&
+		new_type.tuple_types!.some((t, i) => mono_type_name(t) !== mono_type_name(type.tuple_types![i]))
+	) {
+		new_type.name = "tuple";
+	}
 	return new_type;
 }
 

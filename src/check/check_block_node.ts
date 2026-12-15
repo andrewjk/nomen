@@ -873,7 +873,15 @@ function gather_declarations(
 						if (push_block) status.stack.pop();
 					}
 					materialize_result_anon_slots(func, status);
-					func.return_type = materialize_type(func.return_type, status);
+					// A generic function's tuple over its own parameters
+					// (`out [A, B]`) materializes per specialization.
+					if (
+						!(
+							func.return_type?.name === "tuple" &&
+							type_mentions_names(func.return_type, func.type_params)
+						)
+					)
+						func.return_type = materialize_type(func.return_type, status);
 					// A generic return type over a struct declared in this
 					// block (`out List<ErrorDef>`) waits until the
 					// struct field types are resolved: instantiating now would

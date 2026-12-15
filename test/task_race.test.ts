@@ -109,3 +109,97 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+// Task.all(a, b) / Task.all(a, b, c) waits for every input and finishes with
+// a tuple of their results, errors included. Cancelling it cancels them all.
+
+const all_helpers = `
+error FetchError {
+	case notfound
+}
+
+func num = (uint64 ms, int v, out int ! FetchError) {
+	Time.sleep_ms(ms)
+	if v < 0 {
+		return .notfound
+	}
+	return v
+}
+
+func slow = (int ms, int v, out int ! Cancelled) {
+	for i of 0..ms {
+		Task.sleep_ms(1)!
+	}
+	return v
+}
+
+func word = (uint64 ms, string s, out string) {
+	Time.sleep_ms(ms)
+	return s + "!"
+}
+`;
+
+describe("Task.all", () => {
+	batch.test(
+		"a failed input doesn't stop the other",
+		`import System
+${all_helpers}
+pub func main = () {
+	async {
+		var both = Task.all(Coroutine(num(2, -1)).start(), Thread(num(30, 7)).start())
+		const [a, b] = both.result() !! [.fail(.notfound), .fail(.notfound)]
+		Console.write_line("\\{a !! -1} \\{b !! -1}")
+	}
+}
+`,
+		"all_settled",
+		"-1 7\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"three inputs of different types",
+		`import System
+${all_helpers}
+pub func main = () {
+	async {
+		var three = Task.all(
+			Coroutine(num(5, 1)).start(),
+			Thread(word(10, "x")).start(),
+			Coroutine(num(1, 3)).start(),
+		)
+		const [a, s, c] = three.result() !! [.ok(0), "", .ok(0)]
+		Console.write_line("\\{a !! -1} \\{s} \\{c !! -1}")
+	}
+	async {
+		var two = Task.all(Coroutine(word(1, "a")).start(), Thread(word(5, "b")).start())
+		const [a, b] = two.result() !! ["", ""]
+		Console.write_line(a + b)
+	}
+}
+`,
+		"all_three",
+		"1 x! 3\na!b!\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"cancelling it cancels its inputs",
+		`import System
+${all_helpers}
+pub func main = () {
+	const t0 = Time.now_ms()
+	async {
+		var both = Task.all(Coroutine(slow(3000, 1)).start(), Thread(slow(3000, 2)).start())
+		both.cancel()
+		const [a, b] = both.result() !! [.ok(0), .ok(0)]
+		Console.write_line("\\{a !! -1} \\{b !! -1}")
+	}
+	Console.write_line("\\{Time.now_ms() - t0 < 2000}")
+}
+`,
+		"all_cancel",
+		"-1 -1\ntrue\n",
+		{ raw: true },
+	);
+});
