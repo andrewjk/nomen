@@ -1369,3 +1369,38 @@ program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
+
+## aarch64 perf: what's left on nbody and mandelbrot
+
+Measured 2026-12-16 (Mcycles, aarch64 / C / Rust): nbody 5M 536 / 433 / 420,
+mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
+
+- **Inlining a big leaf with array/`ref` params into its only call site.**
+  C inlines nbody's `advance` (and mandelbrot's `mbrot8`) into `main`'s
+  loop; with `__attribute__((noinline))` C's nbody goes 433 → 496, so this
+  is most of the gap. Our inliner (`scan_inline_candidates.ts`) rejects
+  array params and bodies over 15 statements, and an explicit `inline` on
+  a free function taking `ref Body[5]` is ignored (the call stays a `bl`).
+  The win also needs the body state kept in registers across steps, not
+  just the call removed: C's inlined nbody step does 18 loads and 10 stores
+  against our 43 and 29, and pairs the sqrt/div into `.2d` ops across the
+  unrolled pairs.
+- Mandelbrot after precomputing `cr` like the references (2026-12-16):
+  aarch64 672, C 607, Rust 594. C with `mbrot8` out of line was 692 (vs our
+  680 then), so aarch64's remaining gap is the same inlining.
+- **Liveness-based renaming of callee-saved registers in leaves.**
+  `mbrot8` saves x19–x28 and d8–d15 on every call (once per 8 pixels) but
+  calls nothing. No caller-saved register is unused across the whole
+  function, so a textual rename can't free them; it needs interference
+  (live ranges) per register. Removing five saves from nbody's `advance`
+  measured 0%, so expect 1–2% at most.
+- **Reloads inside nbody's `advance` (fixed).** Swapping C's compiled
+  out-of-line `advance` into our binary (with `fmov d0, x1` for dt) runs
+  about 7% faster than ours (min over noisy runs: 546 vs 586), with the
+  same instruction counts. It was not instruction order (a critical-path
+  list schedule gained nothing) but eight store-then-reload round trips of
+  body velocities; asm_spill_forward.ts now forwards them through spare
+  registers (about 8%, now level with C's out-of-line body).
+- Tried without gain: hoisting loops' 100000 bound out of the loop, pairing
+  nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
+  single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
