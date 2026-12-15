@@ -186,15 +186,6 @@ func fetch_page = (out int ! FetchError) {
 	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|2": `func long_running = (uint64 n) {
     Console.write_line("long")
 }`,
-	"SPEC.md|Nomen Language Specification > Concurrency > async block (nursery)|3": `const key = 1
-
-func fetch_from_cache = (int k, out int) {
-    return k
-}
-
-func fetch_from_db = (int k, out int) {
-    return k
-}`,
 	"SPEC.md|Nomen Language Specification > Concurrency > async value|0": `const key = 1
 
 func fetch_from_cache = (int k, out string) {

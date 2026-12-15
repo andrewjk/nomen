@@ -1,5 +1,4 @@
 import add_error from "../add_error.ts";
-import type { AsyncMode } from "../nodes/AsyncBlockNode.ts";
 import AsyncBlockNode from "../nodes/AsyncBlockNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
@@ -23,39 +22,30 @@ import peek_current from "./utils/peek_current.ts";
 
 /**
  * Parse the `(name = value, ...)` options shared by `async(opts) { }` and
- * `async name = Nursery(opts) { }` — named arguments, as in a call. Mutates
- * `timeout`/`mode` from the closure.
+ * `async name = Nursery(opts) { }` — named arguments, as in a call. The only
+ * option is `timeout`; the old `mode = race` points at `Task.race`.
  */
-function parse_nursery_opts(
-	status: ParseStatus,
-	timeout: (v: BaseNode) => void,
-	mode: (m: AsyncMode) => void,
-) {
+function parse_nursery_opts(status: ParseStatus, timeout: (v: BaseNode) => void) {
 	while (peek_current(status) !== ")" && peek_current(status) !== "") {
 		const key_start = get_index(status);
 		const key = consume(status);
 		if (accept(":", status)) {
 			add_error(status, `Name a nursery option with '=': '${key} = …'`, key_start);
 		} else if (!accept("=", status)) {
-			add_error(status, `Nursery options are named: 'timeout = …' or 'mode = race'`, key_start);
+			add_error(status, `Nursery options are named: 'timeout = …'`, key_start);
 			break;
 		}
 		const value = parse_expression(status);
 		if (key === "timeout") {
 			if (value) timeout(value);
 		} else if (key === "mode") {
-			const v = value?.node_type === "value" ? (value as ValueNode).value : undefined;
-			if (v === "race" || v === "all") {
-				mode(v);
-			} else {
-				add_error(status, `A nursery's mode is 'all' or 'race'`, value?.start ?? key_start);
-			}
-		} else {
 			add_error(
 				status,
-				`Unknown nursery option '${key}' (the options are 'timeout' and 'mode')`,
+				`A nursery has no 'mode' — race started tasks with 'Task.race(...)' instead: 'const x = async { let Task.race(a.start(), b.start()) }'`,
 				key_start,
 			);
+		} else {
+			add_error(status, `Unknown nursery option '${key}' (the option is 'timeout')`, key_start);
 		}
 		if (!accept(",", status)) break;
 	}
@@ -69,18 +59,13 @@ export default function parse_async_block(
 	accept("async", status);
 
 	let timeout: BaseNode | undefined;
-	let mode: AsyncMode | undefined;
 	let nursery_name: string | undefined;
 
 	const next = peek_current(status);
 	if (next === "(") {
-		// Unnamed form: async(timeout = N, mode = race) { ... }
+		// Unnamed form: async(timeout = N) { ... }
 		accept("(", status);
-		parse_nursery_opts(
-			status,
-			(v) => (timeout = v),
-			(m) => (mode = m),
-		);
+		parse_nursery_opts(status, (v) => (timeout = v));
 		expect(")", status);
 	} else if (next !== "{" && next !== "") {
 		// Named form: async <name> { ... }  or  async <name> = Nursery(opts) { ... }
@@ -89,18 +74,13 @@ export default function parse_async_block(
 			// Expect `Nursery` then `( opts )`.
 			consume(status); // "Nursery"
 			expect("(", status);
-			parse_nursery_opts(
-				status,
-				(v) => (timeout = v),
-				(m) => (mode = m),
-			);
+			parse_nursery_opts(status, (v) => (timeout = v));
 			expect(")", status);
 		}
 	}
 
 	if (expect("{", status)) {
 		const block = new AsyncBlockNode(start, [], timeout);
-		block.mode = mode;
 		block.nursery_name = nursery_name;
 		status.stack.push(block);
 		parse_statement(status);

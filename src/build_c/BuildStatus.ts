@@ -1414,7 +1414,7 @@ export default interface BuildStatus {
 	 * route through the join — the structured-concurrency contract), and
 	 * needs the mode/deadline facts to emit the same sequence as block exit.
 	 */
-	nursery_meta?: Map<number, { mode: string; has_deadline: boolean }>;
+	nursery_meta?: Map<number, { has_deadline: boolean }>;
 	/**
 	 * The nursery_stack depth at the point the CURRENT function body started
 	 * building. A lambda defined inside an `async { }` block builds while the

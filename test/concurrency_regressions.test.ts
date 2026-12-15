@@ -102,7 +102,7 @@ describe("race_string_result", () => {
 
 	describe("string-returning tasks free their unconsumed results", () => {
 		batch.test(
-			"unbound spawns in race and default nurseries",
+			"a race's loser and unbound spawns",
 			`import System
 
 func shout = (string key, out string) {
@@ -111,14 +111,15 @@ func shout = (string key, out string) {
 }
 
 pub func main = () {
-	async(mode = race) {
-		Thread(shout("a")).start()
-		Thread(shout("b")).start()
-	}
+	const won = async {
+		let Task.race(Thread(shout("a")).start(), Thread(shout("b")).start())
+	} !! ""
 	async {
 		Thread(shout("c")).start()
 	}
-	Console.write_line("joined")
+	if won == "a!" || won == "b!" {
+		Console.write_line("joined")
+	}
 }
 `,
 			"race_string_unconsumed",
@@ -150,7 +151,7 @@ pub func main = () {
 	async {
 		var z = Thread(shout("e")).start()
 	}
-	async(mode = race) {
+	async {
 		Coroutine(() => shout("f")).start()
 		var g = Coroutine(() => shout("g")).start()
 		Console.write_line(g.result() !! "")

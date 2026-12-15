@@ -615,36 +615,31 @@ async pool = Nursery(timeout = 1000) {
 	);
 });
 
-describe("async race mode", () => {
+describe("Task.race in an async value", () => {
 	batch.test(
-		"async(mode = race) exits on first completion and cancels the rest",
+		"Task.race yields the first result and cancels the rest",
 		`
 import System
 
-func quick = (Channel<uint64> ch) {
-	ch.send(1)
+func quick = (out uint64) {
+	return 1
 }
 
-func slow = (Channel<uint64> ch) {
-	var int i = 0
+func slow = (out uint64) {
+	var i = 0
 	while i < 100000000 {
 		if Task.current_cancelled() {
-			return
+			return 99
 		}
 		i = i + 1
 	}
-	ch.send(99)
+	return 99
 }
 
 pub func main = () {
-	var ch = Channel<uint64>()
-
-	async(mode = race) {
-		Thread(slow(ch)).start()
-		Thread(quick(ch)).start()
-	}
-
-	var uint64 v = ch.receive() !! 0
+	const v = async {
+		let Task.race(Thread(slow()).start(), Thread(quick()).start())
+	} !! 0
 	if v == 1 {
 		Console.write_line("quick won")
 	} else {
@@ -658,32 +653,23 @@ pub func main = () {
 	);
 
 	batch.test(
-		"async(mode = race, timeout = N) exits on first completion or timeout",
+		"the block's timeout fails a race no task finishes",
 		`
 import System
 
-func slow = (Channel<uint64> ch) {
-	var int i = 0
+func slow = (out uint64 ! Cancelled) {
+	var i = 0
 	while i < 100000000 {
-		if Task.current_cancelled() {
-			return
-		}
+		Task.check_cancelled()!
 		i = i + 1
 	}
-	ch.send(99)
+	return 99
 }
 
 pub func main = () {
-	var ch = Channel<uint64>()
-
-	async(mode = race, timeout = 50) {
-		Thread(slow(ch)).start()
-	}
-
-	// Both paths (slow cancels before sending) leave the channel empty.
-	// Use a sentinel send after the nursery so receive always has a value.
-	ch.send(7)
-	var uint64 v = ch.receive() !! 0
+	const v = async(timeout = 50) {
+		let Task.race(Thread(slow()).start())
+	} !! 7
 	if v == 7 {
 		Console.write_line("ok")
 	} else {
@@ -694,18 +680,6 @@ pub func main = () {
 		"async_race_timeout",
 		"ok\n",
 		{ raw: true },
-	);
-
-	batch.test(
-		"async(mode = race) with no tasks is a no-op",
-		`
-async(mode = race) {
-}
-
-Console.write_line("done")
-`,
-		"async_race_empty",
-		"done\n",
 	);
 });
 

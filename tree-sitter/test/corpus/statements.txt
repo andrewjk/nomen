@@ -336,7 +336,7 @@ async {
 	Thread(fetch_one(done, "A")).start()
 }
 
-async(mode = race, timeout = 500) { }
+async(timeout = 500) { }
 
 async pool = Nursery(timeout = 2000) {
 	pool.start(Thread(work()))
@@ -367,9 +367,6 @@ unsafe {
           (argument_list)))))
   (async_block
     (argument_list
-      (named_argument
-        (identifier)
-        (identifier))
       (named_argument
         (identifier)
         (number)))

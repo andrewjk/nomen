@@ -138,9 +138,9 @@ describe("nursery options", () => {
 		expect(
 			compile_module(`
 pub func main = () {
-	async(timeout = 500, mode = race) {
+	async(timeout = 500) {
 	}
-	async pool = Nursery(mode = all) {
+	async pool = Nursery(timeout = 500) {
 	}
 }
 `),
@@ -153,11 +153,11 @@ pub func main = () {
 		);
 	});
 
-	test("an unknown option or mode is an error", () => {
-		const messages = compile_module(`async(limit = 5, mode = fast) {\n}\n`).map((e) => e.message);
+	test("an unknown option is an error, and 'mode' points at Task.race", () => {
+		const messages = compile_module(`async(limit = 5, mode = race) {\n}\n`).map((e) => e.message);
+		expect(messages).toContain("Unknown nursery option 'limit' (the option is 'timeout')");
 		expect(messages).toContain(
-			"Unknown nursery option 'limit' (the options are 'timeout' and 'mode')",
+			"A nursery has no 'mode' — race started tasks with 'Task.race(...)' instead: 'const x = async { let Task.race(a.start(), b.start()) }'",
 		);
-		expect(messages).toContain("A nursery's mode is 'all' or 'race'");
 	});
 });

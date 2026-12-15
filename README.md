@@ -1145,8 +1145,9 @@ pub func main = () {
 }
 ```
 
-Nurseries can take a `timeout` (milliseconds) and a `mode` — `async(mode = race)`
-exits as soon as the first task finishes. Tasks communicate by moving `Sendable`
+Nurseries can take a `timeout` (milliseconds). Used as a value, `async` yields
+with `let`: `const page = async(timeout = 500) { let Task.race(a.start(), b.start()) } !! ""`
+waits for the first of two tasks, or gives up after 500ms. Tasks communicate by moving `Sendable`
 values, directly or through a typed `Channel<T>`, and respond to cancellation with
 `Task.check_cancelled()!` at their checkpoints:
 

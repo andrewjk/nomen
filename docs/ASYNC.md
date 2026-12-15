@@ -284,14 +284,16 @@ targets.
   observes cancellation hangs its join instead: the documented
   kill-trampoline gap (see FOLLOWUP.md), a liveness hole, not a soundness
   one.
-- **Race mode** — `async(mode = race) { ... }` exits as soon as the first
-  spawned task completes (or the timeout fires); remaining tasks are
-  cancelled and joined to completion. Default mode is `all`. Implemented via
-  `__nomen_nursery_race_wait`, which polls each future's done flag every 1ms.
+- **Racing tasks** — there is no race mode: `Task.race(a, b, ...)` combines
+  started tasks into one that finishes with the first, cancelling the rest,
+  and an `async` value (`const v = async { let Task.race(...) } !! d`) waits
+  for it inside the block. The block's deadline also cancels its own waits
+  (`__nomen_deadline_enter` gives the body a cancel cell that reads as
+  cancelled once the deadline passes).
 - **Nursery escape hatch** — a named `async` block (`async pool { }`) binds a
   `Nursery`-typed variable the caller passes with `ref`;
   `name.start(Thread(fn(args)))` spawns into that nursery. Config rides on
-  the declaration: `async pool = Nursery(timeout = N, mode = race) { }`.
+  the declaration: `async pool = Nursery(timeout = N) { }`.
 
 ## Foundations
 
@@ -641,7 +643,7 @@ holds no node in the wait graph — blocking FFI, a `Thread`-model task
 parked on a `Channel`/`Mutex` condvar (which blocks its worker), or a
 non-fiber thread blocked in `Channel.receive`. A program kept alive only by
 such calls cannot be distinguished from a deadlock and may not be flagged.
-Timeouts and race mode never trip the detector: a deadline can still rescue
+Timeouts never trip the detector: a deadline can still rescue
 the graph, so timed waits are exempt by design.
 
 ## Sharing data between tasks

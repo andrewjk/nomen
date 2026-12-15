@@ -361,7 +361,7 @@ func work = (uint64 arg) {
 }
 
 pub func main = () {
-	async pool = Nursery(timeout = 500, mode = race) {
+	async pool = Nursery(timeout = 500) {
 		Thread(work(0)).start()
 	}
 }
@@ -876,38 +876,6 @@ pub func main = () {
 		Thread(work(1)).start()
 		Thread(work(2)).start()
 		Thread(work(3)).start()
-	}
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: concurrency - race mode", () => {
-		test("async(mode = race) compiles", () => {
-			const input = `
-func work = (uint64 arg) {
-}
-
-pub func main = () {
-	async(mode = race) {
-		Thread(work(0)).start()
-		Thread(work(1)).start()
-	}
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("async(mode = race, timeout = N) compiles", () => {
-			const input = `
-func work = (uint64 arg) {
-}
-
-pub func main = () {
-	async(mode = race, timeout = 500) {
-		Thread(work(0)).start()
-		Thread(work(1)).start()
 	}
 }
 `;

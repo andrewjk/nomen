@@ -442,7 +442,7 @@ module.exports = grammar({
 			),
 
 		// `async { … }`, `async(timeout = 500) { … }`, `async pool { … }`,
-		// `async pool = Nursery(mode = race) { … }`
+		// `async pool = Nursery(timeout = 500) { … }`; `const v = async { let t } !! d`
 		async_block: ($) =>
 			seq(
 				"async",

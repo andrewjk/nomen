@@ -34,7 +34,7 @@ export default function build_async_block_node(
 	status.spawn_counter = id + 1;
 
 	// The block's own join loop calls the future wait/cancel/release helpers
-	// (and the race-mode helpers) unconditionally, so every nursery build
+	// unconditionally, so every nursery build
 	// pulls the runtime in eagerly — the dependency is the emitted code's
 	// own (ASYNC.md).
 	ensure_concurrency_runtime_a64(status);
@@ -109,7 +109,7 @@ export default function build_async_block_node(
 	if (!status.nursery_offsets) status.nursery_offsets = new Map();
 	status.nursery_offsets.set(id, { futures_off, count_off, cap_off, deadline_off });
 	if (!status.nursery_meta) status.nursery_meta = new Map();
-	status.nursery_meta.set(id, { mode: node.mode ?? "all", has_deadline: !!node.timeout });
+	status.nursery_meta.set(id, { has_deadline: !!node.timeout });
 
 	status.nursery_stack ??= [];
 	status.nursery_stack.push(id);
@@ -138,7 +138,7 @@ export default function build_async_block_node(
 }
 
 /**
- * Emit one nursery's join sequence in assembly: the race-mode wait (if any),
+ * Emit one nursery's join sequence in assembly:
  * the wait+release loop over every registered future, and the futures-list
  * free. Shared by the block exit and the RETURN path — a `return` inside an
  * `async { }` block must route through the join (the structured-concurrency
@@ -159,8 +159,6 @@ export function emit_nursery_join_a64(
 	const offsets = status.nursery_offsets?.get(id);
 	if (!offsets) return;
 	const { futures_off, count_off, deadline_off } = offsets;
-	const meta = status.nursery_meta?.get(id) ?? { mode: "all", has_deadline: false };
-	const is_race = meta.mode === "race";
 	const loop_start = `${label_prefix}_join_start`;
 	const loop_end = `${label_prefix}_join_end`;
 	const loop_release = `${label_prefix}_release`;
@@ -179,30 +177,15 @@ export function emit_nursery_join_a64(
 	emit_asm(status, `ldr x20, [x29, #${futures_off}]\n`); // x20 = futures (heap)
 	emit_asm(status, `ldr w22, [x29, #${count_off}]\n`); // w22 = count
 
-	if (is_race) {
-		// Race mode: poll until any future completes (or the deadline hits),
-		// then fall through to the per-future cancel+wait+release loop.
-		// __nomen_nursery_race_wait(futures_ptr, count, deadline_ms_or_0).
-		emit_asm(status, `mov x0, x20\n`);
-		emit_asm(status, `mov x1, x22\n`);
-		if (deadline_off !== undefined) {
-			emit_asm(status, `ldr x2, [x29, #${deadline_off}]\n`);
-		} else {
-			emit_asm(status, `mov x2, #0\n`);
-		}
-		emit_asm(status, `bl ___nomen_nursery_race_wait\n`);
-	}
-
 	emit_asm(status, `mov x23, xzr\n`); // x23 = i, zeroed once before the loop
 	emit_asm(status, `${loop_start}:\n`);
 	emit_asm(status, `cmp x23, x22\n`);
 	emit_asm(status, `b.ge ${loop_end}\n`);
 	// Load futures[i] into x0.
 	emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`);
-	if (is_race || early_exit) {
+	if (early_exit) {
 		// An early exit (`return`, `!`, `break`, `continue`) leaves nothing
-		// to consume the remaining tasks, so they are cancelled like race
-		// losers. Cancel the task (no-op if already done), then wait for done
+		// to consume the remaining tasks, so they are cancelled. Cancel the task (no-op if already done), then wait for done
 		// UNCONDITIONALLY — a bounded grace would release a future whose
 		// task is still running and let the block exit free its resources
 		// under it (memory corruption). A task that never observes
@@ -218,7 +201,7 @@ export function emit_nursery_join_a64(
 		emit_asm(status, `cbnz x0, ${loop_release}\n`);
 		// Timed out — cancel this task via the C helper (avoids hardcoding
 		// the cancel_flag offset, which differs per platform), then wait
-		// for done unconditionally (see the race note above).
+		// for done unconditionally (see the early-exit note above).
 		emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`); // reload future
 		emit_asm(status, `bl ___nomen_future_cancel\n`);
 		emit_asm(status, `ldr x0, [x20, x23, lsl #3]\n`);

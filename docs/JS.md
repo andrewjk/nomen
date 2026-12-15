@@ -97,7 +97,7 @@ matching the native move-out), and `cancel`/`current_cancelled` are inert.
 `Channel` is an in-memory FIFO (`receive` yields the zero value when empty
 instead of blocking), `Mutex.lock`/`unlock` are no-ops, and `Atomic` operations
 are plain reads/writes. A nursery's implicit join is already satisfied, so
-`timeout` and `mode: "race"` have no effect. `Thread`/`Coroutine`/`Task` still
+`timeout` has no effect. `Thread`/`Coroutine`/`Task` still
 satisfy `Spawnable`/`Awaitable` through their synthesized `$type` tables.
 
 ## Known gaps

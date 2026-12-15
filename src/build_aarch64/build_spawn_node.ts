@@ -501,25 +501,6 @@ void __nomen_future_cancel(struct nomen_future *f) {
 	if (f->cancel_flag) __nomen_cancel_wake_tree(f->cancel_flag);
 ${RACE_CANCEL_INPUTS}}
 ${race_runtime("")}
-// Race-mode helpers — see build_c POOL_HEADER for semantics. (The
-// non-blocking peek itself, __nomen_future_is_done, lives with the future
-// machinery above — non-static: Task.is_done's raw asm branches into it.)
-int __nomen_nursery_race_wait(struct nomen_future **futures, int count, long long deadline_ms) {
-	if (count <= 0) return 0;
-	struct timespec sleep_ts = {0, 1000000};
-	while (1) {
-		for (int i = 0; i < count; i++) {
-			if (__nomen_future_is_done(futures[i])) return 1;
-		}
-		if (deadline_ms > 0) {
-			struct timespec ts;
-			clock_gettime(CLOCK_REALTIME, &ts);
-			long long now_ms = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-			if (now_ms >= deadline_ms) return 0;
-		}
-		nanosleep(&sleep_ts, NULL);
-	}
-}
 // Register a future with a nursery's growable list — see the C backend's
 // POOL_HEADER. "slots" points at the list's storage slot (NULL, grown by
 // realloc); shared by the direct and escape-hatch registration sites.

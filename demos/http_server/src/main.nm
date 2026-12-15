@@ -188,14 +188,16 @@ pub func main = (Init init) {
 	}
 	Console.write_line("serving \{root}/ on \{scheme}://localhost:\{port}/ (POST /api/shutdown to stop)")
 
-	// Race mode: the nursery exits as soon as EITHER task finishes. The stop
-	// watcher finishes first (on /api/shutdown); the nursery then cancels the
-	// accept loop, whose own nursery drains the in-flight requests before it
+	// `Task.race` finishes as soon as EITHER task does. The stop watcher
+	// finishes first (on /api/shutdown); the race then cancels the accept
+	// loop, whose own nursery drains the in-flight requests before it
 	// returns. "Stop accepting, finish what you started" falls out of the
 	// block structure — no flags, no thread bookkeeping.
-	async(mode = race) {
-		Coroutine(accept_loop(ref listener, server)).start()
-		Coroutine(wait_for_stop(server)).start()
+	async {
+		Task.race(
+			Coroutine(accept_loop(ref listener, server)).start(),
+			Coroutine(wait_for_stop(server)).start(),
+		).wait()
 	}
 
 	// Every task has finished, so nothing borrows `server` or `listener` any

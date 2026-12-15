@@ -36,8 +36,7 @@ export default function build_async_block_node(
 	status.spawn_counter = id + 1;
 
 	// The block's own join loop references the runtime unconditionally
-	// (__nomen_future_wait / __nomen_future_release — and the race-mode
-	// helpers), so this build always pulls the runtime in (deduped;
+	// (__nomen_future_wait / __nomen_future_release), so this build always pulls the runtime in (deduped;
 	// ASYNC.md: the dependency is the emitted code's own).
 	ensure_concurrency_runtime(status);
 
@@ -46,7 +45,7 @@ export default function build_async_block_node(
 	const cap_name = `__nomen_nursery_${id}_cap`;
 
 	if (!status.nursery_meta) status.nursery_meta = new Map();
-	status.nursery_meta.set(id, { mode: node.mode ?? "all", has_deadline: !!node.timeout });
+	status.nursery_meta.set(id, { has_deadline: !!node.timeout });
 
 	status.code += `{\n`;
 	// Growable futures list (FOLLOWUP.md: the fixed array was first capped at
@@ -109,7 +108,7 @@ export default function build_async_block_node(
 }
 
 /**
- * Emit one nursery's join sequence: the race-mode wait (if any), the
+ * Emit one nursery's join sequence: the
  * wait+release loop over every registered future, and the futures-list
  * free. Shared by the block exit and the RETURN path — a `return` inside an
  * `async { }` block must route through the join (the structured-concurrency
@@ -120,7 +119,7 @@ export default function build_async_block_node(
  * still in C scope there).
  */
 export function emit_nursery_join_c(status: BuildStatus, id: number, early_exit = false): void {
-	const meta = status.nursery_meta?.get(id) ?? { mode: "all", has_deadline: false };
+	const meta = status.nursery_meta?.get(id) ?? { has_deadline: false };
 	const futures_name = `__nomen_nursery_${id}_futures`;
 	const count_name = `__nomen_nursery_${id}_count`;
 	const idx_name = `__nomen_nursery_${id}_i`;
@@ -131,21 +130,13 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, early_exit 
 	if (early_exit) {
 		status.code += `\t// early exit from async block: cancel and join nursery ${id}\n`;
 	}
-	const is_race = meta.mode === "race";
-	if (is_race) {
-		// Race mode: wait until any future completes (or the deadline hits),
-		// then cancel the remaining tasks, then join + release every future
-		// (the join is a no-op for tasks already finished; cancelled tasks
-		// get a brief grace period via the deadline-extended wait below).
-		status.code += `\t__nomen_nursery_race_wait((struct nomen_future **)${futures_name}, ${count_name}, ${deadline_var ? deadline_var : "0"});\n`;
-	}
 	status.code += `\tfor (int ${idx_name} = 0; ${idx_name} < ${count_name}; ${idx_name}++) {\n`;
 	status.code += `\t\tstruct nomen_future *_f = (struct nomen_future *)${futures_name}[${idx_name}];\n`;
-	if (is_race || early_exit) {
+	if (early_exit) {
 		// Cancel anything still running, then wait for it to stop. An early
 		// exit (`return`, `!`, `break`, `continue`) leaves nothing to
-		// consume the remaining tasks, so they are cancelled like race
-		// losers; a finished task ignores the cancel.
+		// consume the remaining tasks, so they are cancelled; a finished
+		// task ignores the cancel.
 		status.code += `\t\t__nomen_future_cancel(_f);\n`;
 		status.code += `\t\t__nomen_future_join(_f);\n`;
 	} else if (deadline_var) {
@@ -169,7 +160,7 @@ export function emit_nursery_join_c(status: BuildStatus, id: number, early_exit 
 	status.code += `\t\t__nomen_future_release(_f);\n`;
 	status.code += `\t}\n`;
 
-	// Release the futures list once the join (and race wait) are done. Any
+	// Release the futures list once the join is done. Any
 	// late registration through a passed Nursery happens before this point.
 	// NULL (nothing was ever registered) frees nothing.
 	status.code += `\tfree(${futures_name});\n`;

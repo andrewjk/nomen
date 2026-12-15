@@ -267,32 +267,29 @@ pub func main = () {
 	);
 
 	batch.test(
-		"async(mode = race) exits on the first fiber and cancels the loser",
+		"Task.race over fibers yields the first and cancels the loser",
 		`
 import System
 
-func quick = (Channel<uint64> ch) {
-	ch.send(1)
+func quick = (out uint64) {
+	return 1
 }
 
-func slow = (Channel<uint64> ch) {
-	var int i = 0
+func slow = (out uint64) {
+	var i = 0
 	while i < 100000000 {
 		if Task.current_cancelled() {
-			return
+			return 99
 		}
 		i = i + 1
 	}
-	ch.send(99)
+	return 99
 }
 
 pub func main = () {
-	var ch = Channel<uint64>()
-	async(mode = race) {
-		Coroutine(slow(ch)).start()
-		Coroutine(quick(ch)).start()
-	}
-	var uint64 v = ch.receive() !! 0
+	const v = async {
+		let Task.race(Coroutine(slow()).start(), Coroutine(quick()).start())
+	} !! 0
 	if v == 1 {
 		Console.write_line("quick fiber won")
 	} else {

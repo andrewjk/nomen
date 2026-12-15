@@ -393,7 +393,7 @@ Named and borrowed arguments
 
 make_five(ref num)
 run_fetch(mv done)
-Nursery(timeout = 2000, mode = race)
+Nursery(timeout = 2000)
 
 --------------------------------------------------------------------------------
 
@@ -416,10 +416,7 @@ Nursery(timeout = 2000, mode = race)
       (argument_list
         (named_argument
           (identifier)
-          (number))
-        (named_argument
-          (identifier)
-          (identifier))))))
+          (number))))))
 
 ================================================================================
 Embed file
