@@ -1241,7 +1241,14 @@ export default function check_function_call(
 		// so the receiver's instantiation is the signal.
 		const param_is_mv_string =
 			param_is_string_transfer(func, func_param) && !(target_type?.type_args?.length ?? 0);
+		// A generic body checked per instantiation (a mono method clone, a
+		// specialized function) is spelled once for every T: the template's
+		// spelling is the contract, so a concrete owning T never demands an
+		// `mv` the template couldn't write (mirrors the mv-param stand-down
+		// in check_function_parameter_node).
+		const demand_mv = !status.is_mono_body_recheck;
 		if (
+			demand_mv &&
 			func_param.is_moved &&
 			!has_mov_keyword &&
 			(param_is_class ||
@@ -1258,6 +1265,7 @@ export default function check_function_call(
 		) {
 			add_error(status, `Missing 'mv' keyword for mv parameter '${func_param.name}'`, param.start);
 		} else if (
+			demand_mv &&
 			func_param.is_moved &&
 			!has_mov_keyword &&
 			arg_is_owned_value &&
@@ -1273,6 +1281,7 @@ export default function check_function_call(
 				param.start,
 			);
 		} else if (
+			demand_mv &&
 			func_param.is_moved &&
 			!has_mov_keyword &&
 			arg_is_owned_value &&

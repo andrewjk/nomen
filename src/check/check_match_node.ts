@@ -9,6 +9,7 @@ import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_block_node from "./check_block_node.ts";
+import { type_contains_unresolved_param } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
@@ -36,6 +37,16 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	status.allow_null_value = saved_allow_null;
 	const match_type = type_from_value_node(match_node.value, status);
 	match_node.value_type = match_type.name;
+
+	// A generic struct's template method matching on a value whose type
+	// still names the template's type parameter (`match self.take(n)` over
+	// a `T ! E` result): its cases can't resolve until T is bound. Each
+	// instantiation checks its own clone of the method (monomorphize), and
+	// the template is never emitted.
+	if (status.type_params.length > 0 && type_contains_unresolved_param(match_type, status)) {
+		if (status.expected_type?.name) match_node.return_type = clone_type(status.expected_type);
+		return;
+	}
 
 	// `const v = r !! return` lowered to this match: the scrutinee must be a
 	// result with a success value (the coalesce's own diagnostics).

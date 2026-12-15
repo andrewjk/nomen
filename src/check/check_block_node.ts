@@ -20,7 +20,7 @@ import check_node from "./check_node.ts";
 import { resolve_struct_field_types } from "./check_struct_node.ts";
 import { synthesize_auto_inits } from "./check_struct_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { materialize_anon_enum_type } from "./utils/anon_enum.ts";
+import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
@@ -777,34 +777,7 @@ function gather_declarations(
 						}
 						if (push_block) status.stack.pop();
 					}
-					const err_index = func.unit_result ? 0 : 1;
-					const raw_err_slot = func.return_type?.type_args?.[err_index];
-					for (let arg_i = 0; arg_i < (func.return_type?.type_args?.length ?? 0); arg_i++) {
-						const arg = func.return_type!.type_args![arg_i];
-						if (arg?.name === "anon_enum" && arg.enum_cases?.length) {
-							func.return_type!.type_args![arg_i] = materialize_anon_enum_type(arg, status);
-						}
-					}
-					if (raw_err_slot?.name === "anon_enum" && raw_err_slot.enum_cases?.length) {
-						const materialized = func.return_type.type_args![err_index];
-						const generated =
-							materialized.name !== "anon_enum"
-								? status.enums.findLast((e) => e.name === materialized.name)
-								: undefined;
-						if (generated) {
-							if (raw_err_slot.is_composed_error_set) {
-								generated.is_composed_error_set = true;
-							} else {
-								generated.is_error = true;
-							}
-						}
-						if (
-							func.result_error_types?.length === 1 &&
-							func.result_error_types[0] === raw_err_slot
-						) {
-							func.result_error_types = [materialized];
-						}
-					}
+					materialize_result_anon_slots(func, status);
 					func.return_type = materialize_type(func.return_type, status);
 					// A generic return type over a struct declared in this
 					// block (`out List<ErrorDef>`) waits until the

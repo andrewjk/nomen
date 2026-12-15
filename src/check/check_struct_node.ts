@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
+import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -512,6 +513,18 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	for (const field of struct.fields) {
 		if (field.type.is_array && field.type.elem && !field.type.is_array_heap) {
 			field.type.is_array_heap = true;
+		}
+	}
+
+	// A generic template's methods are checked against their type params
+	// below; each instantiation checks its own clone of the method as it
+	// stood BEFORE that check (monomorphize).
+	if (struct.is_generic) {
+		struct.pristine_functions ??= new Map();
+		for (const func of struct.functions) {
+			if (!func.checked && !struct.pristine_functions.has(func)) {
+				struct.pristine_functions.set(func, clone_node(func) as FunctionNode);
+			}
 		}
 	}
 

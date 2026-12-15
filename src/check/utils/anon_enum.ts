@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import EnumNode from "../../nodes/EnumNode.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
 import ParameterNode from "../../nodes/ParameterNode.ts";
 import RootNode from "../../nodes/RootNode.ts";
 import Type from "../../nodes/Type.ts";
@@ -166,4 +167,50 @@ export function materialize_anon_enum_type(type: Type, status: CheckStatus): Typ
 	new_type.is_ref = type.is_ref;
 	new_type.enum_cases = type.enum_cases;
 	return new_type;
+}
+
+/**
+ * ERRORS_PLAN composed sets / anonymous error sets: the `! E1, E2`
+ * (composed) and `! [.case, ...]` (anonymous) forms put an anonymous enum in
+ * a result slot of `func`'s return type (the success side may be one too,
+ * e.g. `out [.ok, .redirect] ! [.notfound]`). Materialize every anonymous
+ * argument so the Result mono is made over the enum monos rather than the
+ * raw "anon_enum" placeholders, and stamp the error side's generated enum
+ * (composed vs anonymous).
+ */
+export function materialize_result_anon_slots(func: FunctionNode, status: CheckStatus): void {
+	const type_args = func.return_type?.type_args;
+	if (!type_args?.length) return;
+	const err_index = func.unit_result ? 0 : 1;
+	const raw_err_slot = type_args[err_index];
+	for (let arg_i = 0; arg_i < type_args.length; arg_i++) {
+		const arg = type_args[arg_i];
+		if (arg?.name === "anon_enum" && arg.enum_cases?.length) {
+			type_args[arg_i] = materialize_anon_enum_type(arg, status);
+		}
+	}
+	if (raw_err_slot?.name !== "anon_enum" || !raw_err_slot.enum_cases?.length) return;
+	const materialized = type_args[err_index];
+	// The generated enum must resolve as the error side: a composed set is a
+	// composition over NAMED members (the gate checks each), while an
+	// anonymous error set IS an error enum — stamp it so the `!`-gate and the
+	// flat-arm rewrite accept it.
+	const generated =
+		materialized.name !== "anon_enum"
+			? status.enums.findLast((e) => e.name === materialized.name)
+			: undefined;
+	if (generated) {
+		if (raw_err_slot.is_composed_error_set) {
+			generated.is_composed_error_set = true;
+		} else {
+			generated.is_error = true;
+		}
+	}
+	// Parse stamped the RAW anon object as the member (a clone of the
+	// function holds a copy of it); point it at the materialized type
+	// (lifting and widening resolve members by name).
+	const members = func.result_error_types;
+	if (members?.length === 1 && (members[0] === raw_err_slot || members[0].name === "anon_enum")) {
+		func.result_error_types = [materialized];
+	}
 }

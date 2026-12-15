@@ -57,6 +57,13 @@ export default class StructNode extends BaseNode {
 	 *  from (`List`) — the name diagnostics show the user. */
 	generic_name?: string;
 	/**
+	 * On a generic template: each method as it stood before the template's
+	 * own check (keyed by the template method). `monomorphize` clones a mono
+	 * method from this copy, so the clone it checks per instantiation never
+	 * carries the template's T-typed annotations.
+	 */
+	pristine_functions?: Map<FunctionNode, FunctionNode>;
+	/**
 	 * Compile-time pragmas parsed INSIDE the body — `#if`/`#switch` target
 	 * selection and `#for` reflection loops over members (the stage-3 gap:
 	 * "no statement list to splice into"). `#if` arms fold at the very

@@ -1297,6 +1297,7 @@ its calls, so at the assembly level nothing bounds that object and `i`,
 needs the emitter (it knows the locals are separate); treating the update
 clause as a write in `promote_loop_locals` promoted `i` for another -1%
 on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
+
 ## aarch64 compile times are still above 0.17.4
 
 bench/compile_nomen.ts, median of 3, against nomen-lang@0.17.4 on the same
@@ -1338,24 +1339,23 @@ Left:
   pass re-parses the lines, so one shared parsed form is the bigger lever.
 - The C prune itself costs about 30 ms per build.
 
-## Generic struct methods aren't checked per instantiation
+## Leftovers from checking generic struct methods per instantiation
 
-A generic STRUCT's methods are specialized from a clone of the template
-that is never re-checked (`monomorphize` in `check_function_call_node.ts`);
-a run of re-derive passes stands in for the check. Generic FREE functions
-are cloned and checked per specialization (`specialize_function`), so they
-don't have these gaps. Still broken in a generic struct's method, on both
-backends:
+`monomorphize` now checks every mono method clone (`check_mono_method`).
+Two things were left:
 
-- `match` on a Result (`match self.take(n) { case .ok(v) … }`) emits a raw
-  `switch` over the Result struct with `case .ok:` labels (C) — whether the
-  struct is declared before or after its first use.
-- A composed error set in the signature (`out string ! A, B`) fails to
-  check with "Unknown type: anon_enum".
-
-`T ! E` returns, inferred locals over field chains, `Enum.case(args)`
-locals and unit-result fallthrough are handled by re-derive passes
-(`relift_mono_returns.ts`). The general fix is to check each mono method
-clone like a specialized free function (`check_late_method` already does
-this for synthesized methods), cloning from a pristine copy of the
-template rather than the checked one.
+- The backends still carry fallbacks for mono bodies that were never
+  checked (comments saying "never re-checked" in
+  `build_c/build_function_call_node.ts`, `build_c/build_declaration_node.ts`,
+  `build_aarch64/build_declaration_node.ts`,
+  `build_aarch64/utils/scan_inline_candidates.ts`,
+  `build_aarch64/utils/auto_destroy.ts`, and the `#for` hook in
+  `check/utils/comptime.ts`). They should now be dead; remove each one
+  with a test run on both backends.
+- A System library template's clone is checked but its diagnostics are
+  dropped (`errors: struct.is_library ? [] : …`). Under an owning `T`
+  (`BigInt`, `HttpHeader`, tuples of strings) the check rejects spellings in
+  `List.nm`/`Array.nm`/`Buffer.nm`/`StableList.nm` (`dst.push(v)` without
+  `mv`, `return fallback` from a `ref out T`, `self.at(i)` read as a copy)
+  and `Map.get`'s `return 0` for a string `TV`. Fix the spellings (or the
+  checker rules for `ref out` returns) and then report library errors too.

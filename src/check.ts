@@ -1,5 +1,6 @@
 import built_in_types from "./built_in_types.ts";
 import { begin_static_mono_requests, materialize_static_monos } from "./check/check_access_node.ts";
+import { check_mono_method } from "./check/check_function_call_node.ts";
 import check_node from "./check/check_node.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
 import { mark_dead_library_bodies } from "./check/utils/dead_library.ts";
@@ -15,6 +16,7 @@ import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
 import type FunctionNode from "./nodes/FunctionNode.ts";
+import type RootNode from "./nodes/RootNode.ts";
 import Type from "./nodes/Type.ts";
 import type CheckResult from "./types/CheckResult.ts";
 export default function check(
@@ -134,7 +136,11 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		status.root_type_namespaces.get(name)?.add("<type parameter>");
 	}
 
+	const pending_mono_methods: NonNullable<RootNode["pending_mono_methods"]> = [];
+	if (root.node_type === "root") root_node.pending_mono_methods = pending_mono_methods;
+
 	check_node(root, status);
+	check_pending_mono_methods(pending_mono_methods, status);
 
 	// Handler hosts (docs/HANDLERS.md): check every synthesized
 	// `handle_clicks` now that the whole tree — user code and the appended
@@ -159,6 +165,8 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	//
 	// Both happen in one walk (flatten_checked_statements).
 	materialize_static_monos(status);
+	check_pending_mono_methods(pending_mono_methods, status);
+	if (root.node_type === "root") root_node.pending_mono_methods = undefined;
 	flatten_checked_statements(root);
 
 	// Enum method calls inside monomorphized generic bodies (checked with
@@ -284,4 +292,20 @@ function count_declared_type_names(
 	};
 	visit(root);
 	return counts;
+}
+
+/**
+ * Check the generic struct method clones queued while the tree was checked
+ * (RootNode.pending_mono_methods). A check can instantiate further generics,
+ * whose clones join the queue.
+ */
+function check_pending_mono_methods(
+	pending: NonNullable<RootNode["pending_mono_methods"]>,
+	status: CheckStatus,
+): void {
+	while (pending.length) {
+		const { func, struct, bindings, scope } = pending.shift()!;
+		func.checked = false;
+		check_mono_method(func, struct, status, bindings, scope);
+	}
 }

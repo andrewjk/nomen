@@ -200,26 +200,25 @@ describe("generic_enum_return", () => {
 		batch.test(
 			"Option<T> return monomorphizes and runs",
 			`
-mv struct Holder<T> {
-    var T item
+struct Holder<T> {
     var bool has
 
-    pub func try_get = (self, out Option<T>) {
+    pub func try_get = (self, mv T item, out Option<T>) {
         if self.has {
-            return Option<T>.some(self.item)
+            return Option<T>.some(mv item)
         }
         var Option<T> none = Option<T>.none
         return none
     }
 }
-var Holder<string> h = Holder<string>("hello", true)
-var Option<string> opt = h.try_get()
+var h = Holder<string>(true)
+var Option<string> opt = h.try_get("hello")
 Console.write_line(match opt {
     case .some(v) -> v
     case .none -> "missing"
 })
-var Holder<int> empty = Holder<int>(0, false)
-var Option<int> absent = empty.try_get()
+var empty = Holder<int>(false)
+var Option<int> absent = empty.try_get(0)
 Console.write_line(match absent {
     case .some(v) -> v.to_string()
     case .none -> "missing"
@@ -708,6 +707,148 @@ mv struct Holder<T> {
 `,
 		"generic_method_result_unchecked",
 		"none x fine bad fail code 2",
+		{ raw: true },
+	);
+	batch.test(
+		"a match on a Result in a method checks per instantiation",
+		`
+import System
+
+error BoxError {
+	case empty
+	case full
+}
+
+mv struct Holder<T> {
+	var List<T> items = List<T>()
+	pub func take = (self, int n, out T ! BoxError) {
+		if self.items.length <= n {
+			return .empty
+		}
+		return self.items.at_or_panic(n)
+	}
+	pub func count = (self, int n, out int ! BoxError) {
+		if n > 5 {
+			return .full
+		}
+		return self.items.length + n
+	}
+	pub func describe = (self, int n, out string) {
+		match self.take(n) {
+			case .ok(v) { return "ok" }
+			case .fail(err) {
+				match err {
+					case .empty { return "empty" }
+					case .full { return "full" }
+				}
+			}
+		}
+	}
+	pub func counted = (self, int n, out string) {
+		match self.count(n) {
+			case .ok(c) { return "\\{c}" }
+			case .fail(err) { return "fail" }
+		}
+	}
+}
+
+pub func main = () {
+	var h = Holder<int>()
+	h.items.push(7)
+	var s = Late<string>()
+	s.items.push("a")
+	Console.write("\\{h.describe(0)} \\{h.describe(3)} \\{h.counted(2)} \\{h.counted(9)}\\n")
+	Console.write("\\{s.describe(0)} \\{s.describe(1)} \\{s.counted(1)} \\{s.counted(9)}\\n")
+}
+
+mv struct Late<T> {
+	var List<T> items = List<T>()
+	pub func take = (self, int n, out T ! BoxError) {
+		if self.items.length <= n {
+			return .empty
+		}
+		return self.items.at_or_panic(n)
+	}
+	pub func count = (self, int n, out int ! BoxError) {
+		if n > 5 {
+			return .full
+		}
+		return self.items.length + n
+	}
+	pub func describe = (self, int n, out string) {
+		match self.take(n) {
+			case .ok(v) { return "ok" }
+			case .fail(err) {
+				match err {
+					case .empty { return "empty" }
+					case .full { return "full" }
+				}
+			}
+		}
+	}
+	pub func counted = (self, int n, out string) {
+		match self.count(n) {
+			case .ok(c) { return "\\{c}" }
+			case .fail(err) { return "fail" }
+		}
+	}
+}
+`,
+		"generic_method_result_match",
+		"ok empty 3 fail\nok empty 2 fail",
+		{ raw: true },
+	);
+	batch.test(
+		"a composed error set in a method signature",
+		`
+import System
+
+error AErr {
+	case a
+}
+error BErr {
+	case b
+}
+
+mv struct Holder<T> {
+	var List<T> items = List<T>()
+	pub func name = (self, int i, out string ! AErr, BErr) {
+		if i == 1 {
+			return AErr.a
+		}
+		if i == 2 {
+			return BErr.b
+		}
+		return "fine"
+	}
+}
+
+pub func main = () {
+	var h = Holder<int>()
+	const a = h.name(0) !! "x"
+	const b = h.name(1) !! "x"
+	const c = h.name(2) !! "y"
+	var l = Late<string>()
+	const d = l.name(0) !! "x"
+	const e = l.name(2) !! "y"
+	Console.write("\\{a} \\{b} \\{c} \\{d} \\{e}\\n")
+}
+
+mv struct Late<T> {
+	var List<T> items = List<T>()
+	pub func name = (self, int i, out string ! AErr, BErr) {
+		if i == 1 {
+			return AErr.a
+		}
+		if i == 2 {
+			return BErr.b
+		}
+		return "fine"
+	}
+}
+`,
+		"generic_method_composed_errors",
+		"fine x y fine y",
 		{ raw: true },
 	);
 });

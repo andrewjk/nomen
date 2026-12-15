@@ -177,7 +177,7 @@ list.push(1)
 	expect(grow_call!.return_bounds!.upper).toEqual([]);
 });
 
-test("rederive return_bounds with a self-referencing contract inside mono body", () => {
+test("return_bounds with a self-referencing contract inside mono body", () => {
 	// Map<K,V>'s set/remove bodies call self.find_slot(key, h, cap) (the
 	// lookups inline the probe);
 	// find_slot declares `out int: out >= 0 && out < cap` — no self
@@ -195,7 +195,9 @@ m.remove("a")
 	expect(find_slot_call).toBeDefined();
 	expect(find_slot_call!.return_bounds).toBeDefined();
 	expect(find_slot_call!.return_bounds!.lower).toContain("0");
-	expect(find_slot_call!.return_bounds!.upper).toContain("cap");
+	// The bound names the capacity the call passes (`cap`, bound from
+	// `self.keys.cap`); the clone's check spells it through the field.
+	expect(find_slot_call!.return_bounds!.upper.some((u) => u.endsWith("cap"))).toBe(true);
 });
 
 test("rederive is_nursery_spawn on a nursery.start(Thread(...)) inside a mono body", () => {

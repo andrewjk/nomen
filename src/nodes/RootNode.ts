@@ -1,6 +1,9 @@
+import type CheckStatus from "../check/CheckStatus.ts";
 import BaseNode from "./BaseNode.ts";
 import type BlockNode from "./BlockNode.ts";
+import type FunctionNode from "./FunctionNode.ts";
 import ImportNode from "./ImportNode.ts";
+import type StructNode from "./StructNode.ts";
 
 export default class RootNode extends BaseNode implements BlockNode {
 	imports: ImportNode[];
@@ -27,10 +30,31 @@ export default class RootNode extends BaseNode implements BlockNode {
 	/** The linked library's trait names (Library.trait_names): the fixed
 	 *  vtable slots, ahead of the program's own traits. */
 	trait_slot_names?: string[];
+	/**
+	 * Generic struct method clones waiting for their check (monomorphize):
+	 * an instantiation can name a type declared later in the program (or in
+	 * the System library, which is checked after user code), so each clone
+	 * is checked once the whole tree is (check.ts drains this). Undefined
+	 * outside a program check: clones are checked as they're made.
+	 */
+	pending_mono_methods?: {
+		func: FunctionNode;
+		struct: StructNode;
+		bindings?: Map<string, string>;
+		/** The declaration tables in scope where the mono was made: a
+		 * type argument declared in a function body (`trait Speaker`
+		 * inside a block) is gone from the root's tables by drain time. */
+		scope?: MonoMethodScope;
+	}[];
 
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);
 		this.imports = imports || [];
 		this.statements = statements || [];
 	}
+}
+
+export interface MonoMethodScope {
+	structs: CheckStatus["structs"];
+	traits: CheckStatus["traits"];
 }

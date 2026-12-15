@@ -45,6 +45,14 @@ export default function check_index_node(node: IndexNode, status: CheckStatus): 
 		// is the struct's type param.
 		const self_decl = status.values.findLast((v) => v.name === "self");
 		if (self_decl?.type.name === "Array") array_elem_name = status.type_params[0];
+		// A mono clone's (`Array_int`), checked per instantiation: the
+		// element is the instantiation's type argument.
+		const mono = self_decl?.type.name.startsWith("Array_")
+			? status.structs.findLast((s) => s.name === self_decl.type.name)
+			: undefined;
+		if (mono?.generic_name === "Array" && mono.source_type_args?.length) {
+			array_elem_name = mono.source_type_args[0].name;
+		}
 	}
 
 	if (!target_type?.is_pointer && !array_elem_name) {

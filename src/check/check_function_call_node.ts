@@ -5,21 +5,19 @@ import { element_copy_struct } from "../build_common/element_copy.ts";
 import { fold_asm_constants } from "../build_common/fold_asm_constants.ts";
 import { layout_size_of_name } from "../build_common/layout.ts";
 import { mono_type_name, type StructTable } from "../build_common/mono_name.ts";
-import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import type { NullableTypeTables } from "../build_common/nullable_scalar.ts";
 import { get_built_in_type } from "../built_in_types.ts";
-import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
-import AccessNode from "../nodes/AccessNode.ts";
+import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
-import clone_node, { clone_type as clone_node_type } from "../nodes/clone_node.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
+import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode, { specialization_key } from "../nodes/FunctionNode.ts";
 import GroupedNode from "../nodes/GroupedNode.ts";
-import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import RawNode from "../nodes/RawNode.ts";
-import RootNode from "../nodes/RootNode.ts";
+import RootNode, { type MonoMethodScope } from "../nodes/RootNode.ts";
 import { set_resolved_function } from "../nodes/set_resolved_function.ts";
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
@@ -28,6 +26,7 @@ import check_function_call from "./check_function_call.ts";
 import check_function_node from "./check_function_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { array_row_type, heap_array_type_of, register_array_row } from "./utils/array_row_types.ts";
 import { is_box_type } from "./utils/box.ts";
 import { maybe_record_capture } from "./utils/captures.ts";
@@ -49,11 +48,6 @@ import {
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
 import {
-	collect_return_bounds,
-	collect_return_length,
-	substitute_constraint,
-} from "./utils/flow_bounds.ts";
-import {
 	find_function_by_params,
 	overload_arg_types,
 	is_overloaded,
@@ -69,7 +63,6 @@ import {
 import is_plain_element from "./utils/is_plain_element.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
-import { literal_length_of } from "./utils/literal_length.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import bind_named_args, { has_named_args } from "./utils/named_args.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
@@ -78,11 +71,6 @@ import {
 	is_owning_struct_type_requiring_move,
 	type_owns_heap,
 } from "./utils/ownership.ts";
-import {
-	ensure_unit_result_fallthrough,
-	relift_mono_result_returns,
-	stamp_mono_enum_case_access,
-} from "./utils/relift_mono_returns.ts";
 import {
 	matches_qualifier,
 	declared_type_candidates,
@@ -96,11 +84,12 @@ import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { specialize_task_result } from "./utils/task_result.ts";
 import { bind_trait_defaults } from "./utils/trait_defaults.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
-import type_from_value, { literal_type } from "./utils/type_from_value.ts";
+import type_from_value from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
 import type_name from "./utils/type_name.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
+import { with_bound_wrappers } from "./utils/wrapped_args.ts";
 
 /**
  * Find a plain (free) function by name. `status.functions` also holds every
@@ -950,9 +939,9 @@ export function monomorphize(
 		args?.map((t) => substitute_type(t, substitution)),
 	);
 
-	// Register the mono struct BEFORE processing methods, so the
-	// re-derivation pass (and the custom #init re-check below) can resolve
-	// self's type and field/method accesses against it.
+	// Register the mono struct BEFORE processing methods, so the method and
+	// custom #init checks below resolve self's type and field/method
+	// accesses against it.
 	status.structs.push(mono_struct);
 	status.types.push(mono_name);
 
@@ -972,7 +961,24 @@ export function monomorphize(
 	}
 	for (const func of generic_struct.functions) {
 		if (func.name === "#init") continue;
-		const cloned = clone_node(func) as FunctionNode;
+		// Clone the method as written, not as the template's check left it
+		// (T-typed annotations, lifts against the generic Result): the clone
+		// is checked below against this instantiation's concrete types.
+		const source = generic_struct.pristine_functions?.get(func) ?? func;
+		const cloned = clone_node(source) as FunctionNode;
+		cloned.checked = false;
+		if (func.type_params.length > 0) {
+			// A generic METHOD stays a template on the mono struct: each call
+			// specializes it over its own parameters (specialize_method).
+			cloned.return_type = substitute_type(cloned.return_type, substitution);
+			for (const param of cloned.params) substitute_param_signature(param, substitution);
+			cloned.type_params = [...func.type_params];
+			cloned.is_generic = true;
+			cloned.method_template = { func, substitution };
+			cloned.checked = true;
+			mono_struct.functions.push(cloned);
+			continue;
+		}
 		substitute_raw_types(
 			cloned,
 			substitution,
@@ -985,64 +991,29 @@ export function monomorphize(
 			status.arch,
 		);
 		fold_substituted_constant_ifs(cloned.statements);
-		// Compile-time `#for` loops deferred inside the generic method body
-		// unroll HERE: method clones are stamped `checked = true` (never
-		// re-checked), so — exactly like the substituted `T_*` condition
-		// arms this fold just removed — the loop's iterations join the
-		// body as unchecked-but-retyped AST. First rewrite the iterable's
-		// type-parameter references (T -> the bound name), then expand.
+		// Compile-time `#for` loops and `T()` constructions in the body
+		// resolve during the clone's check (empty type_params stack) — once
+		// their type-parameter references name the bound types.
 		substitute_pragma_iterables(cloned.statements, substitution);
 		substitute_generic_constructs(cloned.statements, substitution, status);
+		// Unrolled here rather than in the check, so a loop that can't
+		// expand names this specialization.
 		expand_pragma_fors_in_list(
 			cloned.statements,
 			status,
 			`${generic_struct.name}<${flat_args.map((a) => a.name).join(", ")}>`,
 		);
-		// Mono method clones are never re-checked, so `META.info(T).name`
-		// chains outside `#for` arms resolve here, through the substitution.
 		rewrite_meta_name_chains(cloned.statements, status, substitution);
-		// Deferred `type`-parameter forwarding calls (`inner(T)` inside a
-		// generic method body) resolve here for the same reason: the clone is
-		// never re-checked, so the comptime argument rewrites through the
-		// substitution and the specialization runs now.
-		resolve_deferred_type_param_calls(cloned.statements, substitution, status);
+		// Deferred `type`-parameter forwarding calls (`inner(List<T>)`): the
+		// comptime argument rewrites through the substitution.
+		resolve_deferred_type_param_calls(cloned.statements, substitution, status, false);
 		rename_local_labels(cloned, mono_name);
-		// Checker-hoisted call-argument temps (`const _param_N = <arg>` in
-		// func.allocations) are built as declarations ahead of the body — and
-		// their value trees carry the SAME generic node types the statements
-		// do. Every retype pass below must therefore walk the allocations
-		// alongside the statements, or a hoisted `self.value` (T field) keeps
-		// `self: Box` + `T` and the backends lower the load as a scalar (the
-		// len half of the mono fat-string field left as garbage).
-		const retype_roots: BaseNode[] = [
-			...cloned.statements,
-			...((cloned.allocations ?? []) as BaseNode[]),
-		];
-		// Substitute type-param names on body node `.type` fields (T -> Pt), so
-		// the builder lowers struct-typed locals/args/fields correctly. self is
-		// handled separately below (its type is the struct name, not a type
-		// param). Mirrors the trait-default retype pattern.
-		for (const stmt of retype_roots) substitute_node_types(stmt, substitution);
+		retarget_own_static_calls(cloned.statements, generic_struct, mono_name);
+		substitute_body_types(cloned.statements, substitution);
 		materialize_mono_enum_types(cloned.statements, substitution, status);
-		// Repoint every `self` reference at the monomorphised struct (e.g.
-		// Box -> Box_Pt). The cloned body's `self` ValueNodes keep the generic
-		// struct name, and the builder reads ValueNode.type directly to decide
-		// inline-struct-vs-pointer field access — without this, `self.item`
-		// (item: T) resolves through the generic struct and the stale type
-		// param, lowering a struct field as a pointer. Mirrors the trait-default
-		// retype at the trait-method clone site.
-		retype_self_references(retype_roots, mono_name);
-		// Re-type `self.`-rooted FIELD-ACCESS chains from the monomorphized
-		// struct's actual field declarations. substitute_node_types renames
-		// type params by name only, so a body access typed `Buffer<T>` becomes
-		// `Buffer<Box_Pt>` — but the mono struct's field was MATERIALIZED to a
-		// different mono at the same substitution (the Buffer→HandleBuffer
-		// rewrite keys on the substituted element's class-ness), leaving the
-		// body's node type naming a struct that is never emitted. The aarch64
-		// method dispatch keys the callee name on this node type (a `bl
-		// Buffer_Box_Pt_grow` — a link error); the C backend re-resolves from
-		// the field declaration at build time and masked the divergence.
-		retype_self_field_chains(retype_roots, mono_struct, status.structs);
+		// A composed / anonymous error set in the signature becomes its
+		// generated enum before the Result mono is made over it.
+		materialize_result_anon_slots(cloned, status);
 		cloned.return_type = substitute_type(cloned.return_type, substitution);
 		if (cloned.return_type.type_args?.length) {
 			cloned.return_type = materialize_generic_enum_type(cloned.return_type, status);
@@ -1066,68 +1037,12 @@ export function monomorphize(
 				);
 			}
 		}
-		// Retype body ValueNodes that reference a (non-self) param to that
-		// param's now-substituted type (e.g. `value: T` -> Pt). Must run AFTER
-		// the param-type substitution above. The mono body is not re-checked,
-		// so without this the builder sees an empty type on struct param uses
-		// and lowers them as scalars (wrong arg passing / storing). Sufficient
-		// for List<T>, whose only struct-typed value is the element param.
-		retype_param_references(retype_roots, cloned.params);
-		stamp_func_param_calls(retype_roots, cloned.params);
-		infer_mono_local_types(retype_roots);
-		retype_local_references(retype_roots);
-		// Unsafe-body index nodes: the generic body was checked AFTER this
-		// clone was made (user code triggers monomorphization first), so the
-		// checker's stamps (element type, array-target flag) are absent.
-		// Re-derive them now that every type on the clone is concrete.
-		restamp_index_nodes(retype_roots, mono_name);
-		resolve_mono_equality_ops(cloned.statements, status);
-		// Re-resolve plain free-function calls (see resolve_free_func_calls —
-		// foreign callees must emit through their `foreign_<name>` adapter).
-		resolve_free_func_calls(retype_roots, status);
-		// Re-derive check-phase annotations on AccessFunctionCallNodes.
-		// The mono body is cloned from the unchecked generic body and never
-		// re-checked (cloned.checked = true below), so annotations the
-		// checker normally sets — owned_return, mangled_name,
-		// nullable_param_indices, variadic_param_index, return-contract
-		// bounds, nursery.spawn recognition — are absent. This pass resolves
-		// each call's receiver type by tracing the access chain (using the
-		// concrete types set by the substitution passes above) and derives
-		// the annotations from the resolved method's signature and contracts.
-		stamp_static_calls(retype_roots, generic_struct, mono_name, substitution, status);
-		rederive_access_func_annotations(retype_roots, status);
-		// Call results are stamped now: type the locals they initialize.
-		infer_mono_local_types(retype_roots);
-		cloned.checked = true;
-		if (func.type_params.length > 0) {
-			// A generic METHOD stays a template on the mono struct: each call
-			// specializes it over its own parameters (specialize_method).
-			cloned.type_params = [...func.type_params];
-			cloned.is_generic = true;
-			cloned.method_template = { func, substitution };
-		}
+		// `self` is the mono struct, so the body's self.method() calls bind to
+		// the cloned methods (and self's fields to the substituted ones).
+		const self_param = cloned.params.find((p) => p.is_self_param);
+		if (self_param) self_param.type = new Type(mono_name);
 		cloned_methods.push(cloned);
 		mono_struct.functions.push(cloned);
-	}
-
-	// Second re-derivation sweep over the cloned method bodies. The loop
-	// above builds the mono struct's method list incrementally, so a call to
-	// a sibling method declared LATER in the generic (e.g. Map.get →
-	// self.find_slot, which Map.nm declares after get/set/has) found no
-	// target during the in-loop pass. With every method now cloned onto the
-	// mono struct, re-run the pass so those calls derive their annotations
-	// from the fully-substituted signatures. Idempotent: every annotation is
-	// either guarded or a pure overwrite with the same value.
-	for (const cloned of cloned_methods) {
-		stamp_mono_enum_case_access(cloned.statements, status);
-		rederive_access_func_annotations(cloned.statements, status);
-		infer_mono_local_types([...cloned.statements, ...((cloned.allocations ?? []) as BaseNode[])]);
-		// `T ! E` returns lift into the concrete Result (the clone kept the
-		// template's generic or unlifted spelling — relift_mono_returns.ts).
-		if (cloned.returns_result) {
-			ensure_unit_result_fallthrough(cloned);
-			relift_mono_result_returns(cloned.statements, cloned.return_type, status);
-		}
 	}
 
 	const init_return_type = new Type(generic_struct.name);
@@ -1332,13 +1247,32 @@ export function monomorphize(
 	// `Box<string>.copy()` resolves to "Function not found".
 	synthesize_copy_method(mono_struct, status);
 	const mono_copy = mono_struct.functions.find((f) => f.name === "copy");
-	if (mono_copy && !mono_copy.checked) {
+	if (mono_copy && !mono_copy.checked && !cloned_methods.includes(mono_copy)) {
 		check_late_method(mono_copy, mono_struct, status, mono_type_bindings);
 	}
 
-	// The mono struct was registered in status.structs/types above, before
-	// the method loop (so the re-derivation pass and custom #init re-check
-	// could resolve self's type).
+	// Check each method clone against this instantiation, the way a
+	// specialized free function is checked (specialize_function): with every
+	// method (and the constructor) already on the mono struct, so sibling
+	// calls resolve whatever their declaration order — and, in a program
+	// check, once the whole tree is checked (RootNode.pending_mono_methods),
+	// since the type arguments may be declared later.
+	const pending = (status.stack[0] as RootNode).pending_mono_methods;
+	for (const cloned of cloned_methods) {
+		if (pending) {
+			// Held as checked until the queue reaches it, so the mono struct's
+			// own walk (it joins the root's statements) leaves it alone.
+			cloned.checked = true;
+			pending.push({
+				func: cloned,
+				struct: mono_struct,
+				bindings: mono_type_bindings,
+				scope: { structs: status.structs, traits: status.traits },
+			});
+		} else {
+			check_mono_method(cloned, mono_struct, status, mono_type_bindings);
+		}
+	}
 
 	const root = status.stack[0] as RootNode;
 	const already_in_root = root.statements.some(
@@ -1386,6 +1320,112 @@ export function check_late_method(
 		comptime_type_bindings: mono_type_bindings,
 	};
 	check_function_node(func, copy_status);
+}
+
+/**
+ * A static call on the generic struct's own name inside one of its methods
+ * (`Holder.label(21)` in a `Holder<T>` method) names this instantiation:
+ * point it at the mono struct before the clone is checked (the template's
+ * own functions are never emitted).
+ */
+function retarget_own_static_calls(
+	statements: BaseNode[],
+	generic: StructNode,
+	mono_name: string,
+): void {
+	const own = new Set([generic.name, generic.source_name].filter((n): n is string => !!n));
+	const visit = (node: BaseNode): void => {
+		if (node.node_type === "access") {
+			const access = node as AccessNode;
+			const target = access.target;
+			if (
+				target.node_type === "value" &&
+				access.access.node_type === "access_func" &&
+				own.has((target as ValueNode).value) &&
+				!(target as ValueNode).type_args?.length
+			) {
+				(target as ValueNode).value = mono_name;
+			}
+		}
+		for (const child of child_nodes(node)) visit(child);
+	};
+	for (const stmt of statements) visit(stmt);
+}
+
+/**
+ * Check a generic struct method's mono clone (monomorphize): its own status
+ * over the shared tables, rooted at the program root like a specialized free
+ * function, as a re-checked mono body.
+ */
+export function check_mono_method(
+	func: FunctionNode,
+	struct: StructNode,
+	status: CheckStatus,
+	mono_type_bindings: CheckStatus["comptime_type_bindings"],
+	scope?: MonoMethodScope,
+): void {
+	func.scope = struct;
+	const root = status.stack[0] as RootNode;
+	// A queued clone checks against the root's tables plus the structs and
+	// traits of the scope it was made in (a type argument declared in a
+	// function body is only there; that scope's enums and functions would
+	// shadow the root's relabelled entries, so they're left out); the
+	// root's entries come first, so a name both hold resolves as it does
+	// at the root. Declarations the check adds (further monos) go back to
+	// the root's tables.
+	const merge = <T>(local: T[] | undefined, global: T[]): T[] => {
+		if (!local || local === global) return global;
+		const merged = global.slice();
+		for (const item of local) if (!merged.includes(item)) merged.push(item);
+		return merged;
+	};
+	const tables = {
+		structs: merge(scope?.structs, status.structs),
+		traits: merge(scope?.traits, status.traits),
+		enums: status.enums,
+		bitsets: status.bitsets,
+		functions: status.functions,
+	};
+	const method_status: CheckStatus = {
+		stack: [root],
+		scope_depth: status.scope_depth,
+		types: status.types.slice(),
+		values: [],
+		function_value_base: 0,
+		...tables,
+		allocations: [],
+		var_name_counter: status.var_name_counter,
+		type_params: [],
+		// The System library's templates are checked against their type
+		// params; what an instantiation's check finds in them (ownership
+		// spellings a concrete owning T would demand) is not the user's to
+		// fix, so it is not reported. A user template's errors are.
+		errors: struct.is_library ? [] : status.errors,
+		function_emission_names: status.function_emission_names,
+		allow_internal: status.allow_internal,
+		library_boundary: status.library_boundary,
+		file_namespaces: status.file_namespaces,
+		namespace_imports: status.namespace_imports,
+		package_roots: status.package_roots,
+		reported_scope_errors: status.reported_scope_errors,
+		is_mono_body_recheck: true,
+		arch: status.arch,
+		comptime_type_bindings: mono_type_bindings,
+	};
+	// An instantiation on a wrapped argument (`List<int?>`): T is the
+	// wrapper throughout the body, never wrapped or unwrapped again.
+	with_bound_wrappers(mono_type_bindings?.values() ?? [], () =>
+		check_function_node(func, method_status),
+	);
+	if (!scope) return;
+	const keep = <T>(merged: T[], local: T[], global: T[]) => {
+		if (merged === global) return;
+		for (const item of merged) {
+			if (!global.includes(item) && !local.includes(item)) global.push(item);
+		}
+	};
+	keep(tables.structs, scope.structs, status.structs);
+	keep(tables.traits, scope.traits, status.traits);
 }
 
 /**
@@ -1585,522 +1625,6 @@ function retype_self_references(nodes: BaseNode[], struct_name: string) {
 	retype_value_nodes(nodes, (name) => (name === "self" ? new Type(struct_name) : undefined));
 }
 
-/**
- * Re-type `self.`-rooted FIELD-ACCESS chains from the monomorphized struct's
- * field declarations.
- *
- * A monomorphized body is cloned from the unchecked generic body and never
- * re-checked; substitute_node_types renames type params by NAME only, so an
- * access node typed `Buffer<T>` in the generic body carries `Buffer<Box_Pt>`
- * after substitution — while the mono struct's own field was materialized to
- * a DIFFERENT mono at the same moment (the Buffer→HandleBuffer rewrite keys on
- * the substituted element's class-ness: `HandleBuffer_Box_Pt`). The body's
- * stale node type then names a struct that is never emitted: the aarch64
- * method dispatch derives the callee name from it (`Buffer_Box_Pt_grow` —
- * undefined at link time), and any build-side consumer reading the node type
- * (sizes, sret shape) sees the wrong struct. Re-stamping each field segment
- * from the mono struct's declarations keeps the body's types on the emitted
- * monos, for both backends. Chains rooted at other values (params, locals)
- * are left to retype_param_references / retype_local_references; access_func
- * segments keep their substituted call types.
- */
-function retype_self_field_chains(
-	nodes: BaseNode[],
-	mono_struct: StructNode,
-	structs: StructNode[],
-) {
-	for (const node of nodes) retype_field_chain_in_node(node, mono_struct, structs, new Set());
-}
-
-function retype_field_chain_in_node(
-	node: BaseNode | undefined | null,
-	mono_struct: StructNode,
-	structs: StructNode[],
-	seen: Set<BaseNode>,
-) {
-	if (!node || seen.has(node)) return;
-	seen.add(node);
-	const any_node = node as any;
-
-	if (any_node.statements && Array.isArray(any_node.statements)) {
-		for (const child of any_node.statements) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				retype_field_chain_in_node(child, mono_struct, structs, seen);
-			}
-		}
-	}
-	if (any_node.params && Array.isArray(any_node.params)) {
-		for (const child of any_node.params) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				retype_field_chain_in_node(child, mono_struct, structs, seen);
-			}
-		}
-	}
-	if (any_node.value?.node_type) {
-		retype_field_chain_in_node(any_node.value, mono_struct, structs, seen);
-	}
-	if (any_node.left_value?.node_type) {
-		retype_field_chain_in_node(any_node.left_value, mono_struct, structs, seen);
-	}
-	if (any_node.right_value?.node_type) {
-		retype_field_chain_in_node(any_node.right_value, mono_struct, structs, seen);
-	}
-	if (any_node.target?.node_type) {
-		retype_field_chain_in_node(any_node.target, mono_struct, structs, seen);
-	}
-	if (any_node.access?.node_type) {
-		retype_field_chain_in_node(any_node.access, mono_struct, structs, seen);
-	}
-	if (any_node.condition?.node_type) {
-		retype_field_chain_in_node(any_node.condition, mono_struct, structs, seen);
-	}
-	if (any_node.index?.node_type) {
-		retype_field_chain_in_node(any_node.index, mono_struct, structs, seen);
-	}
-	if (any_node.if_branch?.node_type) {
-		retype_field_chain_in_node(any_node.if_branch, mono_struct, structs, seen);
-	}
-	if (any_node.else_branch?.node_type) {
-		retype_field_chain_in_node(any_node.else_branch, mono_struct, structs, seen);
-	}
-	if (any_node.item?.node_type) {
-		retype_field_chain_in_node(any_node.item, mono_struct, structs, seen);
-	}
-	if (any_node.list?.node_type) {
-		retype_field_chain_in_node(any_node.list, mono_struct, structs, seen);
-	}
-
-	// Re-stamp a field access whose base chain resolves to a concrete struct
-	// (self, or an inner chain). After the children, so a nested chain
-	// (`self.items.length`) reads its inner segment's re-stamped type.
-	if (node.node_type === "access" && any_node.access?.node_type === "access_field") {
-		const base = chain_base_type(any_node.target, mono_struct, structs);
-		if (base?.name) {
-			const field_type = chain_field_type(base, any_node.access.name, structs);
-			const current: Type | undefined = any_node.access.type;
-			if (field_type?.name && (!current?.name || current.name !== field_type.name)) {
-				any_node.access.type = clone_field_type(field_type);
-			}
-		}
-	}
-}
-
-/**
- * The type an access chain's BASE names, for the self-chain retype: `self`
- * resolves to the monomorphized struct, an inner field chain to its
- * (mono struct's) field type, a method-call segment to its substituted call
- * type. Anything else (params, locals, bare globals) is not this pass's
- * domain — undefined.
- */
-function chain_base_type(
-	node: BaseNode | undefined | null,
-	mono_struct: StructNode,
-	structs: StructNode[],
-): Type | undefined {
-	if (!node) return undefined;
-	const any_node = node as any;
-	if (node.node_type === "value") {
-		if (any_node.value === "self") return new Type(mono_struct.name);
-		return any_node.type?.name ? any_node.type : undefined;
-	}
-	if (node.node_type === "grouped") return chain_base_type(any_node.value, mono_struct, structs);
-	if (node.node_type === "access") {
-		const base = chain_base_type(any_node.target, mono_struct, structs);
-		if (!base?.name) return undefined;
-		if (any_node.access?.node_type === "access_field") {
-			const field_type = chain_field_type(base, any_node.access.name, structs);
-			return field_type?.name ? field_type : undefined;
-		}
-		if (any_node.access?.type?.name) return any_node.access.type;
-		return undefined;
-	}
-	return undefined;
-}
-
-/** A field's type, or — for a field whose type is inferred from a literal
- *  default (`var length = 0`) on a struct not yet checked — the literal's. */
-function declared_field_type(field: DeclarationNode): Type | undefined {
-	if (field.type?.name) return field.type;
-	const value = field.value as ValueNode | undefined;
-	if (value?.node_type !== "value") return undefined;
-	const literal = literal_type(value.value);
-	return literal?.name ? new Type(literal.name) : undefined;
-}
-
-/**
- * The type of field `name` on a chain segment of type `t`: from the emitted
- * struct, or its mono for an instantiated generic (`List<int>` →
- * `List_int`). A mono not materialized yet (this clone is built before it)
- * reads the generic template's field, its type params substituted from
- * `t`'s type args.
- */
-function chain_field_type(t: Type, name: string, structs: StructNode[]): Type | undefined {
-	const mono = t.type_args?.length ? mono_type_name(t) : t.name;
-	const concrete = structs.find((s) => (s.name === mono || s.name === t.name) && !s.is_generic);
-	if (concrete) {
-		const field = concrete.fields.find((f) => f.name === name);
-		return field && declared_field_type(field);
-	}
-	if (!t.type_args?.length) return undefined;
-	const generic = structs.find((s) => s.name === t.name && s.is_generic);
-	const field = generic?.fields.find((f) => f.name === name);
-	const field_type = field && declared_field_type(field);
-	if (!generic || !field_type?.name) return undefined;
-	const i = generic.type_params.indexOf(field_type.name);
-	if (i >= 0) return t.type_args[i];
-	// A field typed by the type params in a nested position stays unknown.
-	const mentions_param = (x: Type): boolean =>
-		generic.type_params.includes(x.name) || !!x.type_args?.some(mentions_param);
-	return mentions_param(field_type) ? undefined : field_type;
-}
-
-function clone_field_type(t: Type): Type {
-	const copy = new Type(t.name, t.is_static, t.is_array, t.length);
-	copy.storage_kind = t.storage_kind;
-	copy.is_ref = t.is_ref;
-	copy.is_view = t.is_view;
-	copy.is_const_ref = t.is_const_ref;
-	copy.is_nullable = t.is_nullable;
-	copy.is_pointer = t.is_pointer;
-	if (t.type_args) copy.type_args = t.type_args.map((a) => clone_field_type(a));
-	return copy;
-}
-
-/**
- * Retype ValueNodes that reference a (non-self) parameter to that param's
- * type. A monomorphised method body is not re-checked, so its ValueNodes
- * carry no type for param uses; the builder reads ValueNode.type directly to
- * decide scalar-vs-struct arg passing, so without this a struct param (e.g.
- * `value: T` in List.push) is treated as a scalar and passed/stored wrong.
- */
-function retype_param_references(nodes: BaseNode[], params: ParameterNode[]) {
-	const map = new Map<string, Type>();
-	for (const p of params) {
-		if (p.name && !p.is_self_param && p.type?.name) map.set(p.name, p.type);
-	}
-	if (!map.size) return;
-	retype_value_nodes(nodes, (name) => {
-		const t = map.get(name);
-		return t ? new Type(t.name, t.is_static, t.is_array, t.length) : undefined;
-	});
-}
-
-/**
- * Re-stamp calls through a func-typed parameter (`make()` for `func (out TV)
- * make`) in a monomorphised method body. The clone is taken from the generic
- * body BEFORE that body is checked whenever a use triggers the mono first
- * (every System library generic, and any user generic declared below its
- * first use), so the checker's `is_func_param` stamp and the call's return
- * type are absent: the backends then emit a plain call to a closure pointer
- * and an untyped local (`value = make();`). The param's signature is already
- * substituted here, so its return type is the call's type; a declaration
- * initialized by such a call (`const value = make()`) takes it too, before
- * retype_local_references reads the declaration types.
- */
-function stamp_func_param_calls(nodes: BaseNode[], params: ParameterNode[]) {
-	const sigs = new Map<string, Type | undefined>();
-	for (const p of params) {
-		if (!p.name || p.is_self_param) continue;
-		if (p.type?.name === "func" || p.func_params || p.func_return_type) {
-			sigs.set(p.name, p.func_return_type);
-		}
-	}
-	if (!sigs.size) return;
-	const ret_type = (t: Type | undefined): Type | undefined =>
-		t?.name ? new Type(t.name, t.is_static, t.is_array, t.length) : undefined;
-	const visit = (node: BaseNode | undefined | null) => {
-		if (!node || typeof node !== "object") return;
-		const any_node = node as any;
-		// A nested lambda has its own scope (and its own params may shadow).
-		if (node.node_type === "func") return;
-		if (node.node_type === "func_call" && sigs.has(any_node.name)) {
-			any_node.is_func_param = true;
-			const t = ret_type(sigs.get(any_node.name));
-			if (t && !any_node.type?.name) any_node.type = t;
-		}
-		for (const key of [
-			"statements",
-			"params",
-			"allocations",
-			"value",
-			"left_value",
-			"right_value",
-			"target",
-			"access",
-			"condition",
-			"if_branch",
-			"else_branch",
-			"item",
-			"list",
-			"constraint",
-		]) {
-			const child = any_node[key];
-			if (Array.isArray(child)) {
-				for (const c of child) if (c && typeof c === "object" && "node_type" in c) visit(c);
-			} else if (child && typeof child === "object" && "node_type" in child) {
-				visit(child);
-			}
-		}
-		if (Array.isArray(any_node.cases)) {
-			for (const c of any_node.cases) {
-				if (c.branch) visit(c.branch);
-				if (c.match_value) visit(c.match_value);
-				if (c.condition) visit(c.condition);
-			}
-		}
-		if (
-			node.node_type === "declare" &&
-			!any_node.type?.name &&
-			any_node.value?.node_type === "func_call" &&
-			any_node.value.is_func_param &&
-			any_node.value.type?.name
-		) {
-			any_node.type = ret_type(any_node.value.type);
-		}
-	};
-	for (const node of nodes) visit(node);
-}
-
-/**
- * Retype ValueNodes that reference a LOCAL DECLARATION to that declaration's
- * (already-substituted) type. Mirrors retype_param_references: a
- * monomorphised method body is not re-checked, so a bare local reference
- * (e.g. `v` in `dst.push(v)` or `return dst` inside List<T>.copy) carries no
- * type; both backends read ValueNode.type to decide struct-vs-scalar argument
- * passing and return-ownership transfer, so an untyped local reference
- * mis-lowers (a struct arg passed by value instead of by address, a returned
- * mv struct destroyed after its sret copy). Only names declared as locals
- * in the body are retyped — globals and field names are untouched.
- */
-function retype_local_references(nodes: BaseNode[]) {
-	const map = new Map<string, Type>();
-	for (const node of nodes) collect_local_decl_types(node, map);
-	if (!map.size) return;
-	retype_value_nodes(nodes, (name) => {
-		const t = map.get(name);
-		return t ? local_reference_type(t) : undefined;
-	});
-}
-
-/** The type a reference to a local declared `t` is stamped with. */
-function local_reference_type(t: Type): Type {
-	const copy = new Type(t.name, t.is_static, t.is_array, t.length);
-	if (t.type_args) copy.type_args = t.type_args.map((a) => new Type(a.name));
-	return copy;
-}
-
-/**
- * Fill the type of every INFERRED local in a monomorphised method body
- * (`const h = (key.hash() as uint32) | 2147483648`, `var top = hi`). The
- * clone is never re-checked, and is usually taken from the generic body
- * before that body is checked at all (user code triggers the mono first) —
- * and even a checked body leaves the locals of a `T_*`-guarded arm untyped,
- * since the checker skips those arms (fold_substituted_constant_ifs keeps
- * the live one). Without a type, the C backend emits the declaration as a
- * bare assignment (`top = hi;`). Walks the body in source order, block-
- * scoped, so a local's type is known by the time a later initializer reads
- * it; types come from the stamps the retype passes left (self field chains,
- * params, call results), casts, literals and arithmetic over those.
- *
- * Only what was missing is filled: a declaration whose initializer already
- * carries its own type stamp (`var t = self.used.load_u32(i)`) stays
- * untyped — the backends take that stamp at build time, as they always
- * have — so a body that already built keeps its codegen (typing Map's
- * `var t = self.used.load_u32(i)` as `uint32` spilled and re-extended the
- * probe tag in the hot loop). Only references to the locals it types are
- * stamped. Idempotent, so it re-runs after the call re-derivation stamps
- * call results.
- */
-function infer_mono_local_types(nodes: BaseNode[]) {
-	let scope = new Map<string, Type>();
-	// The locals this run typed: their references take the type too. A
-	// declaration typed `uint32` is stored as a word, and an untyped read of
-	// it loads the whole 8-byte slot (garbage upper half).
-	let fresh = new Map<string, Type>();
-	const visit = (node: BaseNode | undefined | null): void => {
-		if (!node || typeof node !== "object") return;
-		const any_node = node as any;
-		// A nested lambda has its own scope (its params may shadow).
-		if (node.node_type === "func") return;
-		if (node.node_type === "value") {
-			const t = fresh.get(any_node.value);
-			if (t) any_node.type = local_reference_type(t);
-			return;
-		}
-		if (Array.isArray(any_node.allocations)) {
-			for (const c of any_node.allocations) visit(c);
-		}
-		const block = Array.isArray(any_node.statements);
-		const saved = block ? scope : undefined;
-		const saved_fresh = block ? fresh : undefined;
-		if (block) {
-			scope = new Map(scope);
-			fresh = new Map(fresh);
-		}
-		// A loop's item (and index) binding shadows any same-named local.
-		if (node.node_type === "for") {
-			visit(any_node.list);
-			for (const binding of [any_node.item, any_node.index]) {
-				if (binding?.node_type !== "value") continue;
-				scope.delete(binding.value);
-				fresh.delete(binding.value);
-			}
-		}
-		for (const key of [
-			"value",
-			"left_value",
-			"right_value",
-			"target",
-			"access",
-			"params",
-			"condition",
-			"update",
-			"statements",
-			"if_branch",
-			"else_branch",
-			"constraint",
-		]) {
-			const child = any_node[key];
-			if (Array.isArray(child)) {
-				for (const c of child) if (c && typeof c === "object" && "node_type" in c) visit(c);
-			} else if (child && typeof child === "object" && "node_type" in child) {
-				visit(child);
-			}
-		}
-		if (Array.isArray(any_node.cases)) {
-			for (const c of any_node.cases) {
-				if (c.match_value) visit(c.match_value);
-				if (c.condition) visit(c.condition);
-				if (c.branch) visit(c.branch);
-			}
-		}
-		if (saved) scope = saved;
-		if (saved_fresh) fresh = saved_fresh;
-		if (node.node_type === "declare" && any_node.name) {
-			const decl = node as DeclarationNode;
-			let t: Type | undefined = decl.type?.name ? decl.type : undefined;
-			fresh.delete(decl.name);
-			if (!t && decl.value && !decl.func_params && !decl.type?.is_view) {
-				const inferred = infer_mono_expr_type(decl.value, scope);
-				if (inferred?.name && inferred.name !== "null") {
-					t = inferred;
-					if (!stamped_value_type(decl.value)) {
-						decl.type = clone_node_type(inferred);
-						fresh.set(decl.name, decl.type);
-					}
-				}
-			}
-			if (t) scope.set(decl.name, t);
-			else scope.delete(decl.name);
-		}
-	};
-	for (const node of nodes) visit(node);
-}
-
-/** Whether an initializer carries its own type stamp — the one the
- *  backends' declaration fallback (build_c type_from_value_node) reads. */
-function stamped_value_type(node: BaseNode): boolean {
-	const any_node = node as any;
-	switch (node.node_type) {
-		case "access":
-			return stamped_value_type((node as AccessNode).access);
-		case "grouped":
-			return stamped_value_type((node as GroupedNode).value);
-		case "cast":
-			return !!any_node.target_type?.name;
-	}
-	return !!any_node.type?.name;
-}
-
-/** The type an initializer evaluates to in a mono clone, from the stamps on
- *  its nodes and the inferred locals in `scope` (infer_mono_local_types). */
-function infer_mono_expr_type(node: BaseNode, scope: Map<string, Type>): Type | undefined {
-	const any_node = node as any;
-	switch (node.node_type) {
-		case "value": {
-			if (any_node.type?.name) return any_node.type;
-			const local = scope.get(any_node.value);
-			if (local) return local;
-			const literal = literal_type(any_node.value);
-			return literal?.name ? new Type(literal.name) : undefined;
-		}
-		case "grouped":
-			return infer_mono_expr_type((node as GroupedNode).value, scope);
-		case "access":
-			return infer_mono_expr_type((node as AccessNode).access, scope);
-		case "cast":
-			return any_node.target_type?.name ? any_node.target_type : undefined;
-		case "op": {
-			const op = node as OperationNode;
-			if (op.type?.name) return op.type;
-			switch (op.op) {
-				case "==":
-				case "!=":
-				case "<":
-				case "<=":
-				case ">":
-				case ">=":
-				case "&&":
-				case "||":
-				case "!":
-					return new Type("bool");
-				case "u-":
-					return infer_mono_expr_type(op.left_value, scope);
-				case "<<":
-				case ">>":
-					return infer_mono_expr_type(op.left_value, scope);
-				case "+":
-				case "-":
-				case "*":
-				case "/":
-				case "%":
-				case "&":
-				case "|":
-				case "^": {
-					// A literal operand takes the other side's type (`h | 2147483648`).
-					const is_literal = (n: BaseNode) =>
-						n.node_type === "value" && !!literal_type((n as ValueNode).value);
-					if (!is_literal(op.left_value)) return infer_mono_expr_type(op.left_value, scope);
-					return infer_mono_expr_type(op.right_value, scope);
-				}
-			}
-			return undefined;
-		}
-		case "func_call":
-		case "access_field":
-		case "access_func":
-		case "index":
-		case "array":
-		case "range":
-			return any_node.type?.name ? any_node.type : undefined;
-	}
-	return undefined;
-}
-
-function collect_local_decl_types(node: BaseNode | undefined | null, map: Map<string, Type>) {
-	if (!node) return;
-	const any_node = node as any;
-	if (node.node_type === "declare" && any_node.name && any_node.type?.name) {
-		map.set(any_node.name, any_node.type);
-	}
-	if (any_node.statements && Array.isArray(any_node.statements)) {
-		for (const child of any_node.statements) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				collect_local_decl_types(child, map);
-			}
-		}
-	}
-	if (any_node.value?.node_type) collect_local_decl_types(any_node.value, map);
-	if (any_node.left_value?.node_type) collect_local_decl_types(any_node.left_value, map);
-	if (any_node.right_value?.node_type) collect_local_decl_types(any_node.right_value, map);
-	if (any_node.target?.node_type) collect_local_decl_types(any_node.target, map);
-	if (any_node.access?.node_type) collect_local_decl_types(any_node.access, map);
-	if (any_node.condition?.node_type) collect_local_decl_types(any_node.condition, map);
-	if (any_node.if_branch?.node_type) collect_local_decl_types(any_node.if_branch, map);
-	if (any_node.else_branch?.node_type) collect_local_decl_types(any_node.else_branch, map);
-	if (any_node.constraint?.node_type) collect_local_decl_types(any_node.constraint, map);
-}
-
 function retype_value_nodes(nodes: BaseNode[], resolver: (name: string) => Type | undefined) {
 	for (const node of nodes) retype_value_in_node(node, resolver);
 }
@@ -2160,197 +1684,6 @@ function retype_value_in_node(
 }
 
 /**
- * Resolve `==`/`!=` operators on a monomorphised method body that were left
- * as builtin comparisons during the generic-body check (the operands were
- * type-parameter-typed, so the checker couldn't tell whether the concrete
- * type defines a custom `eq`/`ne`). After monomorphisation + retype_param_
- * references, the concrete operand types are known — so a `string == string`
- * inside `Map<string, _>` now dispatches to `string_eq` (strcmp) rather than
- * a pointer comparison. Primitive types (int, etc.) have no `eq`/`ne` and
- * correctly stay builtin.
- */
-function resolve_mono_equality_ops(nodes: BaseNode[], status: CheckStatus) {
-	for (const node of nodes) resolve_eq_ops_in_node(node, status);
-}
-
-function resolve_eq_ops_in_node(node: BaseNode | undefined | null, status: CheckStatus) {
-	if (!node) return;
-	const any_node = node as any;
-
-	if (node.node_type === "op") {
-		const op = node as OperationNode;
-		if ((op.op === "==" || op.op === "!=") && !op.operator_func) {
-			const left_name = operand_type_name(op.left_value);
-			const right_name = operand_type_name(op.right_value);
-			const type_name = status.structs.find((s) => s.name === left_name)
-				? left_name
-				: status.structs.find((s) => s.name === right_name)
-					? right_name
-					: "";
-			if (type_name) {
-				const struct = status.structs.find((s) => s.name === type_name);
-				const target = op.op === "==" ? "eq" : "ne";
-				const dual = op.op === "==" ? "ne" : "eq";
-				let func = struct?.functions.find((f) => f.name === target);
-				let invert = false;
-				if (!func && struct) {
-					func = struct.functions.find((f) => f.name === dual);
-					invert = !!func;
-				}
-				if (func && struct) {
-					op.operator_func = {
-						struct_name: struct.name,
-						func_name: func.name,
-						invert,
-					};
-				}
-			}
-		}
-	}
-
-	if (node.node_type === "op") {
-		// Ordering on a struct-typed `T` (`self.first > self.second` in a
-		// mono body, never re-checked): the struct's `#op_cmp`, compared
-		// with zero — the same rewrite check_operation_node makes.
-		const op = node as OperationNode;
-		if (op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=") {
-			const struct = status.structs.find(
-				(s) => s.name === operand_type_name(op.left_value) && !s.is_simple_type,
-			);
-			const cmp = struct?.functions.find((f) => f.name === "cmp");
-			if (cmp && cmp.return_type.name === "int") {
-				const call = new AccessFunctionCallNode(op.start, "cmp", new Type("int"), [op.right_value]);
-				const access = new AccessNode(op.left_value.start, op.left_value, call);
-				(access as unknown as { type?: Type }).type = new Type("int");
-				op.left_value = access;
-				const zero = new ValueNode(op.start, "0");
-				zero.type = new Type("int");
-				op.right_value = zero;
-			}
-		}
-	}
-
-	if (any_node.statements && Array.isArray(any_node.statements)) {
-		for (const child of any_node.statements) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				resolve_eq_ops_in_node(child, status);
-			}
-		}
-	}
-	if (any_node.params && Array.isArray(any_node.params)) {
-		for (const child of any_node.params) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				resolve_eq_ops_in_node(child, status);
-			}
-		}
-	}
-	if (any_node.cases && Array.isArray(any_node.cases)) {
-		for (const c of any_node.cases) {
-			if (c.branch?.statements) resolve_eq_ops_in_node(c.branch, status);
-			if (c.match_value) resolve_eq_ops_in_node(c.match_value, status);
-			if (c.condition) resolve_eq_ops_in_node(c.condition, status);
-		}
-	}
-	if (any_node.value?.node_type) resolve_eq_ops_in_node(any_node.value, status);
-	if (any_node.left_value?.node_type) resolve_eq_ops_in_node(any_node.left_value, status);
-	if (any_node.right_value?.node_type) resolve_eq_ops_in_node(any_node.right_value, status);
-	if (any_node.target?.node_type) resolve_eq_ops_in_node(any_node.target, status);
-	if (any_node.access?.node_type) resolve_eq_ops_in_node(any_node.access, status);
-	if (any_node.condition?.node_type) resolve_eq_ops_in_node(any_node.condition, status);
-	if (any_node.if_branch?.node_type) resolve_eq_ops_in_node(any_node.if_branch, status);
-	if (any_node.else_branch?.node_type) resolve_eq_ops_in_node(any_node.else_branch, status);
-	if (any_node.item?.node_type) resolve_eq_ops_in_node(any_node.item, status);
-	if (any_node.list?.node_type) resolve_eq_ops_in_node(any_node.list, status);
-	if (any_node.constraint?.node_type) resolve_eq_ops_in_node(any_node.constraint, status);
-}
-
-/** Best-effort type-name extraction from an operand value node. */
-function operand_type_name(node: BaseNode | undefined | null): string {
-	if (!node) return "";
-	const any_node = node as any;
-	if (node.node_type === "value") return any_node.type?.name || "";
-	if (node.node_type === "access") return operand_type_name(any_node.access);
-	if (node.node_type === "access_func") return any_node.type?.name || "";
-	if (node.node_type === "access_field") return any_node.type?.name || "";
-	if (node.node_type === "grouped") return operand_type_name(any_node.value);
-	if (node.node_type === "cast") return any_node.target_type?.name || "";
-	return any_node.type?.name || "";
-}
-
-/**
- * Resolve the concrete type name of an AST node that appears as the receiver
- * (target) of an access chain in a monomorphised method body. Traces through
- * ValueNodes (type set by retype_self_references / retype_param_references),
- * AccessNodes (field/function), and grouped nodes — using the mono struct
- * table to resolve field types that weren't set on the node itself (the body
- * is not re-checked, so AccessFieldNode.type is typically empty).
- */
-function resolve_receiver_type_name(
-	node: BaseNode | undefined | null,
-	status: CheckStatus,
-): string {
-	if (!node) return "";
-	const any_node = node as any;
-	if (node.node_type === "value") return any_node.type?.name || "";
-	if (node.node_type === "grouped") return resolve_receiver_type_name(any_node.value, status);
-	if (node.node_type === "cast") return any_node.target_type?.name || "";
-	if (node.node_type === "access_func") return any_node.type?.name || "";
-	if (node.node_type === "access") {
-		const target_type = resolve_receiver_type_name(any_node.target, status);
-		if (!target_type) return any_node.access?.type?.name || "";
-		if (any_node.access?.node_type === "access_field") {
-			// Field type isn't on the node (unchecked body); look it up on
-			// the resolved struct. Handles mono names (Buffer_string, etc.)
-			// and generic-arg rewriting (Buffer<T> → Buffer_string).
-			const field_name = any_node.access.name as string;
-			const struct = status.structs.find((s) => s.name === target_type);
-			const field = struct?.fields.find((f) => f.name === field_name);
-			return field?.type?.name || any_node.access.type?.name || "";
-		}
-		return any_node.access?.type?.name || "";
-	}
-	return any_node.type?.name || "";
-}
-
-/**
- * Walk a monomorphised method body and re-derive check-phase annotations on
- * AccessFunctionCallNodes. The body is cloned from the (unchecked) generic
- * body, type-substituted, but never re-checked — so annotations that
- * check_access_node would normally set are absent. This pass resolves each
- * call's receiver type (by tracing the access chain through the concrete
- * types set by the substitution passes) and derives the annotations from the
- * resolved method's signature.
- *
- * Sets: owned_return, mangled_name, nullable_param_indices,
- * variadic_param_index, variadic_param_name, the call's result type (when
- * the generic-body check left it unset), return-contract annotations
- * (return_bounds / inferred_array_length, evaluated from the resolved
- * method's `out` contract with `self` and the params substituted by the
- * call-site expressions), and nursery.spawn recognition (is_nursery_spawn
- * / owned_return / function_return_type / Task<T> typing + Task<T>
- * monomorphization, mirroring check_nursery_spawn). Deliberately still
- * unset: skip_bounds_check (no constraint checking runs on mono bodies)
- * and is_statement (a build-phase decision).
- */
-function rederive_access_func_annotations(nodes: BaseNode[], status: CheckStatus) {
-	for (const node of nodes) rederive_annotations_in_node(node, status);
-}
-
-/**
- * Re-resolve PLAIN free-function calls (`calloc(...)`, `memset(...)`) in a
- * monomorphized clone. The generic body is checked AFTER the mono clone is
- * made (user code triggers monomorphization before the library struct's own
- * statement is reached), so the cloner copies an unresolved call — and the
- * build then emits the bare name instead of the callee's emission label
- * (fatal for `foreign` callees, whose adapter lives under `foreign_<name>`).
- * Method calls don't need this (rederive_access_func_annotations re-derives
- * them from the receiver type); only bare calls do.
- */
-function resolve_free_func_calls(nodes: BaseNode[], status: CheckStatus) {
-	for (const node of nodes) resolve_free_calls_in_node(node, status);
-}
-
-/**
  * Resolve deferred `type`-parameter forwarding calls in a monomorphized
  * clone (COMPTIME.md stage 4 residual). A call to a generic function
  * whose `type` argument is the STRUCT's type parameter (`inner(T)` inside
@@ -2372,6 +1705,10 @@ function resolve_deferred_type_param_calls(
 	statements: BaseNode[],
 	substitution: Map<string, string>,
 	status: CheckStatus,
+	// False when the body is checked afterwards: only the instantiation
+	// spellings (`List<T>`) rewrite, and the check specializes the call
+	// (a bare `T` forwards through its comptime bindings).
+	specialize = true,
 ): void {
 	const substitute_param_in_type = (t: Type): void => {
 		const bound = substitution.get(t.name);
@@ -2392,7 +1729,7 @@ function resolve_deferred_type_param_calls(
 				for (const a of call.params) {
 					if (a.node_type !== "value") continue;
 					const value_node = a as import("../nodes/ValueNode.ts").default;
-					const bound = substitution.get(value_node.value);
+					const bound = specialize ? substitution.get(value_node.value) : undefined;
 					if (bound !== undefined) {
 						value_node.value = bound;
 						rewrote = true;
@@ -2405,7 +1742,7 @@ function resolve_deferred_type_param_calls(
 						rewrote = true;
 					}
 				}
-				if (rewrote) {
+				if (rewrote && specialize) {
 					const specialized = specialize_function(func, call, status);
 					if (specialized) {
 						call.name = specialized.name;
@@ -2455,260 +1792,6 @@ function resolve_deferred_type_param_calls(
 	for (const stmt of statements) visit(stmt);
 }
 
-function resolve_free_calls_in_node(node: BaseNode | undefined | null, status: CheckStatus) {
-	if (!node) return;
-	const any_node = node as any;
-	if (node.node_type === "func_call" && !any_node.resolved_function) {
-		const name = (node as import("../nodes/FunctionCallNode.ts").default).name;
-		// A monomorphised clone of a `#spawn` construction needs its
-		// annotations re-derived (the clone is never re-checked) — keyed on
-		// the declared `#spawn` member, never the name (ASYNC.md;
-		// the Awaitable-conformance sugar is retired in phase 4).
-		const spawn_struct = resolve_declared_struct(name, status) as
-			| import("../nodes/StructNode.ts").default
-			| undefined;
-		if (spawn_struct?.functions.some((f) => f.name === "#spawn")) {
-			rederive_magic_ctor_annotations(
-				node as import("../nodes/FunctionCallNode.ts").default,
-				status,
-				name,
-			);
-		}
-		const func = find_free_function(status, name);
-		if (func) {
-			set_resolved_function(node as import("../nodes/FunctionCallNode.ts").default, func);
-			if (func.returns_borrow) any_node.borrow_return = true;
-		}
-	}
-	if (any_node.statements && Array.isArray(any_node.statements)) {
-		for (const child of any_node.statements) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				resolve_free_calls_in_node(child, status);
-			}
-		}
-	}
-	if (any_node.params && Array.isArray(any_node.params)) {
-		for (const child of any_node.params) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				resolve_free_calls_in_node(child, status);
-			}
-		}
-	}
-	if (any_node.value?.node_type) resolve_free_calls_in_node(any_node.value, status);
-	if (any_node.left_value?.node_type) resolve_free_calls_in_node(any_node.left_value, status);
-	if (any_node.right_value?.node_type) resolve_free_calls_in_node(any_node.right_value, status);
-	if (any_node.target?.node_type) resolve_free_calls_in_node(any_node.target, status);
-	if (any_node.index?.node_type) resolve_free_calls_in_node(any_node.index, status);
-	if (any_node.access?.node_type) resolve_free_calls_in_node(any_node.access, status);
-	if (any_node.condition?.node_type) resolve_free_calls_in_node(any_node.condition, status);
-	if (any_node.if_branch?.statements) {
-		for (const child of any_node.if_branch.statements) resolve_free_calls_in_node(child, status);
-	}
-	if (any_node.else_branch?.statements) {
-		for (const child of any_node.else_branch.statements) resolve_free_calls_in_node(child, status);
-	}
-	if (any_node.cases && Array.isArray(any_node.cases)) {
-		for (const c of any_node.cases) {
-			if (c?.branch?.statements) {
-				for (const child of c.branch.statements) resolve_free_calls_in_node(child, status);
-			}
-			if (c?.match_value?.node_type) resolve_free_calls_in_node(c.match_value, status);
-			if (c?.condition?.node_type) resolve_free_calls_in_node(c.condition, status);
-		}
-	}
-}
-
-function rederive_annotations_in_node(node: BaseNode | undefined | null, status: CheckStatus) {
-	if (!node) return;
-	const any_node = node as any;
-
-	// An AccessFunctionCallNode is always the inner `access` of an
-	// AccessNode: `target.access_func`. Derive annotations from the
-	// resolved method on the target's type.
-	if (node.node_type === "access" && any_node.access?.node_type === "access_func") {
-		derive_annotations_for_access_func(any_node, any_node.access, status);
-	}
-
-	// Recurse into children (mirrors retype_value_in_node / resolve_eq_ops_in_node).
-	if (any_node.statements && Array.isArray(any_node.statements)) {
-		for (const child of any_node.statements) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				rederive_annotations_in_node(child, status);
-			}
-		}
-	}
-	if (any_node.params && Array.isArray(any_node.params)) {
-		for (const child of any_node.params) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				rederive_annotations_in_node(child, status);
-			}
-		}
-	}
-	if (any_node.cases && Array.isArray(any_node.cases)) {
-		for (const c of any_node.cases) {
-			if (c.branch?.statements) {
-				for (const s of c.branch.statements) rederive_annotations_in_node(s, status);
-			}
-			if (c.match_value) rederive_annotations_in_node(c.match_value, status);
-			if (c.condition) rederive_annotations_in_node(c.condition, status);
-		}
-	}
-	if (any_node.value?.node_type) rederive_annotations_in_node(any_node.value, status);
-	if (any_node.left_value?.node_type) rederive_annotations_in_node(any_node.left_value, status);
-	if (any_node.right_value?.node_type) rederive_annotations_in_node(any_node.right_value, status);
-	if (any_node.target?.node_type) rederive_annotations_in_node(any_node.target, status);
-	if (any_node.access?.node_type) rederive_annotations_in_node(any_node.access, status);
-	if (any_node.condition?.node_type) rederive_annotations_in_node(any_node.condition, status);
-	if (any_node.if_branch?.node_type) rederive_annotations_in_node(any_node.if_branch, status);
-	if (any_node.else_branch?.node_type) rederive_annotations_in_node(any_node.else_branch, status);
-	if (any_node.item?.node_type) rederive_annotations_in_node(any_node.item, status);
-	if (any_node.list?.node_type) rederive_annotations_in_node(any_node.list, status);
-	if (any_node.constraint?.node_type) rederive_annotations_in_node(any_node.constraint, status);
-}
-
-function derive_annotations_for_access_func(
-	access_node: any,
-	fc: AccessFunctionCallNode,
-	status: CheckStatus,
-) {
-	const receiver_type = resolve_receiver_type_name(access_node.target, status);
-	if (!receiver_type) return;
-	// `name.start(Thread(fn(args)))` is compiler-special-cased
-	// (check_access_node), not a regular method on Nursery — recognize it
-	// before method resolution, which would otherwise find no `start`
-	// function and bail.
-	if (receiver_type === "Nursery" && fc.name === "start") {
-		rederive_nursery_spawn_annotations(fc, status);
-		return;
-	}
-	// Thread.start / Thread.detach / Coroutine.start are ordinary library
-	// methods (ASYNC.md), so monomorphised bodies only ever contain the
-	// ordinary method call.
-	const struct = status.structs.find((s) => s.name === receiver_type);
-	if (!struct) return;
-	// An overload already picked (stamp_static_calls names it by its
-	// mangled label) is the one to derive from; otherwise pick by the call's
-	// arguments, not the first by name.
-	const func =
-		(fc.mangled_name &&
-			struct.functions.find(
-				(f) => f.name === fc.name && mangled_label(f, struct.name) === fc.mangled_name,
-			)) ||
-		pick_overload(struct, fc as unknown as Record<string, any>, undefined, status);
-	if (!func) return;
-
-	// Derive the call's RESULT type when the generic-body check left it unset
-	// (a type-parameter return like `out T` may never have been recorded).
-	// The mono method's return type is already substituted, so this recovers
-	// e.g. `Person` for `self.at(i)` inside List_Person.copy — the build's
-	// declaration/call paths read it to decide sret setup for struct results.
-	if (!fc.type?.name && func.return_type?.name) {
-		const rt = new Type(func.return_type.name, func.return_type.is_static);
-		rt.is_array = func.return_type.is_array;
-		// Preserve the POINTER flag: the element-borrow primitives return
-		// `out ptr T` — for a float pointee the rebuilt type's NAME is
-		// "float", and dropping the flag sent every float-return marshal
-		// (`fmov x0, d0`) after the call, bit-casting the returned slot
-		// address through d0 (the typed-JSON encode crash).
-		rt.is_pointer = func.return_type.is_pointer;
-		fc.type = rt;
-	}
-
-	if (func.returns_move) {
-		fc.owned_return = true;
-	}
-	if (func.returns_borrow) {
-		fc.borrow_return = true;
-	}
-	if (is_overloaded(struct, fc.name)) {
-		fc.mangled_name = mangled_label(func, struct.name);
-	}
-
-	// variadic_param_index / variadic_param_name
-	const variadic_param_idx = func.params.findIndex((p) => p.is_variadic);
-	if (variadic_param_idx >= 0) {
-		fc.variadic_param_name = func.params[variadic_param_idx].name;
-		// The self param offset: variadic_param_index in the call's args is
-		// the variadic param's position minus the self offset (if any).
-		const self_offset = func.params.findIndex((p) => p.is_self_param);
-		fc.variadic_param_index = variadic_param_idx - (self_offset >= 0 ? self_offset + 1 : 0);
-	}
-
-	// nullable_param_indices: which call args correspond to nullable struct
-	// value params (T? where T is a non-class struct) or nullable scalar
-	// params (bool?/int?/…).
-	const self_offset = func.params.findIndex((p) => p.is_self_param);
-	const nullable_indices: number[] = [];
-	for (let i = 0; i < func.params.length; i++) {
-		const p = func.params[i];
-		if (p.is_self_param) continue;
-		if (!p.type?.is_nullable) continue;
-		if (
-			status.structs.find((s) => s.name === p.type.name && !s.is_class) ||
-			is_nullable_scalar_type(p.type, status)
-		) {
-			// Map callee param index to call arg index (skip self).
-			nullable_indices.push(i - (self_offset >= 0 ? self_offset + 1 : 0));
-		}
-	}
-	if (nullable_indices.length > 0) {
-		fc.nullable_param_indices = nullable_indices;
-	}
-
-	// Return-contract evaluation: substitute `out`, `self`, and the callee's
-	// param names with the call-site expressions and collect the resulting
-	// bounds onto the node — mirroring check_function_call's return_bounds /
-	// inferred_array_length derivation, which is unreachable for a
-	// never-re-checked mono body. An enclosing body (e.g. a custom #init
-	// clone, the one mono body that IS re-checked) can then verify parameter
-	// constraints against this call's result, and a literal `out.length == N`
-	// clause feeds the result type's `.length` stamping below.
-	if (func.return_constraint && !fc.return_bounds) {
-		const param_to_arg = new Map<string, BaseNode>();
-		// Map `self` onto the receiver expression so contracts referencing
-		// self.X (e.g. `out < self.count`) resolve against the receiver path
-		// (check_function_call maps it to path_to_node(self_path) — the same
-		// expression reconstructed; passing the actual node is equivalent
-		// and avoids re-deriving the path string).
-		param_to_arg.set("self", access_node.target);
-		for (let i = 0; i < fc.params.length; i++) {
-			const fp = func.params[i + (self_offset >= 0 ? self_offset + 1 : 0)];
-			if (fp?.name) {
-				param_to_arg.set(fp.name, fc.params[i]);
-			}
-		}
-		const substituted = substitute_constraint(func.return_constraint, "_return", param_to_arg);
-		fc.return_bounds = collect_return_bounds(substituted, status);
-		const ret_len = collect_return_length(substituted, (n) => literal_length_of(n, status));
-		if (ret_len !== undefined && fc.inferred_array_length === undefined) {
-			fc.inferred_array_length = ret_len;
-			// Mirror check_access_node's post-check stamping: carry the
-			// literal length onto the result type so the build's inline
-			// literal-length paths fire. Clone first — fc.type may alias the
-			// mono method's shared return_type.
-			if (fc.type?.is_array) {
-				const t = fc.type;
-				const clone = new Type(t.name, t.is_static, t.is_array, t.length);
-				clone.is_ref = t.is_ref;
-				clone.type_args = t.type_args;
-				clone.length = new ValueNode(-1, ret_len, new Type("int"));
-				fc.type = clone;
-			}
-		}
-	}
-}
-
-/**
- * Re-derive the annotations for a `name.spawn(fn(args))` call inside a
- * monomorphised body — mirroring check_nursery_spawn (check_access_node),
- * which is unreachable here because the mono body is never re-checked. The
- * build gates its spawn-trampoline emission on is_nursery_spawn (without it
- * the call falls through to method resolution, which finds no `spawn`) and
- * the declaration-ownership analysis on owned_return (the Task a spawn
- * yields is a fresh heap allocation). Also types the call as Task<T>,
- * records function_return_type for the trampoline's result capture, and
- * triggers Task<T> monomorphization so the struct body is emitted.
- */
 /**
  * Check a spawn-sugar construction — `Thread(fn(args))` / `Coroutine(fn(args))`
  * (the reserved library flavors) or the generalized `MyThing(fn(args))`
@@ -3002,107 +2085,6 @@ function check_magic_ctor_fn_value(
 }
 
 /**
- * Re-derive the check annotations for a spawn-sugar construction
- * (`Thread(fn(args))` / `Coroutine(fn(args))` / a user Awaitable class's
- * `MyThing(fn(args))`) inside a monomorphised body. The mono body
- * is cloned from the unchecked generic body and never re-checked, so the
- * clone's constructor lacks the ctor flag / the wrapped return type.
- * Mirrors check_magic_ctor without re-running call resolution
- * (resolve_free_calls_in_node has stamped the wrapped call).
- */
-function rederive_magic_ctor_annotations(fc: FunctionCallNode, status: CheckStatus, name: string) {
-	const is_flagged =
-		name === "Thread"
-			? fc.is_thread_ctor
-			: name === "Coroutine"
-				? fc.is_fiber_ctor
-				: fc.is_awaitable_ctor;
-	if (is_flagged) return;
-	if (fc.params.length !== 1) return;
-	const first = fc.params[0];
-	// Phase 3c: the function-value form. The clone carries the checked
-	// lambda (name, is_closure, captures survive the copy) or the moved
-	// func-typed local; only the ctor stamps and the mono class need
-	// re-derivation.
-	if (first.node_type !== "func_call") {
-		let return_type: Type | undefined;
-		if (first.node_type === "func") {
-			return_type = (first as FunctionNode).return_type;
-		} else {
-			return_type = status.values.findLast((v) => v.name === (first as ValueNode).value)?.type
-				?.func_return_type;
-		}
-		const result_type_arg = spawn_result_type_arg(return_type);
-		stamp_spawn_ctor(fc, name);
-		fc.is_func_value_ctor = true;
-		fc.function_return_type = return_type ?? new Type("void");
-		if (!fc.type?.name) fc.type = new Type(name);
-		stamp_spawn_type_args(fc, status, name, result_type_arg);
-		return;
-	}
-	const call = first as FunctionCallNode;
-	let return_type = call.type;
-	if (!return_type?.name) {
-		const func = find_free_function(status, call.name, call.qualifier);
-		if (func) {
-			return_type = func.return_type;
-			call.type = func.return_type;
-		}
-	}
-	stamp_spawn_ctor(fc, name);
-	fc.function_return_type = return_type;
-	const result_type_arg = spawn_result_type_arg(return_type);
-	// The clone must see the monomorphized class (its body is built
-	// per-instantiation) and carry the type args the build reads for the
-	// mono C name.
-	if (!fc.type?.name) {
-		fc.type = new Type(name);
-	}
-	stamp_spawn_type_args(fc, status, name, result_type_arg);
-}
-
-function rederive_nursery_spawn_annotations(fc: AccessFunctionCallNode, status: CheckStatus) {
-	fc.is_nursery_spawn = true;
-	fc.owned_return = true;
-	if (fc.params.length !== 1 || fc.params[0].node_type !== "func_call") return;
-	// New syntax: the parameter is the compiler-special Thread(fn(args))
-	// constructor — unwrap it to the wrapped call (or, Phase 3c, a
-	// zero-argument function value).
-	const ctor = fc.params[0] as FunctionCallNode;
-	rederive_magic_ctor_annotations(ctor, status, "Thread");
-	if (!ctor.is_thread_ctor) return;
-	// The spawned function's return type: reuse the inner call's type when
-	// the clone already carried it (source body was checked before cloning),
-	// else resolve it from the function table (free functions carry their
-	// declared return type regardless of check order).
-	let return_type: Type | undefined;
-	if (ctor.is_func_value_ctor) {
-		return_type = ctor.function_return_type;
-	} else {
-		const call = ctor.params[0] as FunctionCallNode;
-		return_type = ctor.function_return_type ?? call.type;
-		if (!return_type?.name) {
-			const func = find_free_function(status, call.name, call.qualifier);
-			if (func) {
-				return_type = func.return_type;
-				call.type = func.return_type;
-			}
-		}
-	}
-	fc.function_return_type = return_type;
-	const result_type_arg = spawn_result_type_arg(return_type);
-	if (!fc.type?.name) {
-		const task_type = new Type("Task");
-		task_type.type_args = [result_type_arg];
-		fc.type = task_type;
-	}
-	const task_struct = status.structs.find((s) => s.name === "Task");
-	if (task_struct && task_struct.type_params.length > 0) {
-		monomorphize(task_struct, [result_type_arg], status);
-	}
-}
-
-/**
  * Substitute type-param names through a function-typed parameter's nested
  * signature (`func (T, out T)` on a generic struct method or generic free
  * function). The signature hangs off the ParameterNode itself (`func_params`
@@ -3285,7 +2267,7 @@ function materialize_mono_enum_types(
  * body could not type-check both arms (a representation-specific arm touches
  * fields only `string` elements have, e.g. `.ptr`), so the checker skips
  * those arms; folding here means the surviving arm is the only thing the
- * re-derivation passes and both backends ever see.
+ * clone's check and both backends ever see.
  */
 function fold_substituted_constant_ifs(statements: BaseNode[]) {
 	for (let i = statements.length - 1; i >= 0; i--) {
@@ -4909,77 +3891,6 @@ function substitute_node_types(
 }
 
 /**
- * Re-stamp `p[i]` index nodes in monomorphized clones whose checker stamps
- * are missing (the clone was taken before the generic body was checked).
- * - Inside `Array_<elem>` method bodies, `self[i]` targets the inline
- *   element storage → is_array_target + element type from the mono name.
- * - Any other unstamped index resolves its element type from the (now
- *   concrete) target type: a `ptr T` value's name IS the element type.
- */
-function restamp_index_nodes(nodes: BaseNode[], mono_struct_name: string) {
-	for (const node of nodes) restamp_index_in_node(node, mono_struct_name);
-}
-
-function restamp_index_in_node(node: BaseNode | undefined | null, mono_struct_name: string) {
-	if (!node) return;
-	const any_node = node as any;
-	if (node.node_type === "index") {
-		const idx = node as import("../nodes/IndexNode.ts").default;
-		if (!idx.type) {
-			const target = idx.target;
-			const target_is_self = target.node_type === "value" && (target as ValueNode).value === "self";
-			if (target_is_self && mono_struct_name.startsWith("Array_")) {
-				idx.is_array_target = true;
-				const elem_name = mono_struct_name.slice("Array_".length);
-				const row = array_row_type(elem_name);
-				idx.type = row ? clone_type(row) : new Type(elem_name);
-			} else {
-				const elem = restamp_resolve_type(target);
-				if (elem?.name) idx.type = new Type(elem.name);
-			}
-		}
-	}
-	if (Array.isArray(any_node.statements)) {
-		for (const child of any_node.statements) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				restamp_index_in_node(child, mono_struct_name);
-			}
-		}
-	}
-	if (Array.isArray(any_node.params)) {
-		for (const child of any_node.params) {
-			if (child && typeof child === "object" && "node_type" in child) {
-				restamp_index_in_node(child, mono_struct_name);
-			}
-		}
-	}
-	if (any_node.if_branch?.statements) {
-		for (const child of any_node.if_branch.statements)
-			restamp_index_in_node(child, mono_struct_name);
-	}
-	if (any_node.else_branch?.statements) {
-		for (const child of any_node.else_branch.statements)
-			restamp_index_in_node(child, mono_struct_name);
-	}
-	if (any_node.value?.node_type) restamp_index_in_node(any_node.value, mono_struct_name);
-	if (any_node.left_value?.node_type) restamp_index_in_node(any_node.left_value, mono_struct_name);
-	if (any_node.right_value?.node_type)
-		restamp_index_in_node(any_node.right_value, mono_struct_name);
-	if (any_node.target?.node_type) restamp_index_in_node(any_node.target, mono_struct_name);
-	if (any_node.index?.node_type) restamp_index_in_node(any_node.index, mono_struct_name);
-	if (any_node.condition?.node_type) restamp_index_in_node(any_node.condition, mono_struct_name);
-}
-
-/** Minimal type resolver for index-target expressions after substitution. */
-function restamp_resolve_type(node: BaseNode): Type | undefined {
-	const any_node = node as any;
-	if (node.node_type === "value") return any_node.type;
-	if (node.node_type === "cast") return any_node.target_type;
-	if (node.node_type === "grouped") return restamp_resolve_type(any_node.value);
-	return undefined;
-}
-
-/**
  * Bind a method's own type parameters by matching a parameter's declared
  * type against an argument's type, structurally: a bare `U` binds the
  * argument's type, a func type matches its parameter and return types, and
@@ -5217,110 +4128,6 @@ function check_instantiation(
 		const error = root_status.errors[i];
 		(error.instantiated ??= []).push({ at: call_node.start, with: bindings });
 	}
-}
-
-/**
- * Bind a struct's trait reflection defaults (Stringable/Equatable/Hashable)
- * and check the bound bodies NOW — for a struct that materializes mid-check
- * (a mono, a generic-argument wrapper), after the block-level derive
- * pre-pass ran, so no later struct check will.
- */
-/**
- * Static calls inside a method body: on the struct's own name
- * (`Task.current_cancelled()` in a `Task<T>` method) or on another
- * non-generic struct (`Time.sleep_ms(ms)`). The mono body is never
- * re-checked, so stamp what the checker would: a static call on that
- * struct — this mono for the struct's own name.
- */
-function stamp_static_calls(
-	roots: BaseNode[],
-	generic: StructNode,
-	mono_name: string,
-	substitution: Map<string, string>,
-	status: CheckStatus,
-): void {
-	const structs = status.structs;
-	const own = new Set([generic.name, generic.source_name].filter((n): n is string => !!n));
-	const seen = new Set<object>();
-	const visit = (n: unknown): void => {
-		if (!n || typeof n !== "object" || seen.has(n)) return;
-		seen.add(n);
-		const node = n as Record<string, any>;
-		if (node.node_type === "access" && node.target?.node_type === "value") {
-			const target = node.target as ValueNode;
-			const call = node.access as Record<string, any> | undefined;
-			const name = String(target.value);
-			const owner =
-				call?.node_type !== "access_func"
-					? undefined
-					: own.has(name)
-						? generic
-						: structs.find((s) => s.name === name && !s.is_generic);
-			const method = owner
-				? pick_overload(owner, call!, owner === generic ? substitution : undefined, status)
-				: undefined;
-			if (owner && method && !method.params[0]?.is_self_param) {
-				const owner_name = owner === generic ? mono_name : owner.name;
-				target.type = new Type(owner_name);
-				call!.is_static = true;
-				// An overloaded static is emitted under its mangled label:
-				// name the one these arguments pick (the builders otherwise
-				// take the first overload).
-				if (is_overloaded(owner, call!.name)) {
-					call!.mangled_name = mangled_label(method, owner_name);
-				}
-				if (method.return_type) {
-					const ret =
-						owner === generic
-							? substitute_type(method.return_type, substitution)
-							: method.return_type;
-					call!.type = ret;
-					node.type = ret;
-				}
-			}
-		}
-		for (const key of Object.keys(node)) {
-			if (key === "parent" || key === "scope") continue;
-			visit(node[key]);
-		}
-	};
-	for (const root of roots) visit(root);
-}
-
-/**
- * The method a call in a mono body names. Overloads are picked by
- * argument count, then by the argument types known before the body is
- * checked (literals, stamped values) against the parameter types with the
- * struct's type parameters substituted; an unknown argument type matches
- * anything. Falls back to the first overload with the right count.
- */
-function pick_overload(
-	owner: StructNode,
-	call: Record<string, any>,
-	substitution: Map<string, string> | undefined,
-	status: CheckStatus,
-): FunctionNode | undefined {
-	const candidates = owner.functions.filter((f) => f.name === call.name);
-	if (candidates.length <= 1) return candidates[0];
-	const args: BaseNode[] = call.params ?? [];
-	const by_count = candidates.filter((f) => {
-		const params = f.params.filter((p) => !p.is_self_param);
-		const required = params.filter((p) => !p.default_value).length;
-		return args.length >= required && args.length <= params.length;
-	});
-	if (by_count.length <= 1) return by_count[0] ?? candidates[0];
-	const arg_types = overload_arg_types(args, status);
-	const matches = (f: FunctionNode): boolean => {
-		const params = f.params.filter((p) => !p.is_self_param);
-		return arg_types.every((t, i) => {
-			if (!t?.name) return true;
-			const p = params[i]?.type;
-			if (!p) return false;
-			const want = substitution ? substitute_type(p, substitution) : p;
-			return want.name === t.name;
-		});
-	};
-	return by_count.find(matches) ?? by_count[0];
 }
 
 export function bind_and_check_trait_defaults(

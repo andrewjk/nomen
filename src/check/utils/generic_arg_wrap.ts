@@ -279,7 +279,7 @@ function nullable_element_needs_slot(type: Type, status: CheckStatus): boolean {
  *  `_Wrap_int_opt[]`), or undefined for any other type. */
 export function nullable_slot_element(type: Type | undefined): Type | undefined {
 	if (!type?.is_array || type.elem || type.is_nullable) return undefined;
-	const inner = WRAPPED.get(type.name);
+	const inner = wrapped_type_arg(type.name);
 	if (inner?.is_nullable_array) return inner;
 	return inner?.is_nullable && !inner.is_array ? inner : undefined;
 }
@@ -329,7 +329,12 @@ export function wrap_args_for_params(
 		const param = params[i];
 		if (!param || param.is_variadic || param.is_self_param) continue;
 		const type = param.type;
-		if (type.is_array || type.is_nullable || type.is_nullable_array || !WRAPPED.has(type.name)) {
+		if (
+			type.is_array ||
+			type.is_nullable ||
+			type.is_nullable_array ||
+			!wrapped_type_arg(type.name)
+		) {
 			continue;
 		}
 		const arg = node.params[i];
@@ -358,7 +363,7 @@ export function unwrap_generic_access(node: AccessNode, status: CheckStatus): vo
 	const access = node.access;
 	const type = access.type;
 	if (!type?.name || type.is_array || type.is_nullable_array) return;
-	const inner = WRAPPED.get(type.name);
+	const inner = wrapped_type_arg(type.name);
 	if (!inner) return;
 	if (type.is_nullable) {
 		unwrap_nullable_generic_access(node, type, status);
@@ -447,7 +452,7 @@ function unwrap_nullable_generic_access(node: AccessNode, type: Type, status: Ch
 export function unwrap_generic_call(node: FunctionCallNode, status: CheckStatus): void {
 	const type = node.type;
 	if (!type?.name || type.is_array || type.is_nullable_array) return;
-	const inner = WRAPPED.get(type.name);
+	const inner = wrapped_type_arg(type.name);
 	if (!inner || node.name === type.name) return;
 	const call = Object.assign(Object.create(Object.getPrototypeOf(node)), node) as FunctionCallNode;
 	const decl = new DeclarationNode(
@@ -495,7 +500,7 @@ export function unwrap_case_bindings(
 	for (let i = 0; i < names.length; i++) {
 		const type = params[i]?.type;
 		if (!type?.name || type.is_array || type.is_nullable || type.is_nullable_array) continue;
-		const inner = WRAPPED.get(type.name);
+		const inner = wrapped_type_arg(type.name);
 		if (!inner || names[i] === "_") continue;
 		const name = names[i];
 		const hidden = `_wrapped_${status.var_name_counter.value++}`;
