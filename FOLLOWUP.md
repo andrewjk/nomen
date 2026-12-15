@@ -1424,3 +1424,13 @@ The `||` arm whose right side indexes `s` (the bounds guard comes from the
 left side) seems to lower to a statement-form `if`, which is then spliced into
 the `&&` expression. `json_parse_number` works around it by computing the
 guarded read in its own `if` first.
+
+## C backend treats an inline `view string` call as owned in `==`
+
+Seen 2026-12-16 while adding `JsonTree.get_member`. Comparing a call that
+returns `view string` directly, `self.arena.view_range(a, b) == key`, works on
+aarch64 and JS, but the C backend declares the call's result as
+`nomen_string` (clang: "initializing 'nomen_string' with an expression of
+incompatible type 'nomen_view'") and also emits `nomen_free` on it, which
+would free bytes the view only borrows. Binding the view to a local first
+(`view name = self.arena.view_range(a, b)`, then `name == key`) works.

@@ -256,3 +256,19 @@ Console.write(" \\{Json.stringify(ref built, n)}\\n")
 		"[1,-2,3.5,-12500.0,1000.0,12345678901234567890,0]\ntrue -2 3.5 3.50\n42 0.25\n",
 	);
 });
+
+describe("JsonTree member lookup", () => {
+	batch.test(
+		"get_member finds an object's value by key",
+		`
+var tree = JsonTree()
+const r = Json.parse("{\\"id\\": 7, \\"name\\": \\"x\\", \\"i\\": [1], \\"id\\": 8}", ref tree)
+const id = tree.get_member(r, "id")
+const arr = tree.get_member(r, "i")
+Console.write("\\{tree.get_int(id)} \\{tree.get_text(tree.get_member(r, "name"))} \\{tree.get_kind(arr)}")
+Console.write(" \\{tree.get_member(r, "nope")} \\{tree.get_member(r, "na")} \\{tree.get_member(arr, "id")}\\n")
+`,
+		"json_tree_get_member",
+		"7 x 4 -1 -1 -1\n",
+	);
+});

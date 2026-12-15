@@ -373,6 +373,39 @@ pub mv struct JsonTree {
 	}
 
 	/**
+	 * The value node of the member named `key` in object node `obj`, or -1 when the object
+	 * has no such key or `obj` is not an object. With duplicate keys, the first one wins.
+	 *
+	 * ```
+	 * var tree = JsonTree()
+	 * const root = Json.parse("{\"id\": 7}", ref tree)
+	 * const id = tree.get_member(root, "id")
+	 * ```
+	 **/
+	// A scan of the object's keys, as RapidJSON's FindMember and yyjson's obj_get do:
+	// objects are usually small, and a scan needs no index built at parse time.
+	func get_member = (self, int obj, string key, out int) {
+		if obj < 0 || obj >= self.nodes.length {
+			panic("index out of range")
+		}
+		if self.nodes.at(obj).kind != 5 {
+			return -1
+		}
+		var k = self.nodes.at(obj).child
+		while k >= 0 && k < self.nodes.length {
+			ref JsonNode n = self.nodes.at(k)
+			if n.tl == key.length {
+				view name = self.arena.view_range(n.ts, n.ts + n.tl)
+				if name == key {
+					return n.val
+				}
+			}
+			k = n.next
+		}
+		return -1
+	}
+
+	/**
 	 * The value node of the object key `idx`.
 	 **/
 	func get_val = (self, int idx, out int) {
