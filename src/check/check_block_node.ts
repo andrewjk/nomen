@@ -16,7 +16,7 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { instantiate_generic_type } from "./check_function_call_node.ts";
+import { instantiate_generic_type, type_mentions_names } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import { resolve_struct_field_types } from "./check_struct_node.ts";
 import { synthesize_auto_inits } from "./check_struct_node.ts";
@@ -157,7 +157,9 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		if (push) status.stack.pop();
 	}
 	for (const func of names.deferred_returns ?? []) {
-		instantiate_generic_type(func.return_type, status);
+		if (!type_mentions_names(func.return_type, func.type_params)) {
+			instantiate_generic_type(func.return_type, status);
+		}
 	}
 	names.deferred_returns = null;
 
@@ -880,7 +882,11 @@ function gather_declarations(
 					// counted as one word), undersizing every slot.
 					if (names.deferred_returns && type_names_user_struct(func.return_type, names))
 						names.deferred_returns.push(func);
-					else instantiate_generic_type(func.return_type, status);
+					// A generic function's `out Box<T>` names its own parameter,
+					// which isn't on the stack at gather time: each
+					// specialization instantiates its concrete return instead.
+					else if (!type_mentions_names(func.return_type, func.type_params))
+						instantiate_generic_type(func.return_type, status);
 					status.type_params = old_type_params;
 					// Gather-time parallel-length strip (see
 					// strip_param_length_equalities): callers checked before this

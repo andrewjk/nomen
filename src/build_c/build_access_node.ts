@@ -340,7 +340,7 @@ function array_receiver_wrap(
 	status.suppress_dereference = false;
 	const recv = end_code_scratch(status, saved);
 
-	const elem_c = c_type(target_type.name);
+	const elem_c = c_type(mono_type_name(target_type));
 	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 	const wrap = `_arrm_${id}`;
 	const method_self_is_ref = !!target_method?.params?.some(
@@ -1325,8 +1325,20 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					return is_struct ? `struct ${resolved}` : c_type(resolved);
 				};
 
-				const ret_name =
-					trait_subst.get(trait_func.return_type?.name || "") || trait_func.return_type?.name;
+				// Nested too: `out Task<T>` through a `Spawnable<int>` receiver
+				// is `Task_int`, not the generic `Task`.
+				const bound_name = (t: Type): string => {
+					const name = trait_subst.get(t.name) || t.name;
+					return t.type_args?.length
+						? mono_type_name(
+								name,
+								t.type_args.map((a) => new Type(bound_name(a))),
+							)
+						: name;
+				};
+				const ret_name = trait_func.return_type?.name
+					? bound_name(trait_func.return_type)
+					: trait_func.return_type?.name;
 				const ret_is_struct =
 					!!ret_name && !!status.structs.find((s) => s.name === ret_name && !s.is_simple_type);
 				const ret_c = !trait_func.return_type?.name
@@ -1344,7 +1356,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				if (has_self) cast_params.push("void *");
 				for (const p of trait_func.params) {
 					if (p.is_self_param) continue;
-					const resolved_p = trait_subst.get(p.type.name) || p.type.name;
+					const resolved_p = bound_name(p.type);
 					const is_struct_or_trait =
 						!!status.structs.find((s) => s.name === resolved_p && !s.is_simple_type) ||
 						!!status.traits.find((t) => t.name === resolved_p);

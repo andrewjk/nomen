@@ -184,10 +184,12 @@ function receiver_escapes_through(
 			if (overloads.length === 0) {
 				const trait_default = trait.functions.find((f) => f.name === method_name);
 				if (!trait_default) return true;
+				if (borrows_box(trait_default, conformer)) continue;
 				if (receiver_escapes(trait_default, conformer.name, state)) return true;
 				continue;
 			}
 			for (const func of overloads) {
+				if (borrows_box(func, conformer)) continue;
 				if (receiver_escapes(func, conformer.name, state)) return true;
 			}
 		}
@@ -217,4 +219,18 @@ function receiver_escapes(
 	const escapes = scan_body(func.statements, self_name, owner_struct_name, state);
 	state.in_progress.delete(func);
 	return escapes;
+}
+
+/**
+ * Whether `func` only borrows a boxed value-struct receiver. The trait box is
+ * the callee's own heap shell: a method that takes `self` (or `ref self`)
+ * sees a pointer into it and may move fields out — a spawnable's raw `start`
+ * does, leaving `started` so its destroy no-ops — but can't keep the shell.
+ * Only a `mv self` method takes the value itself. (A class conformer's
+ * instance pointer can be retained, so it keeps the body scan.)
+ */
+function borrows_box(func: FunctionNode, conformer: StructNode): boolean {
+	if (conformer.is_class) return false;
+	const self_param = func.params.find((p) => p.is_self_param);
+	return !!self_param && !self_param.is_moved;
 }

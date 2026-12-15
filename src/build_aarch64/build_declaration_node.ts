@@ -1982,8 +1982,10 @@ function build_declaration(
 		(node.value.node_type === "func_call" || node.value.node_type === "value")
 	) {
 		const val_type = type_from_value_node(node.value);
+		// A generic conformer (`Thread<int>`) is its specialized struct.
+		const val_name = val_type?.name ? mono_type_name(val_type) : undefined;
 		const concrete = status.structs.find(
-			(s) => s.name === val_type?.name && !s.is_simple_type && !s.is_generic,
+			(s) => s.name === val_name && !s.is_simple_type && !s.is_generic,
 		);
 		if (concrete) {
 			// A trait-typed local whose concrete storage is a `class` holds a
@@ -2112,11 +2114,24 @@ function build_declaration(
 					const old_buffer = status.struct_return_buffer;
 					const old_buffer_var = status.struct_return_buffer_var;
 					const old_preset = status.call_x8_preset;
-					emit_asm(status, `add x8, x29, #${scratch}\n`);
-					status.struct_return_buffer_var = node.name;
-					status.struct_return_buffer = "x8";
-					status.call_x8_preset = true;
+					// A spawn construction (`Coroutine(work(1))`) writes into
+					// the context's named destination, not x8 — with none it
+					// builds into its own temp and leaves the address in x0.
+					// Point the box copy at that temp.
+					const spawn = is_magic_spawn_ctor(func_call);
+					const src_slot = spawn ? allocate_stack_space(status, 8, 8) : -1;
+					if (spawn) {
+						status.struct_return_buffer_var = undefined;
+						status.struct_return_buffer = undefined;
+						status.call_x8_preset = false;
+					} else {
+						emit_asm(status, `add x8, x29, #${scratch}\n`);
+						status.struct_return_buffer_var = node.name;
+						status.struct_return_buffer = "x8";
+						status.call_x8_preset = true;
+					}
 					emit_init_value(node.value, nir_init, status);
+					if (spawn) emit_asm(status, `str x0, [x29, #${src_slot}]\n`);
 					status.struct_return_buffer = old_buffer;
 					status.struct_return_buffer_var = old_buffer_var;
 					status.call_x8_preset = old_preset;
@@ -2126,7 +2141,8 @@ function build_declaration(
 					anchor_heap_pointer(status, node.name, undefined, node.type.is_nullable);
 					mark_anchor_destroy(status, node.name, node.type.name);
 					emit_asm(status, `mov x1, x0\n`);
-					emit_asm(status, `add x2, x29, #${scratch}\n`);
+					if (spawn) emit_asm(status, `ldr x2, [x29, #${src_slot}]\n`);
+					else emit_asm(status, `add x2, x29, #${scratch}\n`);
 					const words = Math.ceil(struct_size / 8);
 					for (let w = 0; w < words; w++) {
 						emit_asm(status, `ldr x3, [x2, #${w * 8}]\n`);

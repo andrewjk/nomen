@@ -612,8 +612,31 @@ export default function check_function_call(
 		// call's param list (self is implicit, not passed by the caller).
 		const variadic_start = variadic_param_index - self_offset;
 		const variadic_args = node.params.splice(variadic_start, variadic_arg_count);
+		// The parser records `mv x` by argument POSITION; packing folds the
+		// variadic arguments into one array, so carry each move onto its
+		// element (the array literal's ownership rule reads it there) and
+		// renumber: the packed array takes the first variadic slot, and
+		// passes with `mv` when any element did (an `mv ...` parameter).
+		const moves = node.move_param_indices;
+		if (moves?.length) {
+			let any_moved = false;
+			for (let k = 0; k < variadic_args.length; k++) {
+				if (!moves.includes(variadic_start + k)) continue;
+				any_moved = true;
+				const arg = variadic_args[k];
+				if (arg.node_type === "value") (arg as ValueNode).is_moved = true;
+			}
+			const kept = moves.filter(
+				(m) => m < variadic_start || m >= variadic_start + variadic_arg_count,
+			);
+			if (any_moved) kept.push(variadic_start);
+			node.move_param_indices = kept.map((m) =>
+				m >= variadic_start + variadic_arg_count ? m - variadic_arg_count + 1 : m,
+			);
+		}
 		const array_node = new ArrayValuesNode(variadic_args[0]?.start ?? 0, variadic_args);
 		array_node.type = new Type(variadic_elem_type.name);
+		array_node.type.type_args = variadic_elem_type.type_args;
 		array_node.type.is_array = true;
 		node.params.splice(variadic_start, 0, array_node);
 		node.variadic_param_name = func.params[variadic_param_index].name;

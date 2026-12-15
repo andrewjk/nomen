@@ -1519,3 +1519,43 @@ int (expected char)": overload resolution of `StringBuilder.append`
 (`view string` / `int` / `float` / `char`) chooses `char` for a subtraction
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
+
+## `Task.race` as library Nomen
+
+Recorded 2026-12-15. A value-returning `Task.race` (start every job, poll
+`is_done` with `Task.sleep_ms(1)` like `__nomen_nursery_race_wait`, cancel and
+`wait` the losers, return the winner's `result()`) works as plain Nomen on
+both backends, generically:
+
+- `func race<T> = (mv List<Coroutine<T>> jobs, out T ! Cancelled)` (N jobs).
+- `func race<T> = (mv Spawnable<T> a, mv Spawnable<T> b, out T ! Cancelled)`,
+  which mixes `Thread` and `Coroutine` and infers `T` through the conformance.
+
+The generics gaps that blocked it are fixed and covered by
+`test/generic_function_args.test.ts`. Still open before it moves into `core/`:
+
+- **Variadic of owning structs is rejected.** `(mv ...Coroutine<T> jobs)` is
+  now a compile error ("take a List<…> instead"): the pack is a by-value copy
+  and the callee's per-element teardown is wrong (aarch64 destroys a garbage
+  register; C leaks the elements). A variadic `race(a, b, c)` needs that
+  teardown done properly; until then a race takes a `List`.
+- **Spawn leaks** (old, not generics; the non-generic forms leak the same):
+  - A `mv List<Coroutine<int>>` parameter whose elements are started through
+    `ref j = jobs.at(i)` leaks 1 allocation. A local list doesn't.
+    The nested-race test runs with `audit: false` until this is fixed.
+  - A `Thread<string>` result returned with `return t.result()!` from a
+    function leaks 1 allocation (`Thread<int>` and a local read don't).
+  - `detach()` on a `mv Coroutine<int>` parameter (or a `Spawnable`) leaks 5
+    allocations: the detached task's state at exit.
+- **`ref Trait` parameter with a value-struct argument segfaults**, generic
+  or not (`func f = (ref Maker m, …)` called with a value conformer). The
+  bare `Maker m` and `mv Maker m` forms work.
+
+Smaller things seen on the way: `var t = c.start()` warns "never changed"
+although `t.cancel()`/`t.result()` take `ref self` (and `const` then errors
+"Update to const"); `List` has no `[]` (use `ref x = list.at(i)`).
+
+Open design points for the API itself: an `any` (first success) and a
+fail-fast `all` need the nursery/runtime to know whether a `T ! E` result
+failed, and `all` over mixed types needs per-arity overloads returning
+tuples.

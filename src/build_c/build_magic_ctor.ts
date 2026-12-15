@@ -71,7 +71,10 @@ export function spawn_instance_info(
 	return {
 		mono_name: generic ? mono_type_name(class_name, node.type?.type_args) : class_name,
 		has_started: !!struct?.fields.some((f) => f.name === "started"),
-		traits: is_class && !!node.is_awaitable_ctor && !!struct?.traits.length,
+		// A value-struct spawnable (`Thread`, `Coroutine`) conforms to
+		// traits too (`Spawnable<T>`): install its table, or a dispatch
+		// through the trait reads the constructed-stamp `1` as a vtable.
+		traits: (is_class ? !!node.is_awaitable_ctor : true) && !!struct?.traits.length,
 		is_class,
 	};
 }

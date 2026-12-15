@@ -20,9 +20,12 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { element_slot_load, slot_load_primitive } from "./check_declaration_node.ts";
 import check_function_call from "./check_function_call.ts";
 import check_function_call_node, {
+	flatten_nested_generic_arg,
 	instantiate_generic_type,
 	monomorphize,
 	specialize_method,
+	substitute_param_signature,
+	substitute_type,
 } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
@@ -1222,6 +1225,11 @@ export function check_access_function_node(
 		const trait = status.traits.find((s) => s.name === target_type.name);
 		if (trait) {
 			func = trait.functions.find((f) => f.name === node.name);
+			// A generic trait's method seen through a receiver that spells its
+			// arguments (`ref Maker<int> m; m.peek()`): resolve against the
+			// signature with the trait's parameters bound, or the call keeps
+			// the trait's own `T` (an unknown type in both backends).
+			if (func) func = bind_generic_trait_method(func, trait, target_type, status);
 			// Devirtualization (PERF_PLAN item 11): when the trait-typed
 			// receiver is a bare local whose binding provably holds one known
 			// conformer, stamp the concrete class so both backends lower a
@@ -2476,3 +2484,48 @@ function relabel_enum_receiver(
 	const value = target as ValueNode;
 	if (value.value === enum_node.source_name) value.value = enum_node.name;
 }
+
+/**
+ * A generic trait's method through a receiver typed with concrete arguments
+ * (`Maker<int>`): a signature-only copy with the trait's type parameters
+ * bound (`out T` -> `out int`, `out Box<T>` -> `out Box<int>`), memoized per
+ * binding on the trait method. The body never runs through this copy —
+ * dispatch goes through the vtable by name — so only the signature is
+ * substituted. Unchanged when the trait isn't generic or the receiver names
+ * no (concrete) arguments.
+ */
+function bind_generic_trait_method(
+	func: FunctionNode,
+	trait: { type_params?: string[] },
+	receiver: Type,
+	status: CheckStatus,
+): FunctionNode {
+	const params = trait.type_params ?? [];
+	const args = receiver.type_args ?? [];
+	if (!params.length || args.length !== params.length) return func;
+	if (args.some((a) => !a.name || status.type_params.includes(a.name))) return func;
+	const substitution = new Map<string, string>();
+	params.forEach((p, i) => substitution.set(p, flatten_nested_generic_arg(args[i], status).name));
+	const key = params.map((p) => substitution.get(p)).join(",");
+	const cache = (bound_trait_methods.get(func) ?? new Map<string, FunctionNode>()) as Map<
+		string,
+		FunctionNode
+	>;
+	bound_trait_methods.set(func, cache);
+	const cached = cache.get(key);
+	if (cached) return cached;
+	const bound = Object.assign(Object.create(Object.getPrototypeOf(func)), func) as FunctionNode;
+	bound.params = func.params.map((p) => {
+		const copy = clone_node(p) as typeof p;
+		substitute_param_signature(copy, substitution);
+		return copy;
+	});
+	if (func.return_type?.name) {
+		bound.return_type = substitute_type(func.return_type, substitution);
+		instantiate_generic_type(bound.return_type, status);
+	}
+	cache.set(key, bound);
+	return bound;
+}
+
+const bound_trait_methods = new WeakMap<FunctionNode, Map<string, FunctionNode>>();

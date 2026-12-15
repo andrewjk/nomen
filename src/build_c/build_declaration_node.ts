@@ -516,8 +516,10 @@ function build_declaration(
 			!mono_struct && !!status.traits.find((t) => t.name === node.type.name) && !!node.value;
 		if (storage_is_trait_concrete && node.value) {
 			const val_type = type_from_value_node(node.value);
+			// A generic conformer (`Thread<int>`) is its specialized struct.
+			const val_name = val_type?.name ? mono_type_name(val_type) : undefined;
 			const val_struct = status.structs.find(
-				(s) => s.name === val_type?.name && !s.is_simple_type && !s.is_generic,
+				(s) => s.name === val_name && !s.is_simple_type && !s.is_generic,
 			);
 			if (val_struct) {
 				concrete_struct_name = val_struct.name;
@@ -1264,14 +1266,14 @@ function build_declaration(
 			// A borrowed `xs ?? fallback` temp (never freed: transferred), or
 			// an array-valued chain (`xs?.copy()` owned and freed null-guarded;
 			// `p?.xs` borrowed and transferred).
-			status.code += `struct Array_${node.type.name}* ${safe_name}`;
+			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(safe_name);
 		} else if (node.type.is_nullable_array && is_null_init) {
 			// `var Array<int>? x = null`: an owned heap-array slot that starts
 			// as the null pointer (stores free the displaced buffer; the
 			// scope-exit free is null-guarded).
-			status.code += `struct Array_${node.type.name}* ${safe_name} = 0`;
+			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name} = 0`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(safe_name);
 			return;
@@ -1286,7 +1288,7 @@ function build_declaration(
 					node.value?.node_type === "switch" ||
 					node.value?.node_type === "if"))
 		) {
-			status.code += `struct Array_${node.type.name}* ${safe_name}`;
+			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 			// A `ref out` call lends the owner's buffer: the binding borrows
 			// it, so scope exit frees nothing (the owner frees it).
 			if (!call_returns_borrow(node.value)) {
@@ -1310,7 +1312,7 @@ function build_declaration(
 			// buffer (and its mv elements) at scope exit. The malloc +
 			// header + element copies are emitted with the initializer below.
 			// (A static literal is read the same way; auto_free skips it.)
-			status.code += `struct Array_${node.type.name}* ${safe_name}`;
+			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(safe_name);
 		} else if (node.type.is_array && node.type.elem) {
@@ -1322,7 +1324,7 @@ function build_declaration(
 			// the donor's cleanup as skipped), so no unconditional
 			// `heap_array_vars` registration here — the moved-stamp gates the
 			// heap walk below.
-			status.code += `struct Array_${node.type.name}* ${safe_name}`;
+			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 		} else if (
 			node.type.storage_kind === "heap_array" &&
 			node.value?.node_type === "access" &&
@@ -1333,7 +1335,7 @@ function build_declaration(
 			// holds the heap `struct Array_<T>*` buffer, and the binding
 			// borrows it (the owner frees it) — no `heap_array_vars` entry.
 			// (Ahead of the struct arms: the array is named by its element.)
-			status.code += `struct Array_${node.type.name}* ${safe_name}`;
+			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 		} else if (is_class_type) {
 			if (node.is_module_init) {
 				// A root-scope class global: the DEFINITION lives at file scope

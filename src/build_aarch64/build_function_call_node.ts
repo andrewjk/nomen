@@ -10,6 +10,7 @@ import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
+import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
@@ -169,18 +170,20 @@ export function boxable_value_struct_arg(
 	status: BuildStatus,
 	arg: BaseNode,
 ): StructNode | undefined {
-	let type_name: string | undefined;
+	let type: Type | undefined;
 	if (arg.node_type === "value") {
 		const donor_name = (arg as ValueNode).value;
 		const donor_decl = all_scope_frames(status)
 			.flat()
 			.find((d) => d.name === donor_name);
-		type_name = donor_decl?.type?.name ?? (arg as ValueNode).type?.name;
+		type = donor_decl?.type?.name ? donor_decl.type : (arg as ValueNode).type;
 	} else {
 		// A fresh constructor (`Dog()`) or other value-producing expression:
 		// its static type names the concrete conformer to box.
-		type_name = type_from_value_node(arg)?.name;
+		type = type_from_value_node(arg);
 	}
+	// A generic conformer (`Coroutine<int>`) is its specialized struct.
+	const type_name = type?.name ? mono_type_name(type) : undefined;
 	if (!type_name) return undefined;
 	return status.structs.find(
 		(s) => s.name === type_name && !s.is_simple_type && !s.is_class && !s.is_generic,
@@ -800,6 +803,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						emit_asm(status, `ldr x2, [x1, #${b}]\n`);
 						emit_asm(status, `str x2, [x0, #${b}]\n`);
 					}
+					// A `mv` element's bytes now belong to the callee (the
+					// packed slot): the donor's scope-exit teardown must skip
+					// it. The call's own move list names the packed array, not
+					// its elements.
+					if ((arg as ValueNode).is_moved) mark_moved_if_struct(arg, status);
 				} else if (elem_is_string) {
 					// Fat string element: store both (ptr, len) halves.
 					// STRUCT_PLAN_3 B1 cutover: a CONSTRUCTOR's packed buffer IS
@@ -1349,7 +1357,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						const decl = all_scope_frames(status)
 							.flat()
 							.find((d) => d.name === donor);
-						const tname = decl?.type?.name ?? param_type;
+						const tname = decl?.type?.name ? mono_type_name(decl.type) : param_type;
 						return !!status.structs.find(
 							(st) => st.name === tname && !st.is_simple_type && !st.is_class && !st.is_generic,
 						);

@@ -194,7 +194,12 @@ export function prune_unreachable_functions_lines(
 	mark("main");
 	mark("_main");
 	for (const name of owner.keys()) if (is_root(name)) mark(name);
-	mark_names(extra_roots);
+	// The companion C names symbols without the Mach-O `_` prefix their
+	// assembly labels carry (`Thread_int_traits` -> `_Thread_int_traits`).
+	for (const m of extra_roots.matchAll(NAME_RE)) {
+		mark(m[0]);
+		mark(`_${m[0]}`);
+	}
 	for (let i = 0; i < n; i++) if (unit[i] < 0) mark_names(input[i]);
 	while (stack.length > 0) {
 		const u = stack.pop()!;

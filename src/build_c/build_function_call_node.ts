@@ -380,7 +380,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				node.params.length === 0 &&
 				resolved.params.filter((p) => !p.is_self_param && !p.is_variadic).length === 0
 			) {
-				const elem_c = c_type(variadic_param.type.name);
+				const elem_c = c_type(mono_type_name(variadic_param.type));
 				status.code += `0, (${elem_c}[]){ }`;
 			}
 		}
@@ -417,10 +417,18 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 
 		if (i === variadic_idx && node.params[i].node_type === "array") {
 			const arr = node.params[i] as ArrayValuesNode;
-			status.code += `${arr.values.length}, (${c_type(arr.type.name)}[]){`;
+			status.code += `${arr.values.length}, (${c_type(mono_type_name(arr.type))}[]){`;
 			for (let j = 0; j < arr.values.length; j++) {
 				if (j > 0) status.code += ", ";
-				build_node(arr.values[j], status);
+				// A `mv` element hands its ownership to the callee (as in an
+				// array literal): the donor's scope-exit reclaim must skip it.
+				const value = arr.values[j];
+				const donor_flag =
+					value.node_type === "value" && (value as ValueNode).is_moved
+						? status.c_mv_owns_flags?.get((value as ValueNode).value)
+						: undefined;
+				if (donor_flag) (status.pending_mv_owns_sets ??= []).push(`${donor_flag} = 1;`);
+				build_node(value, status);
 			}
 			status.code += "}";
 			continue;

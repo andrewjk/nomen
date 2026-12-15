@@ -319,7 +319,29 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 					if (arg.case_enum) resolve_case_enum_type(arg, status, node.start);
 					resolve_type_arg_names(arg, status);
 				}
-				const mono = monomorphize(struct, node.type_args, status);
+				// `Box<T>(v)` in a generic function's template body: T is still a
+				// parameter, so there is no instantiation to name yet. Check the
+				// arguments against the generic #init and keep the call's name —
+				// each specialization's clone resolves its own `Box<int>(v)`.
+				// (Renaming here leaked the template's `Box_T` into the clones,
+				// and emitted a struct over an unknown `T`.)
+				// Only a generic FUNCTION's own parameters defer: a generic
+				// struct's method template keeps the rename, which the
+				// struct's specialization substitutes.
+				const func_params = status.current_function?.type_params ?? [];
+				const deferred =
+					func_params.length > 0 &&
+					node.type_args.some((t) => type_mentions_names(t, func_params)) &&
+					node.type_args.some((t) => type_contains_unresolved_param(t, status));
+				if (deferred) {
+					func = find_function_by_params(struct.functions, "#init", arg_types, node.param_names);
+					if (func) {
+						const type = new Type(struct.name);
+						type.type_args = node.type_args;
+						node.type = type;
+					}
+				}
+				const mono = deferred ? undefined : monomorphize(struct, node.type_args, status);
 				if (mono) {
 					func = find_function_by_params(mono.functions, "#init", arg_types, node.param_names);
 					if (func) {
@@ -1482,6 +1504,13 @@ export function check_mono_method(
  * `List<T>` inside `struct Outer<T>`. Such a type can't be monomorphized
  * yet; the enclosing generic's own monomorphization substitutes it later.
  */
+/** Whether `type` names any of `names` — itself or in a type argument. */
+export function type_mentions_names(type: Type | undefined, names: string[] | undefined): boolean {
+	if (!type || !names?.length) return false;
+	if (names.includes(type.name)) return true;
+	return type.type_args?.some((t) => type_mentions_names(t, names)) ?? false;
+}
+
 export function type_contains_unresolved_param(type: Type, status: CheckStatus): boolean {
 	if (status.type_params.includes(type.name)) return true;
 	return type.type_args?.some((t) => type_contains_unresolved_param(t, status)) ?? false;
@@ -3113,6 +3142,37 @@ function specialize_function(
 	// below so the specialized call carries only runtime arguments.
 	const type_arg_indices: number[] = [];
 
+	// Written type arguments (`run<int>(job)`) bind the function's type
+	// parameters in order, ahead of inference; the arguments are then
+	// checked against the bound signature like any call. One still naming
+	// an enclosing generic's parameter defers, as inference would.
+	const explicit = new Set<string>();
+	const written = call_node.type_args_from_expected ? undefined : call_node.type_args;
+	if (written?.length) {
+		if (written.length !== generic_func.type_params.length) {
+			add_error(
+				status,
+				`'${generic_func.name}' takes ${generic_func.type_params.length} type argument${generic_func.type_params.length === 1 ? "" : "s"} — got ${written.length}`,
+				call_node.start,
+			);
+			return null;
+		}
+		if (written.some((t) => type_contains_unresolved_param(t, status))) return null;
+		for (let i = 0; i < written.length; i++) {
+			instantiate_generic_type(written[i], status);
+			// A nullable/array argument binds its wrapper struct, as
+			// inference does (generic_arg_wrap): a name-only binding would
+			// drop the `?`/`[]`.
+			const flat = flatten_nested_generic_arg(
+				wrap_type_arg(generic_func.name, written[i], status),
+				status,
+			);
+			substitution.set(generic_func.type_params[i], flat.name);
+			explicit.add(generic_func.type_params[i]);
+		}
+	}
+	const suffixed = new Set<string>();
+
 	for (let i = 0; i < generic_func.params.length; i++) {
 		const param = generic_func.params[i];
 		const arg = call_node.params[i];
@@ -3231,6 +3291,26 @@ function specialize_function(
 			continue;
 		}
 		const generic_struct = status.structs.findLast((s) => s.name === param.type.name);
+		// A generic-trait parameter (`mv Spawnable<T> job`): bind through the
+		// argument's conformance (`Thread<T> : Spawnable<T>` over a
+		// `Thread<int>` gives `Spawnable<int>`).
+		const generic_trait = param.type.type_args?.length
+			? status.traits.find((t) => t.name === param.type.name && t.type_params.length > 0)
+			: undefined;
+		if (generic_trait && arg) {
+			const conformed = conformance_type(infer_arg_type(arg, status), generic_trait.name, status);
+			if (conformed) {
+				unify_type_params(param.type, conformed, generic_func.type_params, substitution, status);
+			}
+			const bound = substitute_type(param.type, substitution);
+			suffix_parts.push(
+				mono_type_name(
+					generic_trait.name,
+					(bound.type_args ?? []).map((t) => flatten_nested_generic_arg(t, status)),
+				),
+			);
+			continue;
+		}
 		if (!generic_struct?.is_generic) {
 			// Bare type parameter (`func f<T> = (T value, ...)`) — the
 			// inference source for reflection-driven generics (stage 2,
@@ -3239,6 +3319,12 @@ function specialize_function(
 			// whose type is itself an unbound parameter leaves T unbound,
 			// surfacing below as "Cannot infer" (an honest dead end, never
 			// a phantom specialization).
+			if (explicit.has(param.type.name) && !suffixed.has(param.type.name)) {
+				// Bound by a written type argument: same suffix inference gives.
+				suffixed.add(param.type.name);
+				suffix_parts.push(substitution.get(param.type.name)!);
+				continue;
+			}
 			if (
 				arg &&
 				generic_func.type_params.includes(param.type.name) &&
@@ -3270,60 +3356,39 @@ function specialize_function(
 		}
 		if (!arg) continue;
 
-		let type_args_for_struct: Type[] = [];
-
+		// A generic-struct parameter (`Box<T>`, `List<Coroutine<T>>`): bind the
+		// function's type parameters by walking the declared type arguments
+		// against the argument's, at any depth. Only the function's own
+		// parameters enter the substitution — the struct's name and its own
+		// type-parameter names stay out of it, so the body's other uses of
+		// the same struct (`List<Task<T>>` beside a `List<Coroutine<T>>`
+		// parameter) keep their own arguments.
 		const arg_type = infer_arg_type(arg, status);
-		if (arg_type.type_args?.length) {
-			// A nested generic arg type (`Wrapper<List<int>>` passed to a
-			// param of `Wrapper<W>`) flattens to the inner mono name so the
-			// name-only substitution stays concrete (`W` -> `List_int`, not
-			// the bare generic `List`).
-			type_args_for_struct = arg_type.type_args.map((t) => flatten_nested_generic_arg(t, status));
-			const forwards_param =
-				param.type.type_args?.some((t) => generic_func.type_params.includes(t.name)) ?? false;
-			for (let j = 0; j < generic_struct.type_params.length; j++) {
-				if (!forwards_param) break;
-				if (j < type_args_for_struct.length) {
-					substitution.set(generic_struct.type_params[j], type_args_for_struct[j].name);
-				}
-			}
-			if (param.type.type_args?.length) {
-				for (let j = 0; j < param.type.type_args.length; j++) {
-					if (j < type_args_for_struct.length) {
-						substitution.set(param.type.type_args[j].name, type_args_for_struct[j].name);
-					}
-				}
-			}
-		} else if (arg_type.name !== param.type.name) {
-			const mono_struct = status.structs.findLast((s) => s.name === arg_type.name);
-			if (mono_struct?.source_type_args?.length) {
-				type_args_for_struct = mono_struct.source_type_args;
-				const forwards_param_b =
-					param.type.type_args?.some((t) => generic_func.type_params.includes(t.name)) ?? false;
-				for (let j = 0; j < generic_struct.type_params.length; j++) {
-					if (!forwards_param_b) break;
-					if (j < mono_struct.source_type_args.length) {
-						substitution.set(generic_struct.type_params[j], mono_struct.source_type_args[j].name);
-					}
-				}
-				if (param.type.type_args?.length) {
-					for (let j = 0; j < param.type.type_args.length; j++) {
-						if (j < mono_struct.source_type_args.length) {
-							substitution.set(param.type.type_args[j].name, mono_struct.source_type_args[j].name);
-						}
-					}
-				}
-			}
-		}
-
-		if (type_args_for_struct.length === 0) {
-			type_args_for_struct = generic_struct.type_params.map(
-				(tp) => new Type(substitution.get(tp) || tp),
-			);
-		}
-		const mono_name = mono_type_name(generic_struct.name, type_args_for_struct);
-		substitution.set(generic_struct.name, mono_name);
+		unify_type_params(param.type, arg_type, generic_func.type_params, substitution, status);
+		const bound_param = substitute_type(param.type, substitution);
+		const bound_args = bound_param.type_args?.length
+			? bound_param.type_args
+			: generic_struct.type_params.map((tp) => new Type(tp));
+		const mono_name = mono_type_name(
+			generic_struct.name,
+			bound_args.map((t) => flatten_nested_generic_arg(t, status)),
+		);
 		suffix_parts.push(mono_name);
+	}
+
+	// A written type argument for a parameter no runtime parameter mentions
+	// (`make<int>()` for `func make<T> = (out T)`) still names the
+	// specialization, so two instantiations never share a clone.
+	const mentions = (t: Type | undefined, name: string): boolean =>
+		!!t &&
+		(t.name === name ||
+			(t.type_args?.some((a) => mentions(a, name)) ?? false) ||
+			(t.func_params?.some((p) => mentions(p.type, name)) ?? false) ||
+			mentions(t.func_return_type, name));
+	for (const tp of generic_func.type_params) {
+		if (!explicit.has(tp) || suffixed.has(tp)) continue;
+		if (generic_func.params.some((p) => mentions(p.type, tp))) continue;
+		suffix_parts.push(substitution.get(tp)!);
 	}
 
 	// A type parameter living only in the RETURN type (`func f<T> = (...,
@@ -3363,11 +3428,7 @@ function specialize_function(
 		const param = generic_func.params[i];
 		const generic_struct = status.structs.findLast((s) => s.name === param.type.name);
 		if (!generic_struct?.is_generic) continue;
-		const type_args = generic_struct.type_params.map((tp) => {
-			const resolved = substitution.get(tp);
-			return new Type(resolved || tp);
-		});
-		monomorphize(generic_struct, type_args, status);
+		instantiate_generic_type(substitute_type(param.type, substitution), status);
 	}
 
 	// Memoize over the SHARED tree, not status.functions: clone_status gives
@@ -3420,6 +3481,9 @@ function specialize_function(
 	}
 	if (cloned.return_type.name) {
 		cloned.return_type = substitute_type(cloned.return_type, substitution);
+		// A generic-struct return (`out Box<T>`) names a mono no argument
+		// may have materialized.
+		instantiate_generic_type(cloned.return_type, status);
 	}
 
 	if (generic_func.type_params.length > 0) {
@@ -3509,6 +3573,72 @@ function specialize_function(
 	);
 }
 
+/**
+ * `arg_type` seen as the generic trait `trait_name` it conforms to, with the
+ * conformance's arguments bound to the argument's own (`Thread<int>` as
+ * `Spawnable<int>`, from `Thread<T> : Spawnable<T>`). A specialized struct
+ * (`Thread_int`) reads its source arguments. Undefined when it doesn't
+ * conform or the conformance names no arguments.
+ */
+function conformance_type(
+	arg_type: Type,
+	trait_name: string,
+	status: CheckStatus,
+): Type | undefined {
+	if (!arg_type?.name) return undefined;
+	let struct = status.structs.findLast((s) => s.name === arg_type.name);
+	let args = arg_type.type_args;
+	if (struct && !struct.is_generic && struct.source_type_args?.length) {
+		args = struct.source_type_args;
+		const source = struct.generic_name;
+		struct = status.structs.findLast((s) => s.name === source && s.is_generic) ?? struct;
+	}
+	if (!struct) return undefined;
+	const idx = struct.traits.indexOf(trait_name);
+	const trait_args = idx >= 0 ? struct.trait_args[idx] : undefined;
+	if (!trait_args?.length) return undefined;
+	const binding = new Map<string, string>();
+	if (struct.is_generic && args?.length) {
+		struct.type_params.forEach((tp, i) => {
+			if (args![i]) binding.set(tp, flatten_nested_generic_arg(args![i], status).name);
+		});
+	}
+	const t = new Type(trait_name);
+	t.type_args = trait_args.map((a) => substitute_type(a, binding));
+	return t;
+}
+
+/**
+ * The type of an unchecked spawn construction (`Coroutine(work(21))`) passed
+ * straight to a generic function: the class over the wrapped call's return
+ * type (`Coroutine<int>`), the same `T` check_magic_ctor stamps. Read-only —
+ * the argument is checked for real afterwards. Undefined when the wrapped
+ * call isn't a plain call to a non-generic free function (a lambda, a
+ * method, a generic callee): those still need a bound local.
+ */
+function spawn_ctor_arg_type(
+	fc: FunctionCallNode,
+	ctor_struct: StructNode,
+	status: CheckStatus,
+): Type | undefined {
+	if (!ctor_struct.functions.some((f) => f.name === "#spawn")) return undefined;
+	if (fc.params.length !== 1 || fc.params[0].node_type !== "func_call") return undefined;
+	if (find_free_function(status, fc.name, fc.qualifier)) return undefined;
+	const call = fc.params[0] as FunctionCallNode;
+	let return_type = call.type?.name ? call.type : undefined;
+	if (!return_type) {
+		const callee = find_free_function(status, call.name, call.qualifier);
+		if (!callee || callee.type_params.length > 0 || callee.params[0]?.is_self_param) {
+			return undefined;
+		}
+		return_type = callee.return_type;
+	}
+	if (return_type?.name && type_contains_unresolved_param(return_type, status)) return undefined;
+	const t = new Type(ctor_struct.name);
+	t.type_args = [spawn_result_type_arg(return_type)];
+	return t;
+}
+
 function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: CheckStatus): Type {
 	if (node.node_type === "value") {
 		const vn = node as import("../nodes/ValueNode.ts").default;
@@ -3534,9 +3664,13 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 		// By scope: a struct a function body declares may be labelled apart
 		// (`main_Version`) from a same-named one elsewhere.
 		const ctor_struct =
-			resolve_declared_struct(fc.name, status) ??
+			(resolve_declared_struct(fc.name, status) as StructNode | undefined) ??
 			status.structs.findLast((s) => s.name === fc.name);
-		if (ctor_struct) return new Type(ctor_struct.name);
+		if (ctor_struct) {
+			const spawned = spawn_ctor_arg_type(fc, ctor_struct, status);
+			if (spawned) return spawned;
+			return new Type(ctor_struct.name);
+		}
 		return fc.type;
 	}
 	if (node.node_type === "access") {

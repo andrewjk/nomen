@@ -1,3 +1,4 @@
+import { mono_type_name } from "../build_common/mono_name.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
@@ -81,7 +82,8 @@ export default function build_for_loop_node(
 			status.class_vars.add(node.item.value);
 		} else {
 			const list_type = type_from_value_node(node.list);
-			const element_type = list_type.name || "int";
+			// A generic element (`...Box<int>`) is its specialized struct.
+			const element_type = (list_type.name && mono_type_name(list_type)) || "int";
 			const idx_var = `_idx_${node.item.value}`;
 			// Heap-allocated arrays (e.g. from Array.with with a runtime count)
 			// have no compile-time length — read it from the Array_<T> header's
@@ -142,6 +144,10 @@ export default function build_for_loop_node(
 				status.code += `->length`;
 			} else if (list_type.length) {
 				build_node(list_type.length, status);
+			} else if (list_name && status.function_variadic_params?.has(list_name)) {
+				// A variadic parameter's count rides its hidden `_<name>_len`
+				// (it varies per call, so no compile-time stamp exists).
+				status.code += `_${list_name}_len`;
 			} else {
 				// A raw `T[]` param takes its length from its callers' stamps
 				// (check_function_call). With none, every caller passes a
