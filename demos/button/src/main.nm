@@ -18,6 +18,7 @@ mv struct ButtonApp: App {
 	// Create controls in the constructor
 	pub func #init = (ref self, Window window) {
 		const btn = Button(window, "Click me")
+		btn.on_click(self.clicked)
 		var Container grid = VStack(0)
 		grid.add_spacer_to(grid.root_index(), 1, 1)
 		grid.add_to_kind(
@@ -37,11 +38,12 @@ mv struct ButtonApp: App {
 		self.grid = mv grid
 	}
 
-	// Add control events in `start`
 	pub func start = (ref self, ref Window win {}) {
 		win.set_content(ref self.grid)
-		self.btn.on_click(func() {
-				self.btn.set_title("Thank you")
-			})
+	}
+
+	// The button's click handler, registered in #init
+	func clicked = (ref self, ref Window win {}) {
+		self.btn.set_title("Thank you")
 	}
 }

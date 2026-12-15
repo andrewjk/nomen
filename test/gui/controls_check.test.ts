@@ -279,8 +279,8 @@ pub func main = (Init init) {
 			expect(check_with_registration(`self.btn.on_click(func () { })`)).toEqual([]);
 		});
 
-		test("receiver must be a self-rooted field path", () => {
-			// A local receiver has nothing for the dispatch arm to re-evaluate.
+		test("receiver must end up in a field of the host", () => {
+			// A local that never moves into a field: no arm can reach it.
 			const input = `
 import System
 import System::Controls
@@ -305,7 +305,48 @@ pub func main = (Init init) {
 }
 `;
 			expect(parse(input, system).errors.map((e) => e.message)).toEqual([
-				".on_click needs a self-rooted field receiver — store the control in a field and register from self.<field>.on_click(...): the dispatch arm re-evaluates the path, so a local receiver has nothing to re-evaluate",
+				".on_click needs the control in a field of 'ClickApp' — register on self.<field>, or on a local this method moves into one (self.<field> = mv <local>)",
+			]);
+		});
+
+		test("a method handler, a null clear, and #init registration on a local", () => {
+			const input = `
+import System
+import System::Controls
+
+mv struct ClickApp : App {
+	mv Button btn
+
+	pub func #init = (ref self, Window window) {
+		var btn = Button(window, "Go")
+		btn.on_click(self.go)
+		self.btn = mv btn
+	}
+
+	func go = (ref self, ref Window win {}) {
+		self.btn.on_click(null)
+	}
+}
+
+pub func main = (Init init) {
+	var Window win = Window("handlers", 200, 140)
+	var ClickApp app = ClickApp(win)
+	win.run(mv app)
+}
+`;
+			expect(parse(input, system).errors).toEqual([]);
+		});
+
+		test("a method handler must exist and take (ref self, ref Window win)", () => {
+			expect(check_with_registration(`self.btn.on_click(self.missing)`)).toEqual([
+				"'ClickApp' has no method 'missing'",
+			]);
+			expect(check_with_registration(`self.btn.on_click(self.btn)`)).toEqual([
+				".on_click(self.btn) names a field — the handler is a method of 'ClickApp' (or a closure)",
+			]);
+			expect(check_with_registration(`self.btn.on_click(self.start)`)).toEqual([]);
+			expect(check_with_registration(`self.btn.on_click(5)`)).toEqual([
+				".on_click takes one handler — a method (.on_click(self.<method>)), a closure, or null",
 			]);
 		});
 

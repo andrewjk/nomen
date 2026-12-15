@@ -1,10 +1,10 @@
 /**
  * The object `Window.run` drives: conform a struct to it to write a windowed app
  *
- * Create the controls and layout in your struct's constructor, then pass the struct to
- * `win.run(mv app)`. The window then runs everything: it calls `start` once before showing
- * itself, then every frame handles events, lays out again on resize, runs your event
- * handlers and calls `frame`.
+ * Create the controls and layout, and register event handlers (`btn.on_click(self.clicked)`),
+ * in your struct's constructor, then pass the struct to `win.run(mv app)`. The window then
+ * runs everything: it calls `start` once before showing itself, then every frame handles
+ * events, lays out again on resize, runs your event handlers and calls `frame`.
  *
  * ```
  * mv struct Hello: App {
@@ -12,7 +12,8 @@
  * 	mv Container grid
  *
  * 	pub func #init = (ref self, Window window) {
- * 		const btn = Button(window, "Click me")
+ * 		var btn = Button(window, "Click me")
+ * 		btn.on_click(self.clicked)
  * 		var grid = VStack(8)
  * 		grid.add_intrinsic(btn.handle, 1)
  * 		self.btn = mv btn
@@ -21,9 +22,10 @@
  *
  * 	pub func start = (ref self, ref Window win {}) {
  * 		win.set_content(ref self.grid)
- * 		self.btn.on_click(func() {
- * 			self.btn.set_title("Thanks")
- * 		})
+ * 	}
+ *
+ * 	func clicked = (ref self, ref Window win {}) {
+ * 		self.btn.set_title("Thanks")
  * 	}
  * }
  *
@@ -59,8 +61,7 @@
 // is taken by the run loop per frame.
 pub trait App {
 	/**
-	 * Called once before the window is shown. Register layout roots (`win.set_content`) and
-	 * event handlers (`self.btn.on_click(...)`) here.
+	 * Called once before the window is shown. Register layout roots (`win.set_content`) here.
 	 **/
 	func start = (ref self, ref Window win {}) {
 	}

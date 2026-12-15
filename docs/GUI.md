@@ -561,27 +561,40 @@ by hand; the demos are all App-shaped.
 
 ### Click events
 
-`on_click` is the way: register a handler on a control field and the
-framework dispatches it — with the app's own `ref self` — every frame the
+`on_click` is the way: hand a control one of your app's methods, and the
+framework calls it — with the app's own `ref self` — every frame the
 control's native click record surfaces:
 
 ```
-pub func start = (ref self, ref Window win) {
-	self.alert_btn.on_click(func () {
-		var int choice = self.alert.run()
-		self.status.set_text("alert: button \{choice}")
-	})
+pub func #init = (ref self, Window window) {
+	var alert_btn = Button(window, "Alert")
+	alert_btn.on_click(self.show_alert)
+	self.alert_btn = mv alert_btn
+	...
+}
+
+func show_alert = (ref self, ref Window win) {
+	var int choice = self.alert.run()
+	self.status.set_text("alert: button \{choice}")
 }
 ```
 
-The closure is checker-interpreted (docs/HANDLERS.md): its body is hoisted
-into a hidden method on the app, the registration site emits no code, and
-the app's synthesized `handle_events` drains the registered controls each
-frame before `frame` — the run loop owns the borrow, so the handler reads
-and mutates app state (`self.alert`, `self.status`) with no captures and no
-twins. Handlers must register from a `self`-rooted field (the dispatch arm
-re-evaluates the path), take no parameters, and close over nothing but
-`self` and the dispatch `win` — copy what you need into fields.
+A handler is a method of the struct that registers it, taking `(ref self,
+ref Window win)`. `self.show_alert` names the method without calling it:
+nothing is captured — the run loop lends that same `self` when the click
+arrives — so the handler reads and mutates app state freely.
+
+Registration is an ordinary runtime call, so it goes wherever it makes
+sense: in `#init` (on a local the method then moves into a field, as above,
+or on `self.<field>`), in `start`, inside another handler, in a branch.
+Registering again replaces the control's handler, and `.on_click(null)`
+removes it. The one rule: the control must be — or end up in — a field of
+the registering struct, because dispatch reaches it through that field.
+
+A closure works too, for a short handler: `self.btn.on_click(func () {
+self.count += 1 })`. Its body becomes a hidden method, so it follows the
+same rules — no parameters, and nothing captured but `self` and the
+dispatch `win` (copy what you need into fields).
 
 Underneath, the button-family controls (`Button`, `CheckBox`, `Radio`,
 `Toggle`, and composites over them) arm a shared native target/action at

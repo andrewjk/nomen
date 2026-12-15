@@ -5,6 +5,7 @@ import AccessNode from "../../nodes/AccessNode.ts";
 import AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import BranchNode from "../../nodes/BranchNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import IfElseNode from "../../nodes/IfElseNode.ts";
@@ -67,6 +68,20 @@ interface DispatcherState {
 	func: FunctionNode;
 	/** Per-event hidden-method counters (registration order drives arms). */
 	next_index: Map<string, number>;
+	/** Per (event, control field path): the slot field, its setter, the arm. */
+	slots: Map<string, SlotState>;
+}
+
+/** One registered control event on a host (see try_check_control_drain). */
+interface SlotState {
+	/** The host's int field naming the registered handler (0 = none). */
+	field: string;
+	/** The hidden setter the registration site calls. */
+	setter: string;
+	/** The drained arm's body: one `if slot == id { … }` per method. */
+	dispatch: BranchNode;
+	/** Method name → its slot id (1-based). */
+	methods: Map<string, number>;
 }
 
 /**
@@ -191,28 +206,30 @@ function try_check_control_drain(
 		// (the event vocabulary is the control's own declared API).
 		return fail(`'${receiver.name}' doesn't emit ${node.name} events (no ${drain} drain)`);
 	}
-	if (node.params.length !== 1 || node.params[0].node_type !== "func") {
-		return fail(`.${node.name} expects one closure argument — .${node.name}(func () { ... })`);
+	// The handler: a method of the host (`self.add_clicked` — the run loop
+	// lends this same `self` at dispatch, so nothing is captured), a closure
+	// (hoisted into a hidden method below), or `null` (unregisters).
+	if (node.params.length !== 1) {
+		return fail(
+			`.${node.name} takes one handler — a method (.${node.name}(self.<method>)), a closure, or null`,
+		);
 	}
-	const closure = node.params[0] as FunctionNode;
-	if (closure.params.length > 0) {
+	const arg = node.params[0];
+	const method_ref = handler_method_ref(arg);
+	const clears = arg.node_type === "value" && (arg as ValueNode).value === "null";
+	if (arg.node_type !== "func" && !method_ref && !clears) {
+		return fail(
+			`.${node.name} takes one handler — a method (.${node.name}(self.<method>)), a closure, or null`,
+		);
+	}
+	if (arg.node_type === "func" && (arg as FunctionNode).params.length > 0) {
 		return fail(
 			"handler closures take no parameters — the body sees `self` and the dispatch `win`",
 		);
 	}
 
-	// The arm re-evaluates the receiver path at dispatch (against final
-	// fields), so the receiver must be a `self`-rooted field path: a local
-	// receiver names storage the arm cannot reach after the method returns.
-	const fields = self_rooted_field_path(target);
-	if (!fields) {
-		return fail(
-			`.${node.name} needs a self-rooted field receiver — store the control in a field and register from self.<field>.${node.name}(...): the dispatch arm re-evaluates the path, so a local receiver has nothing to re-evaluate`,
-		);
-	}
-
 	// The host is the struct whose method contains the registration — the
-	// hidden methods and the synthesized dispatch become ITS members.
+	// slot, its setter and the dispatch arm become ITS members.
 	const enclosing = status.stack.findLast((n) => n.node_type === "func") as
 		| FunctionNode
 		| undefined;
@@ -220,6 +237,16 @@ function try_check_control_drain(
 	if (!host || host.node_type !== "struct") {
 		return fail(
 			`.${node.name} registers a handler on the enclosing struct — it cannot appear outside one`,
+		);
+	}
+
+	// The arm reads the control through a field of the host at dispatch, so
+	// the receiver is a `self`-rooted field path, or a local this method
+	// moves into one (`btn.on_click(…)` … `self.btn = mv btn` in #init).
+	const fields = self_rooted_field_path(target) ?? local_moved_into_field(target, enclosing!);
+	if (!fields) {
+		return fail(
+			`.${node.name} needs the control in a field of '${host.name}' — register on self.<field>, or on a local this method moves into one (self.<field> = mv <local>)`,
 		);
 	}
 	// Host reachability (HANDLERS.md "Checker rules"): dispatch reaches hosts
@@ -230,6 +257,32 @@ function try_check_control_drain(
 	// that hosts one gets the forwarding wiring synthesized at finalize.
 	if (!host.traits.includes("App") && !host.is_library && !reachable_from_an_app(host, status)) {
 		return fail(`handlers dispatch from the run root — '${host.name}' is not owned by the app`);
+	}
+
+	// The method a registration dispatches to, checked against the arm's
+	// call shape: `(ref self, ref Window win)`.
+	let method: string | undefined;
+	if (method_ref) {
+		const target_method = host.functions.find((f) => f.name === method_ref.method);
+		if (!target_method) {
+			return fail(
+				host.fields.some((f) => f.name === method_ref.method)
+					? `.${node.name}(self.${method_ref.method}) names a field — the handler is a method of '${host.name}' (or a closure)`
+					: `'${host.name}' has no method '${method_ref.method}'`,
+			);
+		}
+		const [self_param, win] = target_method.params;
+		if (
+			target_method.params.length !== 2 ||
+			!self_param.is_self_param ||
+			win.type.name !== "Window" ||
+			!win.type.is_ref
+		) {
+			return fail(
+				`'${host.name}.${method_ref.method}' can't handle ${node.name} — a handler method takes (ref self, ref Window win)`,
+			);
+		}
+		method = method_ref.method;
 	}
 
 	// The pump (per host): get or synthesize. A USER-declared same-named
@@ -248,7 +301,7 @@ function try_check_control_drain(
 			win_param(),
 		]);
 		host.functions.push(func);
-		state = { func, next_index: new Map() };
+		state = { func, next_index: new Map(), slots: new Map() };
 		dispatcher_states.set(host, state);
 		const root = status.stack[0];
 		let hosts = pending_hosts.get(root);
@@ -258,53 +311,198 @@ function try_check_control_drain(
 		}
 		hosts.push(host);
 	}
-	let index_state = state.next_index.get(node.name);
-	if (index_state === undefined) {
-		index_state = 1;
-	} else {
-		index_state += 1;
-	}
-	state.next_index.set(node.name, index_state);
-	const index = index_state;
-	const hidden = `#${node.name}_${index}`;
 
-	// ── The hoist ──
-	// The closure body becomes the hidden method's body, VERBATIM. The method
-	// is checked as a closure WOULD BE (is_closure stamped for the duration):
-	// any reference that resolves outside the body is recorded as a capture,
-	// and captures are the v1 error — the hoisted method has no env. `self`
-	// and `win` never capture: the hoisted method declares its own receiver
-	// and dispatch-window parameters, which the body's references resolve to.
-	const hoisted = new FunctionNode(
-		closure.start,
-		"private",
-		`#${node.name}_${index}`,
-		new Type(""),
-		[ref_self_param(host), win_param()],
-		closure.statements,
-	);
-	host.functions.push(hoisted);
-	hoisted.is_closure = true;
-	check_function_node(hoisted, status);
-	const upvalues = hoisted.captures ?? [];
-	hoisted.is_closure = undefined;
-	hoisted.captures = undefined;
-	if (upvalues.length) {
-		return fail(
-			"handler closures see `self` and the dispatch `win` — copy what you need into fields",
+	// ── The hoist ── (closure form) The closure body becomes a hidden
+	// method's body, VERBATIM. The method is checked as a closure WOULD BE
+	// (is_closure stamped for the duration): any reference that resolves
+	// outside the body is recorded as a capture, and captures are the v1
+	// error — the hoisted method has no env. `self` and `win` never capture:
+	// the hoisted method declares its own receiver and dispatch-window
+	// parameters, which the body's references resolve to.
+	if (arg.node_type === "func") {
+		const index = (state.next_index.get(node.name) ?? 0) + 1;
+		state.next_index.set(node.name, index);
+		method = `#${node.name}_${index}`;
+		const hoisted = new FunctionNode(
+			arg.start,
+			"private",
+			method,
+			new Type(""),
+			[ref_self_param(host), win_param()],
+			(arg as FunctionNode).statements,
 		);
+		host.functions.push(hoisted);
+		hoisted.is_closure = true;
+		check_function_node(hoisted, status);
+		const upvalues = hoisted.captures ?? [];
+		hoisted.is_closure = undefined;
+		hoisted.captures = undefined;
+		if (upvalues.length) {
+			return fail(
+				"handler closures see `self` and the dispatch `win` — copy what you need into fields",
+			);
+		}
 	}
 
-	// ── The arm ── (registration order; each arm drains only its own
-	// registered handle, so arms never starve each other or a was_clicked
-	// poll.) The drain is the control's own take_<event> method — arming and
-	// native plumbing live inside it, on the control.
-	state.func.statements.push(arm_dispatch_statement(host, fields, drain, hidden, node.start));
+	// ── The slot ── one int field per (control field, event) on the host,
+	// naming which handler is registered (0 = none). The registration is a
+	// runtime store into it, so it can sit anywhere — #init, start, another
+	// handler, a branch — and re-registering replaces the handler.
+	const path_key = `${node.name}:${fields.join(".")}`;
+	let slot = state.slots.get(path_key);
+	if (!slot) {
+		const field = `_${node.name}_${fields.join("_")}_slot`;
+		const setter = `#set_${node.name}_${fields.join("_")}`;
+		host.fields.push(
+			new DeclarationNode(
+				node.start,
+				"private",
+				"var",
+				field,
+				new Type("int"),
+				new ValueNode(node.start, "0", new Type("int")),
+			),
+		);
+		const store = new AssignmentNode(
+			node.start,
+			new AccessNode(
+				node.start,
+				new ValueNode(node.start, "self", new Type(host.name)),
+				new AccessFieldNode(node.start, field),
+			),
+			new ValueNode(node.start, "k", new Type("int")),
+		);
+		const setter_func = new FunctionNode(
+			node.start,
+			"private",
+			setter,
+			new Type(""),
+			[ref_self_param(host), new ParameterNode(node.start, "k", new Type("int"))],
+			[store],
+		);
+		host.functions.push(setter_func);
+		check_function_node(setter_func, status);
+		// ── The arm ── `if self.<slot> != 0 { if self.<path>.<drain>() { … } }`:
+		// an unregistered control's events stay undrained (a was_clicked poll
+		// still sees them); each registered method gets a slot test below.
+		const dispatch = new BranchNode(node.start, []);
+		const drained = new IfElseNode(
+			node.start,
+			new AccessNode(
+				node.start,
+				arm_receiver(host, fields, node.start),
+				new AccessFunctionCallNode(node.start, drain),
+			),
+			dispatch,
+		);
+		state.func.statements.push(
+			new IfElseNode(
+				node.start,
+				new OperationNode(
+					node.start,
+					"!=",
+					slot_read(host, field, node.start),
+					new ValueNode(node.start, "0", new Type("int")),
+				),
+				new BranchNode(node.start, [drained]),
+			),
+		);
+		slot = { field, setter, dispatch, methods: new Map() };
+		state.slots.set(path_key, slot);
+	}
+	let id = 0;
+	if (method) {
+		id = slot.methods.get(method) ?? 0;
+		if (!id) {
+			id = slot.methods.size + 1;
+			slot.methods.set(method, id);
+			slot.dispatch.statements.push(slot_dispatch_arm(host, slot.field, id, method, node.start));
+		}
+	}
 
-	// The registration site emits no code at all.
-	node.is_handler_registration = true;
-	node.type = new Type("");
-	return true;
+	// ── The site ── becomes the setter call `self.#set_<event>_<path>(id)`.
+	node.is_handler_enrollment = true;
+	replace_in_place(target, new ValueNode(target.start, "self", new Type(host.name)));
+	node.name = slot.setter;
+	node.params = [new ValueNode(node.start, String(id), new Type("int"))];
+	return check_access_function_node(new Type(host.name), target, node, status);
+}
+
+/** `self.add_clicked` (a method named without a call) as a handler argument. */
+function handler_method_ref(arg: BaseNode): { method: string } | undefined {
+	if (arg.node_type !== "access") return undefined;
+	const access = arg as AccessNode;
+	if (access.target.node_type !== "value" || access.access.node_type !== "access_field") {
+		return undefined;
+	}
+	if ((access.target as ValueNode).value !== "self") return undefined;
+	return { method: (access.access as AccessFieldNode).name };
+}
+
+/**
+ * A local receiver the enclosing method moves into a field of `self`
+ * (`self.btn = mv btn`, or a copy `self.btn = btn`): registering on it
+ * before the move is registering on that field.
+ */
+function local_moved_into_field(target: BaseNode, func: FunctionNode): string[] | undefined {
+	if (target.node_type !== "value") return undefined;
+	const local = (target as ValueNode).value;
+	if (local === "self") return undefined;
+	let found: string[] | undefined;
+	const visit = (n: BaseNode | undefined): void => {
+		if (!n || found || typeof n !== "object") return;
+		if (n.node_type === "func") return;
+		if (n.node_type === "assign") {
+			const assign = n as AssignmentNode;
+			const right = assign.right_value;
+			if (right?.node_type === "value" && (right as ValueNode).value === local) {
+				const fields = self_rooted_field_path(assign.left_value);
+				if (fields) found = fields;
+			}
+		}
+		for (const child of child_nodes(n)) visit(child);
+	};
+	for (const statement of func.statements) visit(statement);
+	return found;
+}
+
+/** `self.<field>` — the slot read in an arm. */
+function slot_read(host: StructNode, field: string, start: number): AccessNode {
+	return new AccessNode(
+		start,
+		new ValueNode(start, "self", new Type(host.name)),
+		new AccessFieldNode(start, field),
+	);
+}
+
+/** `if self.<slot> == <id> { self.<method>(ref win) }` */
+function slot_dispatch_arm(
+	host: StructNode,
+	field: string,
+	id: number,
+	method: string,
+	start: number,
+): IfElseNode {
+	const condition = new OperationNode(
+		start,
+		"==",
+		slot_read(host, field, start),
+		new ValueNode(start, String(id), new Type("int")),
+	);
+	const dispatch = new AccessFunctionCallNode(start, method);
+	// `ref win` — the borrowed argument needs the same explicit `ref` a source
+	// call site writes (ref_param_indices marks the keyword positions).
+	dispatch.ref_param_indices = [0];
+	dispatch.params = [new ValueNode(start, "win")];
+	const call = new AccessNode(start, new ValueNode(start, "self", new Type(host.name)), dispatch);
+	return new IfElseNode(start, condition, new BranchNode(start, [call]));
+}
+
+/** Turn `target` into `source` in place, so the parent holding it sees it. */
+function replace_in_place(target: BaseNode, source: BaseNode): void {
+	for (const key of Object.keys(target)) delete (target as any)[key];
+	Object.assign(target, source);
+	Object.setPrototypeOf(target, Object.getPrototypeOf(source));
 }
 
 /**
@@ -355,11 +553,14 @@ function try_check_composite_event(
 	);
 	if (!enrollment) return undefined;
 
-	if (node.params.length !== 1 || node.params[0].node_type !== "func") {
-		return fail(`.${node.name} expects one closure argument — .${node.name}(func () { ... })`);
+	const method_ref = node.params.length === 1 ? handler_method_ref(node.params[0]) : undefined;
+	if (node.params.length !== 1 || (node.params[0].node_type !== "func" && !method_ref)) {
+		return fail(
+			`.${node.name} takes one handler — a method (.${node.name}(self.<method>)) or a closure`,
+		);
 	}
 	const closure = node.params[0] as FunctionNode;
-	if (closure.params.length > 0) {
+	if (!method_ref && closure.params.length > 0) {
 		return fail(
 			"handler closures take no parameters — the body sees `self` and the dispatch `win`",
 		);
@@ -415,31 +616,51 @@ function try_check_composite_event(
 	}
 	const id = state.next_id++;
 
-	// ── The hoist ── (identical discipline to the click desugar: checked as
-	// a closure WOULD BE, so upvalue references record as captures — the
-	// v1 error. `self` and `win` resolve to the hoisted method's params.)
-	const hoisted = new FunctionNode(
-		closure.start,
-		"private",
-		`#up_${node.name}_${id}`,
-		new Type(""),
-		[ref_self_param(host), win_param()],
-		closure.statements,
-	);
-	host.functions.push(hoisted);
-	hoisted.is_closure = true;
-	check_function_node(hoisted, status);
-	const upvalues = hoisted.captures ?? [];
-	hoisted.is_closure = undefined;
-	hoisted.captures = undefined;
-	if (upvalues.length) {
-		return fail(
-			"handler closures see `self` and the dispatch `win` — copy what you need into fields",
+	let method = `#up_${node.name}_${id}`;
+	if (method_ref) {
+		const target_method = host.functions.find((f) => f.name === method_ref.method);
+		const [self_param, win] = target_method?.params ?? [];
+		if (
+			!target_method ||
+			target_method.params.length !== 2 ||
+			!self_param.is_self_param ||
+			win.type.name !== "Window" ||
+			!win.type.is_ref
+		) {
+			return fail(
+				target_method
+					? `'${host.name}.${method_ref.method}' can't handle ${node.name} — a handler method takes (ref self, ref Window win)`
+					: `'${host.name}' has no method '${method_ref.method}'`,
+			);
+		}
+		method = method_ref.method;
+	} else {
+		// ── The hoist ── (identical discipline to the click desugar: checked as
+		// a closure WOULD BE, so upvalue references record as captures — the
+		// v1 error. `self` and `win` resolve to the hoisted method's params.)
+		const hoisted = new FunctionNode(
+			closure.start,
+			"private",
+			method,
+			new Type(""),
+			[ref_self_param(host), win_param()],
+			closure.statements,
 		);
+		host.functions.push(hoisted);
+		hoisted.is_closure = true;
+		check_function_node(hoisted, status);
+		const upvalues = hoisted.captures ?? [];
+		hoisted.is_closure = undefined;
+		hoisted.captures = undefined;
+		if (upvalues.length) {
+			return fail(
+				"handler closures see `self` and the dispatch `win` — copy what you need into fields",
+			);
+		}
 	}
 
 	// ── The dispatch arm ── (registration order; ids arrive per tick.)
-	state.run_handler.statements.push(up_call_arm(host, node.name, id, node.start));
+	state.run_handler.statements.push(up_call_arm(host, method, id, node.start));
 
 	// ── The tick forward ── recorded here, appended to the app's dispatch
 	// pump at finalize (after the forwards and own arms: the tick delivers
@@ -474,14 +695,14 @@ function try_check_composite_event(
  * `if id == N { self.#on_<event>_N(ref win) }` — one arm of the
  * synthesized `run_handler`.
  */
-function up_call_arm(host: StructNode, event: string, id: number, start: number): IfElseNode {
+function up_call_arm(host: StructNode, method: string, id: number, start: number): IfElseNode {
 	const condition = new OperationNode(
 		start,
 		"==",
 		new ValueNode(start, "id", new Type("int")),
 		new ValueNode(start, String(id), new Type("int")),
 	);
-	const dispatch = new AccessFunctionCallNode(start, `#up_${event}_${id}`);
+	const dispatch = new AccessFunctionCallNode(start, method);
 	// `ref win` — the borrowed argument needs the same explicit `ref` a source
 	// call site writes (ref_param_indices marks the keyword positions).
 	dispatch.ref_param_indices = [0];
@@ -578,7 +799,7 @@ export function finalize_handler_hosts(status: CheckStatus): void {
 				win_param(),
 			]);
 			s.functions.push(pump);
-			state = { func: pump, next_index: new Map() };
+			state = { func: pump, next_index: new Map(), slots: new Map() };
 			dispatcher_states.set(s, state);
 			to_check.push(pump);
 		}
@@ -605,7 +826,7 @@ export function finalize_handler_hosts(status: CheckStatus): void {
 				win_param(),
 			]);
 			app.functions.push(pump);
-			state = { func: pump, next_index: new Map() };
+			state = { func: pump, next_index: new Map(), slots: new Map() };
 			dispatcher_states.set(app, state);
 			to_check.push(pump);
 		}
@@ -889,26 +1110,4 @@ function arm_receiver(host: StructNode, fields: string[], start: number): BaseNo
 		receiver = new AccessNode(start, receiver, new AccessFieldNode(start, field));
 	}
 	return receiver;
-}
-
-/**
- * `if <drain>(self.<path>.handle) { self.<hidden>(ref win) }` — one arm of
- * the synthesized dispatcher.
- */
-function arm_dispatch_statement(
-	host: StructNode,
-	fields: string[],
-	drain: string,
-	hidden: string,
-	start: number,
-): IfElseNode {
-	const condition = new AccessFunctionCallNode(start, drain);
-	const condition_call = new AccessNode(start, arm_receiver(host, fields, start), condition);
-	const dispatch = new AccessFunctionCallNode(start, hidden);
-	// `ref win` — the borrowed argument needs the same explicit `ref` a source
-	// call site writes (ref_param_indices marks the keyword positions).
-	dispatch.ref_param_indices = [0];
-	dispatch.params = [new ValueNode(start, "win")];
-	const call = new AccessNode(start, new ValueNode(start, "self", new Type(host.name)), dispatch);
-	return new IfElseNode(start, condition_call, new BranchNode(start, [call]));
 }

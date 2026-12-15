@@ -347,10 +347,13 @@ tracking) and manual loops.
 
 Each is one clear error:
 
-- **Receiver must be a `self`-rooted field path** — `self.add_btn.on_click(...)`:
-  the arm re-evaluates the path at dispatch, so a local receiver
-  (`add_btn.on_click`) has nothing to re-evaluate. Error teaches the field
-  form.
+- **The control must be in a field of the host** — `self.add_btn.on_click(...)`,
+  or a local the same method moves into one (`add_btn.on_click(...)` then
+  `self.add_btn = mv add_btn`): the arm reaches the control through that
+  field at dispatch. Error teaches both forms.
+- **The handler is a method of the host, a closure, or `null`** — a method
+  (`self.add_clicked`) must exist and take `(ref self, ref Window win)`;
+  naming a field, or passing anything else, is an error.
 - **The closure takes no parameters** (v1). The body's context is `self` and
   the dispatch window `win`.
 - **No upvalue captures (v1)** — the hoisted method has no env. A body
@@ -360,6 +363,47 @@ Each is one clear error:
   (transitive) field of one: dispatch reaches hosts through static field
   paths from the run root. A host the root cannot reach is rejected ("handlers
   dispatch from the run root — 'MyPager' is not owned by the app").
+
+### Method handlers and runtime registration
+
+Superseding the "registration site emits no code" rule above for control
+events (2026-12): a handler is named as a method of the host —
+`btn.on_click(self.add_clicked)` — and registration is a runtime call.
+
+- **Why a method, not a stored closure.** A closure stored on the control
+  would have to hold the app: capturing `self` MOVES it, and a captured
+  borrow (`ref self`) would point into the closure's own owner while the run
+  loop holds a second borrow at dispatch. `self.add_clicked` names a method
+  without binding anything; the run loop supplies the receiver at dispatch,
+  exactly as for `frame`. A closure argument is still accepted: its body is
+  hoisted into a hidden method and handled the same way.
+- **The slot.** Per (control field, event) the host gets a hidden `int`
+  field naming the registered handler (0 = none) and a hidden setter. The
+  registration site becomes `self.#set_on_click_add_btn(id)`; the arm reads
+  the slot:
+
+  ```
+  if self._on_click_add_btn_slot != 0 {
+  	if self.add_btn.take_click() {
+  		if self._on_click_add_btn_slot == 1 { self.add_clicked(ref win) }
+  		if self._on_click_add_btn_slot == 2 { self.other(ref win) }
+  	}
+  }
+  ```
+
+  So registration can sit anywhere the host's methods run — `#init`,
+  `start`, inside another handler, in a branch or loop — re-registering
+  replaces the handler, `.on_click(null)` removes it, and an unregistered
+  control's events stay undrained (a `was_clicked` poll still sees them).
+  One handler per control event: the last registration wins.
+
+- **Why `self.<field>` and not any control.** The slot lives on the host and
+  the arm reaches the control through the host's field, so the receiver must
+  be that field (or a local moved into it in the same method). A control
+  handed to another struct is out of reach; widening that would need the
+  owner in the control's type (`Button<Owner>`) or a runtime receiver check.
+- Composite event APIs (Stage 3) take `self.<method>` too; their enrollment
+  was already a runtime call.
 
 ### What retires
 
