@@ -198,11 +198,13 @@ func work = () {
 }
 
 func waits = () {
-	var n = 0
-	while n >= 0 {
-		const t = Thread(work()).start()
-		t.wait()
-		n += 1
+	async {
+		var n = 0
+		while n >= 0 {
+			const t = Thread(work()).start()
+			t.wait()
+			n += 1
+		}
 	}
 }
 
@@ -214,7 +216,7 @@ pub func main = () {
 }
 `;
 		expect(warned_lines(source, UNCANCELLABLE_SLEEP_LOOP_MESSAGE)).toEqual([5]);
-		expect(warned_lines(source)).toEqual([16]);
+		expect(warned_lines(source)).toEqual([17]);
 	});
 
 	test("a call counts by its result type, not its name", () => {

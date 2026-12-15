@@ -31,7 +31,7 @@
  *
  * The static functions configure the shared worker pool that runs every task.
  **/
-pub mv struct Task<T> : Awaitable {
+pub mv struct Task<T> : Awaitable, AsyncScoped {
 	/**
 	 * Runtime handle (internal).
 	 **/

@@ -227,7 +227,10 @@ export function emit_nursery_join_a64(
 	emit_asm(status, `ldp x20, x22, [sp], #16\n`);
 }
 
-let retjoin_counter = 0;
+function next_retjoin(status: BuildStatus): number {
+	status.retjoin_counter = (status.retjoin_counter ?? 0) + 1;
+	return status.retjoin_counter - 1;
+}
 
 /**
  * Emit the join sequence for every nursery the current `return` must route
@@ -244,7 +247,7 @@ export function emit_nursery_joins_on_return_a64(status: BuildStatus): void {
 		for (let i = status.nursery_stack.length - 1; i >= base; i--) {
 			const id = status.nursery_stack[i];
 			emit_asm(status, `// early exit from async block: cancel and join nursery ${id}\n`);
-			emit_nursery_join_a64(status, id, `__nursery_${id}_retjoin${retjoin_counter++}`, true);
+			emit_nursery_join_a64(status, id, `__nursery_${id}_retjoin${next_retjoin(status)}`, true);
 		}
 	}
 	if (status.entry_main_body) emit_daemon_exit_a64(status);
@@ -262,7 +265,7 @@ export function emit_nursery_joins_on_loop_exit_a64(status: BuildStatus): void {
 	for (let i = stack.length - 1; i >= base; i--) {
 		const id = stack[i];
 		emit_asm(status, `// early exit from async block: cancel and join nursery ${id}\n`);
-		emit_nursery_join_a64(status, id, `__nursery_${id}_loopjoin${retjoin_counter++}`, true);
+		emit_nursery_join_a64(status, id, `__nursery_${id}_loopjoin${next_retjoin(status)}`, true);
 	}
 }
 

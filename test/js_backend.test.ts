@@ -1574,8 +1574,10 @@ func work = (out uint64) {
 }
 var thread = Thread(work())
 Console.write("before-start ")
-var task = thread.start()
-Console.write("result=\\{task.result_uint64()} done=\\{task.is_done()} again=\\{task.result_uint64()}\\n")
+async {
+	var task = thread.start()
+	Console.write("result=\\{task.result_uint64()} done=\\{task.is_done()} again=\\{task.result_uint64()}\\n")
+}
 `,
 			"before-start ran result=42 done=true again=0\n",
 		);
@@ -1656,9 +1658,11 @@ func work = (uint64 n, out uint64) {
 func join_it = (Awaitable a) {
 	a.wait()
 }
-var task = Thread(work(21)).start()
-join_it(task)
-Console.write("\\{task.result_uint64()}\\n")
+async {
+	var task = Thread(work(21)).start()
+	join_it(task)
+	Console.write("\\{task.result_uint64()}\\n")
+}
 `,
 			"42\n",
 		);

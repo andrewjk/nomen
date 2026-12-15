@@ -130,4 +130,47 @@ pub func main = () {
 		"42\nplain\n-5\n11 12\n-1 7\n",
 		{ raw: true },
 	);
+
+	batch.test(
+		"a moved list param iterated in an async block, and a generic async body",
+		`import System
+
+func work = (int v, out int) {
+	return v
+}
+
+func start_all = (mv List<int> jobs) {
+	async {
+		for ref j of jobs {
+			Coroutine(work(j)).start()
+		}
+	}
+}
+
+func first<T> = (mv ...Coroutine<T> jobs, out T ! Cancelled) {
+	async {
+		var tasks = List<Task<T>>()
+		for ref j of jobs {
+			tasks.push(j.start())
+		}
+		if tasks.length > 0 {
+			ref w = tasks.at(0)
+			return w.result()!
+		}
+		return Cancelled.cancelled
+	}
+}
+
+pub func main = () {
+	var jobs = List<int>()
+	jobs.push(1)
+	start_all(mv jobs)
+	const v = first(Coroutine(work(4)), Coroutine(work(5))) !! 0
+	Console.write_line("\\{v}")
+}
+`,
+		"async_value_scoped_bodies",
+		"4\n",
+		{ raw: true },
+	);
 });

@@ -99,19 +99,21 @@ func echo_one = (int handle) {
 }
 
 func server_loop = (ref Tcp server, int n) {
-	// Phase R tranche 3: the listener crosses as a ref region borrow (the
-	// class-era alias binding is gone — a mv struct's alias is spelled
-	// ref at the boundary, and the join bounds it).
-	var int i = 0
-	while i < n {
-		var Tcp conn = server.accept() !! return
-		if conn.fd < 0 {
-			return
+	async {
+		// Phase R tranche 3: the listener crosses as a ref region borrow (the
+		// class-era alias binding is gone — a mv struct's alias is spelled
+		// ref at the boundary, and the join bounds it).
+		var int i = 0
+		while i < n {
+			var Tcp conn = server.accept() !! return
+			if conn.fd < 0 {
+				return
+			}
+			var int handle = conn.fd
+			conn.fd = -1        // ownership moves to the handler
+			Coroutine(echo_one(handle)).start()
+			i = i + 1
 		}
-		var int handle = conn.fd
-		conn.fd = -1        // ownership moves to the handler
-		Coroutine(echo_one(handle)).start()
-		i = i + 1
 	}
 }
 

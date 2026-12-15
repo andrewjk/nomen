@@ -4,9 +4,11 @@
  *
  * ```
  * func worker = (out int ! Cancelled) {
- *     var t = Coroutine(compute()).start()
- *     const n = t.result()!
- *     return n * 2
+ *     async {
+ *         var t = Coroutine(compute()).start()
+ *         const n = t.result()!
+ *         return n * 2
+ *     }
  * }
  * ```
  *

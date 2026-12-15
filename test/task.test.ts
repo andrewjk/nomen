@@ -16,9 +16,11 @@ func work = (uint64 arg) {
 	Console.write_line("hello from task")
 }
 
-var t = Thread(work(0)).start()
-t.wait()
-Console.write_line("done")
+async {
+	var t = Thread(work(0)).start()
+	t.wait()
+	Console.write_line("done")
+}
 `,
 		"spawn_and_wait",
 		"hello from task\ndone\n",
@@ -35,8 +37,10 @@ func work = (uint64 arg) {
 	}
 }
 
-var t = Thread(work(42)).start()
-t.wait()
+async {
+	var t = Thread(work(42)).start()
+	t.wait()
+}
 `,
 		"spawn_passes_arg",
 		"got it\n",
@@ -56,10 +60,12 @@ func work_b = (uint64 arg) {
 	Console.write_line("b")
 }
 
-var t1 = Thread(work_a(0)).start()
-t1.wait()
-var t2 = Thread(work_b(0)).start()
-t2.wait()
+async {
+	var t1 = Thread(work_a(0)).start()
+	t1.wait()
+	var t2 = Thread(work_b(0)).start()
+	t2.wait()
+}
 `,
 		"task_two_both_run",
 		"a\nb\n",
@@ -106,18 +112,20 @@ pub struct Runner<T> {
 
 describe("spawn keyword", () => {
 	batch.test(
-		"spawn fires and forgets",
+		"a statement start runs in the background",
 		`
 func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
 
-Thread(bg(0)).start()
+async {
+	Thread(bg(0)).start()
 
-// Crude sleep: spin until the bg task has had a chance to run.
-var int i = 0
-while i < 1000000 {
-	i = i + 1
+	// Crude sleep: spin until the bg task has had a chance to run.
+	var int i = 0
+	while i < 1000000 {
+		i = i + 1
+	}
 }
 `,
 		"spawn_fire_forget",
@@ -131,10 +139,12 @@ func bg = (uint64 arg) {
 	Console.write_line("ok")
 }
 
-Thread(bg(0)).start()
-var int i = 0
-while i < 1000000 {
-	i = i + 1
+async {
+	Thread(bg(0)).start()
+	var int i = 0
+	while i < 1000000 {
+		i = i + 1
+	}
 }
 `,
 		"spawn_with_arg",
@@ -148,9 +158,11 @@ func bg = (uint64 arg) {
 	Console.write_line("from task")
 }
 
-var t = Thread(bg(0)).start()
-t.wait()
-Console.write_line("after wait")
+async {
+	var t = Thread(bg(0)).start()
+	t.wait()
+	Console.write_line("after wait")
+}
 `,
 		"spawn_returns_task",
 		"from task\nafter wait\n",
@@ -161,12 +173,14 @@ Console.write_line("after wait")
 		`
 func compute = (uint64 n) => n + 1
 
-var t = Thread(compute(41)).start()
-var uint64 r = t.result_uint64()
-if r == 42 {
-	Console.write_line("correct")
-} else {
-	Console.write_line("wrong")
+async {
+	var t = Thread(compute(41)).start()
+	var uint64 r = t.result_uint64()
+	if r == 42 {
+		Console.write_line("correct")
+	} else {
+		Console.write_line("wrong")
+	}
 }
 `,
 		"spawn_result_value",
@@ -188,9 +202,11 @@ func long_running = (uint64 arg) {
 	Console.write_line("finished")
 }
 
-var t = Thread(long_running(0)).start()
-t.cancel()
-t.wait()
+async {
+	var t = Thread(long_running(0)).start()
+	t.cancel()
+	t.wait()
+}
 `,
 		"spawn_cancel",
 		"cancelled\n",
@@ -413,13 +429,15 @@ pub func main = () {
 	);
 
 	batch.test(
-		"fire-and-forget tasks are joined at process exit",
+		"a statement start is joined at the block's end",
 		`
 func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
 
-Thread(bg(0)).start()
+async {
+	Thread(bg(0)).start()
+}
 `,
 		"pool_joined_at_exit",
 		"from background\n",
@@ -432,9 +450,11 @@ func bg = (uint64 arg) {
 	Console.write_line("from background")
 }
 
-Thread(bg(0)).start()
-Task.shutdown_pool()
-Console.write_line("after shutdown")
+async {
+	Thread(bg(0)).start()
+	Task.shutdown_pool()
+	Console.write_line("after shutdown")
+}
 `,
 		"pool_explicit_shutdown",
 		"from background\nafter shutdown\n",
@@ -756,9 +776,11 @@ describe("fat string payloads", () => {
 		`
 func greet = (uint64 n) => "hello " + "world"
 
-var t = Thread(greet(0)).start()
-var string s = t.result() !! ""
-Console.write_line(s)
+async {
+	var t = Thread(greet(0)).start()
+	var string s = t.result() !! ""
+	Console.write_line(s)
+}
 `,
 		"spawn_string_result",
 		"hello world\n",
@@ -771,10 +793,12 @@ Console.write_line(s)
 		`
 func greet = (uint64 n) => "hello"
 
-var t = Thread(greet(0)).start()
-var string s = t.result() !! ""
-if s.length == 5 {
-	Console.write_line("literal ok")
+async {
+	var t = Thread(greet(0)).start()
+	var string s = t.result() !! ""
+	if s.length == 5 {
+		Console.write_line("literal ok")
+	}
 }
 `,
 		"spawn_literal_result",
@@ -786,9 +810,11 @@ if s.length == 5 {
 		`
 func greet = (uint64 n) => "hello " + "world"
 
-var t = Thread(greet(0)).start()
-t.wait()
-Console.write_line("done")
+async {
+	var t = Thread(greet(0)).start()
+	t.wait()
+	Console.write_line("done")
+}
 `,
 		"spawn_string_unconsumed",
 		"done\n",
@@ -804,8 +830,10 @@ func shout = (string s) {
 	Console.write_line(s)
 }
 
-var t = Thread(shout("heap " + "arg")).start()
-t.wait()
+async {
+	var t = Thread(shout("heap " + "arg")).start()
+	t.wait()
+}
 `,
 		"spawn_string_arg",
 		"len ok\nheap arg\n",
@@ -835,10 +863,12 @@ async pool {
 		`
 func compute = (uint64 n) => n + 1
 
-var t = Thread(compute(41)).start()
-var uint64 r = t.result() !! 0
-if r == 42 {
-	Console.write_line("scalar ok")
+async {
+	var t = Thread(compute(41)).start()
+	var uint64 r = t.result() !! 0
+	if r == 42 {
+		Console.write_line("scalar ok")
+	}
 }
 `,
 		"spawn_scalar_result",
@@ -1003,8 +1033,10 @@ pub func work = (Sendy s) {
 }
 
 pub func main = () {
-	var Sendy s = Sendy(0)
-	Thread(work(s)).start()
+	async {
+		var Sendy s = Sendy(0)
+		Thread(work(s)).start()
+	}
 }
 `;
 		const parsed = parse_raw(input);
@@ -1024,8 +1056,10 @@ pub func work = (Point p) {
 }
 
 pub func main = () {
-	var Point p = Point(0, 0)
-	Thread(work(p)).start()
+	async {
+		var Point p = Point(0, 0)
+		Thread(work(p)).start()
+	}
 }
 `;
 		const parsed = parse_raw(input);
@@ -1088,11 +1122,13 @@ func compute = (uint64 n, out uint64) {
 	return n + 1
 }
 
-var h = Thread(compute(41)).start()
-var uint64 first = h.result() !! 0
-var uint64 second = h.result() !! 0
-if first == 42 && second == 0 {
-	Console.write_line("consumed once")
+async {
+	var h = Thread(compute(41)).start()
+	var uint64 first = h.result() !! 0
+	var uint64 second = h.result() !! 0
+	if first == 42 && second == 0 {
+		Console.write_line("consumed once")
+	}
 }
 `,
 		"task_result_consumed_twice",
@@ -1109,20 +1145,22 @@ func slow = (uint64 ms, out uint64) {
 	return 42
 }
 
-var Task<uint64> t = Task<uint64>()
-if t.is_done() {
+var Task<uint64> empty = Task<uint64>()
+if empty.is_done() {
 	Console.write_line("empty handle done")
 }
-t = Thread(slow(200)).start()
-var uint64 polls = 0
-while !t.is_done() && polls < 200 {
-	Time.sleep_ms(50)
-	polls += 1
-}
-if t.is_done() {
-	Console.write_line("done: \\{t.result_uint64()}")
-} else {
-	Console.write_line("still running")
+async {
+	var t = Thread(slow(200)).start()
+	var uint64 polls = 0
+	while !t.is_done() && polls < 200 {
+		Time.sleep_ms(50)
+		polls += 1
+	}
+	if t.is_done() {
+		Console.write_line("done: \\{t.result_uint64()}")
+	} else {
+		Console.write_line("still running")
+	}
 }
 `,
 		"task_is_done",

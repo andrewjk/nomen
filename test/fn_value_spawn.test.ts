@@ -23,8 +23,10 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var t = Thread(() => work(21)).start()
-	Console.write_line(t.result_uint64().to_string())
+	async {
+		var t = Thread(() => work(21)).start()
+		Console.write_line(t.result_uint64().to_string())
+	}
 }
 `,
 		"fnval_chained",
@@ -41,9 +43,11 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var int base = 20
-	var t = Thread(() => work(base + 1)).start()
-	Console.write_line(t.result_uint64().to_string())
+	async {
+		var int base = 20
+		var t = Thread(() => work(base + 1)).start()
+		Console.write_line(t.result_uint64().to_string())
+	}
 }
 `,
 		"fnval_capturing",
@@ -60,9 +64,11 @@ pub func main = () {
 		`import System
 
 pub func main = () {
-	var string who = "closure"
-	var t = Thread(() => "hello " + who).start()
-	Console.write_line(t.result() !! "")
+	async {
+		var string who = "closure"
+		var t = Thread(() => "hello " + who).start()
+		Console.write_line(t.result() !! "")
+	}
 }
 `,
 		"fnval_string_ret",
@@ -79,11 +85,13 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var int base = 41
-	var t = Thread(() => work(base))
-	Console.write_line("made")
-	var h = t.start()
-	Console.write_line(h.result_uint64().to_string())
+	async {
+		var int base = 41
+		var t = Thread(() => work(base))
+		Console.write_line("made")
+		var h = t.start()
+		Console.write_line(h.result_uint64().to_string())
+	}
 }
 `,
 		"fnval_store_later",
@@ -100,10 +108,12 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var int base = 41
-	var func (out uint64) job = () => work(base)
-	var t = Thread(job).start()
-	Console.write_line(t.result_uint64().to_string())
+	async {
+		var int base = 41
+		var func (out uint64) job = () => work(base)
+		var t = Thread(job).start()
+		Console.write_line(t.result_uint64().to_string())
+	}
 }
 `,
 		"fnval_local_moved",
@@ -119,10 +129,12 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var int base = 7
-	var func (out uint64) job = () => work(base)
-	var t = Thread(job).start()
-	var u = Thread(job).start()
+	async {
+		var int base = 7
+		var func (out uint64) job = () => work(base)
+		var t = Thread(job).start()
+		var u = Thread(job).start()
+	}
 }
 `;
 		const parsed = parse_raw(input);
@@ -226,9 +238,11 @@ func get_user = (uint64 id, out string) {
 }
 
 pub func main = () {
-	var user_task = Coroutine(() => get_user(1)).start()
-	var string user = user_task.result() !! ""
-	Console.write_line(user)
+	async {
+		var user_task = Coroutine(() => get_user(1)).start()
+		var string user = user_task.result() !! ""
+		Console.write_line(user)
+	}
 }
 `,
 		"fnval_capture_free_string",
@@ -241,8 +255,10 @@ pub func main = () {
 		`import System
 
 pub func main = () {
-	var t = Coroutine(() => "ada").start()
-	Console.write_line(t.result() !! "")
+	async {
+		var t = Coroutine(() => "ada").start()
+		Console.write_line(t.result() !! "")
+	}
 }
 `,
 		"fnval_literal_string",

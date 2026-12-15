@@ -1522,7 +1522,11 @@ expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
 ## Async values, `Task.race`/`Task.all` and scoped tasks (design agreed)
 
-Agreed 2026-12-15; not implemented. Replaces per-mode nursery options and
+Agreed 2026-12-15; implemented 2026-12-16 (SPEC: "async value",
+"AsyncScoped", "The Task Handle"). Left open: `any` (below), and the
+escape check covers assignment, `return` and `detach` only — a task pushed
+into an outer container (`outer_list.push(t)`) or captured by a closure
+that outlives the block isn't caught. Replaces per-mode nursery options and
 library combinators that take unstarted jobs. One construct scopes, times out
 and yields; combinators only combine started tasks.
 

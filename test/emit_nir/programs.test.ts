@@ -485,8 +485,10 @@ func work = (uint64 arg) {
     Console.write_line("worked")
 }
 pub func main = () {
-    var t = Thread(work(3)).start()
-    t.wait()
+	async {
+	    var t = Thread(work(3)).start()
+	    t.wait()
+	}
 }
 `;
 		const parsed = parse_with_imports(source);
@@ -501,12 +503,17 @@ pub func main = () {
 		// NOTE: parse_with_imports wraps the source with a synthetic main stub —
 		// pick the USER main (the one holding the declare).
 		const fn = walk(parsed.root).find(
-			(f) => f.name === "main" && f.statements.some((s: any) => s.node_type === "declare"),
+			(f) => f.name === "main" && f.statements.some((s: any) => s.node_type === "async_block"),
 		);
 		expect(fn).toBeTruthy();
 		const nir = lower_function(fn);
 		expect([...nir.unknown_kinds]).toEqual([]);
-		const decl = nir.body.find((s) => s.kind === "declare");
+		// `.start()` needs an `async` block: the declare is inside its body.
+		const block = nir.body.find((s) => s.kind === "async_block");
+		const decl =
+			block && block.kind === "async_block"
+				? block.body.find((s) => s.kind === "declare")
+				: undefined;
 		// The Thread-form spawn lowers as the standard method_call expr (the
 		// spawn trampoline is emitted from the access annotations at build time).
 		expect(decl && decl.kind === "declare" && decl.decl.init?.kind === "method_call").toBe(true);

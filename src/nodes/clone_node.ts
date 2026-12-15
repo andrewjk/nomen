@@ -4,6 +4,7 @@ import AccessNode from "./AccessNode.ts";
 import AnonStructNode from "./AnonStructNode.ts";
 import ArrayValuesNode from "./ArrayValuesNode.ts";
 import AssignmentNode from "./AssignmentNode.ts";
+import AsyncBlockNode from "./AsyncBlockNode.ts";
 import type BaseNode from "./BaseNode.ts";
 import BitsetNode from "./BitsetNode.ts";
 import BranchNode from "./BranchNode.ts";
@@ -411,6 +412,19 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.index = n.index ? clone_node(n.index) : undefined;
 			c.allocations = n.allocations?.map(clone_node);
 			c.item_is_ref = n.item_is_ref;
+			return c;
+		}
+		case "async_block": {
+			// A generic body's `async` block must be cloned like any other
+			// block: its specialization substitutes types inside it.
+			const n = node as AsyncBlockNode;
+			const c = new AsyncBlockNode(
+				n.start,
+				n.statements.map(clone_node),
+				n.timeout ? clone_node(n.timeout) : undefined,
+			);
+			c.nursery_name = n.nursery_name;
+			c.is_expression = n.is_expression;
 			return c;
 		}
 		case "while": {

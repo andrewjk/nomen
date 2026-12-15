@@ -26,12 +26,14 @@ func leaf = (out int) {
 }
 
 func middle = (Channel<string> log) {
-	const n = Coroutine(leaf()).start().result() !! 0
-	if n < 300 {
-		log.send("leaf stopped early")
-	}
-	if Task.current_cancelled() {
-		log.send("middle cancelled")
+	async {
+		const n = Coroutine(leaf()).start().result() !! 0
+		if n < 300 {
+			log.send("leaf stopped early")
+		}
+		if Task.current_cancelled() {
+			log.send("middle cancelled")
+		}
 	}
 }
 
@@ -106,7 +108,9 @@ func leaf = (out int) {
 }
 
 func branch = (out int) {
-	return Coroutine(leaf()).start().result() !! 0
+	async {
+		return Coroutine(leaf()).start().result() !! 0
+	}
 }
 
 pub func main = () {
@@ -162,9 +166,11 @@ func spin = (int n, out int) {
 import System
 ${spin_decl}
 pub func main = () {
-	var t = Thread(spin(1)).start()
-	t.cancel()
-	t.wait()
+	async {
+		var t = Thread(spin(1)).start()
+		t.cancel()
+		t.wait()
+	}
 }
 `;
 				await expect_report(input, `cancel_watch_thread_${arch}`, arch);
@@ -181,8 +187,10 @@ func outer = (int n) {
 }
 
 pub func main = () {
-	var o = Coroutine(outer(1)).start()
-	o.wait()
+	async {
+		var o = Coroutine(outer(1)).start()
+		o.wait()
+	}
 }
 `;
 				await expect_report(input, `cancel_watch_fiber_${arch}`, arch);
@@ -203,14 +211,16 @@ func polite = (int n, out int) {
 }
 
 pub func main = () {
-	var p = Coroutine(polite(1)).start()
-	p.cancel()
-	p.wait()
-	async(timeout = 20) {
-		Thread(polite(2)).start()
+	async {
+		var p = Coroutine(polite(1)).start()
+		p.cancel()
+		p.wait()
+		async(timeout = 20) {
+			Thread(polite(2)).start()
+		}
+		Time.sleep_ms(400)
+		Console.write_line("stopped")
 	}
-	Time.sleep_ms(400)
-	Console.write_line("stopped")
 }
 `,
 			"cancel_watch_polite",

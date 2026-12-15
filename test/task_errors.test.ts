@@ -32,9 +32,11 @@ describe("fallible tasks", () => {
 import System
 ${fetch_decl}
 func run = (int n, out int ! FetchError, Cancelled) {
-	var t = Coroutine(fetch(n)).start()
-	const r = t.result()!
-	return r
+	async {
+		var t = Coroutine(fetch(n)).start()
+		const r = t.result()!
+		return r
+	}
 }
 
 pub func main = () {
@@ -63,8 +65,10 @@ func save = (int n, out ! SaveError) {
 }
 
 func run = (int n, out ! SaveError, Cancelled) {
-	var t = Thread(save(n)).start()
-	t.result()!
+	async {
+		var t = Thread(save(n)).start()
+		t.result()!
+	}
 }
 
 pub func main = () {
@@ -90,12 +94,14 @@ pub func main = () {
 import System
 ${fetch_decl}
 pub func main = () {
-	var base = 41
-	var t = Thread(() => fetch(base)).start()
-	Console.write_line("\\{t.result() !! 0}")
-	async pool {
-		var u = pool.start(Thread(fetch(0)))
-		Console.write_line("\\{u.result() !! 99}")
+	async {
+		var base = 41
+		var t = Thread(() => fetch(base)).start()
+		Console.write_line("\\{t.result() !! 0}")
+		async pool {
+			var u = pool.start(Thread(fetch(0)))
+			Console.write_line("\\{u.result() !! 99}")
+		}
 	}
 }
 `,
@@ -122,9 +128,11 @@ func pick = (int n, out Color) {
 }
 
 pub func main = () {
-	var t = Thread(pick(1)).start()
-	if (t.result() !! .red) == .green {
-		Console.write_line("green")
+	async {
+		var t = Thread(pick(1)).start()
+		if (t.result() !! .red) == .green {
+			Console.write_line("green")
+		}
 	}
 }
 `,
@@ -153,10 +161,6 @@ func save = (int n, out ! SaveError) {
 		parse_with_imports(save_decl + body).errors.map((e) => e.message);
 
 	test("a statement .start() is an error", () => {
-		expect(errors_of(`pub func main = () {\n\tThread(save(0)).start()\n}`)).toEqual([discarded]);
-	});
-
-	test("a bare start inside an async block is an error", () => {
 		expect(
 			errors_of(`pub func main = () {\n\tasync {\n\t\tCoroutine(save(0)).start()\n\t}\n}`),
 		).toEqual([discarded]);
@@ -177,12 +181,14 @@ func save = (int n, out ! SaveError) {
 	test("keeping the Task, or discarding it deliberately, is fine", () => {
 		expect(
 			errors_of(`pub func main = () {
-	var t = Thread(save(0)).start()
-	try t.result() catch {
-		case .full { Console.write_line("full") }
-		case .cancelled { Console.write_line("cancelled") }
+	async {
+		var t = Thread(save(0)).start()
+		try t.result() catch {
+			case .full { Console.write_line("full") }
+			case .cancelled { Console.write_line("cancelled") }
+		}
+		var _ = Coroutine(save(1)).start()
 	}
-	var _ = Coroutine(save(1)).start()
 }`),
 		).toEqual([]);
 	});
@@ -190,7 +196,7 @@ func save = (int n, out ! SaveError) {
 	test("an infallible task still starts as a statement", () => {
 		expect(
 			errors_of(
-				`func work = (int n) {\n}\n\npub func main = () {\n\tThread(work(0)).start()\n\tCoroutine(work(1)).detach()\n}`,
+				`func work = (int n) {\n}\n\npub func main = () {\n\tasync {\n\t\tThread(work(0)).start()\n\t}\n\tCoroutine(work(1)).detach()\n}`,
 			),
 		).toEqual([]);
 	});
@@ -226,9 +232,11 @@ func calc = (int n, out int ! SaveError) {
 import System
 ${save_decl}
 pub func main = () {
-	var t = Thread(save(0)).start()
-	t.wait()
-	Console.write_line("waited")
+	async {
+		var t = Thread(save(0)).start()
+		t.wait()
+		Console.write_line("waited")
+	}
 }
 `;
 			let failed = false;
@@ -253,19 +261,21 @@ pub func main = () {
 import System
 ${save_decl}
 pub func main = () {
-	var a = Thread(calc(0)).start()
-	const ra = a.result() !! 7
-	Console.write_line("\\{ra}")
-	var _ = Thread(save(0)).start()
-	var c = Coroutine(calc(0)).start()
-	c.discard()
-	c.wait()
-	var d = Thread(calc(5)).start()
-	d.wait()
-	var e = Thread(save(0)).start()
-	e.cancel()
-	e.wait()
-	Console.write_line("done")
+	async {
+		var a = Thread(calc(0)).start()
+		const ra = a.result() !! 7
+		Console.write_line("\\{ra}")
+		var _ = Thread(save(0)).start()
+		var c = Coroutine(calc(0)).start()
+		c.discard()
+		c.wait()
+		var d = Thread(calc(5)).start()
+		d.wait()
+		var e = Thread(save(0)).start()
+		e.cancel()
+		e.wait()
+		Console.write_line("done")
+	}
 }
 `,
 		"task_error_unread_ok",
@@ -294,17 +304,21 @@ func fetch = (int id, out int ! [.missing, .slow]) {
 }
 
 func load = (int id, out int ! Cancelled) {
-	var t = Coroutine(fetch(id)).start()
-	const r = t.result()!
-	return r !! -1
+	async {
+		var t = Coroutine(fetch(id)).start()
+		const r = t.result()!
+		return r !! -1
+	}
 }
 
 func reload = (int id, out int ! Cancelled) {
-	var t = Coroutine(fetch(id)).start()
-	var r = t.result()!
-	var u = Coroutine(fetch(id + 1)).start()
-	r = u.result()!
-	return r !! -1
+	async {
+		var t = Coroutine(fetch(id)).start()
+		var r = t.result()!
+		var u = Coroutine(fetch(id + 1)).start()
+		r = u.result()!
+		return r !! -1
+	}
 }
 
 pub func main = () {
@@ -389,13 +403,15 @@ func make_cell = (int n, out Cell<int>) {
 }
 
 pub func main = () {
-	var t = Thread(make_pair(3)).start()
-	const p = t.result() !! return
-	var u = Thread(() => make_pair(5)).start()
-	const q = u.result() !! return
-	var v = Thread(make_cell(7)).start()
-	const c = v.result() !! return
-	Console.write_line("\\{p.a} \\{p.b} \\{q.a} \\{q.b} \\{c.v}")
+	async {
+		var t = Thread(make_pair(3)).start()
+		const p = t.result() !! return
+		var u = Thread(() => make_pair(5)).start()
+		const q = u.result() !! return
+		var v = Thread(make_cell(7)).start()
+		const c = v.result() !! return
+		Console.write_line("\\{p.a} \\{p.b} \\{q.a} \\{q.b} \\{c.v}")
+	}
 }
 `,
 		"task_struct_result",
@@ -419,10 +435,12 @@ func make_buf = (int n, mv out Buffer<float>) {
 }
 
 pub func main = () {
-	var t = Thread(make_buf(4)).start()
-	const b = t.result() !! return
-	if 0 < b.cap {
-		Console.write_line("\\{b.load_float(0) == 1.5} \\{b.cap}")
+	async {
+		var t = Thread(make_buf(4)).start()
+		const b = t.result() !! return
+		if 0 < b.cap {
+			Console.write_line("\\{b.load_float(0) == 1.5} \\{b.cap}")
+		}
 	}
 }
 `,
@@ -468,11 +486,13 @@ func make_holder = (int v, out Holder) {
 }
 
 pub func main = () {
-	var tb = Thread(make_band(7)).start()
-	const b = tb.result() !! return
-	var th = Thread(make_holder(4)).start()
-	const h = th.result() !! return
-	Console.write_line("\\{b.lo} \\{b.vals.at(3) == 2.5} \\{h.x ?? -1} \\{h.inner?.b ?? -1} \\{h.y}")
+	async {
+		var tb = Thread(make_band(7)).start()
+		const b = tb.result() !! return
+		var th = Thread(make_holder(4)).start()
+		const h = th.result() !! return
+		Console.write_line("\\{b.lo} \\{b.vals.at(3) == 2.5} \\{h.x ?? -1} \\{h.inner?.b ?? -1} \\{h.y}")
+	}
 }
 `,
 		"task_layout_result",

@@ -233,12 +233,14 @@ import System
 func greet = (uint64 n) => "hello " + "from fiber"
 
 pub func main = () {
-	var f = Coroutine(greet(0)).start()
-	var string s = f.result() !! ""
-	if s.length == 16 {
-		Console.write_line("len ok")
+	async {
+		var f = Coroutine(greet(0)).start()
+		var string s = f.result() !! ""
+		if s.length == 16 {
+			Console.write_line("len ok")
+		}
+		Console.write_line(s)
 	}
-	Console.write_line(s)
 }
 `,
 		"fiber_string_result",
@@ -296,7 +298,7 @@ pub func main = () {
 	);
 
 	batch.test(
-		"fire-and-forget fiber runs to completion before process exit",
+		"a cooperative fiber runs at its block's join",
 		`
 import System
 
@@ -305,13 +307,15 @@ func bg = (uint64 arg) {
 }
 
 pub func main = () {
-	Coroutine.set_cooperative(true)
-	Coroutine(bg(0)).start()
-	Console.write_line("after start")
+	async {
+		Coroutine.set_cooperative(true)
+		Coroutine(bg(0)).start()
+		Console.write_line("after start")
+	}
 }
 `,
 		`fiber_fire_forget`,
-		// Cooperative: the fiber runs at the exit drain, after main.
+		// Cooperative: the fiber runs at the block's join, after the write.
 		"after start\nfrom fiber background\n",
 		{ raw: true },
 	);

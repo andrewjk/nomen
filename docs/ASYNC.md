@@ -290,6 +290,13 @@ targets.
   for it inside the block. The block's deadline also cancels its own waits
   (`__nomen_deadline_enter` gives the body a cancel cell that reads as
   cancelled once the deadline passes).
+- **Scoped tasks** — a started `Task` is `AsyncScoped` (a marker trait in
+  `core/System/AsyncScoped.nm`, derived through fields): `.start()` needs an
+  enclosing `async` block (`main` is not implicitly async), and the value can't
+  be assigned to a variable outside the block, returned out of it, or handed
+  to a detached task. The checks are in `check_access_node.ts` (start),
+  `check_assignment_node.ts`, `check_return_node.ts` and `spawn_region.ts`
+  (detach); `is_sendable_type` rejects `AsyncScoped` types.
 - **Nursery escape hatch** — a named `async` block (`async pool { }`) binds a
   `Nursery`-typed variable the caller passes with `ref`;
   `name.start(Thread(fn(args)))` spawns into that nursery. Config rides on

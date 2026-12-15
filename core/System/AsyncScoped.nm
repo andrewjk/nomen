@@ -1,0 +1,10 @@
+// Marker trait for values tied to the `async` block they were made in: a
+// started `Task`, and any struct holding one. See SPEC.md, "AsyncScoped".
+
+/**
+ * A marker trait for values that can't outlive the `async` block they were
+ * made in (a started `Task`, or a struct that holds one). They are never
+ * `Sendable`.
+ **/
+pub trait AsyncScoped {
+}

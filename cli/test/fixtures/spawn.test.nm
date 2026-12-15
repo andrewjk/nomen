@@ -15,11 +15,15 @@ func greet = (out string) {
 }
 
 pub func test_fiber_result = (ref Tester t) {
-	var f = Coroutine(tick()).start()
-	t.expect(f.result_uint64() == 7, "fiber should return 7")
+	async {
+		var f = Coroutine(tick()).start()
+		t.expect(f.result_uint64() == 7, "fiber should return 7")
+	}
 }
 
 pub func test_thread_string = (ref Tester t) {
-	var th = Thread(greet()).start()
-	t.expect((th.result() !! "") == "hi", "thread should return hi")
+	async {
+		var th = Thread(greet()).start()
+		t.expect((th.result() !! "") == "hi", "thread should return hi")
+	}
 }

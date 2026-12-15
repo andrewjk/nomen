@@ -496,6 +496,18 @@ or capturing it in a closure; `.copy()` what you need out.
 ### Tasks and cancellation
 
 `Thread(f(x)).start()` / `Coroutine(f(x)).start()` return a `Task<T>`.
+`.start()` needs an enclosing `async { }` block (`main` isn't implicitly
+async), which waits for its tasks; an early exit or a `timeout` cancels them.
+A task can't leave its block: don't store it in an outer variable or return
+it out of the block. To get one value with a timeout, `let` it from an
+`async` value, which waits for the task:
+
+```nomen
+const page = async(timeout = 500) {
+	let Task.race(Coroutine(from_cache(key)).start(), Coroutine(from_db(key)).start())
+} !! ""   // Task.race: the first to finish wins; Task.all(a, b) waits for both
+```
+
 `t.result()` returns `T ! Cancelled` (a fallible task's errors join
 `Cancelled` in one set), so handle it like any result: `t.result() !! 0`,
 `t.result()!`, or a `match`. `t.cancel()` asks a task to stop; cancellation

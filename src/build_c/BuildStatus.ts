@@ -1407,6 +1407,9 @@ export default interface BuildStatus {
 	 * instead of detaching; build_async_block_node joins them all at exit.
 	 */
 	nursery_stack?: number[];
+	/** Numbers each early-exit join's labels (aarch64), per build: a
+	 *  module-level counter made one compile's output depend on the last. */
+	retjoin_counter?: number;
 	/**
 	 * Per-nursery build metadata keyed by nursery id: the block's race mode
 	 * and whether a deadline slot exists. The return path re-emits a

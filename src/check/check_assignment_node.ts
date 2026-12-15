@@ -60,6 +60,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { hoist_heap_array_literal, is_owned_array_call } from "./utils/hoist_array_temp.ts";
+import is_async_scoped_type from "./utils/is_async_scoped_type.ts";
 import is_place from "./utils/is_place.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
@@ -1051,6 +1052,21 @@ export default function check_assignment_node(
 				new Type("int"),
 			);
 		}
+	}
+	// An `AsyncScoped` value (a started `Task`) belongs to the `async` block
+	// it was made in: that block joins or cancels it, so it can't be kept in
+	// a variable that outlives the block.
+	const scope_depth = status.nursery_scope_depths?.at(-1);
+	if (
+		scope_depth !== undefined &&
+		(left_value.decl_depth ?? 0) < scope_depth &&
+		is_async_scoped_type(type_from_value_node(assign.right_value, status).name, status)
+	) {
+		add_error(
+			status,
+			`'${left_value.name}' outlives the 'async' block this task belongs to — the block waits for its tasks; read the result inside it, or 'let' it from an async value`,
+			assign.right_value.start,
+		);
 	}
 
 	// Update is_null based on the RHS value

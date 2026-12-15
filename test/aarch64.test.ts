@@ -2187,15 +2187,17 @@ func work = (out string) {
 }
 
 pub func main = (Init init) {
-	var Task<string> t = Task<string>()
-	var bool go = true
-	while go {
-		if go {
-			t = Coroutine(work()).start()
-			go = false
+	async {
+		var Task<string> t = Task<string>()
+		var bool go = true
+		while go {
+			if go {
+				t = Coroutine(work()).start()
+				go = false
+			}
 		}
+		Console.write_line("done")
 	}
-	Console.write_line("done")
 }
 `,
 		"generic_displaced_destroy_nested_scope",

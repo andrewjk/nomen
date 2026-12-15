@@ -4121,6 +4121,12 @@ function substitute_node_types(
 			substitute_body_types(n.statements, substitution);
 			break;
 		}
+		case "async_block": {
+			const n = node as import("../nodes/AsyncBlockNode.ts").default;
+			if (n.timeout) substitute_node_types(n.timeout, substitution);
+			substitute_body_types(n.statements, substitution);
+			break;
+		}
 		case "value": {
 			// ValueNode.type carries the resolved type from checking (e.g. `T`
 			// for a generic param use). The builder reads it directly to decide

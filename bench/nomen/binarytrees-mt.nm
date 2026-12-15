@@ -74,17 +74,19 @@ pub func main = (Init init) {
 
 	// Every depth is an independent task (each does about the same work:
 	// 2^(max+min) nodes); results print in depth order.
-	var tasks = List<Task<int>>()
-	var int depth = min_depth
-	while depth <= max_depth; depth += 2 {
-		tasks.push(Thread(depth_check(depth, 1 << (max_depth - depth + min_depth))).start())
-	}
-	depth = min_depth
-	var t = 0
-	while t < tasks.length; t += 1 {
-		const int iterations = 1 << (max_depth - depth + min_depth)
-		Console.write("\{iterations}\t trees of depth \{depth}\t check: \{tasks.at(t).result() !! 0}\n")
-		depth = depth + 2
+	async {
+		var tasks = List<Task<int>>()
+		var int depth = min_depth
+		while depth <= max_depth; depth += 2 {
+			tasks.push(Thread(depth_check(depth, 1 << (max_depth - depth + min_depth))).start())
+		}
+		depth = min_depth
+		var t = 0
+		while t < tasks.length; t += 1 {
+			const int iterations = 1 << (max_depth - depth + min_depth)
+			Console.write("\{iterations}\t trees of depth \{depth}\t check: \{tasks.at(t).result() !! 0}\n")
+			depth = depth + 2
+		}
 	}
 
 	Console.write("long lived tree of depth \{max_depth}\t check: \{check_tree(mv long_lived_tree)}\n")

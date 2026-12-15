@@ -5773,16 +5773,20 @@ generic — `Thread(...).start()` infers the type parameter from the function's
 return type:
 
 ```
-var t = Thread(compute(42)).start()
-const r = t.result() !! 0
+async {
+    var t = Thread(compute(42)).start()
+    const r = t.result() !! 0
+}
 ```
 
 `wait()` blocks the caller until the task finishes. Idempotent — calling twice
 is safe. No-op if the task was never spawned or already joined.
 
 ```
-var t = Thread(compute(42)).start()
-t.wait()
+async {
+    var t = Thread(compute(42)).start()
+    t.wait()
+}
 ```
 
 `is_done()` is the non-blocking poll: it returns whether the task has
@@ -6387,18 +6391,22 @@ Console.write_line("\{counter.load()}")
 
 `Thread(fn(args))` constructs a deferred call: the arguments are evaluated
 eagerly and packed into the task. `.start()` runs it on a separate thread. It
-can be used as a statement (fire-and-forget) or an expression (capture the
-resulting `Task`):
+can be used as a statement (the block waits for it) or an expression (capture
+the resulting `Task`). A task belongs to the `async` block it starts in (see
+[AsyncScoped](#asyncscoped)), so `.start()` needs one — `main` is not
+implicitly async:
 
 ```
 func bg = (uint64 arg) {
     Console.write_line("from task")
 }
 
-Thread(bg(0)).start()                 // statement form
+async {
+    Thread(bg(0)).start()             // statement form
 
-var t = Thread(bg(0)).start()         // expression form
-t.wait()
+    var t = Thread(bg(0)).start()     // expression form
+    t.wait()
+}
 ```
 
 The construction is a **special form keyed on the type's `#spawn` member** —
@@ -6424,7 +6432,9 @@ the arguments are bound at construction, the call happens at `start()`:
 ```
 var job = Thread(bg(0))
 // ...anything may happen here...
-job.start()
+async {
+    job.start()
+}
 ```
 
 A construction can also take a zero-argument FUNCTION VALUE — a lambda whose
@@ -6436,8 +6446,10 @@ afterwards is a use-after-move error. `.detach()` and a nursery's
 
 ```
 var uint64 base = 20
-var t = Thread(() => bg(base)).start()
-t.wait()
+async {
+    var t = Thread(() => bg(base)).start()
+    t.wait()
+}
 ```
 
 **Must-start**: a `Thread` (or `Coroutine`) value that is destroyed without ever
@@ -6445,11 +6457,10 @@ being started is a programming error — its `#destroy` reports it and aborts.
 Every construction must reach `.start()`, `.detach()`, or a nursery's
 `.start(...)`.
 
-The `start()` call yields a `Task` handle. The handle is usable whether or not
-the spawn happened inside a nursery: waiting is idempotent (join-once), and
-the nursery's implicit join at block exit shares the same underlying future.
-So a Task captured inside an `async` block can be waited on explicitly, and
-the nursery's join at block exit simply observes the task is already done:
+The `start()` call yields a `Task` handle. Waiting is idempotent (join-once),
+and the nursery's implicit join at block exit shares the same underlying
+future. So a Task can be waited on explicitly, and the nursery's join at
+block exit simply observes the task is already done:
 
 ```
 async {
@@ -6497,9 +6508,11 @@ func compute = (uint64 n, out uint64) {
 }
 
 pub func main = () {
-    var f = Coroutine(compute(41)).start()
-    const r = f.result() !! 0        // parks, not blocks
-    Console.write_line("\{r}")
+    async {
+        var f = Coroutine(compute(41)).start()
+        const r = f.result() !! 0    // parks, not blocks
+        Console.write_line("\{r}")
+    }
 }
 ```
 
@@ -6536,7 +6549,7 @@ both coroutines before `main` continues.
 
 `Coroutine.set_cooperative(true)` (before the first coroutine spawn) runs coroutines on
 the calling thread and never starts worker threads: coroutines execute when the
-main thread would block on a task (or at process exit). This is the
+main thread would block on a task (an `async` block's join is one). This is the
 single-threaded/bare-metal mode; a coroutine parked on an event only another
 thread could fire will never resume:
 
@@ -6549,8 +6562,10 @@ func background = (uint64 n) {
 
 pub func main = () {
     Coroutine.set_cooperative(true)
-    Coroutine(background(0)).start()
-    // runs at the next would-block wait, or at process exit
+    async {
+        Coroutine(background(0)).start()
+        // runs at the block's join, the next would-block wait
+    }
 }
 ```
 
@@ -6672,8 +6687,8 @@ async pool {
 
 `name.start(Thread(fn(args)))` spawns `fn(args)` into the referenced nursery —
 the same `Thread(...)` construction a bare spawn takes. The arguments must be
-`Sendable`, exactly like a direct spawn. It may be used as a statement
-(fire-and-forget) or as an expression yielding a `Task<T>`:
+`Sendable`, exactly like a direct spawn. It may be used as a statement (the
+nursery waits for it) or as an expression yielding a `Task<T>`:
 
 ```
 func compute = (uint64 n) => n + 1
@@ -6715,6 +6730,37 @@ nursery-local values).
 
 An unnamed `async { }` block supports only lexical `Thread(...).start()`
 (no escape hatch) — naming the nursery is what makes it referenceable.
+
+### AsyncScoped
+
+A started `Task` belongs to the `async` block it was started in: the block
+waits for it, or cancels it on an early exit or a timeout. `AsyncScoped` is
+the marker trait for such values. `Task<T>` declares it, a struct with an
+`AsyncScoped` field is `AsyncScoped` too, and user types may opt in with
+`: AsyncScoped`. An `AsyncScoped` value can't outlive its block:
+
+- `.start()` needs an enclosing `async` block, or a passed nursery
+  (`pool.start(...)`). `main` is not implicitly async. `.detach()` is the only
+  launch outside one, and it returns nothing.
+- It can't be assigned to a variable declared outside the block, or returned
+  out of it. A function may return one that started in its caller's block,
+  as `pool.start(...)` and `Task.race` do.
+- It is never `Sendable`, and a detached task can't take one, even with `mv`.
+- `let` of a task in an `async` value waits for it and yields its result.
+
+```
+func compute = (uint64 n, out uint64) {
+    return n + 1
+}
+
+pub func main = () {
+    var Task<uint64>? kept = null
+    async {
+        var t = Thread(compute(1)).start()
+        kept = mv t        // Error: 'kept' outlives the 'async' block
+    }
+}
+```
 
 ### The Task Handle
 
@@ -6813,9 +6859,11 @@ func long_running = (uint64 arg) {
     }
 }
 
-var t = Thread(long_running(0)).start()
-t.cancel()
-t.wait()
+async {
+    var t = Thread(long_running(0)).start()
+    t.cancel()
+    t.wait()
+}
 ```
 
 The compiler warns about a `while` loop that can run in a task — a spawned
@@ -6864,8 +6912,10 @@ func fetch = (int id, out int ! FetchError) {
 }
 
 func load = (int id, out int ! FetchError, Cancelled) {
-    var t = Coroutine(fetch(id)).start()
-    return t.result()!
+    async {
+        var t = Coroutine(fetch(id)).start()
+        return t.result()!
+    }
 }
 ```
 
@@ -6886,8 +6936,10 @@ func save = (int n, out ! SaveError) {
 }
 
 pub func main = () {
-    Thread(save(0)).start()               // Error: the task's result is discarded
-    var _ = Thread(save(1)).start()       // deliberate discard
+    async {
+        Thread(save(0)).start()           // Error: the task's result is discarded
+        var _ = Thread(save(1)).start()   // deliberate discard
+    }
 }
 ```
 
@@ -6910,8 +6962,8 @@ Task.set_pool_size(8)  // must be called before the first Thread(...).start()
 
 The pool shuts down automatically at process exit: every queued task is
 drained and joined before the process exits. `Task.shutdown_pool()` does
-this explicitly — after it returns every outstanding fire-and-forget task
-has completed. The pool re-initializes on the next spawn.
+this explicitly — after it returns every task queued on the pool has
+completed. The pool re-initializes on the next spawn.
 
 ## Calling Conventions
 

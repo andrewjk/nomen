@@ -21,8 +21,10 @@ pub func work = (Point p) {
 }
 
 pub func main = () {
-	var p = Point(0, 0)
-	Thread(work(p)).start()
+	async {
+		var p = Point(0, 0)
+		Thread(work(p)).start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -38,8 +40,10 @@ pub func work = (SafeCounter c) {
 }
 
 pub func main = () {
-	var c = SafeCounter()
-	Thread(work(c)).start()
+	async {
+		var c = SafeCounter()
+		Thread(work(c)).start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -56,8 +60,10 @@ func bg = (uint64 arg) {
 }
 
 pub func main = () {
-	var job = Thread(bg(0))
-	job.start()
+	async {
+		var job = Thread(bg(0))
+		job.start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -71,22 +77,26 @@ func bg = (uint64 arg) {
 }
 
 pub func main = () {
-	var uint64 base = 20
-	var t = Thread(() => bg(base)).start()
-	t.wait()
+	async {
+		var uint64 base = 20
+		var t = Thread(() => bg(base)).start()
+		t.wait()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
 		});
 
-		test("spawn as statement (fire-and-forget)", () => {
+		test("spawn as statement (the block waits)", () => {
 			const input = `
 func bg = (uint64 arg) {
 	Console.write_line("from task")
 }
 
 pub func main = () {
-	Thread(bg(0)).start()
+	async {
+		Thread(bg(0)).start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -99,8 +109,10 @@ func bg = (uint64 arg) {
 }
 
 pub func main = () {
-	var t = Thread(bg(0)).start()
-	t.wait()
+	async {
+		var t = Thread(bg(0)).start()
+		t.wait()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -116,8 +128,10 @@ func work = (Packet p) {
 }
 
 pub func main = () {
-	var p = Packet()
-	Thread(work(p)).start()
+	async {
+		var p = Packet()
+		Thread(work(p)).start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -272,6 +286,126 @@ pub func main = () {
 		});
 	});
 
+	describe("spec: concurrency - AsyncScoped", () => {
+		const messages = (input: string) => {
+			try {
+				return compile_module(input).map((e) => e.message);
+			} catch (e) {
+				return [(e as Error).message];
+			}
+		};
+
+		test(".start() needs an enclosing async block", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+pub func main = () {
+	var t = Thread(compute(1)).start()
+}
+`;
+			expect(messages(input).join("\n")).toContain("'.start()' needs an enclosing 'async' block");
+		});
+
+		test("a task can't be kept in a variable outside its block", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+pub func main = () {
+	var Task<uint64>? kept = null
+	async {
+		var t = Thread(compute(1)).start()
+		kept = mv t
+	}
+}
+`;
+			expect(messages(input).join("\n")).toContain(
+				"'kept' outlives the 'async' block this task belongs to",
+			);
+		});
+
+		test("a task can't be returned out of its block", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func leak = (out Task<uint64>) {
+	async {
+		var t = Thread(compute(1)).start()
+		return t
+	}
+}
+`;
+			expect(messages(input).join("\n")).toContain(
+				"This task can't be returned out of the 'async' block it belongs to",
+			);
+		});
+
+		test("a function may return a task to its caller's block", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func begin = (ref Nursery pool, out Task<uint64>) {
+	return pool.start(Thread(compute(1)))
+}
+
+pub func main = () {
+	async pool {
+		var t = begin(ref pool)
+		Console.write_line("\\{t.result() !! 0}")
+	}
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("a detached task can't take a task", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func watch = (mv Task<uint64> t) {
+}
+
+pub func main = () {
+	async {
+		var t = Thread(compute(1)).start()
+		Thread(watch(mv t)).detach()
+	}
+}
+`;
+			expect(messages(input).join("\n")).toContain("a detached task can't take a Task");
+		});
+
+		test("a struct holding a task is AsyncScoped", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+mv struct Job {
+	mv Task<uint64> t
+}
+
+pub func main = () {
+	var Job? kept = null
+	async {
+		var j = Job(Thread(compute(1)).start())
+		kept = mv j
+	}
+}
+`;
+			expect(messages(input).join("\n")).toContain("'kept' outlives the 'async' block");
+		});
+	});
+
 	describe("spec: concurrency - Task.all", () => {
 		test("Task.all settles both tasks", () => {
 			const input = `
@@ -395,7 +529,7 @@ pub func main = () {
 			expect(errors.some((e) => e.message.includes("not Sendable"))).toBe(true);
 		});
 
-		test("a moved mv struct crosses outside a nursery", () => {
+		test("a moved mv struct crosses into a task", () => {
 			const input = `
 mv struct Counter {
 	var count = 0
@@ -405,8 +539,10 @@ func work = (mv Counter c) {
 }
 
 pub func main = () {
-	var c = Counter()
-	Thread(work(mv c)).start()
+	async {
+		var c = Counter()
+		Thread(work(mv c)).start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -419,10 +555,12 @@ pub func main = () {
 func compute = (uint64 n) => n + 1
 
 pub func main = () {
-	var t = Thread(compute(41)).start()
-	t.wait()
-	const r = t.result() !! 0
-	Console.write_line("\\{r}")
+	async {
+		var t = Thread(compute(41)).start()
+		t.wait()
+		const r = t.result() !! 0
+		Console.write_line("\\{r}")
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -433,9 +571,11 @@ pub func main = () {
 func compute = (uint64 n) => n + 1
 
 pub func main = () {
-	var t = Thread(compute(41)).start()
-	const r = t.result_uint64()
-	Console.write_line("\\{r}")
+	async {
+		var t = Thread(compute(41)).start()
+		const r = t.result_uint64()
+		Console.write_line("\\{r}")
+	}
 }
 `;
 			expect(() => compile_module(input)).toThrow(
@@ -482,9 +622,11 @@ func long_running = (uint64 arg) {
 }
 
 pub func main = () {
-	var t = Thread(long_running(0)).start()
-	t.cancel()
-	t.wait()
+	async {
+		var t = Thread(long_running(0)).start()
+		t.cancel()
+		t.wait()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -506,8 +648,10 @@ func fetch = (int id, out int ! FetchError) {
 }
 
 func load = (int id, out int ! FetchError, Cancelled) {
-	var t = Coroutine(fetch(id)).start()
-	return t.result()!
+	async {
+		var t = Coroutine(fetch(id)).start()
+		return t.result()!
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -526,8 +670,10 @@ func save = (int n, out ! SaveError) {
 }
 
 pub func main = () {
-	Thread(save(0)).start()
-	var _ = Thread(save(1)).start()
+	async {
+		Thread(save(0)).start()
+		var _ = Thread(save(1)).start()
+	}
 }
 `;
 			expect(compile_module(input).map((e) => e.message)).toEqual([
@@ -891,9 +1037,11 @@ func compute = (uint64 n, out uint64) {
 }
 
 pub func main = () {
-	var f = Coroutine(compute(41)).start()
-	const r = f.result() !! 0
-	Console.write_line("\\{r}")
+	async {
+		var f = Coroutine(compute(41)).start()
+		const r = f.result() !! 0
+		Console.write_line("\\{r}")
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);
@@ -931,8 +1079,10 @@ func background = (uint64 n) {
 }
 
 pub func main = () {
-	Coroutine.set_cooperative(true)
-	Coroutine(background(0)).start()
+	async {
+		Coroutine.set_cooperative(true)
+		Coroutine(background(0)).start()
+	}
 }
 `;
 			expect(compile_module(input)).toEqual([]);

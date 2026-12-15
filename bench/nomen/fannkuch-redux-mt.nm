@@ -42,28 +42,30 @@ func run = (int n: n >= 1 && n <= 15) {
 	var chunk_size = (fact_n + nchunks - 1) / nchunks
 	chunk_size += chunk_size % 2
 
-	var tasks = List<Task<ChunkResult>>()
-	var idx_min = 0
-	while idx_min < fact_n; idx_min += chunk_size {
-		var idx_max = idx_min + chunk_size
-		if idx_max > fact_n {
-			idx_max = fact_n
+	async {
+		var tasks = List<Task<ChunkResult>>()
+		var idx_min = 0
+		while idx_min < fact_n; idx_min += chunk_size {
+			var idx_max = idx_min + chunk_size
+			if idx_max > fact_n {
+				idx_max = fact_n
+			}
+			tasks.push(Thread(chunk(n, idx_min, idx_max)).start())
 		}
-		tasks.push(Thread(chunk(n, idx_min, idx_max)).start())
-	}
 
-	var check_sum = 0
-	var max_flips = 0
-	var t = 0
-	while t < tasks.length; t += 1 {
-		const r = tasks.at(t).result() !! return
-		check_sum = check_sum + r.check_sum
-		if r.max_flips > max_flips {
-			max_flips = r.max_flips
+		var check_sum = 0
+		var max_flips = 0
+		var t = 0
+		while t < tasks.length; t += 1 {
+			const r = tasks.at(t).result() !! return
+			check_sum = check_sum + r.check_sum
+			if r.max_flips > max_flips {
+				max_flips = r.max_flips
+			}
 		}
+		Console.write("\{check_sum}\n")
+		Console.write("Pfannkuchen(\{n}) = \{max_flips}\n")
 	}
-	Console.write("\{check_sum}\n")
-	Console.write("Pfannkuchen(\{n}) = \{max_flips}\n")
 }
 
 func chunk = (int n: n >= 1 && n <= 15, int idx_min, int idx_max, out ChunkResult) {

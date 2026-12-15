@@ -787,8 +787,10 @@ func work = (uint64 arg) {
     Console.write_line("worked")
 }
 pub func main = () {
-    var t = Thread(work(3)).start()
-    t.wait()
+	async {
+	    var t = Thread(work(3)).start()
+	    t.wait()
+	}
 }
 `);
 });

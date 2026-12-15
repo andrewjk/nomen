@@ -34,9 +34,11 @@ func join_it = (Awaitable a) {
 }
 
 pub func main = () {
-	var t = Thread(work(21)).start()
-	join_it(t)
-	Console.write_line(t.result_uint64().to_string())
+	async {
+		var t = Thread(work(21)).start()
+		join_it(t)
+		Console.write_line(t.result_uint64().to_string())
+	}
 }
 `,
 		"awaitable_dispatch",
@@ -57,10 +59,12 @@ func join_it = (Awaitable a) {
 }
 
 pub func main = () {
-	var f = Coroutine(work(41))
-	var h = f.start()
-	join_it(h)
-	Console.write_line(h.result_uint64().to_string())
+	async {
+		var f = Coroutine(work(41))
+		var h = f.start()
+		join_it(h)
+		Console.write_line(h.result_uint64().to_string())
+	}
 }
 `,
 		"awaitable_fiber",
@@ -100,9 +104,11 @@ func join_it = (Awaitable a) {
 }
 
 pub func main = () {
-	var t = Thread(work(21)).start()
-	join_it(t)
-	Console.write_line((t.result() !! 0).to_string())
+	async {
+		var t = Thread(work(21)).start()
+		join_it(t)
+		Console.write_line((t.result() !! 0).to_string())
+	}
 }
 `;
 		expect(compile_module(input)).toEqual([]);

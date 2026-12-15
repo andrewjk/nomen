@@ -592,10 +592,12 @@ func shout = (string msg) {
 }
 
 pub func main = () {
-	var string s = "original"
-	var t = Thread(shout(s)).start()
-	s = "changed" // frees the old buffer; the env's copy must not care
-	t.wait()
+	async {
+		var string s = "original"
+		var t = Thread(shout(s)).start()
+		s = "changed" // frees the old buffer; the env's copy must not care
+		t.wait()
+	}
 }
 `,
 			"spawn_env_string",

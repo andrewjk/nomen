@@ -6,6 +6,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import is_async_scoped_type from "./is_async_scoped_type.ts";
 import is_sendable_type from "./is_sendable_type.ts";
 import { is_owning_struct_type } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -257,6 +258,16 @@ export function enforce_detach_owns_captures(ctor: FunctionCallNode, status: Che
 		let arg_type: Type = type_from_value_node(param, status);
 		const stamped = (param as unknown as { type?: Type }).type;
 		if (!arg_type.name && stamped?.name) arg_type = stamped;
+		// An `AsyncScoped` value (a started `Task`) belongs to its `async`
+		// block, which a daemon outlives — not even `mv` can hand it over.
+		if (is_async_scoped_type(arg_type.name, status)) {
+			add_error(
+				status,
+				`a detached task can't take a ${arg_type.name} — it belongs to the 'async' block it was started in, which a detached task outlives`,
+				param.start,
+			);
+			continue;
+		}
 		if (callee_params?.[i]?.is_moved) continue;
 		if (!is_shared_reference_type(arg_type.name, status)) continue;
 		// A process-lifetime global is a sound share for a daemon.

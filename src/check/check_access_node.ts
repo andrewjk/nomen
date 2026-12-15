@@ -998,6 +998,25 @@ export function check_access_function_node(
 		return false;
 	}
 
+	// A started task is `AsyncScoped`: it belongs to the `async` block it
+	// starts in, which joins it (or cancels it on an early exit). Outside
+	// one there is no block to own it, so `.start()` needs an enclosing
+	// `async` (or a passed `Nursery`: `pool.start(...)`, above). `main` is
+	// not implicitly async. Library code (the combinators that start a task
+	// in their caller's block, `detach`) is trusted.
+	if (
+		node.name === "start" &&
+		(status.nursery_depth ?? 0) === 0 &&
+		!status.current_function?.is_library &&
+		status.structs.find((st) => st.name === target_type.name)?.traits.includes("Spawnable")
+	) {
+		add_error(
+			status,
+			"'.start()' needs an enclosing 'async' block, which waits for the task — wrap it in 'async { ... }', take a 'ref Nursery pool' and call 'pool.start(...)', or use '.detach()' for a task nothing waits for",
+			node.start,
+		);
+	}
+
 	// Thread.start / Thread.detach / Coroutine.start resolve as ordinary methods
 	// on the library spawnables below. The detach capture rule ran at the top
 	// (before the receiver hoists hide the ctor node).

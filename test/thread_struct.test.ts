@@ -22,8 +22,10 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var t = Thread(work(21)).start()
-	Console.write_line(t.result_uint64().to_string())
+	async {
+		var t = Thread(work(21)).start()
+		Console.write_line(t.result_uint64().to_string())
+	}
 }
 `,
 		"thread_struct_chained",
@@ -40,10 +42,12 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var t = Thread(work(41))
-	Console.write_line("made")
-	var h = t.start()
-	Console.write_line(h.result_uint64().to_string())
+	async {
+		var t = Thread(work(41))
+		Console.write_line("made")
+		var h = t.start()
+		Console.write_line(h.result_uint64().to_string())
+	}
 }
 `,
 		"thread_struct_store_later",
@@ -61,9 +65,11 @@ func step = (out uint64) {
 }
 
 pub func main = () {
-	var f = Coroutine(step())
-	var h = f.start()
-	Console.write_line((h.result() !! 0).to_string())
+	async {
+		var f = Coroutine(step())
+		var h = f.start()
+		Console.write_line((h.result() !! 0).to_string())
+	}
 }
 `,
 		"thread_struct_fiber_store",
@@ -142,10 +148,12 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var t = Thread(work(1))
-	var h = t.start()
-	Console.write_line("started")
-	t.start()
+	async {
+		var t = Thread(work(1))
+		var h = t.start()
+		Console.write_line("started")
+		t.start()
+	}
 }
 `;
 		let failed = false;
@@ -170,10 +178,12 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var t = Thread(work(1))
-	t.start()
-	Console.write_line("started")
-	t.detach()
+	async {
+		var t = Thread(work(1))
+		t.start()
+		Console.write_line("started")
+		t.detach()
+	}
 }
 `;
 		let failed = false;
@@ -198,10 +208,12 @@ func work = (int n, out uint64) {
 }
 
 pub func main = () {
-	var f = Coroutine(work(1))
-	var h = f.start()
-	Console.write_line("started")
-	f.start()
+	async {
+		var f = Coroutine(work(1))
+		var h = f.start()
+		Console.write_line("started")
+		f.start()
+	}
 }
 `;
 		let failed = false;

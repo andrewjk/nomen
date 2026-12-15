@@ -435,7 +435,9 @@ import System
 
 func work = (uint64 arg) {}
 pub func spawn_facts = (uint64 n) {
-    var t = Thread(work(n)).start()
+	async {
+	    var t = Thread(work(n)).start()
+	}
 }
 `,
 		"spawn_facts",

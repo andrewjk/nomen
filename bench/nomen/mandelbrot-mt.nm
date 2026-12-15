@@ -127,19 +127,21 @@ pub func main = (Init init) {
 	// 64 row bands (like the Go/Rust/Zig -mt versions), each a task.
 	const nbands = 64
 	const int band_rows = (size + nbands - 1) / nbands
-	var tasks = List<Task<int>>()
-	var y0 = 0
-	while y0 < size; y0 += band_rows {
-		var y1 = y0 + band_rows
-		if y1 > size {
-			y1 = size
+	async {
+		var tasks = List<Task<int>>()
+		var y0 = 0
+		while y0 < size; y0 += band_rows {
+			var y1 = y0 + band_rows
+			if y1 > size {
+				y1 = size
+			}
+			tasks.push(Thread(band(size, y0, y1)).start())
 		}
-		tasks.push(Thread(band(size, y0, y1)).start())
+		var checksum = 0
+		var t = 0
+		while t < tasks.length; t += 1 {
+			checksum = checksum + (tasks.at(t).result() !! 0)
+		}
+		Console.write("checksum \{checksum}\n")
 	}
-	var checksum = 0
-	var t = 0
-	while t < tasks.length; t += 1 {
-		checksum = checksum + (tasks.at(t).result() !! 0)
-	}
-	Console.write("checksum \{checksum}\n")
 }

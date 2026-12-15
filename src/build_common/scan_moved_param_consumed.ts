@@ -79,12 +79,16 @@ function scan_body(
 				if (refs_name(p, name) && !is_ref_arg(node, i)) consumed = true;
 			});
 		}
-		if (node.node_type === "spawn" || node.node_type === "async_block") {
-			// A spawned/async closure may outlive this body — any capture of
-			// the tracked value transfers ownership beyond the epilogue.
+		if (node.node_type === "spawn") {
+			// A spawned closure may outlive this body — any capture of the
+			// tracked value transfers ownership beyond the epilogue.
 			if (subtree_references(n, name)) consumed = true;
 			return;
 		}
+		// An `async` block's body runs inline and joins its tasks before the
+		// block (and so the epilogue) is left: it is scanned like any other
+		// block. A task given the value takes it through its construction's
+		// call arguments, which the `func_call` rule above already counts.
 		if (node.node_type === "func") {
 			// A lambda captures values from this body into its closure env
 			// (CLOSURE.md). A mv param captured by a closure transfers

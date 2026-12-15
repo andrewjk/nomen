@@ -58,8 +58,10 @@ func tick = (out uint64) {
 }
 
 pub func main = () {
-	var t = Coroutine(tick()).start()
-	Console.write_line(t.result_uint64().to_string())
+	async {
+		var t = Coroutine(tick()).start()
+		Console.write_line(t.result_uint64().to_string())
+	}
 }
 `,
 			"zeroarg_plain",
@@ -156,11 +158,13 @@ pub func main = () {
 		var g = Coroutine(() => shout("g")).start()
 		Console.write_line(g.result() !! "")
 	}
-	var esc = Thread(num(50)).start()
 	async {
-		Thread(shout("h")).start()
+		var esc = Thread(num(50)).start()
+		async {
+			Thread(shout("h")).start()
+		}
+		Console.write_line(esc.result_uint64().to_string())
 	}
-	Console.write_line(esc.result_uint64().to_string())
 	Console.write_line("end")
 }
 `,

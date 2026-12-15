@@ -41,10 +41,12 @@ func slow = (out int) {
 }
 
 func waiter = () {
-	var t = Thread(slow()).start()
-	match t.result() {
-		case .ok(v) -> Console.write_line("ok \\{v}")
-		case .fail(e) -> Console.write_line("cancelled")
+	async {
+		var t = Thread(slow()).start()
+		match t.result() {
+			case .ok(v) -> Console.write_line("ok \\{v}")
+			case .fail(e) -> Console.write_line("cancelled")
+		}
 	}
 }
 
@@ -94,18 +96,22 @@ pub func main = () {
 import System
 ${fetch_decl}
 func load = (int n, out int ! FetchError, Cancelled) {
-	var t = Coroutine(fetch(n)).start()
-	return t.result()!
+	async {
+		var t = Coroutine(fetch(n)).start()
+		return t.result()!
+	}
 }
 
 func show = (int n) {
-	var t = Thread(fetch(n)).start()
-	match t.result() {
-		case .ok(v) -> Console.write_line("ok \\{v}")
-		case .fail(e) {
-			match e {
-				case .FetchError(f) -> Console.write_line("fetch failed")
-				case .Cancelled(c) -> Console.write_line("cancelled")
+	async {
+		var t = Thread(fetch(n)).start()
+		match t.result() {
+			case .ok(v) -> Console.write_line("ok \\{v}")
+			case .fail(e) {
+				match e {
+					case .FetchError(f) -> Console.write_line("fetch failed")
+					case .Cancelled(c) -> Console.write_line("cancelled")
+				}
 			}
 		}
 	}
@@ -149,22 +155,26 @@ func work = (int n, out int ! AError, BError) {
 }
 
 func show = (int n) {
-	var t = Thread(work(n)).start()
-	match t.result() {
-		case .ok(v) -> Console.write_line("ok \\{v}")
-		case .fail(e) {
-			match e {
-				case .AError(x) -> Console.write_line("a")
-				case .BError(x) -> Console.write_line("b")
-				case .Cancelled(x) -> Console.write_line("cancelled")
+	async {
+		var t = Thread(work(n)).start()
+		match t.result() {
+			case .ok(v) -> Console.write_line("ok \\{v}")
+			case .fail(e) {
+				match e {
+					case .AError(x) -> Console.write_line("a")
+					case .BError(x) -> Console.write_line("b")
+					case .Cancelled(x) -> Console.write_line("cancelled")
+				}
 			}
 		}
 	}
 }
 
 func run = (int n, out int ! AError, BError, Cancelled) {
-	var t = Coroutine(work(n)).start()
-	return t.result()!
+	async {
+		var t = Coroutine(work(n)).start()
+		return t.result()!
+	}
 }
 
 func save = (int n, out ! AError, BError) {
@@ -184,28 +194,30 @@ func name = (int n, out string ! AError, BError) {
 }
 
 pub func main = () {
-	var s = Thread(save(2)).start()
-	match s.result() {
-		case .ok {
-			Console.write_line("saved")
-		}
-		case .fail(e) {
-			match e {
-				case .AError(x) -> Console.write_line("save a")
-				case .BError(x) -> Console.write_line("save b")
-				case .Cancelled(x) -> Console.write_line("save cancelled")
+	async {
+		var s = Thread(save(2)).start()
+		match s.result() {
+			case .ok {
+				Console.write_line("saved")
+			}
+			case .fail(e) {
+				match e {
+					case .AError(x) -> Console.write_line("save a")
+					case .BError(x) -> Console.write_line("save b")
+					case .Cancelled(x) -> Console.write_line("save cancelled")
+				}
 			}
 		}
+		var w = Thread(name(3)).start()
+		Console.write_line(w.result() !! "none")
+		var w2 = Thread(name(1)).start()
+		Console.write_line(w2.result() !! "none")
+		show(0)
+		show(1)
+		show(2)
+		Console.write_line("\\{run(5) !! -1}")
+		Console.write_line("\\{run(2) !! -1}")
 	}
-	var w = Thread(name(3)).start()
-	Console.write_line(w.result() !! "none")
-	var w2 = Thread(name(1)).start()
-	Console.write_line(w2.result() !! "none")
-	show(0)
-	show(1)
-	show(2)
-	Console.write_line("\\{run(5) !! -1}")
-	Console.write_line("\\{run(2) !! -1}")
 }
 `,
 		"task_result_composed_error",
@@ -226,12 +238,14 @@ func pick = (int n, out int ! [.low, .high]) {
 }
 
 pub func main = () {
-	var t = Thread(pick(-1)).start()
-	const inner = t.result() !! return
-	Console.write_line("\\{inner !! 99}")
-	var u = Thread(pick(5)).start()
-	const v = u.result() !! return
-	Console.write_line("\\{v !! 99}")
+	async {
+		var t = Thread(pick(-1)).start()
+		const inner = t.result() !! return
+		Console.write_line("\\{inner !! 99}")
+		var u = Thread(pick(5)).start()
+		const v = u.result() !! return
+		Console.write_line("\\{v !! 99}")
+	}
 }
 `,
 		"task_result_anon_error",

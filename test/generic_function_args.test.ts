@@ -30,37 +30,39 @@ describe("generic function arguments", () => {
 		`import System
 ${slow}
 func race<T> = (mv List<Coroutine<T>> jobs, out T ! Cancelled) {
-	var tasks = List<Task<T>>()
-	for i of 0..jobs.length {
-		ref j = jobs.at(i)
-		tasks.push(j.start())
-	}
-	var winner = -1
-	while winner < 0 {
-		for i of 0..tasks.length {
-			ref t = tasks.at(i)
-			if winner < 0 && t.is_done() {
-				winner = i
+	async {
+		var tasks = List<Task<T>>()
+		for i of 0..jobs.length {
+			ref j = jobs.at(i)
+			tasks.push(j.start())
+		}
+		var winner = -1
+		while winner < 0 {
+			for i of 0..tasks.length {
+				ref t = tasks.at(i)
+				if winner < 0 && t.is_done() {
+					winner = i
+				}
+			}
+			if winner < 0 {
+				Task.sleep_ms(1)!
 			}
 		}
-		if winner < 0 {
-			Task.sleep_ms(1)!
+		for i of 0..tasks.length {
+			if i != winner {
+				ref t = tasks.at(i)
+				t.cancel()
+				t.wait()
+			}
 		}
-	}
-	for i of 0..tasks.length {
-		if i != winner {
-			ref t = tasks.at(i)
-			t.cancel()
-			t.wait()
+		for i of 0..tasks.length {
+			if i == winner {
+				ref w = tasks.at(i)
+				return w.result()!
+			}
 		}
+		return Cancelled.cancelled
 	}
-	for i of 0..tasks.length {
-		if i == winner {
-			ref w = tasks.at(i)
-			return w.result()!
-		}
-	}
-	return Cancelled.cancelled
 }
 
 pub func main = () {
@@ -83,13 +85,17 @@ pub func main = () {
 		`import System
 
 func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
-	var t = c.start()
-	return t.result()!
+	async {
+		var t = c.start()
+		return t.result()!
+	}
 }
 
 func run_thread<T> = (mv Thread<T> c, out T ! Cancelled) {
-	var t = c.start()
-	return t.result()!
+	async {
+		var t = c.start()
+		return t.result()!
+	}
 }
 
 func work = (int v, out int) => v * 2
@@ -117,8 +123,10 @@ struct Holder<T> {
 }
 
 func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
-	var t = c.start()
-	return t.result()!
+	async {
+		var t = c.start()
+		return t.result()!
+	}
 }
 
 func make<T> = (out T) {
@@ -297,36 +305,38 @@ pub func main = () {
 		`import System
 ${slow}
 func race<T> = (mv ...Coroutine<T> jobs, out T ! Cancelled) {
-	var tasks = List<Task<T>>()
-	for ref j of jobs {
-		tasks.push(j.start())
-	}
-	var winner = -1
-	while winner < 0 {
-		for i of 0..tasks.length {
-			ref t = tasks.at(i)
-			if winner < 0 && t.is_done() {
-				winner = i
+	async {
+		var tasks = List<Task<T>>()
+		for ref j of jobs {
+			tasks.push(j.start())
+		}
+		var winner = -1
+		while winner < 0 {
+			for i of 0..tasks.length {
+				ref t = tasks.at(i)
+				if winner < 0 && t.is_done() {
+					winner = i
+				}
+			}
+			if winner < 0 {
+				Task.sleep_ms(1)!
 			}
 		}
-		if winner < 0 {
-			Task.sleep_ms(1)!
+		for i of 0..tasks.length {
+			if i != winner {
+				ref t = tasks.at(i)
+				t.cancel()
+				t.wait()
+			}
 		}
-	}
-	for i of 0..tasks.length {
-		if i != winner {
-			ref t = tasks.at(i)
-			t.cancel()
-			t.wait()
+		for i of 0..tasks.length {
+			if i == winner {
+				ref w = tasks.at(i)
+				return w.result()!
+			}
 		}
+		return Cancelled.cancelled
 	}
-	for i of 0..tasks.length {
-		if i == winner {
-			ref w = tasks.at(i)
-			return w.result()!
-		}
-	}
-	return Cancelled.cancelled
 }
 
 pub func main = () {
@@ -473,10 +483,12 @@ func work = (int v, out string) {
 }
 
 func get = (out string ! Cancelled) {
-	var th = Thread(work(3))
-	var t = th.start()
-	const r = t.result()!
-	return r
+	async {
+		var th = Thread(work(3))
+		var t = th.start()
+		const r = t.result()!
+		return r
+	}
 }
 
 pub func main = () {
@@ -642,8 +654,10 @@ describe("generic function argument errors", () => {
 		expect(
 			errors_of(`
 func run<T> = (mv Coroutine<T> c, out T ! Cancelled) {
-	var t = c.start()
-	return t.result()!
+	async {
+		var t = c.start()
+		return t.result()!
+	}
 }
 
 func ident<T> = (T v, out T) => v
