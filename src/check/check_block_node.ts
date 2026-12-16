@@ -27,6 +27,7 @@ import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/com
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
+import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
@@ -771,6 +772,7 @@ function gather_declarations(
 		switch (node.node_type) {
 			case "struct": {
 				const struct = node as StructNode;
+				check_reserved_marker_name(struct, status);
 				if (names.structs.has(type_key(struct, block))) {
 					add_error(status, `Struct already declared: ${struct.name}`, struct.start);
 				} else {
@@ -805,6 +807,7 @@ function gather_declarations(
 			}
 			case "trait": {
 				const trait = node as TraitNode;
+				check_reserved_marker_name(trait, status);
 				if (names.traits.has(type_key(trait, block))) {
 					add_error(status, `Trait already declared: ${trait.name}`, trait.start);
 				} else {
@@ -928,6 +931,7 @@ function gather_declarations(
 			}
 			case "enum": {
 				const enum_node = node as EnumNode;
+				check_reserved_marker_name(enum_node, status);
 				if (names.enums.has(type_key(enum_node, block))) {
 					add_error(status, `Enum already declared: ${enum_node.name}`, enum_node.start);
 				} else {

@@ -54,6 +54,8 @@ const SKIP: Record<string, string> = {
 		"library-only: foreign declarations are System-library-only",
 	"SPEC.md|Nomen Language Specification > Unsafe Code|1":
 		"library-only: unsafe is reserved for the System library",
+	"SPEC.md|Nomen Language Specification > Concurrency > Sendable|0":
+		"library-only: System's own `Sendable` declaration (the name is reserved for it)",
 	"SPEC.md|Nomen Language Specification > Compile-Time Conditionals > Compile-Time Errors (`#error`)|1":
 		"intentional #error example (always fails)",
 	"SPEC.md|Nomen Language Specification > Compile-Time Conditionals > Compile-Time Errors (`#error`)|2":

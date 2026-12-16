@@ -251,7 +251,7 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
   file-scope carrier gets skipped on aarch64 (its content never emits —
   put such blocks in a real method, e.g. set_content_size).
 
-## Endgame: compiler magic keyed on marker traits (reserved names left)
+## Endgame: compiler magic keyed on marker traits
 
 `#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
 followed it, and Box's representation was keyed on its NAME. All three are
@@ -325,10 +325,11 @@ parse today.
    one.
 2. Generic markers: done (`BoxReferable<T>`, arity-checked like any generic
    trait).
-3. Reserved marker set: still open. The markers are matched by NAME, so a
-   user's own `trait BoxReferable<T>` (or `WeakReferable`) that a struct
-   conforms to triggers the compiler contract. The checker should reject a
-   user declaration that shadows a core marker.
+3. Reserved marker set: done. The markers are matched by name, so a user
+   trait, struct or enum may not take one
+   (`src/check/utils/marker_traits.ts`, test/marker_traits.test.ts; SPEC,
+   "Reserved Words"). A new name-keyed System trait goes in that set.
+   `App` is left out: user code names its own `App` struct.
 
 ### `#spawn`/`#weak` demotion (done)
 
